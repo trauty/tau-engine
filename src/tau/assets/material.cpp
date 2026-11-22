@@ -262,12 +262,8 @@ namespace tau
 
             tex_path = assets::resolve(tex_bind->guid, tex_path);
 
-            const asset_t<texture_t> tex = assets::load<texture_t>(tex_path);
-            if (!assets::get(tex))
-            {
-                TAU_LOG_WARN("MATERIAL", "Texture '{}' did not load, drawing the fallback", tex_path);
-            }
-            mat.set_texture(tex_bind->name_hash, tex);
+            // the fallback until it is loaded, dep_changed() binds it then
+            mat.set_texture(tex_bind->name_hash, assets::load_ref<texture_t>(tex_path));
 
             // the file named it, so it is authored: save_material writes only authored entries
             mat.authored_properties.push_back(tex_bind->name_hash);
@@ -323,7 +319,7 @@ namespace tau
         for (const auto [name_hash, texture] : mat.textures) { out.push_back(texture); }
     }
 
-    asset_dep_e asset_loader_t<material_t>::dep_reloaded(material_t& mat, asset_handle_t dep)
+    asset_dep_e asset_loader_t<material_t>::dep_changed(material_t& mat, asset_handle_t dep)
     {
         // data blob follows shader layout, may move on shader change
         if (dep == mat.shader) { return asset_dep_e::RELOAD; }

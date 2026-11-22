@@ -82,7 +82,7 @@ namespace tau
             submesh.material_name = read_string(record.material_name_length);
 
             const std::string resolved = assets::resolve(record.material_guid, material_path);
-            if (!resolved.empty()) { submesh.material = assets::load<material_t>(resolved); }
+            if (!resolved.empty()) { submesh.material = assets::load_ref<material_t>(resolved); }
         }
 
         VkDeviceSize vertex_size = asset.vertex_count * sizeof(vertex_t);

@@ -22,18 +22,21 @@ namespace tau::assets
             .import_type = hash_string(type_name<model_import_t>()),
             .has_sub_assets = true,
         });
-        reg<mesh_t>({.display_name = "Mesh", .cooked_extension = ".taumesh", .sub_extension = ".mesh"});
-        reg<skeleton_t>({.display_name = "Skeleton", .cooked_extension = ".tauskel", .sub_extension = ".skeleton"});
-        reg<clip_t>({.display_name = "Clip", .cooked_extension = ".tauclip", .sub_extension = ".clip"});
+        reg<mesh_t>({.display_name = "Mesh", .cooked_extension = ".taumesh", .sub_extension = ".mesh", .async = true});
+        reg<skeleton_t>(
+            {.display_name = "Skeleton", .cooked_extension = ".tauskel", .sub_extension = ".skeleton", .async = true});
+        reg<clip_t>({.display_name = "Clip", .cooked_extension = ".tauclip", .sub_extension = ".clip", .async = true});
         reg<material_t>({.display_name = "Material",
                          .cooked_extension = ".taumat",
                          .source_extensions = {".mat"},
-                         .guid_in_source = true});
+                         .guid_in_source = true,
+                         .async = true});
         reg<texture_t>({
             .display_name = "Texture",
             .cooked_extension = ".ktx2",
             .source_extensions = {".png", ".jpg", ".jpeg", ".ktx2"},
-            .import_type = hash_string(type_name<texture_import_t>())
+            .import_type = hash_string(type_name<texture_import_t>()),
+            .async = true,
         });
         reg<shader_t>({.display_name = "Shader", .cooked_extension = ".taushader", .source_extensions = {".slang"}});
         reg<scene_t>({.display_name = "Scene",

@@ -85,7 +85,7 @@ namespace tau
                 if (prop.type == scene_value_type_e::ASSET_REF)
                 {
                     const std::string path = assets::resolve(prop.guid, prop.str);
-                    if (!path.empty()) { out.push_back(assets::load(prop.asset_type, path)); }
+                    if (!path.empty()) { out.push_back(assets::load_ref(prop.asset_type, path)); }
                 }
                 else if (prop.type == scene_value_type_e::ASSET_REF_LIST)
                 {
@@ -93,7 +93,7 @@ namespace tau
                     {
                         const std::string path =
                             assets::resolve(i < prop.guids.size() ? prop.guids[i] : asset_guid_t{0}, prop.strs[i]);
-                        if (!path.empty()) { out.push_back(assets::load(prop.asset_type, path)); }
+                        if (!path.empty()) { out.push_back(assets::load_ref(prop.asset_type, path)); }
                     }
                 }
                 load_refs(prop.children, out);
@@ -163,7 +163,7 @@ namespace tau
     { out.insert(out.end(), asset.refs.begin(), asset.refs.end()); }
 
     // the decoded value holds handles, they stay valid
-    asset_dep_e asset_loader_t<data_asset_t>::dep_reloaded(data_asset_t&, asset_handle_t) { return asset_dep_e::KEEP; }
+    asset_dep_e asset_loader_t<data_asset_t>::dep_changed(data_asset_t&, asset_handle_t) { return asset_dep_e::KEEP; }
 } // namespace tau
 
 namespace tau::data

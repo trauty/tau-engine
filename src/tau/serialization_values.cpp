@@ -249,7 +249,7 @@ namespace tau::serialization
             {
                 const std::string ref = tau::assets::resolve(prop.guid, prop.str);
                 if (ref.empty()) { return tau::reflection::any_t{ctx, asset_handle_t{}}; }
-                return tau::reflection::any_t{ctx, tau::assets::load(prop.asset_type, ref)};
+                return tau::reflection::any_t{ctx, tau::assets::load_ref(prop.asset_type, ref)};
             }
             case scene_value_type_e::ASSET_REF_LIST:
             {
@@ -259,7 +259,7 @@ namespace tau::serialization
                 {
                     const std::string ref =
                         tau::assets::resolve(i < prop.guids.size() ? prop.guids[i] : asset_guid_t{0}, prop.strs[i]);
-                    list.push_back(ref.empty() ? asset_handle_t{} : tau::assets::load(prop.asset_type, ref));
+                    list.push_back(ref.empty() ? asset_handle_t{} : tau::assets::load_ref(prop.asset_type, ref));
                 }
                 return tau::reflection::any_t{ctx, std::move(list)};
             }

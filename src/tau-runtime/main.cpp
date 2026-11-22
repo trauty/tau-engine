@@ -88,6 +88,8 @@ int main(int argc, char* argv[])
         if (const tau::scene_t* scene = tau::assets::get(tau::assets::load<tau::scene_t>(scene_path)))
         {
             tau::serialization::instantiate_scene(world, *scene);
+            // the first frame shows the whole startup scene; later scene switches fill in
+            tau::assets::wait_all(600000);
             TAU_LOG_INFO("ENGINE", "Loaded startup scene: {}", scene_path);
         }
         else

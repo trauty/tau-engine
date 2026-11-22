@@ -188,6 +188,9 @@ namespace tau::engine
                 continue;
             }
 
+            // before game code: what finished loading is bound this frame
+            tau::assets::update();
+
             while (accumulator >= fixed_timestep)
             {
                 active_world->fixed_update();

@@ -66,11 +66,11 @@ namespace tau::assets
         }
 
         if constexpr (requires(T& asset, asset_handle_t dep) {
-                          { loader_t::dep_reloaded(asset, dep) } -> std::same_as<asset_dep_e>;
+                          { loader_t::dep_changed(asset, dep) } -> std::same_as<asset_dep_e>;
                       })
         {
-            type.dep_reloaded = [](void* asset, asset_handle_t dep)
-            { return loader_t::dep_reloaded(*static_cast<T*>(asset), dep); };
+            type.dep_changed = [](void* asset, asset_handle_t dep)
+            { return loader_t::dep_changed(*static_cast<T*>(asset), dep); };
         }
 
         type.reflect = [](entt::meta_ctx& ctx)

@@ -99,6 +99,6 @@ namespace tau
         static std::optional<material_t> load(const std::string& path, std::span<const u8_t> bytes);
         static void unload(material_t& mat);
         static void deps(const material_t& mat, std::vector<asset_handle_t>& out);
-        static asset_dep_e dep_reloaded(material_t& mat, asset_handle_t dep);
+        static asset_dep_e dep_changed(material_t& mat, asset_handle_t dep);
     };
 } // namespace tau

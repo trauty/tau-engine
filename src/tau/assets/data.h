@@ -40,7 +40,7 @@ namespace tau
         static std::optional<data_asset_t> load(const std::string& path, std::span<const u8_t> bytes);
         static void unload(data_asset_t& asset);
         static void deps(const data_asset_t& asset, std::vector<asset_handle_t>& out);
-        static asset_dep_e dep_reloaded(data_asset_t& asset, asset_handle_t dep);
+        static asset_dep_e dep_changed(data_asset_t& asset, asset_handle_t dep);
     };
 
     // a field naming a data asset of T: saved as an asset reference, the inspector offers only T's assets

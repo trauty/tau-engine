@@ -61,6 +61,8 @@ int main(int argc, char* argv[])
         tau::project::scene_path(options.scene.empty() ? project.startup_scene : options.scene);
     const tau::scene_t* scene = tau::assets::get(tau::assets::load<tau::scene_t>(scene_path));
     if (scene) { tau::serialization::instantiate_scene(world, *scene); }
+    // captures and timings start from the complete scene
+    if (!tau::assets::wait_all(600000)) { TAU_LOG_ERROR("RUNNER", "Loads still in flight after 10 minutes"); }
     tau::assets::collect();
 
     const bool ready = scene && (options.camera.empty() || tau::runner::select_camera(world, options.camera));

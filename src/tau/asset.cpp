@@ -60,6 +60,14 @@ namespace tau::assets
 
         std::atomic<u32_t> g_in_flight = 0;
 
+        // under g_mutex: dep guid -> assets whose loader saw it unloaded
+        std::unordered_map<asset_guid_t, std::vector<asset_guid_t>> g_waiters;
+        // under g_mutex: finished since the last update(), and {dep, user} to tell
+        std::vector<asset_guid_t> g_finished;
+        std::vector<std::pair<asset_guid_t, asset_guid_t>> g_dep_events;
+        // main thread
+        std::vector<asset_handle_t> g_ready_frame;
+
         // file bytes read and not yet consumed by a loader; the IO thread waits above it
         constexpr u64_t READ_AHEAD_LIMIT = 256ull << 20;
         std::mutex g_read_mutex;
@@ -91,7 +99,11 @@ namespace tau::assets
 
         // loader deps pinned until its asset is placed
         struct load_scope_t
-        { std::vector<asset_handle_t> pinned; };
+        {
+            std::vector<asset_handle_t> pinned;
+            // the asset being loaded: dep_changed() target for unloaded refs
+            asset_guid_t loading = 0;
+        };
 
         thread_local load_scope_t* t_scope = nullptr;
 
@@ -227,6 +239,7 @@ namespace tau::assets
                 ZoneScopedN("asset load");
                 ZoneText(path.data(), path.size());
 
+                scope.loading = slot->guid.load(std::memory_order_relaxed);
                 load_scope_t* outer = std::exchange(t_scope, &scope);
                 ok = slot->type->load(slot->data, path, bytes);
                 t_scope = outer;
@@ -236,6 +249,21 @@ namespace tau::assets
 
             slot->state.store(ok ? asset_state_e::READY : asset_state_e::FAILED, std::memory_order_release);
             slot->state.notify_all();
+
+            // after the state: a load_ref() that saw it unloaded registered before this
+            {
+                std::scoped_lock lock(g_mutex);
+                const asset_guid_t guid = slot->guid.load(std::memory_order_relaxed);
+                if (ok) { g_finished.push_back(guid); }
+                if (const auto it = g_waiters.find(guid); it != g_waiters.end())
+                {
+                    if (ok)
+                    {
+                        for (const asset_guid_t user : it->second) { g_dep_events.push_back({guid, user}); }
+                    }
+                    g_waiters.erase(it);
+                }
+            }
             g_in_flight.fetch_sub(1, std::memory_order_release);
 
             // after READY: collect() reaches the deps through it from now on
@@ -376,6 +404,7 @@ namespace tau::assets
 
             const std::vector<u8_t> bytes = read_cooked(type, path);
             load_scope_t scope;
+            scope.loading = handle.guid;
             load_scope_t* outer = std::exchange(t_scope, &scope);
             const bool ok = !bytes.empty() && type->load(fresh, path, bytes);
             t_scope = outer;
@@ -406,7 +435,7 @@ namespace tau::assets
                 {
                     slot_t* user = slot_at(i);
                     const asset_guid_t guid = user->guid.load(std::memory_order_relaxed);
-                    if (guid == 0 || user == slot || !user->type->deps || !user->type->dep_reloaded ||
+                    if (guid == 0 || user == slot || !user->type->deps || !user->type->dep_changed ||
                         user->state.load(std::memory_order_acquire) != asset_state_e::READY)
                     {
                         continue;
@@ -427,7 +456,7 @@ namespace tau::assets
             u32_t refreshed = 0;
             for (const auto& [user_handle, user] : users)
             {
-                if (user->type->dep_reloaded(user->data, handle) == asset_dep_e::RELOAD)
+                if (user->type->dep_changed(user->data, handle) == asset_dep_e::RELOAD)
                 {
                     reload_slot(user_handle, depth + 1);
                 }
@@ -534,6 +563,91 @@ namespace tau::assets
     } // namespace detail
 
     asset_handle_t load(u64_t type_id, std::string_view path) { return detail::load(type_id, path, false); }
+
+    asset_handle_t load_ref(u64_t type_id, std::string_view path)
+    {
+        const asset_type_t* type = type_by_id(type_id);
+        if (!type || !type->async) { return detail::load(type_id, path, false); }
+
+        const asset_handle_t handle = detail::load(type_id, path, true);
+        if (!handle.is_valid() || !t_scope || t_scope->loading == 0) { return handle; }
+
+        // the finishing load takes the same lock after its state: one of the two sees the other
+        std::scoped_lock lock(g_mutex);
+        const u32_t index = index_of(handle);
+        if (index == NO_SLOT || !in_flight_state(slot_at(index)->state.load(std::memory_order_acquire)))
+        {
+            return handle;
+        }
+        std::vector<asset_guid_t>& users = g_waiters[handle.guid];
+        if (std::find(users.begin(), users.end(), t_scope->loading) == users.end())
+        {
+            users.push_back(t_scope->loading);
+        }
+        return handle;
+    }
+
+    void update()
+    {
+        ZoneScoped;
+
+        std::vector<asset_guid_t> finished;
+        std::vector<std::pair<asset_guid_t, asset_guid_t>> events;
+        struct tell_t
+        {
+            asset_handle_t user;
+            slot_t* slot;
+            asset_handle_t dep;
+        };
+        std::vector<tell_t> tell;
+        {
+            std::scoped_lock lock(g_mutex);
+            finished.swap(g_finished);
+            events.swap(g_dep_events);
+
+            g_ready_frame.clear();
+            for (const asset_guid_t guid : finished)
+            {
+                if (const auto it = g_by_guid.find(guid); it != g_by_guid.end())
+                {
+                    g_ready_frame.push_back({guid, it->second});
+                }
+            }
+
+            for (const auto& [dep, user] : events)
+            {
+                const auto user_it = g_by_guid.find(user);
+                const auto dep_it = g_by_guid.find(dep);
+                if (user_it == g_by_guid.end() || dep_it == g_by_guid.end()) { continue; }
+
+                slot_t* slot = slot_at(user_it->second);
+                const asset_state_e state = slot->state.load(std::memory_order_acquire);
+                // a user still loading hears it once it is done
+                if (in_flight_state(state)) { g_dep_events.push_back({dep, user}); }
+                else if (state == asset_state_e::READY && slot->type->dep_changed)
+                {
+                    tell.push_back({
+                        {user, user_it->second},
+                        slot, {dep,  dep_it->second }
+                    });
+                }
+            }
+        }
+
+        for (const tell_t& t : tell)
+        {
+            if (t.slot->type->dep_changed(t.slot->data, t.dep) == asset_dep_e::RELOAD) { reload_slot(t.user, 0); }
+        }
+    }
+
+    std::span<const asset_handle_t> ready_this_frame() { return g_ready_frame; }
+
+    bool wait_all(u32_t timeout_ms)
+    {
+        const bool idle = jobs::wait_idle(timeout_ms) && in_flight() == 0;
+        update();
+        return idle;
+    }
 
     u32_t in_flight() { return g_in_flight.load(std::memory_order_acquire); }
 
@@ -716,6 +830,10 @@ namespace tau::assets
         g_guid_by_path.clear();
         g_path_by_guid.clear();
         g_warned.clear();
+        g_waiters.clear();
+        g_finished.clear();
+        g_dep_events.clear();
+        g_ready_frame.clear();
     }
 
     void read_guid_map(const std::string& path)

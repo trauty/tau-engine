@@ -66,7 +66,9 @@ namespace tau
     //   static void deps(const T& asset, std::vector<asset_handle_t>& out);  assets it uses, kept loaded with it,
     //                                                                        runs under the table's lock: copy, call
     //                                                                        nothing
-    //   static asset_dep_e dep_reloaded(T& asset, asset_handle_t dep);       one of those reloaded in place
+    //   static asset_dep_e dep_changed(T& asset, asset_handle_t dep);        one of those reloaded in place, or
+    //   finished
+    //                                                                        loading after this one saw it unloaded
     template <typename T>
     struct asset_loader_t;
 
@@ -89,6 +91,9 @@ namespace tau
         bool has_sub_assets = false;
         std::string_view sub_extension;
 
+        // load_ref() queues it instead of blocking: an asset a renderer or system can do without for a while
+        bool async = false;
+
         u64_t id = 0;
 
         void* (*create)() = nullptr;
@@ -97,7 +102,7 @@ namespace tau
         bool (*load)(void* out, const std::string& path, std::span<const u8_t> bytes) = nullptr;
         void (*unload)(void* asset) = nullptr;
         void (*deps)(const void* asset, std::vector<asset_handle_t>& out) = nullptr;
-        asset_dep_e (*dep_reloaded)(void* asset, asset_handle_t dep) = nullptr;
+        asset_dep_e (*dep_changed)(void* asset, asset_handle_t dep) = nullptr;
         void (*reflect)(entt::meta_ctx& ctx) = nullptr;
     };
 } // namespace tau
@@ -122,6 +127,14 @@ namespace tau::assets
     asset_t<T> load_async(std::string_view path)
     { return asset_t<T>{detail::load(get_type_id<T>(), path, true)}; }
 
+    // a referenced asset the way its type loads: async types queue, the rest block; inside a loader the
+    // loading asset hears dep_changed() once an unloaded one finishes
+    TAU_ENGINE_API asset_handle_t load_ref(u64_t type_id, std::string_view path);
+
+    template <typename T>
+    asset_t<T> load_ref(std::string_view path)
+    { return asset_t<T>{load_ref(get_type_id<T>(), path)}; }
+
     // null until loaded or on failure, valid until next collect/reload
     template <typename T>
     T* get(asset_t<T> asset)
@@ -132,6 +145,13 @@ namespace tau::assets
     TAU_ENGINE_API asset_state_e state(asset_handle_t handle);
     // loads started and not finished yet, sync and async
     TAU_ENGINE_API u32_t in_flight();
+
+    // once per frame on the main thread: loaders that saw an unloaded dep hear it finished
+    TAU_ENGINE_API void update();
+    // handles that finished loading before the last update()
+    TAU_ENGINE_API std::span<const asset_handle_t> ready_this_frame();
+    // helps until no load is in flight, then update(); false on timeout
+    TAU_ENGINE_API bool wait_all(u32_t timeout_ms);
     TAU_ENGINE_API u64_t type_of(asset_handle_t handle);
     // load path, else guid map path, else empty
     TAU_ENGINE_API std::string path_of(asset_handle_t handle);
