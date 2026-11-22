@@ -27,6 +27,9 @@ namespace tau::renderer::geometry
     // this frame's table (MeshPart per slot), imported by the frame's first producer
     TAU_ENGINE_API graph::buffer_h parts(const graph::graph_t& g);
 
+    // parts whose BLAS is not built yet (built but not compacted is usable)
+    TAU_ENGINE_API u32_t blas_queued();
+
     struct stats_t
     {
         u32_t meshes = 0;
@@ -35,6 +38,12 @@ namespace tau::renderer::geometry
         u32_t part_capacity = 0;
         u64_t table_bytes = 0;
         u32_t table_growths = 0;
+        // ray-query devices: one per part with triangles
+        u32_t blas_queued = 0;
+        u32_t blas_built = 0;
+        u32_t blas_compacted = 0;
+        u64_t blas_built_bytes = 0;
+        u64_t blas_compacted_bytes = 0;
     };
     TAU_ENGINE_API stats_t stats();
     TAU_ENGINE_API void log_stats();

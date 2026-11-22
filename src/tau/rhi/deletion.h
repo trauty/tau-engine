@@ -30,6 +30,7 @@ namespace tau::renderer::deletion
         MATERIAL_RANGE,
         // a module's own range, given back through its function
         CALLBACK,
+        ACCELERATION_STRUCTURE,
     };
 
     struct entry_t
@@ -87,6 +88,13 @@ namespace tau::renderer::deletion
                 u32_t b;
             } callback;
 
+            struct
+            {
+                VkAccelerationStructureKHR as;
+                VkBuffer buffer;
+                VmaAllocation allocation;
+            } accel;
+
             VkImageView view;
             VkSwapchainKHR swapchain;
             VkSemaphore semaphore;
@@ -102,6 +110,13 @@ namespace tau::renderer::deletion
     {
         entry_t e{.kind = kind_e::IMAGE};
         e.handle.image = {image, allocation, view};
+        return e;
+    }
+
+    inline entry_t acceleration_structure(VkAccelerationStructureKHR as, VkBuffer buffer, VmaAllocation allocation)
+    {
+        entry_t e{.kind = kind_e::ACCELERATION_STRUCTURE};
+        e.handle.accel = {as, buffer, allocation};
         return e;
     }
 

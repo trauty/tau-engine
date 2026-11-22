@@ -48,6 +48,10 @@ namespace tau::renderer::deletion
                 break;
             case kind_e::MATERIAL_RANGE: material_heap::release(h.range.offset, h.range.size); break;
             case kind_e::CALLBACK: h.callback.fn(h.callback.a, h.callback.b); break;
+            case kind_e::ACCELERATION_STRUCTURE:
+                vkDestroyAccelerationStructureKHR(ctx.device, h.accel.as, nullptr);
+                vmaDestroyBuffer(ctx.allocator, h.accel.buffer, h.accel.allocation);
+                break;
             }
         }
     } // namespace

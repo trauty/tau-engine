@@ -331,7 +331,7 @@ namespace tau::renderer::transfer
     {
         std::scoped_lock lock(g_acquire_mutex);
         if (g_image_acquires.empty() && g_buffer_acquires.empty()) { return; }
-        vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_ALL_GRAPHICS_BIT, 0, 0, nullptr,
+        vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 0, nullptr,
                              static_cast<u32_t>(g_buffer_acquires.size()), g_buffer_acquires.data(),
                              static_cast<u32_t>(g_image_acquires.size()), g_image_acquires.data());
         g_image_acquires.clear();

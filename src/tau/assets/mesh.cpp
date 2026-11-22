@@ -115,8 +115,11 @@ namespace tau
         const VkBufferCreateInfo buffer_info = {
             .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
             .size = data_size,
-            .usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT |
-                     VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT,
+            .usage =
+                VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT |
+                VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT |
+                (renderer::ctx.caps.ray_query ? VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR
+                                              : VkBufferUsageFlags(0)),
         };
         const VmaAllocationCreateInfo alloc_info = {.usage = VMA_MEMORY_USAGE_AUTO};
         if (vmaCreateBuffer(renderer::ctx.allocator, &buffer_info, &alloc_info, &asset.buffer, &asset.allocation,
@@ -137,22 +140,23 @@ namespace tau
         VkBufferMemoryBarrier barrier = {
             .sType = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER,
             .srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,
-            .dstAccessMask = is_same_queue_fam ? (VkAccessFlags)VK_ACCESS_SHADER_READ_BIT : (VkAccessFlags)0,
+            .dstAccessMask = is_same_queue_fam ? (VkAccessFlags)(VK_ACCESS_SHADER_READ_BIT |
+                                                                 VK_ACCESS_ACCELERATION_STRUCTURE_READ_BIT_KHR)
+                                               : (VkAccessFlags)0,
             .srcQueueFamilyIndex = renderer::ctx.queue_fam_indices.transfer_family.value(),
             .dstQueueFamilyIndex = renderer::ctx.queue_fam_indices.graphics_family.value(),
             .buffer = asset.buffer,
             .size = data_size,
         };
         vkCmdPipelineBarrier(cmd_buf, VK_PIPELINE_STAGE_TRANSFER_BIT,
-                             is_same_queue_fam
-                                 ? (VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT)
-                                 : VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,
+                             is_same_queue_fam ? VK_PIPELINE_STAGE_ALL_COMMANDS_BIT
+                                               : VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,
                              0, 0, nullptr, 1, &barrier, 0, nullptr);
         renderer::transfer::submit(cmd_buf, &staging);
         if (!is_same_queue_fam)
         {
             barrier.srcAccessMask = 0;
-            barrier.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
+            barrier.dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_ACCELERATION_STRUCTURE_READ_BIT_KHR;
             renderer::transfer::acquire(barrier);
         }
 
