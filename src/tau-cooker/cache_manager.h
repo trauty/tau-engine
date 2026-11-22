@@ -10,6 +10,7 @@
 #include "json/json.hpp"
 #include <filesystem>
 #include <fstream>
+#include <meshoptimizer.h>
 #include <unordered_set>
 #include <vector>
 #define XXH_INLINE_ALL
@@ -37,7 +38,8 @@ namespace tau::cooker
         return std::to_string(COOKER_VERSION) + "." + std::to_string(TAU_SHADER_VERSION) + "." +
                std::to_string(TAU_MATERIAL_VERSION) + "." + std::to_string(TAU_MESH_VERSION) + "." +
                std::to_string(TAU_SCENE_VERSION) + "." + std::to_string(g_layout_stamp) +
-               (COOK_SHADER_DEBUG ? ".debug" : "") + ".slang-" + SLANG_TAG_VERSION;
+               (COOK_SHADER_DEBUG ? ".debug" : "") + ".slang-" + SLANG_TAG_VERSION + ".meshopt-" +
+               std::to_string(MESHOPTIMIZER_VERSION);
     }
 
     inline u64_t hash_file(const std::filesystem::path& path)
