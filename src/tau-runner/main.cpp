@@ -7,6 +7,7 @@
 #include "tau/log.h"
 #include "tau/project.h"
 #include "tau/reflection.h"
+#include "tau/render/geometry.h"
 #include "tau/rhi/pipelines.h"
 #include "tau/serialization.h"
 #include "tau/world.h"
@@ -64,6 +65,7 @@ int main(int argc, char* argv[])
     // captures and timings start from the complete scene
     if (!tau::assets::wait_all(600000)) { TAU_LOG_ERROR("RUNNER", "Loads still in flight after 10 minutes"); }
     tau::assets::collect();
+    tau::renderer::geometry::log_stats();
 
     const bool ready = scene && (options.camera.empty() || tau::runner::select_camera(world, options.camera));
     if (!scene) { TAU_LOG_ERROR("RUNNER", "Failed to load scene: {}", scene_path); }

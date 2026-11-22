@@ -54,7 +54,7 @@ namespace tau
         std::vector<submesh_t> submeshes;
         std::vector<mesh_part_t> parts;
 
-        // its own buffer until the global geometry pools: positions f32x3, normals f32x3, uv0 f32x2, tangents f32x4,
+        // its own buffer, never moved (VMA suballocates): positions f32x3, normals f32x3, uv0 f32x2, tangents f32x4,
         // u32 indices, each stream at the address below
         VkBuffer buffer = VK_NULL_HANDLE;
         VmaAllocation allocation = VK_NULL_HANDLE;
@@ -63,6 +63,10 @@ namespace tau
         VkDeviceAddress uvs = 0;
         VkDeviceAddress tangents = 0;
         VkDeviceAddress indices = 0;
+        VkDeviceSize buffer_size = 0;
+
+        // its parts' slots in the mesh part table, contiguous
+        u32_t first_part_slot = ~0u;
     };
 
     template <>

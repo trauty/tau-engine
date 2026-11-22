@@ -28,6 +28,8 @@ namespace tau::renderer::deletion
         COMMAND_BUFFER,
         BINDLESS,
         MATERIAL_RANGE,
+        // a module's own range, given back through its function
+        CALLBACK,
     };
 
     struct entry_t
@@ -78,6 +80,13 @@ namespace tau::renderer::deletion
                 u32_t size;
             } range;
 
+            struct
+            {
+                void (*fn)(u32_t, u32_t);
+                u32_t a;
+                u32_t b;
+            } callback;
+
             VkImageView view;
             VkSwapchainKHR swapchain;
             VkSemaphore semaphore;
@@ -93,6 +102,13 @@ namespace tau::renderer::deletion
     {
         entry_t e{.kind = kind_e::IMAGE};
         e.handle.image = {image, allocation, view};
+        return e;
+    }
+
+    inline entry_t callback(void (*fn)(u32_t, u32_t), u32_t a, u32_t b)
+    {
+        entry_t e{.kind = kind_e::CALLBACK};
+        e.handle.callback = {fn, a, b};
         return e;
     }
 

@@ -152,6 +152,29 @@ namespace tau::gpu
         float4 color;
     };
 
+    // one level of a part's chain, indices part-local; level 0 is what rays see
+    struct MeshLod
+    {
+        uint first_index;
+        uint index_count;
+        float error; // simplification error in mesh units
+        uint _pad;
+    };
+
+    // a mesh part (a submesh or a chunk of one), indexed by part slot; addresses into its mesh's buffer
+    struct MeshPart
+    {
+        uint64_t positions; // f32 x3 per vertex
+        uint64_t normals;   // f32 x3
+        uint64_t uvs;       // f32 x2
+        uint64_t tangents;  // f32 x4, zero: none
+        uint64_t indices;   // u32, part-local
+        uint vertex_count;
+        uint lod_count;
+        MeshLod lods[8];
+        float4 bounds; // xyz local centre, w radius
+    };
+
 #define TAU_GPU_STRUCT_SIZES(X)                                                                                        \
     X(PushConstants, 24)                                                                                               \
     X(ObjectData, 160)                                                                                                 \
@@ -162,7 +185,9 @@ namespace tau::gpu
     X(SpotLight, 80)                                                                                                   \
     X(GlobalData, 496)                                                                                                 \
     X(OverlayItem, 112)                                                                                                \
-    X(OverlayLine, 48)
+    X(OverlayLine, 48)                                                                                                 \
+    X(MeshLod, 16)                                                                                                     \
+    X(MeshPart, 192)
 
 #ifdef __cplusplus
     #define TAU_GPU_SIZE_CHECK(T, n)                                                                                   \

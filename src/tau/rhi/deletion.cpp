@@ -47,6 +47,7 @@ namespace tau::renderer::deletion
                 bindless::release(static_cast<bindless::kind_e>(h.bindless.kind), h.bindless.index);
                 break;
             case kind_e::MATERIAL_RANGE: material_heap::release(h.range.offset, h.range.size); break;
+            case kind_e::CALLBACK: h.callback.fn(h.callback.a, h.callback.b); break;
             }
         }
     } // namespace

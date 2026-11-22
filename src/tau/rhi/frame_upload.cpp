@@ -42,7 +42,8 @@ namespace tau::renderer
             const VkBufferCreateInfo buf_info = {
                 .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
                 .size = capacity,
-                .usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT,
+                .usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT |
+                         VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
             };
             const VmaAllocationCreateInfo alloc_info = {
                 .flags = VMA_ALLOCATION_CREATE_MAPPED_BIT | VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT,
@@ -59,9 +60,11 @@ namespace tau::renderer
         }
     } // namespace
 
-    VkDeviceAddress upload_frame_data(const void* data, u64_t size)
+    VkDeviceAddress upload_frame_data(const void* data, u64_t size) { return upload_frame_buffer(data, size).address; }
+
+    frame_upload_t upload_frame_buffer(const void* data, u64_t size)
     {
-        if (size == 0) { return 0; }
+        if (size == 0) { return {}; }
 
         slot_t& slot = slots[ctx.cur_frame];
 
@@ -77,7 +80,7 @@ namespace tau::renderer
 
         std::memcpy(block->mapped + offset, data, size);
         block->used = offset + size;
-        return block->address + offset;
+        return {block->buffer, offset, block->address + offset};
     }
 
     namespace frame_upload

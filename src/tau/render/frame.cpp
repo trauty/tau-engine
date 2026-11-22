@@ -12,6 +12,7 @@
 #include "tau/memory/arena_function.h"
 #include "tau/os.h"
 #include "tau/profiling.h"
+#include "tau/render/geometry.h"
 #include "tau/render/overlay.h"
 #include "tau/render/post.h"
 #include "tau/render/settings.h"
@@ -365,6 +366,7 @@ namespace tau::renderer::frame
         g_fallbacks.default_material = assets::pin(assets::load<material_t>(DEFAULT_MATERIAL_PATH));
 
         overlay::init();
+        geometry::init();
     }
 
     void reset_assets()
@@ -379,6 +381,7 @@ namespace tau::renderer::frame
 
     void shutdown()
     {
+        geometry::shutdown();
         overlay::shutdown();
         graph::destroy_cache(g_cache);
         g_cache = nullptr;

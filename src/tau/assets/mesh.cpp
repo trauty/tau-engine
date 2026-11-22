@@ -5,6 +5,7 @@
 #include "tau/assets/material.h"
 #include "tau/assets/mesh_format.h"
 #include "tau/log.h"
+#include "tau/render/geometry.h"
 #include "tau/rhi/context.h"
 #include "tau/rhi/deletion.h"
 #include "tau/rhi/device.h"
@@ -161,6 +162,28 @@ namespace tau
         asset.uvs = base + vertices * 24;
         asset.tangents = base + vertices * 32;
         asset.indices = base + vertices * 48;
+        asset.buffer_size = data_size;
+
+        std::vector<gpu::MeshPart> records(asset.parts.size());
+        for (std::size_t i = 0; i < asset.parts.size(); i++)
+        {
+            const mesh_part_t& part = asset.parts[i];
+            gpu::MeshPart& r = records[i];
+            r.positions = asset.positions + VkDeviceAddress(part.first_vertex) * 12;
+            r.normals = asset.normals + VkDeviceAddress(part.first_vertex) * 12;
+            r.uvs = asset.uvs + VkDeviceAddress(part.first_vertex) * 8;
+            r.tangents = asset.tangents + VkDeviceAddress(part.first_vertex) * 16;
+            r.indices = asset.indices;
+            r.vertex_count = part.vertex_count;
+            r.lod_count = part.lod_count;
+            for (u32_t l = 0; l < MESH_MAX_LODS; l++)
+            {
+                r.lods[l] = {part.lods[l].first_index, part.lods[l].index_count, part.lods[l].error, 0};
+            }
+            r.bounds = {part.local_center, part.local_radius};
+        }
+        asset.first_part_slot = renderer::geometry::add_parts(records);
+        renderer::geometry::track_mesh(static_cast<i64>(data_size), 1);
         return asset;
     }
 
@@ -174,9 +197,11 @@ namespace tau
 
     void asset_loader_t<mesh_t>::unload(mesh_t& mesh)
     {
+        renderer::geometry::remove_parts(mesh.first_part_slot, static_cast<u32_t>(mesh.parts.size()));
         if (mesh.buffer != VK_NULL_HANDLE)
         {
             renderer::deletion::retire(renderer::deletion::buffer(mesh.buffer, mesh.allocation));
+            renderer::geometry::track_mesh(-static_cast<i64>(mesh.buffer_size), -1);
         }
     }
 } // namespace tau
