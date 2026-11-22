@@ -729,7 +729,10 @@ namespace tau::cooker::model
             for (std::size_t i = 0; i < names.size() && i < parts.size(); i++)
             {
                 const fs::path out = cooked(dir, names[i], get_type_id<mesh_t>());
-                if (mesh::write_mesh(mesh, parts[i], out.generic_string())) { outputs.push_back(out); }
+                if (mesh::write_mesh(mesh, parts[i], plan.settings.generate_tangents, out.generic_string()))
+                {
+                    outputs.push_back(out);
+                }
                 else
                 {
                     ok = false;

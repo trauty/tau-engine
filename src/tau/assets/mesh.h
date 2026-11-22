@@ -1,6 +1,7 @@
 #pragma once
 
 #include "tau/asset.h"
+#include "tau/assets/mesh_format.h"
 #include "tau/defines.h"
 #include "tau/math.h"
 #include "tau/rhi/vulkan.h"
@@ -13,24 +14,30 @@
 
 namespace tau
 {
-    struct TAU_ENGINE_API vertex_t
-    {
-        f32 position[3];
-        f32 normal[3];
-        f32 uv[2];
-    };
-
     struct material_t;
 
     struct TAU_ENGINE_API submesh_t
     {
-        u32_t first_index = 0;
-        u32_t index_count = 0;
+        // its parts are contiguous
+        u32_t first_part = 0;
+        u32_t part_count = 0;
         vec3 local_center;
         f32 local_radius = 0.0f;
 
         asset_t<material_t> material;
         std::string material_name;
+    };
+
+    // a submesh or a spatial chunk of one, with its own vertices; indices are part-local
+    struct TAU_ENGINE_API mesh_part_t
+    {
+        u32_t submesh = 0;
+        u32_t first_vertex = 0;
+        u32_t vertex_count = 0;
+        u32_t lod_count = 0;
+        mesh_lod_t lods[MESH_MAX_LODS];
+        vec3 local_center;
+        f32 local_radius = 0.0f;
     };
 
     struct TAU_ENGINE_API mesh_t
@@ -42,18 +49,20 @@ namespace tau
 
         // all submeshes
         vec3 local_center;
-        f32 local_radius;
+        f32 local_radius = 0.0f;
 
         std::vector<submesh_t> submeshes;
+        std::vector<mesh_part_t> parts;
 
-        VkBuffer vertex_buffer = VK_NULL_HANDLE;
-        VmaAllocation vertex_allocation = VK_NULL_HANDLE;
-
-        VkBuffer index_buffer = VK_NULL_HANDLE;
-        VmaAllocation index_allocation = VK_NULL_HANDLE;
-
-        VkDeviceAddress vertex_buffer_address = 0;
-        VkDeviceAddress index_buffer_address = 0;
+        // its own buffer until the global geometry pools: positions f32x3, normals f32x3, uv0 f32x2, tangents f32x4,
+        // u32 indices, each stream at the address below
+        VkBuffer buffer = VK_NULL_HANDLE;
+        VmaAllocation allocation = VK_NULL_HANDLE;
+        VkDeviceAddress positions = 0;
+        VkDeviceAddress normals = 0;
+        VkDeviceAddress uvs = 0;
+        VkDeviceAddress tangents = 0;
+        VkDeviceAddress indices = 0;
     };
 
     template <>

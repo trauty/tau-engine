@@ -49,6 +49,8 @@ namespace tau
         // half a turn about Y on the root: glTF characters face +Z, the engine's forward is -Z
         bool face_forward = false;
         bool submeshes_as_entities = false;
+        // where the source has none (meshoptimizer); off: zero, shaders derive a frame from the uv gradient
+        bool generate_tangents = true;
         bool import_animations = true;
         std::vector<std::string> skipped_clips;
         std::vector<material_remap_t> material_remaps;

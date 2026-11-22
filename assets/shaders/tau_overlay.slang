@@ -17,8 +17,11 @@ public OverlayVertexOut overlayVertex(uint vertex_id, uint instance_id, uint bas
 
     if (item.mode == 0)
     {
-        Vertex vertex = getIndexedVertex(item.vertices, item.indices, vertex_id);
-        out.position = mul(globals.view_proj, mul(item.model, float4(vertex.position, 1.0f)));
+        // a mesh part: its positions (f32 x3) and its part-local indices
+        uint index = getBufferAs<uint>(item.indices)[vertex_id];
+        Buffer<float> positions = getBufferAs<float>(item.vertices);
+        float3 position = float3(positions[index * 3], positions[index * 3 + 1], positions[index * 3 + 2]);
+        out.position = mul(globals.view_proj, mul(item.model, float4(position, 1.0f)));
         out.color = item.color;
         return out;
     }

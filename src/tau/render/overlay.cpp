@@ -105,13 +105,11 @@ namespace tau::renderer
             std::stable_sort(pending.begin(), pending.end(), [](const pending_item_t& a, const pending_item_t& b)
                              { return a.view_hash < b.view_hash; });
 
-            gpu_items.resize(pending.size());
+            gpu_items.clear();
 
-            for (u32_t i = 0; i < pending.size(); i++)
+            for (const pending_item_t& item : pending)
             {
-                const pending_item_t& item = pending[i];
-                gpu::OverlayItem& gpu = gpu_items[i];
-
+                gpu::OverlayItem gpu;
                 gpu.model = item.world;
                 gpu.color = item.color;
                 gpu.mode = static_cast<u32_t>(item.mode);
@@ -119,23 +117,27 @@ namespace tau::renderer
                 gpu.viewport_size = {static_cast<f32>(frame::render_extent().width),
                                      static_cast<f32>(frame::render_extent().height)};
 
-                u32_t vertex_count = 0;
+                std::vector<draw_t>& target = item.depth == overlay_depth_e::SCENE ? scene_draws : top_draws;
                 if (item.mode == item_mode_e::MESH)
                 {
+                    // a draw per part: positions and its level-0 indices, part-local
                     const mesh_t* mesh = assets::get(item.mesh);
-                    gpu.vertices = mesh ? mesh->vertex_buffer_address : 0;
-                    gpu.indices = mesh ? mesh->index_buffer_address : 0;
-                    vertex_count = mesh ? mesh->index_count : 0;
-                }
-                else
-                {
-                    gpu.vertices = lines_address + u64_t(item.first_line) * sizeof(gpu::OverlayLine);
-                    gpu.indices = 0;
-                    vertex_count = item.line_count * 6;
+                    if (!mesh) { continue; }
+                    for (const mesh_part_t& part : mesh->parts)
+                    {
+                        gpu.vertices = mesh->positions + u64_t(part.first_vertex) * 12;
+                        gpu.indices = mesh->indices + u64_t(part.lods[0].first_index) * 4;
+                        target.push_back(
+                            {item.view_hash, part.lods[0].index_count, static_cast<u32_t>(gpu_items.size())});
+                        gpu_items.push_back(gpu);
+                    }
+                    continue;
                 }
 
-                std::vector<draw_t>& target = item.depth == overlay_depth_e::SCENE ? scene_draws : top_draws;
-                target.push_back({item.view_hash, vertex_count, i});
+                gpu.vertices = lines_address + u64_t(item.first_line) * sizeof(gpu::OverlayLine);
+                gpu.indices = 0;
+                target.push_back({item.view_hash, item.line_count * 6, static_cast<u32_t>(gpu_items.size())});
+                gpu_items.push_back(gpu);
             }
 
             items_address = upload_frame_data(gpu_items.data(), gpu_items.size() * sizeof(gpu::OverlayItem));

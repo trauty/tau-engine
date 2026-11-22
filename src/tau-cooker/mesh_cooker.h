@@ -17,5 +17,5 @@ namespace tau::cooker::mesh
     };
 
     bool write_mesh(const model::mesh_desc_t& mesh, std::span<const submesh_source_t> submeshes,
-                    const std::string& output_path);
+                    bool generate_missing_tangents, const std::string& output_path);
 } // namespace tau::cooker::mesh

@@ -1,6 +1,7 @@
 #include "mesh.h"
 
 #include "tau/asset.h"
+#include "tau/assets/bytes.h"
 #include "tau/assets/material.h"
 #include "tau/assets/mesh_format.h"
 #include "tau/log.h"
@@ -11,7 +12,7 @@
 #include "tau/rhi/vulkan.h"
 #include "vulkan/vulkan_core.h"
 
-#include <SDL3/SDL_iostream.h>
+#include <cstring>
 #include <mutex>
 #include <optional>
 #include <vector>
@@ -22,27 +23,17 @@ namespace tau
     {
         std::string cooked_path = tau::assets::cooked_path(tau::get_type_id<mesh_t>(), path);
 
-        SDL_IOStream* stream = SDL_IOFromConstMem(bytes.data(), bytes.size());
-        if (!stream)
-        {
-            TAU_LOG_ERROR("MESH", "Mesh not found: {}", cooked_path);
-            return std::nullopt;
-        }
-
-        mesh_header_t header;
-        if (SDL_ReadIO(stream, &header, sizeof(mesh_header_t)) != sizeof(mesh_header_t) ||
-            header.magic != TAU_MESH_MAGIC)
+        byte_reader_t in{bytes};
+        const mesh_header_t header = in.read<mesh_header_t>();
+        if (!in.ok || header.magic != TAU_MESH_MAGIC)
         {
             TAU_LOG_ERROR("MESH", "Invalid .taumesh file: {}", cooked_path);
-            SDL_CloseIO(stream);
             return std::nullopt;
         }
-
         if (header.version != TAU_MESH_VERSION)
         {
             TAU_LOG_ERROR("MESH", "Unsupported .taumesh version {} (engine expects {}), recook: {}", header.version,
                           TAU_MESH_VERSION, cooked_path);
-            SDL_CloseIO(stream);
             return std::nullopt;
         }
 
@@ -53,150 +44,123 @@ namespace tau
             .local_radius = header.local_radius,
         };
 
-        auto read_string = [stream](u32_t length)
-        {
-            std::string text(length, '\0');
-            if (length > 0 && SDL_ReadIO(stream, text.data(), length) != length) { text.clear(); }
-            return text;
-        };
-
         asset.submeshes.reserve(header.submesh_count);
         for (u32_t i = 0; i < header.submesh_count; i++)
         {
-            mesh_submesh_record_t record;
-            if (SDL_ReadIO(stream, &record, sizeof(record)) != sizeof(record) ||
-                record.first_index + record.index_count > header.index_count)
+            const mesh_submesh_record_t record = in.read<mesh_submesh_record_t>();
+            const std::string material_path = in.string(record.material_path_length);
+            if (!in.ok || record.first_part + record.part_count > header.part_count)
             {
                 TAU_LOG_ERROR("MESH", "Truncated submesh table in: {}", cooked_path);
-                SDL_CloseIO(stream);
                 return std::nullopt;
             }
 
             submesh_t& submesh = asset.submeshes.emplace_back();
-            submesh.first_index = record.first_index;
-            submesh.index_count = record.index_count;
+            submesh.first_part = record.first_part;
+            submesh.part_count = record.part_count;
             submesh.local_center = record.local_center;
             submesh.local_radius = record.local_radius;
-
-            const std::string material_path = read_string(record.material_path_length);
-            submesh.material_name = read_string(record.material_name_length);
+            submesh.material_name = in.string(record.material_name_length);
 
             const std::string resolved = assets::resolve(record.material_guid, material_path);
             if (!resolved.empty()) { submesh.material = assets::load_ref<material_t>(resolved); }
         }
 
-        VkDeviceSize vertex_size = asset.vertex_count * sizeof(vertex_t);
-        VkDeviceSize index_size = asset.index_count * sizeof(u32);
-        VkDeviceSize total_staging_size = vertex_size + index_size;
+        asset.parts.reserve(header.part_count);
+        for (u32_t i = 0; i < header.part_count; i++)
+        {
+            const mesh_part_record_t record = in.read<mesh_part_record_t>();
+            bool valid = in.ok && record.submesh < header.submesh_count && record.lod_count >= 1 &&
+                         record.lod_count <= MESH_MAX_LODS &&
+                         record.first_vertex + record.vertex_count <= header.vertex_count;
+            for (u32_t l = 0; valid && l < record.lod_count; l++)
+            {
+                valid = record.lods[l].first_index + record.lods[l].index_count <= header.index_count;
+            }
+            if (!valid)
+            {
+                TAU_LOG_ERROR("MESH", "Invalid part table in: {}", cooked_path);
+                return std::nullopt;
+            }
 
-        const renderer::transfer::staging_t staging = renderer::transfer::stage(total_staging_size);
+            mesh_part_t& part = asset.parts.emplace_back();
+            part.submesh = record.submesh;
+            part.first_vertex = record.first_vertex;
+            part.vertex_count = record.vertex_count;
+            part.lod_count = record.lod_count;
+            std::memcpy(part.lods, record.lods, sizeof(part.lods));
+            part.local_center = record.local_center;
+            part.local_radius = record.local_radius;
+        }
+
+        // the core streams and the indices sit together in the file, in the buffer's order
+        const VkDeviceSize vertices = asset.vertex_count;
+        const VkDeviceSize data_size = vertices * (12 + 12 + 8 + 16) + VkDeviceSize(asset.index_count) * 4;
+        if (in.at + data_size > bytes.size())
+        {
+            TAU_LOG_ERROR("MESH", "Truncated vertex or index data in: {}", cooked_path);
+            return std::nullopt;
+        }
+        if (data_size == 0) { return asset; }
+
+        const renderer::transfer::staging_t staging = renderer::transfer::stage(data_size);
         if (!staging.data)
         {
             TAU_LOG_ERROR("MESH", "Failed to allocate staging memory for: {}", cooked_path);
-            SDL_CloseIO(stream);
             return std::nullopt;
         }
+        std::memcpy(staging.data, bytes.data() + in.at, data_size);
 
-        // extra streams after the indices wait for the renderer that reads them
-        const bool complete = SDL_ReadIO(stream, staging.data, vertex_size) == vertex_size &&
-                              SDL_ReadIO(stream, staging.data + vertex_size, index_size) == index_size;
-        SDL_CloseIO(stream);
-
-        if (!complete)
+        const VkBufferCreateInfo buffer_info = {
+            .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
+            .size = data_size,
+            .usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT |
+                     VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT,
+        };
+        const VmaAllocationCreateInfo alloc_info = {.usage = VMA_MEMORY_USAGE_AUTO};
+        if (vmaCreateBuffer(renderer::ctx.allocator, &buffer_info, &alloc_info, &asset.buffer, &asset.allocation,
+                            nullptr) != VK_SUCCESS)
         {
-            TAU_LOG_ERROR("MESH", "Truncated vertex or index data in: {}", cooked_path);
+            TAU_LOG_ERROR("MESH", "Failed to allocate GPU memory for: {}", cooked_path);
             renderer::transfer::discard(staging);
             return std::nullopt;
         }
-
-        VkBufferCreateInfo mesh_info = {
-            .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
-            .size = vertex_size,
-            .usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_VERTEX_BUFFER_BIT |
-                     VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT,
-        };
-        VmaAllocationCreateInfo mesh_alloc_info = {
-            .usage = VMA_MEMORY_USAGE_AUTO,
-        };
-
-        VK_CHECK(vmaCreateBuffer(renderer::ctx.allocator, &mesh_info, &mesh_alloc_info, &asset.vertex_buffer,
-                                 &asset.vertex_allocation, nullptr));
-
-        if (index_size > 0)
-        {
-            mesh_info.size = index_size;
-            mesh_info.usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT |
-                              VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
-            VK_CHECK(vmaCreateBuffer(renderer::ctx.allocator, &mesh_info, &mesh_alloc_info, &asset.index_buffer,
-                                     &asset.index_allocation, nullptr));
-        }
-        renderer::device::name(asset.vertex_buffer, VK_OBJECT_TYPE_BUFFER, path.c_str());
-        renderer::device::name(asset.index_buffer, VK_OBJECT_TYPE_BUFFER, path.c_str());
+        renderer::device::name(asset.buffer, VK_OBJECT_TYPE_BUFFER, path.c_str());
 
         VkCommandBuffer cmd_buf = renderer::transfer::begin();
+        const VkBufferCopy copy_region = {.srcOffset = staging.offset, .dstOffset = 0, .size = data_size};
+        vkCmdCopyBuffer(cmd_buf, staging.buffer, asset.buffer, 1, &copy_region);
 
-        VkBufferCopy copy_region = {
-            .srcOffset = staging.offset,
-            .dstOffset = 0,
-            .size = vertex_size,
-        };
-        vkCmdCopyBuffer(cmd_buf, staging.buffer, asset.vertex_buffer, 1, &copy_region);
-
-        if (index_size > 0)
-        {
-            copy_region.srcOffset = staging.offset + vertex_size;
-            copy_region.size = index_size;
-            vkCmdCopyBuffer(cmd_buf, staging.buffer, asset.index_buffer, 1, &copy_region);
-        }
-
-        bool is_same_queue_fam = renderer::ctx.queue_fam_indices.transfer_family.value() ==
-                                 renderer::ctx.queue_fam_indices.graphics_family.value();
-
-        std::vector<VkBufferMemoryBarrier> barriers;
-        VkBufferMemoryBarrier base_barrier = {
+        const bool is_same_queue_fam = renderer::ctx.queue_fam_indices.transfer_family.value() ==
+                                       renderer::ctx.queue_fam_indices.graphics_family.value();
+        VkBufferMemoryBarrier barrier = {
             .sType = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER,
             .srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,
-            .dstAccessMask = is_same_queue_fam
-                                 ? (VkAccessFlags)(VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_VERTEX_ATTRIBUTE_READ_BIT)
-                                 : (VkAccessFlags)0,
+            .dstAccessMask = is_same_queue_fam ? (VkAccessFlags)VK_ACCESS_SHADER_READ_BIT : (VkAccessFlags)0,
             .srcQueueFamilyIndex = renderer::ctx.queue_fam_indices.transfer_family.value(),
             .dstQueueFamilyIndex = renderer::ctx.queue_fam_indices.graphics_family.value(),
+            .buffer = asset.buffer,
+            .size = data_size,
         };
-
-        base_barrier.buffer = asset.vertex_buffer;
-        base_barrier.size = vertex_size;
-        barriers.push_back(base_barrier);
-
-        if (index_size > 0)
-        {
-            base_barrier.buffer = asset.index_buffer;
-            base_barrier.size = index_size;
-            barriers.push_back(base_barrier);
-        }
-
-        VkPipelineStageFlags dst_stage =
-            is_same_queue_fam ? (VK_PIPELINE_STAGE_VERTEX_INPUT_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT)
-                              : VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT;
-
-        vkCmdPipelineBarrier(cmd_buf, VK_PIPELINE_STAGE_TRANSFER_BIT, dst_stage, 0, 0, nullptr,
-                             static_cast<u32_t>(barriers.size()), barriers.data(), 0, nullptr);
-
+        vkCmdPipelineBarrier(cmd_buf, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                             is_same_queue_fam
+                                 ? (VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT)
+                                 : VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,
+                             0, 0, nullptr, 1, &barrier, 0, nullptr);
         renderer::transfer::submit(cmd_buf, &staging);
-
         if (!is_same_queue_fam)
         {
-            for (VkBufferMemoryBarrier& barrier : barriers)
-            {
-                barrier.srcAccessMask = 0;
-                barrier.dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_VERTEX_ATTRIBUTE_READ_BIT;
-                renderer::transfer::acquire(barrier);
-            }
+            barrier.srcAccessMask = 0;
+            barrier.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
+            renderer::transfer::acquire(barrier);
         }
 
-        asset.vertex_buffer_address = renderer::get_buffer_address(asset.vertex_buffer);
-
-        if (index_size > 0) { asset.index_buffer_address = renderer::get_buffer_address(asset.index_buffer); }
-
+        const VkDeviceAddress base = renderer::get_buffer_address(asset.buffer);
+        asset.positions = base;
+        asset.normals = base + vertices * 12;
+        asset.uvs = base + vertices * 24;
+        asset.tangents = base + vertices * 32;
+        asset.indices = base + vertices * 48;
         return asset;
     }
 
@@ -210,13 +174,9 @@ namespace tau
 
     void asset_loader_t<mesh_t>::unload(mesh_t& mesh)
     {
-        if (mesh.vertex_buffer != VK_NULL_HANDLE)
+        if (mesh.buffer != VK_NULL_HANDLE)
         {
-            renderer::deletion::retire(renderer::deletion::buffer(mesh.vertex_buffer, mesh.vertex_allocation));
-        }
-        if (mesh.index_buffer != VK_NULL_HANDLE)
-        {
-            renderer::deletion::retire(renderer::deletion::buffer(mesh.index_buffer, mesh.index_allocation));
+            renderer::deletion::retire(renderer::deletion::buffer(mesh.buffer, mesh.allocation));
         }
     }
 } // namespace tau
