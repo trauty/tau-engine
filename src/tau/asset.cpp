@@ -423,6 +423,11 @@ namespace tau::assets
             type->destroy(fresh);
             slot->state.store(asset_state_e::READY, std::memory_order_release);
             unpin_all(scope.pinned);
+            {
+                // users of it (the render sync) see it like a finished load
+                std::scoped_lock lock(g_mutex);
+                g_finished.push_back(handle.guid);
+            }
 
             TAU_LOG_INFO("ASSET", "Reloaded {}", path);
 

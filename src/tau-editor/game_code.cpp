@@ -223,7 +223,8 @@ namespace tau::editor::game_code
 
             const nlohmann::json scene = serialization::serialize_scene(engine::get_active_world());
 
-            engine::reset_world();
+            // the fresh world takes the render scene over: slots kept, matched by guid
+            engine::reset_world(true);
             reflection::shutdown();
             release(ctx);
 

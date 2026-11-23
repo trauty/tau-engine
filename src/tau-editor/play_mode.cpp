@@ -30,6 +30,8 @@ namespace tau::editor::play_mode
         {
             world.end_play();
 
+            // the same content again: the renderer keeps its slots by guid
+            world.announce(content_e::REPLACED);
             serialization::clear_scene(world);
             serialization::deserialize_scene(world, g_backup);
             g_backup = nullptr;

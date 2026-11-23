@@ -13,6 +13,7 @@
 #include "tau/assets/texture.h"
 #include "tau/hash.h"
 #include "tau/log.h"
+#include "tau/render/materials.h"
 #include "tau/rhi/context.h"
 #include "tau/rhi/renderer_constants.h"
 
@@ -68,10 +69,12 @@ namespace tau::editor::material_edit
             }
 
             const nlohmann::json state = {
-                {"shader",   assets::path_of(mat->shader)},
-                {"members",  std::move(members)          },
-                {"textures", std::move(textures)         },
-                {"authored", mat->authored_properties    },
+                {"shader",       assets::path_of(mat->shader)       },
+                {"members",      std::move(members)                 },
+                {"textures",     std::move(textures)                },
+                {"authored",     mat->authored_properties           },
+                {"alpha_mode",   static_cast<u32_t>(mat->alpha_mode)},
+                {"alpha_cutoff", mat->alpha_cutoff                  },
             };
             return nlohmann::json::to_cbor(state);
         }
@@ -119,6 +122,9 @@ namespace tau::editor::material_edit
             }
 
             mat->authored_properties = state["authored"].get<std::vector<u32_t>>();
+            mat->alpha_mode = static_cast<material_alpha_e>(state.value("alpha_mode", 0u));
+            mat->alpha_cutoff = state.value("alpha_cutoff", 0.5f);
+            renderer::materials::update(*mat);
             mat->dirty_frames = renderer::MAX_FRAMES_IN_FLIGHT;
             return true;
         }
@@ -200,8 +206,23 @@ namespace tau::editor::material_edit
                 return true;
             }
 
+            bool alpha_changed = false;
+            {
+                static const char* ALPHA_LABELS[] = {"Opaque", "Mask", "Blend"};
+                i32 mode = static_cast<i32>(mat->alpha_mode);
+                if (ImGui::Combo("Alpha", &mode, ALPHA_LABELS, IM_ARRAYSIZE(ALPHA_LABELS)))
+                {
+                    mat->alpha_mode = static_cast<material_alpha_e>(mode);
+                    alpha_changed = true;
+                }
+                if (mat->alpha_mode == material_alpha_e::MASK)
+                {
+                    alpha_changed |= ImGui::SliderFloat("Alpha Cutoff", &mat->alpha_cutoff, 0.0f, 1.0f);
+                }
+            }
+
             const shader_t* shader = assets::get(mat->shader);
-            if (!shader || mat->data.empty()) { return false; }
+            if (!shader || mat->data.empty()) { return alpha_changed; }
 
             std::vector<const shader_member_t*> ordered;
             ordered.reserve(shader->module.members.size());
@@ -209,7 +230,7 @@ namespace tau::editor::material_edit
             std::sort(ordered.begin(), ordered.end(),
                       [](const shader_member_t* a, const shader_member_t* b) { return a->offset < b->offset; });
 
-            bool changed = false;
+            bool changed = alpha_changed;
             u32_t hidden_count = 0;
 
             for (const shader_member_t* member : ordered)
@@ -388,6 +409,7 @@ namespace tau::editor::material_edit
             }
 
             if (changed) { mat->dirty_frames = tau::renderer::MAX_FRAMES_IN_FLIGHT; }
+            if (alpha_changed) { renderer::materials::update(*mat); }
 
             return changed;
         }
@@ -479,6 +501,11 @@ namespace tau::editor::material_edit
             }
         }
 
+        if (mat->alpha_mode != material_alpha_e::OPAQUE)
+        {
+            out["alpha_mode"] = mat->alpha_mode == material_alpha_e::MASK ? "mask" : "blend";
+            out["alpha_cutoff"] = tidy(mat->alpha_cutoff);
+        }
         if (!properties.empty()) { out["properties"] = std::move(properties); }
         if (!textures.empty()) { out["textures"] = std::move(textures); }
         if (!texture_guids.empty()) { out["texture_guids"] = std::move(texture_guids); }

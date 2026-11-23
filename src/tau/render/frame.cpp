@@ -13,8 +13,10 @@
 #include "tau/os.h"
 #include "tau/profiling.h"
 #include "tau/render/geometry.h"
+#include "tau/render/materials.h"
 #include "tau/render/overlay.h"
 #include "tau/render/post.h"
+#include "tau/render/scene.h"
 #include "tau/render/settings.h"
 #include "tau/rhi/bindless.h"
 #include "tau/rhi/context.h"
@@ -29,6 +31,7 @@
 #include "tau/systems/camera.h"
 #include "tau/systems/transform.h"
 #include "tau/time.h"
+#include "tau/world.h"
 
 #include <algorithm>
 #include <cmath>
@@ -357,6 +360,9 @@ namespace tau::renderer::frame
         };
         vkUpdateDescriptorSets(ctx.device, 1, &write_desc, 0, nullptr);
 
+        // before any mesh or material loads: they register their parts and rows
+        geometry::init();
+        materials::init();
         post::init();
 
         g_fallbacks.default_tex = assets::pin(assets::load<texture_t>("engine://assets/textures/default_white.png"));
@@ -366,7 +372,6 @@ namespace tau::renderer::frame
         g_fallbacks.default_material = assets::pin(assets::load<material_t>(DEFAULT_MATERIAL_PATH));
 
         overlay::init();
-        geometry::init();
     }
 
     void reset_assets()
@@ -382,6 +387,7 @@ namespace tau::renderer::frame
     void shutdown()
     {
         geometry::shutdown();
+        materials::shutdown();
         overlay::shutdown();
         graph::destroy_cache(g_cache);
         g_cache = nullptr;
@@ -425,10 +431,13 @@ namespace tau::renderer::frame
             graph::use(g, pass, t.scene_depth, graph::access_e::DEPTH_WRITE, graph::load_e::CLEAR);
         }
 
-        void record_graph(VkCommandBuffer cmd, ecs::registry_t& reg, const inputs_t& in)
+        void record_graph(VkCommandBuffer cmd, world_t& world, const inputs_t& in)
         {
             graph::graph_t& g = g_graph;
             graph::begin(g, g_cache, ctx.cur_frame);
+            ecs::registry_t& reg = world.registry;
+            // the world's tables before any pass reads them
+            if (world.render_scene) { scene::build(*world.render_scene, g); }
 
             targets_t t;
             t.primary_view_hash = in.post_view_hash;
@@ -463,7 +472,7 @@ namespace tau::renderer::frame
             {
                 g_producers[i].fn(g, t, reg);
             }
-            post::build(g, t, reg, in.post_view_hash, in.post_view_pos, in.post_enabled);
+            post::build(g, t, world.render_scene, in.post_view_hash, in.post_view_pos, in.post_enabled);
             for (; i < g_producers.size(); i++) { g_producers[i].fn(g, t, reg); }
 
             if (!graph::compile(g))
@@ -480,7 +489,7 @@ namespace tau::renderer::frame
         }
     } // namespace
 
-    void render(ecs::registry_t& reg)
+    void render(world_t& world)
     {
         ZoneScoped;
 
@@ -568,22 +577,20 @@ namespace tau::renderer::frame
         }
         if (!has_primary)
         {
-            ecs::entity_t active_cam = camera_system::get_active_camera(reg);
-            if (active_cam != ecs::NULL_ENTITY)
+            const scene_camera_t* cam = world.render_scene ? &world.render_scene->camera : nullptr;
+            if (cam && cam->valid)
             {
-                camera_t& cam = reg.get<camera_t>(active_cam);
-
                 render_view_t v{};
                 v.name_hash = "PrimaryView"_h;
-                v.view = cam.view;
-                v.projection = cam.projection;
-                v.view_proj = cam.view_proj;
-                v.position = transform_system::get_world_position(reg, active_cam);
+                v.view = cam->view;
+                v.projection = cam->projection;
+                v.view_proj = cam->view_proj;
+                v.position = cam->position;
                 v.color_target_hash = "SceneColor"_h;
                 v.depth_target_hash = "SceneDepth"_h;
                 v.extent = g_render_extent;
-                v.z_near = cam.near_plane;
-                v.z_far = cam.far_plane;
+                v.z_near = cam->near_plane;
+                v.z_far = cam->far_plane;
                 frame_views.push_back(v);
             }
         }
@@ -641,7 +648,7 @@ namespace tau::renderer::frame
         inputs.to_swapchain = output_to_swapchain;
         inputs.output_hash = final_output.target_hash;
         inputs.output_extent = g_render_extent;
-        record_graph(cmd, reg, inputs);
+        record_graph(cmd, world, inputs);
 
         gpu_timers::end_frame(cmd);
         vkEndCommandBuffer(cmd);
@@ -703,27 +710,6 @@ namespace tau::renderer::frame
         v.z_near = (z_near > 0.0f) ? z_near : projection[3][2];
         v.z_far = z_far;
         submitted_views.push_back(v);
-    }
-
-    bool get_primary_camera_position(ecs::registry_t& reg, vec3& out_pos)
-    {
-        for (const render_view_t& v : submitted_views)
-        {
-            if (v.name_hash == "PrimaryView"_h)
-            {
-                out_pos = v.position;
-                return true;
-            }
-        }
-
-        ecs::entity_t cam_e = camera_system::get_active_camera(reg);
-        if (cam_e != ecs::NULL_ENTITY)
-        {
-            out_pos = transform_system::get_world_position(reg, cam_e);
-            return true;
-        }
-
-        return false;
     }
 
     bool bind_view_descriptors(VkCommandBuffer cmd, VkPipelineLayout layout, u32_t view_name_hash)

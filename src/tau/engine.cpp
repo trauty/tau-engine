@@ -9,6 +9,7 @@
 #include "tau/profiling.h"
 #include "tau/reflection.h"
 #include "tau/render/frame.h"
+#include "tau/render/scene.h"
 #include "tau/render/settings.h"
 #include "tau/rhi/context.h"
 #include "tau/rhi/renderdoc.h"
@@ -202,7 +203,7 @@ namespace tau::engine
             tau::time::fixed_alpha = accumulator / fixed_timestep;
             active_world->update();
 
-            tau::renderer::frame::render(active_world->registry);
+            tau::renderer::frame::render(*active_world);
 
             if (user_post_render_cb) { user_post_render_cb(); }
 
@@ -236,11 +237,13 @@ namespace tau::engine
 
     std::string get_game_name() { return game_name; }
 
-    world_t& reset_world()
+    world_t& reset_world(bool keep_render_scene)
     {
+        renderer::render_scene_t* kept = keep_render_scene ? renderer::scene::detach(*active_world) : nullptr;
         // the old one goes first, two live worlds would both hold assets
         active_world.reset();
         active_world = std::make_unique<world_t>();
+        if (kept) { renderer::scene::attach(*active_world, kept); }
         return *active_world;
     }
 

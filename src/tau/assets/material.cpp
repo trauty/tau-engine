@@ -4,6 +4,7 @@
 #include "tau/assets/material_format.h"
 #include "tau/assets/shader.h"
 #include "tau/log.h"
+#include "tau/render/materials.h"
 #include "tau/rhi/context.h"
 #include "tau/rhi/material_heap.h"
 
@@ -239,6 +240,10 @@ namespace tau
         }
 
         material_t mat(shader);
+        mat.alpha_mode = header->alpha_mode <= static_cast<u32_t>(material_alpha_e::BLEND)
+                             ? static_cast<material_alpha_e>(header->alpha_mode)
+                             : material_alpha_e::OPAQUE;
+        mat.alpha_cutoff = header->alpha_cutoff;
 
         for (u32_t i = 0; i < header->texture_count; i++)
         {
@@ -304,11 +309,14 @@ namespace tau
             offset += prop->data_size;
         }
 
+        mat.row = renderer::materials::add(mat);
         return mat;
     }
 
     void asset_loader_t<material_t>::unload(material_t& mat)
     {
+        renderer::materials::remove(mat.row);
+        mat.row = ~0u;
         mat.release_heap();
         mat.textures.clear();
     }

@@ -62,6 +62,7 @@ namespace tau::editor::prefab_stage
 
         void load_entities(world_t& world, const nlohmann::json& data)
         {
+            world.announce(content_e::LOAD);
             serialization::clear_scene(world);
 
             // nested prefabs come in as instances, under the guids this prefab gave them
@@ -180,6 +181,7 @@ namespace tau::editor::prefab_stage
             }
         }
 
+        world.announce(content_e::LOAD);
         serialization::clear_scene(world);
         serialization::deserialize_scene(world, g.scene);
 

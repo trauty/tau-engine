@@ -20,12 +20,26 @@ namespace tau
 {
     constexpr u32_t NULL_SHADER_MODULE = UINT_MAX;
 
+    // how coverage comes from base colour alpha; "opaque" / "mask" / "blend" in .mat files
+    enum class material_alpha_e : u8_t
+    {
+        OPAQUE,
+        MASK,
+        BLEND,
+    };
+
     struct TAU_ENGINE_API material_t
     {
         static constexpr std::string_view type_key = "material";
 
         asset_t<shader_t> shader;
         std::vector<u8> data;
+
+        material_alpha_e alpha_mode = material_alpha_e::OPAQUE;
+        // mask: texels below it are cut
+        f32 alpha_cutoff = 0.5f;
+        // its row in the renderer's material table, ~0u: none yet
+        u32_t row = ~0u;
 
         std::vector<u32_t> authored_properties;
 

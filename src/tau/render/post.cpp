@@ -3,20 +3,16 @@
 #include "tau/asset.h"
 #include "tau/assets/material.h"
 #include "tau/assets/shader.h"
-#include "tau/components/camera.h"
-#include "tau/components/profile_volume.h"
-#include "tau/components/transform.h"
 #include "tau/ecs.h"
 #include "tau/hash.h"
 #include "tau/log.h"
+#include "tau/render/scene.h"
 #include "tau/render/view_profile.h"
 #include "tau/rhi/bindless.h"
 #include "tau/rhi/context.h"
 #include "tau/rhi/gpu_structs.h"
 #include "tau/rhi/material_heap.h"
 #include "tau/rhi/renderer_constants.h"
-#include "tau/systems/camera.h"
-#include "tau/systems/transform.h"
 
 #include <algorithm>
 #include <cmath>
@@ -51,7 +47,7 @@ namespace tau::renderer::post
         std::vector<const material_t*> bound_materials;
         std::vector<const volume_sample_t*> influences;
 
-        f32 volume_influence(const profile_volume_t& volume, const vec3& center_pos, const vec3& point)
+        f32 volume_influence(const scene_volume_t& volume, const vec3& center_pos, const vec3& point)
         {
             if (volume.is_global) { return 1.0f; }
 
@@ -99,16 +95,14 @@ namespace tau::renderer::post
             }
         }
 
-        void gather_post_volumes(ecs::registry_t& reg, const vec3& view_pos, std::vector<volume_sample_t>& samples)
+        void gather_post_volumes(const render_scene_t& scene, const vec3& view_pos,
+                                 std::vector<volume_sample_t>& samples)
         {
             samples.clear();
 
-            auto view = reg.view<profile_volume_t, transform_t>();
-            for (const ecs::entity_t entity : view)
+            for (const scene_volume_t& volume : scene.volumes)
             {
-                const profile_volume_t& volume = view.get<profile_volume_t>(entity);
-                const vec3 center = volume.is_global ? vec3{} : transform_system::get_world_position(reg, entity);
-                const f32 w = volume_influence(volume, center, view_pos) * volume.weight;
+                const f32 w = volume_influence(volume, volume.position, view_pos) * volume.weight;
                 if (w <= 0.0f) { continue; }
 
                 for (const asset_t<material_t> handle : volume.effect_overrides)
@@ -265,21 +259,16 @@ namespace tau::renderer::post
         g_resolved.clear();
     }
 
-    void build(graph::graph_t& g, const frame::targets_t& t, ecs::registry_t& reg, u32_t view_hash,
+    void build(graph::graph_t& g, const frame::targets_t& t, const render_scene_t* scene, u32_t view_hash,
                const vec3& view_pos, bool enabled)
     {
         // post off (the editor's toggle): the default profile, no effects, no volumes
         static const view_profile_t default_profile;
-        const camera_t* camera = nullptr;
-        if (enabled)
-        {
-            const ecs::entity_t cam = camera_system::get_active_camera(reg);
-            if (cam != ecs::NULL_ENTITY) { camera = reg.try_get<camera_t>(cam); }
-        }
+        const scene_camera_t* camera = enabled && scene && scene->camera.valid ? &scene->camera : nullptr;
         const view_profile_t& profile = camera ? camera->profile : default_profile;
 
         post_volumes.clear();
-        if (enabled) { gather_post_volumes(reg, view_pos, post_volumes); }
+        if (enabled && scene) { gather_post_volumes(*scene, view_pos, post_volumes); }
 
         // a handful of pointers: a flat scan
         bound_materials.clear();

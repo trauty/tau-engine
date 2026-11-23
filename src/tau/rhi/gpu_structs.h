@@ -175,6 +175,49 @@ namespace tau::gpu
         float4 bounds; // xyz local centre, w radius
     };
 
+    // a mesh part of an entity, indexed by instance slot (the TLAS's custom index)
+    struct Instance
+    {
+        float3x4 world;      // object -> world, rows
+        float3x4 normal;     // inverse transpose of world, rows
+        float3x4 prev_world; // last frame's world (motion vectors)
+        uint part;           // mesh part slot
+        uint material;       // material row
+        uint flags;          // TAU_INSTANCE_*
+        uint prev_vertex_offset;
+    };
+
+    // a point / spot / area light, indexed by light slot; the sun is not one
+    struct Light
+    {
+        float3 position;
+        float range;
+        float3 color;     // colour x intensity (candela for point / spot, nits for area lights)
+        uint flags;       // TAU_LIGHT_*
+        float3 direction; // spot axis, rect normal (its emitting side), tube axis
+        float spot_scale; // spot: saturate(cos * scale + offset)^2; area lights: the emitting area (m^2)
+        float spot_offset;
+        float radius;
+        uint shadow_tile; // TAU_LIGHT_SHADOW_NONE
+        float shadow_fade;
+    };
+
+    // an area light's extent, beside its Light at the same slot
+    struct LightShape
+    {
+        float3 axis;       // rect: half the width along an edge; tube: half the length
+        float half_height; // rect: half the height; tube: its radius
+    };
+
+    // a material asset's row (Part 4 extends it)
+    struct MaterialRow
+    {
+        uint flags; // TAU_MATERIAL_*
+        float alpha_cutoff;
+        uint _pad0;
+        uint _pad1;
+    };
+
 #define TAU_GPU_STRUCT_SIZES(X)                                                                                        \
     X(PushConstants, 24)                                                                                               \
     X(ObjectData, 160)                                                                                                 \
@@ -187,7 +230,11 @@ namespace tau::gpu
     X(OverlayItem, 112)                                                                                                \
     X(OverlayLine, 48)                                                                                                 \
     X(MeshLod, 16)                                                                                                     \
-    X(MeshPart, 192)
+    X(MeshPart, 192)                                                                                                   \
+    X(Instance, 160)                                                                                                   \
+    X(Light, 64)                                                                                                       \
+    X(LightShape, 16)                                                                                                  \
+    X(MaterialRow, 16)
 
 #ifdef __cplusplus
     #define TAU_GPU_SIZE_CHECK(T, n)                                                                                   \

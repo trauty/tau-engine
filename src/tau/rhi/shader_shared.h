@@ -32,6 +32,24 @@
     X(SHADOW_TERM, 8, "ShadowTerm")                                                                                    \
     X(WORLD_POS, 9, "WorldPos")
 
+// Instance.flags
+#define TAU_INSTANCE_MOVING 1u   // moved, added or re-materialed lately: no history on it (two frames)
+#define TAU_INSTANCE_REMOVED 2u  // the slot holds no live instance: stored hits that name it are stale
+#define TAU_INSTANCE_DEFORMED 4u // skinned: the previous pose sits at vertex + prev_vertex_offset
+#define TAU_INSTANCE_DYNAMIC 8u  // a mover or character
+#define TAU_INSTANCE_HIDDEN 16u  // its mesh renderer is inactive
+#define TAU_INSTANCE_NO_SHADOW 32u
+
+// Light.flags
+#define TAU_LIGHT_SPOT 0x100u
+#define TAU_LIGHT_NO_SHADOW 0x200u
+#define TAU_LIGHT_RECT 0x400u
+#define TAU_LIGHT_TUBE 0x800u
+#define TAU_LIGHT_SHADOW_NONE 0xFFFFFFFFu
+
+// MaterialRow.flags: the low two bits are the alpha mode (0 opaque, 1 mask, 2 blend)
+#define TAU_MATERIAL_ALPHA_MASK 3u
+
 // render target format aliases accepted by [RenderTarget("...")], the cooker expands this into its alias lookup
 #define TAU_RENDER_TARGET_FORMATS(X)                                                                                   \
     X(Swapchain, VK_FORMAT_UNDEFINED)                                                                                  \

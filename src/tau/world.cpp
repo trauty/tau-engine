@@ -6,6 +6,7 @@
 #include "tau/physics/physics_internal.h"
 #include "tau/profiling.h"
 #include "tau/reflection.h"
+#include "tau/render/scene.h"
 #include "tau/serialization.h"
 #include "tau/systems/camera.h"
 #include "tau/systems/guid.h"
@@ -46,6 +47,7 @@ namespace tau
         if (is_simulating) { end_play(); }
 
         physics::detail::destroy(*this);
+        renderer::scene::destroy(*this);
 
         registry.clear();
         registry.ctx().clear();
@@ -80,6 +82,12 @@ namespace tau
 
         transform_system::update(registry);
         camera_system::update(registry);
+        renderer::scene::sync(*this);
+    }
+
+    void world_t::announce(content_e content)
+    {
+        if (content == content_e::LOAD || pending_content == content_e::NONE) { pending_content = content; }
     }
 
     void world_t::fixed_update()

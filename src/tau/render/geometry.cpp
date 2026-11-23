@@ -4,10 +4,10 @@
 #include "tau/log.h"
 #include "tau/profiling.h"
 #include "tau/render/frame.h"
+#include "tau/render/table.h"
 #include "tau/rhi/context.h"
 #include "tau/rhi/deletion.h"
 #include "tau/rhi/device.h"
-#include "tau/rhi/frame_upload.h"
 
 #include <algorithm>
 #include <atomic>
@@ -59,37 +59,13 @@ namespace tau::renderer::geometry
             std::vector<queued_t> built;
         };
 
-        struct range_t
-        {
-            u32_t first = 0;
-            u32_t count = 0;
-        };
-
-        struct copy_t
-        {
-            VkBuffer src = VK_NULL_HANDLE;
-            VkBufferCopy region{};
-        };
-
         struct state_t
         {
+            // the BLAS side; the table has its own lock
             std::mutex mutex;
+            table::table_t parts;
 
-            // CPU mirror, one record per slot; capacity grows freely, the GPU table follows at a frame
-            std::vector<gpu::MeshPart> records;
-            // sorted by first, neighbours merged
-            std::vector<range_t> free;
-            // slots written since the last frame
-            std::vector<u32_t> dirty;
-            u32_t used = 0;
-
-            VkBuffer table = VK_NULL_HANDLE;
-            VmaAllocation allocation = VK_NULL_HANDLE;
-            VkDeviceAddress address = 0;
-            u32_t table_slots = 0;
-            u32_t growths = 0;
-
-            // per slot, beside records; ray-query devices only
+            // per part slot; ray-query devices only
             std::vector<blas_t> blas;
             std::vector<queued_t> queue;
             frame_queries_t queries[MAX_FRAMES_IN_FLIGHT];
@@ -109,61 +85,11 @@ namespace tau::renderer::geometry
             std::vector<VkAccelerationStructureKHR> build_handles;
             std::vector<VkCopyAccelerationStructureInfoKHR> compactions;
             u32_t query_count = 0;
-
-            // this frame's work, read by the pass recording; a growth's copy comes first
-            std::vector<copy_t> copies;
-            bool grew = false;
-            graph::buffer_h handle;
         };
 
         state_t g;
         std::atomic<i64> g_mesh_bytes = 0;
         std::atomic<i32> g_meshes = 0;
-
-        // locked
-        u32_t alloc_range(u32_t count)
-        {
-            for (std::size_t i = 0; i < g.free.size(); i++)
-            {
-                range_t& r = g.free[i];
-                if (r.count < count) { continue; }
-                const u32_t first = r.first;
-                r.first += count;
-                r.count -= count;
-                if (r.count == 0) { g.free.erase(g.free.begin() + static_cast<std::ptrdiff_t>(i)); }
-                return first;
-            }
-
-            // none fits: the CPU mirror grows at its end, merging a free tail
-            u32_t first = static_cast<u32_t>(g.records.size());
-            if (!g.free.empty() && g.free.back().first + g.free.back().count == first)
-            {
-                first = g.free.back().first;
-                g.free.pop_back();
-            }
-            g.records.resize(first + count);
-            g.blas.resize(first + count);
-            return first;
-        }
-
-        // locked
-        void free_range(u32_t first, u32_t count)
-        {
-            const auto at = std::lower_bound(g.free.begin(), g.free.end(), first,
-                                             [](const range_t& r, u32_t f) { return r.first < f; });
-            const auto it = g.free.insert(at, {first, count});
-            const std::size_t i = static_cast<std::size_t>(it - g.free.begin());
-            if (i + 1 < g.free.size() && g.free[i].first + g.free[i].count == g.free[i + 1].first)
-            {
-                g.free[i].count += g.free[i + 1].count;
-                g.free.erase(g.free.begin() + static_cast<std::ptrdiff_t>(i) + 1);
-            }
-            if (i > 0 && g.free[i - 1].first + g.free[i - 1].count == g.free[i].first)
-            {
-                g.free[i - 1].count += g.free[i].count;
-                g.free.erase(g.free.begin() + static_cast<std::ptrdiff_t>(i));
-            }
-        }
 
         void destroy_blas(blas_t& b)
         {
@@ -179,16 +105,14 @@ namespace tau::renderer::geometry
             b.state = blas_state_e::NONE;
         }
 
-        // after the frames in flight: nothing reads them any more
-        void release_slots(u32_t first, u32_t count)
+        // the part table's hook, after the frames in flight: nothing reads these any more
+        void release_blas(u32_t first, u32_t count)
         {
             std::scoped_lock lock(g.mutex);
             for (u32_t slot = first; slot < first + count && slot < g.blas.size(); slot++)
             {
                 destroy_blas(g.blas[slot]);
             }
-            free_range(first, count);
-            g.used -= count;
         }
 
         // an acceleration structure in its own buffer
@@ -223,21 +147,6 @@ namespace tau::renderer::geometry
 
         void retire_blas(const blas_t& b)
         { deletion::retire(deletion::acceleration_structure(b.as, b.buffer, b.allocation)); }
-
-        VkBuffer create_table(u32_t slots, VmaAllocation& allocation)
-        {
-            const VkBufferCreateInfo info = {
-                .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
-                .size = VkDeviceSize(slots) * sizeof(gpu::MeshPart),
-                .usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT |
-                         VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
-            };
-            const VmaAllocationCreateInfo alloc = {.usage = VMA_MEMORY_USAGE_AUTO};
-            VkBuffer buffer = VK_NULL_HANDLE;
-            VK_CHECK(vmaCreateBuffer(ctx.allocator, &info, &alloc, &buffer, &allocation, nullptr));
-            device::name(buffer, VK_OBJECT_TYPE_BUFFER, "Mesh parts");
-            return buffer;
-        }
 
         VkDeviceSize align_up(VkDeviceSize v, VkDeviceSize a) { return (v + a - 1) / a * a; }
 
@@ -319,7 +228,8 @@ namespace tau::renderer::geometry
 
             for (std::size_t k = 0; k < n; k++)
             {
-                const gpu::MeshPart& part = g.records[taken[k].slot];
+                gpu::MeshPart part;
+                table::read(g.parts, 0, taken[k].slot, &part);
                 blas_t& b = g.blas[taken[k].slot];
                 const u32_t primitives = part.lods[0].index_count / 3;
 
@@ -457,120 +367,35 @@ namespace tau::renderer::geometry
             memory_barrier(rc.cmd, BUILD, AS_WRITE, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, AS_READ);
         }
 
-        void record(const graph::record_ctx_t& rc, const void*)
-        {
-            for (std::size_t i = 0; i < g.copies.size(); i++)
-            {
-                vkCmdCopyBuffer(rc.cmd, g.copies[i].src, g.table, 1, &g.copies[i].region);
-                // changed records overwrite what the growth copied
-                if (i == 0 && g.grew && g.copies.size() > 1)
-                {
-                    const VkMemoryBarrier2 barrier = {
-                        .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER_2,
-                        .srcStageMask = VK_PIPELINE_STAGE_2_COPY_BIT,
-                        .srcAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT,
-                        .dstStageMask = VK_PIPELINE_STAGE_2_COPY_BIT,
-                        .dstAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT,
-                    };
-                    const VkDependencyInfo dependency = {
-                        .sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO,
-                        .memoryBarrierCount = 1,
-                        .pMemoryBarriers = &barrier,
-                    };
-                    vkCmdPipelineBarrier2(rc.cmd, &dependency);
-                }
-            }
-        }
-
-        // the frame's first producer: grows the table, copies what changed since the last frame
+        // the frame's first producer: the part table, then the BLAS work
         void build(graph::graph_t& graph, const frame::targets_t&, ecs::registry_t&)
         {
-            ZoneScopedN("Mesh part table");
+            ZoneScopedN("Mesh parts");
+            table::build(g.parts, graph);
+
             std::scoped_lock lock(g.mutex);
-            g.copies.clear();
-            g.grew = false;
-            VkBuffer old_table = VK_NULL_HANDLE;
-            VkDeviceSize old_size = 0;
-
-            const u32_t needed = static_cast<u32_t>(g.records.size());
-            if (needed > g.table_slots)
-            {
-                // a bigger table, the old rows copied on this queue, the old buffer gone after the frames in flight
-                const u32_t slots = std::max(needed, g.table_slots + g.table_slots / 2);
-                VmaAllocation allocation = VK_NULL_HANDLE;
-                const VkBuffer table = create_table(slots, allocation);
-                if (g.table != VK_NULL_HANDLE)
-                {
-                    old_table = g.table;
-                    old_size = VkDeviceSize(g.table_slots) * sizeof(gpu::MeshPart);
-                    g.copies.push_back({
-                        g.table, {0, 0, old_size}
-                    });
-                    deletion::retire(deletion::buffer(g.table, g.allocation));
-                    g.grew = true;
-                }
-                TAU_LOG_INFO("GEOMETRY", "Mesh part table grew from {} to {} slots", g.table_slots, slots);
-                g.table = table;
-                g.allocation = allocation;
-                g.address = get_buffer_address(table);
-                g.table_slots = slots;
-                g.growths++;
-            }
-
-            // dirty slots in runs, each run one copy from this frame's upload memory
-            std::sort(g.dirty.begin(), g.dirty.end());
-            g.dirty.erase(std::unique(g.dirty.begin(), g.dirty.end()), g.dirty.end());
-            for (std::size_t i = 0; i < g.dirty.size();)
-            {
-                std::size_t end = i + 1;
-                while (end < g.dirty.size() && g.dirty[end] == g.dirty[end - 1] + 1) { end++; }
-                const u32_t first = g.dirty[i];
-                const u32_t count = static_cast<u32_t>(end - i);
-                const frame_upload_t src =
-                    upload_frame_buffer(&g.records[first], VkDeviceSize(count) * sizeof(gpu::MeshPart));
-                g.copies.push_back({
-                    src.buffer,
-                    {src.offset, VkDeviceSize(first) * sizeof(gpu::MeshPart),
-                             VkDeviceSize(count) * sizeof(gpu::MeshPart)}
-                });
-                i = end;
-            }
-            g.dirty.clear();
-
             g.compactions.clear();
             g.query_count = 0;
-            if (ctx.caps.ray_query)
-            {
-                collect_compactions();
-                queue_builds();
-                if (!g.compactions.empty() || g.query_count > 0)
-                {
-                    graph::add_pass(graph, "BlasBuild", &record_blas, nullptr, 0, graph::PASS_SIDE_EFFECT);
-                }
-            }
+            if (!ctx.caps.ray_query) { return; }
 
-            g.handle = graph::import_buffer(graph, "MeshParts", g.table,
-                                            VkDeviceSize(g.table_slots) * sizeof(gpu::MeshPart), g.address);
-            if (!g.copies.empty())
+            collect_compactions();
+            queue_builds();
+            if (!g.compactions.empty() || g.query_count > 0)
             {
-                const graph::pass_h pass =
-                    graph::add_pass(graph, "MeshPartUpload", &record, nullptr, 0, graph::PASS_SIDE_EFFECT);
-                graph::use(graph, pass, g.handle, graph::access_e::TRANSFER_DST);
-                if (old_table != VK_NULL_HANDLE)
-                {
-                    graph::use(graph, pass, graph::import_buffer(graph, "MeshPartsOld", old_table, old_size),
-                               graph::access_e::TRANSFER_SRC);
-                }
+                graph::add_pass(graph, "BlasBuild", &record_blas, nullptr, 0, graph::PASS_SIDE_EFFECT);
             }
         }
     } // namespace
 
     void init()
     {
+        table::create(g.parts, "Mesh parts",
+                      {
+                          {"MeshParts", sizeof(gpu::MeshPart)}
+        },
+                      INITIAL_SLOTS);
+        g.parts.on_free = &release_blas;
         std::scoped_lock lock(g.mutex);
-        g.table = create_table(INITIAL_SLOTS, g.allocation);
-        g.address = get_buffer_address(g.table);
-        g.table_slots = INITIAL_SLOTS;
         if (ctx.caps.ray_query)
         {
             VkPhysicalDeviceAccelerationStructurePropertiesKHR as_props = {
@@ -585,11 +410,8 @@ namespace tau::renderer::geometry
 
     void shutdown()
     {
+        table::destroy(g.parts);
         std::scoped_lock lock(g.mutex);
-        if (g.table != VK_NULL_HANDLE) { vmaDestroyBuffer(ctx.allocator, g.table, g.allocation); }
-        g.table = VK_NULL_HANDLE;
-        g.allocation = VK_NULL_HANDLE;
-        g.table_slots = 0;
         for (blas_t& b : g.blas) { destroy_blas(b); }
         g.blas.clear();
         g.queue.clear();
@@ -603,25 +425,20 @@ namespace tau::renderer::geometry
         g.scratch_size = 0;
         g.built_bytes = 0;
         g.compacted_bytes = 0;
-        g.records.clear();
-        g.free.clear();
-        g.dirty.clear();
-        g.copies.clear();
-        g.used = 0;
     }
 
     u32_t add_parts(std::span<const gpu::MeshPart> parts)
     {
         if (parts.empty()) { return NO_SLOT; }
 
-        std::scoped_lock lock(g.mutex);
         const u32_t count = static_cast<u32_t>(parts.size());
-        const u32_t first = alloc_range(count);
+        const u32_t first = table::alloc(g.parts, count);
+        for (u32_t i = 0; i < count; i++) { table::write(g.parts, 0, first + i, &parts[i]); }
+
+        std::scoped_lock lock(g.mutex);
+        if (g.blas.size() < first + count) { g.blas.resize(first + count); }
         for (u32_t i = 0; i < count; i++)
         {
-            g.records[first + i] = parts[i];
-            g.dirty.push_back(first + i);
-
             blas_t& b = g.blas[first + i];
             b.generation++;
             b.triangles = parts[i].lods[0].index_count / 3;
@@ -631,7 +448,6 @@ namespace tau::renderer::geometry
                 g.queue.push_back({first + i, b.generation});
             }
         }
-        g.used += count;
         return first;
     }
 
@@ -646,7 +462,7 @@ namespace tau::renderer::geometry
                 g.blas[slot].generation++;
             }
         }
-        deletion::retire(deletion::callback(&release_slots, first, count));
+        table::release(g.parts, first, count);
     }
 
     void track_mesh(i64 bytes, i32 meshes)
@@ -655,7 +471,7 @@ namespace tau::renderer::geometry
         g_meshes.fetch_add(meshes, std::memory_order_relaxed);
     }
 
-    graph::buffer_h parts(const graph::graph_t&) { return g.handle; }
+    graph::buffer_h parts(const graph::graph_t&) { return table::buffer(g.parts, 0); }
 
     u32_t blas_queued()
     {
@@ -667,14 +483,23 @@ namespace tau::renderer::geometry
 
     stats_t stats()
     {
+        u32_t used = 0;
+        u32_t capacity = 0;
+        u32_t growths = 0;
+        {
+            std::scoped_lock lock(g.parts.mutex);
+            used = g.parts.used;
+            capacity = g.parts.gpu_slots;
+            growths = g.parts.growths;
+        }
         std::scoped_lock lock(g.mutex);
         return {
             .meshes = static_cast<u32_t>(g_meshes.load(std::memory_order_relaxed)),
             .mesh_bytes = static_cast<u64_t>(g_mesh_bytes.load(std::memory_order_relaxed)),
-            .parts = g.used,
-            .part_capacity = g.table_slots,
-            .table_bytes = u64_t(g.table_slots) * sizeof(gpu::MeshPart),
-            .table_growths = g.growths,
+            .parts = used,
+            .part_capacity = capacity,
+            .table_bytes = u64_t(capacity) * sizeof(gpu::MeshPart),
+            .table_growths = growths,
             .blas_queued = static_cast<u32_t>(std::count_if(g.blas.begin(), g.blas.end(), [](const blas_t& b)
                                                             { return b.state == blas_state_e::QUEUED; })),
             .blas_built = static_cast<u32_t>(std::count_if(g.blas.begin(), g.blas.end(), [](const blas_t& b)

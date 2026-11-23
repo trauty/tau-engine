@@ -523,6 +523,11 @@ namespace tau::cooker::model
                     {"albedo_tex", assets::guid_text(albedo_guid)}
                 };
             }
+            if (m.alpha_mode != alpha_mode_e::OPAQUE)
+            {
+                out["alpha_mode"] = m.alpha_mode == alpha_mode_e::MASK ? "mask" : "blend";
+                out["alpha_cutoff"] = m.alpha_cutoff;
+            }
             return out;
         }
     } // namespace

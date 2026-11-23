@@ -1,6 +1,7 @@
 #include "material_cooker.h"
 
 #include "tau/asset.h"
+#include "tau/assets/material.h"
 #include "tau/assets/material_format.h"
 #include "tau/hash.h"
 #include "tau/log.h"
@@ -33,6 +34,16 @@ namespace tau::cooker::material
 
         return write_material(mat_json, output_path, input_path);
     }
+
+    namespace
+    {
+        u32_t alpha_mode_of(const std::string& name)
+        {
+            if (name == "mask") { return static_cast<u32_t>(material_alpha_e::MASK); }
+            if (name == "blend") { return static_cast<u32_t>(material_alpha_e::BLEND); }
+            return static_cast<u32_t>(material_alpha_e::OPAQUE);
+        }
+    } // namespace
 
     bool write_material(const nlohmann::json& mat_json, const std::string& output_path, const std::string& owner)
     {
@@ -122,6 +133,8 @@ namespace tau::cooker::material
             .texture_count = static_cast<u32_t>(mat_json.contains("textures") ? mat_json["textures"].size() : 0),
             .sampler_count = static_cast<u32_t>(mat_json.contains("samplers") ? mat_json["samplers"].size() : 0),
             .property_count = encoded_property_count,
+            .alpha_mode = alpha_mode_of(mat_json.value("alpha_mode", std::string("opaque"))),
+            .alpha_cutoff = mat_json.value("alpha_cutoff", 0.5f),
         };
 
         out.write(reinterpret_cast<const char*>(&header), sizeof(material_header_t));

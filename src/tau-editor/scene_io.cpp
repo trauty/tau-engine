@@ -159,6 +159,7 @@ namespace tau::editor::scene_io
             return false;
         }
 
+        world.announce(content_e::LOAD);
         serialization::clear_scene(world);
         serialization::deserialize_scene(world, scene_json);
         assets::collect();
@@ -173,6 +174,7 @@ namespace tau::editor::scene_io
 
     void clear(world_t& world, editor_context_t& ctx)
     {
+        world.announce(content_e::LOAD);
         serialization::clear_scene(world);
         assets::collect();
 

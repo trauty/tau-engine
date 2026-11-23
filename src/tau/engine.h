@@ -51,7 +51,8 @@ namespace tau::engine
     TAU_ENGINE_API const char* version();
 
     // ends Play in the old world and destroys it, so its game library must still be loaded
-    TAU_ENGINE_API world_t& reset_world();
+    // keep_render_scene: a hot reload, the fresh world takes the render scene over (slots kept, diffed by guid)
+    TAU_ENGINE_API world_t& reset_world(bool keep_render_scene = false);
     TAU_ENGINE_API world_t& get_active_world();
 
     TAU_ENGINE_API void set_event_callback(event_callback_t cb);

@@ -13,6 +13,7 @@ namespace tau
     struct texture_t;
     struct mesh_t;
     struct material_t;
+    struct world_t;
 } // namespace tau
 
 // the frame: views, the frame loop, the per view globals, then the graph v2 part (post and every pass producer)
@@ -57,7 +58,8 @@ namespace tau::renderer::frame
     // waits for the frame slot, acquires the swapchain image (vsync wait under FIFO)
     // called before input so the frame shows post-wait input
     void begin();
-    void render(ecs::registry_t& reg);
+    // the world's render scene; producers still get its registry (editor drawing)
+    void render(world_t& world);
     void on_window_resized();
 
     // the frame's output size; logical: as the window sees it
@@ -75,9 +77,6 @@ namespace tau::renderer::frame
                                           f32 z_far = 0.0f);
     TAU_ENGINE_API void set_view_debug_view(u32_t view_name_hash, debug_view_e debug_view);
     TAU_ENGINE_API void set_view_post_processing(u32_t view_name_hash, bool enabled);
-
-    // the submitted primary view, else the active camera
-    TAU_ENGINE_API bool get_primary_camera_position(ecs::registry_t& reg, vec3& out_pos);
 
     // per view globals (set 1, dynamic offset) of this frame's view; false: no such view
     TAU_ENGINE_API bool bind_view_descriptors(VkCommandBuffer cmd, VkPipelineLayout layout, u32_t view_name_hash);
