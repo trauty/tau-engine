@@ -6,22 +6,21 @@
 #include "tau-editor/prefab_stage.h"
 #include "tau/asset.h"
 #include "tau/serialization.h"
+#include "tau/snapshot.h"
 #include "tau/systems/guid.h"
 #include "tau/world.h"
-
-#include "json/json.hpp"
 
 namespace tau::editor::play_mode
 {
     namespace
     {
-        nlohmann::json g_backup;
+        snapshot::snapshot_t g_backup;
 
         void start(world_t& world, editor_context_t& ctx)
         {
             events::emit(events::event_e::PLAY_STARTING, world, ctx);
 
-            g_backup = serialization::serialize_scene(world);
+            g_backup = snapshot::capture(world);
             world.begin_play();
             ctx.cur_mode = editor_mode_e::PLAY;
         }
@@ -33,8 +32,8 @@ namespace tau::editor::play_mode
             // the same content again: the renderer keeps its slots by guid
             world.announce(content_e::REPLACED);
             serialization::clear_scene(world);
-            serialization::deserialize_scene(world, g_backup);
-            g_backup = nullptr;
+            snapshot::restore(world, g_backup);
+            snapshot::release(g_backup);
             assets::collect();
 
             ctx.cur_mode = editor_mode_e::EDIT;
@@ -66,7 +65,7 @@ namespace tau::editor::play_mode
                    [](world_t&, editor_context_t& ctx)
                    {
                        ctx.cur_mode = editor_mode_e::EDIT;
-                       g_backup = nullptr;
+                       snapshot::release(g_backup);
                    });
     }
 } // namespace tau::editor::play_mode

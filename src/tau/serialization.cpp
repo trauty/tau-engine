@@ -42,9 +42,8 @@ namespace tau::serialization
         }
     } // namespace detail
 
-    namespace
+    namespace detail
     {
-        // parents before children, siblings in order
         std::vector<tau::ecs::entity_t> hierarchy_order(tau::ecs::registry_t& reg)
         {
             std::vector<tau::ecs::entity_t> roots;
@@ -89,7 +88,10 @@ namespace tau::serialization
 
             return order;
         }
+    } // namespace detail
 
+    namespace
+    {
         nlohmann::json encode_components(tau::world_t& world, tau::ecs::entity_t entity, const entity_refs_t& refs)
         {
             const std::unordered_map<u32_t, tau::reflection::type_t> by_pool = component_types_by_pool(world);

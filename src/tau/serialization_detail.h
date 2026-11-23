@@ -39,6 +39,8 @@ namespace tau::serialization::detail
     asset_guid_t ref_guid(const nlohmann::json& ref);
 
     std::unordered_map<u32_t, tau::reflection::type_t> component_types_by_pool(tau::world_t& world);
+    // parents before children, siblings in order, entities without a transform last
+    std::vector<tau::ecs::entity_t> hierarchy_order(tau::ecs::registry_t& reg);
 
     nlohmann::json encode_fields(tau::reflection::ctx_t& ctx, tau::reflection::type_t type,
                                  tau::reflection::any_t& instance, const entity_refs_t& refs);

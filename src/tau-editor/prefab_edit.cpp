@@ -6,6 +6,7 @@
 #include "tau-editor/asset_files.h"
 #include "tau-editor/commands.h"
 #include "tau-editor/editor_context.h"
+#include "tau-editor/events.h"
 #include "tau-editor/history.h"
 #include "tau-editor/prefab_stage.h"
 #include "tau/asset.h"
@@ -28,6 +29,7 @@
 #include <filesystem>
 #include <fstream>
 #include <json/json.hpp>
+#include <utility>
 #include <vector>
 
 namespace tau::editor::prefab_edit
@@ -35,6 +37,10 @@ namespace tau::editor::prefab_edit
     namespace
     {
         constexpr const char* TRANSFORM_KEY = "transform_t";
+
+        // prefab files changed during Play: the Edit world is restored on Stop, so they apply after it
+        bool g_playing = false;
+        std::vector<std::string> g_held;
 
         std::string name_of(const world_t& world, ecs::entity_t entity)
         {
@@ -398,6 +404,25 @@ namespace tau::editor::prefab_edit
     {
         history::reg_editable(get_type_id<prefab_t>(), &capture, &apply_data, &write);
 
+        events::on(events::event_e::PLAY_STARTING, [](world_t&, editor_context_t&) { g_playing = true; });
+        events::on(events::event_e::PLAY_STOPPED,
+                   [](world_t& world, editor_context_t&)
+                   {
+                       g_playing = false;
+                       for (const std::string& vfs : std::exchange(g_held, {}))
+                       {
+                           if (!reload(world, vfs)) { continue; }
+                           history::drop(history::asset_doc(vfs));
+                           TAU_LOG_INFO("PREFAB", "Reloaded {} (changed during Play)", vfs);
+                       }
+                   });
+        events::on(events::event_e::PROJECT_OPENED,
+                   [](world_t&, editor_context_t&)
+                   {
+                       g_playing = false;
+                       g_held.clear();
+                   });
+
         asset_editors::add({
             .type_id = get_type_id<prefab_t>(),
             .color = IM_COL32(90, 180, 230, 255),
@@ -670,6 +695,16 @@ namespace tau::editor::prefab_edit
 
     bool reload(world_t& world, const std::string& vfs_path)
     {
+        if (g_playing)
+        {
+            if (std::find(g_held.begin(), g_held.end(), vfs_path) == g_held.end())
+            {
+                g_held.push_back(vfs_path);
+                TAU_LOG_INFO("PREFAB", "{} changed during Play, it reloads when Play stops", vfs_path);
+            }
+            return false;
+        }
+
         const asset_t<prefab_t> handle{assets::find(vfs_path)};
         const prefab_t* prefab = assets::get(handle);
         if (!prefab) { return assets::reload(vfs_path); }
