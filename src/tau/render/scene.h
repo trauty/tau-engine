@@ -135,6 +135,16 @@ namespace tau::renderer
         // 0 until built, or without ray queries
         TAU_ENGINE_API VkDeviceAddress tlas_address(const render_scene_t& scene);
 
+        // the entity whose mesh renderer holds an instance slot, and which of its parts; NULL_ENTITY when none does
+        struct owner_t
+        {
+            ecs::entity_t entity = ecs::NULL_ENTITY;
+            u64_t guid = 0;
+            u32_t part = 0;
+        };
+        // a scan over the renderers: for clicks, not per frame
+        TAU_ENGINE_API owner_t instance_owner(const world_t& world, u32_t slot);
+
         struct stats_t
         {
             u32_t instances = 0;

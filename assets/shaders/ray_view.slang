@@ -79,6 +79,7 @@ void computeMain(uint3 tid: SV_DispatchThreadID)
     const RayHit hit = trace_primary(origin, dir);
     getStorageImage(p.hits)[tid.xy] = float4(hit.t, hit.normal);
     getStorageImageUint(p.masked)[tid.xy] = hit.masked ? 1u : 0u;
+    getStorageImageUint(p.instance)[tid.xy] = hit.instance;
 
     float3 c = float3(0.0f);
     if (hit.t >= 0.0f)

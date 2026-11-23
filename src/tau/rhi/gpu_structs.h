@@ -227,10 +227,11 @@ namespace tau::gpu
     // ray_view.slang's parameters, by address in PushConstants.object_buffer
     struct RayViewParams
     {
-        uint color;  // storage image the view draws into
-        uint hits;   // storage image: t, geometric normal facing the ray; t = -1 on a miss
-        uint masked; // storage image: 1 where the hit's material is alpha masked
-        uint view;   // TAU_DEBUG_VIEW_RAY_*
+        uint color;    // storage image the view draws into
+        uint hits;     // storage image: t, geometric normal facing the ray; t = -1 on a miss
+        uint masked;   // storage image: 1 where the hit's material is alpha masked
+        uint view;     // TAU_DEBUG_VIEW_RAY_*
+        uint instance; // storage image: the hit's instance slot, ~0 on a miss
     };
 
 #define TAU_GPU_STRUCT_SIZES(X)                                                                                        \
@@ -250,7 +251,7 @@ namespace tau::gpu
     X(Light, 64)                                                                                                       \
     X(LightShape, 16)                                                                                                  \
     X(MaterialRow, 16)                                                                                                 \
-    X(RayViewParams, 16)
+    X(RayViewParams, 20)
 
 #ifdef __cplusplus
     #define TAU_GPU_SIZE_CHECK(T, n)                                                                                   \

@@ -716,6 +716,20 @@ namespace tau::renderer::scene
     graph::buffer_h instances(const render_scene_t& s) { return table::buffer(s.instances, 0); }
     graph::buffer_h lights(const render_scene_t& s) { return table::buffer(s.lights, 0); }
 
+    owner_t instance_owner(const world_t& world, u32_t slot)
+    {
+        const render_scene_t* s = world.render_scene;
+        if (!s || slot == table::NO_SLOT) { return {}; }
+        for (const auto& [e, r] : s->renderers)
+        {
+            if (r.first != table::NO_SLOT && slot >= r.first && slot - r.first < r.count)
+            {
+                return {e, r.guid, slot - r.first};
+            }
+        }
+        return {};
+    }
+
     stats_t stats(const world_t& world)
     {
         const render_scene_t* s = world.render_scene;

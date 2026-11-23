@@ -106,6 +106,8 @@ namespace tau::renderer::frame
         // a ray debug view's rays: RGBA32F t + geometric normal (t = -1 on a miss), R32_UINT masked material hit
         graph::image_h ray_hits;
         graph::image_h ray_masked;
+        // R32_UINT the hit's instance slot, ~0 on a miss (picking)
+        graph::image_h ray_instance;
         // invalid when headless
         graph::image_h swapchain;
         bool final_is_swapchain = false;

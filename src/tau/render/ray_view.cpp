@@ -25,6 +25,7 @@ namespace tau::renderer::ray_view
             graph::image_h color;
             graph::image_h hits;
             graph::image_h masked;
+            graph::image_h instance;
             u32_t view_hash = 0;
             u32_t view = 0;
         };
@@ -41,6 +42,7 @@ namespace tau::renderer::ray_view
                 .hits = graph::storage_id(*rc.graph, p.hits),
                 .masked = graph::storage_id(*rc.graph, p.masked),
                 .view = p.view,
+                .instance = graph::storage_id(*rc.graph, p.instance),
             };
             const frame_upload_t uploaded = upload_frame_buffer(&params, sizeof(params));
 
@@ -96,12 +98,16 @@ namespace tau::renderer::ray_view
             g, "RayHits", {.format = VK_FORMAT_R32G32B32A32_SFLOAT, .width = extent.width, .height = extent.height});
         t.ray_masked = graph::create_image(
             g, "RayMasked", {.format = VK_FORMAT_R32_UINT, .width = extent.width, .height = extent.height});
+        t.ray_instance = graph::create_image(
+            g, "RayInstance", {.format = VK_FORMAT_R32_UINT, .width = extent.width, .height = extent.height});
 
-        const pass_t data = {t.scene_color, t.ray_hits, t.ray_masked, view_hash, static_cast<u32_t>(view)};
+        const pass_t data = {t.scene_color,  t.ray_hits, t.ray_masked,
+                             t.ray_instance, view_hash,  static_cast<u32_t>(view)};
         const graph::pass_h pass = graph::add_pass(g, "RayView", &record, data);
         graph::use(g, pass, t.scene_color, graph::access_e::STORAGE_WRITE);
         graph::use(g, pass, t.ray_hits, graph::access_e::STORAGE_WRITE);
         graph::use(g, pass, t.ray_masked, graph::access_e::STORAGE_WRITE);
+        graph::use(g, pass, t.ray_instance, graph::access_e::STORAGE_WRITE);
         graph::use(g, pass, scene::instances(*scene), graph::access_e::STORAGE_READ);
         graph::use(g, pass, geometry::parts(g), graph::access_e::STORAGE_READ);
         graph::use(g, pass, materials::rows(g), graph::access_e::STORAGE_READ);

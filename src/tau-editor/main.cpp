@@ -23,6 +23,7 @@
 #include "tau-editor/panels/main_menu_bar.h"
 #include "tau-editor/panels/toolbar.h"
 #include "tau-editor/panels/viewport.h"
+#include "tau-editor/picking.h"
 #include "tau-editor/play_mode.h"
 #include "tau-editor/prefab_edit.h"
 #include "tau-editor/prefab_stage.h"
@@ -181,6 +182,7 @@ static void update_editor_ui(tau::editor_context_t& ctx)
     // after a reload, which replaces the world
     tau::world_t& world = tau::engine::get_active_world();
 
+    tau::editor::picking::update(world, ctx);
     tau::editor::commands::run_pending(world, ctx);
 
     update_window_title(ctx);
@@ -286,6 +288,7 @@ int main(i32 argc, char** argv)
 
     static tau::editor_context_t editor_ctx;
     tau::editor::handles::init(editor_ctx);
+    tau::editor::picking::init(editor_ctx);
     tau::editor::history::init(editor_ctx);
     tau::editor::asset_editors::register_builtin(editor_ctx);
     tau::editor::material_edit::init(editor_ctx);
