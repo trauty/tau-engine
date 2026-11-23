@@ -35,8 +35,6 @@ namespace tau::runner
         f64 quit_after = 0.0;
         // needs --size
         bool headless = false;
-        // no RT
-        bool compat = false;
         // + sync, errors fail the run
         bool validation = false;
         // load librenderdoc

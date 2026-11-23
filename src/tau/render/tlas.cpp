@@ -175,7 +175,6 @@ namespace tau::renderer::tlas
     void build(tlas_t& t, graph::graph_t& g, VkDeviceAddress instances, u32_t count)
     {
         t.update = update_e::SKIP;
-        if (!ctx.caps.ray_query) { return; }
         ZoneScopedN("TLAS");
 
         if (count > t.capacity || t.as == VK_NULL_HANDLE)

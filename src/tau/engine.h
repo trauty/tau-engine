@@ -28,8 +28,6 @@ namespace tau::engine
         i32 window_height = 720;
         // + sync validation
         bool validation = DEBUG_BUILD;
-        // no RT, min spec
-        bool force_compat = false;
         // no window / SDL video
         bool headless = false;
         // load librenderdoc (an injected one is always used)

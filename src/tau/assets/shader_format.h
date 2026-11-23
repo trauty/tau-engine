@@ -4,7 +4,7 @@
 namespace tau
 {
     constexpr u32_t TAU_SHADER_MAGIC = 0x44485354; // "TSHD"
-    constexpr u32_t TAU_SHADER_VERSION = 4;
+    constexpr u32_t TAU_SHADER_VERSION = 6;
 
     inline constexpr const char* SHADER_ENTRY_COMPUTE = "computeMain";
     inline constexpr const char* SHADER_ENTRY_VERTEX = "vertexMain";
@@ -93,8 +93,6 @@ namespace tau
         u32_t version = TAU_SHADER_VERSION;
         bool is_compute;
         bool has_material_data;
-        // its SPIR-V declares RayQueryKHR: no pipelines on a device without ray queries
-        bool needs_ray_query;
         u32_t vert_spirv_size;
         u32_t frag_spirv_size;
         u32_t comp_spirv_size;

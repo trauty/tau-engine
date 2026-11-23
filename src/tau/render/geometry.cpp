@@ -380,7 +380,6 @@ namespace tau::renderer::geometry
         std::scoped_lock lock(g.mutex);
         g.compactions.clear();
         g.query_count = 0;
-        if (!ctx.caps.ray_query) { return; }
 
         collect_compactions();
         queue_builds();
@@ -399,15 +398,12 @@ namespace tau::renderer::geometry
                       INITIAL_SLOTS);
         g.parts.on_free = &release_blas;
         std::scoped_lock lock(g.mutex);
-        if (ctx.caps.ray_query)
-        {
-            VkPhysicalDeviceAccelerationStructurePropertiesKHR as_props = {
-                .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_PROPERTIES_KHR};
-            VkPhysicalDeviceProperties2 props = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2,
-                                                 .pNext = &as_props};
-            vkGetPhysicalDeviceProperties2(ctx.physical_device, &props);
-            g.scratch_alignment = std::max<VkDeviceSize>(as_props.minAccelerationStructureScratchOffsetAlignment, 1);
-        }
+        VkPhysicalDeviceAccelerationStructurePropertiesKHR as_props = {
+            .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_PROPERTIES_KHR};
+        VkPhysicalDeviceProperties2 props = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2,
+                                             .pNext = &as_props};
+        vkGetPhysicalDeviceProperties2(ctx.physical_device, &props);
+        g.scratch_alignment = std::max<VkDeviceSize>(as_props.minAccelerationStructureScratchOffsetAlignment, 1);
     }
 
     void shutdown()
@@ -444,7 +440,7 @@ namespace tau::renderer::geometry
             blas_t& b = g.blas[first + i];
             b.generation++;
             b.triangles = parts[i].lods[0].index_count / 3;
-            if (ctx.caps.ray_query && b.triangles > 0)
+            if (b.triangles > 0)
             {
                 b.state = blas_state_e::QUEUED;
                 g.queue.push_back({first + i, b.generation});
@@ -536,11 +532,8 @@ namespace tau::renderer::geometry
         TAU_LOG_INFO("GEOMETRY", "{} meshes in {:.1f} MB; {} parts in a table of {} slots ({:.1f} KB, grown {}x)",
                      s.meshes, static_cast<f64>(s.mesh_bytes) / 1048576.0, s.parts, s.part_capacity,
                      static_cast<f64>(s.table_bytes) / 1024.0, s.table_growths);
-        if (ctx.caps.ray_query)
-        {
-            TAU_LOG_INFO("GEOMETRY", "BLAS: {} queued, {} built ({:.1f} MB), {} compacted ({:.1f} MB)", s.blas_queued,
-                         s.blas_built, static_cast<f64>(s.blas_built_bytes) / 1048576.0, s.blas_compacted,
-                         static_cast<f64>(s.blas_compacted_bytes) / 1048576.0);
-        }
+        TAU_LOG_INFO("GEOMETRY", "BLAS: {} queued, {} built ({:.1f} MB), {} compacted ({:.1f} MB)", s.blas_queued,
+                     s.blas_built, static_cast<f64>(s.blas_built_bytes) / 1048576.0, s.blas_compacted,
+                     static_cast<f64>(s.blas_compacted_bytes) / 1048576.0);
     }
 } // namespace tau::renderer::geometry

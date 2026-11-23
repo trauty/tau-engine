@@ -191,8 +191,7 @@ namespace tau::renderer::scene
                           {
                               {"Instances", sizeof(gpu::Instance)},
                               {"TlasInstances", sizeof(VkAccelerationStructureInstanceKHR),
-                               ctx.caps.ray_query ? VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR
-                                                  : VkBufferUsageFlags(0)}
+                               VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR}
             },
                           INITIAL_INSTANCES);
             table::create(s->lights, "Lights",
@@ -839,7 +838,7 @@ namespace tau::renderer::scene
 
     void build(render_scene_t& s, graph::graph_t& g)
     {
-        if (ctx.caps.ray_query) { derive_tlas_rows(s); }
+        derive_tlas_rows(s);
         const u32_t slots = s.instances.slots;
         table::build(s.instances, g);
         table::build(s.lights, g);

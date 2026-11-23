@@ -164,7 +164,7 @@ namespace tau::renderer
         void build(render_scene_t& scene, graph::graph_t& g);
         TAU_ENGINE_API graph::buffer_h instances(const render_scene_t& scene);
         TAU_ENGINE_API graph::buffer_h lights(const render_scene_t& scene);
-        // 0 until built, or without ray queries
+        // 0 until built
         TAU_ENGINE_API VkDeviceAddress tlas_address(const render_scene_t& scene);
 
         // the entity whose mesh renderer holds an instance slot, and which of its parts; NULL_ENTITY when none does

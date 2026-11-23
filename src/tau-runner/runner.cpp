@@ -379,7 +379,6 @@ namespace tau::runner
             }
             else if (key == "--timings") { out.timings = true; }
             else if (key == "--headless") { out.headless = true; }
-            else if (key == "--compat") { out.compat = true; }
             else if (key == "--validation") { out.validation = true; }
             else if (key == "--renderdoc") { out.renderdoc = true; }
             else if (key == "--capture-frame")
@@ -401,8 +400,8 @@ namespace tau::runner
                 good = false;
             }
 
-            const bool is_switch = key == "--timings" || key == "--headless" || key == "--compat" ||
-                                   key == "--validation" || key == "--renderdoc";
+            const bool is_switch =
+                key == "--timings" || key == "--headless" || key == "--validation" || key == "--renderdoc";
             if (!good || (eq == std::string_view::npos) != is_switch)
             {
                 TAU_LOG_ERROR("RUNNER", "Bad argument: {}", arg);
@@ -467,18 +466,12 @@ namespace tau::runner
         }
         if (!opts.dump_rayhit.empty())
         {
-            if (!renderer::ctx.caps.ray_query)
-            {
-                TAU_LOG_ERROR("RUNNER", "--dump-rayhit needs ray queries");
-                ok = false;
-            }
             renderer::frame::register_producer("RunnerRayHitDump"_h, renderer::FEATURE_ORDER_AFTER_POST,
                                                &build_rayhit_pass);
         }
         if (opts.has_view) { renderer::frame::set_view_debug_view("PrimaryView"_h, opts.view); }
-        std::printf("runner: GPU %s (%s%s)\n", renderer::ctx.properties.deviceName,
-                    renderer::ctx.caps.ray_query ? "ray query" : "compat",
-                    renderer::ctx.caps.headless ? ", headless" : "");
+        std::printf("runner: GPU %s%s\n", renderer::ctx.properties.deviceName,
+                    renderer::ctx.caps.headless ? " (headless)" : "");
 
         engine::set_ui_callback(&before_frame);
         engine::set_post_render_callback(&after_frame);

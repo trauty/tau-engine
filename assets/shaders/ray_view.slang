@@ -1,4 +1,5 @@
 import tau_globals;
+import tau_trace;
 
 #include "tau/rhi/shader_shared.h"
 
@@ -13,10 +14,7 @@ struct RayHit
     bool masked;
 };
 
-float3 srgb_to_linear(float3 c)
-{
-    return select(c <= 0.04045f, c / 12.92f, pow((c + 0.055f) / 1.055f, 2.4f));
-}
+float3 srgb_to_linear(float3 c) { return select(c <= 0.04045f, c / 12.92f, pow((c + 0.055f) / 1.055f, 2.4f)); }
 
 float3 instance_color(uint id)
 {
@@ -31,29 +29,20 @@ float3 instance_color(uint id)
 RayHit trace_primary(float3 origin, float3 dir)
 {
     RayHit hit = { -1.0f, float3(0.0f), 0xFFFFFFFFu, false };
-    if (globals.tlas == 0) { return hit; }
+    TraceHit th;
+    if (!trace_closest(origin, dir, 1e30f, TAU_RAY_MASK_OPAQUE, th)) { return hit; }
 
-    RayDesc ray;
-    ray.Origin = origin;
-    ray.Direction = dir;
-    ray.TMin = 0.0f;
-    ray.TMax = 1e30f;
-    RayQuery<RAY_FLAG_NONE> q;
-    q.TraceRayInline(RaytracingAccelerationStructure(globals.tlas), RAY_FLAG_NONE, TAU_RAY_MASK_OPAQUE, ray);
-    while (q.Proceed()) {}
-    if (q.CommittedStatus() != COMMITTED_TRIANGLE_HIT) { return hit; }
-
-    hit.instance = q.CommittedInstanceID();
+    hit.instance = th.instance;
     const Instance inst = getBufferAs<Instance>(globals.instances)[hit.instance];
     const MeshPart part = getBufferAs<MeshPart>(globals.mesh_parts)[inst.part];
-    const uint first = part.lods[0].first_index + q.CommittedPrimitiveIndex() * 3;
+    const uint first = part.lods[0].first_index + th.prim * 3;
     const Buffer<uint> indices = getBufferAs<uint>(part.indices);
     const Buffer<float3> positions = getBufferAs<float3>(part.positions);
     const float3 p0 = positions[indices[first]];
     const float3 p1 = positions[indices[first + 1]];
     const float3 p2 = positions[indices[first + 2]];
     float3 n = normalize(mul(inst.normal, float4(cross(p1 - p0, p2 - p0), 0.0f)));
-    hit.t = q.CommittedRayT();
+    hit.t = th.t;
     hit.normal = dot(n, dir) > 0.0f ? -n : n;
     const MaterialRow material = getBufferAs<MaterialRow>(globals.material_rows)[inst.material];
     hit.masked = (material.flags & TAU_MATERIAL_ALPHA_MASK) == TAU_MATERIAL_ALPHA_MASKED;
@@ -77,7 +66,7 @@ void computeMain(uint3 tid: SV_DispatchThreadID)
     const float3 dir = normalize(w.xyz / w.w - origin);
 
     const RayHit hit = trace_primary(origin, dir);
-    getStorageImage(p.hits)[tid.xy] = float4(hit.t, hit.normal);
+    getStorageImage(p.hits) [tid.xy] = float4(hit.t, hit.normal);
     getStorageImageUint(p.masked)[tid.xy] = hit.masked ? 1u : 0u;
     getStorageImageUint(p.instance)[tid.xy] = hit.instance;
 

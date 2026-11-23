@@ -370,7 +370,6 @@ namespace tau::renderer::pipelines
             auto p = std::make_unique<pending_t>();
             p->path = path;
             if (!read_shader_file(cooked, p->file)) { continue; }
-            if (p->file.header.needs_ray_query && !ctx.caps.ray_query) { continue; }
 
             p->built.content_hash = p->file.content_hash;
             if (!create_layout(p->file, p->built)) { continue; }
@@ -429,7 +428,6 @@ namespace tau::renderer::pipelines
 
         const auto it = g_table.find(shader_path);
         if (it != g_table.end() && it->second.content_hash == file.content_hash) { return it->second; }
-        if (file.header.needs_ray_query && !ctx.caps.ray_query) { return {}; }
 
         if (g_frozen)
         {

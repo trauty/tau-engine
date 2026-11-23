@@ -115,7 +115,6 @@ namespace tau::engine
         renderer::context_config_t renderer_config = {
             .app_name = game_name,
             .validation = config.validation,
-            .force_compat = config.force_compat,
             .headless = config.headless,
             .required_instance_exts = std::move(extensions),
             .vsync = tau::renderer::settings::get().renderer.vsync,

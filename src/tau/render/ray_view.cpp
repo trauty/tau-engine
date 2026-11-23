@@ -61,10 +61,7 @@ namespace tau::renderer::ray_view
         }
     } // namespace
 
-    void init()
-    {
-        if (ctx.caps.ray_query) { g_shader = assets::pin(assets::load<shader_t>(SHADER_PATH)); }
-    }
+    void init() { g_shader = assets::pin(assets::load<shader_t>(SHADER_PATH)); }
 
     void shutdown()
     {
@@ -87,11 +84,7 @@ namespace tau::renderer::ray_view
     void build(graph::graph_t& g, frame::targets_t& t, const render_scene_t* scene, u32_t view_hash,
                frame::debug_view_e view)
     {
-        if (!ctx.caps.ray_query || !scene || scene::tlas_address(*scene) == 0 || !is_ray_view(view) ||
-            !t.scene_color.valid())
-        {
-            return;
-        }
+        if (!scene || scene::tlas_address(*scene) == 0 || !is_ray_view(view) || !t.scene_color.valid()) { return; }
 
         const VkExtent2D extent = graph::extent(g, t.scene_color);
         t.ray_hits = graph::create_image(

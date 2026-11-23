@@ -92,8 +92,6 @@ namespace tau::renderer
         std::string app_name = "tau-engine";
         // + sync validation
         bool validation = false;
-        // no RT, no int16
-        bool force_compat = false;
         // no surface / swapchain
         bool headless = false;
         bool pipeline_properties = false;

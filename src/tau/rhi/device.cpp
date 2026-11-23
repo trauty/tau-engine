@@ -15,6 +15,9 @@ namespace tau::renderer::device
     namespace
     {
         constexpr const char* VALIDATION_LAYER = "VK_LAYER_KHRONOS_validation";
+        constexpr const char* RT_EXTENSIONS[] = {VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME,
+                                                 VK_KHR_RAY_QUERY_EXTENSION_NAME,
+                                                 VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME};
 
         std::atomic<u32_t> error_count = 0;
 
@@ -66,7 +69,7 @@ namespace tau::renderer::device
                                { return std::strcmp(e.extensionName, name) == 0; });
         }
 
-        // base features + the RT ones
+        // base + ray query features
         struct features_t
         {
             VkPhysicalDeviceFeatures2 f10 = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2};
@@ -89,6 +92,7 @@ namespace tau::renderer::device
                 f12.pNext = &f13;
                 void** tail = &f13.pNext;
                 *tail = nullptr;
+                // only chained when the device has the extensions
                 if (rt)
                 {
                     *tail = &as;
@@ -122,8 +126,9 @@ namespace tau::renderer::device
     X(depthClamp)                                                                                                      \
     X(geometryShader)                                                                                                  \
     X(imageCubeArray)                                                                                                  \
-    X(dualSrcBlend)
-#define TAU_FEATURES_11(X) X(shaderDrawParameters)
+    X(dualSrcBlend)                                                                                                    \
+    X(shaderInt16)
+#define TAU_FEATURES_11(X) X(shaderDrawParameters) X(storageBuffer16BitAccess)
 #define TAU_FEATURES_12(X)                                                                                             \
     X(drawIndirectCount)                                                                                               \
     X(storageBuffer8BitAccess)                                                                                         \
@@ -147,7 +152,7 @@ namespace tau::renderer::device
 // Slang lowers discard to demote
 #define TAU_FEATURES_13(X) X(synchronization2) X(dynamicRendering) X(maintenance4) X(shaderDemoteToHelperInvocation)
 
-        features_t wanted(bool rt, bool position_fetch, bool pipeline_properties)
+        features_t wanted(bool position_fetch, bool pipeline_properties)
         {
             features_t f;
 #define TAU_SET(field) f.f10.features.field = VK_TRUE;
@@ -162,13 +167,11 @@ namespace tau::renderer::device
 #define TAU_SET(field) f.f13.field = VK_TRUE;
             TAU_FEATURES_13(TAU_SET)
 #undef TAU_SET
-            f.f10.features.shaderInt16 = rt ? VK_TRUE : VK_FALSE;
-            f.f11.storageBuffer16BitAccess = rt ? VK_TRUE : VK_FALSE;
-            f.as.accelerationStructure = rt ? VK_TRUE : VK_FALSE;
-            f.rq.rayQuery = rt ? VK_TRUE : VK_FALSE;
+            f.as.accelerationStructure = VK_TRUE;
+            f.rq.rayQuery = VK_TRUE;
             f.pf.rayTracingPositionFetch = position_fetch ? VK_TRUE : VK_FALSE;
             f.pe.pipelineExecutableInfo = pipeline_properties ? VK_TRUE : VK_FALSE;
-            f.chain(rt, position_fetch, pipeline_properties);
+            f.chain(true, position_fetch, pipeline_properties);
             return f;
         }
 
@@ -190,6 +193,8 @@ namespace tau::renderer::device
     if (!have.f13.field) { out.push_back(#field); }
             TAU_FEATURES_13(TAU_CHECK)
 #undef TAU_CHECK
+            if (!have.as.accelerationStructure) { out.push_back("accelerationStructure"); }
+            if (!have.rq.rayQuery) { out.push_back("rayQuery"); }
         }
 
         struct candidate_t
@@ -197,7 +202,6 @@ namespace tau::renderer::device
             VkPhysicalDevice physical = VK_NULL_HANDLE;
             VkPhysicalDeviceProperties props = {};
             queue_family_indices_t families;
-            bool rt = false;
             bool position_fetch = false;
             bool pipeline_properties = false;
             std::vector<std::string> missing;
@@ -257,10 +261,17 @@ namespace tau::renderer::device
                 c.missing.push_back(VK_KHR_SWAPCHAIN_EXTENSION_NAME);
             }
 
+            bool rt_exts = true;
+            for (const char* ext : RT_EXTENSIONS)
+            {
+                if (!has_extension(exts, ext))
+                {
+                    c.missing.push_back(ext);
+                    rt_exts = false;
+                }
+            }
+
             features_t have;
-            const bool rt_exts = has_extension(exts, VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME) &&
-                                 has_extension(exts, VK_KHR_RAY_QUERY_EXTENSION_NAME) &&
-                                 has_extension(exts, VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME);
             const bool pf_ext = has_extension(exts, VK_KHR_RAY_TRACING_POSITION_FETCH_EXTENSION_NAME);
             const bool pe_ext = has_extension(exts, VK_KHR_PIPELINE_EXECUTABLE_PROPERTIES_EXTENSION_NAME);
             have.chain(rt_exts, rt_exts && pf_ext, pe_ext);
@@ -268,21 +279,18 @@ namespace tau::renderer::device
 
             missing_features(have, c.missing);
 
-            c.rt = !config.force_compat && rt_exts && have.as.accelerationStructure && have.rq.rayQuery &&
-                   have.f10.features.shaderInt16 && have.f11.storageBuffer16BitAccess;
-            c.position_fetch = c.rt && pf_ext && have.pf.rayTracingPositionFetch;
+            c.position_fetch = rt_exts && pf_ext && have.pf.rayTracingPositionFetch;
             c.pipeline_properties = config.pipeline_properties && pe_ext && have.pe.pipelineExecutableInfo;
             return c;
         }
 
-        // discrete > integrated, then RT
+        // discrete > integrated
         i32 score(const candidate_t& c)
         {
             if (!c.missing.empty()) { return -1; }
             i32 s = 0;
             if (c.props.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU) { s += 4; }
             else if (c.props.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU) { s += 2; }
-            if (c.rt) { s += 1; }
             return s;
         }
 
@@ -403,7 +411,7 @@ namespace tau::renderer::device
                 for (const std::string& m : c.missing) { missing += (missing.empty() ? "" : ", ") + m; }
                 TAU_LOG_ERROR("VULKAN", "{} is missing: {}", c.props.deviceName, missing);
             }
-            TAU_LOG_FATAL("VULKAN", "No GPU has what tau needs");
+            TAU_LOG_FATAL("VULKAN", "No GPU has what tau needs (Vulkan 1.3 with ray queries)");
             return false;
         }
         const candidate_t& chosen = *best;
@@ -411,8 +419,6 @@ namespace tau::renderer::device
         ctx.physical_device = chosen.physical;
         ctx.properties = chosen.props;
         ctx.queue_fam_indices = chosen.families;
-        ctx.caps.ray_query = chosen.rt;
-        ctx.caps.int16 = chosen.rt;
         ctx.caps.position_fetch = chosen.position_fetch;
         ctx.caps.pipeline_properties = chosen.pipeline_properties;
         ctx.caps.has_compute_family = chosen.families.compute_family.has_value();
@@ -439,16 +445,11 @@ namespace tau::renderer::device
 
         std::vector<const char*> exts;
         if (!ctx.caps.headless) { exts.push_back(VK_KHR_SWAPCHAIN_EXTENSION_NAME); }
-        if (chosen.rt)
-        {
-            exts.push_back(VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME);
-            exts.push_back(VK_KHR_RAY_QUERY_EXTENSION_NAME);
-            exts.push_back(VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME);
-        }
+        exts.insert(exts.end(), std::begin(RT_EXTENSIONS), std::end(RT_EXTENSIONS));
         if (chosen.position_fetch) { exts.push_back(VK_KHR_RAY_TRACING_POSITION_FETCH_EXTENSION_NAME); }
         if (chosen.pipeline_properties) { exts.push_back(VK_KHR_PIPELINE_EXECUTABLE_PROPERTIES_EXTENSION_NAME); }
 
-        features_t features = wanted(chosen.rt, chosen.position_fetch, chosen.pipeline_properties);
+        features_t features = wanted(chosen.position_fetch, chosen.pipeline_properties);
 
         VkDeviceCreateInfo device_info = {VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO};
         device_info.pNext = &features.f10;
@@ -486,10 +487,9 @@ namespace tau::renderer::device
             return false;
         }
 
-        TAU_LOG_INFO("VULKAN", "GPU: {} ({}{}{}{}{}{})", ctx.properties.deviceName,
-                     chosen.rt ? "ray query" : "compat, no ray tracing",
-                     chosen.position_fetch ? ", position fetch" : "", ctx.caps.int16 ? ", int16" : "",
-                     ctx.caps.headless ? ", headless" : "", ctx.caps.validation ? ", validation + sync" : "",
+        TAU_LOG_INFO("VULKAN", "GPU: {} (ray query{}{}{}{})", ctx.properties.deviceName,
+                     chosen.position_fetch ? ", position fetch" : "", ctx.caps.headless ? ", headless" : "",
+                     ctx.caps.validation ? ", validation + sync" : "",
                      ctx.caps.has_compute_family ? ", compute family found" : "");
         return true;
     }

@@ -31,6 +31,10 @@ namespace tau::renderer::transfer
     // the timeline value the upload signals; the command buffer and the staging region are freed once it passed
     TAU_ENGINE_API u64_t submit(VkCommandBuffer cmd, const staging_t* staging = nullptr);
 
+    // any thread: the staged bytes into a whole buffer, handed to the graphics queue for shader and acceleration
+    // structure build reads; returns submit()'s value
+    TAU_ENGINE_API u64_t upload_buffer(const staging_t& staging, VkBuffer buffer, VkDeviceSize size);
+
     // queue family ownership transfers the next frame acquires
     TAU_ENGINE_API void acquire(const VkImageMemoryBarrier& barrier);
     TAU_ENGINE_API void acquire(const VkBufferMemoryBarrier& barrier);

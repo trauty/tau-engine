@@ -15,8 +15,6 @@ namespace tau::renderer::device
         std::string app_name = "tau";
         // + sync validation
         bool validation = false;
-        // no RT, no int16
-        bool force_compat = false;
         // no surface / swapchain
         bool headless = false;
         // VK_KHR_pipeline_executable_properties
@@ -26,9 +24,7 @@ namespace tau::renderer::device
 
     struct device_caps_t
     {
-        bool ray_query = false;
         bool position_fetch = false;
-        bool int16 = false;
         bool pipeline_properties = false;
         bool headless = false;
         bool validation = false;

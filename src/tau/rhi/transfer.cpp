@@ -327,6 +327,39 @@ namespace tau::renderer::transfer
         g_buffer_acquires.push_back(barrier);
     }
 
+    u64_t upload_buffer(const staging_t& staging, VkBuffer buffer, VkDeviceSize size)
+    {
+        VkCommandBuffer cmd = begin();
+        const VkBufferCopy region = {.srcOffset = staging.offset, .dstOffset = 0, .size = size};
+        vkCmdCopyBuffer(cmd, staging.buffer, buffer, 1, &region);
+
+        const u32_t transfer_family = ctx.queue_fam_indices.transfer_family.value();
+        const u32_t graphics_family = ctx.queue_fam_indices.graphics_family.value();
+        const bool same_family = transfer_family == graphics_family;
+        const VkAccessFlags reads = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_ACCELERATION_STRUCTURE_READ_BIT_KHR;
+        // one family: a plain barrier; two: the release here, the acquire with the next frame
+        VkBufferMemoryBarrier barrier = {
+            .sType = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER,
+            .srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,
+            .dstAccessMask = same_family ? reads : VkAccessFlags(0),
+            .srcQueueFamilyIndex = transfer_family,
+            .dstQueueFamilyIndex = graphics_family,
+            .buffer = buffer,
+            .size = size,
+        };
+        vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                             same_family ? VK_PIPELINE_STAGE_ALL_COMMANDS_BIT : VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, 0,
+                             0, nullptr, 1, &barrier, 0, nullptr);
+        const u64_t value = submit(cmd, &staging);
+        if (!same_family)
+        {
+            barrier.srcAccessMask = 0;
+            barrier.dstAccessMask = reads;
+            acquire(barrier);
+        }
+        return value;
+    }
+
     void flush_acquires(VkCommandBuffer cmd)
     {
         std::scoped_lock lock(g_acquire_mutex);

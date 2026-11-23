@@ -219,7 +219,6 @@ namespace tau::renderer
         const device::device_config_t device_config = {
             .app_name = config.app_name,
             .validation = config.validation,
-            .force_compat = config.force_compat,
             .headless = config.headless,
             .pipeline_properties = config.pipeline_properties,
             .instance_exts = config.required_instance_exts,
