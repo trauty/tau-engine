@@ -64,27 +64,50 @@ namespace tau::renderer
         table::table_t instances; // gpu::Instance, VkAccelerationStructureInstanceKHR (derived at build)
         table::table_t lights;    // gpu::Light, gpu::LightShape
         tlas::tlas_t tlas;
-        // what the TLAS rows were derived against: a change re-derives every row
-        u64_t tlas_blas_changes = ~0ull;
-        u64_t tlas_material_changes = ~0ull;
+        // change log cursors of the BLAS and material rows the TLAS rows were derived against
+        u64_t tlas_blas_cursor = ~0ull;
+        u64_t tlas_material_cursor = ~0ull;
 
+        // the component as last synced: what the per-frame compare reads, small
+        struct renderer_hot_t
+        {
+            u64_t mesh = 0;
+            // a hash of the material handles
+            u64_t materials = 0;
+            u32_t material_count = 0;
+            bool active = true;
+            bool casts_shadow = true;
+            // the mesh, or a part's material, was not loaded: tried again when something finished loading
+            bool pending = true;
+        };
         // an entity's instances: one per part of its mesh, contiguous
         struct renderer_t
         {
             u64_t guid = 0;
             u32_t first = table::NO_SLOT;
             u32_t count = 0;
-            // the component as last synced
-            asset_handle_t mesh;
-            std::vector<asset_handle_t> materials;
-            bool active = true;
-            bool casts_shadow = true;
             // per part: the material it resolved to (reloads re-resolve)
             std::vector<asset_handle_t> part_materials;
-            // the mesh, or a part's material, was not loaded: tried again each frame
-            bool pending = true;
         };
-        std::unordered_map<ecs::entity_t, renderer_t> renderers;
+        // one per mesh renderer, dense; the sync keeps them in the component pool's order and walks both in step
+        std::vector<ecs::entity_t> renderer_entities;
+        std::vector<renderer_hot_t> renderer_hot;
+        std::vector<renderer_t> renderers;
+        // by entity index: the position in renderers, NO_SLOT for none
+        std::vector<u32_t> renderer_index;
+
+        // what an instance slot references: the TLAS rows a BLAS or material row change touches
+        struct link_t
+        {
+            u32_t part = table::NO_SLOT;
+            u32_t material = table::NO_SLOT;
+            // positions in by_part / by_material
+            u32_t part_at = 0;
+            u32_t material_at = 0;
+        };
+        std::vector<link_t> links;
+        std::vector<std::vector<u32_t>> by_part;
+        std::vector<std::vector<u32_t>> by_material;
 
         struct light_state_t
         {
@@ -96,14 +119,23 @@ namespace tau::renderer
         std::unordered_map<ecs::entity_t, light_state_t> light_states;
 
         // destroyed since the last sync, by guid: a recreated entity (Play / Stop, hot reload) takes its slots back
-        std::unordered_map<u64_t, renderer_t> renderer_orphans;
+        struct orphan_t
+        {
+            renderer_t renderer;
+            renderer_hot_t hot;
+        };
+        std::unordered_map<u64_t, orphan_t> renderer_orphans;
         std::unordered_map<u64_t, light_state_t> light_orphans;
         std::vector<ecs::entity_t> added_renderers;
         std::vector<ecs::entity_t> added_lights;
         std::vector<ecs::entity_t> teleported;
 
-        // slots carrying TAU_INSTANCE_MOVING, with the frames it has left
-        std::vector<std::pair<u32_t, u32_t>> moving;
+        // slots carrying TAU_INSTANCE_MOVING, and per slot the frames it has left
+        std::vector<u32_t> moving;
+        std::vector<u8_t> moving_left;
+        // this frame's slots for the TLAS rows, reused
+        std::vector<u32_t> derive_slots;
+        std::vector<u32_t> derive_ids;
 
         scene_camera_t camera;
         std::vector<scene_volume_t> volumes;
@@ -144,6 +176,15 @@ namespace tau::renderer
         };
         // a scan over the renderers: for clicks, not per frame
         TAU_ENGINE_API owner_t instance_owner(const world_t& world, u32_t slot);
+        // the entity's synced renderer
+        struct renderer_info_t
+        {
+            bool found = false;
+            bool pending = true;
+            u32_t first = table::NO_SLOT;
+            u32_t count = 0;
+        };
+        TAU_ENGINE_API renderer_info_t renderer_info(const render_scene_t& scene, ecs::entity_t e);
 
         struct stats_t
         {

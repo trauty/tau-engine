@@ -2,6 +2,7 @@
 
 #include "tau/log.h"
 #include "tau/profiling.h"
+#include "tau/render/change_log.h"
 #include "tau/render/table.h"
 #include "tau/rhi/context.h"
 #include "tau/rhi/deletion.h"
@@ -73,7 +74,8 @@ namespace tau::renderer::geometry
             VkDeviceSize scratch_alignment = 256;
             u64_t built_bytes = 0;
             u64_t compacted_bytes = 0;
-            u64_t changes = 0;
+            // part slots whose BLAS address changed
+            change_log::change_log_t log;
 
             // this frame's BLAS work, read by the pass recording
             std::vector<VkAccelerationStructureGeometryKHR> build_geometry;
@@ -89,7 +91,7 @@ namespace tau::renderer::geometry
         std::atomic<i64> g_mesh_bytes = 0;
         std::atomic<i32> g_meshes = 0;
 
-        void destroy_blas(blas_t& b)
+        void destroy_blas(blas_t& b, u32_t slot)
         {
             if (b.as != VK_NULL_HANDLE) { vkDestroyAccelerationStructureKHR(ctx.device, b.as, nullptr); }
             if (b.buffer != VK_NULL_HANDLE) { vmaDestroyBuffer(ctx.allocator, b.buffer, b.allocation); }
@@ -100,7 +102,7 @@ namespace tau::renderer::geometry
             b.allocation = VK_NULL_HANDLE;
             b.address = 0;
             b.size = 0;
-            if (b.state != blas_state_e::NONE) { g.changes++; }
+            if (b.state != blas_state_e::NONE) { change_log::push(g.log, slot); }
             b.state = blas_state_e::NONE;
         }
 
@@ -110,7 +112,7 @@ namespace tau::renderer::geometry
             std::scoped_lock lock(g.mutex);
             for (u32_t slot = first; slot < first + count && slot < g.blas.size(); slot++)
             {
-                destroy_blas(g.blas[slot]);
+                destroy_blas(g.blas[slot], slot);
             }
         }
 
@@ -193,7 +195,7 @@ namespace tau::renderer::geometry
                 g.compacted_bytes += compact.size;
                 compact.state = blas_state_e::COMPACTED;
                 b = compact;
-                g.changes++;
+                change_log::push(g.log, e.slot);
             }
             q.built.clear();
         }
@@ -273,7 +275,7 @@ namespace tau::renderer::geometry
                 g.build_info[k].dstAccelerationStructure = b.as;
                 b.state = blas_state_e::BUILT;
                 g.built_bytes += b.size;
-                g.changes++;
+                change_log::push(g.log, taken[k].slot);
 
                 scratch_offsets[k] = align_up(scratch_total, g.scratch_alignment);
                 scratch_total = scratch_offsets[k] + sizes.buildScratchSize;
@@ -412,7 +414,7 @@ namespace tau::renderer::geometry
     {
         table::destroy(g.parts);
         std::scoped_lock lock(g.mutex);
-        for (blas_t& b : g.blas) { destroy_blas(b); }
+        for (u32_t slot = 0; slot < g.blas.size(); slot++) { destroy_blas(g.blas[slot], slot); }
         g.blas.clear();
         g.queue.clear();
         for (frame_queries_t& q : g.queries)
@@ -475,18 +477,19 @@ namespace tau::renderer::geometry
 
     VkDeviceAddress parts_address() { return table::address(g.parts, 0); }
 
-    VkDeviceAddress blas_address(u32_t part_slot)
+    std::unique_lock<std::mutex> lock_blas() { return std::unique_lock<std::mutex>(g.mutex); }
+
+    VkDeviceAddress blas_address_locked(u32_t part_slot)
     {
-        std::scoped_lock lock(g.mutex);
         if (part_slot >= g.blas.size()) { return 0; }
         const blas_t& b = g.blas[part_slot];
         return b.state == blas_state_e::BUILT || b.state == blas_state_e::COMPACTED ? b.address : 0;
     }
 
-    u64_t blas_changes()
+    u64_t blas_changed_since(u64_t cursor, std::vector<u32_t>& out, bool& complete)
     {
         std::scoped_lock lock(g.mutex);
-        return g.changes;
+        return change_log::since(g.log, cursor, out, complete);
     }
 
     u32_t blas_queued()

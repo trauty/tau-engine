@@ -1,5 +1,6 @@
 #pragma once
 
+#include "tau-runner/stress.h"
 #include "tau/defines.h"
 #include "tau/render/frame.h"
 #include "tau/render/settings.h"
@@ -42,6 +43,8 @@ namespace tau::runner
         bool renderdoc = false;
         // RenderDoc capture of this counted frame (1-based)
         u32_t capture_frame = 0;
+        // --churn=N, --movers=M[,AMPLITUDE]
+        stress::config_t stress;
         // --preset, --set
         renderer::settings::args_t settings;
     };

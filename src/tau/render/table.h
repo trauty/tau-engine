@@ -87,6 +87,10 @@ namespace tau::renderer::table
     TAU_ENGINE_API void release_immediately(table_t& t, u32_t first, u32_t count);
     TAU_ENGINE_API void write(table_t& t, u32_t column, u32_t slot, const void* row);
     TAU_ENGINE_API void read(table_t& t, u32_t column, u32_t slot, void* row);
+    // many rows under one lock: row() in place while the lock is held, mark_dirty() for the next build
+    TAU_ENGINE_API std::unique_lock<std::mutex> lock(table_t& t);
+    TAU_ENGINE_API void* row(table_t& t, u32_t column, u32_t slot);
+    TAU_ENGINE_API void mark_dirty(table_t& t, u32_t slot);
 
     // a producer calls it once a frame: grows, copies the changed rows, imports the columns
     void build(table_t& t, graph::graph_t& g);

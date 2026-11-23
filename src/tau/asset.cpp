@@ -64,9 +64,12 @@ namespace tau::assets
         std::unordered_map<asset_guid_t, std::vector<asset_guid_t>> g_waiters;
         // under g_mutex: finished since the last update(), and {dep, user} to tell
         std::vector<asset_guid_t> g_finished;
+        // the reloads among them
+        std::vector<asset_guid_t> g_reloaded;
         std::vector<std::pair<asset_guid_t, asset_guid_t>> g_dep_events;
         // main thread
         std::vector<asset_handle_t> g_ready_frame;
+        std::vector<asset_handle_t> g_reloaded_frame;
 
         // file bytes read and not yet consumed by a loader; the IO thread waits above it
         constexpr u64_t READ_AHEAD_LIMIT = 256ull << 20;
@@ -427,6 +430,7 @@ namespace tau::assets
                 // users of it (the render sync) see it like a finished load
                 std::scoped_lock lock(g_mutex);
                 g_finished.push_back(handle.guid);
+                g_reloaded.push_back(handle.guid);
             }
 
             TAU_LOG_INFO("ASSET", "Reloaded {}", path);
@@ -618,6 +622,15 @@ namespace tau::assets
                     g_ready_frame.push_back({guid, it->second});
                 }
             }
+            g_reloaded_frame.clear();
+            for (const asset_guid_t guid : g_reloaded)
+            {
+                if (const auto it = g_by_guid.find(guid); it != g_by_guid.end())
+                {
+                    g_reloaded_frame.push_back({guid, it->second});
+                }
+            }
+            g_reloaded.clear();
 
             for (const auto& [dep, user] : events)
             {
@@ -646,6 +659,7 @@ namespace tau::assets
     }
 
     std::span<const asset_handle_t> ready_this_frame() { return g_ready_frame; }
+    std::span<const asset_handle_t> reloaded_this_frame() { return g_reloaded_frame; }
 
     bool wait_all(u32_t timeout_ms)
     {
@@ -837,6 +851,8 @@ namespace tau::assets
         g_warned.clear();
         g_waiters.clear();
         g_finished.clear();
+        g_reloaded.clear();
+        g_reloaded_frame.clear();
         g_dep_events.clear();
         g_ready_frame.clear();
     }

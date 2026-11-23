@@ -218,6 +218,7 @@ namespace tau::runner
         {
             if (opts.timings) { print_timings(); }
             tools::gpu_telemetry::stop();
+            if (!stress::finish(engine::get_active_world())) { ok = false; }
             if (renderer::ctx.caps.validation)
             {
                 const u32_t errors = renderer::device::validation_errors();
@@ -250,8 +251,14 @@ namespace tau::runner
                 if (idle_frames < SETTLE_FRAMES) { return; }
 
                 phase = phase_e::RUNNING;
+                stress::start(engine::get_active_world(), opts.stress);
                 run_start_ns = SDL_GetTicksNS();
                 renderer::gpu_timers::enable(opts.timings);
+            }
+
+            if (phase == phase_e::RUNNING)
+            {
+                stress::step(engine::get_active_world(), static_cast<f32>(time::get_dt()));
             }
 
             if (phase == phase_e::RUNNING && frame + 1 == opts.capture_frame)
@@ -380,6 +387,15 @@ namespace tau::runner
                 good = parse_number(value, out.capture_frame) && out.capture_frame > 0;
             }
             else if (key == "--quit-after") { good = parse_number(value, out.quit_after) && out.quit_after > 0.0; }
+            else if (key == "--churn") { good = parse_number(value, out.stress.churn) && out.stress.churn > 0; }
+            else if (key == "--movers")
+            {
+                const std::size_t comma = value.find(',');
+                good = parse_number(value.substr(0, comma), out.stress.movers) && out.stress.movers > 0 &&
+                       (comma == std::string_view::npos ||
+                        (parse_number(value.substr(comma + 1), out.stress.mover_amplitude) &&
+                         out.stress.mover_amplitude > 0.0f));
+            }
             else
             {
                 good = false;

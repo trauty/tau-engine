@@ -13,8 +13,8 @@ namespace tau::renderer::tlas
 {
     namespace
     {
-        // refits blur the boxes: a full build after this many (P3.6d measures it)
-        constexpr u32_t REFITS_BEFORE_REBUILD = 64;
+        // refits loosen the boxes of far-travelling movers; at this many rays stay as fast as after a build
+        constexpr u32_t REFITS_BEFORE_REBUILD = 16;
         constexpr u32_t MIN_CAPACITY = 256;
         constexpr VkBuildAccelerationStructureFlagsKHR BUILD_FLAGS =
             VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT_KHR |

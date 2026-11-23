@@ -538,4 +538,15 @@ namespace tau::renderer::device
     }
 
     u32_t validation_errors() { return error_count.load(std::memory_order_relaxed); }
+
+    u64_t memory_usage()
+    {
+        VmaBudget budgets[VK_MAX_MEMORY_HEAPS] = {};
+        vmaGetHeapBudgets(ctx.allocator, budgets);
+        VkPhysicalDeviceMemoryProperties props;
+        vkGetPhysicalDeviceMemoryProperties(ctx.physical_device, &props);
+        u64_t sum = 0;
+        for (u32_t h = 0; h < props.memoryHeapCount; h++) { sum += budgets[h].statistics.allocationBytes; }
+        return sum;
+    }
 } // namespace tau::renderer::device

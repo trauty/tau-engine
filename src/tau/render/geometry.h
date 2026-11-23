@@ -4,7 +4,9 @@
 #include "tau/rhi/gpu_structs.h"
 #include "tau/rhi/graph.h"
 
+#include <mutex>
 #include <span>
+#include <vector>
 
 // the mesh part table: records with their mesh buffer's addresses, owned by the frame (graphics queue);
 // mesh buffers themselves never move, see mesh.cpp
@@ -32,10 +34,12 @@ namespace tau::renderer::geometry
 
     // parts whose BLAS is not built yet (built but not compacted is usable)
     TAU_ENGINE_API u32_t blas_queued();
-    // a part's BLAS as this frame's work leaves it, 0: none
-    VkDeviceAddress blas_address(u32_t part_slot);
-    // bumped when a BLAS is built, compacted or destroyed
-    u64_t blas_changes();
+    // the part slots whose BLAS was built, compacted or destroyed since `cursor` into `out`, returns the new cursor;
+    // complete false: the log no longer reaches back that far
+    u64_t blas_changed_since(u64_t cursor, std::vector<u32_t>& out, bool& complete);
+    // blas_address_locked() while the lock is held: a part's BLAS as this frame's work leaves it, 0: none
+    std::unique_lock<std::mutex> lock_blas();
+    VkDeviceAddress blas_address_locked(u32_t part_slot);
 
     struct stats_t
     {

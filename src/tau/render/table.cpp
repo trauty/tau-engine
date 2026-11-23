@@ -279,6 +279,16 @@ namespace tau::renderer::table
         std::memcpy(row, c.rows.data() + VkDeviceSize(slot) * c.stride, c.stride);
     }
 
+    std::unique_lock<std::mutex> lock(table_t& t) { return std::unique_lock<std::mutex>(t.mutex); }
+
+    void* row(table_t& t, u32_t column, u32_t slot)
+    {
+        column_t& c = t.columns[column];
+        return c.rows.data() + VkDeviceSize(slot) * c.stride;
+    }
+
+    void mark_dirty(table_t& t, u32_t slot) { t.dirty.push_back(slot); }
+
     graph::buffer_h buffer(const table_t& t, u32_t column) { return t.columns[column].handle; }
 
     VkDeviceAddress address(const table_t& t, u32_t column) { return t.columns[column].address; }

@@ -150,6 +150,8 @@ namespace tau::assets
     TAU_ENGINE_API void update();
     // handles that finished loading before the last update()
     TAU_ENGINE_API std::span<const asset_handle_t> ready_this_frame();
+    // the reloads among them: what was loaded before and is new now
+    TAU_ENGINE_API std::span<const asset_handle_t> reloaded_this_frame();
     // helps until no load is in flight, then update(); false on timeout
     TAU_ENGINE_API bool wait_all(u32_t timeout_ms);
     TAU_ENGINE_API u64_t type_of(asset_handle_t handle);

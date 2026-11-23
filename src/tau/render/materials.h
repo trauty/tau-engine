@@ -4,6 +4,9 @@
 #include "tau/rhi/gpu_structs.h"
 #include "tau/rhi/graph.h"
 
+#include <mutex>
+#include <vector>
+
 namespace tau { struct material_t; }
 
 // a row per material asset, owned by the frame like the other tables; instances name their material by it
@@ -21,18 +24,15 @@ namespace tau::renderer::materials
     TAU_ENGINE_API gpu::MaterialRow row_of(const material_t& material);
     // before the instance table's build
     void build(graph::graph_t& g);
-    // before the instance table's build
-    void build(graph::graph_t& g);
     // this frame's table (MaterialRow per row)
     TAU_ENGINE_API graph::buffer_h rows(const graph::graph_t& g);
     TAU_ENGINE_API VkDeviceAddress rows_address();
     // the row as written last, any thread
     gpu::MaterialRow read(u32_t row);
-    // bumped by every add, update and remove
-    u64_t changes();
-    TAU_ENGINE_API VkDeviceAddress rows_address();
-    // the row as written last, any thread
-    gpu::MaterialRow read(u32_t row);
-    // bumped by every add, update and remove
-    u64_t changes();
+    // the rows changed since `cursor` (a value it returned) into `out`, returns the new cursor;
+    // complete false: the log no longer reaches back that far
+    u64_t changed_since(u64_t cursor, std::vector<u32_t>& out, bool& complete);
+    // flags_locked() while the lock is held
+    std::unique_lock<std::mutex> lock();
+    u32_t flags_locked(u32_t row);
 } // namespace tau::renderer::materials

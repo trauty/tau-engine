@@ -54,6 +54,8 @@ namespace tau::renderer::device
     void destroy();
 
     TAU_ENGINE_API u32_t validation_errors();
+    // bytes in live VMA allocations, every heap
+    TAU_ENGINE_API u64_t memory_usage();
     TAU_ENGINE_API const gpu_identity_t& identity();
 
     // no-ops without VK_EXT_debug_utils

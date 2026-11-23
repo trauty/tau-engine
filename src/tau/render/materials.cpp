@@ -1,10 +1,11 @@
 #include "materials.h"
 
 #include "tau/assets/material.h"
+#include "tau/render/change_log.h"
 #include "tau/render/table.h"
 #include "tau/rhi/shader_shared.h"
 
-#include <atomic>
+#include <mutex>
 
 namespace tau::renderer::materials
 {
@@ -12,7 +13,14 @@ namespace tau::renderer::materials
     {
         constexpr u32_t INITIAL_ROWS = 256;
         table::table_t g_rows;
-        std::atomic<u64_t> g_changes = 0;
+        std::mutex g_log_mutex;
+        change_log::change_log_t g_log;
+
+        void changed(u32_t row)
+        {
+            std::scoped_lock lock(g_log_mutex);
+            change_log::push(g_log, row);
+        }
     } // namespace
 
     void init()
@@ -39,7 +47,7 @@ namespace tau::renderer::materials
         const u32_t row = table::alloc(g_rows, 1);
         const gpu::MaterialRow data = row_of(material);
         table::write(g_rows, 0, row, &data);
-        g_changes.fetch_add(1, std::memory_order_relaxed);
+        changed(row);
         return row;
     }
 
@@ -48,13 +56,13 @@ namespace tau::renderer::materials
         if (material.row == table::NO_SLOT) { return; }
         const gpu::MaterialRow data = row_of(material);
         table::write(g_rows, 0, material.row, &data);
-        g_changes.fetch_add(1, std::memory_order_relaxed);
+        changed(material.row);
     }
 
     void remove(u32_t row)
     {
         table::release(g_rows, row, 1);
-        g_changes.fetch_add(1, std::memory_order_relaxed);
+        changed(row);
     }
 
     void build(graph::graph_t& g) { table::build(g_rows, g); }
@@ -68,7 +76,19 @@ namespace tau::renderer::materials
         return out;
     }
 
-    u64_t changes() { return g_changes.load(std::memory_order_relaxed); }
+    u64_t changed_since(u64_t cursor, std::vector<u32_t>& out, bool& complete)
+    {
+        std::scoped_lock lock(g_log_mutex);
+        return change_log::since(g_log, cursor, out, complete);
+    }
+
+    std::unique_lock<std::mutex> lock() { return table::lock(g_rows); }
+
+    u32_t flags_locked(u32_t row)
+    {
+        if (row == table::NO_SLOT || row >= g_rows.slots) { return 0; }
+        return static_cast<const gpu::MaterialRow*>(table::row(g_rows, 0, row))->flags;
+    }
 
     graph::buffer_h rows(const graph::graph_t&) { return table::buffer(g_rows, 0); }
 } // namespace tau::renderer::materials
