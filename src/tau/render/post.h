@@ -15,6 +15,7 @@ namespace tau::renderer::post
     void shutdown();
 
     // the scene's camera (profile, effects) and volumes; none: the default profile
+    // raw: scene colour as it is (debug views), saturated into the output
     void build(graph::graph_t& g, const frame::targets_t& t, const render_scene_t* scene, u32_t view_hash,
-               const vec3& view_pos, bool enabled);
+               const vec3& view_pos, bool enabled, bool raw = false);
 } // namespace tau::renderer::post

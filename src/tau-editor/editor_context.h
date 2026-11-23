@@ -67,7 +67,7 @@ namespace tau
         bool click_additive = false;
         bool scroll_to_selection = false;
 
-        tau::renderer::frame::debug_view_e debug_view = tau::renderer::frame::debug_view_e::OFF;
+        tau::renderer::frame::debug_view_e debug_view = tau::renderer::frame::DEFAULT_DEBUG_VIEW;
 
         bool post_processing = true;
         bool show_colliders = false;

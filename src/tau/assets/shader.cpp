@@ -126,6 +126,13 @@ namespace tau
 
         // built at startup
         const renderer::pipelines::shader_pipelines_t built = renderer::pipelines::acquire(path, file);
+        // a ray-query shader on a device without them: loads, draws nothing
+        if (built.layout == VK_NULL_HANDLE && file.header.needs_ray_query && !renderer::ctx.caps.ray_query)
+        {
+            shader_t shader;
+            shader.is_compute = file.header.is_compute;
+            return shader;
+        }
         if (built.layout == VK_NULL_HANDLE)
         {
             TAU_LOG_ERROR("SHADER", "No pipelines for shader {}", path);

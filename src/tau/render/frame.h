@@ -29,6 +29,9 @@ namespace tau::renderer::frame
 
 #undef TAU_DEBUG_VIEW_ENUMERATOR
 
+    // views without a debug view set: the ray normals until the G-buffer (Part 5)
+    constexpr debug_view_e DEFAULT_DEBUG_VIEW = debug_view_e::RAY_NORMAL;
+
     struct render_view_t
     {
         u32_t name_hash = 0;
@@ -100,6 +103,9 @@ namespace tau::renderer::frame
         graph::image_h scene_color;
         graph::image_h scene_depth;
         graph::image_h final_output;
+        // a ray debug view's rays: RGBA32F t + geometric normal (t = -1 on a miss), R32_UINT masked material hit
+        graph::image_h ray_hits;
+        graph::image_h ray_masked;
         // invalid when headless
         graph::image_h swapchain;
         bool final_is_swapchain = false;

@@ -16,8 +16,10 @@
 #include "tau/render/materials.h"
 #include "tau/render/overlay.h"
 #include "tau/render/post.h"
+#include "tau/render/ray_view.h"
 #include "tau/render/scene.h"
 #include "tau/render/settings.h"
+#include "tau/render/table.h"
 #include "tau/rhi/bindless.h"
 #include "tau/rhi/context.h"
 #include "tau/rhi/deletion.h"
@@ -237,7 +239,7 @@ namespace tau::renderer::frame
             slot->inv_view_proj = inverse(final_view_proj);
 
             const debug_view_e* debug_view = view_debug_views.find(sub.name_hash);
-            slot->debug_view = static_cast<u32_t>(debug_view ? *debug_view : debug_view_e::OFF);
+            slot->debug_view = static_cast<u32_t>(debug_view ? *debug_view : DEFAULT_DEBUG_VIEW);
 
             frustum_planes(sub.view_proj, slot->frustum_planes);
             slot->camera_pos = vec4(sub.position, 0.0f);
@@ -364,6 +366,7 @@ namespace tau::renderer::frame
         geometry::init();
         materials::init();
         post::init();
+        ray_view::init();
 
         g_fallbacks.default_tex = assets::pin(assets::load<texture_t>("engine://assets/textures/default_white.png"));
         g_fallbacks.texture = assets::pin(assets::load<texture_t>(FALLBACK_TEXTURE_PATH));
@@ -377,6 +380,7 @@ namespace tau::renderer::frame
     void reset_assets()
     {
         post::shutdown();
+        ray_view::shutdown();
         assets::unpin(g_fallbacks.default_tex);
         assets::unpin(g_fallbacks.texture);
         assets::unpin(g_fallbacks.mesh);
@@ -436,8 +440,21 @@ namespace tau::renderer::frame
             graph::graph_t& g = g_graph;
             graph::begin(g, g_cache, ctx.cur_frame);
             ecs::registry_t& reg = world.registry;
-            // the world's tables before any pass reads them
+            // the tables before any pass reads them: parts (and BLAS work), materials, then the world's instances
+            // (TLAS rows name BLASes and material rows)
+            geometry::build(g);
+            materials::build(g);
+            const render_scene_t* rs = world.render_scene;
             if (world.render_scene) { scene::build(*world.render_scene, g); }
+            // the addresses as built (a table may have grown), before the GPU reads any view's globals
+            for (u32_t view_idx = 0; view_idx < std::max<std::size_t>(frame_views.size(), 1); view_idx++)
+            {
+                gpu::GlobalData* globals = view_globals(view_idx);
+                globals->tlas = rs ? scene::tlas_address(*rs) : 0;
+                globals->instances = rs ? table::address(rs->instances, 0) : 0;
+                globals->mesh_parts = geometry::parts_address();
+                globals->material_rows = materials::rows_address();
+            }
 
             targets_t t;
             t.primary_view_hash = in.post_view_hash;
@@ -472,7 +489,12 @@ namespace tau::renderer::frame
             {
                 g_producers[i].fn(g, t, reg);
             }
-            post::build(g, t, world.render_scene, in.post_view_hash, in.post_view_pos, in.post_enabled);
+            const debug_view_e* set_view = view_debug_views.find(in.post_view_hash);
+            const debug_view_e debug_view = set_view ? *set_view : DEFAULT_DEBUG_VIEW;
+            ray_view::build(g, t, rs, in.post_view_hash, debug_view);
+            // raw values: no effects, exposure or tone mapping
+            post::build(g, t, rs, in.post_view_hash, in.post_view_pos,
+                        in.post_enabled && !ray_view::is_ray_view(debug_view), ray_view::is_ray_view(debug_view));
             for (; i < g_producers.size(); i++) { g_producers[i].fn(g, t, reg); }
 
             if (!graph::compile(g))

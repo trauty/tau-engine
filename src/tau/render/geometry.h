@@ -24,11 +24,18 @@ namespace tau::renderer::geometry
     // mesh buffers, for the memory report
     TAU_ENGINE_API void track_mesh(i64 bytes, i32 meshes);
 
-    // this frame's table (MeshPart per slot), imported by the frame's first producer
+    // first in the frame: the part table, then the BLAS work
+    void build(graph::graph_t& g);
+    // this frame's table (MeshPart per slot)
     TAU_ENGINE_API graph::buffer_h parts(const graph::graph_t& g);
+    TAU_ENGINE_API VkDeviceAddress parts_address();
 
     // parts whose BLAS is not built yet (built but not compacted is usable)
     TAU_ENGINE_API u32_t blas_queued();
+    // a part's BLAS as this frame's work leaves it, 0: none
+    VkDeviceAddress blas_address(u32_t part_slot);
+    // bumped when a BLAS is built, compacted or destroyed
+    u64_t blas_changes();
 
     struct stats_t
     {

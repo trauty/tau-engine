@@ -1,12 +1,10 @@
 #include "materials.h"
 
 #include "tau/assets/material.h"
-#include "tau/hash.h"
-#include "tau/render/frame.h"
 #include "tau/render/table.h"
 #include "tau/rhi/shader_shared.h"
 
-#include <limits>
+#include <atomic>
 
 namespace tau::renderer::materials
 {
@@ -14,8 +12,7 @@ namespace tau::renderer::materials
     {
         constexpr u32_t INITIAL_ROWS = 256;
         table::table_t g_rows;
-
-        void build(graph::graph_t& g, const frame::targets_t&, ecs::registry_t&) { table::build(g_rows, g); }
+        std::atomic<u64_t> g_changes = 0;
     } // namespace
 
     void init()
@@ -25,7 +22,6 @@ namespace tau::renderer::materials
                           {"MaterialRows", sizeof(gpu::MaterialRow)}
         },
                       INITIAL_ROWS);
-        frame::register_producer("MaterialRows"_h, std::numeric_limits<i32>::min() + 1, &build);
     }
 
     void shutdown() { table::destroy(g_rows); }
@@ -43,6 +39,7 @@ namespace tau::renderer::materials
         const u32_t row = table::alloc(g_rows, 1);
         const gpu::MaterialRow data = row_of(material);
         table::write(g_rows, 0, row, &data);
+        g_changes.fetch_add(1, std::memory_order_relaxed);
         return row;
     }
 
@@ -51,9 +48,27 @@ namespace tau::renderer::materials
         if (material.row == table::NO_SLOT) { return; }
         const gpu::MaterialRow data = row_of(material);
         table::write(g_rows, 0, material.row, &data);
+        g_changes.fetch_add(1, std::memory_order_relaxed);
     }
 
-    void remove(u32_t row) { table::release(g_rows, row, 1); }
+    void remove(u32_t row)
+    {
+        table::release(g_rows, row, 1);
+        g_changes.fetch_add(1, std::memory_order_relaxed);
+    }
+
+    void build(graph::graph_t& g) { table::build(g_rows, g); }
+
+    VkDeviceAddress rows_address() { return table::address(g_rows, 0); }
+
+    gpu::MaterialRow read(u32_t row)
+    {
+        gpu::MaterialRow out = {};
+        if (row != table::NO_SLOT) { table::read(g_rows, 0, row, &out); }
+        return out;
+    }
+
+    u64_t changes() { return g_changes.load(std::memory_order_relaxed); }
 
     graph::buffer_h rows(const graph::graph_t&) { return table::buffer(g_rows, 0); }
 } // namespace tau::renderer::materials

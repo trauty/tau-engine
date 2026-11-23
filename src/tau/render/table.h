@@ -19,6 +19,7 @@ namespace tau::renderer::table
         std::string name;
         std::string old_name;
         u32_t stride = 0;
+        VkBufferUsageFlags usage = 0;
         std::vector<u8_t> rows;
 
         VkBuffer buffer = VK_NULL_HANDLE;
@@ -69,6 +70,8 @@ namespace tau::renderer::table
     {
         const char* name;
         u32_t stride;
+        // beyond storage, address and copies
+        VkBufferUsageFlags usage = 0;
     };
 
     // after the frame layer's init

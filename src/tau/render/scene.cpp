@@ -10,6 +10,9 @@
 #include "tau/log.h"
 #include "tau/profiling.h"
 #include "tau/render/frame.h"
+#include "tau/render/geometry.h"
+#include "tau/render/materials.h"
+#include "tau/rhi/context.h"
 #include "tau/rhi/gpu_structs.h"
 #include "tau/rhi/shader_shared.h"
 #include "tau/systems/camera.h"
@@ -108,7 +111,10 @@ namespace tau::renderer::scene
             render_scene_t* s = new render_scene_t();
             table::create(s->instances, "Instances",
                           {
-                              {"Instances", sizeof(gpu::Instance)}
+                              {"Instances", sizeof(gpu::Instance)},
+                              {"TlasInstances", sizeof(VkAccelerationStructureInstanceKHR),
+                               ctx.caps.ray_query ? VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR
+                                                  : VkBufferUsageFlags(0)}
             },
                           INITIAL_INSTANCES);
             table::create(s->lights, "Lights",
@@ -537,6 +543,77 @@ namespace tau::renderer::scene
                                      v.priority, transform_system::get_world_position(reg, e)});
             }
         }
+
+        // an instance row as the TLAS sees it; zero (inactive) when removed, hidden or without a BLAS yet
+        VkAccelerationStructureInstanceKHR tlas_row(const gpu::Instance& inst, u32_t slot)
+        {
+            VkAccelerationStructureInstanceKHR out = {};
+            if ((inst.flags & (TAU_INSTANCE_REMOVED | TAU_INSTANCE_HIDDEN)) != 0) { return out; }
+            const VkDeviceAddress blas = geometry::blas_address(inst.part);
+            if (blas == 0) { return out; }
+            static_assert(sizeof(out.transform) == sizeof(inst.world));
+            std::memcpy(&out.transform, &inst.world, sizeof(out.transform));
+            const u32_t alpha = materials::read(inst.material).flags & TAU_MATERIAL_ALPHA_MASK;
+            out.instanceCustomIndex = slot;
+            out.mask = alpha == TAU_MATERIAL_ALPHA_BLEND ? TAU_RAY_MASK_TRANSPARENT : TAU_RAY_MASK_OPAQUE;
+            // alpha masking through any-hit evaluation comes with Part 4
+            out.flags =
+                VK_GEOMETRY_INSTANCE_TRIANGLE_FACING_CULL_DISABLE_BIT_KHR | VK_GEOMETRY_INSTANCE_FORCE_OPAQUE_BIT_KHR;
+            out.accelerationStructureReference = blas;
+            return out;
+        }
+
+        // re-derives the changed slots' TLAS rows (every slot after a BLAS or material change)
+        // anything but a transform change needs a rebuild, a transform change alone a refit
+        void derive_tlas_rows(render_scene_t& s)
+        {
+            ZoneScoped;
+            const u64_t blas_changes = geometry::blas_changes();
+            const u64_t material_changes = materials::changes();
+            const bool all = blas_changes != s.tlas_blas_changes || material_changes != s.tlas_material_changes;
+            s.tlas_blas_changes = blas_changes;
+            s.tlas_material_changes = material_changes;
+
+            table::table_t& t = s.instances;
+            std::scoped_lock lock(t.mutex);
+            const table::column_t& rows = t.columns[0];
+            table::column_t& tlas_rows = t.columns[1];
+            auto derive = [&](u32_t slot)
+            {
+                gpu::Instance inst;
+                std::memcpy(&inst, rows.rows.data() + std::size_t(slot) * sizeof(gpu::Instance), sizeof(inst));
+                const VkAccelerationStructureInstanceKHR next = tlas_row(inst, slot);
+                auto* const at = reinterpret_cast<VkAccelerationStructureInstanceKHR*>(tlas_rows.rows.data()) + slot;
+                const VkAccelerationStructureInstanceKHR prev = *at;
+                if (std::memcmp(&prev, &next, sizeof(next)) == 0) { return false; }
+                const bool same_structure =
+                    prev.accelerationStructureReference == next.accelerationStructureReference &&
+                    next.accelerationStructureReference != 0 &&
+                    std::memcmp(reinterpret_cast<const u8_t*>(&prev) + sizeof(prev.transform),
+                                reinterpret_cast<const u8_t*>(&next) + sizeof(next.transform),
+                                sizeof(next) - sizeof(next.transform)) == 0;
+                if (same_structure) { s.tlas.moved = true; }
+                else
+                {
+                    s.tlas.structure_changed = true;
+                }
+                *at = next;
+                return true;
+            };
+
+            if (all)
+            {
+                for (u32_t slot = 0; slot < t.slots; slot++)
+                {
+                    if (derive(slot)) { t.dirty.push_back(slot); }
+                }
+            }
+            else
+            {
+                // the table's own dirty list carries both columns to the GPU
+                for (const u32_t slot : t.dirty) { derive(slot); }
+            }
+        }
     } // namespace
 
     void sync(world_t& world)
@@ -577,6 +654,7 @@ namespace tau::renderer::scene
         disconnect(*s);
         table::destroy(s->instances);
         table::destroy(s->lights);
+        tlas::destroy(s->tlas);
         delete s;
         world.render_scene = nullptr;
     }
@@ -626,9 +704,14 @@ namespace tau::renderer::scene
 
     void build(render_scene_t& s, graph::graph_t& g)
     {
+        if (ctx.caps.ray_query) { derive_tlas_rows(s); }
+        const u32_t slots = s.instances.slots;
         table::build(s.instances, g);
         table::build(s.lights, g);
+        tlas::build(s.tlas, g, table::address(s.instances, 1), slots);
     }
+
+    VkDeviceAddress tlas_address(const render_scene_t& s) { return s.tlas.built ? s.tlas.address : 0; }
 
     graph::buffer_h instances(const render_scene_t& s) { return table::buffer(s.instances, 0); }
     graph::buffer_h lights(const render_scene_t& s) { return table::buffer(s.lights, 0); }
@@ -644,6 +727,8 @@ namespace tau::renderer::scene
         for (const auto& [e, r] : s->renderers) { out.pending += r.pending ? 1 : 0; }
         out.lights = s->lights.used;
         out.moving = static_cast<u32_t>(s->moving.size());
+        out.tlas_rebuilds = s->tlas.rebuilds;
+        out.tlas_refits = s->tlas.refits;
         return out;
     }
 } // namespace tau::renderer::scene

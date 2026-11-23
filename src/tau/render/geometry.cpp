@@ -1,9 +1,7 @@
 #include "geometry.h"
 
-#include "tau/hash.h"
 #include "tau/log.h"
 #include "tau/profiling.h"
-#include "tau/render/frame.h"
 #include "tau/render/table.h"
 #include "tau/rhi/context.h"
 #include "tau/rhi/deletion.h"
@@ -12,7 +10,6 @@
 #include <algorithm>
 #include <atomic>
 #include <cstdlib>
-#include <limits>
 #include <mutex>
 #include <vector>
 
@@ -76,6 +73,7 @@ namespace tau::renderer::geometry
             VkDeviceSize scratch_alignment = 256;
             u64_t built_bytes = 0;
             u64_t compacted_bytes = 0;
+            u64_t changes = 0;
 
             // this frame's BLAS work, read by the pass recording
             std::vector<VkAccelerationStructureGeometryKHR> build_geometry;
@@ -102,6 +100,7 @@ namespace tau::renderer::geometry
             b.allocation = VK_NULL_HANDLE;
             b.address = 0;
             b.size = 0;
+            if (b.state != blas_state_e::NONE) { g.changes++; }
             b.state = blas_state_e::NONE;
         }
 
@@ -194,6 +193,7 @@ namespace tau::renderer::geometry
                 g.compacted_bytes += compact.size;
                 compact.state = blas_state_e::COMPACTED;
                 b = compact;
+                g.changes++;
             }
             q.built.clear();
         }
@@ -273,6 +273,7 @@ namespace tau::renderer::geometry
                 g.build_info[k].dstAccelerationStructure = b.as;
                 b.state = blas_state_e::BUILT;
                 g.built_bytes += b.size;
+                g.changes++;
 
                 scratch_offsets[k] = align_up(scratch_total, g.scratch_alignment);
                 scratch_total = scratch_offsets[k] + sizes.buildScratchSize;
@@ -367,25 +368,25 @@ namespace tau::renderer::geometry
             memory_barrier(rc.cmd, BUILD, AS_WRITE, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, AS_READ);
         }
 
-        // the frame's first producer: the part table, then the BLAS work
-        void build(graph::graph_t& graph, const frame::targets_t&, ecs::registry_t&)
-        {
-            ZoneScopedN("Mesh parts");
-            table::build(g.parts, graph);
-
-            std::scoped_lock lock(g.mutex);
-            g.compactions.clear();
-            g.query_count = 0;
-            if (!ctx.caps.ray_query) { return; }
-
-            collect_compactions();
-            queue_builds();
-            if (!g.compactions.empty() || g.query_count > 0)
-            {
-                graph::add_pass(graph, "BlasBuild", &record_blas, nullptr, 0, graph::PASS_SIDE_EFFECT);
-            }
-        }
     } // namespace
+
+    void build(graph::graph_t& graph)
+    {
+        ZoneScopedN("Mesh parts");
+        table::build(g.parts, graph);
+
+        std::scoped_lock lock(g.mutex);
+        g.compactions.clear();
+        g.query_count = 0;
+        if (!ctx.caps.ray_query) { return; }
+
+        collect_compactions();
+        queue_builds();
+        if (!g.compactions.empty() || g.query_count > 0)
+        {
+            graph::add_pass(graph, "BlasBuild", &record_blas, nullptr, 0, graph::PASS_SIDE_EFFECT);
+        }
+    }
 
     void init()
     {
@@ -405,7 +406,6 @@ namespace tau::renderer::geometry
             vkGetPhysicalDeviceProperties2(ctx.physical_device, &props);
             g.scratch_alignment = std::max<VkDeviceSize>(as_props.minAccelerationStructureScratchOffsetAlignment, 1);
         }
-        frame::register_producer("MeshPartTable"_h, std::numeric_limits<i32>::min(), &build);
     }
 
     void shutdown()
@@ -472,6 +472,22 @@ namespace tau::renderer::geometry
     }
 
     graph::buffer_h parts(const graph::graph_t&) { return table::buffer(g.parts, 0); }
+
+    VkDeviceAddress parts_address() { return table::address(g.parts, 0); }
+
+    VkDeviceAddress blas_address(u32_t part_slot)
+    {
+        std::scoped_lock lock(g.mutex);
+        if (part_slot >= g.blas.size()) { return 0; }
+        const blas_t& b = g.blas[part_slot];
+        return b.state == blas_state_e::BUILT || b.state == blas_state_e::COMPACTED ? b.address : 0;
+    }
+
+    u64_t blas_changes()
+    {
+        std::scoped_lock lock(g.mutex);
+        return g.changes;
+    }
 
     u32_t blas_queued()
     {

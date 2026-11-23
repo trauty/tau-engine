@@ -18,19 +18,21 @@
 #define TAU_SAMPLER_SHADOW_CMP 4
 #define TAU_SAMPLER_COUNT 5
 
-// debug views: one list, three readers (the C++ enum, the deferred lighting constants, the editor's dropdown)
+// debug views: one list, two readers (the C++ enum, the editor's dropdown); ray views skip post
 // the label is only ever expanded by C++
 #define TAU_DEBUG_VIEW_LIST(X)                                                                                         \
     X(OFF, 0, "Shaded")                                                                                                \
-    X(ALBEDO, 1, "Albedo")                                                                                             \
-    X(NORMAL, 2, "Normal")                                                                                             \
-    X(ROUGHNESS, 3, "Roughness")                                                                                       \
-    X(METALLIC, 4, "Metallic")                                                                                         \
-    X(DEPTH, 5, "Depth")                                                                                               \
-    X(CLUSTERS, 6, "Clusters")                                                                                         \
-    X(SHADOW_CASCADES, 7, "Cascades")                                                                                  \
-    X(SHADOW_TERM, 8, "ShadowTerm")                                                                                    \
-    X(WORLD_POS, 9, "WorldPos")
+    X(RAY_DISTANCE, 1, "Ray distance")                                                                                 \
+    X(RAY_NORMAL, 2, "Ray normal")                                                                                     \
+    X(RAY_INSTANCE, 3, "Ray instance")
+
+#define TAU_DEBUG_VIEW_RAY_DISTANCE 1u
+#define TAU_DEBUG_VIEW_RAY_NORMAL 2u
+#define TAU_DEBUG_VIEW_RAY_INSTANCE 3u
+
+// TLAS instance masks
+#define TAU_RAY_MASK_OPAQUE 0x01u
+#define TAU_RAY_MASK_TRANSPARENT 0x02u
 
 // Instance.flags
 #define TAU_INSTANCE_MOVING 1u   // moved, added or re-materialed lately: no history on it (two frames)
@@ -49,6 +51,8 @@
 
 // MaterialRow.flags: the low two bits are the alpha mode (0 opaque, 1 mask, 2 blend)
 #define TAU_MATERIAL_ALPHA_MASK 3u
+#define TAU_MATERIAL_ALPHA_MASKED 1u
+#define TAU_MATERIAL_ALPHA_BLEND 2u
 
 // render target format aliases accepted by [RenderTarget("...")], the cooker expands this into its alias lookup
 #define TAU_RENDER_TARGET_FORMATS(X)                                                                                   \

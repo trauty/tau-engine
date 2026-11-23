@@ -1,6 +1,7 @@
 #pragma once
 
 #include "tau/defines.h"
+#include "tau/render/frame.h"
 #include "tau/render/settings.h"
 
 #include <string>
@@ -22,6 +23,12 @@ namespace tau::runner
         std::string dump_hdr;
         // PREFIX_ldr.bin: the final output after every pass, 4 bytes per texel, 16 B header
         std::string dump_ldr;
+        // PREFIX_rayhit.bin: the ray view's float4 (t, geometric normal) per pixel, t = -1 on a miss, 16 B header;
+        // PREFIX_rayhit_masked.bin: a byte per pixel, 1 where the hit's material is alpha masked; needs a ray view
+        std::string dump_rayhit;
+        // the primary view's debug view (shaded, distance, normal, instance); none: the frame's default
+        bool has_view = false;
+        renderer::frame::debug_view_e view = renderer::frame::DEFAULT_DEBUG_VIEW;
         bool timings = false;
         // wall seconds after loading
         f64 quit_after = 0.0;

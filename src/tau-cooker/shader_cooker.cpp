@@ -663,6 +663,25 @@ namespace tau::cooker::shader
         return nullptr;
     }
 
+    // OpCapability RayQueryKHR in a module
+    bool declares_ray_query(const std::vector<u32_t>& spirv)
+    {
+        constexpr u32_t OP_CAPABILITY = 17;
+        constexpr u32_t CAPABILITY_RAY_QUERY = 4472;
+        for (std::size_t at = 5; at < spirv.size();)
+        {
+            const u32_t words = spirv[at] >> 16;
+            const u32_t opcode = spirv[at] & 0xFFFF;
+            if (words == 0) { break; }
+            if (opcode == OP_CAPABILITY && at + 1 < spirv.size() && spirv[at + 1] == CAPABILITY_RAY_QUERY)
+            {
+                return true;
+            }
+            at += words;
+        }
+        return false;
+    }
+
     slang_compilation_res_t compile_slang_to_spirv(const std::string& module_name, const std::string& file_path,
                                                    const std::string& source_code,
                                                    const std::vector<std::string>& input_dirs)
@@ -987,6 +1006,8 @@ namespace tau::cooker::shader
         header.version = TAU_SHADER_VERSION;
         header.is_compute = res.is_compute;
         header.has_material_data = !res.shader_types.empty();
+        header.needs_ray_query = declares_ray_query(res.vert_spirv) || declares_ray_query(res.frag_spirv) ||
+                                 declares_ray_query(res.gbuffer_spirv) || declares_ray_query(res.compute_spirv);
         header.vert_spirv_size = static_cast<u32_t>(res.vert_spirv.size());
         header.frag_spirv_size = static_cast<u32_t>(res.frag_spirv.size());
         header.comp_spirv_size = static_cast<u32_t>(res.compute_spirv.size());

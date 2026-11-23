@@ -260,7 +260,7 @@ namespace tau::renderer::post
     }
 
     void build(graph::graph_t& g, const frame::targets_t& t, const render_scene_t* scene, u32_t view_hash,
-               const vec3& view_pos, bool enabled)
+               const vec3& view_pos, bool enabled, bool raw)
     {
         // post off (the editor's toggle): the default profile, no effects, no volumes
         static const view_profile_t default_profile;
@@ -320,6 +320,15 @@ namespace tau::renderer::post
         if (final_mat && final_mat->shader.is_valid())
         {
             apply_profile(*final_mat, profile);
+            if (raw)
+            {
+                final_mat->set_property_if_present("exposure"_h, 1.0f);
+                final_mat->set_property_if_present("tonemap_op"_h, 0u);
+                final_mat->set_property_if_present("contrast"_h, 1.0f);
+                final_mat->set_property_if_present("saturation"_h, 1.0f);
+                final_mat->set_property_if_present("vignette_strength"_h, 0.0f);
+                final_mat->set_property_if_present("grain_strength"_h, 0.0f);
+            }
             add_fullscreen(g, "UberPost", final_mat, chain_src, t.scene_depth, t.final_output, view_hash);
         }
     }

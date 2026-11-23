@@ -8,6 +8,8 @@
 #include "tau/hash.h"
 #include "tau/log.h"
 #include "tau/render/frame.h"
+#include "tau/render/geometry.h"
+#include "tau/render/ray_view.h"
 #include "tau/rhi/context.h"
 #include "tau/rhi/device.h"
 #include "tau/rhi/gpu_timers.h"
@@ -35,6 +37,8 @@ namespace tau::runner
         // loads can start while the first frames draw, so idle has to hold a while
         constexpr u32_t SETTLE_FRAMES = 10;
         constexpr u32_t HDR_FORMAT_RGBA16F = 97;
+        constexpr u32_t FORMAT_RGBA32F = 109;
+        constexpr u32_t FORMAT_R8_UINT = 13;
 
         enum class phase_e : u8_t
         {
@@ -53,8 +57,11 @@ namespace tau::runner
         renderer::readback_ticket_t ticket = renderer::READBACK_NONE;
         renderer::readback_ticket_t ldr_ticket = renderer::READBACK_NONE;
         VkFormat ldr_format = VK_FORMAT_UNDEFINED;
+        renderer::readback_ticket_t rayhit_ticket = renderer::READBACK_NONE;
+        renderer::readback_ticket_t masked_ticket = renderer::READBACK_NONE;
         bool hdr_written = false;
         bool ldr_written = false;
+        bool rayhit_written = false;
         VkExtent2D captured_extent = {};
         bool ok = true;
 
@@ -135,6 +142,39 @@ namespace tau::runner
             renderer::graph::use(g, pass, t.final_output, renderer::graph::access_e::TRANSFER_SRC);
         }
 
+        struct rayhit_images_t
+        {
+            renderer::graph::image_h hits;
+            renderer::graph::image_h masked;
+        };
+
+        void record_rayhit(const renderer::graph::record_ctx_t& rc, const void* data)
+        {
+            const rayhit_images_t& images = *static_cast<const rayhit_images_t*>(data);
+            const VkRect2D rect = {
+                {0, 0},
+                captured_extent
+            };
+            rayhit_ticket =
+                renderer::record_readback(rc.cmd, renderer::graph::image(*rc.graph, images.hits),
+                                          VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_ASPECT_COLOR_BIT, 16, rect);
+            masked_ticket =
+                renderer::record_readback(rc.cmd, renderer::graph::image(*rc.graph, images.masked),
+                                          VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_ASPECT_COLOR_BIT, 4, rect);
+        }
+
+        void build_rayhit_pass(renderer::graph::graph_t& g, const renderer::frame::targets_t& t, ecs::registry_t&)
+        {
+            if (!capture_this_frame || opts.dump_rayhit.empty() || !t.ray_hits.valid()) { return; }
+
+            captured_extent = renderer::graph::extent(g, t.ray_hits);
+            const renderer::graph::pass_h pass =
+                renderer::graph::add_pass(g, "RunnerRayHitDump", &record_rayhit,
+                                          rayhit_images_t{t.ray_hits, t.ray_masked}, renderer::graph::PASS_SIDE_EFFECT);
+            renderer::graph::use(g, pass, t.ray_hits, renderer::graph::access_e::TRANSFER_SRC);
+            renderer::graph::use(g, pass, t.ray_masked, renderer::graph::access_e::TRANSFER_SRC);
+        }
+
         bool write_dump(const std::vector<u8_t>& texels, const std::string& path, u32_t texel_size, u32_t format)
         {
             const u32_t header[4] = {captured_extent.width, captured_extent.height, texel_size, format};
@@ -205,7 +245,8 @@ namespace tau::runner
 
             if (phase == phase_e::LOADING)
             {
-                idle_frames = assets::in_flight() == 0 ? idle_frames + 1 : 0;
+                // the BLASes too: rays see a part only once it has one
+                idle_frames = assets::in_flight() == 0 && renderer::geometry::blas_queued() == 0 ? idle_frames + 1 : 0;
                 if (idle_frames < SETTLE_FRAMES) { return; }
 
                 phase = phase_e::RUNNING;
@@ -218,7 +259,8 @@ namespace tau::runner
                 renderer::renderdoc::capture_next_frame();
             }
 
-            capture_this_frame = phase == phase_e::RUNNING && (!opts.dump_hdr.empty() || !opts.dump_ldr.empty()) &&
+            capture_this_frame = phase == phase_e::RUNNING &&
+                                 (!opts.dump_hdr.empty() || !opts.dump_ldr.empty() || !opts.dump_rayhit.empty()) &&
                                  opts.frames > 0 && frame + 1 == opts.frames;
 
             if (phase == phase_e::RUNNING && opts.timings && seconds_since(run_start_ns) >= TIMING_WARMUP_SECONDS)
@@ -237,9 +279,11 @@ namespace tau::runner
                 {
                     capture_this_frame = false;
                     if ((!opts.dump_hdr.empty() && ticket == renderer::READBACK_NONE) ||
-                        (!opts.dump_ldr.empty() && ldr_ticket == renderer::READBACK_NONE))
+                        (!opts.dump_ldr.empty() && ldr_ticket == renderer::READBACK_NONE) ||
+                        (!opts.dump_rayhit.empty() && rayhit_ticket == renderer::READBACK_NONE))
                     {
-                        TAU_LOG_ERROR("RUNNER", "A readback was not recorded (no SceneColor / output this frame?)");
+                        TAU_LOG_ERROR("RUNNER",
+                                      "A readback was not recorded (no SceneColor / output / ray view this frame?)");
                         ok = false;
                         finish();
                         return;
@@ -269,6 +313,21 @@ namespace tau::runner
                     ok &= write_dump(texels, opts.dump_ldr + "_ldr.bin", 4, static_cast<u32_t>(ldr_format));
                     ldr_written = true;
                 }
+                if (!opts.dump_rayhit.empty() && !rayhit_written)
+                {
+                    std::vector<u8_t> masked;
+                    if (!renderer::fetch_readback(rayhit_ticket, texels) ||
+                        !renderer::fetch_readback(masked_ticket, masked))
+                    {
+                        return;
+                    }
+                    ok &= write_dump(texels, opts.dump_rayhit + "_rayhit.bin", 16, FORMAT_RGBA32F);
+                    // R32_UINT down to a byte per pixel
+                    std::vector<u8_t> bytes(masked.size() / 4);
+                    for (std::size_t i = 0; i < bytes.size(); i++) { bytes[i] = masked[i * 4] != 0 ? 1 : 0; }
+                    ok &= write_dump(bytes, opts.dump_rayhit + "_rayhit_masked.bin", 1, FORMAT_R8_UINT);
+                    rayhit_written = true;
+                }
                 finish();
             }
         }
@@ -297,6 +356,20 @@ namespace tau::runner
             else if (key == "--frames") { good = parse_number(value, out.frames) && out.frames > 0; }
             else if (key == "--dump-hdr") { out.dump_hdr = value; }
             else if (key == "--dump-ldr") { out.dump_ldr = value; }
+            else if (key == "--dump-rayhit") { out.dump_rayhit = value; }
+            else if (key == "--view")
+            {
+                using renderer::frame::debug_view_e;
+                out.has_view = true;
+                if (value == "shaded") { out.view = debug_view_e::OFF; }
+                else if (value == "distance") { out.view = debug_view_e::RAY_DISTANCE; }
+                else if (value == "normal") { out.view = debug_view_e::RAY_NORMAL; }
+                else if (value == "instance") { out.view = debug_view_e::RAY_INSTANCE; }
+                else
+                {
+                    good = false;
+                }
+            }
             else if (key == "--timings") { out.timings = true; }
             else if (key == "--headless") { out.headless = true; }
             else if (key == "--compat") { out.compat = true; }
@@ -321,9 +394,14 @@ namespace tau::runner
             }
         }
 
-        if ((!out.dump_hdr.empty() || !out.dump_ldr.empty()) && out.frames == 0)
+        if ((!out.dump_hdr.empty() || !out.dump_ldr.empty() || !out.dump_rayhit.empty()) && out.frames == 0)
         {
-            TAU_LOG_ERROR("RUNNER", "--dump-hdr / --dump-ldr need --frames");
+            TAU_LOG_ERROR("RUNNER", "--dump-hdr / --dump-ldr / --dump-rayhit need --frames");
+            return false;
+        }
+        if (!out.dump_rayhit.empty() && !renderer::ray_view::is_ray_view(out.view))
+        {
+            TAU_LOG_ERROR("RUNNER", "--dump-rayhit needs a ray view (--view=distance / normal / instance)");
             return false;
         }
         if (out.headless && out.width == 0)
@@ -371,6 +449,17 @@ namespace tau::runner
         {
             renderer::frame::register_producer("RunnerLdrDump"_h, renderer::FEATURE_ORDER_UI + 10, &build_ldr_pass);
         }
+        if (!opts.dump_rayhit.empty())
+        {
+            if (!renderer::ctx.caps.ray_query)
+            {
+                TAU_LOG_ERROR("RUNNER", "--dump-rayhit needs ray queries");
+                ok = false;
+            }
+            renderer::frame::register_producer("RunnerRayHitDump"_h, renderer::FEATURE_ORDER_AFTER_POST,
+                                               &build_rayhit_pass);
+        }
+        if (opts.has_view) { renderer::frame::set_view_debug_view("PrimaryView"_h, opts.view); }
         std::printf("runner: GPU %s (%s%s)\n", renderer::ctx.properties.deviceName,
                     renderer::ctx.caps.ray_query ? "ray query" : "compat",
                     renderer::ctx.caps.headless ? ", headless" : "");

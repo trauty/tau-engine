@@ -132,6 +132,12 @@ namespace tau::gpu
         uint64_t punctual_shadow_buffer;
         uint punctual_shadow_atlas_id;
         uint punctual_shadow_count;
+
+        // the world's scene, 0 when none (tlas: no ray queries, or nothing built)
+        uint64_t tlas;
+        uint64_t instances;     // Instance per instance slot
+        uint64_t mesh_parts;    // MeshPart per part slot
+        uint64_t material_rows; // MaterialRow per row
     };
 
     struct OverlayItem
@@ -218,6 +224,15 @@ namespace tau::gpu
         uint _pad1;
     };
 
+    // ray_view.slang's parameters, by address in PushConstants.object_buffer
+    struct RayViewParams
+    {
+        uint color;  // storage image the view draws into
+        uint hits;   // storage image: t, geometric normal facing the ray; t = -1 on a miss
+        uint masked; // storage image: 1 where the hit's material is alpha masked
+        uint view;   // TAU_DEBUG_VIEW_RAY_*
+    };
+
 #define TAU_GPU_STRUCT_SIZES(X)                                                                                        \
     X(PushConstants, 24)                                                                                               \
     X(ObjectData, 160)                                                                                                 \
@@ -226,7 +241,7 @@ namespace tau::gpu
     X(DirectionalLight, 32)                                                                                            \
     X(PointLight, 48)                                                                                                  \
     X(SpotLight, 80)                                                                                                   \
-    X(GlobalData, 496)                                                                                                 \
+    X(GlobalData, 528)                                                                                                 \
     X(OverlayItem, 112)                                                                                                \
     X(OverlayLine, 48)                                                                                                 \
     X(MeshLod, 16)                                                                                                     \
@@ -234,7 +249,8 @@ namespace tau::gpu
     X(Instance, 160)                                                                                                   \
     X(Light, 64)                                                                                                       \
     X(LightShape, 16)                                                                                                  \
-    X(MaterialRow, 16)
+    X(MaterialRow, 16)                                                                                                 \
+    X(RayViewParams, 16)
 
 #ifdef __cplusplus
     #define TAU_GPU_SIZE_CHECK(T, n)                                                                                   \

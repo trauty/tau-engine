@@ -6,6 +6,7 @@
 #include "tau/ecs.h"
 #include "tau/math.h"
 #include "tau/render/table.h"
+#include "tau/render/tlas.h"
 #include "tau/render/view_profile.h"
 #include "tau/rhi/graph.h"
 
@@ -60,8 +61,12 @@ namespace tau::renderer
 
     struct render_scene_t
     {
-        table::table_t instances; // gpu::Instance
+        table::table_t instances; // gpu::Instance, VkAccelerationStructureInstanceKHR (derived at build)
         table::table_t lights;    // gpu::Light, gpu::LightShape
+        tlas::tlas_t tlas;
+        // what the TLAS rows were derived against: a change re-derives every row
+        u64_t tlas_blas_changes = ~0ull;
+        u64_t tlas_material_changes = ~0ull;
 
         // an entity's instances: one per part of its mesh, contiguous
         struct renderer_t
@@ -127,6 +132,8 @@ namespace tau::renderer
         void build(render_scene_t& scene, graph::graph_t& g);
         TAU_ENGINE_API graph::buffer_h instances(const render_scene_t& scene);
         TAU_ENGINE_API graph::buffer_h lights(const render_scene_t& scene);
+        // 0 until built, or without ray queries
+        TAU_ENGINE_API VkDeviceAddress tlas_address(const render_scene_t& scene);
 
         struct stats_t
         {
@@ -136,6 +143,8 @@ namespace tau::renderer
             u32_t pending = 0;
             u32_t lights = 0;
             u32_t moving = 0;
+            u64_t tlas_rebuilds = 0;
+            u64_t tlas_refits = 0;
         };
         TAU_ENGINE_API stats_t stats(const world_t& world);
     } // namespace scene

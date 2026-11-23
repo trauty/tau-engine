@@ -57,7 +57,7 @@ namespace tau::renderer::table
                 .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
                 .size = VkDeviceSize(std::max(slots, 1u)) * c.stride,
                 .usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT |
-                         VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+                         VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT | c.usage,
             };
             const VmaAllocationCreateInfo alloc = {.usage = VMA_MEMORY_USAGE_AUTO};
             VK_CHECK(vmaCreateBuffer(ctx.allocator, &info, &alloc, &c.buffer, &c.allocation, nullptr));
@@ -115,6 +115,7 @@ namespace tau::renderer::table
             c.name = d.name;
             c.old_name = std::string(d.name) + " (old)";
             c.stride = d.stride;
+            c.usage = d.usage;
             create_buffer(t, c, initial_slots);
         }
         t.gpu_slots = initial_slots;
