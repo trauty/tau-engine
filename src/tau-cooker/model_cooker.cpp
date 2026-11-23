@@ -18,6 +18,7 @@
 #include "tau/assets/skeleton.h"
 #include "tau/assets/texture.h"
 #include "tau/guid.h"
+#include "tau/guid_json.h"
 #include "tau/hash.h"
 #include "tau/log.h"
 #include "tau/math.h"
@@ -266,6 +267,51 @@ namespace tau::cooker::model
 
         nlohmann::json vec3_json(const f32* v) { return nlohmann::json::array({v[0], v[1], v[2]}); }
 
+        struct node_paths_t
+        {
+            std::vector<std::string> id;
+            std::vector<std::string> rel;
+            std::vector<i32> top;
+            std::unordered_set<i32> joints;
+            // one top node that is no joint becomes the root entity, else a root wraps the file's roots
+            bool single = false;
+        };
+
+        node_paths_t node_paths(const model_desc_t& desc, bool face_forward)
+        {
+            node_paths_t out;
+            out.id.resize(desc.nodes.size());
+            out.rel.resize(desc.nodes.size());
+            for (const skin_desc_t& skin : desc.skins) { out.joints.insert(skin.joints.begin(), skin.joints.end()); }
+            for (const i32 root : desc.roots)
+            {
+                if (root >= 0 && static_cast<std::size_t>(root) < desc.nodes.size()) { out.top.push_back(root); }
+            }
+            // face forward turns a wrapping root, so clips animating the file's roots keep it
+            out.single = out.top.size() == 1 && !out.joints.contains(out.top.front()) && !face_forward;
+
+            std::unordered_map<std::string, u32_t> uses;
+            const auto walk = [&](auto&& self, i32 node, const std::string& parent_path) -> void
+            {
+                std::string path = parent_path + "/" + node_name(desc, node);
+                if (const u32_t n = uses[path]++; n > 0) { path += "~" + std::to_string(n); }
+                out.id[static_cast<std::size_t>(node)] = path;
+                for (const i32 child : desc.nodes[static_cast<std::size_t>(node)].children) { self(self, child, path); }
+            };
+            for (const i32 node : out.top) { walk(walk, node, {}); }
+
+            const std::string prefix = out.single ? out.id[static_cast<std::size_t>(out.top.front())] : std::string{};
+            for (std::size_t n = 0; n < desc.nodes.size(); n++)
+            {
+                const std::string& id = out.id[n];
+                if (id.empty()) { continue; }
+                std::string rel = id.substr(std::min(prefix.size(), id.size()));
+                if (!rel.empty() && rel.front() == '/') { rel.erase(0, 1); }
+                out.rel[n] = std::move(rel);
+            }
+            return out;
+        }
+
         struct prefab_builder_t
         {
             const model_desc_t& desc;
@@ -275,8 +321,11 @@ namespace tau::cooker::model
             std::string id_seed;
             std::string root_name;
 
-            std::unordered_set<i32> joints;
+            node_paths_t paths;
             nlohmann::json entities = nlohmann::json::array();
+            std::unordered_map<u64_t, std::size_t> entry_of;
+            // per skin the first entity drawing it: sockets follow its pose
+            std::unordered_map<i32, u64_t> skin_owner;
 
             u64_t id_of(const std::string& path) const
             {
@@ -284,15 +333,17 @@ namespace tau::cooker::model
                 return id != 0 ? id : 1;
             }
 
-            nlohmann::json mesh_ref(const std::string& name) const
+            nlohmann::json sub_asset_ref(const std::string& name, std::string_view type) const
             {
                 const auto it = guids.find(name);
                 return {
                     {"g", assets::guid_text(it != guids.end() ? it->second : 0)},
                     {"p", model_vfs + "/" + name                               },
-                    {"t", "mesh"                                               }
+                    {"t", type                                                 }
                 };
             }
+
+            nlohmann::json mesh_ref(const std::string& name) const { return sub_asset_ref(name, "mesh"); }
 
             nlohmann::json components(const std::string& name, const f32* t, const f32* r, const f32* s,
                                       const std::string* mesh) const
@@ -320,6 +371,7 @@ namespace tau::cooker::model
 
             std::size_t add(u64_t id, u64_t parent, nlohmann::json components_json)
             {
+                entry_of[id] = entities.size();
                 entities.push_back({
                     {"id",         guid::to_string(id)                                                     },
                     {"parent",     parent != 0 ? nlohmann::json(guid::to_string(parent)) : nlohmann::json()},
@@ -329,6 +381,109 @@ namespace tau::cooker::model
                 return entities.size() - 1;
             }
 
+            u64_t root_id() const
+            { return paths.single ? id_of(paths.id[static_cast<std::size_t>(paths.top.front())]) : id_of("/"); }
+
+            // the entity a skin's root joints are relative to: the nearest ancestor that is no joint
+            u64_t skeleton_root(const skin_desc_t& skin) const
+            {
+                const std::unordered_set<i32> own(skin.joints.begin(), skin.joints.end());
+                for (const i32 joint : skin.joints)
+                {
+                    i32 up = desc.nodes[static_cast<std::size_t>(joint)].parent;
+                    if (own.contains(up)) { continue; }
+                    while (up >= 0 && paths.joints.contains(up))
+                    {
+                        up = desc.nodes[static_cast<std::size_t>(up)].parent;
+                    }
+                    return up >= 0 ? id_of(paths.id[static_cast<std::size_t>(up)]) : root_id();
+                }
+                return root_id();
+            }
+
+            // skinned_mesh_t on the entities drawing a skinned or morphed mesh
+            void add_skinning(i32 node, u64_t id, std::size_t mesh_count, std::size_t entry)
+            {
+                const node_desc_t& n = desc.nodes[static_cast<std::size_t>(node)];
+                if (mesh_count == 0 || n.mesh < 0) { return; }
+                const mesh_desc_t& mesh = desc.meshes[static_cast<std::size_t>(n.mesh)];
+                const bool morphed = !mesh.target_names.empty() ||
+                                     std::any_of(mesh.primitives.begin(), mesh.primitives.end(),
+                                                 [](const primitive_desc_t& p) { return !p.targets.empty(); });
+                const bool skinned = n.skin >= 0 && static_cast<std::size_t>(n.skin) < desc.skins.size();
+                if (!skinned && !morphed) { return; }
+
+                nlohmann::json component = nlohmann::json::object();
+                if (skinned)
+                {
+                    const skin_desc_t& skin = desc.skins[static_cast<std::size_t>(n.skin)];
+                    component["skeleton"] =
+                        tagged(scene_value_type_e::ASSET_REF,
+                               sub_asset_ref(plan.skeletons[static_cast<std::size_t>(n.skin)], "skeleton"));
+                    component["skeleton_root"] = tagged(scene_value_type_e::ENTITY, guid::to_json(skeleton_root(skin)));
+                }
+                const std::string& path = paths.id[static_cast<std::size_t>(node)];
+                for (std::size_t p = 0; p < mesh_count; p++)
+                {
+                    const u64_t target = mesh_count > 1 ? id_of(path + "/#" + std::to_string(p)) : id;
+                    const std::size_t at = mesh_count > 1 ? entry_of.at(target) : entry;
+                    entities[at]["components"]["skinned_mesh_t"] = component;
+                    if (skinned) { skin_owner.emplace(n.skin, target); }
+                }
+            }
+
+            // a node hanging below a joint: placed at the joint of the first entity drawing that skin
+            void add_sockets()
+            {
+                for (std::size_t node = 0; node < desc.nodes.size(); node++)
+                {
+                    const node_desc_t& n = desc.nodes[node];
+                    if (paths.joints.contains(static_cast<i32>(node)) || n.parent < 0 ||
+                        !paths.joints.contains(n.parent) || paths.id[node].empty())
+                    {
+                        continue;
+                    }
+                    bool placed = false;
+                    for (std::size_t s = 0; s < desc.skins.size() && !placed; s++)
+                    {
+                        const std::vector<i32>& joints = desc.skins[s].joints;
+                        const auto joint = std::find(joints.begin(), joints.end(), n.parent);
+                        const auto owner = skin_owner.find(static_cast<i32>(s));
+                        if (joint == joints.end() || owner == skin_owner.end()) { continue; }
+                        entities[entry_of.at(id_of(paths.id[node]))]["components"]["socket_t"] = {
+                            {"owner",           tagged(scene_value_type_e::ENTITY, guid::to_json(owner->second))                                                                 },
+                            {"joint",           tagged(scene_value_type_e::U32,    static_cast<u32_t>(joint - joints.begin()))                                                   },
+                            {"offset_position", tagged(scene_value_type_e::VEC3,   vec3_json(n.translation))                                                                     },
+                            {"offset_rotation",
+                             tagged(scene_value_type_e::QUAT,                      nlohmann::json::array({n.rotation[0], n.rotation[1],
+                                                                                     n.rotation[2], n.rotation[3]}))},
+                            {"offset_scale",    tagged(scene_value_type_e::VEC3,   vec3_json(n.scale))                                                                           },
+                        };
+                        placed = true;
+                    }
+                    if (!placed)
+                    {
+                        TAU_LOG_WARN("MODEL_COOKER", "{}: '{}' hangs below a joint no mesh draws, left in place",
+                                     root_name, node_name(desc, static_cast<i32>(node)));
+                    }
+                }
+            }
+
+            // the first imported clip plays on the root
+            void add_clip_player()
+            {
+                const auto clip = std::find_if(plan.clips.begin(), plan.clips.end(),
+                                               [](const std::string& name) { return !name.empty(); });
+                if (clip == plan.clips.end() || entities.empty()) { return; }
+                entities[0]["components"]["clip_player_t"] = {
+                    {"clip", tagged(scene_value_type_e::ASSET_REF, sub_asset_ref(*clip, "clip"))},
+                    {"time", tagged(scene_value_type_e::F32, 0.0f)},
+                    {"speed", tagged(scene_value_type_e::F32, 1.0f)},
+                    {"loop", tagged(scene_value_type_e::BOOL, true)},
+                    {"playing", tagged(scene_value_type_e::BOOL, true)},
+                };
+            }
+
             void link(std::unordered_map<u64_t, std::size_t>& last_child, u64_t parent, std::size_t entry)
             {
                 const auto it = last_child.find(parent);
@@ -336,19 +491,16 @@ namespace tau::cooker::model
                 last_child[parent] = entry;
             }
 
-            void add_node(i32 node, u64_t parent, const std::string& parent_path,
-                          std::unordered_map<u64_t, std::size_t>& last_child,
-                          std::unordered_map<std::string, u32_t>& path_uses)
+            void add_node(i32 node, u64_t parent, std::unordered_map<u64_t, std::size_t>& last_child)
             {
                 const node_desc_t& n = desc.nodes[static_cast<std::size_t>(node)];
                 const std::string name = node_name(desc, node);
+                const std::string& path = paths.id[static_cast<std::size_t>(node)];
 
-                std::string path = parent_path + "/" + name;
-                if (const u32_t uses = path_uses[path]++; uses > 0) { path += "~" + std::to_string(uses); }
-
-                if (joints.contains(node))
+                // joints are pose arrays: what hangs below one becomes a socket under the skeleton's root
+                if (paths.joints.contains(node))
                 {
-                    for (const i32 child : n.children) { add_node(child, parent, path, last_child, path_uses); }
+                    for (const i32 child : n.children) { add_node(child, parent, last_child); }
                     return;
                 }
 
@@ -380,26 +532,17 @@ namespace tau::cooker::model
                     }
                 }
 
-                for (const i32 child : n.children) { add_node(child, id, path, last_child, path_uses); }
+                add_skinning(node, id, split ? mesh_names->size() : (mesh_names ? 1 : 0), entry);
+                for (const i32 child : n.children) { add_node(child, id, last_child); }
             }
 
             nlohmann::json build(const std::string& stem, asset_guid_t prefab_guid)
             {
-                for (const skin_desc_t& skin : desc.skins) { joints.insert(skin.joints.begin(), skin.joints.end()); }
-
-                std::vector<i32> top;
-                for (const i32 root : desc.roots)
-                {
-                    if (root >= 0 && static_cast<std::size_t>(root) < desc.nodes.size()) { top.push_back(root); }
-                }
+                const bool face_forward = plan.settings.face_forward;
+                paths = node_paths(desc, face_forward);
 
                 std::unordered_map<u64_t, std::size_t> last_child;
-                std::unordered_map<std::string, u32_t> path_uses;
-
-                // face forward turns a wrapping root, so clips animating the file's roots keep it
-                const bool face_forward = plan.settings.face_forward;
-                const bool single = top.size() == 1 && !joints.contains(top.front()) && !face_forward;
-                if (single) { add_node(top.front(), 0, {}, last_child, path_uses); }
+                if (paths.single) { add_node(paths.top.front(), 0, last_child); }
                 else
                 {
                     const f32 zero[3] = {0.0f, 0.0f, 0.0f};
@@ -408,8 +551,10 @@ namespace tau::cooker::model
                     const f32 one[3] = {1.0f, 1.0f, 1.0f};
                     const u64_t root = id_of("/");
                     add(root, 0, components(stem, zero, rotation, one, nullptr));
-                    for (const i32 node : top) { add_node(node, root, {}, last_child, path_uses); }
+                    for (const i32 node : paths.top) { add_node(node, root, last_child); }
                 }
+                add_sockets();
+                add_clip_player();
 
                 return {
                     {"guid",     guid::to_string(prefab_guid)},
@@ -446,7 +591,8 @@ namespace tau::cooker::model
             return out;
         }
 
-        bool write_skeleton(const model_desc_t& desc, const skin_desc_t& skin, const fs::path& path)
+        bool write_skeleton(const model_desc_t& desc, const skin_desc_t& skin, const node_paths_t& paths,
+                            const fs::path& path)
         {
             std::unordered_map<i32, i32> index_of;
             for (std::size_t j = 0; j < skin.joints.size(); j++) { index_of[skin.joints[j]] = static_cast<i32>(j); }
@@ -473,14 +619,17 @@ namespace tau::cooker::model
                 std::memcpy(record.inverse_bind, &skin.inverse_binds[j * 16], sizeof(record.inverse_bind));
 
                 const std::string name = node_name(desc, node);
+                const std::string& joint_path = paths.rel[static_cast<std::size_t>(node)];
                 record.name_length = static_cast<u32_t>(name.size());
+                record.path_length = static_cast<u32_t>(joint_path.size());
                 out.write(record);
                 out.string(name);
+                out.string(joint_path);
             }
             return write_file(path, out.data);
         }
 
-        bool write_clip(const model_desc_t& desc, const clip_desc_t& clip, const fs::path& path)
+        bool write_clip(const clip_desc_t& clip, const node_paths_t& paths, const fs::path& path)
         {
             f32 duration = 0.0f;
             for (const channel_desc_t& channel : clip.channels)
@@ -492,7 +641,10 @@ namespace tau::cooker::model
             out.write(clip_header_t{.duration = duration, .channel_count = static_cast<u32_t>(clip.channels.size())});
             for (const channel_desc_t& channel : clip.channels)
             {
-                const std::string target = node_name(desc, channel.node);
+                const std::string target =
+                    channel.node >= 0 && static_cast<std::size_t>(channel.node) < paths.rel.size()
+                        ? paths.rel[static_cast<std::size_t>(channel.node)]
+                        : std::string{};
                 out.write(clip_channel_record_t{
                     .path = static_cast<u8_t>(channel.path),
                     .interpolation = static_cast<u8_t>(channel.interpolation),
@@ -745,10 +897,12 @@ namespace tau::cooker::model
             }
         }
 
+        // joint paths and clip targets as the prefab's tree names them
+        const node_paths_t paths = node_paths(desc, plan.settings.face_forward);
         for (std::size_t i = 0; i < desc.skins.size(); i++)
         {
             const fs::path out = cooked(dir, plan.skeletons[i], get_type_id<skeleton_t>());
-            if (write_skeleton(desc, desc.skins[i], out)) { outputs.push_back(out); }
+            if (write_skeleton(desc, desc.skins[i], paths, out)) { outputs.push_back(out); }
             else
             {
                 ok = false;
@@ -759,7 +913,7 @@ namespace tau::cooker::model
         {
             if (plan.clips[i].empty()) { continue; }
             const fs::path out = cooked(dir, plan.clips[i], get_type_id<clip_t>());
-            if (write_clip(desc, desc.clips[i], out)) { outputs.push_back(out); }
+            if (write_clip(desc.clips[i], paths, out)) { outputs.push_back(out); }
             else
             {
                 ok = false;

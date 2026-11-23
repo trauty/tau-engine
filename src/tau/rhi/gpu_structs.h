@@ -234,6 +234,23 @@ namespace tau::gpu
         uint instance; // storage image: the hit's instance slot, ~0 on a miss
     };
 
+    // skin.slang's parameters for one deformed copy, by address in PushConstants.object_buffer; one thread per vertex
+    struct SkinParams
+    {
+        uint64_t positions; // the mesh's rest pose, f32 x3 per vertex
+        uint64_t normals;   // f32 x3
+        uint64_t tangents;  // f32 x4, w = 0: none
+        uint64_t skin;      // joints u16 x4 + weights unorm16 x4 per vertex, 0: morph targets only
+        uint64_t morphs;    // per target: position deltas f32 x3 per vertex, then normal deltas; 0: none
+        uint64_t weights;   // f32 per morph target
+        uint64_t palette;   // float4 rows x3 per joint: mesh space joint matrices
+        uint64_t copy;      // positions, previous positions, normals (f32 x3 each), tangents (f32 x4) at tangents_at
+        uint vertex_count;
+        uint target_count;
+        uint flags;       // TAU_SKIN_*
+        uint tangents_at; // bytes into the copy, 16 aligned
+    };
+
 #define TAU_GPU_STRUCT_SIZES(X)                                                                                        \
     X(PushConstants, 24)                                                                                               \
     X(ObjectData, 160)                                                                                                 \
@@ -251,7 +268,8 @@ namespace tau::gpu
     X(Light, 64)                                                                                                       \
     X(LightShape, 16)                                                                                                  \
     X(MaterialRow, 16)                                                                                                 \
-    X(RayViewParams, 20)
+    X(RayViewParams, 20)                                                                                               \
+    X(SkinParams, 80)
 
 #ifdef __cplusplus
     #define TAU_GPU_SIZE_CHECK(T, n)                                                                                   \

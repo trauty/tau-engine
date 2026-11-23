@@ -28,6 +28,7 @@ namespace tau
 
     struct TAU_ENGINE_API clip_channel_t
     {
+        // a node path from the prefab root (animation_format.h)
         std::string target;
         clip_path_e path = clip_path_e::TRANSLATION;
         clip_interpolation_e interpolation = clip_interpolation_e::LINEAR;

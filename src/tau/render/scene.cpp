@@ -6,6 +6,7 @@
 #include "tau/components/light.h"
 #include "tau/components/profile_volume.h"
 #include "tau/components/renderer.h"
+#include "tau/components/skinning.h"
 #include "tau/components/transform.h"
 #include "tau/log.h"
 #include "tau/profiling.h"
@@ -135,7 +136,11 @@ namespace tau::renderer::scene
             if (i == NO_INDEX) { return; }
             render_scene_t::renderer_t& r = s->renderers[i];
             // without a guid nothing can take the slots back
-            if (r.guid == 0) { release_instances(*s, r.first, r.count); }
+            if (r.guid == 0)
+            {
+                release_instances(*s, r.first, r.count);
+                skinning::destroy(r.copy);
+            }
             else
             {
                 s->renderer_orphans[r.guid] = {std::move(r), s->renderer_hot[i]};
@@ -162,6 +167,11 @@ namespace tau::renderer::scene
             s->light_states.erase(it);
         }
 
+        void on_skin_changed(ecs::registry_t& reg, ecs::entity_t e)
+        {
+            if (render_scene_t* s = scene_of(reg)) { s->reskinned.push_back(e); }
+        }
+
         void connect(render_scene_t& s, ecs::registry_t& reg)
         {
             reg.ctx().insert_or_assign<render_scene_t*>(&s);
@@ -169,6 +179,8 @@ namespace tau::renderer::scene
             reg.on_destroy<mesh_renderer_t>().connect<&on_renderer_removed>();
             reg.on_construct<light_t>().connect<&on_light_added>();
             reg.on_destroy<light_t>().connect<&on_light_removed>();
+            reg.on_construct<skinned_mesh_t>().connect<&on_skin_changed>();
+            reg.on_destroy<skinned_mesh_t>().connect<&on_skin_changed>();
             s.registry = &reg;
         }
 
@@ -180,6 +192,8 @@ namespace tau::renderer::scene
             reg.on_destroy<mesh_renderer_t>().disconnect<&on_renderer_removed>();
             reg.on_construct<light_t>().disconnect<&on_light_added>();
             reg.on_destroy<light_t>().disconnect<&on_light_removed>();
+            reg.on_construct<skinned_mesh_t>().disconnect<&on_skin_changed>();
+            reg.on_destroy<skinned_mesh_t>().disconnect<&on_skin_changed>();
             reg.ctx().erase<render_scene_t*>();
             s.registry = nullptr;
         }
@@ -277,12 +291,22 @@ namespace tau::renderer::scene
             if (!mesh)
             {
                 release_instances(s, r.first, r.count);
+                skinning::destroy(r.copy);
                 r.first = table::NO_SLOT;
                 r.count = 0;
                 r.part_materials.clear();
                 hot.pending = mr.mesh.is_valid();
                 return;
             }
+
+            const bool deformed = mesh->deformable() && reg.all_of<skinned_mesh_t>(e);
+            if (!deformed || r.copy.mesh != mr.mesh.handle.guid || r.copy.source != mesh->buffer)
+            {
+                skinning::destroy(r.copy);
+            }
+            if (deformed && r.copy.buffer == VK_NULL_HANDLE) { skinning::create(*mesh, mr.mesh.handle.guid, r.copy); }
+            const bool has_copy = r.copy.buffer != VK_NULL_HANDLE;
+            r.copy.version = ~0ull;
 
             const u32_t count = static_cast<u32_t>(mesh->parts.size());
             if (count != r.count)
@@ -293,6 +317,7 @@ namespace tau::renderer::scene
             }
 
             u32_t flags = TAU_INSTANCE_MOVING;
+            if (has_copy) { flags |= TAU_INSTANCE_DEFORMED; }
             if (!mr.active) { flags |= TAU_INSTANCE_HIDDEN; }
             if (!mr.casts_shadow) { flags |= TAU_INSTANCE_NO_SHADOW; }
 
@@ -304,8 +329,9 @@ namespace tau::renderer::scene
                 const mesh_part_t& part = mesh->parts[i];
                 const asset_t<material_t> material = slot_material(mr, mesh, part.submesh);
                 r.part_materials[i] = material;
-                const gpu::Instance row =
-                    make_row(world, world, mesh->first_part_slot + i, material_row(material, pending), flags);
+                const u32_t part_slot = has_copy ? r.copy.first_slot + i : mesh->first_part_slot + i;
+                gpu::Instance row = make_row(world, world, part_slot, material_row(material, pending), flags);
+                row.prev_vertex_offset = has_copy ? r.copy.vertex_count : 0;
                 table::write(s.instances, 0, r.first + i, &row);
                 link(s, r.first + i, row.part, row.material);
                 mark_moving(s, r.first + i);
@@ -418,8 +444,9 @@ namespace tau::renderer::scene
         {
             gpu::Instance removed = {};
             removed.flags = TAU_INSTANCE_REMOVED;
-            const auto drop = [&](const render_scene_t::renderer_t& r)
+            const auto drop = [&](render_scene_t::renderer_t& r)
             {
+                skinning::destroy(r.copy);
                 if (r.first == table::NO_SLOT) { return; }
                 for (u32_t i = 0; i < r.count; i++) { table::write(s.instances, 0, r.first + i, &removed); }
                 table::release_immediately(s.instances, r.first, r.count);
@@ -434,7 +461,7 @@ namespace tau::renderer::scene
                 table::write(s.lights, 1, slot, &shape);
                 table::release_immediately(s.lights, slot, 1);
             };
-            for (const render_scene_t::renderer_t& r : s.renderers) { drop(r); }
+            for (render_scene_t::renderer_t& r : s.renderers) { drop(r); }
             for (auto& [guid, o] : s.renderer_orphans) { drop(o.renderer); }
             for (auto& [e, l] : s.light_states) { drop_light(l.slot); }
             for (auto& [guid, l] : s.light_orphans) { drop_light(l.slot); }
@@ -451,6 +478,7 @@ namespace tau::renderer::scene
             s.by_part.clear();
             s.by_material.clear();
             s.teleported.clear();
+            s.reskinned.clear();
         }
 
         void sync_renderers(render_scene_t& s, ecs::registry_t& reg)
@@ -479,8 +507,22 @@ namespace tau::renderer::scene
             }
             s.added_renderers.clear();
 
-            for (auto& [guid, o] : s.renderer_orphans) { release_instances(s, o.renderer.first, o.renderer.count); }
+            for (auto& [guid, o] : s.renderer_orphans)
+            {
+                release_instances(s, o.renderer.first, o.renderer.count);
+                skinning::destroy(o.renderer.copy);
+            }
             s.renderer_orphans.clear();
+
+            for (const ecs::entity_t e : s.reskinned)
+            {
+                const u32_t i = reg.valid(e) && reg.all_of<mesh_renderer_t>(e) ? find_index(s, e) : NO_INDEX;
+                if (i != NO_INDEX)
+                {
+                    resolve(s, reg, e, s.renderers[i], s.renderer_hot[i], reg.get<mesh_renderer_t>(e));
+                }
+            }
+            s.reskinned.clear();
 
             // pending ones try again when anything finished loading; a reload re-resolves whoever uses it
             const bool any_ready = !assets::ready_this_frame().empty();
@@ -570,6 +612,38 @@ namespace tau::renderer::scene
                 }
             }
             s.teleported.clear();
+        }
+
+        // a new pose deforms the renderer's copy, the frame after once more so its previous positions catch up,
+        // its rows carry TAU_INSTANCE_MOVING meanwhile (histories)
+        void sync_deformed(render_scene_t& s, ecs::registry_t& reg)
+        {
+            ZoneScopedN("Deformed");
+            auto view = reg.view<skinned_mesh_t, mesh_renderer_t>();
+            for (const ecs::entity_t e : view)
+            {
+                const u32_t i = find_index(s, e);
+                if (i == NO_INDEX) { continue; }
+                render_scene_t::renderer_t& r = s.renderers[i];
+                if (r.copy.buffer == VK_NULL_HANDLE) { continue; }
+                const skinned_mesh_t& sm = view.get<skinned_mesh_t>(e);
+                const bool changed = sm.pose_version != r.copy.version;
+                if (!changed && !r.copy.settle) { continue; }
+                const mesh_t* mesh = assets::get(view.get<mesh_renderer_t>(e).mesh);
+                if (!mesh) { continue; }
+
+                skinning::deform(r.copy, *mesh, sm.palette, sm.morph_weights);
+                r.copy.settle = changed;
+                r.copy.version = sm.pose_version;
+                auto lock = table::lock(s.instances);
+                for (u32_t k = 0; k < r.count; k++)
+                {
+                    auto* row = static_cast<gpu::Instance*>(table::row(s.instances, 0, r.first + k));
+                    row->flags |= TAU_INSTANCE_MOVING;
+                    table::mark_dirty(s.instances, r.first + k);
+                    mark_moving(s, r.first + k);
+                }
+            }
         }
 
         // the frame after a move the previous matrix catches up; the flag goes after MOVING_FRAMES
@@ -773,6 +847,7 @@ namespace tau::renderer::scene
 
         age_moving(s);
         sync_renderers(s, reg);
+        sync_deformed(s, reg);
         sync_lights(s, reg);
         sync_view_data(s, reg);
     }
@@ -782,6 +857,8 @@ namespace tau::renderer::scene
         render_scene_t* s = world.render_scene;
         if (!s) { return; }
         disconnect(*s);
+        for (render_scene_t::renderer_t& r : s->renderers) { skinning::destroy(r.copy); }
+        for (auto& [guid, o] : s->renderer_orphans) { skinning::destroy(o.renderer.copy); }
         table::destroy(s->instances);
         table::destroy(s->lights);
         tlas::destroy(s->tlas);
@@ -839,6 +916,8 @@ namespace tau::renderer::scene
     void build(render_scene_t& s, graph::graph_t& g)
     {
         derive_tlas_rows(s);
+        // a refit BLAS keeps its address: the rows stay, the TLAS still updates
+        if (geometry::refits_this_frame() > 0) { s.tlas.moved = true; }
         const u32_t slots = s.instances.slots;
         table::build(s.instances, g);
         table::build(s.lights, g);

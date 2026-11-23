@@ -33,6 +33,8 @@ namespace tau::runner
         bool timings = false;
         // wall seconds after loading
         f64 quit_after = 0.0;
+        // every clip player held at this time (seconds), negative: they play
+        f64 anim_time = -1.0;
         // needs --size
         bool headless = false;
         // + sync, errors fail the run

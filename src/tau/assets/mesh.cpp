@@ -103,18 +103,89 @@ namespace tau
             return std::nullopt;
         }
         if (data_size == 0) { return asset; }
+        const std::size_t core_at = in.at;
+        in.at += data_size;
 
-        const renderer::transfer::staging_t staging = renderer::transfer::stage(data_size);
+        // the extra streams: skin and morph deltas go to the GPU after the core data, the rest stays here
+        std::span<const u8_t> skin;
+        std::vector<std::span<const u8_t>> morph_positions;
+        std::vector<std::span<const u8_t>> morph_normals;
+        for (u32_t i = 0; i < header.stream_count && in.ok; i++)
+        {
+            const mesh_stream_record_t record = in.read<mesh_stream_record_t>();
+            in.string(record.name_length);
+            const std::size_t size = std::size_t(record.count) * record.element_size;
+            if (!in.ok || in.at + size > bytes.size()) { break; }
+            const std::span<const u8_t> data = bytes.subspan(in.at, size);
+            in.at += size;
+            const bool per_vertex = record.count == asset.vertex_count;
+            switch (record.kind)
+            {
+            case mesh_stream_e::SKIN:
+                if (per_vertex && record.element_size == 16) { skin = data; }
+                break;
+            case mesh_stream_e::SKIN_BOXES:
+                if (record.element_size == 24)
+                {
+                    asset.joint_boxes.resize(std::size_t(record.count) * 6);
+                    std::memcpy(asset.joint_boxes.data(), data.data(), size);
+                }
+                break;
+            case mesh_stream_e::MORPH_POSITION:
+                if (per_vertex && record.element_size == 12)
+                {
+                    morph_positions.push_back(data);
+                    morph_normals.emplace_back();
+                }
+                break;
+            case mesh_stream_e::MORPH_NORMAL:
+                if (per_vertex && record.element_size == 12 && !morph_normals.empty()) { morph_normals.back() = data; }
+                break;
+            case mesh_stream_e::MORPH_WEIGHTS:
+                if (record.element_size == 4)
+                {
+                    asset.default_weights.resize(record.count);
+                    std::memcpy(asset.default_weights.data(), data.data(), size);
+                }
+                break;
+            default: break;
+            }
+        }
+        if (!in.ok)
+        {
+            TAU_LOG_ERROR("MESH", "Truncated stream table in: {}", cooked_path);
+            return std::nullopt;
+        }
+        asset.morph_targets = static_cast<u32_t>(morph_positions.size());
+        asset.default_weights.resize(asset.morph_targets, 0.0f);
+
+        const VkDeviceSize skin_at = (data_size + 15) & ~VkDeviceSize(15);
+        const VkDeviceSize morphs_at = skin_at + skin.size();
+        const VkDeviceSize total_size = morphs_at + VkDeviceSize(asset.morph_targets) * vertices * 24;
+
+        const renderer::transfer::staging_t staging = renderer::transfer::stage(total_size);
         if (!staging.data)
         {
             TAU_LOG_ERROR("MESH", "Failed to allocate staging memory for: {}", cooked_path);
             return std::nullopt;
         }
-        std::memcpy(staging.data, bytes.data() + in.at, data_size);
+        u8_t* const staged = static_cast<u8_t*>(staging.data);
+        std::memcpy(staged, bytes.data() + core_at, data_size);
+        if (!skin.empty()) { std::memcpy(staged + skin_at, skin.data(), skin.size()); }
+        for (u32_t t = 0; t < asset.morph_targets; t++)
+        {
+            u8_t* const target = staged + morphs_at + VkDeviceSize(t) * vertices * 24;
+            std::memcpy(target, morph_positions[t].data(), vertices * 12);
+            if (morph_normals[t].empty()) { std::memset(target + vertices * 12, 0, vertices * 12); }
+            else
+            {
+                std::memcpy(target + vertices * 12, morph_normals[t].data(), vertices * 12);
+            }
+        }
 
         const VkBufferCreateInfo buffer_info = {
             .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
-            .size = data_size,
+            .size = total_size,
             .usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT |
                      VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT |
                      VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR,
@@ -129,7 +200,7 @@ namespace tau
         }
         renderer::device::name(asset.buffer, VK_OBJECT_TYPE_BUFFER, path.c_str());
 
-        renderer::transfer::upload_buffer(staging, asset.buffer, data_size);
+        renderer::transfer::upload_buffer(staging, asset.buffer, total_size);
 
         const VkDeviceAddress base = renderer::get_buffer_address(asset.buffer);
         asset.positions = base;
@@ -137,7 +208,9 @@ namespace tau
         asset.uvs = base + vertices * 24;
         asset.tangents = base + vertices * 32;
         asset.indices = base + vertices * 48;
-        asset.buffer_size = data_size;
+        asset.skin = skin.empty() ? 0 : base + skin_at;
+        asset.morphs = asset.morph_targets > 0 ? base + morphs_at : 0;
+        asset.buffer_size = total_size;
 
         std::vector<gpu::MeshPart> records(asset.parts.size());
         for (std::size_t i = 0; i < asset.parts.size(); i++)
@@ -158,7 +231,7 @@ namespace tau
             r.bounds = {part.local_center, part.local_radius};
         }
         asset.first_part_slot = renderer::geometry::add_parts(records);
-        renderer::geometry::track_mesh(static_cast<i64>(data_size), 1);
+        renderer::geometry::track_mesh(static_cast<i64>(total_size), 1);
         return asset;
     }
 

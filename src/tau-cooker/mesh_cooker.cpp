@@ -65,6 +65,38 @@ namespace tau::cooker::mesh
             return true;
         }
 
+        // joints u16 x4 + weights unorm16 x4 summing to 65535, false without both
+        bool fill_skin(stream_t& stream, const std::vector<u16_t>& joints, const std::vector<f32>& weights, u32_t count)
+        {
+            stream.data.assign(static_cast<std::size_t>(count) * stream.element_size, 0);
+            if (joints.size() < static_cast<std::size_t>(count) * 4 ||
+                weights.size() < static_cast<std::size_t>(count) * 4)
+            {
+                return false;
+            }
+            for (u32_t v = 0; v < count; v++)
+            {
+                u16_t record[8] = {};
+                f32 sum = 0.0f;
+                for (u32_t i = 0; i < 4; i++) { sum += std::max(weights[v * 4 + i], 0.0f); }
+                u32_t total = 0;
+                u32_t largest = 0;
+                for (u32_t i = 0; i < 4; i++)
+                {
+                    const f32 w = sum > 0.0f ? std::max(weights[v * 4 + i], 0.0f) / sum : (i == 0 ? 1.0f : 0.0f);
+                    record[i] = joints[v * 4 + i];
+                    record[4 + i] = static_cast<u16_t>(std::lround(w * 65535.0f));
+                    total += record[4 + i];
+                    if (record[4 + i] > record[4 + largest]) { largest = i; }
+                }
+                // rounding residue on the largest weight
+                record[4 + largest] =
+                    static_cast<u16_t>(static_cast<i32>(record[4 + largest]) + 65535 - static_cast<i32>(total));
+                std::memcpy(stream.data.data() + static_cast<std::size_t>(v) * 16, record, 16);
+            }
+            return true;
+        }
+
         // a copy holding only `vertices`, in that order
         geometry_t gather(const geometry_t& from, const std::vector<u32_t>& vertices)
         {
@@ -293,6 +325,75 @@ namespace tau::cooker::mesh
             radius = std::sqrt(max_sq);
         }
 
+        // the positions, then each morph target's at weight 1: bounds that hold any single target
+        std::vector<f32> deformed_extent(const std::vector<stream_t>& streams, u32_t first, u32_t count,
+                                         std::size_t first_morph)
+        {
+            const f32* pos = floats(streams[POSITION]) + static_cast<std::size_t>(first) * 3;
+            std::vector<f32> out(pos, pos + static_cast<std::size_t>(count) * 3);
+            for (std::size_t s = first_morph; s < streams.size(); s += 2)
+            {
+                const f32* delta = floats(streams[s]) + static_cast<std::size_t>(first) * 3;
+                for (std::size_t i = 0; i < static_cast<std::size_t>(count) * 3; i++)
+                {
+                    out.push_back(pos[i] + delta[i]);
+                }
+            }
+            return out;
+        }
+
+        // per joint the mesh space box of the vertices it moves (morph extremes included)
+        std::vector<f32> joint_boxes(const std::vector<stream_t>& streams, u32_t count, std::size_t skin,
+                                     std::size_t first_morph)
+        {
+            const u8_t* records = streams[skin].data.data();
+            const std::vector<f32> extent = deformed_extent(streams, 0, count, first_morph);
+            const std::size_t copies = extent.size() / (static_cast<std::size_t>(count) * 3);
+            std::vector<f32> boxes;
+            for (u32_t v = 0; v < count; v++)
+            {
+                u16_t record[8];
+                std::memcpy(record, records + static_cast<std::size_t>(v) * 16, 16);
+                for (u32_t i = 0; i < 4; i++)
+                {
+                    if (record[4 + i] == 0) { continue; }
+                    const std::size_t joint = record[i];
+                    if (boxes.size() < (joint + 1) * 6)
+                    {
+                        const std::size_t from = boxes.size();
+                        boxes.resize((joint + 1) * 6);
+                        for (std::size_t b = from; b < boxes.size(); b += 6)
+                        {
+                            for (u32_t c = 0; c < 3; c++)
+                            {
+                                boxes[b + c] = FLT_MAX;
+                                boxes[b + 3 + c] = -FLT_MAX;
+                            }
+                        }
+                    }
+                    for (std::size_t k = 0; k < copies; k++)
+                    {
+                        const f32* p = extent.data() + (k * count + v) * 3;
+                        for (u32_t c = 0; c < 3; c++)
+                        {
+                            boxes[joint * 6 + c] = std::min(boxes[joint * 6 + c], p[c]);
+                            boxes[joint * 6 + 3 + c] = std::max(boxes[joint * 6 + 3 + c], p[c]);
+                        }
+                    }
+                }
+            }
+            // joints moving nothing: an empty box at the origin
+            for (std::size_t b = 0; b < boxes.size(); b += 6)
+            {
+                if (boxes[b] > boxes[b + 3])
+                {
+                    std::fill(boxes.begin() + static_cast<std::ptrdiff_t>(b),
+                              boxes.begin() + static_cast<std::ptrdiff_t>(b) + 6, 0.0f);
+                }
+            }
+            return boxes;
+        }
+
         // level 0 and the chain below it, appended to `out` (part-local indices)
         u32_t build_lods(const geometry_t& g, std::vector<u32_t>& out, mesh_lod_t* lods)
         {
@@ -344,16 +445,16 @@ namespace tau::cooker::mesh
     {
         // the streams every part carries; extras are written when some submesh has them
         std::vector<stream_t> layout = {
-            {mesh_stream_e::UV1,     12, "position", {}},
-            {mesh_stream_e::UV1,     12, "normal",   {}},
-            {mesh_stream_e::UV1,     8,  "uv0",      {}},
-            {mesh_stream_e::UV1,     16, "tangent",  {}},
-            {mesh_stream_e::UV1,     8,  {},         {}},
-            {mesh_stream_e::COLOR,   16, {},         {}},
-            {mesh_stream_e::JOINTS,  8,  {},         {}},
-            {mesh_stream_e::WEIGHTS, 16, {},         {}},
+            {mesh_stream_e::UV1,   12, "position", {}},
+            {mesh_stream_e::UV1,   12, "normal",   {}},
+            {mesh_stream_e::UV1,   8,  "uv0",      {}},
+            {mesh_stream_e::UV1,   16, "tangent",  {}},
+            {mesh_stream_e::UV1,   8,  {},         {}},
+            {mesh_stream_e::COLOR, 16, {},         {}},
+            {mesh_stream_e::SKIN,  16, {},         {}},
         };
-        constexpr std::size_t FIRST_MORPH = 8;
+        constexpr std::size_t SKIN = CORE_COUNT + 2;
+        constexpr std::size_t FIRST_MORPH = SKIN + 1;
 
         // morph targets only when every submesh has the mesh's target count
         const std::size_t target_count = mesh.target_names.size() > 0 ? mesh.target_names.size()
@@ -394,8 +495,8 @@ namespace tau::cooker::mesh
             const bool has_tangents = fill(g.streams[TANGENT], p.tangents, count);
             present[CORE_COUNT + 0] = fill(g.streams[CORE_COUNT + 0], p.uv1, count) || present[CORE_COUNT + 0];
             present[CORE_COUNT + 1] = fill(g.streams[CORE_COUNT + 1], p.colors, count) || present[CORE_COUNT + 1];
-            present[CORE_COUNT + 2] = fill(g.streams[CORE_COUNT + 2], p.joints, count) || present[CORE_COUNT + 2];
-            present[CORE_COUNT + 3] = fill(g.streams[CORE_COUNT + 3], p.weights, count) || present[CORE_COUNT + 3];
+            const bool skinned = fill_skin(g.streams[SKIN], p.joints, p.weights, count);
+            present[SKIN] = skinned || present[SKIN];
             if (morphs)
             {
                 for (std::size_t t = 0; t < target_count; t++)
@@ -413,7 +514,14 @@ namespace tau::cooker::mesh
 
             mesh_submesh_record_t& record = records.emplace_back();
             record.first_part = static_cast<u32_t>(parts.size());
-            for (geometry_t& piece : split(std::move(g)))
+            // skinned: never chunked
+            std::vector<geometry_t> pieces;
+            if (skinned) { pieces.push_back(std::move(g)); }
+            else
+            {
+                pieces = split(std::move(g));
+            }
+            for (geometry_t& piece : pieces)
             {
                 if (piece.indices.empty()) { continue; }
 
@@ -432,7 +540,8 @@ namespace tau::cooker::mesh
                 part.first_vertex = vertex_count;
                 part.vertex_count = piece.vertex_count;
                 part.lod_count = build_lods(piece, indices, part.lods);
-                sphere_of(floats(piece.streams[POSITION]), piece.vertex_count, part.local_center, part.local_radius);
+                const std::vector<f32> extent = deformed_extent(piece.streams, 0, piece.vertex_count, FIRST_MORPH);
+                sphere_of(extent.data(), static_cast<u32_t>(extent.size() / 3), part.local_center, part.local_radius);
                 vertex_count += piece.vertex_count;
                 part_geometry.push_back(std::move(piece));
             }
@@ -459,7 +568,8 @@ namespace tau::cooker::mesh
         header.index_count = static_cast<u32_t>(indices.size());
         header.submesh_count = static_cast<u32_t>(records.size());
         header.part_count = static_cast<u32_t>(parts.size());
-        sphere_of(floats(all[POSITION]), vertex_count, header.local_center, header.local_radius);
+        const std::vector<f32> extent = deformed_extent(all, 0, vertex_count, FIRST_MORPH);
+        sphere_of(extent.data(), static_cast<u32_t>(extent.size() / 3), header.local_center, header.local_radius);
 
         byte_writer_t out;
         out.write(header);
@@ -472,8 +582,8 @@ namespace tau::cooker::mesh
                                           ? parts[record.first_part + record.part_count - 1].first_vertex +
                                                 parts[record.first_part + record.part_count - 1].vertex_count
                                           : 0;
-            sphere_of(floats(all[POSITION]) + static_cast<std::size_t>(first_vertex) * 3, last_vertex - first_vertex,
-                      record.local_center, record.local_radius);
+            const std::vector<f32> range = deformed_extent(all, first_vertex, last_vertex - first_vertex, FIRST_MORPH);
+            sphere_of(range.data(), static_cast<u32_t>(range.size() / 3), record.local_center, record.local_radius);
             out.write(record);
             out.string(submeshes[i].material_path);
             out.string(submeshes[i].material_name);
@@ -498,6 +608,12 @@ namespace tau::cooker::mesh
                 write_stream(all[s].kind, all[s].element_size, vertex_count, all[s].name, all[s].data.data(),
                              all[s].data.size());
             }
+        }
+        if (present[SKIN])
+        {
+            const std::vector<f32> boxes = joint_boxes(all, vertex_count, SKIN, FIRST_MORPH);
+            write_stream(mesh_stream_e::SKIN_BOXES, 24, static_cast<u32_t>(boxes.size() / 6), {}, boxes.data(),
+                         boxes.size() * sizeof(f32));
         }
         if (morphs && !mesh.default_weights.empty())
         {

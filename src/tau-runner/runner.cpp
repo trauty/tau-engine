@@ -3,6 +3,7 @@
 #include "tau-tools/gpu_telemetry.h"
 #include "tau/asset.h"
 #include "tau/components/camera.h"
+#include "tau/components/skinning.h"
 #include "tau/components/tag.h"
 #include "tau/engine.h"
 #include "tau/hash.h"
@@ -242,6 +243,15 @@ namespace tau::runner
 
         void before_frame()
         {
+            if (opts.anim_time >= 0.0)
+            {
+                for (auto [e, player] : engine::get_active_world().registry.view<clip_player_t>().each())
+                {
+                    player.time = static_cast<f32>(opts.anim_time);
+                    player.playing = false;
+                }
+            }
+
             if (opts.width > 0) { renderer::frame::submit_output_target("RunnerOutput"_h, {opts.width, opts.height}); }
 
             if (phase == phase_e::LOADING)
@@ -386,6 +396,7 @@ namespace tau::runner
                 good = parse_number(value, out.capture_frame) && out.capture_frame > 0;
             }
             else if (key == "--quit-after") { good = parse_number(value, out.quit_after) && out.quit_after > 0.0; }
+            else if (key == "--anim-time") { good = parse_number(value, out.anim_time) && out.anim_time >= 0.0; }
             else if (key == "--churn") { good = parse_number(value, out.stress.churn) && out.stress.churn > 0; }
             else if (key == "--movers")
             {

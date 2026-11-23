@@ -65,6 +65,17 @@ namespace tau
         VkDeviceAddress indices = 0;
         VkDeviceSize buffer_size = 0;
 
+        // deformation, in the same buffer; 0 / empty without: per vertex joints u16 x4 + weights unorm16 x4
+        VkDeviceAddress skin = 0;
+        // per morph target: position deltas f32 x3 per vertex, then normal deltas (zero where the file has none)
+        VkDeviceAddress morphs = 0;
+        u32_t morph_targets = 0;
+        std::vector<f32> default_weights;
+        // per joint: mesh-space min, max of the vertices it moves (mesh_format.h)
+        std::vector<f32> joint_boxes;
+
+        bool deformable() const { return skin != 0 || morph_targets > 0; }
+
         // its parts' slots in the mesh part table, contiguous
         u32_t first_part_slot = ~0u;
     };

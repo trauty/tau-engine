@@ -15,6 +15,8 @@ namespace tau
     struct TAU_ENGINE_API joint_t
     {
         std::string name;
+        // the node path from the prefab root, as clip targets name it
+        std::string path;
         // -1 for a root
         i32 parent = -1;
         vec3 translation;

@@ -18,10 +18,16 @@ namespace tau::renderer::geometry
     void init();
     void shutdown();
 
-    // any thread: a contiguous slot range, the records reach the GPU with the next frame
-    TAU_ENGINE_API u32_t add_parts(std::span<const gpu::MeshPart> parts);
+    // any thread: a contiguous slot range, the records reach the GPU with the next frame; dynamic: deformed
+    // vertices, the BLAS allows updates and is refit through refit_parts()
+    TAU_ENGINE_API u32_t add_parts(std::span<const gpu::MeshPart> parts, bool dynamic = false);
     // freed after the frames in flight
     TAU_ENGINE_API void remove_parts(u32_t first, u32_t count);
+
+    // dynamic slots whose vertices this frame's skin pass rewrites: their BLAS is refit after it
+    TAU_ENGINE_API void refit_parts(u32_t first, u32_t count);
+    // refits recorded by this frame's build: the TLAS must update
+    TAU_ENGINE_API u32_t refits_this_frame();
 
     // mesh buffers, for the memory report
     TAU_ENGINE_API void track_mesh(i64 bytes, i32 meshes);

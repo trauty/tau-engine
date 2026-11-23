@@ -224,6 +224,8 @@ namespace tau::cooker::gltf
         void read_primitive(const reader_t& r, const cgltf_primitive& in, primitive_desc_t& out)
         {
             out.material = index_of(in.material, r.data->materials);
+            // the count in every mode: the prefab tells morphed meshes by it, the data only in a full read
+            out.targets.resize(in.targets_count);
             if (r.what != read_e::FULL) { return; }
 
             for (cgltf_size i = 0; i < in.attributes_count; i++)
@@ -284,7 +286,6 @@ namespace tau::cooker::gltf
                 for (u32_t i = 0; i < vertex_count; i++) { out.indices[i] = i; }
             }
 
-            out.targets.resize(in.targets_count);
             for (cgltf_size t = 0; t < in.targets_count; t++)
             {
                 for (cgltf_size a = 0; a < in.targets[t].attributes_count; a++)

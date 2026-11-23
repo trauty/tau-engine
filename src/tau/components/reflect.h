@@ -11,5 +11,6 @@ namespace tau::reflection
     void reflect_profile_volume(ctx_t& ctx);
     void reflect_physics(ctx_t& ctx);
     void reflect_mesh_renderer(ctx_t& ctx);
+    void reflect_skinning(ctx_t& ctx);
     void reflect_graphics_settings(ctx_t& ctx);
 } // namespace tau::reflection

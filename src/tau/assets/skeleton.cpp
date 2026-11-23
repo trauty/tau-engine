@@ -28,6 +28,7 @@ namespace tau
 
             joint_t& joint = skeleton.joints.emplace_back();
             joint.name = in.string(record.name_length);
+            joint.path = in.string(record.path_length);
             joint.parent = record.parent >= 0 && record.parent < static_cast<i32>(header.joint_count) &&
                                    record.parent != static_cast<i32>(i)
                                ? record.parent

@@ -9,7 +9,7 @@
 namespace tau
 {
     constexpr u32_t TAU_MESH_MAGIC = 0x48534d54; // "TMSH"
-    constexpr u32_t TAU_MESH_VERSION = 3;
+    constexpr u32_t TAU_MESH_VERSION = 4;
     constexpr u32_t MESH_MAX_LODS = 8;
 
     struct mesh_header_t
@@ -59,13 +59,13 @@ namespace tau
         f32 local_radius = 0.0f;
     };
 
-    // data the renderer does not read yet, per vertex unless noted
+    // per vertex unless noted
     enum class mesh_stream_e : u32_t
     {
         UV1 = 1,        // f32 x2
         COLOR,          // f32 x4
-        JOINTS,         // u16 x4
-        WEIGHTS,        // f32 x4
+        SKIN,           // joints u16 x4, weights unorm16 x4 summing to 65535; skinned submeshes are never chunked
+        SKIN_BOXES,     // per joint: mesh-space min f32 x3, max f32 x3 of the vertices it moves (morph extremes in)
         MORPH_POSITION, // f32 x3 delta, one stream per target, named after it
         MORPH_NORMAL,   // f32 x3 delta
         MORPH_WEIGHTS,  // f32 per target, the mesh's default weights

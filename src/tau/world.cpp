@@ -8,6 +8,7 @@
 #include "tau/reflection.h"
 #include "tau/render/scene.h"
 #include "tau/serialization.h"
+#include "tau/systems/animation.h"
 #include "tau/systems/camera.h"
 #include "tau/systems/guid.h"
 #include "tau/systems/transform.h"
@@ -76,11 +77,14 @@ namespace tau
         {
             tween::update(*this, static_cast<f32>(time::get_dt()));
             for (system_func_t system : update_systems) { system(*this); }
+            animation_system::play(registry, static_cast<f32>(time::get_dt()));
             physics::detail::interpolate(*this);
             physics::detail::end_frame(*this);
         }
 
+        animation_system::before_transforms(registry);
         transform_system::update(registry);
+        animation_system::after_transforms(registry);
         camera_system::update(registry);
         renderer::scene::sync(*this);
     }

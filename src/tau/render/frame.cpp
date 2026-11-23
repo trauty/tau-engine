@@ -19,6 +19,7 @@
 #include "tau/render/ray_view.h"
 #include "tau/render/scene.h"
 #include "tau/render/settings.h"
+#include "tau/render/skinning.h"
 #include "tau/render/table.h"
 #include "tau/rhi/bindless.h"
 #include "tau/rhi/context.h"
@@ -367,6 +368,7 @@ namespace tau::renderer::frame
         materials::init();
         post::init();
         ray_view::init();
+        skinning::init();
 
         g_fallbacks.default_tex = assets::pin(assets::load<texture_t>("engine://assets/textures/default_white.png"));
         g_fallbacks.texture = assets::pin(assets::load<texture_t>(FALLBACK_TEXTURE_PATH));
@@ -381,6 +383,7 @@ namespace tau::renderer::frame
     {
         post::shutdown();
         ray_view::shutdown();
+        skinning::shutdown();
         assets::unpin(g_fallbacks.default_tex);
         assets::unpin(g_fallbacks.texture);
         assets::unpin(g_fallbacks.mesh);
@@ -440,8 +443,9 @@ namespace tau::renderer::frame
             graph::graph_t& g = g_graph;
             graph::begin(g, g_cache, ctx.cur_frame);
             ecs::registry_t& reg = world.registry;
-            // the tables before any pass reads them: parts (and BLAS work), materials, then the world's instances
-            // (TLAS rows name BLASes and material rows)
+            // the tables before any pass reads them: deformed copies (their BLASes refit after), parts (and BLAS
+            // work), materials, then the world's instances (TLAS rows name BLASes and material rows)
+            skinning::build(g);
             geometry::build(g);
             materials::build(g);
             const render_scene_t* rs = world.render_scene;

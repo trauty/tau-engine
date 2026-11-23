@@ -1,6 +1,7 @@
 #pragma once
 
 #include "slang-tag-version.h"
+#include "tau/assets/animation_format.h"
 #include "tau/assets/material_format.h"
 #include "tau/assets/mesh_format.h"
 #include "tau/assets/scene_format.h"
@@ -37,6 +38,7 @@ namespace tau::cooker
     {
         return std::to_string(COOKER_VERSION) + "." + std::to_string(TAU_SHADER_VERSION) + "." +
                std::to_string(TAU_MATERIAL_VERSION) + "." + std::to_string(TAU_MESH_VERSION) + "." +
+               std::to_string(TAU_SKELETON_VERSION) + "." + std::to_string(TAU_CLIP_VERSION) + "." +
                std::to_string(TAU_SCENE_VERSION) + "." + std::to_string(g_layout_stamp) +
                (COOK_SHADER_DEBUG ? ".debug" : "") + ".slang-" + SLANG_TAG_VERSION + ".meshopt-" +
                std::to_string(MESHOPTIMIZER_VERSION);

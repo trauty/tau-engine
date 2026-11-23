@@ -25,7 +25,7 @@ int main(int argc, char* argv[])
                       "Usage: tau-runner <project> [--scene=PATH] [--camera=NAME] [--size=WxH] [--frames=N] "
                       "[--dump-hdr=PREFIX] [--dump-ldr=PREFIX] [--dump-rayhit=PREFIX] "
                       "[--view=shaded|distance|normal|instance] [--timings] [--preset=NAME] [--set PATH=VALUE] "
-                      "[--quit-after=SECONDS] [--churn=N] [--movers=M[,AMPLITUDE]] [--headless] "
+                      "[--quit-after=SECONDS] [--anim-time=SECONDS] [--churn=N] [--movers=M[,AMPLITUDE]] [--headless] "
                       "[--validation] [--renderdoc] [--capture-frame=N]");
         return -1;
     }

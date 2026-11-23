@@ -42,6 +42,9 @@
 #define TAU_INSTANCE_HIDDEN 16u  // its mesh renderer is inactive
 #define TAU_INSTANCE_NO_SHADOW 32u
 
+// SkinParams.flags
+#define TAU_SKIN_FIRST 1u // the copy holds nothing yet: the previous pose takes this one
+
 // Light.flags
 #define TAU_LIGHT_SPOT 0x100u
 #define TAU_LIGHT_NO_SHADOW 0x200u

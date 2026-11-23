@@ -5,6 +5,7 @@
 #include "tau/defines.h"
 #include "tau/ecs.h"
 #include "tau/math.h"
+#include "tau/render/skinning.h"
 #include "tau/render/table.h"
 #include "tau/render/tlas.h"
 #include "tau/render/view_profile.h"
@@ -88,6 +89,8 @@ namespace tau::renderer
             u32_t count = 0;
             // per part: the material it resolved to (reloads re-resolve)
             std::vector<asset_handle_t> part_materials;
+
+            skinning::copy_t copy;
         };
         // one per mesh renderer, dense; the sync keeps them in the component pool's order and walks both in step
         std::vector<ecs::entity_t> renderer_entities;
@@ -129,6 +132,7 @@ namespace tau::renderer
         std::vector<ecs::entity_t> added_renderers;
         std::vector<ecs::entity_t> added_lights;
         std::vector<ecs::entity_t> teleported;
+        std::vector<ecs::entity_t> reskinned;
 
         // slots carrying TAU_INSTANCE_MOVING, and per slot the frames it has left
         std::vector<u32_t> moving;

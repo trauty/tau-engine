@@ -5,7 +5,7 @@
 namespace tau
 {
     constexpr u32_t TAU_SKELETON_MAGIC = 0x4c4b5354; // "TSKL"
-    constexpr u32_t TAU_SKELETON_VERSION = 1;
+    constexpr u32_t TAU_SKELETON_VERSION = 2;
 
     struct skeleton_header_t
     {
@@ -23,11 +23,13 @@ namespace tau
         f32 scale[3] = {1.0f, 1.0f, 1.0f};
         // column major
         f32 inverse_bind[16] = {};
+
         u32_t name_length = 0;
+        u32_t path_length = 0;
     };
 
     constexpr u32_t TAU_CLIP_MAGIC = 0x504c4354; // "TCLP"
-    constexpr u32_t TAU_CLIP_VERSION = 1;
+    constexpr u32_t TAU_CLIP_VERSION = 2;
 
     struct clip_header_t
     {
@@ -44,6 +46,8 @@ namespace tau
         u16_t _pad = 0;
         u32_t key_count = 0;
         u32_t value_count = 0;
+        // followed by the target: a node path from the prefab root, segments '/' separated, the n-th of equal
+        // names among siblings suffixed "~n"
         u32_t target_length = 0;
     };
 } // namespace tau

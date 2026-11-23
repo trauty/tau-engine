@@ -108,6 +108,7 @@ namespace tau::reflection
         reflect_physics(ctx);
         reflect_profile_volume(ctx);
         reflect_mesh_renderer(ctx);
+        reflect_skinning(ctx);
         reflect_import_settings(ctx);
         reflect_graphics_settings(ctx);
     }

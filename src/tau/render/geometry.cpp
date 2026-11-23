@@ -21,6 +21,8 @@ namespace tau::renderer::geometry
         constexpr u32_t INITIAL_SLOTS = 1024;
         // BLAS builds per frame, in level-0 triangles (one larger part still goes alone)
         constexpr u64_t BUILD_BUDGET_TRIANGLES = 4'000'000;
+        // a dynamic BLAS is rebuilt after this many refits: refits drift towards loose boxes
+        constexpr u32_t REFITS_BEFORE_REBUILD = 64;
 
         enum class blas_state_e : u8_t
         {
@@ -41,6 +43,11 @@ namespace tau::renderer::geometry
             u32_t generation = 0;
             u32_t triangles = 0;
             blas_state_e state = blas_state_e::NONE;
+            // deformed geometry: allow-update, refit in place, never compacted
+            bool dynamic = false;
+            u32_t refits = 0;
+            VkDeviceSize build_scratch = 0;
+            VkDeviceSize update_scratch = 0;
         };
 
         struct queued_t
@@ -66,6 +73,9 @@ namespace tau::renderer::geometry
             // per part slot; ray-query devices only
             std::vector<blas_t> blas;
             std::vector<queued_t> queue;
+            // dynamic slots whose vertices change this frame
+            std::vector<queued_t> refit_requests;
+            u32_t refits_this_frame = 0;
             frame_queries_t queries[MAX_FRAMES_IN_FLIGHT];
             VkBuffer scratch = VK_NULL_HANDLE;
             VmaAllocation scratch_allocation = VK_NULL_HANDLE;
@@ -84,6 +94,7 @@ namespace tau::renderer::geometry
             std::vector<const VkAccelerationStructureBuildRangeInfoKHR*> build_range_ptr;
             std::vector<VkAccelerationStructureKHR> build_handles;
             std::vector<VkCopyAccelerationStructureInfoKHR> compactions;
+            u32_t build_count = 0;
             u32_t query_count = 0;
         };
 
@@ -200,7 +211,36 @@ namespace tau::renderer::geometry
             q.built.clear();
         }
 
-        // queued parts up to the budget, built in one call, their compacted sizes into this slot's queries
+        VkAccelerationStructureGeometryKHR triangles_of(const gpu::MeshPart& part)
+        {
+            return {
+                .sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_KHR,
+                .geometryType = VK_GEOMETRY_TYPE_TRIANGLES_KHR,
+                .geometry = {.triangles =
+                                 {
+                                     .sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_TRIANGLES_DATA_KHR,
+                                     .vertexFormat = VK_FORMAT_R32G32B32_SFLOAT,
+                                     .vertexData = {.deviceAddress = part.positions},
+                                     .vertexStride = 12,
+                                     .maxVertex = part.vertex_count > 0 ? part.vertex_count - 1 : 0,
+                                     .indexType = VK_INDEX_TYPE_UINT32,
+                                     .indexData = {.deviceAddress =
+                                                       part.indices + VkDeviceAddress(part.lods[0].first_index) * 4},
+                                 }},
+                // masked materials need alpha(): Part 4
+                .flags = VK_GEOMETRY_OPAQUE_BIT_KHR,
+            };
+        }
+
+        VkBuildAccelerationStructureFlagsKHR build_flags(bool dynamic)
+        {
+            return VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT_KHR |
+                   (dynamic ? VK_BUILD_ACCELERATION_STRUCTURE_ALLOW_UPDATE_BIT_KHR
+                            : VK_BUILD_ACCELERATION_STRUCTURE_ALLOW_COMPACTION_BIT_KHR);
+        }
+
+        // queued parts up to the budget and this frame's refits, built in one call; the static ones' compacted
+        // sizes into this slot's queries
         void queue_builds()
         {
             u64_t triangles = 0;
@@ -217,9 +257,29 @@ namespace tau::renderer::geometry
                 triangles += b.triangles;
             }
             g.queue.erase(g.queue.begin(), g.queue.begin() + static_cast<std::ptrdiff_t>(i));
-            if (taken.empty()) { return; }
 
-            const std::size_t n = taken.size();
+            // built ones only (a queued one builds from this frame's vertices anyway), each slot once
+            std::vector<queued_t> refits;
+            for (const queued_t& e : g.refit_requests)
+            {
+                if (e.slot >= g.blas.size()) { continue; }
+                blas_t& b = g.blas[e.slot];
+                if (b.generation != e.generation || !b.dynamic || b.state != blas_state_e::BUILT) { continue; }
+                if (std::any_of(refits.begin(), refits.end(), [&](const queued_t& r) { return r.slot == e.slot; }))
+                {
+                    continue;
+                }
+                refits.push_back(e);
+            }
+            g.refit_requests.clear();
+            g.refits_this_frame = static_cast<u32_t>(refits.size());
+            if (taken.empty() && refits.empty()) { return; }
+
+            // static builds first: the queries cover them, in order
+            std::stable_partition(taken.begin(), taken.end(),
+                                  [](const queued_t& e) { return !g.blas[e.slot].dynamic; });
+            const std::size_t built = taken.size();
+            const std::size_t n = built + refits.size();
             g.build_geometry.resize(n);
             g.build_info.resize(n);
             g.build_range.resize(n);
@@ -228,61 +288,65 @@ namespace tau::renderer::geometry
             std::vector<VkDeviceSize> scratch_offsets(n);
             VkDeviceSize scratch_total = 0;
 
+            g.build_handles.clear();
             for (std::size_t k = 0; k < n; k++)
             {
+                const bool refit = k >= built;
+                const u32_t slot = refit ? refits[k - built].slot : taken[k].slot;
                 gpu::MeshPart part;
-                table::read(g.parts, 0, taken[k].slot, &part);
-                blas_t& b = g.blas[taken[k].slot];
+                table::read(g.parts, 0, slot, &part);
+                blas_t& b = g.blas[slot];
                 const u32_t primitives = part.lods[0].index_count / 3;
 
-                g.build_geometry[k] = {
-                    .sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_KHR,
-                    .geometryType = VK_GEOMETRY_TYPE_TRIANGLES_KHR,
-                    .geometry = {.triangles =
-                                     {
-                                         .sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_TRIANGLES_DATA_KHR,
-                                         .vertexFormat = VK_FORMAT_R32G32B32_SFLOAT,
-                                         .vertexData = {.deviceAddress = part.positions},
-                                         .vertexStride = 12,
-                                         .maxVertex = part.vertex_count > 0 ? part.vertex_count - 1 : 0,
-                                         .indexType = VK_INDEX_TYPE_UINT32,
-                                         .indexData = {.deviceAddress = part.indices +
-                                                                        VkDeviceAddress(part.lods[0].first_index) * 4},
-                                     }},
-                    // masked materials need alpha(): Part 4
-                    .flags = VK_GEOMETRY_OPAQUE_BIT_KHR,
-                };
+                // a refit past its count rebuilds in place: same geometry, same size
+                const bool update = refit && b.refits < REFITS_BEFORE_REBUILD;
+                g.build_geometry[k] = triangles_of(part);
                 g.build_info[k] = {
                     .sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_GEOMETRY_INFO_KHR,
                     .type = VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR,
-                    .flags = VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT_KHR |
-                             VK_BUILD_ACCELERATION_STRUCTURE_ALLOW_COMPACTION_BIT_KHR,
-                    .mode = VK_BUILD_ACCELERATION_STRUCTURE_MODE_BUILD_KHR,
+                    .flags = build_flags(b.dynamic),
+                    .mode = update ? VK_BUILD_ACCELERATION_STRUCTURE_MODE_UPDATE_KHR
+                                   : VK_BUILD_ACCELERATION_STRUCTURE_MODE_BUILD_KHR,
+                    .srcAccelerationStructure = update ? b.as : VK_NULL_HANDLE,
                     .geometryCount = 1,
                     .pGeometries = &g.build_geometry[k],
                 };
 
-                VkAccelerationStructureBuildSizesInfoKHR sizes = {
-                    .sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_SIZES_INFO_KHR};
-                vkGetAccelerationStructureBuildSizesKHR(ctx.device, VK_ACCELERATION_STRUCTURE_BUILD_TYPE_DEVICE_KHR,
-                                                        &g.build_info[k], &primitives, &sizes);
-                if (!create_as(sizes.accelerationStructureSize, b))
+                VkDeviceSize scratch = 0;
+                if (refit)
                 {
-                    TAU_LOG_FATAL("GEOMETRY", "Out of device memory for a {} byte BLAS",
-                                  sizes.accelerationStructureSize);
-                    abort();
+                    b.refits = update ? b.refits + 1 : 0;
+                    scratch = update ? b.update_scratch : b.build_scratch;
+                }
+                else
+                {
+                    VkAccelerationStructureBuildSizesInfoKHR sizes = {
+                        .sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_SIZES_INFO_KHR};
+                    vkGetAccelerationStructureBuildSizesKHR(ctx.device, VK_ACCELERATION_STRUCTURE_BUILD_TYPE_DEVICE_KHR,
+                                                            &g.build_info[k], &primitives, &sizes);
+                    if (!create_as(sizes.accelerationStructureSize, b))
+                    {
+                        TAU_LOG_FATAL("GEOMETRY", "Out of device memory for a {} byte BLAS",
+                                      sizes.accelerationStructureSize);
+                        abort();
+                    }
+                    b.state = blas_state_e::BUILT;
+                    b.refits = 0;
+                    b.build_scratch = sizes.buildScratchSize;
+                    b.update_scratch = sizes.updateScratchSize;
+                    g.built_bytes += b.size;
+                    change_log::push(g.log, slot);
+                    if (!b.dynamic) { g.build_handles.push_back(b.as); }
+                    scratch = sizes.buildScratchSize;
                 }
                 g.build_info[k].dstAccelerationStructure = b.as;
-                b.state = blas_state_e::BUILT;
-                g.built_bytes += b.size;
-                change_log::push(g.log, taken[k].slot);
 
                 scratch_offsets[k] = align_up(scratch_total, g.scratch_alignment);
-                scratch_total = scratch_offsets[k] + sizes.buildScratchSize;
+                scratch_total = scratch_offsets[k] + scratch;
                 g.build_range[k] = {.primitiveCount = primitives};
                 g.build_range_ptr[k] = &g.build_range[k];
-                g.build_handles[k] = b.as;
             }
+            g.build_count = static_cast<u32_t>(n);
 
             // one scratch for the batch, grown when needed
             if (scratch_total + g.scratch_alignment > g.scratch_size)
@@ -308,12 +372,20 @@ namespace tau::renderer::geometry
                 g.build_info[k].scratchData.deviceAddress = base + scratch_offsets[k];
             }
 
-            // this slot's last use has completed (its fence): the pool can be replaced at once
+            // the static builds' compacted sizes; this slot's last use has completed (its fence): the pool can be
+            // replaced at once
+            taken.erase(
+                std::remove_if(taken.begin(), taken.end(), [](const queued_t& e) { return g.blas[e.slot].dynamic; }),
+                taken.end());
+            const std::size_t queried = taken.size();
             frame_queries_t& q = g.queries[ctx.cur_frame];
-            if (q.capacity < n)
+            q.built.clear();
+            g.query_count = 0;
+            if (queried == 0) { return; }
+            if (q.capacity < queried)
             {
                 if (q.pool != VK_NULL_HANDLE) { vkDestroyQueryPool(ctx.device, q.pool, nullptr); }
-                q.capacity = static_cast<u32_t>(std::max<std::size_t>(n, q.capacity * 2));
+                q.capacity = static_cast<u32_t>(std::max<std::size_t>(queried, q.capacity * 2));
                 const VkQueryPoolCreateInfo info = {
                     .sType = VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO,
                     .queryType = VK_QUERY_TYPE_ACCELERATION_STRUCTURE_COMPACTED_SIZE_KHR,
@@ -322,7 +394,7 @@ namespace tau::renderer::geometry
                 VK_CHECK(vkCreateQueryPool(ctx.device, &info, nullptr, &q.pool));
             }
             q.built = std::move(taken);
-            g.query_count = static_cast<u32_t>(n);
+            g.query_count = static_cast<u32_t>(queried);
         }
 
         void memory_barrier(VkCommandBuffer cmd, VkPipelineStageFlags2 src_stage, VkAccessFlags2 src_access,
@@ -355,12 +427,15 @@ namespace tau::renderer::geometry
             {
                 vkCmdCopyAccelerationStructureKHR(rc.cmd, &c);
             }
+            if (g.build_count > 0)
+            {
+                vkCmdBuildAccelerationStructuresKHR(rc.cmd, g.build_count, g.build_info.data(),
+                                                    g.build_range_ptr.data());
+            }
             if (g.query_count > 0)
             {
                 const frame_queries_t& q = g.queries[ctx.cur_frame];
                 vkCmdResetQueryPool(rc.cmd, q.pool, 0, g.query_count);
-                vkCmdBuildAccelerationStructuresKHR(rc.cmd, g.query_count, g.build_info.data(),
-                                                    g.build_range_ptr.data());
                 memory_barrier(rc.cmd, BUILD, AS_WRITE, BUILD, AS_READ);
                 vkCmdWriteAccelerationStructuresPropertiesKHR(rc.cmd, g.query_count, g.build_handles.data(),
                                                               VK_QUERY_TYPE_ACCELERATION_STRUCTURE_COMPACTED_SIZE_KHR,
@@ -379,11 +454,12 @@ namespace tau::renderer::geometry
 
         std::scoped_lock lock(g.mutex);
         g.compactions.clear();
+        g.build_count = 0;
         g.query_count = 0;
 
         collect_compactions();
         queue_builds();
-        if (!g.compactions.empty() || g.query_count > 0)
+        if (!g.compactions.empty() || g.build_count > 0)
         {
             graph::add_pass(graph, "BlasBuild", &record_blas, nullptr, 0, graph::PASS_SIDE_EFFECT);
         }
@@ -425,7 +501,7 @@ namespace tau::renderer::geometry
         g.compacted_bytes = 0;
     }
 
-    u32_t add_parts(std::span<const gpu::MeshPart> parts)
+    u32_t add_parts(std::span<const gpu::MeshPart> parts, bool dynamic)
     {
         if (parts.empty()) { return NO_SLOT; }
 
@@ -440,6 +516,8 @@ namespace tau::renderer::geometry
             blas_t& b = g.blas[first + i];
             b.generation++;
             b.triangles = parts[i].lods[0].index_count / 3;
+            b.dynamic = dynamic;
+            b.refits = 0;
             if (b.triangles > 0)
             {
                 b.state = blas_state_e::QUEUED;
@@ -461,6 +539,22 @@ namespace tau::renderer::geometry
             }
         }
         table::release(g.parts, first, count);
+    }
+
+    void refit_parts(u32_t first, u32_t count)
+    {
+        if (first == NO_SLOT) { return; }
+        std::scoped_lock lock(g.mutex);
+        for (u32_t slot = first; slot < first + count && slot < g.blas.size(); slot++)
+        {
+            g.refit_requests.push_back({slot, g.blas[slot].generation});
+        }
+    }
+
+    u32_t refits_this_frame()
+    {
+        std::scoped_lock lock(g.mutex);
+        return g.refits_this_frame;
     }
 
     void track_mesh(i64 bytes, i32 meshes)
