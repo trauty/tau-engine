@@ -753,9 +753,24 @@ namespace tau::renderer::graph
         // created or recreated on a changed desc / usage; contents restart then
         void realize_persistent(graph_t& g, graph_t::image_t& img, sync_t& sync)
         {
-            const VkImageCreateInfo info = create_info(img);
+            VkImageCreateInfo info = create_info(img);
             persistent_image_t* p = find_persistent(*g.cache, img.persistent_hash);
-            if (p != nullptr && !same_info(p->info, info)) { retire(*p); }
+            if (p != nullptr && p->image != VK_NULL_HANDLE)
+            {
+                // the usage only grows: a frame with fewer accesses keeps the image (and what it holds)
+                VkImageCreateInfo wanted = info;
+                wanted.usage |= p->info.usage;
+                // p's image with this frame's usage added
+                VkImageCreateInfo grown = p->info;
+                grown.usage = wanted.usage;
+                if (same_info(p->info, wanted)) { info = p->info; }
+                else
+                {
+                    // a new access on the same image: recreated once with every usage so far
+                    if (same_info(grown, wanted)) { info = wanted; }
+                    retire(*p);
+                }
+            }
             if (p == nullptr)
             {
                 g.cache->persistent_images.push_back({});
@@ -924,6 +939,7 @@ namespace tau::renderer::graph
         graph_t::image_t img;
         img.name = name;
         img.desc = desc;
+        img.usage = desc.usage;
         img.kind = TRANSIENT;
         img.aspect = aspect_of(desc.format);
         g.images.push_back(img);

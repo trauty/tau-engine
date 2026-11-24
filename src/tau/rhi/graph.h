@@ -40,6 +40,8 @@ namespace tau::renderer::graph
         u32_t mips = 1;
         u32_t layers = 1;
         VkClearValue clear = {};
+        // beyond what this frame's accesses need: a persistent image read differently on later frames
+        VkImageUsageFlags usage = 0;
     };
 
     struct buffer_desc_t

@@ -13,6 +13,7 @@
 #include "tau/os.h"
 #include "tau/profiling.h"
 #include "tau/render/geometry.h"
+#include "tau/render/history.h"
 #include "tau/render/materials.h"
 #include "tau/render/overlay.h"
 #include "tau/render/post.h"
@@ -84,6 +85,8 @@ namespace tau::renderer::frame
 
         // per view globals: MAX_VIEWS_PER_FRAME slots per frame in flight
         u32_t g_globals_stride = 0;
+        // frames rendered, for the views' history
+        u64_t g_frame_number = 0;
         VkBuffer g_globals_buffer = VK_NULL_HANDLE;
         VmaAllocation g_globals_alloc = VK_NULL_HANDLE;
         u8* g_globals_mapped = nullptr;
@@ -440,16 +443,27 @@ namespace tau::renderer::frame
     namespace
     {
         // the colour a neutral grey until the shading exists; the depth comes from the visibility buffer
-        void declare_scene(graph::graph_t& g, targets_t& t, VkExtent2D extent)
+        void declare_scene(graph::graph_t& g, targets_t& t, VkExtent2D extent, const history::history_t& h)
         {
             t.scene_color = graph::create_image(g, "SceneColor",
                                                 {.format = VK_FORMAT_R16G16B16A16_SFLOAT,
                                                  .width = extent.width,
                                                  .height = extent.height,
                                                  .clear = {.color = {{0.18f, 0.18f, 0.18f, 1.0f}}}});
-            // reverse depth: far is 0
-            t.scene_depth = graph::create_image(
-                g, "SceneDepth", {.format = ctx.depth_format, .width = extent.width, .height = extent.height});
+            // reverse depth: far is 0; last frame's beside it
+            const history::pair_t depth =
+                history::persistent_pair(g, t.primary_view_hash, "SceneDepth", "PrevSceneDepth",
+                                         {.format = ctx.depth_format,
+                                          .width = extent.width,
+                                          .height = extent.height,
+                                          .usage = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT |
+                                                   VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT},
+                                         h);
+            t.scene_depth = depth.current;
+            t.prev.depth = depth.previous;
+            t.prev.valid = h.valid;
+            t.prev.cut = h.cut;
+            t.prev.parity = h.parity;
 
             const graph::pass_h pass = graph::add_pass(g, "SceneClear", [](const graph::record_ctx_t&, const void*) {});
             graph::use(g, pass, t.scene_color, graph::access_e::COLOR_WRITE, graph::load_e::CLEAR);
@@ -487,7 +501,17 @@ namespace tau::renderer::frame
 
             targets_t t;
             t.primary_view_hash = in.post_view_hash;
-            declare_scene(g, t, in.output_extent);
+            history::view_input_t hv = {.view_hash = in.post_view_hash, .extent = in.output_extent};
+            for (const render_view_t& v : frame_views)
+            {
+                if (v.name_hash != in.post_view_hash) { continue; }
+                hv.position = v.position;
+                hv.forward = -vec3(v.view[0][2], v.view[1][2], v.view[2][2]);
+                hv.camera_key = v.camera_key;
+            }
+            hv.scene = rs;
+            hv.loads = rs ? rs->loads : 0;
+            declare_scene(g, t, in.output_extent, history::begin(hv, g_frame_number));
             const debug_view_e* set_view = view_debug_views.find(in.post_view_hash);
             const debug_view_e debug_view = set_view ? *set_view : DEFAULT_DEBUG_VIEW;
             if (!visbuffer::build(g, t, rs, in.post_view_hash, debug_view)) { clear_depth(g, t); }
@@ -644,6 +668,7 @@ namespace tau::renderer::frame
                 v.extent = g_render_extent;
                 v.z_near = cam->near_plane;
                 v.z_far = cam->far_plane;
+                v.camera_key = cam->entity_key;
                 frame_views.push_back(v);
             }
         }
@@ -716,6 +741,7 @@ namespace tau::renderer::frame
         renderdoc::frame_end();
 
         advance_frame();
+        history::collect(++g_frame_number);
         image_acquired = false;
 
         if (deferred_resize)
@@ -743,6 +769,8 @@ namespace tau::renderer::frame
 
     void set_view_debug_view(u32_t view_name_hash, debug_view_e debug_view)
     { view_debug_views[view_name_hash] = debug_view; }
+
+    void cut_view(u32_t view_name_hash) { history::cut(view_name_hash); }
 
     void set_view_post_processing(u32_t view_name_hash, bool enabled)
     { view_post_processing[view_name_hash] = enabled; }

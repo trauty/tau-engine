@@ -725,6 +725,7 @@ namespace tau::renderer::scene
                 s.camera = {
                     true,      c.view,       c.projection, c.view_proj, transform_system::get_world_position(reg, cam),
                     c.fov_deg, c.near_plane, c.far_plane,  c.profile,   c.effects};
+                s.camera.entity_key = u64_t(ecs::get_entity_id(cam)) + 1;
             }
 
             s.volumes.clear();

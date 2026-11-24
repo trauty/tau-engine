@@ -327,8 +327,11 @@ namespace tau::gpu
         uint emissive;
         uint motion;
         uint color;
-        uint view; // TAU_DEBUG_VIEW_GBUFFER_*
-        uint _pad;
+        uint view;        // TAU_DEBUG_VIEW_GBUFFER_*, TAU_DEBUG_VIEW_HISTORY_CHECK
+        uint depth;       // sampled id
+        uint prev_depth;  // sampled id
+        uint prev_normal; // storage id
+        uint history_valid;
     };
 
 #define TAU_GPU_STRUCT_SIZES(X)                                                                                        \
@@ -354,7 +357,7 @@ namespace tau::gpu
     X(VisViewParams, 24)                                                                                               \
     X(VisResolveParams, 56)                                                                                            \
     X(VisPickParams, 24)                                                                                               \
-    X(GbufferViewParams, 32)
+    X(GbufferViewParams, 44)
 
 #ifdef __cplusplus
     #define TAU_GPU_SIZE_CHECK(T, n)                                                                                   \

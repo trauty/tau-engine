@@ -2,6 +2,7 @@
 
 #include "tau/render/classes.h"
 #include "tau/render/geometry_cull.h"
+#include "tau/render/history.h"
 #include "tau/render/scene.h"
 #include "tau/rhi/frame_upload.h"
 #include "tau/rhi/gpu_structs.h"
@@ -63,6 +64,10 @@ namespace tau::renderer::visbuffer
         struct gbuffer_view_pass_t
         {
             frame::targets_t::gbuffer_t gbuffer;
+            graph::image_h depth;
+            graph::image_h prev_depth;
+            graph::image_h prev_normal;
+            bool history = false;
             graph::image_h color;
             u32_t view = 0;
             u32_t view_hash = 0;
@@ -209,6 +214,10 @@ namespace tau::renderer::visbuffer
                 .motion = graph::storage_id(g, v.gbuffer.motion),
                 .color = graph::storage_id(g, v.color),
                 .view = v.view,
+                .depth = graph::sampled_id(g, v.depth),
+                .prev_depth = v.history ? graph::sampled_id(g, v.prev_depth) : 0u,
+                .prev_normal = v.history ? graph::storage_id(g, v.prev_normal) : 0u,
+                .history_valid = v.history ? 1u : 0u,
             };
             if (!pipelines::bind(rc.cmd, g_gbuffer_view, frame::view_globals_offset(v.view_hash))) { return; }
             pipelines::push(rc.cmd, {upload_frame_data(&p, sizeof(p)), 0, 0, 0});
@@ -234,7 +243,17 @@ namespace tau::renderer::visbuffer
                 return graph::create_image(g, name, {.format = format, .width = extent.width, .height = extent.height});
             };
             gb.albedo = image("GBufferAlbedo", VK_FORMAT_R8G8B8A8_UNORM);
-            gb.normal = image("GBufferNormal", VK_FORMAT_R16G16B16A16_SNORM);
+            // last frame's beside it
+            const history::history_t h = {t.prev.valid, t.prev.cut, t.prev.parity};
+            const history::pair_t normal = history::persistent_pair(
+                g, c.view_hash, "GBufferNormal", "PrevGBufferNormal",
+                {.format = VK_FORMAT_R16G16B16A16_SNORM,
+                 .width = extent.width,
+                 .height = extent.height,
+                 .usage = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT},
+                h);
+            gb.normal = normal.current;
+            t.prev.normal = normal.previous;
             gb.material = image("GBufferMaterial", VK_FORMAT_R8G8_UNORM);
             gb.emissive = image("GBufferEmissive", VK_FORMAT_B10G11R11_UFLOAT_PACK32);
             gb.motion = image("GBufferMotion", VK_FORMAT_R16G16_SFLOAT);
@@ -356,7 +375,8 @@ namespace tau::renderer::visbuffer
         case frame::debug_view_e::GBUFFER_ROUGHNESS:
         case frame::debug_view_e::GBUFFER_METALLIC:
         case frame::debug_view_e::GBUFFER_EMISSION:
-        case frame::debug_view_e::GBUFFER_MOTION: return true;
+        case frame::debug_view_e::GBUFFER_MOTION:
+        case frame::debug_view_e::HISTORY_CHECK: return true;
         default: return false;
         }
     }
@@ -397,10 +417,24 @@ namespace tau::renderer::visbuffer
         }
         if (is_gbuffer_view(view) && t.scene_color.valid())
         {
-            const gbuffer_view_pass_t data = {t.gbuffer, t.scene_color, static_cast<u32_t>(view), view_hash};
+            gbuffer_view_pass_t data;
+            data.gbuffer = t.gbuffer;
+            data.depth = t.scene_depth;
+            data.prev_depth = t.prev.depth;
+            data.prev_normal = t.prev.normal;
+            data.history = t.prev.valid && view == frame::debug_view_e::HISTORY_CHECK;
+            data.color = t.scene_color;
+            data.view = static_cast<u32_t>(view);
+            data.view_hash = view_hash;
             const graph::pass_h pass = graph::add_pass(g, "GBufferView", &record_gbuffer_view, data);
             graph::use(g, pass, t.scene_color, graph::access_e::STORAGE_WRITE);
             use_gbuffer(g, pass, t.gbuffer, graph::access_e::STORAGE_READ);
+            graph::use(g, pass, t.scene_depth, graph::access_e::SAMPLED);
+            if (data.history)
+            {
+                graph::use(g, pass, t.prev.depth, graph::access_e::SAMPLED);
+                graph::use(g, pass, t.prev.normal, graph::access_e::STORAGE_READ);
+            }
         }
         return true;
     }

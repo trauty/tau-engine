@@ -38,7 +38,8 @@
     X(GBUFFER_ROUGHNESS, 18, "G-buffer roughness", "gb_roughness")                                                     \
     X(GBUFFER_METALLIC, 19, "G-buffer metallic", "gb_metallic")                                                        \
     X(GBUFFER_EMISSION, 20, "G-buffer emission", "gb_emission")                                                        \
-    X(GBUFFER_MOTION, 21, "G-buffer motion", "gb_motion")
+    X(GBUFFER_MOTION, 21, "G-buffer motion", "gb_motion")                                                              \
+    X(HISTORY_CHECK, 22, "History check", "history_check")
 
 #define TAU_DEBUG_VIEW_RAY_DISTANCE 1u
 #define TAU_DEBUG_VIEW_RAY_NORMAL 2u
@@ -61,6 +62,7 @@
 #define TAU_DEBUG_VIEW_GBUFFER_METALLIC 19u
 #define TAU_DEBUG_VIEW_GBUFFER_EMISSION 20u
 #define TAU_DEBUG_VIEW_GBUFFER_MOTION 21u
+#define TAU_DEBUG_VIEW_HISTORY_CHECK 22u
 
 // meshlets (mesh_format.h): a triangle is named meshlet << TAU_MESHLET_TRIANGLE_BITS | triangle
 #define TAU_MESHLET_MAX_VERTICES 64u

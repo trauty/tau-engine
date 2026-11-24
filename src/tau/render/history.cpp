@@ -1,0 +1,95 @@
+#include "history.h"
+
+#include "tau/hash.h"
+
+namespace tau::renderer::history
+{
+    namespace
+    {
+        // a jump no camera motion makes in one frame
+        constexpr f32 CUT_DISTANCE = 2.0f;
+        // cos 30 deg
+        constexpr f32 CUT_COS = 0.866f;
+        constexpr u64_t FORGET_FRAMES = 600;
+
+        struct state_t
+        {
+            u32_t view_hash = 0;
+            VkExtent2D extent{};
+            vec3 position;
+            vec3 forward;
+            u64_t camera_key = 0;
+            const void* scene = nullptr;
+            u32_t loads = 0;
+            u64_t last_frame = 0;
+            u32_t parity = 0;
+            bool cut_requested = false;
+        };
+
+        std::vector<state_t> g_states;
+
+        u32_t mix(u32_t a, u32_t b) { return a ^ (b + 0x9E3779B9u + (a << 6) + (a >> 2)); }
+
+        state_t* find(u32_t view_hash)
+        {
+            for (state_t& s : g_states)
+            {
+                if (s.view_hash == view_hash) { return &s; }
+            }
+            return nullptr;
+        }
+    } // namespace
+
+    history_t begin(const view_input_t& in, u64_t frame_number)
+    {
+        state_t* s = find(in.view_hash);
+        const bool first = s == nullptr;
+        if (first)
+        {
+            s = &g_states.emplace_back();
+            s->view_hash = in.view_hash;
+        }
+
+        history_t h;
+        // a jump, a turn or another camera: last frame's screen shows something else
+        const bool moved = !first && (length(in.position - s->position) > CUT_DISTANCE ||
+                                      dot(in.forward, s->forward) < CUT_COS || in.camera_key != s->camera_key);
+        h.cut = !first && (s->cut_requested || moved);
+        h.valid = !first && !h.cut && s->last_frame + 1 == frame_number && s->extent.width == in.extent.width &&
+                  s->extent.height == in.extent.height && s->scene == in.scene && s->loads == in.loads;
+        // the same frame twice (a second view pass) keeps its parity
+        if (first || s->last_frame != frame_number) { s->parity ^= 1u; }
+        h.parity = s->parity;
+
+        s->extent = in.extent;
+        s->position = in.position;
+        s->forward = in.forward;
+        s->camera_key = in.camera_key;
+        s->scene = in.scene;
+        s->loads = in.loads;
+        s->last_frame = frame_number;
+        s->cut_requested = false;
+        return h;
+    }
+
+    void cut(u32_t view_hash)
+    {
+        if (state_t* s = find(view_hash)) { s->cut_requested = true; }
+    }
+
+    pair_t persistent_pair(graph::graph_t& g, u32_t view_hash, const char* current_name, const char* previous_name,
+                           const graph::image_desc_t& desc, const history_t& h)
+    {
+        // one key per (view, target, parity): the base name names the target
+        const u32_t base = mix(view_hash, hash_string(current_name));
+        pair_t out;
+        out.current = graph::persistent_image(g, current_name, desc, mix(base, h.parity) | 1u);
+        out.previous = graph::persistent_image(g, previous_name, desc, mix(base, h.parity ^ 1u) | 1u);
+        return out;
+    }
+
+    void collect(u64_t frame_number)
+    {
+        std::erase_if(g_states, [&](const state_t& s) { return s.last_frame + FORGET_FRAMES < frame_number; });
+    }
+} // namespace tau::renderer::history

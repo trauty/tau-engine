@@ -69,6 +69,8 @@ void cs_gbuffer_view(uint3 tid: SV_DispatchThreadID)
 
     float3 c = 0.0f;
     bool linear = false;
+    // coverage from the depth: a +z normal encodes to the clear value
+    const bool covered = getTexture(p.depth).Load(int3(tid.xy, 0)).r > 0.0f;
     switch (p.view)
     {
     // stored sRGB-encoded: decoded, the output encodes it again
@@ -79,7 +81,7 @@ void cs_gbuffer_view(uint3 tid: SV_DispatchThreadID)
     case TAU_DEBUG_VIEW_GBUFFER_GEO_NORMAL:
     {
         const float4 n = getStorageImage(p.normal)[tid.xy];
-        c = all(n == 0.0f) ? 0.0f : oct_decode(n.zw) * 0.5f + 0.5f;
+        c = covered ? oct_decode(n.zw) * 0.5f + 0.5f : 0.0f;
         break;
     }
     case TAU_DEBUG_VIEW_GBUFFER_ROUGHNESS: c = getStorageImage(p.material)[tid.xy].r; break;
@@ -92,12 +94,41 @@ void cs_gbuffer_view(uint3 tid: SV_DispatchThreadID)
         linear = true;
         break;
     }
+    // green: the pixel reprojects (through its motion) onto a surface last frame's depth and normal agree with;
+    // red: disoccluded or off screen; magenta: no history; black: nothing drawn
+    case TAU_DEBUG_VIEW_HISTORY_CHECK:
+    {
+        const float d = getTexture(p.depth).Load(int3(tid.xy, 0)).r;
+        if (d <= 0.0f) { break; }
+        if (p.history_valid == 0u)
+        {
+            c = float3(1.0f, 0.0f, 1.0f);
+            break;
+        }
+        const float2 uv = (float2(tid.xy) + 0.5f) / float2(size);
+        const float2 prev_uv = uv + getStorageImage(p.motion)[tid.xy].xy;
+        c = float3(1.0f, 0.1f, 0.05f);
+        if (any(prev_uv < 0.0f) || any(prev_uv >= 1.0f)) { break; }
+        const int2 prev_px = int2(prev_uv * float2(size));
+        // static surfaces: the world position seen through last frame's camera
+        const float4 w = mul(globals.inv_view_proj_rel, float4(uv * 2.0f - 1.0f, d, 1.0f));
+        const float3 world = globals.camera_pos.xyz + w.xyz / w.w;
+        const float4 pc = mul(globals.prev_view_proj, float4(world, 1.0f));
+        const float expected = pc.z / pc.w;
+        const float prev_d = getTexture(p.prev_depth).Load(int3(prev_px, 0)).r;
+        const float3 n = oct_decode(getStorageImage(p.normal)[tid.xy].xy);
+        const float4 pn = getStorageImage(p.prev_normal)[prev_px];
+        const bool depth_ok = prev_d > 0.0f && abs(expected / prev_d - 1.0f) < 0.01f;
+        const bool normal_ok = dot(oct_decode(pn.xy), n) > 0.906f;
+        if (depth_ok && normal_ok) { c = float3(0.1f, 0.85f, 0.2f); }
+        break;
+    }
     // uv offset x 50, 0.5 is still
     case TAU_DEBUG_VIEW_GBUFFER_MOTION: c = float3(saturate(getStorageImage(p.motion)[tid.xy].xy * 50.0f + 0.5f), 0.5f); break;
     default:
     {
         const float4 n = getStorageImage(p.normal)[tid.xy];
-        c = all(n == 0.0f) ? 0.0f : oct_decode(n.xy) * 0.5f + 0.5f;
+        c = covered ? oct_decode(n.xy) * 0.5f + 0.5f : 0.0f;
         break;
     }
     }

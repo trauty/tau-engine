@@ -38,6 +38,8 @@ namespace tau::renderer
         f32 far_plane = 1000.0f;
         view_profile_t profile;
         std::vector<asset_t<material_t>> effects;
+        // the camera entity's id + 1 (history: another camera is a cut)
+        u64_t entity_key = 0;
     };
 
     struct scene_volume_t

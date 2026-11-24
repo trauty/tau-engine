@@ -45,6 +45,8 @@ namespace tau::renderer::frame
 
         f32 z_near = 0.0f;
         f32 z_far = 0.0f;
+        // a scene camera entity's id + 1, 0 for a submitted view (history: another camera is a cut)
+        u64_t camera_key = 0;
     };
 
     struct output_target_t
@@ -79,6 +81,8 @@ namespace tau::renderer::frame
                                           u32_t depth_target_hash, VkExtent2D extent, f32 z_near = 0.0f,
                                           f32 z_far = 0.0f);
     TAU_ENGINE_API void set_view_debug_view(u32_t view_name_hash, debug_view_e debug_view);
+    // the view's next frame keeps nothing of this one (a camera cut)
+    TAU_ENGINE_API void cut_view(u32_t view_name_hash);
     TAU_ENGINE_API void set_view_post_processing(u32_t view_name_hash, bool enabled);
 
     // the view's globals in set 1 (dynamic offset); false: no such view this frame
@@ -113,6 +117,16 @@ namespace tau::renderer::frame
         graph::image_h vis;
         // uint2 per visible cluster: instance, meshlet | lod << 27 | phase << 30
         graph::buffer_h vis_clusters;
+        // last frame's targets of the primary view (parity pairs); read them only when valid
+        struct prev_t
+        {
+            graph::image_h depth;
+            graph::image_h normal;
+            bool valid = false;
+            // a camera cut this frame
+            bool cut = false;
+            u32_t parity = 0;
+        } prev;
         // tau_gbuffer.slang; the depth is scene_depth
         struct gbuffer_t
         {
