@@ -19,10 +19,12 @@
 #include "tau/guid.h"
 #include "tau/input.h"
 #include "tau/render/frame.h"
+#include "tau/render/geometry_cull.h"
 #include "tau/rhi/context.h"
 #include "tau/systems/guid.h"
 #include "tau/systems/transform.h"
 
+#include <cstdio>
 #include <filesystem>
 #include <string>
 
@@ -46,6 +48,31 @@ namespace tau::editor::panels
             return at;
         }
 
+    } // namespace
+
+    namespace
+    {
+        // phase 0 + phase 1 counts, top left of the scene view
+        void draw_cull_stats(ImVec2 at)
+        {
+            const renderer::geometry_cull::stats_t s = renderer::geometry_cull::stats();
+            char text[256];
+            if (!s.valid) { std::snprintf(text, sizeof(text), "culling: nothing drawn"); }
+            else
+            {
+                std::snprintf(text, sizeof(text),
+                              "%sinstances %u + %u  clusters %u + %u  triangles %.2fM + %.2fM  held back %u / %u%s",
+                              s.frozen ? "[frozen] " : "", s.instances[0], s.instances[1], s.clusters[0], s.clusters[1],
+                              s.triangles[0] / 1e6, s.triangles[1] / 1e6, s.occluded_instances, s.occluded_clusters,
+                              s.overflow > 0 ? "  OVERFLOW" : "");
+            }
+            ImDrawList* draw = ImGui::GetWindowDrawList();
+            const ImVec2 pos = {at.x + 8.0f, at.y + 8.0f};
+            const ImVec2 size = ImGui::CalcTextSize(text);
+            draw->AddRectFilled({pos.x - 4.0f, pos.y - 2.0f}, {pos.x + size.x + 4.0f, pos.y + size.y + 2.0f},
+                                IM_COL32(0, 0, 0, 160), 3.0f);
+            draw->AddText(pos, IM_COL32(255, 255, 255, 230), text);
+        }
     } // namespace
 
     void draw_viewport(world_t& world, editor_context_t& ctx)
@@ -79,6 +106,7 @@ namespace tau::editor::panels
             if (tex_id != tau::renderer::BINDLESS_NULL_HANDLE)
             {
                 ImGui::Image((ImTextureID)(intptr_t)(tex_id), viewport_size);
+                if (ctx.show_cull_stats) { draw_cull_stats(viewport_pos); }
 
                 if (ctx.cur_mode == editor_mode_e::EDIT && ImGui::BeginDragDropTarget())
                 {

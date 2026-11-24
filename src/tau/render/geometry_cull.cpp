@@ -1,0 +1,542 @@
+#include "geometry_cull.h"
+
+#include "tau/hash.h"
+#include "tau/log.h"
+#include "tau/render/frame.h"
+#include "tau/render/geometry.h"
+#include "tau/render/materials.h"
+#include "tau/render/scene.h"
+#include "tau/render/settings.h"
+#include "tau/rhi/context.h"
+#include "tau/rhi/frame_upload.h"
+#include "tau/rhi/gpu_structs.h"
+#include "tau/rhi/pipelines.h"
+#include "tau/rhi/renderer_constants.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+#include <deque>
+#include <string>
+
+namespace tau::renderer::geometry_cull
+{
+    namespace
+    {
+        constexpr const char* SHADER_PATH = "engine://assets/shaders/geometry_cull.slang";
+        constexpr u32_t GROUP = 64;
+        // the visibility id keeps 25 bits for the cluster
+        constexpr u32_t MAX_CLUSTERS = 1u << (32 - TAU_MESHLET_TRIANGLE_BITS);
+        // the counters' head (batches, waiting lists, dispatch args, stats), read back for stats()
+        constexpr u32_t READBACK_WORDS = TAU_CC_VISIBLE;
+
+        struct view_state_t
+        {
+            u32_t hash = 0;
+            std::string lods_name;
+            std::string hiz_name;
+            // what the persistent resources hold
+            const render_scene_t* scene = nullptr;
+            u32_t loads = 0;
+            VkExtent2D hiz_extent{};
+            bool hiz_valid = false;
+            u32_t lod_slots = 0;
+            bool lods_valid = false;
+            // frozen culling: the camera of the first frozen frame, whose Hi-Z is built once more and then kept
+            bool frozen = false;
+            gpu::CullParams frozen_camera{};
+            // this frame's parameters without the buffer addresses (known at record time)
+            gpu::CullParams params[2]{};
+        };
+
+        struct readback_t
+        {
+            VkBuffer buffer = VK_NULL_HANDLE;
+            VmaAllocation allocation = VK_NULL_HANDLE;
+            const u32_t* mapped = nullptr;
+            bool pending = false;
+            u32_t capacity = 0;
+            bool frozen = false;
+        };
+
+        // what a pass needs to resolve the parameters' addresses
+        struct buffers_t
+        {
+            graph::buffer_h counters;
+            graph::buffer_h batches;
+            graph::buffer_h occluded_instances;
+            graph::buffer_h occluded_clusters;
+            graph::buffer_h clusters;
+            graph::buffer_h lods;
+            graph::buffer_h records;
+            graph::image_h hiz;
+        };
+
+        struct dispatch_t
+        {
+            pipelines::pipeline_h pipeline;
+            buffers_t buffers;
+            u32_t state = 0;
+            u32_t phase = 0;
+            u32_t custom = 0;
+            u32_t view_hash = 0;
+            // direct when indirect_offset < 0
+            u32_t groups_x = 0;
+            u32_t groups_y = 1;
+            i32 indirect_offset = -1;
+        };
+
+        struct hiz_pass_t
+        {
+            graph::image_h hiz;
+            graph::image_h depth;
+            u32_t mips = 0;
+            VkExtent2D extent{};
+            u32_t view_hash = 0;
+            bool keep = false;
+        };
+
+        struct stats_pass_t
+        {
+            graph::buffer_h counters;
+            u32_t slot = 0;
+        };
+
+        pipelines::pipeline_h g_instances;
+        pipelines::pipeline_h g_clusters;
+        pipelines::pipeline_h g_occluded;
+        pipelines::pipeline_h g_args;
+        pipelines::pipeline_h g_hiz;
+        u32_t g_max_dispatch = 65535;
+        u32_t g_max_mesh_groups = 65535;
+        // stable addresses: passes name a state by index
+        std::deque<view_state_t> g_views;
+        readback_t g_readback[MAX_FRAMES_IN_FLIGHT];
+        stats_t g_stats;
+        bool g_overflow_reported = false;
+        bool g_capacity_reported = false;
+
+        u32_t view_state(u32_t hash)
+        {
+            for (u32_t i = 0; i < g_views.size(); i++)
+            {
+                if (g_views[i].hash == hash) { return i; }
+            }
+            view_state_t& v = g_views.emplace_back();
+            v.hash = hash;
+            char suffix[16];
+            std::snprintf(suffix, sizeof(suffix), "%08x", hash);
+            v.lods_name = std::string("CullLods_") + suffix;
+            v.hiz_name = std::string("HiZ_") + suffix;
+            return static_cast<u32_t>(g_views.size() - 1);
+        }
+
+        void record_dispatch(const graph::record_ctx_t& rc, const void* data)
+        {
+            const dispatch_t& d = *static_cast<const dispatch_t*>(data);
+            const graph::graph_t& g = *rc.graph;
+            gpu::CullParams p = g_views[d.state].params[d.phase];
+            p.cull = graph::address(g, d.buffers.records);
+            p.counters = graph::address(g, d.buffers.counters);
+            p.batches = graph::address(g, d.buffers.batches);
+            p.occluded_instances = graph::address(g, d.buffers.occluded_instances);
+            p.occluded_clusters = graph::address(g, d.buffers.occluded_clusters);
+            p.clusters = graph::address(g, d.buffers.clusters);
+            p.lods = graph::address(g, d.buffers.lods);
+            p.hiz = graph::sampled_id(g, d.buffers.hiz);
+
+            if (!pipelines::bind(rc.cmd, d.pipeline, frame::view_globals_offset(d.view_hash))) { return; }
+            pipelines::push(rc.cmd, {upload_frame_data(&p, sizeof(p)), 0, d.custom, 0});
+            if (d.indirect_offset >= 0)
+            {
+                vkCmdDispatchIndirect(rc.cmd, graph::buffer(g, d.buffers.counters),
+                                      static_cast<VkDeviceSize>(d.indirect_offset));
+            }
+            else if (d.groups_x > 0) { vkCmdDispatch(rc.cmd, d.groups_x, d.groups_y, 1); }
+        }
+
+        void record_clear(const graph::record_ctx_t& rc, const void* data)
+        {
+            const graph::buffer_h counters = *static_cast<const graph::buffer_h*>(data);
+            vkCmdFillBuffer(rc.cmd, graph::buffer(*rc.graph, counters), 0, TAU_CC_WORDS * 4, 0);
+        }
+
+        void record_hiz(const graph::record_ctx_t& rc, const void* data)
+        {
+            const hiz_pass_t& h = *static_cast<const hiz_pass_t*>(data);
+            if (h.keep) { return; }
+            if (!pipelines::bind(rc.cmd, g_hiz, frame::view_globals_offset(h.view_hash))) { return; }
+            u32_t src_w = h.extent.width;
+            u32_t src_h = h.extent.height;
+            for (u32_t mip = 0; mip < h.mips; mip++)
+            {
+                const u32_t dst_w = std::max((src_w + 1) / 2, 1u);
+                const u32_t dst_h = std::max((src_h + 1) / 2, 1u);
+                const gpu::HizParams params = {
+                    .src =
+                        mip == 0 ? graph::sampled_id(*rc.graph, h.depth) : graph::storage_id(*rc.graph, h.hiz, mip - 1),
+                    .dst = graph::storage_id(*rc.graph, h.hiz, mip),
+                    .src_size = {src_w, src_h},
+                    .dst_size = {dst_w, dst_h},
+                    .from_depth = mip == 0 ? 1u : 0u,
+                };
+                pipelines::push(rc.cmd, {upload_frame_data(&params, sizeof(params)), 0, 0, 0});
+                vkCmdDispatch(rc.cmd, (dst_w + 7) / 8, (dst_h + 7) / 8, 1);
+                if (mip + 1 < h.mips)
+                {
+                    const VkMemoryBarrier2 barrier = {
+                        .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER_2,
+                        .srcStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                        .srcAccessMask = VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
+                        .dstStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                        .dstAccessMask = VK_ACCESS_2_SHADER_STORAGE_READ_BIT,
+                    };
+                    const VkDependencyInfo dep = {
+                        .sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO,
+                        .memoryBarrierCount = 1,
+                        .pMemoryBarriers = &barrier,
+                    };
+                    vkCmdPipelineBarrier2(rc.cmd, &dep);
+                }
+                src_w = dst_w;
+                src_h = dst_h;
+            }
+        }
+
+        void record_stats(const graph::record_ctx_t& rc, const void* data)
+        {
+            const stats_pass_t& s = *static_cast<const stats_pass_t*>(data);
+            const VkBufferCopy region = {0, 0, READBACK_WORDS * 4};
+            vkCmdCopyBuffer(rc.cmd, graph::buffer(*rc.graph, s.counters), g_readback[s.slot].buffer, 1, &region);
+        }
+
+        // the completed frame that used this slot last
+        void collect(u32_t slot)
+        {
+            readback_t& r = g_readback[slot];
+            if (!r.pending) { return; }
+            r.pending = false;
+            const u32_t* w = r.mapped;
+            stats_t s;
+            s.valid = true;
+            for (u32_t p = 0; p < 2; p++)
+            {
+                s.instances[p] = w[TAU_CC_STAT_INSTANCES + p];
+                s.clusters[p] = w[TAU_CC_STAT_CLUSTERS + p];
+                s.triangles[p] = w[TAU_CC_STAT_TRIANGLES + p];
+            }
+            s.occluded_instances = w[TAU_CC_OCCLUDED_INSTANCES];
+            s.occluded_clusters = w[TAU_CC_OCCLUDED_CLUSTERS];
+            s.overflow = w[TAU_CC_STAT_OVERFLOW];
+            s.capacity = r.capacity;
+            s.frozen = r.frozen;
+            g_stats = s;
+            if (s.overflow > 0 && !g_overflow_reported)
+            {
+                TAU_LOG_ERROR("RENDERER", "Geometry culling: {} entries did not fit their list (not drawn)",
+                              s.overflow);
+                g_overflow_reported = true;
+            }
+        }
+
+        // normalised, inside >= 0: left, right, bottom, top, near (reverse z: z <= w), far (z >= 0; none when
+        // the projection is infinite)
+        void planes(const mat4& m, gpu::float4 out[6])
+        {
+            const mat4 t = transpose(m);
+            const vec4 p[6] = {t[3] + t[0], t[3] - t[0], t[3] + t[1], t[3] - t[1], t[3] - t[2], t[2]};
+            for (int i = 0; i < 6; i++)
+            {
+                const f32 len = length(p[i].xyz());
+                out[i] = len > 0.0f ? p[i] * (1.0f / len) : vec4{};
+            }
+        }
+
+        mat4 to_mat4(const gpu::float4x4& m)
+        {
+            mat4 out;
+            for (int r = 0; r < 4; r++)
+            {
+                for (int c = 0; c < 4; c++) { out[c][r] = m.rows[r][c]; }
+            }
+            return out;
+        }
+
+        buffers_t buffers_of(const view_t& v)
+        {
+            return {v.counters, v.batches, v.occluded_instances, v.occluded_clusters, v.clusters, v.lods,
+                    v.records,  v.hiz};
+        }
+
+        graph::pass_h add_dispatch(graph::graph_t& g, const char* name, const view_t& v, pipelines::pipeline_h pipeline,
+                                   u32_t phase, u32_t custom, i32 indirect_offset, u32_t groups = 0)
+        {
+            dispatch_t d;
+            d.pipeline = pipeline;
+            d.buffers = buffers_of(v);
+            d.state = v.state;
+            d.phase = phase;
+            d.custom = custom;
+            d.view_hash = v.view_hash;
+            d.indirect_offset = indirect_offset;
+            d.groups_x = std::min(groups, g_max_dispatch);
+            d.groups_y = groups == 0 ? 1 : (groups + g_max_dispatch - 1) / g_max_dispatch;
+            const graph::pass_h pass = graph::add_pass(g, name, &record_dispatch, d);
+            if (indirect_offset >= 0) { graph::use(g, pass, v.counters, graph::access_e::INDIRECT); }
+            graph::use(g, pass, v.counters, graph::access_e::STORAGE_READ_WRITE);
+            return pass;
+        }
+
+        void use_tables(graph::graph_t& g, graph::pass_h pass, const view_t& v)
+        {
+            graph::use(g, pass, v.records, graph::access_e::STORAGE_READ);
+            graph::use(g, pass, v.instances, graph::access_e::STORAGE_READ);
+            graph::use(g, pass, v.parts, graph::access_e::STORAGE_READ);
+            graph::use(g, pass, v.hiz, graph::access_e::SAMPLED);
+        }
+
+        i32 dispatch_offset(u32_t which) { return static_cast<i32>((TAU_CC_DISPATCH + which * 3) * 4); }
+    } // namespace
+
+    void init()
+    {
+        g_instances = pipelines::find(SHADER_PATH, "cs_cull_instances");
+        g_clusters = pipelines::find(SHADER_PATH, "cs_cull_clusters");
+        g_occluded = pipelines::find(SHADER_PATH, "cs_cull_occluded");
+        g_args = pipelines::find(SHADER_PATH, "cs_cull_args");
+        g_hiz = pipelines::find(SHADER_PATH, "cs_hiz_reduce");
+
+        VkPhysicalDeviceMeshShaderPropertiesEXT mesh = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MESH_SHADER_PROPERTIES_EXT};
+        VkPhysicalDeviceProperties2 props = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, &mesh};
+        vkGetPhysicalDeviceProperties2(ctx.physical_device, &props);
+        g_max_dispatch = std::max(props.properties.limits.maxComputeWorkGroupCount[0], 1u);
+        g_max_mesh_groups = std::max(std::min(mesh.maxMeshWorkGroupCount[0], mesh.maxMeshWorkGroupTotalCount), 1u);
+
+        for (readback_t& r : g_readback)
+        {
+            const VkBufferCreateInfo info = {
+                .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
+                .size = READBACK_WORDS * 4,
+                .usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+            };
+            const VmaAllocationCreateInfo alloc = {
+                .flags = VMA_ALLOCATION_CREATE_MAPPED_BIT | VMA_ALLOCATION_CREATE_HOST_ACCESS_RANDOM_BIT,
+                .usage = VMA_MEMORY_USAGE_AUTO,
+                .requiredFlags = VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
+            };
+            VmaAllocationInfo out;
+            VK_CHECK(vmaCreateBuffer(ctx.allocator, &info, &alloc, &r.buffer, &r.allocation, &out));
+            r.mapped = static_cast<const u32_t*>(out.pMappedData);
+        }
+    }
+
+    void shutdown()
+    {
+        for (readback_t& r : g_readback)
+        {
+            if (r.buffer != VK_NULL_HANDLE) { vmaDestroyBuffer(ctx.allocator, r.buffer, r.allocation); }
+            r = {};
+        }
+        g_views.clear();
+        g_stats = {};
+        g_instances = g_clusters = g_occluded = g_args = g_hiz = {};
+    }
+
+    bool begin(graph::graph_t& g, const render_scene_t& scene, u32_t view_hash, VkExtent2D extent, view_t& out)
+    {
+        if (view_hash == "PrimaryView"_h) { collect(g.frame_slot); }
+
+        out = {};
+        out.view_hash = view_hash;
+        out.extent = extent;
+        const gpu::GlobalData* globals = frame::find_view_globals(view_hash);
+        if (!globals) { return false; }
+
+        // bucket ranges from the scene's meshlet totals
+        u32_t total = 0;
+        gpu::CullBucket buckets[TAU_CULL_BUCKETS];
+        for (u32_t b = 0; b < TAU_CULL_BUCKETS; b++)
+        {
+            const u32_t want = scene.cull_meshlets[b];
+            const u32_t cap = std::min(want, MAX_CLUSTERS - total);
+            if (cap < want && !g_capacity_reported)
+            {
+                TAU_LOG_ERROR("RENDERER", "Geometry culling: more than {} clusters, the rest is not drawn",
+                              MAX_CLUSTERS);
+                g_capacity_reported = true;
+            }
+            buckets[b] = {total, cap};
+            out.bucket_capacity[b] = cap;
+            total += cap;
+        }
+        const u32_t slots = scene.instances.slots;
+        if (total == 0 || slots == 0 || extent.width == 0 || extent.height == 0) { return false; }
+
+        out.state = view_state(view_hash);
+        view_state_t& vs = g_views[out.state];
+        const geometry_settings_t& settings = settings::get().geometry;
+
+        // what the persistent resources hold no longer applies
+        const bool same_scene = vs.scene == &scene && vs.loads == scene.loads;
+        const VkExtent2D hiz_extent = {std::max((extent.width + 1) / 2, 1u), std::max((extent.height + 1) / 2, 1u)};
+        if (!same_scene || vs.hiz_extent.width != hiz_extent.width || vs.hiz_extent.height != hiz_extent.height)
+        {
+            vs.hiz_valid = false;
+        }
+        if (!same_scene || vs.lod_slots != slots) { vs.lods_valid = false; }
+        vs.scene = &scene;
+        vs.loads = scene.loads;
+        vs.hiz_extent = hiz_extent;
+        vs.lod_slots = slots;
+
+        gpu::CullParams p = {};
+        p.view_proj = globals->view_proj;
+        p.prev_view_proj = globals->prev_view_proj;
+        planes(to_mat4(globals->view_proj), p.frustum);
+        const f32 focal = std::abs(globals->projection.rows[1][1]);
+        const f32 lod_scale = settings.lod_error_px > 0.0f && focal > 0.0f
+                                  ? settings.lod_error_px * 2.0f / (static_cast<f32>(extent.height) * focal)
+                                  : 0.0f;
+        p.camera = vec4(globals->camera_pos.xyz(), lod_scale);
+
+        // frozen: this frame's camera is kept, its Hi-Z built once more; later frames test against both as they
+        // were (a lost Hi-Z is rebuilt from what the kept camera sees now)
+        if (!settings.freeze) { vs.frozen = false; }
+        const bool keep = vs.frozen && vs.hiz_valid;
+        if (settings.freeze && !keep)
+        {
+            vs.frozen = true;
+            vs.frozen_camera = p;
+        }
+        if (vs.frozen)
+        {
+            p.view_proj = vs.frozen_camera.view_proj;
+            p.prev_view_proj = keep ? vs.frozen_camera.view_proj : vs.frozen_camera.prev_view_proj;
+            std::memcpy(p.frustum, vs.frozen_camera.frustum, sizeof(p.frustum));
+            p.camera = vs.frozen_camera.camera;
+        }
+        out.frozen = keep;
+
+        out.hiz_mips = 1;
+        while ((std::max(hiz_extent.width, hiz_extent.height) >> out.hiz_mips) > 0) { out.hiz_mips++; }
+        out.hiz_mips = std::min(out.hiz_mips, TAU_HIZ_MAX_MIPS);
+
+        const u32_t batch_capacity = static_cast<u32_t>(std::min<u64_t>(scene.cull_batches, MAX_CLUSTERS));
+        out.slots = slots;
+        out.counters = graph::create_buffer(g, "CullCounters", {TAU_CC_WORDS * 4});
+        out.batches = graph::create_buffer(g, "CullBatches", {std::max<u64_t>(u64_t(batch_capacity) * 2 * 16, 16)});
+        out.occluded_instances = graph::create_buffer(g, "CullWaitingInstances", {u64_t(slots) * 4});
+        out.occluded_clusters = graph::create_buffer(g, "CullWaitingClusters", {u64_t(total) * 8});
+        out.clusters = graph::create_buffer(g, "VisClusters", {u64_t(total) * 8});
+        out.lods = graph::persistent_buffer(g, vs.lods_name.c_str(), {u64_t(slots) * 4});
+        out.hiz = graph::persistent_image(g, vs.hiz_name.c_str(),
+                                          {.format = VK_FORMAT_R32_SFLOAT,
+                                           .width = hiz_extent.width,
+                                           .height = hiz_extent.height,
+                                           .mips = out.hiz_mips},
+                                          hash_string(vs.hiz_name));
+        out.instances = scene::instances(scene);
+        out.records = scene::cull_records(scene);
+        out.parts = geometry::parts(g);
+        out.materials = materials::rows(g);
+        out.mesh_groups_x = g_max_mesh_groups;
+        out.buckets = upload_frame_data(buckets, sizeof(buckets));
+
+        p.buckets = out.buckets;
+        p.slot_count = slots;
+        p.batch_capacity = batch_capacity;
+        p.cluster_capacity = total;
+        p.hiz_mips = out.hiz_mips;
+        p.forced_lod = settings.forced_lod;
+        p.hiz_size = {hiz_extent.width, hiz_extent.height};
+        p.render_size = vec2(static_cast<f32>(extent.width), static_cast<f32>(extent.height));
+        p.max_dispatch = g_max_dispatch;
+        p.max_mesh_groups = g_max_mesh_groups;
+        p.flags = TAU_CULL_FRUSTUM | (settings.cone_culling ? TAU_CULL_CONES : 0u) |
+                  (vs.lods_valid ? TAU_CULL_LOD_HISTORY : 0u);
+        for (u32_t phase = 0; phase < 2; phase++)
+        {
+            vs.params[phase] = p;
+            vs.params[phase].phase = phase;
+            // phase 0 needs a Hi-Z from before; phase 1 tests against this frame's
+            if (settings.occlusion && (phase == 1 || vs.hiz_valid)) { vs.params[phase].flags |= TAU_CULL_OCCLUSION; }
+        }
+        vs.lods_valid = true;
+        vs.hiz_valid = true;
+
+        const graph::buffer_h counters = out.counters;
+        const graph::pass_h clear = graph::add_pass(g, "CullClear", &record_clear, counters);
+        graph::use(g, clear, out.counters, graph::access_e::TRANSFER_DST);
+        return true;
+    }
+
+    void cull(graph::graph_t& g, const view_t& v, u32_t phase)
+    {
+        using graph::access_e;
+        if (phase == 0)
+        {
+            graph::pass_h pass =
+                add_dispatch(g, "CullInstances", v, g_instances, 0, 0, -1, (v.slots + GROUP - 1) / GROUP);
+            use_tables(g, pass, v);
+            graph::use(g, pass, v.lods, access_e::STORAGE_READ_WRITE);
+            graph::use(g, pass, v.batches, access_e::STORAGE_WRITE);
+            graph::use(g, pass, v.occluded_instances, access_e::STORAGE_WRITE);
+
+            add_dispatch(g, "CullArgs", v, g_args, 0, 0, -1, 1);
+
+            pass = add_dispatch(g, "CullClusters", v, g_clusters, 0, 0, dispatch_offset(TAU_CC_DISPATCH_CLUSTERS_0));
+            use_tables(g, pass, v);
+            graph::use(g, pass, v.batches, access_e::STORAGE_READ);
+            graph::use(g, pass, v.clusters, access_e::STORAGE_WRITE);
+            graph::use(g, pass, v.occluded_clusters, access_e::STORAGE_WRITE);
+
+            add_dispatch(g, "CullArgs", v, g_args, 0, 1, -1, 1);
+            return;
+        }
+
+        graph::pass_h pass =
+            add_dispatch(g, "CullInstances", v, g_instances, 1, 0, dispatch_offset(TAU_CC_DISPATCH_INSTANCES_1));
+        use_tables(g, pass, v);
+        graph::use(g, pass, v.lods, access_e::STORAGE_READ);
+        graph::use(g, pass, v.occluded_instances, access_e::STORAGE_READ);
+        graph::use(g, pass, v.batches, access_e::STORAGE_READ_WRITE);
+
+        add_dispatch(g, "CullArgs", v, g_args, 1, 2, -1, 1);
+
+        pass = add_dispatch(g, "CullClusters", v, g_clusters, 1, 0, dispatch_offset(TAU_CC_DISPATCH_CLUSTERS_1));
+        use_tables(g, pass, v);
+        graph::use(g, pass, v.batches, access_e::STORAGE_READ);
+        graph::use(g, pass, v.clusters, access_e::STORAGE_READ_WRITE);
+
+        pass = add_dispatch(g, "CullWaiting", v, g_occluded, 1, 0, dispatch_offset(TAU_CC_DISPATCH_OCCLUDED));
+        use_tables(g, pass, v);
+        graph::use(g, pass, v.occluded_clusters, access_e::STORAGE_READ);
+        graph::use(g, pass, v.clusters, access_e::STORAGE_READ_WRITE);
+
+        add_dispatch(g, "CullArgs", v, g_args, 1, 3, -1, 1);
+    }
+
+    void build_hiz(graph::graph_t& g, const view_t& v, graph::image_h depth)
+    {
+        const hiz_pass_t data = {v.hiz, depth, v.hiz_mips, v.extent, v.view_hash, v.frozen};
+        const graph::pass_h pass = graph::add_pass(g, "HiZ", &record_hiz, data);
+        graph::use(g, pass, depth, graph::access_e::SAMPLED);
+        graph::use(g, pass, v.hiz, graph::access_e::STORAGE_READ_WRITE);
+    }
+
+    void finish(graph::graph_t& g, const view_t& v)
+    {
+        if (v.view_hash != "PrimaryView"_h) { return; }
+        readback_t& r = g_readback[g.frame_slot];
+        r.pending = true;
+        r.capacity = 0;
+        for (const u32_t c : v.bucket_capacity) { r.capacity += c; }
+        r.frozen = v.frozen;
+        const stats_pass_t data = {v.counters, g.frame_slot};
+        const graph::pass_h pass = graph::add_pass(g, "CullStats", &record_stats, data, graph::PASS_SIDE_EFFECT);
+        graph::use(g, pass, v.counters, graph::access_e::TRANSFER_SRC);
+    }
+
+    stats_t stats() { return g_stats; }
+} // namespace tau::renderer::geometry_cull

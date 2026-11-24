@@ -21,6 +21,7 @@
 #include "tau/render/settings.h"
 #include "tau/render/skinning.h"
 #include "tau/render/table.h"
+#include "tau/render/visbuffer.h"
 #include "tau/rhi/bindless.h"
 #include "tau/rhi/context.h"
 #include "tau/rhi/deletion.h"
@@ -383,6 +384,7 @@ namespace tau::renderer::frame
         materials::init();
         post::init();
         ray_view::init();
+        visbuffer::init();
         skinning::init();
 
         g_fallbacks.default_tex = assets::pin(assets::load<texture_t>("engine://assets/textures/default_white.png"));
@@ -398,6 +400,7 @@ namespace tau::renderer::frame
     {
         post::shutdown();
         ray_view::shutdown();
+        visbuffer::shutdown();
         skinning::shutdown();
         assets::unpin(g_fallbacks.default_tex);
         assets::unpin(g_fallbacks.texture);
@@ -436,7 +439,7 @@ namespace tau::renderer::frame
 
     namespace
     {
-        // until the scene passes exist: a neutral grey and far depth for post and the overlays
+        // the colour a neutral grey until the shading exists; the depth comes from the visibility buffer
         void declare_scene(graph::graph_t& g, targets_t& t, VkExtent2D extent)
         {
             t.scene_color = graph::create_image(g, "SceneColor",
@@ -450,6 +453,12 @@ namespace tau::renderer::frame
 
             const graph::pass_h pass = graph::add_pass(g, "SceneClear", [](const graph::record_ctx_t&, const void*) {});
             graph::use(g, pass, t.scene_color, graph::access_e::COLOR_WRITE, graph::load_e::CLEAR);
+        }
+
+        // nothing drew the depth: far everywhere
+        void clear_depth(graph::graph_t& g, const targets_t& t)
+        {
+            const graph::pass_h pass = graph::add_pass(g, "DepthClear", [](const graph::record_ctx_t&, const void*) {});
             graph::use(g, pass, t.scene_depth, graph::access_e::DEPTH_WRITE, graph::load_e::CLEAR);
         }
 
@@ -479,6 +488,9 @@ namespace tau::renderer::frame
             targets_t t;
             t.primary_view_hash = in.post_view_hash;
             declare_scene(g, t, in.output_extent);
+            const debug_view_e* set_view = view_debug_views.find(in.post_view_hash);
+            const debug_view_e debug_view = set_view ? *set_view : DEFAULT_DEBUG_VIEW;
+            if (!visbuffer::build(g, t, rs, in.post_view_hash, debug_view)) { clear_depth(g, t); }
 
             const swapchain::swapchain_t& sc = swapchain::state();
             const VkClearValue grey = {.color = {{0.01f, 0.01f, 0.01f, 1.0f}}};
@@ -509,12 +521,10 @@ namespace tau::renderer::frame
             {
                 g_producers[i].fn(g, t, reg);
             }
-            const debug_view_e* set_view = view_debug_views.find(in.post_view_hash);
-            const debug_view_e debug_view = set_view ? *set_view : DEFAULT_DEBUG_VIEW;
             ray_view::build(g, t, rs, in.post_view_hash, debug_view);
             // raw values: no effects, exposure or tone mapping
-            post::build(g, t, rs, in.post_view_hash, in.post_view_pos,
-                        in.post_enabled && !ray_view::is_ray_view(debug_view), ray_view::is_ray_view(debug_view));
+            const bool raw = ray_view::is_ray_view(debug_view) || visbuffer::is_vis_view(debug_view);
+            post::build(g, t, rs, in.post_view_hash, in.post_view_pos, in.post_enabled && !raw, raw);
             for (; i < g_producers.size(); i++) { g_producers[i].fn(g, t, reg); }
 
             if (!graph::compile(g))
@@ -752,6 +762,12 @@ namespace tau::renderer::frame
         v.z_near = (z_near > 0.0f) ? z_near : projection[3][2];
         v.z_far = z_far;
         submitted_views.push_back(v);
+    }
+
+    const gpu::GlobalData* find_view_globals(u32_t view_name_hash)
+    {
+        const u32_t* offset = g_view_offsets[ctx.cur_frame].find(view_name_hash);
+        return offset ? reinterpret_cast<const gpu::GlobalData*>(g_globals_mapped + *offset) : nullptr;
     }
 
     bool find_view_globals_offset(u32_t view_name_hash, u32_t& out)

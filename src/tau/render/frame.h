@@ -83,6 +83,8 @@ namespace tau::renderer::frame
 
     // the view's globals in set 1 (dynamic offset); false: no such view this frame
     TAU_ENGINE_API bool find_view_globals_offset(u32_t view_name_hash, u32_t& out);
+    // the view's globals as filled this frame (host copy); null: no such view
+    TAU_ENGINE_API const gpu::GlobalData* find_view_globals(u32_t view_name_hash);
     // 0: the primary view; a missing view: the frame's first
     TAU_ENGINE_API u32_t view_globals_offset(u32_t view_name_hash);
     TAU_ENGINE_API u32_t first_view_globals_offset();
@@ -107,6 +109,10 @@ namespace tau::renderer::frame
         graph::image_h ray_hits;
         // R32_UINT the hit's instance slot, ~0 on a miss (picking)
         graph::image_h ray_instance;
+        // R32_UINT visible cluster << 7 | triangle, TAU_VIS_NONE where nothing was drawn
+        graph::image_h vis;
+        // uint2 per visible cluster: instance, meshlet | lod << 27 | phase << 30
+        graph::buffer_h vis_clusters;
         // invalid when headless
         graph::image_h swapchain;
         bool final_is_swapchain = false;

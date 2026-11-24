@@ -25,7 +25,13 @@
     X(RAY_ROUGHNESS, 5, "Ray roughness", "roughness")                                                                  \
     X(RAY_METALLIC, 6, "Ray metallic", "metallic")                                                                     \
     X(RAY_EMISSION, 7, "Ray emission", "emission")                                                                     \
-    X(RAY_SHADING_NORMAL, 8, "Ray shading normal", "shading_normal")
+    X(RAY_SHADING_NORMAL, 8, "Ray shading normal", "shading_normal")                                                   \
+    X(VIS_INSTANCE, 9, "Vis instance", "vis_instance")                                                                 \
+    X(VIS_MESHLET, 10, "Vis meshlet", "vis_meshlet")                                                                   \
+    X(VIS_TRIANGLE, 11, "Vis triangle", "vis_triangle")                                                                \
+    X(VIS_LOD, 12, "Vis LOD", "vis_lod")                                                                               \
+    X(VIS_DEPTH, 13, "Vis depth", "vis_depth")                                                                         \
+    X(VIS_PHASE, 14, "Vis phase", "vis_phase")
 
 #define TAU_DEBUG_VIEW_RAY_DISTANCE 1u
 #define TAU_DEBUG_VIEW_RAY_NORMAL 2u
@@ -35,11 +41,58 @@
 #define TAU_DEBUG_VIEW_RAY_METALLIC 6u
 #define TAU_DEBUG_VIEW_RAY_EMISSION 7u
 #define TAU_DEBUG_VIEW_RAY_SHADING_NORMAL 8u
+#define TAU_DEBUG_VIEW_VIS_INSTANCE 9u
+#define TAU_DEBUG_VIEW_VIS_MESHLET 10u
+#define TAU_DEBUG_VIEW_VIS_TRIANGLE 11u
+#define TAU_DEBUG_VIEW_VIS_LOD 12u
+#define TAU_DEBUG_VIEW_VIS_DEPTH 13u
+#define TAU_DEBUG_VIEW_VIS_PHASE 14u
 
 // meshlets (mesh_format.h): a triangle is named meshlet << TAU_MESHLET_TRIANGLE_BITS | triangle
 #define TAU_MESHLET_MAX_VERTICES 64u
 #define TAU_MESHLET_MAX_TRIANGLES 124u
 #define TAU_MESHLET_TRIANGLE_BITS 7u
+
+// geometry culling: a bucket per raster mode (pipelines::raster_mode_e) x (opaque, masked per class)
+#define TAU_CULL_KINDS 17u // 1 + TAU_MATERIAL_CLASS_MAX
+#define TAU_CULL_BUCKETS 51u
+#define TAU_CULL_BUCKET_NONE 0xFFFFFFFFu
+#define TAU_CULL_TWO_SIDED_MODE 2u
+// CullRecord.flags
+#define TAU_CULL_DEFORMED 1u    // rest-pose meshlet bounds do not hold: instance box only
+#define TAU_CULL_NON_UNIFORM 2u // no normal cone test
+// CullParams.flags
+#define TAU_CULL_FRUSTUM 1u
+#define TAU_CULL_OCCLUSION 2u // the Hi-Z holds something to test against
+#define TAU_CULL_CONES 4u
+#define TAU_CULL_LOD_HISTORY 8u // the per-slot levels hold last frame's
+// a cluster batch: up to this many meshlets of one instance, a workgroup each
+#define TAU_CULL_BATCH 64u
+// a visible cluster: uint2(instance, meshlet | lod << 27 | phase << 30); the meshlet indexes the part's meshlet array
+#define TAU_VIS_MESHLET_MASK 0x07FFFFFFu
+#define TAU_VIS_LOD_SHIFT 27u
+#define TAU_VIS_PHASE_SHIFT 30u
+// the cull counters (u32 words), zero at the frame's start
+#define TAU_CC_BATCHES 0u // [phase]
+#define TAU_CC_OCCLUDED_INSTANCES 2u
+#define TAU_CC_OCCLUDED_CLUSTERS 3u
+#define TAU_CC_DISPATCH 4u // [TAU_CC_DISPATCH_*] x, y, z
+#define TAU_CC_DISPATCH_CLUSTERS_0 0u
+#define TAU_CC_DISPATCH_INSTANCES_1 1u
+#define TAU_CC_DISPATCH_CLUSTERS_1 2u
+#define TAU_CC_DISPATCH_OCCLUDED 3u
+#define TAU_CC_STAT_INSTANCES 16u // [phase]
+#define TAU_CC_STAT_CLUSTERS 18u  // [phase]
+#define TAU_CC_STAT_TRIANGLES 20u // [phase]
+#define TAU_CC_STAT_OVERFLOW 22u  // a list was full: something was not drawn
+#define TAU_CC_STAT_WORDS 7u
+#define TAU_CC_VISIBLE 24u // [phase][bucket]
+#define TAU_CC_DRAWS 128u  // [phase][bucket] x, y, z
+#define TAU_CC_WORDS 436u
+
+// the visibility buffer's clear value
+#define TAU_VIS_NONE 0xFFFFFFFFu
+#define TAU_HIZ_MAX_MIPS 16u
 
 // TLAS instance masks
 #define TAU_RAY_MASK_OPAQUE 0x01u

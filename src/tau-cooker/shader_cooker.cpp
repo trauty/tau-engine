@@ -648,6 +648,47 @@ namespace tau::cooker::shader
         return {};
     }
 
+    // a fragment kernel behind a mesh entry reads SV_PrimitiveID through MeshShadingEXT (SPIR-V allows either),
+    // Slang always declares Geometry for it: no geometryShader feature needed
+    void primitive_id_through_mesh(std::vector<u32>& words)
+    {
+        constexpr u32 OP_CAPABILITY = 17;
+        constexpr u32 OP_EXTENSION = 10;
+        constexpr u32 CAP_GEOMETRY = 2;
+        constexpr u32 CAP_MESH_SHADING_EXT = 5283;
+        constexpr std::string_view EXTENSION = "SPV_EXT_mesh_shader";
+        bool patched = false;
+        bool has_extension = false;
+        std::size_t after_capabilities = 5;
+        for (std::size_t i = 5; i < words.size();)
+        {
+            const u32 count = words[i] >> 16;
+            const u32 op = words[i] & 0xffffu;
+            if (count == 0) { break; }
+            if (op == OP_CAPABILITY && i + 1 < words.size())
+            {
+                if (words[i + 1] == CAP_GEOMETRY)
+                {
+                    words[i + 1] = CAP_MESH_SHADING_EXT;
+                    patched = true;
+                }
+                after_capabilities = i + count;
+            }
+            else if (op == OP_EXTENSION)
+            {
+                const char* name = reinterpret_cast<const char*>(&words[i + 1]);
+                has_extension |= std::string_view(name, strnlen(name, (count - 1) * 4)) == EXTENSION;
+            }
+            else if (op != OP_CAPABILITY && op != OP_EXTENSION && after_capabilities != 5) { break; }
+            i += count;
+        }
+        if (!patched || has_extension) { return; }
+        std::vector<u32> ext((EXTENSION.size() + 4) / 4 + 1, 0u);
+        ext[0] = static_cast<u32>(ext.size()) << 16 | OP_EXTENSION;
+        std::memcpy(&ext[1], EXTENSION.data(), EXTENSION.size());
+        words.insert(words.begin() + static_cast<std::ptrdiff_t>(after_capabilities), ext.begin(), ext.end());
+    }
+
     void copy_name(char (&dst)[SHADER_NAME_MAX], const std::string& src)
     { std::snprintf(dst, sizeof(dst), "%s", src.c_str()); }
 
@@ -801,6 +842,7 @@ namespace tau::cooker::shader
                 copy_name(h.vert_name, spirv_entry_name(k.vert));
                 if (!fragment) { continue; }
                 if (!emit(linked, 1, k.frag)) { return false; }
+                if (h.mesh) { primitive_id_through_mesh(k.frag); }
                 copy_name(h.frag_name, spirv_entry_name(k.frag));
                 if (!read_target_formats(linked->getLayout()->getEntryPointByIndex(1), h)) { return false; }
             }

@@ -46,6 +46,14 @@ namespace tau::renderer::geometry
     // blas_address_locked() while the lock is held: a part's BLAS as this frame's work leaves it, 0: none
     std::unique_lock<std::mutex> lock_blas();
     VkDeviceAddress blas_address_locked(u32_t part_slot);
+    // what culling needs of a part, as added; zero meshlets: nothing to draw
+    struct part_cull_t
+    {
+        vec3 aabb_min;
+        vec3 aabb_max;
+        u32_t meshlets = 0;
+    };
+    part_cull_t part_cull_locked(u32_t part_slot);
 
     struct stats_t
     {

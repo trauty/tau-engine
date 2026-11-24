@@ -55,6 +55,7 @@ namespace tau::renderer::geometry
             u32_t refits = 0;
             VkDeviceSize build_scratch = 0;
             VkDeviceSize update_scratch = 0;
+            part_cull_t cull;
         };
 
         struct queued_t
@@ -204,6 +205,7 @@ namespace tau::renderer::geometry
                 blas_t compact;
                 compact.generation = b.generation;
                 compact.triangles = b.triangles;
+                compact.cull = b.cull;
                 if (sizes[i] == 0 || sizes[i] >= b.size || !create_as(sizes[i], compact))
                 {
                     // nothing to gain: the built one stays
@@ -600,6 +602,11 @@ namespace tau::renderer::geometry
             b.triangles = blas_triangles(parts[i]);
             b.dynamic = dynamic;
             b.refits = 0;
+            b.cull = {parts[i].aabb_min, parts[i].aabb_max, 0};
+            for (u32_t l = 0; l < parts[i].lod_count; l++)
+            {
+                b.cull.meshlets = std::max(b.cull.meshlets, parts[i].lods[l].meshlet_count);
+            }
             if (b.triangles > 0)
             {
                 b.state = blas_state_e::QUEUED;
@@ -657,6 +664,9 @@ namespace tau::renderer::geometry
         const blas_t& b = g.blas[part_slot];
         return b.state == blas_state_e::BUILT || b.state == blas_state_e::COMPACTED ? b.address : 0;
     }
+
+    part_cull_t part_cull_locked(u32_t part_slot)
+    { return part_slot < g.blas.size() ? g.blas[part_slot].cull : part_cull_t{}; }
 
     u64_t blas_changed_since(u64_t cursor, std::vector<u32_t>& out, bool& complete)
     {

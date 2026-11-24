@@ -210,6 +210,87 @@ namespace tau::gpu
         uint tangents_at; // bytes into the copy, 16 aligned
     };
 
+    // per instance slot beside Instance, derived on the CPU with the TLAS row
+    struct CullRecord
+    {
+        float3 aabb_min; // world
+        uint bucket;     // TAU_CULL_BUCKET_NONE: not in the visibility buffer
+        float3 aabb_max;
+        uint flags;    // TAU_CULL_*
+        float scale;   // largest axis scale of world
+        uint meshlets; // the most meshlets of any level
+        uint2 _pad;
+    };
+
+    // a bucket's range in the visible cluster array
+    struct CullBucket
+    {
+        uint offset;
+        uint capacity;
+    };
+
+    // geometry_cull.slang's parameters, by address in PushConstants.object_buffer
+    struct CullParams
+    {
+        // the cull camera (frozen culling keeps an old one), and its last frame's for the Hi-Z of phase 0
+        float4x4 view_proj;
+        float4x4 prev_view_proj;
+        float4 frustum[6];
+        float4 camera;               // xyz position, w: LOD error allowed per metre of distance at scale 1
+        uint64_t cull;               // CullRecord per slot
+        uint64_t counters;           // TAU_CC_* words
+        uint64_t batches;            // uint4 (instance, lod, first, count) per batch, phase 1's from batch_capacity
+        uint64_t occluded_instances; // uint per instance
+        uint64_t occluded_clusters;  // uint2 like a visible cluster
+        uint64_t clusters;           // uint2 per visible cluster
+        uint64_t buckets;            // CullBucket per bucket
+        uint64_t lods;               // uint per slot: the level selected last
+        uint slot_count;
+        uint batch_capacity;
+        uint cluster_capacity;
+        uint phase;
+        uint flags; // TAU_CULL_*
+        uint hiz;   // sampled id, every mip
+        uint hiz_mips;
+        int forced_lod; // < 0: by error
+        uint2 hiz_size; // mip 0
+        float2 render_size;
+        uint max_dispatch;    // compute groups per dimension
+        uint max_mesh_groups; // mesh task groups per dimension
+        uint2 _pad;
+    };
+
+    // one Hi-Z level from the one above it (or the depth)
+    struct HizParams
+    {
+        uint src; // from_depth: the depth's sampled id, else a storage id
+        uint dst; // storage id
+        uint2 src_size;
+        uint2 dst_size;
+        uint from_depth;
+        uint _pad;
+    };
+
+    // vis_prepass.slang's parameters; PushConstants.custom_data = bucket | phase << 8
+    struct VisParams
+    {
+        uint64_t clusters;
+        uint64_t counters;
+        uint64_t buckets;
+        uint mesh_groups_x; // the indirect args' x split
+        uint _pad;
+    };
+
+    // vis_view.slang: a debug view of the visibility buffer
+    struct VisViewParams
+    {
+        uint64_t clusters;
+        uint vis;   // storage id
+        uint depth; // sampled id
+        uint color; // storage id
+        uint view;  // TAU_DEBUG_VIEW_VIS_*
+    };
+
 #define TAU_GPU_STRUCT_SIZES(X)                                                                                        \
     X(PushConstants, 24)                                                                                               \
     X(GlobalData, 512)                                                                                                 \
@@ -224,7 +305,13 @@ namespace tau::gpu
     X(LightShape, 16)                                                                                                  \
     X(MaterialRow, 16)                                                                                                 \
     X(RayViewParams, 16)                                                                                               \
-    X(SkinParams, 80)
+    X(SkinParams, 80)                                                                                                  \
+    X(CullRecord, 48)                                                                                                  \
+    X(CullBucket, 8)                                                                                                   \
+    X(CullParams, 368)                                                                                                 \
+    X(HizParams, 32)                                                                                                   \
+    X(VisParams, 32)                                                                                                   \
+    X(VisViewParams, 24)
 
 #ifdef __cplusplus
     #define TAU_GPU_SIZE_CHECK(T, n)                                                                                   \

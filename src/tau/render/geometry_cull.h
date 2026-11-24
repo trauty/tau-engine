@@ -1,0 +1,74 @@
+#pragma once
+
+#include "tau/defines.h"
+#include "tau/rhi/graph.h"
+#include "tau/rhi/shader_shared.h"
+
+namespace tau::renderer { struct render_scene_t; }
+
+// two-phase GPU culling of a view's geometry into buckets of visible clusters (geometry_cull.slang); the visibility
+// buffer draws them between the phases. per view: a Hi-Z of the final depth and the last LOD per slot persist
+namespace tau::renderer::geometry_cull
+{
+    void init();
+    void shutdown();
+
+    struct view_t
+    {
+        u32_t view_hash = 0;
+        // its persistent state
+        u32_t state = 0;
+        graph::buffer_h counters;
+        graph::buffer_h batches;
+        graph::buffer_h occluded_instances;
+        graph::buffer_h occluded_clusters;
+        graph::buffer_h clusters;
+        graph::buffer_h lods;
+        graph::image_h hiz;
+        // the scene's tables the passes read
+        graph::buffer_h instances;
+        graph::buffer_h records;
+        graph::buffer_h parts;
+        graph::buffer_h materials;
+        VkDeviceAddress buckets = 0;
+        u32_t slots = 0;
+        u32_t hiz_mips = 0;
+        VkExtent2D extent{};
+        // per bucket: its range in the cluster array; empty ones draw nothing
+        u32_t bucket_capacity[TAU_CULL_BUCKETS] = {};
+        u32_t mesh_groups_x = 0;
+        // the Hi-Z is kept as it is
+        bool frozen = false;
+    };
+
+    // after the view's globals are filled; false: nothing to cull (nothing drawable)
+    bool begin(graph::graph_t& g, const render_scene_t& scene, u32_t view_hash, VkExtent2D extent, view_t& out);
+    // phase 0: instances against last frame's Hi-Z, then their clusters; phase 1: what phase 0 held back, against
+    // this frame's
+    void cull(graph::graph_t& g, const view_t& v, u32_t phase);
+    // the Hi-Z from the depth as it is now (kept while frozen)
+    void build_hiz(graph::graph_t& g, const view_t& v, graph::image_h depth);
+    // the primary view's counters for stats(), read back when this frame slot comes round again
+    void finish(graph::graph_t& g, const view_t& v);
+
+    // a phase's bucket draw arguments (VkDrawMeshTasksIndirectCommandEXT) at this byte offset in the counters
+    inline VkDeviceSize draw_args_offset(u32_t phase, u32_t bucket)
+    { return (TAU_CC_DRAWS + (phase * TAU_CULL_BUCKETS + bucket) * 3) * 4; }
+
+    struct stats_t
+    {
+        bool valid = false;
+        u32_t instances[2] = {};
+        u32_t clusters[2] = {};
+        u32_t triangles[2] = {};
+        // phase 0's Hi-Z held them back
+        u32_t occluded_instances = 0;
+        u32_t occluded_clusters = 0;
+        u32_t overflow = 0;
+        // the cluster array's size
+        u32_t capacity = 0;
+        bool frozen = false;
+    };
+    // the primary view's, from the newest completed frame
+    TAU_ENGINE_API stats_t stats();
+} // namespace tau::renderer::geometry_cull

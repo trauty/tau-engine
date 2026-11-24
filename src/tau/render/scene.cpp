@@ -205,7 +205,8 @@ namespace tau::renderer::scene
                           {
                               {"Instances", sizeof(gpu::Instance)},
                               {"TlasInstances", sizeof(VkAccelerationStructureInstanceKHR),
-                               VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR}
+                               VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR},
+                              {"CullRecords", sizeof(gpu::CullRecord)},
             },
                           INITIAL_INSTANCES);
             table::create(s->lights, "Lights",
@@ -757,6 +758,60 @@ namespace tau::renderer::scene
             return out;
         }
 
+        // the culling side of an instance row: world box, bucket, scale; with the BLAS and material locks held
+        gpu::CullRecord cull_record(const gpu::Instance& inst)
+        {
+            gpu::CullRecord out = {};
+            out.bucket = TAU_CULL_BUCKET_NONE;
+            if ((inst.flags & (TAU_INSTANCE_REMOVED | TAU_INSTANCE_HIDDEN)) != 0) { return out; }
+            const geometry::part_cull_t part = geometry::part_cull_locked(inst.part);
+            if (part.meshlets == 0) { return out; }
+            const gpu::MaterialRow row = materials::row_locked(inst.material);
+            const u32_t domain = row.flags & TAU_MATERIAL_DOMAIN_MASK;
+            // transparent: Part 10, decals: P5.6
+            if (domain == TAU_MATERIAL_DOMAIN_TRANSPARENT || domain == TAU_MATERIAL_DOMAIN_DECAL) { return out; }
+
+            const vec4* m = inst.world.rows;
+            const vec3 center = (part.aabb_min + part.aabb_max) * 0.5f;
+            const vec3 half = (part.aabb_max - part.aabb_min) * 0.5f;
+            vec3 axis_sq = {};
+            for (int r = 0; r < 3; r++)
+            {
+                const vec3 row3 = {m[r].x, m[r].y, m[r].z};
+                const f32 c = dot(row3, center) + m[r].w;
+                const f32 e = std::abs(row3.x) * half.x + std::abs(row3.y) * half.y + std::abs(row3.z) * half.z;
+                out.aabb_min[r] = c - e;
+                out.aabb_max[r] = c + e;
+                axis_sq.x += row3.x * row3.x;
+                axis_sq.y += row3.y * row3.y;
+                axis_sq.z += row3.z * row3.z;
+            }
+            const f32 lo = std::sqrt(std::min({axis_sq.x, axis_sq.y, axis_sq.z}));
+            const f32 hi = std::sqrt(std::max({axis_sq.x, axis_sq.y, axis_sq.z}));
+            out.scale = hi;
+            out.meshlets = part.meshlets;
+            if ((inst.flags & TAU_INSTANCE_DEFORMED) != 0) { out.flags |= TAU_CULL_DEFORMED; }
+            if (hi - lo > hi * 1e-3f) { out.flags |= TAU_CULL_NON_UNIFORM; }
+
+            const f32 det = m[0].x * (m[1].y * m[2].z - m[1].z * m[2].y) -
+                            m[0].y * (m[1].x * m[2].z - m[1].z * m[2].x) + m[0].z * (m[1].x * m[2].y - m[1].y * m[2].x);
+            const u32_t mode = (row.flags & TAU_MATERIAL_DOUBLE_SIDED) != 0 ? TAU_CULL_TWO_SIDED_MODE
+                               : det < 0.0f                                 ? 1u
+                                                                            : 0u;
+            // a masked material without a class has no alpha test
+            const bool masked = domain == TAU_MATERIAL_DOMAIN_MASKED && row.material_class < TAU_MATERIAL_CLASS_MAX;
+            out.bucket = mode * TAU_CULL_KINDS + (masked ? 1u + row.material_class : 0u);
+            return out;
+        }
+
+        void count_cull(render_scene_t& s, const gpu::CullRecord& r, i64 sign)
+        {
+            if (r.bucket >= TAU_CULL_BUCKETS || r.meshlets == 0) { return; }
+            s.cull_meshlets[r.bucket] = static_cast<u32_t>(s.cull_meshlets[r.bucket] + sign * r.meshlets);
+            s.cull_batches = static_cast<u64_t>(static_cast<i64>(s.cull_batches) +
+                                                sign * ((r.meshlets + TAU_CULL_BATCH - 1) / TAU_CULL_BATCH));
+        }
+
         // re-derives the TLAS rows of the slots written this frame and of the instances whose BLAS or material row
         // changed; every row only when a change log no longer reaches back
         // anything but a transform change needs a rebuild, a transform change alone a refit
@@ -777,10 +832,19 @@ namespace tau::renderer::scene
             auto derive = [&](u32_t slot)
             {
                 const auto& inst = *static_cast<const gpu::Instance*>(table::row(t, 0, slot));
+                auto* const cull_at = static_cast<gpu::CullRecord*>(table::row(t, 2, slot));
+                const gpu::CullRecord cull = cull_record(inst);
+                const bool cull_changed = std::memcmp(cull_at, &cull, sizeof(cull)) != 0;
+                if (cull_changed)
+                {
+                    count_cull(s, *cull_at, -1);
+                    count_cull(s, cull, 1);
+                    *cull_at = cull;
+                }
                 auto* const at = static_cast<VkAccelerationStructureInstanceKHR*>(table::row(t, 1, slot));
                 const VkAccelerationStructureInstanceKHR next = tlas_row(inst, slot);
                 const VkAccelerationStructureInstanceKHR prev = *at;
-                if (std::memcmp(&prev, &next, sizeof(next)) == 0) { return false; }
+                if (std::memcmp(&prev, &next, sizeof(next)) == 0) { return cull_changed; }
                 const bool same_structure =
                     prev.accelerationStructureReference == next.accelerationStructureReference &&
                     next.accelerationStructureReference != 0 &&
@@ -929,6 +993,7 @@ namespace tau::renderer::scene
 
     graph::buffer_h instances(const render_scene_t& s) { return table::buffer(s.instances, 0); }
     graph::buffer_h lights(const render_scene_t& s) { return table::buffer(s.lights, 0); }
+    graph::buffer_h cull_records(const render_scene_t& s) { return table::buffer(s.instances, 2); }
 
     owner_t instance_owner(const world_t& world, u32_t slot)
     {

@@ -227,10 +227,19 @@ namespace tau::reflection
             .field<&shadows_t::punctual_depth_bias>("Punctual Depth Bias")
             .field<&shadows_t::punctual_tile_budget>("Punctual Tile Budget");
 
+        using geometry_t = renderer::geometry_settings_t;
+        structure<geometry_t>(ctx, "Geometry")
+            .field<&geometry_t::lod_error_px>("LOD Error (px)")
+            .field<&geometry_t::forced_lod>("Forced LOD")
+            .field<&geometry_t::occlusion>("Occlusion")
+            .field<&geometry_t::cone_culling>("Cone Culling")
+            .field<&geometry_t::freeze>("Freeze Culling");
+
         data_type<renderer::graphics_settings_t>(ctx, "Graphics Settings")
             .partial()
             .field<&renderer::graphics_settings_t::renderer>("Renderer")
-            .field<&renderer::graphics_settings_t::shadows>("Shadows");
+            .field<&renderer::graphics_settings_t::shadows>("Shadows")
+            .field<&renderer::graphics_settings_t::geometry>("Geometry");
 
         structure<renderer::graphics_preset_ref_t>(ctx, "Graphics Preset")
             .field<&renderer::graphics_preset_ref_t::name>("Name")

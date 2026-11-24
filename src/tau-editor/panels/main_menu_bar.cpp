@@ -5,6 +5,7 @@
 #include "tau-editor/history.h"
 #include "tau-editor/keymap.h"
 #include "tau-editor/prefab_stage.h"
+#include "tau/render/settings.h"
 #include "tau/rhi/renderdoc.h"
 
 #include <string>
@@ -67,6 +68,18 @@ namespace tau::editor::panels
         {
             commands::menu_item(ctx, command_e::CAPTURE_GPU_FRAME,
                                 renderer::renderdoc::active() ? nullptr : "Capture GPU Frame (needs RenderDoc)");
+            ImGui::Separator();
+            renderer::graphics_settings_t settings = renderer::settings::get();
+            if (ImGui::MenuItem("Freeze Culling", nullptr, &settings.geometry.freeze))
+            {
+                renderer::settings::set(settings);
+            }
+            if (ImGui::IsItemHovered())
+            {
+                ImGui::SetTooltip(
+                    "Keep the culling camera, its Hi-Z and the LOD levels; fly around to see what it drew.");
+            }
+            ImGui::MenuItem("Culling Stats", nullptr, &ctx.show_cull_stats);
             ImGui::EndMenu();
         }
 

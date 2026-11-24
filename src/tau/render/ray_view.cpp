@@ -61,7 +61,7 @@ namespace tau::renderer::ray_view
         case frame::debug_view_e::RAY_METALLIC:
         case frame::debug_view_e::RAY_EMISSION:
         case frame::debug_view_e::RAY_SHADING_NORMAL: return true;
-        case frame::debug_view_e::OFF: break;
+        default: break;
         }
         return false;
     }

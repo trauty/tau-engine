@@ -30,11 +30,24 @@ namespace tau::renderer
         u32_t punctual_tile_budget = 8;
     };
 
+    struct geometry_settings_t
+    {
+        // projected simplification error a level may have, in pixels; 0: level 0
+        f32 lod_error_px = 1.0f;
+        // >= 0: this level everywhere
+        i32 forced_lod = -1;
+        bool occlusion = true;
+        bool cone_culling = true;
+        // debug: the cull camera, Hi-Z and levels stay as they are
+        bool freeze = false;
+    };
+
     // the --set path is <member>.<field>, e.g. shadows.split_lambda
     struct graphics_settings_t
     {
         renderer_settings_t renderer;
         shadow_settings_t shadows;
+        geometry_settings_t geometry;
     };
 } // namespace tau::renderer
 

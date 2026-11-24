@@ -189,5 +189,11 @@ namespace tau::renderer::materials
         return static_cast<const gpu::MaterialRow*>(table::row(g_rows, 0, row))->flags;
     }
 
+    gpu::MaterialRow row_locked(u32_t row)
+    {
+        if (row == table::NO_SLOT || row >= g_rows.slots) { return {}; }
+        return *static_cast<const gpu::MaterialRow*>(table::row(g_rows, 0, row));
+    }
+
     graph::buffer_h rows(const graph::graph_t&) { return table::buffer(g_rows, 0); }
 } // namespace tau::renderer::materials

@@ -10,6 +10,7 @@
 #include "tau/render/tlas.h"
 #include "tau/render/view_profile.h"
 #include "tau/rhi/graph.h"
+#include "tau/rhi/shader_shared.h"
 
 #include <unordered_map>
 #include <vector>
@@ -62,8 +63,9 @@ namespace tau::renderer
 
     struct render_scene_t
     {
-        table::table_t instances; // gpu::Instance, VkAccelerationStructureInstanceKHR (derived at build)
-        table::table_t lights;    // gpu::Light, gpu::LightShape
+        // gpu::Instance; VkAccelerationStructureInstanceKHR and gpu::CullRecord derived at build
+        table::table_t instances;
+        table::table_t lights; // gpu::Light, gpu::LightShape
         tlas::tlas_t tlas;
         // change log cursors of the BLAS and material rows the TLAS rows were derived against
         u64_t tlas_blas_cursor = ~0ull;
@@ -137,6 +139,10 @@ namespace tau::renderer
         // slots carrying TAU_INSTANCE_MOVING, and per slot the frames it has left
         std::vector<u32_t> moving;
         std::vector<u8_t> moving_left;
+        // level-0 meshlets (the most of any level) of the instances in each cull bucket, and their batches
+        u32_t cull_meshlets[TAU_CULL_BUCKETS] = {};
+        u64_t cull_batches = 0;
+
         // this frame's slots for the TLAS rows, reused
         std::vector<u32_t> derive_slots;
         std::vector<u32_t> derive_ids;
@@ -168,6 +174,7 @@ namespace tau::renderer
         void build(render_scene_t& scene, graph::graph_t& g);
         TAU_ENGINE_API graph::buffer_h instances(const render_scene_t& scene);
         TAU_ENGINE_API graph::buffer_h lights(const render_scene_t& scene);
+        TAU_ENGINE_API graph::buffer_h cull_records(const render_scene_t& scene);
         // 0 until built
         TAU_ENGINE_API VkDeviceAddress tlas_address(const render_scene_t& scene);
 

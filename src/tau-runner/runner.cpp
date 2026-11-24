@@ -13,6 +13,7 @@
 #include "tau/log.h"
 #include "tau/render/frame.h"
 #include "tau/render/geometry.h"
+#include "tau/render/geometry_cull.h"
 #include "tau/render/ray_view.h"
 #include "tau/render/scene.h"
 #include "tau/rhi/context.h"
@@ -275,6 +276,20 @@ namespace tau::runner
                 const u32_t errors = renderer::device::validation_errors();
                 std::printf("validation errors: %u\n", errors);
                 if (errors > 0) { ok = false; }
+            }
+
+            const renderer::geometry_cull::stats_t cull = renderer::geometry_cull::stats();
+            if (cull.valid)
+            {
+                std::printf("culling: instances %u + %u, clusters %u + %u, triangles %u + %u (phase 0 + 1); held back "
+                            "%u instances, %u clusters; cluster capacity %u%s\n",
+                            cull.instances[0], cull.instances[1], cull.clusters[0], cull.clusters[1], cull.triangles[0],
+                            cull.triangles[1], cull.occluded_instances, cull.occluded_clusters, cull.capacity,
+                            cull.overflow > 0 ? ", OVERFLOW" : "");
+            }
+            else
+            {
+                std::printf("culling: no stats\n");
             }
 
             const u32_t late = renderer::pipelines::late_count();

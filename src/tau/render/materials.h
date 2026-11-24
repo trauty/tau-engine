@@ -38,4 +38,5 @@ namespace tau::renderer::materials
     // flags_locked() while the lock is held
     std::unique_lock<std::mutex> lock();
     u32_t flags_locked(u32_t row);
+    gpu::MaterialRow row_locked(u32_t row);
 } // namespace tau::renderer::materials
