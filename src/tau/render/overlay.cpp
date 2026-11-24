@@ -61,7 +61,7 @@ namespace tau::renderer
 
         void draw(VkCommandBuffer cmd, shader_t* shader, const std::vector<draw_t>& draws)
         {
-            const VkPipeline pipeline = shader ? shader->get_pipeline(pipeline_variant_e::FORWARD) : VK_NULL_HANDLE;
+            const VkPipeline pipeline = shader ? shader->pipeline : VK_NULL_HANDLE;
             if (pipeline == VK_NULL_HANDLE) { return; }
 
             vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);

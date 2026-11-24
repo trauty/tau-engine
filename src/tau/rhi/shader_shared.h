@@ -5,10 +5,6 @@
 // preprocessor defines only, the subset both languages agree on, each side wraps them in its own idiom
 // Slang expands macros only where used, so the X macro lists may carry C++ only text like VkFormat names
 
-// clustering
-#define TAU_CLUSTER_SLICES_Z 24
-#define TAU_MAX_LIGHTS_PER_CLUSTER 64
-
 // bindless sampler slots: indices into the global sampler array
 // C++ builds the samplers in this order, shaders ask for them by the same number
 #define TAU_SAMPLER_LINEAR_REPEAT 0
@@ -53,9 +49,11 @@
 #define TAU_LIGHT_SHADOW_NONE 0xFFFFFFFFu
 
 // MaterialRow.flags: the low two bits are the alpha mode (0 opaque, 1 mask, 2 blend)
-#define TAU_MATERIAL_ALPHA_MASK 3u
-#define TAU_MATERIAL_ALPHA_MASKED 1u
-#define TAU_MATERIAL_ALPHA_BLEND 2u
+#define TAU_MATERIAL_DOMAIN_MASK 3u
+#define TAU_MATERIAL_DOMAIN_OPAQUE 0u
+#define TAU_MATERIAL_DOMAIN_MASKED 1u
+#define TAU_MATERIAL_DOMAIN_TRANSPARENT 2u
+#define TAU_MATERIAL_DOMAIN_DECAL 3u
 
 // render target format aliases accepted by [RenderTarget("...")], the cooker expands this into its alias lookup
 #define TAU_RENDER_TARGET_FORMATS(X)                                                                                   \
@@ -66,3 +64,6 @@
     X(RG16_FLOAT, VK_FORMAT_R16G16_SFLOAT)                                                                             \
     X(R8_UNORM, VK_FORMAT_R8_UNORM)                                                                                    \
     X(R32_UINT, VK_FORMAT_R32_UINT)
+
+// a texture or block slot holding nothing (renderer_constants.h BINDLESS_NULL_HANDLE)
+#define TAU_NULL_HANDLE 0xffffffffu

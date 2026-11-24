@@ -13,7 +13,6 @@
 #include "tau/assets/texture.h"
 #include "tau/hash.h"
 #include "tau/log.h"
-#include "tau/render/materials.h"
 #include "tau/rhi/context.h"
 #include "tau/rhi/renderer_constants.h"
 
@@ -69,12 +68,12 @@ namespace tau::editor::material_edit
             }
 
             const nlohmann::json state = {
-                {"shader",       assets::path_of(mat->shader)       },
-                {"members",      std::move(members)                 },
-                {"textures",     std::move(textures)                },
-                {"authored",     mat->authored_properties           },
-                {"alpha_mode",   static_cast<u32_t>(mat->alpha_mode)},
-                {"alpha_cutoff", mat->alpha_cutoff                  },
+                {"shader",       assets::path_of(mat->shader)   },
+                {"members",      std::move(members)             },
+                {"textures",     std::move(textures)            },
+                {"authored",     mat->authored_properties       },
+                {"domain",       static_cast<u32_t>(mat->domain)},
+                {"alpha_cutoff", mat->alpha_cutoff              },
             };
             return nlohmann::json::to_cbor(state);
         }
@@ -118,14 +117,12 @@ namespace tau::editor::material_edit
 
                 if (!members.contains(key)) { continue; }
                 const nlohmann::json::binary_t& value = members[key].get_binary();
-                if (value.size() == member.size) { mat->set_property_raw(name_hash, value.data(), member.size); }
+                if (value.size() == member.size) { mat->set_raw(name_hash, value.data(), member.size); }
             }
 
             mat->authored_properties = state["authored"].get<std::vector<u32_t>>();
-            mat->alpha_mode = static_cast<material_alpha_e>(state.value("alpha_mode", 0u));
-            mat->alpha_cutoff = state.value("alpha_cutoff", 0.5f);
-            renderer::materials::update(*mat);
-            mat->dirty_frames = renderer::MAX_FRAMES_IN_FLIGHT;
+            mat->set_domain(static_cast<material_domain_e>(state.value("domain", 0u)),
+                            state.value("alpha_cutoff", 0.5f));
             return true;
         }
 
@@ -199,30 +196,39 @@ namespace tau::editor::material_edit
             material_t* mat = assets::get(asset_t<material_t>{handle});
             if (!mat) { return false; }
 
+            const shader_t* shader = assets::get(mat->shader);
+            const bool is_class = shader && shader->kind() == shader_kind_e::MATERIAL_CLASS;
+
             asset_handle_t picked_shader = mat->shader;
-            if (widgets::asset_slot(world, "Shader", get_type_id<shader_t>(), mat->shader, picked_shader, "##shader") &&
+            if (widgets::asset_slot(world, is_class ? "Class" : "Effect", get_type_id<shader_t>(), mat->shader,
+                                    picked_shader, "##shader") &&
                 picked_shader != mat->shader.handle && mat->set_shader(asset_t<shader_t>{picked_shader}))
             {
                 return true;
             }
 
-            bool alpha_changed = false;
+            // scheduling: class materials only
+            bool domain_changed = false;
+            if (is_class)
             {
-                static const char* ALPHA_LABELS[] = {"Opaque", "Mask", "Blend"};
-                i32 mode = static_cast<i32>(mat->alpha_mode);
-                if (ImGui::Combo("Alpha", &mode, ALPHA_LABELS, IM_ARRAYSIZE(ALPHA_LABELS)))
+                static const char* DOMAIN_LABELS[] = {"Opaque", "Masked", "Transparent", "Decal"};
+                i32 domain = static_cast<i32>(mat->domain);
+                if (ImGui::Combo("Domain", &domain, DOMAIN_LABELS, IM_ARRAYSIZE(DOMAIN_LABELS)))
                 {
-                    mat->alpha_mode = static_cast<material_alpha_e>(mode);
-                    alpha_changed = true;
+                    mat->domain = static_cast<material_domain_e>(domain);
+                    domain_changed = true;
                 }
-                if (mat->alpha_mode == material_alpha_e::MASK)
+                if (mat->domain == material_domain_e::MASKED)
                 {
-                    alpha_changed |= ImGui::SliderFloat("Alpha Cutoff", &mat->alpha_cutoff, 0.0f, 1.0f);
+                    domain_changed |= ImGui::SliderFloat("Alpha Cutoff", &mat->alpha_cutoff, 0.0f, 1.0f);
                 }
             }
 
-            const shader_t* shader = assets::get(mat->shader);
-            if (!shader || mat->data.empty()) { return alpha_changed; }
+            if (!shader || mat->data.empty())
+            {
+                if (domain_changed) { mat->changed(); }
+                return domain_changed;
+            }
 
             std::vector<const shader_member_t*> ordered;
             ordered.reserve(shader->module.members.size());
@@ -230,7 +236,7 @@ namespace tau::editor::material_edit
             std::sort(ordered.begin(), ordered.end(),
                       [](const shader_member_t* a, const shader_member_t* b) { return a->offset < b->offset; });
 
-            bool changed = alpha_changed;
+            bool changed = domain_changed;
             u32_t hidden_count = 0;
 
             for (const shader_member_t* member : ordered)
@@ -408,8 +414,7 @@ namespace tau::editor::material_edit
                                     hidden_count == 1 ? "property" : "properties");
             }
 
-            if (changed) { mat->dirty_frames = tau::renderer::MAX_FRAMES_IN_FLIGHT; }
-            if (alpha_changed) { renderer::materials::update(*mat); }
+            if (changed) { mat->changed(); }
 
             return changed;
         }
@@ -501,11 +506,11 @@ namespace tau::editor::material_edit
             }
         }
 
-        if (mat->alpha_mode != material_alpha_e::OPAQUE)
+        if (shader->kind() == shader_kind_e::MATERIAL_CLASS && mat->domain != material_domain_e::OPAQUE)
         {
-            out["alpha_mode"] = mat->alpha_mode == material_alpha_e::MASK ? "mask" : "blend";
-            out["alpha_cutoff"] = tidy(mat->alpha_cutoff);
+            out["domain"] = domain_key(mat->domain);
         }
+        if (mat->domain == material_domain_e::MASKED) { out["alpha_cutoff"] = tidy(mat->alpha_cutoff); }
         if (!properties.empty()) { out["properties"] = std::move(properties); }
         if (!textures.empty()) { out["textures"] = std::move(textures); }
         if (!texture_guids.empty()) { out["texture_guids"] = std::move(texture_guids); }

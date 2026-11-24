@@ -71,7 +71,7 @@ namespace tau::renderer::skinning
         void record(const graph::record_ctx_t& rc, const void*)
         {
             const shader_t* shader = assets::get(g.shader);
-            const VkPipeline pipeline = shader ? shader->get_pipeline(pipeline_variant_e::FORWARD) : VK_NULL_HANDLE;
+            const VkPipeline pipeline = shader ? shader->pipeline : VK_NULL_HANDLE;
             if (pipeline == VK_NULL_HANDLE) { return; }
 
             constexpr VkPipelineStageFlags2 BUILD = VK_PIPELINE_STAGE_2_ACCELERATION_STRUCTURE_BUILD_BIT_KHR;

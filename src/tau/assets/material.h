@@ -4,12 +4,8 @@
 #include "tau/assets/texture.h"
 #include "tau/containers/flat_map.h"
 #include "tau/defines.h"
-#include "tau/log.h"
-#include "tau/rhi/renderer_constants.h"
 #include "tau/rhi/samplers.h"
 
-#include <climits>
-#include <cstring>
 #include <optional>
 #include <span>
 #include <string>
@@ -18,93 +14,72 @@
 
 namespace tau
 {
-    constexpr u32_t NULL_SHADER_MODULE = UINT_MAX;
-
-    // how coverage comes from base colour alpha; "opaque" / "mask" / "blend" in .mat files
-    enum class material_alpha_e : u8_t
+    // how the renderer schedules a material; "opaque" / "masked" / "transparent" / "decal" in .mat files
+    enum class material_domain_e : u8_t
     {
         OPAQUE,
-        MASK,
-        BLEND,
+        // opaque with an alpha test against alpha_cutoff (the class's alpha())
+        MASKED,
+        TRANSPARENT,
+        DECAL,
     };
 
+    // "opaque" / "masked" / "transparent" / "decal"
+    TAU_ENGINE_API const char* domain_key(material_domain_e domain);
+    // unknown: opaque
+    TAU_ENGINE_API material_domain_e domain_from_key(std::string_view key);
+
+    // a material class (scene materials) or a post effect with its parameter values
+    // changes reach the renderer's row at once; a post effect has no row, its pass uploads the values per frame
     struct TAU_ENGINE_API material_t
     {
         static constexpr std::string_view type_key = "material";
 
+        // the [MaterialClass] or [PostEffect] module that lays out `data`
         asset_t<shader_t> shader;
-        std::vector<u8> data;
-
-        material_alpha_e alpha_mode = material_alpha_e::OPAQUE;
-        // mask: texels below it are cut
+        material_domain_e domain = material_domain_e::OPAQUE;
+        // masked: below it is cut
         f32 alpha_cutoff = 0.5f;
-        // its row in the renderer's material table, ~0u: none yet
-        u32_t row = ~0u;
 
+        // the parameter struct's bytes, laid out by the shader
+        std::vector<u8> data;
+        // a failed texture stays bound and draws the fallback
+        flat_map_t<asset_t<texture_t>> textures;
+        // what the file named, the rest keeps the class's defaults when saved
         std::vector<u32_t> authored_properties;
 
-        // failed texture stays bound, draws fallback
-        flat_map_t<asset_t<texture_t>> textures;
-
-        u32_t heap_offset[renderer::MAX_FRAMES_IN_FLIGHT];
-        u32_t dirty_frames = renderer::MAX_FRAMES_IN_FLIGHT;
-        u32_t last_synced_frame = renderer::BINDLESS_NULL_HANDLE;
+        // the renderer's material row, ~0u: none (post effects, copies)
+        u32_t row = ~0u;
 
         material_t() = default;
         explicit material_t(asset_t<shader_t> target_shader);
 
-        void sync();
-
-        bool set_shader(asset_t<shader_t> new_shader);
+        template <typename T>
+        void set(u32_t name_hash, const T& value)
+        { set_raw(name_hash, &value, sizeof(T)); }
 
         template <typename T>
-        void set_property(u32_t name_hash, const T& value)
+        void set_if_present(u32_t name_hash, const T& value)
         {
-            const shader_t* layout = assets::get(shader);
-            if (!layout) { return; }
-
-            const flat_map_t<shader_member_t>& members = layout->module.members;
-            const shader_member_t* it = members.find(name_hash);
-
-            if (it == nullptr)
-            {
-                TAU_LOG_WARN("MATERIAL", "Property {} not found in shader '{}'", name_hash, layout->module.name);
-                return;
-            }
-
-            const shader_member_t& member = *it;
-
-            if (sizeof(T) != member.size)
-            {
-                TAU_LOG_ERROR("MATERIAL", "Size mismatch for '{}', Expected {} bytes, but got {} bytes", name_hash,
-                              member.size, sizeof(T));
-                return;
-            }
-
-            std::memcpy(data.data() + member.offset, &value, sizeof(T));
-            dirty_frames = renderer::MAX_FRAMES_IN_FLIGHT;
+            if (has(name_hash)) { set(name_hash, value); }
         }
+
+        void set_raw(u32_t name_hash, const void* value, u32_t size);
+        bool has(u32_t name_hash) const;
 
         void set_texture(u32_t name_hash, asset_t<texture_t> texture);
         void clear_texture(u32_t name_hash);
-
-        // rewrites bindless id, changes every load
+        void set_sampler(u32_t name_hash, sampler_type_e sampler)
+        { set<u32_t>(name_hash, static_cast<u32_t>(sampler)); }
+        // writes the texture's bindless id again (it changes on every load)
         void refresh_texture(u32_t name_hash);
 
-        void set_property_raw(u32_t name_hash, const void* value, u32_t size);
+        // another class or effect: values of the same name and type carry over
+        bool set_shader(asset_t<shader_t> new_shader);
+        void set_domain(material_domain_e new_domain, f32 cutoff);
 
-        bool has_property(u32_t name_hash) const;
-
-        template <typename T>
-        void set_property_if_present(u32_t name_hash, const T& value)
-        {
-            if (has_property(name_hash)) { set_property(name_hash, value); }
-        }
-
-        void release_heap();
-
-        void set_sampler(u32_t name_hash, sampler_type_e sampler)
-        { set_property<u32_t>(name_hash, static_cast<u32_t>(sampler)); }
+        // to the renderer's row; after writing data or domain directly (the inspector)
+        void changed();
     };
 
     template <>

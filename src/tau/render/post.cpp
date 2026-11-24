@@ -10,8 +10,8 @@
 #include "tau/render/view_profile.h"
 #include "tau/rhi/bindless.h"
 #include "tau/rhi/context.h"
+#include "tau/rhi/frame_upload.h"
 #include "tau/rhi/gpu_structs.h"
-#include "tau/rhi/material_heap.h"
 #include "tau/rhi/renderer_constants.h"
 
 #include <algorithm>
@@ -156,20 +156,19 @@ namespace tau::renderer::post
                 }
             }
 
-            resolved.dirty_frames = MAX_FRAMES_IN_FLIGHT;
             return &resolved;
         }
 
         // the profile's values into the final pass, until part 11's LUT bake
         void apply_profile(material_t& final_pass, const view_profile_t& profile)
         {
-            final_pass.set_property_if_present("exposure"_h, view_profile::exposure(profile));
-            final_pass.set_property_if_present("tonemap_op"_h, static_cast<u32_t>(profile.tonemap));
-            final_pass.set_property_if_present("contrast"_h, profile.contrast);
-            final_pass.set_property_if_present("saturation"_h, profile.saturation);
-            final_pass.set_property_if_present("vignette_strength"_h, profile.vignette);
-            final_pass.set_property_if_present("vignette_radius"_h, profile.vignette_radius);
-            final_pass.set_property_if_present("grain_strength"_h, profile.grain);
+            final_pass.set_if_present("exposure"_h, view_profile::exposure(profile));
+            final_pass.set_if_present("tonemap_op"_h, static_cast<u32_t>(profile.tonemap));
+            final_pass.set_if_present("contrast"_h, profile.contrast);
+            final_pass.set_if_present("saturation"_h, profile.saturation);
+            final_pass.set_if_present("vignette_strength"_h, profile.vignette);
+            final_pass.set_if_present("vignette_radius"_h, profile.vignette_radius);
+            final_pass.set_if_present("grain_strength"_h, profile.grain);
         }
 
         bool target_matches(const material_t* effect, VkFormat dst_format, u32_t slot)
@@ -208,17 +207,13 @@ namespace tau::renderer::post
             if (f.input.valid())
             {
                 const u32_t input_id = graph::sampled_id(*rc.graph, f.input);
-                material->set_property_if_present("input_tex"_h, input_id);
-                material->set_property_if_present("scene_color_tex"_h, input_id);
+                material->set_if_present("input_tex"_h, input_id);
+                material->set_if_present("scene_color_tex"_h, input_id);
             }
-            if (f.depth.valid())
-            {
-                material->set_property_if_present("depth_tex"_h, graph::sampled_id(*rc.graph, f.depth));
-            }
-            material->sync();
+            if (f.depth.valid()) { material->set_if_present("depth_tex"_h, graph::sampled_id(*rc.graph, f.depth)); }
 
             shader_t* shader = assets::get(material->shader);
-            const VkPipeline pipeline = shader ? shader->get_pipeline(pipeline_variant_e::FORWARD) : VK_NULL_HANDLE;
+            const VkPipeline pipeline = shader ? shader->pipeline : VK_NULL_HANDLE;
             if (pipeline == VK_NULL_HANDLE) { return; }
 
             vkCmdBindPipeline(rc.cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
@@ -229,10 +224,11 @@ namespace tau::renderer::post
             vkCmdBindDescriptorSets(rc.cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, shader->pipeline_layout, 0, 2, sets, 1,
                                     &view_offset);
 
+            // this frame's values: the inputs and the profile change every frame
             const gpu::PushConstants pc = {
                 0,
-                material_heap::address(),
-                material->heap_offset[ctx.cur_frame],
+                material->data.empty() ? 0 : upload_frame_data(material->data.data(), material->data.size()),
+                0,
             };
             vkCmdPushConstants(rc.cmd, shader->pipeline_layout,
                                VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(gpu::PushConstants),
@@ -322,12 +318,12 @@ namespace tau::renderer::post
             apply_profile(*final_mat, profile);
             if (raw)
             {
-                final_mat->set_property_if_present("exposure"_h, 1.0f);
-                final_mat->set_property_if_present("tonemap_op"_h, 0u);
-                final_mat->set_property_if_present("contrast"_h, 1.0f);
-                final_mat->set_property_if_present("saturation"_h, 1.0f);
-                final_mat->set_property_if_present("vignette_strength"_h, 0.0f);
-                final_mat->set_property_if_present("grain_strength"_h, 0.0f);
+                final_mat->set_if_present("exposure"_h, 1.0f);
+                final_mat->set_if_present("tonemap_op"_h, 0u);
+                final_mat->set_if_present("contrast"_h, 1.0f);
+                final_mat->set_if_present("saturation"_h, 1.0f);
+                final_mat->set_if_present("vignette_strength"_h, 0.0f);
+                final_mat->set_if_present("grain_strength"_h, 0.0f);
             }
             add_fullscreen(g, "UberPost", final_mat, chain_src, t.scene_depth, t.final_output, view_hash);
         }

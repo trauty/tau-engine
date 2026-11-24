@@ -3,23 +3,52 @@
 #include "tau/assets/material.h"
 #include "tau/render/change_log.h"
 #include "tau/render/table.h"
+#include "tau/rhi/material_heap.h"
+#include "tau/rhi/renderer_constants.h"
 #include "tau/rhi/shader_shared.h"
 
 #include <mutex>
+#include <vector>
 
 namespace tau::renderer::materials
 {
     namespace
     {
         constexpr u32_t INITIAL_ROWS = 256;
+
+        // the CPU side of a row: the asset's last values, the block the GPU reads
+        struct record_t
+        {
+            std::vector<u8> data;
+            gpu::MaterialRow row = {};
+            u32_t block = BINDLESS_NULL_HANDLE;
+            u32_t block_size = 0;
+            bool dirty = false;
+            bool live = false;
+        };
+
         table::table_t g_rows;
-        std::mutex g_log_mutex;
+        std::mutex g_mutex;
+        std::vector<record_t> g_records;
+        std::vector<u32_t> g_dirty;
         change_log::change_log_t g_log;
 
-        void changed(u32_t row)
+        // g_mutex held
+        void take(u32_t row, const material_t& material)
         {
-            std::scoped_lock lock(g_log_mutex);
-            change_log::push(g_log, row);
+            if (row >= g_records.size()) { g_records.resize(row + 1); }
+            record_t& r = g_records[row];
+            r.data = material.data;
+            r.row.flags = static_cast<u32_t>(material.domain) & TAU_MATERIAL_DOMAIN_MASK;
+            r.row.alpha_cutoff = material.alpha_cutoff;
+            // the class list comes with P4.2
+            r.row.material_class = 0;
+            r.live = true;
+            if (!r.dirty)
+            {
+                r.dirty = true;
+                g_dirty.push_back(row);
+            }
         }
     } // namespace
 
@@ -32,40 +61,70 @@ namespace tau::renderer::materials
                       INITIAL_ROWS);
     }
 
-    void shutdown() { table::destroy(g_rows); }
-
-    gpu::MaterialRow row_of(const material_t& material)
+    void shutdown()
     {
-        gpu::MaterialRow row = {};
-        row.flags = static_cast<u32_t>(material.alpha_mode) & TAU_MATERIAL_ALPHA_MASK;
-        row.alpha_cutoff = material.alpha_cutoff;
-        return row;
+        std::scoped_lock lock(g_mutex);
+        for (record_t& r : g_records) { material_heap::free(r.block, r.block_size); }
+        g_records.clear();
+        g_dirty.clear();
+        table::destroy(g_rows);
     }
 
     u32_t add(const material_t& material)
     {
         const u32_t row = table::alloc(g_rows, 1);
-        const gpu::MaterialRow data = row_of(material);
-        table::write(g_rows, 0, row, &data);
-        changed(row);
+        std::scoped_lock lock(g_mutex);
+        take(row, material);
         return row;
     }
 
-    void update(const material_t& material)
+    void update(u32_t row, const material_t& material)
     {
-        if (material.row == table::NO_SLOT) { return; }
-        const gpu::MaterialRow data = row_of(material);
-        table::write(g_rows, 0, material.row, &data);
-        changed(material.row);
+        if (row == table::NO_SLOT) { return; }
+        std::scoped_lock lock(g_mutex);
+        take(row, material);
     }
 
     void remove(u32_t row)
     {
+        {
+            std::scoped_lock lock(g_mutex);
+            if (row < g_records.size())
+            {
+                record_t& r = g_records[row];
+                material_heap::free(r.block, r.block_size);
+                r = {};
+            }
+            change_log::push(g_log, row);
+        }
         table::release(g_rows, row, 1);
-        changed(row);
     }
 
-    void build(graph::graph_t& g) { table::build(g_rows, g); }
+    void build(graph::graph_t& g)
+    {
+        {
+            std::scoped_lock lock(g_mutex);
+            for (const u32_t row : g_dirty)
+            {
+                // removed and added again in one frame: listed twice
+                record_t& r = g_records[row];
+                if (!r.dirty) { continue; }
+                r.dirty = false;
+                if (!r.live) { continue; }
+
+                material_heap::free(r.block, r.block_size);
+                r.block_size = static_cast<u32_t>(r.data.size());
+                r.block = r.data.empty() ? BINDLESS_NULL_HANDLE : material_heap::allocate(r.block_size);
+                material_heap::write(r.block, r.data.data(), r.block_size);
+                r.row.data = r.block;
+
+                table::write(g_rows, 0, row, &r.row);
+                change_log::push(g_log, row);
+            }
+            g_dirty.clear();
+        }
+        table::build(g_rows, g);
+    }
 
     VkDeviceAddress rows_address() { return table::address(g_rows, 0); }
 
@@ -78,7 +137,7 @@ namespace tau::renderer::materials
 
     u64_t changed_since(u64_t cursor, std::vector<u32_t>& out, bool& complete)
     {
-        std::scoped_lock lock(g_log_mutex);
+        std::scoped_lock lock(g_mutex);
         return change_log::since(g_log, cursor, out, complete);
     }
 

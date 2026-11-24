@@ -4,58 +4,34 @@
 namespace tau
 {
     constexpr u32_t TAU_SHADER_MAGIC = 0x44485354; // "TSHD"
-    constexpr u32_t TAU_SHADER_VERSION = 6;
+    constexpr u32_t TAU_SHADER_VERSION = 8;
 
     inline constexpr const char* SHADER_ENTRY_COMPUTE = "computeMain";
     inline constexpr const char* SHADER_ENTRY_VERTEX = "vertexMain";
     inline constexpr const char* SHADER_ENTRY_FRAGMENT = "fragmentMain";
-    inline constexpr const char* SHADER_ENTRY_GBUFFER = "gbufferMain";
 
-    enum class shader_domain_e : u32_t
+    // what a cooked shader is, from the attribute on its parameter struct
+    enum class shader_kind_e : u32_t
     {
-        SURFACE,
-        POST_PROCESS,
-        CUSTOM,
+        PASS,           // compute, or raster without a parameter struct
+        RASTER,         // [RasterPass]: drawn by the engine or a feature, state from the attribute
+        POST_EFFECT,    // [PostEffect]: a fullscreen triangle in the post chain
+        MATERIAL_CLASS, // [MaterialClass]: no code of its own, imported by the passes that shade materials
     };
 
     enum class blend_mode_e : u32_t
     {
         SOLID,
-        CUTOUT,
         TRANSPARENT_ALPHA,
         TRANSPARENT_ADD,
         TRANSPARENT_MULT,
-    };
-
-    // where an opaque surface shader with gbufferMain draws: always the gbuffer
-    // one rule for the renderer's routing (pass_for) and the cooker, which omits its forward fragment code
-    constexpr bool draws_into_gbuffer(shader_domain_e domain, blend_mode_e blend, bool has_gbuffer_targets)
-    {
-        const bool opaque = blend == blend_mode_e::SOLID || blend == blend_mode_e::CUTOUT;
-        return domain == shader_domain_e::SURFACE && opaque && has_gbuffer_targets;
-    }
-
-    enum class pipeline_variant_e : u32_t
-    {
-        FORWARD,
-        SHADOW,
-        GBUFFER,
-        COUNT,
-    };
-
-    enum class pipeline_fragment_e : u32_t
-    {
-        NONE,
-        FRAGMENT, // fragmentMain
-        GBUFFER,  // gbufferMain
     };
 
     constexpr u32_t PIPELINE_MAX_COLOR_TARGETS = 8;
 
     struct shader_pipeline_desc_t
     {
-        pipeline_variant_e variant;
-        pipeline_fragment_e fragment;
+        u32_t has_fragment;
         u32_t color_count;
         u32_t color_formats[PIPELINE_MAX_COLOR_TARGETS];
         blend_mode_e blend; // the same for every colour target
@@ -64,27 +40,6 @@ namespace tau
         u32_t depth_write;
         u32_t depth_compare;
         u32_t cull_mode;
-        u32_t depth_bias;
-        f32 depth_bias_constant;
-        f32 depth_bias_slope;
-    };
-
-    enum class descriptor_type_e : u32_t
-    {
-        SAMPLER,
-        SAMPLED_IMAGE,
-        STORAGE_IMAGE,
-        UNIFORM_BUFFER,
-        STORAGE_BUFFER
-    };
-
-    struct shader_descriptor_binding_t
-    {
-        u32_t name_hash;
-        u32_t set;
-        u32_t binding;
-        descriptor_type_e type;
-        u32_t count;
     };
 
     struct shader_header_t
@@ -92,14 +47,11 @@ namespace tau
         u32_t magic = TAU_SHADER_MAGIC;
         u32_t version = TAU_SHADER_VERSION;
         bool is_compute;
-        bool has_material_data;
+        bool has_parameters;
         u32_t vert_spirv_size;
         u32_t frag_spirv_size;
         u32_t comp_spirv_size;
-        u32_t gbuffer_spirv_size;
         u32_t target_format_count;
-        u32_t gbuffer_target_format_count;
-        u32_t descriptor_binding_count;
         u32_t pipeline_count;
     };
 
@@ -107,11 +59,10 @@ namespace tau
     {
         char name[64];
         u32_t size;
-        shader_domain_e domain;
+        shader_kind_e kind;
         blend_mode_e blend_mode;
         bool depth_write;
         bool depth_test;
-        bool casts_shadow;
         u32_t member_count;
     };
 

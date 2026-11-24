@@ -459,6 +459,7 @@ namespace tau::renderer::frame
                 globals->instances = rs ? table::address(rs->instances, 0) : 0;
                 globals->mesh_parts = geometry::parts_address();
                 globals->material_rows = materials::rows_address();
+                globals->material_heap = material_heap::address();
             }
 
             targets_t t;

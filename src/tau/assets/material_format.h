@@ -5,7 +5,7 @@
 namespace tau
 {
     constexpr u32_t TAU_MATERIAL_MAGIC = 0x54414d54; // "TMAT"
-    constexpr u32_t TAU_MATERIAL_VERSION = 3;
+    constexpr u32_t TAU_MATERIAL_VERSION = 4;
 
     // references: guid + path at cook time
     struct material_header_t
@@ -17,8 +17,8 @@ namespace tau
         u32_t texture_count = 0;
         u32_t sampler_count = 0;
         u32_t property_count = 0;
-        // material_alpha_e
-        u32_t alpha_mode = 0;
+        // material_domain_e
+        u32_t domain = 0;
         f32 alpha_cutoff = 0.5f;
     };
 

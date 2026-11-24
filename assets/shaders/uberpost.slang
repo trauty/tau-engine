@@ -1,6 +1,6 @@
 import tau_globals;
 
-[ShaderConfig("PostProcess", "Opaque", false, false, false)]
+[PostEffect]
 struct UberPostShader
 {
     // bindless index, useless to display

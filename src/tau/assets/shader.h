@@ -36,25 +36,23 @@ namespace tau
         std::string name;
         u32_t size;
         flat_map_t<shader_member_t> members;
+        // the fields' initialisers in the shader, `size` bytes; a new material starts from them
+        std::vector<u8_t> defaults;
 
-        shader_domain_e domain = shader_domain_e::SURFACE;
+        shader_kind_e kind = shader_kind_e::PASS;
         blend_mode_e blend_mode = blend_mode_e::SOLID;
         bool depth_write = true;
         bool depth_test = true;
-        bool casts_shadow = true;
     };
 
     struct shader_file_t
     {
         shader_header_t header = {};
         std::vector<VkFormat> target_formats;
-        std::vector<VkFormat> gbuffer_target_formats;
         shader_module_info_t module;
-        std::vector<shader_descriptor_binding_t> descriptor_bindings;
         std::vector<shader_pipeline_desc_t> pipelines;
         std::vector<u32_t> vert_spirv;
         std::vector<u32_t> frag_spirv;
-        std::vector<u32_t> gbuffer_spirv;
         std::vector<u32_t> comp_spirv;
         u64_t content_hash = 0;
     };
@@ -67,28 +65,18 @@ namespace tau
     {
         static constexpr std::string_view type_key = "shader";
 
-        // owned by renderer::pipelines
-        flat_map_t<VkPipeline> pipelines;
+        // owned by renderer::pipelines; none for a material class
+        VkPipeline pipeline = VK_NULL_HANDLE;
         VkPipelineLayout pipeline_layout = VK_NULL_HANDLE;
 
-        bool has_material_data = false;
+        // the parameter struct (material class, post effect, raster pass); size 0: none
         shader_module_info_t module;
-
-        flat_map_t<VkDescriptorSetLayout> custom_layouts;
-        std::vector<shader_descriptor_binding_t> descriptor_bindings;
 
         bool is_compute = false;
         std::vector<VkFormat> target_formats;
-        std::vector<VkFormat> gbuffer_target_formats;
 
-        bool is_deferred_capable() const { return !gbuffer_target_formats.empty(); }
-
-        VkPipeline get_pipeline(pipeline_variant_e variant) const
-        {
-            const VkPipeline* p = pipelines.find(static_cast<u32_t>(variant));
-            return p ? *p : VK_NULL_HANDLE;
-        }
-
+        shader_kind_e kind() const { return module.kind; }
+        bool has_parameters() const { return module.size > 0; }
         bool ready() const { return pipeline_layout != VK_NULL_HANDLE; }
     };
 

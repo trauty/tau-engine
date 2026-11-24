@@ -13,7 +13,7 @@
 #include "tau/rhi/context.h"
 #include "tau/rhi/deletion.h"
 #include "tau/rhi/device.h"
-#include "tau/rhi/material_heap.h"
+#include "tau/rhi/frame_upload.h"
 #include "tau/rhi/renderer_constants.h"
 #include "tau/rhi/swapchain.h"
 #include "tau/rhi/transfer.h"
@@ -31,8 +31,6 @@ namespace tau::editor::imgui
     struct imgui_ctx_t
     {
         asset_t<shader_t> shader;
-        // built straight from the shader: nothing authors or shares it, so it is not an asset
-        material_t material;
 
         VkImage font_image = VK_NULL_HANDLE;
         VmaAllocation font_alloc = VK_NULL_HANDLE;
@@ -104,10 +102,9 @@ namespace tau::editor::imgui
 
     static bool get_imgui_pipeline(VkPipeline& out_pipeline, VkPipelineLayout& out_layout)
     {
-        material_t* mat = &ctx.material;
-        shader_t* shader = assets::get(mat->shader);
+        shader_t* shader = assets::get(ctx.shader);
         if (!shader) { return false; }
-        out_pipeline = shader->get_pipeline(pipeline_variant_e::FORWARD);
+        out_pipeline = shader->pipeline;
         out_layout = shader->pipeline_layout;
         return out_pipeline != VK_NULL_HANDLE;
     }
@@ -678,16 +675,15 @@ namespace tau::editor::imgui
                 -1.0f - draw_data->DisplayPos.y * scale.y,
             };
 
-            material_t* mat = &ctx.material;
+            const imgui_material_gpu_t params = {
+                .scale = scale,
+                .translate = translate,
+                .vertex_buffer = renderer::get_buffer_address(ctx.vertex_buffer[cur_frame]),
+            };
 
-            mat->set_property("scale"_h, scale);
-            mat->set_property("translate"_h, translate);
-            mat->set_property("vertex_buffer"_h, renderer::get_buffer_address(ctx.vertex_buffer[cur_frame]));
-            mat->sync();
+            shader_t* shader = assets::get(ctx.shader);
 
-            shader_t* shader = assets::get(mat->shader);
-
-            vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, shader->get_pipeline(pipeline_variant_e::FORWARD));
+            vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, shader->pipeline);
 
             VkDescriptorSet sets[] = {renderer::bindless::global_set(), renderer::bindless::frame_set()};
 
@@ -697,9 +693,10 @@ namespace tau::editor::imgui
 
             vkCmdBindIndexBuffer(cmd, ctx.index_buffer[cur_frame], 0, VK_INDEX_TYPE_UINT32);
 
+            // the main window draws inside the frame
             gpu::PushConstants pc = {
-                .material_buffer = renderer::material_heap::address(),
-                .custom_data = mat->heap_offset[cur_frame],
+                .material_buffer = renderer::upload_frame_data(&params, sizeof(params)),
+                .custom_data = 0,
             };
 
             VkViewport viewport = {0, 0, draw_data->DisplaySize.x, draw_data->DisplaySize.y, 0.0f, 1.0f};
@@ -769,7 +766,6 @@ namespace tau::editor::imgui
     {
 
         ctx.shader = assets::pin(assets::load<shader_t>("engine://assets/shaders/imgui.slang"));
-        ctx.material = material_t(ctx.shader);
 
         ImGuiIO& io = ImGui::GetIO();
         u8* pixels;
@@ -904,7 +900,6 @@ namespace tau::editor::imgui
 
         renderer::bindless::remove(ctx.font_tex);
 
-        ctx.material.release_heap();
         assets::unpin(ctx.shader);
     }
 

@@ -10,8 +10,5 @@
         "metallic": 0.0,
         "roughness": 0.35
     },
-    "shader": "engine://assets/shaders/pbr.slang",
-    "textures": {
-        "albedo_tex": "engine://assets/textures/default_white.png"
-    }
+    "shader": "engine://assets/shaders/pbr.slang"
 }

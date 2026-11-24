@@ -746,9 +746,9 @@ namespace tau::renderer::scene
             if (blas == 0) { return out; }
             static_assert(sizeof(out.transform) == sizeof(inst.world));
             std::memcpy(&out.transform, &inst.world, sizeof(out.transform));
-            const u32_t alpha = materials::flags_locked(inst.material) & TAU_MATERIAL_ALPHA_MASK;
+            const u32_t domain = materials::flags_locked(inst.material) & TAU_MATERIAL_DOMAIN_MASK;
             out.instanceCustomIndex = slot;
-            out.mask = alpha == TAU_MATERIAL_ALPHA_BLEND ? TAU_RAY_MASK_TRANSPARENT : TAU_RAY_MASK_OPAQUE;
+            out.mask = domain == TAU_MATERIAL_DOMAIN_TRANSPARENT ? TAU_RAY_MASK_TRANSPARENT : TAU_RAY_MASK_OPAQUE;
             // alpha masking through any-hit evaluation comes with Part 4
             out.flags =
                 VK_GEOMETRY_INSTANCE_TRIANGLE_FACING_CULL_DISABLE_BIT_KHR | VK_GEOMETRY_INSTANCE_FORCE_OPAQUE_BIT_KHR;

@@ -1,7 +1,6 @@
 #pragma once
 
 #include "tau/assets/shader_format.h"
-#include "tau/containers/flat_map.h"
 #include "tau/defines.h"
 #include "tau/rhi/vulkan.h"
 
@@ -16,8 +15,7 @@ namespace tau::renderer::pipelines
     {
         u64_t content_hash = 0;
         VkPipelineLayout layout = VK_NULL_HANDLE;
-        flat_map_t<VkDescriptorSetLayout> set_layouts;
-        VkPipeline variants[static_cast<u32_t>(pipeline_variant_e::COUNT)] = {};
+        VkPipeline pipeline = VK_NULL_HANDLE;
     };
 
     // cooked shaders not built yet, on job threads

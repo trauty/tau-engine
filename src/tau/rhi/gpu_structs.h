@@ -38,61 +38,6 @@ namespace tau::gpu
         uint texture_id;
     };
 
-    // indexed like CullData
-    struct ObjectData
-    {
-        float4x4 model_matrix;
-        float4x4 normal_matrix;
-        uint64_t vertex_buffer;
-        uint64_t index_buffer;
-        uint material_offset;
-        uint entity;
-        uint _pad1;
-        uint _pad2;
-    };
-
-    struct CullData
-    {
-        float4 bounding_sphere; // xyz = world centre, w = radius
-        uint index_count;
-        uint pipeline_index;
-        uint flags;           // bit0 = shadow caster
-        uint draw_bin_offset; // pipeline's first indirect slot
-    };
-
-    // cascade or punctual tile, split_far cascades only
-    struct ShadowTile
-    {
-        float4x4 view_proj;
-        float4 uv_offset_scale; // xy = atlas uv offset, zw = atlas uv scale
-        float texel_world_size; // world units, scales the normal offset
-        float normal_bias;      // in shadow texels
-        float depth_bias;       // in light space ndc depth
-        float split_far;        // view distance where the cascade ends
-    };
-
-    struct DirectionalLight
-    {
-        float4 direction_intensity; // xyz = dir, w = intensity
-        float4 color;               // xyz = color, w = padding
-    };
-
-    struct PointLight
-    {
-        float4 position_radius; // xyz = pos, w = radius
-        float4 color_intensity; // xyz = color, w = intensity
-        float4 shadow_params;   // x = punctual tile, < 0 none
-    };
-
-    struct SpotLight
-    {
-        float4 position_range;      // xyz = pos, w = range
-        float4 direction_intensity; // xyz = dir, w = intensity
-        float4 color_inner_cos;     // xyz = color, w = inner_cosine
-        float4 outer_cos;           // x = outer_cosine, yzw = padding
-        float4 shadow_params;       // x = punctual tile, < 0 none
-    };
-
     struct GlobalData
     {
         float4x4 view;
@@ -102,42 +47,15 @@ namespace tau::gpu
         float4 frustum_planes[6];
         float4x4 inv_view_proj;
 
-        uint64_t dir_light_buffer;
-        uint64_t point_light_buffer;
-        uint64_t spot_light_buffer;
-        uint64_t cluster_counts_buffer;  // one uint per cluster
-        uint64_t cluster_indices_buffer; // TAU_MAX_LIGHTS_PER_CLUSTER uints per cluster
-        uint64_t shadow_cascade_buffer;
-
-        float time;
-        uint dir_light_count;
-        uint point_light_count;
-        uint spot_light_count;
-        uint object_count;
-        uint active_pipeline_count;
-        uint cull_flags; // bit0 = shadow only view
-
-        uint debug_view;
-
-        uint shadow_atlas_id; // bindless id of the cascade atlas
-        uint shadow_cascade_count;
-        float shadow_fade_start; // view distance, fade start
-        float shadow_fade_end;   // fade end
-
-        float cluster_z_near;
-        float cluster_z_far;
-        uint cluster_tiles_x;
-        uint cluster_tiles_y;
-
-        uint64_t punctual_shadow_buffer;
-        uint punctual_shadow_atlas_id;
-        uint punctual_shadow_count;
-
-        // the world's scene, 0 when none (tlas: no ray queries, or nothing built)
+        // the world's scene, 0 when none (tlas: nothing built)
         uint64_t tlas;
         uint64_t instances;     // Instance per instance slot
         uint64_t mesh_parts;    // MeshPart per part slot
         uint64_t material_rows; // MaterialRow per row
+        uint64_t material_heap; // parameter blocks, MaterialRow.data bytes in
+
+        float time;
+        uint debug_view;
     };
 
     struct OverlayItem
@@ -218,10 +136,10 @@ namespace tau::gpu
     // a material asset's row (Part 4 extends it)
     struct MaterialRow
     {
-        uint flags; // TAU_MATERIAL_*
+        uint flags; // TAU_MATERIAL_DOMAIN_*
         float alpha_cutoff;
-        uint _pad0;
-        uint _pad1;
+        uint material_class; // index in the project's class list
+        uint data;           // the parameter block, bytes into GlobalData.material_heap
     };
 
     // ray_view.slang's parameters, by address in PushConstants.object_buffer
@@ -253,13 +171,7 @@ namespace tau::gpu
 
 #define TAU_GPU_STRUCT_SIZES(X)                                                                                        \
     X(PushConstants, 24)                                                                                               \
-    X(ObjectData, 160)                                                                                                 \
-    X(CullData, 32)                                                                                                    \
-    X(ShadowTile, 96)                                                                                                  \
-    X(DirectionalLight, 32)                                                                                            \
-    X(PointLight, 48)                                                                                                  \
-    X(SpotLight, 80)                                                                                                   \
-    X(GlobalData, 528)                                                                                                 \
+    X(GlobalData, 416)                                                                                                 \
     X(OverlayItem, 112)                                                                                                \
     X(OverlayLine, 48)                                                                                                 \
     X(MeshLod, 16)                                                                                                     \

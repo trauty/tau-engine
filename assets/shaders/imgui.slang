@@ -1,7 +1,7 @@
 module tau_imgui;
 import tau_globals;
 
-[ShaderConfig("Custom", "TransparentAlpha", false, false, false)]
+[RasterPass("TransparentAlpha", false, false)]
 struct ImGuiShader
 {
     float2 scale;

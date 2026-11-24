@@ -1,7 +1,7 @@
 module tau_overlay_scene;
 import tau_overlay;
 
-[ShaderConfig("Custom", "TransparentAlpha", false, true, false)]
+[RasterPass("TransparentAlpha", true, false)]
 struct OverlaySceneShader
 { uint unused; };
 

@@ -45,7 +45,7 @@ RayHit trace_primary(float3 origin, float3 dir)
     hit.t = th.t;
     hit.normal = dot(n, dir) > 0.0f ? -n : n;
     const MaterialRow material = getBufferAs<MaterialRow>(globals.material_rows)[inst.material];
-    hit.masked = (material.flags & TAU_MATERIAL_ALPHA_MASK) == TAU_MATERIAL_ALPHA_MASKED;
+    hit.masked = (material.flags & TAU_MATERIAL_DOMAIN_MASK) == TAU_MATERIAL_DOMAIN_MASKED;
     return hit;
 }
 

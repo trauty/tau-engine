@@ -36,7 +36,6 @@ namespace tau::cooker::model
 
         constexpr const char* SUB_ASSETS_KEY = "sub_assets";
         constexpr const char* PBR_SHADER = "engine://assets/shaders/pbr.slang";
-        constexpr const char* WHITE_TEXTURE = "engine://assets/textures/default_white.png";
 
         struct plan_t
         {
@@ -659,27 +658,43 @@ namespace tau::cooker::model
             return write_file(path, out.data);
         }
 
-        nlohmann::json material_json(const material_desc_t& m, const std::string& albedo_path, asset_guid_t albedo_guid)
+        // glTF metallic-roughness into the pbr class; alpha mode and transmission give the domain
+        nlohmann::json material_json(const material_desc_t& m, const std::vector<std::string>& image_paths,
+                                     const std::vector<asset_guid_t>& image_guids)
         {
             nlohmann::json out = {
-                {"shader",     PBR_SHADER                   },
+                {"shader",     PBR_SHADER                },
                 {"properties",
                  {{"base_color", {m.base_color[0], m.base_color[1], m.base_color[2], m.base_color[3]}},
                   {"roughness", m.roughness},
-                  {"metallic", m.metallic}}                 },
-                {"textures",   {{"albedo_tex", albedo_path}}},
+                  {"metallic", m.metallic},
+                  {"normal_scale", m.normal_scale},
+                  {"emission", {m.emissive[0], m.emissive[1], m.emissive[2]}},
+                  {"emission_nits", m.emissive_strength}}},
             };
-            if (albedo_guid != 0)
+
+            nlohmann::json textures = nlohmann::json::object();
+            nlohmann::json guids = nlohmann::json::object();
+            const auto bind = [&](const char* slot, const texture_ref_t& ref)
             {
-                out["texture_guids"] = {
-                    {"albedo_tex", assets::guid_text(albedo_guid)}
-                };
-            }
-            if (m.alpha_mode != alpha_mode_e::OPAQUE)
-            {
-                out["alpha_mode"] = m.alpha_mode == alpha_mode_e::MASK ? "mask" : "blend";
-                out["alpha_cutoff"] = m.alpha_cutoff;
-            }
+                if (ref.image < 0 || static_cast<std::size_t>(ref.image) >= image_paths.size()) { return; }
+                if (image_paths[ref.image].empty()) { return; }
+                textures[slot] = image_paths[ref.image];
+                if (image_guids[ref.image] != 0) { guids[slot] = assets::guid_text(image_guids[ref.image]); }
+            };
+            bind("base_color_tex", m.base_color_tex);
+            bind("metal_rough_tex", m.metallic_roughness_tex);
+            bind("normal_tex", m.normal_tex);
+            bind("emission_tex", m.emissive_tex);
+            if (!textures.empty()) { out["textures"] = std::move(textures); }
+            if (!guids.empty()) { out["texture_guids"] = std::move(guids); }
+
+            const material_domain_e domain = m.alpha_mode == alpha_mode_e::BLEND || m.transmission > 0.0f
+                                                 ? material_domain_e::TRANSPARENT
+                                             : m.alpha_mode == alpha_mode_e::MASK ? material_domain_e::MASKED
+                                                                                  : material_domain_e::OPAQUE;
+            if (domain != material_domain_e::OPAQUE) { out["domain"] = domain_key(domain); }
+            if (domain == material_domain_e::MASKED) { out["alpha_cutoff"] = m.alpha_cutoff; }
             return out;
         }
     } // namespace
@@ -829,14 +844,9 @@ namespace tau::cooker::model
         for (std::size_t i = 0; i < desc.materials.size(); i++)
         {
             const material_desc_t& m = desc.materials[i];
-            const i32 image = m.base_color_tex.image;
-            const bool textured =
-                image >= 0 && static_cast<std::size_t>(image) < image_paths.size() && !image_paths[image].empty();
-
             const fs::path out = cooked(dir, plan.materials[i], get_type_id<material_t>());
-            if (material::write_material(
-                    material_json(m, textured ? image_paths[image] : WHITE_TEXTURE, textured ? image_guids[image] : 0),
-                    out.generic_string(), source + "/" + plan.materials[i]))
+            if (material::write_material(material_json(m, image_paths, image_guids), out.generic_string(),
+                                         source + "/" + plan.materials[i]))
             {
                 outputs.push_back(out);
             }

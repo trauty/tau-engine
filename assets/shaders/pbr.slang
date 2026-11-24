@@ -1,50 +1,56 @@
-import tau_surface;
+// glTF metallic-roughness
+import tau_material;
 
-[ShaderConfig("Surface", "Opaque", true, true, true)]
-struct PbrShader : ISurfaceMaterial
+[MaterialClass]
+public struct Pbr : IMaterialClass
 {
     [Color]
-    float4 base_color;
-
+    float4 base_color = float4(1.0f, 1.0f, 1.0f, 1.0f);
     [Texture]
-    uint albedo_tex;
-
+    uint base_color_tex = 0xffffffffu;
+    // g roughness, b metallic
+    [Texture]
+    uint metal_rough_tex = 0xffffffffu;
+    [Texture]
+    uint normal_tex = 0xffffffffu;
+    [Texture]
+    uint emission_tex = 0xffffffffu;
     [Sampler]
-    uint albedo_sampler;
+    uint tex_sampler;
 
     [Range(0.0, 1.0)]
-    float roughness;
-
+    float roughness = 0.5f;
     [Range(0.0, 1.0)]
-    float metallic;
+    float metallic = 0.0f;
+    float normal_scale = 1.0f;
 
-    property Texture albedo
+    [Color]
+    float3 emission;
+    [Tooltip("Luminance of a white emission texel, nits")]
+    float emission_nits = 1.0f;
+
+    public MaterialSample surface<L : ITexLookup>(SurfaceInput s, L tex)
     {
-        get {
-            return { albedo_tex, albedo_sampler };
+        MaterialSample o = material_sample(s);
+        const float4 bc = sample_or(tex, base_color_tex, tex_sampler, s.uv, 1.0f) * base_color;
+        o.albedo = bc.rgb;
+        o.alpha = bc.a;
+
+        if (s.normal_map && normal_tex != NULL_HANDLE)
+        {
+            float3 tn = tex.sample(normal_tex, tex_sampler, s.uv).xyz * 2.0f - 1.0f;
+            o.normal_len = length(tn);
+            tn.xy *= normal_scale;
+            o.normal = apply_normal_map(s, tn);
         }
+
+        const float4 mr = sample_or(tex, metal_rough_tex, tex_sampler, s.uv, 1.0f);
+        o.roughness = clamp(mr.g * roughness, 0.02f, 1.0f);
+        o.metallic = saturate(mr.b * metallic);
+        o.emission = sample_or(tex, emission_tex, tex_sampler, s.uv, 1.0f).rgb * emission * emission_nits;
+        return o;
     }
 
-    bool surface(VertexOut input, out Surface out_surface, out float out_alpha)
-    {
-        float4 sampled = albedo.sample(input.uv) * base_color;
-
-        out_surface.albedo = sampled.rgb;
-        out_surface.normal = input.normal;
-        out_surface.roughness = roughness;
-        out_surface.metallic = metallic;
-        out_alpha = sampled.a;
-        return true;
-    }
+    public float alpha<L : ITexLookup>(float2 uv, L tex)
+    { return sample_or(tex, base_color_tex, tex_sampler, uv, 1.0f).a * base_color.a; }
 };
-
-[shader("vertex")]
-VertexOut vertexMain(uint vertex_id: SV_VertexID, uint instance_id: SV_InstanceID,
-                     uint base_instance: SV_StartInstanceLocation)
-{ return defaultVertexTransform(vertex_id, instance_id, base_instance); }
-
-[shader("fragment")]
-SurfaceOutput fragmentMain(VertexOut input) { return tauSurfaceFragment<PbrShader>(input); }
-
-[shader("fragment")]
-GBufferOutput gbufferMain(VertexOut input) { return tauGBufferFragment<PbrShader>(input); }

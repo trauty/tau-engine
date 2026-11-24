@@ -6,7 +6,7 @@
 #include "tau/log.h"
 #include "tau/render/materials.h"
 #include "tau/rhi/context.h"
-#include "tau/rhi/material_heap.h"
+#include "tau/rhi/renderer_constants.h"
 
 #include <cstring>
 #include <optional>
@@ -14,23 +14,40 @@
 
 namespace tau
 {
+    const char* domain_key(material_domain_e domain)
+    {
+        switch (domain)
+        {
+        case material_domain_e::OPAQUE: return "opaque";
+        case material_domain_e::MASKED: return "masked";
+        case material_domain_e::TRANSPARENT: return "transparent";
+        case material_domain_e::DECAL: return "decal";
+        }
+        return "opaque";
+    }
+
+    material_domain_e domain_from_key(std::string_view key)
+    {
+        if (key == "masked") { return material_domain_e::MASKED; }
+        if (key == "transparent") { return material_domain_e::TRANSPARENT; }
+        if (key == "decal") { return material_domain_e::DECAL; }
+        return material_domain_e::OPAQUE;
+    }
+
     material_t::material_t(asset_t<shader_t> target_shader) : shader(target_shader)
     {
         const shader_t* layout = assets::get(target_shader);
-
-        for (u32_t i = 0; i < renderer::MAX_FRAMES_IN_FLIGHT; i++) { heap_offset[i] = renderer::BINDLESS_NULL_HANDLE; }
-
         if (!layout)
         {
             TAU_LOG_ERROR("MATERIAL", "Cannot create material with null shader");
             return;
         }
-
-        if (layout->has_material_data) { data.resize(layout->module.size, 0); }
-        else
+        if (!layout->has_parameters())
         {
-            TAU_LOG_WARN("SHADER", "Shader '{}' has no material info attached", layout->module.name);
+            TAU_LOG_WARN("MATERIAL", "'{}' has no parameter struct", layout->module.name);
         }
+        data = layout->module.defaults;
+        data.resize(layout->module.size, 0);
     }
 
     namespace
@@ -45,38 +62,46 @@ namespace tau
             }
             return out;
         }
+
+        bool is_class(const material_t& mat)
+        {
+            const shader_t* s = assets::get(mat.shader);
+            return s && s->kind() == shader_kind_e::MATERIAL_CLASS;
+        }
     } // namespace
 
-    bool material_t::has_property(u32_t name_hash) const
+    void material_t::changed()
+    {
+        if (row != ~0u) { renderer::materials::update(row, *this); }
+    }
+
+    bool material_t::has(u32_t name_hash) const
     {
         const shader_t* layout = assets::get(shader);
         return layout && layout->module.members.contains(name_hash);
     }
 
-    void material_t::set_property_raw(u32_t name_hash, const void* value, u32_t size)
+    void material_t::set_raw(u32_t name_hash, const void* value, u32_t size)
     {
         const shader_t* layout = assets::get(shader);
         if (!layout) { return; }
 
-        const auto& members = layout->module.members;
-        const shader_member_t* it = members.find(name_hash);
-        if (it == nullptr)
+        const shader_member_t* member = layout->module.members.find(name_hash);
+        if (member == nullptr)
         {
-            TAU_LOG_WARN("MATERIAL", "Property {} not found in shader '{}', it has: {}", name_hash, layout->module.name,
+            TAU_LOG_WARN("MATERIAL", "Property {} not found in '{}', it has: {}", name_hash, layout->module.name,
                          join_member_names(*layout));
             return;
         }
-
-        const shader_member_t& member = *it;
-        if (size != member.size)
+        if (size != member->size || member->offset + size > data.size())
         {
-            TAU_LOG_ERROR("MATERIAL", "Size mismatch for '{}': expected {} bytes, got {}", name_hash, member.size,
+            TAU_LOG_ERROR("MATERIAL", "Size mismatch for '{}': expected {} bytes, got {}", member->name, member->size,
                           size);
             return;
         }
 
-        std::memcpy(data.data() + member.offset, value, size);
-        dirty_frames = renderer::MAX_FRAMES_IN_FLIGHT;
+        std::memcpy(data.data() + member->offset, value, size);
+        changed();
     }
 
     void material_t::set_texture(u32_t name_hash, asset_t<texture_t> texture)
@@ -96,7 +121,7 @@ namespace tau
         if (!textures.find(name_hash)) { return; }
 
         textures.erase(name_hash);
-        set_property_if_present<u32_t>(name_hash, renderer::BINDLESS_NULL_HANDLE);
+        set_if_present<u32_t>(name_hash, renderer::BINDLESS_NULL_HANDLE);
     }
 
     void material_t::refresh_texture(u32_t name_hash)
@@ -107,35 +132,22 @@ namespace tau
         const texture_t* tex = assets::get(*bound);
         if (!tex) { tex = assets::get(assets::load<texture_t>(renderer::FALLBACK_TEXTURE_PATH)); }
 
-        set_property<u32_t>(name_hash, tex ? tex->bindless_id : renderer::BINDLESS_NULL_HANDLE);
+        set<u32_t>(name_hash, tex ? tex->bindless_id : renderer::BINDLESS_NULL_HANDLE);
     }
 
-    void material_t::sync()
+    void material_t::set_domain(material_domain_e new_domain, f32 cutoff)
     {
-        if (dirty_frames == 0 || data.empty()) { return; }
-
-        u32_t cur_frame = renderer::ctx.cur_frame;
-
-        if (heap_offset[cur_frame] == renderer::BINDLESS_NULL_HANDLE)
-        {
-            heap_offset[cur_frame] = renderer::material_heap::allocate(static_cast<u32_t>(data.size()));
-        }
-
-        renderer::material_heap::write(heap_offset[cur_frame], data.data(), static_cast<u32_t>(data.size()));
-
-        if (last_synced_frame != cur_frame)
-        {
-            dirty_frames--;
-            last_synced_frame = cur_frame;
-        }
+        domain = new_domain;
+        alpha_cutoff = cutoff;
+        changed();
     }
 
     bool material_t::set_shader(asset_t<shader_t> new_shader)
     {
         const shader_t* next = assets::get(new_shader);
-        if (!next || !next->has_material_data)
+        if (!next || !next->has_parameters())
         {
-            TAU_LOG_ERROR("MATERIAL", "'{}' cannot drive a material, it did not load or has no material data",
+            TAU_LOG_ERROR("MATERIAL", "'{}' cannot drive a material, it did not load or has no parameter struct",
                           assets::path_of(new_shader));
             return false;
         }
@@ -144,9 +156,9 @@ namespace tau
         const shader_t* prev = assets::get(shader);
         const std::vector<u8> prev_data = data;
 
-        release_heap();
         shader = new_shader;
-        data.assign(next->module.size, 0);
+        data = next->module.defaults;
+        data.resize(next->module.size, 0);
 
         std::vector<u32_t> kept;
         for (const u32_t hash : authored_properties)
@@ -176,22 +188,8 @@ namespace tau
             }
         }
 
-        dirty_frames = renderer::MAX_FRAMES_IN_FLIGHT;
+        changed();
         return true;
-    }
-
-    void material_t::release_heap()
-    {
-        for (u32_t i = 0; i < renderer::MAX_FRAMES_IN_FLIGHT; i++)
-        {
-            if (heap_offset[i] != renderer::BINDLESS_NULL_HANDLE)
-            {
-                renderer::material_heap::free(heap_offset[i], static_cast<u32_t>(data.size()));
-                heap_offset[i] = renderer::BINDLESS_NULL_HANDLE;
-            }
-        }
-
-        data.clear();
     }
 
     std::optional<material_t> asset_loader_t<material_t>::load(const std::string& path, std::span<const u8_t> bytes)
@@ -240,9 +238,9 @@ namespace tau
         }
 
         material_t mat(shader);
-        mat.alpha_mode = header->alpha_mode <= static_cast<u32_t>(material_alpha_e::BLEND)
-                             ? static_cast<material_alpha_e>(header->alpha_mode)
-                             : material_alpha_e::OPAQUE;
+        mat.domain = header->domain <= static_cast<u32_t>(material_domain_e::DECAL)
+                         ? static_cast<material_domain_e>(header->domain)
+                         : material_domain_e::OPAQUE;
         mat.alpha_cutoff = header->alpha_cutoff;
 
         for (u32_t i = 0; i < header->texture_count; i++)
@@ -304,20 +302,21 @@ namespace tau
                 TAU_LOG_ERROR("MATERIAL", "Truncated property data in: {}", cooked_path);
                 return std::nullopt;
             }
-            mat.set_property_raw(prop->name_hash, bytes.data() + offset, prop->data_size);
+            mat.set_raw(prop->name_hash, bytes.data() + offset, prop->data_size);
             mat.authored_properties.push_back(prop->name_hash);
             offset += prop->data_size;
         }
 
-        mat.row = renderer::materials::add(mat);
+        // scene materials only: instances name them by row
+        if (is_class(mat)) { mat.row = renderer::materials::add(mat); }
         return mat;
     }
 
     void asset_loader_t<material_t>::unload(material_t& mat)
     {
-        renderer::materials::remove(mat.row);
+        if (mat.row != ~0u) { renderer::materials::remove(mat.row); }
         mat.row = ~0u;
-        mat.release_heap();
+        mat.data.clear();
         mat.textures.clear();
     }
 

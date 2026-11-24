@@ -22,15 +22,13 @@ namespace tau::cooker::shader
         std::vector<u32> vert_spirv;
         std::vector<u32> frag_spirv;
         std::vector<u32> compute_spirv;
-        std::vector<u32> gbuffer_spirv;
 
         std::vector<shader_module_info_t> shader_types;
         std::vector<VkFormat> target_formats;
-        std::vector<VkFormat> gbuffer_target_formats;
-        std::vector<shader_descriptor_binding_t> descriptor_bindings;
 
         bool is_compute = false;
-        bool has_gbuffer_entry = false;
+        // a [MaterialClass] module: its layout only, no entry points
+        bool is_class = false;
         bool success = false;
 
         // a .slang others import that draws nothing, not an error

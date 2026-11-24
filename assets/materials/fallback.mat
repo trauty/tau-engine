@@ -1,8 +1,10 @@
 {
     "guid": "ada13ff378931ee4",
-    "shader": "engine://assets/shaders/fallback.slang",
+    "shader": "engine://assets/shaders/pbr.slang",
+    "textures": {
+        "base_color_tex": "engine://assets/textures/fallback_tex.png"
+    },
     "properties": {
-        "tint": [1.0, 0.0, 1.0, 1.0],
-        "checker_scale": 2.0
+        "roughness": 1.0
     }
 }

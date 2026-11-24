@@ -34,7 +34,7 @@ namespace tau::renderer::ray_view
         {
             const pass_t& p = *static_cast<const pass_t*>(data);
             const shader_t* shader = assets::get(g_shader);
-            const VkPipeline pipeline = shader ? shader->get_pipeline(pipeline_variant_e::FORWARD) : VK_NULL_HANDLE;
+            const VkPipeline pipeline = shader ? shader->pipeline : VK_NULL_HANDLE;
             if (pipeline == VK_NULL_HANDLE) { return; }
 
             const gpu::RayViewParams params = {

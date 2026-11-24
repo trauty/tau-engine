@@ -1,7 +1,7 @@
 module tau_overlay_top;
 import tau_overlay;
 
-[ShaderConfig("Custom", "TransparentAlpha", true, true, false)]
+[RasterPass("TransparentAlpha", true, true)]
 struct OverlayTopShader
 {
     uint unused;

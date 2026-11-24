@@ -9,7 +9,9 @@
 
 namespace tau { struct material_t; }
 
-// a row per material asset, owned by the frame like the other tables; instances name their material by it
+// a row per material asset (classes only): domain, cutoff, class and where its parameter block lives
+// the asset pushes every change; the frame writes a fresh block for a changed row, the old one is freed after the
+// frames in flight (data the GPU reads never changes under it)
 namespace tau::renderer::materials
 {
     void init();
@@ -17,12 +19,11 @@ namespace tau::renderer::materials
 
     // any thread
     TAU_ENGINE_API u32_t add(const material_t& material);
-    TAU_ENGINE_API void update(const material_t& material);
+    TAU_ENGINE_API void update(u32_t row, const material_t& material);
     // freed after the frames in flight
     TAU_ENGINE_API void remove(u32_t row);
 
-    TAU_ENGINE_API gpu::MaterialRow row_of(const material_t& material);
-    // before the instance table's build
+    // blocks of the changed rows, then the table; before the instance table's build
     void build(graph::graph_t& g);
     // this frame's table (MaterialRow per row)
     TAU_ENGINE_API graph::buffer_h rows(const graph::graph_t& g);

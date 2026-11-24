@@ -83,36 +83,11 @@ namespace tau::cooker::shader
         return false;
     }
 
-    bool parse_domain(const std::string& name, shader_domain_e& out)
-    {
-        if (name == "Surface")
-        {
-            out = shader_domain_e::SURFACE;
-            return true;
-        }
-        if (name == "PostProcess")
-        {
-            out = shader_domain_e::POST_PROCESS;
-            return true;
-        }
-        if (name == "Custom")
-        {
-            out = shader_domain_e::CUSTOM;
-            return true;
-        }
-        return false;
-    }
-
     bool parse_blend_mode(const std::string& name, blend_mode_e& out)
     {
         if (name == "Opaque")
         {
             out = blend_mode_e::SOLID;
-            return true;
-        }
-        if (name == "Cutout")
-        {
-            out = blend_mode_e::CUTOUT;
             return true;
         }
         if (name == "TransparentAlpha")
@@ -131,80 +106,6 @@ namespace tau::cooker::shader
             return true;
         }
         return false;
-    }
-
-    bool validate_module(const shader_module_info_t& info)
-    {
-        bool ok = true;
-
-        if (info.domain != shader_domain_e::SURFACE && info.casts_shadow)
-        {
-            TAU_LOG_ERROR("SHADER_COOKER", "'{}': only a Surface shader can cast a shadow", info.name);
-            ok = false;
-        }
-
-        if (info.domain == shader_domain_e::POST_PROCESS && (info.depth_test || info.depth_write))
-        {
-            TAU_LOG_ERROR("SHADER_COOKER",
-                          "'{}': a PostProcess shader draws a fullscreen triangle with no "
-                          "depth attachment, so depth_test and depth_write must be false",
-                          info.name);
-            ok = false;
-        }
-
-        return ok;
-    }
-
-    tau::descriptor_type_e map_slang_type_to_descriptor(slang::TypeReflection* type)
-    {
-        slang::TypeReflection::Kind kind = type->getKind();
-        if (kind == slang::TypeReflection::Kind::Resource)
-        {
-            SlangResourceShape shape = type->getResourceShape();
-            SlangResourceAccess access = type->getResourceAccess();
-
-            if (shape == SLANG_STRUCTURED_BUFFER || shape == SLANG_BYTE_ADDRESS_BUFFER)
-            {
-                return descriptor_type_e::STORAGE_BUFFER;
-            }
-            if (shape == SLANG_TEXTURE_2D)
-            {
-                return access == SLANG_RESOURCE_ACCESS_READ_WRITE ? descriptor_type_e::STORAGE_IMAGE
-                                                                  : descriptor_type_e::SAMPLED_IMAGE;
-            }
-        }
-        if (kind == slang::TypeReflection::Kind::SamplerState) { return descriptor_type_e::SAMPLER; }
-        if (kind == slang::TypeReflection::Kind::ConstantBuffer) { return descriptor_type_e::UNIFORM_BUFFER; }
-
-        return descriptor_type_e::STORAGE_BUFFER;
-    }
-
-    void reflect_descriptors(slang::ProgramLayout* layout, slang_compilation_res_t& res)
-    {
-        u32_t param_count = layout->getParameterCount();
-        for (u32_t i = 0; i < param_count; i++)
-        {
-            slang::VariableLayoutReflection* param = layout->getParameterByIndex(i);
-            if (!param) { continue; }
-
-            u32_t set = param->getBindingSpace();
-
-            if (set < 2) { continue; } // ignore bindless and globals sets
-
-            shader_descriptor_binding_t binding;
-            binding.name_hash = tau::hash_string(param->getName());
-            binding.set = set;
-            binding.binding = param->getBindingIndex();
-            binding.count = 1;
-
-            slang::TypeLayoutReflection* type_layout = param->getTypeLayout();
-            binding.type = map_slang_type_to_descriptor(type_layout->getType());
-
-            res.descriptor_bindings.push_back(binding);
-
-            TAU_LOG_DEBUG("SHADER_COOKER", "Detected custom descriptor: Set {}; Binding {}; Type {};", set,
-                          binding.binding, (u32_t)binding.type);
-        }
     }
 
     shader_member_type_e classify_member(slang::TypeReflection* type)
@@ -333,8 +234,22 @@ namespace tau::cooker::shader
         }
     }
 
+    // a leaf field's initialiser into `defaults` at its offset; none: zero
+    void read_default(slang::VariableReflection* var, const shader_member_t& member, std::vector<u8_t>& defaults)
+    {
+        Slang::ComPtr<ISlangBlob> blob;
+        if (!var || SLANG_FAILED(var->getDefaultValueBlob(blob.writeRef())) || !blob) { return; }
+        if (blob->getBufferSize() != member.size || member.offset + member.size > defaults.size())
+        {
+            TAU_LOG_WARN("SHADER_COOKER", "The initialiser of '{}' ({} bytes) does not fit the field ({}), ignored",
+                         member.name, blob->getBufferSize(), member.size);
+            return;
+        }
+        std::memcpy(defaults.data() + member.offset, blob->getBufferPointer(), member.size);
+    }
+
     void flatten_members(slang::TypeLayoutReflection* type_layout, const std::string& prefix, u32_t base_offset,
-                         tau::flat_map_t<shader_member_t>& members)
+                         tau::flat_map_t<shader_member_t>& members, std::vector<u8_t>& defaults)
     {
         u32_t field_count = type_layout->getFieldCount();
         for (u32_t i = 0; i < field_count; i++)
@@ -347,7 +262,7 @@ namespace tau::cooker::shader
 
             if (field_type_layout->getType()->getKind() == slang::TypeReflection::Kind::Struct)
             {
-                flatten_members(field_type_layout, full_name, field_offset, members);
+                flatten_members(field_type_layout, full_name, field_offset, members, defaults);
             }
             else
             {
@@ -357,6 +272,7 @@ namespace tau::cooker::shader
                 member.size = static_cast<u32_t>(field_type_layout->getSize());
                 member.type = classify_member(field_type_layout->getType());
                 read_member_attributes(field->getVariable(), member, full_name);
+                read_default(field->getVariable(), member, defaults);
                 members[tau::hash_string(full_name)] = member;
             }
         }
@@ -439,8 +355,15 @@ namespace tau::cooker::shader
         return all_ok;
     }
 
-    // finds the struct carrying [ShaderConfig] by walking declarations
-    // Slang lists only used parameters, and a material struct reached via getMaterial<T>() is not one
+    std::string attribute_name(slang::UserAttribute* attr)
+    {
+        std::string name = attr && attr->getName() ? attr->getName() : "";
+        if (name.size() > 9 && name.compare(name.size() - 9, 9, "Attribute") == 0) { name.erase(name.size() - 9); }
+        return name;
+    }
+
+    // finds the struct carrying [MaterialClass], [PostEffect] or [RasterPass] by walking declarations
+    // Slang lists only used parameters, and a parameter struct reached via getMaterial<T>() is not one
     std::vector<shader_module_info_t> reflect_slang_layout(slang::ProgramLayout* layout,
                                                            slang::DeclReflection* module_decl, bool& out_valid)
     {
@@ -456,82 +379,73 @@ namespace tau::cooker::shader
             slang::TypeReflection* target_type = decl->getType();
             if (!target_type) { continue; }
 
-            bool is_material = false;
-            shader_module_info_t shader_info;
-            shader_info.name = target_type->getName() ? target_type->getName() : "Unknown";
+            bool found = false;
+            shader_module_info_t info;
+            info.name = target_type->getName() ? target_type->getName() : "Unknown";
 
-            for (u32_t attr_idx = 0; attr_idx < target_type->getUserAttributeCount(); attr_idx++)
+            for (u32_t attr_idx = 0; attr_idx < target_type->getUserAttributeCount() && !found; attr_idx++)
             {
                 slang::UserAttribute* attr = target_type->getUserAttributeByIndex(attr_idx);
-                std::string attr_name = attr->getName();
-
-                if (attr_name == "ShaderConfig" || attr_name == "ShaderConfigAttribute")
+                const std::string name = attribute_name(attr);
+                if (name == "MaterialClass")
                 {
-                    is_material = true;
+                    found = true;
+                    info.kind = shader_kind_e::MATERIAL_CLASS;
+                }
+                else if (name == "PostEffect")
+                {
+                    // a fullscreen triangle into the chain: no depth
+                    found = true;
+                    info.kind = shader_kind_e::POST_EFFECT;
+                    info.depth_test = false;
+                    info.depth_write = false;
+                }
+                else if (name == "RasterPass")
+                {
+                    found = true;
+                    info.kind = shader_kind_e::RASTER;
                     size_t len = 0;
-                    if (const char* domain_str = attr->getArgumentValueString(0, &len))
-                    {
-                        const std::string domain_name(domain_str, len);
-                        if (!parse_domain(domain_name, shader_info.domain))
-                        {
-                            TAU_LOG_ERROR("SHADER_COOKER",
-                                          "'{}': unknown shader domain '{}', expected Surface, PostProcess "
-                                          "or Custom",
-                                          shader_info.name, domain_name);
-                            out_valid = false;
-                        }
-                    }
-
-                    if (const char* blend_str = attr->getArgumentValueString(1, &len))
+                    if (const char* blend_str = attr->getArgumentValueString(0, &len))
                     {
                         const std::string blend_name(blend_str, len);
-                        if (!parse_blend_mode(blend_name, shader_info.blend_mode))
+                        if (!parse_blend_mode(blend_name, info.blend_mode))
                         {
-                            TAU_LOG_ERROR("SHADER_COOKER", "'{}': unknown blend mode '{}'", shader_info.name,
-                                          blend_name);
+                            TAU_LOG_ERROR("SHADER_COOKER",
+                                          "'{}': unknown blend '{}', expected Opaque, TransparentAlpha, "
+                                          "TransparentAdd or TransparentMult",
+                                          info.name, blend_name);
                             out_valid = false;
                         }
                     }
-
-                    i32 dw = 1, dt = 1, cs = 1;
+                    i32 dt = 1, dw = 1;
+                    attr->getArgumentValueInt(1, &dt);
                     attr->getArgumentValueInt(2, &dw);
-                    shader_info.depth_write = dw != 0;
-                    attr->getArgumentValueInt(3, &dt);
-                    shader_info.depth_test = dt != 0;
-                    attr->getArgumentValueInt(4, &cs);
-                    shader_info.casts_shadow = cs != 0;
-
-                    break;
+                    info.depth_test = dt != 0;
+                    info.depth_write = dw != 0;
                 }
             }
+            if (!found) { continue; }
 
-            if (is_material)
+            slang::TypeLayoutReflection* struct_layout = layout->getTypeLayout(target_type);
+            if (struct_layout == nullptr)
             {
-                slang::TypeLayoutReflection* struct_layout = layout->getTypeLayout(target_type);
-                if (struct_layout == nullptr)
-                {
-                    TAU_LOG_ERROR("SHADER_COOKER", "'{}': could not lay out the shader config struct",
-                                  shader_info.name);
-                    out_valid = false;
-                    continue;
-                }
-                shader_info.size = static_cast<u32_t>(struct_layout->getSize());
-
-                flatten_members(struct_layout, "", 0, shader_info.members);
-
-                if (!validate_module(shader_info)) { out_valid = false; }
-
-                TAU_LOG_DEBUG("SHADER_COOKER", "Discovered shader module: {} (size: {} bytes)", shader_info.name,
-                              shader_info.size);
-                res.push_back(shader_info);
+                TAU_LOG_ERROR("SHADER_COOKER", "'{}': could not lay out the parameter struct", info.name);
+                out_valid = false;
+                continue;
             }
+            info.size = static_cast<u32_t>(struct_layout->getSize());
+            info.defaults.assign(info.size, 0);
+            flatten_members(struct_layout, "", 0, info.members, info.defaults);
+
+            TAU_LOG_DEBUG("SHADER_COOKER", "Discovered parameter struct: {} (size: {} bytes)", info.name, info.size);
+            res.push_back(info);
         }
 
-        // the format holds one material layout, a second would vanish
+        // the format holds one parameter layout, a second would vanish
         if (res.size() > 1)
         {
-            TAU_LOG_ERROR("SHADER_COOKER", "'{}' and '{}' are both [ShaderConfig] -- one per file", res[0].name,
-                          res[1].name);
+            TAU_LOG_ERROR("SHADER_COOKER", "'{}' and '{}' both carry a parameter attribute -- one per file",
+                          res[0].name, res[1].name);
             out_valid = false;
         }
 
@@ -727,10 +641,19 @@ namespace tau::cooker::shader
             Slang::ComPtr<slang::IEntryPoint> vert_entry;
             module->findEntryPointByName(SHADER_ENTRY_VERTEX, vert_entry.writeRef());
 
-            // no vertexMain or computeMain: an import only module
+            // no vertexMain or computeMain: a material class, else an import only module
             if (!vert_entry)
             {
-                res.no_entry_point = true;
+                bool valid = true;
+                res.shader_types = reflect_slang_layout(module->getLayout(), module->getModuleReflection(), valid);
+                res.is_class =
+                    valid && !res.shader_types.empty() && res.shader_types[0].kind == shader_kind_e::MATERIAL_CLASS;
+                res.no_entry_point = !res.is_class && valid && res.shader_types.empty();
+                if (valid && !res.is_class && !res.shader_types.empty())
+                {
+                    TAU_LOG_ERROR("SHADER_COOKER", "'{}': a [PostEffect] / [RasterPass] needs a vertexMain", file_path);
+                }
+                res.success = res.is_class;
                 return res;
             }
             components.push_back(vert_entry);
@@ -738,21 +661,13 @@ namespace tau::cooker::shader
             Slang::ComPtr<slang::IEntryPoint> frag_entry;
             module->findEntryPointByName(SHADER_ENTRY_FRAGMENT, frag_entry.writeRef());
 
-            // entry points are read back by position, a gap would shift gbuffer code into the fragment slot
+            // entry points are read back by position
             if (!frag_entry)
             {
                 TAU_LOG_ERROR("SHADER_COOKER", "'{}' has a vertexMain but no fragmentMain", file_path);
                 return res;
             }
             components.push_back(frag_entry);
-
-            Slang::ComPtr<slang::IEntryPoint> gbuffer_entry;
-            module->findEntryPointByName(SHADER_ENTRY_GBUFFER, gbuffer_entry.writeRef());
-            if (gbuffer_entry)
-            {
-                res.has_gbuffer_entry = true;
-                components.push_back(gbuffer_entry);
-            }
         }
 
         Slang::ComPtr<slang::IComponentType> composed_program;
@@ -784,19 +699,20 @@ namespace tau::cooker::shader
         bool modules_valid = true;
         res.shader_types = reflect_slang_layout(layout, module->getModuleReflection(), modules_valid);
         if (!modules_valid) { return res; }
-        reflect_descriptors(layout, res);
+        if (!res.shader_types.empty() && res.shader_types[0].kind == shader_kind_e::MATERIAL_CLASS)
+        {
+            TAU_LOG_ERROR("SHADER_COOKER", "'{}': a [MaterialClass] module has no entry points of its own", file_path);
+            return res;
+        }
 
         for (u32 ep_idx = 0; ep_idx < layout->getEntryPointCount(); ep_idx++)
         {
             slang::EntryPointReflection* entry_point = layout->getEntryPointByIndex(ep_idx);
             std::string ep_name = entry_point->getName() ? entry_point->getName() : "";
 
-            const bool is_forward_ep = (ep_name == SHADER_ENTRY_FRAGMENT);
-            const bool is_gbuffer_ep = (ep_name == SHADER_ENTRY_GBUFFER);
-
-            if (is_forward_ep || is_gbuffer_ep)
+            if (ep_name == SHADER_ENTRY_FRAGMENT)
             {
-                std::vector<VkFormat>& formats = is_gbuffer_ep ? res.gbuffer_target_formats : res.target_formats;
+                std::vector<VkFormat>& formats = res.target_formats;
 
                 slang::VariableLayoutReflection* result_var = entry_point->getResultVarLayout();
                 if (!result_var) { continue; }
@@ -872,98 +788,34 @@ namespace tau::cooker::shader
         }
         else
         {
-            // a gbufferMain only surface shader keeps fragmentMain for target formats but never generates its code
-            const shader_module_info_t config = res.shader_types.empty() ? shader_module_info_t{} : res.shader_types[0];
-            const bool forward_unused =
-                res.has_gbuffer_entry &&
-                draws_into_gbuffer(config.domain, config.blend_mode, !res.gbuffer_target_formats.empty());
-
             emit_spirv(0, "vertex", res.vert_spirv);
-            if (!forward_unused) { emit_spirv(1, "fragment", res.frag_spirv); }
-            if (res.has_gbuffer_entry) { emit_spirv(2, "gbuffer", res.gbuffer_spirv); }
-
-            res.success = !res.vert_spirv.empty() && (forward_unused || !res.frag_spirv.empty()) &&
-                          (!res.has_gbuffer_entry || !res.gbuffer_spirv.empty());
+            emit_spirv(1, "fragment", res.frag_spirv);
+            res.success = !res.vert_spirv.empty() && !res.frag_spirv.empty();
         }
 
         return res;
     }
 
+    // one pipeline: compute, or raster with the parameter struct's state (reverse z)
     std::vector<shader_pipeline_desc_t> describe_pipelines(const slang_compilation_res_t& res)
     {
-        std::vector<shader_pipeline_desc_t> out;
+        if (res.is_class) { return {}; }
 
-        auto blank = [](pipeline_variant_e variant)
-        {
-            shader_pipeline_desc_t d;
-            std::memset(&d, 0, sizeof(d));
-            d.variant = variant;
-            return d;
-        };
-        auto set_colors = [](shader_pipeline_desc_t& d, const std::vector<VkFormat>& formats)
-        {
-            d.color_count = static_cast<u32_t>(std::min<size_t>(formats.size(), PIPELINE_MAX_COLOR_TARGETS));
-            for (u32_t i = 0; i < d.color_count; i++) { d.color_formats[i] = static_cast<u32_t>(formats[i]); }
-        };
+        shader_pipeline_desc_t d;
+        std::memset(&d, 0, sizeof(d));
+        if (res.is_compute) { return {d}; }
 
-        if (res.is_compute)
-        {
-            out.push_back(blank(pipeline_variant_e::FORWARD));
-            return out;
-        }
-
-        const bool has_material = !res.shader_types.empty();
-        const shader_module_info_t config = has_material ? res.shader_types[0] : shader_module_info_t{};
-        const blend_mode_e blend = has_material ? config.blend_mode : blend_mode_e::SOLID;
-        const bool depth_test = has_material ? config.depth_test : true;
-        const bool depth_write = has_material ? config.depth_write : true;
-        const VkCullModeFlags base_cull = depth_test ? VK_CULL_MODE_BACK_BIT : VK_CULL_MODE_NONE;
-
-        // reverse z
-        // opaque gbuffer surfaces never bind forward
-        if (!draws_into_gbuffer(config.domain, blend, !res.gbuffer_target_formats.empty()))
-        {
-            shader_pipeline_desc_t d = blank(pipeline_variant_e::FORWARD);
-            d.fragment = pipeline_fragment_e::FRAGMENT;
-            set_colors(d, res.target_formats);
-            d.blend = blend;
-            d.depth_attachment = depth_test || depth_write;
-            d.depth_test = depth_test;
-            d.depth_write = depth_write;
-            d.depth_compare = VK_COMPARE_OP_GREATER_OR_EQUAL;
-            d.cull_mode = base_cull;
-            out.push_back(d);
-        }
-
-        // light space depth (not reversed), front culled, biased
-        if (has_material && config.casts_shadow)
-        {
-            shader_pipeline_desc_t d = blank(pipeline_variant_e::SHADOW);
-            d.depth_attachment = 1;
-            d.depth_test = 1;
-            d.depth_write = 1;
-            d.depth_compare = VK_COMPARE_OP_LESS_OR_EQUAL;
-            d.cull_mode = VK_CULL_MODE_FRONT_BIT;
-            d.depth_bias = 1;
-            d.depth_bias_constant = 1.25f;
-            d.depth_bias_slope = 1.75f;
-            out.push_back(d);
-        }
-
-        if (!res.gbuffer_spirv.empty() && !res.gbuffer_target_formats.empty())
-        {
-            shader_pipeline_desc_t d = blank(pipeline_variant_e::GBUFFER);
-            d.fragment = pipeline_fragment_e::GBUFFER;
-            set_colors(d, res.gbuffer_target_formats);
-            d.blend = blend_mode_e::SOLID;
-            d.depth_attachment = 1;
-            d.depth_test = 1;
-            d.depth_write = 1;
-            d.depth_compare = VK_COMPARE_OP_GREATER_OR_EQUAL;
-            d.cull_mode = base_cull;
-            out.push_back(d);
-        }
-        return out;
+        const shader_module_info_t config = res.shader_types.empty() ? shader_module_info_t{} : res.shader_types[0];
+        d.has_fragment = 1;
+        d.color_count = static_cast<u32_t>(std::min<size_t>(res.target_formats.size(), PIPELINE_MAX_COLOR_TARGETS));
+        for (u32_t i = 0; i < d.color_count; i++) { d.color_formats[i] = static_cast<u32_t>(res.target_formats[i]); }
+        d.blend = config.blend_mode;
+        d.depth_attachment = config.depth_test || config.depth_write;
+        d.depth_test = config.depth_test;
+        d.depth_write = config.depth_write;
+        d.depth_compare = VK_COMPARE_OP_GREATER_OR_EQUAL;
+        d.cull_mode = config.depth_test ? VK_CULL_MODE_BACK_BIT : VK_CULL_MODE_NONE;
+        return {d};
     }
 
     void write_taushader(const std::string& output_path, const slang_compilation_res_t& res)
@@ -986,21 +838,16 @@ namespace tau::cooker::shader
         header.magic = TAU_SHADER_MAGIC;
         header.version = TAU_SHADER_VERSION;
         header.is_compute = res.is_compute;
-        header.has_material_data = !res.shader_types.empty();
+        header.has_parameters = !res.shader_types.empty();
         header.vert_spirv_size = static_cast<u32_t>(res.vert_spirv.size());
         header.frag_spirv_size = static_cast<u32_t>(res.frag_spirv.size());
         header.comp_spirv_size = static_cast<u32_t>(res.compute_spirv.size());
-        header.gbuffer_spirv_size = static_cast<u32_t>(res.gbuffer_spirv.size());
         header.target_format_count = static_cast<u32_t>(res.target_formats.size());
-        header.gbuffer_target_format_count = static_cast<u32_t>(res.gbuffer_target_formats.size());
-        header.descriptor_binding_count = static_cast<u32_t>(res.descriptor_bindings.size());
         header.pipeline_count = static_cast<u32_t>(pipelines.size());
         out.write(reinterpret_cast<const char*>(&header), sizeof(shader_header_t));
 
         out.write(reinterpret_cast<const char*>(res.target_formats.data()),
                   res.target_formats.size() * sizeof(VkFormat));
-        out.write(reinterpret_cast<const char*>(res.gbuffer_target_formats.data()),
-                  res.gbuffer_target_formats.size() * sizeof(VkFormat));
 
         if (!res.shader_types.empty())
         {
@@ -1009,12 +856,11 @@ namespace tau::cooker::shader
             shader_module_header_t mod_header;
             std::memset(&mod_header, 0, sizeof(mod_header));
             std::snprintf(mod_header.name, sizeof(mod_header.name), "%s", module.name.c_str());
-            mod_header.domain = module.domain;
+            mod_header.kind = module.kind;
             mod_header.blend_mode = module.blend_mode;
             mod_header.size = module.size;
             mod_header.depth_write = module.depth_write;
             mod_header.depth_test = module.depth_test;
-            mod_header.casts_shadow = module.casts_shadow;
             mod_header.member_count = static_cast<u32_t>(module.members.size());
             out.write(reinterpret_cast<const char*>(&mod_header), sizeof(shader_module_header_t));
 
@@ -1036,12 +882,8 @@ namespace tau::cooker::shader
 
                 out.write(reinterpret_cast<const char*>(&member_header), sizeof(shader_member_header_t));
             }
-        }
-
-        if (!res.descriptor_bindings.empty())
-        {
-            out.write(reinterpret_cast<const char*>(res.descriptor_bindings.data()),
-                      res.descriptor_bindings.size() * sizeof(shader_descriptor_binding_t));
+            out.write(reinterpret_cast<const char*>(module.defaults.data()),
+                      static_cast<std::streamsize>(module.defaults.size()));
         }
 
         out.write(reinterpret_cast<const char*>(pipelines.data()), pipelines.size() * sizeof(shader_pipeline_desc_t));
@@ -1054,11 +896,6 @@ namespace tau::cooker::shader
         if (!res.frag_spirv.empty())
         {
             out.write(reinterpret_cast<const char*>(res.frag_spirv.data()), res.frag_spirv.size() * 4);
-        }
-
-        if (!res.gbuffer_spirv.empty())
-        {
-            out.write(reinterpret_cast<const char*>(res.gbuffer_spirv.data()), res.gbuffer_spirv.size() * 4);
         }
 
         if (!res.compute_spirv.empty())
