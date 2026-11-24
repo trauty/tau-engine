@@ -2,6 +2,7 @@
 
 #include "tau/log.h"
 #include "tau/rhi/context.h"
+#include "tau/rhi/device.h"
 #include "tau/rhi/renderer_constants.h"
 
 #include <algorithm>
@@ -59,6 +60,7 @@ namespace tau::renderer
 
             VmaAllocationInfo info;
             VK_CHECK(vmaCreateBuffer(ctx.allocator, &buf_info, &alloc_info, &slot.buffer, &slot.allocation, &info));
+            device::name_allocation(slot.allocation, "readback");
             slot.mapped = static_cast<u8_t*>(info.pMappedData);
             slot.capacity = capacity;
         }

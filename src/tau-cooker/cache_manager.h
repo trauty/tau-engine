@@ -29,20 +29,10 @@ namespace tau::cooker
     inline constexpr bool COOK_SHADER_DEBUG = false;
 #endif
 
-    // gpu_structs.h sizes in cook_identity(): a size change recooks
+    // gpu_structs.h sizes in the shader key: a size change recooks shaders
     inline u64_t g_layout_stamp = 0;
 
     inline void set_layout_stamp(u64_t stamp) { g_layout_stamp = stamp; }
-
-    inline std::string cook_identity()
-    {
-        return std::to_string(COOKER_VERSION) + "." + std::to_string(TAU_SHADER_VERSION) + "." +
-               std::to_string(TAU_MATERIAL_VERSION) + "." + std::to_string(TAU_MESH_VERSION) + "." +
-               std::to_string(TAU_SKELETON_VERSION) + "." + std::to_string(TAU_CLIP_VERSION) + "." +
-               std::to_string(TAU_SCENE_VERSION) + "." + std::to_string(g_layout_stamp) +
-               (COOK_SHADER_DEBUG ? ".debug" : "") + ".slang-" + SLANG_TAG_VERSION + ".meshopt-" +
-               std::to_string(MESHOPTIMIZER_VERSION);
-    }
 
     inline u64_t hash_file(const std::filesystem::path& path)
     {
@@ -80,17 +70,19 @@ namespace tau::cooker
 
         // uses the deps the previous cook recorded, else `deps`
         // a cook that finds more than predicted passes the real list to update_cache
+        // identity: what the type's output depends on besides its files and settings (cooker_t::identity)
         bool needs_cooking(const std::string& out_path, const std::vector<std::filesystem::path>& deps,
-                           const std::string& settings = {});
+                           const std::string& identity, const std::string& settings = {});
         void forget(const std::string& out_path);
 
         // a source that cooked to nothing on purpose, e.g. an import only .slang
         // recorded so it is not recompiled every run
-        bool is_known_non_output(const std::string& source_path) const;
-        void mark_non_output(const std::string& source_path, const std::vector<std::filesystem::path>& deps);
+        bool is_known_non_output(const std::string& source_path, const std::string& identity) const;
+        void mark_non_output(const std::string& source_path, const std::vector<std::filesystem::path>& deps,
+                             const std::string& identity);
         void update_cache(const std::string& out_path, const std::vector<std::filesystem::path>& deps,
-                          const std::string& source_path = {}, const std::string& settings = {},
-                          const std::vector<std::filesystem::path>& outputs = {});
+                          const std::string& identity, const std::string& source_path = {},
+                          const std::string& settings = {}, const std::vector<std::filesystem::path>& outputs = {});
         // files the cook of out_path wrote besides it
         std::vector<std::string> outputs_of(const std::string& out_path) const;
 
@@ -104,6 +96,6 @@ namespace tau::cooker
 
       private:
         static std::string combined_dep_hash(const std::vector<std::filesystem::path>& deps,
-                                             const std::string& settings);
+                                             const std::string& identity, const std::string& settings);
     };
 } // namespace tau::cooker

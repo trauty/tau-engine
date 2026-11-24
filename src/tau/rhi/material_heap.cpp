@@ -56,6 +56,7 @@ namespace tau::renderer::material_heap
             {
                 return false;
             }
+            device::name_allocation(allocation, "material heap");
             mapped = static_cast<u8*>(out.pMappedData);
             const VkBufferDeviceAddressInfo addr = {.sType = VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO,
                                                     .buffer = buffer};

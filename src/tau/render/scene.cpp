@@ -627,7 +627,7 @@ namespace tau::renderer::scene
                 render_scene_t::renderer_t& r = s.renderers[i];
                 if (r.copy.buffer == VK_NULL_HANDLE) { continue; }
                 const skinned_mesh_t& sm = view.get<skinned_mesh_t>(e);
-                const bool changed = sm.pose_version != r.copy.version;
+                const bool changed = sm.pose_version != r.copy.version || sm.morph_weights != r.copy.weights;
                 if (!changed && !r.copy.settle) { continue; }
                 const mesh_t* mesh = assets::get(view.get<mesh_renderer_t>(e).mesh);
                 if (!mesh) { continue; }

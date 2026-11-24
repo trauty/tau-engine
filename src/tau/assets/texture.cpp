@@ -110,6 +110,7 @@ namespace tau
             ktxTexture_Destroy(ktxTexture(k_tex));
             return std::nullopt;
         }
+        renderer::device::name_allocation(tex.allocation, "textures");
 
         VkImageViewCreateInfo view_info = {
             .sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,

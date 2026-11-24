@@ -24,9 +24,9 @@ namespace tau::cooker
     }
 
     std::string asset_cache_t::combined_dep_hash(const std::vector<std::filesystem::path>& deps,
-                                                 const std::string& settings)
+                                                 const std::string& identity, const std::string& settings)
     {
-        std::string combined_hash = cook_identity();
+        std::string combined_hash = std::to_string(COOKER_VERSION) + "." + identity;
         if (!settings.empty())
         {
             combined_hash += "_s" + std::to_string(XXH3_64bits(settings.data(), settings.size()));
@@ -36,7 +36,7 @@ namespace tau::cooker
     }
 
     bool asset_cache_t::needs_cooking(const std::string& out_path, const std::vector<std::filesystem::path>& deps,
-                                      const std::string& settings)
+                                      const std::string& identity, const std::string& settings)
     {
         if (!std::filesystem::exists(out_path)) { return true; }
         if (!data.contains(out_path)) { return true; }
@@ -56,7 +56,7 @@ namespace tau::cooker
             for (const nlohmann::json& dep : entry["deps"]) { effective.emplace_back(dep.get<std::string>()); }
         }
 
-        return entry.value("hash", std::string{}) != combined_dep_hash(effective, settings);
+        return entry.value("hash", std::string{}) != combined_dep_hash(effective, identity, settings);
     }
 
     std::vector<std::string> asset_cache_t::outputs_of(const std::string& out_path) const
@@ -72,8 +72,8 @@ namespace tau::cooker
     }
 
     void asset_cache_t::update_cache(const std::string& out_path, const std::vector<std::filesystem::path>& deps,
-                                     const std::string& source_path, const std::string& settings,
-                                     const std::vector<std::filesystem::path>& outputs)
+                                     const std::string& identity, const std::string& source_path,
+                                     const std::string& settings, const std::vector<std::filesystem::path>& outputs)
     {
         if (outputs.empty())
         {
@@ -89,7 +89,7 @@ namespace tau::cooker
         nlohmann::json dep_list = nlohmann::json::array();
         for (const std::filesystem::path& dep : deps) { dep_list.push_back(dep.generic_string()); }
 
-        data[out_path]["hash"] = combined_dep_hash(deps, settings);
+        data[out_path]["hash"] = combined_dep_hash(deps, identity, settings);
         data[out_path]["deps"] = std::move(dep_list);
         if (!source_path.empty()) { data[out_path]["source"] = source_path; }
     }
@@ -149,7 +149,7 @@ namespace tau::cooker
 
     void asset_cache_t::forget(const std::string& out_path) { data.erase(out_path); }
 
-    bool asset_cache_t::is_known_non_output(const std::string& source_path) const
+    bool asset_cache_t::is_known_non_output(const std::string& source_path, const std::string& identity) const
     {
         const auto it = data.find(source_path);
         if (it == data.end() || !it->is_object()) { return false; }
@@ -165,12 +165,13 @@ namespace tau::cooker
             deps.emplace_back(source_path);
         }
 
-        return it->value("hash", std::string{}) == combined_dep_hash(deps, {});
+        return it->value("hash", std::string{}) == combined_dep_hash(deps, identity, {});
     }
 
-    void asset_cache_t::mark_non_output(const std::string& source_path, const std::vector<std::filesystem::path>& deps)
+    void asset_cache_t::mark_non_output(const std::string& source_path, const std::vector<std::filesystem::path>& deps,
+                                        const std::string& identity)
     {
-        update_cache(source_path, deps);
+        update_cache(source_path, deps, identity);
         data[source_path]["non_output"] = true;
     }
 } // namespace tau::cooker

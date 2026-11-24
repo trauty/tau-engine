@@ -45,6 +45,16 @@ namespace tau::engine
         event_callback_t user_event_cb;
         ui_callback_t user_ui_cb;
         post_render_callback_t user_post_render_cb;
+
+        // init's failure path once threads and SDL may run: the job threads must be joined
+        bool init_failed(SDL_Window* window)
+        {
+            if (window) { SDL_DestroyWindow(window); }
+            tau::jobs::shutdown();
+            SDL_Quit();
+            tau::log::shutdown();
+            return false;
+        }
     } // namespace
 
     bool init(const engine_config_t& config)
@@ -88,14 +98,18 @@ namespace tau::engine
         }
 
         // headless: no display, events still run the loop
-        SDL_Init(config.headless ? SDL_INIT_EVENTS : SDL_INIT_VIDEO);
+        if (!SDL_Init(config.headless ? SDL_INIT_EVENTS : SDL_INIT_VIDEO))
+        {
+            TAU_LOG_FATAL("ENGINE", "SDL could not start: {}", SDL_GetError());
+            return init_failed(nullptr);
+        }
 
         tau::input::detail::init();
 
         if (volkInitialize() != VK_SUCCESS)
         {
             TAU_LOG_FATAL("ENGINE", "volk initialization failed");
-            return false;
+            return init_failed(nullptr);
         }
 
         SDL_Window* window = nullptr;
@@ -104,10 +118,20 @@ namespace tau::engine
         {
             const SDL_WindowFlags window_flags = (SDL_WindowFlags)(SDL_WINDOW_VULKAN | SDL_WINDOW_RESIZABLE);
             window = SDL_CreateWindow(game_name.c_str(), config.window_width, config.window_height, window_flags);
+            if (!window)
+            {
+                TAU_LOG_FATAL("ENGINE", "Could not create the window: {}", SDL_GetError());
+                return init_failed(nullptr);
+            }
             SDL_SetWindowPosition(window, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED);
 
             u32 sdl_ext_count = 0;
             const char* const* sdl_extensions = SDL_Vulkan_GetInstanceExtensions(&sdl_ext_count);
+            if (!sdl_extensions)
+            {
+                TAU_LOG_FATAL("ENGINE", "No Vulkan surface extensions for the window: {}", SDL_GetError());
+                return init_failed(window);
+            }
             extensions.assign(sdl_extensions, sdl_extensions + sdl_ext_count);
         }
         tau::window::set_window(window);
@@ -123,7 +147,7 @@ namespace tau::engine
         if (!tau::renderer::init_context(renderer_config, window))
         {
             TAU_LOG_FATAL("ENGINE", "Failed to initialize renderer, aborting...");
-            return false;
+            return init_failed(window);
         }
         tau::renderer::frame::init();
 

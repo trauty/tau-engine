@@ -21,6 +21,9 @@
 #include <utility>
 #include <vector>
 
+// libktx's Basis encoder initialises its tables on first use without a lock; called once before parallel cooks
+namespace basisu { void basisu_encoder_init(bool use_opencl, bool opencl_force_serialization); }
+
 namespace tau::cooker::texture
 {
     namespace
@@ -91,13 +94,13 @@ namespace tau::cooker::texture
             return true;
         }
 
-        bool encode(ktxTexture2* tex, const texture_import_t& settings, const std::string& owner)
+        bool encode(ktxTexture2* tex, const texture_import_t& settings, const std::string& owner, u32_t threads)
         {
             if (settings.compression == texture_compression_e::NONE) { return deflate(tex, owner); }
 
             ktxBasisParams params = {};
             params.structSize = sizeof(params);
-            params.threadCount = std::max(1u, std::thread::hardware_concurrency());
+            params.threadCount = threads > 0 ? threads : std::max(1u, std::thread::hardware_concurrency());
             params.normalMap = settings.kind == texture_kind_e::NORMAL ? KTX_TRUE : KTX_FALSE;
 
             switch (settings.compression)
@@ -150,6 +153,8 @@ namespace tau::cooker::texture
         }
     } // namespace
 
+    void init_encoder() { basisu::basisu_encoder_init(false, false); }
+
     nlohmann::json prepare_meta(const std::string& input_path, const nlohmann::json& project_defaults)
     {
         nlohmann::json meta = asset_sources::read_meta(input_path);
@@ -184,7 +189,8 @@ namespace tau::cooker::texture
         return meta;
     }
 
-    bool cook_texture(const std::string& input_path, const std::string& output_path, const texture_import_t& settings)
+    bool cook_texture(const std::string& input_path, const std::string& output_path, const texture_import_t& settings,
+                      u32_t threads)
     {
         std::ifstream file(input_path, std::ios::binary);
         const std::vector<u8_t> bytes((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
@@ -195,11 +201,11 @@ namespace tau::cooker::texture
         }
 
         const std::string extension = to_lower(std::filesystem::path(input_path).extension().string());
-        return cook_texture_bytes(bytes, extension, output_path, settings, input_path);
+        return cook_texture_bytes(bytes, extension, output_path, settings, input_path, threads);
     }
 
     bool cook_texture_bytes(std::span<const u8_t> bytes, const std::string& extension, const std::string& output_path,
-                            const texture_import_t& settings, const std::string& owner)
+                            const texture_import_t& settings, const std::string& owner, u32_t threads)
     {
         const std::string& input_path = owner;
         TAU_LOG_INFO("TEXTURE_COOKER", "Cooking texture: {} -> {}", input_path, output_path);
@@ -264,7 +270,7 @@ namespace tau::cooker::texture
         add_kv(tex, "tau_tex_type", kind_key(settings.kind));
         add_kv(tex, "tau_tex_channels", std::to_string(channels));
 
-        const bool ok = encode(tex, settings, input_path) && save(tex, output_path, input_path);
+        const bool ok = encode(tex, settings, input_path, threads) && save(tex, output_path, input_path);
         ktxTexture_Destroy(ktxTexture(tex));
         return ok;
     }

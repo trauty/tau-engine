@@ -52,6 +52,20 @@ namespace tau::renderer::device
     TAU_ENGINE_API u32_t validation_errors();
     // bytes in live VMA allocations, every heap
     TAU_ENGINE_API u64_t memory_usage();
+
+    // the allocation's row in memory_table(): a group, not one object's name (VMA copies it)
+    TAU_ENGINE_API void name_allocation(VmaAllocation allocation, const char* group);
+
+    struct memory_row_t
+    {
+        std::string group;
+        // buffer, image or memory (raw, a graph heap)
+        const char* kind = "memory";
+        u32_t count = 0;
+        u64_t bytes = 0;
+    };
+    // live allocations by group, largest first; walks VMA's detailed map, for reports only
+    TAU_ENGINE_API std::vector<memory_row_t> memory_table();
     TAU_ENGINE_API const gpu_identity_t& identity();
 
     // no-ops without VK_EXT_debug_utils

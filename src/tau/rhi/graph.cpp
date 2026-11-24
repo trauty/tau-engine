@@ -367,6 +367,7 @@ namespace tau::renderer::graph
                 h.allocation = VK_NULL_HANDLE;
                 return false;
             }
+            device::name_allocation(h.allocation, "graph transient heap");
             h.size = size;
             h.type_bits = type_bits;
             return true;
@@ -702,6 +703,7 @@ namespace tau::renderer::graph
                 p->info = info;
                 const VmaAllocationCreateInfo alloc = {.usage = VMA_MEMORY_USAGE_GPU_ONLY};
                 VK_CHECK(vmaCreateImage(ctx.allocator, &info, &alloc, &p->image, &p->allocation, nullptr));
+                device::name_allocation(p->allocation, img.name);
                 p->view = create_view(p->image, info, img.name);
                 if (info.usage & VK_IMAGE_USAGE_SAMPLED_BIT) { p->sampled = bindless::add_sampled(p->view); }
                 if (info.usage & VK_IMAGE_USAGE_STORAGE_BIT) { p->storage = bindless::add_storage(p->view); }
@@ -731,6 +733,7 @@ namespace tau::renderer::graph
                 const VkBufferCreateInfo info = buffer_info(buf.desc.size, buf.usage);
                 const VmaAllocationCreateInfo alloc = {.usage = VMA_MEMORY_USAGE_GPU_ONLY};
                 VK_CHECK(vmaCreateBuffer(ctx.allocator, &info, &alloc, &p->buffer, &p->allocation, nullptr));
+                device::name_allocation(p->allocation, buf.name);
                 p->address = address_of(p->buffer);
                 device::name(p->buffer, VK_OBJECT_TYPE_BUFFER, buf.name);
                 p->sync = {};

@@ -215,6 +215,28 @@ namespace tau::runner
             }
         }
 
+        void print_memory_table()
+        {
+            const std::vector<renderer::device::memory_row_t> rows = renderer::device::memory_table();
+            u64_t total = 0;
+            u32_t count = 0;
+            for (const renderer::device::memory_row_t& row : rows)
+            {
+                total += row.bytes;
+                count += row.count;
+            }
+            constexpr f64 MB = 1024.0 * 1024.0;
+            std::printf("memory table (%ux%u render): %.1f MB in %u allocations\n",
+                        renderer::frame::render_extent().width, renderer::frame::render_extent().height,
+                        static_cast<f64>(total) / MB, count);
+            for (const renderer::device::memory_row_t& row : rows)
+            {
+                std::printf("%9.1f MB %5u x %-6s %s\n", static_cast<f64>(row.bytes) / MB, row.count, row.kind,
+                            row.group.c_str());
+            }
+            std::fflush(stdout);
+        }
+
         void finish()
         {
             if (opts.timings) { print_timings(); }
@@ -261,6 +283,7 @@ namespace tau::runner
                 if (idle_frames < SETTLE_FRAMES) { return; }
 
                 phase = phase_e::RUNNING;
+                if (opts.memory_table) { print_memory_table(); }
                 stress::start(engine::get_active_world(), opts.stress);
                 run_start_ns = SDL_GetTicksNS();
                 renderer::gpu_timers::enable(opts.timings);
@@ -388,6 +411,7 @@ namespace tau::runner
                 }
             }
             else if (key == "--timings") { out.timings = true; }
+            else if (key == "--memory-table") { out.memory_table = true; }
             else if (key == "--headless") { out.headless = true; }
             else if (key == "--validation") { out.validation = true; }
             else if (key == "--renderdoc") { out.renderdoc = true; }
@@ -411,8 +435,8 @@ namespace tau::runner
                 good = false;
             }
 
-            const bool is_switch =
-                key == "--timings" || key == "--headless" || key == "--validation" || key == "--renderdoc";
+            const bool is_switch = key == "--timings" || key == "--memory-table" || key == "--headless" ||
+                                   key == "--validation" || key == "--renderdoc";
             if (!good || (eq == std::string_view::npos) != is_switch)
             {
                 TAU_LOG_ERROR("RUNNER", "Bad argument: {}", arg);

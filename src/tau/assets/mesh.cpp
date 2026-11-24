@@ -199,6 +199,7 @@ namespace tau
             return std::nullopt;
         }
         renderer::device::name(asset.buffer, VK_OBJECT_TYPE_BUFFER, path.c_str());
+        renderer::device::name_allocation(asset.allocation, "mesh buffers");
 
         renderer::transfer::upload_buffer(staging, asset.buffer, total_size);
 

@@ -3,11 +3,14 @@
 #include "tau/log.h"
 #include "tau/rhi/context.h"
 
+#include "json/json.hpp"
 #include <SDL3/SDL_vulkan.h>
 #include <algorithm>
 #include <atomic>
 #include <cstring>
+#include <map>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace tau::renderer::device
@@ -538,6 +541,66 @@ namespace tau::renderer::device
     }
 
     u32_t validation_errors() { return error_count.load(std::memory_order_relaxed); }
+
+    void name_allocation(VmaAllocation allocation, const char* group)
+    {
+        if (allocation != VK_NULL_HANDLE) { vmaSetAllocationName(ctx.allocator, allocation, group); }
+    }
+
+    namespace
+    {
+        const char* allocation_kind(const std::string& type)
+        {
+            if (type == "BUFFER") { return "buffer"; }
+            if (type.starts_with("IMAGE")) { return "image"; }
+            return "memory";
+        }
+
+        // allocations are the objects with a Type other than FREE and a Usage, wherever VMA nests them
+        void collect_allocations(const nlohmann::json& node,
+                                 std::map<std::pair<std::string, std::string>, memory_row_t>& rows)
+        {
+            if (node.is_array())
+            {
+                for (const nlohmann::json& child : node) { collect_allocations(child, rows); }
+                return;
+            }
+            if (!node.is_object()) { return; }
+
+            const auto type = node.find("Type");
+            if (type != node.end() && type->is_string() && *type != "FREE" && node.contains("Usage") &&
+                node.contains("Size"))
+            {
+                const std::string group = node.value("Name", std::string("(unnamed)"));
+                const char* kind = allocation_kind(type->get<std::string>());
+                memory_row_t& row = rows[{group, kind}];
+                row.group = group;
+                row.kind = kind;
+                row.count++;
+                row.bytes += node["Size"].get<u64_t>();
+                return;
+            }
+            for (const auto& [key, child] : node.items()) { collect_allocations(child, rows); }
+        }
+    } // namespace
+
+    std::vector<memory_row_t> memory_table()
+    {
+        char* text = nullptr;
+        vmaBuildStatsString(ctx.allocator, &text, VK_TRUE);
+        const nlohmann::json stats = nlohmann::json::parse(text ? text : "{}", nullptr, false);
+        vmaFreeStatsString(ctx.allocator, text);
+
+        std::map<std::pair<std::string, std::string>, memory_row_t> rows;
+        collect_allocations(stats, rows);
+
+        std::vector<memory_row_t> out;
+        out.reserve(rows.size());
+        for (auto& [key, row] : rows) { out.push_back(std::move(row)); }
+        std::sort(out.begin(), out.end(),
+                  [](const memory_row_t& a, const memory_row_t& b) { return a.bytes > b.bytes; });
+        return out;
+    }
 
     u64_t memory_usage()
     {

@@ -334,6 +334,7 @@ namespace tau::renderer::frame
             VmaAllocationInfo vma_alloc_info;
             VK_CHECK(vmaCreateBuffer(ctx.allocator, &buf_info, &alloc_info, &buffer, &alloc, &vma_alloc_info));
             device::name(buffer, VK_OBJECT_TYPE_BUFFER, name);
+            device::name_allocation(alloc, name);
             mapped_mem = vma_alloc_info.pMappedData;
         };
 

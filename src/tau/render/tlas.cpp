@@ -94,6 +94,7 @@ namespace tau::renderer::tlas
                 TAU_LOG_FATAL("TLAS", "Out of device memory for a {} byte TLAS", sizes.accelerationStructureSize);
                 abort();
             }
+            device::name_allocation(t.allocation, "tlas");
             device::name(t.buffer, VK_OBJECT_TYPE_BUFFER, "TLAS");
             const VkAccelerationStructureCreateInfoKHR as_info = {
                 .sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_CREATE_INFO_KHR,
@@ -115,6 +116,7 @@ namespace tau::renderer::tlas
             };
             VK_CHECK(vmaCreateBuffer(ctx.allocator, &scratch_info, &alloc, &t.scratch, &t.scratch_allocation, nullptr));
             device::name(t.scratch, VK_OBJECT_TYPE_BUFFER, "TLAS scratch");
+            device::name_allocation(t.scratch_allocation, "tlas scratch");
             t.scratch_address = (get_buffer_address(t.scratch) + scratch_alignment() - 1) & ~(scratch_alignment() - 1);
             t.capacity = capacity;
             t.built = false;

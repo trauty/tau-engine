@@ -532,15 +532,14 @@ namespace tau::snapshot
         }
         complete = complete && s.r.ok;
 
-        // backwards, each in front of the first child: appending walks the sibling list
-        for (std::size_t i = entities.size(); i-- > 0;)
+        for (std::size_t i = 0; i < entities.size(); i++)
         {
             const ecs::entity_t parent = entity_at(s, parents[i]);
             if (parent == ecs::NULL_ENTITY || !reg.all_of<transform_t>(entities[i]) || !reg.all_of<transform_t>(parent))
             {
                 continue;
             }
-            transform_system::set_parent(reg, entities[i], parent, reg.get<transform_t>(parent).get_first_child());
+            transform_system::set_parent(reg, entities[i], parent);
         }
 
         if (!complete) { TAU_LOG_ERROR("SNAPSHOT", "Snapshot restored incompletely"); }

@@ -1,6 +1,7 @@
 #include "frame_upload.h"
 
 #include "tau/rhi/context.h"
+#include "tau/rhi/device.h"
 #include "tau/rhi/renderer_constants.h"
 
 #include <algorithm>
@@ -53,6 +54,7 @@ namespace tau::renderer
             block_t block;
             VmaAllocationInfo info;
             VK_CHECK(vmaCreateBuffer(ctx.allocator, &buf_info, &alloc_info, &block.buffer, &block.allocation, &info));
+            device::name_allocation(block.allocation, "frame upload");
             block.mapped = static_cast<u8_t*>(info.pMappedData);
             block.address = get_buffer_address(block.buffer);
             block.capacity = capacity;

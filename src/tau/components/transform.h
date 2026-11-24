@@ -23,6 +23,7 @@ namespace tau
 
         ecs::entity_t get_parent() const { return parent; }
         ecs::entity_t get_first_child() const { return first_child; }
+        ecs::entity_t get_last_child() const { return last_child; }
         ecs::entity_t get_next_sibling() const { return next_sibling; }
         ecs::entity_t get_prev_sibling() const { return prev_sibling; }
 
@@ -36,6 +37,8 @@ namespace tau
 
         ecs::entity_t parent = ecs::NULL_ENTITY;
         ecs::entity_t first_child = ecs::NULL_ENTITY;
+        // appends in O(1)
+        ecs::entity_t last_child = ecs::NULL_ENTITY;
         ecs::entity_t next_sibling = ecs::NULL_ENTITY;
         ecs::entity_t prev_sibling = ecs::NULL_ENTITY;
 

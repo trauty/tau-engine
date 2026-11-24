@@ -137,6 +137,7 @@ namespace tau::renderer::transfer
         };
         VmaAllocationInfo mapped;
         VK_CHECK(vmaCreateBuffer(ctx.allocator, &ring_info, &ring_alloc, &g_ring.buffer, &g_ring.allocation, &mapped));
+        device::name_allocation(g_ring.allocation, "staging ring");
         g_ring.data = static_cast<u8_t*>(mapped.pMappedData);
         g_ring.regions.clear();
         device::name(g_ring.buffer, VK_OBJECT_TYPE_BUFFER, "Staging ring");
@@ -184,6 +185,7 @@ namespace tau::renderer::transfer
             {
                 return {};
             }
+            device::name_allocation(allocation, "staging (large)");
             own.data = static_cast<u8_t*>(mapped.pMappedData);
             own.size = size;
             own.own_allocation = allocation;

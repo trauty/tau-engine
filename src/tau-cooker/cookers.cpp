@@ -1,5 +1,6 @@
 #include "cookers.h"
 
+#include "tau-cooker/cache_manager.h"
 #include "tau-cooker/material_cooker.h"
 #include "tau-cooker/model_cooker.h"
 #include "tau-cooker/scene_cooker.h"
@@ -8,6 +9,7 @@
 #include "tau/asset_sources.h"
 #include "tau/assets/data.h"
 #include "tau/assets/import_settings.h"
+#include "tau/assets/model_format.h"
 #include "tau/assets/texture.h"
 #include "tau/vfs.h"
 
@@ -86,7 +88,7 @@ namespace tau::cooker
 
         cook_result_t texture_asset(const cook_env_t& env, const std::string& in, const std::string& out)
         {
-            return {texture::cook_texture(in, out, settings_of<texture_t, texture_import_t>(env, in)),
+            return {texture::cook_texture(in, out, settings_of<texture_t, texture_import_t>(env, in), env.threads),
                     true,
                     {fs::path(in)},
                     {}};
@@ -121,6 +123,31 @@ namespace tau::cooker
                                                 {});
         }
 
+        std::string shader_identity()
+        {
+            return "shader" + std::to_string(TAU_SHADER_VERSION) + "." + std::to_string(g_layout_stamp) +
+                   (COOK_SHADER_DEBUG ? ".debug" : "") + ".slang-" + SLANG_TAG_VERSION;
+        }
+
+        std::string texture_identity() { return "texture" + std::to_string(texture::COOK_VERSION); }
+
+        // meshes, skeletons, clips, materials, the prefab and embedded textures
+        std::string model_identity()
+        {
+            return "model" + std::to_string(TAU_MODEL_VERSION) + ".mesh" + std::to_string(TAU_MESH_VERSION) + ".skel" +
+                   std::to_string(TAU_SKELETON_VERSION) + ".clip" + std::to_string(TAU_CLIP_VERSION) + ".mat" +
+                   std::to_string(TAU_MATERIAL_VERSION) + ".scene" + std::to_string(TAU_SCENE_VERSION) + ".meshopt-" +
+                   std::to_string(MESHOPTIMIZER_VERSION) + "." + texture_identity();
+        }
+
+        std::string material_identity() { return "material" + std::to_string(TAU_MATERIAL_VERSION); }
+
+        // model prefabs are expanded from the model source
+        std::string scene_identity() { return "scene" + std::to_string(TAU_SCENE_VERSION) + "." + model_identity(); }
+
+        // prefabs and data assets write the scene value format
+        std::string values_identity() { return "values" + std::to_string(TAU_SCENE_VERSION); }
+
         struct entry_t
         {
             std::string_view key;
@@ -128,13 +155,19 @@ namespace tau::cooker
         };
 
         constexpr entry_t COOKERS[] = {
-            {"shader",   {&shader_asset}                                                   },
-            {"model",    {&model_asset, &model_prepare, &model_list, &model_other_settings}},
-            {"material", {&simple<&material::cook_material>}                               },
-            {"scene",    {&scene_asset}                                                    },
-            {"prefab",   {&simple<&scene::cook_prefab>}                                    },
-            {"data",     {&simple<&cook_data>}                                             },
-            {"texture",  {&texture_asset, &texture_prepare}                                },
+            {"shader",   {.cook = &shader_asset, .identity = &shader_identity}                                     },
+            {"model",
+             {.cook = &model_asset,
+              .prepare = &model_prepare,
+              .list = &model_list,
+              .other_settings = &model_other_settings,
+              .identity = &model_identity}                                                                         },
+            {"material", {.cook = &simple<&material::cook_material>, .identity = &material_identity}               },
+            {"scene",    {.cook = &scene_asset, .identity = &scene_identity}                                       },
+            {"prefab",   {.cook = &simple<&scene::cook_prefab>, .identity = &values_identity}                      },
+            {"data",     {.cook = &simple<&cook_data>, .identity = &values_identity}                               },
+            {"texture",
+             {.cook = &texture_asset, .prepare = &texture_prepare, .identity = &texture_identity, .parallel = true}},
         };
     } // namespace
 

@@ -86,6 +86,7 @@ namespace tau::transform_system
             {
                 transform_t& parent_transform = reg.get<transform_t>(transform.parent);
                 if (parent_transform.first_child == entity) { parent_transform.first_child = transform.next_sibling; }
+                if (parent_transform.last_child == entity) { parent_transform.last_child = transform.prev_sibling; }
             }
             else if (roots_t* roots = reg.ctx().find<roots_t>())
             {
@@ -115,7 +116,9 @@ namespace tau::transform_system
             roots_t* roots = parent == ecs::NULL_ENTITY ? reg.ctx().find<roots_t>() : nullptr;
             if (parent == ecs::NULL_ENTITY && !roots) { return; }
 
-            ecs::entity_t& first = roots ? roots->first : reg.get<transform_t>(parent).first_child;
+            transform_t* parent_transform = roots ? nullptr : &reg.get<transform_t>(parent);
+            ecs::entity_t& first = roots ? roots->first : parent_transform->first_child;
+            ecs::entity_t& last = roots ? roots->last : parent_transform->last_child;
 
             transform_t* before_transform = before != ecs::NULL_ENTITY && before != entity && reg.valid(before)
                                                 ? reg.try_get<transform_t>(before)
@@ -141,15 +144,6 @@ namespace tau::transform_system
                 return;
             }
 
-            ecs::entity_t last = roots ? roots->last : first;
-            if (!roots && last != ecs::NULL_ENTITY)
-            {
-                while (reg.get<transform_t>(last).next_sibling != ecs::NULL_ENTITY)
-                {
-                    last = reg.get<transform_t>(last).next_sibling;
-                }
-            }
-
             transform.prev_sibling = last;
             transform.next_sibling = ecs::NULL_ENTITY;
             if (last != ecs::NULL_ENTITY) { reg.get<transform_t>(last).next_sibling = entity; }
@@ -157,7 +151,7 @@ namespace tau::transform_system
             {
                 first = entity;
             }
-            if (roots) { roots->last = entity; }
+            last = entity;
         }
 
         static void set_parent(ecs::registry_t& reg, ecs::entity_t child, ecs::entity_t parent, ecs::entity_t before)
@@ -184,6 +178,7 @@ namespace tau::transform_system
             transform_t& transform = reg.get<transform_t>(entity);
             transform.parent = ecs::NULL_ENTITY;
             transform.first_child = ecs::NULL_ENTITY;
+            transform.last_child = ecs::NULL_ENTITY;
             transform.next_sibling = ecs::NULL_ENTITY;
             transform.prev_sibling = ecs::NULL_ENTITY;
             transform.row = NO_ROW;
@@ -214,6 +209,7 @@ namespace tau::transform_system
                 child = next;
             }
             transform.first_child = ecs::NULL_ENTITY;
+            transform.last_child = ecs::NULL_ENTITY;
 
             table_t* table = reg.ctx().find<table_t>();
             if (table && transform.row < table->entity.size()) { clear_row(*table, transform.row); }
@@ -241,6 +237,23 @@ namespace tau::transform_system
         {
             if (transform_t* transform = reg.try_get<transform_t>(entity)) { transform->has_shown = false; }
         }
+
+#ifndef NDEBUG
+        // the sibling chain against first / last and the back links
+        template <typename storage_t>
+        static void check_children(const storage_t& transforms, ecs::entity_t entity, const transform_t& transform)
+        {
+            ecs::entity_t prev = ecs::NULL_ENTITY;
+            for (ecs::entity_t child = transform.first_child; child != ecs::NULL_ENTITY;
+                 child = transforms.get(child).next_sibling)
+            {
+                const transform_t& t = transforms.get(child);
+                if (t.parent != entity || t.prev_sibling != prev) { TAU_LOG_ERROR("TRANSFORM", "Child links broken"); }
+                prev = child;
+            }
+            if (prev != transform.last_child) { TAU_LOG_ERROR("TRANSFORM", "last_child out of date"); }
+        }
+#endif
 
         // new hierarchy order; rows that existed keep their matrices, new ones are built in the compare pass
         static void rebuild_order(ecs::registry_t& reg, table_t& table)
@@ -295,12 +308,10 @@ namespace tau::transform_system
                     }
                     transform.row = row;
 
-                    ecs::entity_t last = transform.first_child;
-                    while (last != ecs::NULL_ENTITY && transforms.get(last).next_sibling != ecs::NULL_ENTITY)
-                    {
-                        last = transforms.get(last).next_sibling;
-                    }
-                    for (ecs::entity_t child = last; child != ecs::NULL_ENTITY;
+#ifndef NDEBUG
+                    check_children(transforms, entity, transform);
+#endif
+                    for (ecs::entity_t child = transform.last_child; child != ecs::NULL_ENTITY;
                          child = transforms.get(child).prev_sibling)
                     {
                         table.stack.push_back(child);

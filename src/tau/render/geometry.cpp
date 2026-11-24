@@ -141,6 +141,7 @@ namespace tau::renderer::geometry
             {
                 return false;
             }
+            device::name_allocation(out.allocation, "blas");
             const VkAccelerationStructureCreateInfoKHR as_info = {
                 .sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_CREATE_INFO_KHR,
                 .buffer = out.buffer,
@@ -364,6 +365,7 @@ namespace tau::renderer::geometry
                 const VmaAllocationCreateInfo alloc = {.usage = VMA_MEMORY_USAGE_AUTO};
                 VK_CHECK(vmaCreateBuffer(ctx.allocator, &info, &alloc, &g.scratch, &g.scratch_allocation, nullptr));
                 device::name(g.scratch, VK_OBJECT_TYPE_BUFFER, "BLAS scratch");
+                device::name_allocation(g.scratch_allocation, "blas scratch");
                 g.scratch_address = get_buffer_address(g.scratch);
             }
             const VkDeviceAddress base = align_up(g.scratch_address, g.scratch_alignment);

@@ -62,6 +62,7 @@ namespace tau::renderer::table
             const VmaAllocationCreateInfo alloc = {.usage = VMA_MEMORY_USAGE_AUTO};
             VK_CHECK(vmaCreateBuffer(ctx.allocator, &info, &alloc, &c.buffer, &c.allocation, nullptr));
             device::name(c.buffer, VK_OBJECT_TYPE_BUFFER, c.name.c_str());
+            device::name_allocation(c.allocation, ("table: " + c.name).c_str());
             c.address = get_buffer_address(c.buffer);
             (void)t;
         }

@@ -18,6 +18,8 @@ namespace tau::cooker
         std::vector<std::string> include_dirs;
         // the project's import_defaults, empty for the engine's own assets
         nlohmann::json import_defaults = nlohmann::json::object();
+        // cores one cook may use, 0: all (a parallel batch gives each one)
+        u32_t threads = 0;
     };
 
     struct cook_result_t
@@ -39,12 +41,18 @@ namespace tau::cooker
     // settings of other types a cook reads, for the cache key
     using other_settings_fn_t = std::string (*)(const cook_env_t& env);
 
+    // what a type's output depends on besides its files and settings (format versions, libraries), for the cache key
+    using identity_fn_t = std::string (*)();
+
     struct cooker_t
     {
         cook_fn_t cook = nullptr;
         prepare_fn_t prepare = nullptr;
         list_fn_t list = nullptr;
         other_settings_fn_t other_settings = nullptr;
+        identity_fn_t identity = nullptr;
+        // cooks of this type read and write nothing another cook does: run side by side
+        bool parallel = false;
     };
 
     cooker_t cooker_for(std::string_view type_key);

@@ -6,6 +6,7 @@
 #include "tau/rhi/vulkan.h"
 
 #include <span>
+#include <vector>
 
 namespace tau { struct mesh_t; }
 
@@ -28,6 +29,8 @@ namespace tau::renderer::skinning
         VkBuffer source = VK_NULL_HANDLE;
         // the pose it was last deformed to; settle: deform once more so the previous positions catch up
         u64_t version = ~0ull;
+        // the component's weights it was deformed with: written directly (inspector, game code) they differ
+        std::vector<f32> weights;
         bool settle = false;
         bool written = false;
     };

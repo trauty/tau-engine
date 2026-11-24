@@ -1,6 +1,7 @@
 #include "tau-cooker/cache_manager.h"
 #include "tau-cooker/cookers.h"
 #include "tau-cooker/shader_cooker.h"
+#include "tau-cooker/texture_cooker.h"
 #include "tau/asset.h"
 #include "tau/asset_sources.h"
 #include "tau/asset_types.h"
@@ -11,11 +12,13 @@
 #include "tau/vfs.h"
 
 #include <algorithm>
+#include <atomic>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
 #include <optional>
 #include <string>
+#include <thread>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -291,12 +294,84 @@ namespace
         return metas;
     }
 
+    struct cook_job_t
+    {
+        std::string path;
+        std::string out;
+        std::string settings;
+        std::string identity;
+        const tau::asset_type_t* type = nullptr;
+        tau::cooker::cooker_t cooker;
+        tau::cooker::cook_result_t result;
+    };
+
+    // a cook's result into the run and the cache, on the main thread
+    void record(cook_run_t& run, tau::cooker::asset_cache_t& cache, cook_job_t& job)
+    {
+        tau::cooker::cook_result_t& result = job.result;
+        if (!job.type->guid_in_source)
+        {
+            const fs::path meta_dep = tau::asset_sources::meta_path(job.path);
+            if (std::find(result.deps.begin(), result.deps.end(), meta_dep) == result.deps.end())
+            {
+                result.deps.push_back(meta_dep);
+            }
+        }
+
+        for (const fs::path& extra : result.outputs) { run.expected_outputs.insert(extra.generic_string()); }
+
+        if (!result.ok)
+        {
+            run.any_failed = true;
+            run.expected_outputs.insert(job.out);
+            return;
+        }
+
+        if (!result.produced_output)
+        {
+            cache.mark_non_output(job.path, result.deps, job.identity);
+            run.live_cache_keys.insert(job.path);
+            return;
+        }
+
+        run.expected_outputs.insert(job.out);
+        cache.update_cache(job.out, result.deps, job.identity, job.path, job.settings, result.outputs);
+        run.cooked_sources.push_back(job.path);
+    }
+
+    // independent cooks side by side, each with one core for its own encoder
+    void cook_parallel(const cook_run_t& run, std::vector<cook_job_t>& jobs)
+    {
+        if (jobs.empty()) { return; }
+
+        tau::cooker::texture::init_encoder();
+        tau::cooker::cook_env_t env = run.env;
+        const u32_t cores = std::max(1u, std::thread::hardware_concurrency());
+        const u32_t workers = std::min<u32_t>(cores, static_cast<u32_t>(jobs.size()));
+        env.threads = std::max(1u, cores / workers);
+
+        std::atomic<std::size_t> next{0};
+        auto work = [&]()
+        {
+            for (std::size_t i = next++; i < jobs.size(); i = next++)
+            {
+                jobs[i].result = jobs[i].cooker.cook(env, jobs[i].path, jobs[i].out);
+            }
+        };
+
+        std::vector<std::thread> threads;
+        for (u32_t t = 1; t < workers; t++) { threads.emplace_back(work); }
+        work();
+        for (std::thread& thread : threads) { thread.join(); }
+    }
+
     // pass two: cook, every reference resolves to a guid now
     void cook_all(cook_run_t& run, tau::cooker::asset_cache_t& cache)
     {
         fs::create_directories(run.output_dir + "/shaders");
 
         const std::unordered_map<std::string, nlohmann::json> prepared = prepare_all(run);
+        std::vector<cook_job_t> parallel;
 
         for (const source_t& source : run.sources)
         {
@@ -307,9 +382,10 @@ namespace
 
             const tau::cooker::cooker_t cooker = tau::cooker::cooker_for(type->key);
             if (cooker.cook == nullptr) { continue; }
+            const std::string identity = cooker.identity ? cooker.identity() : std::string{};
 
             // last cook produced nothing and nothing it reads changed
-            if (cache.is_known_non_output(path))
+            if (cache.is_known_non_output(path, identity))
             {
                 run.live_cache_keys.insert(path);
                 continue;
@@ -327,7 +403,7 @@ namespace
                 tau::import_settings::fingerprint(type->id, run.env.import_defaults, meta, path) +
                 (cooker.other_settings ? cooker.other_settings(run.env) : std::string{});
 
-            if (!cache.needs_cooking(out, {fs::path(path)}, settings))
+            if (!cache.needs_cooking(out, {fs::path(path)}, identity, settings))
             {
                 // entries from before sources were recorded get them here, so dependents are found without a recook
                 cache.remember_source(out, path);
@@ -336,37 +412,18 @@ namespace
                 continue;
             }
 
-            tau::cooker::cook_result_t result = cooker.cook(run.env, path, out);
-
-            if (!type->guid_in_source)
+            cook_job_t job{path, out, settings, identity, type, cooker, {}};
+            if (cooker.parallel)
             {
-                const fs::path meta_dep = tau::asset_sources::meta_path(path);
-                if (std::find(result.deps.begin(), result.deps.end(), meta_dep) == result.deps.end())
-                {
-                    result.deps.push_back(meta_dep);
-                }
-            }
-
-            for (const fs::path& extra : result.outputs) { run.expected_outputs.insert(extra.generic_string()); }
-
-            if (!result.ok)
-            {
-                run.any_failed = true;
-                run.expected_outputs.insert(out);
+                parallel.push_back(std::move(job));
                 continue;
             }
-
-            if (!result.produced_output)
-            {
-                cache.mark_non_output(path, result.deps);
-                run.live_cache_keys.insert(path);
-                continue;
-            }
-
-            run.expected_outputs.insert(out);
-            cache.update_cache(out, result.deps, path, settings, result.outputs);
-            run.cooked_sources.push_back(path);
+            job.result = cooker.cook(run.env, path, out);
+            record(run, cache, job);
         }
+
+        cook_parallel(run, parallel);
+        for (cook_job_t& job : parallel) { record(run, cache, job); }
     }
 
     // full runs only: a single file run's expected_outputs is partial, sweeping on it would delete the cooked tree

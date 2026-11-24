@@ -133,6 +133,7 @@ namespace tau::renderer::skinning
             return false;
         }
         device::name(out.buffer, VK_OBJECT_TYPE_BUFFER, "Deformed copy");
+        device::name_allocation(out.allocation, "skinned copies");
         out.address = get_buffer_address(out.buffer);
         out.vertex_count = mesh.vertex_count;
         out.mesh = mesh_guid;
@@ -215,6 +216,7 @@ namespace tau::renderer::skinning
         for (std::size_t k = 0; k < weights.size() && k < job.weights.size(); k++) { job.weights[k] = weights[k]; }
         job.first_slot = copy.first_slot;
         job.part_count = copy.part_count;
+        copy.weights.assign(weights.begin(), weights.end());
         copy.written = true;
 
         std::scoped_lock lock(g.mutex);

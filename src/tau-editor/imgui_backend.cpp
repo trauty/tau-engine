@@ -12,6 +12,7 @@
 #include "tau/rhi/bindless.h"
 #include "tau/rhi/context.h"
 #include "tau/rhi/deletion.h"
+#include "tau/rhi/device.h"
 #include "tau/rhi/material_heap.h"
 #include "tau/rhi/renderer_constants.h"
 #include "tau/rhi/swapchain.h"
@@ -130,6 +131,7 @@ namespace tau::editor::imgui
         };
         VmaAllocationInfo info;
         VK_CHECK(vmaCreateBuffer(renderer::ctx.allocator, &buf_info, &alloc_info, &buf, &alloc, &info));
+        renderer::device::name_allocation(alloc, "imgui");
         mapped = info.pMappedData;
         cur_size = size;
     }
@@ -618,6 +620,7 @@ namespace tau::editor::imgui
                 VmaAllocationInfo vma_alloc_info;
                 VK_CHECK(vmaCreateBuffer(renderer::ctx.allocator, &buf_info, &alloc_info, &ctx.vertex_buffer[cur_frame],
                                          &ctx.vertex_alloc[cur_frame], &vma_alloc_info));
+                renderer::device::name_allocation(ctx.vertex_alloc[cur_frame], "imgui");
                 ctx.vertex_mapped[cur_frame] = vma_alloc_info.pMappedData;
                 ctx.vertex_buffer_size[cur_frame] = vertex_size + 5000;
             }
@@ -641,6 +644,7 @@ namespace tau::editor::imgui
                 VmaAllocationInfo vma_alloc_info;
                 VK_CHECK(vmaCreateBuffer(renderer::ctx.allocator, &buf_info, &alloc_info, &ctx.index_buffer[cur_frame],
                                          &ctx.index_alloc[cur_frame], &vma_alloc_info));
+                renderer::device::name_allocation(ctx.index_alloc[cur_frame], "imgui");
                 ctx.index_mapped[cur_frame] = vma_alloc_info.pMappedData;
                 ctx.index_buffer_size[cur_frame] = index_size + 5000;
             }
@@ -788,6 +792,7 @@ namespace tau::editor::imgui
 
         VK_CHECK(vmaCreateBuffer(renderer::ctx.allocator, &staging_info, &alloc_info, &staging_buf, &staging_alloc,
                                  &staging_alloc_info));
+        renderer::device::name_allocation(staging_alloc, "imgui");
         std::memcpy(staging_alloc_info.pMappedData, pixels, static_cast<size_t>(image_size));
 
         VkImageCreateInfo image_info = {
@@ -807,6 +812,7 @@ namespace tau::editor::imgui
 
         VK_CHECK(vmaCreateImage(renderer::ctx.allocator, &image_info, &img_alloc_info, &ctx.font_image, &ctx.font_alloc,
                                 nullptr));
+        renderer::device::name_allocation(ctx.font_alloc, "imgui");
 
         VkImageViewCreateInfo view_info = {
             .sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,

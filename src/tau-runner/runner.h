@@ -31,6 +31,8 @@ namespace tau::runner
         bool has_view = false;
         renderer::frame::debug_view_e view = renderer::frame::DEFAULT_DEBUG_VIEW;
         bool timings = false;
+        // GPU allocations by group once the load settled
+        bool memory_table = false;
         // wall seconds after loading
         f64 quit_after = 0.0;
         // every clip player held at this time (seconds), negative: they play
