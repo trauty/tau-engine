@@ -4,6 +4,7 @@
 #include "tau/assets/mesh_format.h"
 #include "tau/defines.h"
 #include "tau/math.h"
+#include "tau/rhi/gpu_structs.h"
 #include "tau/rhi/vulkan.h"
 
 #include <optional>
@@ -28,14 +29,22 @@ namespace tau
         std::string material_name;
     };
 
-    // a submesh or a spatial chunk of one, with its own vertices; indices are part-local
+    // a submesh or a spatial chunk of one, with its own vertices and meshlets (part-local vertex refs)
     struct TAU_ENGINE_API mesh_part_t
     {
         u32_t submesh = 0;
         u32_t first_vertex = 0;
         u32_t vertex_count = 0;
         u32_t lod_count = 0;
+        // part-relative meshlet runs
         mesh_lod_t lods[MESH_MAX_LODS];
+        // the part's data in the mesh's meshlet arrays
+        u32_t first_meshlet = 0;
+        u32_t first_meshlet_vertex = 0;
+        u32_t first_meshlet_triangle_byte = 0;
+        u32_t first_primitive_meshlet = 0;
+        vec3 aabb_min;
+        vec3 aabb_max;
         vec3 local_center;
         f32 local_radius = 0.0f;
     };
@@ -45,7 +54,7 @@ namespace tau
         static constexpr std::string_view type_key = "mesh";
 
         u32_t vertex_count = 0;
-        u32_t index_count = 0;
+        u32_t meshlet_count = 0;
 
         // all submeshes
         vec3 local_center;
@@ -55,14 +64,17 @@ namespace tau
         std::vector<mesh_part_t> parts;
 
         // its own buffer, never moved (VMA suballocates): positions f32x3, normals f32x3, uv0 f32x2, tangents f32x4,
-        // u32 indices, each stream at the address below
+        // meshlets, meshlet vertices u32, meshlet triangles u8 x3, primitive meshlets u16, each at the address below
         VkBuffer buffer = VK_NULL_HANDLE;
         VmaAllocation allocation = VK_NULL_HANDLE;
         VkDeviceAddress positions = 0;
         VkDeviceAddress normals = 0;
         VkDeviceAddress uvs = 0;
         VkDeviceAddress tangents = 0;
-        VkDeviceAddress indices = 0;
+        VkDeviceAddress meshlets = 0;
+        VkDeviceAddress meshlet_vertices = 0;
+        VkDeviceAddress meshlet_triangles = 0;
+        VkDeviceAddress primitive_meshlets = 0;
         VkDeviceSize buffer_size = 0;
 
         // deformation, in the same buffer; 0 / empty without: per vertex joints u16 x4 + weights unorm16 x4
@@ -79,6 +91,17 @@ namespace tau
         // its parts' slots in the mesh part table, contiguous
         u32_t first_part_slot = ~0u;
     };
+
+    // the part table record of a part; vertex streams from the given bases (the mesh's or a deformed copy's), meshlets
+    // from the mesh
+    struct mesh_streams_t
+    {
+        VkDeviceAddress positions = 0;
+        VkDeviceAddress normals = 0;
+        VkDeviceAddress tangents = 0;
+    };
+    TAU_ENGINE_API gpu::MeshPart part_record(const mesh_t& mesh, const mesh_part_t& part,
+                                             const mesh_streams_t& streams);
 
     template <>
     struct TAU_ENGINE_API asset_loader_t<mesh_t>

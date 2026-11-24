@@ -25,6 +25,8 @@ namespace tau::cooker::mesh
         constexpr f32 LOD_RATIO = 0.5f;
         constexpr f32 LOD_MIN_GAIN = 0.85f;
         constexpr f32 LOD_TARGET_ERROR = 0.5f;
+        // meshoptimizer's suggestion for culling by normal cone
+        constexpr f32 MESHLET_CONE_WEIGHT = 0.25f;
 
         // the core streams come first, in file order
         enum core_e : u32_t
@@ -298,6 +300,21 @@ namespace tau::cooker::mesh
             return pieces;
         }
 
+        void box_of(const f32* positions, u32_t count, vec3& lo, vec3& hi)
+        {
+            lo = {FLT_MAX, FLT_MAX, FLT_MAX};
+            hi = {-FLT_MAX, -FLT_MAX, -FLT_MAX};
+            for (u32_t v = 0; v < count; v++)
+            {
+                for (u32_t c = 0; c < 3; c++)
+                {
+                    lo[c] = std::min(lo[c], positions[v * 3 + c]);
+                    hi[c] = std::max(hi[c], positions[v * 3 + c]);
+                }
+            }
+            if (count == 0) { lo = hi = {0.0f, 0.0f, 0.0f}; }
+        }
+
         void sphere_of(const f32* positions, u32_t count, vec3& center, f32& radius)
         {
             center = {};
@@ -394,13 +411,64 @@ namespace tau::cooker::mesh
             return boxes;
         }
 
-        // level 0 and the chain below it, appended to `out` (part-local indices)
-        u32_t build_lods(const geometry_t& g, std::vector<u32_t>& out, mesh_lod_t* lods)
+        // a part's meshlets: records, part-local vertex refs, triangle bytes, and level 0's meshlet per triangle
+        struct meshlets_t
         {
-            lods[0] = {static_cast<u32_t>(out.size()), static_cast<u32_t>(g.indices.size()), 0.0f};
-            out.insert(out.end(), g.indices.begin(), g.indices.end());
+            std::vector<mesh_meshlet_t> meshlets;
+            std::vector<u32_t> vertices;
+            std::vector<u8_t> triangles;
+            std::vector<u16_t> primitives;
+        };
 
+        // one level's triangles as meshlets appended to `out`
+        mesh_lod_t meshlets_of(const std::vector<u32_t>& indices, const f32* positions, u32_t vertex_count, f32 error,
+                               meshlets_t& out)
+        {
+            const std::size_t bound =
+                meshopt_buildMeshletsBound(indices.size(), MESHLET_MAX_VERTICES, MESHLET_MAX_TRIANGLES);
+            std::vector<meshopt_Meshlet> built(bound);
+            std::vector<u32_t> vertices(bound * MESHLET_MAX_VERTICES);
+            std::vector<u8_t> triangles(bound * MESHLET_MAX_TRIANGLES * 3);
+            const std::size_t n = meshopt_buildMeshlets(
+                built.data(), vertices.data(), triangles.data(), indices.data(), indices.size(), positions,
+                vertex_count, 12, MESHLET_MAX_VERTICES, MESHLET_MAX_TRIANGLES, MESHLET_CONE_WEIGHT);
+
+            const mesh_lod_t lod = {static_cast<u32_t>(out.meshlets.size()), static_cast<u32_t>(n),
+                                    static_cast<u32_t>(indices.size() / 3), error};
+            for (std::size_t i = 0; i < n; i++)
+            {
+                const meshopt_Meshlet& m = built[i];
+                u32_t* mv = vertices.data() + m.vertex_offset;
+                u8_t* mt = triangles.data() + m.triangle_offset;
+                meshopt_optimizeMeshlet(mv, mt, m.triangle_count, m.vertex_count);
+                const meshopt_Bounds b =
+                    meshopt_computeMeshletBounds(mv, mt, m.triangle_count, positions, vertex_count, 12);
+
+                mesh_meshlet_t& r = out.meshlets.emplace_back();
+                r.center = {b.center[0], b.center[1], b.center[2]};
+                r.radius = b.radius;
+                r.cone = u32_t(u8_t(b.cone_axis_s8[0])) | u32_t(u8_t(b.cone_axis_s8[1])) << 8 |
+                         u32_t(u8_t(b.cone_axis_s8[2])) << 16 | u32_t(u8_t(b.cone_cutoff_s8)) << 24;
+                r.vertex_offset = static_cast<u32_t>(out.vertices.size());
+                r.triangle_offset = static_cast<u32_t>(out.triangles.size());
+                r.counts = m.vertex_count | m.triangle_count << 8;
+                out.vertices.insert(out.vertices.end(), mv, mv + m.vertex_count);
+                out.triangles.insert(out.triangles.end(), mt, mt + m.triangle_count * 3);
+            }
+            return lod;
+        }
+
+        // level 0 and the chain below it, as meshlet runs in `out`
+        u32_t build_lods(const geometry_t& g, meshlets_t& out, mesh_lod_t* lods)
+        {
             const f32* pos = floats(g.streams[POSITION]);
+            lods[0] = meshlets_of(g.indices, pos, g.vertex_count, 0.0f, out);
+            // a ray hit's primitive (level 0 in meshlet order) to its meshlet
+            for (u32_t m = 0; m < lods[0].meshlet_count; m++)
+            {
+                out.primitives.insert(out.primitives.end(), out.meshlets[m].counts >> 8, static_cast<u16_t>(m));
+            }
+
             const f32* nrm = floats(g.streams[NORMAL]);
             const f32* uv = floats(g.streams[UV0]);
             std::vector<f32> attr(static_cast<std::size_t>(g.vertex_count) * 5);
@@ -431,8 +499,7 @@ namespace tau::cooker::mesh
                 error += e * scale;
                 dst.resize(n);
                 meshopt_optimizeVertexCache(dst.data(), dst.data(), n, g.vertex_count);
-                lods[level] = {static_cast<u32_t>(out.size()), static_cast<u32_t>(n), error};
-                out.insert(out.end(), dst.begin(), dst.end());
+                lods[level] = meshlets_of(dst, pos, g.vertex_count, error, out);
                 cur.swap(dst);
                 level++;
             }
@@ -478,7 +545,7 @@ namespace tau::cooker::mesh
         std::vector<mesh_submesh_record_t> records;
         std::vector<mesh_part_record_t> parts;
         std::vector<geometry_t> part_geometry;
-        std::vector<u32_t> indices;
+        meshlets_t meshlets;
         u32_t vertex_count = 0;
 
         for (const submesh_source_t& source : submeshes)
@@ -539,9 +606,27 @@ namespace tau::cooker::mesh
                 part.submesh = static_cast<u32_t>(records.size() - 1);
                 part.first_vertex = vertex_count;
                 part.vertex_count = piece.vertex_count;
-                part.lod_count = build_lods(piece, indices, part.lods);
+                part.first_meshlet = static_cast<u32_t>(meshlets.meshlets.size());
+                part.first_meshlet_vertex = static_cast<u32_t>(meshlets.vertices.size());
+                part.first_meshlet_triangle_byte = static_cast<u32_t>(meshlets.triangles.size());
+                part.first_primitive_meshlet = static_cast<u32_t>(meshlets.primitives.size());
+                meshlets_t own;
+                part.lod_count = build_lods(piece, own, part.lods);
+                if (own.meshlets.size() > 0xFFFF)
+                {
+                    TAU_LOG_ERROR("MESH_COOKER", "A part of {} meshlets: more than a u16 names", own.meshlets.size());
+                    return false;
+                }
+                meshlets.meshlets.insert(meshlets.meshlets.end(), own.meshlets.begin(), own.meshlets.end());
+                meshlets.vertices.insert(meshlets.vertices.end(), own.vertices.begin(), own.vertices.end());
+                meshlets.triangles.insert(meshlets.triangles.end(), own.triangles.begin(), own.triangles.end());
+                meshlets.primitives.insert(meshlets.primitives.end(), own.primitives.begin(), own.primitives.end());
+                // the next part's runs start 4-aligned (shaders read whole words)
+                meshlets.triangles.resize((meshlets.triangles.size() + 3) & ~std::size_t(3), 0);
+                meshlets.primitives.resize((meshlets.primitives.size() + 1) & ~std::size_t(1), 0);
                 const std::vector<f32> extent = deformed_extent(piece.streams, 0, piece.vertex_count, FIRST_MORPH);
                 sphere_of(extent.data(), static_cast<u32_t>(extent.size() / 3), part.local_center, part.local_radius);
+                box_of(extent.data(), static_cast<u32_t>(extent.size() / 3), part.aabb_min, part.aabb_max);
                 vertex_count += piece.vertex_count;
                 part_geometry.push_back(std::move(piece));
             }
@@ -565,7 +650,10 @@ namespace tau::cooker::mesh
 
         mesh_header_t header;
         header.vertex_count = vertex_count;
-        header.index_count = static_cast<u32_t>(indices.size());
+        header.meshlet_count = static_cast<u32_t>(meshlets.meshlets.size());
+        header.meshlet_vertex_count = static_cast<u32_t>(meshlets.vertices.size());
+        header.meshlet_triangle_bytes = static_cast<u32_t>(meshlets.triangles.size());
+        header.primitive_meshlet_count = static_cast<u32_t>(meshlets.primitives.size());
         header.submesh_count = static_cast<u32_t>(records.size());
         header.part_count = static_cast<u32_t>(parts.size());
         const std::vector<f32> extent = deformed_extent(all, 0, vertex_count, FIRST_MORPH);
@@ -590,7 +678,10 @@ namespace tau::cooker::mesh
         }
         for (const mesh_part_record_t& part : parts) { out.write(part); }
         for (u32_t s = 0; s < CORE_COUNT; s++) { out.put(all[s].data.data(), all[s].data.size()); }
-        out.array(indices);
+        out.put(meshlets.meshlets.data(), meshlets.meshlets.size() * sizeof(mesh_meshlet_t));
+        out.put(meshlets.vertices.data(), meshlets.vertices.size() * sizeof(u32_t));
+        out.put(meshlets.triangles.data(), meshlets.triangles.size());
+        out.put(meshlets.primitives.data(), meshlets.primitives.size() * sizeof(u16_t));
 
         u32_t stream_count = 0;
         const auto write_stream = [&](mesh_stream_e kind, u32_t element_size, u32_t count, const std::string& name,

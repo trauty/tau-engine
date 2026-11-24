@@ -790,6 +790,7 @@ namespace tau::cooker::shader
 
                 kernel_t& k = add(named, cls, kernel_kind_e::RASTER);
                 shader_kernel_header_t& h = k.header;
+                h.mesh = vertex->stage == SLANG_STAGE_MESH ? 1u : 0u;
                 h.blend = state.blend;
                 h.depth_test = state.depth_test;
                 h.depth_write = state.depth_write;
@@ -947,9 +948,12 @@ namespace tau::cooker::shader
 
         const entry_t* only_vertex = nullptr;
         u32_t vertex_count = 0;
+        // the geometry stage of a raster pipeline: a vertex or a mesh entry
+        const auto is_geometry = [](const entry_t& e)
+        { return e.stage == SLANG_STAGE_VERTEX || e.stage == SLANG_STAGE_MESH; };
         for (const entry_t& e : entries)
         {
-            if (e.stage != SLANG_STAGE_VERTEX) { continue; }
+            if (!is_geometry(e)) { continue; }
             only_vertex = &e;
             vertex_count++;
         }
@@ -971,14 +975,14 @@ namespace tau::cooker::shader
                     vertex = nullptr;
                     for (const entry_t& v : entries)
                     {
-                        if (v.stage == SLANG_STAGE_VERTEX && v.name == e.raster.vertex) { vertex = &v; }
+                        if (is_geometry(v) && v.name == e.raster.vertex) { vertex = &v; }
                     }
                 }
                 if (!vertex)
                 {
                     TAU_LOG_ERROR("SHADER_COOKER",
-                                  "'{}': fragment entry '{}' needs a vertex entry: name it in [Raster(...)], or keep "
-                                  "exactly one in the file",
+                                  "'{}': fragment entry '{}' needs a vertex or mesh entry: name it in [Raster(...)], "
+                                  "or keep exactly one in the file",
                                   file_path, e.name, e.raster.vertex);
                     return res;
                 }
@@ -986,17 +990,18 @@ namespace tau::cooker::shader
                 if (!b.raster(vertex, &e)) { return res; }
                 break;
             }
-            case SLANG_STAGE_VERTEX: break;
+            case SLANG_STAGE_VERTEX:
+            case SLANG_STAGE_MESH: break;
             default:
                 TAU_LOG_ERROR("SHADER_COOKER", "'{}': entry '{}' has a stage the engine does not build", file_path,
                               e.name);
                 return res;
             }
         }
-        // a vertex entry with its own [Raster] and no fragment entry naming it: depth only
+        // a vertex / mesh entry with its own [Raster] and no fragment entry naming it: depth only
         for (const entry_t& e : entries)
         {
-            if (e.stage != SLANG_STAGE_VERTEX || !e.raster.present) { continue; }
+            if (!is_geometry(e) || !e.raster.present) { continue; }
             if (std::find(paired.begin(), paired.end(), &e) != paired.end()) { continue; }
             if (!b.raster(&e, nullptr)) { return res; }
         }

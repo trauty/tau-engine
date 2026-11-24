@@ -242,6 +242,7 @@ namespace tau
                          ? static_cast<material_domain_e>(header->domain)
                          : material_domain_e::OPAQUE;
         mat.alpha_cutoff = header->alpha_cutoff;
+        mat.double_sided = header->double_sided != 0;
 
         for (u32_t i = 0; i < header->texture_count; i++)
         {

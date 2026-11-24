@@ -76,8 +76,9 @@ namespace tau::gpu
     {
         float4x4 model;
         float4 color;
-        uint64_t vertices;
-        uint64_t indices;
+        uint64_t vertices; // lines: OverlayLine per segment
+        uint part;         // mesh: the part slot, drawn from its level-0 meshlets
+        uint _pad;
         uint mode; // 0 mesh, 1 lines
         float line_width;
         float2 viewport_size;
@@ -90,26 +91,45 @@ namespace tau::gpu
         float4 color;
     };
 
-    // one level of a part's chain, indices part-local; level 0 is what rays see
+    // one level of a part's chain: a run of its meshlets; level 0 is what rays see
     struct MeshLod
     {
-        uint first_index;
-        uint index_count;
+        uint first_meshlet;
+        uint meshlet_count;
+        uint triangle_count;
         float error; // simplification error in mesh units
-        uint _pad;
+    };
+
+    // up to 64 vertices and 124 triangles (mesh_format.h mesh_meshlet_t)
+    struct Meshlet
+    {
+        float3 center; // bounding sphere, part space
+        float radius;
+        uint cone;            // s8 axis xyz, s8 cutoff
+        uint vertex_offset;   // into the part's meshlet vertices
+        uint triangle_offset; // bytes into the part's meshlet triangles (/ 3: its first triangle)
+        uint counts;          // vertex count | triangle count << 8
     };
 
     // a mesh part (a submesh or a chunk of one), indexed by part slot; addresses into its mesh's buffer
     struct MeshPart
     {
-        uint64_t positions; // f32 x3 per vertex
-        uint64_t normals;   // f32 x3
-        uint64_t uvs;       // f32 x2
-        uint64_t tangents;  // f32 x4, zero: none
-        uint64_t indices;   // u32, part-local
+        uint64_t positions;          // f32 x3 per vertex
+        uint64_t normals;            // f32 x3
+        uint64_t uvs;                // f32 x2
+        uint64_t tangents;           // f32 x4, zero: none
+        uint64_t meshlets;           // Meshlet, every level's run in lods
+        uint64_t meshlet_vertices;   // u32 part-local vertex
+        uint64_t meshlet_triangles;  // u8 x3 per triangle
+        uint64_t primitive_meshlets; // u16 per level-0 triangle (BLAS primitive): its meshlet
         uint vertex_count;
         uint lod_count;
         MeshLod lods[8];
+        float3 aabb_min;
+        float _pad0;
+        float3 aabb_max;
+        float _pad1;
+        float2 _pad2;
         float4 bounds; // xyz local centre, w radius
     };
 
@@ -165,6 +185,14 @@ namespace tau::gpu
         uint view;     // TAU_DEBUG_VIEW_RAY_*
     };
 
+    // blas_input.slang's parameters: one part's level-0 meshlets expanded into a BLAS's u32 index input, in meshlet
+    // order
+    struct BlasInputParams
+    {
+        uint64_t part;    // its MeshPart record
+        uint64_t indices; // 3 x u32 per level-0 triangle
+    };
+
     // skin.slang's parameters for one deformed copy, by address in PushConstants.object_buffer; one thread per vertex
     struct SkinParams
     {
@@ -188,7 +216,9 @@ namespace tau::gpu
     X(OverlayItem, 112)                                                                                                \
     X(OverlayLine, 48)                                                                                                 \
     X(MeshLod, 16)                                                                                                     \
-    X(MeshPart, 192)                                                                                                   \
+    X(Meshlet, 32)                                                                                                     \
+    X(BlasInputParams, 16)                                                                                             \
+    X(MeshPart, 256)                                                                                                   \
     X(Instance, 160)                                                                                                   \
     X(Light, 64)                                                                                                       \
     X(LightShape, 16)                                                                                                  \

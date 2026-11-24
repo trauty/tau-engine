@@ -125,6 +125,7 @@ namespace tau::cooker::material
             .property_count = encoded_property_count,
             .domain = static_cast<u32_t>(domain_from_key(mat_json.value("domain", std::string("opaque")))),
             .alpha_cutoff = mat_json.value("alpha_cutoff", 0.5f),
+            .double_sided = mat_json.value("double_sided", false) ? 1u : 0u,
         };
 
         out.write(reinterpret_cast<const char*>(&header), sizeof(material_header_t));

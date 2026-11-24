@@ -4,7 +4,7 @@
 namespace tau
 {
     constexpr u32_t TAU_SHADER_MAGIC = 0x44485354; // "TSHD"
-    constexpr u32_t TAU_SHADER_VERSION = 9;
+    constexpr u32_t TAU_SHADER_VERSION = 10;
 
     // what a cooked shader is, from the attribute on its parameter struct
     enum class shader_kind_e : u32_t
@@ -40,10 +40,10 @@ namespace tau
     constexpr u32_t PIPELINE_MAX_COLOR_TARGETS = 8;
     constexpr u32_t SHADER_NAME_MAX = 64;
 
-    // one pipeline: a compute entry, or a vertex entry with an optional fragment entry
+    // one pipeline: a compute entry, or a vertex or mesh entry with an optional fragment entry
     struct shader_kernel_header_t
     {
-        // the compute or fragment entry (the vertex entry for a depth-only pipeline); the pipeline's name
+        // the compute or fragment entry (the vertex / mesh entry for a depth-only pipeline); the pipeline's name
         char entry[SHADER_NAME_MAX];
         // the material class a generic entry was specialised for, empty: none
         char class_name[SHADER_NAME_MAX];
@@ -52,6 +52,8 @@ namespace tau
         char frag_name[SHADER_NAME_MAX];
         char comp_name[SHADER_NAME_MAX];
         kernel_kind_e kind;
+        // raster: the geometry stage (vert_name, vert_words) is a mesh shader
+        u32_t mesh;
         u32_t color_count;
         u32_t color_formats[PIPELINE_MAX_COLOR_TARGETS];
         blend_mode_e blend; // the same for every colour target

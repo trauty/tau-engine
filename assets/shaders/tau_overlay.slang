@@ -1,6 +1,6 @@
 module tau_overlay;
 
-__exported import tau_globals;
+__exported import tau_meshlet;
 
 public struct OverlayVertexOut
 {
@@ -10,21 +10,11 @@ public struct OverlayVertexOut
 
 static const float NEAR_W = 1e-4;
 
+// lines: 6 vertices per segment, an instance per item (base_instance: its index)
 public OverlayVertexOut overlayVertex(uint vertex_id, uint instance_id, uint base_instance)
 {
     OverlayItem item = getBufferAs<OverlayItem>(pc.object_buffer)[instance_id + base_instance];
     OverlayVertexOut out;
-
-    if (item.mode == 0)
-    {
-        // a mesh part: its positions (f32 x3) and its part-local indices
-        uint index = getBufferAs<uint>(item.indices)[vertex_id];
-        Buffer<float> positions = getBufferAs<float>(item.vertices);
-        float3 position = float3(positions[index * 3], positions[index * 3 + 1], positions[index * 3 + 2]);
-        out.position = mul(globals.view_proj, mul(item.model, float4(position, 1.0f)));
-        out.color = item.color;
-        return out;
-    }
 
     // 6 vertices per segment, a quad around it in screen space
     OverlayLine line = getBufferAs<OverlayLine>(item.vertices)[vertex_id / 6];
@@ -57,5 +47,33 @@ public OverlayVertexOut overlayVertex(uint vertex_id, uint instance_id, uint bas
     float4 clip = at_b ? clip_b : clip_a;
     clip.xy += offset * side * clip.w;
     out.position = clip;
+    return out;
+}
+
+// meshes: a workgroup per level-0 meshlet of the item's part (pc.custom_data: the item's index)
+public struct OverlayMeshlet
+{
+    public OverlayItem item;
+    public MeshPart part;
+    public Meshlet meshlet;
+};
+
+public OverlayMeshlet overlayMeshlet(uint group)
+{
+    OverlayMeshlet o;
+    o.item = getBufferAs<OverlayItem>(pc.object_buffer)[pc.custom_data];
+    o.part = getBufferAs<MeshPart>(globals.mesh_parts)[o.item.part];
+    o.meshlet = part_meshlet(o.part, 0, group);
+    return o;
+}
+
+public OverlayVertexOut overlayMeshletVertex(OverlayMeshlet o, uint local)
+{
+    const uint v = meshlet_vertex(o.part, o.meshlet, local);
+    float* positions = (float*)o.part.positions;
+    const float3 position = float3(positions[v * 3], positions[v * 3 + 1], positions[v * 3 + 2]);
+    OverlayVertexOut out;
+    out.position = mul(globals.view_proj, mul(o.item.model, float4(position, 1.0f)));
+    out.color = o.item.color;
     return out;
 }

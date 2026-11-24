@@ -695,6 +695,7 @@ namespace tau::cooker::model
                                                                                   : material_domain_e::OPAQUE;
             if (domain != material_domain_e::OPAQUE) { out["domain"] = domain_key(domain); }
             if (domain == material_domain_e::MASKED) { out["alpha_cutoff"] = m.alpha_cutoff; }
+            if (m.double_sided) { out["double_sided"] = true; }
             return out;
         }
     } // namespace

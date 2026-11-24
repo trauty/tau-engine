@@ -133,21 +133,8 @@ namespace tau::renderer::skinning
         std::vector<gpu::MeshPart> records(mesh.parts.size());
         for (std::size_t i = 0; i < mesh.parts.size(); i++)
         {
-            const mesh_part_t& part = mesh.parts[i];
-            gpu::MeshPart& r = records[i];
-            const VkDeviceAddress first = part.first_vertex;
-            r.positions = out.address + first * 12;
-            r.normals = out.address + vertices * 24 + first * 12;
-            r.uvs = mesh.uvs + first * 8;
-            r.tangents = out.address + out.tangents_at + first * 16;
-            r.indices = mesh.indices;
-            r.vertex_count = part.vertex_count;
-            r.lod_count = part.lod_count;
-            for (u32_t l = 0; l < MESH_MAX_LODS; l++)
-            {
-                r.lods[l] = {part.lods[l].first_index, part.lods[l].index_count, part.lods[l].error, 0};
-            }
-            r.bounds = {part.local_center, part.local_radius};
+            records[i] = part_record(mesh, mesh.parts[i],
+                                     {out.address, out.address + vertices * 24, out.address + out.tangents_at});
         }
         out.first_slot = geometry::add_parts(records, true);
         out.part_count = static_cast<u32_t>(records.size());

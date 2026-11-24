@@ -36,6 +36,11 @@
 #define TAU_DEBUG_VIEW_RAY_EMISSION 7u
 #define TAU_DEBUG_VIEW_RAY_SHADING_NORMAL 8u
 
+// meshlets (mesh_format.h): a triangle is named meshlet << TAU_MESHLET_TRIANGLE_BITS | triangle
+#define TAU_MESHLET_MAX_VERTICES 64u
+#define TAU_MESHLET_MAX_TRIANGLES 124u
+#define TAU_MESHLET_TRIANGLE_BITS 7u
+
 // TLAS instance masks
 #define TAU_RAY_MASK_OPAQUE 0x01u
 #define TAU_RAY_MASK_TRANSPARENT 0x02u
@@ -64,6 +69,7 @@
 #define TAU_MATERIAL_DOMAIN_MASKED 1u
 #define TAU_MATERIAL_DOMAIN_TRANSPARENT 2u
 #define TAU_MATERIAL_DOMAIN_DECAL 3u
+#define TAU_MATERIAL_DOUBLE_SIDED 4u
 
 // MaterialRow.material_class: an index in the project's class list, NONE: not in it (a plain surface)
 #define TAU_MATERIAL_CLASS_MAX 16u

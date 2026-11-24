@@ -74,6 +74,7 @@ namespace tau::editor::material_edit
                 {"authored",     mat->authored_properties       },
                 {"domain",       static_cast<u32_t>(mat->domain)},
                 {"alpha_cutoff", mat->alpha_cutoff              },
+                {"double_sided", mat->double_sided              },
             };
             return nlohmann::json::to_cbor(state);
         }
@@ -121,6 +122,7 @@ namespace tau::editor::material_edit
             }
 
             mat->authored_properties = state["authored"].get<std::vector<u32_t>>();
+            mat->double_sided = state.value("double_sided", false);
             mat->set_domain(static_cast<material_domain_e>(state.value("domain", 0u)),
                             state.value("alpha_cutoff", 0.5f));
             return true;
@@ -222,6 +224,7 @@ namespace tau::editor::material_edit
                 {
                     domain_changed |= ImGui::SliderFloat("Alpha Cutoff", &mat->alpha_cutoff, 0.0f, 1.0f);
                 }
+                domain_changed |= ImGui::Checkbox("Double Sided", &mat->double_sided);
             }
 
             if (!shader || mat->data.empty())
@@ -511,6 +514,7 @@ namespace tau::editor::material_edit
             out["domain"] = domain_key(mat->domain);
         }
         if (mat->domain == material_domain_e::MASKED) { out["alpha_cutoff"] = tidy(mat->alpha_cutoff); }
+        if (mat->double_sided) { out["double_sided"] = true; }
         if (!properties.empty()) { out["properties"] = std::move(properties); }
         if (!textures.empty()) { out["textures"] = std::move(textures); }
         if (!texture_guids.empty()) { out["texture_guids"] = std::move(texture_guids); }

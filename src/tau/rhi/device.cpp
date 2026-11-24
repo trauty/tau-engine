@@ -18,9 +18,10 @@ namespace tau::renderer::device
     namespace
     {
         constexpr const char* VALIDATION_LAYER = "VK_LAYER_KHRONOS_validation";
-        constexpr const char* RT_EXTENSIONS[] = {VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME,
-                                                 VK_KHR_RAY_QUERY_EXTENSION_NAME,
-                                                 VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME};
+        // the minimum spec: ray queries and mesh shaders
+        constexpr const char* RT_EXTENSIONS[] = {
+            VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME, VK_KHR_RAY_QUERY_EXTENSION_NAME,
+            VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME, VK_EXT_MESH_SHADER_EXTENSION_NAME};
 
         std::atomic<u32_t> error_count = 0;
 
@@ -82,6 +83,7 @@ namespace tau::renderer::device
             VkPhysicalDeviceAccelerationStructureFeaturesKHR as = {
                 VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_FEATURES_KHR};
             VkPhysicalDeviceRayQueryFeaturesKHR rq = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_QUERY_FEATURES_KHR};
+            VkPhysicalDeviceMeshShaderFeaturesEXT ms = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MESH_SHADER_FEATURES_EXT};
             VkPhysicalDeviceRayTracingPositionFetchFeaturesKHR pf = {
                 VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_TRACING_POSITION_FETCH_FEATURES_KHR};
             VkPhysicalDevicePipelineExecutablePropertiesFeaturesKHR pe = {
@@ -100,7 +102,8 @@ namespace tau::renderer::device
                 {
                     *tail = &as;
                     as.pNext = &rq;
-                    tail = &rq.pNext;
+                    rq.pNext = &ms;
+                    tail = &ms.pNext;
                     *tail = nullptr;
                 }
                 if (position_fetch)
@@ -127,7 +130,6 @@ namespace tau::renderer::device
     X(shaderStorageImageExtendedFormats)                                                                               \
     X(fragmentStoresAndAtomics)                                                                                        \
     X(depthClamp)                                                                                                      \
-    X(geometryShader)                                                                                                  \
     X(imageCubeArray)                                                                                                  \
     X(dualSrcBlend)                                                                                                    \
     X(shaderInt16)
@@ -172,6 +174,7 @@ namespace tau::renderer::device
 #undef TAU_SET
             f.as.accelerationStructure = VK_TRUE;
             f.rq.rayQuery = VK_TRUE;
+            f.ms.meshShader = VK_TRUE;
             f.pf.rayTracingPositionFetch = position_fetch ? VK_TRUE : VK_FALSE;
             f.pe.pipelineExecutableInfo = pipeline_properties ? VK_TRUE : VK_FALSE;
             f.chain(true, position_fetch, pipeline_properties);
@@ -198,6 +201,7 @@ namespace tau::renderer::device
 #undef TAU_CHECK
             if (!have.as.accelerationStructure) { out.push_back("accelerationStructure"); }
             if (!have.rq.rayQuery) { out.push_back("rayQuery"); }
+            if (!have.ms.meshShader) { out.push_back("meshShader"); }
         }
 
         struct candidate_t

@@ -7,6 +7,9 @@
 #include "tau/rhi/context.h"
 #include "tau/rhi/deletion.h"
 #include "tau/rhi/device.h"
+#include "tau/rhi/frame_upload.h"
+#include "tau/rhi/pipelines.h"
+#include "tau/rhi/shader_shared.h"
 
 #include <algorithm>
 #include <atomic>
@@ -23,6 +26,10 @@ namespace tau::renderer::geometry
         constexpr u64_t BUILD_BUDGET_TRIANGLES = 4'000'000;
         // a dynamic BLAS is rebuilt after this many refits: refits drift towards loose boxes
         constexpr u32_t REFITS_BEFORE_REBUILD = 64;
+        constexpr const char* BLAS_INPUT_PATH = "engine://assets/shaders/blas_input.slang";
+        constexpr u32_t EXPAND_GROUP_SIZE = 128;
+        // frames without a static build before the index input shrinks to what refits need
+        constexpr u32_t INPUT_IDLE_FRAMES = 60;
 
         enum class blas_state_e : u8_t
         {
@@ -77,6 +84,16 @@ namespace tau::renderer::geometry
             std::vector<queued_t> refit_requests;
             u32_t refits_this_frame = 0;
             frame_queries_t queries[MAX_FRAMES_IN_FLIGHT];
+            // this frame's index inputs, expanded from the meshlets before the builds; grown when needed
+            pipelines::pipeline_h expand_pipeline;
+            VkBuffer input = VK_NULL_HANDLE;
+            VmaAllocation input_allocation = VK_NULL_HANDLE;
+            VkDeviceSize input_size = 0;
+            VkDeviceAddress input_address = 0;
+            u32_t input_idle_frames = 0;
+            // per build: its expansion parameters and meshlet count
+            std::vector<VkDeviceAddress> expand_params;
+            std::vector<u32_t> expand_groups;
             VkBuffer scratch = VK_NULL_HANDLE;
             VmaAllocation scratch_allocation = VK_NULL_HANDLE;
             VkDeviceSize scratch_size = 0;
@@ -212,7 +229,10 @@ namespace tau::renderer::geometry
             q.built.clear();
         }
 
-        VkAccelerationStructureGeometryKHR triangles_of(const gpu::MeshPart& part)
+        u32_t blas_triangles(const gpu::MeshPart& part) { return part.lods[0].triangle_count; }
+
+        // positions as they are, indices expanded from level 0's meshlets
+        VkAccelerationStructureGeometryKHR triangles_of(const gpu::MeshPart& part, VkDeviceAddress indices)
         {
             return {
                 .sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_KHR,
@@ -225,10 +245,9 @@ namespace tau::renderer::geometry
                                      .vertexStride = 12,
                                      .maxVertex = part.vertex_count > 0 ? part.vertex_count - 1 : 0,
                                      .indexType = VK_INDEX_TYPE_UINT32,
-                                     .indexData = {.deviceAddress =
-                                                       part.indices + VkDeviceAddress(part.lods[0].first_index) * 4},
+                                     .indexData = {.deviceAddress = indices},
                                  }},
-                // masked materials need alpha(): Part 4
+                // masked instances are FORCE_NO_OPAQUE in the TLAS
                 .flags = VK_GEOMETRY_OPAQUE_BIT_KHR,
             };
         }
@@ -281,6 +300,10 @@ namespace tau::renderer::geometry
                                   [](const queued_t& e) { return !g.blas[e.slot].dynamic; });
             const std::size_t built = taken.size();
             const std::size_t n = built + refits.size();
+            g.expand_params.resize(n);
+            g.expand_groups.resize(n);
+            std::vector<VkDeviceSize> input_offsets(n);
+            VkDeviceSize input_total = 0;
             g.build_geometry.resize(n);
             g.build_info.resize(n);
             g.build_range.resize(n);
@@ -297,11 +320,17 @@ namespace tau::renderer::geometry
                 gpu::MeshPart part;
                 table::read(g.parts, 0, slot, &part);
                 blas_t& b = g.blas[slot];
-                const u32_t primitives = part.lods[0].index_count / 3;
+                const u32_t primitives = blas_triangles(part);
+
+                // refits too: the update reads the build input again
+                input_offsets[k] = input_total;
+                input_total += VkDeviceSize(primitives) * 12;
+                g.expand_groups[k] = (primitives + EXPAND_GROUP_SIZE - 1) / EXPAND_GROUP_SIZE;
+                g.expand_params[k] = upload_frame_data(&part, sizeof(part));
 
                 // a refit past its count rebuilds in place: same geometry, same size
                 const bool update = refit && b.refits < REFITS_BEFORE_REBUILD;
-                g.build_geometry[k] = triangles_of(part);
+                g.build_geometry[k] = triangles_of(part, 0);
                 g.build_info[k] = {
                     .sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_GEOMETRY_INFO_KHR,
                     .type = VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR,
@@ -374,6 +403,33 @@ namespace tau::renderer::geometry
                 g.build_info[k].scratchData.deviceAddress = base + scratch_offsets[k];
             }
 
+            // the index inputs, grown like the scratch; a load's size is given back once only refits are left
+            g.input_idle_frames = built > 0 ? 0 : g.input_idle_frames + 1;
+            const bool shrink = g.input_idle_frames > INPUT_IDLE_FRAMES && g.input_size > input_total * 2;
+            if (input_total > g.input_size || shrink)
+            {
+                if (g.input != VK_NULL_HANDLE) { deletion::retire(deletion::buffer(g.input, g.input_allocation)); }
+                g.input_size = shrink ? input_total : std::max(input_total, g.input_size + g.input_size / 2);
+                const VkBufferCreateInfo info = {
+                    .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
+                    .size = g.input_size,
+                    .usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT |
+                             VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR,
+                };
+                const VmaAllocationCreateInfo alloc = {.usage = VMA_MEMORY_USAGE_AUTO};
+                VK_CHECK(vmaCreateBuffer(ctx.allocator, &info, &alloc, &g.input, &g.input_allocation, nullptr));
+                device::name(g.input, VK_OBJECT_TYPE_BUFFER, "BLAS index input");
+                device::name_allocation(g.input_allocation, "blas index input");
+                g.input_address = get_buffer_address(g.input);
+            }
+            for (std::size_t k = 0; k < n; k++)
+            {
+                const VkDeviceAddress indices = g.input_address + input_offsets[k];
+                g.build_geometry[k].geometry.triangles.indexData.deviceAddress = indices;
+                const gpu::BlasInputParams params = {g.expand_params[k], indices};
+                g.expand_params[k] = upload_frame_data(&params, sizeof(params));
+            }
+
             // the static builds' compacted sizes; this slot's last use has completed (its fence): the pool can be
             // replaced at once
             taken.erase(
@@ -423,8 +479,20 @@ namespace tau::renderer::geometry
             constexpr VkAccessFlags2 AS_READ = VK_ACCESS_2_ACCELERATION_STRUCTURE_READ_BIT_KHR;
             constexpr VkAccessFlags2 AS_WRITE = VK_ACCESS_2_ACCELERATION_STRUCTURE_WRITE_BIT_KHR;
 
-            // earlier frames' builds (the compaction sources, the scratch) before this frame's
-            memory_barrier(rc.cmd, BUILD, AS_WRITE, BUILD, AS_READ | AS_WRITE);
+            // earlier frames' builds (the compaction sources, the scratch, the index input) before this frame's
+            memory_barrier(rc.cmd, BUILD, AS_WRITE | VK_ACCESS_2_SHADER_READ_BIT,
+                           BUILD | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                           AS_READ | AS_WRITE | VK_ACCESS_2_SHADER_WRITE_BIT);
+            if (g.build_count > 0 && pipelines::bind(rc.cmd, g.expand_pipeline, 0))
+            {
+                for (u32_t k = 0; k < g.build_count; k++)
+                {
+                    pipelines::push(rc.cmd, {g.expand_params[k], 0, 0, 0});
+                    vkCmdDispatch(rc.cmd, g.expand_groups[k], 1, 1);
+                }
+                memory_barrier(rc.cmd, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_WRITE_BIT, BUILD,
+                               VK_ACCESS_2_SHADER_READ_BIT);
+            }
             for (const VkCopyAccelerationStructureInfoKHR& c : g.compactions)
             {
                 vkCmdCopyAccelerationStructureKHR(rc.cmd, &c);
@@ -455,12 +523,20 @@ namespace tau::renderer::geometry
         table::build(g.parts, graph);
 
         std::scoped_lock lock(g.mutex);
+        if (!g.expand_pipeline.valid()) { g.expand_pipeline = pipelines::find(BLAS_INPUT_PATH, "expand_meshlets"); }
         g.compactions.clear();
         g.build_count = 0;
         g.query_count = 0;
 
         collect_compactions();
         queue_builds();
+        // no builds or refits at all for a while: the index input goes
+        if (g.build_count == 0 && ++g.input_idle_frames > INPUT_IDLE_FRAMES && g.input != VK_NULL_HANDLE)
+        {
+            deletion::retire(deletion::buffer(g.input, g.input_allocation));
+            g.input = VK_NULL_HANDLE;
+            g.input_size = 0;
+        }
         if (!g.compactions.empty() || g.build_count > 0)
         {
             graph::add_pass(graph, "BlasBuild", &record_blas, nullptr, 0, graph::PASS_SIDE_EFFECT);
@@ -498,6 +574,10 @@ namespace tau::renderer::geometry
         }
         if (g.scratch != VK_NULL_HANDLE) { vmaDestroyBuffer(ctx.allocator, g.scratch, g.scratch_allocation); }
         g.scratch = VK_NULL_HANDLE;
+        if (g.input != VK_NULL_HANDLE) { vmaDestroyBuffer(ctx.allocator, g.input, g.input_allocation); }
+        g.input = VK_NULL_HANDLE;
+        g.input_size = 0;
+        g.expand_pipeline = {};
         g.scratch_size = 0;
         g.built_bytes = 0;
         g.compacted_bytes = 0;
@@ -517,7 +597,7 @@ namespace tau::renderer::geometry
         {
             blas_t& b = g.blas[first + i];
             b.generation++;
-            b.triangles = parts[i].lods[0].index_count / 3;
+            b.triangles = blas_triangles(parts[i]);
             b.dynamic = dynamic;
             b.refits = 0;
             if (b.triangles > 0)

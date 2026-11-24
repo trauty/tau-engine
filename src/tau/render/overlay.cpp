@@ -41,11 +41,20 @@ namespace tau::renderer
             f32 line_width;
         };
 
+        // lines: vertices; meshes: level-0 meshlets (a workgroup each)
         struct draw_t
         {
             u32_t view_hash;
-            u32_t vertex_count;
+            u32_t count;
             u32_t item_index;
+            bool mesh;
+        };
+
+        // a line and a mesh pipeline per depth mode
+        struct pipeline_pair_t
+        {
+            pipelines::pipeline_h lines;
+            pipelines::pipeline_h mesh;
         };
 
         std::vector<pending_item_t> pending;
@@ -56,33 +65,40 @@ namespace tau::renderer
         std::vector<draw_t> scene_draws;
         std::vector<draw_t> top_draws;
 
-        pipelines::pipeline_h scene_pipeline;
-        pipelines::pipeline_h top_pipeline;
+        pipeline_pair_t scene_pipelines;
+        pipeline_pair_t top_pipelines;
 
-        void draw(VkCommandBuffer cmd, pipelines::pipeline_h pipeline, const std::vector<draw_t>& draws)
+        void draw(VkCommandBuffer cmd, const pipeline_pair_t& pair, const std::vector<draw_t>& draws)
         {
             bool first = true;
             u32_t bound_view = 0;
-            bool view_found = false;
+            bool bound_mesh = false;
+            bool bound = false;
 
             for (const draw_t& d : draws)
             {
-                if (first || d.view_hash != bound_view)
+                if (first || d.view_hash != bound_view || d.mesh != bound_mesh)
                 {
                     first = false;
                     bound_view = d.view_hash;
+                    bound_mesh = d.mesh;
                     u32_t offset = 0;
-                    view_found =
-                        frame::find_view_globals_offset(d.view_hash, offset) && pipelines::bind(cmd, pipeline, offset);
-                    if (view_found) { pipelines::push(cmd, {items_address, material_heap::address(), 0, 0}); }
+                    bound = frame::find_view_globals_offset(d.view_hash, offset) &&
+                            pipelines::bind(cmd, d.mesh ? pair.mesh : pair.lines, offset);
                 }
+                if (!bound || d.count == 0) { continue; }
 
-                if (view_found && d.vertex_count > 0) { vkCmdDraw(cmd, d.vertex_count, 1, 0, d.item_index); }
+                pipelines::push(cmd, {items_address, material_heap::address(), d.mesh ? d.item_index : 0, 0});
+                if (d.mesh) { vkCmdDrawMeshTasksEXT(cmd, d.count, 1, 1); }
+                else
+                {
+                    vkCmdDraw(cmd, d.count, 1, 0, d.item_index);
+                }
             }
         }
 
-        void record_scene(const graph::record_ctx_t& rc, const void*) { draw(rc.cmd, scene_pipeline, scene_draws); }
-        void record_top(const graph::record_ctx_t& rc, const void*) { draw(rc.cmd, top_pipeline, top_draws); }
+        void record_scene(const graph::record_ctx_t& rc, const void*) { draw(rc.cmd, scene_pipelines, scene_draws); }
+        void record_top(const graph::record_ctx_t& rc, const void*) { draw(rc.cmd, top_pipelines, top_draws); }
 
         void build(graph::graph_t& g, const frame::targets_t& t, ecs::registry_t&)
         {
@@ -111,23 +127,23 @@ namespace tau::renderer
                 std::vector<draw_t>& target = item.depth == overlay_depth_e::SCENE ? scene_draws : top_draws;
                 if (item.mode == item_mode_e::MESH)
                 {
-                    // a draw per part: positions and its level-0 indices, part-local
+                    // a draw per part: its level-0 meshlets from the part table
                     const mesh_t* mesh = assets::get(item.mesh);
-                    if (!mesh) { continue; }
-                    for (const mesh_part_t& part : mesh->parts)
+                    if (!mesh || mesh->first_part_slot == ~0u) { continue; }
+                    for (u32_t i = 0; i < mesh->parts.size(); i++)
                     {
-                        gpu.vertices = mesh->positions + u64_t(part.first_vertex) * 12;
-                        gpu.indices = mesh->indices + u64_t(part.lods[0].first_index) * 4;
-                        target.push_back(
-                            {item.view_hash, part.lods[0].index_count, static_cast<u32_t>(gpu_items.size())});
+                        gpu.vertices = 0;
+                        gpu.part = mesh->first_part_slot + i;
+                        target.push_back({item.view_hash, mesh->parts[i].lods[0].meshlet_count,
+                                          static_cast<u32_t>(gpu_items.size()), true});
                         gpu_items.push_back(gpu);
                     }
                     continue;
                 }
 
                 gpu.vertices = lines_address + u64_t(item.first_line) * sizeof(gpu::OverlayLine);
-                gpu.indices = 0;
-                target.push_back({item.view_hash, item.line_count * 6, static_cast<u32_t>(gpu_items.size())});
+                gpu.part = 0;
+                target.push_back({item.view_hash, item.line_count * 6, static_cast<u32_t>(gpu_items.size()), false});
                 gpu_items.push_back(gpu);
             }
 
@@ -192,15 +208,17 @@ namespace tau::renderer
     {
         void init()
         {
-            scene_pipeline = pipelines::find(SCENE_SHADER_PATH, "fs_overlay_scene");
-            top_pipeline = pipelines::find(TOP_SHADER_PATH, "fs_overlay_top");
+            scene_pipelines = {pipelines::find(SCENE_SHADER_PATH, "fs_overlay_scene"),
+                               pipelines::find(SCENE_SHADER_PATH, "fs_overlay_scene_mesh")};
+            top_pipelines = {pipelines::find(TOP_SHADER_PATH, "fs_overlay_top"),
+                             pipelines::find(TOP_SHADER_PATH, "fs_overlay_top_mesh")};
             frame::register_producer("Overlay"_h, FEATURE_ORDER_OVERLAY, &build);
         }
 
         void shutdown()
         {
-            scene_pipeline = {};
-            top_pipeline = {};
+            scene_pipelines = {};
+            top_pipelines = {};
             pending.clear();
             pending_lines.clear();
             scene_draws.clear();

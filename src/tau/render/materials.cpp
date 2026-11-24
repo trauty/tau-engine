@@ -67,7 +67,8 @@ namespace tau::renderer::materials
             if (row >= g_records.size()) { g_records.resize(row + 1); }
             record_t& r = g_records[row];
             r.data = material.data;
-            r.row.flags = static_cast<u32_t>(material.domain) & TAU_MATERIAL_DOMAIN_MASK;
+            r.row.flags = (static_cast<u32_t>(material.domain) & TAU_MATERIAL_DOMAIN_MASK) |
+                          (material.double_sided ? TAU_MATERIAL_DOUBLE_SIDED : 0u);
             r.row.alpha_cutoff = material.alpha_cutoff;
             r.shader = material.shader.guid();
             r.row.material_class = class_of(r.shader);

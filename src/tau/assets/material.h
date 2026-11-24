@@ -40,6 +40,8 @@ namespace tau
         material_domain_e domain = material_domain_e::OPAQUE;
         // masked: below it is cut
         f32 alpha_cutoff = 0.5f;
+        // both faces drawn (no back-face culling); write then changed()
+        bool double_sided = false;
 
         // the parameter struct's bytes, laid out by the shader
         std::vector<u8> data;

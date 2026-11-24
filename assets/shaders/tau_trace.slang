@@ -1,6 +1,7 @@
 module tau_trace;
 
 import tau_globals;
+import tau_meshlet;
 import tau_classes;
 
 #include "tau/rhi/shader_shared.h"
@@ -60,9 +61,7 @@ HitTriangle hit_triangle(uint instance, uint prim, float2 bary)
     HitTriangle h;
     h.inst = getBufferAs<Instance>(globals.instances)[instance];
     h.part = getBufferAs<MeshPart>(globals.mesh_parts)[h.inst.part];
-    const Buffer<uint> indices = getBufferAs<uint>(h.part.indices);
-    const uint first = h.part.lods[0].first_index + prim * 3;
-    h.v = uint3(indices[first], indices[first + 1], indices[first + 2]);
+    h.v = primitive_triangle(h.part, prim);
     h.w = float3(1.0f - bary.x - bary.y, bary.x, bary.y);
     return h;
 }

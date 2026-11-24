@@ -177,7 +177,7 @@ namespace tau::renderer::pipelines
             {
                 VkPipelineShaderStageCreateInfo stages[2] = {
                     {.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
-                     .stage = VK_SHADER_STAGE_VERTEX_BIT,
+                     .stage = d.mesh ? VK_SHADER_STAGE_MESH_BIT_EXT : VK_SHADER_STAGE_VERTEX_BIT,
                      .module = m.vert,
                      .pName = d.vert_name},
                     {.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
@@ -267,8 +267,9 @@ namespace tau::renderer::pipelines
                     .pNext = &rendering,
                     .stageCount = stage_count,
                     .pStages = stages,
-                    .pVertexInputState = &vertex_input,
-                    .pInputAssemblyState = &input_assembly,
+                    // a mesh shader assembles its own primitives
+                    .pVertexInputState = d.mesh ? nullptr : &vertex_input,
+                    .pInputAssemblyState = d.mesh ? nullptr : &input_assembly,
                     .pViewportState = &viewport,
                     .pRasterizationState = &raster,
                     .pMultisampleState = &multisample,
