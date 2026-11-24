@@ -2,13 +2,13 @@
 
 #include "tau/asset.h"
 #include "tau/assets/mesh.h"
-#include "tau/assets/shader.h"
 #include "tau/engine.h"
 #include "tau/hash.h"
 #include "tau/render/frame.h"
 #include "tau/rhi/context.h"
 #include "tau/rhi/frame_upload.h"
 #include "tau/rhi/material_heap.h"
+#include "tau/rhi/pipelines.h"
 #include "tau/rhi/renderer_constants.h"
 
 #include <algorithm>
@@ -56,42 +56,33 @@ namespace tau::renderer
         std::vector<draw_t> scene_draws;
         std::vector<draw_t> top_draws;
 
-        asset_t<shader_t> scene_shader;
-        asset_t<shader_t> top_shader;
+        pipelines::pipeline_h scene_pipeline;
+        pipelines::pipeline_h top_pipeline;
 
-        void draw(VkCommandBuffer cmd, shader_t* shader, const std::vector<draw_t>& draws)
+        void draw(VkCommandBuffer cmd, pipelines::pipeline_h pipeline, const std::vector<draw_t>& draws)
         {
-            const VkPipeline pipeline = shader ? shader->pipeline : VK_NULL_HANDLE;
-            if (pipeline == VK_NULL_HANDLE) { return; }
-
-            vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
-
-            const gpu::PushConstants pc = {
-                items_address,
-                material_heap::address(),
-            };
-            vkCmdPushConstants(cmd, shader->pipeline_layout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
-                               0, sizeof(gpu::PushConstants), &pc);
-
+            bool first = true;
             u32_t bound_view = 0;
             bool view_found = false;
 
             for (const draw_t& d : draws)
             {
-                if (d.view_hash != bound_view)
+                if (first || d.view_hash != bound_view)
                 {
+                    first = false;
                     bound_view = d.view_hash;
-                    view_found = frame::bind_view_descriptors(cmd, shader->pipeline_layout, d.view_hash);
+                    u32_t offset = 0;
+                    view_found =
+                        frame::find_view_globals_offset(d.view_hash, offset) && pipelines::bind(cmd, pipeline, offset);
+                    if (view_found) { pipelines::push(cmd, {items_address, material_heap::address(), 0, 0}); }
                 }
 
                 if (view_found && d.vertex_count > 0) { vkCmdDraw(cmd, d.vertex_count, 1, 0, d.item_index); }
             }
         }
 
-        void record_scene(const graph::record_ctx_t& rc, const void*)
-        { draw(rc.cmd, assets::get(scene_shader), scene_draws); }
-        void record_top(const graph::record_ctx_t& rc, const void*)
-        { draw(rc.cmd, assets::get(top_shader), top_draws); }
+        void record_scene(const graph::record_ctx_t& rc, const void*) { draw(rc.cmd, scene_pipeline, scene_draws); }
+        void record_top(const graph::record_ctx_t& rc, const void*) { draw(rc.cmd, top_pipeline, top_draws); }
 
         void build(graph::graph_t& g, const frame::targets_t& t, ecs::registry_t&)
         {
@@ -201,15 +192,15 @@ namespace tau::renderer
     {
         void init()
         {
-            scene_shader = assets::pin(assets::load<shader_t>(SCENE_SHADER_PATH));
-            top_shader = assets::pin(assets::load<shader_t>(TOP_SHADER_PATH));
+            scene_pipeline = pipelines::find(SCENE_SHADER_PATH);
+            top_pipeline = pipelines::find(TOP_SHADER_PATH);
             frame::register_producer("Overlay"_h, FEATURE_ORDER_OVERLAY, &build);
         }
 
         void shutdown()
         {
-            assets::unpin(scene_shader);
-            assets::unpin(top_shader);
+            scene_pipeline = {};
+            top_pipeline = {};
             pending.clear();
             pending_lines.clear();
             scene_draws.clear();

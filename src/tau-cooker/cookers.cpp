@@ -11,6 +11,7 @@
 #include "tau/assets/import_settings.h"
 #include "tau/assets/model_format.h"
 #include "tau/assets/texture.h"
+#include "tau/log.h"
 #include "tau/vfs.h"
 
 #include <fstream>
@@ -34,10 +35,25 @@ namespace tau::cooker
         {
             std::vector<std::string> dirs = env.input_dirs;
             dirs.insert(dirs.end(), env.include_dirs.begin(), env.include_dirs.end());
+            if (!env.generated_dir.empty()) { dirs.push_back(env.generated_dir); }
 
             std::vector<fs::path> deps;
-            const shader::cook_status_e status = shader::cook_shader(in, out, dirs, deps);
+            std::string class_name;
+            shader::cook_status_e status = shader::cook_shader(in, out, dirs, deps, {.out_class = &class_name});
             if (deps.empty()) { deps.emplace_back(in); }
+
+            // the scan that built the class list and the compiler agree
+            std::error_code ec;
+            const auto listed = env.class_names.find(fs::weakly_canonical(in, ec).generic_string());
+            const std::string scanned = listed != env.class_names.end() ? listed->second : std::string{};
+            if (status != shader::cook_status_e::FAILED && scanned != class_name)
+            {
+                TAU_LOG_ERROR("SHADER_COOKER",
+                              "{}: the class scan found [MaterialClass] '{}', the compiler '{}'. Keep the attribute "
+                              "right before its struct, outside macros",
+                              in, scanned, class_name);
+                status = shader::cook_status_e::FAILED;
+            }
 
             return {
                 status != shader::cook_status_e::FAILED, status == shader::cook_status_e::COOKED, std::move(deps), {}};

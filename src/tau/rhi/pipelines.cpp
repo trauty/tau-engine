@@ -27,9 +27,18 @@ namespace tau::renderer::pipelines
     {
         using steady_t = std::chrono::steady_clock;
 
+        struct slot_t
+        {
+            u64_t content_hash = 0;
+            VkPipeline pipeline = VK_NULL_HANDLE;
+            VkPipelineBindPoint bind_point = VK_PIPELINE_BIND_POINT_GRAPHICS;
+        };
+
+        // slot 0 unused, so a zero handle is none
         std::mutex g_mutex;
-        // keyed by the shader's source path
-        std::unordered_map<std::string, shader_pipelines_t> g_table;
+        std::vector<slot_t> g_slots(1);
+        std::unordered_map<std::string, u32_t> g_by_path;
+        VkPipelineLayout g_layout = VK_NULL_HANDLE;
         bool g_frozen = false;
         std::atomic<u32_t> g_late = 0;
 
@@ -51,27 +60,6 @@ namespace tau::renderer::pipelines
                 return VK_NULL_HANDLE;
             }
             return module;
-        }
-
-        // set 0 bindless, 1 frame globals
-        bool create_layout(const shader_file_t& file, shader_pipelines_t& out)
-        {
-            const VkDescriptorSetLayout sets[] = {bindless::global_layout(), bindless::frame_layout()};
-            const VkPushConstantRange push_constant = {
-                .stageFlags = static_cast<VkShaderStageFlags>(
-                    file.header.is_compute ? VK_SHADER_STAGE_COMPUTE_BIT
-                                           : (VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT)),
-                .offset = 0,
-                .size = sizeof(gpu::PushConstants),
-            };
-            const VkPipelineLayoutCreateInfo info = {
-                .sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
-                .setLayoutCount = 2,
-                .pSetLayouts = sets,
-                .pushConstantRangeCount = 1,
-                .pPushConstantRanges = &push_constant,
-            };
-            return vkCreatePipelineLayout(ctx.device, &info, nullptr, &out.layout) == VK_SUCCESS;
         }
 
         struct modules_t
@@ -121,8 +109,7 @@ namespace tau::renderer::pipelines
         }
 
         // translates the cooked description
-        VkPipeline create_pipeline(const shader_pipeline_desc_t& d, const modules_t& m, VkPipelineLayout layout,
-                                   const std::string& shader_path)
+        VkPipeline create_pipeline(const shader_pipeline_desc_t& d, const modules_t& m, const std::string& shader_path)
         {
             VkPipeline pipeline = VK_NULL_HANDLE;
             VkResult result = VK_ERROR_UNKNOWN;
@@ -136,7 +123,7 @@ namespace tau::renderer::pipelines
                               .stage = VK_SHADER_STAGE_COMPUTE_BIT,
                               .module = m.comp,
                               .pName = SHADER_ENTRY_COMPUTE},
-                    .layout = layout,
+                    .layout = g_layout,
                 };
                 result = vkCreateComputePipelines(ctx.device, ctx.pipeline_cache, 1, &info, nullptr, &pipeline);
             }
@@ -241,7 +228,7 @@ namespace tau::renderer::pipelines
                     .pDepthStencilState = &depth,
                     .pColorBlendState = &blend,
                     .pDynamicState = &dynamic,
-                    .layout = layout,
+                    .layout = g_layout,
                 };
                 result = vkCreateGraphicsPipelines(ctx.device, ctx.pipeline_cache, 1, &info, nullptr, &pipeline);
             }
@@ -257,45 +244,82 @@ namespace tau::renderer::pipelines
             return pipeline;
         }
 
-        void retire(const shader_pipelines_t& old)
-        {
-            if (old.pipeline != VK_NULL_HANDLE || old.layout != VK_NULL_HANDLE)
-            {
-                deletion::retire(deletion::pipeline(old.pipeline, old.layout));
-            }
-        }
+        VkPipelineBindPoint bind_point_of(const shader_file_t& file)
+        { return file.header.is_compute ? VK_PIPELINE_BIND_POINT_COMPUTE : VK_PIPELINE_BIND_POINT_GRAPHICS; }
 
-        // one shader on the calling thread
-        shader_pipelines_t build_one(const std::string& path, const shader_file_t& file)
+        VkPipeline build_one(const std::string& path, const shader_file_t& file)
         {
-            shader_pipelines_t built;
-            built.content_hash = file.content_hash;
-            if (!create_layout(file, built)) { return {}; }
-            device::name(built.layout, VK_OBJECT_TYPE_PIPELINE_LAYOUT, path.c_str());
-
             modules_t modules;
             modules.create(file);
-            if (!file.pipelines.empty())
-            {
-                built.pipeline = create_pipeline(file.pipelines[0], modules, built.layout, path);
-            }
+            const VkPipeline pipeline = create_pipeline(file.pipelines[0], modules, path);
             modules.destroy();
-            return built;
+            return pipeline;
+        }
+
+        // g_mutex held; the slot's old pipeline retired
+        pipeline_h install(const std::string& path, const shader_file_t& file, VkPipeline pipeline)
+        {
+            const auto it = g_by_path.find(path);
+            u32_t index = 0;
+            if (it == g_by_path.end())
+            {
+                index = static_cast<u32_t>(g_slots.size());
+                g_slots.emplace_back();
+                g_by_path.emplace(path, index);
+            }
+            else
+            {
+                index = it->second;
+            }
+
+            slot_t& slot = g_slots[index];
+            if (slot.pipeline != VK_NULL_HANDLE) { deletion::retire(deletion::pipeline(slot.pipeline)); }
+            slot.content_hash = file.content_hash;
+            slot.pipeline = pipeline;
+            slot.bind_point = bind_point_of(file);
+            return {index};
+        }
+
+        // g_mutex held; none: not built or out of date
+        pipeline_h current(const std::string& path, u64_t content_hash)
+        {
+            const auto it = g_by_path.find(path);
+            if (it == g_by_path.end() || g_slots[it->second].content_hash != content_hash) { return {}; }
+            return {it->second};
         }
 
         struct pending_t
         {
             std::string path;
             shader_file_t file;
-            shader_pipelines_t built;
             modules_t modules;
+            VkPipeline pipeline = VK_NULL_HANDLE;
         };
-
     } // namespace
+
+    void init()
+    {
+        const VkDescriptorSetLayout sets[] = {bindless::global_layout(), bindless::frame_layout()};
+        const VkPushConstantRange push_constant = {
+            .stageFlags = VK_SHADER_STAGE_ALL,
+            .offset = 0,
+            .size = sizeof(gpu::PushConstants),
+        };
+        const VkPipelineLayoutCreateInfo info = {
+            .sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
+            .setLayoutCount = 2,
+            .pSetLayouts = sets,
+            .pushConstantRangeCount = 1,
+            .pPushConstantRanges = &push_constant,
+        };
+        VK_CHECK(vkCreatePipelineLayout(ctx.device, &info, nullptr, &g_layout));
+        device::name(g_layout, VK_OBJECT_TYPE_PIPELINE_LAYOUT, "Pipeline layout");
+
+        build_all();
+    }
 
     void build_all()
     {
-        std::scoped_lock lock(g_mutex);
         const steady_t::time_point start = steady_t::now();
 
         std::vector<std::unique_ptr<pending_t>> pending;
@@ -306,17 +330,16 @@ namespace tau::renderer::pipelines
             const std::string cooked = assets::cooked_path(get_type_id<shader_t>(), path);
             if (!vfs::exists(cooked)) { continue; }
 
-            if (g_table.contains(path)) { continue; }
-
             auto p = std::make_unique<pending_t>();
             p->path = path;
             if (!read_shader_file(cooked, p->file)) { continue; }
             // material classes: no code of their own
             if (p->file.pipelines.empty()) { continue; }
+            {
+                std::scoped_lock lock(g_mutex);
+                if (current(path, p->file.content_hash).valid()) { continue; }
+            }
 
-            p->built.content_hash = p->file.content_hash;
-            if (!create_layout(p->file, p->built)) { continue; }
-            device::name(p->built.layout, VK_OBJECT_TYPE_PIPELINE_LAYOUT, path.c_str());
             p->modules.create(p->file);
             pending.push_back(std::move(p));
         }
@@ -331,16 +354,17 @@ namespace tau::renderer::pipelines
                 for (u32_t i = begin; i < end; i++)
                 {
                     pending_t& s = *items[i];
-                    s.built.pipeline = create_pipeline(s.file.pipelines[0], s.modules, s.built.layout, s.path);
+                    s.pipeline = create_pipeline(s.file.pipelines[0], s.modules, s.path);
                 }
             },
             &counter);
         jobs::wait(&counter);
 
+        std::scoped_lock lock(g_mutex);
         for (const std::unique_ptr<pending_t>& p : pending)
         {
             p->modules.destroy();
-            g_table[p->path] = p->built;
+            install(p->path, p->file, p->pipeline);
         }
 
         if (!pending.empty())
@@ -348,6 +372,88 @@ namespace tau::renderer::pipelines
             TAU_LOG_INFO("PIPELINES", "Built {} pipelines in {:.1f} ms", pending.size(), ms_since(start));
         }
     }
+
+    pipeline_h acquire(std::string_view shader_path, const shader_file_t& file)
+    {
+        if (file.pipelines.empty()) { return {}; }
+
+        const std::string path(shader_path);
+        {
+            std::scoped_lock lock(g_mutex);
+            if (const pipeline_h h = current(path, file.content_hash); h.valid()) { return h; }
+            if (g_frozen)
+            {
+                g_late.fetch_add(1, std::memory_order_relaxed);
+                TAU_LOG_WARN("PIPELINES", "Building the pipeline of {} after startup", path);
+            }
+        }
+
+        // built unlocked: recording keeps reading the other slots
+        const VkPipeline pipeline = build_one(path, file);
+
+        std::scoped_lock lock(g_mutex);
+        // another thread installed the same file meanwhile
+        if (const pipeline_h h = current(path, file.content_hash); h.valid())
+        {
+            if (pipeline != VK_NULL_HANDLE) { deletion::retire(deletion::pipeline(pipeline)); }
+            return h;
+        }
+        const bool rebuilt = g_by_path.contains(path);
+        const pipeline_h h = install(path, file, pipeline);
+        if (rebuilt) { TAU_LOG_INFO("PIPELINES", "Rebuilt the pipeline of {}", path); }
+        return h;
+    }
+
+    pipeline_h find(std::string_view shader_path)
+    {
+        {
+            std::scoped_lock lock(g_mutex);
+            const auto it = g_by_path.find(std::string(shader_path));
+            if (it != g_by_path.end()) { return {it->second}; }
+        }
+
+        shader_file_t file;
+        if (!read_shader_file(assets::cooked_path(get_type_id<shader_t>(), shader_path), file)) { return {}; }
+        return acquire(shader_path, file);
+    }
+
+    void refresh(std::string_view shader_path)
+    {
+        const std::string cooked = assets::cooked_path(get_type_id<shader_t>(), shader_path);
+        if (!vfs::exists(cooked)) { return; }
+
+        shader_file_t file;
+        if (read_shader_file(cooked, file)) { acquire(shader_path, file); }
+    }
+
+    VkPipeline get(pipeline_h h)
+    {
+        std::scoped_lock lock(g_mutex);
+        return h.index < g_slots.size() ? g_slots[h.index].pipeline : VK_NULL_HANDLE;
+    }
+
+    VkPipelineLayout layout() { return g_layout; }
+
+    bool bind(VkCommandBuffer cmd, pipeline_h h, u32_t view_offset)
+    {
+        VkPipeline pipeline = VK_NULL_HANDLE;
+        VkPipelineBindPoint bind_point = VK_PIPELINE_BIND_POINT_GRAPHICS;
+        {
+            std::scoped_lock lock(g_mutex);
+            if (h.index >= g_slots.size()) { return false; }
+            pipeline = g_slots[h.index].pipeline;
+            bind_point = g_slots[h.index].bind_point;
+        }
+        if (pipeline == VK_NULL_HANDLE) { return false; }
+
+        vkCmdBindPipeline(cmd, bind_point, pipeline);
+        const VkDescriptorSet sets[] = {bindless::global_set(), bindless::frame_set()};
+        vkCmdBindDescriptorSets(cmd, bind_point, g_layout, 0, 2, sets, 1, &view_offset);
+        return true;
+    }
+
+    void push(VkCommandBuffer cmd, const gpu::PushConstants& pc)
+    { vkCmdPushConstants(cmd, g_layout, VK_SHADER_STAGE_ALL, 0, sizeof(gpu::PushConstants), &pc); }
 
     void freeze()
     {
@@ -357,40 +463,17 @@ namespace tau::renderer::pipelines
 
     u32_t late_count() { return g_late.load(std::memory_order_relaxed); }
 
-    shader_pipelines_t acquire(const std::string& shader_path, const shader_file_t& file)
-    {
-        std::scoped_lock lock(g_mutex);
-
-        const auto it = g_table.find(shader_path);
-        if (it != g_table.end() && it->second.content_hash == file.content_hash) { return it->second; }
-
-        if (g_frozen)
-        {
-            g_late.fetch_add(1, std::memory_order_relaxed);
-            TAU_LOG_WARN("PIPELINES", "Building pipelines for {} after startup", shader_path);
-        }
-
-        shader_pipelines_t built = build_one(shader_path, file);
-        if (built.layout == VK_NULL_HANDLE) { return {}; }
-
-        if (it != g_table.end())
-        {
-            retire(it->second);
-            TAU_LOG_INFO("PIPELINES", "Rebuilt the pipelines of {}", shader_path);
-        }
-        g_table[shader_path] = built;
-        return built;
-    }
-
     void shutdown()
     {
         std::scoped_lock lock(g_mutex);
-        for (auto& [path, entry] : g_table)
+        for (const slot_t& slot : g_slots)
         {
-            if (entry.pipeline != VK_NULL_HANDLE) { vkDestroyPipeline(ctx.device, entry.pipeline, nullptr); }
-            if (entry.layout != VK_NULL_HANDLE) { vkDestroyPipelineLayout(ctx.device, entry.layout, nullptr); }
+            if (slot.pipeline != VK_NULL_HANDLE) { vkDestroyPipeline(ctx.device, slot.pipeline, nullptr); }
         }
-        g_table.clear();
+        g_slots.assign(1, {});
+        g_by_path.clear();
+        if (g_layout != VK_NULL_HANDLE) { vkDestroyPipelineLayout(ctx.device, g_layout, nullptr); }
+        g_layout = VK_NULL_HANDLE;
         g_frozen = false;
         g_late = 0;
     }

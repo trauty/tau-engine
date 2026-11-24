@@ -134,21 +134,15 @@ namespace tau
         if (shader.kind() == shader_kind_e::MATERIAL_CLASS) { return shader; }
 
         // built at startup
-        const renderer::pipelines::shader_pipelines_t built = renderer::pipelines::acquire(path, file);
-        if (built.layout == VK_NULL_HANDLE)
+        shader.pipeline = renderer::pipelines::acquire(path, file);
+        if (!shader.pipeline.valid())
         {
             TAU_LOG_ERROR("SHADER", "No pipeline for shader {}", path);
             return std::nullopt;
         }
-        shader.pipeline_layout = built.layout;
-        shader.pipeline = built.pipeline;
         return shader;
     }
 
     // pipelines stay in renderer::pipelines
-    void asset_loader_t<shader_t>::unload(shader_t& shader)
-    {
-        shader.pipeline = VK_NULL_HANDLE;
-        shader.pipeline_layout = VK_NULL_HANDLE;
-    }
+    void asset_loader_t<shader_t>::unload(shader_t& shader) { shader.pipeline = {}; }
 } // namespace tau

@@ -269,7 +269,7 @@ namespace tau::renderer
 
         gpu_timers::init();
 
-        pipelines::build_all();
+        pipelines::init();
         return true;
     }
 

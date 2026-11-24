@@ -1,13 +1,16 @@
 #include "materials.h"
 
 #include "tau/assets/material.h"
+#include "tau/log.h"
 #include "tau/render/change_log.h"
+#include "tau/render/classes.h"
 #include "tau/render/table.h"
 #include "tau/rhi/material_heap.h"
 #include "tau/rhi/renderer_constants.h"
 #include "tau/rhi/shader_shared.h"
 
 #include <mutex>
+#include <unordered_set>
 #include <vector>
 
 namespace tau::renderer::materials
@@ -23,6 +26,7 @@ namespace tau::renderer::materials
             gpu::MaterialRow row = {};
             u32_t block = BINDLESS_NULL_HANDLE;
             u32_t block_size = 0;
+            asset_guid_t shader = 0;
             bool dirty = false;
             bool live = false;
         };
@@ -34,6 +38,30 @@ namespace tau::renderer::materials
         change_log::change_log_t g_log;
 
         // g_mutex held
+        void mark_dirty(u32_t row)
+        {
+            record_t& r = g_records[row];
+            if (r.dirty) { return; }
+            r.dirty = true;
+            g_dirty.push_back(row);
+        }
+
+        // g_mutex held
+        u32_t class_of(asset_guid_t shader)
+        {
+            const u32_t index = classes::index_of(shader);
+            static std::unordered_set<asset_guid_t> warned;
+            if (index == TAU_MATERIAL_CLASS_NONE && warned.insert(shader).second)
+            {
+                TAU_LOG_WARN("MATERIALS",
+                             "{} is no class of the cooked class list (recook the project): its materials "
+                             "shade as a plain surface",
+                             assets::path_of(asset_handle_t{shader}));
+            }
+            return index;
+        }
+
+        // g_mutex held
         void take(u32_t row, const material_t& material)
         {
             if (row >= g_records.size()) { g_records.resize(row + 1); }
@@ -41,14 +69,10 @@ namespace tau::renderer::materials
             r.data = material.data;
             r.row.flags = static_cast<u32_t>(material.domain) & TAU_MATERIAL_DOMAIN_MASK;
             r.row.alpha_cutoff = material.alpha_cutoff;
-            // the class list comes with P4.2
-            r.row.material_class = 0;
+            r.shader = material.shader.guid();
+            r.row.material_class = class_of(r.shader);
             r.live = true;
-            if (!r.dirty)
-            {
-                r.dirty = true;
-                g_dirty.push_back(row);
-            }
+            mark_dirty(row);
         }
     } // namespace
 
@@ -98,6 +122,21 @@ namespace tau::renderer::materials
             change_log::push(g_log, row);
         }
         table::release(g_rows, row, 1);
+    }
+
+    void resolve_classes()
+    {
+        std::scoped_lock lock(g_mutex);
+        for (u32_t row = 0; row < g_records.size(); row++)
+        {
+            record_t& r = g_records[row];
+            if (!r.live) { continue; }
+
+            const u32_t index = class_of(r.shader);
+            if (index == r.row.material_class) { continue; }
+            r.row.material_class = index;
+            mark_dirty(row);
+        }
     }
 
     void build(graph::graph_t& g)

@@ -8,10 +8,10 @@
 #include "tau/log.h"
 #include "tau/render/scene.h"
 #include "tau/render/view_profile.h"
-#include "tau/rhi/bindless.h"
 #include "tau/rhi/context.h"
 #include "tau/rhi/frame_upload.h"
 #include "tau/rhi/gpu_structs.h"
+#include "tau/rhi/pipelines.h"
 #include "tau/rhi/renderer_constants.h"
 
 #include <algorithm>
@@ -212,27 +212,18 @@ namespace tau::renderer::post
             }
             if (f.depth.valid()) { material->set_if_present("depth_tex"_h, graph::sampled_id(*rc.graph, f.depth)); }
 
-            shader_t* shader = assets::get(material->shader);
-            const VkPipeline pipeline = shader ? shader->pipeline : VK_NULL_HANDLE;
-            if (pipeline == VK_NULL_HANDLE) { return; }
-
-            vkCmdBindPipeline(rc.cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
-
+            const shader_t* shader = assets::get(material->shader);
             // no such view this frame (no camera): the frame's first globals
-            const u32_t view_offset = frame::view_globals_offset(f.view_hash);
-            const VkDescriptorSet sets[] = {bindless::global_set(), bindless::frame_set()};
-            vkCmdBindDescriptorSets(rc.cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, shader->pipeline_layout, 0, 2, sets, 1,
-                                    &view_offset);
+            if (!shader || !pipelines::bind(rc.cmd, shader->pipeline, frame::view_globals_offset(f.view_hash)))
+            {
+                return;
+            }
 
             // this frame's values: the inputs and the profile change every frame
-            const gpu::PushConstants pc = {
-                0,
-                material->data.empty() ? 0 : upload_frame_data(material->data.data(), material->data.size()),
-                0,
-            };
-            vkCmdPushConstants(rc.cmd, shader->pipeline_layout,
-                               VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(gpu::PushConstants),
-                               &pc);
+            pipelines::push(
+                rc.cmd,
+                {0, material->data.empty() ? 0 : upload_frame_data(material->data.data(), material->data.size()), 0,
+                 0});
             vkCmdDraw(rc.cmd, 3, 1, 0, 0);
         }
 

@@ -7,6 +7,8 @@
 
 #include <SDL3/SDL_filesystem.h>
 #include <filesystem>
+#include <mutex>
+#include <shared_mutex>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -15,6 +17,8 @@ namespace tau::vfs
 {
     namespace
     {
+        // resolved from job threads while the main thread mounts (project switch, class list)
+        std::shared_mutex mounts_mutex;
         std::unordered_map<std::string, std::string> mounts;
         std::string cooked_root_dir;
     } // namespace
@@ -22,7 +26,12 @@ namespace tau::vfs
     void init()
     {
         // a tool that keeps its own user data, like the editor, mounts user:// before init
-        if (!mounts.contains("user://"))
+        bool have_user = false;
+        {
+            std::shared_lock lock(mounts_mutex);
+            have_user = mounts.contains("user://");
+        }
+        if (!have_user)
         {
             char* pref_path = SDL_GetPrefPath("tau-engine", tau::engine::get_game_name().c_str());
             if (pref_path)
@@ -58,6 +67,7 @@ namespace tau::vfs
 
     void shutdown()
     {
+        std::unique_lock lock(mounts_mutex);
         mounts.clear();
         cooked_root_dir.clear();
     }
@@ -85,10 +95,21 @@ namespace tau::vfs
 
     std::string asset_prefix(std::string_view ns) { return std::string(ns) + "://assets/"; }
 
-    void mount(const std::string& alias, const std::string& physical_path) { mounts[alias] = physical_path; }
+    void mount(const std::string& alias, const std::string& physical_path)
+    {
+        std::unique_lock lock(mounts_mutex);
+        mounts[alias] = physical_path;
+    }
+
+    void unmount(const std::string& alias)
+    {
+        std::unique_lock lock(mounts_mutex);
+        mounts.erase(alias);
+    }
 
     std::string resolve(std::string_view virtual_path)
     {
+        std::shared_lock lock(mounts_mutex);
         std::string_view best_alias = "";
         std::string_view best_physical = "";
 

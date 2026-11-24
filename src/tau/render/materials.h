@@ -22,6 +22,8 @@ namespace tau::renderer::materials
     TAU_ENGINE_API void update(u32_t row, const material_t& material);
     // freed after the frames in flight
     TAU_ENGINE_API void remove(u32_t row);
+    // every live row's class again (the class list changed)
+    void resolve_classes();
 
     // blocks of the changed rows, then the table; before the instance table's build
     void build(graph::graph_t& g);

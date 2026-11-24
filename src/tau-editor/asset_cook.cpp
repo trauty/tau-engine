@@ -148,23 +148,27 @@ namespace tau::editor::asset_cook
                    ("tau-cook-" + std::to_string(ticks) + "-" + std::to_string(counter++) + ".json");
         }
 
-        void read_report(const fs::path& report_path, std::vector<fs::path>& out_cooked)
+        void read_report(const fs::path& report_path, cook_report_t& out)
         {
             std::ifstream file(report_path);
             if (!file.is_open()) { return; }
 
             const nlohmann::json report = nlohmann::json::parse(file, nullptr, false);
-            if (report.is_discarded() || !report.contains("cooked") || !report["cooked"].is_array()) { return; }
+            if (report.is_discarded() || !report.is_object()) { return; }
 
-            for (const nlohmann::json& source : report["cooked"])
+            if (report.contains("reload") && report["reload"].is_array())
             {
-                if (source.is_string()) { out_cooked.emplace_back(source.get<std::string>()); }
+                for (const nlohmann::json& path : report["reload"])
+                {
+                    if (path.is_string()) { out.reload.push_back(path.get<std::string>()); }
+                }
             }
+            out.classes_changed = report.value("classes_changed", false);
         }
     } // namespace
 
     bool run_cooker(const cook_target_t& target, std::span<const fs::path> source_files, std::string& out_err,
-                    std::vector<fs::path>* out_cooked, tau::os::process_cancel_t* cancel = nullptr);
+                    cook_report_t* out_report, tau::os::process_cancel_t* cancel = nullptr);
 
     fs::path engine_assets_dir()
     {
@@ -209,37 +213,36 @@ namespace tau::editor::asset_cook
         return true;
     }
 
-    bool cook_assets(std::span<const fs::path> source_files, std::string& out_err, std::vector<fs::path>* out_cooked)
+    bool cook_assets(std::span<const fs::path> source_files, std::string& out_err, cook_report_t* out_report)
     {
         if (source_files.empty()) { return true; }
 
         cook_target_t target;
         if (!project_target(target, out_err)) { return false; }
 
-        return run_cooker(target, source_files, out_err, out_cooked);
+        return run_cooker(target, source_files, out_err, out_report);
     }
 
-    bool cook_engine_assets(std::span<const fs::path> source_files, std::string& out_err,
-                            std::vector<fs::path>* out_cooked)
+    bool cook_engine_assets(std::span<const fs::path> source_files, std::string& out_err, cook_report_t* out_report)
     {
         if (source_files.empty()) { return true; }
 
         // the tree vfs::init mounted engine:// on, the one this editor draws from
         const cook_target_t target = {engine_assets_dir(), fs::path(tau::vfs::cooked_root()) / "engine", "engine", {}};
-        return run_cooker(target, source_files, out_err, out_cooked);
+        return run_cooker(target, source_files, out_err, out_report);
     }
 
-    bool cook_project(std::string& out_err, tau::os::process_cancel_t* cancel)
+    bool cook_project(std::string& out_err, tau::os::process_cancel_t* cancel, cook_report_t* out_report)
     {
         cook_target_t target;
         if (!project_target(target, out_err)) { return false; }
 
-        return run_cooker(target, {}, out_err, nullptr, cancel);
+        return run_cooker(target, {}, out_err, out_report, cancel);
     }
 
     // no --file arguments means the whole tree
     bool run_cooker(const cook_target_t& target, std::span<const fs::path> source_files, std::string& out_err,
-                    std::vector<fs::path>* out_cooked, tau::os::process_cancel_t* cancel)
+                    cook_report_t* out_report, tau::os::process_cancel_t* cancel)
     {
         std::error_code ec;
         if (target.input.empty() || !fs::is_directory(target.input, ec))
@@ -291,7 +294,7 @@ namespace tau::editor::asset_cook
             args.emplace_back(source.generic_string());
         }
 
-        const fs::path report_path = out_cooked ? new_report_path() : fs::path{};
+        const fs::path report_path = out_report ? new_report_path() : fs::path{};
         if (!report_path.empty())
         {
             args.emplace_back("--report");
@@ -302,7 +305,7 @@ namespace tau::editor::asset_cook
 
         if (!report_path.empty())
         {
-            read_report(report_path, *out_cooked);
+            read_report(report_path, *out_report);
             fs::remove(report_path, ec);
         }
 

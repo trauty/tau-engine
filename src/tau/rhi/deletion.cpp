@@ -28,16 +28,7 @@ namespace tau::renderer::deletion
                 break;
             case kind_e::BUFFER: vmaDestroyBuffer(ctx.allocator, h.buffer.buffer, h.buffer.allocation); break;
             case kind_e::IMAGE_VIEW: vkDestroyImageView(ctx.device, h.view, nullptr); break;
-            case kind_e::PIPELINE:
-                if (h.pipeline.pipeline != VK_NULL_HANDLE)
-                {
-                    vkDestroyPipeline(ctx.device, h.pipeline.pipeline, nullptr);
-                }
-                if (h.pipeline.layout != VK_NULL_HANDLE)
-                {
-                    vkDestroyPipelineLayout(ctx.device, h.pipeline.layout, nullptr);
-                }
-                break;
+            case kind_e::PIPELINE: vkDestroyPipeline(ctx.device, h.pipeline, nullptr); break;
             case kind_e::SWAPCHAIN: vkDestroySwapchainKHR(ctx.device, h.swapchain, nullptr); break;
             case kind_e::SEMAPHORE: vkDestroySemaphore(ctx.device, h.semaphore, nullptr); break;
             case kind_e::DESCRIPTOR_SET_LAYOUT: vkDestroyDescriptorSetLayout(ctx.device, h.set_layout, nullptr); break;

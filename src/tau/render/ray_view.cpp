@@ -1,14 +1,12 @@
 #include "ray_view.h"
 
-#include "tau/asset.h"
-#include "tau/assets/shader.h"
 #include "tau/render/geometry.h"
 #include "tau/render/materials.h"
 #include "tau/render/scene.h"
-#include "tau/rhi/bindless.h"
 #include "tau/rhi/context.h"
 #include "tau/rhi/frame_upload.h"
 #include "tau/rhi/gpu_structs.h"
+#include "tau/rhi/pipelines.h"
 #include "tau/rhi/shader_shared.h"
 
 namespace tau::renderer::ray_view
@@ -18,7 +16,7 @@ namespace tau::renderer::ray_view
         constexpr const char* SHADER_PATH = "engine://assets/shaders/ray_view.slang";
         constexpr u32_t GROUP_SIZE = 8;
 
-        asset_t<shader_t> g_shader;
+        pipelines::pipeline_h g_pipeline;
 
         struct pass_t
         {
@@ -33,10 +31,6 @@ namespace tau::renderer::ray_view
         void record(const graph::record_ctx_t& rc, const void* data)
         {
             const pass_t& p = *static_cast<const pass_t*>(data);
-            const shader_t* shader = assets::get(g_shader);
-            const VkPipeline pipeline = shader ? shader->pipeline : VK_NULL_HANDLE;
-            if (pipeline == VK_NULL_HANDLE) { return; }
-
             const gpu::RayViewParams params = {
                 .color = graph::storage_id(*rc.graph, p.color),
                 .hits = graph::storage_id(*rc.graph, p.hits),
@@ -44,16 +38,8 @@ namespace tau::renderer::ray_view
                 .view = p.view,
                 .instance = graph::storage_id(*rc.graph, p.instance),
             };
-            const frame_upload_t uploaded = upload_frame_buffer(&params, sizeof(params));
-
-            vkCmdBindPipeline(rc.cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline);
-            const u32_t view_offset = frame::view_globals_offset(p.view_hash);
-            const VkDescriptorSet sets[] = {bindless::global_set(), bindless::frame_set()};
-            vkCmdBindDescriptorSets(rc.cmd, VK_PIPELINE_BIND_POINT_COMPUTE, shader->pipeline_layout, 0, 2, sets, 1,
-                                    &view_offset);
-            const gpu::PushConstants pc = {uploaded.address, 0, 0, 0};
-            vkCmdPushConstants(rc.cmd, shader->pipeline_layout, VK_SHADER_STAGE_COMPUTE_BIT, 0,
-                               sizeof(gpu::PushConstants), &pc);
+            if (!pipelines::bind(rc.cmd, g_pipeline, frame::view_globals_offset(p.view_hash))) { return; }
+            pipelines::push(rc.cmd, {upload_frame_buffer(&params, sizeof(params)).address, 0, 0, 0});
 
             const VkExtent2D extent = graph::extent(*rc.graph, p.color);
             vkCmdDispatch(rc.cmd, (extent.width + GROUP_SIZE - 1) / GROUP_SIZE,
@@ -61,13 +47,9 @@ namespace tau::renderer::ray_view
         }
     } // namespace
 
-    void init() { g_shader = assets::pin(assets::load<shader_t>(SHADER_PATH)); }
+    void init() { g_pipeline = pipelines::find(SHADER_PATH); }
 
-    void shutdown()
-    {
-        if (g_shader.is_valid()) { assets::unpin(g_shader); }
-        g_shader = {};
-    }
+    void shutdown() { g_pipeline = {}; }
 
     bool is_ray_view(frame::debug_view_e view)
     {

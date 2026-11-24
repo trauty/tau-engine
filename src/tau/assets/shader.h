@@ -4,6 +4,7 @@
 #include "tau/assets/shader_format.h"
 #include "tau/containers/flat_map.h"
 #include "tau/defines.h"
+#include "tau/rhi/pipelines.h"
 #include "tau/rhi/vulkan.h"
 
 #include <memory>
@@ -65,9 +66,8 @@ namespace tau
     {
         static constexpr std::string_view type_key = "shader";
 
-        // owned by renderer::pipelines; none for a material class
-        VkPipeline pipeline = VK_NULL_HANDLE;
-        VkPipelineLayout pipeline_layout = VK_NULL_HANDLE;
+        // a slot in renderer::pipelines; none for a material class
+        renderer::pipelines::pipeline_h pipeline;
 
         // the parameter struct (material class, post effect, raster pass); size 0: none
         shader_module_info_t module;
@@ -77,7 +77,6 @@ namespace tau
 
         shader_kind_e kind() const { return module.kind; }
         bool has_parameters() const { return module.size > 0; }
-        bool ready() const { return pipeline_layout != VK_NULL_HANDLE; }
     };
 
     template <>

@@ -2,6 +2,7 @@
 
 #include "tau/asset.h"
 #include "tau/log.h"
+#include "tau/render/classes.h"
 #include "tau/rhi/pipelines.h"
 #include "tau/vfs.h"
 
@@ -166,6 +167,7 @@ namespace tau
             }
             assets::read_guid_map((cooked / "guid_map.json").generic_string());
 
+            renderer::classes::load();
             renderer::pipelines::build_all();
         }
 

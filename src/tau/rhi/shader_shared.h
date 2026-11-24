@@ -55,6 +55,10 @@
 #define TAU_MATERIAL_DOMAIN_TRANSPARENT 2u
 #define TAU_MATERIAL_DOMAIN_DECAL 3u
 
+// MaterialRow.material_class: an index in the project's class list, NONE: not in it (a plain surface)
+#define TAU_MATERIAL_CLASS_MAX 16u
+#define TAU_MATERIAL_CLASS_NONE 0xFFFFFFFFu
+
 // render target format aliases accepted by [RenderTarget("...")], the cooker expands this into its alias lookup
 #define TAU_RENDER_TARGET_FORMATS(X)                                                                                   \
     X(Swapchain, VK_FORMAT_UNDEFINED)                                                                                  \

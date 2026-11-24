@@ -2,16 +2,15 @@
 
 #include "tau/asset.h"
 #include "tau/assets/mesh.h"
-#include "tau/assets/shader.h"
 #include "tau/log.h"
 #include "tau/profiling.h"
 #include "tau/render/geometry.h"
-#include "tau/rhi/bindless.h"
 #include "tau/rhi/context.h"
 #include "tau/rhi/deletion.h"
 #include "tau/rhi/device.h"
 #include "tau/rhi/frame_upload.h"
 #include "tau/rhi/gpu_structs.h"
+#include "tau/rhi/pipelines.h"
 #include "tau/rhi/shader_shared.h"
 
 #include <mutex>
@@ -36,7 +35,7 @@ namespace tau::renderer::skinning
 
         struct state_t
         {
-            asset_t<shader_t> shader;
+            pipelines::pipeline_h pipeline;
             std::mutex mutex;
             // queued by the syncs, then this frame's being recorded with their uploaded parameters
             std::vector<job_t> jobs;
@@ -70,9 +69,7 @@ namespace tau::renderer::skinning
 
         void record(const graph::record_ctx_t& rc, const void*)
         {
-            const shader_t* shader = assets::get(g.shader);
-            const VkPipeline pipeline = shader ? shader->pipeline : VK_NULL_HANDLE;
-            if (pipeline == VK_NULL_HANDLE) { return; }
+            if (pipelines::get(g.pipeline) == VK_NULL_HANDLE) { return; }
 
             constexpr VkPipelineStageFlags2 BUILD = VK_PIPELINE_STAGE_2_ACCELERATION_STRUCTURE_BUILD_BIT_KHR;
             // last frame's readers of the copies (vertex fetch, ray hits, refits) before the overwrite
@@ -80,16 +77,10 @@ namespace tau::renderer::skinning
                            VK_ACCESS_2_SHADER_READ_BIT | VK_ACCESS_2_ACCELERATION_STRUCTURE_READ_BIT_KHR,
                            VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_WRITE_BIT);
 
-            vkCmdBindPipeline(rc.cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline);
-            const VkDescriptorSet sets[] = {bindless::global_set(), bindless::frame_set()};
-            const u32_t globals_offset = 0;
-            vkCmdBindDescriptorSets(rc.cmd, VK_PIPELINE_BIND_POINT_COMPUTE, shader->pipeline_layout, 0, 2, sets, 1,
-                                    &globals_offset);
+            pipelines::bind(rc.cmd, g.pipeline, 0);
             for (std::size_t i = 0; i < g.params.size(); i++)
             {
-                const gpu::PushConstants pc = {g.params[i], 0, 0, 0};
-                vkCmdPushConstants(rc.cmd, shader->pipeline_layout, VK_SHADER_STAGE_COMPUTE_BIT, 0,
-                                   sizeof(gpu::PushConstants), &pc);
+                pipelines::push(rc.cmd, {g.params[i], 0, 0, 0});
                 vkCmdDispatch(rc.cmd, (g.recording[i].params.vertex_count + GROUP_SIZE - 1) / GROUP_SIZE, 1, 1);
             }
 
@@ -99,12 +90,11 @@ namespace tau::renderer::skinning
         }
     } // namespace
 
-    void init() { g.shader = assets::pin(assets::load<shader_t>(SHADER_PATH)); }
+    void init() { g.pipeline = pipelines::find(SHADER_PATH); }
 
     void shutdown()
     {
-        if (g.shader.is_valid()) { assets::unpin(g.shader); }
-        g.shader = {};
+        g.pipeline = {};
         std::scoped_lock lock(g.mutex);
         g.jobs.clear();
         g.recording.clear();

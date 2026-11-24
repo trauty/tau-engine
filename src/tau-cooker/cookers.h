@@ -6,6 +6,7 @@
 #include <filesystem>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -20,6 +21,10 @@ namespace tau::cooker
         nlohmann::json import_defaults = nlohmann::json::object();
         // cores one cook may use, 0: all (a parallel batch gives each one)
         u32_t threads = 0;
+        // the generated class module's folder, a search path of every shader cook
+        std::string generated_dir;
+        // [MaterialClass] files the scan found (canonical source -> struct), checked against each cook
+        std::unordered_map<std::string, std::string> class_names;
     };
 
     struct cook_result_t

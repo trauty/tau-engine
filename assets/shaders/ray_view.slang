@@ -1,5 +1,7 @@
 import tau_globals;
 import tau_trace;
+// cooked against the project's material classes
+import tau_classes;
 
 #include "tau/rhi/shader_shared.h"
 

@@ -8,6 +8,7 @@
 #include "tau/log.h"
 #include "tau/profiling.h"
 #include "tau/reflection.h"
+#include "tau/render/classes.h"
 #include "tau/render/frame.h"
 #include "tau/render/scene.h"
 #include "tau/render/settings.h"
@@ -83,6 +84,8 @@ namespace tau::engine
         tau::assets::register_engine_types();
         const std::string& cooked_root = tau::vfs::cooked_root();
         if (!cooked_root.empty()) { tau::assets::read_guid_map(cooked_root + "/guid_map.json"); }
+        // before the pipelines: it mounts the class-dependent passes
+        tau::renderer::classes::load();
 
         tau::reflection::register_types();
         tau::jobs::init();
@@ -249,6 +252,7 @@ namespace tau::engine
         tau::renderer::shutdown_context();
         tau::jobs::shutdown();
         tau::window::shutdown();
+        tau::renderer::classes::shutdown();
         tau::log::shutdown();
 
         tau::vfs::shutdown();

@@ -7,10 +7,13 @@
 #include "tau-editor/prefab_stage.h"
 #include "tau/asset.h"
 #include "tau/assets/prefab.h"
+#include "tau/assets/shader.h"
 #include "tau/engine.h"
 #include "tau/hash.h"
 #include "tau/log.h"
+#include "tau/render/classes.h"
 #include "tau/rhi/context.h"
+#include "tau/rhi/pipelines.h"
 #include "tau/vfs.h"
 
 #include <algorithm>
@@ -19,6 +22,7 @@
 #include <memory>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
 
 namespace fs = std::filesystem;
 
@@ -91,7 +95,11 @@ namespace tau::editor::asset_watch
 
                 for (auto it = seen.begin(); it != seen.end();)
                 {
-                    if (present.count(it->first) == 0) { it = seen.erase(it); }
+                    if (present.count(it->first) == 0)
+                    {
+                        out.emplace_back(it->first);
+                        it = seen.erase(it);
+                    }
                     else
                     {
                         it++;
@@ -114,6 +122,7 @@ namespace tau::editor::asset_watch
         struct cook_outcome_t
         {
             std::vector<std::string> reload; // vfs names
+            bool classes_changed = false;
             std::unordered_set<std::string> saved;
             std::string error;
         };
@@ -130,6 +139,8 @@ namespace tau::editor::asset_watch
             std::vector<fs::path> saved;
             std::vector<fs::path> edited;
             std::string open_scene; // as a vfs name
+            // a shader is gone: it may have been a material class, a full cook rescans the list
+            bool full_cook = false;
 
             std::future<cook_outcome_t> cook;
         };
@@ -209,8 +220,9 @@ namespace tau::editor::asset_watch
 
         // runs off the main thread: engine edits first, into the editor's own engine tree
         // then the project, given the engine files too so only assets that read them are recooked
+        // full: the whole project instead of the named files (they are part of it)
         cook_outcome_t cook_batch(std::vector<fs::path> game_files, std::vector<fs::path> engine_files,
-                                  fs::path game_root, fs::path engine_root, std::unordered_set<std::string> saved)
+                                  std::unordered_set<std::string> saved, bool full)
         {
             cook_outcome_t outcome;
             outcome.saved = std::move(saved);
@@ -220,35 +232,43 @@ namespace tau::editor::asset_watch
                 if (!outcome.error.empty()) { outcome.error += "; "; }
                 outcome.error += err;
             };
+            auto take = [&](const asset_cook::cook_report_t& report)
+            {
+                // a class-dependent engine pass comes from both cooks
+                for (const std::string& path : report.reload)
+                {
+                    if (std::find(outcome.reload.begin(), outcome.reload.end(), path) == outcome.reload.end())
+                    {
+                        outcome.reload.push_back(path);
+                    }
+                }
+                outcome.classes_changed |= report.classes_changed;
+            };
 
             if (!engine_files.empty())
             {
-                std::vector<fs::path> cooked;
+                asset_cook::cook_report_t report;
                 std::string err;
-                if (!asset_cook::cook_engine_assets(engine_files, err, &cooked)) { note_error(err); }
-
-                for (const fs::path& source : cooked)
-                {
-                    const std::string name =
-                        vfs_name_for(source, engine_root, tau::vfs::asset_prefix(tau::vfs::ENGINE_NS));
-                    if (!name.empty()) { outcome.reload.push_back(name); }
-                }
+                if (!asset_cook::cook_engine_assets(engine_files, err, &report)) { note_error(err); }
+                take(report);
             }
 
             std::vector<fs::path> project_batch = std::move(game_files);
             project_batch.insert(project_batch.end(), engine_files.begin(), engine_files.end());
 
-            if (!project_batch.empty())
+            if (full)
             {
-                std::vector<fs::path> cooked;
+                asset_cook::cook_report_t report;
                 std::string err;
-                if (!asset_cook::cook_assets(project_batch, err, &cooked)) { note_error(err); }
-
-                for (const fs::path& source : cooked)
-                {
-                    const std::string name = vfs_name_for(source, game_root, tau::vfs::asset_prefix(tau::vfs::GAME_NS));
-                    if (!name.empty()) { outcome.reload.push_back(name); }
-                }
+                if (!asset_cook::cook_project(err, nullptr, &report)) { note_error(err); }
+                take(report);
+            }
+            else if (!project_batch.empty())
+            {
+                asset_cook::cook_report_t report;
+                std::string err;
+                if (!asset_cook::cook_assets(project_batch, err, &report)) { note_error(err); }
+                take(report);
             }
 
             return outcome;
@@ -260,8 +280,14 @@ namespace tau::editor::asset_watch
             tau::world_t& world = tau::engine::get_active_world();
             const std::vector<history::held_t> held = history::hold_unsaved_assets(world);
 
+            // class ids and the mounted class-dependent passes before those passes are refreshed
+            if (outcome.classes_changed) { tau::renderer::classes::load(); }
+
             for (const std::string& vfs_name : outcome.reload)
             {
+                // engine passes hold a pipeline, no asset: swapped in their slot
+                if (tau::assets::path_is<tau::shader_t>(vfs_name)) { tau::renderer::pipelines::refresh(vfs_name); }
+
                 // would drop undo steps and only re read memory
                 if (outcome.saved.contains(vfs_name)) { continue; }
 
@@ -358,11 +384,6 @@ namespace tau::editor::asset_watch
             std::vector<fs::path> game_files;
             std::vector<fs::path> engine_files;
             std::unordered_set<std::string> saved;
-            fs::path game_root;
-            fs::path engine_root;
-
-            for (const root_t& root : g_state.roots) { (root.is_engine ? engine_root : game_root) = root.dir; }
-
             const auto add = [&](const fs::path& path)
             {
                 const root_t* root = root_for(path);
@@ -392,10 +413,11 @@ namespace tau::editor::asset_watch
             }
             g_state.saved.clear();
 
-            if (game_files.empty() && engine_files.empty()) { return; }
+            const bool full = std::exchange(g_state.full_cook, false);
+            if (game_files.empty() && engine_files.empty() && !full) { return; }
 
             g_state.cook = std::async(std::launch::async, &cook_batch, std::move(game_files), std::move(engine_files),
-                                      std::move(game_root), std::move(engine_root), std::move(saved));
+                                      std::move(saved), full);
             if (wait) { finish_cook(); }
         }
     } // namespace
@@ -472,6 +494,12 @@ namespace tau::editor::asset_watch
             if (!is_cookable(candidate) && source_of_meta(candidate).empty()) { continue; }
 
             std::error_code ec;
+            if (!fs::exists(candidate, ec))
+            {
+                if (candidate.extension() == ".slang") { g_state.full_cook = true; }
+                continue;
+            }
+
             const stamp_t stamp = {fs::last_write_time(candidate, ec).time_since_epoch().count(),
                                    static_cast<u64_t>(fs::file_size(candidate, ec))};
             if (ec) { continue; }

@@ -38,9 +38,11 @@ namespace tau::cooker::shader
         std::vector<std::filesystem::path> dependencies;
     };
 
+    // require_import: a file the module's import closure must hold, else it is skipped (no_entry_point)
     slang_compilation_res_t compile_slang_to_spirv(const std::string& module_name, const std::string& file_path,
                                                    const std::string& source_code,
-                                                   const std::vector<std::string>& input_dirs);
+                                                   const std::vector<std::string>& input_dirs,
+                                                   const std::string& require_import = {});
     void write_taushader(const std::string& output_path, const slang_compilation_res_t& res);
 
     enum class cook_status_e
@@ -50,7 +52,15 @@ namespace tau::cooker::shader
         FAILED,
     };
 
+    struct cook_options_t
+    {
+        // cook only if the module imports this file (an engine pass cooked against a project's classes)
+        std::string require_import;
+        // a [MaterialClass] module: its struct's name
+        std::string* out_class = nullptr;
+    };
+
     cook_status_e cook_shader(const std::string& input_path, const std::string& output_path,
                               const std::vector<std::string>& input_dirs,
-                              std::vector<std::filesystem::path>& out_dependencies);
+                              std::vector<std::filesystem::path>& out_dependencies, const cook_options_t& options = {});
 } // namespace tau::cooker::shader

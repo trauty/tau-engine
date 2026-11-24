@@ -20,11 +20,11 @@ namespace tau::editor::asset_watch
 
         virtual bool start(const std::filesystem::path& root) = 0;
 
-        // appends every path that may have changed, candidates only
+        // appends every path that may have changed or gone, candidates only
         virtual void collect(std::vector<std::filesystem::path>& out) = 0;
     };
 
-    // walks the tree again and reports entries whose mtime or size moved
+    // walks the tree again and reports entries whose mtime or size moved, and those that are gone
     std::unique_ptr<backend_t> make_polling_backend();
 
     using backend_factory_t = std::unique_ptr<backend_t> (*)();

@@ -579,7 +579,8 @@ namespace tau::cooker::shader
 
     slang_compilation_res_t compile_slang_to_spirv(const std::string& module_name, const std::string& file_path,
                                                    const std::string& source_code,
-                                                   const std::vector<std::string>& input_dirs)
+                                                   const std::vector<std::string>& input_dirs,
+                                                   const std::string& require_import)
     {
         slang_compilation_res_t res;
 
@@ -623,6 +624,14 @@ namespace tau::cooker::shader
         {
             const char* dep = module->getDependencyFilePath(i);
             if (dep != nullptr) { res.dependencies.emplace_back(dep); }
+        }
+
+        if (!require_import.empty() &&
+            std::none_of(res.dependencies.begin(), res.dependencies.end(), [&](const std::filesystem::path& dep)
+                         { return same_file(dep.generic_string().c_str(), require_import); }))
+        {
+            res.no_entry_point = true;
+            return res;
         }
 
         std::vector<slang::IComponentType*> components;
@@ -906,7 +915,7 @@ namespace tau::cooker::shader
 
     cook_status_e cook_shader(const std::string& input_path, const std::string& output_path,
                               const std::vector<std::string>& input_dirs,
-                              std::vector<std::filesystem::path>& out_dependencies)
+                              std::vector<std::filesystem::path>& out_dependencies, const cook_options_t& options)
     {
         TAU_LOG_INFO("SHADER_COOKER", "Cooking Shader: {} -> {}", input_path, output_path);
         if (!init()) { return cook_status_e::FAILED; }
@@ -934,8 +943,10 @@ namespace tau::cooker::shader
             }
         }
 
-        slang_compilation_res_t res = compile_slang_to_spirv(module_name, input_path, source, input_dirs);
+        slang_compilation_res_t res =
+            compile_slang_to_spirv(module_name, input_path, source, input_dirs, options.require_import);
         out_dependencies = res.dependencies;
+        if (options.out_class && res.is_class) { *options.out_class = res.shader_types[0].name; }
 
         if (res.no_entry_point) { return cook_status_e::SKIPPED; }
 

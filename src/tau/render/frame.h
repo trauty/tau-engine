@@ -81,8 +81,8 @@ namespace tau::renderer::frame
     TAU_ENGINE_API void set_view_debug_view(u32_t view_name_hash, debug_view_e debug_view);
     TAU_ENGINE_API void set_view_post_processing(u32_t view_name_hash, bool enabled);
 
-    // per view globals (set 1, dynamic offset) of this frame's view; false: no such view
-    TAU_ENGINE_API bool bind_view_descriptors(VkCommandBuffer cmd, VkPipelineLayout layout, u32_t view_name_hash);
+    // the view's globals in set 1 (dynamic offset); false: no such view this frame
+    TAU_ENGINE_API bool find_view_globals_offset(u32_t view_name_hash, u32_t& out);
     // 0: the primary view; a missing view: the frame's first
     TAU_ENGINE_API u32_t view_globals_offset(u32_t view_name_hash);
     TAU_ENGINE_API u32_t first_view_globals_offset();

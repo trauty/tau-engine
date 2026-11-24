@@ -1,10 +1,12 @@
 #include "tau-cooker/cache_manager.h"
+#include "tau-cooker/class_list.h"
 #include "tau-cooker/cookers.h"
 #include "tau-cooker/shader_cooker.h"
 #include "tau-cooker/texture_cooker.h"
 #include "tau/asset.h"
 #include "tau/asset_sources.h"
 #include "tau/asset_types.h"
+#include "tau/assets/class_list_format.h"
 #include "tau/assets/import_settings.h"
 #include "tau/log.h"
 #include "tau/project.h"
@@ -64,8 +66,15 @@ namespace
         std::unordered_set<std::string> expected_outputs;
         std::unordered_set<std::string> live_cache_keys;
 
-        std::vector<std::string> cooked_sources;
+        // vfs paths of what this run cooked, for the editor to reload
+        std::vector<std::string> reload;
         bool any_failed = false;
+
+        std::vector<tau::cooker::classes::class_t> classes;
+        std::string class_module;
+        bool classes_changed = false;
+        // engine passes cooked against this run's classes, by source vfs path
+        std::vector<std::string> overrides;
 
         bool full() const { return single_files.empty(); }
         std::string vfs_prefix() const { return tau::vfs::asset_prefix(env.name_space); }
@@ -102,6 +111,32 @@ namespace
 
         const std::string parent = fs::path(run.output_dir).parent_path().generic_string();
         run.root_dir = parent.empty() ? "." : parent;
+
+        // beside the cooked trees, never shipped
+        run.env.generated_dir = run.root_dir + "/generated/" + run.env.name_space;
+        run.class_module = run.env.generated_dir + "/" + std::string(tau::CLASS_MODULE_NAME) + ".slang";
+    }
+
+    // every run, full or not: the list must name every class whatever was named
+    bool prepare_classes(cook_run_t& run)
+    {
+        if (!tau::cooker::classes::discover(run.env, run.classes)) { return false; }
+
+        for (const tau::cooker::classes::class_t& c : run.classes)
+        {
+            std::error_code ec;
+            run.env.class_names[fs::weakly_canonical(c.source, ec).generic_string()] = c.name;
+        }
+
+        // a changed module recooks its importers: a full run through the cache, a named run through its dependents
+        if (tau::cooker::classes::write_module(run.classes, run.class_module))
+        {
+            TAU_LOG_INFO("ASSET_COOKER", "Material classes changed ({}), recooking the passes that shade them",
+                         run.classes.size());
+            run.classes_changed = true;
+            run.changed_includes.emplace_back(run.class_module);
+        }
+        return true;
     }
 
     // same path building as the walk, so guid map key, output path and cache entry agree
@@ -336,7 +371,8 @@ namespace
 
         run.expected_outputs.insert(job.out);
         cache.update_cache(job.out, result.deps, job.identity, job.path, job.settings, result.outputs);
-        run.cooked_sources.push_back(job.path);
+        const std::string vfs_path = tau::cooker::vfs_of(run.env, job.path);
+        if (!vfs_path.empty()) { run.reload.push_back(vfs_path); }
     }
 
     // independent cooks side by side, each with one core for its own encoder
@@ -426,6 +462,81 @@ namespace
         for (cook_job_t& job : parallel) { record(run, cache, job); }
     }
 
+    // engine shaders importing the class module, cooked against this run's classes into .classes/
+    // checked in every run: the cache skips what did not change, the rest are known non-outputs
+    void cook_class_passes(cook_run_t& run, tau::cooker::asset_cache_t& cache)
+    {
+        const tau::cooker::cooker_t shader_cooker = tau::cooker::cooker_for("shader");
+        const std::string identity = shader_cooker.identity();
+
+        std::vector<std::string> dirs = run.env.input_dirs;
+        dirs.insert(dirs.end(), run.env.include_dirs.begin(), run.env.include_dirs.end());
+        dirs.push_back(run.env.generated_dir);
+
+        for (const std::string& dir : run.env.include_dirs)
+        {
+            std::error_code ec;
+            if (!fs::is_directory(dir, ec)) { continue; }
+
+            for (fs::recursive_directory_iterator it(dir, ec), end; it != end; it.increment(ec))
+            {
+                if (ec || !it->is_regular_file(ec) || it->path().extension() != ".slang") { continue; }
+
+                const std::string source = it->path().generic_string();
+                const std::string rel = fs::relative(it->path(), dir, ec).generic_string();
+                const std::string vfs_path = tau::vfs::asset_path(tau::vfs::ENGINE_NS, rel);
+                const std::string out = fs::path(run.output_dir + "/" + std::string(tau::CLASS_LIST_DIR) + "/" + rel)
+                                            .replace_extension(".taushader")
+                                            .generic_string();
+
+                if (cache.is_known_non_output(source, identity))
+                {
+                    run.live_cache_keys.insert(source);
+                    continue;
+                }
+                if (!cache.needs_cooking(out, {it->path()}, identity))
+                {
+                    run.expected_outputs.insert(out);
+                    run.overrides.push_back(vfs_path);
+                    continue;
+                }
+
+                std::vector<fs::path> deps;
+                const tau::cooker::shader::cook_status_e status =
+                    tau::cooker::shader::cook_shader(source, out, dirs, deps, {.require_import = run.class_module});
+                if (deps.empty()) { deps.emplace_back(source); }
+
+                switch (status)
+                {
+                case tau::cooker::shader::cook_status_e::FAILED:
+                    run.any_failed = true;
+                    run.expected_outputs.insert(out);
+                    break;
+                case tau::cooker::shader::cook_status_e::SKIPPED:
+                    cache.forget(out);
+                    cache.mark_non_output(source, deps, identity);
+                    run.live_cache_keys.insert(source);
+                    break;
+                case tau::cooker::shader::cook_status_e::COOKED:
+                    cache.forget(source);
+                    cache.update_cache(out, deps, identity, source);
+                    run.expected_outputs.insert(out);
+                    run.overrides.push_back(vfs_path);
+                    run.reload.push_back(vfs_path);
+                    break;
+                }
+            }
+        }
+    }
+
+    void write_class_list(cook_run_t& run)
+    {
+        const std::string path =
+            run.output_dir + "/" + std::string(tau::CLASS_LIST_DIR) + "/" + std::string(tau::CLASS_LIST_FILE);
+        run.expected_outputs.insert(path);
+        if (tau::cooker::classes::write_list(run.classes, run.overrides, path)) { run.classes_changed = true; }
+    }
+
     // full runs only: a single file run's expected_outputs is partial, sweeping on it would delete the cooked tree
     void sweep_orphans(cook_run_t& run, tau::cooker::asset_cache_t& cache)
     {
@@ -479,7 +590,8 @@ namespace
         if (run.report_path.empty()) { return; }
 
         nlohmann::json report;
-        report["cooked"] = run.cooked_sources;
+        report["reload"] = run.reload;
+        report["classes_changed"] = run.classes_changed;
 
         std::ofstream report_file(run.report_path);
         report_file << report.dump(4);
@@ -529,6 +641,8 @@ int main(i32 argc, char** argv)
     tau::cooker::asset_cache_t cache(run.output_dir + "/cooker_cache.json");
     cache.load();
 
+    if (!prepare_classes(run)) { return finish(1); }
+
     if (run.full()) { collect_walk(run); }
     else
     {
@@ -537,6 +651,8 @@ int main(i32 argc, char** argv)
 
     assign_guids(run);
     cook_all(run, cache);
+    cook_class_passes(run, cache);
+    write_class_list(run);
     if (run.full()) { sweep_orphans(run, cache); }
     write_guid_map(run);
 

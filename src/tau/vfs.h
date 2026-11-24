@@ -13,7 +13,9 @@ namespace tau::vfs
     TAU_ENGINE_API void init();
     TAU_ENGINE_API void shutdown();
 
+    // longest alias wins; a whole file path is an alias too (one file served from elsewhere)
     TAU_ENGINE_API void mount(const std::string& alias, const std::string& physical_path);
+    TAU_ENGINE_API void unmount(const std::string& alias);
 
     // directory of the cooked tree init() found, parent of engine/ and game/, where guid_map.json sits. empty if none
     TAU_ENGINE_API const std::string& cooked_root();

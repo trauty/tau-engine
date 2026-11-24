@@ -740,13 +740,11 @@ namespace tau::renderer::frame
         submitted_views.push_back(v);
     }
 
-    bool bind_view_descriptors(VkCommandBuffer cmd, VkPipelineLayout layout, u32_t view_name_hash)
+    bool find_view_globals_offset(u32_t view_name_hash, u32_t& out)
     {
         const u32_t* offset = g_view_offsets[ctx.cur_frame].find(view_name_hash);
         if (offset == nullptr) { return false; }
-
-        const VkDescriptorSet sets[] = {bindless::global_set(), bindless::frame_set()};
-        vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout, 0, 2, sets, 1, offset);
+        out = *offset;
         return true;
     }
 

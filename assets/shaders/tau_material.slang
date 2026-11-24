@@ -49,6 +49,9 @@ public struct GradLod : ITexLookup
     public float2 uv_width(float2 uv) { return abs(dx) + abs(dy); }
 }
 
+// a material's parameter struct, `block` bytes into the material heap (MaterialRow.data)
+public T load_material<T>(uint block) { return getBufferAs<T>(globals.material_heap).load_at(block); }
+
 // a texture slot that may hold nothing: the class's default then
 public float4 sample_or<L : ITexLookup>(L lookup, uint tex, uint sampler, float2 uv, float4 fallback)
 { return tex == NULL_HANDLE ? fallback : lookup.sample(tex, sampler, uv); }

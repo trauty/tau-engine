@@ -14,6 +14,7 @@
 #include "tau/rhi/deletion.h"
 #include "tau/rhi/device.h"
 #include "tau/rhi/frame_upload.h"
+#include "tau/rhi/pipelines.h"
 #include "tau/rhi/renderer_constants.h"
 #include "tau/rhi/swapchain.h"
 #include "tau/rhi/transfer.h"
@@ -30,7 +31,7 @@ namespace tau::editor::imgui
 {
     struct imgui_ctx_t
     {
-        asset_t<shader_t> shader;
+        renderer::pipelines::pipeline_h pipeline;
 
         VkImage font_image = VK_NULL_HANDLE;
         VmaAllocation font_alloc = VK_NULL_HANDLE;
@@ -99,15 +100,6 @@ namespace tau::editor::imgui
         u32_t acquired_image = 0;
         bool valid = false;
     };
-
-    static bool get_imgui_pipeline(VkPipeline& out_pipeline, VkPipelineLayout& out_layout)
-    {
-        shader_t* shader = assets::get(ctx.shader);
-        if (!shader) { return false; }
-        out_pipeline = shader->pipeline;
-        out_layout = shader->pipeline_layout;
-        return out_pipeline != VK_NULL_HANDLE;
-    }
 
     static void grow_buffer(VkBuffer& buf, VmaAllocation& alloc, void*& mapped, size_t& cur_size, size_t needed,
                             VkBufferUsageFlags usage)
@@ -341,9 +333,7 @@ namespace tau::editor::imgui
     static void record_viewport_draw(viewport_frame_t& frame, viewport_data_t& vd, ImDrawData* draw_data,
                                      u32_t image_index)
     {
-        VkPipeline pipeline;
-        VkPipelineLayout layout;
-        if (!get_imgui_pipeline(pipeline, layout)) { return; }
+        if (renderer::pipelines::get(ctx.pipeline) == VK_NULL_HANDLE) { return; }
 
         size_t vertex_size = draw_data->TotalVtxCount * sizeof(ImDrawVert);
         size_t index_size = draw_data->TotalIdxCount * sizeof(u32_t);
@@ -425,10 +415,7 @@ namespace tau::editor::imgui
         };
         vkCmdBeginRendering(frame.cmd, &rendering_info);
 
-        vkCmdBindPipeline(frame.cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
-
-        VkDescriptorSet global_set = renderer::bindless::global_set();
-        vkCmdBindDescriptorSets(frame.cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout, 0, 1, &global_set, 0, nullptr);
+        renderer::pipelines::bind(frame.cmd, ctx.pipeline, renderer::frame::first_view_globals_offset());
 
         vkCmdBindIndexBuffer(frame.cmd, frame.index_buffer, 0, VK_INDEX_TYPE_UINT32);
 
@@ -468,8 +455,7 @@ namespace tau::editor::imgui
                 vkCmdSetScissor(frame.cmd, 0, 1, &scissor);
 
                 pc.texture_id = (u32_t)(intptr_t)cmd_ptr->GetTexID();
-                vkCmdPushConstants(frame.cmd, layout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0,
-                                   sizeof(gpu::PushConstants), &pc);
+                renderer::pipelines::push(frame.cmd, pc);
                 vkCmdDrawIndexed(frame.cmd, cmd_ptr->ElemCount, 1, cmd_ptr->IdxOffset + global_index_offset, 0, 0);
             }
             global_index_offset += cmd_list->IdxBuffer.Size;
@@ -681,15 +667,7 @@ namespace tau::editor::imgui
                 .vertex_buffer = renderer::get_buffer_address(ctx.vertex_buffer[cur_frame]),
             };
 
-            shader_t* shader = assets::get(ctx.shader);
-
-            vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, shader->pipeline);
-
-            VkDescriptorSet sets[] = {renderer::bindless::global_set(), renderer::bindless::frame_set()};
-
-            const u32_t globals_offset = renderer::frame::first_view_globals_offset();
-            vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, shader->pipeline_layout, 0, 2, sets, 1,
-                                    &globals_offset);
+            if (!renderer::pipelines::bind(cmd, ctx.pipeline, renderer::frame::first_view_globals_offset())) { return; }
 
             vkCmdBindIndexBuffer(cmd, ctx.index_buffer[cur_frame], 0, VK_INDEX_TYPE_UINT32);
 
@@ -733,9 +711,7 @@ namespace tau::editor::imgui
                     vkCmdSetScissor(cmd, 0, 1, &scissor);
 
                     pc.texture_id = (u32_t)(intptr_t)cmd_ptr->GetTexID();
-                    vkCmdPushConstants(cmd, shader->pipeline_layout,
-                                       VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0,
-                                       sizeof(gpu::PushConstants), &pc);
+                    renderer::pipelines::push(cmd, pc);
                     vkCmdDrawIndexed(cmd, cmd_ptr->ElemCount, 1, cmd_ptr->IdxOffset + global_index_offset, 0, 0);
                 }
 
@@ -765,7 +741,7 @@ namespace tau::editor::imgui
     void init()
     {
 
-        ctx.shader = assets::pin(assets::load<shader_t>("engine://assets/shaders/imgui.slang"));
+        ctx.pipeline = renderer::pipelines::find("engine://assets/shaders/imgui.slang");
 
         ImGuiIO& io = ImGui::GetIO();
         u8* pixels;
@@ -900,7 +876,7 @@ namespace tau::editor::imgui
 
         renderer::bindless::remove(ctx.font_tex);
 
-        assets::unpin(ctx.shader);
+        ctx.pipeline = {};
     }
 
     void submit(ImDrawData* draw_data) { ctx.draw_data = draw_data; }

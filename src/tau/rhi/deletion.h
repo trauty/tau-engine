@@ -51,11 +51,7 @@ namespace tau::renderer::deletion
                 VmaAllocation allocation;
             } buffer;
 
-            struct
-            {
-                VkPipeline pipeline;
-                VkPipelineLayout layout;
-            } pipeline;
+            VkPipeline pipeline;
 
             struct
             {
@@ -141,10 +137,10 @@ namespace tau::renderer::deletion
         return e;
     }
 
-    inline entry_t pipeline(VkPipeline pipeline, VkPipelineLayout layout)
+    inline entry_t pipeline(VkPipeline pipeline)
     {
         entry_t e{.kind = kind_e::PIPELINE};
-        e.handle.pipeline = {pipeline, layout};
+        e.handle.pipeline = pipeline;
         return e;
     }
 
