@@ -39,7 +39,8 @@ namespace tau::cooker
 
             std::vector<fs::path> deps;
             std::string class_name;
-            shader::cook_status_e status = shader::cook_shader(in, out, dirs, deps, {.out_class = &class_name});
+            shader::cook_status_e status =
+                shader::cook_shader(in, out, dirs, deps, {.out_class = &class_name, .classes = &env.class_order});
             if (deps.empty()) { deps.emplace_back(in); }
 
             // the scan that built the class list and the compiler agree

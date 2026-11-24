@@ -4,6 +4,7 @@
 #include "tau/assets/shader.h"
 #include "tau/log.h"
 #include "tau/render/materials.h"
+#include "tau/rhi/pipelines.h"
 #include "tau/rhi/shader_shared.h"
 #include "tau/vfs.h"
 
@@ -104,6 +105,10 @@ namespace tau::renderer::classes
                 g_mounted.push_back(alias);
             }
             g_classes = std::move(list.classes);
+
+            std::vector<std::string> names;
+            for (const class_t& c : g_classes) { names.push_back(c.name); }
+            pipelines::set_class_names(names);
 
             if (!from.empty())
             {

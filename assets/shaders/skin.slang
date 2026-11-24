@@ -19,7 +19,7 @@ float3 normalized(float3 v) { return v * rsqrt(max(dot(v, v), 1e-20f)); }
 
 [shader("compute")]
 [numthreads(64, 1, 1)]
-void computeMain(uint3 tid: SV_DispatchThreadID)
+void skin(uint3 tid: SV_DispatchThreadID)
 {
     const SkinParams p = getBufferAs<SkinParams>(pc.object_buffer)[0];
     const uint v = tid.x;

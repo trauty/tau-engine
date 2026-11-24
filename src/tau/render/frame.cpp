@@ -68,6 +68,8 @@ namespace tau::renderer::frame
         std::vector<output_target_t> submitted_outputs;
         std::vector<output_target_t> frame_outputs;
         flat_map_t<debug_view_e> view_debug_views;
+        // per view name: the view_proj its globals had last frame
+        flat_map_t<mat4> g_prev_view_proj;
         flat_map_t<bool> view_post_processing;
 
         VkExtent2D g_render_extent = {0, 0};
@@ -237,7 +239,19 @@ namespace tau::renderer::frame
 
             const mat4 final_view_proj = g_pre_rotation * sub.view_proj;
             slot->view_proj = final_view_proj;
-            slot->inv_view_proj = inverse(final_view_proj);
+            // last frame's, kept per view
+            mat4* prev = g_prev_view_proj.find(sub.name_hash);
+            slot->prev_view_proj = prev ? *prev : final_view_proj;
+            g_prev_view_proj[sub.name_hash] = final_view_proj;
+
+            // the rotation alone: the camera at the origin
+            mat4 view_rot = sub.view;
+            view_rot[3] = vec4(0.0f, 0.0f, 0.0f, 1.0f);
+            slot->inv_view_proj_rel = inverse(g_pre_rotation * sub.projection * view_rot);
+
+            slot->render_size = {sub.extent.width, sub.extent.height};
+            slot->inv_render_size = vec2(sub.extent.width ? 1.0f / static_cast<f32>(sub.extent.width) : 0.0f,
+                                         sub.extent.height ? 1.0f / static_cast<f32>(sub.extent.height) : 0.0f);
 
             const debug_view_e* debug_view = view_debug_views.find(sub.name_hash);
             slot->debug_view = static_cast<u32_t>(debug_view ? *debug_view : DEFAULT_DEBUG_VIEW);

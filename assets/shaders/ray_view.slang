@@ -43,7 +43,7 @@ RayHit trace_primary(float3 origin, float3 dir)
 
 [shader("compute")]
 [numthreads(8, 8, 1)]
-void computeMain(uint3 tid: SV_DispatchThreadID)
+void ray_view(uint3 tid: SV_DispatchThreadID)
 {
     const RayViewParams p = getBufferAs<RayViewParams>(pc.object_buffer)[0];
     RWTexture2D<float4> color = getStorageImage(p.color);
@@ -53,9 +53,9 @@ void computeMain(uint3 tid: SV_DispatchThreadID)
 
     // reverse z: any depth in (0, 1] lies on the ray
     const float2 uv = (float2(tid.xy) + 0.5f) / float2(size);
-    const float4 w = mul(globals.inv_view_proj, float4(uv * 2.0f - 1.0f, 0.5f, 1.0f));
+    const float4 w = mul(globals.inv_view_proj_rel, float4(uv * 2.0f - 1.0f, 0.5f, 1.0f));
     const float3 origin = globals.camera_pos.xyz;
-    const float3 dir = normalize(w.xyz / w.w - origin);
+    const float3 dir = normalize(w.xyz / w.w);
 
     const RayHit hit = trace_primary(origin, dir);
     getStorageImage(p.hits) [tid.xy] = float4(hit.t, hit.normal);

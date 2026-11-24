@@ -52,6 +52,8 @@ namespace tau
         // where the source has none (meshoptimizer); off: zero, shaders derive a frame from the uv gradient
         bool generate_tangents = true;
         bool import_animations = true;
+        // nits of emissive 1 x emission strength (glTF emission has no unit)
+        f32 emission_scale = 1.0f;
         std::vector<std::string> skipped_clips;
         std::vector<material_remap_t> material_remaps;
     };

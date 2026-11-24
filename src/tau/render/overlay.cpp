@@ -192,8 +192,8 @@ namespace tau::renderer
     {
         void init()
         {
-            scene_pipeline = pipelines::find(SCENE_SHADER_PATH);
-            top_pipeline = pipelines::find(TOP_SHADER_PATH);
+            scene_pipeline = pipelines::find(SCENE_SHADER_PATH, "fs_overlay_scene");
+            top_pipeline = pipelines::find(TOP_SHADER_PATH, "fs_overlay_top");
             frame::register_producer("Overlay"_h, FEATURE_ORDER_OVERLAY, &build);
         }
 

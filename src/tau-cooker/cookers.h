@@ -25,6 +25,8 @@ namespace tau::cooker
         std::string generated_dir;
         // [MaterialClass] files the scan found (canonical source -> struct), checked against each cook
         std::unordered_map<std::string, std::string> class_names;
+        // the class structs in id order: what generic entries are specialised for
+        std::vector<std::string> class_order;
     };
 
     struct cook_result_t

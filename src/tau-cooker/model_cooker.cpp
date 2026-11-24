@@ -660,17 +660,17 @@ namespace tau::cooker::model
 
         // glTF metallic-roughness into the pbr class; alpha mode and transmission give the domain
         nlohmann::json material_json(const material_desc_t& m, const std::vector<std::string>& image_paths,
-                                     const std::vector<asset_guid_t>& image_guids)
+                                     const std::vector<asset_guid_t>& image_guids, f32 emission_scale)
         {
             nlohmann::json out = {
-                {"shader",     PBR_SHADER                },
+                {"shader",     PBR_SHADER                                 },
                 {"properties",
                  {{"base_color", {m.base_color[0], m.base_color[1], m.base_color[2], m.base_color[3]}},
                   {"roughness", m.roughness},
                   {"metallic", m.metallic},
                   {"normal_scale", m.normal_scale},
                   {"emission", {m.emissive[0], m.emissive[1], m.emissive[2]}},
-                  {"emission_nits", m.emissive_strength}}},
+                  {"emission_nits", m.emissive_strength * emission_scale}}},
             };
 
             nlohmann::json textures = nlohmann::json::object();
@@ -845,8 +845,8 @@ namespace tau::cooker::model
         {
             const material_desc_t& m = desc.materials[i];
             const fs::path out = cooked(dir, plan.materials[i], get_type_id<material_t>());
-            if (material::write_material(material_json(m, image_paths, image_guids), out.generic_string(),
-                                         source + "/" + plan.materials[i]))
+            if (material::write_material(material_json(m, image_paths, image_guids, plan.settings.emission_scale),
+                                         out.generic_string(), source + "/" + plan.materials[i]))
             {
                 outputs.push_back(out);
             }

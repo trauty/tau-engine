@@ -41,6 +41,13 @@ namespace tau::renderer::graph
             VkPipelineStageFlags2 synced_reads = 0;
         };
 
+        // a storage view per level of a multi-level storage image: a storage view covers one level
+        struct mip_views_t
+        {
+            std::vector<VkImageView> views;
+            std::vector<bindless_h> storage;
+        };
+
         struct cached_image_t
         {
             VkImageCreateInfo info = {};
@@ -50,6 +57,7 @@ namespace tau::renderer::graph
             VkImageView view = VK_NULL_HANDLE;
             bindless_h sampled;
             bindless_h storage;
+            mip_views_t mips;
             u32_t unused_frames = 0;
             bool taken = false;
         };
@@ -91,6 +99,7 @@ namespace tau::renderer::graph
             VkImageView view = VK_NULL_HANDLE;
             bindless_h sampled;
             bindless_h storage;
+            mip_views_t mips;
             sync_t sync;
         };
 
@@ -325,6 +334,60 @@ namespace tau::renderer::graph
             return view;
         }
 
+        // the bindless slots of a new image: sampled over every level, storage per level when it has several
+        void add_bindless(VkImage image, VkImageView view, const VkImageCreateInfo& info, const char* name,
+                          bindless_h& sampled, bindless_h& storage, mip_views_t& mips)
+        {
+            if (info.usage & VK_IMAGE_USAGE_SAMPLED_BIT) { sampled = bindless::add_sampled(view); }
+            if ((info.usage & VK_IMAGE_USAGE_STORAGE_BIT) == 0) { return; }
+            if (info.mipLevels <= 1)
+            {
+                storage = bindless::add_storage(view);
+                return;
+            }
+            for (u32_t level = 0; level < info.mipLevels; level++)
+            {
+                const VkImageViewCreateInfo view_info = {
+                    .sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
+                    .image = image,
+                    .viewType = info.arrayLayers > 1 ? VK_IMAGE_VIEW_TYPE_2D_ARRAY : VK_IMAGE_VIEW_TYPE_2D,
+                    .format = info.format,
+                    .subresourceRange = {aspect_of(info.format), level, 1, 0, info.arrayLayers},
+                };
+                VkImageView mip_view = VK_NULL_HANDLE;
+                VK_CHECK(vkCreateImageView(ctx.device, &view_info, nullptr, &mip_view));
+                device::name(mip_view, VK_OBJECT_TYPE_IMAGE_VIEW, name);
+                mips.views.push_back(mip_view);
+                mips.storage.push_back(bindless::add_storage(mip_view));
+            }
+        }
+
+        // deferred: the frames in flight may still read them
+        void retire(mip_views_t& mips)
+        {
+            for (const bindless_h h : mips.storage) { bindless::remove(h); }
+            for (VkImageView v : mips.views) { deletion::retire(deletion::view(v)); }
+            mips = {};
+        }
+
+        void destroy(mip_views_t& mips)
+        {
+            for (const bindless_h h : mips.storage) { bindless::remove(h); }
+            for (VkImageView v : mips.views) { vkDestroyImageView(ctx.device, v, nullptr); }
+            mips = {};
+        }
+
+        // the image's storage slots into the graph: mip 0 as storage_id, every level at first_mip_storage
+        void bind_storage(graph_t& g, graph_t::image_t& img, bindless_h storage, const mip_views_t& mips)
+        {
+            img.storage_id = storage.index;
+            img.first_mip_storage = NONE;
+            if (mips.storage.empty()) { return; }
+            img.storage_id = mips.storage[0].index;
+            img.first_mip_storage = static_cast<u32_t>(g.mip_storage_ids.size());
+            for (const bindless_h h : mips.storage) { g.mip_storage_ids.push_back(h.index); }
+        }
+
         bool same_info(const VkImageCreateInfo& a, const VkImageCreateInfo& b)
         {
             return a.imageType == b.imageType && a.format == b.format && a.extent.width == b.extent.width &&
@@ -336,6 +399,7 @@ namespace tau::renderer::graph
         {
             bindless::remove(c.sampled);
             bindless::remove(c.storage);
+            destroy(c.mips);
             if (c.view != VK_NULL_HANDLE) { vkDestroyImageView(ctx.device, c.view, nullptr); }
             vkDestroyImage(ctx.device, c.image, nullptr);
         }
@@ -575,8 +639,7 @@ namespace tau::renderer::graph
                     VK_CHECK(vmaCreateAliasingImage2(ctx.allocator, slot.image_heap.allocation, img.offset, &info,
                                                      &c.image));
                     c.view = create_view(c.image, info, img.name);
-                    if (info.usage & VK_IMAGE_USAGE_SAMPLED_BIT) { c.sampled = bindless::add_sampled(c.view); }
-                    if (info.usage & VK_IMAGE_USAGE_STORAGE_BIT) { c.storage = bindless::add_storage(c.view); }
+                    add_bindless(c.image, c.view, info, img.name, c.sampled, c.storage, c.mips);
                     slot.images.push_back(c);
                     found = &slot.images.back();
                     g.cache->stats.images_created++;
@@ -590,7 +653,7 @@ namespace tau::renderer::graph
                 img.image = found->image;
                 img.view = found->view;
                 img.sampled_id = found->sampled.index;
-                img.storage_id = found->storage.index;
+                bind_storage(g, img, found->storage, found->mips);
             }
 
             for (const place_t& it : buffer_items)
@@ -659,6 +722,7 @@ namespace tau::renderer::graph
             deletion::retire(deletion::image(p.image, p.allocation, p.view));
             bindless::remove(p.sampled);
             bindless::remove(p.storage);
+            retire(p.mips);
             p = {};
         }
 
@@ -705,14 +769,13 @@ namespace tau::renderer::graph
                 VK_CHECK(vmaCreateImage(ctx.allocator, &info, &alloc, &p->image, &p->allocation, nullptr));
                 device::name_allocation(p->allocation, img.name);
                 p->view = create_view(p->image, info, img.name);
-                if (info.usage & VK_IMAGE_USAGE_SAMPLED_BIT) { p->sampled = bindless::add_sampled(p->view); }
-                if (info.usage & VK_IMAGE_USAGE_STORAGE_BIT) { p->storage = bindless::add_storage(p->view); }
+                add_bindless(p->image, p->view, info, img.name, p->sampled, p->storage, p->mips);
                 p->sync = {};
             }
             img.image = p->image;
             img.view = p->view;
             img.sampled_id = p->sampled.index;
-            img.storage_id = p->storage.index;
+            bind_storage(g, img, p->storage, p->mips);
             sync = p->sync;
         }
 
@@ -812,6 +875,7 @@ namespace tau::renderer::graph
             if (p.image == VK_NULL_HANDLE) { continue; }
             bindless::remove(p.sampled);
             bindless::remove(p.storage);
+            destroy(p.mips);
             if (p.view != VK_NULL_HANDLE) { vkDestroyImageView(ctx.device, p.view, nullptr); }
             vmaDestroyImage(ctx.allocator, p.image, p.allocation);
         }
@@ -828,6 +892,7 @@ namespace tau::renderer::graph
         g.frame_slot = frame_slot % MAX_FRAMES_IN_FLIGHT;
         g.extents.clear();
         g.images.clear();
+        g.mip_storage_ids.clear();
         g.buffers.clear();
         g.passes.clear();
         g.uses.clear();
@@ -1361,6 +1426,14 @@ namespace tau::renderer::graph
 
     u32_t sampled_id(const graph_t& g, image_h h) { return h.valid() ? g.images[h.index].sampled_id : NONE; }
     u32_t storage_id(const graph_t& g, image_h h) { return h.valid() ? g.images[h.index].storage_id : NONE; }
+
+    u32_t storage_id(const graph_t& g, image_h h, u32_t mip)
+    {
+        if (!h.valid()) { return NONE; }
+        const graph_t::image_t& img = g.images[h.index];
+        if (img.first_mip_storage == NONE) { return mip == 0 ? img.storage_id : NONE; }
+        return mip < img.desc.mips ? g.mip_storage_ids[img.first_mip_storage + mip] : NONE;
+    }
     VkBuffer buffer(const graph_t& g, buffer_h h) { return h.valid() ? g.buffers[h.index].buffer : VK_NULL_HANDLE; }
     VkDeviceAddress address(const graph_t& g, buffer_h h) { return h.valid() ? g.buffers[h.index].address : 0; }
 

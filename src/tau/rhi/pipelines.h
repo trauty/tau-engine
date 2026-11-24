@@ -4,6 +4,8 @@
 #include "tau/rhi/gpu_structs.h"
 #include "tau/rhi/vulkan.h"
 
+#include <span>
+#include <string>
 #include <string_view>
 
 namespace tau { struct shader_file_t; }
@@ -21,18 +23,41 @@ namespace tau::renderer::pipelines
         bool operator==(const pipeline_h&) const = default;
     };
 
+    // the kernels an entry generic over a material class was specialised into, looked up by class id
+    struct class_pipelines_h
+    {
+        u32_t index = 0;
+
+        bool valid() const { return index != 0; }
+    };
+
+    // how a kernel with cull "Dynamic" rasterises: single sided (counter-clockwise front faces, clockwise for
+    // mirrored transforms) or two sided
+    enum class raster_mode_e : u8_t
+    {
+        CULL_CCW,
+        CULL_CW,
+        TWO_SIDED,
+    };
+
     // the shared layout (set 0 bindless, set 1 frame globals, PushConstants on every stage), then build_all
     void init();
     void shutdown();
 
-    // every cooked shader: new ones built, changed ones (content hash) rebuilt; on job threads
+    // every kernel of every cooked shader: new ones built, changed ones (content hash) rebuilt; on job threads
     TAU_ENGINE_API void build_all();
 
-    // the slot of a shader by source path, built now if missing (late after freeze); none: no pipeline (class)
-    TAU_ENGINE_API pipeline_h find(std::string_view shader_path);
-    // rebuilds from the cooked file if it changed
+    // a kernel by source path and entry name, built now if missing (late after freeze); none: no such kernel
+    TAU_ENGINE_API pipeline_h find(std::string_view shader_path, std::string_view entry);
+    // a generic entry's kernels; a class without one (added after the cook) gets none
+    TAU_ENGINE_API class_pipelines_h find_classes(std::string_view shader_path, std::string_view entry);
+    TAU_ENGINE_API pipeline_h variant(class_pipelines_h h, u32_t class_id);
+    // the class list's structs in id order (render/classes on every load): variants resolve anew
+    TAU_ENGINE_API void set_class_names(std::span<const std::string> names);
+
+    // rebuilds the file's changed kernels
     TAU_ENGINE_API void refresh(std::string_view shader_path);
-    // the shader loader: the file it already read
+    // the shader loader: installs the file it already read, returns its first raster kernel (else its first)
     pipeline_h acquire(std::string_view shader_path, const shader_file_t& file);
 
     // VK_NULL_HANDLE until built or after a failed build
@@ -42,6 +67,8 @@ namespace tau::renderer::pipelines
     // pipeline + both descriptor sets, the frame set at `view_offset`; false: nothing to bind
     TAU_ENGINE_API bool bind(VkCommandBuffer cmd, pipeline_h h, u32_t view_offset);
     TAU_ENGINE_API void push(VkCommandBuffer cmd, const gpu::PushConstants& pc);
+    // cull mode and front face of a kernel with cull "Dynamic"
+    TAU_ENGINE_API void set_raster(VkCommandBuffer cmd, raster_mode_e mode);
 
     // later builds count as late
     TAU_ENGINE_API void freeze();

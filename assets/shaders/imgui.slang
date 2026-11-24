@@ -1,7 +1,7 @@
 module tau_imgui;
 import tau_globals;
 
-[RasterPass("TransparentAlpha", false, false)]
+// the editor's parameters, mirrored by imgui_backend.cpp
 struct ImGuiShader
 {
     float2 scale;
@@ -17,7 +17,7 @@ struct ImGuiVertexOut
 };
 
 [shader("vertex")]
-ImGuiVertexOut vertexMain(uint vertex_id: SV_VertexID)
+ImGuiVertexOut vs_imgui(uint vertex_id: SV_VertexID)
 {
     ImGuiShader mat = getMaterial<ImGuiShader>(pc.custom_data);
 
@@ -48,7 +48,8 @@ struct FragmentOut
 };
 
 [shader("fragment")]
-FragmentOut fragmentMain(ImGuiVertexOut input)
+[Raster("vs_imgui", "TransparentAlpha", 0, 0, "None")]
+FragmentOut fs_imgui(ImGuiVertexOut input)
 {
     uint texture_id = pc.texture_id;
     uint sampler_id = 0;

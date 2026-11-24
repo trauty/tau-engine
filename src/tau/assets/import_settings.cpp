@@ -96,6 +96,7 @@ namespace tau::reflection
             .field<&model_import_t::submeshes_as_entities>("Submeshes As Entities")
             .field<&model_import_t::generate_tangents>("Generate Tangents")
             .field<&model_import_t::import_animations>("Import Animations")
+            .field<&model_import_t::emission_scale>("Emission Scale")
             .field<&model_import_t::skipped_clips>("Skipped Clips")
             .field<&model_import_t::material_remaps>("Material Remaps");
     }

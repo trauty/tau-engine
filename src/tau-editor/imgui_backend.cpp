@@ -741,7 +741,7 @@ namespace tau::editor::imgui
     void init()
     {
 
-        ctx.pipeline = renderer::pipelines::find("engine://assets/shaders/imgui.slang");
+        ctx.pipeline = renderer::pipelines::find("engine://assets/shaders/imgui.slang", "fs_imgui");
 
         ImGuiIO& io = ImGui::GetIO();
         u8* pixels;

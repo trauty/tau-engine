@@ -57,7 +57,7 @@ float hash12(float2 p)
 }
 
 [shader("vertex")]
-UberPostVertexOut vertexMain(uint vertex_id: SV_VertexID)
+UberPostVertexOut vs_uberpost(uint vertex_id: SV_VertexID)
 {
     UberPostVertexOut out;
 
@@ -67,7 +67,7 @@ UberPostVertexOut vertexMain(uint vertex_id: SV_VertexID)
 }
 
 [shader("fragment")]
-UberPostOutput fragmentMain(UberPostVertexOut input)
+UberPostOutput fs_uberpost(UberPostVertexOut input)
 {
     UberPostShader mat = getMaterial<UberPostShader>(pc.custom_data);
 

@@ -126,6 +126,7 @@ namespace
         {
             std::error_code ec;
             run.env.class_names[fs::weakly_canonical(c.source, ec).generic_string()] = c.name;
+            run.env.class_order.push_back(c.name);
         }
 
         // a changed module recooks its importers: a full run through the cache, a named run through its dependents
@@ -502,8 +503,8 @@ namespace
                 }
 
                 std::vector<fs::path> deps;
-                const tau::cooker::shader::cook_status_e status =
-                    tau::cooker::shader::cook_shader(source, out, dirs, deps, {.require_import = run.class_module});
+                const tau::cooker::shader::cook_status_e status = tau::cooker::shader::cook_shader(
+                    source, out, dirs, deps, {.require_import = run.class_module, .classes = &run.env.class_order});
                 if (deps.empty()) { deps.emplace_back(source); }
 
                 switch (status)

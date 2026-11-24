@@ -4,17 +4,12 @@
 namespace tau
 {
     constexpr u32_t TAU_SHADER_MAGIC = 0x44485354; // "TSHD"
-    constexpr u32_t TAU_SHADER_VERSION = 8;
-
-    inline constexpr const char* SHADER_ENTRY_COMPUTE = "computeMain";
-    inline constexpr const char* SHADER_ENTRY_VERTEX = "vertexMain";
-    inline constexpr const char* SHADER_ENTRY_FRAGMENT = "fragmentMain";
+    constexpr u32_t TAU_SHADER_VERSION = 9;
 
     // what a cooked shader is, from the attribute on its parameter struct
     enum class shader_kind_e : u32_t
     {
-        PASS,           // compute, or raster without a parameter struct
-        RASTER,         // [RasterPass]: drawn by the engine or a feature, state from the attribute
+        PASS,           // kernels only, no parameter struct a material carries
         POST_EFFECT,    // [PostEffect]: a fullscreen triangle in the post chain
         MATERIAL_CLASS, // [MaterialClass]: no code of its own, imported by the passes that shade materials
     };
@@ -27,11 +22,36 @@ namespace tau
         TRANSPARENT_MULT,
     };
 
-    constexpr u32_t PIPELINE_MAX_COLOR_TARGETS = 8;
-
-    struct shader_pipeline_desc_t
+    // DYNAMIC: set per draw (pipelines::set_raster)
+    enum class cull_mode_e : u32_t
     {
-        u32_t has_fragment;
+        NONE,
+        BACK,
+        FRONT,
+        DYNAMIC,
+    };
+
+    enum class kernel_kind_e : u32_t
+    {
+        COMPUTE,
+        RASTER,
+    };
+
+    constexpr u32_t PIPELINE_MAX_COLOR_TARGETS = 8;
+    constexpr u32_t SHADER_NAME_MAX = 64;
+
+    // one pipeline: a compute entry, or a vertex entry with an optional fragment entry
+    struct shader_kernel_header_t
+    {
+        // the compute or fragment entry (the vertex entry for a depth-only pipeline); the pipeline's name
+        char entry[SHADER_NAME_MAX];
+        // the material class a generic entry was specialised for, empty: none
+        char class_name[SHADER_NAME_MAX];
+        // entry names inside the SPIR-V (specialised entries are renamed by the compiler)
+        char vert_name[SHADER_NAME_MAX];
+        char frag_name[SHADER_NAME_MAX];
+        char comp_name[SHADER_NAME_MAX];
+        kernel_kind_e kind;
         u32_t color_count;
         u32_t color_formats[PIPELINE_MAX_COLOR_TARGETS];
         blend_mode_e blend; // the same for every colour target
@@ -39,20 +59,19 @@ namespace tau
         u32_t depth_test;
         u32_t depth_write;
         u32_t depth_compare;
-        u32_t cull_mode;
+        cull_mode_e cull;
+        u32_t vert_words;
+        u32_t frag_words;
+        u32_t comp_words;
     };
 
+    // header, the parameter module when has_parameters, then per kernel its header and SPIR-V (vert, frag, comp)
     struct shader_header_t
     {
         u32_t magic = TAU_SHADER_MAGIC;
         u32_t version = TAU_SHADER_VERSION;
-        bool is_compute;
-        bool has_parameters;
-        u32_t vert_spirv_size;
-        u32_t frag_spirv_size;
-        u32_t comp_spirv_size;
-        u32_t target_format_count;
-        u32_t pipeline_count;
+        u32_t has_parameters;
+        u32_t kernel_count;
     };
 
     struct shader_module_header_t
@@ -60,9 +79,6 @@ namespace tau
         char name[64];
         u32_t size;
         shader_kind_e kind;
-        blend_mode_e blend_mode;
-        bool depth_write;
-        bool depth_test;
         u32_t member_count;
     };
 

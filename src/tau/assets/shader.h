@@ -41,21 +41,24 @@ namespace tau
         std::vector<u8_t> defaults;
 
         shader_kind_e kind = shader_kind_e::PASS;
-        blend_mode_e blend_mode = blend_mode_e::SOLID;
-        bool depth_write = true;
-        bool depth_test = true;
+    };
+
+    // one pipeline of a cooked shader
+    struct shader_kernel_t
+    {
+        shader_kernel_header_t header = {};
+        std::vector<u32_t> vert;
+        std::vector<u32_t> frag;
+        std::vector<u32_t> comp;
+        // of its header and code: a rebuild only when it changed
+        u64_t content_hash = 0;
     };
 
     struct shader_file_t
     {
         shader_header_t header = {};
-        std::vector<VkFormat> target_formats;
         shader_module_info_t module;
-        std::vector<shader_pipeline_desc_t> pipelines;
-        std::vector<u32_t> vert_spirv;
-        std::vector<u32_t> frag_spirv;
-        std::vector<u32_t> comp_spirv;
-        u64_t content_hash = 0;
+        std::vector<shader_kernel_t> kernels;
     };
 
     bool read_shader_file(const std::string& cooked_path, shader_file_t& out);
@@ -66,13 +69,13 @@ namespace tau
     {
         static constexpr std::string_view type_key = "shader";
 
-        // a slot in renderer::pipelines; none for a material class
+        // the first raster kernel's slot in renderer::pipelines (a post effect's); none for a material class
         renderer::pipelines::pipeline_h pipeline;
 
         // the parameter struct (material class, post effect, raster pass); size 0: none
         shader_module_info_t module;
 
-        bool is_compute = false;
+        // the first raster kernel's colour targets
         std::vector<VkFormat> target_formats;
 
         shader_kind_e kind() const { return module.kind; }

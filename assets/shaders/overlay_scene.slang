@@ -1,12 +1,8 @@
 module tau_overlay_scene;
 import tau_overlay;
 
-[RasterPass("TransparentAlpha", true, false)]
-struct OverlaySceneShader
-{ uint unused; };
-
 [shader("vertex")]
-OverlayVertexOut vertexMain(uint vertex_id: SV_VertexID, uint instance_id: SV_InstanceID,
+OverlayVertexOut vs_overlay_scene(uint vertex_id: SV_VertexID, uint instance_id: SV_InstanceID,
                             uint base_instance: SV_StartInstanceLocation)
 { return overlayVertex(vertex_id, instance_id, base_instance); }
 
@@ -18,7 +14,8 @@ struct FragmentOut
 };
 
 [shader("fragment")]
-FragmentOut fragmentMain(OverlayVertexOut input)
+[Raster("vs_overlay_scene", "TransparentAlpha", 1, 0, "Back")]
+FragmentOut fs_overlay_scene(OverlayVertexOut input)
 {
     FragmentOut out;
     out.color = input.color;

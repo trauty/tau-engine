@@ -362,7 +362,7 @@ namespace tau::cooker::shader
         return name;
     }
 
-    // finds the struct carrying [MaterialClass], [PostEffect] or [RasterPass] by walking declarations
+    // finds the struct carrying [MaterialClass] or [PostEffect] by walking declarations
     // Slang lists only used parameters, and a parameter struct reached via getMaterial<T>() is not one
     std::vector<shader_module_info_t> reflect_slang_layout(slang::ProgramLayout* layout,
                                                            slang::DeclReflection* module_decl, bool& out_valid)
@@ -394,34 +394,8 @@ namespace tau::cooker::shader
                 }
                 else if (name == "PostEffect")
                 {
-                    // a fullscreen triangle into the chain: no depth
                     found = true;
                     info.kind = shader_kind_e::POST_EFFECT;
-                    info.depth_test = false;
-                    info.depth_write = false;
-                }
-                else if (name == "RasterPass")
-                {
-                    found = true;
-                    info.kind = shader_kind_e::RASTER;
-                    size_t len = 0;
-                    if (const char* blend_str = attr->getArgumentValueString(0, &len))
-                    {
-                        const std::string blend_name(blend_str, len);
-                        if (!parse_blend_mode(blend_name, info.blend_mode))
-                        {
-                            TAU_LOG_ERROR("SHADER_COOKER",
-                                          "'{}': unknown blend '{}', expected Opaque, TransparentAlpha, "
-                                          "TransparentAdd or TransparentMult",
-                                          info.name, blend_name);
-                            out_valid = false;
-                        }
-                    }
-                    i32 dt = 1, dw = 1;
-                    attr->getArgumentValueInt(1, &dt);
-                    attr->getArgumentValueInt(2, &dw);
-                    info.depth_test = dt != 0;
-                    info.depth_write = dw != 0;
                 }
             }
             if (!found) { continue; }
@@ -577,10 +551,302 @@ namespace tau::cooker::shader
         return nullptr;
     }
 
+    // a [shader(...)] function of the module and its [Raster] state
+    struct raster_attr_t
+    {
+        bool present = false;
+        std::string vertex;
+        blend_mode_e blend = blend_mode_e::SOLID;
+        bool depth_test = false;
+        bool depth_write = false;
+        cull_mode_e cull = cull_mode_e::NONE;
+    };
+
+    struct entry_t
+    {
+        Slang::ComPtr<slang::IEntryPoint> entry;
+        std::string name;
+        SlangStage stage = SLANG_STAGE_NONE;
+        // generic over a material class: one kernel per class
+        bool generic = false;
+        raster_attr_t raster;
+    };
+
+    bool parse_cull_mode(const std::string& name, cull_mode_e& out)
+    {
+        if (name == "None") { out = cull_mode_e::NONE; }
+        else if (name == "Back") { out = cull_mode_e::BACK; }
+        else if (name == "Front") { out = cull_mode_e::FRONT; }
+        else if (name == "Dynamic") { out = cull_mode_e::DYNAMIC; }
+        else
+        {
+            return false;
+        }
+        return true;
+    }
+
+    std::string attribute_string(slang::UserAttribute* attr, u32_t index)
+    {
+        size_t len = 0;
+        const char* s = attr->getArgumentValueString(index, &len);
+        return s ? std::string(s, len) : std::string{};
+    }
+
+    bool read_raster_attribute(slang::FunctionReflection* fn, const std::string& file_path, entry_t& e)
+    {
+        for (u32_t i = 0; i < fn->getUserAttributeCount(); i++)
+        {
+            slang::UserAttribute* attr = fn->getUserAttributeByIndex(i);
+            if (attribute_name(attr) != "Raster") { continue; }
+
+            raster_attr_t& r = e.raster;
+            r.present = true;
+            r.vertex = attribute_string(attr, 0);
+            const std::string blend = attribute_string(attr, 1);
+            const std::string cull = attribute_string(attr, 4);
+            i32 dt = 0, dw = 0;
+            attr->getArgumentValueInt(2, &dt);
+            attr->getArgumentValueInt(3, &dw);
+            r.depth_test = dt != 0;
+            r.depth_write = dw != 0;
+            if (!parse_blend_mode(blend, r.blend))
+            {
+                TAU_LOG_ERROR("SHADER_COOKER",
+                              "'{}' entry '{}': unknown blend '{}', expected Opaque, TransparentAlpha, "
+                              "TransparentAdd or TransparentMult",
+                              file_path, e.name, blend);
+                return false;
+            }
+            if (!parse_cull_mode(cull, r.cull))
+            {
+                TAU_LOG_ERROR("SHADER_COOKER",
+                              "'{}' entry '{}': unknown cull '{}', expected None, Back, Front or "
+                              "Dynamic",
+                              file_path, e.name, cull);
+                return false;
+            }
+        }
+        return true;
+    }
+
+    // the OpEntryPoint's name: what a pipeline names the stage by
+    std::string spirv_entry_name(const std::vector<u32>& words)
+    {
+        constexpr u32 OP_ENTRY_POINT = 15;
+        for (std::size_t i = 5; i < words.size();)
+        {
+            const u32 count = words[i] >> 16;
+            if (count == 0) { break; }
+            if ((words[i] & 0xffffu) == OP_ENTRY_POINT && i + 3 < words.size())
+            {
+                const char* name = reinterpret_cast<const char*>(&words[i + 3]);
+                const std::size_t max = (count - 3) * 4;
+                return std::string(name, strnlen(name, max));
+            }
+            i += count;
+        }
+        return {};
+    }
+
+    void copy_name(char (&dst)[SHADER_NAME_MAX], const std::string& src)
+    { std::snprintf(dst, sizeof(dst), "%s", src.c_str()); }
+
+    // links entry points and emits their kernels, specialising generic ones per class
+    struct kernel_builder_t
+    {
+        slang::ISession* session;
+        slang::IModule* module;
+        const std::string& file_path;
+        const std::vector<std::string>& classes;
+        slang_compilation_res_t& res;
+
+        void log_diagnostics(slang::IBlob* diag, bool failed)
+        {
+            if (!diag || diag->getBufferSize() == 0) { return; }
+            if (failed) { TAU_LOG_ERROR("SHADER_COOKER", "{}: {}", file_path, (const char*)diag->getBufferPointer()); }
+            else
+            {
+                TAU_LOG_WARN("SHADER_COOKER", "{}: {}", file_path, (const char*)diag->getBufferPointer());
+            }
+        }
+
+        // the entry as it is, or specialised for class `cls`
+        Slang::ComPtr<slang::IComponentType> variant(const entry_t& e, const std::string& cls)
+        {
+            Slang::ComPtr<slang::IComponentType> out;
+            if (!e.generic)
+            {
+                out = e.entry;
+                return out;
+            }
+            slang::TypeReflection* type = module->getLayout()->findTypeByName(cls.c_str());
+            if (!type)
+            {
+                TAU_LOG_ERROR("SHADER_COOKER", "'{}': entry '{}' is generic, but class '{}' is not visible to it",
+                              file_path, e.name, cls);
+                return out;
+            }
+            const slang::SpecializationArg arg = slang::SpecializationArg::fromType(type);
+            Slang::ComPtr<slang::IBlob> diag;
+            const SlangResult r = e.entry->specialize(&arg, 1, out.writeRef(), diag.writeRef());
+            log_diagnostics(diag, SLANG_FAILED(r));
+            if (SLANG_FAILED(r)) { out = nullptr; }
+            return out;
+        }
+
+        Slang::ComPtr<slang::IComponentType> link(std::initializer_list<slang::IComponentType*> parts)
+        {
+            std::vector<slang::IComponentType*> components = {module};
+            components.insert(components.end(), parts.begin(), parts.end());
+            Slang::ComPtr<slang::IComponentType> composed, linked;
+            Slang::ComPtr<slang::IBlob> diag;
+            session->createCompositeComponentType(components.data(), static_cast<SlangInt>(components.size()),
+                                                  composed.writeRef(), diag.writeRef());
+            log_diagnostics(diag, !composed);
+            if (!composed) { return linked; }
+            const SlangResult r = composed->link(linked.writeRef(), diag.writeRef());
+            log_diagnostics(diag, SLANG_FAILED(r));
+            if (SLANG_FAILED(r)) { linked = nullptr; }
+            if (linked && !verify_core_layouts(linked->getLayout())) { linked = nullptr; }
+            return linked;
+        }
+
+        // codegen can fail after a clean link and its diagnostics are the only explanation
+        bool emit(slang::IComponentType* linked, int index, std::vector<u32>& out)
+        {
+            Slang::ComPtr<slang::IBlob> code, diag;
+            linked->getEntryPointCode(index, 0, code.writeRef(), diag.writeRef());
+            log_diagnostics(diag, !code);
+            if (!code) { return false; }
+            // validated by Slang, optimised in a release cook, see init()
+            const u32* words = static_cast<const u32*>(code->getBufferPointer());
+            out.assign(words, words + code->getBufferSize() / 4);
+            return true;
+        }
+
+        // the variants an entry (or a pair) is built for: one, or one per class
+        std::vector<std::string> variants(bool generic)
+        {
+            if (!generic) { return {std::string{}}; }
+            return classes;
+        }
+
+        bool find_stage(entry_t& e)
+        {
+            const std::vector<std::string> v = variants(e.generic);
+            if (v.empty())
+            {
+                TAU_LOG_ERROR("SHADER_COOKER", "'{}': entry '{}' is generic, but the run has no material classes",
+                              file_path, e.name);
+                return false;
+            }
+            Slang::ComPtr<slang::IComponentType> c = variant(e, v[0]);
+            if (!c) { return false; }
+            Slang::ComPtr<slang::IComponentType> linked = link({c.get()});
+            if (!linked) { return false; }
+            e.stage = linked->getLayout()->getEntryPointByIndex(0)->getStage();
+            return true;
+        }
+
+        kernel_t& add(const entry_t& named, const std::string& cls, kernel_kind_e kind)
+        {
+            kernel_t& k = res.kernels.emplace_back();
+            std::memset(&k.header, 0, sizeof(k.header));
+            copy_name(k.header.entry, named.name);
+            copy_name(k.header.class_name, cls);
+            k.header.kind = kind;
+            return k;
+        }
+
+        bool compute(const entry_t& e)
+        {
+            for (const std::string& cls : variants(e.generic))
+            {
+                Slang::ComPtr<slang::IComponentType> c = variant(e, cls);
+                if (!c) { return false; }
+                Slang::ComPtr<slang::IComponentType> linked = link({c.get()});
+                if (!linked) { return false; }
+                kernel_t& k = add(e, cls, kernel_kind_e::COMPUTE);
+                if (!emit(linked, 0, k.comp)) { return false; }
+                copy_name(k.header.comp_name, spirv_entry_name(k.comp));
+            }
+            return true;
+        }
+
+        // reverse z; the state from the fragment entry's [Raster], else the vertex entry's (depth only)
+        bool raster(const entry_t* vertex, const entry_t* fragment)
+        {
+            const entry_t& named = fragment ? *fragment : *vertex;
+            const raster_attr_t& state = named.raster;
+            const bool generic = vertex->generic || (fragment && fragment->generic);
+            for (const std::string& cls : variants(generic))
+            {
+                Slang::ComPtr<slang::IComponentType> vs = variant(*vertex, cls);
+                Slang::ComPtr<slang::IComponentType> fs;
+                if (fragment) { fs = variant(*fragment, cls); }
+                if (!vs || (fragment && !fs)) { return false; }
+                Slang::ComPtr<slang::IComponentType> linked = fragment ? link({vs.get(), fs.get()}) : link({vs.get()});
+                if (!linked) { return false; }
+
+                kernel_t& k = add(named, cls, kernel_kind_e::RASTER);
+                shader_kernel_header_t& h = k.header;
+                h.blend = state.blend;
+                h.depth_test = state.depth_test;
+                h.depth_write = state.depth_write;
+                h.depth_attachment = state.depth_test || state.depth_write;
+                h.depth_compare = VK_COMPARE_OP_GREATER_OR_EQUAL;
+                h.cull = state.cull;
+                if (!emit(linked, 0, k.vert)) { return false; }
+                copy_name(h.vert_name, spirv_entry_name(k.vert));
+                if (!fragment) { continue; }
+                if (!emit(linked, 1, k.frag)) { return false; }
+                copy_name(h.frag_name, spirv_entry_name(k.frag));
+                if (!read_target_formats(linked->getLayout()->getEntryPointByIndex(1), h)) { return false; }
+            }
+            return true;
+        }
+
+        // [RenderTarget("...")] on the fragment result's fields
+        bool read_target_formats(slang::EntryPointReflection* entry, shader_kernel_header_t& h)
+        {
+            slang::VariableLayoutReflection* result_var = entry->getResultVarLayout();
+            if (!result_var) { return true; }
+            slang::TypeReflection* result_type = result_var->getTypeLayout()->getType();
+            for (u32 field_idx = 0; field_idx < result_type->getFieldCount(); field_idx++)
+            {
+                slang::VariableReflection* field = result_type->getFieldByIndex(field_idx);
+                for (u32 attr_idx = 0; attr_idx < field->getUserAttributeCount(); attr_idx++)
+                {
+                    slang::UserAttribute* attr = field->getUserAttributeByIndex(attr_idx);
+                    if (attribute_name(attr) != "RenderTarget") { continue; }
+                    const std::string alias = attribute_string(attr, 0);
+                    VkFormat format = VK_FORMAT_UNDEFINED;
+                    if (!map_alias_to_format(alias, format))
+                    {
+                        TAU_LOG_ERROR("SHADER_COOKER",
+                                      "'{}': {}.{} names render target format '{}', which is not one of "
+                                      "TAU_RENDER_TARGET_FORMATS in shader_shared.h",
+                                      file_path, result_type->getName(), field->getName(), alias);
+                        return false;
+                    }
+                    if (h.color_count == PIPELINE_MAX_COLOR_TARGETS)
+                    {
+                        TAU_LOG_ERROR("SHADER_COOKER", "'{}': more than {} render targets", file_path,
+                                      PIPELINE_MAX_COLOR_TARGETS);
+                        return false;
+                    }
+                    h.color_formats[h.color_count++] = static_cast<u32_t>(format);
+                }
+            }
+            return true;
+        }
+    };
+
     slang_compilation_res_t compile_slang_to_spirv(const std::string& module_name, const std::string& file_path,
                                                    const std::string& source_code,
                                                    const std::vector<std::string>& input_dirs,
-                                                   const std::string& require_import)
+                                                   const std::string& require_import,
+                                                   const std::vector<std::string>& classes)
     {
         slang_compilation_res_t res;
 
@@ -634,203 +900,113 @@ namespace tau::cooker::shader
             return res;
         }
 
-        std::vector<slang::IComponentType*> components;
-        components.push_back(module);
+        bool valid = true;
+        res.shader_types = reflect_slang_layout(module->getLayout(), module->getModuleReflection(), valid);
+        if (!valid) { return res; }
+        res.is_class = !res.shader_types.empty() && res.shader_types[0].kind == shader_kind_e::MATERIAL_CLASS;
 
-        Slang::ComPtr<slang::IEntryPoint> comp_entry;
-        module->findEntryPointByName(SHADER_ENTRY_COMPUTE, comp_entry.writeRef());
-
-        if (comp_entry)
+        // every [shader(...)] function of the file itself
+        std::vector<entry_t> entries;
+        for (SlangInt32 i = 0; i < module->getDefinedEntryPointCount(); i++)
         {
-            res.is_compute = true;
-            components.push_back(comp_entry);
+            entry_t e;
+            if (SLANG_FAILED(module->getDefinedEntryPoint(i, e.entry.writeRef())) || !e.entry) { continue; }
+            slang::FunctionReflection* fn = e.entry->getFunctionReflection();
+            e.name = fn && fn->getName() ? fn->getName() : "";
+            e.generic = e.entry->getSpecializationParamCount() > 0;
+            if (fn && !read_raster_attribute(fn, file_path, e)) { return res; }
+            entries.push_back(std::move(e));
         }
-        else
-        {
-            Slang::ComPtr<slang::IEntryPoint> vert_entry;
-            module->findEntryPointByName(SHADER_ENTRY_VERTEX, vert_entry.writeRef());
 
-            // no vertexMain or computeMain: a material class, else an import only module
-            if (!vert_entry)
+        if (res.is_class)
+        {
+            if (!entries.empty())
             {
-                bool valid = true;
-                res.shader_types = reflect_slang_layout(module->getLayout(), module->getModuleReflection(), valid);
-                res.is_class =
-                    valid && !res.shader_types.empty() && res.shader_types[0].kind == shader_kind_e::MATERIAL_CLASS;
-                res.no_entry_point = !res.is_class && valid && res.shader_types.empty();
-                if (valid && !res.is_class && !res.shader_types.empty())
-                {
-                    TAU_LOG_ERROR("SHADER_COOKER", "'{}': a [PostEffect] / [RasterPass] needs a vertexMain", file_path);
-                }
-                res.success = res.is_class;
+                TAU_LOG_ERROR("SHADER_COOKER", "'{}': a [MaterialClass] module has no entry points of its own",
+                              file_path);
                 return res;
             }
-            components.push_back(vert_entry);
-
-            Slang::ComPtr<slang::IEntryPoint> frag_entry;
-            module->findEntryPointByName(SHADER_ENTRY_FRAGMENT, frag_entry.writeRef());
-
-            // entry points are read back by position
-            if (!frag_entry)
-            {
-                TAU_LOG_ERROR("SHADER_COOKER", "'{}' has a vertexMain but no fragmentMain", file_path);
-                return res;
-            }
-            components.push_back(frag_entry);
+            res.success = true;
+            return res;
         }
-
-        Slang::ComPtr<slang::IComponentType> composed_program;
-        session->createCompositeComponentType(components.data(), components.size(), composed_program.writeRef());
-
-        Slang::ComPtr<slang::IComponentType> linked_program;
+        if (entries.empty())
         {
-            SlangResult link_res = composed_program->link(linked_program.writeRef(), diag_blob.writeRef());
-
-            const bool linked = SLANG_SUCCEEDED(link_res) && linked_program;
-
-            if (diag_blob && diag_blob->getBufferSize() > 0)
+            res.no_entry_point = res.shader_types.empty();
+            if (!res.shader_types.empty())
             {
-                if (linked) { TAU_LOG_WARN("SHADER_COOKER", "{}", (const char*)diag_blob->getBufferPointer()); }
-                else
-                {
-                    TAU_LOG_ERROR("SHADER_COOKER", "Linking of shader program failed: {}",
-                                  (const char*)diag_blob->getBufferPointer());
-                }
+                TAU_LOG_ERROR("SHADER_COOKER", "'{}': a [PostEffect] needs a vertex and a fragment entry", file_path);
             }
-
-            if (!linked) { return res; }
-        }
-
-        slang::ProgramLayout* layout = linked_program->getLayout();
-
-        if (!verify_core_layouts(layout)) { return res; }
-
-        bool modules_valid = true;
-        res.shader_types = reflect_slang_layout(layout, module->getModuleReflection(), modules_valid);
-        if (!modules_valid) { return res; }
-        if (!res.shader_types.empty() && res.shader_types[0].kind == shader_kind_e::MATERIAL_CLASS)
-        {
-            TAU_LOG_ERROR("SHADER_COOKER", "'{}': a [MaterialClass] module has no entry points of its own", file_path);
             return res;
         }
 
-        for (u32 ep_idx = 0; ep_idx < layout->getEntryPointCount(); ep_idx++)
+        kernel_builder_t b{session, module, file_path, classes, res};
+        for (entry_t& e : entries)
         {
-            slang::EntryPointReflection* entry_point = layout->getEntryPointByIndex(ep_idx);
-            std::string ep_name = entry_point->getName() ? entry_point->getName() : "";
+            if (!b.find_stage(e)) { return res; }
+        }
 
-            if (ep_name == SHADER_ENTRY_FRAGMENT)
+        const entry_t* only_vertex = nullptr;
+        u32_t vertex_count = 0;
+        for (const entry_t& e : entries)
+        {
+            if (e.stage != SLANG_STAGE_VERTEX) { continue; }
+            only_vertex = &e;
+            vertex_count++;
+        }
+        if (vertex_count != 1) { only_vertex = nullptr; }
+
+        std::vector<const entry_t*> paired;
+        for (const entry_t& e : entries)
+        {
+            switch (e.stage)
             {
-                std::vector<VkFormat>& formats = res.target_formats;
-
-                slang::VariableLayoutReflection* result_var = entry_point->getResultVarLayout();
-                if (!result_var) { continue; }
-
-                slang::TypeReflection* result_type = result_var->getTypeLayout()->getType();
-
-                for (u32 field_idx = 0; field_idx < result_type->getFieldCount(); field_idx++)
+            case SLANG_STAGE_COMPUTE:
+                if (!b.compute(e)) { return res; }
+                break;
+            case SLANG_STAGE_FRAGMENT:
+            {
+                const entry_t* vertex = only_vertex;
+                if (!e.raster.vertex.empty())
                 {
-                    slang::VariableReflection* field = result_type->getFieldByIndex(field_idx);
-
-                    for (u32 attr_idx = 0; attr_idx < field->getUserAttributeCount(); attr_idx++)
+                    vertex = nullptr;
+                    for (const entry_t& v : entries)
                     {
-                        slang::UserAttribute* attr_reflection = field->getUserAttributeByIndex(attr_idx);
-                        std::string attr_name = attr_reflection->getName();
-
-                        if (attr_name == "RenderTarget" || attr_name == "RenderTargetAttribute")
-                        {
-                            size_t len = 0;
-                            const char* alias_str = attr_reflection->getArgumentValueString(0, &len);
-                            const std::string alias = alias_str ? std::string(alias_str, len) : std::string{};
-
-                            VkFormat format = VK_FORMAT_UNDEFINED;
-                            if (!map_alias_to_format(alias, format))
-                            {
-                                TAU_LOG_ERROR("SHADER_COOKER",
-                                              "'{}': {}.{} names render target format '{}', which is not one of "
-                                              "TAU_RENDER_TARGET_FORMATS in shader_shared.h",
-                                              file_path, result_type->getName(), field->getName(), alias);
-                                return res;
-                            }
-                            formats.push_back(format);
-
-                            TAU_LOG_DEBUG("SHADER_COOKER",
-                                          "Found target format of target '{} - SV_Target{}' of shader '{}': {}",
-                                          result_type->getName(), field_idx, file_path, alias);
-                        }
+                        if (v.stage == SLANG_STAGE_VERTEX && v.name == e.raster.vertex) { vertex = &v; }
                     }
                 }
+                if (!vertex)
+                {
+                    TAU_LOG_ERROR("SHADER_COOKER",
+                                  "'{}': fragment entry '{}' needs a vertex entry: name it in [Raster(...)], or keep "
+                                  "exactly one in the file",
+                                  file_path, e.name, e.raster.vertex);
+                    return res;
+                }
+                paired.push_back(vertex);
+                if (!b.raster(vertex, &e)) { return res; }
+                break;
+            }
+            case SLANG_STAGE_VERTEX: break;
+            default:
+                TAU_LOG_ERROR("SHADER_COOKER", "'{}': entry '{}' has a stage the engine does not build", file_path,
+                              e.name);
+                return res;
             }
         }
-
-        // codegen can fail after a clean link and its diagnostics are the only explanation
-        auto emit_spirv = [&](int entry_index, const char* stage, std::vector<u32>& out)
+        // a vertex entry with its own [Raster] and no fragment entry naming it: depth only
+        for (const entry_t& e : entries)
         {
-            Slang::ComPtr<slang::IBlob> kernel_blob;
-            Slang::ComPtr<slang::IBlob> code_diag;
-            linked_program->getEntryPointCode(entry_index, 0, kernel_blob.writeRef(), code_diag.writeRef());
-
-            if (code_diag && code_diag->getBufferSize() > 0)
-            {
-                if (kernel_blob)
-                {
-                    TAU_LOG_WARN("SHADER_COOKER", "{} ({}): {}", file_path, stage,
-                                 (const char*)code_diag->getBufferPointer());
-                }
-                else
-                {
-                    TAU_LOG_ERROR("SHADER_COOKER", "{} ({}): {}", file_path, stage,
-                                  (const char*)code_diag->getBufferPointer());
-                }
-            }
-            if (!kernel_blob) { return; }
-
-            // already validated by Slang, and optimised in a release cook, see init()
-            const u32* words = static_cast<const u32*>(kernel_blob->getBufferPointer());
-            out.assign(words, words + kernel_blob->getBufferSize() / 4);
-        };
-
-        if (res.is_compute)
-        {
-            emit_spirv(0, "compute", res.compute_spirv);
-            res.success = !res.compute_spirv.empty();
-        }
-        else
-        {
-            emit_spirv(0, "vertex", res.vert_spirv);
-            emit_spirv(1, "fragment", res.frag_spirv);
-            res.success = !res.vert_spirv.empty() && !res.frag_spirv.empty();
+            if (e.stage != SLANG_STAGE_VERTEX || !e.raster.present) { continue; }
+            if (std::find(paired.begin(), paired.end(), &e) != paired.end()) { continue; }
+            if (!b.raster(&e, nullptr)) { return res; }
         }
 
+        res.success = !res.kernels.empty();
         return res;
-    }
-
-    // one pipeline: compute, or raster with the parameter struct's state (reverse z)
-    std::vector<shader_pipeline_desc_t> describe_pipelines(const slang_compilation_res_t& res)
-    {
-        if (res.is_class) { return {}; }
-
-        shader_pipeline_desc_t d;
-        std::memset(&d, 0, sizeof(d));
-        if (res.is_compute) { return {d}; }
-
-        const shader_module_info_t config = res.shader_types.empty() ? shader_module_info_t{} : res.shader_types[0];
-        d.has_fragment = 1;
-        d.color_count = static_cast<u32_t>(std::min<size_t>(res.target_formats.size(), PIPELINE_MAX_COLOR_TARGETS));
-        for (u32_t i = 0; i < d.color_count; i++) { d.color_formats[i] = static_cast<u32_t>(res.target_formats[i]); }
-        d.blend = config.blend_mode;
-        d.depth_attachment = config.depth_test || config.depth_write;
-        d.depth_test = config.depth_test;
-        d.depth_write = config.depth_write;
-        d.depth_compare = VK_COMPARE_OP_GREATER_OR_EQUAL;
-        d.cull_mode = config.depth_test ? VK_CULL_MODE_BACK_BIT : VK_CULL_MODE_NONE;
-        return {d};
     }
 
     void write_taushader(const std::string& output_path, const slang_compilation_res_t& res)
     {
-        const std::vector<shader_pipeline_desc_t> pipelines = describe_pipelines(res);
-
         std::filesystem::create_directories(std::filesystem::path(output_path).parent_path());
 
         std::ofstream out(output_path, std::ios::binary);
@@ -846,17 +1022,9 @@ namespace tau::cooker::shader
         std::memset(&header, 0, sizeof(header));
         header.magic = TAU_SHADER_MAGIC;
         header.version = TAU_SHADER_VERSION;
-        header.is_compute = res.is_compute;
-        header.has_parameters = !res.shader_types.empty();
-        header.vert_spirv_size = static_cast<u32_t>(res.vert_spirv.size());
-        header.frag_spirv_size = static_cast<u32_t>(res.frag_spirv.size());
-        header.comp_spirv_size = static_cast<u32_t>(res.compute_spirv.size());
-        header.target_format_count = static_cast<u32_t>(res.target_formats.size());
-        header.pipeline_count = static_cast<u32_t>(pipelines.size());
+        header.has_parameters = res.shader_types.empty() ? 0 : 1;
+        header.kernel_count = static_cast<u32_t>(res.kernels.size());
         out.write(reinterpret_cast<const char*>(&header), sizeof(shader_header_t));
-
-        out.write(reinterpret_cast<const char*>(res.target_formats.data()),
-                  res.target_formats.size() * sizeof(VkFormat));
 
         if (!res.shader_types.empty())
         {
@@ -866,10 +1034,7 @@ namespace tau::cooker::shader
             std::memset(&mod_header, 0, sizeof(mod_header));
             std::snprintf(mod_header.name, sizeof(mod_header.name), "%s", module.name.c_str());
             mod_header.kind = module.kind;
-            mod_header.blend_mode = module.blend_mode;
             mod_header.size = module.size;
-            mod_header.depth_write = module.depth_write;
-            mod_header.depth_test = module.depth_test;
             mod_header.member_count = static_cast<u32_t>(module.members.size());
             out.write(reinterpret_cast<const char*>(&mod_header), sizeof(shader_module_header_t));
 
@@ -895,21 +1060,17 @@ namespace tau::cooker::shader
                       static_cast<std::streamsize>(module.defaults.size()));
         }
 
-        out.write(reinterpret_cast<const char*>(pipelines.data()), pipelines.size() * sizeof(shader_pipeline_desc_t));
-
-        if (!res.vert_spirv.empty())
+        for (const kernel_t& k : res.kernels)
         {
-            out.write(reinterpret_cast<const char*>(res.vert_spirv.data()), res.vert_spirv.size() * 4);
-        }
-
-        if (!res.frag_spirv.empty())
-        {
-            out.write(reinterpret_cast<const char*>(res.frag_spirv.data()), res.frag_spirv.size() * 4);
-        }
-
-        if (!res.compute_spirv.empty())
-        {
-            out.write(reinterpret_cast<const char*>(res.compute_spirv.data()), res.compute_spirv.size() * 4);
+            shader_kernel_header_t h = k.header;
+            h.vert_words = static_cast<u32_t>(k.vert.size());
+            h.frag_words = static_cast<u32_t>(k.frag.size());
+            h.comp_words = static_cast<u32_t>(k.comp.size());
+            out.write(reinterpret_cast<const char*>(&h), sizeof(h));
+            for (const std::vector<u32>* code : {&k.vert, &k.frag, &k.comp})
+            {
+                out.write(reinterpret_cast<const char*>(code->data()), static_cast<std::streamsize>(code->size() * 4));
+            }
         }
     }
 
@@ -944,7 +1105,8 @@ namespace tau::cooker::shader
         }
 
         slang_compilation_res_t res =
-            compile_slang_to_spirv(module_name, input_path, source, input_dirs, options.require_import);
+            compile_slang_to_spirv(module_name, input_path, source, input_dirs, options.require_import,
+                                   options.classes ? *options.classes : std::vector<std::string>{});
         out_dependencies = res.dependencies;
         if (options.out_class && res.is_class) { *options.out_class = res.shader_types[0].name; }
 

@@ -14,6 +14,11 @@ namespace tau::gpu
 {
     using uint = u32_t;
     using float2 = vec2;
+    struct uint2
+    {
+        u32_t x = 0;
+        u32_t y = 0;
+    };
     using float3 = vec3;
     using float4 = vec4;
     using float3x4 = mat3x4;
@@ -43,9 +48,13 @@ namespace tau::gpu
         float4x4 view;
         float4x4 projection;
         float4x4 view_proj;
+        // last frame's view_proj of the same view (this frame's on its first)
+        float4x4 prev_view_proj;
         float4 camera_pos;
         float4 frustum_planes[6];
-        float4x4 inv_view_proj;
+        // camera relative: world position = camera_pos + mul(inv_view_proj_rel, clip) projected, precision kept
+        // far from the world origin
+        float4x4 inv_view_proj_rel;
 
         // the world's scene, 0 when none (tlas: nothing built)
         uint64_t tlas;
@@ -56,6 +65,11 @@ namespace tau::gpu
 
         float time;
         uint debug_view;
+        // subpixel offsets in pixels, zero without TAA
+        float2 jitter;
+        float2 prev_jitter;
+        uint2 render_size;
+        float2 inv_render_size;
     };
 
     struct OverlayItem
@@ -170,7 +184,7 @@ namespace tau::gpu
 
 #define TAU_GPU_STRUCT_SIZES(X)                                                                                        \
     X(PushConstants, 24)                                                                                               \
-    X(GlobalData, 416)                                                                                                 \
+    X(GlobalData, 512)                                                                                                 \
     X(OverlayItem, 112)                                                                                                \
     X(OverlayLine, 48)                                                                                                 \
     X(MeshLod, 16)                                                                                                     \

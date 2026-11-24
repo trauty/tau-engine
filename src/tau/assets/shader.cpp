@@ -72,23 +72,12 @@ namespace tau
             return false;
         }
 
-        const shader_header_t& h = out.header;
-        r.read_array(out.target_formats, h.target_format_count);
-
-        if (h.has_parameters)
+        if (out.header.has_parameters)
         {
             shader_module_header_t mod_header;
             r.read(&mod_header, sizeof(shader_module_header_t));
 
-            out.module = {
-                .name = mod_header.name,
-                .size = mod_header.size,
-                .kind = mod_header.kind,
-                .blend_mode = mod_header.blend_mode,
-                .depth_write = mod_header.depth_write,
-                .depth_test = mod_header.depth_test,
-            };
-
+            out.module = {.name = mod_header.name, .size = mod_header.size, .kind = mod_header.kind};
             for (u32_t j = 0; j < mod_header.member_count && r.ok; j++)
             {
                 shader_member_header_t m;
@@ -99,18 +88,27 @@ namespace tau
             r.read_array(out.module.defaults, mod_header.size);
         }
 
-        r.read_array(out.pipelines, h.pipeline_count);
-        r.read_array(out.vert_spirv, h.vert_spirv_size);
-        r.read_array(out.frag_spirv, h.frag_spirv_size);
-        r.read_array(out.comp_spirv, h.comp_spirv_size);
+        out.kernels.resize(out.header.kernel_count);
+        for (shader_kernel_t& k : out.kernels)
+        {
+            if (!r.ok) { break; }
+            const std::size_t start = r.at;
+            r.read(&k.header, sizeof(shader_kernel_header_t));
+            r.read_array(k.vert, k.header.vert_words);
+            r.read_array(k.frag, k.header.frag_words);
+            r.read_array(k.comp, k.header.comp_words);
+            if (r.ok)
+            {
+                k.content_hash =
+                    hash_string64(std::string_view(reinterpret_cast<const char*>(bytes.data() + start), r.at - start));
+            }
+        }
 
         if (!r.ok)
         {
             TAU_LOG_ERROR("SHADER", "Truncated .taushader file: {}", cooked_path);
             return false;
         }
-
-        out.content_hash = hash_string64(std::string_view(reinterpret_cast<const char*>(bytes.data()), bytes.size()));
         return true;
     }
 
@@ -122,12 +120,16 @@ namespace tau
         if (!parse_shader_file(cooked_path, bytes, file)) { return std::nullopt; }
 
         shader_t shader;
-        shader.is_compute = file.header.is_compute;
         shader.module = std::move(file.module);
-        shader.target_formats = std::move(file.target_formats);
-        for (VkFormat& format : shader.target_formats)
+        for (const shader_kernel_t& k : file.kernels)
         {
-            if (format == VK_FORMAT_UNDEFINED) { format = renderer::swapchain::state().format; }
+            if (k.header.kind != kernel_kind_e::RASTER) { continue; }
+            for (u32_t i = 0; i < k.header.color_count; i++)
+            {
+                const VkFormat f = static_cast<VkFormat>(k.header.color_formats[i]);
+                shader.target_formats.push_back(f == VK_FORMAT_UNDEFINED ? renderer::swapchain::state().format : f);
+            }
+            break;
         }
 
         // a class is source the shading passes import: its layout only

@@ -94,14 +94,19 @@ public struct PostEffectAttribute
 {
 };
 
-// a raster pass the engine or a feature draws itself: its fields are the pass's parameters, the arguments its state
+// a raster pipeline, on its fragment entry (or on a vertex entry: depth only)
+// vertex: the vertex entry's name, empty: the file's only vertex entry
 // blend: Opaque, TransparentAlpha, TransparentAdd, TransparentMult
-[__AttributeUsage(_AttributeTargets.Struct)]
-public struct RasterPassAttribute
+// cull: None, Back, Front, Dynamic (set per draw); front faces are counter-clockwise
+// without the attribute a fragment entry pairs with the file's only vertex entry: opaque, no depth, no culling
+[__AttributeUsage(_AttributeTargets.Function)]
+public struct RasterAttribute
 {
+    public string vertex;
     public string blend;
-    public bool depth_test;
-    public bool depth_write;
+    public int depth_test;
+    public int depth_write;
+    public string cull;
 };
 
 [__AttributeUsage(_AttributeTargets.Struct)]

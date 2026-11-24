@@ -118,7 +118,9 @@ namespace tau::renderer::graph
             VkImage image = VK_NULL_HANDLE;
             VkImageView view = VK_NULL_HANDLE;
             u32_t sampled_id = NONE;
+            // mip 0's storage slot; with several levels every level's at first_mip_storage in mip_storage_ids
             u32_t storage_id = NONE;
+            u32_t first_mip_storage = NONE;
             VkImageLayout initial_layout = VK_IMAGE_LAYOUT_UNDEFINED;
             VkImageLayout final_layout = VK_IMAGE_LAYOUT_UNDEFINED;
             VkImageUsageFlags usage = 0;
@@ -171,6 +173,7 @@ namespace tau::renderer::graph
         std::vector<pass_t> passes;
         std::vector<use_t> uses;
         std::vector<u8_t> data;
+        std::vector<u32_t> mip_storage_ids;
 
         std::vector<VkMemoryBarrier2> memory_barriers;
         std::vector<VkImageMemoryBarrier2> image_barriers;
@@ -235,6 +238,8 @@ namespace tau::renderer::graph
     TAU_ENGINE_API VkFormat format(const graph_t& g, image_h h);
     TAU_ENGINE_API u32_t sampled_id(const graph_t& g, image_h h);
     TAU_ENGINE_API u32_t storage_id(const graph_t& g, image_h h);
+    // one level of a storage image (several levels: a storage view each)
+    TAU_ENGINE_API u32_t storage_id(const graph_t& g, image_h h, u32_t mip);
     TAU_ENGINE_API VkBuffer buffer(const graph_t& g, buffer_h h);
     TAU_ENGINE_API VkDeviceAddress address(const graph_t& g, buffer_h h);
 

@@ -25,7 +25,7 @@ struct FullscreenVertexOut
 };
 
 [shader("vertex")]
-FullscreenVertexOut vertexMain(uint vertex_id: SV_VertexID)
+FullscreenVertexOut vs_chromatic_aberration(uint vertex_id: SV_VertexID)
 {
     FullscreenVertexOut out;
     out.uv = float2((vertex_id << 1) & 2, vertex_id & 2);
@@ -34,7 +34,7 @@ FullscreenVertexOut vertexMain(uint vertex_id: SV_VertexID)
 }
 
 [shader("fragment")]
-ChromaticAberrationOutput fragmentMain(FullscreenVertexOut input)
+ChromaticAberrationOutput fs_chromatic_aberration(FullscreenVertexOut input)
 {
     ChromaticAberrationShader mat = getMaterial<ChromaticAberrationShader>(pc.custom_data);
 

@@ -90,7 +90,7 @@ namespace tau::renderer::skinning
         }
     } // namespace
 
-    void init() { g.pipeline = pipelines::find(SHADER_PATH); }
+    void init() { g.pipeline = pipelines::find(SHADER_PATH, "skin"); }
 
     void shutdown()
     {

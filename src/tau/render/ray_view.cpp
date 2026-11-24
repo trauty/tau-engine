@@ -45,7 +45,7 @@ namespace tau::renderer::ray_view
         }
     } // namespace
 
-    void init() { g_pipeline = pipelines::find(SHADER_PATH); }
+    void init() { g_pipeline = pipelines::find(SHADER_PATH, "ray_view"); }
 
     void shutdown() { g_pipeline = {}; }
 
