@@ -15,6 +15,7 @@
 #include "tau-editor/import_edit.h"
 #include "tau-editor/light_gizmos.h"
 #include "tau-editor/material_edit.h"
+#include "tau-editor/outline_feed.h"
 #include "tau-editor/panels/asset_browser.h"
 #include "tau-editor/panels/console.h"
 #include "tau-editor/panels/hierarchy.h"
@@ -196,6 +197,7 @@ static void update_editor_ui(tau::editor_context_t& ctx)
     ImGui::DockSpaceOverViewport(dockspace_id, ImGui::GetMainViewport(), ImGuiDockNodeFlags_None);
 
     tau::editor::commands::poll_shortcuts(ctx);
+    ctx.slot_highlight = {};
 
     tau::editor::panels::draw_main_menu_bar(world, ctx);
     tau::editor::panels::draw_viewport(world, ctx);
@@ -215,6 +217,7 @@ static void update_editor_ui(tau::editor_context_t& ctx)
     tau::editor::handles::update(world, ctx);
     tau::editor::viewport_input::update(world, ctx);
     tau::editor::history::update(world, ctx);
+    tau::editor::outline_feed::submit(world, ctx);
     // after shortcuts: a key captured for a binding must not also fire the old one
     tau::editor::settings::draw(ctx);
     tau::editor::project_open::draw_manager(ctx);

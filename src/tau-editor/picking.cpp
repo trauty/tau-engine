@@ -21,6 +21,7 @@ namespace tau::editor::picking
         struct pick_t
         {
             renderer::readback_ticket_t ticket = renderer::READBACK_NONE;
+            bool hover = false;
             bool additive = false;
             // what the slot was valid in
             const world_t* world = nullptr;
@@ -30,18 +31,21 @@ namespace tau::editor::picking
         struct request_t
         {
             renderer::graph::image_h ids;
-            VkOffset2D pixel{};
             pick_t pick;
         };
 
         editor_context_t* g_ctx = nullptr;
         std::vector<pick_t> g_picks;
+        bool g_hover_requested = false;
+        vec2 g_hover_pixel;
+        hover_t g_hover;
 
         void record_pick(const renderer::graph::record_ctx_t& rc, const void* data)
         {
             const request_t& r = *static_cast<const request_t*>(data);
             const VkRect2D rect = {
-                r.pixel, {1, 1}
+                {0, 0},
+                {1, 1}
             };
             pick_t pick = r.pick;
             pick.ticket =
@@ -50,28 +54,35 @@ namespace tau::editor::picking
             if (pick.ticket != renderer::READBACK_NONE) { g_picks.push_back(pick); }
         }
 
-        // a click the frame cannot answer (no visibility buffer, outside the image) is dropped
-        void build_pick(renderer::graph::graph_t& g, const renderer::frame::targets_t& t, ecs::registry_t&)
+        void add_request(renderer::graph::graph_t& g, const renderer::frame::targets_t& t, const world_t& world,
+                         vec2 pixel, bool hover, bool additive)
         {
-            if (!g_ctx || !g_ctx->click_pending) { return; }
-            g_ctx->click_pending = false;
-
-            const world_t& world = engine::get_active_world();
-            if (g_ctx->cur_mode != editor_mode_e::EDIT || !world.render_scene) { return; }
-            if (g_ctx->click_pos.x < 0.0f || g_ctx->click_pos.y < 0.0f) { return; }
-
-            const renderer::graph::image_h ids = renderer::visbuffer::pick(g, t, static_cast<u32_t>(g_ctx->click_pos.x),
-                                                                           static_cast<u32_t>(g_ctx->click_pos.y));
+            if (pixel.x < 0.0f || pixel.y < 0.0f) { return; }
+            const renderer::graph::image_h ids =
+                renderer::visbuffer::pick(g, t, static_cast<u32_t>(pixel.x), static_cast<u32_t>(pixel.y));
             if (!ids.valid()) { return; }
-
             const request_t request = {
                 .ids = ids,
-                .pixel = {0, 0},
-                .pick = {.additive = g_ctx->click_additive, .world = &world, .loads = world.render_scene->loads},
+                .pick = {.hover = hover, .additive = additive, .world = &world, .loads = world.render_scene->loads},
             };
             const renderer::graph::pass_h pass =
                 renderer::graph::add_pass(g, "EditorPick", &record_pick, request, renderer::graph::PASS_SIDE_EFFECT);
             renderer::graph::use(g, pass, ids, renderer::graph::access_e::TRANSFER_SRC);
+        }
+
+        // a pick the frame cannot answer (no visibility buffer, outside the image) is dropped
+        void build_pick(renderer::graph::graph_t& g, const renderer::frame::targets_t& t, ecs::registry_t&)
+        {
+            if (!g_ctx) { return; }
+            const bool click = g_ctx->click_pending;
+            const bool hover = g_hover_requested;
+            g_ctx->click_pending = false;
+            g_hover_requested = false;
+
+            const world_t& world = engine::get_active_world();
+            if (g_ctx->cur_mode != editor_mode_e::EDIT || !world.render_scene) { return; }
+            if (click) { add_request(g, t, world, g_ctx->click_pos, false, g_ctx->click_additive); }
+            if (hover) { add_request(g, t, world, g_hover_pixel, true, false); }
         }
     } // namespace
 
@@ -80,6 +91,16 @@ namespace tau::editor::picking
         g_ctx = &ctx;
         renderer::frame::register_producer("EditorPicking"_h, renderer::FEATURE_ORDER_AFTER_POST, &build_pick);
     }
+
+    void request_hover(vec2 pixel)
+    {
+        g_hover_requested = true;
+        g_hover_pixel = pixel;
+    }
+
+    hover_t hover() { return g_hover; }
+
+    void clear_hover() { g_hover = {}; }
 
     void update(world_t& world, editor_context_t& ctx)
     {
@@ -104,9 +125,15 @@ namespace tau::editor::picking
             u32_t slot = 0;
             std::memcpy(&slot, bytes.data(), sizeof(slot));
             const renderer::scene::owner_t owner = renderer::scene::instance_owner(world, slot);
-            const u64_t guid =
-                world.registry.valid(owner.entity) ? guid_system::ensure(world.registry, owner.entity) : 0;
+            const bool valid = world.registry.valid(owner.entity);
 
+            if (pick.hover)
+            {
+                g_hover = {valid, valid ? owner.entity : ecs::NULL_ENTITY, owner.part};
+                continue;
+            }
+
+            const u64_t guid = valid ? guid_system::ensure(world.registry, owner.entity) : 0;
             if (!pick.additive) { ctx.selection.set(guid); }
             else if (guid != 0) { ctx.selection.toggle(guid); }
             ctx.scroll_to_selection = guid != 0;

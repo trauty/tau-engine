@@ -51,8 +51,19 @@ namespace tau::renderer::scene
             return i < s.renderers.size() && s.renderer_entities[i] == e ? i : NO_INDEX;
         }
 
+        void set_owner(render_scene_t& s, u32_t first, u32_t count, ecs::entity_t e)
+        {
+            if (first == table::NO_SLOT || count == 0) { return; }
+            if (s.slot_owner.size() < first + count)
+            {
+                s.slot_owner.resize(std::max<std::size_t>(first + count, s.instances.slots), ecs::NULL_ENTITY);
+            }
+            std::fill_n(s.slot_owner.begin() + first, count, e);
+        }
+
         void add_renderer(render_scene_t& s, ecs::entity_t e, render_scene_t::orphan_t&& r)
         {
+            set_owner(s, r.renderer.first, r.renderer.count, e);
             const u32_t k = key_of(e);
             if (k >= s.renderer_index.size()) { s.renderer_index.resize(k + 1 + k / 2, NO_INDEX); }
             s.renderer_index[k] = static_cast<u32_t>(s.renderers.size());
@@ -253,6 +264,7 @@ namespace tau::renderer::scene
                 table::write(s.instances, 0, first + i, &removed);
                 unlink(s, first + i);
             }
+            set_owner(s, first, count, ecs::NULL_ENTITY);
             table::release(s.instances, first, count, REMOVED_EXTRA_FRAMES);
         }
 
@@ -316,6 +328,7 @@ namespace tau::renderer::scene
                 r.first = table::alloc(s.instances, count);
                 r.count = count;
             }
+            set_owner(s, r.first, r.count, e);
 
             u32_t flags = TAU_INSTANCE_MOVING;
             if (has_copy) { flags |= TAU_INSTANCE_DEFORMED; }
@@ -450,6 +463,7 @@ namespace tau::renderer::scene
                 skinning::destroy(r.copy);
                 if (r.first == table::NO_SLOT) { return; }
                 for (u32_t i = 0; i < r.count; i++) { table::write(s.instances, 0, r.first + i, &removed); }
+                set_owner(s, r.first, r.count, ecs::NULL_ENTITY);
                 table::release_immediately(s.instances, r.first, r.count);
             };
             const auto drop_light = [&](u32_t slot)
@@ -999,16 +1013,13 @@ namespace tau::renderer::scene
     owner_t instance_owner(const world_t& world, u32_t slot)
     {
         const render_scene_t* s = world.render_scene;
-        if (!s || slot == table::NO_SLOT) { return {}; }
-        for (std::size_t i = 0; i < s->renderers.size(); i++)
-        {
-            const render_scene_t::renderer_t& r = s->renderers[i];
-            if (r.first != table::NO_SLOT && slot >= r.first && slot - r.first < r.count)
-            {
-                return {s->renderer_entities[i], r.guid, slot - r.first};
-            }
-        }
-        return {};
+        if (!s || slot >= s->slot_owner.size()) { return {}; }
+        const ecs::entity_t e = s->slot_owner[slot];
+        const u32_t i = e == ecs::NULL_ENTITY ? NO_INDEX : find_index(*s, e);
+        if (i == NO_INDEX) { return {}; }
+        const render_scene_t::renderer_t& r = s->renderers[i];
+        if (r.first == table::NO_SLOT || slot < r.first || slot - r.first >= r.count) { return {}; }
+        return {e, r.guid, slot - r.first};
     }
 
     renderer_info_t renderer_info(const render_scene_t& s, ecs::entity_t e)

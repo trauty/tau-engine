@@ -15,6 +15,7 @@
 #include "tau/render/geometry.h"
 #include "tau/render/history.h"
 #include "tau/render/materials.h"
+#include "tau/render/outline.h"
 #include "tau/render/overlay.h"
 #include "tau/render/post.h"
 #include "tau/render/ray_view.h"
@@ -397,6 +398,7 @@ namespace tau::renderer::frame
         g_fallbacks.default_material = assets::pin(assets::load<material_t>(DEFAULT_MATERIAL_PATH));
 
         overlay::init();
+        outline::init();
     }
 
     void reset_assets()
@@ -404,6 +406,7 @@ namespace tau::renderer::frame
         post::shutdown();
         ray_view::shutdown();
         visbuffer::shutdown();
+        outline::shutdown();
         skinning::shutdown();
         assets::unpin(g_fallbacks.default_tex);
         assets::unpin(g_fallbacks.texture);

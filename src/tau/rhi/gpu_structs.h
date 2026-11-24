@@ -334,6 +334,26 @@ namespace tau::gpu
         uint history_valid;
     };
 
+    // outline.slang's parameters
+    struct OutlineParams
+    {
+        uint64_t entries;       // uint2 (instance slot, level-0 meshlet | 1 << 31 for the highlight) per mask workgroup
+        uint64_t selected_bits; // a bit per instance slot, 0: none
+        uint64_t highlight_bits; // a bit per instance slot, 0: none
+        uint64_t clusters;       // the visibility buffer's clusters
+        float4 selected_color;   // linear
+        float4 highlight_color;
+        uint vis;  // storage id
+        uint mask; // storage id
+        uint slot_count;
+        uint entry_count;
+        uint groups_x;
+        float hidden_alpha;
+        float2 scale; // output pixel -> render pixel
+        float2 render_size;
+        uint2 _pad;
+    };
+
 #define TAU_GPU_STRUCT_SIZES(X)                                                                                        \
     X(PushConstants, 24)                                                                                               \
     X(GlobalData, 512)                                                                                                 \
@@ -357,7 +377,8 @@ namespace tau::gpu
     X(VisViewParams, 24)                                                                                               \
     X(VisResolveParams, 56)                                                                                            \
     X(VisPickParams, 24)                                                                                               \
-    X(GbufferViewParams, 44)
+    X(GbufferViewParams, 44)                                                                                           \
+    X(OutlineParams, 112)
 
 #ifdef __cplusplus
     #define TAU_GPU_SIZE_CHECK(T, n)                                                                                   \

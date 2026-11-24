@@ -602,7 +602,8 @@ namespace tau::renderer::geometry
             b.triangles = blas_triangles(parts[i]);
             b.dynamic = dynamic;
             b.refits = 0;
-            b.cull = {parts[i].aabb_min, parts[i].aabb_max, 0};
+            b.cull = {parts[i].aabb_min, parts[i].aabb_max, 0,
+                      parts[i].lod_count > 0 ? parts[i].lods[0].meshlet_count : 0};
             for (u32_t l = 0; l < parts[i].lod_count; l++)
             {
                 b.cull.meshlets = std::max(b.cull.meshlets, parts[i].lods[l].meshlet_count);
@@ -663,6 +664,12 @@ namespace tau::renderer::geometry
         if (part_slot >= g.blas.size()) { return 0; }
         const blas_t& b = g.blas[part_slot];
         return b.state == blas_state_e::BUILT || b.state == blas_state_e::COMPACTED ? b.address : 0;
+    }
+
+    part_cull_t part_cull(u32_t part_slot)
+    {
+        std::scoped_lock lock(g.mutex);
+        return part_cull_locked(part_slot);
     }
 
     part_cull_t part_cull_locked(u32_t part_slot)

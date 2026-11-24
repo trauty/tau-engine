@@ -52,8 +52,11 @@ namespace tau::renderer::geometry
         vec3 aabb_min;
         vec3 aabb_max;
         u32_t meshlets = 0;
+        u32_t level0_meshlets = 0;
     };
     part_cull_t part_cull_locked(u32_t part_slot);
+    // any thread
+    TAU_ENGINE_API part_cull_t part_cull(u32_t part_slot);
 
     struct stats_t
     {

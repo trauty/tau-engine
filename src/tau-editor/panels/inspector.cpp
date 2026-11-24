@@ -78,6 +78,8 @@ namespace tau::editor::panels
         };
 
         std::vector<slot_labels_t> g_slot_labels;
+        // the material slot row under the cursor this frame, -1: none
+        i32 g_hovered_slot = -1;
 
         slot_labels_fn_t slot_labels_of(const tau::reflection::any_t& instance, u32_t field_id)
         {
@@ -103,10 +105,16 @@ namespace tau::editor::panels
                 const asset_handle_t current = i < list.size() ? list[i] : asset_handle_t{};
                 asset_handle_t new_handle = current;
                 bool clear = false;
+                ImGui::BeginGroup();
                 const bool picked =
                     widgets::asset_slot(world, labels[i].c_str(), prop.asset_type_hash, current, new_handle,
                                         "##slot_" + std::to_string(id) + "_" + std::to_string(i),
                                         current.is_valid() ? &clear : nullptr, "(imported)");
+                ImGui::EndGroup();
+                if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem))
+                {
+                    g_hovered_slot = static_cast<i32>(i);
+                }
                 if (picked || clear)
                 {
                     if (list.size() <= i) { list.resize(i + 1); }
@@ -696,6 +704,7 @@ namespace tau::editor::panels
     void draw_inspector(world_t& world, editor_context_t& ctx)
     {
         const ecs::entity_t selected_entity = guid_system::find(world.registry, ctx.selection.primary());
+        g_hovered_slot = -1;
 
         if (ImGui::Begin("Inspector"))
         {
@@ -837,6 +846,12 @@ namespace tau::editor::panels
         }
 
         if (ctx.inspected_asset.empty() && !inspected.path.empty()) { release_inspected(); }
+
+        // the hovered material slot's submesh outlined in the viewport
+        if (g_hovered_slot >= 0 && selected_entity != ecs::NULL_ENTITY)
+        {
+            ctx.slot_highlight = {ctx.selection.primary(), static_cast<u32_t>(g_hovered_slot), false};
+        }
 
         ImGui::End();
         run_prefab_action(world);

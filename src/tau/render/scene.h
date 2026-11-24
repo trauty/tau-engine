@@ -113,6 +113,8 @@ namespace tau::renderer
             u32_t material_at = 0;
         };
         std::vector<link_t> links;
+        // per instance slot: the entity whose renderer holds it (NULL_ENTITY: none); the part is slot - first
+        std::vector<ecs::entity_t> slot_owner;
         std::vector<std::vector<u32_t>> by_part;
         std::vector<std::vector<u32_t>> by_material;
 
@@ -187,7 +189,7 @@ namespace tau::renderer
             u64_t guid = 0;
             u32_t part = 0;
         };
-        // a scan over the renderers: for clicks, not per frame
+        // through the per-slot owner array: per frame is fine (hover)
         TAU_ENGINE_API owner_t instance_owner(const world_t& world, u32_t slot);
         // the entity's synced renderer
         struct renderer_info_t

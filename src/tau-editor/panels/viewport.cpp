@@ -5,6 +5,7 @@
 #include "tau-editor/handle_math.h"
 #include "tau-editor/history.h"
 #include "tau-editor/panels/asset_browser.h"
+#include "tau-editor/picking.h"
 #include "tau-editor/prefab_edit.h"
 #include "tau-editor/prefab_stage.h"
 #include "tau-editor/viewport_input.h"
@@ -48,6 +49,46 @@ namespace tau::editor::panels
             return at;
         }
 
+    } // namespace
+
+    namespace
+    {
+        struct drop_target_t
+        {
+            u64_t guid = 0;
+            ecs::entity_t entity = ecs::NULL_ENTITY;
+            u32_t submesh = 0;
+        };
+
+        // the hover pick's renderer and the submesh of its part
+        drop_target_t material_target(world_t& world)
+        {
+            const picking::hover_t h = picking::hover();
+            if (!h.valid || !world.registry.valid(h.entity)) { return {}; }
+            const mesh_renderer_t* mr = world.registry.try_get<mesh_renderer_t>(h.entity);
+            const mesh_t* mesh = mr ? assets::get(mr->mesh) : nullptr;
+            if (!mesh || h.part >= mesh->parts.size()) { return {}; }
+            return {guid_system::ensure(world.registry, h.entity), h.entity, mesh->parts[h.part].submesh};
+        }
+
+        // one undo step; on a prefab instance an override like any inspector edit
+        void drop_material(world_t& world, const std::string& vfs, const drop_target_t& target, bool all)
+        {
+            if (target.guid == 0 || !world.registry.valid(target.entity)) { return; }
+            mesh_renderer_t* mr = world.registry.try_get<mesh_renderer_t>(target.entity);
+            const mesh_t* mesh = mr ? assets::get(mr->mesh) : nullptr;
+            if (!mesh) { return; }
+            const history::target_t undo = history::entity_target(target.guid);
+            history::begin(world, all ? "Drop material on every slot" : "Drop material", {&undo, 1});
+            const asset_t<material_t> material = assets::load<material_t>(vfs);
+            if (all) { mr->materials.assign(mesh->submeshes.size(), material); }
+            else
+            {
+                if (mr->materials.size() <= target.submesh) { mr->materials.resize(target.submesh + 1); }
+                mr->materials[target.submesh] = material;
+            }
+            history::end(world);
+        }
     } // namespace
 
     namespace
@@ -108,13 +149,28 @@ namespace tau::editor::panels
                 ImGui::Image((ImTextureID)(intptr_t)(tex_id), viewport_size);
                 if (ctx.show_cull_stats) { draw_cull_stats(viewport_pos); }
 
+                bool material_drag = false;
                 if (ctx.cur_mode == editor_mode_e::EDIT && ImGui::BeginDragDropTarget())
                 {
                     const ImGuiPayload* peek = ImGui::GetDragDropPayload();
                     const char* path =
                         peek && peek->IsDataType(ASSET_PAYLOAD) ? static_cast<const char*>(peek->Data) : "";
                     const asset_editors::asset_editor_t* editor = asset_editors::of_path(path);
-                    if (editor && editor->drop_in_viewport)
+                    if (editor && editor->type_id == get_type_id<material_t>())
+                    {
+                        // the submesh under the cursor, picked a few frames behind, outlined until the drop
+                        material_drag = true;
+                        const ImVec2 mouse = ImGui::GetMousePos();
+                        picking::request_hover({mouse.x - viewport_pos.x, mouse.y - viewport_pos.y});
+                        const bool all = ImGui::GetIO().KeyShift;
+                        const drop_target_t target = material_target(world);
+                        if (target.guid != 0) { ctx.slot_highlight = {target.guid, target.submesh, all}; }
+                        if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload(ASSET_PAYLOAD))
+                        {
+                            drop_material(world, static_cast<const char*>(payload->Data), target, all);
+                        }
+                    }
+                    else if (editor && editor->drop_in_viewport)
                     {
                         if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload(ASSET_PAYLOAD))
                         {
@@ -126,6 +182,10 @@ namespace tau::editor::panels
                     }
                     ImGui::EndDragDropTarget();
                 }
+                // a later drag starts without an old answer
+                static bool was_material_drag = false;
+                if (was_material_drag && !material_drag) { picking::clear_hover(); }
+                was_material_drag = material_drag;
             }
         }
 
