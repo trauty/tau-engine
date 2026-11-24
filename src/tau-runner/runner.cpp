@@ -69,6 +69,23 @@ namespace tau::runner
         bool hdr_written = false;
         bool ldr_written = false;
         bool rayhit_written = false;
+        // the G-buffer: albedo, normal, material, emissive, motion, depth
+        struct gbuffer_dump_t
+        {
+            const char* name;
+            u32_t texel_size;
+            u32_t format;
+            renderer::readback_ticket_t ticket = renderer::READBACK_NONE;
+        };
+        gbuffer_dump_t gbuffer_dumps[6] = {
+            {"albedo",   4, VK_FORMAT_R8G8B8A8_UNORM         },
+            {"normal",   8, VK_FORMAT_R16G16B16A16_SNORM     },
+            {"material", 2, VK_FORMAT_R8G8_UNORM             },
+            {"emissive", 4, VK_FORMAT_B10G11R11_UFLOAT_PACK32},
+            {"motion",   4, VK_FORMAT_R16G16_SFLOAT          },
+            {"depth",    4, VK_FORMAT_D32_SFLOAT             },
+        };
+        bool gbuffer_written = false;
         VkExtent2D captured_extent = {};
         bool ok = true;
 
@@ -180,6 +197,48 @@ namespace tau::runner
                                                                            renderer::graph::PASS_SIDE_EFFECT);
             renderer::graph::use(g, pass, t.ray_hits, renderer::graph::access_e::TRANSFER_SRC);
             renderer::graph::use(g, pass, t.ray_instance, renderer::graph::access_e::TRANSFER_SRC);
+        }
+
+        struct gbuffer_images_t
+        { renderer::graph::image_h images[6]; };
+
+        void record_gbuffer(const renderer::graph::record_ctx_t& rc, const void* data)
+        {
+            const gbuffer_images_t& gb = *static_cast<const gbuffer_images_t*>(data);
+            const VkRect2D rect = {
+                {0, 0},
+                captured_extent
+            };
+            for (u32_t i = 0; i < 6; i++)
+            {
+                gbuffer_dumps[i].ticket = renderer::record_readback(
+                    rc.cmd, renderer::graph::image(*rc.graph, gb.images[i]), VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                    i == 5 ? VK_IMAGE_ASPECT_DEPTH_BIT : VK_IMAGE_ASPECT_COLOR_BIT, gbuffer_dumps[i].texel_size, rect);
+            }
+        }
+
+        void build_gbuffer_pass(renderer::graph::graph_t& g, const renderer::frame::targets_t& t, ecs::registry_t&)
+        {
+            if (!capture_this_frame || opts.dump_gbuffer.empty() || !t.gbuffer.albedo.valid()) { return; }
+
+            captured_extent = renderer::graph::extent(g, t.gbuffer.albedo);
+            u64_t bytes = 0;
+            for (const gbuffer_dump_t& d : gbuffer_dumps)
+            {
+                bytes += (u64_t(captured_extent.width) * captured_extent.height * d.texel_size + 15) & ~u64_t(15);
+            }
+            // the other dumps of the frame beside it
+            renderer::reserve_readback(bytes * 2);
+            const gbuffer_images_t images = {
+                {t.gbuffer.albedo, t.gbuffer.normal, t.gbuffer.material, t.gbuffer.emissive, t.gbuffer.motion,
+                 t.scene_depth}
+            };
+            const renderer::graph::pass_h pass = renderer::graph::add_pass(g, "RunnerGBufferDump", &record_gbuffer,
+                                                                           images, renderer::graph::PASS_SIDE_EFFECT);
+            for (const renderer::graph::image_h h : images.images)
+            {
+                renderer::graph::use(g, pass, h, renderer::graph::access_e::TRANSFER_SRC);
+            }
         }
 
         // instance slot -> 1 where the slot's material is alpha masked; a scan over the renderers, once per dump
@@ -343,7 +402,8 @@ namespace tau::runner
             }
 
             capture_this_frame = phase == phase_e::RUNNING &&
-                                 (!opts.dump_hdr.empty() || !opts.dump_ldr.empty() || !opts.dump_rayhit.empty()) &&
+                                 (!opts.dump_hdr.empty() || !opts.dump_ldr.empty() || !opts.dump_rayhit.empty() ||
+                                  !opts.dump_gbuffer.empty()) &&
                                  opts.frames > 0 && frame + 1 == opts.frames;
 
             if (phase == phase_e::RUNNING && opts.timings && seconds_since(run_start_ns) >= TIMING_WARMUP_SECONDS)
@@ -363,10 +423,14 @@ namespace tau::runner
                     capture_this_frame = false;
                     if ((!opts.dump_hdr.empty() && ticket == renderer::READBACK_NONE) ||
                         (!opts.dump_ldr.empty() && ldr_ticket == renderer::READBACK_NONE) ||
-                        (!opts.dump_rayhit.empty() && rayhit_ticket == renderer::READBACK_NONE))
+                        (!opts.dump_rayhit.empty() && rayhit_ticket == renderer::READBACK_NONE) ||
+                        (!opts.dump_gbuffer.empty() &&
+                         std::any_of(std::begin(gbuffer_dumps), std::end(gbuffer_dumps),
+                                     [](const gbuffer_dump_t& d) { return d.ticket == renderer::READBACK_NONE; })))
                     {
-                        TAU_LOG_ERROR("RUNNER",
-                                      "A readback was not recorded (no SceneColor / output / ray view this frame?)");
+                        TAU_LOG_ERROR(
+                            "RUNNER",
+                            "A readback was not recorded (no SceneColor / output / ray view / G-buffer this frame?)");
                         ok = false;
                         finish();
                         return;
@@ -417,6 +481,20 @@ namespace tau::runner
                     ok &= write_dump(bytes, opts.dump_rayhit + "_rayhit_masked.bin", 1, FORMAT_R8_UINT);
                     rayhit_written = true;
                 }
+                if (!opts.dump_gbuffer.empty() && !gbuffer_written)
+                {
+                    std::vector<std::vector<u8_t>> images(6);
+                    for (u32_t i = 0; i < 6; i++)
+                    {
+                        if (!renderer::fetch_readback(gbuffer_dumps[i].ticket, images[i])) { return; }
+                    }
+                    for (u32_t i = 0; i < 6; i++)
+                    {
+                        ok &= write_dump(images[i], opts.dump_gbuffer + "_" + gbuffer_dumps[i].name + ".bin",
+                                         gbuffer_dumps[i].texel_size, gbuffer_dumps[i].format);
+                    }
+                    gbuffer_written = true;
+                }
                 finish();
             }
         }
@@ -446,6 +524,7 @@ namespace tau::runner
             else if (key == "--dump-hdr") { out.dump_hdr = value; }
             else if (key == "--dump-ldr") { out.dump_ldr = value; }
             else if (key == "--dump-rayhit") { out.dump_rayhit = value; }
+            else if (key == "--dump-gbuffer") { out.dump_gbuffer = value; }
             else if (key == "--view")
             {
                 using renderer::frame::debug_view_e;
@@ -499,9 +578,10 @@ namespace tau::runner
             }
         }
 
-        if ((!out.dump_hdr.empty() || !out.dump_ldr.empty() || !out.dump_rayhit.empty()) && out.frames == 0)
+        if ((!out.dump_hdr.empty() || !out.dump_ldr.empty() || !out.dump_rayhit.empty() || !out.dump_gbuffer.empty()) &&
+            out.frames == 0)
         {
-            TAU_LOG_ERROR("RUNNER", "--dump-hdr / --dump-ldr / --dump-rayhit need --frames");
+            TAU_LOG_ERROR("RUNNER", "--dump-hdr / --dump-ldr / --dump-rayhit / --dump-gbuffer need --frames");
             return false;
         }
         if (!out.dump_rayhit.empty() && !renderer::ray_view::is_ray_view(out.view))
@@ -558,6 +638,11 @@ namespace tau::runner
         {
             renderer::frame::register_producer("RunnerRayHitDump"_h, renderer::FEATURE_ORDER_AFTER_POST,
                                                &build_rayhit_pass);
+        }
+        if (!opts.dump_gbuffer.empty())
+        {
+            renderer::frame::register_producer("RunnerGBufferDump"_h, renderer::FEATURE_ORDER_AFTER_POST,
+                                               &build_gbuffer_pass);
         }
         if (opts.has_view) { renderer::frame::set_view_debug_view("PrimaryView"_h, opts.view); }
         std::printf("runner: GPU %s%s\n", renderer::ctx.properties.deviceName,

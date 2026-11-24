@@ -66,6 +66,14 @@ namespace tau::renderer
         }
     } // namespace
 
+    void reserve_readback(u64_t bytes)
+    {
+        slot_t& slot = slots[ctx.cur_frame];
+        if (slot.used != 0 || slot.capacity >= bytes) { return; }
+        destroy(slot);
+        create(slot, std::max(MIN_CAPACITY, bytes));
+    }
+
     readback_ticket_t record_readback(VkCommandBuffer cmd, VkImage image, VkImageLayout layout,
                                       VkImageAspectFlags aspect, u32_t texel_size, VkRect2D rect)
     {

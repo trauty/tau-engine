@@ -523,7 +523,8 @@ namespace tau::renderer::frame
             }
             ray_view::build(g, t, rs, in.post_view_hash, debug_view);
             // raw values: no effects, exposure or tone mapping
-            const bool raw = ray_view::is_ray_view(debug_view) || visbuffer::is_vis_view(debug_view);
+            const bool raw = ray_view::is_ray_view(debug_view) || visbuffer::is_vis_view(debug_view) ||
+                             visbuffer::is_gbuffer_view(debug_view);
             post::build(g, t, rs, in.post_view_hash, in.post_view_pos, in.post_enabled && !raw, raw);
             for (; i < g_producers.size(); i++) { g_producers[i].fn(g, t, reg); }
 

@@ -6,7 +6,7 @@ namespace tau
     struct editor_context_t;
 } // namespace tau
 
-// viewport clicks: the instance under the cursor read back from the ray view, resolved to its entity
+// viewport clicks: the instance under the cursor read back from the visibility buffer, resolved to its entity
 namespace tau::editor::picking
 {
     void init(editor_context_t& ctx);

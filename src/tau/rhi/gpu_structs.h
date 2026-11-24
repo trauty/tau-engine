@@ -291,6 +291,46 @@ namespace tau::gpu
         uint view;  // TAU_DEBUG_VIEW_VIS_*
     };
 
+    // vis_resolve.slang's parameters; storage ids of the visibility buffer and the G-buffer
+    struct VisResolveParams
+    {
+        uint64_t clusters;
+        uint64_t tiles; // TAU_VIS_TILES_* words
+        uint vis;
+        uint albedo;
+        uint normal;
+        uint material;
+        uint emissive;
+        uint motion;
+        uint max_tiles;
+        uint list;       // the list a resolve dispatch runs
+        uint plain_list; // = the class count: surfaces without a class
+        uint max_dispatch;
+    };
+
+    // vis_view.slang's cs_vis_pick: the instance slot under a pixel, ~0 for none
+    struct VisPickParams
+    {
+        uint64_t clusters;
+        uint vis;
+        uint result; // storage id, R32_UINT 1x1
+        uint x;
+        uint y;
+    };
+
+    // vis_view.slang's cs_gbuffer_view; storage ids
+    struct GbufferViewParams
+    {
+        uint albedo;
+        uint normal;
+        uint material;
+        uint emissive;
+        uint motion;
+        uint color;
+        uint view; // TAU_DEBUG_VIEW_GBUFFER_*
+        uint _pad;
+    };
+
 #define TAU_GPU_STRUCT_SIZES(X)                                                                                        \
     X(PushConstants, 24)                                                                                               \
     X(GlobalData, 512)                                                                                                 \
@@ -311,7 +351,10 @@ namespace tau::gpu
     X(CullParams, 368)                                                                                                 \
     X(HizParams, 32)                                                                                                   \
     X(VisParams, 32)                                                                                                   \
-    X(VisViewParams, 24)
+    X(VisViewParams, 24)                                                                                               \
+    X(VisResolveParams, 56)                                                                                            \
+    X(VisPickParams, 24)                                                                                               \
+    X(GbufferViewParams, 32)
 
 #ifdef __cplusplus
     #define TAU_GPU_SIZE_CHECK(T, n)                                                                                   \

@@ -71,4 +71,6 @@ namespace tau::renderer::geometry_cull
     };
     // the primary view's, from the newest completed frame
     TAU_ENGINE_API stats_t stats();
+    // compute workgroups per dispatch dimension (indirect arguments split above it)
+    u32_t max_dispatch();
 } // namespace tau::renderer::geometry_cull

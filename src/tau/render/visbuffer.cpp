@@ -1,5 +1,6 @@
 #include "visbuffer.h"
 
+#include "tau/render/classes.h"
 #include "tau/render/geometry_cull.h"
 #include "tau/render/scene.h"
 #include "tau/rhi/frame_upload.h"
@@ -7,18 +8,65 @@
 #include "tau/rhi/pipelines.h"
 #include "tau/rhi/shader_shared.h"
 
+#include <algorithm>
+
 namespace tau::renderer::visbuffer
 {
     namespace
     {
         constexpr const char* PREPASS_PATH = "engine://assets/shaders/vis_prepass.slang";
         constexpr const char* VIEW_PATH = "engine://assets/shaders/vis_view.slang";
+        constexpr const char* RESOLVE_PATH = "engine://assets/shaders/vis_resolve.slang";
         constexpr VkPipelineStageFlags2 RASTER_STAGES =
             VK_PIPELINE_STAGE_2_MESH_SHADER_BIT_EXT | VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT;
 
         pipelines::pipeline_h g_opaque;
         pipelines::class_pipelines_h g_masked;
         pipelines::pipeline_h g_view;
+        pipelines::pipeline_h g_classify;
+        pipelines::pipeline_h g_tile_args;
+        pipelines::pipeline_h g_plain;
+        pipelines::class_pipelines_h g_resolve;
+        pipelines::pipeline_h g_pick;
+        pipelines::pipeline_h g_gbuffer_view;
+
+        enum class resolve_step_e : u32_t
+        {
+            CLASSIFY,
+            ARGS,
+            RESOLVE,
+        };
+
+        struct resolve_pass_t
+        {
+            resolve_step_e step = resolve_step_e::CLASSIFY;
+            graph::buffer_h clusters;
+            graph::buffer_h tiles;
+            graph::image_h vis;
+            frame::targets_t::gbuffer_t gbuffer;
+            u32_t max_tiles = 0;
+            u32_t plain_list = 0;
+            u32_t view_hash = 0;
+            u32_t tiles_x = 0;
+            u32_t tiles_y = 0;
+        };
+
+        struct pick_pass_t
+        {
+            graph::buffer_h clusters;
+            graph::image_h vis;
+            graph::image_h result;
+            u32_t x = 0;
+            u32_t y = 0;
+        };
+
+        struct gbuffer_view_pass_t
+        {
+            frame::targets_t::gbuffer_t gbuffer;
+            graph::image_h color;
+            u32_t view = 0;
+            u32_t view_hash = 0;
+        };
 
         struct prepass_t
         {
@@ -87,6 +135,151 @@ namespace tau::renderer::visbuffer
             vkCmdDispatch(rc.cmd, (extent.width + 7) / 8, (extent.height + 7) / 8, 1);
         }
 
+        void record_resolve(const graph::record_ctx_t& rc, const void* data)
+        {
+            const resolve_pass_t& r = *static_cast<const resolve_pass_t*>(data);
+            const graph::graph_t& g = *rc.graph;
+            gpu::VisResolveParams p = {
+                .clusters = graph::address(g, r.clusters),
+                .tiles = graph::address(g, r.tiles),
+                .vis = graph::storage_id(g, r.vis),
+                .albedo = graph::storage_id(g, r.gbuffer.albedo),
+                .normal = graph::storage_id(g, r.gbuffer.normal),
+                .material = graph::storage_id(g, r.gbuffer.material),
+                .emissive = graph::storage_id(g, r.gbuffer.emissive),
+                .motion = graph::storage_id(g, r.gbuffer.motion),
+                .max_tiles = r.max_tiles,
+                .list = 0,
+                .plain_list = r.plain_list,
+                .max_dispatch = geometry_cull::max_dispatch(),
+            };
+            const u32_t globals = frame::view_globals_offset(r.view_hash);
+            if (r.step == resolve_step_e::CLASSIFY || r.step == resolve_step_e::ARGS)
+            {
+                const bool classify = r.step == resolve_step_e::CLASSIFY;
+                if (!pipelines::bind(rc.cmd, classify ? g_classify : g_tile_args, globals)) { return; }
+                pipelines::push(rc.cmd, {upload_frame_data(&p, sizeof(p)), 0, 0, 0});
+                vkCmdDispatch(rc.cmd, classify ? r.tiles_x : 1, classify ? r.tiles_y : 1, 1);
+                return;
+            }
+            // one dispatch per list: they write disjoint pixels
+            const VkBuffer args = graph::buffer(g, r.tiles);
+            for (u32_t list = 0; list <= r.plain_list; list++)
+            {
+                const pipelines::pipeline_h pipeline =
+                    list < r.plain_list ? pipelines::variant(g_resolve, list) : g_plain;
+                if (!pipelines::bind(rc.cmd, pipeline, globals)) { continue; }
+                p.list = list;
+                pipelines::push(rc.cmd, {upload_frame_data(&p, sizeof(p)), 0, 0, 0});
+                vkCmdDispatchIndirect(rc.cmd, args, (TAU_VIS_TILES_ARGS + list * 3) * 4);
+            }
+        }
+
+        void record_tiles_clear(const graph::record_ctx_t& rc, const void* data)
+        {
+            const graph::buffer_h tiles = *static_cast<const graph::buffer_h*>(data);
+            vkCmdFillBuffer(rc.cmd, graph::buffer(*rc.graph, tiles), 0, TAU_VIS_TILES_HEADER * 4, 0);
+        }
+
+        void record_pick(const graph::record_ctx_t& rc, const void* data)
+        {
+            const pick_pass_t& k = *static_cast<const pick_pass_t*>(data);
+            const graph::graph_t& g = *rc.graph;
+            const gpu::VisPickParams p = {
+                .clusters = graph::address(g, k.clusters),
+                .vis = graph::storage_id(g, k.vis),
+                .result = graph::storage_id(g, k.result),
+                .x = k.x,
+                .y = k.y,
+            };
+            if (!pipelines::bind(rc.cmd, g_pick, frame::first_view_globals_offset())) { return; }
+            pipelines::push(rc.cmd, {upload_frame_data(&p, sizeof(p)), 0, 0, 0});
+            vkCmdDispatch(rc.cmd, 1, 1, 1);
+        }
+
+        void record_gbuffer_view(const graph::record_ctx_t& rc, const void* data)
+        {
+            const gbuffer_view_pass_t& v = *static_cast<const gbuffer_view_pass_t*>(data);
+            const graph::graph_t& g = *rc.graph;
+            const gpu::GbufferViewParams p = {
+                .albedo = graph::storage_id(g, v.gbuffer.albedo),
+                .normal = graph::storage_id(g, v.gbuffer.normal),
+                .material = graph::storage_id(g, v.gbuffer.material),
+                .emissive = graph::storage_id(g, v.gbuffer.emissive),
+                .motion = graph::storage_id(g, v.gbuffer.motion),
+                .color = graph::storage_id(g, v.color),
+                .view = v.view,
+            };
+            if (!pipelines::bind(rc.cmd, g_gbuffer_view, frame::view_globals_offset(v.view_hash))) { return; }
+            pipelines::push(rc.cmd, {upload_frame_data(&p, sizeof(p)), 0, 0, 0});
+            const VkExtent2D extent = graph::extent(g, v.color);
+            vkCmdDispatch(rc.cmd, (extent.width + 7) / 8, (extent.height + 7) / 8, 1);
+        }
+
+        void use_gbuffer(graph::graph_t& g, graph::pass_h pass, const frame::targets_t::gbuffer_t& gb,
+                         graph::access_e access)
+        {
+            for (const graph::image_h h : {gb.albedo, gb.normal, gb.material, gb.emissive, gb.motion})
+            {
+                graph::use(g, pass, h, access);
+            }
+        }
+
+        // classify the tiles, then resolve each class's
+        void add_resolve(graph::graph_t& g, frame::targets_t& t, const geometry_cull::view_t& c, VkExtent2D extent)
+        {
+            frame::targets_t::gbuffer_t& gb = t.gbuffer;
+            const auto image = [&](const char* name, VkFormat format)
+            {
+                return graph::create_image(g, name, {.format = format, .width = extent.width, .height = extent.height});
+            };
+            gb.albedo = image("GBufferAlbedo", VK_FORMAT_R8G8B8A8_UNORM);
+            gb.normal = image("GBufferNormal", VK_FORMAT_R16G16B16A16_SNORM);
+            gb.material = image("GBufferMaterial", VK_FORMAT_R8G8_UNORM);
+            gb.emissive = image("GBufferEmissive", VK_FORMAT_B10G11R11_UFLOAT_PACK32);
+            gb.motion = image("GBufferMotion", VK_FORMAT_R16G16_SFLOAT);
+
+            resolve_pass_t r;
+            r.clusters = c.clusters;
+            r.vis = t.vis;
+            r.gbuffer = gb;
+            r.tiles_x = (extent.width + TAU_VIS_TILE - 1) / TAU_VIS_TILE;
+            r.tiles_y = (extent.height + TAU_VIS_TILE - 1) / TAU_VIS_TILE;
+            r.max_tiles = r.tiles_x * r.tiles_y;
+            r.plain_list = std::min(classes::count(), TAU_MATERIAL_CLASS_MAX);
+            r.view_hash = c.view_hash;
+            r.tiles = graph::create_buffer(g, "VisTiles",
+                                           {(u64_t(TAU_VIS_TILES_HEADER) + u64_t(r.plain_list + 1) * r.max_tiles) * 4});
+
+            const graph::buffer_h tiles = r.tiles;
+            graph::pass_h pass = graph::add_pass(g, "VisTilesClear", &record_tiles_clear, tiles);
+            graph::use(g, pass, r.tiles, graph::access_e::TRANSFER_DST);
+
+            r.step = resolve_step_e::CLASSIFY;
+            pass = graph::add_pass(g, "VisClassify", &record_resolve, r);
+            graph::use(g, pass, r.tiles, graph::access_e::STORAGE_READ_WRITE);
+            graph::use(g, pass, t.vis, graph::access_e::STORAGE_READ);
+            graph::use(g, pass, c.clusters, graph::access_e::STORAGE_READ);
+            graph::use(g, pass, c.instances, graph::access_e::STORAGE_READ);
+            graph::use(g, pass, c.materials, graph::access_e::STORAGE_READ);
+            use_gbuffer(g, pass, gb, graph::access_e::STORAGE_WRITE);
+
+            r.step = resolve_step_e::ARGS;
+            pass = graph::add_pass(g, "VisTileArgs", &record_resolve, r);
+            graph::use(g, pass, r.tiles, graph::access_e::STORAGE_READ_WRITE);
+
+            r.step = resolve_step_e::RESOLVE;
+            pass = graph::add_pass(g, "VisResolve", &record_resolve, r);
+            graph::use(g, pass, r.tiles, graph::access_e::INDIRECT);
+            graph::use(g, pass, r.tiles, graph::access_e::STORAGE_READ);
+            graph::use(g, pass, t.vis, graph::access_e::STORAGE_READ);
+            graph::use(g, pass, c.clusters, graph::access_e::STORAGE_READ);
+            graph::use(g, pass, c.instances, graph::access_e::STORAGE_READ);
+            graph::use(g, pass, c.parts, graph::access_e::STORAGE_READ);
+            graph::use(g, pass, c.materials, graph::access_e::STORAGE_READ);
+            use_gbuffer(g, pass, gb, graph::access_e::STORAGE_WRITE);
+        }
+
         void add_prepass(graph::graph_t& g, const frame::targets_t& t, const geometry_cull::view_t& c, u32_t phase)
         {
             prepass_t data;
@@ -116,6 +309,12 @@ namespace tau::renderer::visbuffer
         g_opaque = pipelines::find(PREPASS_PATH, "fs_vis");
         g_masked = pipelines::find_classes(PREPASS_PATH, "fs_vis_masked");
         g_view = pipelines::find(VIEW_PATH, "cs_vis_view");
+        g_pick = pipelines::find(VIEW_PATH, "cs_vis_pick");
+        g_gbuffer_view = pipelines::find(VIEW_PATH, "cs_gbuffer_view");
+        g_classify = pipelines::find(RESOLVE_PATH, "cs_vis_classify");
+        g_tile_args = pipelines::find(RESOLVE_PATH, "cs_vis_args");
+        g_plain = pipelines::find(RESOLVE_PATH, "cs_vis_resolve_plain");
+        g_resolve = pipelines::find_classes(RESOLVE_PATH, "cs_vis_resolve");
         geometry_cull::init();
     }
 
@@ -125,6 +324,12 @@ namespace tau::renderer::visbuffer
         g_opaque = {};
         g_masked = {};
         g_view = {};
+        g_pick = {};
+        g_gbuffer_view = {};
+        g_classify = {};
+        g_tile_args = {};
+        g_plain = {};
+        g_resolve = {};
     }
 
     bool is_vis_view(frame::debug_view_e view)
@@ -137,6 +342,21 @@ namespace tau::renderer::visbuffer
         case frame::debug_view_e::VIS_LOD:
         case frame::debug_view_e::VIS_DEPTH:
         case frame::debug_view_e::VIS_PHASE: return true;
+        default: return false;
+        }
+    }
+
+    bool is_gbuffer_view(frame::debug_view_e view)
+    {
+        switch (view)
+        {
+        case frame::debug_view_e::GBUFFER_ALBEDO:
+        case frame::debug_view_e::GBUFFER_NORMAL:
+        case frame::debug_view_e::GBUFFER_GEO_NORMAL:
+        case frame::debug_view_e::GBUFFER_ROUGHNESS:
+        case frame::debug_view_e::GBUFFER_METALLIC:
+        case frame::debug_view_e::GBUFFER_EMISSION:
+        case frame::debug_view_e::GBUFFER_MOTION: return true;
         default: return false;
         }
     }
@@ -163,6 +383,7 @@ namespace tau::renderer::visbuffer
         add_prepass(g, t, c, 1);
         geometry_cull::build_hiz(g, c, t.scene_depth);
         geometry_cull::finish(g, c);
+        add_resolve(g, t, c, extent);
 
         if (is_vis_view(view) && t.scene_color.valid())
         {
@@ -174,6 +395,27 @@ namespace tau::renderer::visbuffer
             graph::use(g, pass, t.scene_depth, graph::access_e::SAMPLED);
             graph::use(g, pass, c.clusters, graph::access_e::STORAGE_READ);
         }
+        if (is_gbuffer_view(view) && t.scene_color.valid())
+        {
+            const gbuffer_view_pass_t data = {t.gbuffer, t.scene_color, static_cast<u32_t>(view), view_hash};
+            const graph::pass_h pass = graph::add_pass(g, "GBufferView", &record_gbuffer_view, data);
+            graph::use(g, pass, t.scene_color, graph::access_e::STORAGE_WRITE);
+            use_gbuffer(g, pass, t.gbuffer, graph::access_e::STORAGE_READ);
+        }
         return true;
+    }
+
+    graph::image_h pick(graph::graph_t& g, const frame::targets_t& t, u32_t x, u32_t y)
+    {
+        if (!t.vis.valid() || !t.vis_clusters.valid()) { return {}; }
+        const VkExtent2D extent = graph::extent(g, t.vis);
+        if (x >= extent.width || y >= extent.height) { return {}; }
+        pick_pass_t data = {t.vis_clusters, t.vis, {}, x, y};
+        data.result = graph::create_image(g, "VisPick", {.format = VK_FORMAT_R32_UINT, .width = 1, .height = 1});
+        const graph::pass_h pass = graph::add_pass(g, "VisPick", &record_pick, data);
+        graph::use(g, pass, t.vis, graph::access_e::STORAGE_READ);
+        graph::use(g, pass, t.vis_clusters, graph::access_e::STORAGE_READ);
+        graph::use(g, pass, data.result, graph::access_e::STORAGE_WRITE);
+        return data.result;
     }
 } // namespace tau::renderer::visbuffer

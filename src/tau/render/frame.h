@@ -29,8 +29,8 @@ namespace tau::renderer::frame
 
 #undef TAU_DEBUG_VIEW_ENUMERATOR
 
-    // views without a debug view set: the ray normals until the G-buffer (Part 5)
-    constexpr debug_view_e DEFAULT_DEBUG_VIEW = debug_view_e::RAY_NORMAL;
+    // views without a debug view set: the G-buffer's shading normals until the shading (Part 6)
+    constexpr debug_view_e DEFAULT_DEBUG_VIEW = debug_view_e::GBUFFER_NORMAL;
 
     struct render_view_t
     {
@@ -113,6 +113,15 @@ namespace tau::renderer::frame
         graph::image_h vis;
         // uint2 per visible cluster: instance, meshlet | lod << 27 | phase << 30
         graph::buffer_h vis_clusters;
+        // tau_gbuffer.slang; the depth is scene_depth
+        struct gbuffer_t
+        {
+            graph::image_h albedo;
+            graph::image_h normal;
+            graph::image_h material;
+            graph::image_h emissive;
+            graph::image_h motion;
+        } gbuffer;
         // invalid when headless
         graph::image_h swapchain;
         bool final_is_swapchain = false;

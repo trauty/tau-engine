@@ -5,6 +5,7 @@
 #include "tau/hash.h"
 #include "tau/render/frame.h"
 #include "tau/render/scene.h"
+#include "tau/render/visbuffer.h"
 #include "tau/rhi/readback.h"
 #include "tau/rhi/renderer_constants.h"
 #include "tau/systems/guid.h"
@@ -49,31 +50,28 @@ namespace tau::editor::picking
             if (pick.ticket != renderer::READBACK_NONE) { g_picks.push_back(pick); }
         }
 
-        // a click the frame cannot answer (no ray view, no TLAS, outside the image) is dropped
+        // a click the frame cannot answer (no visibility buffer, outside the image) is dropped
         void build_pick(renderer::graph::graph_t& g, const renderer::frame::targets_t& t, ecs::registry_t&)
         {
             if (!g_ctx || !g_ctx->click_pending) { return; }
             g_ctx->click_pending = false;
 
             const world_t& world = engine::get_active_world();
-            if (g_ctx->cur_mode != editor_mode_e::EDIT || !t.ray_instance.valid() || !world.render_scene) { return; }
+            if (g_ctx->cur_mode != editor_mode_e::EDIT || !world.render_scene) { return; }
+            if (g_ctx->click_pos.x < 0.0f || g_ctx->click_pos.y < 0.0f) { return; }
 
-            const VkExtent2D extent = renderer::graph::extent(g, t.ray_instance);
-            const i32 x = static_cast<i32>(g_ctx->click_pos.x);
-            const i32 y = static_cast<i32>(g_ctx->click_pos.y);
-            if (x < 0 || y < 0 || x >= static_cast<i32>(extent.width) || y >= static_cast<i32>(extent.height))
-            {
-                return;
-            }
+            const renderer::graph::image_h ids = renderer::visbuffer::pick(g, t, static_cast<u32_t>(g_ctx->click_pos.x),
+                                                                           static_cast<u32_t>(g_ctx->click_pos.y));
+            if (!ids.valid()) { return; }
 
             const request_t request = {
-                .ids = t.ray_instance,
-                .pixel = {x, y},
+                .ids = ids,
+                .pixel = {0, 0},
                 .pick = {.additive = g_ctx->click_additive, .world = &world, .loads = world.render_scene->loads},
             };
             const renderer::graph::pass_h pass =
                 renderer::graph::add_pass(g, "EditorPick", &record_pick, request, renderer::graph::PASS_SIDE_EFFECT);
-            renderer::graph::use(g, pass, t.ray_instance, renderer::graph::access_e::TRANSFER_SRC);
+            renderer::graph::use(g, pass, ids, renderer::graph::access_e::TRANSFER_SRC);
         }
     } // namespace
 

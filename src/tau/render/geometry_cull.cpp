@@ -539,4 +539,6 @@ namespace tau::renderer::geometry_cull
     }
 
     stats_t stats() { return g_stats; }
+
+    u32_t max_dispatch() { return g_max_dispatch; }
 } // namespace tau::renderer::geometry_cull

@@ -31,7 +31,14 @@
     X(VIS_TRIANGLE, 11, "Vis triangle", "vis_triangle")                                                                \
     X(VIS_LOD, 12, "Vis LOD", "vis_lod")                                                                               \
     X(VIS_DEPTH, 13, "Vis depth", "vis_depth")                                                                         \
-    X(VIS_PHASE, 14, "Vis phase", "vis_phase")
+    X(VIS_PHASE, 14, "Vis phase", "vis_phase")                                                                         \
+    X(GBUFFER_ALBEDO, 15, "G-buffer albedo", "gb_albedo")                                                              \
+    X(GBUFFER_NORMAL, 16, "G-buffer normal", "gb_normal")                                                              \
+    X(GBUFFER_GEO_NORMAL, 17, "G-buffer geometric normal", "gb_geo_normal")                                            \
+    X(GBUFFER_ROUGHNESS, 18, "G-buffer roughness", "gb_roughness")                                                     \
+    X(GBUFFER_METALLIC, 19, "G-buffer metallic", "gb_metallic")                                                        \
+    X(GBUFFER_EMISSION, 20, "G-buffer emission", "gb_emission")                                                        \
+    X(GBUFFER_MOTION, 21, "G-buffer motion", "gb_motion")
 
 #define TAU_DEBUG_VIEW_RAY_DISTANCE 1u
 #define TAU_DEBUG_VIEW_RAY_NORMAL 2u
@@ -47,6 +54,13 @@
 #define TAU_DEBUG_VIEW_VIS_LOD 12u
 #define TAU_DEBUG_VIEW_VIS_DEPTH 13u
 #define TAU_DEBUG_VIEW_VIS_PHASE 14u
+#define TAU_DEBUG_VIEW_GBUFFER_ALBEDO 15u
+#define TAU_DEBUG_VIEW_GBUFFER_NORMAL 16u
+#define TAU_DEBUG_VIEW_GBUFFER_GEO_NORMAL 17u
+#define TAU_DEBUG_VIEW_GBUFFER_ROUGHNESS 18u
+#define TAU_DEBUG_VIEW_GBUFFER_METALLIC 19u
+#define TAU_DEBUG_VIEW_GBUFFER_EMISSION 20u
+#define TAU_DEBUG_VIEW_GBUFFER_MOTION 21u
 
 // meshlets (mesh_format.h): a triangle is named meshlet << TAU_MESHLET_TRIANGLE_BITS | triangle
 #define TAU_MESHLET_MAX_VERTICES 64u
@@ -89,6 +103,14 @@
 #define TAU_CC_VISIBLE 24u // [phase][bucket]
 #define TAU_CC_DRAWS 128u  // [phase][bucket] x, y, z
 #define TAU_CC_WORDS 436u
+
+// the resolve's tile lists (u32 words): per list its tile count, its indirect args, then the lists
+#define TAU_VIS_TILE 8u
+#define TAU_VIS_TILES_COUNT 0u   // [list]
+#define TAU_VIS_TILES_ARGS 17u   // [list] x, y, z
+#define TAU_VIS_TILES_MIXED 68u  // tiles holding two or more lists
+#define TAU_VIS_TILES_HEADER 72u // [list][max_tiles] x | y << 16
+#define TAU_VIS_LISTS 17u        // TAU_MATERIAL_CLASS_MAX classes + the classless list
 
 // the visibility buffer's clear value
 #define TAU_VIS_NONE 0xFFFFFFFFu
