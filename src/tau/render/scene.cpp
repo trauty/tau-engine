@@ -749,9 +749,10 @@ namespace tau::renderer::scene
             const u32_t domain = materials::flags_locked(inst.material) & TAU_MATERIAL_DOMAIN_MASK;
             out.instanceCustomIndex = slot;
             out.mask = domain == TAU_MATERIAL_DOMAIN_TRANSPARENT ? TAU_RAY_MASK_TRANSPARENT : TAU_RAY_MASK_OPAQUE;
-            // alpha masking through any-hit evaluation comes with Part 4
-            out.flags =
-                VK_GEOMETRY_INSTANCE_TRIANGLE_FACING_CULL_DISABLE_BIT_KHR | VK_GEOMETRY_INSTANCE_FORCE_OPAQUE_BIT_KHR;
+            // masked: candidates for the tracer's alpha test
+            out.flags = VK_GEOMETRY_INSTANCE_TRIANGLE_FACING_CULL_DISABLE_BIT_KHR |
+                        (domain == TAU_MATERIAL_DOMAIN_MASKED ? VK_GEOMETRY_INSTANCE_FORCE_NO_OPAQUE_BIT_KHR
+                                                              : VK_GEOMETRY_INSTANCE_FORCE_OPAQUE_BIT_KHR);
             out.accelerationStructureReference = blas;
             return out;
         }

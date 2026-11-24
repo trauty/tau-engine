@@ -14,17 +14,27 @@
 #define TAU_SAMPLER_SHADOW_CMP 4
 #define TAU_SAMPLER_COUNT 5
 
-// debug views: one list, two readers (the C++ enum, the editor's dropdown); ray views skip post
-// the label is only ever expanded by C++
+// debug views: one list, three readers (the C++ enum, the editor's dropdown, the runner's --view); ray views skip post
+// label and key are only ever expanded by C++; values stay contiguous (the dropdown indexes by value)
 #define TAU_DEBUG_VIEW_LIST(X)                                                                                         \
-    X(OFF, 0, "Shaded")                                                                                                \
-    X(RAY_DISTANCE, 1, "Ray distance")                                                                                 \
-    X(RAY_NORMAL, 2, "Ray normal")                                                                                     \
-    X(RAY_INSTANCE, 3, "Ray instance")
+    X(OFF, 0, "Shaded", "shaded")                                                                                      \
+    X(RAY_DISTANCE, 1, "Ray distance", "distance")                                                                     \
+    X(RAY_NORMAL, 2, "Ray normal", "normal")                                                                           \
+    X(RAY_INSTANCE, 3, "Ray instance", "instance")                                                                     \
+    X(RAY_ALBEDO, 4, "Ray albedo", "albedo")                                                                           \
+    X(RAY_ROUGHNESS, 5, "Ray roughness", "roughness")                                                                  \
+    X(RAY_METALLIC, 6, "Ray metallic", "metallic")                                                                     \
+    X(RAY_EMISSION, 7, "Ray emission", "emission")                                                                     \
+    X(RAY_SHADING_NORMAL, 8, "Ray shading normal", "shading_normal")
 
 #define TAU_DEBUG_VIEW_RAY_DISTANCE 1u
 #define TAU_DEBUG_VIEW_RAY_NORMAL 2u
 #define TAU_DEBUG_VIEW_RAY_INSTANCE 3u
+#define TAU_DEBUG_VIEW_RAY_ALBEDO 4u
+#define TAU_DEBUG_VIEW_RAY_ROUGHNESS 5u
+#define TAU_DEBUG_VIEW_RAY_METALLIC 6u
+#define TAU_DEBUG_VIEW_RAY_EMISSION 7u
+#define TAU_DEBUG_VIEW_RAY_SHADING_NORMAL 8u
 
 // TLAS instance masks
 #define TAU_RAY_MASK_OPAQUE 0x01u

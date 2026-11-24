@@ -1,6 +1,7 @@
 module tau_trace;
 
 import tau_globals;
+import tau_classes;
 
 #include "tau/rhi/shader_shared.h"
 
@@ -26,7 +27,15 @@ public bool trace_closest(float3 origin, float3 dir, float tmax, uint mask, out 
     ray.TMax = tmax;
     RayQuery<RAY_FLAG_NONE> q;
     q.TraceRayInline(RaytracingAccelerationStructure(globals.tlas), RAY_FLAG_NONE, mask, ray);
-    while (q.Proceed()) {}
+    while (q.Proceed())
+    {
+        // only masked instances are non opaque
+        if (q.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE &&
+            alpha_test(q.CandidateInstanceID(), q.CandidatePrimitiveIndex(), q.CandidateTriangleBarycentrics()))
+        {
+            q.CommitNonOpaqueTriangleHit();
+        }
+    }
     if (q.CommittedStatus() != COMMITTED_TRIANGLE_HIT) { return false; }
 
     hit.t = q.CommittedRayT();
@@ -35,4 +44,101 @@ public bool trace_closest(float3 origin, float3 dir, float tmax, uint mask, out 
     hit.bary = q.CommittedTriangleBarycentrics();
     hit.front_face = q.CommittedTriangleFrontFace();
     return true;
+}
+
+// a hit triangle: its instance, part, vertex indices into the part's streams and barycentric weights
+struct HitTriangle
+{
+    Instance inst;
+    MeshPart part;
+    uint3 v;
+    float3 w;
+}
+
+HitTriangle hit_triangle(uint instance, uint prim, float2 bary)
+{
+    HitTriangle h;
+    h.inst = getBufferAs<Instance>(globals.instances)[instance];
+    h.part = getBufferAs<MeshPart>(globals.mesh_parts)[h.inst.part];
+    const Buffer<uint> indices = getBufferAs<uint>(h.part.indices);
+    const uint first = h.part.lods[0].first_index + prim * 3;
+    h.v = uint3(indices[first], indices[first + 1], indices[first + 2]);
+    h.w = float3(1.0f - bary.x - bary.y, bary.x, bary.y);
+    return h;
+}
+
+float2 interp_uv(HitTriangle h)
+{
+    const Buffer<float2> uvs = getBufferAs<float2>(h.part.uvs);
+    return uvs[h.v.x] * h.w.x + uvs[h.v.y] * h.w.y + uvs[h.v.z] * h.w.z;
+}
+
+// the surface at a hit: geometric normal facing the ray, vertex normal on its side
+// normal_map: the tangent frame from vertex tangents, else from the triangle's uv gradient
+public SurfaceInput hit_surface(TraceHit hit, float3 dir, bool normal_map)
+{
+    const HitTriangle h = hit_triangle(hit.instance, hit.prim, hit.bary);
+    const Buffer<float3> positions = getBufferAs<float3>(h.part.positions);
+    const Buffer<float3> normals = getBufferAs<float3>(h.part.normals);
+    const float3 p0 = positions[h.v.x];
+    const float3 p1 = positions[h.v.y];
+    const float3 p2 = positions[h.v.z];
+    const float3 vn = normals[h.v.x] * h.w.x + normals[h.v.y] * h.w.y + normals[h.v.z] * h.w.z;
+
+    float3 geo = normalize(mul(h.inst.normal, float4(cross(p1 - p0, p2 - p0), 0.0f)));
+    float3 n = dot(vn, vn) > 0.0f ? normalize(mul(h.inst.normal, float4(vn, 0.0f))) : geo;
+    if (dot(geo, dir) > 0.0f) { geo = -geo; }
+    if (dot(n, geo) < 0.0f) { n = -n; }
+    const float3 position = mul(h.inst.world, float4(p0 * h.w.x + p1 * h.w.y + p2 * h.w.z, 1.0f));
+
+    SurfaceInput s = surface_input(position, n, geo, interp_uv(h));
+    s.instance = hit.instance;
+    if (!normal_map) { return s; }
+
+    const float4 t0 = h.part.tangents != 0 ? getBufferAs<float4>(h.part.tangents) [h.v.x] : float4(0.0f);
+    if (t0.w != 0.0f)
+    {
+        const Buffer<float4> tangents = getBufferAs<float4>(h.part.tangents);
+        const float3 tv = t0.xyz * h.w.x + tangents[h.v.y].xyz * h.w.y + tangents[h.v.z].xyz * h.w.z;
+        const float3 tw = mul(h.inst.world, float4(tv, 0.0f));
+        s.tangent = normalize(tw - n * dot(n, tw));
+        s.bitangent = cross(n, s.tangent) * (t0.w < 0.0f ? -1.0f : 1.0f);
+    }
+    else
+    {
+        const Buffer<float2> uvs = getBufferAs<float2>(h.part.uvs);
+        const float3 e1 = mul(h.inst.world, float4(p1 - p0, 0.0f));
+        const float3 e2 = mul(h.inst.world, float4(p2 - p0, 0.0f));
+        const float2 d1 = uvs[h.v.y] - uvs[h.v.x];
+        const float2 d2 = uvs[h.v.z] - uvs[h.v.x];
+        const float det = d1.x * d2.y - d2.x * d1.y;
+        if (abs(det) < 1e-12f) { return s; }
+        const float3 tt = (e1 * d2.y - e2 * d1.y) / det;
+        const float3 bb = (e2 * d1.x - e1 * d2.x) / det;
+        s.tangent = normalize(tt - n * dot(n, tt));
+        s.bitangent = normalize(bb - n * dot(n, bb));
+    }
+    s.normal_map = true;
+    return s;
+}
+
+// ray queries have no any-hit shader: the masked domain's test, at the top mip
+bool alpha_test(uint instance, uint prim, float2 bary)
+{
+    const HitTriangle h = hit_triangle(instance, prim, bary);
+    const MaterialRow row = getBufferAs<MaterialRow>(globals.material_rows)[h.inst.material];
+    return any_alpha(row.material_class, row.data, interp_uv(h), FixedLod(0.0f)) >= row.alpha_cutoff;
+}
+
+public MaterialRow hit_row(uint instance)
+{
+    const Instance inst = getBufferAs<Instance>(globals.instances)[instance];
+    return getBufferAs<MaterialRow>(globals.material_rows)[inst.material];
+}
+
+// the hit's material, any class
+public MaterialSample hit_material<L : ITexLookup>(uint instance, SurfaceInput s, L tex)
+{
+    const MaterialRow row = hit_row(instance);
+    return any_surface(row.material_class, row.data, s, tex);
 }

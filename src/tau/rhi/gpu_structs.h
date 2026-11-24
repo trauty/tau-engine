@@ -147,9 +147,8 @@ namespace tau::gpu
     {
         uint color;    // storage image the view draws into
         uint hits;     // storage image: t, geometric normal facing the ray; t = -1 on a miss
-        uint masked;   // storage image: 1 where the hit's material is alpha masked
-        uint view;     // TAU_DEBUG_VIEW_RAY_*
         uint instance; // storage image: the hit's instance slot, ~0 on a miss
+        uint view;     // TAU_DEBUG_VIEW_RAY_*
     };
 
     // skin.slang's parameters for one deformed copy, by address in PushConstants.object_buffer; one thread per vertex
@@ -180,7 +179,7 @@ namespace tau::gpu
     X(Light, 64)                                                                                                       \
     X(LightShape, 16)                                                                                                  \
     X(MaterialRow, 16)                                                                                                 \
-    X(RayViewParams, 20)                                                                                               \
+    X(RayViewParams, 16)                                                                                               \
     X(SkinParams, 80)
 
 #ifdef __cplusplus

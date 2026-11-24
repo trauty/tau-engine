@@ -128,7 +128,7 @@ namespace tau::editor::panels
         ImGui::SameLine();
         ImGui::SetNextItemWidth(150.0f);
 
-#define TAU_DEBUG_VIEW_LABEL(name, value, label) label,
+#define TAU_DEBUG_VIEW_LABEL(name, value, label, key) label,
         static const char* const DEBUG_VIEW_NAMES[] = {TAU_DEBUG_VIEW_LIST(TAU_DEBUG_VIEW_LABEL)};
 #undef TAU_DEBUG_VIEW_LABEL
         i32 current = static_cast<i32>(ctx.debug_view);

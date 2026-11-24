@@ -22,7 +22,6 @@ namespace tau::renderer::ray_view
         {
             graph::image_h color;
             graph::image_h hits;
-            graph::image_h masked;
             graph::image_h instance;
             u32_t view_hash = 0;
             u32_t view = 0;
@@ -34,9 +33,8 @@ namespace tau::renderer::ray_view
             const gpu::RayViewParams params = {
                 .color = graph::storage_id(*rc.graph, p.color),
                 .hits = graph::storage_id(*rc.graph, p.hits),
-                .masked = graph::storage_id(*rc.graph, p.masked),
-                .view = p.view,
                 .instance = graph::storage_id(*rc.graph, p.instance),
+                .view = p.view,
             };
             if (!pipelines::bind(rc.cmd, g_pipeline, frame::view_globals_offset(p.view_hash))) { return; }
             pipelines::push(rc.cmd, {upload_frame_buffer(&params, sizeof(params)).address, 0, 0, 0});
@@ -57,7 +55,12 @@ namespace tau::renderer::ray_view
         {
         case frame::debug_view_e::RAY_DISTANCE:
         case frame::debug_view_e::RAY_NORMAL:
-        case frame::debug_view_e::RAY_INSTANCE: return true;
+        case frame::debug_view_e::RAY_INSTANCE:
+        case frame::debug_view_e::RAY_ALBEDO:
+        case frame::debug_view_e::RAY_ROUGHNESS:
+        case frame::debug_view_e::RAY_METALLIC:
+        case frame::debug_view_e::RAY_EMISSION:
+        case frame::debug_view_e::RAY_SHADING_NORMAL: return true;
         case frame::debug_view_e::OFF: break;
         }
         return false;
@@ -71,17 +74,13 @@ namespace tau::renderer::ray_view
         const VkExtent2D extent = graph::extent(g, t.scene_color);
         t.ray_hits = graph::create_image(
             g, "RayHits", {.format = VK_FORMAT_R32G32B32A32_SFLOAT, .width = extent.width, .height = extent.height});
-        t.ray_masked = graph::create_image(
-            g, "RayMasked", {.format = VK_FORMAT_R32_UINT, .width = extent.width, .height = extent.height});
         t.ray_instance = graph::create_image(
             g, "RayInstance", {.format = VK_FORMAT_R32_UINT, .width = extent.width, .height = extent.height});
 
-        const pass_t data = {t.scene_color,  t.ray_hits, t.ray_masked,
-                             t.ray_instance, view_hash,  static_cast<u32_t>(view)};
+        const pass_t data = {t.scene_color, t.ray_hits, t.ray_instance, view_hash, static_cast<u32_t>(view)};
         const graph::pass_h pass = graph::add_pass(g, "RayView", &record, data);
         graph::use(g, pass, t.scene_color, graph::access_e::STORAGE_WRITE);
         graph::use(g, pass, t.ray_hits, graph::access_e::STORAGE_WRITE);
-        graph::use(g, pass, t.ray_masked, graph::access_e::STORAGE_WRITE);
         graph::use(g, pass, t.ray_instance, graph::access_e::STORAGE_WRITE);
         graph::use(g, pass, scene::instances(*scene), graph::access_e::STORAGE_READ);
         graph::use(g, pass, geometry::parts(g), graph::access_e::STORAGE_READ);

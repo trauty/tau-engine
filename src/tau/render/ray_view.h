@@ -13,7 +13,7 @@ namespace tau::renderer::ray_view
     void shutdown();
 
     TAU_ENGINE_API bool is_ray_view(frame::debug_view_e view);
-    // the view's rays into t.scene_color, t.ray_hits, t.ray_masked and t.ray_instance; nothing without a TLAS
+    // the view's rays into t.scene_color, t.ray_hits and t.ray_instance; nothing without a TLAS
     void build(graph::graph_t& g, frame::targets_t& t, const render_scene_t* scene, u32_t view_hash,
                frame::debug_view_e view);
 } // namespace tau::renderer::ray_view

@@ -2,7 +2,10 @@
 
 #include "tau-tools/gpu_telemetry.h"
 #include "tau/asset.h"
+#include "tau/assets/material.h"
+#include "tau/assets/mesh.h"
 #include "tau/components/camera.h"
+#include "tau/components/renderer.h"
 #include "tau/components/skinning.h"
 #include "tau/components/tag.h"
 #include "tau/engine.h"
@@ -11,6 +14,7 @@
 #include "tau/render/frame.h"
 #include "tau/render/geometry.h"
 #include "tau/render/ray_view.h"
+#include "tau/render/scene.h"
 #include "tau/rhi/context.h"
 #include "tau/rhi/device.h"
 #include "tau/rhi/gpu_timers.h"
@@ -25,6 +29,7 @@
 #include <algorithm>
 #include <charconv>
 #include <cstdio>
+#include <cstring>
 #include <fstream>
 #include <string_view>
 #include <vector>
@@ -59,7 +64,7 @@ namespace tau::runner
         renderer::readback_ticket_t ldr_ticket = renderer::READBACK_NONE;
         VkFormat ldr_format = VK_FORMAT_UNDEFINED;
         renderer::readback_ticket_t rayhit_ticket = renderer::READBACK_NONE;
-        renderer::readback_ticket_t masked_ticket = renderer::READBACK_NONE;
+        renderer::readback_ticket_t instance_ticket = renderer::READBACK_NONE;
         bool hdr_written = false;
         bool ldr_written = false;
         bool rayhit_written = false;
@@ -146,7 +151,7 @@ namespace tau::runner
         struct rayhit_images_t
         {
             renderer::graph::image_h hits;
-            renderer::graph::image_h masked;
+            renderer::graph::image_h instance;
         };
 
         void record_rayhit(const renderer::graph::record_ctx_t& rc, const void* data)
@@ -159,8 +164,8 @@ namespace tau::runner
             rayhit_ticket =
                 renderer::record_readback(rc.cmd, renderer::graph::image(*rc.graph, images.hits),
                                           VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_ASPECT_COLOR_BIT, 16, rect);
-            masked_ticket =
-                renderer::record_readback(rc.cmd, renderer::graph::image(*rc.graph, images.masked),
+            instance_ticket =
+                renderer::record_readback(rc.cmd, renderer::graph::image(*rc.graph, images.instance),
                                           VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_ASPECT_COLOR_BIT, 4, rect);
         }
 
@@ -169,11 +174,34 @@ namespace tau::runner
             if (!capture_this_frame || opts.dump_rayhit.empty() || !t.ray_hits.valid()) { return; }
 
             captured_extent = renderer::graph::extent(g, t.ray_hits);
-            const renderer::graph::pass_h pass =
-                renderer::graph::add_pass(g, "RunnerRayHitDump", &record_rayhit,
-                                          rayhit_images_t{t.ray_hits, t.ray_masked}, renderer::graph::PASS_SIDE_EFFECT);
+            const renderer::graph::pass_h pass = renderer::graph::add_pass(g, "RunnerRayHitDump", &record_rayhit,
+                                                                           rayhit_images_t{t.ray_hits, t.ray_instance},
+                                                                           renderer::graph::PASS_SIDE_EFFECT);
             renderer::graph::use(g, pass, t.ray_hits, renderer::graph::access_e::TRANSFER_SRC);
-            renderer::graph::use(g, pass, t.ray_masked, renderer::graph::access_e::TRANSFER_SRC);
+            renderer::graph::use(g, pass, t.ray_instance, renderer::graph::access_e::TRANSFER_SRC);
+        }
+
+        // instance slot -> 1 where the slot's material is alpha masked; a scan over the renderers, once per dump
+        std::vector<u8_t> masked_slots(world_t& world)
+        {
+            std::vector<u8_t> out;
+            if (!world.render_scene) { return out; }
+            auto view = world.registry.view<mesh_renderer_t>();
+            for (const ecs::entity_t e : view)
+            {
+                const mesh_renderer_t& mr = view.get<mesh_renderer_t>(e);
+                const renderer::scene::renderer_info_t info = renderer::scene::renderer_info(*world.render_scene, e);
+                const mesh_t* mesh = assets::get(mr.mesh);
+                if (!info.found || info.count == 0 || !mesh) { continue; }
+                // one instance per mesh part, in part order
+                if (out.size() < info.first + info.count) { out.resize(info.first + info.count, 0); }
+                for (u32_t i = 0; i < info.count && i < mesh->parts.size(); i++)
+                {
+                    const material_t* m = assets::get(slot_material(mr, mesh, mesh->parts[i].submesh));
+                    out[info.first + i] = m && m->domain == material_domain_e::MASKED ? 1 : 0;
+                }
+            }
+            return out;
         }
 
         bool write_dump(const std::vector<u8_t>& texels, const std::string& path, u32_t texel_size, u32_t format)
@@ -355,16 +383,22 @@ namespace tau::runner
                 }
                 if (!opts.dump_rayhit.empty() && !rayhit_written)
                 {
-                    std::vector<u8_t> masked;
+                    std::vector<u8_t> instances;
                     if (!renderer::fetch_readback(rayhit_ticket, texels) ||
-                        !renderer::fetch_readback(masked_ticket, masked))
+                        !renderer::fetch_readback(instance_ticket, instances))
                     {
                         return;
                     }
                     ok &= write_dump(texels, opts.dump_rayhit + "_rayhit.bin", 16, FORMAT_RGBA32F);
-                    // R32_UINT down to a byte per pixel
-                    std::vector<u8_t> bytes(masked.size() / 4);
-                    for (std::size_t i = 0; i < bytes.size(); i++) { bytes[i] = masked[i * 4] != 0 ? 1 : 0; }
+                    // a byte per pixel: the hit's material is alpha masked
+                    const std::vector<u8_t> masked = masked_slots(engine::get_active_world());
+                    std::vector<u8_t> bytes(instances.size() / 4);
+                    for (std::size_t i = 0; i < bytes.size(); i++)
+                    {
+                        u32_t slot;
+                        std::memcpy(&slot, &instances[i * 4], sizeof(slot));
+                        bytes[i] = slot < masked.size() ? masked[slot] : 0;
+                    }
                     ok &= write_dump(bytes, opts.dump_rayhit + "_rayhit_masked.bin", 1, FORMAT_R8_UINT);
                     rayhit_written = true;
                 }
@@ -400,14 +434,20 @@ namespace tau::runner
             else if (key == "--view")
             {
                 using renderer::frame::debug_view_e;
-                out.has_view = true;
-                if (value == "shaded") { out.view = debug_view_e::OFF; }
-                else if (value == "distance") { out.view = debug_view_e::RAY_DISTANCE; }
-                else if (value == "normal") { out.view = debug_view_e::RAY_NORMAL; }
-                else if (value == "instance") { out.view = debug_view_e::RAY_INSTANCE; }
-                else
+                struct view_key_t
                 {
-                    good = false;
+                    std::string_view key;
+                    debug_view_e view;
+                };
+#define TAU_DEBUG_VIEW_KEY(name, value, label, key) {key, debug_view_e::name},
+                static constexpr view_key_t VIEWS[] = {TAU_DEBUG_VIEW_LIST(TAU_DEBUG_VIEW_KEY)};
+#undef TAU_DEBUG_VIEW_KEY
+                good = false;
+                for (const view_key_t& v : VIEWS)
+                {
+                    if (v.key != value) { continue; }
+                    out.view = v.view;
+                    out.has_view = good = true;
                 }
             }
             else if (key == "--timings") { out.timings = true; }
