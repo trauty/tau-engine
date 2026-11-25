@@ -133,7 +133,10 @@ namespace tau
         }
 
         // a class is source the shading passes import: its layout only
-        if (shader.kind() == shader_kind_e::MATERIAL_CLASS) { return shader; }
+        if (shader.kind() == shader_kind_e::MATERIAL_CLASS || shader.kind() == shader_kind_e::DECAL_CLASS)
+        {
+            return shader;
+        }
 
         // built at startup
         shader.pipeline = renderer::pipelines::acquire(path, file);

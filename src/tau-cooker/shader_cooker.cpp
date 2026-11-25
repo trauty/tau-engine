@@ -362,7 +362,7 @@ namespace tau::cooker::shader
         return name;
     }
 
-    // finds the struct carrying [MaterialClass] or [PostEffect] by walking declarations
+    // finds the struct carrying [MaterialClass], [DecalClass] or [PostEffect] by walking declarations
     // Slang lists only used parameters, and a parameter struct reached via getMaterial<T>() is not one
     std::vector<shader_module_info_t> reflect_slang_layout(slang::ProgramLayout* layout,
                                                            slang::DeclReflection* module_decl, bool& out_valid)
@@ -396,6 +396,11 @@ namespace tau::cooker::shader
                 {
                     found = true;
                     info.kind = shader_kind_e::POST_EFFECT;
+                }
+                else if (name == "DecalClass")
+                {
+                    found = true;
+                    info.kind = shader_kind_e::DECAL_CLASS;
                 }
             }
             if (!found) { continue; }
@@ -946,7 +951,8 @@ namespace tau::cooker::shader
         bool valid = true;
         res.shader_types = reflect_slang_layout(module->getLayout(), module->getModuleReflection(), valid);
         if (!valid) { return res; }
-        res.is_class = !res.shader_types.empty() && res.shader_types[0].kind == shader_kind_e::MATERIAL_CLASS;
+        res.is_class = !res.shader_types.empty() && (res.shader_types[0].kind == shader_kind_e::MATERIAL_CLASS ||
+                                                     res.shader_types[0].kind == shader_kind_e::DECAL_CLASS);
 
         // every [shader(...)] function of the file itself
         std::vector<entry_t> entries;
@@ -965,7 +971,8 @@ namespace tau::cooker::shader
         {
             if (!entries.empty())
             {
-                TAU_LOG_ERROR("SHADER_COOKER", "'{}': a [MaterialClass] module has no entry points of its own",
+                TAU_LOG_ERROR("SHADER_COOKER",
+                              "'{}': a [MaterialClass] or [DecalClass] module has no entry points of its own",
                               file_path);
                 return res;
             }
@@ -1155,7 +1162,10 @@ namespace tau::cooker::shader
             compile_slang_to_spirv(module_name, input_path, source, input_dirs, options.require_import,
                                    options.classes ? *options.classes : std::vector<std::string>{});
         out_dependencies = res.dependencies;
-        if (options.out_class && res.is_class) { *options.out_class = res.shader_types[0].name; }
+        if (options.out_class && res.is_class && res.shader_types[0].kind == shader_kind_e::MATERIAL_CLASS)
+        {
+            *options.out_class = res.shader_types[0].name;
+        }
 
         if (res.no_entry_point) { return cook_status_e::SKIPPED; }
 

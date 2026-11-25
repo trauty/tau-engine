@@ -7,6 +7,7 @@
 #include "tau-editor/asset_watch.h"
 #include "tau-editor/commands.h"
 #include "tau-editor/data_edit.h"
+#include "tau-editor/decal_gizmos.h"
 #include "tau-editor/editor_context.h"
 #include "tau-editor/game_code.h"
 #include "tau-editor/graphics_settings.h"
@@ -326,6 +327,10 @@ int main(i32 argc, char** argv)
         "EditorLights"_h, tau::renderer::FEATURE_ORDER_OVERLAY - 1,
         [](tau::renderer::graph::graph_t&, const tau::renderer::frame::targets_t&, tau::ecs::registry_t& reg)
         { tau::editor::light_gizmos::draw(reg, editor_ctx, "PrimaryView"_h); });
+    tau::renderer::frame::register_producer(
+        "EditorDecals"_h, tau::renderer::FEATURE_ORDER_OVERLAY - 1,
+        [](tau::renderer::graph::graph_t&, const tau::renderer::frame::targets_t&, tau::ecs::registry_t& reg)
+        { tau::editor::decal_gizmos::draw(reg, editor_ctx, "PrimaryView"_h); });
     tau::editor::settings::load(editor_ctx);
 
     if (have_startup_project) { tau::editor::project_open::request(startup_project, editor_ctx); }

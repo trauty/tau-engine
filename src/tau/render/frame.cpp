@@ -12,6 +12,7 @@
 #include "tau/memory/arena_function.h"
 #include "tau/os.h"
 #include "tau/profiling.h"
+#include "tau/render/decals.h"
 #include "tau/render/geometry.h"
 #include "tau/render/history.h"
 #include "tau/render/materials.h"
@@ -399,6 +400,7 @@ namespace tau::renderer::frame
 
         overlay::init();
         outline::init();
+        decals::init();
     }
 
     void reset_assets()
@@ -407,6 +409,7 @@ namespace tau::renderer::frame
         ray_view::shutdown();
         visbuffer::shutdown();
         outline::shutdown();
+        decals::shutdown();
         skinning::shutdown();
         assets::unpin(g_fallbacks.default_tex);
         assets::unpin(g_fallbacks.texture);

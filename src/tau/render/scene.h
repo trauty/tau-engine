@@ -9,6 +9,7 @@
 #include "tau/render/table.h"
 #include "tau/render/tlas.h"
 #include "tau/render/view_profile.h"
+#include "tau/rhi/gpu_structs.h"
 #include "tau/rhi/graph.h"
 #include "tau/rhi/shader_shared.h"
 
@@ -68,6 +69,14 @@ namespace tau::renderer
         // gpu::Instance; VkAccelerationStructureInstanceKHR and gpu::CullRecord derived at build
         table::table_t instances;
         table::table_t lights; // gpu::Light, gpu::LightShape
+        // gpu::DecalRecord, bounds (float4 lo, hi): dense in draw order from decal_first, rewritten when one changes
+        table::table_t decals;
+        u32_t decal_first = table::NO_SLOT;
+        u32_t decal_reserved = 0;
+        u32_t decal_count = 0;
+        // as written last
+        std::vector<gpu::DecalRecord> decal_rows;
+        std::vector<vec4> decal_bounds;
         tlas::tlas_t tlas;
         // change log cursors of the BLAS and material rows the TLAS rows were derived against
         u64_t tlas_blas_cursor = ~0ull;
@@ -95,6 +104,8 @@ namespace tau::renderer
             std::vector<asset_handle_t> part_materials;
 
             skinning::copy_t copy;
+            // moved while simulating: TAU_INSTANCE_DYNAMIC until simulation stops
+            bool dynamic = false;
         };
         // one per mesh renderer, dense; the sync keeps them in the component pool's order and walks both in step
         std::vector<ecs::entity_t> renderer_entities;
@@ -157,6 +168,8 @@ namespace tau::renderer
 
         // loads since the scene was made: the GI resets on a change (Part 7)
         u32_t loads = 0;
+        // the world simulates: moves make instances dynamic
+        bool simulating = false;
         // the registry the signals are connected to
         ecs::registry_t* registry = nullptr;
         bool rescan = true;
@@ -179,6 +192,9 @@ namespace tau::renderer
         TAU_ENGINE_API graph::buffer_h instances(const render_scene_t& scene);
         TAU_ENGINE_API graph::buffer_h lights(const render_scene_t& scene);
         TAU_ENGINE_API graph::buffer_h cull_records(const render_scene_t& scene);
+        // DecalRecord rows from the scene's decal_first, bounds beside them
+        TAU_ENGINE_API graph::buffer_h decal_records(const render_scene_t& scene);
+        TAU_ENGINE_API graph::buffer_h decal_bounds(const render_scene_t& scene);
         // 0 until built
         TAU_ENGINE_API VkDeviceAddress tlas_address(const render_scene_t& scene);
 
@@ -208,6 +224,7 @@ namespace tau::renderer
             u32_t entities = 0;
             u32_t pending = 0;
             u32_t lights = 0;
+            u32_t decals = 0;
             u32_t moving = 0;
             u64_t tlas_rebuilds = 0;
             u64_t tlas_refits = 0;

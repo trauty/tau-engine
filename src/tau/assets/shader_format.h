@@ -12,6 +12,7 @@ namespace tau
         PASS,           // kernels only, no parameter struct a material carries
         POST_EFFECT,    // [PostEffect]: a fullscreen triangle in the post chain
         MATERIAL_CLASS, // [MaterialClass]: no code of its own, imported by the passes that shade materials
+        DECAL_CLASS,    // [DecalClass]: the parameters of decal materials, read by the decal code
     };
 
     enum class blend_mode_e : u32_t

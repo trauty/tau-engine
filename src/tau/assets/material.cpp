@@ -66,8 +66,10 @@ namespace tau
         bool is_class(const material_t& mat)
         {
             const shader_t* s = assets::get(mat.shader);
-            return s && s->kind() == shader_kind_e::MATERIAL_CLASS;
+            return s && (s->kind() == shader_kind_e::MATERIAL_CLASS || s->kind() == shader_kind_e::DECAL_CLASS);
         }
+
+        bool is_decal_class(const shader_t* s) { return s && s->kind() == shader_kind_e::DECAL_CLASS; }
     } // namespace
 
     void material_t::changed()
@@ -157,6 +159,9 @@ namespace tau
         const std::vector<u8> prev_data = data;
 
         shader = new_shader;
+        // a decal class is the decal domain, nothing else is
+        if (is_decal_class(next)) { domain = material_domain_e::DECAL; }
+        else if (domain == material_domain_e::DECAL) { domain = material_domain_e::OPAQUE; }
         data = next->module.defaults;
         data.resize(next->module.size, 0);
 
@@ -241,6 +246,8 @@ namespace tau
         mat.domain = header->domain <= static_cast<u32_t>(material_domain_e::DECAL)
                          ? static_cast<material_domain_e>(header->domain)
                          : material_domain_e::OPAQUE;
+        if (is_decal_class(assets::get(shader))) { mat.domain = material_domain_e::DECAL; }
+        else if (mat.domain == material_domain_e::DECAL) { mat.domain = material_domain_e::OPAQUE; }
         mat.alpha_cutoff = header->alpha_cutoff;
         mat.double_sided = header->double_sided != 0;
 

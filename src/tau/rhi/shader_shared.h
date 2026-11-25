@@ -39,7 +39,8 @@
     X(GBUFFER_METALLIC, 19, "G-buffer metallic", "gb_metallic")                                                        \
     X(GBUFFER_EMISSION, 20, "G-buffer emission", "gb_emission")                                                        \
     X(GBUFFER_MOTION, 21, "G-buffer motion", "gb_motion")                                                              \
-    X(HISTORY_CHECK, 22, "History check", "history_check")
+    X(HISTORY_CHECK, 22, "History check", "history_check")                                                             \
+    X(VIS_DECALS, 23, "Vis decals", "vis_decals")
 
 #define TAU_DEBUG_VIEW_RAY_DISTANCE 1u
 #define TAU_DEBUG_VIEW_RAY_NORMAL 2u
@@ -63,6 +64,7 @@
 #define TAU_DEBUG_VIEW_GBUFFER_EMISSION 20u
 #define TAU_DEBUG_VIEW_GBUFFER_MOTION 21u
 #define TAU_DEBUG_VIEW_HISTORY_CHECK 22u
+#define TAU_DEBUG_VIEW_VIS_DECALS 23u
 
 // meshlets (mesh_format.h): a triangle is named meshlet << TAU_MESHLET_TRIANGLE_BITS | triangle
 #define TAU_MESHLET_MAX_VERTICES 64u
@@ -107,12 +109,30 @@
 #define TAU_CC_WORDS 436u
 
 // the resolve's tile lists (u32 words): per list its tile count, its indirect args, then the lists
+// lists: per class + the classless one, then the same again for the tiles a decal touches
 #define TAU_VIS_TILE 8u
-#define TAU_VIS_TILES_COUNT 0u   // [list]
-#define TAU_VIS_TILES_ARGS 17u   // [list] x, y, z
-#define TAU_VIS_TILES_MIXED 68u  // tiles holding two or more lists
-#define TAU_VIS_TILES_HEADER 72u // [list][max_tiles] x | y << 16
-#define TAU_VIS_LISTS 17u        // TAU_MATERIAL_CLASS_MAX classes + the classless list
+#define TAU_VIS_TILES_COUNT 0u    // [list]
+#define TAU_VIS_TILES_ARGS 34u    // [list] x, y, z
+#define TAU_VIS_TILES_MIXED 136u  // tiles holding two or more classes
+#define TAU_VIS_TILES_DECAL 137u  // tiles a decal touches
+#define TAU_VIS_TILES_HEADER 140u // [list][max_tiles] x | y << 16
+#define TAU_VIS_LISTS 34u         // 2 x (TAU_MATERIAL_CLASS_MAX classes + the classless list)
+
+// decals (tau_decals.slang): a camera-centred world grid, cascade c's cells TAU_DECAL_GRID_BASE_CELL x 2^c metres;
+// a cell is TAU_DECAL_GRID_CELL_WORDS u32 words of u16s: the count, then up to MAX_PER_CELL decal indices ascending
+#define TAU_DECAL_GRID_CASCADES 8u
+#define TAU_DECAL_GRID_DIM 16u
+#define TAU_DECAL_GRID_BASE_CELL 1.0f
+#define TAU_DECAL_GRID_CELL_WORDS 16u
+#define TAU_DECAL_GRID_MAX_PER_CELL 31u
+#define TAU_DECAL_GRID_GROUP 4u      // cells per group axis in the build
+#define TAU_DECAL_GRID_CHUNK 4096u   // decals per groupshared bit pass of the build
+#define TAU_DECAL_TOUCH_MARGIN 0.01f // box sizes: the classification's slack around a decal
+// Decal.flags: bits 0-1 the receive groups (static instances take STATIC, TAU_INSTANCE_DYNAMIC ones DYNAMIC)
+#define TAU_DECAL_RECEIVE_STATIC 1u
+#define TAU_DECAL_RECEIVE_DYNAMIC 2u
+#define TAU_DECAL_RECEIVE_ALL 3u
+#define TAU_DECAL_ATTACHED 4u // paints only the instance slots [parent_first, parent_first + parent_count)
 
 // the visibility buffer's clear value
 #define TAU_VIS_NONE 0xFFFFFFFFu
@@ -126,7 +146,7 @@
 #define TAU_INSTANCE_MOVING 1u   // moved, added or re-materialed lately: no history on it (two frames)
 #define TAU_INSTANCE_REMOVED 2u  // the slot holds no live instance: stored hits that name it are stale
 #define TAU_INSTANCE_DEFORMED 4u // skinned: the previous pose sits at vertex + prev_vertex_offset
-#define TAU_INSTANCE_DYNAMIC 8u  // a mover or character
+#define TAU_INSTANCE_DYNAMIC 8u  // moved while simulating, or skinned: takes dynamic decals only
 #define TAU_INSTANCE_HIDDEN 16u  // its mesh renderer is inactive
 #define TAU_INSTANCE_NO_SHADOW 32u
 

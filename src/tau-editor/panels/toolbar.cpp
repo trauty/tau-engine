@@ -126,6 +126,10 @@ namespace tau::editor::panels
         if (ImGui::IsItemHovered()) { ImGui::SetTooltip("Every light's shape; the selected ones show without it."); }
 
         ImGui::SameLine();
+        ImGui::Checkbox("Decals", &ctx.show_decals);
+        if (ImGui::IsItemHovered()) { ImGui::SetTooltip("Every decal's box; the selected ones show without it."); }
+
+        ImGui::SameLine();
         ImGui::SetNextItemWidth(150.0f);
 
 #define TAU_DEBUG_VIEW_LABEL(name, value, label, key) label,

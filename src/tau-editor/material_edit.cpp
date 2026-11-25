@@ -199,11 +199,12 @@ namespace tau::editor::material_edit
             if (!mat) { return false; }
 
             const shader_t* shader = assets::get(mat->shader);
+            const bool is_decal = shader && shader->kind() == shader_kind_e::DECAL_CLASS;
             const bool is_class = shader && shader->kind() == shader_kind_e::MATERIAL_CLASS;
 
             asset_handle_t picked_shader = mat->shader;
-            if (widgets::asset_slot(world, is_class ? "Class" : "Effect", get_type_id<shader_t>(), mat->shader,
-                                    picked_shader, "##shader") &&
+            if (widgets::asset_slot(world, is_class || is_decal ? "Class" : "Effect", get_type_id<shader_t>(),
+                                    mat->shader, picked_shader, "##shader") &&
                 picked_shader != mat->shader.handle && mat->set_shader(asset_t<shader_t>{picked_shader}))
             {
                 return true;
@@ -213,7 +214,8 @@ namespace tau::editor::material_edit
             bool domain_changed = false;
             if (is_class)
             {
-                static const char* DOMAIN_LABELS[] = {"Opaque", "Masked", "Transparent", "Decal"};
+                // the decal domain comes with a decal class
+                static const char* DOMAIN_LABELS[] = {"Opaque", "Masked", "Transparent"};
                 i32 domain = static_cast<i32>(mat->domain);
                 if (ImGui::Combo("Domain", &domain, DOMAIN_LABELS, IM_ARRAYSIZE(DOMAIN_LABELS)))
                 {

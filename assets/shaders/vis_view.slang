@@ -1,6 +1,7 @@
 // debug views of the visibility buffer into the colour output (raw values, no post)
 import tau_cull;
 import tau_gbuffer;
+import tau_decals;
 
 #include "tau/rhi/shader_shared.h"
 
@@ -133,4 +134,49 @@ void cs_gbuffer_view(uint3 tid: SV_DispatchThreadID)
     }
     }
     color[tid.xy] = float4(linear ? c : srgb_to_linear(c), 1.0f);
+}
+
+groupshared uint gs_touched;
+
+// the decals (TAU_DEBUG_VIEW_VIS_DECALS) over the dimmed G-buffer normal: blue the tiles the resolve runs with decal
+// code, green / yellow / orange / red one, two, three, four or more decals covering the pixel
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void cs_vis_decal_view(uint3 tid: SV_DispatchThreadID, uint gi: SV_GroupIndex)
+{
+    const GbufferViewParams p = getBufferAs<GbufferViewParams>(pc.object_buffer)[0];
+    RWTexture2D<float4> color = getStorageImage(p.color);
+    uint2 size;
+    color.GetDimensions(size.x, size.y);
+    if (gi == 0u) { gs_touched = 0u; }
+    GroupMemoryBarrierWithGroupSync();
+
+    const bool inside = all(tid.xy < size);
+    const float d = inside ? getTexture(p.depth).Load(int3(tid.xy, 0)).r : 0.0f;
+    float3 pos = 0.0f;
+    if (d > 0.0f)
+    {
+        const float2 uv = (float2(tid.xy) + 0.5f) * globals.inv_render_size;
+        const float4 w = mul(globals.inv_view_proj_rel, float4(uv * 2.0f - 1.0f, d, 1.0f));
+        pos = globals.camera_pos.xyz + w.xyz / w.w;
+        if (decals_touch(p.decals, pos, globals.camera_pos.xyz, TAU_DECAL_TOUCH_MARGIN)) { gs_touched = 1u; }
+    }
+    GroupMemoryBarrierWithGroupSync();
+    if (!inside) { return; }
+
+    float3 c = 0.0f;
+    if (d > 0.0f)
+    {
+        const float3 n = oct_decode(getStorageImage(p.normal)[tid.xy].xy) * 0.5f + 0.5f;
+        c = dot(n, float3(0.3f, 0.5f, 0.2f)) * 0.35f;
+        if (gs_touched != 0u) { c = lerp(c, float3(0.1f, 0.25f, 0.8f), 0.45f); }
+        const uint covering = decals_covering(p.decals, pos, globals.camera_pos.xyz);
+        if (covering > 0u)
+        {
+            const float3 heat[4] = {float3(0.1f, 0.8f, 0.2f), float3(0.9f, 0.85f, 0.1f), float3(1.0f, 0.5f, 0.05f),
+                                    float3(0.95f, 0.1f, 0.05f)};
+            c = lerp(c, heat[min(covering, 4u) - 1u], 0.6f);
+        }
+    }
+    color[tid.xy] = float4(srgb_to_linear(c), 1.0f);
 }

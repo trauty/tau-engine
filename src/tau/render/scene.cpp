@@ -3,6 +3,7 @@
 #include "tau/assets/material.h"
 #include "tau/assets/mesh.h"
 #include "tau/components/camera.h"
+#include "tau/components/decal.h"
 #include "tau/components/light.h"
 #include "tau/components/profile_volume.h"
 #include "tau/components/renderer.h"
@@ -10,6 +11,7 @@
 #include "tau/components/transform.h"
 #include "tau/log.h"
 #include "tau/profiling.h"
+#include "tau/render/decals.h"
 #include "tau/render/frame.h"
 #include "tau/render/geometry.h"
 #include "tau/render/materials.h"
@@ -33,6 +35,7 @@ namespace tau::renderer::scene
     {
         constexpr u32_t INITIAL_INSTANCES = 1024;
         constexpr u32_t INITIAL_LIGHTS = 64;
+        constexpr u32_t INITIAL_DECALS = 64;
         // a moved, added or re-materialed instance carries TAU_INSTANCE_MOVING this many frames
         constexpr u32_t MOVING_FRAMES = 2;
         // a removed slot stays REMOVED a frame longer than the frames in flight: histories name it a frame late
@@ -226,6 +229,12 @@ namespace tau::renderer::scene
                               {"LightShapes", sizeof(gpu::LightShape)}
             },
                           INITIAL_LIGHTS);
+            table::create(s->decals, "Decals",
+                          {
+                              {"Decals",      sizeof(gpu::DecalRecord)},
+                              {"DecalBounds", 2 * sizeof(vec4)        }
+            },
+                          INITIAL_DECALS);
             connect(*s, world.registry);
             s->rescan = true;
             return s;
@@ -331,7 +340,8 @@ namespace tau::renderer::scene
             set_owner(s, r.first, r.count, e);
 
             u32_t flags = TAU_INSTANCE_MOVING;
-            if (has_copy) { flags |= TAU_INSTANCE_DEFORMED; }
+            if (has_copy) { flags |= TAU_INSTANCE_DEFORMED | TAU_INSTANCE_DYNAMIC; }
+            if (r.dynamic) { flags |= TAU_INSTANCE_DYNAMIC; }
             if (!mr.active) { flags |= TAU_INSTANCE_HIDDEN; }
             if (!mr.casts_shadow) { flags |= TAU_INSTANCE_NO_SHADOW; }
 
@@ -594,7 +604,7 @@ namespace tau::renderer::scene
             {
                 const u32_t i = find_index(s, e);
                 if (i == NO_INDEX || s.renderers[i].count == 0) { continue; }
-                const render_scene_t::renderer_t& r = s.renderers[i];
+                render_scene_t::renderer_t& r = s.renderers[i];
                 const mat4 world = transform_system::world_matrix(reg, e);
                 const mat3x4 now = to_mat3x4(world);
                 const mat3x4 normal = to_mat3x4(transpose(inverse(world)));
@@ -608,6 +618,12 @@ namespace tau::renderer::scene
                     row->world = now;
                     row->normal = normal;
                     row->flags |= TAU_INSTANCE_MOVING;
+                    // moved in the game, not by an edit: dynamic decals only from now on
+                    if (s.simulating)
+                    {
+                        row->flags |= TAU_INSTANCE_DYNAMIC;
+                        r.dynamic = true;
+                    }
                     table::mark_dirty(s.instances, slot);
                     mark_moving(s, slot);
                 }
@@ -659,6 +675,26 @@ namespace tau::renderer::scene
                     mark_moving(s, r.first + k);
                 }
             }
+        }
+
+        // simulation stopped: the instances it moved are static again
+        void reset_dynamic(render_scene_t& s)
+        {
+            auto lock = table::lock(s.instances);
+            const auto reset = [&](render_scene_t::renderer_t& r)
+            {
+                if (!r.dynamic) { return; }
+                r.dynamic = false;
+                for (u32_t k = 0; k < r.count; k++)
+                {
+                    auto* row = static_cast<gpu::Instance*>(table::row(s.instances, 0, r.first + k));
+                    if ((row->flags & TAU_INSTANCE_DEFORMED) == 0) { row->flags &= ~TAU_INSTANCE_DYNAMIC; }
+                    table::mark_dirty(s.instances, r.first + k);
+                }
+            };
+            for (render_scene_t::renderer_t& r : s.renderers) { reset(r); }
+            // Stop recreates the entities: they take these back
+            for (auto& [guid, o] : s.renderer_orphans) { reset(o.renderer); }
         }
 
         // the frame after a move the previous matrix catches up; the flag goes after MOVING_FRAMES
@@ -925,10 +961,15 @@ namespace tau::renderer::scene
             s.rescan = false;
         }
 
+        const bool stopped = s.simulating && !world.is_simulating;
+        s.simulating = world.is_simulating;
+
         age_moving(s);
         sync_renderers(s, reg);
+        if (stopped) { reset_dynamic(s); }
         sync_deformed(s, reg);
         sync_lights(s, reg);
+        decals::sync(s, reg);
         sync_view_data(s, reg);
     }
 
@@ -941,6 +982,7 @@ namespace tau::renderer::scene
         for (auto& [guid, o] : s->renderer_orphans) { skinning::destroy(o.renderer.copy); }
         table::destroy(s->instances);
         table::destroy(s->lights);
+        table::destroy(s->decals);
         tlas::destroy(s->tlas);
         delete s;
         world.render_scene = nullptr;
@@ -1001,6 +1043,7 @@ namespace tau::renderer::scene
         const u32_t slots = s.instances.slots;
         table::build(s.instances, g);
         table::build(s.lights, g);
+        table::build(s.decals, g);
         tlas::build(s.tlas, g, table::address(s.instances, 1), slots);
     }
 
@@ -1009,6 +1052,8 @@ namespace tau::renderer::scene
     graph::buffer_h instances(const render_scene_t& s) { return table::buffer(s.instances, 0); }
     graph::buffer_h lights(const render_scene_t& s) { return table::buffer(s.lights, 0); }
     graph::buffer_h cull_records(const render_scene_t& s) { return table::buffer(s.instances, 2); }
+    graph::buffer_h decal_records(const render_scene_t& s) { return table::buffer(s.decals, 0); }
+    graph::buffer_h decal_bounds(const render_scene_t& s) { return table::buffer(s.decals, 1); }
 
     owner_t instance_owner(const world_t& world, u32_t slot)
     {
@@ -1039,6 +1084,7 @@ namespace tau::renderer::scene
         out.entities = static_cast<u32_t>(s->renderers.size());
         for (const render_scene_t::renderer_hot_t& h : s->renderer_hot) { out.pending += h.pending ? 1 : 0; }
         out.lights = s->lights.used;
+        out.decals = s->decal_count;
         out.moving = static_cast<u32_t>(s->moving.size());
         out.tlas_rebuilds = s->tlas.rebuilds;
         out.tlas_refits = s->tlas.refits;

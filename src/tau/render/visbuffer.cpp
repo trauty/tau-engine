@@ -1,6 +1,7 @@
 #include "visbuffer.h"
 
 #include "tau/render/classes.h"
+#include "tau/render/decals.h"
 #include "tau/render/geometry_cull.h"
 #include "tau/render/history.h"
 #include "tau/render/scene.h"
@@ -28,6 +29,9 @@ namespace tau::renderer::visbuffer
         pipelines::pipeline_h g_tile_args;
         pipelines::pipeline_h g_plain;
         pipelines::class_pipelines_h g_resolve;
+        pipelines::class_pipelines_h g_resolve_decals;
+        pipelines::pipeline_h g_plain_decals;
+        pipelines::pipeline_h g_decal_view;
         pipelines::pipeline_h g_pick;
         pipelines::pipeline_h g_gbuffer_view;
 
@@ -45,6 +49,8 @@ namespace tau::renderer::visbuffer
             graph::buffer_h tiles;
             graph::image_h vis;
             frame::targets_t::gbuffer_t gbuffer;
+            graph::image_h depth;
+            decals::view_t decals;
             u32_t max_tiles = 0;
             u32_t plain_list = 0;
             u32_t view_hash = 0;
@@ -67,6 +73,7 @@ namespace tau::renderer::visbuffer
             graph::image_h depth;
             graph::image_h prev_depth;
             graph::image_h prev_normal;
+            decals::view_t decals;
             bool history = false;
             graph::image_h color;
             u32_t view = 0;
@@ -157,6 +164,9 @@ namespace tau::renderer::visbuffer
                 .list = 0,
                 .plain_list = r.plain_list,
                 .max_dispatch = geometry_cull::max_dispatch(),
+                .depth = graph::sampled_id(g, r.depth),
+                .tile_list = 0,
+                .decals = decals::refs(g, r.decals),
             };
             const u32_t globals = frame::view_globals_offset(r.view_hash);
             if (r.step == resolve_step_e::CLASSIFY || r.step == resolve_step_e::ARGS)
@@ -167,16 +177,22 @@ namespace tau::renderer::visbuffer
                 vkCmdDispatch(rc.cmd, classify ? r.tiles_x : 1, classify ? r.tiles_y : 1, 1);
                 return;
             }
-            // one dispatch per list: they write disjoint pixels
+            // one dispatch per list: they write disjoint pixels; the tiles a decal touches after the rest
             const VkBuffer args = graph::buffer(g, r.tiles);
-            for (u32_t list = 0; list <= r.plain_list; list++)
+            const u32_t lists = r.plain_list + 1;
+            const u32_t total = r.decals.count != 0 ? 2 * lists : lists;
+            for (u32_t tile_list = 0; tile_list < total; tile_list++)
             {
+                const u32_t list = tile_list % lists;
+                const bool with_decals = tile_list >= lists;
                 const pipelines::pipeline_h pipeline =
-                    list < r.plain_list ? pipelines::variant(g_resolve, list) : g_plain;
+                    list < r.plain_list ? pipelines::variant(with_decals ? g_resolve_decals : g_resolve, list)
+                                        : (with_decals ? g_plain_decals : g_plain);
                 if (!pipelines::bind(rc.cmd, pipeline, globals)) { continue; }
                 p.list = list;
+                p.tile_list = tile_list;
                 pipelines::push(rc.cmd, {upload_frame_data(&p, sizeof(p)), 0, 0, 0});
-                vkCmdDispatchIndirect(rc.cmd, args, (TAU_VIS_TILES_ARGS + list * 3) * 4);
+                vkCmdDispatchIndirect(rc.cmd, args, (TAU_VIS_TILES_ARGS + tile_list * 3) * 4);
             }
         }
 
@@ -218,8 +234,10 @@ namespace tau::renderer::visbuffer
                 .prev_depth = v.history ? graph::sampled_id(g, v.prev_depth) : 0u,
                 .prev_normal = v.history ? graph::storage_id(g, v.prev_normal) : 0u,
                 .history_valid = v.history ? 1u : 0u,
+                .decals = decals::refs(g, v.decals),
             };
-            if (!pipelines::bind(rc.cmd, g_gbuffer_view, frame::view_globals_offset(v.view_hash))) { return; }
+            const pipelines::pipeline_h pipeline = v.view == TAU_DEBUG_VIEW_VIS_DECALS ? g_decal_view : g_gbuffer_view;
+            if (!pipelines::bind(rc.cmd, pipeline, frame::view_globals_offset(v.view_hash))) { return; }
             pipelines::push(rc.cmd, {upload_frame_data(&p, sizeof(p)), 0, 0, 0});
             const VkExtent2D extent = graph::extent(g, v.color);
             vkCmdDispatch(rc.cmd, (extent.width + 7) / 8, (extent.height + 7) / 8, 1);
@@ -235,7 +253,8 @@ namespace tau::renderer::visbuffer
         }
 
         // classify the tiles, then resolve each class's
-        void add_resolve(graph::graph_t& g, frame::targets_t& t, const geometry_cull::view_t& c, VkExtent2D extent)
+        void add_resolve(graph::graph_t& g, frame::targets_t& t, const geometry_cull::view_t& c,
+                         const decals::view_t& dv, VkExtent2D extent)
         {
             frame::targets_t::gbuffer_t& gb = t.gbuffer;
             const auto image = [&](const char* name, VkFormat format)
@@ -267,8 +286,11 @@ namespace tau::renderer::visbuffer
             r.max_tiles = r.tiles_x * r.tiles_y;
             r.plain_list = std::min(classes::count(), TAU_MATERIAL_CLASS_MAX);
             r.view_hash = c.view_hash;
-            r.tiles = graph::create_buffer(g, "VisTiles",
-                                           {(u64_t(TAU_VIS_TILES_HEADER) + u64_t(r.plain_list + 1) * r.max_tiles) * 4});
+            r.depth = t.scene_depth;
+            r.decals = dv;
+            // the tiles a decal touches: a second set of lists
+            const u64_t lists = u64_t(r.plain_list + 1) * (dv.count != 0 ? 2 : 1);
+            r.tiles = graph::create_buffer(g, "VisTiles", {(u64_t(TAU_VIS_TILES_HEADER) + lists * r.max_tiles) * 4});
 
             const graph::buffer_h tiles = r.tiles;
             graph::pass_h pass = graph::add_pass(g, "VisTilesClear", &record_tiles_clear, tiles);
@@ -281,6 +303,8 @@ namespace tau::renderer::visbuffer
             graph::use(g, pass, c.clusters, graph::access_e::STORAGE_READ);
             graph::use(g, pass, c.instances, graph::access_e::STORAGE_READ);
             graph::use(g, pass, c.materials, graph::access_e::STORAGE_READ);
+            graph::use(g, pass, t.scene_depth, graph::access_e::SAMPLED);
+            decals::use(g, pass, dv);
             use_gbuffer(g, pass, gb, graph::access_e::STORAGE_WRITE);
 
             r.step = resolve_step_e::ARGS;
@@ -296,6 +320,7 @@ namespace tau::renderer::visbuffer
             graph::use(g, pass, c.instances, graph::access_e::STORAGE_READ);
             graph::use(g, pass, c.parts, graph::access_e::STORAGE_READ);
             graph::use(g, pass, c.materials, graph::access_e::STORAGE_READ);
+            decals::use(g, pass, dv);
             use_gbuffer(g, pass, gb, graph::access_e::STORAGE_WRITE);
         }
 
@@ -334,6 +359,9 @@ namespace tau::renderer::visbuffer
         g_tile_args = pipelines::find(RESOLVE_PATH, "cs_vis_args");
         g_plain = pipelines::find(RESOLVE_PATH, "cs_vis_resolve_plain");
         g_resolve = pipelines::find_classes(RESOLVE_PATH, "cs_vis_resolve");
+        g_plain_decals = pipelines::find(RESOLVE_PATH, "cs_vis_resolve_plain_decals");
+        g_resolve_decals = pipelines::find_classes(RESOLVE_PATH, "cs_vis_resolve_decals");
+        g_decal_view = pipelines::find(VIEW_PATH, "cs_vis_decal_view");
         geometry_cull::init();
     }
 
@@ -349,6 +377,9 @@ namespace tau::renderer::visbuffer
         g_tile_args = {};
         g_plain = {};
         g_resolve = {};
+        g_plain_decals = {};
+        g_resolve_decals = {};
+        g_decal_view = {};
     }
 
     bool is_vis_view(frame::debug_view_e view)
@@ -376,7 +407,8 @@ namespace tau::renderer::visbuffer
         case frame::debug_view_e::GBUFFER_METALLIC:
         case frame::debug_view_e::GBUFFER_EMISSION:
         case frame::debug_view_e::GBUFFER_MOTION:
-        case frame::debug_view_e::HISTORY_CHECK: return true;
+        case frame::debug_view_e::HISTORY_CHECK:
+        case frame::debug_view_e::VIS_DECALS: return true;
         default: return false;
         }
     }
@@ -403,7 +435,8 @@ namespace tau::renderer::visbuffer
         add_prepass(g, t, c, 1);
         geometry_cull::build_hiz(g, c, t.scene_depth);
         geometry_cull::finish(g, c);
-        add_resolve(g, t, c, extent);
+        const decals::view_t dv = decals::build(g, *scene, view_hash);
+        add_resolve(g, t, c, dv, extent);
 
         if (is_vis_view(view) && t.scene_color.valid())
         {
@@ -423,6 +456,7 @@ namespace tau::renderer::visbuffer
             data.prev_depth = t.prev.depth;
             data.prev_normal = t.prev.normal;
             data.history = t.prev.valid && view == frame::debug_view_e::HISTORY_CHECK;
+            data.decals = dv;
             data.color = t.scene_color;
             data.view = static_cast<u32_t>(view);
             data.view_hash = view_hash;
@@ -430,6 +464,7 @@ namespace tau::renderer::visbuffer
             graph::use(g, pass, t.scene_color, graph::access_e::STORAGE_WRITE);
             use_gbuffer(g, pass, t.gbuffer, graph::access_e::STORAGE_READ);
             graph::use(g, pass, t.scene_depth, graph::access_e::SAMPLED);
+            decals::use(g, pass, dv);
             if (data.history)
             {
                 graph::use(g, pass, t.prev.depth, graph::access_e::SAMPLED);

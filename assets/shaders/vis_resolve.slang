@@ -1,12 +1,14 @@
 // the visibility buffer into the G-buffer (tau_gbuffer.slang)
-//   cs_vis_classify: per 8x8 tile the set of surface classes in it; the tile joins each class's list. Pixels nothing
-//     covers get the clear values
+//   cs_vis_classify: per 8x8 tile the set of surface classes in it; the tile joins each class's list, the second set of
+//     lists when a decal's box holds one of its pixels. Pixels nothing covers get the clear values
 //   cs_vis_resolve<C> (and cs_vis_resolve_plain for surfaces without a class): a workgroup per tile of its list; each
 //     pixel of the class re-fetches its triangle, computes perspective-correct barycentrics and their screen
-//     derivatives analytically, runs the class's surface() with explicit uv gradients and writes the G-buffer
+//     derivatives analytically, runs the class's surface() with explicit uv gradients and writes the G-buffer.
+//     The _decals entries blend the decals in after surface() (tau_decals.slang); the others carry no decal code
 import tau_classes;
 import tau_meshlet;
 import tau_gbuffer;
+import tau_decals;
 
 #include "tau/rhi/shader_shared.h"
 
@@ -24,15 +26,21 @@ uint pixel_list(VisResolveParams* p, uint id, out uint2 cluster)
 }
 
 groupshared uint gs_lists;
+groupshared uint gs_decals;
 
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void cs_vis_classify(uint3 tid: SV_DispatchThreadID, uint3 gid: SV_GroupID, uint gi: SV_GroupIndex)
 {
     VisResolveParams* p = params();
-    if (gi == 0u) { gs_lists = 0u; }
+    if (gi == 0u)
+    {
+        gs_lists = 0u;
+        gs_decals = 0u;
+    }
     GroupMemoryBarrierWithGroupSync();
     uint bit = 0u;
+    bool decal = false;
     if (all(tid.xy < globals.render_size))
     {
         const uint id = getStorageImageUint(p.vis)[tid.xy];
@@ -48,17 +56,29 @@ void cs_vis_classify(uint3 tid: SV_DispatchThreadID, uint3 gid: SV_GroupID, uint
         {
             uint2 cluster;
             bit = 1u << pixel_list(p, id, cluster);
+            if (p.decals.count != 0u)
+            {
+                const float d = getTexture(p.depth).Load(int3(tid.xy, 0)).r;
+                const float2 uv = (float2(tid.xy) + 0.5f) * globals.inv_render_size;
+                const float4 w = mul(globals.inv_view_proj_rel, float4(uv * 2.0f - 1.0f, d, 1.0f));
+                const float3 pos = globals.camera_pos.xyz + w.xyz / w.w;
+                decal = decals_touch(p.decals, pos, globals.camera_pos.xyz, TAU_DECAL_TOUCH_MARGIN);
+            }
         }
     }
     const uint wave = WaveActiveBitOr(bit);
     if (WaveIsFirstLane() && wave != 0u) { InterlockedOr(gs_lists, wave); }
+    if (WaveActiveAnyTrue(decal) && WaveIsFirstLane()) { gs_decals = 1u; }
     GroupMemoryBarrierWithGroupSync();
     if (gi != 0u) { return; }
     uint* t = (uint*)p.tiles;
     if (countbits(gs_lists) >= 2u) { InterlockedAdd(t[TAU_VIS_TILES_MIXED], 1u); }
+    // the tiles a decal touches: the second set of lists
+    const uint half = gs_decals != 0u ? p.plain_list + 1u : 0u;
+    if (gs_decals != 0u && gs_lists != 0u) { InterlockedAdd(t[TAU_VIS_TILES_DECAL], 1u); }
     for (uint m = gs_lists; m != 0u; m &= m - 1u)
     {
-        const uint list = firstbitlow(m);
+        const uint list = firstbitlow(m) + half;
         uint n;
         InterlockedAdd(t[TAU_VIS_TILES_COUNT + list], 1u, n);
         t[TAU_VIS_TILES_HEADER + list * p.max_tiles + n] = gid.x | gid.y << 16;
@@ -67,11 +87,11 @@ void cs_vis_classify(uint3 tid: SV_DispatchThreadID, uint3 gid: SV_GroupID, uint
 
 // the lists' indirect arguments, a thread per list
 [shader("compute")]
-[numthreads(32, 1, 1)]
+[numthreads(64, 1, 1)]
 void cs_vis_args(uint lane: SV_GroupIndex)
 {
     VisResolveParams* p = params();
-    if (lane > p.plain_list) { return; }
+    if (lane >= 2u * (p.plain_list + 1u)) { return; }
     uint* t = (uint*)p.tiles;
     const uint n = t[TAU_VIS_TILES_COUNT + lane];
     uint* args = t + TAU_VIS_TILES_ARGS + lane * 3u;
@@ -142,13 +162,13 @@ struct PlainEval : ISurfaceEval
     MaterialSample eval(uint block, SurfaceInput s, GradLod tex) { return material_sample(s); }
 }
 
-void resolve<E : ISurfaceEval>(uint3 gid, uint3 ltid)
+void resolve<E : ISurfaceEval, let DECALS : bool>(uint3 gid, uint3 ltid)
 {
     VisResolveParams* p = params();
     uint* t = (uint*)p.tiles;
     const uint tile_index = gid.y * p.max_dispatch + gid.x;
-    if (tile_index >= t[TAU_VIS_TILES_COUNT + p.list]) { return; }
-    const uint tile = t[TAU_VIS_TILES_HEADER + p.list * p.max_tiles + tile_index];
+    if (tile_index >= t[TAU_VIS_TILES_COUNT + p.tile_list]) { return; }
+    const uint tile = t[TAU_VIS_TILES_HEADER + p.tile_list * p.max_tiles + tile_index];
     const int2 px = int2(tile & 0xFFFFu, tile >> 16) * int(TILE) + int2(ltid.xy);
     if (any(px >= int2(globals.render_size))) { return; }
     const uint id = getStorageImageUint(p.vis)[px];
@@ -237,7 +257,11 @@ void resolve<E : ISurfaceEval>(uint3 gid, uint3 ltid)
     s.instance = cluster.x;
     const MaterialRow row = getBufferAs<MaterialRow>(globals.material_rows)[inst.material];
     E eval;
-    const MaterialSample ms = eval.eval(row.data, s, GradLod(duvx, duvy));
+    MaterialSample ms = eval.eval(row.data, s, GradLod(duvx, duvy));
+    if (DECALS)
+    {
+        apply_decals(p.decals, globals.camera_pos.xyz, s, dpdx, dpdy, decal_receive(inst), GradLod(duvx, duvy), ms);
+    }
 
     // motion: the pixel's position last frame, without jitter; skinned: last frame's pose beside this one
     float3 prev_o = interp(b.l, o0, o1, o2);
@@ -260,8 +284,18 @@ void resolve<E : ISurfaceEval>(uint3 gid, uint3 ltid)
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void cs_vis_resolve<C : IMaterialClass>(uint3 gid: SV_GroupID, uint3 ltid: SV_GroupThreadID)
-{ resolve<ClassEval<C>>(gid, ltid); }
+{ resolve<ClassEval<C>, false>(gid, ltid); }
 
 [shader("compute")]
 [numthreads(8, 8, 1)]
-void cs_vis_resolve_plain(uint3 gid: SV_GroupID, uint3 ltid: SV_GroupThreadID) { resolve<PlainEval>(gid, ltid); }
+void cs_vis_resolve_plain(uint3 gid: SV_GroupID, uint3 ltid: SV_GroupThreadID) { resolve<PlainEval, false>(gid, ltid); }
+
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void cs_vis_resolve_decals<C : IMaterialClass>(uint3 gid: SV_GroupID, uint3 ltid: SV_GroupThreadID)
+{ resolve<ClassEval<C>, true>(gid, ltid); }
+
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void cs_vis_resolve_plain_decals(uint3 gid: SV_GroupID, uint3 ltid: SV_GroupThreadID)
+{ resolve<PlainEval, true>(gid, ltid); }

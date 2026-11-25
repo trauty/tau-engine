@@ -71,7 +71,9 @@ namespace tau::renderer::materials
                           (material.double_sided ? TAU_MATERIAL_DOUBLE_SIDED : 0u);
             r.row.alpha_cutoff = material.alpha_cutoff;
             r.shader = material.shader.guid();
-            r.row.material_class = class_of(r.shader);
+            // decal classes are no surface classes
+            r.row.material_class =
+                material.domain == material_domain_e::DECAL ? TAU_MATERIAL_CLASS_NONE : class_of(r.shader);
             r.live = true;
             mark_dirty(row);
         }
@@ -131,7 +133,7 @@ namespace tau::renderer::materials
         for (u32_t row = 0; row < g_records.size(); row++)
         {
             record_t& r = g_records[row];
-            if (!r.live) { continue; }
+            if (!r.live || (r.row.flags & TAU_MATERIAL_DOMAIN_MASK) == TAU_MATERIAL_DOMAIN_DECAL) { continue; }
 
             const u32_t index = class_of(r.shader);
             if (index == r.row.material_class) { continue; }

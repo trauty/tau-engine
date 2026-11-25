@@ -176,6 +176,30 @@ namespace tau::gpu
         uint data;           // the parameter block, bytes into GlobalData.material_heap
     };
 
+    // a decal (tau_decals.slang): the box maps to [0, 1]^3, xy the image (v down), z out of the surface it sticks to
+    struct DecalRecord
+    {
+        float4 to_decal[3]; // world -> decal space, rows of a 3x4
+        float opacity;
+        float angle_fade; // cosine between the surface normal and the box's z axis where the decal is gone
+        float end_fade;   // opacity x saturate(end_fade x (1 - |2z - 1|)): fades towards the box's ends
+        uint flags;       // TAU_DECAL_*
+        uint parent_first;
+        uint parent_count;
+        uint material; // material row of a Decal-class material
+        uint _pad;
+    };
+
+    // the decals a context blends, sorted by draw order; count 0: none
+    struct DecalRefs
+    {
+        uint64_t decals; // DecalRecord per decal
+        uint64_t bounds; // float4 lo, float4 hi per decal: its world box
+        uint64_t grid;   // TAU_DECAL_GRID_* cells
+        uint count;
+        uint _pad;
+    };
+
     // ray_view.slang's parameters, by address in PushConstants.object_buffer
     struct RayViewParams
     {
@@ -303,9 +327,12 @@ namespace tau::gpu
         uint emissive;
         uint motion;
         uint max_tiles;
-        uint list;       // the list a resolve dispatch runs
+        uint list;       // the class list a resolve dispatch runs
         uint plain_list; // = the class count: surfaces without a class
         uint max_dispatch;
+        uint depth;     // sampled id (classify: the decal test)
+        uint tile_list; // the tile list it reads: list, + plain_list + 1 for the tiles a decal touches
+        DecalRefs decals;
     };
 
     // vis_view.slang's cs_vis_pick: the instance slot under a pixel, ~0 for none
@@ -332,6 +359,8 @@ namespace tau::gpu
         uint prev_depth;  // sampled id
         uint prev_normal; // storage id
         uint history_valid;
+        uint _pad;
+        DecalRefs decals; // TAU_DEBUG_VIEW_VIS_DECALS
     };
 
     // outline.slang's parameters
@@ -367,6 +396,8 @@ namespace tau::gpu
     X(Light, 64)                                                                                                       \
     X(LightShape, 16)                                                                                                  \
     X(MaterialRow, 16)                                                                                                 \
+    X(DecalRecord, 80)                                                                                                 \
+    X(DecalRefs, 32)                                                                                                   \
     X(RayViewParams, 16)                                                                                               \
     X(SkinParams, 80)                                                                                                  \
     X(CullRecord, 48)                                                                                                  \
@@ -375,9 +406,9 @@ namespace tau::gpu
     X(HizParams, 32)                                                                                                   \
     X(VisParams, 32)                                                                                                   \
     X(VisViewParams, 24)                                                                                               \
-    X(VisResolveParams, 56)                                                                                            \
+    X(VisResolveParams, 96)                                                                                            \
     X(VisPickParams, 24)                                                                                               \
-    X(GbufferViewParams, 44)                                                                                           \
+    X(GbufferViewParams, 80)                                                                                           \
     X(OutlineParams, 112)
 
 #ifdef __cplusplus

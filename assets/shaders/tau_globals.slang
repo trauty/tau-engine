@@ -88,6 +88,12 @@ public struct MaterialClassAttribute
 {
 };
 
+// a decal material's class: its fields are the decal's parameters, the decal code reads them (engine only)
+[__AttributeUsage(_AttributeTargets.Struct)]
+public struct DecalClassAttribute
+{
+};
+
 // a post-effect material: its fields are the effect's parameters, drawn as a fullscreen triangle into the chain
 [__AttributeUsage(_AttributeTargets.Struct)]
 public struct PostEffectAttribute

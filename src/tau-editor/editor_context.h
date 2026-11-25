@@ -73,6 +73,8 @@ namespace tau
         bool show_colliders = false;
         // every light's shape, not only the selected ones
         bool show_lights = false;
+        // every decal's box, not only the selected ones
+        bool show_decals = false;
 
         std::vector<panel_draw_func> custom_panels;
 
