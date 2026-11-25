@@ -334,11 +334,60 @@ namespace tau::renderer::graph
             return view;
         }
 
-        // the bindless slots of a new image: sampled over every level, storage per level when it has several
+        VkFormat srgb_of(VkFormat format)
+        {
+            switch (format)
+            {
+            case VK_FORMAT_R8G8B8A8_UNORM: return VK_FORMAT_R8G8B8A8_SRGB;
+            case VK_FORMAT_B8G8R8A8_UNORM: return VK_FORMAT_B8G8R8A8_SRGB;
+            default: return VK_FORMAT_UNDEFINED;
+            }
+        }
+
+        // a mutable (srgb_sampled) image's create info with its two formats listed
+        struct format_list_t
+        {
+            VkFormat formats[2] = {};
+            VkImageFormatListCreateInfo list = {VK_STRUCTURE_TYPE_IMAGE_FORMAT_LIST_CREATE_INFO};
+            VkImageCreateInfo info = {};
+
+            explicit format_list_t(const VkImageCreateInfo& base) : info(base)
+            {
+                if ((base.flags & VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT) == 0) { return; }
+                formats[0] = base.format;
+                formats[1] = srgb_of(base.format);
+                list.viewFormatCount = 2;
+                list.pViewFormats = formats;
+                info.pNext = &list;
+            }
+            format_list_t(const format_list_t&) = delete;
+        };
+
+        // the bindless slots of a new image: sampled over every level (through an sRGB view when mutable), storage
+        // per level when it has several
         void add_bindless(VkImage image, VkImageView view, const VkImageCreateInfo& info, const char* name,
                           bindless_h& sampled, bindless_h& storage, mip_views_t& mips)
         {
-            if (info.usage & VK_IMAGE_USAGE_SAMPLED_BIT) { sampled = bindless::add_sampled(view); }
+            if ((info.usage & VK_IMAGE_USAGE_SAMPLED_BIT) && (info.flags & VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT))
+            {
+                const VkImageViewUsageCreateInfo usage = {.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_USAGE_CREATE_INFO,
+                                                          .usage = VK_IMAGE_USAGE_SAMPLED_BIT};
+                const VkImageViewCreateInfo view_info = {
+                    .sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
+                    .pNext = &usage,
+                    .image = image,
+                    .viewType = info.arrayLayers > 1 ? VK_IMAGE_VIEW_TYPE_2D_ARRAY : VK_IMAGE_VIEW_TYPE_2D,
+                    .format = srgb_of(info.format),
+                    .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, info.mipLevels, 0, info.arrayLayers},
+                };
+                VkImageView srgb_view = VK_NULL_HANDLE;
+                VK_CHECK(vkCreateImageView(ctx.device, &view_info, nullptr, &srgb_view));
+                device::name(srgb_view, VK_OBJECT_TYPE_IMAGE_VIEW, name);
+                // retired / destroyed with the mip views
+                mips.views.push_back(srgb_view);
+                sampled = bindless::add_sampled(srgb_view);
+            }
+            else if (info.usage & VK_IMAGE_USAGE_SAMPLED_BIT) { sampled = bindless::add_sampled(view); }
             if ((info.usage & VK_IMAGE_USAGE_STORAGE_BIT) == 0) { return; }
             if (info.mipLevels <= 1)
             {
@@ -392,7 +441,8 @@ namespace tau::renderer::graph
         {
             return a.imageType == b.imageType && a.format == b.format && a.extent.width == b.extent.width &&
                    a.extent.height == b.extent.height && a.extent.depth == b.extent.depth &&
-                   a.mipLevels == b.mipLevels && a.arrayLayers == b.arrayLayers && a.usage == b.usage;
+                   a.mipLevels == b.mipLevels && a.arrayLayers == b.arrayLayers && a.usage == b.usage &&
+                   a.flags == b.flags;
         }
 
         void destroy_cached(cached_image_t& c)
@@ -505,6 +555,11 @@ namespace tau::renderer::graph
         {
             return {
                 .sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
+                // the sRGB view is sampled only (extended usage: the sRGB format has no storage)
+                .flags =
+                    img.desc.srgb_sampled && srgb_of(img.desc.format) != VK_FORMAT_UNDEFINED
+                        ? VkImageCreateFlags(VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT | VK_IMAGE_CREATE_EXTENDED_USAGE_BIT)
+                        : VkImageCreateFlags(0),
                 .imageType = img.desc.depth > 1 ? VK_IMAGE_TYPE_3D : VK_IMAGE_TYPE_2D,
                 .format = img.desc.format,
                 .extent = {img.desc.width, img.desc.height, img.desc.depth},
@@ -548,9 +603,9 @@ namespace tau::renderer::graph
                 const graph_t::image_t& img = g.images[i];
                 if (img.kind != TRANSIENT || img.first == NONE) { continue; }
 
-                const VkImageCreateInfo info = create_info(img);
+                const format_list_t listed(create_info(img));
                 const VkDeviceImageMemoryRequirements query = {
-                    .sType = VK_STRUCTURE_TYPE_DEVICE_IMAGE_MEMORY_REQUIREMENTS, .pCreateInfo = &info};
+                    .sType = VK_STRUCTURE_TYPE_DEVICE_IMAGE_MEMORY_REQUIREMENTS, .pCreateInfo = &listed.info};
                 VkMemoryRequirements2 req = {VK_STRUCTURE_TYPE_MEMORY_REQUIREMENTS_2};
                 vkGetDeviceImageMemoryRequirements(ctx.device, &query, &req);
 
@@ -636,8 +691,9 @@ namespace tau::renderer::graph
                     c.info = info;
                     c.offset = img.offset;
                     c.heap_generation = slot.image_heap.generation;
-                    VK_CHECK(vmaCreateAliasingImage2(ctx.allocator, slot.image_heap.allocation, img.offset, &info,
-                                                     &c.image));
+                    const format_list_t listed(info);
+                    VK_CHECK(vmaCreateAliasingImage2(ctx.allocator, slot.image_heap.allocation, img.offset,
+                                                     &listed.info, &c.image));
                     c.view = create_view(c.image, info, img.name);
                     add_bindless(c.image, c.view, info, img.name, c.sampled, c.storage, c.mips);
                     slot.images.push_back(c);
@@ -781,7 +837,8 @@ namespace tau::renderer::graph
                 p->hash = img.persistent_hash;
                 p->info = info;
                 const VmaAllocationCreateInfo alloc = {.usage = VMA_MEMORY_USAGE_GPU_ONLY};
-                VK_CHECK(vmaCreateImage(ctx.allocator, &info, &alloc, &p->image, &p->allocation, nullptr));
+                const format_list_t listed(info);
+                VK_CHECK(vmaCreateImage(ctx.allocator, &listed.info, &alloc, &p->image, &p->allocation, nullptr));
                 device::name_allocation(p->allocation, img.name);
                 p->view = create_view(p->image, info, img.name);
                 add_bindless(p->image, p->view, info, img.name, p->sampled, p->storage, p->mips);

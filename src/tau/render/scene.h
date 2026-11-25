@@ -55,13 +55,19 @@ namespace tau::renderer
         vec3 position;
     };
 
-    // the first sun light; Part 6 shades it
+    // the environment's sun light, else the brightest
     struct scene_sun_t
     {
         bool valid = false;
         vec3 direction; // towards the sun
         vec3 color;     // colour x illuminance (lux)
         bool shadows = true;
+    };
+
+    // the first environment_t, else its defaults
+    struct scene_environment_t
+    {
+        vec3 sky_radiance; // nits
     };
 
     struct render_scene_t
@@ -165,6 +171,7 @@ namespace tau::renderer
         scene_camera_t camera;
         std::vector<scene_volume_t> volumes;
         scene_sun_t sun;
+        scene_environment_t environment;
 
         // loads since the scene was made: the GI resets on a change (Part 7)
         u32_t loads = 0;

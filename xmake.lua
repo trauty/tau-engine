@@ -190,6 +190,8 @@ target("tau-runner")
         add_ldflags("-rdynamic", {force = true})
     end
 
+    add_files("lib/volk/volk.c", {warnings = "none"})
+
     add_deps("tau-tools")
     add_files("src/tau-runner/*.cpp")
 

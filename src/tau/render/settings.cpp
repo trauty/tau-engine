@@ -235,11 +235,15 @@ namespace tau::reflection
             .field<&geometry_t::cone_culling>("Cone Culling")
             .field<&geometry_t::freeze>("Freeze Culling");
 
+        using lighting_t = renderer::lighting_settings_t;
+        structure<lighting_t>(ctx, "Lighting").field<&lighting_t::ambient_scale>("Ambient Scale");
+
         data_type<renderer::graphics_settings_t>(ctx, "Graphics Settings")
             .partial()
             .field<&renderer::graphics_settings_t::renderer>("Renderer")
             .field<&renderer::graphics_settings_t::shadows>("Shadows")
-            .field<&renderer::graphics_settings_t::geometry>("Geometry");
+            .field<&renderer::graphics_settings_t::geometry>("Geometry")
+            .field<&renderer::graphics_settings_t::lighting>("Lighting");
 
         structure<renderer::graphics_preset_ref_t>(ctx, "Graphics Preset")
             .field<&renderer::graphics_preset_ref_t::name>("Name")

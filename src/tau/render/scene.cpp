@@ -4,6 +4,7 @@
 #include "tau/assets/mesh.h"
 #include "tau/components/camera.h"
 #include "tau/components/decal.h"
+#include "tau/components/environment.h"
 #include "tau/components/light.h"
 #include "tau/components/profile_volume.h"
 #include "tau/components/renderer.h"
@@ -736,8 +737,18 @@ namespace tau::renderer::scene
             for (auto& [guid, st] : s.light_orphans) { release_light(s, st.slot); }
             s.light_orphans.clear();
 
+            environment_t env;
+            if (const auto envs = reg.view<environment_t>(); envs.begin() != envs.end())
+            {
+                env = envs.get<environment_t>(*envs.begin());
+            }
+            s.environment = {env.sky_color * env.sky_intensity};
+
             // a handful: compared every frame
             s.sun = {};
+            f32 sun_luminance = -1.0f;
+            const auto sun_of = [&](const light_t& l, const mat4& world) -> scene_sun_t
+            { return {true, normalize(world[2].xyz()), l.color * l.intensity, l.shadows == light_shadows_e::ON}; };
             for (auto& [e, st] : s.light_states)
             {
                 const light_t& l = reg.get<light_t>(e);
@@ -749,10 +760,16 @@ namespace tau::renderer::scene
                         release_light(s, st.slot);
                         st.slot = table::NO_SLOT;
                     }
-                    if (!s.sun.valid)
+                    if (e == env.sun)
                     {
-                        s.sun = {true, normalize(world[2].xyz()), l.color * l.intensity,
-                                 l.shadows == light_shadows_e::ON};
+                        s.sun = sun_of(l, world);
+                        sun_luminance = INFINITY;
+                    }
+                    else if (const f32 lum = dot(l.color, vec3(0.2126f, 0.7152f, 0.0722f)) * l.intensity;
+                             lum > sun_luminance)
+                    {
+                        s.sun = sun_of(l, world);
+                        sun_luminance = lum;
                     }
                     continue;
                 }
@@ -801,6 +818,10 @@ namespace tau::renderer::scene
             const u32_t domain = materials::flags_locked(inst.material) & TAU_MATERIAL_DOMAIN_MASK;
             out.instanceCustomIndex = slot;
             out.mask = domain == TAU_MATERIAL_DOMAIN_TRANSPARENT ? TAU_RAY_MASK_TRANSPARENT : TAU_RAY_MASK_OPAQUE;
+            if (out.mask == TAU_RAY_MASK_OPAQUE && (inst.flags & TAU_INSTANCE_NO_SHADOW) == 0)
+            {
+                out.mask |= TAU_RAY_MASK_SHADOW;
+            }
             // masked: candidates for the tracer's alpha test
             out.flags = VK_GEOMETRY_INSTANCE_TRIANGLE_FACING_CULL_DISABLE_BIT_KHR |
                         (domain == TAU_MATERIAL_DOMAIN_MASKED ? VK_GEOMETRY_INSTANCE_FORCE_NO_OPAQUE_BIT_KHR

@@ -162,7 +162,6 @@ namespace tau::renderer::post
         // the profile's values into the final pass, until part 11's LUT bake
         void apply_profile(material_t& final_pass, const view_profile_t& profile)
         {
-            final_pass.set_if_present("exposure"_h, view_profile::exposure(profile));
             final_pass.set_if_present("tonemap_op"_h, static_cast<u32_t>(profile.tonemap));
             final_pass.set_if_present("contrast"_h, profile.contrast);
             final_pass.set_if_present("saturation"_h, profile.saturation);
@@ -246,13 +245,18 @@ namespace tau::renderer::post
         g_resolved.clear();
     }
 
-    void build(graph::graph_t& g, const frame::targets_t& t, const render_scene_t* scene, u32_t view_hash,
-               const vec3& view_pos, bool enabled, bool raw)
+    const view_profile_t& view_profile(const render_scene_t* scene, bool enabled)
     {
         // post off (the editor's toggle): the default profile, no effects, no volumes
         static const view_profile_t default_profile;
+        return enabled && scene && scene->camera.valid ? scene->camera.profile : default_profile;
+    }
+
+    void build(graph::graph_t& g, const frame::targets_t& t, const render_scene_t* scene, u32_t view_hash,
+               const vec3& view_pos, bool enabled, bool raw)
+    {
         const scene_camera_t* camera = enabled && scene && scene->camera.valid ? &scene->camera : nullptr;
-        const view_profile_t& profile = camera ? camera->profile : default_profile;
+        const view_profile_t& profile = view_profile(scene, enabled);
 
         post_volumes.clear();
         if (enabled && scene) { gather_post_volumes(*scene, view_pos, post_volumes); }
@@ -309,7 +313,6 @@ namespace tau::renderer::post
             apply_profile(*final_mat, profile);
             if (raw)
             {
-                final_mat->set_if_present("exposure"_h, 1.0f);
                 final_mat->set_if_present("tonemap_op"_h, 0u);
                 final_mat->set_if_present("contrast"_h, 1.0f);
                 final_mat->set_if_present("saturation"_h, 1.0f);

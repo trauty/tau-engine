@@ -257,11 +257,12 @@ namespace tau::renderer::visbuffer
                          const decals::view_t& dv, VkExtent2D extent)
         {
             frame::targets_t::gbuffer_t& gb = t.gbuffer;
-            const auto image = [&](const char* name, VkFormat format)
+            const auto image = [&](const char* name, VkFormat format, bool srgb = false)
             {
-                return graph::create_image(g, name, {.format = format, .width = extent.width, .height = extent.height});
+                return graph::create_image(
+                    g, name, {.format = format, .width = extent.width, .height = extent.height, .srgb_sampled = srgb});
             };
-            gb.albedo = image("GBufferAlbedo", VK_FORMAT_R8G8B8A8_UNORM);
+            gb.albedo = image("GBufferAlbedo", VK_FORMAT_R8G8B8A8_UNORM, true);
             // last frame's beside it
             const history::history_t h = {t.prev.valid, t.prev.cut, t.prev.parity};
             const history::pair_t normal = history::persistent_pair(

@@ -105,6 +105,7 @@ namespace tau::reflection
         reflect_view_profile(ctx);
         reflect_camera(ctx);
         reflect_light(ctx);
+        reflect_environment(ctx);
         reflect_decal(ctx);
         reflect_physics(ctx);
         reflect_profile_volume(ctx);

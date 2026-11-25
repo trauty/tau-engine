@@ -277,7 +277,7 @@ void resolve<E : ISurfaceEval, let DECALS : bool>(uint3 gid, uint3 ltid)
     getStorageImage(p.albedo)[px] = float4(linear_to_srgb(ms.albedo), 1.0f);
     getStorageImage(p.normal)[px] = float4(oct_encode(ms.normal), oct_encode(ng));
     getStorageImage(p.material)[px] = float4(specular_aa_roughness(ms.roughness, ms.normal_len, var_ss), ms.metallic, 0.0f, 0.0f);
-    getStorageImage(p.emissive)[px] = float4(ms.emission, 0.0f);
+    getStorageImage(p.emissive)[px] = float4(ms.emission * globals.exposure, 0.0f);
     getStorageImage(p.motion)[px] = float4(motion, 0.0f, 0.0f);
 }
 

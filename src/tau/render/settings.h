@@ -30,6 +30,12 @@ namespace tau::renderer
         u32_t punctual_tile_budget = 8;
     };
 
+    struct lighting_settings_t
+    {
+        // the diffuse ambient until GI: sky radiance x this
+        f32 ambient_scale = 0.3f;
+    };
+
     struct geometry_settings_t
     {
         // projected simplification error a level may have, in pixels; 0: level 0
@@ -48,6 +54,7 @@ namespace tau::renderer
         renderer_settings_t renderer;
         shadow_settings_t shadows;
         geometry_settings_t geometry;
+        lighting_settings_t lighting;
     };
 } // namespace tau::renderer
 

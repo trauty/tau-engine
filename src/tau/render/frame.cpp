@@ -13,8 +13,10 @@
 #include "tau/os.h"
 #include "tau/profiling.h"
 #include "tau/render/decals.h"
+#include "tau/render/exposure.h"
 #include "tau/render/geometry.h"
 #include "tau/render/history.h"
+#include "tau/render/lighting.h"
 #include "tau/render/materials.h"
 #include "tau/render/outline.h"
 #include "tau/render/overlay.h"
@@ -390,6 +392,7 @@ namespace tau::renderer::frame
         post::init();
         ray_view::init();
         visbuffer::init();
+        lighting::init();
         skinning::init();
 
         g_fallbacks.default_tex = assets::pin(assets::load<texture_t>("engine://assets/textures/default_white.png"));
@@ -408,6 +411,7 @@ namespace tau::renderer::frame
         post::shutdown();
         ray_view::shutdown();
         visbuffer::shutdown();
+        lighting::shutdown();
         outline::shutdown();
         decals::shutdown();
         skinning::shutdown();
@@ -448,15 +452,21 @@ namespace tau::renderer::frame
 
     namespace
     {
-        // the colour a neutral grey until the shading exists; the depth comes from the visibility buffer
+        // the colour and depth with last frame's beside them; the depth comes from the visibility buffer
         void declare_scene(graph::graph_t& g, targets_t& t, VkExtent2D extent, const history::history_t& h)
         {
-            t.scene_color = graph::create_image(g, "SceneColor",
-                                                {.format = VK_FORMAT_R16G16B16A16_SFLOAT,
-                                                 .width = extent.width,
-                                                 .height = extent.height,
-                                                 .clear = {.color = {{0.18f, 0.18f, 0.18f, 1.0f}}}});
-            // reverse depth: far is 0; last frame's beside it
+            const history::pair_t color = history::persistent_pair(
+                g, t.primary_view_hash, "SceneColor", "PrevSceneColor",
+                {.format = VK_FORMAT_R16G16B16A16_SFLOAT,
+                 .width = extent.width,
+                 .height = extent.height,
+                 .clear = {.color = {{0.18f, 0.18f, 0.18f, 1.0f}}},
+                 .usage = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT |
+                          VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT},
+                h);
+            t.scene_color = color.current;
+            t.prev.color = color.previous;
+            // reverse depth: far is 0
             const history::pair_t depth =
                 history::persistent_pair(g, t.primary_view_hash, "SceneDepth", "PrevSceneDepth",
                                          {.format = ctx.depth_format,
@@ -470,9 +480,27 @@ namespace tau::renderer::frame
             t.prev.valid = h.valid;
             t.prev.cut = h.cut;
             t.prev.parity = h.parity;
+        }
 
+        // a neutral grey under debug views, or where nothing is shaded
+        void clear_color(graph::graph_t& g, const targets_t& t)
+        {
             const graph::pass_h pass = graph::add_pass(g, "SceneClear", [](const graph::record_ctx_t&, const void*) {});
             graph::use(g, pass, t.scene_color, graph::access_e::COLOR_WRITE, graph::load_e::CLEAR);
+        }
+
+        // exposure, sky and sun; zero without a scene
+        void fill_view_lighting(gpu::GlobalData& globals, const render_scene_t* rs, const exposure::view_exposure_t& ex)
+        {
+            globals.exposure = ex.current;
+            globals.prev_exposure = ex.previous;
+            globals.ambient_scale = settings::get().lighting.ambient_scale;
+            if (!rs) { return; }
+            globals.sky_radiance = vec4(rs->environment.sky_radiance, 0.0f);
+            if (!rs->sun.valid) { return; }
+            globals.sun_flags = TAU_SUN_VALID | (rs->sun.shadows ? TAU_SUN_SHADOWS : 0u);
+            globals.sun_dir = vec4(rs->sun.direction, 0.0f);
+            globals.sun_illuminance = vec4(rs->sun.color, 0.0f);
         }
 
         // nothing drew the depth: far everywhere
@@ -494,16 +522,6 @@ namespace tau::renderer::frame
             materials::build(g);
             const render_scene_t* rs = world.render_scene;
             if (world.render_scene) { scene::build(*world.render_scene, g); }
-            // the addresses as built (a table may have grown), before the GPU reads any view's globals
-            for (u32_t view_idx = 0; view_idx < std::max<std::size_t>(frame_views.size(), 1); view_idx++)
-            {
-                gpu::GlobalData* globals = view_globals(view_idx);
-                globals->tlas = rs ? scene::tlas_address(*rs) : 0;
-                globals->instances = rs ? table::address(rs->instances, 0) : 0;
-                globals->mesh_parts = geometry::parts_address();
-                globals->material_rows = materials::rows_address();
-                globals->material_heap = material_heap::address();
-            }
 
             targets_t t;
             t.primary_view_hash = in.post_view_hash;
@@ -517,11 +535,23 @@ namespace tau::renderer::frame
             }
             hv.scene = rs;
             hv.loads = rs ? rs->loads : 0;
-            declare_scene(g, t, in.output_extent, history::begin(hv, g_frame_number));
-            const debug_view_e* set_view = view_debug_views.find(in.post_view_hash);
-            const debug_view_e debug_view = set_view ? *set_view : DEFAULT_DEBUG_VIEW;
-            if (!visbuffer::build(g, t, rs, in.post_view_hash, debug_view)) { clear_depth(g, t); }
+            const history::history_t h = history::begin(hv, g_frame_number);
+            const exposure::view_exposure_t ex =
+                exposure::update(in.post_view_hash, post::view_profile(rs, in.post_enabled), !h.valid);
 
+            // the addresses as built (a table may have grown), before the GPU reads any view's globals
+            for (u32_t view_idx = 0; view_idx < std::max<std::size_t>(frame_views.size(), 1); view_idx++)
+            {
+                gpu::GlobalData* globals = view_globals(view_idx);
+                globals->tlas = rs ? scene::tlas_address(*rs) : 0;
+                globals->instances = rs ? table::address(rs->instances, 0) : 0;
+                globals->mesh_parts = geometry::parts_address();
+                globals->material_rows = materials::rows_address();
+                globals->material_heap = material_heap::address();
+                fill_view_lighting(*globals, rs, ex);
+            }
+
+            declare_scene(g, t, in.output_extent, h);
             const swapchain::swapchain_t& sc = swapchain::state();
             const VkClearValue grey = {.color = {{0.01f, 0.01f, 0.01f, 1.0f}}};
             if (in.swapchain != VK_NULL_HANDLE)
@@ -546,7 +576,19 @@ namespace tau::renderer::frame
                                                          in.output_hash);
             }
 
+            const debug_view_e* set_view = view_debug_views.find(in.post_view_hash);
+            const debug_view_e debug_view = set_view ? *set_view : DEFAULT_DEBUG_VIEW;
+            const bool shaded = debug_view == debug_view_e::OFF;
+            if (!shaded) { clear_color(g, t); }
+            const bool drawn = visbuffer::build(g, t, rs, in.post_view_hash, debug_view);
+            if (!drawn) { clear_depth(g, t); }
             size_t i = 0;
+            for (; i < g_producers.size() && g_producers[i].order < FEATURE_ORDER_LIGHTING; i++)
+            {
+                g_producers[i].fn(g, t, reg);
+            }
+            if (shaded && !(drawn && lighting::build(g, t, in.post_view_hash))) { clear_color(g, t); }
+
             for (; i < g_producers.size() && g_producers[i].order < FEATURE_ORDER_AFTER_POST; i++)
             {
                 g_producers[i].fn(g, t, reg);

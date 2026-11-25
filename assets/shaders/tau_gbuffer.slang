@@ -2,7 +2,7 @@
 //   albedo   RGBA8_UNORM  sRGB-encoded base colour (compute cannot write sRGB images: readers decode)
 //   normal   RGBA16_SNORM xy octahedral shading normal, zw octahedral geometric normal (facing the viewer)
 //   material RG8_UNORM    roughness (after specular AA), metallic
-//   emissive B10G11R11    emitted radiance, nits
+//   emissive B10G11R11    emitted radiance, nits x the view's exposure
 //   motion   RG16F        uv offset to this pixel's position last frame, jitter-free
 module tau_gbuffer;
 

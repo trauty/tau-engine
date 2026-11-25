@@ -22,7 +22,7 @@ namespace tau
     struct TAU_ENGINE_API view_profile_t
     {
         exposure_mode_e exposure_mode = exposure_mode_e::AUTO;
-        // manual exposure, EV at ISO 100
+        // EV at ISO 100: manual, and auto until its histogram
         f32 ev100 = 12.0f;
         // in EV, on top of either mode
         f32 compensation = 0.0f;
@@ -35,10 +35,4 @@ namespace tau
         // 0: off
         f32 grain = 0.0f;
     };
-
-    namespace view_profile
-    {
-        // the linear multiplier on scene light; auto is 2^compensation until part 6 measures the scene
-        TAU_ENGINE_API f32 exposure(const view_profile_t& profile);
-    } // namespace view_profile
 } // namespace tau

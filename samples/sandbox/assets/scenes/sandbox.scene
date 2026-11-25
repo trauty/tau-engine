@@ -237,6 +237,10 @@
                                 "v": 1,
                                 "n": "AUTO"
                             },
+                            "ev100": {
+                                "ty": 2,
+                                "v": 14.0
+                            },
                             "compensation": {
                                 "ty": 2,
                                 "v": 0.163499
@@ -307,6 +311,30 @@
                             1.0,
                             1.0
                         ]
+                    }
+                }
+            }
+        },
+        {
+            "components": {
+                "tag_t": {
+                    "name": {
+                        "ty": 4,
+                        "v": "environment"
+                    }
+                },
+                "environment_t": {
+                    "sky_color": {
+                        "ty": 5,
+                        "v": [
+                            0.55,
+                            0.7,
+                            1.0
+                        ]
+                    },
+                    "sky_intensity": {
+                        "ty": 2,
+                        "v": 8000.0
                     }
                 }
             }

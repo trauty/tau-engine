@@ -142,6 +142,11 @@
 // TLAS instance masks
 #define TAU_RAY_MASK_OPAQUE 0x01u
 #define TAU_RAY_MASK_TRANSPARENT 0x02u
+#define TAU_RAY_MASK_SHADOW 0x04u // opaque or masked and casts shadows: what shadow rays test
+
+// GlobalData.sun_flags
+#define TAU_SUN_VALID 1u
+#define TAU_SUN_SHADOWS 2u
 
 // Instance.flags
 #define TAU_INSTANCE_MOVING 1u   // moved, added or re-materialed lately: no history on it (two frames)

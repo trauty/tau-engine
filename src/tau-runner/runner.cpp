@@ -11,6 +11,7 @@
 #include "tau/engine.h"
 #include "tau/hash.h"
 #include "tau/log.h"
+#include "tau/render/exposure.h"
 #include "tau/render/frame.h"
 #include "tau/render/geometry.h"
 #include "tau/render/geometry_cull.h"
@@ -18,6 +19,7 @@
 #include "tau/render/scene.h"
 #include "tau/rhi/context.h"
 #include "tau/rhi/device.h"
+#include "tau/rhi/frame_upload.h"
 #include "tau/rhi/gpu_timers.h"
 #include "tau/rhi/pipelines.h"
 #include "tau/rhi/readback.h"
@@ -86,6 +88,15 @@ namespace tau::runner
             {"depth",    4, VK_FORMAT_D32_SFLOAT             },
         };
         bool gbuffer_written = false;
+
+        // --gbuffer-from: the files' texels back to back, image by image (16-byte aligned)
+        struct gbuffer_source_t
+        {
+            std::vector<u8_t> bytes;
+            VkExtent2D extent = {};
+            VkDeviceSize offsets[5] = {};
+            bool uploaded = false;
+        } gbuffer_source;
         VkExtent2D captured_extent = {};
         bool ok = true;
 
@@ -238,6 +249,105 @@ namespace tau::runner
             for (const renderer::graph::image_h h : images.images)
             {
                 renderer::graph::use(g, pass, h, renderer::graph::access_e::TRANSFER_SRC);
+            }
+        }
+
+        bool load_gbuffer_source(const std::string& prefix)
+        {
+            // albedo: sRGB-encoded bytes, an R8G8B8A8_SRGB dump holds the same
+            constexpr u32_t ALBEDO_SRGB = VK_FORMAT_R8G8B8A8_SRGB;
+            for (u32_t i = 0; i < 5; i++)
+            {
+                const gbuffer_dump_t& d = gbuffer_dumps[i == 4 ? 5 : i];
+                const std::string path = prefix + "_" + d.name + ".bin";
+                std::ifstream file(path, std::ios::binary | std::ios::ate);
+                if (!file)
+                {
+                    TAU_LOG_ERROR("RUNNER", "--gbuffer-from: cannot open {}", path);
+                    return false;
+                }
+                const u64_t size = static_cast<u64_t>(file.tellg());
+                u32_t header[4] = {};
+                file.seekg(0);
+                file.read(reinterpret_cast<char*>(header), sizeof(header));
+                const VkExtent2D extent = {header[0], header[1]};
+                const bool format_ok = header[3] == d.format || (i == 0 && header[3] == ALBEDO_SRGB);
+                if (!file || header[2] != d.texel_size || !format_ok ||
+                    size != sizeof(header) + u64_t(extent.width) * extent.height * d.texel_size ||
+                    (i > 0 &&
+                     (extent.width != gbuffer_source.extent.width || extent.height != gbuffer_source.extent.height)))
+                {
+                    TAU_LOG_ERROR("RUNNER", "--gbuffer-from: {} is not a {} dump of the others' size", path, d.name);
+                    return false;
+                }
+                gbuffer_source.extent = extent;
+                const u64_t offset = (gbuffer_source.bytes.size() + 15) & ~u64_t(15);
+                gbuffer_source.offsets[i] = offset;
+                gbuffer_source.bytes.resize(offset + size - sizeof(header));
+                file.read(reinterpret_cast<char*>(gbuffer_source.bytes.data() + offset),
+                          static_cast<std::streamsize>(size - sizeof(header)));
+            }
+            return true;
+        }
+
+        struct gbuffer_load_t
+        {
+            renderer::graph::buffer_h source;
+            renderer::graph::image_h images[5];
+        };
+
+        void record_gbuffer_load(const renderer::graph::record_ctx_t& rc, const void* data)
+        {
+            const gbuffer_load_t& load = *static_cast<const gbuffer_load_t*>(data);
+            const VkBuffer source = renderer::graph::buffer(*rc.graph, load.source);
+            if (!gbuffer_source.uploaded)
+            {
+                const renderer::frame_upload_t up =
+                    renderer::upload_frame_buffer(gbuffer_source.bytes.data(), gbuffer_source.bytes.size());
+                const VkBufferCopy region = {up.offset, 0, gbuffer_source.bytes.size()};
+                vkCmdCopyBuffer(rc.cmd, up.buffer, source, 1, &region);
+                const VkMemoryBarrier barrier = {.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
+                                                 .srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,
+                                                 .dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT};
+                vkCmdPipelineBarrier(rc.cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 1,
+                                     &barrier, 0, nullptr, 0, nullptr);
+                gbuffer_source.uploaded = true;
+            }
+            for (u32_t i = 0; i < 5; i++)
+            {
+                const VkBufferImageCopy region = {
+                    .bufferOffset = gbuffer_source.offsets[i],
+                    .imageSubresource = {i == 4 ? VK_IMAGE_ASPECT_DEPTH_BIT : VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1},
+                    .imageExtent = {gbuffer_source.extent.width, gbuffer_source.extent.height, 1},
+                };
+                vkCmdCopyBufferToImage(rc.cmd, source, renderer::graph::image(*rc.graph, load.images[i]),
+                                       VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
+            }
+        }
+
+        void build_gbuffer_load(renderer::graph::graph_t& g, const renderer::frame::targets_t& t, ecs::registry_t&)
+        {
+            if (!t.gbuffer.albedo.valid()) { return; }
+            const VkExtent2D extent = renderer::graph::extent(g, t.gbuffer.albedo);
+            if (extent.width != gbuffer_source.extent.width || extent.height != gbuffer_source.extent.height)
+            {
+                if (ok) { TAU_LOG_ERROR("RUNNER", "--gbuffer-from: the files' size differs from the frame's"); }
+                ok = false;
+                return;
+            }
+
+            const gbuffer_load_t load = {
+                renderer::graph::persistent_buffer(g, "RunnerGBufferSource", {gbuffer_source.bytes.size()}
+                  ),
+                {t.gbuffer.albedo, t.gbuffer.normal, t.gbuffer.material, t.gbuffer.emissive, t.scene_depth},
+            };
+            const renderer::graph::pass_h pass =
+                renderer::graph::add_pass(g, "RunnerGBufferLoad", &record_gbuffer_load, load);
+            renderer::graph::use(g, pass, load.source, renderer::graph::access_e::TRANSFER_DST);
+            renderer::graph::use(g, pass, load.source, renderer::graph::access_e::TRANSFER_SRC);
+            for (const renderer::graph::image_h h : load.images)
+            {
+                renderer::graph::use(g, pass, h, renderer::graph::access_e::TRANSFER_DST);
             }
         }
 
@@ -525,6 +635,11 @@ namespace tau::runner
             else if (key == "--dump-ldr") { out.dump_ldr = value; }
             else if (key == "--dump-rayhit") { out.dump_rayhit = value; }
             else if (key == "--dump-gbuffer") { out.dump_gbuffer = value; }
+            else if (key == "--gbuffer-from") { out.gbuffer_from = value; }
+            else if (key == "--exposure-mult")
+            {
+                good = parse_number(value, out.exposure_mult) && out.exposure_mult > 0.0f;
+            }
             else if (key == "--view")
             {
                 using renderer::frame::debug_view_e;
@@ -618,6 +733,10 @@ namespace tau::runner
     void start(const options_t& options)
     {
         opts = options;
+        // its own volk copy: --gbuffer-from records commands
+        volkInitialize();
+        volkLoadInstance(renderer::ctx.instance);
+        volkLoadDevice(renderer::ctx.device);
         if (opts.frames > 0) { time::set_frame_step(FRAME_STEP); }
         if (opts.timings) { tools::gpu_telemetry::start(renderer::device::identity()); }
         if (opts.capture_frame > 0 && !renderer::renderdoc::active())
@@ -644,7 +763,20 @@ namespace tau::runner
             renderer::frame::register_producer("RunnerGBufferDump"_h, renderer::FEATURE_ORDER_AFTER_POST,
                                                &build_gbuffer_pass);
         }
+        if (!opts.gbuffer_from.empty())
+        {
+            if (load_gbuffer_source(opts.gbuffer_from))
+            {
+                renderer::frame::register_producer("RunnerGBufferLoad"_h, renderer::FEATURE_ORDER_LIGHTING - 1,
+                                                   &build_gbuffer_load);
+            }
+            else
+            {
+                ok = false;
+            }
+        }
         if (opts.has_view) { renderer::frame::set_view_debug_view("PrimaryView"_h, opts.view); }
+        renderer::exposure::set_override(opts.exposure_mult);
         std::printf("runner: GPU %s%s\n", renderer::ctx.properties.deviceName,
                     renderer::ctx.caps.headless ? " (headless)" : "");
 

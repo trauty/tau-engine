@@ -47,6 +47,29 @@ public bool trace_closest(float3 origin, float3 dir, float tmax, uint mask, out 
     return true;
 }
 
+// nothing blocks the ray before tmax: any hit ends it
+public bool trace_visible(float3 origin, float3 dir, float tmax, uint mask)
+{
+    if (globals.tlas == 0) { return true; }
+
+    RayDesc ray;
+    ray.Origin = origin;
+    ray.Direction = dir;
+    ray.TMin = 0.0f;
+    ray.TMax = tmax;
+    RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH> q;
+    q.TraceRayInline(RaytracingAccelerationStructure(globals.tlas), RAY_FLAG_NONE, mask, ray);
+    while (q.Proceed())
+    {
+        if (q.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE &&
+            alpha_test(q.CandidateInstanceID(), q.CandidatePrimitiveIndex(), q.CandidateTriangleBarycentrics()))
+        {
+            q.CommitNonOpaqueTriangleHit();
+        }
+    }
+    return q.CommittedStatus() == COMMITTED_NOTHING;
+}
+
 // a hit triangle: its instance, part, vertex indices into the part's streams and barycentric weights
 struct HitTriangle
 {

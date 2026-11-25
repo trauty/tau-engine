@@ -29,8 +29,8 @@ namespace tau::renderer::frame
 
 #undef TAU_DEBUG_VIEW_ENUMERATOR
 
-    // views without a debug view set: the G-buffer's shading normals until the shading (Part 6)
-    constexpr debug_view_e DEFAULT_DEBUG_VIEW = debug_view_e::GBUFFER_NORMAL;
+    // views without a debug view set: the lit image
+    constexpr debug_view_e DEFAULT_DEBUG_VIEW = debug_view_e::OFF;
 
     struct render_view_t
     {
@@ -106,6 +106,7 @@ namespace tau::renderer::frame
 
     struct targets_t
     {
+        // the lit HDR (pre-exposed), or a debug view
         graph::image_h scene_color;
         graph::image_h scene_depth;
         graph::image_h final_output;
@@ -122,6 +123,8 @@ namespace tau::renderer::frame
         {
             graph::image_h depth;
             graph::image_h normal;
+            // the lit HDR at last frame's exposure (GlobalData.prev_exposure)
+            graph::image_h color;
             bool valid = false;
             // a camera cut this frame
             bool cut = false;
@@ -144,7 +147,8 @@ namespace tau::renderer::frame
 
     using producer_fn_t = void (*)(graph::graph_t& g, const targets_t& t, ecs::registry_t& reg);
 
-    // order: below FEATURE_ORDER_AFTER_POST runs before post, the rest after; same name replaces
+    // order: below FEATURE_ORDER_LIGHTING between the G-buffer and the lighting, below FEATURE_ORDER_AFTER_POST before
+    // post, the rest after; same name replaces
     TAU_ENGINE_API void register_producer(u32_t name_hash, i32 order, producer_fn_t fn);
     // producers whose code is in that module (game library unload)
     TAU_ENGINE_API u32_t remove_producers_of(void* module_base);

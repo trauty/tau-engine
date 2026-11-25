@@ -70,6 +70,16 @@ namespace tau::gpu
         float2 prev_jitter;
         uint2 render_size;
         float2 inv_render_size;
+
+        // every lit target holds radiance x exposure; frame N shades with N-1's (previous: history rescale)
+        float exposure;
+        float prev_exposure;
+        // the diffuse ambient until GI: sky radiance x ambient_scale
+        float ambient_scale;
+        uint sun_flags;         // TAU_SUN_*
+        float4 sky_radiance;    // nits
+        float4 sun_dir;         // towards the sun
+        float4 sun_illuminance; // colour x lux at normal incidence
     };
 
     struct OverlayItem
@@ -346,6 +356,18 @@ namespace tau::gpu
         uint y;
     };
 
+    // direct_light.slang's cs_direct_light; storage ids
+    struct DirectLightParams
+    {
+        uint albedo; // sampled id (decodes sRGB)
+        uint normal;
+        uint material;
+        uint emissive;
+        uint depth; // sampled id
+        uint out_hdr;
+        uint _pad[2];
+    };
+
     // vis_view.slang's cs_gbuffer_view; storage ids
     struct GbufferViewParams
     {
@@ -386,7 +408,7 @@ namespace tau::gpu
 
 #define TAU_GPU_STRUCT_SIZES(X)                                                                                        \
     X(PushConstants, 24)                                                                                               \
-    X(GlobalData, 512)                                                                                                 \
+    X(GlobalData, 576)                                                                                                 \
     X(OverlayItem, 112)                                                                                                \
     X(OverlayLine, 48)                                                                                                 \
     X(MeshLod, 16)                                                                                                     \
@@ -410,6 +432,7 @@ namespace tau::gpu
     X(VisResolveParams, 96)                                                                                            \
     X(VisPickParams, 24)                                                                                               \
     X(GbufferViewParams, 80)                                                                                           \
+    X(DirectLightParams, 32)                                                                                           \
     X(OutlineParams, 112)
 
 #ifdef __cplusplus

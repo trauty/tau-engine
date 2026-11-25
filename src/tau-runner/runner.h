@@ -29,6 +29,11 @@ namespace tau::runner
         std::string dump_rayhit;
         // PREFIX_albedo.bin ... PREFIX_depth.bin
         std::string dump_gbuffer;
+        // PREFIX_albedo.bin ... PREFIX_depth.bin as --dump-gbuffer writes them (no motion): copied over the G-buffer
+        // every frame before the lighting reads it
+        std::string gbuffer_from;
+        // > 0: every view's exposure multiplier (the reference diffs' 1 / k)
+        f32 exposure_mult = 0.0f;
         // the primary view's debug view (shaded, distance, normal, instance); none: the frame's default
         bool has_view = false;
         renderer::frame::debug_view_e view = renderer::frame::DEFAULT_DEBUG_VIEW;

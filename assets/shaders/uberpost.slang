@@ -9,8 +9,6 @@ struct UberPostShader
 
     // the rest is written from the view's profile every frame
     [Hidden]
-    float exposure;
-    [Hidden]
     uint tonemap_op;
     [Hidden]
     float vignette_strength;
@@ -72,8 +70,6 @@ UberPostOutput fs_uberpost(UberPostVertexOut input)
     UberPostShader mat = getMaterial<UberPostShader>(pc.custom_data);
 
     float3 color = getTexture(mat.scene_color_tex).Sample(getSampler(SAMPLER_LINEAR_CLAMP), input.uv).rgb;
-
-    color *= mat.exposure;
 
     if (mat.tonemap_op == 1) { color = tonemapAces(color); }
     else if (mat.tonemap_op == 2) { color = tonemapReinhard(color); }
