@@ -7,7 +7,7 @@
 namespace tau::renderer { struct render_scene_t; }
 
 // two-phase GPU culling of a view's geometry into buckets of visible clusters (geometry_cull.slang); the visibility
-// buffer draws them between the phases. per view: a Hi-Z of the final depth and the last LOD per slot persist
+// buffer draws them between the phases. per view: the Hi-Z built between the phases and the last LOD per slot persist
 namespace tau::renderer::geometry_cull
 {
     void init();
@@ -41,8 +41,10 @@ namespace tau::renderer::geometry_cull
         bool frozen = false;
     };
 
-    // after the view's globals are filled; false: nothing to cull (nothing drawable)
-    bool begin(graph::graph_t& g, const render_scene_t& scene, u32_t view_hash, VkExtent2D extent, view_t& out);
+    // after the view's globals are filled; false: nothing to cull (nothing drawable). cut: a camera cut, the LOD
+    // history starts over
+    bool begin(graph::graph_t& g, const render_scene_t& scene, u32_t view_hash, VkExtent2D extent, bool cut,
+               view_t& out);
     // phase 0: instances against last frame's Hi-Z, then their clusters; phase 1: what phase 0 held back, against
     // this frame's
     void cull(graph::graph_t& g, const view_t& v, u32_t phase);

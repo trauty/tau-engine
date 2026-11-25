@@ -4,7 +4,8 @@
 //            rejects waits for phase 1
 //   (the prepass draws phase 0, the Hi-Z is rebuilt from that depth)
 //   phase 1: the waiting instances and clusters against this frame's Hi-Z, appended after phase 0
-// the Hi-Z of the final depth is next frame's
+// the Hi-Z built between the phases is next frame's (one depth read per frame; phase 1's clusters are missing from
+// it, so next frame's phase 0 may draw a few clusters they occlude)
 import tau_cull;
 
 #include "tau/rhi/shader_shared.h"
@@ -294,27 +295,55 @@ void cs_cull_args(uint lane: SV_GroupIndex)
     }
 }
 
-// one Hi-Z level: the farthest (reverse z: smallest) depth of the 2x2 texels above; sizes round up, so the edge
+// Hi-Z levels: the farthest (reverse z: smallest) depth of the 2x2 texels above; sizes round up, so the edge
 // texels clamp and every texel above is covered
+// - one group: a 16x16 tile of the first level (one texel per thread), then down to 1x1 in groupshared (count levels)
+// - texels past a level's edge hold +inf, so a clamped 2x2 equals the min over the in-range texels
+#define HIZ_TILE 16u
+#define HIZ_FAR 3.4e38f
+groupshared float gs_hiz[HIZ_TILE * HIZ_TILE];
+
 [shader("compute")]
-[numthreads(8, 8, 1)]
-void cs_hiz_reduce(uint3 tid: SV_DispatchThreadID)
+[numthreads(16, 16, 1)]
+void cs_hiz_reduce(uint3 group: SV_GroupID, uint3 local: SV_GroupThreadID, uint3 tid: SV_DispatchThreadID)
 {
     const HizParams h = getBufferAs<HizParams>(pc.object_buffer)[0];
-    if (any(tid.xy >= h.dst_size)) { return; }
-    const int2 s0 = int2(tid.xy) * 2;
-    const int2 s1 = min(s0 + 1, int2(h.src_size) - 1);
-    float d;
-    if (h.from_depth != 0u)
+    float d = HIZ_FAR;
+    if (all(tid.xy < h.dst_size[0]))
     {
-        Texture2D src = getTexture(h.src);
-        d = min(min(src.Load(int3(s0, 0)).r, src.Load(int3(s1.x, s0.y, 0)).r),
-                min(src.Load(int3(s0.x, s1.y, 0)).r, src.Load(int3(s1, 0)).r));
+        const int2 s0 = int2(tid.xy) * 2;
+        const int2 s1 = min(s0 + 1, int2(h.src_size) - 1);
+        if (h.from_depth != 0u)
+        {
+            Texture2D src = getTexture(h.src);
+            d = min(min(src.Load(int3(s0, 0)).r, src.Load(int3(s1.x, s0.y, 0)).r),
+                    min(src.Load(int3(s0.x, s1.y, 0)).r, src.Load(int3(s1, 0)).r));
+        }
+        else
+        {
+            RWTexture2D<float4> src = getStorageImage(h.src);
+            d = min(min(src[s0].r, src[int2(s1.x, s0.y)].r), min(src[int2(s0.x, s1.y)].r, src[s1].r));
+        }
+        getStorageImage(h.dst[0])[tid.xy] = float4(d, 0.0f, 0.0f, 0.0f);
     }
-    else
+    gs_hiz[local.y * HIZ_TILE + local.x] = d;
+
+    for (uint level = 1u; level < h.count; level++)
     {
-        RWTexture2D<float4> src = getStorageImage(h.src);
-        d = min(min(src[s0].r, src[int2(s1.x, s0.y)].r), min(src[int2(s0.x, s1.y)].r, src[s1].r));
+        const uint n = HIZ_TILE >> level;
+        const bool active = all(local.xy < n);
+        GroupMemoryBarrierWithGroupSync();
+        if (active)
+        {
+            const uint i = 2u * local.y * HIZ_TILE + 2u * local.x;
+            d = min(min(gs_hiz[i], gs_hiz[i + 1u]), min(gs_hiz[i + HIZ_TILE], gs_hiz[i + HIZ_TILE + 1u]));
+        }
+        GroupMemoryBarrierWithGroupSync();
+        if (active)
+        {
+            gs_hiz[local.y * HIZ_TILE + local.x] = d;
+            const uint2 dst = group.xy * n + local.xy;
+            if (all(dst < h.dst_size[level])) { getStorageImage(h.dst[level])[dst] = float4(d, 0.0f, 0.0f, 0.0f); }
+        }
     }
-    getStorageImage(h.dst) [tid.xy] = float4(d, 0.0f, 0.0f, 0.0f);
 }

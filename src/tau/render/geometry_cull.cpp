@@ -169,21 +169,25 @@ namespace tau::renderer::geometry_cull
             if (!pipelines::bind(rc.cmd, g_hiz, frame::view_globals_offset(h.view_hash))) { return; }
             u32_t src_w = h.extent.width;
             u32_t src_h = h.extent.height;
-            for (u32_t mip = 0; mip < h.mips; mip++)
+            for (u32_t first = 0; first < h.mips; first += TAU_HIZ_PASS_MIPS)
             {
-                const u32_t dst_w = std::max((src_w + 1) / 2, 1u);
-                const u32_t dst_h = std::max((src_h + 1) / 2, 1u);
-                const gpu::HizParams params = {
-                    .src =
-                        mip == 0 ? graph::sampled_id(*rc.graph, h.depth) : graph::storage_id(*rc.graph, h.hiz, mip - 1),
-                    .dst = graph::storage_id(*rc.graph, h.hiz, mip),
+                gpu::HizParams params = {
+                    .src = first == 0 ? graph::sampled_id(*rc.graph, h.depth)
+                                      : graph::storage_id(*rc.graph, h.hiz, first - 1),
+                    .from_depth = first == 0 ? 1u : 0u,
                     .src_size = {src_w, src_h},
-                    .dst_size = {dst_w, dst_h},
-                    .from_depth = mip == 0 ? 1u : 0u,
+                    .count = std::min(h.mips - first, TAU_HIZ_PASS_MIPS),
                 };
+                for (u32_t i = 0; i < params.count; i++)
+                {
+                    src_w = std::max((src_w + 1) / 2, 1u);
+                    src_h = std::max((src_h + 1) / 2, 1u);
+                    params.dst[i] = graph::storage_id(*rc.graph, h.hiz, first + i);
+                    params.dst_size[i] = {src_w, src_h};
+                }
                 pipelines::push(rc.cmd, {upload_frame_data(&params, sizeof(params)), 0, 0, 0});
-                vkCmdDispatch(rc.cmd, (dst_w + 7) / 8, (dst_h + 7) / 8, 1);
-                if (mip + 1 < h.mips)
+                vkCmdDispatch(rc.cmd, (params.dst_size[0].x + 15) / 16, (params.dst_size[0].y + 15) / 16, 1);
+                if (first + TAU_HIZ_PASS_MIPS < h.mips)
                 {
                     const VkMemoryBarrier2 barrier = {
                         .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER_2,
@@ -199,8 +203,6 @@ namespace tau::renderer::geometry_cull
                     };
                     vkCmdPipelineBarrier2(rc.cmd, &dep);
                 }
-                src_w = dst_w;
-                src_h = dst_h;
             }
         }
 
@@ -327,6 +329,7 @@ namespace tau::renderer::geometry_cull
             };
             VmaAllocationInfo out;
             VK_CHECK(vmaCreateBuffer(ctx.allocator, &info, &alloc, &r.buffer, &r.allocation, &out));
+            device::name_allocation(r.allocation, "readback: culling stats");
             r.mapped = static_cast<const u32_t*>(out.pMappedData);
         }
     }
@@ -343,7 +346,8 @@ namespace tau::renderer::geometry_cull
         g_instances = g_clusters = g_occluded = g_args = g_hiz = {};
     }
 
-    bool begin(graph::graph_t& g, const render_scene_t& scene, u32_t view_hash, VkExtent2D extent, view_t& out)
+    bool begin(graph::graph_t& g, const render_scene_t& scene, u32_t view_hash, VkExtent2D extent, bool cut,
+               view_t& out)
     {
         if (view_hash == "PrimaryView"_h) { collect(g.frame_slot); }
 
@@ -384,7 +388,7 @@ namespace tau::renderer::geometry_cull
         {
             vs.hiz_valid = false;
         }
-        if (!same_scene || vs.lod_slots != slots) { vs.lods_valid = false; }
+        if (!same_scene || cut || vs.lod_slots != slots) { vs.lods_valid = false; }
         vs.scene = &scene;
         vs.loads = scene.loads;
         vs.hiz_extent = hiz_extent;

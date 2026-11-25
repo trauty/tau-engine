@@ -284,15 +284,16 @@ namespace tau::gpu
         uint2 _pad;
     };
 
-    // one Hi-Z level from the one above it (or the depth)
+    // up to TAU_HIZ_PASS_MIPS Hi-Z levels from the one above them (or the depth), one dispatch
     struct HizParams
     {
         uint src; // from_depth: the depth's sampled id, else a storage id
-        uint dst; // storage id
-        uint2 src_size;
-        uint2 dst_size;
         uint from_depth;
+        uint2 src_size;
+        uint count; // levels written
         uint _pad;
+        uint dst[6]; // storage ids, TAU_HIZ_PASS_MIPS
+        uint2 dst_size[6];
     };
 
     // vis_prepass.slang's parameters; PushConstants.custom_data = bucket | phase << 8
@@ -403,7 +404,7 @@ namespace tau::gpu
     X(CullRecord, 48)                                                                                                  \
     X(CullBucket, 8)                                                                                                   \
     X(CullParams, 368)                                                                                                 \
-    X(HizParams, 32)                                                                                                   \
+    X(HizParams, 96)                                                                                                   \
     X(VisParams, 32)                                                                                                   \
     X(VisViewParams, 24)                                                                                               \
     X(VisResolveParams, 96)                                                                                            \

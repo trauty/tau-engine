@@ -419,7 +419,7 @@ namespace tau::renderer::visbuffer
         if (!scene || !t.scene_depth.valid()) { return false; }
         const VkExtent2D extent = graph::extent(g, t.scene_depth);
         geometry_cull::view_t c;
-        if (!geometry_cull::begin(g, *scene, view_hash, extent, c)) { return false; }
+        if (!geometry_cull::begin(g, *scene, view_hash, extent, t.prev.cut, c)) { return false; }
 
         VkClearValue none = {};
         none.color.uint32[0] = TAU_VIS_NONE;
@@ -433,7 +433,6 @@ namespace tau::renderer::visbuffer
         geometry_cull::build_hiz(g, c, t.scene_depth);
         geometry_cull::cull(g, c, 1);
         add_prepass(g, t, c, 1);
-        geometry_cull::build_hiz(g, c, t.scene_depth);
         geometry_cull::finish(g, c);
         const decals::view_t dv = decals::build(g, *scene, view_hash);
         add_resolve(g, t, c, dv, extent);

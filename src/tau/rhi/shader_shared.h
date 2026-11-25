@@ -137,6 +137,7 @@
 // the visibility buffer's clear value
 #define TAU_VIS_NONE 0xFFFFFFFFu
 #define TAU_HIZ_MAX_MIPS 16u
+#define TAU_HIZ_PASS_MIPS 5u // levels per Hi-Z dispatch: a 16x16 tile down to 1x1 in groupshared
 
 // TLAS instance masks
 #define TAU_RAY_MASK_OPAQUE 0x01u
