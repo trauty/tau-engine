@@ -34,6 +34,12 @@ namespace tau::renderer
     {
         // the diffuse ambient until GI: sky radiance x this
         f32 ambient_scale = 0.3f;
+        // debug: off drops the sun's light (the sky stays)
+        bool sun = true;
+        // debug: off leaves only the sun, sky and emission
+        bool local_lights = true;
+        // debug: every light slot at every pixel instead of the light grid's lists (checks the grid)
+        bool brute_force_lights = false;
     };
 
     struct geometry_settings_t

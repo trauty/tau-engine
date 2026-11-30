@@ -1,8 +1,9 @@
-// light evaluation: BRDF, the sun and its visibility; raw radiance, the callers apply the exposure
+// light evaluation: BRDF, the sun, the local lights and their visibility; raw radiance, the callers apply the exposure
 module tau_lighting;
 
 import tau_globals;
 import tau_trace;
+import tau_world_grid;
 
 #include "tau/rhi/shader_shared.h"
 
@@ -37,9 +38,7 @@ public float3 eval_diffuse_cos(float3 n, float3 l, float3 albedo) { return albed
 
 // roughness < 0: Lambert only
 public float3 eval_any_brdf_cos(float3 n, float3 v, float3 l, float3 albedo, float roughness, float metallic)
-{
-    return roughness < 0.0f ? eval_diffuse_cos(n, l, albedo) : eval_brdf_cos(n, v, l, albedo, roughness, metallic);
-}
+{ return roughness < 0.0f ? eval_diffuse_cos(n, l, albedo) : eval_brdf_cos(n, v, l, albedo, roughness, metallic); }
 
 // off the surface along the geometric normal, scaled with the position's magnitude
 public float3 offset_ray_origin(float3 p, float3 ng)
@@ -65,4 +64,86 @@ public float3 eval_sun(float3 pos, float3 ng, float3 n, float3 v, float3 albedo,
     if (all(brdf <= 0.0f)) { return 0.0f; }
     const float vis = sun_visibility(pos, ng);
     return vis > 0.0f ? brdf * globals.sun_illuminance.rgb * vis : 0.0f;
+}
+
+uint light_grid_cell(LightRefs r, float3 pos)
+{ return world_grid_cell(pos, r.center, TAU_LIGHT_GRID_BASE_CELL, TAU_LIGHT_GRID_CELL_WORDS); }
+
+// the lights the grid lists at pos (debug view)
+public uint light_grid_listed(LightRefs r, float3 pos)
+{ return r.count == 0u ? 0u : world_grid_count((uint*)r.grid, light_grid_cell(r, pos)); }
+
+// unshadowed radiance arriving from one point/spot light, l and dist returned for the shadow ray
+public float3 local_light_incident(Light light, float3 pos, out float3 l, out float dist)
+{
+    float3 to = light.position - pos;
+    float d2 = dot(to, to);
+    dist = sqrt(d2);
+    l = to / max(dist, 1e-4);
+    if (dist >= light.range) { return 0.0; }
+    float r4 = (d2 * d2) / (light.range * light.range * light.range * light.range);
+    float window = saturate(1.0 - r4);
+    float atten = window * window / max(d2, 0.01);
+    if ((light.flags & TAU_LIGHT_SPOT) != 0)
+    {
+        float s = saturate(dot(-l, light.direction) * light.spot_scale + light.spot_offset);
+        atten *= s * s;
+    }
+    return light.color * atten;
+}
+
+// one point/spot light's unshadowed BRDF x cos x incident radiance, 0 below the geometric surface
+float3 point_light_shade(Light light, float3 pos, float3 ng, float3 n, float3 v, float3 albedo, float roughness,
+                         float metallic, out float3 l, out float dist)
+{
+    float3 li = local_light_incident(light, pos, l, dist);
+    if (all(li <= 0.0) || dot(ng, l) <= 0.0) { return 0.0; }
+    return eval_any_brdf_cos(n, v, l, albedo, roughness, metallic) * li;
+}
+
+// one ray to the light's centre; origin: offset_ray_origin
+float local_light_visibility(float3 origin, float3 l, float dist)
+{ return trace_visible(origin, l, max(dist - 0.01f, 0.0f), TAU_RAY_MASK_SHADOW) ? 1.0f : 0.0f; }
+
+// every point/spot light the grid lists at pos, each with a shadow ray, NO_SHADOW ones as
+// they are. shadow_fade < 1 (a light gaining or losing its shadow) leaves that share untested: it is scaled by the
+// tested lights' contribution-weighted visibility
+public float3 eval_local_lights(LightRefs r, float3 pos, float3 ng, float3 n, float3 v, float3 albedo, float roughness,
+                                float metallic)
+{
+    if (r.count == 0u) { return 0.0f; }
+    Light* lights = (Light*)r.lights;
+    uint* grid = (uint*)r.grid;
+    const bool brute = (r.flags & TAU_LIGHT_REFS_BRUTE_FORCE) != 0u;
+    const uint cell = brute ? ~0u : light_grid_cell(r, pos);
+    // the cell lists its area lights last
+    const uint listed = brute ? r.count : world_grid_count(grid, cell);
+    const uint count = brute ? listed : listed - min(world_grid_extra(grid, cell), listed);
+    const float3 origin = offset_ray_origin(pos, ng);
+
+    float3 sum = 0.0, rest = 0.0;
+    float vis_lum = 0.0, all_lum = 0.0;
+    for (uint k = 0; k < count; ++k)
+    {
+        const Light light = lights[brute ? k : world_grid_id(grid, cell, k)];
+        if (brute && (light.flags & (TAU_LIGHT_RECT | TAU_LIGHT_TUBE)) != 0u) { continue; }
+        float3 l;
+        float dist;
+        float3 c = point_light_shade(light, pos, ng, n, v, albedo, roughness, metallic, l, dist);
+        if (all(c <= 0.0)) { continue; }
+        if ((light.flags & TAU_LIGHT_NO_SHADOW) != 0)
+        {
+            sum += c;
+            continue;
+        }
+        float fd = light.shadow_fade;
+        float lum = dot(c, float3(0.2126, 0.7152, 0.0722)) * fd;
+        float vis = fd > 0.0 ? local_light_visibility(origin, l, dist) : 1.0;
+        rest += c * (1.0 - fd);
+        all_lum += lum;
+        vis_lum += lum * vis;
+        sum += c * (vis * fd);
+    }
+    const float ratio = all_lum > 0.0 ? vis_lum / all_lum : 1.0;
+    return sum + rest * ratio;
 }

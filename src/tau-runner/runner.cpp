@@ -15,6 +15,7 @@
 #include "tau/render/frame.h"
 #include "tau/render/geometry.h"
 #include "tau/render/geometry_cull.h"
+#include "tau/render/light_grid.h"
 #include "tau/render/ray_view.h"
 #include "tau/render/scene.h"
 #include "tau/rhi/context.h"
@@ -459,6 +460,12 @@ namespace tau::runner
             else
             {
                 std::printf("culling: no stats\n");
+            }
+            const renderer::light_grid::stats_t lights = renderer::light_grid::stats();
+            if (lights.valid)
+            {
+                std::printf("light grid: %u slots, most in a cell %u, %u cells over %u\n", lights.slots,
+                            lights.most_in_cell, lights.overflow_cells, TAU_LIGHT_GRID_MAX_PER_CELL);
             }
 
             const u32_t late = renderer::pipelines::late_count();

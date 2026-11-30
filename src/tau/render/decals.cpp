@@ -30,8 +30,8 @@ namespace tau::renderer::decals
         constexpr const char* GRID_PATH = "engine://assets/shaders/decal_grid.slang";
         // the grid names decals by u16
         constexpr u32_t MAX_DECALS = 0xFFFF;
-        constexpr u64_t GRID_BYTES = u64_t(TAU_DECAL_GRID_CASCADES) * TAU_DECAL_GRID_DIM * TAU_DECAL_GRID_DIM *
-                                     TAU_DECAL_GRID_DIM * TAU_DECAL_GRID_CELL_WORDS * 4;
+        constexpr u64_t GRID_BYTES = u64_t(TAU_WORLD_GRID_CASCADES) * TAU_WORLD_GRID_DIM * TAU_WORLD_GRID_DIM *
+                                     TAU_WORLD_GRID_DIM * TAU_DECAL_GRID_CELL_WORDS * 4;
 
         pipelines::pipeline_h g_grid;
 
@@ -57,8 +57,8 @@ namespace tau::renderer::decals
             const gpu::DecalRefs r = refs(*rc.graph, p.view);
             if (!pipelines::bind(rc.cmd, g_grid, frame::view_globals_offset(p.view_hash))) { return; }
             pipelines::push(rc.cmd, {upload_frame_data(&r, sizeof(r)), 0, 0, 0});
-            const u32_t blocks = TAU_DECAL_GRID_DIM / TAU_DECAL_GRID_GROUP;
-            vkCmdDispatch(rc.cmd, blocks, blocks, blocks * TAU_DECAL_GRID_CASCADES);
+            const u32_t blocks = TAU_WORLD_GRID_DIM / TAU_WORLD_GRID_GROUP;
+            vkCmdDispatch(rc.cmd, blocks, blocks, blocks * TAU_WORLD_GRID_CASCADES);
         }
 
         // the record of a decal with box `world`; false: nothing to paint with

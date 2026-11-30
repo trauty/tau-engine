@@ -5,42 +5,16 @@ module tau_decals;
 
 __exported import tau_material;
 import decal;
+import tau_world_grid;
 
 #include "tau/rhi/shader_shared.h"
 
-static const uint DIM = TAU_DECAL_GRID_DIM;
-
-// cascade c's corner (xyz) and cell size (w) around the camera
-public float4 decal_cascade(uint c, float3 camera)
-{
-    const float cell = TAU_DECAL_GRID_BASE_CELL * float(1u << c);
-    return float4(floor(camera / cell) * cell - cell * float(DIM / 2u), cell);
-}
-
-// the first word of the cell holding pos in the finest cascade that holds it, ~0 outside every cascade
 uint decal_grid_cell(float3 pos, float3 camera)
-{
-    for (uint c = 0u; c < TAU_DECAL_GRID_CASCADES; c++)
-    {
-        const float4 casc = decal_cascade(c, camera);
-        const float3 g = (pos - casc.xyz) / casc.w;
-        if (all(g >= 0.0f) && all(g < float(DIM)))
-        {
-            const uint3 i = min(uint3(g), DIM - 1u);
-            return (((c * DIM + i.z) * DIM + i.y) * DIM + i.x) * TAU_DECAL_GRID_CELL_WORDS;
-        }
-    }
-    return ~0u;
-}
+{ return world_grid_cell(pos, camera, TAU_DECAL_GRID_BASE_CELL, TAU_DECAL_GRID_CELL_WORDS); }
 
-uint decal_grid_count(DecalRefs r, uint cell) { return ((uint*)r.grid)[cell] & 0xFFFFu; }
+uint decal_grid_count(DecalRefs r, uint cell) { return world_grid_count((uint*)r.grid, cell); }
 
-uint decal_grid_id(DecalRefs r, uint cell, uint k)
-{
-    const uint slot = k + 1u;
-    const uint word = ((uint*)r.grid)[cell + (slot >> 1u)];
-    return (slot & 1u) != 0u ? (word >> 16u) : (word & 0xFFFFu);
-}
+uint decal_grid_id(DecalRefs r, uint cell, uint k) { return world_grid_id((uint*)r.grid, cell, k); }
 
 float3 to_decal(DecalRecord* d, float4 p)
 { return float3(dot(d.to_decal[0], p), dot(d.to_decal[1], p), dot(d.to_decal[2], p)); }

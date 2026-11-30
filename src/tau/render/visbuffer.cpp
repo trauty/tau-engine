@@ -4,6 +4,7 @@
 #include "tau/render/decals.h"
 #include "tau/render/geometry_cull.h"
 #include "tau/render/history.h"
+#include "tau/render/light_grid.h"
 #include "tau/render/scene.h"
 #include "tau/rhi/frame_upload.h"
 #include "tau/rhi/gpu_structs.h"
@@ -32,6 +33,7 @@ namespace tau::renderer::visbuffer
         pipelines::class_pipelines_h g_resolve_decals;
         pipelines::pipeline_h g_plain_decals;
         pipelines::pipeline_h g_decal_view;
+        pipelines::pipeline_h g_light_grid_view;
         pipelines::pipeline_h g_pick;
         pipelines::pipeline_h g_gbuffer_view;
 
@@ -74,6 +76,7 @@ namespace tau::renderer::visbuffer
             graph::image_h prev_depth;
             graph::image_h prev_normal;
             decals::view_t decals;
+            frame::targets_t::lights_t lights;
             bool history = false;
             graph::image_h color;
             u32_t view = 0;
@@ -235,8 +238,11 @@ namespace tau::renderer::visbuffer
                 .prev_normal = v.history ? graph::storage_id(g, v.prev_normal) : 0u,
                 .history_valid = v.history ? 1u : 0u,
                 .decals = decals::refs(g, v.decals),
+                .lights = light_grid::refs(g, v.lights),
             };
-            const pipelines::pipeline_h pipeline = v.view == TAU_DEBUG_VIEW_VIS_DECALS ? g_decal_view : g_gbuffer_view;
+            const pipelines::pipeline_h pipeline = v.view == TAU_DEBUG_VIEW_VIS_DECALS   ? g_decal_view
+                                                   : v.view == TAU_DEBUG_VIEW_LIGHT_GRID ? g_light_grid_view
+                                                                                         : g_gbuffer_view;
             if (!pipelines::bind(rc.cmd, pipeline, frame::view_globals_offset(v.view_hash))) { return; }
             pipelines::push(rc.cmd, {upload_frame_data(&p, sizeof(p)), 0, 0, 0});
             const VkExtent2D extent = graph::extent(g, v.color);
@@ -363,6 +369,7 @@ namespace tau::renderer::visbuffer
         g_plain_decals = pipelines::find(RESOLVE_PATH, "cs_vis_resolve_plain_decals");
         g_resolve_decals = pipelines::find_classes(RESOLVE_PATH, "cs_vis_resolve_decals");
         g_decal_view = pipelines::find(VIEW_PATH, "cs_vis_decal_view");
+        g_light_grid_view = pipelines::find(VIEW_PATH, "cs_vis_light_grid_view");
         geometry_cull::init();
     }
 
@@ -381,6 +388,7 @@ namespace tau::renderer::visbuffer
         g_plain_decals = {};
         g_resolve_decals = {};
         g_decal_view = {};
+        g_light_grid_view = {};
     }
 
     bool is_vis_view(frame::debug_view_e view)
@@ -409,7 +417,8 @@ namespace tau::renderer::visbuffer
         case frame::debug_view_e::GBUFFER_EMISSION:
         case frame::debug_view_e::GBUFFER_MOTION:
         case frame::debug_view_e::HISTORY_CHECK:
-        case frame::debug_view_e::VIS_DECALS: return true;
+        case frame::debug_view_e::VIS_DECALS:
+        case frame::debug_view_e::LIGHT_GRID: return true;
         default: return false;
         }
     }
@@ -457,6 +466,7 @@ namespace tau::renderer::visbuffer
             data.prev_normal = t.prev.normal;
             data.history = t.prev.valid && view == frame::debug_view_e::HISTORY_CHECK;
             data.decals = dv;
+            data.lights = t.lights;
             data.color = t.scene_color;
             data.view = static_cast<u32_t>(view);
             data.view_hash = view_hash;
@@ -465,6 +475,7 @@ namespace tau::renderer::visbuffer
             use_gbuffer(g, pass, t.gbuffer, graph::access_e::STORAGE_READ);
             graph::use(g, pass, t.scene_depth, graph::access_e::SAMPLED);
             decals::use(g, pass, dv);
+            if (view == frame::debug_view_e::LIGHT_GRID) { light_grid::use(g, pass, t.lights); }
             if (data.history)
             {
                 graph::use(g, pass, t.prev.depth, graph::access_e::SAMPLED);

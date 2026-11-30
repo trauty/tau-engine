@@ -40,7 +40,8 @@
     X(GBUFFER_EMISSION, 20, "G-buffer emission", "gb_emission")                                                        \
     X(GBUFFER_MOTION, 21, "G-buffer motion", "gb_motion")                                                              \
     X(HISTORY_CHECK, 22, "History check", "history_check")                                                             \
-    X(VIS_DECALS, 23, "Vis decals", "vis_decals")
+    X(VIS_DECALS, 23, "Vis decals", "vis_decals")                                                                      \
+    X(LIGHT_GRID, 24, "Light grid", "light_grid")
 
 #define TAU_DEBUG_VIEW_RAY_DISTANCE 1u
 #define TAU_DEBUG_VIEW_RAY_NORMAL 2u
@@ -65,6 +66,7 @@
 #define TAU_DEBUG_VIEW_GBUFFER_MOTION 21u
 #define TAU_DEBUG_VIEW_HISTORY_CHECK 22u
 #define TAU_DEBUG_VIEW_VIS_DECALS 23u
+#define TAU_DEBUG_VIEW_LIGHT_GRID 24u
 
 // meshlets (mesh_format.h): a triangle is named meshlet << TAU_MESHLET_TRIANGLE_BITS | triangle
 #define TAU_MESHLET_MAX_VERTICES 64u
@@ -118,16 +120,29 @@
 #define TAU_VIS_TILES_HEADER 140u // [list][max_tiles] x | y << 16
 #define TAU_VIS_LISTS 34u         // 2 x (TAU_MATERIAL_CLASS_MAX classes + the classless list)
 
-// decals (tau_decals.slang): a camera-centred world grid, cascade c's cells TAU_DECAL_GRID_BASE_CELL x 2^c metres;
-// a cell is TAU_DECAL_GRID_CELL_WORDS u32 words of u16s: the count, then up to MAX_PER_CELL decal indices ascending
-#define TAU_DECAL_GRID_CASCADES 8u
-#define TAU_DECAL_GRID_DIM 16u
+// world grids (tau_world_grid.slang): camera-centred cascades of DIM^3 cells, cascade c's cells BASE_CELL x 2^c metres;
+// a cell is CELL_WORDS u32 words of u16s: the header (count | extra << 8), then up to MAX_PER_CELL ids ascending, the
+// first id in the header's high half
+#define TAU_WORLD_GRID_CASCADES 8u
+#define TAU_WORLD_GRID_DIM 16u
+#define TAU_WORLD_GRID_GROUP 4u    // cells per group axis in a build
+#define TAU_WORLD_GRID_CHUNK 4096u // items per groupshared bit pass of a build
+// decals (tau_decals.slang)
 #define TAU_DECAL_GRID_BASE_CELL 1.0f
 #define TAU_DECAL_GRID_CELL_WORDS 16u
 #define TAU_DECAL_GRID_MAX_PER_CELL 31u
-#define TAU_DECAL_GRID_GROUP 4u      // cells per group axis in the build
-#define TAU_DECAL_GRID_CHUNK 4096u   // decals per groupshared bit pass of the build
-#define TAU_DECAL_TOUCH_MARGIN 0.01f // box sizes: the classification's slack around a decal
+// point / spot lights (light_grid.slang); area lights (part 6.3) listed last, their count the header's extra
+#define TAU_LIGHT_GRID_BASE_CELL 2.0f
+#define TAU_LIGHT_GRID_CELL_WORDS 32u
+#define TAU_LIGHT_GRID_MAX_PER_CELL 63u
+#define TAU_LIGHT_GRID_MAX_SLOTS 65535u // u16 ids
+// LightGridParams.counters: cells that had more lights than they list, the most lights in a cell before the cut
+#define TAU_LIGHT_GRID_STAT_OVERFLOW 0u
+#define TAU_LIGHT_GRID_STAT_MAX 1u
+#define TAU_LIGHT_GRID_STAT_WORDS 4u
+// LightRefs.flags
+#define TAU_LIGHT_REFS_BRUTE_FORCE 1u // every slot, no grid (checks the grid)
+#define TAU_DECAL_TOUCH_MARGIN 0.01f  // box sizes: the classification's slack around a decal
 // Decal.flags: bits 0-1 the receive groups (static instances take STATIC, TAU_INSTANCE_DYNAMIC ones DYNAMIC)
 #define TAU_DECAL_RECEIVE_STATIC 1u
 #define TAU_DECAL_RECEIVE_DYNAMIC 2u

@@ -177,6 +177,25 @@ namespace tau::gpu
         float half_height; // rect: half the height; tube: its radius
     };
 
+    // the local lights and their grid (tau_lighting.slang), centred on the main view: every view reads the same cells
+    struct LightRefs
+    {
+        uint64_t lights; // Light per slot
+        uint64_t grid;   // TAU_LIGHT_GRID_* cells
+        float3 center;
+        uint count; // slots, 0: no local lights
+        uint flags; // TAU_LIGHT_REFS_*
+        uint _pad[3];
+    };
+
+    // light_grid.slang's cs_light_grid
+    struct LightGridParams
+    {
+        LightRefs lights;
+        uint64_t counters; // TAU_LIGHT_GRID_STAT_WORDS uint
+        uint64_t _pad;
+    };
+
     // a material asset's row (Part 4 extends it)
     struct MaterialRow
     {
@@ -366,6 +385,7 @@ namespace tau::gpu
         uint depth; // sampled id
         uint out_hdr;
         uint _pad[2];
+        LightRefs lights;
     };
 
     // vis_view.slang's cs_gbuffer_view; storage ids
@@ -384,6 +404,7 @@ namespace tau::gpu
         uint history_valid;
         uint _pad;
         DecalRefs decals; // TAU_DEBUG_VIEW_VIS_DECALS
+        LightRefs lights; // TAU_DEBUG_VIEW_LIGHT_GRID
     };
 
     // outline.slang's parameters
@@ -418,6 +439,8 @@ namespace tau::gpu
     X(Instance, 160)                                                                                                   \
     X(Light, 64)                                                                                                       \
     X(LightShape, 16)                                                                                                  \
+    X(LightRefs, 48)                                                                                                   \
+    X(LightGridParams, 64)                                                                                             \
     X(MaterialRow, 16)                                                                                                 \
     X(DecalRecord, 80)                                                                                                 \
     X(DecalRefs, 32)                                                                                                   \
@@ -431,8 +454,8 @@ namespace tau::gpu
     X(VisViewParams, 24)                                                                                               \
     X(VisResolveParams, 96)                                                                                            \
     X(VisPickParams, 24)                                                                                               \
-    X(GbufferViewParams, 80)                                                                                           \
-    X(DirectLightParams, 32)                                                                                           \
+    X(GbufferViewParams, 128)                                                                                          \
+    X(DirectLightParams, 80)                                                                                           \
     X(OutlineParams, 112)
 
 #ifdef __cplusplus

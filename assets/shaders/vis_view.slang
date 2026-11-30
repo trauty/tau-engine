@@ -2,6 +2,7 @@
 import tau_cull;
 import tau_gbuffer;
 import tau_decals;
+import tau_lighting;
 
 #include "tau/rhi/shader_shared.h"
 
@@ -53,7 +54,8 @@ void cs_vis_pick()
 {
     const VisPickParams p = getBufferAs<VisPickParams>(pc.object_buffer)[0];
     const uint id = getStorageImageUint(p.vis)[uint2(p.x, p.y)];
-    const uint slot = id == TAU_VIS_NONE ? 0xFFFFFFFFu : getBufferAs<uint2>(p.clusters)[id >> TAU_MESHLET_TRIANGLE_BITS].x;
+    const uint slot =
+        id == TAU_VIS_NONE ? 0xFFFFFFFFu : getBufferAs<uint2>(p.clusters)[id >> TAU_MESHLET_TRIANGLE_BITS].x;
     getStorageImageUint(p.result)[uint2(0, 0)] = slot;
 }
 
@@ -125,7 +127,9 @@ void cs_gbuffer_view(uint3 tid: SV_DispatchThreadID)
         break;
     }
     // uv offset x 50, 0.5 is still
-    case TAU_DEBUG_VIEW_GBUFFER_MOTION: c = float3(saturate(getStorageImage(p.motion)[tid.xy].xy * 50.0f + 0.5f), 0.5f); break;
+    case TAU_DEBUG_VIEW_GBUFFER_MOTION:
+        c = float3(saturate(getStorageImage(p.motion)[tid.xy].xy * 50.0f + 0.5f), 0.5f);
+        break;
     default:
     {
         const float4 n = getStorageImage(p.normal)[tid.xy];
@@ -173,9 +177,44 @@ void cs_vis_decal_view(uint3 tid: SV_DispatchThreadID, uint gi: SV_GroupIndex)
         const uint covering = decals_covering(p.decals, pos, globals.camera_pos.xyz);
         if (covering > 0u)
         {
-            const float3 heat[4] = {float3(0.1f, 0.8f, 0.2f), float3(0.9f, 0.85f, 0.1f), float3(1.0f, 0.5f, 0.05f),
-                                    float3(0.95f, 0.1f, 0.05f)};
+            const float3 heat[4] = { float3(0.1f, 0.8f, 0.2f), float3(0.9f, 0.85f, 0.1f), float3(1.0f, 0.5f, 0.05f),
+                                     float3(0.95f, 0.1f, 0.05f) };
             c = lerp(c, heat[min(covering, 4u) - 1u], 0.6f);
+        }
+    }
+    color[tid.xy] = float4(srgb_to_linear(c), 1.0f);
+}
+
+// the light grid (TAU_DEBUG_VIEW_LIGHT_GRID) over the dimmed gbuffer normal
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void cs_vis_light_grid_view(uint3 tid: SV_DispatchThreadID)
+{
+    const GbufferViewParams p = getBufferAs<GbufferViewParams>(pc.object_buffer)[0];
+    RWTexture2D<float4> color = getStorageImage(p.color);
+    uint2 size;
+    color.GetDimensions(size.x, size.y);
+    if (any(tid.xy >= size)) { return; }
+
+    const float d = getTexture(p.depth).Load(int3(tid.xy, 0)).r;
+    float3 c = 0.0f;
+    if (d > 0.0f)
+    {
+        const float2 uv = (float2(tid.xy) + 0.5f) * globals.inv_render_size;
+        const float4 w = mul(globals.inv_view_proj_rel, float4(uv * 2.0f - 1.0f, d, 1.0f));
+        const float3 pos = globals.camera_pos.xyz + w.xyz / w.w;
+        const float3 n = oct_decode(getStorageImage(p.normal)[tid.xy].xy) * 0.5f + 0.5f;
+        c = dot(n, float3(0.3f, 0.5f, 0.2f)) * 0.35f;
+        const uint listed = light_grid_listed(p.lights, pos);
+        if (listed >= TAU_LIGHT_GRID_MAX_PER_CELL) { c = lerp(c, float3(0.9f, 0.1f, 0.9f), 0.7f); }
+        else if (listed > 0u)
+        {
+            const float t = saturate(float(listed - 1u) / float(TAU_LIGHT_GRID_MAX_PER_CELL / 2u));
+            const float3 heat = t < 0.33f ? lerp(float3(0.1f, 0.25f, 0.9f), float3(0.1f, 0.8f, 0.2f), t / 0.33f)
+                                : t < 0.66f
+                                    ? lerp(float3(0.1f, 0.8f, 0.2f), float3(0.9f, 0.85f, 0.1f), (t - 0.33f) / 0.33f)
+                                    : lerp(float3(0.9f, 0.85f, 0.1f), float3(0.95f, 0.1f, 0.05f), (t - 0.66f) / 0.34f);
+            c = lerp(c, heat, 0.6f);
         }
     }
     color[tid.xy] = float4(srgb_to_linear(c), 1.0f);

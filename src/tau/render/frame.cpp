@@ -16,6 +16,7 @@
 #include "tau/render/exposure.h"
 #include "tau/render/geometry.h"
 #include "tau/render/history.h"
+#include "tau/render/light_grid.h"
 #include "tau/render/lighting.h"
 #include "tau/render/materials.h"
 #include "tau/render/outline.h"
@@ -393,6 +394,7 @@ namespace tau::renderer::frame
         ray_view::init();
         visbuffer::init();
         lighting::init();
+        light_grid::init();
         skinning::init();
 
         g_fallbacks.default_tex = assets::pin(assets::load<texture_t>("engine://assets/textures/default_white.png"));
@@ -412,6 +414,7 @@ namespace tau::renderer::frame
         ray_view::shutdown();
         visbuffer::shutdown();
         lighting::shutdown();
+        light_grid::shutdown();
         outline::shutdown();
         decals::shutdown();
         skinning::shutdown();
@@ -497,7 +500,7 @@ namespace tau::renderer::frame
             globals.ambient_scale = settings::get().lighting.ambient_scale;
             if (!rs) { return; }
             globals.sky_radiance = vec4(rs->environment.sky_radiance, 0.0f);
-            if (!rs->sun.valid) { return; }
+            if (!rs->sun.valid || !settings::get().lighting.sun) { return; }
             globals.sun_flags = TAU_SUN_VALID | (rs->sun.shadows ? TAU_SUN_SHADOWS : 0u);
             globals.sun_dir = vec4(rs->sun.direction, 0.0f);
             globals.sun_illuminance = vec4(rs->sun.color, 0.0f);
@@ -580,6 +583,8 @@ namespace tau::renderer::frame
             const debug_view_e debug_view = set_view ? *set_view : DEFAULT_DEBUG_VIEW;
             const bool shaded = debug_view == debug_view_e::OFF;
             if (!shaded) { clear_color(g, t); }
+            // around the main view (the post view until there are mutliple)
+            light_grid::build(g, t, rs, hv.position, in.post_view_hash);
             const bool drawn = visbuffer::build(g, t, rs, in.post_view_hash, debug_view);
             if (!drawn) { clear_depth(g, t); }
             size_t i = 0;

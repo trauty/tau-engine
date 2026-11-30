@@ -198,6 +198,7 @@ namespace tau::renderer
         void build(render_scene_t& scene, graph::graph_t& g);
         TAU_ENGINE_API graph::buffer_h instances(const render_scene_t& scene);
         TAU_ENGINE_API graph::buffer_h lights(const render_scene_t& scene);
+        TAU_ENGINE_API u32_t light_slots(const render_scene_t& scene);
         TAU_ENGINE_API graph::buffer_h cull_records(const render_scene_t& scene);
         // DecalRecord rows from the scene's decal_first, bounds beside them
         TAU_ENGINE_API graph::buffer_h decal_records(const render_scene_t& scene);

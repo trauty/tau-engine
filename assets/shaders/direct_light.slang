@@ -1,4 +1,4 @@
-// the lit HDR from the G-buffer: sun, emission and the ambient fallback until GI, pre-exposed
+// the lit HDR from the G-buffer: sun, point / spot lights, emission and the ambient fallback until GI, pre-exposed
 import tau_globals;
 import tau_gbuffer;
 import tau_lighting;
@@ -33,6 +33,7 @@ void cs_direct_light(uint3 tid: SV_DispatchThreadID)
     const float3 emission = getStorageImage(p.emissive)[tid.xy].rgb;
 
     float3 radiance = eval_sun(pos, ng, n, v, albedo, mat.x, mat.y);
+    radiance += eval_local_lights(p.lights, pos, ng, n, v, albedo, mat.x, mat.y);
     radiance += albedo * (1.0f - mat.y) * globals.sky_radiance.rgb * globals.ambient_scale;
     out_hdr[tid.xy] = float4(radiance * globals.exposure + emission, 1.0f);
 }

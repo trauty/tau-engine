@@ -398,6 +398,8 @@ namespace tau::renderer::scene
             out.range = l.range;
             out.direction = forward;
             out.shadow_tile = TAU_LIGHT_SHADOW_NONE;
+            // shadow rays apply fully; the atlas (part 6.5) fades a light's tiles in and out
+            out.shadow_fade = 1.0f;
             if (l.shadows == light_shadows_e::OFF) { out.flags |= TAU_LIGHT_NO_SHADOW; }
 
             f32 scale = l.intensity / (4.0f * PI);
@@ -731,6 +733,11 @@ namespace tau::renderer::scene
                     s.light_orphans.erase(it);
                 }
                 st.guid = guid;
+                if (st.slot == table::NO_SLOT && reg.get<light_t>(e).type != light_type_e::SUN)
+                {
+                    st.slot = table::alloc(s.lights, 1);
+                    st.built_hash = 0;
+                }
                 s.light_states[e] = st;
             }
             s.added_lights.clear();
@@ -977,8 +984,9 @@ namespace tau::renderer::scene
             // everything that is there now counts as added (a load, a hand over, the first sync)
             s.added_renderers.clear();
             for (const ecs::entity_t e : reg.view<mesh_renderer_t>()) { s.added_renderers.push_back(e); }
-            s.added_lights.clear();
-            for (const ecs::entity_t e : reg.view<light_t>()) { s.added_lights.push_back(e); }
+            // creation order (a view walks the newest first): the slots follow the scene's light order
+            const auto lights = reg.view<light_t>();
+            s.added_lights.assign(lights.rbegin(), lights.rend());
             s.rescan = false;
         }
 
@@ -1072,6 +1080,7 @@ namespace tau::renderer::scene
 
     graph::buffer_h instances(const render_scene_t& s) { return table::buffer(s.instances, 0); }
     graph::buffer_h lights(const render_scene_t& s) { return table::buffer(s.lights, 0); }
+    u32_t light_slots(const render_scene_t& s) { return s.lights.slots; }
     graph::buffer_h cull_records(const render_scene_t& s) { return table::buffer(s.instances, 2); }
     graph::buffer_h decal_records(const render_scene_t& s) { return table::buffer(s.decals, 0); }
     graph::buffer_h decal_bounds(const render_scene_t& s) { return table::buffer(s.decals, 1); }

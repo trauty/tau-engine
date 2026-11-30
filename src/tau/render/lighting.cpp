@@ -1,5 +1,6 @@
 #include "lighting.h"
 
+#include "tau/render/light_grid.h"
 #include "tau/rhi/frame_upload.h"
 #include "tau/rhi/gpu_structs.h"
 #include "tau/rhi/pipelines.h"
@@ -15,6 +16,7 @@ namespace tau::renderer::lighting
         struct direct_pass_t
         {
             frame::targets_t::gbuffer_t gbuffer;
+            frame::targets_t::lights_t lights;
             graph::image_h depth;
             graph::image_h out;
             u32_t view_hash = 0;
@@ -31,6 +33,7 @@ namespace tau::renderer::lighting
                 .emissive = graph::storage_id(g, d.gbuffer.emissive),
                 .depth = graph::sampled_id(g, d.depth),
                 .out_hdr = graph::storage_id(g, d.out),
+                .lights = light_grid::refs(g, d.lights),
             };
             if (!pipelines::bind(rc.cmd, g_direct, frame::view_globals_offset(d.view_hash))) { return; }
             pipelines::push(rc.cmd, {upload_frame_data(&p, sizeof(p)), 0, 0, 0});
@@ -46,8 +49,9 @@ namespace tau::renderer::lighting
     bool build(graph::graph_t& g, const frame::targets_t& t, u32_t view_hash)
     {
         if (!t.gbuffer.albedo.valid() || !t.scene_color.valid()) { return false; }
-        const direct_pass_t data = {t.gbuffer, t.scene_depth, t.scene_color, view_hash};
+        const direct_pass_t data = {t.gbuffer, t.lights, t.scene_depth, t.scene_color, view_hash};
         const graph::pass_h pass = graph::add_pass(g, "DirectLight", &record_direct, data);
+        light_grid::use(g, pass, t.lights);
         for (const graph::image_h h : {t.gbuffer.normal, t.gbuffer.material, t.gbuffer.emissive})
         {
             graph::use(g, pass, h, graph::access_e::STORAGE_READ);

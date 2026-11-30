@@ -21,11 +21,13 @@
 #include "tau/input.h"
 #include "tau/render/frame.h"
 #include "tau/render/geometry_cull.h"
+#include "tau/render/light_grid.h"
 #include "tau/rhi/context.h"
 #include "tau/systems/guid.h"
 #include "tau/systems/transform.h"
 
 #include <cstdio>
+#include <cstring>
 #include <filesystem>
 #include <string>
 
@@ -106,6 +108,13 @@ namespace tau::editor::panels
                               s.frozen ? "[frozen] " : "", s.instances[0], s.instances[1], s.clusters[0], s.clusters[1],
                               s.triangles[0] / 1e6, s.triangles[1] / 1e6, s.occluded_instances, s.occluded_clusters,
                               s.overflow > 0 ? "  OVERFLOW" : "");
+            }
+            const renderer::light_grid::stats_t l = renderer::light_grid::stats();
+            if (l.valid)
+            {
+                const std::size_t used = std::strlen(text);
+                std::snprintf(text + used, sizeof(text) - used, "\nlight slots %u  most in a cell %u%s", l.slots,
+                              l.most_in_cell, l.overflow_cells > 0 ? "  CELL OVERFLOW" : "");
             }
             ImDrawList* draw = ImGui::GetWindowDrawList();
             const ImVec2 pos = {at.x + 8.0f, at.y + 8.0f};

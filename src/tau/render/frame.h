@@ -139,6 +139,15 @@ namespace tau::renderer::frame
             graph::image_h emissive;
             graph::image_h motion;
         } gbuffer;
+        // the point/spot lights and their grid around the main view (light_grid.h), count 0: none
+        struct lights_t
+        {
+            graph::buffer_h records;
+            graph::buffer_h grid;
+            vec3 center;
+            u32_t count = 0;
+            u32_t flags = 0;
+        } lights;
         // invalid when headless
         graph::image_h swapchain;
         bool final_is_swapchain = false;
