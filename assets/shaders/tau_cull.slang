@@ -102,6 +102,36 @@ public uint select_lod(CullParams* p, MeshPart* part, float3 bmin, float3 bmax, 
     return clamp(last, lo, hi);
 }
 
+// a box can shadow the cascade's drawn rect
+public bool cascade_box_visible(SunCascade c, float3 bmin, float3 bmax)
+{
+    float2 lo = 1e30f;
+    float2 hi = -1e30f;
+    float zmin = 1e30f;
+    for (uint k = 0; k < 8; k++)
+    {
+        const float3 v = float3((k & 1u) != 0u ? bmax.x : bmin.x, (k & 2u) != 0u ? bmax.y : bmin.y,
+                                (k & 4u) != 0u ? bmax.z : bmin.z);
+        const float4 q = mul(c.view_proj, float4(v, 1.0f));
+        const float2 uv = q.xy * 0.5f + 0.5f;
+        lo = min(lo, uv);
+        hi = max(hi, uv);
+        zmin = min(zmin, q.z);
+    }
+    return !(hi.x < c.rect.x || hi.y < c.rect.y || lo.x > c.rect.z || lo.y > c.rect.w || zmin > 1.0f);
+}
+
+// the coarsest level whose error (mesh units) stays within allowed
+public uint lod_for_error(MeshPart* part, float allowed)
+{
+    uint level = 0u;
+    for (uint k = 1u; k < part.lod_count; k++)
+    {
+        if (part.lods[k].error <= allowed) { level = k; }
+    }
+    return level;
+}
+
 // the meshlet's triangles all face away from the camera; uniform scale only (mirrors included)
 public bool cone_culled(Meshlet m, float3x4 world, float3 center, float radius, float3 cam)
 {

@@ -89,6 +89,9 @@ namespace tau::runner
             {"depth",    4, VK_FORMAT_D32_SFLOAT             },
         };
         bool gbuffer_written = false;
+        // beside the G-buffer: the sun cascades' depth atlas, when drawn
+        renderer::readback_ticket_t sun_atlas_ticket = renderer::READBACK_NONE;
+        VkExtent2D sun_atlas_extent = {};
 
         // --gbuffer-from: the files' texels back to back, image by image (16-byte aligned)
         struct gbuffer_source_t
@@ -212,7 +215,10 @@ namespace tau::runner
         }
 
         struct gbuffer_images_t
-        { renderer::graph::image_h images[6]; };
+        {
+            renderer::graph::image_h images[6];
+            renderer::graph::image_h sun_atlas;
+        };
 
         void record_gbuffer(const renderer::graph::record_ctx_t& rc, const void* data)
         {
@@ -227,6 +233,16 @@ namespace tau::runner
                     rc.cmd, renderer::graph::image(*rc.graph, gb.images[i]), VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
                     i == 5 ? VK_IMAGE_ASPECT_DEPTH_BIT : VK_IMAGE_ASPECT_COLOR_BIT, gbuffer_dumps[i].texel_size, rect);
             }
+            if (gb.sun_atlas.valid())
+            {
+                sun_atlas_ticket =
+                    renderer::record_readback(rc.cmd, renderer::graph::image(*rc.graph, gb.sun_atlas),
+                                              VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_ASPECT_DEPTH_BIT, 4,
+                                              {
+                                                  {0, 0},
+                                                  sun_atlas_extent
+                });
+            }
         }
 
         void build_gbuffer_pass(renderer::graph::graph_t& g, const renderer::frame::targets_t& t, ecs::registry_t&)
@@ -239,17 +255,27 @@ namespace tau::runner
             {
                 bytes += (u64_t(captured_extent.width) * captured_extent.height * d.texel_size + 15) & ~u64_t(15);
             }
+            if (t.sun.atlas.valid())
+            {
+                sun_atlas_extent = renderer::graph::extent(g, t.sun.atlas);
+                bytes += u64_t(sun_atlas_extent.width) * sun_atlas_extent.height * 4;
+            }
             // the other dumps of the frame beside it
             renderer::reserve_readback(bytes * 2);
             const gbuffer_images_t images = {
                 {t.gbuffer.albedo, t.gbuffer.normal, t.gbuffer.material, t.gbuffer.emissive, t.gbuffer.motion,
-                 t.scene_depth}
+                 t.scene_depth},
+                t.sun.atlas,
             };
             const renderer::graph::pass_h pass = renderer::graph::add_pass(g, "RunnerGBufferDump", &record_gbuffer,
                                                                            images, renderer::graph::PASS_SIDE_EFFECT);
             for (const renderer::graph::image_h h : images.images)
             {
                 renderer::graph::use(g, pass, h, renderer::graph::access_e::TRANSFER_SRC);
+            }
+            if (t.sun.atlas.valid())
+            {
+                renderer::graph::use(g, pass, t.sun.atlas, renderer::graph::access_e::TRANSFER_SRC);
             }
         }
 
@@ -375,9 +401,11 @@ namespace tau::runner
             return out;
         }
 
-        bool write_dump(const std::vector<u8_t>& texels, const std::string& path, u32_t texel_size, u32_t format)
+        bool write_dump(const std::vector<u8_t>& texels, const std::string& path, u32_t texel_size, u32_t format,
+                        VkExtent2D extent = {})
         {
-            const u32_t header[4] = {captured_extent.width, captured_extent.height, texel_size, format};
+            if (extent.width == 0) { extent = captured_extent; }
+            const u32_t header[4] = {extent.width, extent.height, texel_size, format};
             std::ofstream file(path, std::ios::binary | std::ios::trunc);
             file.write(reinterpret_cast<const char*>(header), sizeof(header));
             file.write(reinterpret_cast<const char*>(texels.data()), static_cast<std::streamsize>(texels.size()));
@@ -386,8 +414,7 @@ namespace tau::runner
                 TAU_LOG_ERROR("RUNNER", "Could not write {}", path);
                 return false;
             }
-            std::printf("runner: wrote %s (%ux%u, frame %u)\n", path.c_str(), captured_extent.width,
-                        captured_extent.height, frame);
+            std::printf("runner: wrote %s (%ux%u, frame %u)\n", path.c_str(), extent.width, extent.height, frame);
             return true;
         }
 
@@ -605,10 +632,18 @@ namespace tau::runner
                     {
                         if (!renderer::fetch_readback(gbuffer_dumps[i].ticket, images[i])) { return; }
                     }
+                    std::vector<u8_t> atlas;
+                    const bool has_atlas = sun_atlas_ticket != renderer::READBACK_NONE;
+                    if (has_atlas && !renderer::fetch_readback(sun_atlas_ticket, atlas)) { return; }
                     for (u32_t i = 0; i < 6; i++)
                     {
                         ok &= write_dump(images[i], opts.dump_gbuffer + "_" + gbuffer_dumps[i].name + ".bin",
                                          gbuffer_dumps[i].texel_size, gbuffer_dumps[i].format);
+                    }
+                    if (has_atlas)
+                    {
+                        ok &= write_dump(atlas, opts.dump_gbuffer + "_sun_atlas.bin", 4, VK_FORMAT_D32_SFLOAT,
+                                         sun_atlas_extent);
                     }
                     gbuffer_written = true;
                 }

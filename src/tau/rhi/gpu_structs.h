@@ -87,6 +87,13 @@ namespace tau::gpu
         float refl_rough_max;
         float refl_fade;
         uint _pad_lighting;
+
+        // the sun cascades (sun_shadows.slang); sun_flags & TAU_SUN_MAPS says whether they are used
+        uint64_t sun_cascades; // SunCascades
+        uint sun_atlas;        // sampled id, depth
+        uint sun_shadow_res;   // a cascade's side in texels, the atlas is twice that
+        float sun_contact_len; // metres along the sun, 0: no contact shadows
+        uint _pad_shadows[3];
     };
 
     struct OverlayItem
@@ -318,7 +325,9 @@ namespace tau::gpu
         float2 render_size;
         uint max_dispatch;    // compute groups per dimension
         uint max_mesh_groups; // mesh task groups per dimension
-        uint2 _pad;
+        // TAU_CULL_CASCADE: the cascade (GlobalData.sun_cascades) and the LOD error allowed in its texels
+        uint cascade;
+        float lod_texels;
     };
 
     // up to TAU_HIZ_PASS_MIPS Hi-Z levels from the one above them (or the depth), one dispatch
@@ -340,7 +349,7 @@ namespace tau::gpu
         uint64_t counters;
         uint64_t buckets;
         uint mesh_groups_x; // the indirect args' x split
-        uint _pad;
+        uint cascade;       // sun_shadows.slang: the cascade drawn
     };
 
     // vis_view.slang: a debug view of the visibility buffer
@@ -435,9 +444,59 @@ namespace tau::gpu
         uint2 _pad;
     };
 
+    // one sun cascade as fitted (sun_shadows.slang cs_sun_fit)
+    struct SunCascade
+    {
+        float4x4 view_proj; // world -> cascade clip: xy in [-1, 1] (its atlas quadrant), z in [0, 1] from the sun
+        float4 info;        // x texel size (m), y depth range (m), z the split's far distance
+        float4 rect;        // cascade uv (min, max) whose casters were drawn: lookups outside it read as outside
+        float4 cast_rect;   // the same rect in light space (lo.xy, hi.xy), for the escape test
+    };
+
+    // the fit's output and its state across frames, in a renderer-owned buffer
+    struct SunCascades
+    {
+        SunCascade cascades[4]; // TAU_SUN_CASCADES
+        // per cascade non-zero when it renders this frame: the conditional-rendering predicate of its quadrant's clear
+        uint renders[4];
+        float4 sun_dir; // as fitted; w 1 once fitted
+        float split_near;
+        float split_far;
+        uint update_mask; // the cascades rendered this frame
+        uint stale_mask;  // cascades whose casters changed since they last rendered
+    };
+
+    // sun_shadows.slang's cs_sun_fit
+    struct SunFitParams
+    {
+        float4x4 inv_view; // the main camera's
+        float4 bounds_min; // every instance's world box
+        float4 bounds_max;
+        float4 sun_dir; // towards the sun
+        float tan_x;    // the half angles' tangents
+        float tan_y;
+        float near_z; // reverse infinite projection: view depth = near_z / depth
+        float max_dist;
+        uint64_t range;    // the depth reduce's (min, max) depth bits
+        uint64_t cascades; // SunCascades
+        uint res;
+        uint frame;
+        uint flags;         // TAU_SUN_FIT_*
+        float split_lambda; // 0 uniform, 1 logarithmic
+    };
+
+    // sun_shadows.slang's cs_depth_reduce
+    struct DepthReduceParams
+    {
+        uint64_t out; // uint2 (min, max) depth bits, (~0, 0) before
+        uint2 size;
+        uint depth; // sampled id
+        uint _pad;
+    };
+
 #define TAU_GPU_STRUCT_SIZES(X)                                                                                        \
     X(PushConstants, 24)                                                                                               \
-    X(GlobalData, 592)                                                                                                 \
+    X(GlobalData, 624)                                                                                                 \
     X(OverlayItem, 112)                                                                                                \
     X(OverlayLine, 48)                                                                                                 \
     X(MeshLod, 16)                                                                                                     \
@@ -464,7 +523,11 @@ namespace tau::gpu
     X(VisPickParams, 24)                                                                                               \
     X(GbufferViewParams, 128)                                                                                          \
     X(DirectLightParams, 80)                                                                                           \
-    X(OutlineParams, 112)
+    X(OutlineParams, 112)                                                                                              \
+    X(SunCascade, 112)                                                                                                 \
+    X(SunCascades, 496)                                                                                                \
+    X(SunFitParams, 160)                                                                                               \
+    X(DepthReduceParams, 24)
 
 #ifdef __cplusplus
     #define TAU_GPU_SIZE_CHECK(T, n)                                                                                   \

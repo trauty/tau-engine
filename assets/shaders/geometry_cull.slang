@@ -65,6 +65,23 @@ void cs_cull_instances(uint3 tid: SV_DispatchThreadID, uint3 gid: SV_GroupID, ui
     MeshPart* part = (MeshPart*)globals.mesh_parts + inst.part;
     uint* lods = (uint*)p.lods;
 
+    if ((p.flags & TAU_CULL_CASCADE) != 0u)
+    {
+        // casters that can shadow the cascade's rect, at least 2 texels wide (the filter averages smaller ones away)
+        SunCascades* sun = (SunCascades*)globals.sun_cascades;
+        if ((inst.flags & TAU_INSTANCE_NO_SHADOW) != 0u || ((sun.update_mask >> p.cascade) & 1u) == 0u) { return; }
+        const SunCascade c = sun.cascades[p.cascade];
+        const float texel = c.info.x;
+        const float3 e = rec.aabb_max - rec.aabb_min;
+        if (max(e.x, max(e.y, e.z)) < 2.0f * texel || !cascade_box_visible(c, rec.aabb_min, rec.aabb_max)) { return; }
+        const uint level = p.forced_lod >= 0       ? min(uint(p.forced_lod), max(part.lod_count, 1u) - 1u)
+                           : p.lod_texels > 0.0f ? lod_for_error(part, p.lod_texels * texel / max(rec.scale, 1e-6f))
+                                                 : 0u;
+        add_stat(p, TAU_CC_STAT_INSTANCES, 1u);
+        emit_batches(p, i, level, part.lods[level].meshlet_count);
+        return;
+    }
+
     uint lod;
     if (p.phase == 0u)
     {
@@ -163,6 +180,10 @@ void cs_cull_clusters(uint3 gid: SV_GroupID, uint lane: SV_GroupIndex)
             const float3 c = xform_point(inst.world, m.center);
             const float r = m.radius * rec.scale;
             if ((p.flags & TAU_CULL_FRUSTUM) != 0u) { visible = sphere_in_frustum(p, c, r); }
+            if ((p.flags & TAU_CULL_CASCADE) != 0u)
+            {
+                visible = cascade_box_visible(((SunCascades*)globals.sun_cascades).cascades[p.cascade], c - r, c + r);
+            }
             const bool single_sided = rec.bucket / TAU_CULL_KINDS != TAU_CULL_TWO_SIDED_MODE;
             if (visible && (p.flags & TAU_CULL_CONES) != 0u && single_sided && (rec.flags & TAU_CULL_NON_UNIFORM) == 0u)
             {

@@ -219,13 +219,12 @@ namespace tau::reflection
 
         using shadows_t = renderer::shadow_settings_t;
         structure<shadows_t>(ctx, "Shadows")
+            .field<&shadows_t::sun_maps>("Sun Cascades")
+            .field<&shadows_t::sun_resolution>("Sun Resolution")
             .field<&shadows_t::distance_scale>("Distance Scale")
             .field<&shadows_t::split_lambda>("Split Lambda")
-            .field<&shadows_t::normal_bias>("Normal Bias")
-            .field<&shadows_t::depth_bias>("Depth Bias")
-            .field<&shadows_t::punctual_normal_bias>("Punctual Normal Bias")
-            .field<&shadows_t::punctual_depth_bias>("Punctual Depth Bias")
-            .field<&shadows_t::punctual_tile_budget>("Punctual Tile Budget");
+            .field<&shadows_t::lod_error_texels>("LOD Error (texels)")
+            .field<&shadows_t::contact_length>("Contact Length");
 
         using geometry_t = renderer::geometry_settings_t;
         structure<geometry_t>(ctx, "Geometry")

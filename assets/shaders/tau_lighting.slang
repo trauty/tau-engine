@@ -3,6 +3,7 @@ module tau_lighting;
 
 import tau_globals;
 import tau_ltc;
+import tau_shadow;
 import tau_trace;
 import tau_world_grid;
 
@@ -48,10 +49,15 @@ public float3 offset_ray_origin(float3 p, float3 ng)
     return p + ng * (2e-3f + scale);
 }
 
-// one ray towards the sun
+// the cascades' filter, else (or outside them) one ray towards the sun
 public float sun_visibility(float3 pos, float3 ng)
 {
     if ((globals.sun_flags & TAU_SUN_SHADOWS) == 0u) { return 1.0f; }
+    if ((globals.sun_flags & TAU_SUN_MAPS) != 0u)
+    {
+        float vis;
+        if (sun_shadow_pcf(pos, ng, 0.0f, vis)) { return vis; }
+    }
     return trace_visible(offset_ray_origin(pos, ng), globals.sun_dir.xyz, 1e5f, TAU_RAY_MASK_SHADOW) ? 1.0f : 0.0f;
 }
 

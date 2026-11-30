@@ -754,7 +754,7 @@ namespace tau::renderer::scene
             {
                 env = envs.get<environment_t>(*envs.begin());
             }
-            s.environment = {env.sky_color * env.sky_intensity};
+            s.environment = {env.sky_color * env.sky_intensity, env.shadow_distance};
 
             // a handful: compared every frame
             s.sun = {};
@@ -904,6 +904,7 @@ namespace tau::renderer::scene
         void derive_tlas_rows(render_scene_t& s)
         {
             ZoneScoped;
+            bool any_cull = false;
             bool blas_complete = false;
             bool material_complete = false;
             s.derive_ids.clear();
@@ -926,6 +927,8 @@ namespace tau::renderer::scene
                     count_cull(s, *cull_at, -1);
                     count_cull(s, cull, 1);
                     *cull_at = cull;
+                    any_cull = true;
+                    s.casters_version++;
                 }
                 auto* const at = static_cast<VkAccelerationStructureInstanceKHR*>(table::row(t, 1, slot));
                 const VkAccelerationStructureInstanceKHR next = tlas_row(inst, slot);
@@ -943,7 +946,25 @@ namespace tau::renderer::scene
                     s.tlas.structure_changed = true;
                 }
                 *at = next;
+                s.casters_version++;
                 return true;
+            };
+            // the boxes union again once one changed
+            const auto rebound = [&]()
+            {
+                if (!any_cull) { return; }
+                s.bounds_min = {1e30f, 1e30f, 1e30f};
+                s.bounds_max = {-1e30f, -1e30f, -1e30f};
+                for (u32_t slot = 0; slot < t.slots; slot++)
+                {
+                    const auto& r = *static_cast<const gpu::CullRecord*>(table::row(t, 2, slot));
+                    if (r.bucket == TAU_CULL_BUCKET_NONE) { continue; }
+                    for (int k = 0; k < 3; k++)
+                    {
+                        s.bounds_min[k] = std::min(s.bounds_min[k], r.aabb_min[k]);
+                        s.bounds_max[k] = std::max(s.bounds_max[k], r.aabb_max[k]);
+                    }
+                }
             };
 
             if (!blas_complete || !material_complete)
@@ -952,6 +973,7 @@ namespace tau::renderer::scene
                 {
                     if (derive(slot)) { table::mark_dirty(t, slot); }
                 }
+                rebound();
                 return;
             }
 
@@ -968,6 +990,7 @@ namespace tau::renderer::scene
                     if (derive(slot)) { table::mark_dirty(t, slot); }
                 }
             }
+            rebound();
         }
     } // namespace
 
@@ -1075,7 +1098,11 @@ namespace tau::renderer::scene
     {
         derive_tlas_rows(s);
         // a refit BLAS keeps its address: the rows stay, the TLAS still updates
-        if (geometry::refits_this_frame() > 0) { s.tlas.moved = true; }
+        if (geometry::refits_this_frame() > 0)
+        {
+            s.tlas.moved = true;
+            s.casters_version++;
+        }
         const u32_t slots = s.instances.slots;
         table::build(s.instances, g);
         table::build(s.lights, g);

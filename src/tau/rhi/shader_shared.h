@@ -41,7 +41,8 @@
     X(GBUFFER_MOTION, 21, "G-buffer motion", "gb_motion")                                                              \
     X(HISTORY_CHECK, 22, "History check", "history_check")                                                             \
     X(VIS_DECALS, 23, "Vis decals", "vis_decals")                                                                      \
-    X(LIGHT_GRID, 24, "Light grid", "light_grid")
+    X(LIGHT_GRID, 24, "Light grid", "light_grid")                                                                      \
+    X(SHADOW_CASCADES, 25, "Shadow cascades", "shadow_cascades")
 
 #define TAU_DEBUG_VIEW_RAY_DISTANCE 1u
 #define TAU_DEBUG_VIEW_RAY_NORMAL 2u
@@ -67,6 +68,7 @@
 #define TAU_DEBUG_VIEW_HISTORY_CHECK 22u
 #define TAU_DEBUG_VIEW_VIS_DECALS 23u
 #define TAU_DEBUG_VIEW_LIGHT_GRID 24u
+#define TAU_DEBUG_VIEW_SHADOW_CASCADES 25u
 
 // meshlets (mesh_format.h): a triangle is named meshlet << TAU_MESHLET_TRIANGLE_BITS | triangle
 #define TAU_MESHLET_MAX_VERTICES 64u
@@ -86,6 +88,7 @@
 #define TAU_CULL_OCCLUSION 2u // the Hi-Z holds something to test against
 #define TAU_CULL_CONES 4u
 #define TAU_CULL_LOD_HISTORY 8u // the per-slot levels hold last frame's
+#define TAU_CULL_CASCADE 16u    // a sun cascade's casters: its rect and texel size from the cascade buffer, one phase
 // a cluster batch: up to this many meshlets of one instance, a workgroup each
 #define TAU_CULL_BATCH 64u
 // a visible cluster: uint2(instance, meshlet | lod << 27 | phase << 30); the meshlet indexes the part's meshlet array
@@ -168,6 +171,16 @@
 // GlobalData.sun_flags
 #define TAU_SUN_VALID 1u
 #define TAU_SUN_SHADOWS 2u
+#define TAU_SUN_MAPS 4u // the cascades (else one ray); a ray outside them
+
+// sun cascades (sun_shadows.slang): orthographic, in the 2x2 quadrants of one depth atlas, depth 0 towards the sun
+#define TAU_SUN_CASCADES 4u
+#define TAU_SUN_SPLIT_NEAR 0.05f
+// filter radius cap in cascade texels: the caster margin and the escape test keep it inside the drawn rect
+#define TAU_SUN_SHADOW_MAX_RADIUS 16.0f
+// SunFitParams.flags
+#define TAU_SUN_FIT_RESET 1u           // the atlas and the fit state hold nothing: every cascade renders
+#define TAU_SUN_FIT_CASTERS_CHANGED 2u // a caster moved, came or went: no cascade is skipped as unchanged
 
 // Instance.flags
 #define TAU_INSTANCE_MOVING 1u   // moved, added or re-materialed lately: no history on it (two frames)

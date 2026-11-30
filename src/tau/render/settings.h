@@ -16,18 +16,18 @@ namespace tau::renderer
 
     struct shadow_settings_t
     {
+        // the sun's cascades; off: one ray towards the sun
+        bool sun_maps = true;
+        // a cascade's side in texels (the atlas is twice that)
+        u32_t sun_resolution = 2048;
         // multiplies the scene's base shadow distance
         f32 distance_scale = 1.0f;
         // 0 uniform, 1 logarithmic cascade splits
-        f32 split_lambda = 0.75f;
-        // in shadow texels
-        f32 normal_bias = 2.0f;
-        // light space ndc depth, the raster slope bias covers the rest
-        f32 depth_bias = 0.0f;
-        f32 punctual_normal_bias = 1.5f;
-        f32 punctual_depth_bias = 0.0015f;
-        // punctual tiles rendered per frame, a new light renders at once
-        u32_t punctual_tile_budget = 8;
+        f32 split_lambda = 0.8f;
+        // the coarsest level whose error stays below this many cascade texels; 0: level 0
+        f32 lod_error_texels = 1.0f;
+        // screen-space march towards the sun after the cascades, metres; 0: off
+        f32 contact_length = 0.0f;
     };
 
     struct lighting_settings_t

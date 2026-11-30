@@ -48,6 +48,13 @@ namespace tau::renderer::geometry_cull
     // phase 0: instances against last frame's Hi-Z, then their clusters; phase 1: what phase 0 held back, against
     // this frame's
     void cull(graph::graph_t& g, const view_t& v, u32_t phase);
+    // the sun cascades' casters (TAU_CULL_CASCADE): one phase against a cascade's drawn rect, no Hi-Z, no LOD
+    // history, the scene's buckets; false: nothing drawable. The lists are reused cascade after cascade
+    bool begin_cascades(graph::graph_t& g, const render_scene_t& scene, u32_t view_hash, view_t& out);
+    // clears the lists, then fills them with what this cascade draws (nothing when it keeps its quadrant); cascades:
+    // the fitted SunCascades the globals point at
+    void cull_cascade(graph::graph_t& g, const view_t& v, u32_t cascade, graph::buffer_h cascades);
+
     // the Hi-Z from the depth as it is now (kept while frozen)
     void build_hiz(graph::graph_t& g, const view_t& v, graph::image_h depth);
     // the primary view's counters for stats(), read back when this frame slot comes round again

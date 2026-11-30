@@ -10,6 +10,7 @@ namespace tau::reflection
         component<environment_t>(ctx, "Environment")
             .field<&environment_t::sky_color>("Sky Color")
             .field<&environment_t::sky_intensity>("Sky Intensity (nits)")
+            .field<&environment_t::shadow_distance>("Shadow Distance (m)")
             .field<&environment_t::sun>("Sun");
     }
 } // namespace tau::reflection

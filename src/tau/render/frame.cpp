@@ -26,6 +26,7 @@
 #include "tau/render/scene.h"
 #include "tau/render/settings.h"
 #include "tau/render/skinning.h"
+#include "tau/render/sun_shadows.h"
 #include "tau/render/table.h"
 #include "tau/render/visbuffer.h"
 #include "tau/rhi/bindless.h"
@@ -395,6 +396,7 @@ namespace tau::renderer::frame
         visbuffer::init();
         lighting::init();
         light_grid::init();
+        sun_shadows::init();
         skinning::init();
 
         g_fallbacks.default_tex = assets::pin(assets::load<texture_t>("engine://assets/textures/default_white.png"));
@@ -415,6 +417,7 @@ namespace tau::renderer::frame
         visbuffer::shutdown();
         lighting::shutdown();
         light_grid::shutdown();
+        sun_shadows::shutdown();
         outline::shutdown();
         decals::shutdown();
         skinning::shutdown();
@@ -530,9 +533,11 @@ namespace tau::renderer::frame
             targets_t t;
             t.primary_view_hash = in.post_view_hash;
             history::view_input_t hv = {.view_hash = in.post_view_hash, .extent = in.output_extent};
+            const render_view_t* primary = nullptr;
             for (const render_view_t& v : frame_views)
             {
                 if (v.name_hash != in.post_view_hash) { continue; }
+                primary = &v;
                 hv.position = v.position;
                 hv.forward = -vec3(v.view[0][2], v.view[1][2], v.view[2][2]);
                 hv.camera_key = v.camera_key;
@@ -588,6 +593,7 @@ namespace tau::renderer::frame
             light_grid::build(g, t, rs, hv.position, in.post_view_hash);
             const bool drawn = visbuffer::build(g, t, rs, in.post_view_hash, debug_view);
             if (!drawn) { clear_depth(g, t); }
+            if (drawn && primary) { sun_shadows::build(g, t, rs, *primary, debug_view, !h.valid); }
             size_t i = 0;
             for (; i < g_producers.size() && g_producers[i].order < FEATURE_ORDER_LIGHTING; i++)
             {
@@ -602,7 +608,7 @@ namespace tau::renderer::frame
             ray_view::build(g, t, rs, in.post_view_hash, debug_view);
             // raw values: no effects, exposure or tone mapping
             const bool raw = ray_view::is_ray_view(debug_view) || visbuffer::is_vis_view(debug_view) ||
-                             visbuffer::is_gbuffer_view(debug_view);
+                             visbuffer::is_gbuffer_view(debug_view) || sun_shadows::is_view(debug_view);
             post::build(g, t, rs, in.post_view_hash, in.post_view_pos, in.post_enabled && !raw, raw);
             for (; i < g_producers.size(); i++) { g_producers[i].fn(g, t, reg); }
 
@@ -611,6 +617,12 @@ namespace tau::renderer::frame
                 if (!g_failed_reported) { TAU_LOG_ERROR("RENDERER", "The frame graph did not compile, see above"); }
                 g_failed_reported = true;
                 return;
+            }
+
+            // the cascades' addresses and slots exist once compiled
+            for (u32_t view_idx = 0; view_idx < std::max<std::size_t>(frame_views.size(), 1); view_idx++)
+            {
+                sun_shadows::fill_globals(g, t, *view_globals(view_idx));
             }
 
             g_output_texture_ids.clear();

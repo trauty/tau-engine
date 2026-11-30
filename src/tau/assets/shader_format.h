@@ -4,7 +4,7 @@
 namespace tau
 {
     constexpr u32_t TAU_SHADER_MAGIC = 0x44485354; // "TSHD"
-    constexpr u32_t TAU_SHADER_VERSION = 11;
+    constexpr u32_t TAU_SHADER_VERSION = 12;
 
     // what a cooked shader is, from the attribute on its parameter struct
     enum class shader_kind_e : u32_t
@@ -62,6 +62,7 @@ namespace tau
         u32_t depth_test;
         u32_t depth_write;
         u32_t depth_compare;
+        u32_t depth_clamp;
         cull_mode_e cull;
         u32_t vert_words;
         u32_t frag_words;

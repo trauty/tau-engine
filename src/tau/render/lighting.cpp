@@ -3,6 +3,7 @@
 #include "tau/log.h"
 #include "tau/render/light_grid.h"
 #include "tau/render/ltc_data.h"
+#include "tau/render/sun_shadows.h"
 #include "tau/rhi/bindless.h"
 #include "tau/rhi/context.h"
 #include "tau/rhi/deletion.h"
@@ -157,6 +158,7 @@ namespace tau::renderer::lighting
         const direct_pass_t data = {t.gbuffer, t.lights, t.scene_depth, t.scene_color, view_hash, area};
         const graph::pass_h pass = graph::add_pass(g, "DirectLight", &record_direct, data);
         light_grid::use(g, pass, t.lights);
+        sun_shadows::use(g, pass, t.sun);
         for (const graph::image_h h : {t.gbuffer.normal, t.gbuffer.material, t.gbuffer.emissive})
         {
             graph::use(g, pass, h, graph::access_e::STORAGE_READ);

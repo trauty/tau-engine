@@ -149,6 +149,12 @@ namespace tau::renderer::frame
             u32_t count = 0;
             u32_t flags = 0;
         } lights;
+        // the sun cascades (sun_shadows.h): invalid without them
+        struct sun_t
+        {
+            graph::image_h atlas;
+            graph::buffer_h cascades;
+        } sun;
         // invalid when headless
         graph::image_h swapchain;
         bool final_is_swapchain = false;

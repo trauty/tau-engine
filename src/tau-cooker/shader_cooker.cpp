@@ -565,6 +565,9 @@ namespace tau::cooker::shader
         bool depth_test = false;
         bool depth_write = false;
         cull_mode_e cull = cull_mode_e::NONE;
+        // [DepthState]: reverse z unless named
+        u32_t depth_compare = VK_COMPARE_OP_GREATER_OR_EQUAL;
+        bool depth_clamp = false;
     };
 
     struct entry_t
@@ -602,6 +605,25 @@ namespace tau::cooker::shader
         for (u32_t i = 0; i < fn->getUserAttributeCount(); i++)
         {
             slang::UserAttribute* attr = fn->getUserAttributeByIndex(i);
+            if (attribute_name(attr) == "DepthState")
+            {
+                const std::string compare = attribute_string(attr, 0);
+                i32 clamp = 0;
+                attr->getArgumentValueInt(1, &clamp);
+                e.raster.depth_clamp = clamp != 0;
+                if (compare == "GreaterEqual") { e.raster.depth_compare = VK_COMPARE_OP_GREATER_OR_EQUAL; }
+                else if (compare == "LessEqual") { e.raster.depth_compare = VK_COMPARE_OP_LESS_OR_EQUAL; }
+                else if (compare == "Always") { e.raster.depth_compare = VK_COMPARE_OP_ALWAYS; }
+                else
+                {
+                    TAU_LOG_ERROR("SHADER_COOKER",
+                                  "'{}' entry '{}': unknown depth compare '{}', expected GreaterEqual, LessEqual or "
+                                  "Always",
+                                  file_path, e.name, compare);
+                    return false;
+                }
+                continue;
+            }
             if (attribute_name(attr) != "Raster") { continue; }
 
             raster_attr_t& r = e.raster;
@@ -841,7 +863,8 @@ namespace tau::cooker::shader
                 h.depth_test = state.depth_test;
                 h.depth_write = state.depth_write;
                 h.depth_attachment = state.depth_test || state.depth_write;
-                h.depth_compare = VK_COMPARE_OP_GREATER_OR_EQUAL;
+                h.depth_compare = state.depth_compare;
+                h.depth_clamp = state.depth_clamp ? 1u : 0u;
                 h.cull = state.cull;
                 if (!emit(linked, 0, k.vert)) { return false; }
                 copy_name(h.vert_name, spirv_entry_name(k.vert));

@@ -115,6 +115,14 @@ public struct RasterAttribute
     public string cull;
 };
 
+// beside [Raster]: compare GreaterEqual (the default, reverse z), LessEqual or Always; clamp 1: depth clamp
+[__AttributeUsage(_AttributeTargets.Function)]
+public struct DepthStateAttribute
+{
+    public string compare;
+    public int clamp;
+};
+
 [__AttributeUsage(_AttributeTargets.Struct)]
 public struct RenderTargetsConfigAttribute
 {

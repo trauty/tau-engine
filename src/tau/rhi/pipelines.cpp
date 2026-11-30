@@ -218,6 +218,7 @@ namespace tau::renderer::pipelines
                 };
                 const VkPipelineRasterizationStateCreateInfo raster = {
                     .sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO,
+                    .depthClampEnable = d.depth_clamp ? VK_TRUE : VK_FALSE,
                     .polygonMode = VK_POLYGON_MODE_FILL,
                     .cullMode = cull_flags(d.cull),
                     .frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE,

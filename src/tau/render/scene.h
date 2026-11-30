@@ -69,6 +69,8 @@ namespace tau::renderer
     struct scene_environment_t
     {
         vec3 sky_radiance; // nits
+        // the sun cascades' reach before the preset's scale
+        f32 shadow_distance = 150.0f;
     };
 
     struct render_scene_t
@@ -174,6 +176,11 @@ namespace tau::renderer
         // level-0 meshlets (the most of any level) of the instances in each cull bucket, and their batches
         u32_t cull_meshlets[TAU_CULL_BUCKETS] = {};
         u64_t cull_batches = 0;
+        // every culled instance's world box (the sun cascades' caster range), when one changed; empty: lo > hi
+        vec3 bounds_min = {1e30f, 1e30f, 1e30f};
+        vec3 bounds_max = {-1e30f, -1e30f, -1e30f};
+        // bumped when a build changes a culling or TLAS row (moved, added, removed, re-materialed) or refits a BLAS
+        u64_t casters_version = 0;
 
         // this frame's slots for the TLAS rows, reused
         std::vector<u32_t> derive_slots;

@@ -67,6 +67,7 @@ namespace tau::renderer::graph
         UNIFORM,
         INDIRECT,
         INDEX,
+        CONDITIONAL,
     };
 
     enum class load_e : u8_t

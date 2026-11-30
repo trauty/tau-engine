@@ -279,6 +279,16 @@ namespace tau::renderer::graph
                      true,
                      false};
                 break;
+            case access_e::CONDITIONAL:
+                i = {VK_PIPELINE_STAGE_2_CONDITIONAL_RENDERING_BIT_EXT,
+                     VK_ACCESS_2_CONDITIONAL_RENDERING_READ_BIT_EXT,
+                     VK_IMAGE_LAYOUT_UNDEFINED,
+                     0,
+                     VK_BUFFER_USAGE_CONDITIONAL_RENDERING_BIT_EXT,
+                     false,
+                     true,
+                     false};
+                break;
             case access_e::INDEX:
                 i = {VK_PIPELINE_STAGE_2_INDEX_INPUT_BIT,
                      VK_ACCESS_2_INDEX_READ_BIT,
