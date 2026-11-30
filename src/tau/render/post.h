@@ -15,11 +15,12 @@ namespace tau::renderer::post
     void init();
     void shutdown();
 
-    // the scene camera's profile; post off or no camera: the default one
-    const view_profile_t& view_profile(const render_scene_t* scene, bool enabled);
+    // what the view's volumes blend onto: the scene camera's profile; post off (the editor's toggle) or no camera: the
+    // editor's, auto exposure and neutral grading
+    const view_profile_t& base_profile(const render_scene_t* scene, bool enabled);
 
-    // the scene's camera (profile, effects) and volumes; none: the default profile
+    // the camera's effects with the volumes' overrides, the final pass with the view's blended profile
     // raw: scene colour as it is (debug views), saturated into the output
     void build(graph::graph_t& g, const frame::targets_t& t, const render_scene_t* scene, u32_t view_hash,
-               const vec3& view_pos, bool enabled, bool raw = false);
+               const vec3& view_pos, const view_profile_t& profile, bool enabled, bool raw = false);
 } // namespace tau::renderer::post

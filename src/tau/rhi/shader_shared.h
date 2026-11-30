@@ -44,7 +44,8 @@
     X(LIGHT_GRID, 24, "Light grid", "light_grid")                                                                      \
     X(SHADOW_CASCADES, 25, "Shadow cascades", "shadow_cascades")                                                       \
     X(SUN_VISIBILITY, 26, "Sun visibility", "sun_visibility")                                                          \
-    X(LOCAL_SHADOWS, 27, "Local shadow atlas", "local_shadows")
+    X(LOCAL_SHADOWS, 27, "Local shadow atlas", "local_shadows")                                                        \
+    X(LUMINANCE, 28, "Luminance (EV100)", "luminance")
 
 #define TAU_DEBUG_VIEW_RAY_DISTANCE 1u
 #define TAU_DEBUG_VIEW_RAY_NORMAL 2u
@@ -73,6 +74,7 @@
 #define TAU_DEBUG_VIEW_SHADOW_CASCADES 25u
 #define TAU_DEBUG_VIEW_SUN_VISIBILITY 26u
 #define TAU_DEBUG_VIEW_LOCAL_SHADOWS 27u
+#define TAU_DEBUG_VIEW_LUMINANCE 28u
 
 // meshlets (mesh_format.h): a triangle is named meshlet << TAU_MESHLET_TRIANGLE_BITS | triangle
 #define TAU_MESHLET_MAX_VERTICES 64u
@@ -222,6 +224,15 @@
 // SunVisParams.flags
 #define TAU_SUN_VIS_HISTORY 1u // hist_in, prev_depth and prev_normal hold last frame's
 #define TAU_SUN_VIS_WIDTH 2u   // the spatial filter reads penumbra widths: shadowed pixels search their blockers
+// the exposure histogram (exposure.slang): bins over absolute EV100 (log2 of nits x 100 / 12.5)
+#define TAU_EXPOSURE_BINS 256u
+#define TAU_EXPOSURE_MIN_EV100 (-10.0f)
+#define TAU_EXPOSURE_EV_RANGE 32.0f
+#define TAU_EXPOSURE_BINS_OFFSET 32u // ExposureState.bins
+// ExposureParams.flags
+#define TAU_EXPOSURE_AUTO 1u     // adapt to the histogram, else the fixed value
+#define TAU_EXPOSURE_MEASURED 2u // the histogram ran this frame
+#define TAU_EXPOSURE_RESTART 4u  // the state holds nothing: start from start_ev100, snap to the target
 // SunFitParams.flags
 #define TAU_SUN_FIT_RESET 1u           // the atlas and the fit state hold nothing: every cascade renders
 #define TAU_SUN_FIT_CASTERS_CHANGED 2u // a caster moved, came or went: no cascade is skipped as unchanged

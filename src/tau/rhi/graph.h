@@ -209,7 +209,8 @@ namespace tau::renderer::graph
                                         u32_t sampled_id = NONE);
 
     TAU_ENGINE_API buffer_h create_buffer(graph_t& g, const char* name, const buffer_desc_t& desc);
-    TAU_ENGINE_API buffer_h persistent_buffer(graph_t& g, const char* name, const buffer_desc_t& desc);
+    // key as persistent_image's
+    TAU_ENGINE_API buffer_h persistent_buffer(graph_t& g, const char* name, const buffer_desc_t& desc, u32_t key = 0);
     // the cache holds this persistent image or buffer from an earlier frame (unused ones are freed after a while:
     // false means a declaration starts empty); key as persistent_image's
     TAU_ENGINE_API bool persistent_alive(const graph_t& g, const char* name, u32_t key = 0);

@@ -1111,11 +1111,11 @@ namespace tau::renderer::graph
         }
     }
 
-    buffer_h persistent_buffer(graph_t& g, const char* name, const buffer_desc_t& desc)
+    buffer_h persistent_buffer(graph_t& g, const char* name, const buffer_desc_t& desc, u32_t key)
     {
         const buffer_h h = create_buffer(g, name, desc);
         g.buffers[h.index].kind = PERSISTENT;
-        g.buffers[h.index].persistent_hash = hash_name(name);
+        g.buffers[h.index].persistent_hash = key != 0 ? key : hash_name(name);
         return h;
     }
 

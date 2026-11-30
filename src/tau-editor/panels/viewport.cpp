@@ -23,10 +23,14 @@
 #include "tau/render/geometry_cull.h"
 #include "tau/render/light_grid.h"
 #include "tau/render/light_shadows.h"
+#include "tau/render/post/exposure.h"
 #include "tau/rhi/context.h"
+#include "tau/rhi/shader_shared.h"
 #include "tau/systems/guid.h"
 #include "tau/systems/transform.h"
 
+#include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
@@ -96,11 +100,56 @@ namespace tau::editor::panels
 
     namespace
     {
+        // the main view's luminance histogram over EV100: the metered band brighter, the auto range's ends grey, the
+        // metered EV yellow, the adapted one white
+        void draw_exposure_histogram(ImDrawList* draw, ImVec2 at, const renderer::exposure::stats_t& e)
+        {
+            constexpr f32 WIDTH = 256.0f;
+            constexpr f32 HEIGHT = 56.0f;
+            const auto x_of = [&](f32 ev)
+            {
+                const f32 t = (ev - TAU_EXPOSURE_MIN_EV100) / TAU_EXPOSURE_EV_RANGE;
+                return at.x + std::clamp(t, 0.0f, 1.0f) * WIDTH;
+            };
+            draw->AddRectFilled({at.x - 4.0f, at.y - 2.0f}, {at.x + WIDTH + 4.0f, at.y + HEIGHT + 14.0f},
+                                IM_COL32(0, 0, 0, 160), 3.0f);
+            u32_t most = 1;
+            for (const u32_t b : e.bins) { most = std::max(most, b); }
+            const f32 low = e.meter_low * static_cast<f32>(e.samples);
+            const f32 high = e.meter_high * static_cast<f32>(e.samples);
+            f32 below = 0.0f;
+            const f32 bar = WIDTH / static_cast<f32>(TAU_EXPOSURE_BINS);
+            for (u32_t i = 0; i < TAU_EXPOSURE_BINS; i++)
+            {
+                const f32 c = static_cast<f32>(e.bins[i]);
+                const bool metered = below + c > low && below < high;
+                below += c;
+                if (e.bins[i] == 0) { continue; }
+                // square root: the few bright pixels stay visible next to a full bin
+                const f32 h = std::sqrt(c / static_cast<f32>(most)) * HEIGHT;
+                const f32 x = at.x + static_cast<f32>(i) * bar;
+                draw->AddRectFilled({x, at.y + HEIGHT - h}, {x + bar, at.y + HEIGHT},
+                                    metered ? IM_COL32(120, 190, 255, 230) : IM_COL32(90, 110, 140, 200));
+            }
+            for (const f32 ev : {e.min_ev100, e.max_ev100})
+            {
+                draw->AddLine({x_of(ev), at.y}, {x_of(ev), at.y + HEIGHT}, IM_COL32(150, 150, 150, 200));
+            }
+            draw->AddLine({x_of(e.target), at.y}, {x_of(e.target), at.y + HEIGHT}, IM_COL32(255, 210, 60, 255), 2.0f);
+            draw->AddLine({x_of(e.ev100), at.y}, {x_of(e.ev100), at.y + HEIGHT}, IM_COL32(255, 255, 255, 255));
+            char label[64];
+            std::snprintf(label, sizeof(label), "EV100 %.0f", TAU_EXPOSURE_MIN_EV100);
+            draw->AddText({at.x, at.y + HEIGHT}, IM_COL32(200, 200, 200, 200), label);
+            std::snprintf(label, sizeof(label), "%.0f", TAU_EXPOSURE_MIN_EV100 + TAU_EXPOSURE_EV_RANGE);
+            draw->AddText({at.x + WIDTH - ImGui::CalcTextSize(label).x, at.y + HEIGHT}, IM_COL32(200, 200, 200, 200),
+                          label);
+        }
+
         // phase 0 + phase 1 counts, top left of the scene view
         void draw_cull_stats(ImVec2 at)
         {
             const renderer::geometry_cull::stats_t s = renderer::geometry_cull::stats();
-            char text[256];
+            char text[512];
             if (!s.valid) { std::snprintf(text, sizeof(text), "culling: nothing drawn"); }
             else
             {
@@ -125,12 +174,31 @@ namespace tau::editor::panels
                               "\nlocal shadows %u / %u lights  faces %u  pending %u frames  moving %u", ls.shadowed,
                               ls.candidates, ls.faces, ls.pending, ls.moving);
             }
+            const renderer::exposure::stats_t& ex = renderer::exposure::stats();
+            if (ex.valid)
+            {
+                const std::size_t used = std::strlen(text);
+                if (ex.is_auto)
+                {
+                    std::snprintf(text + used, sizeof(text) - used, "\nexposure auto  EV100 %.2f  metered %.2f  x%.4g",
+                                  ex.ev100, ex.target, ex.exposure);
+                }
+                else
+                {
+                    std::snprintf(text + used, sizeof(text) - used, "\nexposure fixed  EV100 %.2f  x%.4g", ex.ev100,
+                                  ex.exposure);
+                }
+            }
             ImDrawList* draw = ImGui::GetWindowDrawList();
             const ImVec2 pos = {at.x + 8.0f, at.y + 8.0f};
             const ImVec2 size = ImGui::CalcTextSize(text);
             draw->AddRectFilled({pos.x - 4.0f, pos.y - 2.0f}, {pos.x + size.x + 4.0f, pos.y + size.y + 2.0f},
                                 IM_COL32(0, 0, 0, 160), 3.0f);
             draw->AddText(pos, IM_COL32(255, 255, 255, 230), text);
+            if (ex.valid && ex.is_auto && ex.samples > 0)
+            {
+                draw_exposure_histogram(draw, {pos.x, pos.y + size.y + 10.0f}, ex);
+            }
         }
     } // namespace
 

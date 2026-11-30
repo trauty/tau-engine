@@ -8,15 +8,16 @@
 #include "tau/components/renderer.h"
 #include "tau/components/skinning.h"
 #include "tau/components/tag.h"
+#include "tau/components/transform.h"
 #include "tau/engine.h"
 #include "tau/hash.h"
 #include "tau/log.h"
-#include "tau/render/exposure.h"
 #include "tau/render/frame.h"
 #include "tau/render/geometry.h"
 #include "tau/render/geometry_cull.h"
 #include "tau/render/light_grid.h"
 #include "tau/render/light_shadows.h"
+#include "tau/render/post/exposure.h"
 #include "tau/render/ray_view.h"
 #include "tau/render/scene.h"
 #include "tau/rhi/context.h"
@@ -72,6 +73,17 @@ namespace tau::runner
         renderer::readback_ticket_t rayhit_ticket = renderer::READBACK_NONE;
         renderer::readback_ticket_t instance_ticket = renderer::READBACK_NONE;
         bool hdr_written = false;
+
+        struct walk_t
+        {
+            ecs::entity_t camera = ecs::NULL_ENTITY;
+            vec3 from_position;
+            vec3 to_position;
+            quat from_rotation;
+            quat to_rotation;
+            f32 time = 0.0f;
+        };
+        walk_t walk;
         bool ldr_written = false;
         bool rayhit_written = false;
         // the G-buffer: albedo, normal, material, emissive, motion, depth
@@ -503,6 +515,12 @@ namespace tau::runner
                             "rendered last frame, oldest pending light %u frames now, %u at most, %u moving casters\n",
                             ls.shadowed, ls.candidates, ls.groups, ls.faces, ls.pending, ls.pending_max, ls.moving);
             }
+            const renderer::exposure::stats_t& ex = renderer::exposure::stats();
+            if (ex.valid)
+            {
+                std::printf("exposure: %s, EV100 %.3f (metered %.3f), next %.6g, %u samples\n",
+                            ex.is_auto ? "auto" : "fixed", ex.ev100, ex.target, ex.exposure, ex.samples);
+            }
 
             const u32_t late = renderer::pipelines::late_count();
             std::printf("late pipelines: %u\n", late);
@@ -516,6 +534,41 @@ namespace tau::runner
             std::fflush(stdout);
             phase = phase_e::DONE;
             engine::exit();
+        }
+
+        bool start_walk(world_t& world)
+        {
+            ecs::registry_t& reg = world.registry;
+            ecs::entity_t to = ecs::NULL_ENTITY;
+            for (auto [entity, camera, tag] : reg.view<camera_t, tag_t>().each())
+            {
+                if (tag.name == opts.walk_to) { to = entity; }
+            }
+            auto active = reg.view<active_camera_tag, transform_t>();
+            if (to == ecs::NULL_ENTITY || active.begin() == active.end())
+            {
+                TAU_LOG_ERROR("RUNNER", "--walk: no camera tagged '{}', or no active camera", opts.walk_to);
+                return false;
+            }
+            walk.camera = *active.begin();
+            const transform_t& a = reg.get<transform_t>(walk.camera);
+            const transform_t& b = reg.get<transform_t>(to);
+            walk.from_position = a.local_position;
+            walk.from_rotation = a.local_rotation;
+            walk.to_position = b.local_position;
+            walk.to_rotation = b.local_rotation;
+            walk.time = 0.0f;
+            return true;
+        }
+
+        void step_walk(world_t& world, f32 dt)
+        {
+            if (walk.camera == ecs::NULL_ENTITY || !world.registry.valid(walk.camera)) { return; }
+            const f32 u = std::min(walk.time / opts.walk_seconds, 1.0f);
+            transform_t& t = world.registry.get<transform_t>(walk.camera);
+            t.local_position = walk.from_position + (walk.to_position - walk.from_position) * u;
+            t.local_rotation = slerp(walk.from_rotation, walk.to_rotation, u);
+            walk.time += dt;
         }
 
         void before_frame()
@@ -542,6 +595,12 @@ namespace tau::runner
                 renderer::frame::restart_noise();
                 if (opts.memory_table) { print_memory_table(); }
                 stress::start(engine::get_active_world(), opts.stress);
+                if (!opts.walk_to.empty() && !start_walk(engine::get_active_world()))
+                {
+                    ok = false;
+                    finish();
+                    return;
+                }
                 run_start_ns = SDL_GetTicksNS();
                 renderer::gpu_timers::enable(opts.timings);
             }
@@ -549,6 +608,7 @@ namespace tau::runner
             if (phase == phase_e::RUNNING)
             {
                 stress::step(engine::get_active_world(), static_cast<f32>(time::get_dt()));
+                step_walk(engine::get_active_world(), static_cast<f32>(time::get_dt()));
             }
 
             if (phase == phase_e::RUNNING && frame + 1 == opts.capture_frame)
@@ -677,6 +737,13 @@ namespace tau::runner
             bool good = true;
             if (key == "--scene") { out.scene = value; }
             else if (key == "--camera") { out.camera = value; }
+            else if (key == "--walk")
+            {
+                const std::size_t comma = value.find(',');
+                good = comma != std::string_view::npos && parse_number(value.substr(comma + 1), out.walk_seconds) &&
+                       out.walk_seconds > 0.0f;
+                if (good) { out.walk_to = value.substr(0, comma); }
+            }
             else if (key == "--size")
             {
                 const std::size_t x = value.find('x');

@@ -6,6 +6,7 @@
 #include "tau/ecs.h"
 #include "tau/hash.h"
 #include "tau/log.h"
+#include "tau/render/post/profile_blend.h"
 #include "tau/render/scene.h"
 #include "tau/render/view_profile.h"
 #include "tau/rhi/context.h"
@@ -47,28 +48,6 @@ namespace tau::renderer::post
         std::vector<const material_t*> bound_materials;
         std::vector<const volume_sample_t*> influences;
 
-        f32 volume_influence(const scene_volume_t& volume, const vec3& center_pos, const vec3& point)
-        {
-            if (volume.is_global) { return 1.0f; }
-
-            const f32 center[3] = {center_pos.x, center_pos.y, center_pos.z};
-            const f32 half[3] = {std::abs(volume.extents.x), std::abs(volume.extents.y), std::abs(volume.extents.z)};
-            const f32 p[3] = {point.x, point.y, point.z};
-
-            f32 dist_sq = 0.0f;
-            for (u32_t i = 0; i < 3; i++)
-            {
-                const f32 outside = std::abs(p[i] - center[i]) - half[i];
-                if (outside > 0.0f) { dist_sq += outside * outside; }
-            }
-
-            if (dist_sq <= 0.0f) { return 1.0f; }
-            if (volume.blend_distance <= 0.0f) { return 0.0f; }
-
-            const f32 t = std::sqrt(dist_sq) / volume.blend_distance;
-            return (t >= 1.0f) ? 0.0f : (1.0f - t);
-        }
-
         void blend_property(u8* dst, const u8* src, const shader_member_t& member, f32 w)
         {
             auto lerp_floats = [&](u32_t count)
@@ -102,7 +81,7 @@ namespace tau::renderer::post
 
             for (const scene_volume_t& volume : scene.volumes)
             {
-                const f32 w = volume_influence(volume, volume.position, view_pos) * volume.weight;
+                const f32 w = profile_blend::influence(volume, view_pos) * volume.weight;
                 if (w <= 0.0f) { continue; }
 
                 for (const asset_t<material_t> handle : volume.effect_overrides)
@@ -245,18 +224,16 @@ namespace tau::renderer::post
         g_resolved.clear();
     }
 
-    const view_profile_t& view_profile(const render_scene_t* scene, bool enabled)
+    const view_profile_t& base_profile(const render_scene_t* scene, bool enabled)
     {
-        // post off (the editor's toggle): the default profile, no effects, no volumes
-        static const view_profile_t default_profile;
-        return enabled && scene && scene->camera.valid ? scene->camera.profile : default_profile;
+        static const view_profile_t editor_profile;
+        return enabled && scene && scene->camera.valid ? scene->camera.profile : editor_profile;
     }
 
     void build(graph::graph_t& g, const frame::targets_t& t, const render_scene_t* scene, u32_t view_hash,
-               const vec3& view_pos, bool enabled, bool raw)
+               const vec3& view_pos, const view_profile_t& profile, bool enabled, bool raw)
     {
         const scene_camera_t* camera = enabled && scene && scene->camera.valid ? &scene->camera : nullptr;
-        const view_profile_t& profile = view_profile(scene, enabled);
 
         post_volumes.clear();
         if (enabled && scene) { gather_post_volumes(*scene, view_pos, post_volumes); }

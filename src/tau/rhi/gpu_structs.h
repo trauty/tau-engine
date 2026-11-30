@@ -570,6 +570,38 @@ namespace tau::gpu
         uint _pad;
     };
 
+    // exposure.slang, one per view across frames; next and used land in the next frame's GlobalData.exposure and
+    // prev_exposure
+    struct ExposureState
+    {
+        float next;   // the next frame shades with it
+        float used;   // what the lit HDR holds after this frame's passes
+        float ev100;  // adapted, before the compensation
+        float target; // metered, clamped into the auto range; ev100 without a measurement
+        uint samples; // in the histogram this frame
+        uint _pad[3];
+        uint bins[256]; // TAU_EXPOSURE_BINS
+    };
+
+    // exposure.slang
+    struct ExposureParams
+    {
+        uint64_t state; // ExposureState
+        uint hdr;       // the lit HDR, pre-exposed: sampled id for the histogram, else storage id
+        uint flags;     // TAU_EXPOSURE_*
+        float fixed;    // not auto: the next frame's exposure
+        float start_ev100;
+        float compensation; // EV
+        float min_ev100;    // the auto range
+        float max_ev100;
+        float meter_low; // the metered band, fractions of the samples
+        float meter_high;
+        float speed_bright; // 1/s towards a brighter / darker scene
+        float speed_dark;
+        float dt;
+        uint _pad[2];
+    };
+
     // sun_shadow_filter.slang; storage ids unless noted
     struct SunVisParams
     {
@@ -624,6 +656,8 @@ namespace tau::gpu
     X(SunFitParams, 160)                                                                                               \
     X(DepthReduceParams, 24)                                                                                           \
     X(ShadowMinMaxParams, 56)                                                                                          \
+    X(ExposureState, 1056)                                                                                             \
+    X(ExposureParams, 64)                                                                                              \
     X(SunVisParams, 64)                                                                                                \
     X(LightFace, 16)                                                                                                   \
     X(LightClearanceParams, 24)                                                                                        \

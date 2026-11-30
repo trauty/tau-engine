@@ -17,6 +17,9 @@ namespace tau::renderer::history
         // a camera cut this frame (explicit or detected); valid is false then
         bool cut = false;
         u32_t parity = 0;
+        // the view starts over: its first frame, another scene or a load, an explicit cut, another camera, a jump (not
+        // a turn or a resize); for state that outlives screen histories (exposure)
+        bool restart = false;
     };
 
     struct view_input_t

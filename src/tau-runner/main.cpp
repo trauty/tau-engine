@@ -23,7 +23,8 @@ int main(int argc, char* argv[])
     {
         TAU_LOG_FATAL(
             "RUNNER",
-            "Usage: tau-runner <project> [--scene=PATH] [--camera=NAME] [--size=WxH] [--frames=N] "
+            "Usage: tau-runner <project> [--scene=PATH] [--camera=NAME] [--walk=CAMERA,SECONDS] [--size=WxH] "
+            "[--frames=N] "
             "[--dump-hdr=PREFIX] [--dump-ldr=PREFIX] [--dump-rayhit=PREFIX] [--exposure-mult=X] "
             "[--gbuffer-from=PREFIX] "
             "[--view=shaded|distance|normal|instance|albedo|roughness|metallic|emission|shading_normal] "

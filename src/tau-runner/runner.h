@@ -16,6 +16,10 @@ namespace tau::runner
     {
         std::string scene;
         std::string camera;
+        // --walk=CAMERA,SECONDS: from --camera's place to the camera tagged CAMERA over SECONDS of the frame clock
+        // (position lerped, rotation slerped), then held there
+        std::string walk_to;
+        f32 walk_seconds = 0.0f;
         u32_t width = 0;
         u32_t height = 0;
         // fixed 1/60 s clock after loading, then exit

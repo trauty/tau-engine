@@ -13,7 +13,6 @@
 #include "tau/os.h"
 #include "tau/profiling.h"
 #include "tau/render/decals.h"
-#include "tau/render/exposure.h"
 #include "tau/render/geometry.h"
 #include "tau/render/history.h"
 #include "tau/render/light_grid.h"
@@ -24,6 +23,8 @@
 #include "tau/render/outline.h"
 #include "tau/render/overlay.h"
 #include "tau/render/post.h"
+#include "tau/render/post/exposure.h"
+#include "tau/render/post/profile_blend.h"
 #include "tau/render/ray_view.h"
 #include "tau/render/scene.h"
 #include "tau/render/settings.h"
@@ -372,7 +373,8 @@ namespace tau::renderer::frame
 
         void* mapped_global_data;
         create_mapped_buffer("GlobalData", g_globals_stride * MAX_FRAMES_IN_FLIGHT * MAX_VIEWS_PER_FRAME,
-                             VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, g_globals_buffer, g_globals_alloc, mapped_global_data);
+                             VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT, g_globals_buffer,
+                             g_globals_alloc, mapped_global_data);
 
         g_globals_mapped = static_cast<u8*>(mapped_global_data);
 
@@ -404,6 +406,7 @@ namespace tau::renderer::frame
         sun_shadows::init();
         sun_shadow_filter::init();
         light_shadows::init();
+        exposure::init();
         noise::init();
         skinning::init();
 
@@ -428,6 +431,8 @@ namespace tau::renderer::frame
         sun_shadows::shutdown();
         sun_shadow_filter::shutdown();
         light_shadows::shutdown();
+        exposure::shutdown();
+        profile_blend::shutdown();
         noise::shutdown();
         outline::shutdown();
         decals::shutdown();
@@ -507,10 +512,10 @@ namespace tau::renderer::frame
         }
 
         // exposure, sky and sun; zero without a scene
-        void fill_view_lighting(gpu::GlobalData& globals, const render_scene_t* rs, const exposure::view_exposure_t& ex)
+        void fill_view_lighting(gpu::GlobalData& globals, const render_scene_t* rs, const exposure::values_t& ex)
         {
-            globals.exposure = ex.current;
-            globals.prev_exposure = ex.previous;
+            globals.exposure = ex.exposure;
+            globals.prev_exposure = ex.prev_exposure;
             globals.ambient_scale = settings::get().lighting.ambient_scale;
             globals.ltc_lut = lighting::ltc_lut();
             globals.noise_frame = g_noise_frame;
@@ -564,8 +569,16 @@ namespace tau::renderer::frame
             hv.scene = rs;
             hv.loads = rs ? rs->loads : 0;
             const history::history_t h = history::begin(hv, g_frame_number);
-            const exposure::view_exposure_t ex =
-                exposure::update(in.post_view_hash, post::view_profile(rs, in.post_enabled), !h.valid);
+            const view_profile_t& profile = profile_blend::resolve(
+                in.post_view_hash, post::base_profile(rs, in.post_enabled), rs, in.post_view_pos);
+            const u32_t view_count = static_cast<u32_t>(std::max<std::size_t>(frame_views.size(), 1));
+            u32_t globals_offsets[MAX_VIEWS_PER_FRAME];
+            for (u32_t view_idx = 0; view_idx < view_count; view_idx++)
+            {
+                globals_offsets[view_idx] = view_globals_offset_at(view_idx);
+            }
+            const exposure::values_t ex = exposure::begin(g, in.post_view_hash, profile, h.restart, g_globals_buffer,
+                                                          {globals_offsets, view_count});
 
             // the addresses as built (a table may have grown), before the GPU reads any view's globals
             for (u32_t view_idx = 0; view_idx < std::max<std::size_t>(frame_views.size(), 1); view_idx++)
@@ -606,7 +619,8 @@ namespace tau::renderer::frame
 
             const debug_view_e* set_view = view_debug_views.find(in.post_view_hash);
             const debug_view_e debug_view = set_view ? *set_view : DEFAULT_DEBUG_VIEW;
-            const bool shaded = debug_view == debug_view_e::OFF;
+            const bool luminance_view = debug_view == debug_view_e::LUMINANCE;
+            const bool shaded = debug_view == debug_view_e::OFF || luminance_view;
             if (!shaded) { clear_color(g, t); }
             // around the main view (the post view until there are mutliple)
             light_grid::build(g, t, rs, hv.position, in.post_view_hash);
@@ -621,7 +635,8 @@ namespace tau::renderer::frame
             }
             // the G-buffer as the producers above left it
             if (drawn && primary) { sun_shadow_filter::build(g, t, *primary, debug_view); }
-            if (shaded && !(drawn && lighting::build(g, t, in.post_view_hash))) { clear_color(g, t); }
+            const bool lit = shaded && drawn && lighting::build(g, t, in.post_view_hash);
+            if (shaded && !lit) { clear_color(g, t); }
 
             for (; i < g_producers.size() && g_producers[i].order < FEATURE_ORDER_AFTER_POST; i++)
             {
@@ -631,8 +646,11 @@ namespace tau::renderer::frame
             // raw values: no effects, exposure or tone mapping
             const bool raw = ray_view::is_ray_view(debug_view) || visbuffer::is_vis_view(debug_view) ||
                              visbuffer::is_gbuffer_view(debug_view) || sun_shadows::is_view(debug_view) ||
-                             sun_shadow_filter::is_view(debug_view) || light_shadows::is_view(debug_view);
-            post::build(g, t, rs, in.post_view_hash, in.post_view_pos, in.post_enabled && !raw, raw);
+                             sun_shadow_filter::is_view(debug_view) || light_shadows::is_view(debug_view) ||
+                             luminance_view;
+            // the lit HDR as post reads it
+            exposure::build(g, t, lit, luminance_view);
+            post::build(g, t, rs, in.post_view_hash, in.post_view_pos, profile, in.post_enabled && !raw, raw);
             for (; i < g_producers.size(); i++) { g_producers[i].fn(g, t, reg); }
 
             if (!graph::compile(g))
