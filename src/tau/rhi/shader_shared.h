@@ -42,7 +42,8 @@
     X(HISTORY_CHECK, 22, "History check", "history_check")                                                             \
     X(VIS_DECALS, 23, "Vis decals", "vis_decals")                                                                      \
     X(LIGHT_GRID, 24, "Light grid", "light_grid")                                                                      \
-    X(SHADOW_CASCADES, 25, "Shadow cascades", "shadow_cascades")
+    X(SHADOW_CASCADES, 25, "Shadow cascades", "shadow_cascades")                                                       \
+    X(SUN_VISIBILITY, 26, "Sun visibility", "sun_visibility")
 
 #define TAU_DEBUG_VIEW_RAY_DISTANCE 1u
 #define TAU_DEBUG_VIEW_RAY_NORMAL 2u
@@ -69,6 +70,7 @@
 #define TAU_DEBUG_VIEW_VIS_DECALS 23u
 #define TAU_DEBUG_VIEW_LIGHT_GRID 24u
 #define TAU_DEBUG_VIEW_SHADOW_CASCADES 25u
+#define TAU_DEBUG_VIEW_SUN_VISIBILITY 26u
 
 // meshlets (mesh_format.h): a triangle is named meshlet << TAU_MESHLET_TRIANGLE_BITS | triangle
 #define TAU_MESHLET_MAX_VERTICES 64u
@@ -178,6 +180,23 @@
 #define TAU_SUN_SPLIT_NEAR 0.05f
 // filter radius cap in cascade texels: the caster margin and the escape test keep it inside the drawn rect
 #define TAU_SUN_SHADOW_MAX_RADIUS 16.0f
+// texels beyond the drawn rect the cascade cull keeps casters for: a PCSS lookup (inset by MAX_RADIUS + 2) reaches
+// MAX_RADIUS x 1.24 + a gather's 1.5 texels
+#define TAU_SUN_CULL_MARGIN 4.0f
+// PCSS: the blocker search covers the penumbrae of casters up to this far above the receiver (m)
+#define TAU_SUN_SHADOW_MAX_BLOCKER 10.0f
+// the atlas's min / max pyramid (PCSS's exact early-out): level l holds one texel per (CELL << l)^2 atlas texels; a
+// lookup reads the 2x2 cells of the finest level whose cell spans its footprint's diameter
+#define TAU_SUN_MINMAX_LEVELS 4u
+#define TAU_SUN_MINMAX_CELL 8u
+// one group reduces a tile of the coarsest cell
+#define TAU_SUN_MINMAX_TILE 64u
+// the screen noise's blue-noise tile (tau_noise.slang)
+#define TAU_BLUE_NOISE_SIZE 128u
+
+// SunVisParams.flags
+#define TAU_SUN_VIS_HISTORY 1u // hist_in, prev_depth and prev_normal hold last frame's
+#define TAU_SUN_VIS_WIDTH 2u   // the spatial filter reads penumbra widths: shadowed pixels search their blockers
 // SunFitParams.flags
 #define TAU_SUN_FIT_RESET 1u           // the atlas and the fit state hold nothing: every cascade renders
 #define TAU_SUN_FIT_CASTERS_CHANGED 2u // a caster moved, came or went: no cascade is skipped as unchanged

@@ -14,6 +14,15 @@ namespace tau::renderer
     struct renderer_settings_t
     { bool vsync = true; };
 
+    // the sun cascades' filter
+    enum class sun_filter_e : u8_t
+    {
+        // 5x5 texels in 9 taps, inline in the lighting
+        PCF,
+        // penumbrae from the sun's size and the blocker distance, in a filter pass with its own history
+        PCSS,
+    };
+
     struct shadow_settings_t
     {
         // the sun's cascades; off: one ray towards the sun
@@ -28,6 +37,11 @@ namespace tau::renderer
         f32 lod_error_texels = 1.0f;
         // screen-space march towards the sun after the cascades, metres; 0: off
         f32 contact_length = 0.0f;
+        sun_filter_e sun_filter = sun_filter_e::PCF;
+        // PCSS: seconds of history per pixel; 0: this frame's taps only
+        f32 pcss_history = 0.1f;
+        // PCSS: an edge-aware blur as wide as the penumbrae around
+        bool pcss_spatial = false;
     };
 
     struct lighting_settings_t

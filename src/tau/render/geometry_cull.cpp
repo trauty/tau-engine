@@ -416,11 +416,15 @@ namespace tau::renderer::geometry_cull
         // what the persistent resources hold no longer applies
         const bool same_scene = vs.scene == &scene && vs.loads == scene.loads;
         const VkExtent2D hiz_extent = {std::max((extent.width + 1) / 2, 1u), std::max((extent.height + 1) / 2, 1u)};
-        if (!same_scene || vs.hiz_extent.width != hiz_extent.width || vs.hiz_extent.height != hiz_extent.height)
+        if (!same_scene || vs.hiz_extent.width != hiz_extent.width || vs.hiz_extent.height != hiz_extent.height ||
+            !graph::persistent_alive(g, vs.hiz_name.c_str()))
         {
             vs.hiz_valid = false;
         }
-        if (!same_scene || cut || vs.lod_slots != slots) { vs.lods_valid = false; }
+        if (!same_scene || cut || vs.lod_slots != slots || !graph::persistent_alive(g, vs.lods_name.c_str()))
+        {
+            vs.lods_valid = false;
+        }
         vs.scene = &scene;
         vs.loads = scene.loads;
         vs.hiz_extent = hiz_extent;

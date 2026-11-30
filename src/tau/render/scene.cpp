@@ -760,7 +760,10 @@ namespace tau::renderer::scene
             s.sun = {};
             f32 sun_luminance = -1.0f;
             const auto sun_of = [&](const light_t& l, const mat4& world) -> scene_sun_t
-            { return {true, normalize(world[2].xyz()), l.color * l.intensity, l.shadows == light_shadows_e::ON}; };
+            {
+                return {true, normalize(world[2].xyz()), l.color * l.intensity, l.shadows == light_shadows_e::ON,
+                        std::cos(radians(std::max(l.angular_diameter, 0.0f) * 0.5f))};
+            };
             s.area_lights = 0;
             for (auto& [e, st] : s.light_states)
             {

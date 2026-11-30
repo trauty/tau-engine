@@ -30,6 +30,8 @@ namespace tau::renderer::graph
         };
 
         constexpr u32_t UNUSED_FRAMES_BEFORE_FREE = 8;
+        // persistent images and buffers no frame used for this long are freed (a view's history is forgotten as late)
+        constexpr u64_t PERSISTENT_UNUSED_FRAMES = 600;
 
         struct sync_t
         {
@@ -101,6 +103,7 @@ namespace tau::renderer::graph
             bindless_h storage;
             mip_views_t mips;
             sync_t sync;
+            u64_t last_used = 0;
         };
 
         struct persistent_buffer_t
@@ -112,6 +115,7 @@ namespace tau::renderer::graph
             VmaAllocation allocation = VK_NULL_HANDLE;
             VkDeviceAddress address = 0;
             sync_t sync;
+            u64_t last_used = 0;
         };
 
         struct access_info_t
@@ -314,6 +318,8 @@ namespace tau::renderer::graph
         slot_t slots[MAX_FRAMES_IN_FLIGHT];
         std::vector<persistent_image_t> persistent_images;
         std::vector<persistent_buffer_t> persistent_buffers;
+        // begin() calls, for the persistent resources' age
+        u64_t frame = 0;
         stats_t last_stats;
         stats_t stats;
         void* tracy_ctx = nullptr;
@@ -859,6 +865,7 @@ namespace tau::renderer::graph
             img.sampled_id = p->sampled.index;
             bind_storage(g, img, p->storage, p->mips);
             sync = p->sync;
+            p->last_used = g.cache->frame;
         }
 
         void realize_persistent(graph_t& g, graph_t::buffer_t& buf, sync_t& sync)
@@ -886,6 +893,36 @@ namespace tau::renderer::graph
             buf.buffer = p->buffer;
             buf.address = p->address;
             sync = p->sync;
+            p->last_used = g.cache->frame;
+        }
+
+        // unused for PERSISTENT_UNUSED_FRAMES: retired through the deletion queue
+        void sweep_persistent(graph_cache_t& c)
+        {
+            for (size_t i = 0; i < c.persistent_images.size();)
+            {
+                persistent_image_t& p = c.persistent_images[i];
+                if (p.image != VK_NULL_HANDLE && p.last_used + PERSISTENT_UNUSED_FRAMES >= c.frame)
+                {
+                    i++;
+                    continue;
+                }
+                if (p.image != VK_NULL_HANDLE) { retire(p); }
+                c.persistent_images[i] = c.persistent_images.back();
+                c.persistent_images.pop_back();
+            }
+            for (size_t i = 0; i < c.persistent_buffers.size();)
+            {
+                persistent_buffer_t& p = c.persistent_buffers[i];
+                if (p.buffer != VK_NULL_HANDLE && p.last_used + PERSISTENT_UNUSED_FRAMES >= c.frame)
+                {
+                    i++;
+                    continue;
+                }
+                if (p.buffer != VK_NULL_HANDLE) { retire(p); }
+                c.persistent_buffers[i] = c.persistent_buffers.back();
+                c.persistent_buffers.pop_back();
+            }
         }
 
         // unknown history: wait for everything before
@@ -984,6 +1021,8 @@ namespace tau::renderer::graph
         g.final_barriers.clear();
         g.compiled = false;
         g.failed = false;
+        cache->frame++;
+        sweep_persistent(*cache);
         cache->last_stats = cache->stats;
         cache->stats = {};
     }
@@ -1043,6 +1082,20 @@ namespace tau::renderer::graph
         buf.kind = TRANSIENT;
         g.buffers.push_back(buf);
         return {static_cast<u32_t>(g.buffers.size() - 1)};
+    }
+
+    bool persistent_alive(const graph_t& g, const char* name, u32_t key)
+    {
+        const u32_t hash = key != 0 ? key : hash_name(name);
+        for (const persistent_image_t& p : g.cache->persistent_images)
+        {
+            if (p.hash == hash && p.image != VK_NULL_HANDLE) { return true; }
+        }
+        for (const persistent_buffer_t& p : g.cache->persistent_buffers)
+        {
+            if (p.hash == hash && p.buffer != VK_NULL_HANDLE) { return true; }
+        }
+        return false;
     }
 
     buffer_h persistent_buffer(graph_t& g, const char* name, const buffer_desc_t& desc)

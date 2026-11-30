@@ -19,6 +19,7 @@
 #include "tau/render/light_grid.h"
 #include "tau/render/lighting.h"
 #include "tau/render/materials.h"
+#include "tau/render/noise.h"
 #include "tau/render/outline.h"
 #include "tau/render/overlay.h"
 #include "tau/render/post.h"
@@ -26,6 +27,7 @@
 #include "tau/render/scene.h"
 #include "tau/render/settings.h"
 #include "tau/render/skinning.h"
+#include "tau/render/sun_shadow_filter.h"
 #include "tau/render/sun_shadows.h"
 #include "tau/render/table.h"
 #include "tau/render/visbuffer.h"
@@ -93,6 +95,8 @@ namespace tau::renderer::frame
         u32_t g_globals_stride = 0;
         // frames rendered, for the views' history
         u64_t g_frame_number = 0;
+        u32_t g_noise_frame = 0;
+        f32 g_dt_smooth = 0.0f;
         VkBuffer g_globals_buffer = VK_NULL_HANDLE;
         VmaAllocation g_globals_alloc = VK_NULL_HANDLE;
         u8* g_globals_mapped = nullptr;
@@ -397,6 +401,8 @@ namespace tau::renderer::frame
         lighting::init();
         light_grid::init();
         sun_shadows::init();
+        sun_shadow_filter::init();
+        noise::init();
         skinning::init();
 
         g_fallbacks.default_tex = assets::pin(assets::load<texture_t>("engine://assets/textures/default_white.png"));
@@ -418,6 +424,8 @@ namespace tau::renderer::frame
         lighting::shutdown();
         light_grid::shutdown();
         sun_shadows::shutdown();
+        sun_shadow_filter::shutdown();
+        noise::shutdown();
         outline::shutdown();
         decals::shutdown();
         skinning::shutdown();
@@ -502,12 +510,15 @@ namespace tau::renderer::frame
             globals.prev_exposure = ex.previous;
             globals.ambient_scale = settings::get().lighting.ambient_scale;
             globals.ltc_lut = lighting::ltc_lut();
+            globals.noise_frame = g_noise_frame;
+            globals.blue_noise = noise::blue_noise();
             if (!rs) { return; }
             globals.sky_radiance = vec4(rs->environment.sky_radiance, 0.0f);
             if (!rs->sun.valid || !settings::get().lighting.sun) { return; }
             globals.sun_flags = TAU_SUN_VALID | (rs->sun.shadows ? TAU_SUN_SHADOWS : 0u);
             globals.sun_dir = vec4(rs->sun.direction, 0.0f);
             globals.sun_illuminance = vec4(rs->sun.color, 0.0f);
+            globals.sun_cos = rs->sun.cos_radius;
         }
 
         // nothing drew the depth: far everywhere
@@ -599,6 +610,8 @@ namespace tau::renderer::frame
             {
                 g_producers[i].fn(g, t, reg);
             }
+            // the G-buffer as the producers above left it
+            if (drawn && primary) { sun_shadow_filter::build(g, t, *primary, debug_view); }
             if (shaded && !(drawn && lighting::build(g, t, in.post_view_hash))) { clear_color(g, t); }
 
             for (; i < g_producers.size() && g_producers[i].order < FEATURE_ORDER_AFTER_POST; i++)
@@ -608,7 +621,8 @@ namespace tau::renderer::frame
             ray_view::build(g, t, rs, in.post_view_hash, debug_view);
             // raw values: no effects, exposure or tone mapping
             const bool raw = ray_view::is_ray_view(debug_view) || visbuffer::is_vis_view(debug_view) ||
-                             visbuffer::is_gbuffer_view(debug_view) || sun_shadows::is_view(debug_view);
+                             visbuffer::is_gbuffer_view(debug_view) || sun_shadows::is_view(debug_view) ||
+                             sun_shadow_filter::is_view(debug_view);
             post::build(g, t, rs, in.post_view_hash, in.post_view_pos, in.post_enabled && !raw, raw);
             for (; i < g_producers.size(); i++) { g_producers[i].fn(g, t, reg); }
 
@@ -641,6 +655,11 @@ namespace tau::renderer::frame
 
         frame_outputs.clear();
         frame_outputs.swap(submitted_outputs);
+
+        // an EMA, clamped against hitches; an empty first frame counts as 60 Hz
+        const f32 raw_dt = static_cast<f32>(time::get_dt());
+        const f32 dt = std::clamp(raw_dt > 0.0f ? raw_dt : 1.0f / 60.0f, 1e-3f, 0.25f);
+        g_dt_smooth = g_dt_smooth > 0.0f ? g_dt_smooth + (dt - g_dt_smooth) * 0.05f : dt;
 
         settings::refresh();
         const bool vsync = settings::get().renderer.vsync;
@@ -808,6 +827,7 @@ namespace tau::renderer::frame
 
         advance_frame();
         history::collect(++g_frame_number);
+        g_noise_frame++;
         image_acquired = false;
 
         if (deferred_resize)
@@ -858,6 +878,10 @@ namespace tau::renderer::frame
         v.z_far = z_far;
         submitted_views.push_back(v);
     }
+
+    f32 frame_dt() { return g_dt_smooth > 0.0f ? g_dt_smooth : 1.0f / 60.0f; }
+
+    void restart_noise() { g_noise_frame = 0; }
 
     const gpu::GlobalData* find_view_globals(u32_t view_name_hash)
     {

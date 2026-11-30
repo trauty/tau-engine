@@ -35,6 +35,8 @@ namespace tau
         f32 outer_angle = 45.0f;
         // rect: width, height; tube: length, radius
         vec2 size = {1.0f, 1.0f};
+        // degrees, sun only: its disc (penumbrae)
+        f32 angular_diameter = 0.54f;
         light_shadows_e shadows = light_shadows_e::ON;
         // scales its scattering in fog
         f32 volumetric = 1.0f;

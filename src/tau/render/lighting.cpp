@@ -38,6 +38,7 @@ namespace tau::renderer::lighting
         {
             frame::targets_t::gbuffer_t gbuffer;
             frame::targets_t::lights_t lights;
+            graph::image_h sun_vis;
             graph::image_h depth;
             graph::image_h out;
             u32_t view_hash = 0;
@@ -55,6 +56,7 @@ namespace tau::renderer::lighting
                 .emissive = graph::storage_id(g, d.gbuffer.emissive),
                 .depth = graph::sampled_id(g, d.depth),
                 .out_hdr = graph::storage_id(g, d.out),
+                .sun_vis = d.sun_vis.valid() ? graph::storage_id(g, d.sun_vis) : 0u,
                 .lights = light_grid::refs(g, d.lights),
             };
             if (!pipelines::bind(rc.cmd, d.area ? g_direct_area : g_direct, frame::view_globals_offset(d.view_hash)))
@@ -155,10 +157,11 @@ namespace tau::renderer::lighting
     {
         if (!t.gbuffer.albedo.valid() || !t.scene_color.valid()) { return false; }
         const bool area = (t.lights.flags & TAU_LIGHT_REFS_AREA) != 0u && t.lights.count > 0;
-        const direct_pass_t data = {t.gbuffer, t.lights, t.scene_depth, t.scene_color, view_hash, area};
+        const direct_pass_t data = {t.gbuffer, t.lights, t.sun.vis, t.scene_depth, t.scene_color, view_hash, area};
         const graph::pass_h pass = graph::add_pass(g, "DirectLight", &record_direct, data);
         light_grid::use(g, pass, t.lights);
         sun_shadows::use(g, pass, t.sun);
+        if (t.sun.vis.valid()) { graph::use(g, pass, t.sun.vis, graph::access_e::STORAGE_READ); }
         for (const graph::image_h h : {t.gbuffer.normal, t.gbuffer.material, t.gbuffer.emissive})
         {
             graph::use(g, pass, h, graph::access_e::STORAGE_READ);

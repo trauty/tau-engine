@@ -218,13 +218,17 @@ namespace tau::reflection
         structure<renderer::renderer_settings_t>(ctx, "Renderer").field<&renderer::renderer_settings_t::vsync>("VSync");
 
         using shadows_t = renderer::shadow_settings_t;
+        enumeration<renderer::sun_filter_e>(ctx, "Sun Filter");
         structure<shadows_t>(ctx, "Shadows")
             .field<&shadows_t::sun_maps>("Sun Cascades")
             .field<&shadows_t::sun_resolution>("Sun Resolution")
             .field<&shadows_t::distance_scale>("Distance Scale")
             .field<&shadows_t::split_lambda>("Split Lambda")
             .field<&shadows_t::lod_error_texels>("LOD Error (texels)")
-            .field<&shadows_t::contact_length>("Contact Length");
+            .field<&shadows_t::contact_length>("Contact Length")
+            .field<&shadows_t::sun_filter>("Sun Filter")
+            .field<&shadows_t::pcss_history>("PCSS History (s)")
+            .field<&shadows_t::pcss_spatial>("PCSS Spatial");
 
         using geometry_t = renderer::geometry_settings_t;
         structure<geometry_t>(ctx, "Geometry")

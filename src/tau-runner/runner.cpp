@@ -42,7 +42,8 @@ namespace tau::runner
 {
     namespace
     {
-        constexpr f64 FRAME_STEP = 1.0 / 60.0;
+        // 144 Hz: histories kept in seconds see the frame time the comparison captures were made at
+        constexpr f64 FRAME_STEP = 1.0 / 144.0;
         constexpr f64 TIMING_WARMUP_SECONDS = 3.0;
         // loads can start while the first frames draw, so idle has to hold a while
         constexpr u32_t SETTLE_FRAMES = 10;
@@ -529,6 +530,8 @@ namespace tau::runner
                 if (idle_frames < SETTLE_FRAMES) { return; }
 
                 phase = phase_e::RUNNING;
+                // the counted frames' noise does not depend on how long the load took
+                renderer::frame::restart_noise();
                 if (opts.memory_table) { print_memory_table(); }
                 stress::start(engine::get_active_world(), opts.stress);
                 run_start_ns = SDL_GetTicksNS();

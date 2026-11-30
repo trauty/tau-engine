@@ -61,16 +61,22 @@ public float sun_visibility(float3 pos, float3 ng)
     return trace_visible(offset_ray_origin(pos, ng), globals.sun_dir.xyz, 1e5f, TAU_RAY_MASK_SHADOW) ? 1.0f : 0.0f;
 }
 
-// the shadowed sun; ng: the geometric normal (ray offset, terminator)
-public float3 eval_sun(float3 pos, float3 ng, float3 n, float3 v, float3 albedo, float roughness, float metallic)
+// the sun without its shadow, 0 below the geometric surface; ng: the geometric normal (terminator)
+public float3 eval_sun_unshadowed(float3 ng, float3 n, float3 v, float3 albedo, float roughness, float metallic)
 {
     if ((globals.sun_flags & TAU_SUN_VALID) == 0u) { return 0.0f; }
     const float3 l = globals.sun_dir.xyz;
     if (dot(ng, l) <= 0.0f) { return 0.0f; }
-    const float3 brdf = eval_any_brdf_cos(n, v, l, albedo, roughness, metallic);
-    if (all(brdf <= 0.0f)) { return 0.0f; }
+    return eval_any_brdf_cos(n, v, l, albedo, roughness, metallic) * globals.sun_illuminance.rgb;
+}
+
+// the shadowed sun; ng: the geometric normal (ray offset, terminator)
+public float3 eval_sun(float3 pos, float3 ng, float3 n, float3 v, float3 albedo, float roughness, float metallic)
+{
+    const float3 sun = eval_sun_unshadowed(ng, n, v, albedo, roughness, metallic);
+    if (all(sun <= 0.0f)) { return 0.0f; }
     const float vis = sun_visibility(pos, ng);
-    return vis > 0.0f ? brdf * globals.sun_illuminance.rgb * vis : 0.0f;
+    return vis > 0.0f ? sun * vis : 0.0f;
 }
 
 uint light_grid_cell(LightRefs r, float3 pos)

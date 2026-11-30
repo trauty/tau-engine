@@ -63,6 +63,7 @@ namespace tau::renderer
         vec3 direction; // towards the sun
         vec3 color;     // colour x illuminance (lux)
         bool shadows = true;
+        f32 cos_radius = 1.0f; // cos of its angular radius
     };
 
     // the first environment_t, else its defaults

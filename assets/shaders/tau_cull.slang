@@ -102,9 +102,10 @@ public uint select_lod(CullParams* p, MeshPart* part, float3 bmin, float3 bmax, 
     return clamp(last, lo, hi);
 }
 
-// a box can shadow the cascade's drawn rect
+// a box can shadow the cascade's drawn rect, widened by what PCSS reads beyond it
 public bool cascade_box_visible(SunCascade c, float3 bmin, float3 bmax)
 {
+    const float margin = TAU_SUN_CULL_MARGIN / float(max(globals.sun_shadow_res, 1u));
     float2 lo = 1e30f;
     float2 hi = -1e30f;
     float zmin = 1e30f;
@@ -118,7 +119,8 @@ public bool cascade_box_visible(SunCascade c, float3 bmin, float3 bmax)
         hi = max(hi, uv);
         zmin = min(zmin, q.z);
     }
-    return !(hi.x < c.rect.x || hi.y < c.rect.y || lo.x > c.rect.z || lo.y > c.rect.w || zmin > 1.0f);
+    return !(hi.x < c.rect.x - margin || hi.y < c.rect.y - margin || lo.x > c.rect.z + margin ||
+             lo.y > c.rect.w + margin || zmin > 1.0f);
 }
 
 // the coarsest level whose error (mesh units) stays within allowed

@@ -8,6 +8,7 @@ namespace tau::reflection
     namespace
     {
         bool has_range(const light_t& l) { return l.type != light_type_e::SUN; }
+        bool is_sun(const light_t& l) { return l.type == light_type_e::SUN; }
         bool is_spot(const light_t& l) { return l.type == light_type_e::SPOT; }
         bool is_area(const light_t& l) { return l.type == light_type_e::RECT || l.type == light_type_e::TUBE; }
     } // namespace
@@ -29,6 +30,8 @@ namespace tau::reflection
             .visible_if<&is_spot>()
             .field<&light_t::size>("Size")
             .visible_if<&is_area>()
+            .field<&light_t::angular_diameter>("Angular Diameter")
+            .visible_if<&is_sun>()
             .field<&light_t::shadows>("Shadows")
             .field<&light_t::volumetric>("Volumetric");
     }

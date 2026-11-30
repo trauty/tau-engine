@@ -93,7 +93,11 @@ namespace tau::gpu
         uint sun_atlas;        // sampled id, depth
         uint sun_shadow_res;   // a cascade's side in texels, the atlas is twice that
         float sun_contact_len; // metres along the sun, 0: no contact shadows
-        uint _pad_shadows[3];
+        float sun_cos;         // cos of the sun's angular radius: its disc (PCSS penumbrae)
+
+        // screen noise (tau_noise.slang)
+        uint noise_frame; // follows the frames, restarts with frame::restart_noise
+        uint blue_noise;  // sampled id: TAU_BLUE_NOISE_SIZE^2, two independent channels
     };
 
     struct OverlayItem
@@ -401,7 +405,8 @@ namespace tau::gpu
         uint emissive;
         uint depth; // sampled id
         uint out_hdr;
-        uint _pad[2];
+        uint sun_vis; // the sun's filtered visibility (sun_shadow_filter.h), x; 0: the cascades' inline filter
+        uint _pad;
         LightRefs lights;
     };
 
@@ -494,6 +499,36 @@ namespace tau::gpu
         uint _pad;
     };
 
+    // sun_shadows.slang's cs_sun_minmax: the atlas's min / max pyramid, for the quadrants rendered this frame
+    struct SunMinMaxParams
+    {
+        uint64_t cascades; // SunCascades: renders[] picks the quadrants
+        uint atlas;        // sampled id, depth
+        uint atlas_res;
+        uint out[4]; // storage ids, level l: (min, max) per TAU_SUN_MINMAX_CELL << l texels squared
+        uint all;    // every quadrant: a new pyramid
+        uint _pad[3];
+    };
+
+    // sun_shadow_filter.slang; storage ids unless noted
+    struct SunVisParams
+    {
+        uint depth;       // sampled id
+        uint normal;      // the G-buffer's, geometric in zw
+        uint motion;      // this pixel's position last frame - this frame's, in uv
+        uint prev_depth;  // sampled id
+        uint prev_normal; // last frame's G-buffer normal
+        uint raw;         // RG16F: visibility (< 0: no light reaches), penumbra width (m)
+        uint hist_in;     // RG16F: visibility, frame count; last frame's
+        uint hist_out;
+        uint out;           // R16F: the spatial filter's visibility
+        uint minmax;        // sampled id: the atlas's min / max pyramid (TAU_SUN_MINMAX_LEVELS mips), 0: no early-out
+        uint flags;         // TAU_SUN_VIS_*
+        float n_max;        // the history's frame count cap
+        float pixel_spread; // metres per pixel at 1 m
+        uint _pad[3];
+    };
+
 #define TAU_GPU_STRUCT_SIZES(X)                                                                                        \
     X(PushConstants, 24)                                                                                               \
     X(GlobalData, 624)                                                                                                 \
@@ -527,7 +562,9 @@ namespace tau::gpu
     X(SunCascade, 112)                                                                                                 \
     X(SunCascades, 496)                                                                                                \
     X(SunFitParams, 160)                                                                                               \
-    X(DepthReduceParams, 24)
+    X(DepthReduceParams, 24)                                                                                           \
+    X(SunMinMaxParams, 48)                                                                                             \
+    X(SunVisParams, 64)
 
 #ifdef __cplusplus
     #define TAU_GPU_SIZE_CHECK(T, n)                                                                                   \

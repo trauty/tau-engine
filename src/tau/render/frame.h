@@ -92,6 +92,10 @@ namespace tau::renderer::frame
     // 0: the primary view; a missing view: the frame's first
     TAU_ENGINE_API u32_t view_globals_offset(u32_t view_name_hash);
     TAU_ENGINE_API u32_t first_view_globals_offset();
+    // seconds, smoothed over ~20 frames: what histories kept in seconds divide by
+    f32 frame_dt();
+    // the screen noise's frame counter (GlobalData.noise_frame) starts over: repeatable runs
+    TAU_ENGINE_API void restart_noise();
 
     // what a slot that was never bound gets, and what a failed load gets instead of nothing
     struct fallbacks_t
@@ -154,6 +158,10 @@ namespace tau::renderer::frame
         {
             graph::image_h atlas;
             graph::buffer_h cascades;
+            // PCSS: the atlas's min / max pyramid (TAU_SUN_MINMAX_LEVELS mips)
+            graph::image_h minmax;
+            // PCSS: the filtered visibility the lighting reads, x (sun_shadow_filter.h); invalid: the inline PCF
+            graph::image_h vis;
         } sun;
         // invalid when headless
         graph::image_h swapchain;

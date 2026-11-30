@@ -25,10 +25,13 @@ namespace tau::renderer::sun_shadows
         pipelines::pipeline_h g_opaque;
         pipelines::class_pipelines_h g_masked;
         pipelines::pipeline_h g_view;
+        pipelines::pipeline_h g_minmax;
 
         // what the cascades were fitted against: another buffer or atlas starts over
         VkDeviceAddress g_last_cascades = 0;
         VkImage g_last_atlas = VK_NULL_HANDLE;
+        // the pyramid the quadrants were reduced into: another one holds nothing yet
+        VkImage g_last_minmax = VK_NULL_HANDLE;
         f32 g_last_lod_texels = -1.0f;
         bool g_reset = true;
         // the casters the cached quadrants hold; also catches changes in frames that built no cascades
@@ -62,6 +65,14 @@ namespace tau::renderer::sun_shadows
             u32_t mesh_groups_x = 0;
             u32_t cascade = 0;
             u32_t res = 0;
+            u32_t view_hash = 0;
+        };
+
+        struct minmax_pass_t
+        {
+            graph::image_h atlas;
+            graph::image_h minmax;
+            graph::buffer_h cascades;
             u32_t view_hash = 0;
         };
 
@@ -168,6 +179,26 @@ namespace tau::renderer::sun_shadows
             }
         }
 
+        void record_minmax(const graph::record_ctx_t& rc, const void* data)
+        {
+            const minmax_pass_t& m = *static_cast<const minmax_pass_t*>(data);
+            const graph::graph_t& g = *rc.graph;
+            const u32_t atlas_res = graph::extent(g, m.atlas).width;
+            gpu::SunMinMaxParams p = {
+                .cascades = graph::address(g, m.cascades),
+                .atlas = graph::sampled_id(g, m.atlas),
+                .atlas_res = atlas_res,
+            };
+            for (u32_t l = 0; l < TAU_SUN_MINMAX_LEVELS; l++) { p.out[l] = graph::storage_id(g, m.minmax, l); }
+            const VkImage image = graph::image(g, m.minmax);
+            p.all = image != g_last_minmax ? 1u : 0u;
+            g_last_minmax = image;
+            if (!pipelines::bind(rc.cmd, g_minmax, frame::view_globals_offset(m.view_hash))) { return; }
+            pipelines::push(rc.cmd, {upload_frame_data(&p, sizeof(p)), 0, 0, 0});
+            const u32_t tiles = atlas_res / TAU_SUN_MINMAX_TILE;
+            vkCmdDispatch(rc.cmd, tiles, tiles, 1);
+        }
+
         void record_view(const graph::record_ctx_t& rc, const void* data)
         {
             const view_pass_t& v = *static_cast<const view_pass_t*>(data);
@@ -217,6 +248,7 @@ namespace tau::renderer::sun_shadows
         g_opaque = pipelines::find(SUN_PATH, "ms_shadow");
         g_masked = pipelines::find_classes(SUN_PATH, "fs_shadow_masked");
         g_view = pipelines::find(SUN_PATH, "cs_cascade_view");
+        g_minmax = pipelines::find(SUN_PATH, "cs_sun_minmax");
         g_reset = true;
     }
 
@@ -227,8 +259,10 @@ namespace tau::renderer::sun_shadows
         g_opaque = {};
         g_masked = {};
         g_view = {};
+        g_minmax = {};
         g_last_cascades = 0;
         g_last_atlas = VK_NULL_HANDLE;
+        g_last_minmax = VK_NULL_HANDLE;
         g_casters_scene = nullptr;
     }
 
@@ -247,7 +281,8 @@ namespace tau::renderer::sun_shadows
         geometry_cull::view_t cv;
         if (!geometry_cull::begin_cascades(g, *scene, view.name_hash, cv)) { return; }
 
-        const u32_t res = std::max(set.shadows.sun_resolution, 64u);
+        // whole min / max tiles per quadrant
+        const u32_t res = std::max(set.shadows.sun_resolution & ~(TAU_SUN_MINMAX_TILE - 1u), TAU_SUN_MINMAX_TILE);
         // contents and layout kept across frames: unchanged cascades are not drawn again
         t.sun.atlas = graph::persistent_image(
             g, "SunCascadeAtlas",
@@ -307,6 +342,23 @@ namespace tau::renderer::sun_shadows
             graph::use(g, pass, cv.materials, access_e::STORAGE_READ, RASTER_STAGES);
         }
 
+        // PCSS's early-out; the quadrants that kept their casters keep their cells
+        if (set.shadows.sun_filter == sun_filter_e::PCSS)
+        {
+            const u32_t cells = 2 * res / TAU_SUN_MINMAX_CELL;
+            t.sun.minmax = graph::persistent_image(g, "SunShadowMinMax",
+                                                   {.format = VK_FORMAT_R32G32_SFLOAT,
+                                                    .width = cells,
+                                                    .height = cells,
+                                                    .mips = TAU_SUN_MINMAX_LEVELS,
+                                                    .usage = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT});
+            pass = graph::add_pass(g, "SunShadowMinMax", &record_minmax,
+                                   minmax_pass_t{t.sun.atlas, t.sun.minmax, t.sun.cascades, view.name_hash});
+            graph::use(g, pass, t.sun.atlas, access_e::SAMPLED);
+            graph::use(g, pass, t.sun.cascades, access_e::STORAGE_READ);
+            graph::use(g, pass, t.sun.minmax, access_e::STORAGE_READ_WRITE);
+        }
+
         if (debug_view == frame::debug_view_e::SHADOW_CASCADES && t.scene_color.valid())
         {
             pass = graph::add_pass(g, "SunCascadeView", &record_view,
@@ -338,6 +390,7 @@ namespace tau::renderer::sun_shadows
         if (!sun.atlas.valid()) { return; }
         graph::use(g, pass, sun.atlas, graph::access_e::SAMPLED);
         graph::use(g, pass, sun.cascades, graph::access_e::STORAGE_READ);
+        if (sun.minmax.valid()) { graph::use(g, pass, sun.minmax, graph::access_e::SAMPLED); }
     }
 
     bool is_view(frame::debug_view_e view) { return view == frame::debug_view_e::SHADOW_CASCADES; }

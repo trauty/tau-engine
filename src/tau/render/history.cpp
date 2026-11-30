@@ -80,11 +80,12 @@ namespace tau::renderer::history
     pair_t persistent_pair(graph::graph_t& g, u32_t view_hash, const char* current_name, const char* previous_name,
                            const graph::image_desc_t& desc, const history_t& h)
     {
-        // one key per (view, target, parity): the base name names the target
-        const u32_t base = mix(view_hash, hash_string(current_name));
+        // one key per (view, target, parity): the base name names the target, bit 0 is the parity, bit 1 keeps the key
+        // from 0 (0: the name's hash)
+        const u32_t base = (mix(view_hash, hash_string(current_name)) & ~3u) | 2u;
         pair_t out;
-        out.current = graph::persistent_image(g, current_name, desc, mix(base, h.parity) | 1u);
-        out.previous = graph::persistent_image(g, previous_name, desc, mix(base, h.parity ^ 1u) | 1u);
+        out.current = graph::persistent_image(g, current_name, desc, base | h.parity);
+        out.previous = graph::persistent_image(g, previous_name, desc, base | (h.parity ^ 1u));
         return out;
     }
 

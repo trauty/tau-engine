@@ -16,7 +16,8 @@ float contact_shadow(uint depth_id, float3 pos, float3 ng, float jitter)
     const float3 o = pos + ng * 0.02f;
     for (uint i = 0; i < CONTACT_STEPS; i++)
     {
-        const float3 q = o + globals.sun_dir.xyz * (globals.sun_contact_len * (float(i) + jitter) / float(CONTACT_STEPS));
+        const float3 q =
+            o + globals.sun_dir.xyz * (globals.sun_contact_len * (float(i) + jitter) / float(CONTACT_STEPS));
         const float4 clip = mul(globals.view_proj, float4(q, 1.0f));
         if (clip.w <= 1e-4f) { return 1.0f; }
         const float3 ndc = clip.xyz / clip.w;
@@ -55,7 +56,16 @@ void direct_light<let AREA : int>(uint3 tid)
     // pre-exposed by the resolve
     const float3 emission = getStorageImage(p.emissive)[tid.xy].rgb;
 
-    float3 radiance = eval_sun(pos, ng, n, v, albedo, mat.x, mat.y);
+    float3 radiance;
+    if (p.sun_vis != 0u)
+    {
+        const float sv = getStorageImage(p.sun_vis)[tid.xy].x;
+        radiance = eval_sun_unshadowed(ng, n, v, albedo, mat.x, mat.y) * (sv >= 0.0f ? sv : 1.0f);
+    }
+    else
+    {
+        radiance = eval_sun(pos, ng, n, v, albedo, mat.x, mat.y);
+    }
     const bool maps = (globals.sun_flags & TAU_SUN_MAPS) != 0u;
     if (maps && globals.sun_contact_len > 0.0f && any(radiance > 0.0f))
     {
