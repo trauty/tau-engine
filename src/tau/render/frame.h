@@ -149,6 +149,8 @@ namespace tau::renderer::frame
             graph::buffer_h records;
             graph::buffer_h shapes;
             graph::buffer_h grid;
+            // float per slot (LightRefs.clearance)
+            graph::buffer_h clearance;
             vec3 center;
             u32_t count = 0;
             u32_t flags = 0;
@@ -163,6 +165,13 @@ namespace tau::renderer::frame
             // PCSS: the filtered visibility the lighting reads, x (sun_shadow_filter.h); invalid: the inline PCF
             graph::image_h vis;
         } sun;
+        // the local lights' shadow atlas (light_shadows.h): invalid while no light reads it
+        struct local_shadows_t
+        {
+            graph::image_h atlas;
+            // (min, max) per TAU_LIGHT_SHADOW_MINMAX_CELL^2 texels
+            graph::image_h minmax;
+        } local_shadows;
         // invalid when headless
         graph::image_h swapchain;
         bool final_is_swapchain = false;

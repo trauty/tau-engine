@@ -42,6 +42,16 @@ namespace tau::renderer
         f32 pcss_history = 0.1f;
         // PCSS: an edge-aware blur as wide as the penumbrae around
         bool pcss_spatial = false;
+        // the local lights' atlas (cube faces, a spot's one face); off: one ray per light and pixel
+        bool local_maps = true;
+        // the atlas side in texels, a multiple of local_tile
+        u32_t local_resolution = 4096;
+        // a face's side in texels: 256, 128 or 64; a light takes 6 faces (or a sixth of them, a spot)
+        u32_t local_tile = 256;
+        // faces rendered per frame at most: the rest wait (a moving light's shadow lags)
+        u32_t local_face_budget = 48;
+        // debug: off gives every spot a whole group of 6 faces (one used)
+        bool local_pack_spots = true;
     };
 
     struct lighting_settings_t

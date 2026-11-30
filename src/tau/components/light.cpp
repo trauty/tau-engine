@@ -11,6 +11,7 @@ namespace tau::reflection
         bool is_sun(const light_t& l) { return l.type == light_type_e::SUN; }
         bool is_spot(const light_t& l) { return l.type == light_type_e::SPOT; }
         bool is_area(const light_t& l) { return l.type == light_type_e::RECT || l.type == light_type_e::TUBE; }
+        bool is_sphere(const light_t& l) { return l.type == light_type_e::POINT || l.type == light_type_e::SPOT; }
     } // namespace
 
     void reflect_light(ctx_t& ctx)
@@ -30,6 +31,8 @@ namespace tau::reflection
             .visible_if<&is_spot>()
             .field<&light_t::size>("Size")
             .visible_if<&is_area>()
+            .field<&light_t::radius>("Radius")
+            .visible_if<&is_sphere>()
             .field<&light_t::angular_diameter>("Angular Diameter")
             .visible_if<&is_sun>()
             .field<&light_t::shadows>("Shadows")

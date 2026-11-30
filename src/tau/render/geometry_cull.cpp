@@ -71,6 +71,7 @@ namespace tau::renderer::geometry_cull
             graph::buffer_h lods;
             graph::buffer_h records;
             graph::image_h hiz;
+            graph::buffer_h lights;
         };
 
         struct dispatch_t
@@ -150,6 +151,7 @@ namespace tau::renderer::geometry_cull
             p.clusters = address(d.buffers.clusters);
             p.lods = address(d.buffers.lods);
             p.hiz = d.buffers.hiz.valid() ? graph::sampled_id(g, d.buffers.hiz) : 0;
+            p.lights = address(d.buffers.lights);
             p.cascade = d.cascade;
 
             if (!pipelines::bind(rc.cmd, d.pipeline, frame::view_globals_offset(d.view_hash))) { return; }
@@ -283,8 +285,8 @@ namespace tau::renderer::geometry_cull
 
         buffers_t buffers_of(const view_t& v)
         {
-            return {v.counters, v.batches, v.occluded_instances, v.occluded_clusters, v.clusters, v.lods,
-                    v.records,  v.hiz};
+            return {v.counters, v.batches, v.occluded_instances, v.occluded_clusters, v.clusters, v.lods, v.records,
+                    v.hiz,      v.lights};
         }
 
         graph::pass_h add_dispatch(graph::graph_t& g, const char* name, const view_t& v, pipelines::pipeline_h pipeline,
@@ -320,13 +322,14 @@ namespace tau::renderer::geometry_cull
 
         i32 dispatch_offset(u32_t which) { return static_cast<i32>((TAU_CC_DISPATCH + which * 3) * 4); }
 
-        // bucket ranges from the scene's meshlet totals; the cluster array's size
-        u32_t bucket_ranges(const render_scene_t& scene, gpu::CullBucket (&buckets)[TAU_CULL_BUCKETS], view_t& out)
+        // bucket ranges from meshlet totals (the scene's, a light-face layer's); the cluster array's size
+        u32_t bucket_ranges(const u32_t (&meshlets)[TAU_CULL_BUCKETS], gpu::CullBucket (&buckets)[TAU_CULL_BUCKETS],
+                            view_t& out)
         {
             u32_t total = 0;
             for (u32_t b = 0; b < TAU_CULL_BUCKETS; b++)
             {
-                const u32_t want = scene.cull_meshlets[b];
+                const u32_t want = meshlets[b];
                 const u32_t cap = std::min(want, MAX_CLUSTERS - total);
                 if (cap < want && !g_capacity_reported)
                 {
@@ -405,7 +408,7 @@ namespace tau::renderer::geometry_cull
         if (!globals) { return false; }
 
         gpu::CullBucket buckets[TAU_CULL_BUCKETS];
-        const u32_t total = bucket_ranges(scene, buckets, out);
+        const u32_t total = bucket_ranges(scene.cull_meshlets, buckets, out);
         const u32_t slots = scene.instances.slots;
         if (total == 0 || slots == 0 || extent.width == 0 || extent.height == 0) { return false; }
 
@@ -514,7 +517,7 @@ namespace tau::renderer::geometry_cull
         out = {};
         out.view_hash = view_hash;
         gpu::CullBucket buckets[TAU_CULL_BUCKETS];
-        const u32_t total = bucket_ranges(scene, buckets, out);
+        const u32_t total = bucket_ranges(scene.cull_meshlets, buckets, out);
         const u32_t slots = scene.instances.slots;
         if (total == 0 || slots == 0) { return false; }
 
@@ -566,6 +569,64 @@ namespace tau::renderer::geometry_cull
         graph::use(g, pass, v.batches, access_e::STORAGE_READ);
         graph::use(g, pass, v.clusters, access_e::STORAGE_WRITE);
         add_dispatch(g, "CascadeCullArgs", v, g_args, 0, 1, -1, 1, cascade);
+    }
+
+    bool begin_faces(graph::graph_t& g, const render_scene_t& scene, u32_t view_hash, u32_t state_hash,
+                     const faces_t& f, view_t& out)
+    {
+        out = {};
+        out.view_hash = view_hash;
+        gpu::CullBucket buckets[TAU_CULL_BUCKETS];
+        const u32_t total = bucket_ranges(f.meshlets, buckets, out);
+        if (total == 0 || f.pair_count == 0) { return false; }
+
+        out.state = view_state(state_hash);
+        view_state_t& vs = g_views[out.state];
+        const u32_t batch_capacity = static_cast<u32_t>(std::min<u64_t>(f.batches, MAX_CLUSTERS));
+        out.slots = f.pair_count;
+        out.counters = graph::create_buffer(g, "FaceCullCounters", {TAU_CC_WORDS * 4});
+        out.batches = graph::create_buffer(g, "FaceCullBatches", {std::max<u64_t>(u64_t(batch_capacity) * 16, 16)});
+        out.clusters = graph::create_buffer(g, "FaceClusters", {u64_t(total) * 8});
+        out.instances = scene::instances(scene);
+        out.records = scene::cull_records(scene);
+        out.parts = geometry::parts(g);
+        out.materials = materials::rows(g);
+        out.lights = f.lights;
+        out.mesh_groups_x = g_max_mesh_groups;
+        out.buckets = upload_frame_data(buckets, sizeof(buckets));
+
+        gpu::CullParams p = {};
+        p.buckets = out.buckets;
+        p.slot_count = f.pair_count;
+        p.batch_capacity = batch_capacity;
+        p.cluster_capacity = total;
+        p.forced_lod = settings::get().geometry.forced_lod;
+        p.max_dispatch = g_max_dispatch;
+        p.max_mesh_groups = g_max_mesh_groups;
+        p.flags = TAU_CULL_LIGHT_FACES;
+        p.lod_texels = settings::get().shadows.lod_error_texels;
+        p.pairs = f.pairs;
+        p.faces = f.faces;
+        vs.params[0] = p;
+        return true;
+    }
+
+    void cull_faces(graph::graph_t& g, const view_t& v)
+    {
+        using graph::access_e;
+        add_counters_clear(g, v.counters, "FaceCullClear");
+        graph::pass_h pass =
+            add_dispatch(g, "FaceCullInstances", v, g_instances, 0, 0, -1, (v.slots + GROUP - 1) / GROUP);
+        use_tables(g, pass, v);
+        graph::use(g, pass, v.lights, access_e::STORAGE_READ);
+        graph::use(g, pass, v.batches, access_e::STORAGE_WRITE);
+        add_dispatch(g, "FaceCullArgs", v, g_args, 0, 0, -1, 1);
+        pass = add_dispatch(g, "FaceCullClusters", v, g_clusters, 0, 0, dispatch_offset(TAU_CC_DISPATCH_CLUSTERS_0));
+        use_tables(g, pass, v);
+        graph::use(g, pass, v.lights, access_e::STORAGE_READ);
+        graph::use(g, pass, v.batches, access_e::STORAGE_READ);
+        graph::use(g, pass, v.clusters, access_e::STORAGE_WRITE);
+        add_dispatch(g, "FaceCullArgs", v, g_args, 0, 1, -1, 1);
     }
 
     void cull(graph::graph_t& g, const view_t& v, u32_t phase)

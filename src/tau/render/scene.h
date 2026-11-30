@@ -182,6 +182,14 @@ namespace tau::renderer
         vec3 bounds_max = {-1e30f, -1e30f, -1e30f};
         // bumped when a build changes a culling or TLAS row (moved, added, removed, re-materialed) or refits a BLAS
         u64_t casters_version = 0;
+        // the slots whose culling or TLAS row derive changed this frame (may repeat); moved: its box or transform
+        // changed, or it was deformed again (else: material, mask, structure)
+        struct caster_change_t
+        {
+            u32_t slot = 0;
+            bool moved = false;
+        };
+        std::vector<caster_change_t> caster_changes;
 
         // this frame's slots for the TLAS rows, reused
         std::vector<u32_t> derive_slots;
@@ -223,6 +231,8 @@ namespace tau::renderer
         };
         void sync_decal_lights(render_scene_t& scene, std::span<const decal_light_desc_t> lights);
 
+        // the culling and TLAS rows of what changed (caster_changes); before build, the light shadows between them
+        void derive(render_scene_t& scene);
         // the frame builds the world's tables before its passes
         void build(render_scene_t& scene, graph::graph_t& g);
         TAU_ENGINE_API graph::buffer_h instances(const render_scene_t& scene);

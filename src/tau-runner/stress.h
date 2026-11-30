@@ -5,7 +5,7 @@
 namespace tau { struct world_t; }
 
 // scene changes under load: --churn (spawn / remove / re-material / runtime meshes and lights, memory sampled) and
-// --movers (renderers moved every frame)
+// --movers (renderers moved every frame), --animate-lights (every local light moved every frame)
 namespace tau::runner::stress
 {
     struct config_t
@@ -14,6 +14,7 @@ namespace tau::runner::stress
         u32_t churn = 0;
         u32_t movers = 0;
         f32 mover_amplitude = 1.0f;
+        bool animate_lights = false;
     };
 
     // once the scene is loaded

@@ -8,6 +8,10 @@
                 "distance_scale": {
                     "ty": 2,
                     "v": 0.8
+                },
+                "local_face_budget": {
+                    "ty": 1,
+                    "v": 24
                 }
             }
         }

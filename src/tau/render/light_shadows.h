@@ -1,0 +1,51 @@
+#pragma once
+
+#include "tau/defines.h"
+#include "tau/render/frame.h"
+#include "tau/rhi/gpu_structs.h"
+#include "tau/rhi/graph.h"
+
+namespace tau::renderer { struct render_scene_t; }
+
+// the local lights' shadow atlas (light_shadows.slang): square faces in groups of 6, a point, tube or rect light takes
+// a group (its cube faces), a spot one face of a group of spots. Each frame the lights that matter most around the main
+// view keep or get theirs; a face renders again only when its light changed or a caster in range moved, at most the
+// preset's budget per frame. While something moves (for MOVING_S after it last moved) a face starts from its tile in a
+// second atlas that holds the static casters alone and the moving ones are drawn over the copy; while nothing moves
+// the static casters go straight into the atlas. A light reads its faces once all were rendered, fading in; a dropped
+// one fades out before its tiles go. Lights without faces take the tested lights' visibility ratio
+namespace tau::renderer::light_shadows
+{
+    void init();
+    void shutdown();
+
+    // after scene::derive, before scene::build (it writes the light rows' shadow_tile / shadow_fade): the lights
+    // around view keep or get tiles, the casters that changed invalidate faces, this frame's faces are picked
+    void update(graph::graph_t& g, render_scene_t& scene, const frame::render_view_t* view, f32 dt);
+    // before the lighting: this frame's faces into the atlas, their min / max; fills t.local_shadows
+    void build(graph::graph_t& g, frame::targets_t& t, const render_scene_t* scene, u32_t view_hash,
+               frame::debug_view_e debug_view);
+    // after compile, before execute
+    void fill_globals(const graph::graph_t& g, const frame::targets_t& t, gpu::GlobalData& globals);
+    // what reads the atlas (the lighting)
+    void use(graph::graph_t& g, graph::pass_h pass, const frame::targets_t::local_shadows_t& ls);
+    bool is_view(frame::debug_view_e view);
+
+    struct stats_t
+    {
+        bool valid = false;
+        // lights reading their faces, lights the atlas holds (all cube lights)
+        u32_t shadowed = 0;
+        u32_t groups = 0;
+        // candidates around the view
+        u32_t candidates = 0;
+        u32_t faces = 0;
+        // frames the longest-waiting light has been missing current faces; the most since the scene (after its
+        // first 240 updates)
+        u32_t pending = 0;
+        u32_t pending_max = 0;
+        // casters drawn over the static tiles
+        u32_t moving = 0;
+    };
+    TAU_ENGINE_API stats_t stats();
+} // namespace tau::renderer::light_shadows

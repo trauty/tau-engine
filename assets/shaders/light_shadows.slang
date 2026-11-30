@@ -1,0 +1,187 @@
+// the local lights' shadow atlas (light_shadows.cpp): this frame's faces and the casters geometry_cull.slang's
+// light-face mode found for them, one draw per bucket and layer for every face. A cluster's face names the light and
+// the tile: projected into the tile within an atlas-wide viewport and clipped to it by four clip distances
+//   ms_light_shadow (opaque), ms_light_shadow_masked + fs_light_shadow_masked (the class's alpha test); D16, no bias
+//   cs_local_shadow_view: TAU_DEBUG_VIEW_LOCAL_SHADOWS, the atlas over the view, its tiles tinted by state
+// tau_shadow.slang samples it
+import tau_classes;
+import tau_meshlet;
+import tau_gbuffer;
+import tau_shadow;
+
+#include "tau/rhi/shader_shared.h"
+
+struct FaceVertex
+{
+    float4 position : SV_Position;
+    float clip[4] : SV_ClipDistance;
+};
+
+struct FaceMaskedVertex
+{
+    float4 position : SV_Position;
+    float clip[4] : SV_ClipDistance;
+    float2 uv : TEXCOORD0;
+};
+
+struct FacePrimitive
+{
+    uint id : SV_PrimitiveID;
+};
+
+// the cluster a mesh group draws and its face: false past the bucket's count
+bool face_cluster(LightShadowDrawParams* p, uint3 gid, out uint cluster, out Instance* inst, out MeshPart part,
+                  out Meshlet m, out LightFace face)
+{
+    const uint bucket = pc.custom_data & 0xFFu;
+    uint* cc = (uint*)p.counters;
+    const CullBucket b = ((CullBucket*)p.buckets)[bucket];
+    const uint count = min(cc[TAU_CC_VISIBLE + bucket], b.capacity);
+    const uint index = gid.y * p.mesh_groups_x + gid.x;
+    cluster = b.offset + index;
+    inst = nullptr;
+    part = {};
+    m = {};
+    face = {};
+    if (index >= count) { return false; }
+    const uint2 e = ((uint2*)p.clusters)[cluster];
+    inst = (Instance*)globals.instances + (e.x & TAU_LIGHT_FACE_INSTANCE_MASK);
+    face = ((LightFace*)p.faces)[e.x >> TAU_LIGHT_FACE_SHIFT];
+    part = getBufferAs<MeshPart>(globals.mesh_parts)[inst.part];
+    m = ((Meshlet*)part.meshlets)[e.y & TAU_VIS_MESHLET_MASK];
+    return true;
+}
+
+// the face's tile-local clip position scaled into the atlas; the tile's edges as clip distances
+FaceVertex face_vertex(LightShadowDrawParams* p, Instance* inst, MeshPart part, LightFace face, uint v)
+{
+    float* positions = (float*)part.positions;
+    const float3 position = float3(positions[v * 3], positions[v * 3 + 1], positions[v * 3 + 2]);
+    const Light light = ((Light*)p.lights)[face.light];
+    const float4 q = light_face_clip(light, face.face, mul(inst.world, float4(position, 1.0f)));
+    const uint tiles_x = globals.light_shadow_tiles_x;
+    const float tiles = float(tiles_x);
+    const float2 t = float2(float(face.tile % tiles_x), float(face.tile / tiles_x));
+    FaceVertex o;
+    o.position = float4((q.xy + q.w * (2.0f * t + 1.0f - tiles)) / tiles, q.z, q.w);
+    o.clip[0] = q.w - q.x;
+    o.clip[1] = q.w + q.x;
+    o.clip[2] = q.w - q.y;
+    o.clip[3] = q.w + q.y;
+    return o;
+}
+
+// opaque casters: position only, no fragment work
+[shader("mesh")]
+[numthreads(64, 1, 1)]
+[outputtopology("triangle")]
+[Raster("ms_light_shadow", "Opaque", 1, 1, "None")]
+[DepthState("LessEqual", 0)]
+[DepthFormat("D16")]
+void ms_light_shadow(uint lane: SV_GroupThreadID, uint3 gid: SV_GroupID, out vertices FaceVertex verts[64],
+                     out indices uint3 tris[124])
+{
+    LightShadowDrawParams* p = (LightShadowDrawParams*)pc.object_buffer;
+    uint cluster;
+    Instance* inst;
+    MeshPart part;
+    Meshlet m;
+    LightFace face;
+    if (!face_cluster(p, gid, cluster, inst, part, m, face))
+    {
+        SetMeshOutputCounts(0, 0);
+        return;
+    }
+    const uint vertex_count = meshlet_vertex_count(m);
+    const uint triangle_count = meshlet_triangle_count(m);
+    SetMeshOutputCounts(vertex_count, triangle_count);
+    if (lane < vertex_count) { verts[lane] = face_vertex(p, inst, part, face, meshlet_vertex(part, m, lane)); }
+    for (uint t = lane; t < triangle_count; t += 64) { tris[t] = meshlet_local_triangle(part, m, t); }
+}
+
+// masked casters: the uv and the cluster for the alpha test
+[shader("mesh")]
+[numthreads(64, 1, 1)]
+[outputtopology("triangle")]
+void ms_light_shadow_masked(uint lane: SV_GroupThreadID, uint3 gid: SV_GroupID, out vertices FaceMaskedVertex verts[64],
+                            out indices uint3 tris[124], out primitives FacePrimitive prims[124])
+{
+    LightShadowDrawParams* p = (LightShadowDrawParams*)pc.object_buffer;
+    uint cluster;
+    Instance* inst;
+    MeshPart part;
+    Meshlet m;
+    LightFace face;
+    if (!face_cluster(p, gid, cluster, inst, part, m, face))
+    {
+        SetMeshOutputCounts(0, 0);
+        return;
+    }
+    const uint vertex_count = meshlet_vertex_count(m);
+    const uint triangle_count = meshlet_triangle_count(m);
+    SetMeshOutputCounts(vertex_count, triangle_count);
+    if (lane < vertex_count)
+    {
+        const uint v = meshlet_vertex(part, m, lane);
+        const FaceVertex f = face_vertex(p, inst, part, face, v);
+        FaceMaskedVertex o;
+        o.position = f.position;
+        o.clip = f.clip;
+        o.uv = getBufferAs<float2>(part.uvs)[v];
+        verts[lane] = o;
+    }
+    for (uint t = lane; t < triangle_count; t += 64)
+    {
+        tris[t] = meshlet_local_triangle(part, m, t);
+        prims[t].id = cluster;
+    }
+}
+
+// the class's alpha test at mip 0, like the traced one (a coarse mip's averaged alpha thins foliage)
+[shader("fragment")]
+[Raster("ms_light_shadow_masked", "Opaque", 1, 1, "None")]
+[DepthState("LessEqual", 0)]
+[DepthFormat("D16")]
+void fs_light_shadow_masked<C : IMaterialClass>(FaceMaskedVertex v, uint cluster: SV_PrimitiveID)
+{
+    LightShadowDrawParams* p = (LightShadowDrawParams*)pc.object_buffer;
+    const uint instance = ((uint2*)p.clusters)[cluster].x & TAU_LIGHT_FACE_INSTANCE_MASK;
+    Instance* inst = (Instance*)globals.instances + instance;
+    const MaterialRow row = getBufferAs<MaterialRow>(globals.material_rows)[inst.material];
+    if (load_material<C>(row.data).alpha(v.uv, FixedLod(0.0f)) < row.alpha_cutoff) { discard; }
+}
+
+static const float3 TILE_TINT[5] = {float3(0.15f, 0.15f, 0.15f), float3(1.0f, 1.0f, 1.0f), float3(1.0f, 0.85f, 0.2f),
+                                    float3(1.0f, 0.3f, 0.25f), float3(0.35f, 0.55f, 1.0f)};
+
+// TAU_DEBUG_VIEW_LOCAL_SHADOWS: the atlas fitted into the view, near casters bright, each tile tinted by its state
+// (dark free, white current, yellow pending, red drawn this frame, blue fading), tile edges dark
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void cs_local_shadow_view(uint3 tid: SV_DispatchThreadID)
+{
+    const LocalShadowViewParams p = getBufferAs<LocalShadowViewParams>(pc.object_buffer)[0];
+    RWTexture2D<float4> color = getStorageImage(p.color);
+    uint2 size;
+    color.GetDimensions(size.x, size.y);
+    if (any(tid.xy >= size)) { return; }
+
+    const float side = float(min(size.x, size.y));
+    const float2 origin = (float2(size) - side) * 0.5f;
+    const float2 uv = (float2(tid.xy) + 0.5f - origin) / side;
+    float3 c = 0.0f;
+    if (globals.light_shadow_atlas != 0u && all(uv >= 0.0f) && all(uv < 1.0f))
+    {
+        Texture2D atlas = getTexture(globals.light_shadow_atlas);
+        uint2 res;
+        atlas.GetDimensions(res.x, res.y);
+        const uint2 texel = min(uint2(uv * float2(res)), res - 1u);
+        const float d = atlas.Load(int3(texel, 0)).r;
+        const uint tile_side = globals.light_shadow_tile;
+        const uint2 tile = texel / tile_side;
+        const uint state = ((uint*)p.states)[tile.y * p.tiles + tile.x];
+        const float edge = any(texel % tile_side == 0u) ? 0.3f : 1.0f;
+        c = TILE_TINT[min(state, 4u)] * (0.15f + 0.85f * sqrt(saturate(1.0f - d))) * edge;
+    }
+    color[tid.xy] = float4(srgb_to_linear(c), 1.0f);
+}

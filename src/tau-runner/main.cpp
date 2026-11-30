@@ -21,14 +21,16 @@ int main(int argc, char* argv[])
     tau::runner::options_t options;
     if (argc < 2 || !tau::project_t::load(argv[1], project) || !tau::runner::parse(argc, argv, 2, options))
     {
-        TAU_LOG_FATAL("RUNNER",
-                      "Usage: tau-runner <project> [--scene=PATH] [--camera=NAME] [--size=WxH] [--frames=N] "
-                      "[--dump-hdr=PREFIX] [--dump-ldr=PREFIX] [--dump-rayhit=PREFIX] [--exposure-mult=X] "
-                      "[--gbuffer-from=PREFIX] "
-                      "[--view=shaded|distance|normal|instance|albedo|roughness|metallic|emission|shading_normal] "
-                      "[--timings] [--memory-table] [--preset=NAME] [--set PATH=VALUE] "
-                      "[--quit-after=SECONDS] [--anim-time=SECONDS] [--churn=N] [--movers=M[,AMPLITUDE]] [--headless] "
-                      "[--validation] [--renderdoc] [--capture-frame=N]");
+        TAU_LOG_FATAL(
+            "RUNNER",
+            "Usage: tau-runner <project> [--scene=PATH] [--camera=NAME] [--size=WxH] [--frames=N] "
+            "[--dump-hdr=PREFIX] [--dump-ldr=PREFIX] [--dump-rayhit=PREFIX] [--exposure-mult=X] "
+            "[--gbuffer-from=PREFIX] "
+            "[--view=shaded|distance|normal|instance|albedo|roughness|metallic|emission|shading_normal] "
+            "[--timings] [--memory-table] [--preset=NAME] [--set PATH=VALUE] "
+            "[--quit-after=SECONDS] [--anim-time=SECONDS] [--churn=N] [--movers=M[,AMPLITUDE]] [--animate-lights] "
+            "[--headless] "
+            "[--validation] [--renderdoc] [--capture-frame=N]");
         return -1;
     }
 

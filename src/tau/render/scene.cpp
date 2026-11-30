@@ -380,6 +380,7 @@ namespace tau::renderer::scene
             mix(&l.inner_angle, sizeof(l.inner_angle));
             mix(&l.outer_angle, sizeof(l.outer_angle));
             mix(&l.size, sizeof(l.size));
+            mix(&l.radius, sizeof(l.radius));
             mix(&l.shadows, sizeof(l.shadows));
             mix(&world, sizeof(world));
             return h;
@@ -398,8 +399,9 @@ namespace tau::renderer::scene
             out.position = translation_of(world);
             out.range = l.range;
             out.direction = forward;
+            out.radius = std::max(l.radius, 0.0f);
+            // light_shadows sets both every frame (the atlas, or full rays)
             out.shadow_tile = TAU_LIGHT_SHADOW_NONE;
-            // shadow rays apply fully; the atlas (part 6.5) fades a light's tiles in and out
             out.shadow_fade = 1.0f;
             if (l.shadows == light_shadows_e::OFF) { out.flags |= TAU_LIGHT_NO_SHADOW; }
 
@@ -911,6 +913,7 @@ namespace tau::renderer::scene
             bool blas_complete = false;
             bool material_complete = false;
             s.derive_ids.clear();
+            s.caster_changes.clear();
             s.tlas_blas_cursor = geometry::blas_changed_since(s.tlas_blas_cursor, s.derive_ids, blas_complete);
             const std::size_t blas_ids = s.derive_ids.size();
             s.tlas_material_cursor = materials::changed_since(s.tlas_material_cursor, s.derive_ids, material_complete);
@@ -925,6 +928,8 @@ namespace tau::renderer::scene
                 auto* const cull_at = static_cast<gpu::CullRecord*>(table::row(t, 2, slot));
                 const gpu::CullRecord cull = cull_record(inst);
                 const bool cull_changed = std::memcmp(cull_at, &cull, sizeof(cull)) != 0;
+                const bool box_changed = cull_changed && (std::memcmp(&cull_at->aabb_min, &cull.aabb_min, 12) != 0 ||
+                                                          std::memcmp(&cull_at->aabb_max, &cull.aabb_max, 12) != 0);
                 if (cull_changed)
                 {
                     count_cull(s, *cull_at, -1);
@@ -936,6 +941,11 @@ namespace tau::renderer::scene
                 auto* const at = static_cast<VkAccelerationStructureInstanceKHR*>(table::row(t, 1, slot));
                 const VkAccelerationStructureInstanceKHR next = tlas_row(inst, slot);
                 const VkAccelerationStructureInstanceKHR prev = *at;
+                // a skinned pose changes neither row; a BLAS finishing changes only the TLAS row (no caster change)
+                constexpr u32_t REPOSED = TAU_INSTANCE_DEFORMED | TAU_INSTANCE_MOVING;
+                const bool moved = box_changed || (inst.flags & REPOSED) == REPOSED ||
+                                   std::memcmp(&prev.transform, &next.transform, sizeof(next.transform)) != 0;
+                if (moved || cull_changed || prev.mask != next.mask) { s.caster_changes.push_back({slot, moved}); }
                 if (std::memcmp(&prev, &next, sizeof(next)) == 0) { return cull_changed; }
                 const bool same_structure =
                     prev.accelerationStructureReference == next.accelerationStructureReference &&
@@ -1097,7 +1107,7 @@ namespace tau::renderer::scene
         if (world.render_scene) { world.render_scene->teleported.push_back(entity); }
     }
 
-    void build(render_scene_t& s, graph::graph_t& g)
+    void derive(render_scene_t& s)
     {
         derive_tlas_rows(s);
         // a refit BLAS keeps its address: the rows stay, the TLAS still updates
@@ -1106,6 +1116,10 @@ namespace tau::renderer::scene
             s.tlas.moved = true;
             s.casters_version++;
         }
+    }
+
+    void build(render_scene_t& s, graph::graph_t& g)
+    {
         const u32_t slots = s.instances.slots;
         table::build(s.instances, g);
         table::build(s.lights, g);

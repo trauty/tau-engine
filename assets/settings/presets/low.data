@@ -12,6 +12,18 @@
                 "sun_resolution": {
                     "ty": 1,
                     "v": 1024
+                },
+                "local_resolution": {
+                    "ty": 1,
+                    "v": 2048
+                },
+                "local_tile": {
+                    "ty": 1,
+                    "v": 128
+                },
+                "local_face_budget": {
+                    "ty": 1,
+                    "v": 12
                 }
             }
         }

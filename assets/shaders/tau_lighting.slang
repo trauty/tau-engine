@@ -114,13 +114,19 @@ float3 point_light_shade(Light light, float3 pos, float3 ng, float3 n, float3 v,
     return eval_any_brdf_cos(n, v, l, albedo, roughness, metallic) * li;
 }
 
-// one ray to the light's centre; origin: offset_ray_origin
-float local_light_visibility(float3 origin, float3 l, float dist)
-{ return trace_visible(origin, l, max(dist - 0.01f, 0.0f), TAU_RAY_MASK_SHADOW) ? 1.0f : 0.0f; }
+// the light's atlas faces where it has them, else one ray to its centre; origin: offset_ray_origin
+float local_light_visibility(Light light, float3 pos, float3 ng, float3 origin, float3 l, float dist)
+{
+    float vis;
+    // fixed taps until TAA integrates rotated ones
+    if (local_shadow_map(light, pos, ng, 0.0f, vis)) { return vis; }
+    return trace_visible(origin, l, max(dist - 0.01f, 0.0f), TAU_RAY_MASK_SHADOW) ? 1.0f : 0.0f;
+}
 
-// every local light the grid lists at pos, each with a shadow ray, NO_SHADOW ones as they are. shadow_fade < 1 (a light
-// gaining or losing its shadow) leaves that share untested: it is scaled by the tested point/spot lights'
-// contribution-weighted visibility. AREA = 0 compiles the area lights out (no slot holds one)
+// every local light the grid lists at pos, each tested (its atlas faces, else a ray), NO_SHADOW ones as they are.
+// shadow_fade < 1 (a light gaining or losing its faces; 0 without them in the atlas's mode) leaves that share untested:
+// it is scaled by the tested point/spot lights' contribution-weighted visibility. AREA = 0 compiles the area lights
+// out (no slot holds one)
 public float3 eval_local_lights<let AREA : int>(LightRefs r, float3 pos, float3 ng, float3 n, float3 v, float3 albedo,
                                                 float roughness, float metallic)
 {
@@ -138,8 +144,11 @@ public float3 eval_local_lights<let AREA : int>(LightRefs r, float3 pos, float3 
     float vis_lum = 0.0, all_lum = 0.0;
     for (uint k = 0; k < count; ++k)
     {
-        const Light light = lights[brute ? k : world_grid_id(grid, cell, k)];
+        const uint id = brute ? k : world_grid_id(grid, cell, k);
+        Light light = lights[id];
         if (brute && light_is_area(light)) { continue; }
+        // no sphere overlapping a surface
+        light.radius = min(light.radius, 0.9f * ((float*)r.clearance)[id]);
         float3 l;
         float dist;
         float3 c = point_light_shade(light, pos, ng, n, v, albedo, roughness, metallic, l, dist);
@@ -151,7 +160,7 @@ public float3 eval_local_lights<let AREA : int>(LightRefs r, float3 pos, float3 
         }
         float fd = light.shadow_fade;
         float lum = dot(c, float3(0.2126, 0.7152, 0.0722)) * fd;
-        float vis = fd > 0.0 ? local_light_visibility(origin, l, dist) : 1.0;
+        float vis = fd > 0.0 ? local_light_visibility(light, pos, ng, origin, l, dist) : 1.0;
         rest += c * (1.0 - fd);
         all_lum += lum;
         vis_lum += lum * vis;
@@ -167,8 +176,8 @@ public float3 eval_local_lights<let AREA : int>(LightRefs r, float3 pos, float3 
     return sum;
 }
 
-// the cell's area lights (k in [k0, k1); brute force: every slot, the others skipped), each with its own ray to the
-// light's centre; ratio: the point/spot lights' visibility for an untested share
+// the cell's area lights (k in [k0, k1); brute force: every slot, the others skipped), each tested like a point light
+// at its centre; ratio: the point/spot lights' visibility for an untested share
 float3 eval_area_lights(LightRefs r, uint cell, bool brute, uint k0, uint k1, float3 pos, float3 ng, float3 n, float3 v,
                         float3 albedo, float roughness, float metallic, float3 origin, float ratio)
 {
@@ -192,7 +201,7 @@ float3 eval_area_lights(LightRefs r, uint cell, bool brute, uint k0, uint k1, fl
         const float dist = length(to);
         // < 1: fading in / out, the rest as untested
         const float fd = light.shadow_fade;
-        const float vis = fd > 0.0 ? local_light_visibility(origin, to / max(dist, 1e-4), dist) : 1.0;
+        const float vis = fd > 0.0 ? local_light_visibility(light, pos, ng, origin, to / max(dist, 1e-4), dist) : 1.0;
         sum += c * (vis * fd + (1.0 - fd) * ratio);
     }
     return sum;

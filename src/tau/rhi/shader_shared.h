@@ -43,7 +43,8 @@
     X(VIS_DECALS, 23, "Vis decals", "vis_decals")                                                                      \
     X(LIGHT_GRID, 24, "Light grid", "light_grid")                                                                      \
     X(SHADOW_CASCADES, 25, "Shadow cascades", "shadow_cascades")                                                       \
-    X(SUN_VISIBILITY, 26, "Sun visibility", "sun_visibility")
+    X(SUN_VISIBILITY, 26, "Sun visibility", "sun_visibility")                                                          \
+    X(LOCAL_SHADOWS, 27, "Local shadow atlas", "local_shadows")
 
 #define TAU_DEBUG_VIEW_RAY_DISTANCE 1u
 #define TAU_DEBUG_VIEW_RAY_NORMAL 2u
@@ -71,6 +72,7 @@
 #define TAU_DEBUG_VIEW_LIGHT_GRID 24u
 #define TAU_DEBUG_VIEW_SHADOW_CASCADES 25u
 #define TAU_DEBUG_VIEW_SUN_VISIBILITY 26u
+#define TAU_DEBUG_VIEW_LOCAL_SHADOWS 27u
 
 // meshlets (mesh_format.h): a triangle is named meshlet << TAU_MESHLET_TRIANGLE_BITS | triangle
 #define TAU_MESHLET_MAX_VERTICES 64u
@@ -89,8 +91,9 @@
 #define TAU_CULL_FRUSTUM 1u
 #define TAU_CULL_OCCLUSION 2u // the Hi-Z holds something to test against
 #define TAU_CULL_CONES 4u
-#define TAU_CULL_LOD_HISTORY 8u // the per-slot levels hold last frame's
-#define TAU_CULL_CASCADE 16u    // a sun cascade's casters: its rect and texel size from the cascade buffer, one phase
+#define TAU_CULL_LOD_HISTORY 8u  // the per-slot levels hold last frame's
+#define TAU_CULL_CASCADE 16u     // a sun cascade's casters: its rect and texel size from the cascade buffer, one phase
+#define TAU_CULL_LIGHT_FACES 32u // light faces' casters: CullParams.pairs instead of the slots, one phase
 // a cluster batch: up to this many meshlets of one instance, a workgroup each
 #define TAU_CULL_BATCH 64u
 // a visible cluster: uint2(instance, meshlet | lod << 27 | phase << 30); the meshlet indexes the part's meshlet array
@@ -191,6 +194,28 @@
 #define TAU_SUN_MINMAX_CELL 8u
 // one group reduces a tile of the coarsest cell
 #define TAU_SUN_MINMAX_TILE 64u
+// the local lights' shadow atlas (light_shadows.slang): square faces, 6 per group; a point, tube or rect light takes a
+// group (its cube faces: +x, -x, +y, -y, +z, -z), a spot one face of a group of spots. Perspective depth over
+// [NEAR, range], 0 at NEAR, linear in 1 / z
+#define TAU_LIGHT_SHADOW_NEAR 0.05f
+// texels of filter margin around a cube face's 90 degrees
+#define TAU_LIGHT_SHADOW_BORDER 6u
+// PCSS's filter radius cap in texels
+#define TAU_LIGHT_SHADOW_MAX_RADIUS 5.0f
+// texels the blocker search and the filter reach around a lookup (what the min / max early-out reads)
+#define TAU_LIGHT_SHADOW_REACH 8.0f
+// the atlas's min / max: one level, (min, max) per CELL^2 texels
+#define TAU_LIGHT_SHADOW_MINMAX_CELL 16u
+// faces drawn per frame at most: the face index of a pair, batch or cluster takes the instance word's top 8 bits
+#define TAU_LIGHT_SHADOW_MAX_FACES 256u
+#define TAU_LIGHT_FACE_SHIFT 24u
+#define TAU_LIGHT_FACE_INSTANCE_MASK 0x00FFFFFFu
+// LocalShadowViewParams.states
+#define TAU_LOCAL_TILE_FREE 0u
+#define TAU_LOCAL_TILE_CURRENT 1u // its light reads it, every render current
+#define TAU_LOCAL_TILE_PENDING 2u // waits for the budget: never rendered, or stale (its light lags)
+#define TAU_LOCAL_TILE_DRAWN 3u   // rendered this frame
+#define TAU_LOCAL_TILE_FADING 4u  // its light fades in or out
 // the screen noise's blue-noise tile (tau_noise.slang)
 #define TAU_BLUE_NOISE_SIZE 128u
 

@@ -98,6 +98,14 @@ namespace tau::gpu
         // screen noise (tau_noise.slang)
         uint noise_frame; // follows the frames, restarts with frame::restart_noise
         uint blue_noise;  // sampled id: TAU_BLUE_NOISE_SIZE^2, two independent channels
+
+        // the local lights' shadow atlas (light_shadows.slang), read for a light whose shadow_tile is set
+        uint light_shadow_atlas;   // sampled id, depth; 0: none
+        uint light_shadow_tile;    // a face's side in texels
+        uint light_shadow_tiles_x; // faces per atlas row
+        float light_shadow_scale;  // a cube face covers tan in [-scale, scale]: 90 degrees + TAU_LIGHT_SHADOW_BORDER
+        uint light_shadow_minmax;  // sampled id: (min, max) per TAU_LIGHT_SHADOW_MINMAX_CELL^2 texels; 0: no early-out
+        uint _pad_light_shadow[3];
     };
 
     struct OverlayItem
@@ -183,9 +191,39 @@ namespace tau::gpu
         float3 direction; // spot axis, rect normal (its emitting side), tube axis
         float spot_scale; // spot: saturate(cos * scale + offset)^2; area lights: the emitting area (m^2)
         float spot_offset;
-        float radius;
-        uint shadow_tile; // TAU_LIGHT_SHADOW_NONE
-        float shadow_fade;
+        float radius;      // the emitting sphere (area lights: of the same area): shadow penumbrae
+        uint shadow_tile;  // its first atlas tile (a spot's only one), TAU_LIGHT_SHADOW_NONE: no maps
+        float shadow_fade; // the share of its visibility that is tested; the rest takes the tested lights' ratio
+    };
+
+    // an atlas face drawn this frame (light_shadows.slang)
+    struct LightFace
+    {
+        uint light; // the light's slot
+        uint face;  // cube face (0 for a spot)
+        uint tile;
+        uint _pad;
+    };
+
+    // light_shadows.slang's draws: geometry_cull's light-face clusters into the atlas
+    struct LightShadowDrawParams
+    {
+        uint64_t clusters;
+        uint64_t counters;
+        uint64_t buckets;
+        uint64_t faces;  // LightFace
+        uint64_t lights; // Light per slot
+        uint mesh_groups_x;
+        uint _pad;
+    };
+
+    // light_shadows.slang's TAU_DEBUG_VIEW_LOCAL_SHADOWS: the atlas over the view, a state per tile
+    struct LocalShadowViewParams
+    {
+        uint64_t states; // uint per tile: TAU_LOCAL_TILE_*
+        uint color;      // storage id
+        uint tiles;      // per row
+        uint _pad[2];
     };
 
     // an area light's extent, beside its Light at the same slot
@@ -204,6 +242,18 @@ namespace tau::gpu
         float3 center;
         uint count; // slots, 0: no local lights
         uint flags; // TAU_LIGHT_REFS_*
+        uint _pad;
+        // float per slot: the distance from the light's centre to the nearest geometry; a point / spot light's sphere
+        // is capped at 0.9 x it (no sphere overlaps a surface)
+        uint64_t clearance;
+    };
+
+    // light_grid.slang's cs_light_clearance
+    struct LightClearanceParams
+    {
+        uint64_t lights; // Light per slot
+        uint64_t out;    // float per slot
+        uint count;
         uint _pad;
     };
 
@@ -332,6 +382,12 @@ namespace tau::gpu
         // TAU_CULL_CASCADE: the cascade (GlobalData.sun_cascades) and the LOD error allowed in its texels
         uint cascade;
         float lod_texels;
+        // TAU_CULL_LIGHT_FACES: slot_count (instance | face << TAU_LIGHT_FACE_SHIFT) pairs, the faces they index and
+        // the lights those name
+        uint64_t pairs;
+        uint64_t faces;  // LightFace
+        uint64_t lights; // Light per slot
+        uint _pad_faces[2];
     };
 
     // up to TAU_HIZ_PASS_MIPS Hi-Z levels from the one above them (or the depth), one dispatch
@@ -499,15 +555,19 @@ namespace tau::gpu
         uint _pad;
     };
 
-    // sun_shadows.slang's cs_sun_minmax: the atlas's min / max pyramid, for the quadrants rendered this frame
-    struct SunMinMaxParams
+    // shadow_minmax.slang's cs_shadow_minmax: a depth atlas's (min, max) cells, one group per TAU_SUN_MINMAX_TILE^2
+    // texel block rendered this frame
+    struct ShadowMinMaxParams
     {
-        uint64_t cascades; // SunCascades: renders[] picks the quadrants
+        uint64_t cascades; // sun (blocks 0): SunCascades.renders[] picks the quadrants
+        uint64_t blocks;   // else: the blocks, x | y << 16 in block units
         uint atlas;        // sampled id, depth
         uint atlas_res;
-        uint out[4]; // storage ids, level l: (min, max) per TAU_SUN_MINMAX_CELL << l texels squared
-        uint all;    // every quadrant: a new pyramid
-        uint _pad[3];
+        uint out[4];      // storage ids: out[k] is level first_level + k, (min, max) per TAU_SUN_MINMAX_CELL << level
+        uint all;         // sun: every quadrant (a new pyramid)
+        uint first_level; // levels below are reduced, not stored
+        uint levels;      // reduced up to here
+        uint _pad;
     };
 
     // sun_shadow_filter.slang; storage ids unless noted
@@ -531,7 +591,7 @@ namespace tau::gpu
 
 #define TAU_GPU_STRUCT_SIZES(X)                                                                                        \
     X(PushConstants, 24)                                                                                               \
-    X(GlobalData, 624)                                                                                                 \
+    X(GlobalData, 656)                                                                                                 \
     X(OverlayItem, 112)                                                                                                \
     X(OverlayLine, 48)                                                                                                 \
     X(MeshLod, 16)                                                                                                     \
@@ -541,8 +601,8 @@ namespace tau::gpu
     X(Instance, 160)                                                                                                   \
     X(Light, 64)                                                                                                       \
     X(LightShape, 16)                                                                                                  \
-    X(LightRefs, 48)                                                                                                   \
-    X(LightGridParams, 64)                                                                                             \
+    X(LightRefs, 56)                                                                                                   \
+    X(LightGridParams, 72)                                                                                             \
     X(MaterialRow, 16)                                                                                                 \
     X(DecalRecord, 80)                                                                                                 \
     X(DecalRefs, 32)                                                                                                   \
@@ -550,21 +610,25 @@ namespace tau::gpu
     X(SkinParams, 80)                                                                                                  \
     X(CullRecord, 48)                                                                                                  \
     X(CullBucket, 8)                                                                                                   \
-    X(CullParams, 368)                                                                                                 \
+    X(CullParams, 400)                                                                                                 \
     X(HizParams, 96)                                                                                                   \
     X(VisParams, 32)                                                                                                   \
     X(VisViewParams, 24)                                                                                               \
     X(VisResolveParams, 96)                                                                                            \
     X(VisPickParams, 24)                                                                                               \
-    X(GbufferViewParams, 128)                                                                                          \
-    X(DirectLightParams, 80)                                                                                           \
+    X(GbufferViewParams, 136)                                                                                          \
+    X(DirectLightParams, 88)                                                                                           \
     X(OutlineParams, 112)                                                                                              \
     X(SunCascade, 112)                                                                                                 \
     X(SunCascades, 496)                                                                                                \
     X(SunFitParams, 160)                                                                                               \
     X(DepthReduceParams, 24)                                                                                           \
-    X(SunMinMaxParams, 48)                                                                                             \
-    X(SunVisParams, 64)
+    X(ShadowMinMaxParams, 56)                                                                                          \
+    X(SunVisParams, 64)                                                                                                \
+    X(LightFace, 16)                                                                                                   \
+    X(LightClearanceParams, 24)                                                                                        \
+    X(LightShadowDrawParams, 48)                                                                                       \
+    X(LocalShadowViewParams, 24)
 
 #ifdef __cplusplus
     #define TAU_GPU_SIZE_CHECK(T, n)                                                                                   \

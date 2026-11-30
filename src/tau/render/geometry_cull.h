@@ -30,6 +30,8 @@ namespace tau::renderer::geometry_cull
         graph::buffer_h records;
         graph::buffer_h parts;
         graph::buffer_h materials;
+        // the light-face mode's light table
+        graph::buffer_h lights;
         VkDeviceAddress buckets = 0;
         u32_t slots = 0;
         u32_t hiz_mips = 0;
@@ -54,6 +56,24 @@ namespace tau::renderer::geometry_cull
     // clears the lists, then fills them with what this cascade draws (nothing when it keeps its quadrant); cascades:
     // the fitted SunCascades the globals point at
     void cull_cascade(graph::graph_t& g, const view_t& v, u32_t cascade, graph::buffer_h cascades);
+
+    // a light-face layer (TAU_CULL_LIGHT_FACES): the (instance | face << TAU_LIGHT_FACE_SHIFT) pairs the CPU found in
+    // this frame's faces, sized by their meshlets per bucket (an instance may draw into several faces)
+    struct faces_t
+    {
+        VkDeviceAddress pairs = 0;
+        u32_t pair_count = 0;
+        // LightFace per face
+        VkDeviceAddress faces = 0;
+        graph::buffer_h lights;
+        u32_t meshlets[TAU_CULL_BUCKETS] = {};
+        u64_t batches = 0;
+    };
+    // one phase, no Hi-Z, no LOD history; state_hash names the layer's parameters; false: nothing to cull
+    bool begin_faces(graph::graph_t& g, const render_scene_t& scene, u32_t view_hash, u32_t state_hash,
+                     const faces_t& f, view_t& out);
+    // the pairs' levels and clusters into the lists
+    void cull_faces(graph::graph_t& g, const view_t& v);
 
     // the Hi-Z from the depth as it is now (kept while frozen)
     void build_hiz(graph::graph_t& g, const view_t& v, graph::image_h depth);

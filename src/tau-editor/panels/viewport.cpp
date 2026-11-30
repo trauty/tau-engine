@@ -22,6 +22,7 @@
 #include "tau/render/frame.h"
 #include "tau/render/geometry_cull.h"
 #include "tau/render/light_grid.h"
+#include "tau/render/light_shadows.h"
 #include "tau/rhi/context.h"
 #include "tau/systems/guid.h"
 #include "tau/systems/transform.h"
@@ -115,6 +116,14 @@ namespace tau::editor::panels
                 const std::size_t used = std::strlen(text);
                 std::snprintf(text + used, sizeof(text) - used, "\nlight slots %u  most in a cell %u%s", l.slots,
                               l.most_in_cell, l.overflow_cells > 0 ? "  CELL OVERFLOW" : "");
+            }
+            const renderer::light_shadows::stats_t ls = renderer::light_shadows::stats();
+            if (ls.valid)
+            {
+                const std::size_t used = std::strlen(text);
+                std::snprintf(text + used, sizeof(text) - used,
+                              "\nlocal shadows %u / %u lights  faces %u  pending %u frames  moving %u", ls.shadowed,
+                              ls.candidates, ls.faces, ls.pending, ls.moving);
             }
             ImDrawList* draw = ImGui::GetWindowDrawList();
             const ImVec2 pos = {at.x + 8.0f, at.y + 8.0f};

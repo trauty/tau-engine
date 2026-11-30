@@ -213,6 +213,8 @@ namespace tau::renderer::graph
     // the cache holds this persistent image or buffer from an earlier frame (unused ones are freed after a while:
     // false means a declaration starts empty); key as persistent_image's
     TAU_ENGINE_API bool persistent_alive(const graph_t& g, const char* name, u32_t key = 0);
+    // not freed as unused although no pass declares it this frame (contents kept for a later one)
+    TAU_ENGINE_API void keep_persistent(graph_t& g, const char* name, u32_t key = 0);
     TAU_ENGINE_API buffer_h import_buffer(graph_t& g, const char* name, VkBuffer buffer, VkDeviceSize size,
                                           VkDeviceAddress address = 0);
 

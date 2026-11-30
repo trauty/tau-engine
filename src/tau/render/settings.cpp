@@ -228,7 +228,12 @@ namespace tau::reflection
             .field<&shadows_t::contact_length>("Contact Length")
             .field<&shadows_t::sun_filter>("Sun Filter")
             .field<&shadows_t::pcss_history>("PCSS History (s)")
-            .field<&shadows_t::pcss_spatial>("PCSS Spatial");
+            .field<&shadows_t::pcss_spatial>("PCSS Spatial")
+            .field<&shadows_t::local_maps>("Local Light Maps")
+            .field<&shadows_t::local_resolution>("Local Resolution")
+            .field<&shadows_t::local_tile>("Local Tile")
+            .field<&shadows_t::local_face_budget>("Local Face Budget")
+            .field<&shadows_t::local_pack_spots>("Pack Spot Lights");
 
         using geometry_t = renderer::geometry_settings_t;
         structure<geometry_t>(ctx, "Geometry")

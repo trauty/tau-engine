@@ -202,7 +202,10 @@ namespace tau::renderer::pipelines
                     .sType = VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO,
                     .colorAttachmentCount = d.color_count,
                     .pColorAttachmentFormats = d.color_count > 0 ? color_formats : nullptr,
-                    .depthAttachmentFormat = d.depth_attachment ? ctx.depth_format : VK_FORMAT_UNDEFINED,
+                    .depthAttachmentFormat = !d.depth_attachment ? VK_FORMAT_UNDEFINED
+                                             : d.depth_format != VK_FORMAT_UNDEFINED
+                                                 ? static_cast<VkFormat>(d.depth_format)
+                                                 : ctx.depth_format,
                 };
 
                 const VkPipelineVertexInputStateCreateInfo vertex_input = {

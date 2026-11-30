@@ -6,7 +6,10 @@
 //   phase 1: the waiting instances and clusters against this frame's Hi-Z, appended after phase 0
 // the Hi-Z built between the phases is next frame's (one depth read per frame; phase 1's clusters are missing from
 // it, so next frame's phase 0 may draw a few clusters they occlude)
+// one-phase modes: a sun cascade's casters (TAU_CULL_CASCADE), the local shadow atlas's faces (TAU_CULL_LIGHT_FACES:
+// the face rides in the instance word's top bits of batches and clusters)
 import tau_cull;
+import tau_shadow;
 
 #include "tau/rhi/shader_shared.h"
 
@@ -39,13 +42,66 @@ void emit_batches(CullParams* p, uint instance, uint lod, uint meshlets)
     }
 }
 
-// phase 0: one thread per slot; phase 1: one per waiting instance
+// a face's side planes through the light (inward normals): sf x fwd -+ right, sf x fwd -+ up
+void face_planes(Light light, uint face, out float3 planes[4])
+{
+    float3 fwd, right, up;
+    light_face_basis(light, face, fwd, right, up);
+    const float s = light_face_scale(light);
+    planes[0] = s * fwd - right;
+    planes[1] = s * fwd + right;
+    planes[2] = s * fwd - up;
+    planes[3] = s * fwd + up;
+}
+
+// a sphere (c, r) can cast into the face: inside the light's range and the face's pyramid
+bool face_sphere_visible(Light light, uint face, float3 c, float r)
+{
+    const float3 d = c - light.position;
+    if (dot(d, d) > (light.range + r) * (light.range + r)) { return false; }
+    float3 planes[4];
+    face_planes(light, face, planes);
+    for (uint k = 0; k < 4; k++)
+    {
+        if (dot(planes[k], d) < -r * length(planes[k])) { return false; }
+    }
+    return true;
+}
+
+// TAU_CULL_LIGHT_FACES: one thread per pair (the CPU tested its box against the face); the level from a face texel at
+// the box's nearest point to the light
+void light_face_instance(CullParams* p, uint k)
+{
+    if (k >= p.slot_count) { return; }
+    const uint pair = ((uint*)p.pairs)[k];
+    const uint i = pair & TAU_LIGHT_FACE_INSTANCE_MASK;
+    const LightFace f = ((LightFace*)p.faces)[pair >> TAU_LIGHT_FACE_SHIFT];
+    const Light light = ((Light*)p.lights)[f.light];
+    const CullRecord rec = ((CullRecord*)p.cull)[i];
+    if (rec.bucket == TAU_CULL_BUCKET_NONE || rec.meshlets == 0u) { return; }
+    Instance* inst = (Instance*)globals.instances + i;
+    MeshPart* part = (MeshPart*)globals.mesh_parts + inst.part;
+    const float dist = length(clamp(light.position, rec.aabb_min, rec.aabb_max) - light.position);
+    const float texel = 2.0f * light_face_scale(light) * dist / float(globals.light_shadow_tile);
+    const uint level = p.forced_lod >= 0       ? min(uint(p.forced_lod), max(part.lod_count, 1u) - 1u)
+                       : p.lod_texels > 0.0f ? lod_for_error(part, p.lod_texels * texel / max(rec.scale, 1e-6f))
+                                             : 0u;
+    add_stat(p, TAU_CC_STAT_INSTANCES, 1u);
+    emit_batches(p, pair, level, part.lods[level].meshlet_count);
+}
+
+// phase 0: one thread per slot; phase 1: one per waiting instance; light faces: one per pair
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void cs_cull_instances(uint3 tid: SV_DispatchThreadID, uint3 gid: SV_GroupID, uint lane: SV_GroupIndex)
 {
     CullParams* p = cull_params();
     uint* cc = counters(p);
+    if ((p.flags & TAU_CULL_LIGHT_FACES) != 0u)
+    {
+        light_face_instance(p, linear_group(gid, p.max_dispatch) * GROUP + lane);
+        return;
+    }
     uint i;
     if (p.phase == 0u)
     {
@@ -160,7 +216,8 @@ void cs_cull_clusters(uint3 gid: SV_GroupID, uint lane: SV_GroupIndex)
     GroupMemoryBarrierWithGroupSync();
 
     const uint4 batch = ((uint4*)p.batches)[p.phase * p.batch_capacity + group];
-    const uint instance = batch.x;
+    const bool faces = (p.flags & TAU_CULL_LIGHT_FACES) != 0u;
+    const uint instance = faces ? batch.x & TAU_LIGHT_FACE_INSTANCE_MASK : batch.x;
     const uint lod = batch.y;
     const CullRecord rec = ((CullRecord*)p.cull)[instance];
     Instance* inst = (Instance*)globals.instances + instance;
@@ -183,6 +240,11 @@ void cs_cull_clusters(uint3 gid: SV_GroupID, uint lane: SV_GroupIndex)
             if ((p.flags & TAU_CULL_CASCADE) != 0u)
             {
                 visible = cascade_box_visible(((SunCascades*)globals.sun_cascades).cascades[p.cascade], c - r, c + r);
+            }
+            if (faces)
+            {
+                const LightFace f = ((LightFace*)p.faces)[batch.x >> TAU_LIGHT_FACE_SHIFT];
+                visible = face_sphere_visible(((Light*)p.lights)[f.light], f.face, c, r);
             }
             const bool single_sided = rec.bucket / TAU_CULL_KINDS != TAU_CULL_TWO_SIDED_MODE;
             if (visible && (p.flags & TAU_CULL_CONES) != 0u && single_sided && (rec.flags & TAU_CULL_NON_UNIFORM) == 0u)
@@ -232,7 +294,7 @@ void cs_cull_clusters(uint3 gid: SV_GroupID, uint lane: SV_GroupIndex)
     const uint entry = meshlet | lod << TAU_VIS_LOD_SHIFT;
     if (visible)
     {
-        store_cluster(p, rec.bucket, gs_visible_base + local, uint2(instance, entry | p.phase << TAU_VIS_PHASE_SHIFT));
+        store_cluster(p, rec.bucket, gs_visible_base + local, uint2(batch.x, entry | p.phase << TAU_VIS_PHASE_SHIFT));
     }
     if (occluded)
     {

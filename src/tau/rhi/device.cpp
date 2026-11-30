@@ -136,6 +136,7 @@ namespace tau::renderer::device
     X(depthClamp)                                                                                                      \
     X(imageCubeArray)                                                                                                  \
     X(dualSrcBlend)                                                                                                    \
+    X(shaderClipDistance)                                                                                              \
     X(shaderInt16)
 #define TAU_FEATURES_11(X) X(shaderDrawParameters) X(storageBuffer16BitAccess)
 #define TAU_FEATURES_12(X)                                                                                             \

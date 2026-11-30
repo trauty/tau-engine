@@ -16,6 +16,7 @@
 #include "tau/render/geometry.h"
 #include "tau/render/geometry_cull.h"
 #include "tau/render/light_grid.h"
+#include "tau/render/light_shadows.h"
 #include "tau/render/ray_view.h"
 #include "tau/render/scene.h"
 #include "tau/rhi/context.h"
@@ -495,6 +496,13 @@ namespace tau::runner
                 std::printf("light grid: %u slots, most in a cell %u, %u cells over %u\n", lights.slots,
                             lights.most_in_cell, lights.overflow_cells, TAU_LIGHT_GRID_MAX_PER_CELL);
             }
+            const renderer::light_shadows::stats_t ls = renderer::light_shadows::stats();
+            if (ls.valid)
+            {
+                std::printf("local shadows: %u lights shadowed of %u candidates (atlas holds %u groups), %u faces "
+                            "rendered last frame, oldest pending light %u frames now, %u at most, %u moving casters\n",
+                            ls.shadowed, ls.candidates, ls.groups, ls.faces, ls.pending, ls.pending_max, ls.moving);
+            }
 
             const u32_t late = renderer::pipelines::late_count();
             std::printf("late pipelines: %u\n", late);
@@ -705,6 +713,7 @@ namespace tau::runner
                 }
             }
             else if (key == "--timings") { out.timings = true; }
+            else if (key == "--animate-lights") { out.stress.animate_lights = true; }
             else if (key == "--memory-table") { out.memory_table = true; }
             else if (key == "--headless") { out.headless = true; }
             else if (key == "--validation") { out.validation = true; }
@@ -730,7 +739,7 @@ namespace tau::runner
             }
 
             const bool is_switch = key == "--timings" || key == "--memory-table" || key == "--headless" ||
-                                   key == "--validation" || key == "--renderdoc";
+                                   key == "--animate-lights" || key == "--validation" || key == "--renderdoc";
             if (!good || (eq == std::string_view::npos) != is_switch)
             {
                 TAU_LOG_ERROR("RUNNER", "Bad argument: {}", arg);

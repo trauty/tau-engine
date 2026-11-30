@@ -1098,6 +1098,19 @@ namespace tau::renderer::graph
         return false;
     }
 
+    void keep_persistent(graph_t& g, const char* name, u32_t key)
+    {
+        const u32_t hash = key != 0 ? key : hash_name(name);
+        for (persistent_image_t& p : g.cache->persistent_images)
+        {
+            if (p.hash == hash) { p.last_used = g.cache->frame; }
+        }
+        for (persistent_buffer_t& p : g.cache->persistent_buffers)
+        {
+            if (p.hash == hash) { p.last_used = g.cache->frame; }
+        }
+    }
+
     buffer_h persistent_buffer(graph_t& g, const char* name, const buffer_desc_t& desc)
     {
         const buffer_h h = create_buffer(g, name, desc);

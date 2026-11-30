@@ -123,6 +123,13 @@ public struct DepthStateAttribute
     public int clamp;
 };
 
+// beside [Raster]: the depth attachment's format, D16 or D32 (default: the device's depth format)
+[__AttributeUsage(_AttributeTargets.Function)]
+public struct DepthFormatAttribute
+{
+    public string format;
+};
+
 [__AttributeUsage(_AttributeTargets.Struct)]
 public struct RenderTargetsConfigAttribute
 {

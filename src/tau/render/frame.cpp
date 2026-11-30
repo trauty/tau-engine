@@ -17,6 +17,7 @@
 #include "tau/render/geometry.h"
 #include "tau/render/history.h"
 #include "tau/render/light_grid.h"
+#include "tau/render/light_shadows.h"
 #include "tau/render/lighting.h"
 #include "tau/render/materials.h"
 #include "tau/render/noise.h"
@@ -402,6 +403,7 @@ namespace tau::renderer::frame
         light_grid::init();
         sun_shadows::init();
         sun_shadow_filter::init();
+        light_shadows::init();
         noise::init();
         skinning::init();
 
@@ -425,6 +427,7 @@ namespace tau::renderer::frame
         light_grid::shutdown();
         sun_shadows::shutdown();
         sun_shadow_filter::shutdown();
+        light_shadows::shutdown();
         noise::shutdown();
         outline::shutdown();
         decals::shutdown();
@@ -539,7 +542,6 @@ namespace tau::renderer::frame
             geometry::build(g);
             materials::build(g);
             const render_scene_t* rs = world.render_scene;
-            if (world.render_scene) { scene::build(*world.render_scene, g); }
 
             targets_t t;
             t.primary_view_hash = in.post_view_hash;
@@ -552,6 +554,12 @@ namespace tau::renderer::frame
                 hv.position = v.position;
                 hv.forward = -vec3(v.view[0][2], v.view[1][2], v.view[2][2]);
                 hv.camera_key = v.camera_key;
+            }
+            if (world.render_scene)
+            {
+                scene::derive(*world.render_scene);
+                light_shadows::update(g, *world.render_scene, primary, frame_dt());
+                scene::build(*world.render_scene, g);
             }
             hv.scene = rs;
             hv.loads = rs ? rs->loads : 0;
@@ -605,6 +613,7 @@ namespace tau::renderer::frame
             const bool drawn = visbuffer::build(g, t, rs, in.post_view_hash, debug_view);
             if (!drawn) { clear_depth(g, t); }
             if (drawn && primary) { sun_shadows::build(g, t, rs, *primary, debug_view, !h.valid); }
+            light_shadows::build(g, t, rs, in.post_view_hash, debug_view);
             size_t i = 0;
             for (; i < g_producers.size() && g_producers[i].order < FEATURE_ORDER_LIGHTING; i++)
             {
@@ -622,7 +631,7 @@ namespace tau::renderer::frame
             // raw values: no effects, exposure or tone mapping
             const bool raw = ray_view::is_ray_view(debug_view) || visbuffer::is_vis_view(debug_view) ||
                              visbuffer::is_gbuffer_view(debug_view) || sun_shadows::is_view(debug_view) ||
-                             sun_shadow_filter::is_view(debug_view);
+                             sun_shadow_filter::is_view(debug_view) || light_shadows::is_view(debug_view);
             post::build(g, t, rs, in.post_view_hash, in.post_view_pos, in.post_enabled && !raw, raw);
             for (; i < g_producers.size(); i++) { g_producers[i].fn(g, t, reg); }
 
@@ -637,6 +646,7 @@ namespace tau::renderer::frame
             for (u32_t view_idx = 0; view_idx < std::max<std::size_t>(frame_views.size(), 1); view_idx++)
             {
                 sun_shadows::fill_globals(g, t, *view_globals(view_idx));
+                light_shadows::fill_globals(g, t, *view_globals(view_idx));
             }
 
             g_output_texture_ids.clear();

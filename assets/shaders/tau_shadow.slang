@@ -4,6 +4,9 @@
 //     tan(the sun's angular radius); both steps take rotated Poisson taps, each a 2x2 gather; the atlas's min / max
 //     pyramid decides fully lit and fully shadowed lookups without taps (exact)
 // both with a normal offset, half a texel of depth bias and a receiver plane bias
+// local lights' visibility from their atlas faces (light_shadows.slang renders them):
+//   local_shadow_map: PCSS with the light's radius (4 blocker gathers, 8 filter gathers), the atlas's min / max
+//     deciding fully lit and fully shadowed lookups without taps (exact)
 module tau_shadow;
 
 import tau_globals;
@@ -12,6 +15,7 @@ import tau_globals;
 
 public SunCascade sun_cascade(uint c) { return ((SunCascades*)globals.sun_cascades).cascades[c]; }
 
+// clang-format off
 public static const float2 POISSON16[16] = {
     float2(-0.94201624f, -0.39906216f), float2(0.94558609f, -0.76890725f), float2(-0.09418410f, -0.92938870f),
     float2(0.34495938f, 0.29387760f),   float2(-0.91588581f, 0.45771432f), float2(-0.81544232f, -0.87912464f),
@@ -20,6 +24,8 @@ public static const float2 POISSON16[16] = {
     float2(-0.24188840f, 0.99706507f),  float2(-0.81409955f, 0.91437590f), float2(0.19984126f, 0.78641367f),
     float2(0.14383161f, -0.14100790f)
 };
+// clang-format on
+
 // the texels a disc of POISSON16 x r gathers reach from its centre: r x the longest tap + a gather's 1.5 texels
 static const float POISSON16_REACH = 1.24f;
 
@@ -105,22 +111,22 @@ public bool sun_shadow_pcf(float3 pos, float3 ng, float2 jitter, out float vis)
 }
 
 // the depth range of every atlas texel within reach texels of tc (atlas texels): the 2x2 cells of the finest pyramid
-// level whose cell spans the reach's diameter; false: wider than the coarsest cell
-bool sun_minmax(uint minmax, float2 tc, float reach, out float lo, out float hi)
+// level (cell << level texels each) whose cell spans the reach's diameter; false: wider than the coarsest cell
+bool shadow_minmax(uint minmax, uint cell, uint levels, float2 tc, float reach, out float lo, out float hi)
 {
     lo = 0.0f;
     hi = 1.0f;
     uint level = 0;
-    while (float(TAU_SUN_MINMAX_CELL << level) < 2.0f * reach)
+    while (float(cell << level) < 2.0f * reach)
     {
-        if (++level == TAU_SUN_MINMAX_LEVELS) { return false; }
+        if (++level == levels) { return false; }
     }
     Texture2D mm = getTexture(minmax);
     uint2 size;
     uint levels;
     mm.GetDimensions(level, size.x, size.y, levels);
     const int2 last = int2(size) - 1;
-    const int2 c0 = clamp(int2(floor((tc - reach) / float(TAU_SUN_MINMAX_CELL << level))), 0, last);
+    const int2 c0 = clamp(int2(floor((tc - reach) / float(cell << level))), 0, last);
     const int2 c1 = min(c0 + 1, last);
     const float2 m00 = mm.Load(int3(c0, int(level))).rg;
     const float2 m10 = mm.Load(int3(c1.x, c0.y, int(level))).rg;
@@ -169,9 +175,14 @@ public bool sun_shadow_pcss(float3 pos, float3 ng, float2 noise, uint minmax, bo
         const float g = abs(grad.x) + abs(grad.y);
         const float reach_s = search * POISSON16_REACH + 1.5f;
         float lo, hi;
-        if (sun_minmax(minmax, tc, reach_s, lo, hi) && lo >= z + g * reach_s) { return true; }
+        if (shadow_minmax(minmax, TAU_SUN_MINMAX_CELL, TAU_SUN_MINMAX_LEVELS, tc, reach_s, lo, hi) &&
+            lo >= z + g * reach_s)
+        {
+            return true;
+        }
         const float reach_f = TAU_SUN_SHADOW_MAX_RADIUS * POISSON16_REACH + 1.5f;
-        if (sun_minmax(minmax, tc, reach_f, lo, hi) && hi < z - g * reach_f)
+        if (shadow_minmax(minmax, TAU_SUN_MINMAX_CELL, TAU_SUN_MINMAX_LEVELS, tc, reach_f, lo, hi) &&
+            hi < z - g * reach_f)
         {
             vis = 0.0f;
             if (!need_width) { return true; }
@@ -205,5 +216,149 @@ public bool sun_shadow_pcss(float3 pos, float3 ng, float2 noise, uint minmax, bo
         lit += dot(float4(d >= z + dot(grad, o)), 0.25f);
     }
     vis = lit / 16.0f;
+    return true;
+}
+
+// a light's faces: the cube faces of a point / tube / rect light (+x, -x, +y, -y, +z, -z), one face along a spot's
+// axis; rendering and lookups share these, so the basis only has to agree with itself
+public bool light_is_spot(Light light) { return (light.flags & TAU_LIGHT_SPOT) != 0u; }
+
+public void light_face_basis(Light light, uint face, out float3 fwd, out float3 right, out float3 up)
+{
+    if (light_is_spot(light)) { fwd = light.direction; }
+    else
+    {
+        fwd = 0.0f;
+        fwd[face >> 1] = (face & 1u) != 0u ? -1.0f : 1.0f;
+    }
+    const float3 ref = abs(fwd.y) < 0.99f ? float3(0.0f, 1.0f, 0.0f) : float3(1.0f, 0.0f, 0.0f);
+    right = normalize(cross(ref, fwd));
+    up = cross(fwd, right);
+}
+
+// a face covers tan in [-scale, scale]: a cube face's 90 degrees, a spot's cone (capped), both + the filter border
+public float light_face_scale(Light light)
+{
+    if (!light_is_spot(light)) { return globals.light_shadow_scale; }
+    // cos of the outer cone angle
+    const float c = -light.spot_offset / light.spot_scale;
+    const float t = sqrt(max(1.0f - c * c, 0.0f)) / max(c, 0.2f);
+    return min(t, 4.0f) * globals.light_shadow_scale;
+}
+
+// a world point's clip position in a face (tile-local)
+public float4 light_face_clip(Light light, uint face, float3 world)
+{
+    float3 fwd, right, up;
+    light_face_basis(light, face, fwd, right, up);
+    const float s = light_face_scale(light);
+    const float3 d = world - light.position;
+    const float z = dot(d, fwd);
+    const float n = TAU_LIGHT_SHADOW_NEAR;
+    const float r = light.range;
+    return float4(dot(d, right) / s, dot(d, up) / s, r * (z - n) / (r - n), z);
+}
+
+float light_linear_depth(float d, float range)
+{
+    const float n = TAU_LIGHT_SHADOW_NEAR;
+    return n * range / max(range - d * (range - n), 1e-6f);
+}
+
+// its inverse: stored depth is monotonic in z, so a filter compares the raw texels against this once
+float light_stored_depth(float z, float range)
+{
+    const float n = TAU_LIGHT_SHADOW_NEAR;
+    return (range - n * range / max(z, 1e-6f)) / (range - n);
+}
+
+// visibility of light at pos from its faces, false when it has none (the caller treats it as untested); noise.x
+// rotates the taps (fixed until TAA integrates them)
+public bool local_shadow_map(Light light, float3 pos, float3 ng, float2 noise, out float vis)
+{
+    vis = 1.0f;
+    if (light.shadow_tile == TAU_LIGHT_SHADOW_NONE || globals.light_shadow_atlas == 0u) { return false; }
+    const float3 d0 = pos - light.position;
+    const float3 ad = abs(d0);
+    uint face = 0u;
+    if (!light_is_spot(light))
+    {
+        face = ad.x >= ad.y && ad.x >= ad.z ? (d0.x < 0.0f ? 1u : 0u)
+               : ad.y >= ad.z               ? (d0.y < 0.0f ? 3u : 2u)
+                                            : (d0.z < 0.0f ? 5u : 4u);
+    }
+    float3 fwd, right, up;
+    light_face_basis(light, face, fwd, right, up);
+    const float s = light_face_scale(light);
+    const float t = float(globals.light_shadow_tile);
+    const float z0 = dot(d0, fwd);
+    if (z0 <= TAU_LIGHT_SHADOW_NEAR) { return true; }
+    // a texel's world size at the receiver
+    const float texel_w = 2.0f * s * z0 / t;
+    const float3 d = d0 + ng * (1.5f * texel_w);
+    const float z = dot(d, fwd);
+    const float2 c = float2(dot(d, right), dot(d, up)) / (z * s);
+    // outside a spot's cone (its light is ~0 there anyway)
+    if (any(abs(c) > 1.0f)) { return true; }
+    const uint tiles_x = globals.light_shadow_tiles_x;
+    const uint tile = light.shadow_tile + face;
+    const float tx = float(tiles_x);
+    const float2 base = (float2(float(tile % tiles_x), float(tile / tiles_x)) + c * 0.5f + 0.5f) / tx;
+    const float texel_uv = 1.0f / (t * tx);
+    const float z_r = z - 0.5f * texel_w;
+    // the receiver plane's stored depth per tap: across a flat receiver 1 / z is linear in the face's coordinates and
+    // the stored depth linear in 1 / z, so at a tap offset o (texels) it is d_r + dot(grad, o); slope capped at ~78
+    // degrees like the sun's
+    const float3 ng_f = float3(dot(ng, right), dot(ng, up), dot(ng, fwd));
+    const float k_p = dot(ng, d);
+    const float k_c = (k_p < 0.0f ? -1.0f : 1.0f) * max(abs(k_p), 0.2f * length(d));
+    const float n_s = TAU_LIGHT_SHADOW_NEAR;
+    const float2 grad = (-n_s * light.range / (light.range - n_s)) * (ng_f.xy * s / k_c) * (2.0f / t);
+    const float a = noise.x * 6.2831853f;
+    const float2x2 rot = float2x2(cos(a), -sin(a), sin(a), cos(a));
+    Texture2D atlas = getTexture(globals.light_shadow_atlas);
+    SamplerState smp = getSampler(SAMPLER_LINEAR_CLAMP);
+
+    // blockers are tested in stored depth, only their mean is linearised
+    const float d_r = light_stored_depth(z_r, light.range);
+    // every texel in reach in front of the receiver's plane: lit; every one behind it: every tap blocked
+    if (globals.light_shadow_minmax != 0u)
+    {
+        const float2 tc = base * (t * tx);
+        float lo, hi;
+        if (shadow_minmax(globals.light_shadow_minmax, TAU_LIGHT_SHADOW_MINMAX_CELL, 1u, tc, TAU_LIGHT_SHADOW_REACH, lo,
+                          hi))
+        {
+            const float g_reach = (abs(grad.x) + abs(grad.y)) * TAU_LIGHT_SHADOW_REACH;
+            if (lo >= d_r + g_reach) { return true; }
+            if (hi < d_r - g_reach)
+            {
+                vis = 0.0f;
+                return true;
+            }
+        }
+    }
+    float bsum = 0.0f;
+    float bcnt = 0.0f;
+    for (uint i = 0; i < 4; i++)
+    {
+        const float2 o = mul(rot, POISSON16[i * 4u]) * 3.0f;
+        const float4 dd = atlas.GatherRed(smp, base + o * texel_uv);
+        const float4 blk = float4(dd < d_r + dot(grad, o));
+        bsum += dot(dd, blk);
+        bcnt += dot(blk, 1.0f);
+    }
+    if (bcnt == 0.0f) { return true; }
+    const float z_b = light_linear_depth(bsum / bcnt, light.range);
+    const float radius =
+        clamp(light.radius * (z_r - z_b) / max(z_b, 1e-3f) / texel_w, 1.0f, TAU_LIGHT_SHADOW_MAX_RADIUS);
+    float lit = 0.0f;
+    for (uint i = 0; i < 8; i++)
+    {
+        const float2 o = mul(rot, POISSON16[i * 2u + 1u]) * radius;
+        const float4 dd = atlas.GatherRed(smp, base + o * texel_uv);
+        lit += dot(float4(dd >= d_r + dot(grad, o)), 1.0f);
+    }
+    vis = lit / 32.0f;
     return true;
 }

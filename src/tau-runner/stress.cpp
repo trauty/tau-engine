@@ -127,6 +127,8 @@ namespace tau::runner::stress
 
         std::vector<mover_t> g_movers;
         f32 g_mover_clock = 0.0f;
+        // --animate-lights: each local light around where it started
+        std::vector<mover_t> g_light_movers;
 
         u32_t rand_u32()
         {
@@ -445,6 +447,14 @@ namespace tau::runner::stress
                 world.registry.get<transform_t>(m.entity).local_position =
                     m.base + vec3{std::sin(a), 0.0f, std::cos(a) - 1.0f} * g_config.mover_amplitude;
             }
+            // 1.5 m circles, 0.5 m up and down
+            for (const mover_t& m : g_light_movers)
+            {
+                if (!world.registry.valid(m.entity) || !world.registry.all_of<transform_t>(m.entity)) { continue; }
+                const f32 t = g_mover_clock * 0.6f + m.phase;
+                world.registry.get<transform_t>(m.entity).local_position =
+                    m.base + vec3{std::cos(t) * 1.5f, std::sin(t * 1.7f) * 0.5f, std::sin(t) * 1.5f};
+            }
         }
     } // namespace
 
@@ -473,6 +483,17 @@ namespace tau::runner::stress
                     {e, world.registry.get<transform_t>(e).local_position, unit() * TWO_PI, 1.0f + unit() * 2.0f});
             }
             std::printf("movers: %zu renderers, amplitude %.2f m\n", g_movers.size(), config.mover_amplitude);
+        }
+        if (config.animate_lights)
+        {
+            for (auto [e, l, t] : world.registry.view<light_t, transform_t>().each())
+            {
+                if (l.type != light_type_e::SUN)
+                {
+                    g_light_movers.push_back({e, t.local_position, unit() * TWO_PI, 0.6f});
+                }
+            }
+            std::printf("animate lights: %zu lights\n", g_light_movers.size());
         }
     }
 

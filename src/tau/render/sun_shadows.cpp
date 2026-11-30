@@ -184,10 +184,11 @@ namespace tau::renderer::sun_shadows
             const minmax_pass_t& m = *static_cast<const minmax_pass_t*>(data);
             const graph::graph_t& g = *rc.graph;
             const u32_t atlas_res = graph::extent(g, m.atlas).width;
-            gpu::SunMinMaxParams p = {
+            gpu::ShadowMinMaxParams p = {
                 .cascades = graph::address(g, m.cascades),
                 .atlas = graph::sampled_id(g, m.atlas),
                 .atlas_res = atlas_res,
+                .levels = TAU_SUN_MINMAX_LEVELS,
             };
             for (u32_t l = 0; l < TAU_SUN_MINMAX_LEVELS; l++) { p.out[l] = graph::storage_id(g, m.minmax, l); }
             const VkImage image = graph::image(g, m.minmax);
@@ -248,7 +249,7 @@ namespace tau::renderer::sun_shadows
         g_opaque = pipelines::find(SUN_PATH, "ms_shadow");
         g_masked = pipelines::find_classes(SUN_PATH, "fs_shadow_masked");
         g_view = pipelines::find(SUN_PATH, "cs_cascade_view");
-        g_minmax = pipelines::find(SUN_PATH, "cs_sun_minmax");
+        g_minmax = pipelines::find("engine://assets/shaders/shadow_minmax.slang", "cs_shadow_minmax");
         g_reset = true;
     }
 

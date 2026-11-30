@@ -568,6 +568,8 @@ namespace tau::cooker::shader
         // [DepthState]: reverse z unless named
         u32_t depth_compare = VK_COMPARE_OP_GREATER_OR_EQUAL;
         bool depth_clamp = false;
+        // [DepthFormat]: VK_FORMAT_UNDEFINED, the device's
+        u32_t depth_format = VK_FORMAT_UNDEFINED;
     };
 
     struct entry_t
@@ -620,6 +622,19 @@ namespace tau::cooker::shader
                                   "'{}' entry '{}': unknown depth compare '{}', expected GreaterEqual, LessEqual or "
                                   "Always",
                                   file_path, e.name, compare);
+                    return false;
+                }
+                continue;
+            }
+            if (attribute_name(attr) == "DepthFormat")
+            {
+                const std::string format = attribute_string(attr, 0);
+                if (format == "D16") { e.raster.depth_format = VK_FORMAT_D16_UNORM; }
+                else if (format == "D32") { e.raster.depth_format = VK_FORMAT_D32_SFLOAT; }
+                else
+                {
+                    TAU_LOG_ERROR("SHADER_COOKER", "'{}' entry '{}': unknown depth format '{}', expected D16 or D32",
+                                  file_path, e.name, format);
                     return false;
                 }
                 continue;
@@ -865,6 +880,7 @@ namespace tau::cooker::shader
                 h.depth_attachment = state.depth_test || state.depth_write;
                 h.depth_compare = state.depth_compare;
                 h.depth_clamp = state.depth_clamp ? 1u : 0u;
+                h.depth_format = state.depth_format;
                 h.cull = state.cull;
                 if (!emit(linked, 0, k.vert)) { return false; }
                 copy_name(h.vert_name, spirv_entry_name(k.vert));

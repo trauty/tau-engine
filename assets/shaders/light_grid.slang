@@ -4,6 +4,7 @@
 // TAU_LIGHT_GRID_MAX_PER_CELL slots; a cell touched by more counts as an overflow. Area lights take a second pass after
 // the others: listed last, dropped first in a full cell
 import tau_globals;
+import tau_trace;
 import tau_world_grid;
 
 #include "tau/rhi/shader_shared.h"
@@ -89,4 +90,32 @@ void cs_light_grid(uint3 gid: SV_GroupID, uint3 ltid: SV_GroupThreadID, uint lin
         if (overflowing > 0u) { InterlockedAdd(counters[TAU_LIGHT_GRID_STAT_OVERFLOW], overflowing); }
         if (most > 0u) { InterlockedMax(counters[TAU_LIGHT_GRID_STAT_MAX], most); }
     }
+}
+
+// per light slot, the distance from its centre to the nearest geometry: 26 rays (axes, face and cube diagonals) up to
+// what the cap can use (radius / 0.9 + 1 cm), a group per light, a ray per lane; area lights and released slots none
+groupshared uint gs_clearance;
+
+[shader("compute")]
+[numthreads(32, 1, 1)]
+void cs_light_clearance(uint3 gid: SV_GroupID, uint lane: SV_GroupIndex)
+{
+    const LightClearanceParams p = *(LightClearanceParams*)pc.object_buffer;
+    const uint i = gid.x;
+    if (i >= p.count) { return; }
+    const Light l = ((Light*)p.lights)[i];
+    const float reach = l.radius / 0.9f + 0.01f;
+    if (lane == 0u) { gs_clearance = asuint(reach); }
+    GroupMemoryBarrierWithGroupSync();
+    // lanes 0-25: the 27 offsets of a 3x3x3 block without its centre (13)
+    if (lane < 26u && l.range > 0.0f && (l.flags & TAU_LIGHT_AREA) == 0u && l.radius > 0.0f)
+    {
+        const uint k = lane < 13u ? lane : lane + 1u;
+        const int3 o = int3(int(k % 3u) - 1, int(k / 3u % 3u) - 1, int(k / 9u) - 1);
+        TraceHit h;
+        // positive floats order like their bits
+        if (trace_closest(l.position, normalize(float3(o)), reach, 0xFFu, h)) { InterlockedMin(gs_clearance, asuint(h.t)); }
+    }
+    GroupMemoryBarrierWithGroupSync();
+    if (lane == 0u) { ((float*)p.out)[i] = asfloat(gs_clearance); }
 }
