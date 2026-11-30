@@ -385,7 +385,8 @@ namespace tau::renderer::scene
             return h;
         }
 
-        // physical units into the record (Part 6 may rescale): candela for point / spot, nits for area lights
+        // physical units into the record: candela for point / spot (I = lumens / 4 pi), face-on candela for area lights
+        // (rect I = lumens / pi, tube I = lumens / pi^2; the shader divides by the area for the radiance)
         void light_rows(const light_t& l, const mat4& world, gpu::Light& out, gpu::LightShape& shape)
         {
             constexpr f32 PI = 3.14159265358979f;
@@ -417,24 +418,26 @@ namespace tau::renderer::scene
             case light_type_e::RECT:
             {
                 out.flags |= TAU_LIGHT_RECT;
-                const f32 area = std::max(l.size.x * l.size.y, 1e-6f);
-                out.spot_scale = area;
-                out.radius = std::sqrt(area / PI);
-                scale = l.intensity / (PI * area);
-                shape.axis = right * (l.size.x * 0.5f);
-                shape.half_height = l.size.y * 0.5f;
+                const f32 hw = l.size.x * 0.5f;
+                const f32 hh = l.size.y * 0.5f;
+                out.spot_scale = 4.0f * hw * hh;
+                out.radius = std::sqrt(out.spot_scale / PI);
+                scale = l.intensity / PI;
+                shape.axis = right * hw;
+                shape.half_height = hh;
                 break;
             }
             case light_type_e::TUBE:
             {
+                // shaded as the 2r wide rectangle facing the point, its caps folded into the length
                 out.flags |= TAU_LIGHT_TUBE;
+                const f32 hl = l.size.x * 0.5f;
                 const f32 r = l.size.y;
-                const f32 area = std::max(2.0f * PI * r * l.size.x + 4.0f * PI * r * r, 1e-6f);
                 out.direction = right;
-                out.spot_scale = area;
-                out.radius = r;
-                scale = l.intensity / (PI * area);
-                shape.axis = right * (l.size.x * 0.5f);
+                out.spot_scale = 4.0f * r * (hl + 0.7853982f * r);
+                out.radius = std::sqrt(out.spot_scale / PI);
+                scale = l.intensity / (PI * PI);
+                shape.axis = right * hl;
                 shape.half_height = r;
                 break;
             }
@@ -493,6 +496,7 @@ namespace tau::renderer::scene
             for (auto& [guid, o] : s.renderer_orphans) { drop(o.renderer); }
             for (auto& [e, l] : s.light_states) { drop_light(l.slot); }
             for (auto& [guid, l] : s.light_orphans) { drop_light(l.slot); }
+            for (auto& [key, l] : s.decal_lights) { drop_light(l.slot); }
             s.renderers.clear();
             s.renderer_hot.clear();
             s.renderer_entities.clear();
@@ -500,6 +504,7 @@ namespace tau::renderer::scene
             s.renderer_orphans.clear();
             s.light_states.clear();
             s.light_orphans.clear();
+            s.decal_lights.clear();
             for (const u32_t slot : s.moving) { s.moving_left[slot] = 0; }
             s.moving.clear();
             s.links.clear();
@@ -756,10 +761,12 @@ namespace tau::renderer::scene
             f32 sun_luminance = -1.0f;
             const auto sun_of = [&](const light_t& l, const mat4& world) -> scene_sun_t
             { return {true, normalize(world[2].xyz()), l.color * l.intensity, l.shadows == light_shadows_e::ON}; };
+            s.area_lights = 0;
             for (auto& [e, st] : s.light_states)
             {
                 const light_t& l = reg.get<light_t>(e);
                 const mat4 world = transform_system::world_matrix(reg, e);
+                if (l.type == light_type_e::RECT || l.type == light_type_e::TUBE) { s.area_lights++; }
                 if (l.type == light_type_e::SUN)
                 {
                     if (st.slot != table::NO_SLOT)
@@ -1079,7 +1086,47 @@ namespace tau::renderer::scene
     VkDeviceAddress tlas_address(const render_scene_t& s) { return s.tlas.built ? s.tlas.address : 0; }
 
     graph::buffer_h instances(const render_scene_t& s) { return table::buffer(s.instances, 0); }
+    void sync_decal_lights(render_scene_t& s, std::span<const decal_light_desc_t> lights)
+    {
+        for (auto& [key, l] : s.decal_lights) { l.seen = false; }
+        for (const decal_light_desc_t& d : lights)
+        {
+            render_scene_t::decal_light_t& l = s.decal_lights[d.key];
+            l.seen = true;
+            if (l.slot == table::NO_SLOT)
+            {
+                l.slot = table::alloc(s.lights, 1);
+                l.built_hash = 0;
+            }
+            u64_t h = 14695981039346656037ull;
+            for (const auto& [data, size] : {
+                     std::pair<const void*, std::size_t>{&d.light, sizeof(d.light)},
+                     std::pair<const void*, std::size_t>{&d.shape, sizeof(d.shape)}
+            })
+            {
+                const u8_t* bytes = static_cast<const u8_t*>(data);
+                for (std::size_t i = 0; i < size; i++) { h = (h ^ bytes[i]) * 1099511628211ull; }
+            }
+            if (h != l.built_hash)
+            {
+                table::write(s.lights, 0, l.slot, &d.light);
+                table::write(s.lights, 1, l.slot, &d.shape);
+                l.built_hash = h;
+            }
+        }
+        std::erase_if(s.decal_lights,
+                      [&](const auto& kv)
+                      {
+                          if (kv.second.seen) { return false; }
+                          release_light(s, kv.second.slot);
+                          return true;
+                      });
+        s.area_lights += static_cast<u32_t>(s.decal_lights.size());
+    }
+
     graph::buffer_h lights(const render_scene_t& s) { return table::buffer(s.lights, 0); }
+    graph::buffer_h light_shapes(const render_scene_t& s) { return table::buffer(s.lights, 1); }
+    u32_t area_lights(const render_scene_t& s) { return s.area_lights; }
     u32_t light_slots(const render_scene_t& s) { return s.lights.slots; }
     graph::buffer_h cull_records(const render_scene_t& s) { return table::buffer(s.instances, 2); }
     graph::buffer_h decal_records(const render_scene_t& s) { return table::buffer(s.decals, 0); }

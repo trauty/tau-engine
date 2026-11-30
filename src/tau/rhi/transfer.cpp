@@ -362,6 +362,50 @@ namespace tau::renderer::transfer
         return value;
     }
 
+    u64_t upload_image(const staging_t& staging, VkImage image, const VkImageSubresourceRange& range,
+                       const VkBufferImageCopy* regions, u32_t count)
+    {
+        VkCommandBuffer cmd = begin();
+        VkImageMemoryBarrier barrier = {
+            .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
+            .srcAccessMask = 0,
+            .dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,
+            .oldLayout = VK_IMAGE_LAYOUT_UNDEFINED,
+            .newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+            .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+            .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+            .image = image,
+            .subresourceRange = range,
+        };
+        vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0,
+                             nullptr, 1, &barrier);
+        vkCmdCopyBufferToImage(cmd, staging.buffer, image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, count, regions);
+
+        const u32_t transfer_family = ctx.queue_fam_indices.transfer_family.value();
+        const u32_t graphics_family = ctx.queue_fam_indices.graphics_family.value();
+        const bool same_family = transfer_family == graphics_family;
+
+        barrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+        barrier.dstAccessMask = same_family ? VK_ACCESS_SHADER_READ_BIT : VkAccessFlags(0);
+        barrier.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+        barrier.newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+        barrier.srcQueueFamilyIndex = same_family ? VK_QUEUE_FAMILY_IGNORED : transfer_family;
+        barrier.dstQueueFamilyIndex = same_family ? VK_QUEUE_FAMILY_IGNORED : graphics_family;
+        vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                             same_family
+                                 ? (VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT)
+                                 : VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,
+                             0, 0, nullptr, 0, nullptr, 1, &barrier);
+        const u64_t value = submit(cmd, &staging);
+        if (!same_family)
+        {
+            barrier.srcAccessMask = 0;
+            barrier.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
+            acquire(barrier);
+        }
+        return value;
+    }
+
     void flush_acquires(VkCommandBuffer cmd)
     {
         std::scoped_lock lock(g_acquire_mutex);

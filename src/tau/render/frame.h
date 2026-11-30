@@ -143,6 +143,7 @@ namespace tau::renderer::frame
         struct lights_t
         {
             graph::buffer_h records;
+            graph::buffer_h shapes;
             graph::buffer_h grid;
             vec3 center;
             u32_t count = 0;

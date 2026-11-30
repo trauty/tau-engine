@@ -69,6 +69,11 @@ namespace tau
         void set_raw(u32_t name_hash, const void* value, u32_t size);
         bool has(u32_t name_hash) const;
 
+        template <typename T>
+        bool get(u32_t name_hash, T& out) const
+        { return get_raw(name_hash, &out, sizeof(T)); }
+        bool get_raw(u32_t name_hash, void* out, u32_t size) const;
+
         void set_texture(u32_t name_hash, asset_t<texture_t> texture);
         void clear_texture(u32_t name_hash);
         void set_sampler(u32_t name_hash, sampler_type_e sampler)

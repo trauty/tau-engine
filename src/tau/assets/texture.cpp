@@ -11,6 +11,7 @@
 #include "tau/rhi/vulkan.h"
 #include "vulkan/vulkan_core.h"
 
+#include <charconv>
 #include <cstddef>
 #include <cstring>
 #include <ktx.h>
@@ -84,6 +85,21 @@ namespace tau
         texture_t tex;
         tex.width = k_tex->baseWidth;
         tex.height = k_tex->baseHeight;
+        {
+            char* mean = nullptr;
+            u32_t mean_len = 0;
+            if (ktxHashList_FindValue(&k_tex->kvDataHead, "tau_tex_mean", &mean_len, (void**)&mean) == KTX_SUCCESS &&
+                mean && mean_len > 0)
+            {
+                const char* at = mean;
+                const char* end = mean + mean_len;
+                for (int c = 0; c < 3 && at < end; c++)
+                {
+                    while (at < end && *at == ' ') { at++; }
+                    at = std::from_chars(at, end, tex.mean[c]).ptr;
+                }
+            }
+        }
 
         VkFormat format = (VkFormat)k_tex->vkFormat;
 
@@ -135,23 +151,6 @@ namespace tau
         renderer::device::name(tex.image, VK_OBJECT_TYPE_IMAGE, path.c_str());
         renderer::device::name(tex.view, VK_OBJECT_TYPE_IMAGE_VIEW, path.c_str());
 
-        VkCommandBuffer cmd_buf = renderer::transfer::begin();
-
-        VkImageMemoryBarrier barrier_to_dst = {
-            .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
-            .srcAccessMask = 0,
-            .dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,
-            .oldLayout = VK_IMAGE_LAYOUT_UNDEFINED,
-            .newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-            .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
-            .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
-            .image = tex.image,
-            .subresourceRange = view_info.subresourceRange,
-        };
-
-        vkCmdPipelineBarrier(cmd_buf, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr,
-                             0, nullptr, 1, &barrier_to_dst);
-
         std::vector<VkBufferImageCopy> copy_regions;
         for (u32_t mip = 0; mip < k_tex->numLevels; mip++)
         {
@@ -172,42 +171,8 @@ namespace tau
             copy_regions.push_back(region);
         }
 
-        vkCmdCopyBufferToImage(cmd_buf, staging.buffer, tex.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-                               (u32_t)copy_regions.size(), copy_regions.data());
-
-        bool is_same_queue = renderer::ctx.queue_fam_indices.transfer_family.value() ==
-                             renderer::ctx.queue_fam_indices.graphics_family.value();
-
-        VkImageMemoryBarrier release_barrier = {
-            .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
-            .srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,
-            .dstAccessMask = is_same_queue ? (VkAccessFlags)VK_ACCESS_SHADER_READ_BIT : (VkAccessFlags)0,
-            .oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-            .newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-            .srcQueueFamilyIndex =
-                is_same_queue ? VK_QUEUE_FAMILY_IGNORED : renderer::ctx.queue_fam_indices.transfer_family.value(),
-            .dstQueueFamilyIndex =
-                is_same_queue ? VK_QUEUE_FAMILY_IGNORED : renderer::ctx.queue_fam_indices.graphics_family.value(),
-            .image = tex.image,
-            .subresourceRange = view_info.subresourceRange,
-        };
-
-        VkPipelineStageFlags dst_stage =
-            is_same_queue ? (VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT)
-                          : VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT;
-
-        vkCmdPipelineBarrier(cmd_buf, VK_PIPELINE_STAGE_TRANSFER_BIT, dst_stage, 0, 0, nullptr, 0, nullptr, 1,
-                             &release_barrier);
-
-        renderer::transfer::submit(cmd_buf, &staging);
-
-        if (!is_same_queue)
-        {
-            VkImageMemoryBarrier acquire_barrier = release_barrier;
-            acquire_barrier.srcAccessMask = 0;
-            acquire_barrier.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
-            renderer::transfer::acquire(acquire_barrier);
-        }
+        renderer::transfer::upload_image(staging, tex.image, view_info.subresourceRange, copy_regions.data(),
+                                         static_cast<u32_t>(copy_regions.size()));
 
         tex.bindless = renderer::bindless::add_sampled(tex.view);
         tex.bindless_id = tex.bindless.index;

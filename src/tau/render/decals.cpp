@@ -2,18 +2,22 @@
 
 #include "tau/asset.h"
 #include "tau/assets/material.h"
+#include "tau/assets/texture.h"
 #include "tau/components/decal.h"
 #include "tau/components/renderer.h"
 #include "tau/components/transform.h"
+#include "tau/hash.h"
 #include "tau/log.h"
 #include "tau/math.h"
 #include "tau/profiling.h"
 #include "tau/render/frame.h"
 #include "tau/render/scene.h"
+#include "tau/render/settings.h"
 #include "tau/render/table.h"
 #include "tau/rhi/frame_upload.h"
 #include "tau/rhi/pipelines.h"
 #include "tau/rhi/shader_shared.h"
+#include "tau/systems/guid.h"
 #include "tau/systems/transform.h"
 
 #include <algorithm>
@@ -42,8 +46,65 @@ namespace tau::renderer::decals
             gpu::DecalRecord record;
             vec4 lo;
             vec4 hi;
+            bool lit = false;
+            scene::decal_light_desc_t light;
         };
         std::vector<entry_t> g_entries;
+        std::vector<scene::decal_light_desc_t> g_lights;
+
+        // the auto range: where the face-on intensity/d^2 falls to this (lux)
+        constexpr f32 DECAL_LIGHT_CUT = 81.92f;
+
+        // an emissive decal's rect light on its box's +Z face, 2 cm out (no self-shadowing), diffuse only where
+        // traced reflections show the glow. False: it emits nothing
+        bool make_light(const decal_t& d, const material_t& m, const mat4& world, scene::decal_light_desc_t& out)
+        {
+            vec3 emission = {};
+            f32 nits = 0.0f;
+            vec4 weights = {};
+            vec4 color = {1.0f, 1.0f, 1.0f, 1.0f};
+            if (!m.get("emission"_h, emission) || !m.get("emission_nits"_h, nits) || !m.get("weights"_h, weights))
+            {
+                return false;
+            }
+            m.get("color"_h, color);
+            const vec3 e = emission * nits;
+            if (weights.w <= 0.0f || dot(e, e) <= 0.0f) { return false; }
+            vec3 tex_mean = {1.0f, 1.0f, 1.0f};
+            if (const asset_t<texture_t>* tex = m.textures.find("emission_tex"_h))
+            {
+                if (const texture_t* t = assets::get(*tex)) { tex_mean = t->mean; }
+            }
+
+            // the unit cube: half axes are half the columns
+            const vec3 ax = world[0].xyz() * 0.5f;
+            const vec3 ay = world[1].xyz() * 0.5f;
+            const vec3 az = world[2].xyz() * 0.5f;
+            const f32 hh = length(ay);
+            const vec3 n = normalize(az);
+            // the box's average radiance
+            const vec3 radiance = e * tex_mean * (d.opacity * color.w * weights.w);
+            const f32 area = 4.0f * length(ax) * hh;
+            if (!(area > 0.0f) || !(std::max(radiance.x, std::max(radiance.y, radiance.z)) > 0.0f)) { return false; }
+
+            gpu::Light& l = out.light;
+            l = {};
+            l.position = translation_of(world) + n * 0.02f;
+            l.direction = n;
+            l.flags = TAU_LIGHT_RECT | TAU_LIGHT_DIFFUSE_ONLY;
+            // face-on intensity = radiance x area
+            l.color = radiance * area;
+            l.spot_scale = area;
+            l.radius = std::sqrt(area / 3.14159265358979f);
+            l.shadow_tile = TAU_LIGHT_SHADOW_NONE;
+            l.shadow_fade = 1.0f;
+            const f32 peak = std::max(l.color.x, std::max(l.color.y, l.color.z));
+            l.range = d.light_range > 0.0f ? d.light_range : std::clamp(std::sqrt(peak / DECAL_LIGHT_CUT), 2.0f, 64.0f);
+            out.shape = {};
+            out.shape.axis = ax - n * dot(ax, n);
+            out.shape.half_height = hh;
+            return true;
+        }
 
         struct grid_pass_t
         {
@@ -112,29 +173,46 @@ namespace tau::renderer::decals
     {
         g_grid = {};
         g_entries = {};
+        g_lights = {};
     }
 
     void sync(render_scene_t& s, ecs::registry_t& reg)
     {
         ZoneScopedN("Decals");
         g_entries.clear();
+        g_lights.clear();
+        const bool lights = settings::get().lighting.decal_lights;
         auto& pool = reg.storage<decal_t>();
         for (auto [e, d] : pool.each())
         {
             if (!reg.all_of<transform_t>(e)) { continue; }
             entry_t entry;
-            if (!make_entry(d, transform_system::world_matrix(reg, e), entry)) { continue; }
+            const mat4 world = transform_system::world_matrix(reg, e);
+            if (!make_entry(d, world, entry)) { continue; }
             entry.layer = d.layer;
             entry.order = static_cast<u32_t>(pool.index(e));
 
             // a direct child of a mesh renderer paints only it (nothing until its slots exist)
             const ecs::entity_t parent = reg.get<transform_t>(e).get_parent();
-            if (parent != ecs::NULL_ENTITY && reg.valid(parent) && reg.all_of<mesh_renderer_t>(parent))
+            const bool attached =
+                parent != ecs::NULL_ENTITY && reg.valid(parent) && reg.all_of<mesh_renderer_t>(parent);
+            if (attached)
             {
                 const scene::renderer_info_t info = scene::renderer_info(s, parent);
                 entry.record.flags |= TAU_DECAL_ATTACHED;
                 entry.record.parent_first = info.found && info.first != table::NO_SLOT ? info.first : 0u;
                 entry.record.parent_count = info.found && info.first != table::NO_SLOT ? info.count : 0u;
+            }
+            // attached decals: not a light (it would have to follow the mesh's instances)
+            else if (lights && d.emits_light)
+            {
+                if (make_light(d, *assets::get(d.material), world, entry.light))
+                {
+                    const u64_t guid = guid_system::of(reg, e);
+                    entry.light.key = guid != 0 ? guid : (u64_t(static_cast<u32_t>(e)) | (1ull << 63));
+                    entry.record.flags |= TAU_DECAL_LIGHT;
+                    entry.lit = true;
+                }
             }
             g_entries.push_back(entry);
         }
@@ -150,6 +228,13 @@ namespace tau::renderer::decals
             }
             g_entries.resize(MAX_DECALS);
         }
+
+        // slots in draw order
+        for (const entry_t& entry : g_entries)
+        {
+            if (entry.lit) { g_lights.push_back(entry.light); }
+        }
+        scene::sync_decal_lights(s, g_lights);
 
         // rewritten only when something changed
         const u32_t n = static_cast<u32_t>(g_entries.size());

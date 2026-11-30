@@ -1,13 +1,12 @@
-// the lit HDR from the G-buffer: sun, point / spot lights, emission and the ambient fallback until GI, pre-exposed
+// the lit HDR from the G-buffer: sun, point/spot/area lights, emission and the ambient fallback until GI, pre-exposed
 import tau_globals;
 import tau_gbuffer;
 import tau_lighting;
 
 #include "tau/rhi/shader_shared.h"
 
-[shader("compute")]
-[numthreads(8, 8, 1)]
-void cs_direct_light(uint3 tid: SV_DispatchThreadID)
+// AREA = 0: no slot holds an area light, the LTC code compiled out
+void direct_light<let AREA : int>(uint3 tid)
 {
     const DirectLightParams p = getBufferAs<DirectLightParams>(pc.object_buffer)[0];
     if (any(tid.xy >= globals.render_size)) { return; }
@@ -33,7 +32,15 @@ void cs_direct_light(uint3 tid: SV_DispatchThreadID)
     const float3 emission = getStorageImage(p.emissive)[tid.xy].rgb;
 
     float3 radiance = eval_sun(pos, ng, n, v, albedo, mat.x, mat.y);
-    radiance += eval_local_lights(p.lights, pos, ng, n, v, albedo, mat.x, mat.y);
+    radiance += eval_local_lights<AREA>(p.lights, pos, ng, n, v, albedo, mat.x, mat.y);
     radiance += albedo * (1.0f - mat.y) * globals.sky_radiance.rgb * globals.ambient_scale;
     out_hdr[tid.xy] = float4(radiance * globals.exposure + emission, 1.0f);
 }
+
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void cs_direct_light(uint3 tid: SV_DispatchThreadID) { direct_light<0>(tid); }
+
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void cs_direct_light_area(uint3 tid: SV_DispatchThreadID) { direct_light<1>(tid); }

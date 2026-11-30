@@ -498,6 +498,7 @@ namespace tau::renderer::frame
             globals.exposure = ex.current;
             globals.prev_exposure = ex.previous;
             globals.ambient_scale = settings::get().lighting.ambient_scale;
+            globals.ltc_lut = lighting::ltc_lut();
             if (!rs) { return; }
             globals.sky_radiance = vec4(rs->environment.sky_radiance, 0.0f);
             if (!rs->sun.valid || !settings::get().lighting.sun) { return; }

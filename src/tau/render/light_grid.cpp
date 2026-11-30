@@ -152,10 +152,12 @@ namespace tau::renderer::light_grid
         }
 
         t.lights.records = scene::lights(*scene);
+        t.lights.shapes = scene::light_shapes(*scene);
         t.lights.grid = graph::create_buffer(g, "LightGrid", {GRID_BYTES});
         t.lights.center = center;
         t.lights.count = slots;
-        t.lights.flags = set.brute_force_lights ? TAU_LIGHT_REFS_BRUTE_FORCE : 0u;
+        t.lights.flags = (set.brute_force_lights ? TAU_LIGHT_REFS_BRUTE_FORCE : 0u) |
+                         (scene::area_lights(*scene) > 0 ? TAU_LIGHT_REFS_AREA : 0u);
 
         const graph::buffer_h counters = graph::create_buffer(g, "LightGridCounters", {STAT_BYTES});
         const graph::pass_h clear = graph::add_pass(g, "LightGridClear", &record_clear, counters);
@@ -181,6 +183,7 @@ namespace tau::renderer::light_grid
         gpu::LightRefs r = {};
         if (l.count == 0) { return r; }
         r.lights = graph::address(g, l.records);
+        r.shapes = graph::address(g, l.shapes);
         r.grid = graph::address(g, l.grid);
         r.center = l.center;
         r.count = l.count;
@@ -192,6 +195,7 @@ namespace tau::renderer::light_grid
     {
         if (l.count == 0) { return; }
         graph::use(g, pass, l.records, graph::access_e::STORAGE_READ);
+        graph::use(g, pass, l.shapes, graph::access_e::STORAGE_READ);
         graph::use(g, pass, l.grid, graph::access_e::STORAGE_READ);
     }
 

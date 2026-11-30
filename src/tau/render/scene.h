@@ -13,6 +13,7 @@
 #include "tau/rhi/graph.h"
 #include "tau/rhi/shader_shared.h"
 
+#include <span>
 #include <unordered_map>
 #include <vector>
 
@@ -143,6 +144,16 @@ namespace tau::renderer
             u64_t built_hash = 0;
         };
         std::unordered_map<ecs::entity_t, light_state_t> light_states;
+        // rect/tube lights and emissive decal lights among the slots
+        u32_t area_lights = 0;
+        // emissive decals' area lights, by the decal's guid (its entity | 1 << 63 without one)
+        struct decal_light_t
+        {
+            u32_t slot = table::NO_SLOT;
+            u64_t built_hash = 0;
+            bool seen = false;
+        };
+        std::unordered_map<u64_t, decal_light_t> decal_lights;
 
         // destroyed since the last sync, by guid: a recreated entity (Play / Stop, hot reload) takes its slots back
         struct orphan_t
@@ -194,10 +205,23 @@ namespace tau::renderer
         // the entity's next sync sets previous = current: no motion vectors for this jump
         TAU_ENGINE_API void teleport(world_t& world, ecs::entity_t entity);
 
+        // the decal sync's area lights this frame (keys as render_scene_t::decal_lights): a slot each, rewritten when
+        // its record changes; the others give theirs back
+        struct decal_light_desc_t
+        {
+            u64_t key = 0;
+            gpu::Light light;
+            gpu::LightShape shape;
+        };
+        void sync_decal_lights(render_scene_t& scene, std::span<const decal_light_desc_t> lights);
+
         // the frame builds the world's tables before its passes
         void build(render_scene_t& scene, graph::graph_t& g);
         TAU_ENGINE_API graph::buffer_h instances(const render_scene_t& scene);
         TAU_ENGINE_API graph::buffer_h lights(const render_scene_t& scene);
+        TAU_ENGINE_API graph::buffer_h light_shapes(const render_scene_t& scene);
+        // rect / tube and emissive decal lights: the area light shading runs only when some exist
+        TAU_ENGINE_API u32_t area_lights(const render_scene_t& scene);
         TAU_ENGINE_API u32_t light_slots(const render_scene_t& scene);
         TAU_ENGINE_API graph::buffer_h cull_records(const render_scene_t& scene);
         // DecalRecord rows from the scene's decal_first, bounds beside them

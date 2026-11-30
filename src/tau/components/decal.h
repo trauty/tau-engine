@@ -29,5 +29,9 @@ namespace tau
         decal_receive_e receive = decal_receive_e::STATIC;
         // higher on top, ties in scene order
         i32_t layer = 0;
+        // an emissive decal (not attached to a mesh renderer) is also a rect area light on its box's +Z face
+        bool emits_light = true;
+        // metres; 0: where its intensity/d^2 falls to ~82 lx, 2 to 64 m
+        f32 light_range = 0.0f;
     };
 } // namespace tau

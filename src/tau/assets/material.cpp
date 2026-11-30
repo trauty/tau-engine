@@ -83,6 +83,16 @@ namespace tau
         return layout && layout->module.members.contains(name_hash);
     }
 
+    bool material_t::get_raw(u32_t name_hash, void* out, u32_t size) const
+    {
+        const shader_t* layout = assets::get(shader);
+        if (!layout) { return false; }
+        const shader_member_t* member = layout->module.members.find(name_hash);
+        if (!member || member->size != size || member->offset + size > data.size()) { return false; }
+        std::memcpy(out, data.data() + member->offset, size);
+        return true;
+    }
+
     void material_t::set_raw(u32_t name_hash, const void* value, u32_t size)
     {
         const shader_t* layout = assets::get(shader);

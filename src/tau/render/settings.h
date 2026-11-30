@@ -40,6 +40,8 @@ namespace tau::renderer
         bool local_lights = true;
         // debug: every light slot at every pixel instead of the light grid's lists (checks the grid)
         bool brute_force_lights = false;
+        // debug: off leaves emissive decals' emission without its area light
+        bool decal_lights = true;
     };
 
     struct geometry_settings_t

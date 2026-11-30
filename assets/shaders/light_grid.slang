@@ -1,7 +1,8 @@
 // the light grid (tau_lighting.slang reads it), around the main view: a group per 4^3 block of cells. Coarse: each
 // light's range sphere against the group's box into a groupshared bit array, TAU_WORLD_GRID_CHUNK slots at a time (in
 // order, so the lists come out ascending). Fine: each thread keeps the lights whose sphere touches its cell, the lowest
-// TAU_LIGHT_GRID_MAX_PER_CELL slots; a cell touched by more counts as an overflow
+// TAU_LIGHT_GRID_MAX_PER_CELL slots; a cell touched by more counts as an overflow. Area lights take a second pass after
+// the others: listed last, dropped first in a full cell
 import tau_globals;
 import tau_world_grid;
 
@@ -33,45 +34,52 @@ void cs_light_grid(uint3 gid: SV_GroupID, uint3 ltid: SV_GroupThreadID, uint lin
     WorldGridList list = WorldGridList();
     // touching the cell, listed or not
     uint touching = 0u;
-    for (uint start = 0u; start < r.count; start += CHUNK)
+    // point/spot lights, then the area lights: listed last, their count in the header's extra
+    const uint passes = (r.flags & TAU_LIGHT_REFS_AREA) != 0u ? 2u : 1u;
+    uint first_area = 0u;
+    for (uint pass = 0u; pass < passes; pass++)
     {
-        const uint count = min(r.count - start, CHUNK);
-        const uint words = (count + 31u) / 32u;
-        for (uint w = lindex; w < words; w += GROUP_THREADS) { gs_bits[w] = 0u; }
-        GroupMemoryBarrierWithGroupSync();
-
-        for (uint i = lindex; i < count; i += GROUP_THREADS)
+        const bool area = pass == 1u;
+        if (area) { first_area = list.n; }
+        for (uint start = 0u; start < r.count; start += CHUNK)
         {
-            Light* l = lights + start + i;
-            const float range = l.range;
-            // released slots: range 0, area lights wait for their own list
-            if (range > 0.0f && (l.flags & (TAU_LIGHT_RECT | TAU_LIGHT_TUBE)) == 0u &&
-                sphere_aabb(l.position, range, cell.group_lo, cell.group_hi))
-            {
-                InterlockedOr(gs_bits[i >> 5u], 1u << (i & 31u));
-            }
-        }
-        GroupMemoryBarrierWithGroupSync();
+            const uint count = min(r.count - start, CHUNK);
+            const uint words = (count + 31u) / 32u;
+            for (uint w = lindex; w < words; w += GROUP_THREADS) { gs_bits[w] = 0u; }
+            GroupMemoryBarrierWithGroupSync();
 
-        for (uint w = 0u; w < words; w++)
-        {
-            uint mask = gs_bits[w];
-            while (mask != 0u)
+            for (uint i = lindex; i < count; i += GROUP_THREADS)
             {
-                const uint bit = firstbitlow(mask);
-                mask &= mask - 1u;
-                const uint id = start + w * 32u + bit;
-                Light* l = lights + id;
-                if (!sphere_aabb(l.position, l.range, cell.lo, cell.hi)) { continue; }
-                if (list.n < TAU_LIGHT_GRID_MAX_PER_CELL) { list.push(grid, cell.base, id); }
-                touching++;
+                Light* l = lights + start + i;
+                const float range = l.range;
+                // released slots: range 0
+                if (range > 0.0f && ((l.flags & TAU_LIGHT_AREA) != 0u) == area &&
+                    sphere_aabb(l.position, range, cell.group_lo, cell.group_hi))
+                {
+                    InterlockedOr(gs_bits[i >> 5u], 1u << (i & 31u));
+                }
             }
-        }
+            GroupMemoryBarrierWithGroupSync();
 
-        GroupMemoryBarrierWithGroupSync();
+            for (uint w = 0u; w < words; w++)
+            {
+                uint mask = gs_bits[w];
+                while (mask != 0u)
+                {
+                    const uint bit = firstbitlow(mask);
+                    mask &= mask - 1u;
+                    const uint id = start + w * 32u + bit;
+                    Light* l = lights + id;
+                    if (!sphere_aabb(l.position, l.range, cell.lo, cell.hi)) { continue; }
+                    if (list.n < TAU_LIGHT_GRID_MAX_PER_CELL) { list.push(grid, cell.base, id); }
+                    touching++;
+                }
+            }
+
+            GroupMemoryBarrierWithGroupSync();
+        }
     }
-    // area lights go last, their count in the header's extra
-    list.finish(grid, cell.base, 0u);
+    list.finish(grid, cell.base, passes == 2u ? list.n - first_area : 0u);
 
     uint* counters = (uint*)p.counters;
     const uint overflowing = WaveActiveCountBits(touching > list.n);

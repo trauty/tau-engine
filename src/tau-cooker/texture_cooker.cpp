@@ -11,6 +11,7 @@
 #include <cmath>
 #include <cstring>
 #include <filesystem>
+#include <format>
 #include <fstream>
 #include <iterator>
 #include <ktx.h>
@@ -80,6 +81,25 @@ namespace tau::cooker::texture
 
         void add_kv(ktxTexture2* tex, const char* key, const std::string& value)
         { ktxHashList_AddKVPair(&tex->kvDataHead, key, static_cast<u32_t>(value.length()) + 1, value.c_str()); }
+
+        // the linear mean colour of the source pixels, before any resize (an emissive decal's light takes its strength
+        // from it); "r g b"
+        std::string mean_rgb(const stbi_uc* pixels, std::size_t count, bool srgb)
+        {
+            double acc[3] = {0.0, 0.0, 0.0};
+            for (std::size_t k = 0; k < count; ++k)
+            {
+                for (int c = 0; c < 3; ++c)
+                {
+                    const double v = pixels[4 * k + c] / 255.0;
+                    acc[c] += srgb ? (v <= 0.04045 ? v / 12.92 : std::pow((v + 0.055) / 1.055, 2.4)) : v;
+                }
+            }
+            if (count == 0) { return "1 1 1"; }
+            // shortest round trip
+            return std::format("{} {} {}", static_cast<f32>(acc[0] / count), static_cast<f32>(acc[1] / count),
+                               static_cast<f32>(acc[2] / count));
+        }
 
         constexpr u32_t ZSTD_LEVEL = 18;
 
@@ -225,6 +245,7 @@ namespace tau::cooker::texture
             return false;
         }
 
+        const std::string mean = mean_rgb(pixels, static_cast<std::size_t>(width) * height, srgb);
         image_t top{static_cast<u32_t>(width), static_cast<u32_t>(height), {}};
         top.rgba.assign(pixels, pixels + static_cast<std::size_t>(width) * height * 4);
         stbi_image_free(pixels);
@@ -269,6 +290,7 @@ namespace tau::cooker::texture
 
         add_kv(tex, "tau_tex_type", kind_key(settings.kind));
         add_kv(tex, "tau_tex_channels", std::to_string(channels));
+        add_kv(tex, "tau_tex_mean", mean);
 
         const bool ok = encode(tex, settings, input_path, threads) && save(tex, output_path, input_path);
         ktxTexture_Destroy(ktxTexture(tex));

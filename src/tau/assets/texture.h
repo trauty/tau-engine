@@ -1,6 +1,7 @@
 #pragma once
 #include "tau/asset.h"
 #include "tau/defines.h"
+#include "tau/math.h"
 #include "tau/rhi/bindless.h"
 #include "tau/rhi/renderer_constants.h"
 #include "tau/rhi/vulkan.h"
@@ -19,6 +20,7 @@ namespace tau
 
         i32 width = 0;
         i32 height = 0;
+        vec3 mean = {1.0f, 1.0f, 1.0f};
 
         VkImage image = VK_NULL_HANDLE;
         VkImageView view = VK_NULL_HANDLE;

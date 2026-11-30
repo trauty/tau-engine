@@ -9,7 +9,7 @@
 namespace tau::cooker::texture
 {
     // the texture cache key: bump when the output changes (this cooker, libktx / Basis, stb)
-    inline constexpr u32_t COOK_VERSION = 1;
+    inline constexpr u32_t COOK_VERSION = 2;
 
     // once on the main thread before cooks run side by side (Basis's tables)
     void init_encoder();

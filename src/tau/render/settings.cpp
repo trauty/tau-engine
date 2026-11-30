@@ -240,7 +240,8 @@ namespace tau::reflection
             .field<&lighting_t::ambient_scale>("Ambient Scale")
             .field<&lighting_t::sun>("Sun")
             .field<&lighting_t::local_lights>("Local Lights")
-            .field<&lighting_t::brute_force_lights>("Brute Force Lights");
+            .field<&lighting_t::brute_force_lights>("Brute Force Lights")
+            .field<&lighting_t::decal_lights>("Decal Lights");
 
         data_type<renderer::graphics_settings_t>(ctx, "Graphics Settings")
             .partial()

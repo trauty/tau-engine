@@ -80,6 +80,13 @@ namespace tau::gpu
         float4 sky_radiance;    // nits
         float4 sun_dir;         // towards the sun
         float4 sun_illuminance; // colour x lux at normal incidence
+
+        uint ltc_lut; // sampled texture id (TAU_LTC_SIZE)
+        // traced reflections below this roughness (0: none) fade an emissive decal light's highlight out, over
+        // refl_fade of the range
+        float refl_rough_max;
+        float refl_fade;
+        uint _pad_lighting;
     };
 
     struct OverlayItem
@@ -160,7 +167,7 @@ namespace tau::gpu
     {
         float3 position;
         float range;
-        float3 color;     // colour x intensity (candela for point / spot, nits for area lights)
+        float3 color;     // colour x intensity (candela for point / spot, face-on candela for area lights)
         uint flags;       // TAU_LIGHT_*
         float3 direction; // spot axis, rect normal (its emitting side), tube axis
         float spot_scale; // spot: saturate(cos * scale + offset)^2; area lights: the emitting area (m^2)
@@ -181,11 +188,12 @@ namespace tau::gpu
     struct LightRefs
     {
         uint64_t lights; // Light per slot
+        uint64_t shapes; // LightShape per slot
         uint64_t grid;   // TAU_LIGHT_GRID_* cells
         float3 center;
         uint count; // slots, 0: no local lights
         uint flags; // TAU_LIGHT_REFS_*
-        uint _pad[3];
+        uint _pad;
     };
 
     // light_grid.slang's cs_light_grid
@@ -429,7 +437,7 @@ namespace tau::gpu
 
 #define TAU_GPU_STRUCT_SIZES(X)                                                                                        \
     X(PushConstants, 24)                                                                                               \
-    X(GlobalData, 576)                                                                                                 \
+    X(GlobalData, 592)                                                                                                 \
     X(OverlayItem, 112)                                                                                                \
     X(OverlayLine, 48)                                                                                                 \
     X(MeshLod, 16)                                                                                                     \

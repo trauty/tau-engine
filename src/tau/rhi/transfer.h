@@ -35,6 +35,10 @@ namespace tau::renderer::transfer
     // structure build reads; returns submit()'s value
     TAU_ENGINE_API u64_t upload_buffer(const staging_t& staging, VkBuffer buffer, VkDeviceSize size);
 
+    // any thread: the staged texels into regions of an image, left in SHADER_READ_ONLY_OPTIMAL for the graphics
+    // queue; returns submit()'s value
+    TAU_ENGINE_API u64_t upload_image(const staging_t& staging, VkImage image, const VkImageSubresourceRange& range,
+                                      const VkBufferImageCopy* regions, u32_t count);
     // queue family ownership transfers the next frame acquires
     TAU_ENGINE_API void acquire(const VkImageMemoryBarrier& barrier);
     TAU_ENGINE_API void acquire(const VkBufferMemoryBarrier& barrier);

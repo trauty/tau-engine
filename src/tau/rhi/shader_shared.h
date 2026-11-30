@@ -142,17 +142,23 @@
 #define TAU_LIGHT_GRID_STAT_WORDS 4u
 // LightRefs.flags
 #define TAU_LIGHT_REFS_BRUTE_FORCE 1u // every slot, no grid (checks the grid)
+#define TAU_LIGHT_REFS_AREA 2u        // some slot holds an area light: the grid lists them (after the others)
 #define TAU_DECAL_TOUCH_MARGIN 0.01f  // box sizes: the classification's slack around a decal
 // Decal.flags: bits 0-1 the receive groups (static instances take STATIC, TAU_INSTANCE_DYNAMIC ones DYNAMIC)
 #define TAU_DECAL_RECEIVE_STATIC 1u
 #define TAU_DECAL_RECEIVE_DYNAMIC 2u
 #define TAU_DECAL_RECEIVE_ALL 3u
 #define TAU_DECAL_ATTACHED 4u // paints only the instance slots [parent_first, parent_first + parent_count)
+#define TAU_DECAL_LIGHT 8u    // its emission is also an area light: GI contexts leave the emission out
 
 // the visibility buffer's clear value
 #define TAU_VIS_NONE 0xFFFFFFFFu
 #define TAU_HIZ_MAX_MIPS 16u
 #define TAU_HIZ_PASS_MIPS 5u // levels per Hi-Z dispatch: a 16x16 tile down to 1x1 in groupshared
+
+// area lights' LTC table (ltc_data.h): TAU_LTC_SIZE^2 entries, the inverse matrix on the left half of the texture, the
+// amplitude on the right
+#define TAU_LTC_SIZE 64u
 
 // TLAS instance masks
 #define TAU_RAY_MASK_OPAQUE 0x01u
@@ -179,6 +185,8 @@
 #define TAU_LIGHT_NO_SHADOW 0x200u
 #define TAU_LIGHT_RECT 0x400u
 #define TAU_LIGHT_TUBE 0x800u
+#define TAU_LIGHT_AREA 0xC00u          // RECT | TUBE
+#define TAU_LIGHT_DIFFUSE_ONLY 0x1000u // an emissive decal's light: no highlight where traced reflections show the glow
 #define TAU_LIGHT_SHADOW_NONE 0xFFFFFFFFu
 
 // MaterialRow.flags: the low two bits are the alpha mode (0 opaque, 1 mask, 2 blend)
