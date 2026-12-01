@@ -73,6 +73,7 @@ namespace tau::cooker::material
                 {
                     const f32 val = prop_val.get<f32>();
                     prop.data_size = sizeof(f32);
+                    prop.kind = cooked_value_e::F32;
                     append_blob(&prop, sizeof(cooked_property_t));
                     append_blob(&val, sizeof(f32));
                 }
@@ -80,6 +81,7 @@ namespace tau::cooker::material
                 {
                     const u32_t val = prop_val.get<bool>() ? 1u : 0u;
                     prop.data_size = sizeof(u32_t);
+                    prop.kind = cooked_value_e::BOOL;
                     append_blob(&prop, sizeof(cooked_property_t));
                     append_blob(&val, sizeof(u32_t));
                 }
@@ -87,6 +89,7 @@ namespace tau::cooker::material
                 {
                     const u32_t val = prop_val.get<u32_t>();
                     prop.data_size = sizeof(u32_t);
+                    prop.kind = cooked_value_e::U32;
                     append_blob(&prop, sizeof(cooked_property_t));
                     append_blob(&val, sizeof(u32_t));
                 }
@@ -94,6 +97,7 @@ namespace tau::cooker::material
                 {
                     const i32 val = prop_val.get<i32>();
                     prop.data_size = sizeof(i32);
+                    prop.kind = cooked_value_e::I32;
                     append_blob(&prop, sizeof(cooked_property_t));
                     append_blob(&val, sizeof(i32));
                 }
@@ -103,6 +107,7 @@ namespace tau::cooker::material
                     for (const auto& val : prop_val) { val_array.push_back(val.get<f32>()); }
 
                     prop.data_size = static_cast<u32_t>(val_array.size() * sizeof(f32));
+                    prop.kind = cooked_value_e::F32_ARRAY;
                     append_blob(&prop, sizeof(cooked_property_t));
                     append_blob(val_array.data(), prop.data_size);
                 }

@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cstring>
 
 namespace tau::renderer::table
@@ -19,6 +20,7 @@ namespace tau::renderer::table
         constexpr u32_t SLOT_BITS = 24;
         constexpr u32_t SLOT_MASK = (1u << SLOT_BITS) - 1;
         std::array<table_t*, 256> g_tables = {};
+        std::atomic<u64_t> g_changes{0};
 
         // locked
         void free_range(table_t& t, u32_t first, u32_t count)
@@ -196,6 +198,7 @@ namespace tau::renderer::table
         column_t& c = t.columns[column];
         std::memcpy(c.rows.data() + VkDeviceSize(slot) * c.stride, row, c.stride);
         t.dirty.push_back(slot);
+        t.changed = true;
     }
 
     void build(table_t& t, graph::graph_t& g)
@@ -248,6 +251,8 @@ namespace tau::renderer::table
             }
             i = end;
         }
+        if (t.changed) { g_changes.fetch_add(1, std::memory_order_relaxed); }
+        t.changed = false;
         t.dirty.clear();
 
         for (column_t& c : t.columns)
@@ -288,7 +293,13 @@ namespace tau::renderer::table
         return c.rows.data() + VkDeviceSize(slot) * c.stride;
     }
 
-    void mark_dirty(table_t& t, u32_t slot) { t.dirty.push_back(slot); }
+    void mark_dirty(table_t& t, u32_t slot, bool derived_only)
+    {
+        t.dirty.push_back(slot);
+        t.changed |= !derived_only;
+    }
+
+    u64_t changes() { return g_changes.load(std::memory_order_relaxed); }
 
     graph::buffer_h buffer(const table_t& t, u32_t column) { return t.columns[column].handle; }
 

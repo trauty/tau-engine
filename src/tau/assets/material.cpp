@@ -8,6 +8,7 @@
 #include "tau/rhi/context.h"
 #include "tau/rhi/renderer_constants.h"
 
+#include <algorithm>
 #include <cstring>
 #include <optional>
 #include <vector>
@@ -70,6 +71,37 @@ namespace tau
         }
 
         bool is_decal_class(const shader_t* s) { return s && s->kind() == shader_kind_e::DECAL_CLASS; }
+
+        // a 4-byte value as its member's type: JSON writes 8 for 8.0, a float member reads an integer's bits as ~0
+        u32_t scalar_for_member(const material_t& mat, const cooked_property_t& prop, const void* data)
+        {
+            u32_t bits = 0;
+            if (prop.data_size != 4) { return bits; }
+            std::memcpy(&bits, data, 4);
+            const shader_t* layout = assets::get(mat.shader);
+            const shader_member_t* member = layout ? layout->module.members.find(prop.name_hash) : nullptr;
+            if (!member) { return bits; }
+
+            f32 f = 0.0f;
+            std::memcpy(&f, &bits, 4);
+            const bool is_float = prop.kind == cooked_value_e::F32 || prop.kind == cooked_value_e::F32_ARRAY;
+            const f64 value = is_float                           ? static_cast<f64>(f)
+                              : prop.kind == cooked_value_e::I32 ? static_cast<f64>(static_cast<i32>(bits))
+                                                                 : static_cast<f64>(bits);
+            switch (member->type)
+            {
+            case shader_member_type_e::FLOAT:
+            {
+                const f32 out = static_cast<f32>(value);
+                std::memcpy(&bits, &out, 4);
+                return bits;
+            }
+            case shader_member_type_e::INT: return static_cast<u32_t>(static_cast<i32>(value));
+            case shader_member_type_e::UINT: return static_cast<u32_t>(std::max(value, 0.0));
+            case shader_member_type_e::BOOL: return value != 0.0 ? 1u : 0u;
+            default: return bits;
+            }
+        }
     } // namespace
 
     void material_t::changed()
@@ -320,7 +352,10 @@ namespace tau
                 TAU_LOG_ERROR("MATERIAL", "Truncated property data in: {}", cooked_path);
                 return std::nullopt;
             }
-            mat.set_raw(prop->name_hash, bytes.data() + offset, prop->data_size);
+            const u32_t value = scalar_for_member(mat, *prop, bytes.data() + offset);
+            mat.set_raw(prop->name_hash,
+                        prop->data_size == 4 ? static_cast<const void*>(&value) : bytes.data() + offset,
+                        prop->data_size);
             mat.authored_properties.push_back(prop->name_hash);
             offset += prop->data_size;
         }

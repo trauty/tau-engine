@@ -23,6 +23,7 @@
 #include "tau/render/geometry_cull.h"
 #include "tau/render/light_grid.h"
 #include "tau/render/light_shadows.h"
+#include "tau/render/path_trace.h"
 #include "tau/render/post/exposure.h"
 #include "tau/rhi/context.h"
 #include "tau/rhi/shader_shared.h"
@@ -200,6 +201,22 @@ namespace tau::editor::panels
                 draw_exposure_histogram(draw, {pos.x, pos.y + size.y + 10.0f}, ex);
             }
         }
+
+        // the path tracer's progress, bottom left of the scene view
+        void draw_path_trace_label(ImVec2 at, ImVec2 size)
+        {
+            const renderer::path_trace::stats_t s = renderer::path_trace::stats();
+            if (!s.valid) { return; }
+            char text[96];
+            std::snprintf(text, sizeof(text), "path traced  %u / %u spp%s", s.samples, s.max_samples,
+                          s.samples >= s.max_samples ? "  (done)" : "");
+            ImDrawList* draw = ImGui::GetWindowDrawList();
+            const ImVec2 extent = ImGui::CalcTextSize(text);
+            const ImVec2 pos = {at.x + 8.0f, at.y + size.y - extent.y - 8.0f};
+            draw->AddRectFilled({pos.x - 4.0f, pos.y - 2.0f}, {pos.x + extent.x + 4.0f, pos.y + extent.y + 2.0f},
+                                IM_COL32(0, 0, 0, 160), 3.0f);
+            draw->AddText(pos, IM_COL32(255, 255, 255, 230), text);
+        }
     } // namespace
 
     void draw_viewport(world_t& world, editor_context_t& ctx)
@@ -234,6 +251,10 @@ namespace tau::editor::panels
             {
                 ImGui::Image((ImTextureID)(intptr_t)(tex_id), viewport_size);
                 if (ctx.show_cull_stats) { draw_cull_stats(viewport_pos); }
+                if (ctx.debug_view == renderer::frame::debug_view_e::PATH_TRACED)
+                {
+                    draw_path_trace_label(viewport_pos, viewport_size);
+                }
 
                 bool material_drag = false;
                 if (ctx.cur_mode == editor_mode_e::EDIT && ImGui::BeginDragDropTarget())

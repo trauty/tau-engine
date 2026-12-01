@@ -15,6 +15,8 @@ namespace tau::renderer::material_heap
     // reused once the GPU finished the frame being recorded
     TAU_ENGINE_API void free(u32_t offset, u32_t size);
     TAU_ENGINE_API void write(u32_t offset, const void* data, u32_t size);
+    // writes since start: whatever was derived from material parameters compares it
+    TAU_ENGINE_API u64_t version();
 
     // changes when the heap grows: read it per frame / per draw, never keep it
     TAU_ENGINE_API VkDeviceAddress address();

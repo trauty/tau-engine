@@ -45,7 +45,8 @@
     X(SHADOW_CASCADES, 25, "Shadow cascades", "shadow_cascades")                                                       \
     X(SUN_VISIBILITY, 26, "Sun visibility", "sun_visibility")                                                          \
     X(LOCAL_SHADOWS, 27, "Local shadow atlas", "local_shadows")                                                        \
-    X(LUMINANCE, 28, "Luminance (EV100)", "luminance")
+    X(LUMINANCE, 28, "Luminance (EV100)", "luminance")                                                                 \
+    X(PATH_TRACED, 29, "Path traced", "pt")
 
 #define TAU_DEBUG_VIEW_RAY_DISTANCE 1u
 #define TAU_DEBUG_VIEW_RAY_NORMAL 2u
@@ -75,6 +76,7 @@
 #define TAU_DEBUG_VIEW_SUN_VISIBILITY 26u
 #define TAU_DEBUG_VIEW_LOCAL_SHADOWS 27u
 #define TAU_DEBUG_VIEW_LUMINANCE 28u
+#define TAU_DEBUG_VIEW_PATH_TRACED 29u
 
 // meshlets (mesh_format.h): a triangle is named meshlet << TAU_MESHLET_TRIANGLE_BITS | triangle
 #define TAU_MESHLET_MAX_VERTICES 64u
@@ -160,6 +162,15 @@
 #define TAU_DECAL_RECEIVE_ALL 3u
 #define TAU_DECAL_ATTACHED 4u // paints only the instance slots [parent_first, parent_first + parent_count)
 #define TAU_DECAL_LIGHT 8u    // its emission is also an area light: GI contexts leave the emission out
+// beside the receive groups in apply_decals' receive: a GI context (ray hits past the camera's), TAU_DECAL_LIGHT
+// emission left out
+#define TAU_DECAL_CONTEXT_GI 0x80000000u
+
+// path_trace.slang's estimators (pt.mode); all but FULL are Lambert only, metals black
+#define TAU_PT_MODE_FULL 0u
+#define TAU_PT_MODE_DIFFUSE 1u
+#define TAU_PT_MODE_INDIRECT 2u   // no emission or light at the first hit: the light that bounced at least once
+#define TAU_PT_MODE_IRRADIANCE 3u // INDIRECT on a white first hit, sky pixels black: E / pi there
 
 // the visibility buffer's clear value
 #define TAU_VIS_NONE 0xFFFFFFFFu

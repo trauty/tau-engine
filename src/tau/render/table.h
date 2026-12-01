@@ -53,6 +53,8 @@ namespace tau::renderer::table
         u32_t used = 0;
         std::vector<range_t> free;
         std::vector<u32_t> dirty;
+        // a dirty row changed what it describes (not only state derived from it): counts in changes()
+        bool changed = false;
 
         u32_t gpu_slots = 0;
         u32_t growths = 0;
@@ -90,10 +92,14 @@ namespace tau::renderer::table
     // many rows under one lock: row() in place while the lock is held, mark_dirty() for the next build
     TAU_ENGINE_API std::unique_lock<std::mutex> lock(table_t& t);
     TAU_ENGINE_API void* row(table_t& t, u32_t column, u32_t slot);
-    TAU_ENGINE_API void mark_dirty(table_t& t, u32_t slot);
+    // derived_only: only state another system derives into the row changed, not in changes()
+    TAU_ENGINE_API void mark_dirty(table_t& t, u32_t slot, bool derived_only = false);
 
     // a producer calls it once a frame: grows, copies the changed rows, imports the columns
     void build(table_t& t, graph::graph_t& g);
+    // builds of any table whose rows changed what they describe, since start: whatever was derived from table contents
+    // compares it
+    TAU_ENGINE_API u64_t changes();
     // this frame's buffer of a column
     TAU_ENGINE_API graph::buffer_h buffer(const table_t& t, u32_t column);
     TAU_ENGINE_API VkDeviceAddress address(const table_t& t, u32_t column);

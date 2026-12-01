@@ -251,12 +251,21 @@ namespace tau::reflection
             .field<&lighting_t::brute_force_lights>("Brute Force Lights")
             .field<&lighting_t::decal_lights>("Decal Lights");
 
+        using path_trace_t = renderer::path_trace_settings_t;
+        enumeration<renderer::path_trace_mode_e>(ctx, "Path Trace Mode");
+        structure<path_trace_t>(ctx, "Path Tracer")
+            .field<&path_trace_t::bounces>("Bounces")
+            .field<&path_trace_t::max_samples>("Max Samples")
+            .field<&path_trace_t::seed>("Seed")
+            .field<&path_trace_t::mode>("Mode");
+
         data_type<renderer::graphics_settings_t>(ctx, "Graphics Settings")
             .partial()
             .field<&renderer::graphics_settings_t::renderer>("Renderer")
             .field<&renderer::graphics_settings_t::shadows>("Shadows")
             .field<&renderer::graphics_settings_t::geometry>("Geometry")
-            .field<&renderer::graphics_settings_t::lighting>("Lighting");
+            .field<&renderer::graphics_settings_t::lighting>("Lighting")
+            .field<&renderer::graphics_settings_t::pt>("Path Tracer");
 
         structure<renderer::graphics_preset_ref_t>(ctx, "Graphics Preset")
             .field<&renderer::graphics_preset_ref_t::name>("Name")

@@ -313,6 +313,24 @@ namespace tau::gpu
         uint view;     // TAU_DEBUG_VIEW_RAY_*
     };
 
+    // path_trace.slang's parameters; storage ids
+    struct PathTraceParams
+    {
+        LightRefs lights;
+        DecalRefs decals;
+        uint accum; // radiance sum, the sample count in a
+        uint out;   // the mean x exposure: the lit HDR
+        uint reset; // the sum starts over with this sample
+        uint trace; // 0: the cap is reached, only the mean is written
+        uint sample;
+        uint seed; // another seed: an independent image
+        uint max_bounces;
+        uint mode; // TAU_PT_MODE_*
+        // bounces leave light-backed decal emission out (their area lights carry it)
+        uint decal_gi;
+        uint _pad;
+    };
+
     // blas_input.slang's parameters: one part's level-0 meshlets expanded into a BLAS's u32 index input, in meshlet
     // order
     struct BlasInputParams
@@ -672,6 +690,7 @@ namespace tau::gpu
     X(DecalRecord, 80)                                                                                                 \
     X(DecalRefs, 32)                                                                                                   \
     X(RayViewParams, 16)                                                                                               \
+    X(PathTraceParams, 128)                                                                                            \
     X(SkinParams, 80)                                                                                                  \
     X(CullRecord, 48)                                                                                                  \
     X(CullBucket, 8)                                                                                                   \

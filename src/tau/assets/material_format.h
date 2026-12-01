@@ -5,7 +5,7 @@
 namespace tau
 {
     constexpr u32_t TAU_MATERIAL_MAGIC = 0x54414d54; // "TMAT"
-    constexpr u32_t TAU_MATERIAL_VERSION = 5;
+    constexpr u32_t TAU_MATERIAL_VERSION = 6;
 
     // references: guid + path at cook time
     struct material_header_t
@@ -37,9 +37,20 @@ namespace tau
         u32_t sampler_value;
     };
 
+    // how a property's value was written (its JSON type): the loader converts a scalar to its member's type
+    enum class cooked_value_e : u32_t
+    {
+        F32,
+        I32,
+        U32,
+        BOOL,
+        F32_ARRAY,
+    };
+
     struct cooked_property_t
     {
         u32_t name_hash;
         u32_t data_size;
+        cooked_value_e kind;
     };
 } // namespace tau

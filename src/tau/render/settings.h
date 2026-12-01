@@ -66,6 +66,33 @@ namespace tau::renderer
         bool brute_force_lights = false;
         // debug: off leaves emissive decals' emission without its area light
         bool decal_lights = true;
+
+        bool operator==(const lighting_settings_t&) const = default;
+    };
+
+    // the path tracer's estimator (path_trace.h)
+    enum class path_trace_mode_e : u8_t
+    {
+        // Lambert + GGX, normal maps
+        FULL,
+        // Lambert only, metals black
+        DIFFUSE,
+        // DIFFUSE without emission or light at the first hit: the light that bounced at least once
+        INDIRECT,
+        // INDIRECT on a white first hit, sky pixels black: E / pi there
+        IRRADIANCE,
+    };
+
+    // the reference path tracer (debug view "Path traced")
+    struct path_trace_settings_t
+    {
+        // after the camera ray; Russian roulette from the second
+        u32_t bounces = 4;
+        // samples per pixel, then it stops
+        u32_t max_samples = 4096;
+        // another seed: an independent image (noise estimates)
+        u32_t seed = 0;
+        path_trace_mode_e mode = path_trace_mode_e::FULL;
     };
 
     struct geometry_settings_t
@@ -87,6 +114,7 @@ namespace tau::renderer
         shadow_settings_t shadows;
         geometry_settings_t geometry;
         lighting_settings_t lighting;
+        path_trace_settings_t pt;
     };
 } // namespace tau::renderer
 

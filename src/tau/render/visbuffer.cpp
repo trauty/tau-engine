@@ -446,6 +446,7 @@ namespace tau::renderer::visbuffer
         add_prepass(g, t, c, 1);
         geometry_cull::finish(g, c);
         const decals::view_t dv = decals::build(g, *scene, view_hash);
+        t.decals = dv;
         add_resolve(g, t, c, dv, extent);
 
         if (is_vis_view(view) && t.scene_color.valid())

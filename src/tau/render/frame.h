@@ -4,6 +4,7 @@
 #include "tau/defines.h"
 #include "tau/ecs_fwd.h"
 #include "tau/math.h"
+#include "tau/render/decals.h"
 #include "tau/rhi/gpu_structs.h"
 #include "tau/rhi/graph.h"
 #include "tau/rhi/shader_shared.h"
@@ -136,6 +137,8 @@ namespace tau::renderer::frame
             // a second set of lists for the tiles a decal touches
             bool decal_lists = false;
         } vis_tiles;
+        // the decals binned around the view (visbuffer.h), count 0: none; for ray contexts beside the resolve
+        decals::view_t decals;
         // last frame's targets of the primary view (parity pairs); read them only when valid
         struct prev_t
         {

@@ -27,6 +27,7 @@ namespace tau::renderer::material_heap
         u32_t g_top = 0;
         u32_t g_used = 0;
         u32_t g_grown = 0;
+        u64_t g_writes = 0;
         // what the GPU buffer holds, so growing copies from cached memory, not write-combined
         std::vector<u8> g_shadow;
         // power of two classes from MIN_BLOCK
@@ -170,6 +171,13 @@ namespace tau::renderer::material_heap
         if (offset + size > g_capacity) { return; }
         std::memcpy(g_shadow.data() + offset, data, size);
         std::memcpy(g_mapped + offset, data, size);
+        g_writes++;
+    }
+
+    u64_t version()
+    {
+        std::scoped_lock lock(g_mutex);
+        return g_writes;
     }
 
     VkDeviceAddress address()

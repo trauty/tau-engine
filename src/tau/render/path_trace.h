@@ -1,0 +1,36 @@
+#pragma once
+
+#include "tau/defines.h"
+#include "tau/render/frame.h"
+#include "tau/rhi/graph.h"
+
+namespace tau::renderer { struct render_scene_t; }
+
+// the reference path tracer (path_trace.slang), the debug view PATH_TRACED in place of the lit image: one sample per
+// pixel and frame summed per view until settings' pt.max_samples, started over on any change to the view, the scene's
+// tables, materials, sky, sun, settings or the pipeline
+namespace tau::renderer::path_trace
+{
+    void init();
+    void shutdown();
+
+    // the view's next sample, the mean x exposure into t.scene_color; restart: the view's history starts over; false:
+    // nothing written (no scene)
+    bool build(graph::graph_t& g, const frame::targets_t& t, const render_scene_t* scene, u32_t view_hash,
+               bool restart);
+
+    // the next sample starts every view's sum over (repeatable runs)
+    TAU_ENGINE_API void restart();
+
+    struct stats_t
+    {
+        bool valid = false;
+        // in the view's mean after the last frame
+        u32_t samples = 0;
+        u32_t max_samples = 0;
+        // the accumulation started over since start
+        u32_t resets = 0;
+    };
+    // the last traced view's
+    TAU_ENGINE_API stats_t stats();
+} // namespace tau::renderer::path_trace

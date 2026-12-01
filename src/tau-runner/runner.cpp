@@ -17,6 +17,7 @@
 #include "tau/render/geometry_cull.h"
 #include "tau/render/light_grid.h"
 #include "tau/render/light_shadows.h"
+#include "tau/render/path_trace.h"
 #include "tau/render/post/exposure.h"
 #include "tau/render/ray_view.h"
 #include "tau/render/scene.h"
@@ -531,6 +532,12 @@ namespace tau::runner
                             ex.is_auto ? "auto" : "fixed", ex.ev100, ex.target, ex.exposure, ex.samples);
             }
 
+            const renderer::path_trace::stats_t pt = renderer::path_trace::stats();
+            if (pt.valid)
+            {
+                std::printf("path tracer: %u samples (cap %u), %u resets\n", pt.samples, pt.max_samples, pt.resets);
+            }
+
             const u32_t late = renderer::pipelines::late_count();
             std::printf("late pipelines: %u\n", late);
             if (late > 0) { ok = false; }
@@ -602,6 +609,7 @@ namespace tau::runner
                 phase = phase_e::RUNNING;
                 // the counted frames' noise does not depend on how long the load took
                 renderer::frame::restart_noise();
+                renderer::path_trace::restart();
                 if (opts.memory_table) { print_memory_table(); }
                 stress::start(engine::get_active_world(), opts.stress);
                 if (!opts.walk_to.empty() && !start_walk(engine::get_active_world()))

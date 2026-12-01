@@ -632,7 +632,7 @@ namespace tau::renderer::light_shadows
                 if (l->shadow_tile == tile && l->shadow_fade == fade) { continue; }
                 l->shadow_tile = tile;
                 l->shadow_fade = fade;
-                table::mark_dirty(lights, slot);
+                table::mark_dirty(lights, slot, true);
             }
         }
 

@@ -22,6 +22,7 @@
 #include "tau/render/noise.h"
 #include "tau/render/outline.h"
 #include "tau/render/overlay.h"
+#include "tau/render/path_trace.h"
 #include "tau/render/post.h"
 #include "tau/render/post/exposure.h"
 #include "tau/render/post/profile_blend.h"
@@ -401,6 +402,7 @@ namespace tau::renderer::frame
         materials::init();
         post::init();
         ray_view::init();
+        path_trace::init();
         visbuffer::init();
         lighting::init();
         light_grid::init();
@@ -427,6 +429,7 @@ namespace tau::renderer::frame
     {
         post::shutdown();
         ray_view::shutdown();
+        path_trace::shutdown();
         visbuffer::shutdown();
         lighting::shutdown();
         light_grid::shutdown();
@@ -624,7 +627,9 @@ namespace tau::renderer::frame
             const debug_view_e* set_view = view_debug_views.find(in.post_view_hash);
             const debug_view_e debug_view = set_view ? *set_view : DEFAULT_DEBUG_VIEW;
             const bool luminance_view = debug_view == debug_view_e::LUMINANCE;
-            const bool shaded = debug_view == debug_view_e::OFF || luminance_view;
+            // the path tracer in place of the lighting, the raster passes still drawn (depth, picking, outline)
+            const bool traced = debug_view == debug_view_e::PATH_TRACED;
+            const bool shaded = debug_view == debug_view_e::OFF || luminance_view || traced;
             if (!shaded) { clear_color(g, t); }
             // around the main view (the post view until there are mutliple)
             light_grid::build(g, t, rs, hv.position, in.post_view_hash);
@@ -639,9 +644,10 @@ namespace tau::renderer::frame
             }
             // the G-buffer as the producers above left it
             if (drawn && primary) { sun_shadow_filter::build(g, t, *primary, debug_view); }
-            const bool lit = shaded && drawn && lighting::build(g, t, in.post_view_hash);
+            const bool lit = traced ? path_trace::build(g, t, rs, in.post_view_hash, h.restart)
+                                    : shaded && drawn && lighting::build(g, t, in.post_view_hash);
             // nothing in front of the sky
-            const bool sky_only = shaded && !drawn && rs != nullptr;
+            const bool sky_only = shaded && !traced && !drawn && rs != nullptr;
             if (sky_only) { sky::background(g, t); }
             else if (shaded && !lit) { clear_color(g, t); }
 

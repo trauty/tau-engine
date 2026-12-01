@@ -6,20 +6,11 @@
 module tau_ltc;
 
 import tau_globals;
+import tau_sampling;
 
 #include "tau/rhi/shader_shared.h"
 
 public bool light_is_area(Light light) { return (light.flags & TAU_LIGHT_AREA) != 0u; }
-
-// orthonormal basis around n (Duff et al. 2017)
-public void make_basis(float3 n, out float3 t, out float3 b)
-{
-    const float s = n.z >= 0.0 ? 1.0 : -1.0;
-    const float a = -1.0 / (s + n.z);
-    const float bb = n.x * n.y * a;
-    t = float3(1.0 + s * n.x * n.x * a, s * bb, -s * n.x);
-    b = float3(bb, s + n.y * n.y * a, -n.y);
-}
 
 // the light's emitting quad as seen from pos: its half-edge vectors a, b (corners centre +- a +- b), the normal of its
 // side facing pos and its area; false when pos is behind a rectangle
@@ -55,6 +46,26 @@ public float range_window(float d2, float range)
     const float r4 = (d2 * d2) / (range * range * range * range);
     const float w = saturate(1.0 - r4);
     return w * w;
+}
+
+// a point uniform on the light's quad (the path tracer, exact in expectation): radiance x window x cos at the light /
+// d^2 x area, the incident radiance over the sample's solid angle pdf; x the BRDF x cos and the visibility along
+// (dir, dist)
+public float3 area_light_sample(Light light, LightShape shape, float3 pos, float2 u, out float3 dir, out float dist)
+{
+    dir = 0.0f;
+    dist = 0.0f;
+    const float3 to = light.position - pos;
+    const float dc = dot(to, to);
+    if (dc >= light.range * light.range) { return 0.0f; }
+    float3 a, b, nq;
+    float area;
+    if (!area_light_quad(light, shape, pos, a, b, nq, area)) { return 0.0f; }
+    const float3 y = to + a * (2.0f * u.x - 1.0f) + b * (2.0f * u.y - 1.0f);
+    const float d2 = max(dot(y, y), 1e-8f);
+    dist = sqrt(d2);
+    dir = y / dist;
+    return light.color * (range_window(dc, light.range) * abs(dot(nq, dir)) / d2);
 }
 
 // z of the clamped cosine's edge integral between unit directions v1, v2: cross(v1, v2).z x theta / sin(theta) / 2 pi,
