@@ -27,6 +27,12 @@ namespace tau::gpu
         int32_t y = 0;
         int32_t z = 0;
     };
+    struct uint3
+    {
+        u32_t x = 0;
+        u32_t y = 0;
+        u32_t z = 0;
+    };
     struct int4
     {
         int32_t x = 0;
@@ -400,6 +406,27 @@ namespace tau::gpu
         // the change (asfloat)
         float4 region_lo[8];
         float4 region_hi[8];
+        uint64_t volumes; // GiVolume per local irradiance volume
+        uint volume_count;
+        uint volume_traced; // the volume traced this frame (trace set trace_count), ~0u: none
+    };
+
+    // a local irradiance volume (gi.h), GiData.volumes
+    struct GiVolume
+    {
+        float4 world_to_grid[3]; // rows; the box is grid [0, dims]
+        float4 grid_to_world[3];
+        float4 rotation[3]; // rows: its last update's random rotation of the ray directions
+        uint3 dims;
+        float spacing;  // the largest grid step in metres: bias, visibility range, regions
+        uint64_t state; // uint per probe (TAU_GI_PROBE_*)
+        // its atlas (TAU_GI_VOLUME_TILES_X tiles across): bindless ids
+        uint irr_sampled;
+        uint irr_storage;
+        uint vis_sampled;
+        uint vis_storage;
+        uint update_interval; // frames between its updates
+        uint _pad;
     };
 
     // gi_cache.slang's debug views; storage ids
@@ -798,7 +825,8 @@ namespace tau::gpu
     X(SkyParams, 40)                                                                                                   \
     X(SkySH, 144)                                                                                                      \
     X(GiCascade, 80)                                                                                                   \
-    X(GiData, 1072)                                                                                                    \
+    X(GiData, 1088)                                                                                                    \
+    X(GiVolume, 192)                                                                                                   \
     X(GiViewParams, 16)
 
 #ifdef __cplusplus

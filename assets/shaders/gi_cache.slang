@@ -80,7 +80,7 @@ bool load_job(GiData* gi, uint bin, uint index, out CacheJob job)
     const uint probe = (j.y & TAU_GI_JOB_PROBE_MASK) >> 6;
     const uint ray = j.y & 63u;
     if (!unpack_hit(hit_records(gi)[probe * gi.rays + ray], job.hit)) { return false; }
-    job.dir = probe_ray_dir(gi.cascades[traced_cascade(gi, probe)], ray);
+    job.dir = traced_ray_dir(gi, traced_set_of(probe), ray);
     job.lod = clamp(log2(max(job.hit.t, 1e-3f) * 0.01f * 1024.0f), 0.0f, 10.0f);
     return true;
 }
@@ -163,7 +163,8 @@ float4 atlas_view(GiData* gi, uint2 px, uint view)
 }
 
 // the cache at the G-buffer: a colour per cell (raw), or its radiance pre-exposed (alpha 0 where it holds none, a dark
-// magenta checker); the probes' irradiance at the G-buffer (pre-exposed); the atlas
+// magenta checker); the probes' irradiance at the G-buffer (pre-exposed), tinted green by the winning local volume's
+// weight; the atlas
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void cs_gi_cache_view(uint3 tid: SV_DispatchThreadID)
@@ -195,10 +196,19 @@ void cs_gi_cache_view(uint3 tid: SV_DispatchThreadID)
     const float4 w = mul(globals.inv_view_proj_rel, float4(uv * 2.0f - 1.0f, d, 1.0f));
     const float3 pos = globals.camera_pos.xyz + w.xyz / w.w;
     const float4 nrm = getStorageImage(p.normal)[tid.xy];
-    if (p.view == TAU_DEBUG_VIEW_GI_IRRADIANCE)
+    if (p.view == TAU_DEBUG_VIEW_GI_IRRADIANCE || p.view == TAU_DEBUG_VIEW_GI_VOLUMES)
     {
-        const float3 e = sample_irradiance(gi, pos, oct_decode(nrm.xy), normalize(-w.xyz / w.w));
-        color[tid.xy] = float4(e / gi_world_exposure(gi) * globals.exposure, 1.0f);
+        float3 e = sample_irradiance(gi, pos, oct_decode(nrm.xy), normalize(-w.xyz / w.w)) / gi_world_exposure(gi) *
+                   globals.exposure;
+        if (p.view == TAU_DEBUG_VIEW_GI_VOLUMES)
+        {
+            float t;
+            winning_volume(gi, pos, t);
+            // the tint as bright as the irradiance, a floor where it is black
+            const float luma = max(dot(e, float3(0.2126f, 0.7152f, 0.0722f)), 0.05f);
+            e = lerp(e, float3(0.1f, 0.9f, 0.2f) * (luma / 0.7f), 0.45f * t);
+        }
+        color[tid.xy] = float4(e, 1.0f);
         return;
     }
     const float3 ng = oct_decode(nrm.zw);

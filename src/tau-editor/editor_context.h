@@ -75,6 +75,8 @@ namespace tau
         bool show_lights = false;
         // every decal's box, not only the selected ones
         bool show_decals = false;
+        // every irradiance volume's box, not only the selected ones
+        bool show_gi_volumes = false;
 
         std::vector<panel_draw_func> custom_panels;
 

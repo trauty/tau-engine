@@ -130,6 +130,14 @@ namespace tau::editor::panels
         if (ImGui::IsItemHovered()) { ImGui::SetTooltip("Every decal's box; the selected ones show without it."); }
 
         ImGui::SameLine();
+        ImGui::Checkbox("GI Volumes", &ctx.show_gi_volumes);
+        if (ImGui::IsItemHovered())
+        {
+            ImGui::SetTooltip("Every irradiance volume's box and where its blend ends; the selected ones show without "
+                              "it.");
+        }
+
+        ImGui::SameLine();
         ImGui::SetNextItemWidth(150.0f);
 
 #define TAU_DEBUG_VIEW_LABEL(name, value, label, key) label,

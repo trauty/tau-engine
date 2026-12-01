@@ -5,6 +5,7 @@
 #include "tau/components/camera.h"
 #include "tau/components/decal.h"
 #include "tau/components/environment.h"
+#include "tau/components/irradiance_volume.h"
 #include "tau/components/light.h"
 #include "tau/components/profile_volume.h"
 #include "tau/components/renderer.h"
@@ -881,6 +882,24 @@ namespace tau::renderer::scene
             }
         }
 
+        void sync_gi_volumes(render_scene_t& s, ecs::registry_t& reg)
+        {
+            s.gi_volumes.clear();
+            for (auto [e, v, t] : reg.view<irradiance_volume_t, transform_t>().each())
+            {
+                render_scene_t::gi_volume_t out;
+                const u64_t guid = guid_system::of(reg, e);
+                out.key = guid != 0 ? guid : (u64_t(static_cast<u32_t>(e)) | (1ull << 63));
+                out.world = transform_system::world_matrix(reg, e);
+                const u32_t in[3] = {v.probes_x, v.probes_y, v.probes_z};
+                for (int k = 0; k < 3; k++)
+                {
+                    out.dims[k] = std::clamp(in[k], TAU_GI_VOLUME_MIN_DIM, TAU_GI_VOLUME_MAX_DIM);
+                }
+                s.gi_volumes.push_back(out);
+            }
+        }
+
         void sync_view_data(render_scene_t& s, ecs::registry_t& reg)
         {
             s.camera = {};
@@ -1159,6 +1178,7 @@ namespace tau::renderer::scene
         sync_deformed(s, reg);
         sync_lights(s, reg);
         decals::sync(s, reg);
+        sync_gi_volumes(s, reg);
         sync_view_data(s, reg);
     }
 

@@ -93,6 +93,16 @@ namespace tau::renderer
         // as written last
         std::vector<gpu::DecalRecord> decal_rows;
         std::vector<vec4> decal_bounds;
+        // the local irradiance volumes this frame (irradiance_volume_t; the GI's slots follow them by key)
+        struct gi_volume_t
+        {
+            // the entity's guid (else its id with the top bit)
+            u64_t key = 0;
+            // the unit cube to world
+            mat4 world;
+            u32_t dims[3] = {};
+        };
+        std::vector<gi_volume_t> gi_volumes;
         tlas::tlas_t tlas;
         // change log cursors of the BLAS and material rows the TLAS rows were derived against
         u64_t tlas_blas_cursor = ~0ull;

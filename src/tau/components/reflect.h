@@ -9,6 +9,7 @@ namespace tau::reflection
     void reflect_light(ctx_t& ctx);
     void reflect_environment(ctx_t& ctx);
     void reflect_decal(ctx_t& ctx);
+    void reflect_irradiance_volume(ctx_t& ctx);
     void reflect_view_profile(ctx_t& ctx);
     void reflect_profile_volume(ctx_t& ctx);
     void reflect_physics(ctx_t& ctx);

@@ -42,6 +42,15 @@ namespace tau::runner
         // --probe-query=x,y,z (repeatable, 10 at most): the GI's irradiance there for 6 normals after the last frame
         // (--frames), luminance printed, pre-exposed (the HDR dump's units)
         std::vector<vec3> probe_query;
+        // --irr-volume=CX,CY,CZ,SX,SY,SZ[,NX,NY,NZ] (repeatable): a local irradiance volume entity added once loaded,
+        // the box's centre and full size (axis-aligned), probes per axis (default 10)
+        struct volume_t
+        {
+            vec3 center;
+            vec3 size;
+            u32_t probes[3] = {10, 10, 10};
+        };
+        std::vector<volume_t> volumes;
         // the primary view's debug view (shaded, distance, normal, instance); none: the frame's default
         bool has_view = false;
         renderer::frame::debug_view_e view = renderer::frame::DEFAULT_DEBUG_VIEW;

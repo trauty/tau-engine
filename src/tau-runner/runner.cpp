@@ -5,6 +5,7 @@
 #include "tau/assets/material.h"
 #include "tau/assets/mesh.h"
 #include "tau/components/camera.h"
+#include "tau/components/irradiance_volume.h"
 #include "tau/components/renderer.h"
 #include "tau/components/skinning.h"
 #include "tau/components/tag.h"
@@ -31,6 +32,7 @@
 #include "tau/rhi/renderdoc.h"
 #include "tau/rhi/renderer_constants.h"
 #include "tau/rhi/shader_shared.h"
+#include "tau/systems/guid.h"
 #include "tau/time.h"
 #include "tau/world.h"
 
@@ -214,7 +216,7 @@ namespace tau::runner
             renderer::graph::use(g, pass, q.out, renderer::graph::access_e::TRANSFER_SRC);
         }
 
-        // a line per point: the finest cascade holding it, the luminance per normal
+        // a line per point: the finest cascade holding it, the luminance per normal, the local volume reading it
         void print_query(const std::vector<u8_t>& bytes)
         {
             constexpr const char* NAMES[6] = {"+x", "-x", "+y", "-y", "+z", "-z"};
@@ -224,9 +226,11 @@ namespace tau::runner
                 vec4 o;
                 std::memcpy(&o, &bytes[i * sizeof(vec4)], sizeof(vec4));
                 const vec3& p = opts.probe_query[i / 6];
-                if (i % 6 == 0) { std::printf("probe-query: (%.2f %.2f %.2f) cascade %.0f:", p.x, p.y, p.z, o.w); }
+                const i32 volume = static_cast<i32>(o.w / TAU_GI_QUERY_VOLUME_STEP) - 1;
+                const f32 cascade = o.w - static_cast<f32>(volume + 1) * TAU_GI_QUERY_VOLUME_STEP;
+                if (i % 6 == 0) { std::printf("probe-query: (%.2f %.2f %.2f) cascade %.0f:", p.x, p.y, p.z, cascade); }
                 std::printf(" %s %.4f", NAMES[i % 6], 0.2126f * o.x + 0.7152f * o.y + 0.0722f * o.z);
-                if (i % 6 == 5) { std::printf("\n"); }
+                if (i % 6 == 5) { std::printf(volume >= 0 ? " volume %d\n" : "\n", volume); }
             }
         }
 
@@ -580,8 +584,8 @@ namespace tau::runner
             const renderer::gi::stats_t gs = renderer::gi::stats();
             if (gs.active)
             {
-                std::printf("gi: world exposure 2^%d, %u steps, %u resets, %u boosts, %u region changes\n", gs.world_ev,
-                            gs.world_steps, gs.resets, gs.boosts, gs.region_changes);
+                std::printf("gi: world exposure 2^%d, %u steps, %u resets, %u boosts, %u region changes, %u volumes\n",
+                            gs.world_ev, gs.world_steps, gs.resets, gs.boosts, gs.region_changes, gs.volumes);
             }
 
             const renderer::path_trace::stats_t pt = renderer::path_trace::stats();
@@ -602,6 +606,20 @@ namespace tau::runner
             std::fflush(stdout);
             phase = phase_e::DONE;
             engine::exit();
+        }
+
+        void add_volumes(world_t& world)
+        {
+            ecs::registry_t& reg = world.registry;
+            for (const options_t::volume_t& v : opts.volumes)
+            {
+                const ecs::entity_t e = reg.create();
+                guid_system::ensure(reg, e);
+                transform_t& t = reg.emplace<transform_t>(e);
+                t.local_position = v.center;
+                t.local_scale = v.size;
+                reg.emplace<irradiance_volume_t>(e, irradiance_volume_t{v.probes[0], v.probes[1], v.probes[2]});
+            }
         }
 
         bool start_walk(world_t& world)
@@ -664,6 +682,7 @@ namespace tau::runner
                 renderer::path_trace::restart();
                 if (opts.memory_table) { print_memory_table(); }
                 stress::start(engine::get_active_world(), opts.stress);
+                add_volumes(engine::get_active_world());
                 if (!opts.walk_to.empty() && !start_walk(engine::get_active_world()))
                 {
                     ok = false;
@@ -863,6 +882,29 @@ namespace tau::runner
                        parse_number(value.substr(0, a), q.x) && parse_number(value.substr(a + 1, b - a - 1), q.y) &&
                        parse_number(value.substr(b + 1), q.z);
                 if (good) { out.probe_query.push_back(q); }
+            }
+            else if (key == "--irr-volume")
+            {
+                f32 f[9] = {};
+                u32_t n = 0;
+                good = true;
+                for (std::string_view rest = value; good && n < 9;)
+                {
+                    const std::size_t c = rest.find(',');
+                    good = parse_number(rest.substr(0, c), f[n++]);
+                    if (c == std::string_view::npos) { break; }
+                    rest = rest.substr(c + 1);
+                }
+                good = good && (n == 6 || n == 9) && f[3] > 0.0f && f[4] > 0.0f && f[5] > 0.0f;
+                if (good)
+                {
+                    options_t::volume_t v = {
+                        .center = {f[0], f[1], f[2]},
+                          .size = {f[3], f[4], f[5]}
+                    };
+                    for (int k = 0; n == 9 && k < 3; k++) { v.probes[k] = static_cast<u32_t>(f[6 + k]); }
+                    out.volumes.push_back(v);
+                }
             }
             else if (key == "--timings") { out.timings = true; }
             else if (key == "--animate-lights") { out.stress.animate_lights = true; }

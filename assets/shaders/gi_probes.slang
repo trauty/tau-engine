@@ -1,5 +1,5 @@
 // the GI's probe passes (gi.h): the world data's rescale, the scrolled-in probes' reset, the probe rays with their
-// cache requests, the probes' update from them, the irradiance query
+// cache requests, the probes' update from them (the traced cascades and volume), the irradiance query
 import tau_globals;
 import tau_irradiance;
 import tau_probes;
@@ -21,6 +21,18 @@ void cs_gi_rescale_atlas(uint3 tid: SV_DispatchThreadID)
     RWTexture2D<uint> atlas = getStorageImageUint(gi.irr_storage);
     const uint v = atlas[tid.xy];
     if (v != 0u) { atlas[tid.xy] = pack_rgb9e5(unpack_rgb9e5(v) * exp2(float(int(pc.custom_data)))); }
+}
+
+// a local volume's atlas (volume pc.texture_id)
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void cs_gi_rescale_volume(uint3 tid: SV_DispatchThreadID)
+{
+    GiVolume* v = gi_volume(gi_data(), pc.texture_id);
+    if (any(tid.xy >= volume_atlas_size(v.dims))) { return; }
+    RWTexture2D<uint> atlas = getStorageImageUint(v.irr_storage);
+    const uint value = atlas[tid.xy];
+    if (value != 0u) { atlas[tid.xy] = pack_rgb9e5(unpack_rgb9e5(value) * exp2(float(int(pc.custom_data)))); }
 }
 
 [shader("compute")]
@@ -49,8 +61,12 @@ void cs_gi_probe_reset(uint3 tid: SV_DispatchThreadID)
     if (any(w < prev) || any(w >= prev + TAU_GI_PROBE_DIM)) { ((uint*)gi.probe_state)[g] = 0u; }
 }
 
-// a thread per ray of the traced set pc.custom_data: its hit record, and front-face hits into the cache (back faces:
-// the probe sits inside geometry)
+// a buried probe a change region holds is tested again (what buried it may have gone)
+bool retest_buried(GiData* gi, float3 origin, float spacing)
+{ return gi.region_count > 0u && region_weight(gi, origin, spacing) > 0.0f; }
+
+// a thread per ray of the traced set pc.custom_data (a cascade, or the traced volume): its hit record, and front-face
+// hits into the cache (back faces: the probe sits inside geometry)
 [shader("compute")]
 [numthreads(TAU_GI_TRACE_GROUP, 1, 1)]
 void cs_gi_probe_trace(uint3 tid: SV_DispatchThreadID)
@@ -60,16 +76,15 @@ void cs_gi_probe_trace(uint3 tid: SV_DispatchThreadID)
     const uint rays = gi.rays;
     const uint slot = tid.x / rays;
     const uint ray = tid.x % rays;
-    if (slot >= TAU_GI_PROBES_PER_CASCADE) { return; }
+    if (slot >= traced_set_probes(gi, k)) { return; }
 
-    const uint cascade = gi.trace_sets[k];
-    const uint g = probe_global(cascade, slot);
-    uint* state = (uint*)gi.probe_state;
-    // inside geometry: no rays until its cascade scrolls
-    if ((state[g] & TAU_GI_PROBE_BURIED) != 0u) { return; }
-    const GiCascade c = gi.cascades[cascade];
-    const float3 origin = probe_slot_position(c, slot);
-    const float3 dir = probe_ray_dir(c, ray);
+    uint* state = traced_state(gi, k, slot);
+    const float3 origin = traced_position(gi, k, slot);
+    const uint ps = *state;
+    // inside geometry: no rays until its cascade scrolls or a change region holds it; a re-test starts its history
+    const bool buried = (ps & TAU_GI_PROBE_BURIED) != 0u;
+    if (buried && !retest_buried(gi, origin, traced_spacing(gi, k))) { return; }
+    const float3 dir = traced_ray_dir(gi, k, ray);
 
     TraceHit hit;
     const bool any_hit = trace_closest(origin, dir, TAU_GI_PROBE_RAY_DIST, TAU_RAY_MASK_GI, hit);
@@ -84,7 +99,7 @@ void cs_gi_probe_trace(uint3 tid: SV_DispatchThreadID)
         cache_insert_and_request(gi, origin + dir * hit.t, n, (probe << 6) | ray, bin);
     }
     // updates since the probe was exposed
-    if (ray == 0u) { state[g] = min(state[g] + 1u, 0xFFFFu); }
+    if (ray == 0u) { *state = buried ? 1u : min(ps + 1u, 0xFFFFu); }
 }
 
 static const uint TEXELS = TAU_GI_PROBE_OCT * TAU_GI_PROBE_OCT;
@@ -112,9 +127,10 @@ uint2 border_source(int2 t)
     return uint2(s);
 }
 
-// a group per probe of the traced set pc.custom_data, a thread per octahedral texel: the rays (the cache at front-face
-// hits, the sky on a miss, black at back faces) into cosine-weighted irradiance and the mean distance and its square,
-// blended into the atlas; the border from groupshared. More than a quarter of the rays on back faces: buried
+// a group per probe of the traced set pc.custom_data (a cascade, or the traced volume), a thread per octahedral
+// texel: the rays (the cache at front-face hits, the sky on a miss, black at back faces) into cosine-weighted
+// irradiance and the mean distance and its square, blended into the atlas; the border from groupshared. More than a
+// quarter of the rays on back faces: buried
 [shader("compute")]
 [numthreads(TAU_GI_PROBE_OCT, TAU_GI_PROBE_OCT, 1)]
 void cs_gi_probe_update(uint3 gid: SV_GroupID, uint3 gtid: SV_GroupThreadID, uint index: SV_GroupIndex)
@@ -122,15 +138,14 @@ void cs_gi_probe_update(uint3 gid: SV_GroupID, uint3 gtid: SV_GroupThreadID, uin
     GiData* gi = gi_data();
     const uint k = pc.custom_data;
     const uint slot = gid.x;
-    const uint cascade = gi.trace_sets[k];
-    const uint g = probe_global(cascade, slot);
-    uint* state = (uint*)gi.probe_state;
     // one probe per group: uniform
-    if ((state[g] & TAU_GI_PROBE_BURIED) != 0u) { return; }
-    const GiCascade c = gi.cascades[cascade];
+    if (slot >= traced_set_probes(gi, k)) { return; }
+    uint* state = traced_state(gi, k, slot);
+    if ((*state & TAU_GI_PROBE_BURIED) != 0u) { return; }
     const uint rays = gi.rays;
-    const float max_d = c.spacing * TAU_GI_PROBE_VIS_MAX_SPACINGS;
-    const float3 origin = probe_slot_position(c, slot);
+    const float spacing = traced_spacing(gi, k);
+    const float max_d = spacing * TAU_GI_PROBE_VIS_MAX_SPACINGS;
+    const float3 origin = traced_position(gi, k, slot);
     const float world_exposure = gi_world_exposure(gi);
 
     if (index == 0u)
@@ -143,7 +158,7 @@ void cs_gi_probe_update(uint3 gid: SV_GroupID, uint3 gtid: SV_GroupThreadID, uin
 
     if (index < rays)
     {
-        const float3 dir = probe_ray_dir(c, index);
+        const float3 dir = traced_ray_dir(gi, k, index);
         TraceHit h;
         const bool hit = unpack_hit(hit_records(gi)[(k * TAU_GI_PROBES_PER_CASCADE + slot) * rays + index], h);
         float3 radiance = 0.0f;
@@ -181,7 +196,7 @@ void cs_gi_probe_update(uint3 gid: SV_GroupID, uint3 gtid: SV_GroupThreadID, uin
     GroupMemoryBarrierWithGroupSync();
     if (gs_back * 4u > rays)
     {
-        if (index == 0u) { state[g] |= TAU_GI_PROBE_BURIED; }
+        if (index == 0u) { *state |= TAU_GI_PROBE_BURIED; }
         return;
     }
 
@@ -201,21 +216,34 @@ void cs_gi_probe_update(uint3 gid: SV_GroupID, uint3 gtid: SV_GroupThreadID, uin
         vis_w += wv;
     }
 
-    RWTexture2D<uint> irr_atlas = getStorageImageUint(gi.irr_storage);
-    RWTexture2D<float4> vis_atlas = getStorageImage(gi.vis_storage);
-    const uint2 tile = probe_tile_origin(cascade, slot);
+    uint irr_id = gi.irr_storage;
+    uint vis_id = gi.vis_storage;
+    uint2 tile;
+    if (traced_is_volume(gi, k))
+    {
+        GiVolume* v = gi_volume(gi, gi.volume_traced);
+        irr_id = v.irr_storage;
+        vis_id = v.vis_storage;
+        tile = volume_tile_origin(slot);
+    }
+    else
+    {
+        tile = probe_tile_origin(gi.trace_sets[k], slot);
+    }
+    RWTexture2D<uint> irr_atlas = getStorageImageUint(irr_id);
+    RWTexture2D<float4> vis_atlas = getStorageImage(vis_id);
     const uint2 p = tile + 1u + gtid.xy;
     // the trace counted this update: 1 on the first, a full replace
-    const uint history = max(state[g], 1u);
-    // the hysteresis is per cascade-0 update: cascades updated less often blend more per update (the same time
-    // constant in frames)
-    const float h_eff = pow(gi.probe_hysteresis, max(float(c.update_interval), 1.0f) * 0.5f);
+    const uint history = max(*state, 1u);
+    // the hysteresis is per cascade-0 update: sets updated less often blend more per update (the same time constant
+    // in frames)
+    const float h_eff = pow(gi.probe_hysteresis, max(float(traced_interval(gi, k)), 1.0f) * 0.5f);
     float alpha = max(1.0f - h_eff, 1.0f / float(history));
     // a moving object in view: follow it
     if (gs_moving != 0u) { alpha = max(alpha, 0.5f); }
     // a change in view (a quarter of the rays: fully) or around the probe: follow it as much
     float follow = saturate(4.0f * float(gs_changed) / float(max(rays, 1u)));
-    if (gi.region_count > 0u) { follow = max(follow, region_weight(gi, origin, c.spacing)); }
+    if (gi.region_count > 0u) { follow = max(follow, region_weight(gi, origin, spacing)); }
     alpha = max(alpha, lerp(alpha, 0.5f, follow));
     const float3 old_irr = unpack_rgb9e5(irr_atlas[p]);
     const float2 old_vis = vis_atlas[p].rg;
@@ -248,7 +276,8 @@ void cs_gi_probe_update(uint3 gid: SV_GroupID, uint3 gtid: SV_GroupThreadID, uin
 }
 
 // gi::query: pc.object_buffer's (position, normal) float4 pairs -> pc.material_buffer's (irradiance E / pi
-// pre-exposed, the finest cascade holding the point); the view vector is the normal
+// pre-exposed, the finest cascade holding the point + TAU_GI_QUERY_VOLUME_STEP x (the winning volume + 1)); the view
+// vector is the normal
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void cs_gi_probe_query(uint3 tid: SV_DispatchThreadID)
@@ -258,5 +287,8 @@ void cs_gi_probe_query(uint3 tid: SV_DispatchThreadID)
     const float3 pos = ((float4*)pc.object_buffer)[tid.x * 2u].xyz;
     const float3 n = ((float4*)pc.object_buffer)[tid.x * 2u + 1u].xyz;
     const float3 e = sample_irradiance(gi, pos, n, n) / gi_world_exposure(gi) * globals.exposure;
-    ((float4*)pc.material_buffer)[tid.x] = float4(e, float(finest_cascade(gi, pos)));
+    float weight;
+    const uint volume = gi.volume_count > 0u ? winning_volume(gi, pos, weight) : ~0u;
+    const float w = float(finest_cascade(gi, pos)) + (volume != ~0u ? float(volume + 1u) * TAU_GI_QUERY_VOLUME_STEP : 0.0f);
+    ((float4*)pc.material_buffer)[tid.x] = float4(e, w);
 }

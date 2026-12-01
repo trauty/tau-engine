@@ -1,7 +1,7 @@
 // the probe overlay (gi_settings_t.overlay), screen-space quads on the output after post, depth-tested against the
-// scene: a dot per probe of the cascades in use (dimmed until traced, grey when buried), and for every RAY_STRIDE-th
-// probe (hashed: a plain stride picks whole lattice planes) of the set traced last its rays' hits (green: front face,
-// red: back face) and misses (a line over 0.75 spacings)
+// scene: a dot per probe of the cascades in use and of the local volumes (dimmed until traced, grey when buried), and
+// for every RAY_STRIDE-th probe (hashed: a plain stride picks whole lattice planes) of the cascade traced last its
+// rays' hits (green: front face, red: back face) and misses (a line over 0.75 spacings)
 import tau_globals;
 import tau_probes;
 import tau_sampling;
@@ -91,6 +91,24 @@ OverlayVertex vs_gi_overlay_probes(uint vertex_id: SV_VertexID)
                       vertex_id % 6u);
 }
 
+// 6 vertices per probe of local volume pc.custom_data
+[shader("vertex")]
+OverlayVertex vs_gi_overlay_volume_probes(uint vertex_id: SV_VertexID)
+{
+    if (globals.gi == 0u) { return NONE; }
+    GiData* gi = gi_data();
+    if (pc.custom_data >= gi.volume_count) { return NONE; }
+    GiVolume* v = gi_volume(gi, pc.custom_data);
+    const uint slot = vertex_id / 6u;
+    if (slot >= volume_probe_count(v.dims)) { return NONE; }
+    const uint state = ((uint*)v.state)[slot];
+    float3 color = float3(0.3f, 0.95f, 0.45f);
+    // not traced yet
+    if (state == 0u) { color *= 0.3f; }
+    if ((state & TAU_GI_PROBE_BURIED) != 0u) { color = 0.15f; }
+    return dot_vertex(volume_probe_position(v, slot), 3.0f, color, vertex_id % 6u);
+}
+
 // 6 vertices per ray of the set traced last; pc.custom_data: TAU_GI_OVERLAY_HITS / MISSES
 [shader("vertex")]
 OverlayVertex vs_gi_overlay_rays(uint vertex_id: SV_VertexID)
@@ -140,6 +158,10 @@ FragmentOut shade(OverlayVertex input)
 [shader("fragment")]
 [Raster("vs_gi_overlay_probes", "Opaque", 1, 0, "None")]
 FragmentOut fs_gi_overlay_probes(OverlayVertex input) { return shade(input); }
+
+[shader("fragment")]
+[Raster("vs_gi_overlay_volume_probes", "Opaque", 1, 0, "None")]
+FragmentOut fs_gi_overlay_volume_probes(OverlayVertex input) { return shade(input); }
 
 [shader("fragment")]
 [Raster("vs_gi_overlay_rays", "Opaque", 1, 0, "None")]

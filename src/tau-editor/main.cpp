@@ -36,6 +36,7 @@
 #include "tau-editor/settings.h"
 #include "tau-editor/systems/camera.h"
 #include "tau-editor/viewport_input.h"
+#include "tau-editor/volume_gizmos.h"
 #include "tau/asset.h"
 #include "tau/engine.h"
 #include "tau/hash.h"
@@ -331,6 +332,10 @@ int main(i32 argc, char** argv)
         "EditorDecals"_h, tau::renderer::FEATURE_ORDER_OVERLAY - 1,
         [](tau::renderer::graph::graph_t&, const tau::renderer::frame::targets_t&, tau::ecs::registry_t& reg)
         { tau::editor::decal_gizmos::draw(reg, editor_ctx, "PrimaryView"_h); });
+    tau::renderer::frame::register_producer(
+        "EditorGiVolumes"_h, tau::renderer::FEATURE_ORDER_OVERLAY - 1,
+        [](tau::renderer::graph::graph_t&, const tau::renderer::frame::targets_t&, tau::ecs::registry_t& reg)
+        { tau::editor::volume_gizmos::draw(reg, editor_ctx, "PrimaryView"_h); });
     tau::editor::settings::load(editor_ctx);
 
     if (have_startup_project) { tau::editor::project_open::request(startup_project, editor_ctx); }

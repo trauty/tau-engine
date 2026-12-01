@@ -51,7 +51,8 @@
     X(GI_CACHE_RADIANCE, 31, "GI cache radiance", "gi_cache_radiance")                                                 \
     X(GI_IRRADIANCE, 32, "GI irradiance", "gi_irradiance")                                                             \
     X(GI_PROBE_IRRADIANCE, 33, "GI probe irradiance", "gi_probe_irradiance")                                           \
-    X(GI_PROBE_VISIBILITY, 34, "GI probe visibility", "gi_probe_visibility")
+    X(GI_PROBE_VISIBILITY, 34, "GI probe visibility", "gi_probe_visibility")                                           \
+    X(GI_VOLUMES, 35, "GI volumes", "gi_volumes")
 
 #define TAU_DEBUG_VIEW_RAY_DISTANCE 1u
 #define TAU_DEBUG_VIEW_RAY_NORMAL 2u
@@ -87,6 +88,7 @@
 #define TAU_DEBUG_VIEW_GI_IRRADIANCE 32u
 #define TAU_DEBUG_VIEW_GI_PROBE_IRRADIANCE 33u
 #define TAU_DEBUG_VIEW_GI_PROBE_VISIBILITY 34u
+#define TAU_DEBUG_VIEW_GI_VOLUMES 35u
 
 // meshlets (mesh_format.h): a triangle is named meshlet << TAU_MESHLET_TRIANGLE_BITS | triangle
 #define TAU_MESHLET_MAX_VERTICES 64u
@@ -192,13 +194,15 @@
 #define TAU_GI_PROBE_MAX_RAYS 64u
 #define TAU_GI_PROBE_RAY_DIST 1000.0f
 #define TAU_GI_TRACE_GROUP 64u
-// probe sets traced per frame at most; hit records are this frame's only: (set index x probes + probe) x rays + ray
+// cascades traced per frame at most, the traced volume after them (set trace_count); hit records are this frame's
+// only: (set index x TAU_GI_PROBES_PER_CASCADE + probe) x rays + ray
 #define TAU_GI_TRACE_SETS 2u
 // hit record (uint4): x instance | prim >> 24 << 24, y prim & 0xFFFFFF | flags << 24, z half2 barycentrics, w t (-1:
 // a miss)
 #define TAU_GI_HIT_FRONT_FACE 1u
-// GiData.probe_state per probe: updates since it was exposed (low 16 bits, 0: never traced), BURIED (more than a
-// quarter of its rays hit back faces: no rays and no weight until its cascade scrolls it out)
+// GiData.probe_state (and a volume's state) per probe: updates since it was exposed (low 16 bits, 0: never traced),
+// BURIED (more than a quarter of its rays hit back faces: no weight, and no rays until its cascade scrolls it out or a
+// change region holds it)
 #define TAU_GI_PROBE_BURIED 0x80000000u
 // the probes' atlas: a TILE^2 tile per probe, OCT^2 octahedral texels and a 1-texel border mirroring the edges
 // (seamless bilinear), ATLAS_PROBES_X tiles across, cascade c from tile row c x ROWS_PER_CASCADE; irradiance E / pi x
@@ -218,13 +222,22 @@
 #define TAU_GI_PROBE_NORMAL_BIAS 0.5f
 #define TAU_GI_PROBE_VIEW_BIAS 0.7f
 #define TAU_GI_PROBE_BLEND_BAND 2.0f
+// local irradiance volumes (irradiance_volume_t): an oriented box's grid of probes at cell centres (the box is grid
+// [0, dims]), x fastest; inside the box they win over the cascades, outside they blend into them over BLEND_BAND
+// grid steps. Each volume has its own state and atlas (VOLUME_TILES_X tiles across, the cascades' tile layout)
+#define TAU_GI_VOLUME_MIN_DIM 2u
+#define TAU_GI_VOLUME_MAX_DIM 24u
+#define TAU_GI_VOLUME_MAX_PROBES 13824u // MAX_DIM^3: a traced volume fits a cascade's hit records and job words
+#define TAU_GI_VOLUME_TILES_X 32u
+#define TAU_GI_VOLUME_BLEND_BAND 1.0f
 // the probe overlay (gi_settings_t.overlay): probe dots, ray hits, misses (of every RAY_STRIDE-th probe, hashed)
 #define TAU_GI_OVERLAY_PROBES 1u
 #define TAU_GI_OVERLAY_HITS 2u
 #define TAU_GI_OVERLAY_MISSES 4u
 #define TAU_GI_OVERLAY_RAY_STRIDE 16u
-// gi::query's points x normals at most
+// gi::query's points x normals at most; its w: the finest cascade + VOLUME_STEP x (the winning local volume + 1)
 #define TAU_GI_QUERY_MAX 64u
+#define TAU_GI_QUERY_VOLUME_STEP 64.0f
 // the world radiance cache: an open-addressing hash of uint4 {checksum, radiance RGB9E5 x the world exposure, frame
 // last touched, frame last shaded} (frames + 1, 0: never); a cell is BASE_CELL x 2^floor(log2(1 + distance to the
 // main view / LOD_DISTANCE)) metres, keyed by its level and the normal's octant
