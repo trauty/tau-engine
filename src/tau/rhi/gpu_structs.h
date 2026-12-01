@@ -467,9 +467,18 @@ namespace tau::gpu
         uint emissive;
         uint depth; // sampled id
         uint out_hdr;
-        uint sun_vis; // the sun's filtered visibility (sun_shadow_filter.h), x; 0: the cascades' inline filter
-        uint _pad;
+        uint sun_vis;     // the sun's filtered visibility (sun_shadow_filter.h), x; 0: the cascades' inline filter
+        uint skip_shaded; // 1: pixels of a shaded class (albedo alpha 0) are cs_direct_shade's
         LightRefs lights;
+        // cs_direct_shade: the resolve's tile lists (VisResolveParams) and the visibility buffer
+        uint64_t tiles;
+        uint64_t clusters;
+        uint vis;
+        uint max_tiles;
+        uint max_dispatch;
+        uint list;      // the shaded class
+        uint tile_list; // list, + plain_list + 1 for the tiles a decal touches
+        uint _pad[3];
     };
 
     // vis_view.slang's cs_gbuffer_view; storage ids
@@ -673,7 +682,7 @@ namespace tau::gpu
     X(VisResolveParams, 96)                                                                                            \
     X(VisPickParams, 24)                                                                                               \
     X(GbufferViewParams, 136)                                                                                          \
-    X(DirectLightParams, 88)                                                                                           \
+    X(DirectLightParams, 136)                                                                                          \
     X(OutlineParams, 112)                                                                                              \
     X(SunCascade, 112)                                                                                                 \
     X(SunCascades, 496)                                                                                                \

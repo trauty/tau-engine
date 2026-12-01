@@ -1,5 +1,6 @@
 // the material class contract: a class is one surface function every context calls (the visibility resolve, ray
-// hits, transparency, the path tracer); the context supplies the surface and how textures filter there
+// hits, transparency, the path tracer); the context supplies the surface and how textures filter there. A shaded class
+// (IShadedClass) also has its own lighting response, shade(), in place of the engine's model
 module tau_material;
 
 __exported import tau_globals;
@@ -67,11 +68,13 @@ public struct SurfaceInput
     public float3 bitangent;
     public bool normal_map;
     public float2 uv;
+    // unit, towards the viewer (the camera, a ray's origin)
+    public float3 view;
     // the instance at the surface, ~0 where the context does not know it
     public uint instance;
 };
 
-public SurfaceInput surface_input(float3 position, float3 normal, float3 geo_normal, float2 uv)
+public SurfaceInput surface_input(float3 position, float3 normal, float3 geo_normal, float2 uv, float3 view)
 {
     SurfaceInput s;
     s.position = position;
@@ -81,6 +84,7 @@ public SurfaceInput surface_input(float3 position, float3 normal, float3 geo_nor
     s.bitangent = 0.0f;
     s.normal_map = false;
     s.uv = uv;
+    s.view = view;
     s.instance = NULL_HANDLE;
     return s;
 }
@@ -127,4 +131,61 @@ public interface IMaterialClass
     MaterialSample surface<L : ITexLookup>(SurfaceInput s, L tex);
     // the masked domain's test, cheap: no normal, no lighting
     float alpha<L : ITexLookup>(float2 uv, L tex);
+}
+
+public static const uint LIGHT_KIND_SUN = 0u;
+public static const uint LIGHT_KIND_POINT = 1u;
+public static const uint LIGHT_KIND_SPOT = 2u;
+// rectangles, tubes and emissive decals: one direction (to the centre) for the whole shape
+public static const uint LIGHT_KIND_AREA = 3u;
+
+// one light at the surface as a shaded class sees it
+public struct LightSample
+{
+    // unit, towards the light
+    public float3 l;
+    // lux on a plane facing the light, unshadowed
+    public float3 illuminance;
+    // the engine's shadowing in [0, 1]; 0 where the light is below the geometric surface
+    public float visibility;
+    // m, a large value for the sun
+    public float distance;
+    // radians, the light's size as seen from the surface (area lights: the disc of the same area), for widening a
+    // highlight that a single direction would make too sharp
+    public float angular_radius;
+    public uint kind;
+    // an emissive decal's light: no highlight
+    public bool diffuse_only;
+};
+
+public interface ILightVisitor
+{
+    [mutating]
+    void light(LightSample s);
+}
+
+// the light at one surface, implemented by the engine per context (the screen now, ray hits with the GI)
+public interface ILightContext
+{
+    // v.light() once per light reaching the surface: the sun, then the light grid's lights
+    void each_light<V : ILightVisitor>(inout V v);
+    // indirect diffuse: irradiance / pi arriving around n
+    float3 diffuse_ambient(float3 n);
+    // indirect specular: prefiltered radiance from dir at the GGX roughness
+    float3 specular_ambient(float3 dir, float roughness);
+    // ambient occlusion, 1: none
+    float occlusion();
+    // what the engine's own model gives for m here (direct + ambient, no emission)
+    float3 standard(MaterialSample m);
+    // the exposure the result is viewed at (radiance x exposure = display value before tone mapping)
+    float exposure();
+}
+
+// a class with its own look: shade() lights it everywhere the engine shades a surface (the screen, mirrors and the GI
+// later); the path tracer stays physical with surface()
+public interface IShadedClass : IMaterialClass
+{
+    // outgoing radiance (nits) towards s.view, emission excluded (the engine adds it); m: surface()'s result after
+    // decals and specular AA
+    float3 shade<L : ITexLookup, C : ILightContext>(SurfaceInput s, MaterialSample m, L tex, C light);
 }

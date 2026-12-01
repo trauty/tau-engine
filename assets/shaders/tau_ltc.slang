@@ -169,3 +169,31 @@ public float3 area_light_shade(Light light, LightShape shape, float3 pos, float3
     }
     return radiance * (albedo * (1.0 - metallic) * (1.0 - f) * diff + (f0 * amp.x + (1.0 - f0) * amp.y) * spec);
 }
+
+// an area light as one direction (to its centre) for a shaded class: the illuminance a plane facing that direction gets
+// from the whole quad (pi x its clamped cosine integral x the radiance), range window included; below: the quad lies
+// entirely below the geometric surface; false: out of range or behind a rectangle
+public bool area_light_facing(Light light, LightShape shape, float3 pos, float3 ng, out float3 l, out float dist,
+                              out float3 illuminance, out bool below)
+{
+    l = 0.0;
+    dist = 0.0;
+    illuminance = 0.0;
+    below = true;
+    const float3 to = light.position - pos;
+    const float d2 = dot(to, to);
+    if (d2 >= light.range * light.range) { return false; }
+    float3 a, b, nq;
+    float area;
+    if (!area_light_quad(light, shape, pos, a, b, nq, area)) { return false; }
+    dist = sqrt(d2);
+    l = to / max(dist, 1e-4);
+    const float3 q0 = to - a - b, q1 = to + a - b, q2 = to + a + b, q3 = to - a + b;
+    below = max(max(dot(ng, q0), dot(ng, q1)), max(dot(ng, q2), dot(ng, q3))) <= 0.0;
+    float3 t1, t2;
+    make_basis(l, t1, t2);
+    const float ff = ltc_quad(float3(dot(q0, t1), dot(q0, t2), dot(q0, l)), float3(dot(q1, t1), dot(q1, t2), dot(q1, l)),
+                              float3(dot(q2, t1), dot(q2, t2), dot(q2, l)), float3(dot(q3, t1), dot(q3, t2), dot(q3, l)));
+    illuminance = light.color * (range_window(d2, light.range) / max(area, 1e-8) * 3.14159265 * ff);
+    return any(illuminance > 0.0);
+}

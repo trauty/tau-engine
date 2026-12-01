@@ -1,8 +1,12 @@
-// the lit HDR from the G-buffer: sun, point/spot/area lights, emission and the sky ambient until GI, pre-exposed
+// the lit HDR from the G-buffer: sun, point/spot/area lights, emission and the sky ambient until GI, pre-exposed.
+// cs_direct_shade<C> lights a shaded class's pixels (albedo alpha 0) with its shade() instead, over the resolve's tile
+// lists; the plain entries leave them alone (skip_shaded)
 import tau_globals;
 import tau_gbuffer;
 import tau_lighting;
 import tau_sky;
+import tau_classes;
+import tau_vis_surface;
 
 #include "tau/rhi/shader_shared.h"
 
@@ -31,6 +35,69 @@ float contact_shadow(uint depth_id, float3 pos, float3 ng, float jitter)
     return 1.0f;
 }
 
+// the engine's model: the sun (filtered visibility or the cascades / a ray, contact shadows), the local lights and the
+// sky ambient; raw radiance
+float3 standard_radiance<let AREA : int>(DirectLightParams p, uint2 px, float3 pos, float3 ng, float3 n, float3 v,
+                                         float3 albedo, float roughness, float metallic)
+{
+    float3 radiance;
+    if (p.sun_vis != 0u)
+    {
+        const float sv = getStorageImage(p.sun_vis)[px].x;
+        radiance = eval_sun_unshadowed(ng, n, v, albedo, roughness, metallic) * (sv >= 0.0f ? sv : 1.0f);
+    }
+    else
+    {
+        radiance = eval_sun(pos, ng, n, v, albedo, roughness, metallic);
+    }
+    const bool maps = (globals.sun_flags & TAU_SUN_MAPS) != 0u;
+    if (maps && globals.sun_contact_len > 0.0f && any(radiance > 0.0f))
+    {
+        radiance *= contact_shadow(p.depth, pos, ng, 0.0f);
+    }
+    radiance += eval_local_lights<AREA>(p.lights, pos, ng, n, v, albedo, roughness, metallic);
+    if (globals.ambient_scale > 0.0f)
+    {
+        radiance += albedo * (1.0f - metallic) * sky_irradiance_over_pi(n) * globals.ambient_scale;
+        radiance += sky_specular(specular_dominant_dir(n, v, roughness), roughness) * globals.ambient_scale *
+                    env_brdf(n, v, albedo, roughness, metallic);
+    }
+    return radiance;
+}
+
+// a G-buffer pixel with something drawn
+struct Pixel
+{
+    float3 pos;
+    // unit, towards the camera
+    float3 v;
+    float3 n;
+    float3 ng;
+    float3 albedo;
+    // roughness, metallic
+    float2 mat;
+    // pre-exposed
+    float3 emission;
+};
+
+// depth > 0: something drawn
+Pixel load_pixel(DirectLightParams p, uint2 px, float depth)
+{
+    Pixel o;
+    const float2 uv = (float2(px) + 0.5f) * globals.inv_render_size;
+    const float4 w = mul(globals.inv_view_proj_rel, float4(uv * 2.0f - 1.0f, depth, 1.0f));
+    const float3 rel = w.xyz / w.w;
+    o.pos = globals.camera_pos.xyz + rel;
+    o.v = normalize(-rel);
+    const float4 nrm = getStorageImage(p.normal)[px];
+    o.n = oct_decode(nrm.xy);
+    o.ng = oct_decode(nrm.zw);
+    o.albedo = getTexture(p.albedo).Load(int3(px, 0)).rgb;
+    o.mat = getStorageImage(p.material)[px].rg;
+    o.emission = getStorageImage(p.emissive)[px].rgb;
+    return o;
+}
+
 // AREA = 0: no slot holds an area light, the LTC code compiled out
 void direct_light<let AREA : int>(uint3 tid)
 {
@@ -43,43 +110,12 @@ void direct_light<let AREA : int>(uint3 tid)
         out_hdr[tid.xy] = float4(sky_background(tid.xy) * globals.exposure, 1.0f);
         return;
     }
-
-    const float2 uv = (float2(tid.xy) + 0.5f) * globals.inv_render_size;
-    const float4 w = mul(globals.inv_view_proj_rel, float4(uv * 2.0f - 1.0f, depth, 1.0f));
-    const float3 rel = w.xyz / w.w;
-    const float3 pos = globals.camera_pos.xyz + rel;
-    const float3 v = normalize(-rel);
-    const float4 nrm = getStorageImage(p.normal)[tid.xy];
-    const float3 n = oct_decode(nrm.xy);
-    const float3 ng = oct_decode(nrm.zw);
-    const float3 albedo = getTexture(p.albedo).Load(int3(tid.xy, 0)).rgb;
-    const float2 mat = getStorageImage(p.material)[tid.xy].rg;
-    // pre-exposed by the resolve
-    const float3 emission = getStorageImage(p.emissive)[tid.xy].rgb;
-
-    float3 radiance;
-    if (p.sun_vis != 0u)
-    {
-        const float sv = getStorageImage(p.sun_vis)[tid.xy].x;
-        radiance = eval_sun_unshadowed(ng, n, v, albedo, mat.x, mat.y) * (sv >= 0.0f ? sv : 1.0f);
-    }
-    else
-    {
-        radiance = eval_sun(pos, ng, n, v, albedo, mat.x, mat.y);
-    }
-    const bool maps = (globals.sun_flags & TAU_SUN_MAPS) != 0u;
-    if (maps && globals.sun_contact_len > 0.0f && any(radiance > 0.0f))
-    {
-        radiance *= contact_shadow(p.depth, pos, ng, 0.0f);
-    }
-    radiance += eval_local_lights<AREA>(p.lights, pos, ng, n, v, albedo, mat.x, mat.y);
-    if (globals.ambient_scale > 0.0f)
-    {
-        radiance += albedo * (1.0f - mat.y) * sky_irradiance_over_pi(n) * globals.ambient_scale;
-        radiance += sky_specular(specular_dominant_dir(n, v, mat.x), mat.x) * globals.ambient_scale *
-                    env_brdf(n, v, albedo, mat.x, mat.y);
-    }
-    out_hdr[tid.xy] = float4(radiance * globals.exposure + emission, 1.0f);
+    // a shaded class's pixel (the sky's albedo alpha is 0 too)
+    if (p.skip_shaded != 0u && getTexture(p.albedo).Load(int3(tid.xy, 0)).a < 0.5f) { return; }
+    const Pixel px = load_pixel(p, tid.xy, depth);
+    const float3 radiance =
+        standard_radiance<AREA>(p, tid.xy, px.pos, px.ng, px.n, px.v, px.albedo, px.mat.x, px.mat.y);
+    out_hdr[tid.xy] = float4(radiance * globals.exposure + px.emission, 1.0f);
 }
 
 [shader("compute")]
@@ -89,3 +125,96 @@ void cs_direct_light(uint3 tid: SV_DispatchThreadID) { direct_light<0>(tid); }
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void cs_direct_light_area(uint3 tid: SV_DispatchThreadID) { direct_light<1>(tid); }
+
+// the light at a screen pixel for a shaded class: the same lights, shadows and ambient as the engine's model
+struct ScreenLight<let AREA : int> : ILightContext
+{
+    DirectLightParams p;
+    uint2 px;
+    float3 pos;
+    float3 ng;
+    // the G-buffer's shading normal (the ratio's Lambert weight)
+    float3 n;
+    float3 v;
+
+    void each_light<V : ILightVisitor>(inout V visitor)
+    {
+        LightSample s;
+        if (sun_sample(ng, s))
+        {
+            if (s.visibility > 0.0f && any(s.illuminance > 0.0f))
+            {
+                if (p.sun_vis != 0u)
+                {
+                    const float sv = getStorageImage(p.sun_vis)[px].x;
+                    s.visibility = sv >= 0.0f ? sv : 1.0f;
+                }
+                else
+                {
+                    s.visibility = sun_visibility(pos, ng);
+                }
+                const bool maps = (globals.sun_flags & TAU_SUN_MAPS) != 0u;
+                if (maps && globals.sun_contact_len > 0.0f && s.visibility > 0.0f)
+                {
+                    s.visibility *= contact_shadow(p.depth, pos, ng, 0.0f);
+                }
+            }
+            visitor.light(s);
+        }
+        visit_local_lights<AREA>(p.lights, pos, ng, n, visitor);
+    }
+
+    float3 diffuse_ambient(float3 dir) { return sky_irradiance_over_pi(dir) * globals.ambient_scale; }
+
+    float3 specular_ambient(float3 dir, float roughness)
+    { return sky_specular(dir, roughness) * globals.ambient_scale; }
+
+    float occlusion() { return 1.0f; }
+
+    float3 standard(MaterialSample m)
+    { return standard_radiance<AREA>(p, px, pos, ng, m.normal, v, m.albedo, m.roughness, m.metallic); }
+
+    float exposure() { return globals.exposure; }
+}
+
+// a workgroup per tile of the class's list (both halves: one dispatch each); each of the class's pixels rebuilds its
+// surface from the visibility buffer and takes the G-buffer's sample (decals and specular AA applied)
+void direct_shade<C : IShadedClass, let AREA : int>(uint3 gid, uint3 ltid)
+{
+    const DirectLightParams p = getBufferAs<DirectLightParams>(pc.object_buffer)[0];
+    uint* t = (uint*)p.tiles;
+    const uint tile_index = gid.y * p.max_dispatch + gid.x;
+    if (tile_index >= t[TAU_VIS_TILES_COUNT + p.tile_list]) { return; }
+    const uint tile = t[TAU_VIS_TILES_HEADER + p.tile_list * p.max_tiles + tile_index];
+    const int2 xy = int2(tile & 0xFFFFu, tile >> 16) * int(TAU_VIS_TILE) + int2(ltid.xy);
+    if (any(xy >= int2(globals.render_size))) { return; }
+    const uint2 px = uint2(xy);
+    const uint id = getStorageImageUint(p.vis)[px];
+    if (id == TAU_VIS_NONE) { return; }
+    const uint2 cluster = vis_cluster(p.clusters, id);
+    if (instance_class(cluster.x) != p.list) { return; }
+    const float depth = getTexture(p.depth).Load(int3(px, 0)).r;
+    if (depth <= 0.0f) { return; }
+    const Pixel g = load_pixel(p, px, depth);
+
+    const VisSurface vs = vis_surface(cluster, id, xy);
+    MaterialSample m = material_sample(vs.s);
+    m.albedo = g.albedo;
+    m.roughness = g.mat.x;
+    m.metallic = g.mat.y;
+    m.normal = g.n;
+    m.emission = g.emission / max(globals.exposure, 1e-30f);
+    ScreenLight<AREA> light = { p, px, g.pos, g.ng, g.n, g.v };
+    const float3 radiance = load_material<C>(vs.block).shade(vs.s, m, vs.tex, light);
+    getStorageImage(p.out_hdr) [px] = float4(radiance * globals.exposure + g.emission, 1.0f);
+}
+
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void cs_direct_shade<C : IShadedClass>(uint3 gid: SV_GroupID, uint3 ltid: SV_GroupThreadID)
+{ direct_shade<C, 0>(gid, ltid); }
+
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void cs_direct_shade_area<C : IShadedClass>(uint3 gid: SV_GroupID, uint3 ltid: SV_GroupThreadID)
+{ direct_shade<C, 1>(gid, ltid); }

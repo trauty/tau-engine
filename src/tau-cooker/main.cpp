@@ -125,7 +125,7 @@ namespace
         for (const tau::cooker::classes::class_t& c : run.classes)
         {
             std::error_code ec;
-            run.env.class_names[fs::weakly_canonical(c.source, ec).generic_string()] = c.name;
+            run.env.class_names[fs::weakly_canonical(c.source, ec).generic_string()] = {c.name, c.shaded};
             run.env.class_order.push_back(c.name);
         }
 

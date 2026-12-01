@@ -298,6 +298,7 @@ namespace tau::renderer::visbuffer
             // the tiles a decal touches: a second set of lists
             const u64_t lists = u64_t(r.plain_list + 1) * (dv.count != 0 ? 2 : 1);
             r.tiles = graph::create_buffer(g, "VisTiles", {(u64_t(TAU_VIS_TILES_HEADER) + lists * r.max_tiles) * 4});
+            t.vis_tiles = {r.tiles, c.instances, c.parts, c.materials, r.max_tiles, r.plain_list, dv.count != 0};
 
             const graph::buffer_h tiles = r.tiles;
             graph::pass_h pass = graph::add_pass(g, "VisTilesClear", &record_tiles_clear, tiles);

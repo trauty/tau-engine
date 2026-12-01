@@ -113,7 +113,7 @@ public SurfaceInput hit_surface(TraceHit hit, float3 dir, bool normal_map)
     if (dot(n, geo) < 0.0f) { n = -n; }
     const float3 position = mul(h.inst.world, float4(p0 * h.w.x + p1 * h.w.y + p2 * h.w.z, 1.0f));
 
-    SurfaceInput s = surface_input(position, n, geo, interp_uv(h));
+    SurfaceInput s = surface_input(position, n, geo, interp_uv(h), -dir);
     s.instance = hit.instance;
     if (!normal_map) { return s; }
 

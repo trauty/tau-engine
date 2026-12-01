@@ -36,6 +36,7 @@ namespace tau::renderer::materials
         std::vector<record_t> g_records;
         std::vector<u32_t> g_dirty;
         change_log::change_log_t g_log;
+        u32_t g_class_mask = 0;
 
         // g_mutex held
         void mark_dirty(u32_t row)
@@ -142,10 +143,24 @@ namespace tau::renderer::materials
         }
     }
 
+    u32_t class_mask()
+    {
+        std::scoped_lock lock(g_mutex);
+        return g_class_mask;
+    }
+
     void build(graph::graph_t& g)
     {
         {
             std::scoped_lock lock(g_mutex);
+            g_class_mask = 0;
+            for (const record_t& r : g_records)
+            {
+                if (r.live && r.row.material_class < TAU_MATERIAL_CLASS_MAX)
+                {
+                    g_class_mask |= 1u << r.row.material_class;
+                }
+            }
             for (const u32_t row : g_dirty)
             {
                 // removed and added again in one frame: listed twice

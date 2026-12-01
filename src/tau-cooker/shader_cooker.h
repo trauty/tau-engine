@@ -32,6 +32,8 @@ namespace tau::cooker::shader
 
         // a [MaterialClass] module: its layout only, no entry points
         bool is_class = false;
+        // a [MaterialClass] struct implementing IShadedClass
+        bool class_shaded = false;
         bool success = false;
 
         // a .slang others import that draws nothing, not an error
@@ -63,6 +65,8 @@ namespace tau::cooker::shader
         std::string require_import;
         // a [MaterialClass] module: its struct's name
         std::string* out_class = nullptr;
+        // and whether it implements IShadedClass
+        bool* out_shaded = nullptr;
         // the run's class structs in id order
         const std::vector<std::string>* classes = nullptr;
     };

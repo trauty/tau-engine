@@ -51,13 +51,22 @@ namespace tau::cooker::classes
             return out;
         }
 
-        // the struct after [MaterialClass], empty: none
-        std::string class_name_in(const std::string& text)
+        // the struct after [MaterialClass] (empty: none) and whether it names IShadedClass among its interfaces
+        std::string class_name_in(const std::string& text, bool& shaded)
         {
-            static const std::regex pattern(R"(\[\s*MaterialClass\s*\][^;{]*?\bstruct\s+([A-Za-z_]\w*))");
+            static const std::regex pattern(
+                R"(\[\s*MaterialClass\s*\][^;{]*?\bstruct\s+([A-Za-z_]\w*)\s*(?::([^{;]*))?)");
+            static const std::regex shaded_pattern(R"(\bIShadedClass\b)");
             std::smatch match;
             const std::string code = strip_comments(text);
-            return std::regex_search(code, match, pattern) ? match[1].str() : std::string{};
+            if (!std::regex_search(code, match, pattern))
+            {
+                shaded = false;
+                return {};
+            }
+            const std::string bases = match[2].str();
+            shaded = std::regex_search(bases, shaded_pattern);
+            return match[1].str();
         }
 
         // ns: the vfs scheme the dir's assets live under
@@ -71,7 +80,8 @@ namespace tau::cooker::classes
             {
                 if (ec || !it->is_regular_file(ec) || it->path().extension() != ".slang") { continue; }
 
-                const std::string name = class_name_in(read_text(it->path()));
+                bool shaded = false;
+                const std::string name = class_name_in(read_text(it->path()), shaded);
                 if (name.empty()) { continue; }
 
                 const std::string source = it->path().generic_string();
@@ -81,6 +91,7 @@ namespace tau::cooker::classes
                     .name = name,
                     .module = it->path().stem().string(),
                     .guid = asset_sources::find_or_create_guid(source),
+                    .shaded = shaded,
                 });
             }
 
@@ -136,7 +147,8 @@ namespace tau::cooker::classes
 
         for (std::size_t i = 0; i < out.size(); i++)
         {
-            TAU_LOG_DEBUG("CLASS_LIST", "class {}: {} ({})", i, out[i].name, out[i].vfs_path);
+            TAU_LOG_DEBUG("CLASS_LIST", "class {}: {} ({}){}", i, out[i].name, out[i].vfs_path,
+                          out[i].shaded ? ", shaded" : "");
         }
         return ok;
     }
@@ -148,6 +160,10 @@ namespace tau::cooker::classes
         for (const class_t& c : classes) { text += "__exported import " + c.module + ";\n"; }
 
         text += "\npublic static const uint MATERIAL_CLASS_COUNT = " + std::to_string(classes.size()) + ";\n";
+        u32_t shaded = 0;
+        for (std::size_t i = 0; i < classes.size(); i++) { shaded |= classes[i].shaded ? 1u << i : 0u; }
+        text += "// bit per class: an IShadedClass, lit by its own shade()\n";
+        text += "public static const uint MATERIAL_CLASS_SHADED = " + std::to_string(shaded) + "u;\n";
 
         auto cases = [&](const char* call, const char* fallback)
         {
@@ -183,6 +199,7 @@ namespace tau::cooker::classes
         {
             class_list_class_t entry;
             entry.guid = c.guid;
+            entry.flags = c.shaded ? CLASS_LIST_SHADED : 0u;
             copy_into(entry.name, c.name);
             copy_into(entry.path, c.vfs_path);
             bytes.append(reinterpret_cast<const char*>(&entry), sizeof(entry));

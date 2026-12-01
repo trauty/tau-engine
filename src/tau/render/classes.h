@@ -17,4 +17,6 @@ namespace tau::renderer::classes
     TAU_ENGINE_API u32_t index_of(asset_guid_t shader);
     TAU_ENGINE_API u32_t count();
     TAU_ENGINE_API std::string name(u32_t index);
+    // an IShadedClass: its pixels are lit by its own shade()
+    TAU_ENGINE_API bool shaded(u32_t index);
 } // namespace tau::renderer::classes

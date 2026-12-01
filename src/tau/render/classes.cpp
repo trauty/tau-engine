@@ -21,6 +21,7 @@ namespace tau::renderer::classes
         {
             asset_guid_t guid = 0;
             std::string name;
+            bool shaded = false;
         };
 
         std::mutex g_mutex;
@@ -61,7 +62,7 @@ namespace tau::renderer::classes
             {
                 class_list_class_t entry;
                 if (!read(bytes, at, entry)) { return false; }
-                out.classes.push_back({entry.guid, entry.name});
+                out.classes.push_back({entry.guid, entry.name, (entry.flags & CLASS_LIST_SHADED) != 0});
             }
 
             for (u32_t i = 0; i < header.override_count; i++)
@@ -148,5 +149,11 @@ namespace tau::renderer::classes
     {
         std::scoped_lock lock(g_mutex);
         return index < g_classes.size() ? g_classes[index].name : std::string{};
+    }
+
+    bool shaded(u32_t index)
+    {
+        std::scoped_lock lock(g_mutex);
+        return index < g_classes.size() && g_classes[index].shaded;
     }
 } // namespace tau::renderer::classes

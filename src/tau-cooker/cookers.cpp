@@ -39,20 +39,32 @@ namespace tau::cooker
 
             std::vector<fs::path> deps;
             std::string class_name;
-            shader::cook_status_e status =
-                shader::cook_shader(in, out, dirs, deps, {.out_class = &class_name, .classes = &env.class_order});
+            bool class_shaded = false;
+            shader::cook_status_e status = shader::cook_shader(
+                in, out, dirs, deps,
+                {.out_class = &class_name, .out_shaded = &class_shaded, .classes = &env.class_order});
             if (deps.empty()) { deps.emplace_back(in); }
 
             // the scan that built the class list and the compiler agree
             std::error_code ec;
             const auto listed = env.class_names.find(fs::weakly_canonical(in, ec).generic_string());
-            const std::string scanned = listed != env.class_names.end() ? listed->second : std::string{};
-            if (status != shader::cook_status_e::FAILED && scanned != class_name)
+            const cook_env_t::scanned_class_t scanned =
+                listed != env.class_names.end() ? listed->second : cook_env_t::scanned_class_t{};
+            if (status != shader::cook_status_e::FAILED && scanned.name != class_name)
             {
                 TAU_LOG_ERROR("SHADER_COOKER",
                               "{}: the class scan found [MaterialClass] '{}', the compiler '{}'. Keep the attribute "
                               "right before its struct, outside macros",
-                              in, scanned, class_name);
+                              in, scanned.name, class_name);
+                status = shader::cook_status_e::FAILED;
+            }
+            else if (status != shader::cook_status_e::FAILED && scanned.shaded != class_shaded)
+            {
+                TAU_LOG_ERROR("SHADER_COOKER",
+                              "{}: the class scan {} IShadedClass in '{}'s interface list, the compiler {}. Name it "
+                              "in the struct's own declaration",
+                              in, scanned.shaded ? "found" : "did not find", class_name,
+                              class_shaded ? "does implement it" : "does not");
                 status = shader::cook_status_e::FAILED;
             }
 

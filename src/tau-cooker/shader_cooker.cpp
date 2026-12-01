@@ -577,10 +577,23 @@ namespace tau::cooker::shader
         Slang::ComPtr<slang::IEntryPoint> entry;
         std::string name;
         SlangStage stage = SLANG_STAGE_NONE;
-        // generic over a material class: one kernel per class
+        // generic over a material class: one kernel per class meeting its constraint
         bool generic = false;
+        // the interface the class parameter must implement (IShadedClass: the shaded classes only), null: any class
+        slang::TypeReflection* constraint = nullptr;
+        // generic, but no class of the run meets the constraint: no kernels
+        bool skipped = false;
         raster_attr_t raster;
     };
+
+    slang::TypeReflection* class_constraint(slang::FunctionReflection* fn)
+    {
+        slang::GenericReflection* generic = fn ? fn->getGenericContainer() : nullptr;
+        if (!generic || generic->getTypeParameterCount() == 0) { return nullptr; }
+        slang::VariableReflection* param = generic->getTypeParameter(0);
+        if (generic->getTypeParameterConstraintCount(param) == 0) { return nullptr; }
+        return generic->getTypeParameterConstraintType(param, 0);
+    }
 
     bool parse_cull_mode(const std::string& name, cull_mode_e& out)
     {
@@ -807,16 +820,29 @@ namespace tau::cooker::shader
             return true;
         }
 
-        // the variants an entry (or a pair) is built for: one, or one per class
-        std::vector<std::string> variants(bool generic)
+        // the variants an entry (or a pair) is built for: one, or one per class meeting its constraint
+        std::vector<std::string> variants(const entry_t& e)
         {
-            if (!generic) { return {std::string{}}; }
-            return classes;
+            if (!e.generic) { return {std::string{}}; }
+            if (!e.constraint) { return classes; }
+            slang::ProgramLayout* layout = module->getLayout();
+            std::vector<std::string> out;
+            for (const std::string& cls : classes)
+            {
+                slang::TypeReflection* type = layout->findTypeByName(cls.c_str());
+                if (type && layout->isSubType(type, e.constraint)) { out.push_back(cls); }
+            }
+            return out;
         }
 
         bool find_stage(entry_t& e)
         {
-            const std::vector<std::string> v = variants(e.generic);
+            const std::vector<std::string> v = variants(e);
+            if (v.empty() && !classes.empty())
+            {
+                e.skipped = true;
+                return true;
+            }
             if (v.empty())
             {
                 TAU_LOG_ERROR("SHADER_COOKER", "'{}': entry '{}' is generic, but the run has no material classes",
@@ -843,7 +869,7 @@ namespace tau::cooker::shader
 
         bool compute(const entry_t& e)
         {
-            for (const std::string& cls : variants(e.generic))
+            for (const std::string& cls : variants(e))
             {
                 Slang::ComPtr<slang::IComponentType> c = variant(e, cls);
                 if (!c) { return false; }
@@ -861,7 +887,7 @@ namespace tau::cooker::shader
         {
             const entry_t& named = fragment ? *fragment : *vertex;
             const raster_attr_t& state = named.raster;
-            const bool generic = vertex->generic || (fragment && fragment->generic);
+            const entry_t& generic = fragment && fragment->generic ? *fragment : *vertex;
             for (const std::string& cls : variants(generic))
             {
                 Slang::ComPtr<slang::IComponentType> vs = variant(*vertex, cls);
@@ -992,6 +1018,13 @@ namespace tau::cooker::shader
         if (!valid) { return res; }
         res.is_class = !res.shader_types.empty() && (res.shader_types[0].kind == shader_kind_e::MATERIAL_CLASS ||
                                                      res.shader_types[0].kind == shader_kind_e::DECAL_CLASS);
+        if (res.is_class && res.shader_types[0].kind == shader_kind_e::MATERIAL_CLASS)
+        {
+            slang::ProgramLayout* layout = module->getLayout();
+            slang::TypeReflection* shaded = layout->findTypeByName("IShadedClass");
+            slang::TypeReflection* type = layout->findTypeByName(res.shader_types[0].name.c_str());
+            res.class_shaded = shaded && type && layout->isSubType(type, shaded);
+        }
 
         // every [shader(...)] function of the file itself
         std::vector<entry_t> entries;
@@ -1002,6 +1035,7 @@ namespace tau::cooker::shader
             slang::FunctionReflection* fn = e.entry->getFunctionReflection();
             e.name = fn && fn->getName() ? fn->getName() : "";
             e.generic = e.entry->getSpecializationParamCount() > 0;
+            e.constraint = e.generic ? class_constraint(fn) : nullptr;
             if (fn && !read_raster_attribute(fn, file_path, e)) { return res; }
             entries.push_back(std::move(e));
         }
@@ -1050,6 +1084,7 @@ namespace tau::cooker::shader
         std::vector<const entry_t*> paired;
         for (const entry_t& e : entries)
         {
+            if (e.skipped) { continue; }
             switch (e.stage)
             {
             case SLANG_STAGE_COMPUTE:
@@ -1204,6 +1239,7 @@ namespace tau::cooker::shader
         if (options.out_class && res.is_class && res.shader_types[0].kind == shader_kind_e::MATERIAL_CLASS)
         {
             *options.out_class = res.shader_types[0].name;
+            if (options.out_shaded) { *options.out_shaded = res.class_shaded; }
         }
 
         if (res.no_entry_point) { return cook_status_e::SKIPPED; }

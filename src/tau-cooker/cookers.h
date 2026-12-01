@@ -23,8 +23,13 @@ namespace tau::cooker
         u32_t threads = 0;
         // the generated class module's folder, a search path of every shader cook
         std::string generated_dir;
-        // [MaterialClass] files the scan found (canonical source -> struct), checked against each cook
-        std::unordered_map<std::string, std::string> class_names;
+        // [MaterialClass] files the scan found (canonical source -> struct, IShadedClass), checked against each cook
+        struct scanned_class_t
+        {
+            std::string name;
+            bool shaded = false;
+        };
+        std::unordered_map<std::string, scanned_class_t> class_names;
         // the class structs in id order: what generic entries are specialised for
         std::vector<std::string> class_order;
     };

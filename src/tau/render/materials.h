@@ -27,6 +27,8 @@ namespace tau::renderer::materials
 
     // blocks of the changed rows, then the table; before the instance table's build
     void build(graph::graph_t& g);
+    // bit per class with a live material row, as of this frame's build
+    u32_t class_mask();
     // this frame's table (MaterialRow per row)
     TAU_ENGINE_API graph::buffer_h rows(const graph::graph_t& g);
     TAU_ENGINE_API VkDeviceAddress rows_address();

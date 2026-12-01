@@ -18,6 +18,8 @@ namespace tau::cooker::classes
         // what `import` names: the file's stem
         std::string module;
         u64_t guid = 0;
+        // an IShadedClass
+        bool shaded = false;
     };
 
     // [MaterialClass] files under the include dirs (the engine's), then the input dirs, each by path

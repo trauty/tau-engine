@@ -1,8 +1,10 @@
-// light evaluation: BRDF, the sun, the local lights and their visibility; raw radiance, the callers apply the exposure
+// light evaluation: BRDF, the sun, the local lights and their visibility; raw radiance, the callers apply the exposure.
+// The visit_* functions hand the same lights to a shaded class (tau_material.slang ILightContext)
 module tau_lighting;
 
 import tau_globals;
 import tau_ltc;
+import tau_material;
 import tau_shadow;
 import tau_trace;
 import tau_world_grid;
@@ -224,4 +226,129 @@ float3 eval_area_lights(LightRefs r, uint cell, bool brute, uint k0, uint k1, fl
         sum += c * (vis * fd + (1.0 - fd) * ratio);
     }
     return sum;
+}
+
+static const float3 LUMA = float3(0.2126, 0.7152, 0.0722);
+
+LightSample light_sample(float3 l, float3 illuminance, float dist, float radius, uint kind, bool diffuse_only)
+{
+    LightSample s;
+    s.l = l;
+    s.illuminance = illuminance;
+    s.visibility = 1.0;
+    s.distance = dist;
+    s.angular_radius = atan(radius / max(dist, 1e-4));
+    s.kind = kind;
+    s.diffuse_only = diffuse_only;
+    return s;
+}
+
+// the sun for a shaded class, unshadowed (visibility 0 below the geometric surface); false: no sun
+public bool sun_sample(float3 ng, out LightSample s)
+{
+    s = light_sample(globals.sun_dir.xyz, globals.sun_illuminance.rgb, 1e30, 0.0, LIGHT_KIND_SUN, false);
+    s.angular_radius = acos(globals.sun_cos);
+    if (dot(ng, s.l) <= 0.0) { s.visibility = 0.0; }
+    return (globals.sun_flags & TAU_SUN_VALID) != 0u;
+}
+
+// a point / spot light of the grid, unshadowed (visibility 0 below the geometric surface); false: out of reach or an
+// area light
+bool point_light_sample(LightRefs r, uint id, float3 pos, float3 ng, out Light light, out LightSample s)
+{
+    light = ((Light*)r.lights)[id];
+    // no sphere overlapping a surface
+    light.radius = min(light.radius, 0.9f * ((float*)r.clearance)[id]);
+    float3 l = 0.0;
+    float dist = 0.0;
+    const float3 li = light_is_area(light) ? float3(0.0) : local_light_incident(light, pos, l, dist);
+    s = light_sample(l, li, dist, light.radius,
+                     (light.flags & TAU_LIGHT_SPOT) != 0u ? LIGHT_KIND_SPOT : LIGHT_KIND_POINT, false);
+    if (dot(ng, l) <= 0.0) { s.visibility = 0.0; }
+    return any(li > 0.0);
+}
+
+// eval_local_lights' lights and visibility for a shaded class. A light's untested share (fading, or without atlas
+// tiles) takes the tested lights' visibility ratio, weighted by Lambert here (the class's response is unknown): those
+// lights wait for a second loop, the area lights come last
+public void visit_local_lights<let AREA : int, V : ILightVisitor>(LightRefs r, float3 pos, float3 ng, float3 n,
+                                                                  inout V v)
+{
+    if (r.count == 0u) { return; }
+    uint* grid = (uint*)r.grid;
+    const bool brute = (r.flags & TAU_LIGHT_REFS_BRUTE_FORCE) != 0u;
+    const uint cell = brute ? ~0u : light_grid_cell(r, pos);
+    const uint listed = brute ? r.count : world_grid_count(grid, cell);
+    const uint count = brute ? listed : listed - min(world_grid_extra(grid, cell), listed);
+    const float3 origin = offset_ray_origin(pos, ng);
+
+    float vis_lum = 0.0, all_lum = 0.0;
+    bool deferred = false;
+    for (uint k = 0; k < count; ++k)
+    {
+        const uint id = brute ? k : world_grid_id(grid, cell, k);
+        Light light;
+        LightSample s;
+        if (!point_light_sample(r, id, pos, ng, light, s)) { continue; }
+        if (s.visibility <= 0.0 || (light.flags & TAU_LIGHT_NO_SHADOW) != 0u)
+        {
+            v.light(s);
+            continue;
+        }
+        const float fd = light.shadow_fade;
+        const float vis = fd > 0.0 ? local_light_visibility(light, pos, ng, origin, s.l, s.distance) : 1.0;
+        const float lum = dot(s.illuminance, LUMA) * saturate(dot(n, s.l)) * fd;
+        all_lum += lum;
+        vis_lum += lum * vis;
+        if (fd >= 1.0)
+        {
+            s.visibility = vis;
+            v.light(s);
+        }
+        else
+        {
+            deferred = true;
+        }
+    }
+    const float ratio = all_lum > 0.0 ? vis_lum / all_lum : 1.0;
+    if (deferred)
+    {
+        for (uint k = 0; k < count; ++k)
+        {
+            const uint id = brute ? k : world_grid_id(grid, cell, k);
+            Light light;
+            LightSample s;
+            if (!point_light_sample(r, id, pos, ng, light, s)) { continue; }
+            const float fd = light.shadow_fade;
+            if (s.visibility <= 0.0 || (light.flags & TAU_LIGHT_NO_SHADOW) != 0u || fd >= 1.0) { continue; }
+            const float vis = fd > 0.0 ? local_light_visibility(light, pos, ng, origin, s.l, s.distance) : 1.0;
+            s.visibility = vis * fd + (1.0 - fd) * ratio;
+            v.light(s);
+        }
+    }
+    if (AREA == 0 || (r.flags & TAU_LIGHT_REFS_AREA) == 0u) { return; }
+
+    Light* lights = (Light*)r.lights;
+    LightShape* shapes = (LightShape*)r.shapes;
+    for (uint k = brute ? 0u : count; k < listed; ++k)
+    {
+        const uint id = brute ? k : world_grid_id(grid, cell, k);
+        const Light light = lights[id];
+        if (brute && !light_is_area(light)) { continue; }
+        float3 l, li;
+        float dist;
+        bool below;
+        if (!area_light_facing(light, shapes[id], pos, ng, l, dist, li, below)) { continue; }
+        // the disc of the same area (spot_scale holds an area light's area)
+        LightSample s = light_sample(l, li, dist, sqrt(light.spot_scale / 3.14159265), LIGHT_KIND_AREA,
+                                     (light.flags & TAU_LIGHT_DIFFUSE_ONLY) != 0u);
+        if (below) { s.visibility = 0.0; }
+        else if ((light.flags & TAU_LIGHT_NO_SHADOW) == 0u)
+        {
+            const float fd = light.shadow_fade;
+            const float vis = fd > 0.0 ? local_light_visibility(light, pos, ng, origin, l, dist) : 1.0;
+            s.visibility = vis * fd + (1.0 - fd) * ratio;
+        }
+        v.light(s);
+    }
 }

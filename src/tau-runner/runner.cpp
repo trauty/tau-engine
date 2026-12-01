@@ -327,6 +327,14 @@ namespace tau::runner
                 gbuffer_source.bytes.resize(offset + size - sizeof(header));
                 file.read(reinterpret_cast<char*>(gbuffer_source.bytes.data() + offset),
                           static_cast<std::streamsize>(size - sizeof(header)));
+                // the albedo alpha marks a shaded class's pixels (0): a loaded G-buffer is lit by the standard model
+                if (i == 0)
+                {
+                    for (u64_t a = offset + 3; a < offset + size - sizeof(header); a += 4)
+                    {
+                        gbuffer_source.bytes[a] = 255;
+                    }
+                }
             }
             return true;
         }

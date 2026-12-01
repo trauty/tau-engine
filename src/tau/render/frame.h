@@ -122,6 +122,20 @@ namespace tau::renderer::frame
         graph::image_h vis;
         // uint2 per visible cluster: instance, meshlet | lod << 27 | phase << 30
         graph::buffer_h vis_clusters;
+        // the resolve's per-class tile lists (TAU_VIS_TILES_*, VisResolveParams) and the scene tables a pass rebuilding
+        // a surface from the visibility buffer reads; tiles invalid: no resolve this view
+        struct vis_tiles_t
+        {
+            graph::buffer_h tiles;
+            graph::buffer_h instances;
+            graph::buffer_h parts;
+            graph::buffer_h materials;
+            u32_t max_tiles = 0;
+            // the classless list = the class count
+            u32_t plain_list = 0;
+            // a second set of lists for the tiles a decal touches
+            bool decal_lists = false;
+        } vis_tiles;
         // last frame's targets of the primary view (parity pairs); read them only when valid
         struct prev_t
         {
