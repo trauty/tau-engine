@@ -251,8 +251,7 @@
 #define TAU_GI_BIN_WORDS 8u
 #define TAU_GI_COUNTER_WORDS 144u
 // GiData.flags
-#define TAU_GI_RESET 1u  // the world data starts over this frame (a load): the world exposure is taken again
-#define TAU_GI_BOUNCE 2u // the cache shading adds the probes' irradiance (last frame's): multi-bounce
+#define TAU_GI_BOUNCE 1u // the cache shading adds the probes' irradiance (last frame's): multi-bounce
 // the shading's top-K: the brightest shadowed lights tested at most
 #define TAU_GI_SHADOW_TOPK 16u
 

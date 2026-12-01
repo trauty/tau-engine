@@ -43,6 +43,7 @@ namespace tau::renderer::exposure
             const gpu::ExposureState* mapped = nullptr;
             bool pending = false;
             gpu::ExposureParams params = {};
+            u32_t epoch = 0;
         };
 
         // the main view's, from begin() to build()
@@ -92,6 +93,10 @@ namespace tau::renderer::exposure
         view_t g_view;
         readback_t g_readback[MAX_FRAMES_IN_FLIGHT];
         stats_t g_stats;
+        // values_t.latest; readbacks from before the main view's last restart or change are left out
+        f32 g_latest = 0.0f;
+        u32_t g_epoch = 0;
+        u32_t g_latest_view = 0;
 
         u32_t state_key(u32_t view_hash) { return (view_hash ^ (hash_string(STATE_NAME) * 0x9E3779B1u)) | 1u; }
 
@@ -216,6 +221,7 @@ namespace tau::renderer::exposure
             g_stats.meter_high = r.params.meter_high;
             g_stats.samples = s.samples;
             std::memcpy(g_stats.bins, s.bins, sizeof(g_stats.bins));
+            if (r.epoch == g_epoch) { g_latest = s.next; }
         }
 
         compute_pass_t compute_pass(const graph::image_h hdr, kind_e kind)
@@ -260,6 +266,8 @@ namespace tau::renderer::exposure
         g_luminance = {};
         g_view = {};
         g_stats = {};
+        g_latest = 0.0f;
+        g_latest_view = 0;
     }
 
     f32 from_ev100(f32 ev100, f32 compensation) { return std::exp2(compensation) / (1.2f * std::exp2(ev100)); }
@@ -278,6 +286,13 @@ namespace tau::renderer::exposure
 
         const gpu::ExposureParams& p = g_view.params;
         const f32 start = (p.flags & TAU_EXPOSURE_AUTO) != 0u ? from_ev100(p.start_ev100, p.compensation) : p.fixed;
+        if (restart || view_hash != g_latest_view)
+        {
+            g_epoch++;
+            g_latest_view = view_hash;
+        }
+        // another view without a restart keeps the last value until its own arrives
+        if (restart || !(g_latest > 0.0f)) { g_latest = start; }
         if (!restart && !offsets.empty())
         {
             copy_pass_t copy = {.state = g_view.state, .globals = globals};
@@ -290,7 +305,7 @@ namespace tau::renderer::exposure
         const graph::pass_h clear =
             graph::add_pass(g, "ExposureClear", &record_clear, clear_pass_t{g_view.state, restart});
         graph::use(g, clear, g_view.state, graph::access_e::TRANSFER_DST);
-        return {start, start};
+        return {start, start, g_latest};
     }
 
     void build(graph::graph_t& g, const frame::targets_t& t, bool measure, bool luminance)
@@ -330,6 +345,7 @@ namespace tau::renderer::exposure
         readback_t& r = g_readback[g.frame_slot];
         r.pending = true;
         r.params = g_view.params;
+        r.epoch = g_epoch;
         pass = graph::add_pass(g, "ExposureReadback", &record_readback, readback_pass_t{g_view.state, g.frame_slot},
                                graph::PASS_SIDE_EFFECT);
         graph::use(g, pass, g_view.state, access_e::TRANSFER_SRC);

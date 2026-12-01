@@ -577,6 +577,11 @@ namespace tau::runner
                 std::printf("exposure: %s, EV100 %.3f (metered %.3f), next %.6g, %u samples\n",
                             ex.is_auto ? "auto" : "fixed", ex.ev100, ex.target, ex.exposure, ex.samples);
             }
+            const renderer::gi::stats_t gs = renderer::gi::stats();
+            if (gs.active)
+            {
+                std::printf("gi: world exposure 2^%d, %u steps, %u resets\n", gs.world_ev, gs.world_steps, gs.resets);
+            }
 
             const renderer::path_trace::stats_t pt = renderer::path_trace::stats();
             if (pt.valid)

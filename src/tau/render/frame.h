@@ -202,7 +202,6 @@ namespace tau::renderer::frame
         {
             graph::buffer_h probe_state;
             graph::buffer_h cache;
-            graph::buffer_h state;
             // the probes' atlas (TAU_GI_ATLAS_*)
             graph::image_h irradiance;
             graph::image_h visibility;

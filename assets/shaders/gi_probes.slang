@@ -1,5 +1,5 @@
-// the GI's probe passes (gi.h): the world exposure, the scrolled-in probes' reset, the probe rays with their cache
-// requests, the probes' update from them, the irradiance query
+// the GI's probe passes (gi.h): the world data's rescale, the scrolled-in probes' reset, the probe rays with their
+// cache requests, the probes' update from them, the irradiance query
 import tau_globals;
 import tau_irradiance;
 import tau_probes;
@@ -10,14 +10,27 @@ import tau_trace;
 
 #include "tau/rhi/shader_shared.h"
 
-// a load takes the main view's exposure for the world data (P7.3 follows it)
+// the world exposure stepped by 2^pc.custom_data (signed): a power of two only moves RGB9E5's shared exponent, exact
+// unless a value leaves its range
 [shader("compute")]
-[numthreads(1, 1, 1)]
-void cs_gi_begin(uint3 tid: SV_DispatchThreadID)
+[numthreads(8, 8, 1)]
+void cs_gi_rescale_atlas(uint3 tid: SV_DispatchThreadID)
 {
+    if (any(tid.xy >= uint2(TAU_GI_ATLAS_WIDTH, TAU_GI_ATLAS_HEIGHT))) { return; }
     GiData* gi = gi_data();
-    GiState* state = (GiState*)gi.state;
-    if ((gi.flags & TAU_GI_RESET) != 0u || !(state.world_exposure > 0.0f)) { state.world_exposure = globals.exposure; }
+    RWTexture2D<uint> atlas = getStorageImageUint(gi.irr_storage);
+    const uint v = atlas[tid.xy];
+    if (v != 0u) { atlas[tid.xy] = pack_rgb9e5(unpack_rgb9e5(v) * exp2(float(int(pc.custom_data)))); }
+}
+
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void cs_gi_rescale_cache(uint3 tid: SV_DispatchThreadID)
+{
+    if (tid.x >= TAU_GI_CACHE_ENTRIES) { return; }
+    uint* radiance = (uint*)gi_data().cache + tid.x * 4u + 1u;
+    const uint v = *radiance;
+    if (v != 0u) { *radiance = pack_rgb9e5(unpack_rgb9e5(v) * exp2(float(int(pc.custom_data)))); }
 }
 
 // a probe whose slot now maps to a world coordinate outside last frame's window was just exposed: no history

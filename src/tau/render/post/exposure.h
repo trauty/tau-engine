@@ -22,6 +22,9 @@ namespace tau::renderer::exposure
     {
         f32 exposure = 1.0f;
         f32 prev_exposure = 1.0f;
+        // the main view's exposure as the CPU last knew it, for decisions that may lag (the GI's world exposure): a
+        // restart's start value, then each completed frame's since the restart or the main view's change
+        f32 latest = 1.0f;
     };
 
     // once per frame for the main view, before any pass reads the globals: what the CPU writes into them. A restart

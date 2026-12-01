@@ -9,7 +9,7 @@ import tau_sky;
 
 #include "tau/rhi/shader_shared.h"
 
-public float gi_world_exposure(GiData* gi) { return ((GiState*)gi.state).world_exposure; }
+public float gi_world_exposure(GiData* gi) { return gi.world_exposure; }
 
 // a probe's tile, its top-left texel
 public uint2 probe_tile_origin(uint cascade, uint slot)

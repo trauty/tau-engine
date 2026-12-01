@@ -358,14 +358,6 @@ namespace tau::gpu
         uint _pad;
     };
 
-    // what the GI's world passes keep on the GPU between frames
-    struct GiState
-    {
-        // the world data holds radiance x this: the main view's exposure when the data started (a load)
-        float world_exposure;
-        uint _pad[3];
-    };
-
     // the GI's world side this frame (gi.h), by address in GlobalData.gi
     struct GiData
     {
@@ -378,14 +370,16 @@ namespace tau::gpu
         uint64_t jobs;         // uint2 (entry, job word) per shading job
         uint64_t job_bin;      // bin << 24 | index in the bin, per job
         uint64_t job_order;    // jobs grouped by bin
-        uint64_t state;        // GiState
+        // the world data holds radiance x this: a power of two near the main view's exposure (gi.h)
+        float world_exposure;
+        uint _pad0;
         LightRefs lights;
         DecalRefs decals;
         float3 center; // the main view's position: cascades and cache cells around it
         uint frame;    // frames since the GI started, + 1 in the cache's frame words
         uint cache_budget;
         uint shadowed_lights; // the shading's lights with a shadow test at most (the brightest)
-        uint flags;           // TAU_GI_RESET
+        uint flags;           // TAU_GI_BOUNCE
         uint rays;            // per probe this frame: the hit records' stride
         uint trace_sets[2];   // TAU_GI_TRACE_SETS
         uint trace_count;
@@ -795,7 +789,6 @@ namespace tau::gpu
     X(SkyParams, 40)                                                                                                   \
     X(SkySH, 144)                                                                                                      \
     X(GiCascade, 80)                                                                                                   \
-    X(GiState, 16)                                                                                                     \
     X(GiData, 800)                                                                                                     \
     X(GiViewParams, 16)
 
