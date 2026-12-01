@@ -757,7 +757,7 @@ namespace tau::renderer::scene
                 env = envs.get<environment_t>(*envs.begin());
             }
             s.environment = {env.sky_color * env.sky_intensity, env.sky_texture, radians(env.sky_rotation),
-                             env.shadow_distance};
+                             env.shadow_distance, env.probe_spacing};
 
             // a handful: compared every frame
             s.sun = {};

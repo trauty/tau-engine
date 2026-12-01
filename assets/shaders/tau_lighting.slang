@@ -189,16 +189,17 @@ public float3 eval_local_lights<let AREA : int>(LightRefs r, float3 pos, float3 
     sum += rest * ratio;
     if (AREA != 0 && (r.flags & TAU_LIGHT_REFS_AREA) != 0u)
     {
-        sum += eval_area_lights(r, cell, brute, brute ? 0u : count, listed, pos, ng, n, v, albedo, roughness, metallic,
-                                origin, ratio);
+        sum += eval_area_lights<0>(r, cell, brute, brute ? 0u : count, listed, pos, ng, n, v, albedo, roughness,
+                                   metallic, origin, ratio);
     }
     return sum;
 }
 
 // the cell's area lights (k in [k0, k1); brute force: every slot, the others skipped), each tested like a point light
-// at its centre; ratio: the point/spot lights' visibility for an untested share
-float3 eval_area_lights(LightRefs r, uint cell, bool brute, uint k0, uint k1, float3 pos, float3 ng, float3 n, float3 v,
-                        float3 albedo, float roughness, float metallic, float3 origin, float ratio)
+// at its centre; ratio: the point/spot lights' visibility for an untested share; COARSE: local_light_visibility_coarse
+float3 eval_area_lights<let COARSE : int>(LightRefs r, uint cell, bool brute, uint k0, uint k1, float3 pos, float3 ng,
+                                          float3 n, float3 v, float3 albedo, float roughness, float metallic,
+                                          float3 origin, float ratio)
 {
     Light* lights = (Light*)r.lights;
     LightShape* shapes = (LightShape*)r.shapes;
@@ -220,10 +221,155 @@ float3 eval_area_lights(LightRefs r, uint cell, bool brute, uint k0, uint k1, fl
         const float dist = length(to);
         // < 1: fading in / out, the rest as untested
         const float fd = light.shadow_fade;
-        const float vis = fd > 0.0 ? local_light_visibility(light, pos, ng, origin, to / max(dist, 1e-4), dist) : 1.0;
+        const float3 l = to / max(dist, 1e-4);
+        float vis = 1.0;
+        if (fd > 0.0)
+        {
+            vis = COARSE != 0 ? local_light_visibility_coarse(light, pos, ng, origin, l, dist)
+                              : local_light_visibility(light, pos, ng, origin, l, dist);
+        }
         sum += c * (vis * fd + (1.0 - fd) * ratio);
     }
     return sum;
+}
+
+// the GI's secondary shading (the radiance cache): Lambert, and coarse visibility, its samples averaged over many rays,
+// cells and frames: one 2x2 gather in the sun's cascades or a light's atlas face, else a ray
+
+public float sun_visibility_coarse(float3 pos, float3 ng)
+{
+    if ((globals.sun_flags & TAU_SUN_SHADOWS) == 0u) { return 1.0f; }
+    if ((globals.sun_flags & TAU_SUN_MAPS) != 0u)
+    {
+        float vis;
+        if (sun_shadow_coarse(pos, ng, vis)) { return vis; }
+    }
+    return trace_visible(offset_ray_origin(pos, ng), globals.sun_dir.xyz, 1e5f, TAU_RAY_MASK_SHADOW) ? 1.0f : 0.0f;
+}
+
+public float3 eval_sun_coarse(float3 pos, float3 ng, float3 n, float3 albedo)
+{
+    const float3 sun = eval_sun_unshadowed(ng, n, ng, albedo, -1.0f, 0.0f);
+    if (all(sun <= 0.0f)) { return 0.0f; }
+    const float vis = sun_visibility_coarse(pos, ng);
+    return vis > 0.0f ? sun * vis : 0.0f;
+}
+
+float local_light_visibility_coarse(Light light, float3 pos, float3 ng, float3 origin, float3 l, float dist)
+{
+    float vis;
+    if (local_shadow_coarse(light, pos, ng, vis)) { return vis; }
+    return trace_visible(origin, l, max(dist - 0.01f, 0.0f), TAU_RAY_MASK_SHADOW) ? 1.0f : 0.0f;
+}
+
+// a top-K entry: the luminance's bits (positive floats sort like them) over the light's list position
+static const uint TOPK_INDEX_MASK = 0xFFFu;
+
+// every local light the grid lists at pos; with more shadowed lights than shadow_max the brightest shadow_max (by
+// unshadowed luminance) are tested and the rest scaled by their contribution-weighted visibility, so lights behind
+// walls do not leak in; NO_SHADOW ones as they are, an untested share (shadow_fade < 1) like the rest
+public float3 eval_local_lights_coarse<let AREA : int>(LightRefs r, float3 pos, float3 ng, float3 n, float3 albedo,
+                                                       uint shadow_max)
+{
+    if (r.count == 0u) { return 0.0f; }
+    Light* lights = (Light*)r.lights;
+    uint* grid = (uint*)r.grid;
+    const bool brute = (r.flags & TAU_LIGHT_REFS_BRUTE_FORCE) != 0u;
+    const uint cell = brute ? ~0u : light_grid_cell(r, pos);
+    const uint listed = brute ? r.count : world_grid_count(grid, cell);
+    const uint count = brute ? listed : listed - min(world_grid_extra(grid, cell), listed);
+    const float3 origin = offset_ray_origin(pos, ng);
+    // Lambert: no view direction
+    const float3 v = ng;
+
+    float3 result;
+    float ratio;
+    if (shadow_max >= count)
+    {
+        float3 sum = 0.0f, rest = 0.0f;
+        float vis_lum = 0.0f, all_lum = 0.0f;
+        for (uint k = 0; k < count; ++k)
+        {
+            const Light light = lights[brute ? k : world_grid_id(grid, cell, k)];
+            if (brute && light_is_area(light)) { continue; }
+            float3 l;
+            float dist;
+            const float3 c = point_light_shade(light, pos, ng, n, v, albedo, -1.0f, 0.0f, l, dist);
+            if (all(c <= 0.0f)) { continue; }
+            if ((light.flags & TAU_LIGHT_NO_SHADOW) != 0u)
+            {
+                sum += c;
+                continue;
+            }
+            const float fd = light.shadow_fade;
+            const float lum = luminance(c) * fd;
+            const float vis = fd > 0.0f ? local_light_visibility_coarse(light, pos, ng, origin, l, dist) : 1.0f;
+            rest += c * (1.0f - fd);
+            all_lum += lum;
+            vis_lum += lum * vis;
+            sum += c * (vis * fd);
+        }
+        ratio = all_lum > 0.0f ? vis_lum / all_lum : 1.0f;
+        result = sum + rest * ratio;
+    }
+    else
+    {
+        // pass 1: every light's unshadowed contribution summed, the brightest K testable ones kept (insertion into a
+        // short sorted list); pass 2 re-evaluates those K with their test: N + K evaluations
+        const uint k_max = min(shadow_max, TAU_GI_SHADOW_TOPK);
+        uint top[TAU_GI_SHADOW_TOPK];
+        uint n_top = 0u;
+        float3 total = 0.0f, unshadowed = 0.0f;
+        for (uint k = 0; k < count; ++k)
+        {
+            const Light light = lights[brute ? k : world_grid_id(grid, cell, k)];
+            if (brute && light_is_area(light)) { continue; }
+            float3 l;
+            float dist;
+            const float3 c = point_light_shade(light, pos, ng, n, v, albedo, -1.0f, 0.0f, l, dist);
+            if (all(c <= 0.0f)) { continue; }
+            if ((light.flags & TAU_LIGHT_NO_SHADOW) != 0u)
+            {
+                unshadowed += c;
+                continue;
+            }
+            total += c;
+            if (k_max == 0u || !(light.shadow_fade > 0.0f)) { continue; }
+            const float lum = luminance(c);
+            if (!(lum > 0.0f)) { continue; }
+            const uint key = (asuint(lum) & ~TOPK_INDEX_MASK) | (k & TOPK_INDEX_MASK);
+            if (n_top == k_max && key <= top[n_top - 1u]) { continue; }
+            uint j = n_top < k_max ? n_top++ : n_top - 1u;
+            for (; j > 0u && top[j - 1u] < key; --j) { top[j] = top[j - 1u]; }
+            top[j] = key;
+        }
+
+        float3 sum = 0.0f, tested = 0.0f;
+        float vis_lum = 0.0f, all_lum = 0.0f;
+        for (uint j = 0; j < n_top; ++j)
+        {
+            const uint k = top[j] & TOPK_INDEX_MASK;
+            const float lum = asfloat(top[j] & ~TOPK_INDEX_MASK);
+            const Light light = lights[brute ? k : world_grid_id(grid, cell, k)];
+            float3 l;
+            float dist;
+            const float3 c = point_light_shade(light, pos, ng, n, v, albedo, -1.0f, 0.0f, l, dist);
+            const float fd = light.shadow_fade;
+            const float vis = local_light_visibility_coarse(light, pos, ng, origin, l, dist);
+            tested += c * fd;
+            all_lum += lum * fd;
+            vis_lum += lum * vis * fd;
+            sum += c * (vis * fd);
+        }
+        ratio = all_lum > 0.0f ? vis_lum / all_lum : 1.0f;
+        result = sum + max(total - tested, 0.0f) * ratio + unshadowed;
+    }
+    if (AREA != 0 && (r.flags & TAU_LIGHT_REFS_AREA) != 0u)
+    {
+        result += eval_area_lights<1>(r, cell, brute, brute ? 0u : count, listed, pos, ng, n, v, albedo, -1.0f, 0.0f,
+                                      origin, ratio);
+    }
+    return result;
 }
 
 // the path tracer's local lights: every light the grid lists at pos traced to a point on it (a point / spot light's

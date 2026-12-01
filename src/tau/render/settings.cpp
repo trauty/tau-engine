@@ -251,6 +251,18 @@ namespace tau::reflection
             .field<&lighting_t::brute_force_lights>("Brute Force Lights")
             .field<&lighting_t::decal_lights>("Decal Lights");
 
+        using gi_t = renderer::gi_settings_t;
+        enumeration<renderer::gi_level_e>(ctx, "GI Level");
+        structure<gi_t>(ctx, "GI")
+            .field<&gi_t::level>("Level")
+            .field<&gi_t::spacing_scale>("Probe Spacing Scale")
+            .field<&gi_t::probe_rays>("Probe Rays")
+            .field<&gi_t::cascades>("Cascades")
+            .field<&gi_t::cascades_per_frame>("Cascades per Frame")
+            .field<&gi_t::cache_budget>("Cache Budget")
+            .field<&gi_t::cache_shadowed_lights>("Cache Shadowed Lights")
+            .field<&gi_t::freeze>("Freeze");
+
         using path_trace_t = renderer::path_trace_settings_t;
         enumeration<renderer::path_trace_mode_e>(ctx, "Path Trace Mode");
         structure<path_trace_t>(ctx, "Path Tracer")
@@ -265,6 +277,7 @@ namespace tau::reflection
             .field<&renderer::graphics_settings_t::shadows>("Shadows")
             .field<&renderer::graphics_settings_t::geometry>("Geometry")
             .field<&renderer::graphics_settings_t::lighting>("Lighting")
+            .field<&renderer::graphics_settings_t::gi>("GI")
             .field<&renderer::graphics_settings_t::pt>("Path Tracer");
 
         structure<renderer::graphics_preset_ref_t>(ctx, "Graphics Preset")

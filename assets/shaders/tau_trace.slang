@@ -95,6 +95,15 @@ float2 interp_uv(HitTriangle h)
     return uvs[h.v.x] * h.w.x + uvs[h.v.y] * h.w.y + uvs[h.v.z] * h.w.z;
 }
 
+// the hit triangle's world normal, its winding's side
+public float3 hit_geo_normal(TraceHit hit)
+{
+    const HitTriangle h = hit_triangle(hit.instance, hit.prim, hit.bary);
+    const Buffer<float3> positions = getBufferAs<float3>(h.part.positions);
+    const float3 p0 = positions[h.v.x];
+    return normalize(mul(h.inst.normal, float4(cross(positions[h.v.y] - p0, positions[h.v.z] - p0), 0.0f)));
+}
+
 // the surface at a hit: geometric normal facing the ray, vertex normal on its side
 // normal_map: the tangent frame from vertex tangents, else from the triangle's uv gradient
 public SurfaceInput hit_surface(TraceHit hit, float3 dir, bool normal_map)

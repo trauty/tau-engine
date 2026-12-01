@@ -14,6 +14,7 @@
 #include "tau/profiling.h"
 #include "tau/render/decals.h"
 #include "tau/render/geometry.h"
+#include "tau/render/gi.h"
 #include "tau/render/history.h"
 #include "tau/render/light_grid.h"
 #include "tau/render/light_shadows.h"
@@ -409,6 +410,7 @@ namespace tau::renderer::frame
         sun_shadows::init();
         sun_shadow_filter::init();
         light_shadows::init();
+        gi::init();
         exposure::init();
         sky::init();
         noise::init();
@@ -436,6 +438,7 @@ namespace tau::renderer::frame
         sun_shadows::shutdown();
         sun_shadow_filter::shutdown();
         light_shadows::shutdown();
+        gi::shutdown();
         exposure::shutdown();
         sky::shutdown();
         profile_blend::shutdown();
@@ -637,6 +640,8 @@ namespace tau::renderer::frame
             if (!drawn) { clear_depth(g, t); }
             if (drawn && primary) { sun_shadows::build(g, t, rs, *primary, debug_view, !h.valid); }
             light_shadows::build(g, t, rs, in.post_view_hash, debug_view);
+            // around the main view: its cascades, cells and shadows
+            gi::build(g, t, rs, hv.position);
             size_t i = 0;
             for (; i < g_producers.size() && g_producers[i].order < FEATURE_ORDER_LIGHTING; i++)
             {
@@ -650,6 +655,8 @@ namespace tau::renderer::frame
             const bool sky_only = shaded && !traced && !drawn && rs != nullptr;
             if (sky_only) { sky::background(g, t); }
             else if (shaded && !lit) { clear_color(g, t); }
+            // where the producers (captures) see it, like the lit HDR
+            gi::view(g, t, in.post_view_hash, debug_view);
 
             for (; i < g_producers.size() && g_producers[i].order < FEATURE_ORDER_AFTER_POST; i++)
             {
@@ -660,7 +667,7 @@ namespace tau::renderer::frame
             const bool raw = ray_view::is_ray_view(debug_view) || visbuffer::is_vis_view(debug_view) ||
                              visbuffer::is_gbuffer_view(debug_view) || sun_shadows::is_view(debug_view) ||
                              sun_shadow_filter::is_view(debug_view) || light_shadows::is_view(debug_view) ||
-                             luminance_view;
+                             gi::is_raw_view(debug_view) || luminance_view;
             // the lit HDR as post reads it
             exposure::build(g, t, lit || sky_only, luminance_view);
             post::build(g, t, rs, in.post_view_hash, in.post_view_pos, profile, in.post_enabled && !raw, raw);
@@ -679,6 +686,7 @@ namespace tau::renderer::frame
                 sun_shadows::fill_globals(g, t, *view_globals(view_idx));
                 light_shadows::fill_globals(g, t, *view_globals(view_idx));
                 sky::fill_globals(g, t, *view_globals(view_idx));
+                gi::fill_globals(g, t, *view_globals(view_idx));
             }
 
             g_output_texture_ids.clear();

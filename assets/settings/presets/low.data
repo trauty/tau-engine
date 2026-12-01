@@ -26,6 +26,27 @@
                     "v": 12
                 }
             }
+        },
+        "gi": {
+            "ty": 9,
+            "v": {
+                "probe_rays": {
+                    "ty": 1,
+                    "v": 16
+                },
+                "cascades": {
+                    "ty": 1,
+                    "v": 4
+                },
+                "cache_budget": {
+                    "ty": 1,
+                    "v": 20000
+                },
+                "cache_shadowed_lights": {
+                    "ty": 1,
+                    "v": 1
+                }
+            }
         }
     }
 }

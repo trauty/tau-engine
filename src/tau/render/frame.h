@@ -197,6 +197,19 @@ namespace tau::renderer::frame
             // SkySH
             graph::buffer_h sh;
         } sky;
+        // the GI's world data (gi.h): invalid without it this frame (GI off, no scene)
+        struct gi_t
+        {
+            graph::buffer_h probe_state;
+            graph::buffer_h cache;
+            graph::buffer_h state;
+            // this frame's
+            graph::buffer_h hits;
+            graph::buffer_h counters;
+            graph::buffer_h jobs;
+            graph::buffer_h job_bin;
+            graph::buffer_h job_order;
+        } gi;
         // invalid when headless
         graph::image_h swapchain;
         bool final_is_swapchain = false;

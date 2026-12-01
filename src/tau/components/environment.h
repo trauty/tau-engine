@@ -23,6 +23,8 @@ namespace tau
         f32 sky_rotation = 0.0f;
         // metres the sun's cascades reach, x the preset's distance scale
         f32 shadow_distance = 150.0f;
+        // metres between the GI's finest probes, x the preset's spacing scale; each coarser cascade doubles it
+        f32 probe_spacing = 1.0f;
         // a sun light; none: the brightest sun
         ecs::entity_t sun = ecs::NULL_ENTITY;
     };

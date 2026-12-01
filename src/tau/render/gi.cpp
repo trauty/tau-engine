@@ -1,0 +1,493 @@
+#include "gi.h"
+
+#include "tau/profiling.h"
+#include "tau/render/classes.h"
+#include "tau/render/decals.h"
+#include "tau/render/geometry.h"
+#include "tau/render/light_grid.h"
+#include "tau/render/light_shadows.h"
+#include "tau/render/materials.h"
+#include "tau/render/scene.h"
+#include "tau/render/settings.h"
+#include "tau/render/sun_shadows.h"
+#include "tau/rhi/frame_upload.h"
+#include "tau/rhi/pipelines.h"
+#include "tau/rhi/shader_shared.h"
+
+#include <algorithm>
+#include <cmath>
+
+namespace tau::renderer::gi
+{
+    namespace
+    {
+        constexpr const char* PROBES_PATH = "engine://assets/shaders/gi_probes.slang";
+        constexpr const char* CACHE_PATH = "engine://assets/shaders/gi_cache.slang";
+        constexpr const char* PROBE_STATE_NAME = "GiProbeState";
+        constexpr const char* CACHE_NAME = "GiCache";
+        constexpr const char* STATE_NAME = "GiState";
+        constexpr u32_t PROBES = TAU_GI_CASCADES * TAU_GI_PROBES_PER_CASCADE;
+        constexpr i32 HALF_DIM = TAU_GI_PROBE_DIM / 2;
+
+        pipelines::pipeline_h g_begin;
+        pipelines::pipeline_h g_reset;
+        pipelines::pipeline_h g_trace;
+        pipelines::pipeline_h g_args;
+        pipelines::pipeline_h g_bin;
+        pipelines::pipeline_h g_shade_plain;
+        pipelines::pipeline_h g_view;
+        pipelines::class_pipelines_h g_shade;
+
+        // the cascades around the main view and their update schedule
+        struct cascades_t
+        {
+            gpu::GiCascade cascades[TAU_GI_CASCADES] = {};
+            gpu::int4 prev_origin[TAU_GI_CASCADES] = {};
+            f32 spacing = 0.0f;
+            u32_t rng = 0x9E3779B9u;
+            u32_t schedule = 0;
+            u32_t trace_sets[TAU_GI_TRACE_SETS] = {};
+            u32_t trace_count = 0;
+            u32_t rays = 1;
+        };
+
+        struct state_t
+        {
+            cascades_t c;
+            // what the world data was built for: another scene or a load starts it over
+            const render_scene_t* scene = nullptr;
+            u32_t loads = 0;
+            bool active = false;
+            // frames the world passes ran
+            u32_t frame = 0;
+        };
+
+        // this frame's, for fill_globals
+        struct frame_t
+        {
+            bool valid = false;
+            bool reset = false;
+            vec3 center;
+            u32_t budget = 0;
+            u32_t shadowed_lights = 0;
+            u32_t class_bins = 0;
+            u32_t decal_gi = 0;
+            // GiData's address once uploaded this frame
+            u64_t address = 0;
+        };
+
+        state_t g_state;
+        frame_t g_frame;
+        stats_t g_stats;
+
+        f32 rand01(u32_t& s)
+        {
+            s ^= s << 13;
+            s ^= s >> 17;
+            s ^= s << 5;
+            return static_cast<f32>(s >> 8) * (1.0f / 16777216.0f);
+        }
+
+        // a uniform random rotation (Shoemake 1992), rows
+        void random_rotation(u32_t& rng, vec4 (&rows)[3])
+        {
+            const f32 u1 = rand01(rng);
+            const f32 u2 = rand01(rng) * 6.2831853f;
+            const f32 u3 = rand01(rng) * 6.2831853f;
+            const f32 a = std::sqrt(1.0f - u1);
+            const f32 b = std::sqrt(u1);
+            const f32 w = a * std::cos(u2), x = a * std::sin(u2), y = b * std::sin(u3), z = b * std::cos(u3);
+            rows[0] = {1.0f - 2.0f * (y * y + z * z), 2.0f * (x * y - w * z), 2.0f * (x * z + w * y), 0.0f};
+            rows[1] = {2.0f * (x * y + w * z), 1.0f - 2.0f * (x * x + z * z), 2.0f * (y * z - w * x), 0.0f};
+            rows[2] = {2.0f * (x * z - w * y), 2.0f * (y * z + w * x), 1.0f - 2.0f * (x * x + y * y), 0.0f};
+        }
+
+        // snapped windows around center; the frame's sets to trace with a new rotation each: cascade 0 every other
+        // update, the others in turn
+        void update_cascades(cascades_t& c, const vec3& center, f32 base_spacing, const gi_settings_t& s, u32_t frame)
+        {
+            const bool spacing_changed = base_spacing != c.spacing;
+            c.spacing = base_spacing;
+            for (u32_t i = 0; i < TAU_GI_CASCADES; i++)
+            {
+                gpu::GiCascade& gc = c.cascades[i];
+                c.prev_origin[i] = {gc.origin.x, gc.origin.y, gc.origin.z, 0};
+                gc.spacing = base_spacing * static_cast<f32>(1u << i);
+                gc.origin = {static_cast<i32>(std::floor(center.x / gc.spacing)) - HALF_DIM,
+                             static_cast<i32>(std::floor(center.y / gc.spacing)) - HALF_DIM,
+                             static_cast<i32>(std::floor(center.z / gc.spacing)) - HALF_DIM};
+                // every slot holds another world probe: all start over
+                if (spacing_changed)
+                {
+                    c.prev_origin[i] = {gc.origin.x + (1 << 20), gc.origin.y + (1 << 20), gc.origin.z + (1 << 20), 0};
+                }
+            }
+
+            c.trace_count = 0;
+            if (s.freeze) { return; }
+            const u32_t count = std::clamp(s.cascades, 1u, TAU_GI_CASCADES);
+            const u32_t per = std::clamp(s.cascades_per_frame, 1u, std::min(TAU_GI_TRACE_SETS, count));
+            const bool weighted = count > 1;
+            for (u32_t i = 0; i < TAU_GI_CASCADES; i++)
+            {
+                const u32_t steps = weighted ? (i == 0 ? 2u : 2u * (count - 1)) : count;
+                c.cascades[i].update_interval = std::max((steps + per - 1) / per, 1u);
+            }
+            c.rays = std::clamp(s.probe_rays, 1u, TAU_GI_PROBE_MAX_RAYS);
+            for (u32_t k = 0; k < per; k++)
+            {
+                const u32_t n = c.schedule++;
+                const u32_t cascade = weighted ? ((n & 1u) == 0 ? 0u : 1u + (n >> 1) % (count - 1)) : n % count;
+                c.trace_sets[c.trace_count++] = cascade;
+                gpu::GiCascade& gc = c.cascades[cascade];
+                random_rotation(c.rng, gc.rotation);
+                gc.rays = c.rays;
+                gc.last_update = frame;
+            }
+        }
+
+        // a class with its own shade kernel gets its own bin
+        u32_t class_bins()
+        {
+            u32_t bins = 0;
+            const u32_t count = std::min(classes::count(), TAU_MATERIAL_CLASS_MAX);
+            for (u32_t cls = 0; cls < count; cls++)
+            {
+                if (pipelines::get(pipelines::variant(g_shade, cls)) != VK_NULL_HANDLE) { bins |= 1u << cls; }
+            }
+            return bins;
+        }
+
+        struct clear_pass_t
+        {
+            graph::buffer_h probe_state;
+            graph::buffer_h cache;
+            graph::buffer_h state;
+        };
+
+        void record_clear(const graph::record_ctx_t& rc, const void* data)
+        {
+            const clear_pass_t& p = *static_cast<const clear_pass_t*>(data);
+            for (const graph::buffer_h h : {p.probe_state, p.cache, p.state})
+            {
+                vkCmdFillBuffer(rc.cmd, graph::buffer(*rc.graph, h), 0, VK_WHOLE_SIZE, 0);
+            }
+        }
+
+        void record_counters_clear(const graph::record_ctx_t& rc, const void* data)
+        {
+            const graph::buffer_h h = *static_cast<const graph::buffer_h*>(data);
+            vkCmdFillBuffer(rc.cmd, graph::buffer(*rc.graph, h), 0, VK_WHOLE_SIZE, 0);
+        }
+
+        enum class kind_e : u8_t
+        {
+            BEGIN,
+            RESET,
+            TRACE,
+            ARGS,
+            BIN,
+            SHADE,
+        };
+
+        struct dispatch_pass_t
+        {
+            kind_e kind = kind_e::BEGIN;
+            u32_t view_hash = 0;
+            u32_t trace_count = 0;
+            u32_t rays = 0;
+            u32_t class_bins = 0;
+            graph::buffer_h counters;
+        };
+
+        void record_dispatch(const graph::record_ctx_t& rc, const void* data)
+        {
+            const dispatch_pass_t& p = *static_cast<const dispatch_pass_t*>(data);
+            const u32_t globals = frame::view_globals_offset(p.view_hash);
+            switch (p.kind)
+            {
+            case kind_e::BEGIN:
+                if (!pipelines::bind(rc.cmd, g_begin, globals)) { return; }
+                vkCmdDispatch(rc.cmd, 1, 1, 1);
+                break;
+            case kind_e::RESET:
+                if (!pipelines::bind(rc.cmd, g_reset, globals)) { return; }
+                vkCmdDispatch(rc.cmd, (PROBES + 63) / 64, 1, 1);
+                break;
+            case kind_e::TRACE:
+            {
+                if (!pipelines::bind(rc.cmd, g_trace, globals)) { return; }
+                const u32_t threads = TAU_GI_PROBES_PER_CASCADE * p.rays;
+                // each set writes its own probes' records and state
+                for (u32_t k = 0; k < p.trace_count; k++)
+                {
+                    pipelines::push(rc.cmd, {0, 0, k, 0});
+                    vkCmdDispatch(rc.cmd, (threads + TAU_GI_TRACE_GROUP - 1) / TAU_GI_TRACE_GROUP, 1, 1);
+                }
+                break;
+            }
+            case kind_e::ARGS:
+                if (!pipelines::bind(rc.cmd, g_args, globals)) { return; }
+                vkCmdDispatch(rc.cmd, 1, 1, 1);
+                break;
+            case kind_e::BIN:
+                if (!pipelines::bind(rc.cmd, g_bin, globals)) { return; }
+                vkCmdDispatchIndirect(rc.cmd, graph::buffer(*rc.graph, p.counters), 4);
+                break;
+            case kind_e::SHADE:
+            {
+                // the bins hold disjoint entries (each job claimed its own): no barriers between them
+                const VkBuffer args = graph::buffer(*rc.graph, p.counters);
+                for (u32_t bin = 0; bin < TAU_GI_BINS; bin++)
+                {
+                    const bool plain = bin == TAU_GI_PLAIN_BIN;
+                    if (!plain && (p.class_bins >> bin & 1u) == 0) { continue; }
+                    const pipelines::pipeline_h h = plain ? g_shade_plain : pipelines::variant(g_shade, bin);
+                    if (!pipelines::bind(rc.cmd, h, globals)) { continue; }
+                    pipelines::push(rc.cmd, {0, 0, bin, 0});
+                    vkCmdDispatchIndirect(rc.cmd, args, (TAU_GI_BIN_FIRST + bin * TAU_GI_BIN_WORDS) * 4);
+                }
+                break;
+            }
+            }
+        }
+
+        struct view_pass_t
+        {
+            graph::image_h color;
+            graph::image_h normal;
+            graph::image_h depth;
+            u32_t view_hash = 0;
+            u32_t view = 0;
+        };
+
+        void record_view(const graph::record_ctx_t& rc, const void* data)
+        {
+            const view_pass_t& p = *static_cast<const view_pass_t*>(data);
+            const graph::graph_t& g = *rc.graph;
+            const gpu::GiViewParams params = {
+                .color = graph::storage_id(g, p.color),
+                .normal = graph::storage_id(g, p.normal),
+                .depth = graph::sampled_id(g, p.depth),
+                .view = p.view,
+            };
+            if (!pipelines::bind(rc.cmd, g_view, frame::view_globals_offset(p.view_hash))) { return; }
+            pipelines::push(rc.cmd, {upload_frame_buffer(&params, sizeof(params)).address, 0, 0, 0});
+            const VkExtent2D extent = graph::extent(g, p.color);
+            vkCmdDispatch(rc.cmd, (extent.width + 7) / 8, (extent.height + 7) / 8, 1);
+        }
+
+        void use_tables(graph::graph_t& g, graph::pass_h pass, const render_scene_t& scene)
+        {
+            graph::use(g, pass, scene::instances(scene), graph::access_e::STORAGE_READ);
+            graph::use(g, pass, geometry::parts(g), graph::access_e::STORAGE_READ);
+            graph::use(g, pass, materials::rows(g), graph::access_e::STORAGE_READ);
+        }
+    } // namespace
+
+    void init()
+    {
+        g_begin = pipelines::find(PROBES_PATH, "cs_gi_begin");
+        g_reset = pipelines::find(PROBES_PATH, "cs_gi_probe_reset");
+        g_trace = pipelines::find(PROBES_PATH, "cs_gi_probe_trace");
+        g_args = pipelines::find(CACHE_PATH, "cs_gi_cache_args");
+        g_bin = pipelines::find(CACHE_PATH, "cs_gi_cache_bin");
+        g_shade = pipelines::find_classes(CACHE_PATH, "cs_gi_cache_shade");
+        g_shade_plain = pipelines::find(CACHE_PATH, "cs_gi_cache_shade_plain");
+        g_view = pipelines::find(CACHE_PATH, "cs_gi_cache_view");
+    }
+
+    void shutdown()
+    {
+        g_begin = {};
+        g_reset = {};
+        g_trace = {};
+        g_args = {};
+        g_bin = {};
+        g_shade = {};
+        g_shade_plain = {};
+        g_view = {};
+        g_state = {};
+        g_frame = {};
+        g_stats = {};
+    }
+
+    void build(graph::graph_t& g, frame::targets_t& t, const render_scene_t* scene, const vec3& center)
+    {
+        g_frame = {};
+        g_stats.active = false;
+        g_stats.traced_sets = 0;
+        const gi_settings_t& s = settings::get().gi;
+        if (!scene || s.level == gi_level_e::OFF || scene::tlas_address(*scene) == 0)
+        {
+            g_state.active = false;
+            return;
+        }
+        ZoneScoped;
+
+        // another scene, a load, the GI back on, or its data freed meanwhile
+        const bool reset = !g_state.active || scene != g_state.scene || scene->loads != g_state.loads ||
+                           !graph::persistent_alive(g, PROBE_STATE_NAME) || !graph::persistent_alive(g, CACHE_NAME) ||
+                           !graph::persistent_alive(g, STATE_NAME);
+        g_state.active = true;
+        g_state.scene = scene;
+        g_state.loads = scene->loads;
+        if (reset) { g_stats.resets++; }
+
+        cascades_t& c = g_state.c;
+        const f32 spacing = std::max(scene->environment.probe_spacing * s.spacing_scale, 0.01f);
+        update_cascades(c, center, spacing, s, g_state.frame);
+
+        using graph::access_e;
+        frame::targets_t::gi_t& b = t.gi;
+        b.probe_state = graph::persistent_buffer(g, PROBE_STATE_NAME, {PROBES * 4ull});
+        b.cache = graph::persistent_buffer(g, CACHE_NAME, {TAU_GI_CACHE_ENTRIES * 16ull});
+        b.state = graph::persistent_buffer(g, STATE_NAME, {sizeof(gpu::GiState)});
+        const u32_t budget = std::clamp(s.cache_budget, 1u, TAU_GI_CACHE_MAX_BUDGET);
+        const u64_t traced = std::max(c.trace_count, 1u) * u64_t(TAU_GI_PROBES_PER_CASCADE);
+        b.hits = graph::create_buffer(g, "GiProbeHits", {traced * c.rays * 16});
+        b.counters = graph::create_buffer(g, "GiCacheCounters", {TAU_GI_COUNTER_WORDS * 4});
+        b.jobs = graph::create_buffer(g, "GiCacheJobs", {budget * 8ull});
+        b.job_bin = graph::create_buffer(g, "GiCacheJobBin", {budget * 4ull});
+        b.job_order = graph::create_buffer(g, "GiCacheJobOrder", {budget * 4ull});
+
+        g_frame = {
+            .valid = true,
+            .reset = reset,
+            .center = center,
+            .budget = budget,
+            .shadowed_lights = s.cache_shadowed_lights,
+            .class_bins = class_bins(),
+            .decal_gi = settings::get().lighting.decal_lights ? 1u : 0u,
+        };
+
+        const u32_t view_hash = t.primary_view_hash;
+        if (reset)
+        {
+            const graph::pass_h pass =
+                graph::add_pass(g, "GiClear", &record_clear, clear_pass_t{b.probe_state, b.cache, b.state});
+            for (const graph::buffer_h h : {b.probe_state, b.cache, b.state})
+            {
+                graph::use(g, pass, h, access_e::TRANSFER_DST);
+            }
+        }
+        dispatch_pass_t d = {.view_hash = view_hash,
+                             .trace_count = c.trace_count,
+                             .rays = c.rays,
+                             .class_bins = g_frame.class_bins,
+                             .counters = b.counters};
+
+        d.kind = kind_e::BEGIN;
+        graph::use(g, graph::add_pass(g, "GiBegin", &record_dispatch, d), b.state, access_e::STORAGE_READ_WRITE);
+
+        const graph::pass_h clear = graph::add_pass(g, "GiCacheClear", &record_counters_clear, b.counters);
+        graph::use(g, clear, b.counters, access_e::TRANSFER_DST);
+
+        d.kind = kind_e::RESET;
+        graph::use(g, graph::add_pass(g, "GiProbeReset", &record_dispatch, d), b.probe_state,
+                   access_e::STORAGE_READ_WRITE);
+
+        g_stats.active = true;
+        g_stats.rays = c.rays;
+        g_stats.spacing = spacing;
+        if (c.trace_count > 0)
+        {
+            d.kind = kind_e::TRACE;
+            const graph::pass_h trace = graph::add_pass(g, "GiProbeTrace", &record_dispatch, d);
+            for (const graph::buffer_h h : {b.probe_state, b.cache, b.counters})
+            {
+                graph::use(g, trace, h, access_e::STORAGE_READ_WRITE);
+            }
+            for (const graph::buffer_h h : {b.hits, b.jobs, b.job_bin})
+            {
+                graph::use(g, trace, h, access_e::STORAGE_WRITE);
+            }
+            use_tables(g, trace, *scene);
+
+            d.kind = kind_e::ARGS;
+            graph::use(g, graph::add_pass(g, "GiCacheArgs", &record_dispatch, d), b.counters,
+                       access_e::STORAGE_READ_WRITE);
+
+            d.kind = kind_e::BIN;
+            const graph::pass_h bin = graph::add_pass(g, "GiCacheBin", &record_dispatch, d);
+            graph::use(g, bin, b.counters, access_e::INDIRECT);
+            graph::use(g, bin, b.counters, access_e::STORAGE_READ);
+            graph::use(g, bin, b.job_bin, access_e::STORAGE_READ);
+            graph::use(g, bin, b.job_order, access_e::STORAGE_WRITE);
+
+            d.kind = kind_e::SHADE;
+            const graph::pass_h shade = graph::add_pass(g, "GiCacheShade", &record_dispatch, d);
+            graph::use(g, shade, b.counters, access_e::INDIRECT);
+            for (const graph::buffer_h h : {b.counters, b.jobs, b.job_order, b.hits, b.state})
+            {
+                graph::use(g, shade, h, access_e::STORAGE_READ);
+            }
+            graph::use(g, shade, b.cache, access_e::STORAGE_READ_WRITE);
+            use_tables(g, shade, *scene);
+            light_grid::use(g, shade, t.lights);
+            sun_shadows::use(g, shade, t.sun);
+            light_shadows::use(g, shade, t.local_shadows);
+            if (t.decals.count > 0) { decals::use(g, shade, t.decals); }
+            g_stats.traced_sets = c.trace_count;
+        }
+        g_state.frame++;
+    }
+
+    void fill_globals(const graph::graph_t& g, const frame::targets_t& t, gpu::GlobalData& globals)
+    {
+        if (!g_frame.valid || !t.gi.cache.valid()) { return; }
+        if (g_frame.address == 0)
+        {
+            const cascades_t& c = g_state.c;
+            const frame::targets_t::gi_t& b = t.gi;
+            gpu::GiData d = {};
+            std::copy_n(c.cascades, TAU_GI_CASCADES, d.cascades);
+            std::copy_n(c.prev_origin, TAU_GI_CASCADES, d.prev_origin);
+            d.probe_state = graph::address(g, b.probe_state);
+            d.hits = graph::address(g, b.hits);
+            d.cache = graph::address(g, b.cache);
+            d.counters = graph::address(g, b.counters);
+            d.jobs = graph::address(g, b.jobs);
+            d.job_bin = graph::address(g, b.job_bin);
+            d.job_order = graph::address(g, b.job_order);
+            d.state = graph::address(g, b.state);
+            d.lights = light_grid::refs(g, t.lights);
+            d.decals = t.decals.count > 0 ? decals::refs(g, t.decals) : gpu::DecalRefs{};
+            d.center = g_frame.center;
+            // the frame the passes ran in (build counted it already)
+            d.frame = g_state.frame - 1;
+            d.cache_budget = g_frame.budget;
+            d.shadowed_lights = g_frame.shadowed_lights;
+            d.flags = g_frame.reset ? TAU_GI_RESET : 0u;
+            d.rays = c.rays;
+            std::copy_n(c.trace_sets, TAU_GI_TRACE_SETS, d.trace_sets);
+            d.trace_count = c.trace_count;
+            d.class_bins = g_frame.class_bins;
+            d.decal_gi = g_frame.decal_gi;
+            g_frame.address = upload_frame_buffer(&d, sizeof(d)).address;
+        }
+        globals.gi = g_frame.address;
+    }
+
+    bool is_view(frame::debug_view_e view)
+    { return view == frame::debug_view_e::GI_CACHE_CELLS || view == frame::debug_view_e::GI_CACHE_RADIANCE; }
+
+    bool is_raw_view(frame::debug_view_e view) { return view == frame::debug_view_e::GI_CACHE_CELLS; }
+
+    void view(graph::graph_t& g, const frame::targets_t& t, u32_t view_hash, frame::debug_view_e view)
+    {
+        if (!is_view(view) || !t.scene_color.valid() || !t.gbuffer.normal.valid()) { return; }
+        const view_pass_t data = {t.scene_color, t.gbuffer.normal, t.scene_depth, view_hash, static_cast<u32_t>(view)};
+        const graph::pass_h pass = graph::add_pass(g, "GiView", &record_view, data);
+        graph::use(g, pass, t.scene_color, graph::access_e::STORAGE_WRITE);
+        graph::use(g, pass, t.gbuffer.normal, graph::access_e::STORAGE_READ);
+        graph::use(g, pass, t.scene_depth, graph::access_e::SAMPLED);
+        if (t.gi.cache.valid())
+        {
+            graph::use(g, pass, t.gi.cache, graph::access_e::STORAGE_READ);
+            graph::use(g, pass, t.gi.state, graph::access_e::STORAGE_READ);
+        }
+    }
+
+    stats_t stats() { return g_stats; }
+} // namespace tau::renderer::gi

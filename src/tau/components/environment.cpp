@@ -14,6 +14,7 @@ namespace tau::reflection
             .field<&environment_t::sky_texture>("Sky HDRI")
             .field<&environment_t::sky_rotation>("Sky Rotation (deg)")
             .field<&environment_t::shadow_distance>("Shadow Distance (m)")
+            .field<&environment_t::probe_spacing>("Probe Spacing (m)")
             .field<&environment_t::sun>("Sun");
     }
 } // namespace tau::reflection

@@ -110,6 +110,23 @@ public bool sun_shadow_pcf(float3 pos, float3 ng, float2 jitter, out float vis)
     return true;
 }
 
+// the GI's secondary shading (its samples average over many rays, cells and frames): the same normal offset and depth
+// bias as the filters, one 2x2 gather at the centre; false outside every cascade (the caller traces)
+public bool sun_shadow_coarse(float3 pos, float3 ng, out float vis)
+{
+    vis = 1.0f;
+    float4 q;
+    const int ci = sun_cascade_at(pos, ng, 2.0f / float(globals.sun_shadow_res), q);
+    if (ci < 0) { return false; }
+    const uint c = uint(ci);
+    const SunCascade sc = sun_cascade(c);
+    const float2 uv = q.xy * 0.5f + 0.5f;
+    const float4 d = getTexture(globals.sun_atlas)
+                         .GatherRed(getSampler(SAMPLER_LINEAR_CLAMP), (uv + float2(float(c & 1u), float(c >> 1u))) * 0.5f);
+    vis = dot(float4(d >= q.z - 0.5f * sc.info.x / sc.info.y), 0.25f);
+    return true;
+}
+
 // the depth range of every atlas texel within reach texels of tc (atlas texels): the 2x2 cells of the finest pyramid
 // level (cell << level texels each) whose cell spans the reach's diameter; false: wider than the coarsest cell
 bool shadow_minmax(uint minmax, uint cell, uint levels, float2 tc, float reach, out float lo, out float hi)
@@ -360,5 +377,43 @@ public bool local_shadow_map(Light light, float3 pos, float3 ng, float2 noise, o
         lit += dot(float4(dd >= d_r + dot(grad, o)), 1.0f);
     }
     vis = lit / 32.0f;
+    return true;
+}
+
+// the GI's secondary shading (see sun_shadow_coarse): local_shadow_map's normal offset and bias, one 2x2 gather;
+// false when the light has no faces
+public bool local_shadow_coarse(Light light, float3 pos, float3 ng, out float vis)
+{
+    vis = 1.0f;
+    if (light.shadow_tile == TAU_LIGHT_SHADOW_NONE || globals.light_shadow_atlas == 0u) { return false; }
+    const float3 d0 = pos - light.position;
+    const float3 ad = abs(d0);
+    uint face = 0u;
+    if (!light_is_spot(light))
+    {
+        face = ad.x >= ad.y && ad.x >= ad.z ? (d0.x < 0.0f ? 1u : 0u)
+               : ad.y >= ad.z               ? (d0.y < 0.0f ? 3u : 2u)
+                                            : (d0.z < 0.0f ? 5u : 4u);
+    }
+    float3 fwd, right, up;
+    light_face_basis(light, face, fwd, right, up);
+    const float s = light_face_scale(light);
+    const float t = float(globals.light_shadow_tile);
+    const float z0 = dot(d0, fwd);
+    if (z0 <= TAU_LIGHT_SHADOW_NEAR) { return true; }
+    const float texel_w = 2.0f * s * z0 / t;
+    const float3 d = d0 + ng * (1.5f * texel_w);
+    const float z = dot(d, fwd);
+    const float2 c = float2(dot(d, right), dot(d, up)) / (z * s);
+    if (any(abs(c) > 1.0f)) { return true; }
+    const uint tiles_x = globals.light_shadow_tiles_x;
+    const uint tile = light.shadow_tile + face;
+    const float2 base =
+        (float2(float(tile % tiles_x), float(tile / tiles_x)) + c * 0.5f + 0.5f) / float(tiles_x);
+    const float z_r = z - 0.5f * texel_w;
+    const float4 dd = getTexture(globals.light_shadow_atlas).GatherRed(getSampler(SAMPLER_LINEAR_CLAMP), base);
+    float lit = 0.0f;
+    for (uint k = 0; k < 4; ++k) { lit += light_linear_depth(dd[k], light.range) >= z_r ? 0.25f : 0.0f; }
+    vis = lit;
     return true;
 }

@@ -21,6 +21,19 @@ namespace tau::gpu
     };
     using float3 = vec3;
     using float4 = vec4;
+    struct int3
+    {
+        int32_t x = 0;
+        int32_t y = 0;
+        int32_t z = 0;
+    };
+    struct int4
+    {
+        int32_t x = 0;
+        int32_t y = 0;
+        int32_t z = 0;
+        int32_t w = 0;
+    };
     using float3x4 = mat3x4;
 
     struct alignas(16) float4x4
@@ -111,7 +124,9 @@ namespace tau::gpu
         uint light_shadow_tiles_x; // faces per atlas row
         float light_shadow_scale;  // a cube face covers tan in [-scale, scale]: 90 degrees + TAU_LIGHT_SHADOW_BORDER
         uint light_shadow_minmax;  // sampled id: (min, max) per TAU_LIGHT_SHADOW_MINMAX_CELL^2 texels; 0: no early-out
-        uint _pad_light_shadow[3];
+        uint _pad_light_shadow;
+
+        uint64_t gi; // GiData, 0: no GI this frame
     };
 
     struct OverlayItem
@@ -329,6 +344,63 @@ namespace tau::gpu
         // bounces leave light-backed decal emission out (their area lights carry it)
         uint decal_gi;
         uint _pad;
+    };
+
+    // a probe cascade (tau_probes.slang)
+    struct GiCascade
+    {
+        int3 origin; // the window's first probe, in probe coordinates
+        float spacing;
+        float4 rotation[3]; // rows: its last update's random rotation of the ray directions
+        uint rays;
+        uint update_interval; // frames between its updates
+        uint last_update;
+        uint _pad;
+    };
+
+    // what the GI's world passes keep on the GPU between frames
+    struct GiState
+    {
+        // the world data holds radiance x this: the main view's exposure when the data started (a load)
+        float world_exposure;
+        uint _pad[3];
+    };
+
+    // the GI's world side this frame (gi.h), by address in GlobalData.gi
+    struct GiData
+    {
+        GiCascade cascades[6]; // TAU_GI_CASCADES
+        int4 prev_origin[6];   // last frame's windows: probes outside them start over
+        uint64_t probe_state;  // uint per probe, cascade-major (TAU_GI_PROBE_*)
+        uint64_t hits;         // uint4 hit record per ray traced this frame
+        uint64_t cache;        // uint4 per entry, TAU_GI_CACHE_ENTRIES
+        uint64_t counters;     // TAU_GI_COUNTER_WORDS
+        uint64_t jobs;         // uint2 (entry, job word) per shading job
+        uint64_t job_bin;      // bin << 24 | index in the bin, per job
+        uint64_t job_order;    // jobs grouped by bin
+        uint64_t state;        // GiState
+        LightRefs lights;
+        DecalRefs decals;
+        float3 center; // the main view's position: cascades and cache cells around it
+        uint frame;    // frames since the GI started, + 1 in the cache's frame words
+        uint cache_budget;
+        uint shadowed_lights; // the shading's lights with a shadow test at most (the brightest)
+        uint flags;           // TAU_GI_RESET
+        uint rays;            // per probe this frame: the hit records' stride
+        uint trace_sets[2];   // TAU_GI_TRACE_SETS
+        uint trace_count;
+        uint class_bins; // a bit per class whose jobs go to its own kernel (the rest to the plain bin)
+        uint decal_gi;   // light-backed decal emission left out (their area lights carry it)
+        uint _pad[5];
+    };
+
+    // gi_cache.slang's debug views; storage ids
+    struct GiViewParams
+    {
+        uint color;
+        uint normal; // the G-buffer's, geometric in zw
+        uint depth;  // sampled id
+        uint view;   // TAU_DEBUG_VIEW_GI_*
     };
 
     // blas_input.slang's parameters: one part's level-0 meshlets expanded into a BLAS's u32 index input, in meshlet
@@ -716,7 +788,11 @@ namespace tau::gpu
     X(LightShadowDrawParams, 48)                                                                                       \
     X(LocalShadowViewParams, 24)                                                                                       \
     X(SkyParams, 40)                                                                                                   \
-    X(SkySH, 144)
+    X(SkySH, 144)                                                                                                      \
+    X(GiCascade, 80)                                                                                                   \
+    X(GiState, 16)                                                                                                     \
+    X(GiData, 800)                                                                                                     \
+    X(GiViewParams, 16)
 
 #ifdef __cplusplus
     #define TAU_GPU_SIZE_CHECK(T, n)                                                                                   \

@@ -76,6 +76,8 @@ namespace tau::renderer
         f32 sky_rotation = 0.0f; // radians about +Y
         // the sun cascades' reach before the preset's scale
         f32 shadow_distance = 150.0f;
+        // the GI's finest probe spacing before the preset's scale
+        f32 probe_spacing = 1.0f;
     };
 
     struct render_scene_t

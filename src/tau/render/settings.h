@@ -70,6 +70,35 @@ namespace tau::renderer
         bool operator==(const lighting_settings_t&) const = default;
     };
 
+    // the GI's level: off keeps no world data (readers fall back to the sky); reduced and full run the same world
+    // passes (the screen side differs from Part 8)
+    enum class gi_level_e : u8_t
+    {
+        OFF,
+        REDUCED,
+        FULL,
+    };
+
+    // the GI's world side (gi.h)
+    struct gi_settings_t
+    {
+        gi_level_e level = gi_level_e::FULL;
+        // multiplies the scene's probe spacing
+        f32 spacing_scale = 1.0f;
+        // per probe and update, 1..64
+        u32_t probe_rays = 32;
+        // the finest cascades updated, 1..6 (the others keep no data)
+        u32_t cascades = 6;
+        // cascade updates per frame, 1..2: cascade 0 every other update, the others in turn
+        u32_t cascades_per_frame = 1;
+        // radiance cache entries shaded per frame at most
+        u32_t cache_budget = 40000;
+        // lights per cache shade with a shadow test (the brightest), the rest scaled by their visibility
+        u32_t cache_shadowed_lights = 2;
+        // debug: the cascades, their schedule and the cache stay as they are
+        bool freeze = false;
+    };
+
     // the path tracer's estimator (path_trace.h)
     enum class path_trace_mode_e : u8_t
     {
@@ -116,6 +145,7 @@ namespace tau::renderer
         shadow_settings_t shadows;
         geometry_settings_t geometry;
         lighting_settings_t lighting;
+        gi_settings_t gi;
         path_trace_settings_t pt;
     };
 } // namespace tau::renderer

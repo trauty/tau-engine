@@ -46,7 +46,9 @@
     X(SUN_VISIBILITY, 26, "Sun visibility", "sun_visibility")                                                          \
     X(LOCAL_SHADOWS, 27, "Local shadow atlas", "local_shadows")                                                        \
     X(LUMINANCE, 28, "Luminance (EV100)", "luminance")                                                                 \
-    X(PATH_TRACED, 29, "Path traced", "pt")
+    X(PATH_TRACED, 29, "Path traced", "pt")                                                                            \
+    X(GI_CACHE_CELLS, 30, "GI cache cells", "gi_cache_cells")                                                          \
+    X(GI_CACHE_RADIANCE, 31, "GI cache radiance", "gi_cache_radiance")
 
 #define TAU_DEBUG_VIEW_RAY_DISTANCE 1u
 #define TAU_DEBUG_VIEW_RAY_NORMAL 2u
@@ -77,6 +79,8 @@
 #define TAU_DEBUG_VIEW_LOCAL_SHADOWS 27u
 #define TAU_DEBUG_VIEW_LUMINANCE 28u
 #define TAU_DEBUG_VIEW_PATH_TRACED 29u
+#define TAU_DEBUG_VIEW_GI_CACHE_CELLS 30u
+#define TAU_DEBUG_VIEW_GI_CACHE_RADIANCE 31u
 
 // meshlets (mesh_format.h): a triangle is named meshlet << TAU_MESHLET_TRIANGLE_BITS | triangle
 #define TAU_MESHLET_MAX_VERTICES 64u
@@ -172,6 +176,53 @@
 #define TAU_PT_MODE_INDIRECT 2u   // no emission or light at the first hit: the light that bounced at least once
 #define TAU_PT_MODE_IRRADIANCE 3u // INDIRECT on a white first hit, sky pixels black: E / pi there
 #define TAU_PT_MODE_DIRECT 4u     // FULL's first hit only (emission, sun, lights), the sky where the camera ray misses
+
+// the GI's world side (gi.h): TAU_GI_CASCADES cascades of TAU_GI_PROBE_DIM^3 probes at cell centres, cascade c's
+// spacing the base x 2^c, camera-centred and snapped; a probe with integer world coordinate w lives in slot w mod DIM
+// (toroidal: probes keep their data while the camera scrolls)
+#define TAU_GI_CASCADES 6u
+#define TAU_GI_PROBE_DIM 24
+#define TAU_GI_PROBES_PER_CASCADE 13824u
+#define TAU_GI_PROBE_MAX_RAYS 64u
+#define TAU_GI_PROBE_RAY_DIST 1000.0f
+#define TAU_GI_TRACE_GROUP 64u
+// probe sets traced per frame at most; hit records are this frame's only: (set index x probes + probe) x rays + ray
+#define TAU_GI_TRACE_SETS 2u
+// hit record (uint4): x instance | prim >> 24 << 24, y prim & 0xFFFFFF | flags << 24, z half2 barycentrics, w t (-1:
+// a miss)
+#define TAU_GI_HIT_FRONT_FACE 1u
+// GiData.probe_state per probe: updates since it was exposed (low 16 bits, 0: never traced), BURIED
+#define TAU_GI_PROBE_BURIED 0x80000000u
+// the world radiance cache: an open-addressing hash of uint4 {checksum, radiance RGB9E5 x the world exposure, frame
+// last touched, frame last shaded} (frames + 1, 0: never); a cell is BASE_CELL x 2^floor(log2(1 + distance to the
+// main view / LOD_DISTANCE)) metres, keyed by its level and the normal's octant
+#define TAU_GI_CACHE_ENTRIES 1048576u
+#define TAU_GI_CACHE_WINDOW 8u
+#define TAU_GI_CACHE_BASE_CELL 0.25f
+#define TAU_GI_CACHE_LOD_DISTANCE 8.0f
+// an entry is shaded again after REUSE frames, blending BLEND per REUSE frames in; untouched for EVICT frames: free
+#define TAU_GI_CACHE_REUSE 4u
+#define TAU_GI_CACHE_BLEND 0.1f
+#define TAU_GI_CACHE_EVICT 240u
+#define TAU_GI_CACHE_MAX_BUDGET 65536u
+#define TAU_GI_CACHE_GROUP 64u
+// a shading job: (entry, FIRST | age << AGE_SHIFT | probe << 6 | ray), probe this frame's traced index
+#define TAU_GI_JOB_FIRST 0x80000000u
+#define TAU_GI_JOB_AGE_SHIFT 23u
+#define TAU_GI_JOB_AGE_MAX 255u
+#define TAU_GI_JOB_PROBE_MASK 0x7FFFFFu
+// jobs are shaded per class: a bin per class of the list + the plain bin (classes without a kernel, classless rows)
+#define TAU_GI_PLAIN_BIN 16u // TAU_MATERIAL_CLASS_MAX
+#define TAU_GI_BINS 17u
+// GiData.counters: [0] jobs, [1..3] the bin scatter's dispatch, then per bin BIN_WORDS: [0..2] its shade's dispatch,
+// [3] its jobs, [4] its first index in the job order
+#define TAU_GI_BIN_FIRST 8u
+#define TAU_GI_BIN_WORDS 8u
+#define TAU_GI_COUNTER_WORDS 144u
+// GiData.flags
+#define TAU_GI_RESET 1u // the world data starts over this frame (a load): the world exposure is taken again
+// the shading's top-K: the brightest shadowed lights tested at most
+#define TAU_GI_SHADOW_TOPK 16u
 
 // the visibility buffer's clear value
 #define TAU_VIS_NONE 0xFFFFFFFFu

@@ -1,0 +1,178 @@
+// the radiance cache's shading (gi.h): the jobs the probe rays queued, binned by the hit's material class and shaded
+// once per class (each class's surface() through its own kernel); Lambert: emission + the sun + the local lights at
+// coarse visibility. The debug views read the cache at the G-buffer
+import tau_classes;
+import tau_decals;
+import tau_gbuffer;
+import tau_globals;
+import tau_lighting;
+import tau_probes;
+import tau_radiance_cache;
+import tau_rgb9e5;
+import tau_trace;
+
+#include "tau/rhi/shader_shared.h"
+
+uint* counters(GiData* gi) { return (uint*)gi.counters; }
+
+uint bin_word(uint bin) { return TAU_GI_BIN_FIRST + bin * TAU_GI_BIN_WORDS; }
+
+// the job count -> the bin scatter's dispatch; each bin's place in the job order and its shade's dispatch
+[shader("compute")]
+[numthreads(1, 1, 1)]
+void cs_gi_cache_args(uint3 tid: SV_DispatchThreadID)
+{
+    GiData* gi = gi_data();
+    uint* c = counters(gi);
+    const uint count = min(c[0], gi.cache_budget);
+    c[1] = (count + TAU_GI_CACHE_GROUP - 1u) / TAU_GI_CACHE_GROUP;
+    c[2] = 1u;
+    c[3] = 1u;
+    uint base = 0u;
+    for (uint bin = 0; bin < TAU_GI_BINS; ++bin)
+    {
+        const uint b = bin_word(bin);
+        const uint n = c[b + 3u];
+        c[b] = (n + TAU_GI_CACHE_GROUP - 1u) / TAU_GI_CACHE_GROUP;
+        c[b + 1u] = 1u;
+        c[b + 2u] = 1u;
+        c[b + 4u] = base;
+        base += n;
+    }
+}
+
+// job n -> its place in its bin
+[shader("compute")]
+[numthreads(TAU_GI_CACHE_GROUP, 1, 1)]
+void cs_gi_cache_bin(uint3 tid: SV_DispatchThreadID)
+{
+    GiData* gi = gi_data();
+    uint* c = counters(gi);
+    if (tid.x >= min(c[0], gi.cache_budget)) { return; }
+    const uint b = ((uint*)gi.job_bin)[tid.x];
+    ((uint*)gi.job_order)[c[bin_word(b >> 24) + 4u] + (b & 0xFFFFFFu)] = tid.x;
+}
+
+struct CacheJob
+{
+    uint slot;
+    bool first;
+    uint age;
+    TraceHit hit;
+    float3 dir;
+    // the hit's texture level: a rough ray cone, the cell is coarse anyway
+    float lod;
+};
+
+// this thread's job of `bin`; false: none, or its ray missed
+bool load_job(GiData* gi, uint bin, uint index, out CacheJob job)
+{
+    job = {};
+    uint* c = counters(gi);
+    const uint b = bin_word(bin);
+    if (index >= c[b + 3u]) { return false; }
+    const uint2 j = ((uint2*)gi.jobs)[((uint*)gi.job_order)[c[b + 4u] + index]];
+    job.slot = j.x;
+    job.first = (j.y & TAU_GI_JOB_FIRST) != 0u;
+    job.age = (j.y >> TAU_GI_JOB_AGE_SHIFT) & TAU_GI_JOB_AGE_MAX;
+    const uint probe = (j.y & TAU_GI_JOB_PROBE_MASK) >> 6;
+    const uint ray = j.y & 63u;
+    if (!unpack_hit(hit_records(gi)[probe * gi.rays + ray], job.hit)) { return false; }
+    job.dir = probe_ray_dir(gi.cascades[traced_cascade(gi, probe)], ray);
+    job.lod = clamp(log2(max(job.hit.t, 1e-3f) * 0.01f * 1024.0f), 0.0f, 10.0f);
+    return true;
+}
+
+void shade_job(GiData* gi, CacheJob job, SurfaceInput s, MaterialSample m)
+{
+    const Instance inst = getBufferAs<Instance>(globals.instances)[job.hit.instance];
+    if (gi.decals.count != 0u)
+    {
+        // light-backed decal emission reaches the GI through its area light
+        const uint ctx = gi.decal_gi != 0u ? TAU_DECAL_CONTEXT_GI : 0u;
+        apply_decals(gi.decals, globals.camera_pos.xyz, s, float3(0.0f), float3(0.0f), decal_receive(inst) | ctx,
+                     FixedLod(job.lod), m);
+    }
+    const float3 albedo = m.albedo * (1.0f - m.metallic);
+    float3 radiance = m.emission;
+    radiance += eval_sun_coarse(s.position, s.geo_normal, s.normal, albedo);
+    radiance += eval_local_lights_coarse<1>(gi.lights, s.position, s.geo_normal, s.normal, albedo, gi.shadowed_lights);
+    if (any(isnan(radiance)) || any(isinf(radiance))) { radiance = 0.0f; }
+    radiance *= ((GiState*)gi.state).world_exposure;
+
+    uint* entry = (uint*)gi.cache + job.slot * 4u;
+    const float3 prev = unpack_rgb9e5(entry[1]);
+    // the blend is per REUSE frames: an entry only the outer cascades touch is shaded less often and blends more per
+    // shade (the same time constant in frames)
+    float blend = 1.0f - pow(1.0f - TAU_GI_CACHE_BLEND, max(float(job.age) / float(TAU_GI_CACHE_REUSE), 1.0f));
+    // on a moving instance the cell is another surface point every frame: no history
+    if ((inst.flags & TAU_INSTANCE_MOVING) != 0u) { blend = 1.0f; }
+    entry[1] = pack_rgb9e5(job.first ? radiance : lerp(prev, radiance, blend));
+}
+
+// a class's jobs (bin pc.custom_data) through its surface()
+[shader("compute")]
+[numthreads(TAU_GI_CACHE_GROUP, 1, 1)]
+void cs_gi_cache_shade<C : IMaterialClass>(uint3 tid: SV_DispatchThreadID)
+{
+    GiData* gi = gi_data();
+    CacheJob job;
+    if (!load_job(gi, pc.custom_data, tid.x, job)) { return; }
+    const SurfaceInput s = hit_surface(job.hit, job.dir, false);
+    const MaterialSample m = load_material<C>(hit_row(job.hit.instance).data).surface(s, FixedLod(job.lod));
+    shade_job(gi, job, s, m);
+}
+
+// the plain bin: classless rows, classes without a kernel
+[shader("compute")]
+[numthreads(TAU_GI_CACHE_GROUP, 1, 1)]
+void cs_gi_cache_shade_plain(uint3 tid: SV_DispatchThreadID)
+{
+    GiData* gi = gi_data();
+    CacheJob job;
+    if (!load_job(gi, TAU_GI_PLAIN_BIN, tid.x, job)) { return; }
+    const SurfaceInput s = hit_surface(job.hit, job.dir, false);
+    const MaterialSample m = hit_material(job.hit.instance, s, FixedLod(job.lod));
+    shade_job(gi, job, s, m);
+}
+
+// the cache at the G-buffer: a colour per cell (raw), or its radiance pre-exposed (alpha 0 where it holds none, a dark
+// magenta checker)
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void cs_gi_cache_view(uint3 tid: SV_DispatchThreadID)
+{
+    const GiViewParams p = getBufferAs<GiViewParams>(pc.object_buffer)[0];
+    RWTexture2D<float4> color = getStorageImage(p.color);
+    uint2 size;
+    color.GetDimensions(size.x, size.y);
+    if (any(tid.xy >= size)) { return; }
+
+    GiData* gi = gi_data();
+    const float d = getTexture(p.depth).Load(int3(tid.xy, 0)).r;
+    if (d <= 0.0f || globals.gi == 0u)
+    {
+        color[tid.xy] = float4(0.0f, 0.0f, 0.0f, 1.0f);
+        return;
+    }
+    const float2 uv = (float2(tid.xy) + 0.5f) * globals.inv_render_size;
+    const float4 w = mul(globals.inv_view_proj_rel, float4(uv * 2.0f - 1.0f, d, 1.0f));
+    const float3 pos = globals.camera_pos.xyz + w.xyz / w.w;
+    const float3 ng = oct_decode(getStorageImage(p.normal)[tid.xy].zw);
+    if (p.view == TAU_DEBUG_VIEW_GI_CACHE_CELLS)
+    {
+        const uint h = cache_key(gi, pos, ng).checksum;
+        const float3 c = float3(float(h & 0xFFu), float((h >> 8) & 0xFFu), float((h >> 16) & 0xFFu)) / 255.0f;
+        color[tid.xy] = float4(srgb_to_linear(c), 1.0f);
+        return;
+    }
+    float3 radiance;
+    uint slot;
+    if (cache_lookup(gi, pos, ng, radiance, slot))
+    {
+        color[tid.xy] = float4(radiance / ((GiState*)gi.state).world_exposure * globals.exposure, 1.0f);
+        return;
+    }
+    const bool odd = (((tid.x >> 3) ^ (tid.y >> 3)) & 1u) != 0u;
+    color[tid.xy] = float4(odd ? float3(0.05f, 0.0f, 0.05f) : float3(0.013f, 0.0f, 0.013f), 0.0f);
+}
