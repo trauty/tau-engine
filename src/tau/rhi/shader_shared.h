@@ -48,7 +48,10 @@
     X(LUMINANCE, 28, "Luminance (EV100)", "luminance")                                                                 \
     X(PATH_TRACED, 29, "Path traced", "pt")                                                                            \
     X(GI_CACHE_CELLS, 30, "GI cache cells", "gi_cache_cells")                                                          \
-    X(GI_CACHE_RADIANCE, 31, "GI cache radiance", "gi_cache_radiance")
+    X(GI_CACHE_RADIANCE, 31, "GI cache radiance", "gi_cache_radiance")                                                 \
+    X(GI_IRRADIANCE, 32, "GI irradiance", "gi_irradiance")                                                             \
+    X(GI_PROBE_IRRADIANCE, 33, "GI probe irradiance", "gi_probe_irradiance")                                           \
+    X(GI_PROBE_VISIBILITY, 34, "GI probe visibility", "gi_probe_visibility")
 
 #define TAU_DEBUG_VIEW_RAY_DISTANCE 1u
 #define TAU_DEBUG_VIEW_RAY_NORMAL 2u
@@ -81,6 +84,9 @@
 #define TAU_DEBUG_VIEW_PATH_TRACED 29u
 #define TAU_DEBUG_VIEW_GI_CACHE_CELLS 30u
 #define TAU_DEBUG_VIEW_GI_CACHE_RADIANCE 31u
+#define TAU_DEBUG_VIEW_GI_IRRADIANCE 32u
+#define TAU_DEBUG_VIEW_GI_PROBE_IRRADIANCE 33u
+#define TAU_DEBUG_VIEW_GI_PROBE_VISIBILITY 34u
 
 // meshlets (mesh_format.h): a triangle is named meshlet << TAU_MESHLET_TRIANGLE_BITS | triangle
 #define TAU_MESHLET_MAX_VERTICES 64u
@@ -191,8 +197,33 @@
 // hit record (uint4): x instance | prim >> 24 << 24, y prim & 0xFFFFFF | flags << 24, z half2 barycentrics, w t (-1:
 // a miss)
 #define TAU_GI_HIT_FRONT_FACE 1u
-// GiData.probe_state per probe: updates since it was exposed (low 16 bits, 0: never traced), BURIED
+// GiData.probe_state per probe: updates since it was exposed (low 16 bits, 0: never traced), BURIED (more than a
+// quarter of its rays hit back faces: no rays and no weight until its cascade scrolls it out)
 #define TAU_GI_PROBE_BURIED 0x80000000u
+// the probes' atlas: a TILE^2 tile per probe, OCT^2 octahedral texels and a 1-texel border mirroring the edges
+// (seamless bilinear), ATLAS_PROBES_X tiles across, cascade c from tile row c x ROWS_PER_CASCADE; irradiance E / pi x
+// the world exposure (R32_UINT RGB9E5, sampled as E5B9G9R9), visibility RG16F mean distance and its square
+#define TAU_GI_PROBE_OCT 8u
+#define TAU_GI_PROBE_TILE 10u
+#define TAU_GI_ATLAS_PROBES_X 256u
+#define TAU_GI_ATLAS_ROWS_PER_CASCADE 54u
+#define TAU_GI_ATLAS_WIDTH 2560u
+#define TAU_GI_ATLAS_HEIGHT 3240u
+// visibility distances clamp to this many spacings
+#define TAU_GI_PROBE_VIS_MAX_SPACINGS 4.0f
+// per cascade-0 update (every other frame): cascades updated less often blend more per update
+#define TAU_GI_PROBE_HYSTERESIS 0.95f
+// lookups: offsets along the normal and towards the viewer (spacings), the blend into the next cascade (probes)
+#define TAU_GI_PROBE_NORMAL_BIAS 0.5f
+#define TAU_GI_PROBE_VIEW_BIAS 0.7f
+#define TAU_GI_PROBE_BLEND_BAND 2.0f
+// the probe overlay (gi_settings_t.overlay): probe dots, ray hits, misses (of every RAY_STRIDE-th probe, hashed)
+#define TAU_GI_OVERLAY_PROBES 1u
+#define TAU_GI_OVERLAY_HITS 2u
+#define TAU_GI_OVERLAY_MISSES 4u
+#define TAU_GI_OVERLAY_RAY_STRIDE 16u
+// gi::query's points x normals at most
+#define TAU_GI_QUERY_MAX 64u
 // the world radiance cache: an open-addressing hash of uint4 {checksum, radiance RGB9E5 x the world exposure, frame
 // last touched, frame last shaded} (frames + 1, 0: never); a cell is BASE_CELL x 2^floor(log2(1 + distance to the
 // main view / LOD_DISTANCE)) metres, keyed by its level and the normal's octant
@@ -220,7 +251,8 @@
 #define TAU_GI_BIN_WORDS 8u
 #define TAU_GI_COUNTER_WORDS 144u
 // GiData.flags
-#define TAU_GI_RESET 1u // the world data starts over this frame (a load): the world exposure is taken again
+#define TAU_GI_RESET 1u  // the world data starts over this frame (a load): the world exposure is taken again
+#define TAU_GI_BOUNCE 2u // the cache shading adds the probes' irradiance (last frame's): multi-bounce
 // the shading's top-K: the brightest shadowed lights tested at most
 #define TAU_GI_SHADOW_TOPK 16u
 

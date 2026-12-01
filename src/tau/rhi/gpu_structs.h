@@ -87,7 +87,7 @@ namespace tau::gpu
         // every lit target holds radiance x exposure; frame N shades with N-1's (previous: history rescale)
         float exposure;
         float prev_exposure;
-        // the sky ambient (diffuse and specular) until GI: the sky x ambient_scale
+        // the ambient (diffuse and specular) with the GI off: the sky x ambient_scale
         float ambient_scale;
         uint sun_flags;         // TAU_SUN_*
         float4 sky_radiance;    // nits: the constant sky, or the scale of the HDRI's normalised cube
@@ -391,7 +391,12 @@ namespace tau::gpu
         uint trace_count;
         uint class_bins; // a bit per class whose jobs go to its own kernel (the rest to the plain bin)
         uint decal_gi;   // light-backed decal emission left out (their area lights carry it)
-        uint _pad[5];
+        // the probe atlas (TAU_GI_ATLAS_*): bindless ids
+        uint irr_sampled;
+        uint irr_storage;
+        uint vis_sampled;
+        uint vis_storage;
+        uint cascade_count; // the cascades updated and read (the finest)
     };
 
     // gi_cache.slang's debug views; storage ids

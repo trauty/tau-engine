@@ -56,7 +56,7 @@ namespace tau::renderer
 
     struct lighting_settings_t
     {
-        // the sky ambient until GI (diffuse and specular): the sky x this
+        // the ambient with the GI off (diffuse and specular): the sky x this
         f32 ambient_scale = 0.3f;
         // debug: off drops the sun's light (the sky stays)
         bool sun = true;
@@ -95,8 +95,17 @@ namespace tau::renderer
         u32_t cache_budget = 40000;
         // lights per cache shade with a shadow test (the brightest), the rest scaled by their visibility
         u32_t cache_shadowed_lights = 2;
+        // debug: the cache shading adds the probes' irradiance (multi-bounce); off: direct light only
+        bool cache_bounce = true;
         // debug: the cascades, their schedule and the cache stay as they are
         bool freeze = false;
+        // debug overlay on the main view: the probes (dimmed until traced, grey when buried), and of every 16th probe
+        // of the set traced last the ray hits (green front face, red back face) and misses
+        bool overlay_probes = false;
+        bool overlay_hits = false;
+        bool overlay_misses = false;
+        // the probes' cascade shown, -1: all
+        i32 overlay_cascade = -1;
     };
 
     // the path tracer's estimator (path_trace.h)

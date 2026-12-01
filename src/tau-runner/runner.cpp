@@ -15,6 +15,7 @@
 #include "tau/render/frame.h"
 #include "tau/render/geometry.h"
 #include "tau/render/geometry_cull.h"
+#include "tau/render/gi.h"
 #include "tau/render/light_grid.h"
 #include "tau/render/light_shadows.h"
 #include "tau/render/path_trace.h"
@@ -29,6 +30,7 @@
 #include "tau/rhi/readback.h"
 #include "tau/rhi/renderdoc.h"
 #include "tau/rhi/renderer_constants.h"
+#include "tau/rhi/shader_shared.h"
 #include "tau/time.h"
 #include "tau/world.h"
 
@@ -73,7 +75,9 @@ namespace tau::runner
         VkFormat ldr_format = VK_FORMAT_UNDEFINED;
         renderer::readback_ticket_t rayhit_ticket = renderer::READBACK_NONE;
         renderer::readback_ticket_t instance_ticket = renderer::READBACK_NONE;
+        renderer::readback_ticket_t query_ticket = renderer::READBACK_NONE;
         bool hdr_written = false;
+        bool query_printed = false;
 
         struct walk_t
         {
@@ -182,6 +186,48 @@ namespace tau::runner
             ldr_ticket =
                 renderer::record_readback(rc.cmd, renderer::graph::image(*rc.graph, output),
                                           VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_ASPECT_COLOR_BIT, 4, rect);
+        }
+
+        struct query_pass_t
+        {
+            renderer::graph::buffer_h out;
+            u64_t size = 0;
+        };
+
+        void record_query(const renderer::graph::record_ctx_t& rc, const void* data)
+        {
+            const query_pass_t& q = *static_cast<const query_pass_t*>(data);
+            query_ticket = renderer::record_readback(rc.cmd, renderer::graph::buffer(*rc.graph, q.out), 0, q.size);
+        }
+
+        // after the GI's update
+        void build_query_pass(renderer::graph::graph_t& g, const renderer::frame::targets_t& t, ecs::registry_t&)
+        {
+            if (!capture_this_frame) { return; }
+            const query_pass_t q = {renderer::gi::query(g, t, opts.probe_query), opts.probe_query.size() * 6 * 16};
+            if (!q.out.valid()) { return; }
+            // the frame's image dumps beside it (recorded after it: the buffer grows before a first copy only)
+            const VkExtent2D e = renderer::frame::render_extent();
+            renderer::reserve_readback(u64_t(e.width) * e.height * 16 + q.size);
+            const renderer::graph::pass_h pass =
+                renderer::graph::add_pass(g, "RunnerProbeQuery", &record_query, q, renderer::graph::PASS_SIDE_EFFECT);
+            renderer::graph::use(g, pass, q.out, renderer::graph::access_e::TRANSFER_SRC);
+        }
+
+        // a line per point: the finest cascade holding it, the luminance per normal
+        void print_query(const std::vector<u8_t>& bytes)
+        {
+            constexpr const char* NAMES[6] = {"+x", "-x", "+y", "-y", "+z", "-z"};
+            const std::size_t count = std::min(bytes.size() / sizeof(vec4), opts.probe_query.size() * 6);
+            for (std::size_t i = 0; i < count; i++)
+            {
+                vec4 o;
+                std::memcpy(&o, &bytes[i * sizeof(vec4)], sizeof(vec4));
+                const vec3& p = opts.probe_query[i / 6];
+                if (i % 6 == 0) { std::printf("probe-query: (%.2f %.2f %.2f) cascade %.0f:", p.x, p.y, p.z, o.w); }
+                std::printf(" %s %.4f", NAMES[i % 6], 0.2126f * o.x + 0.7152f * o.y + 0.0722f * o.z);
+                if (i % 6 == 5) { std::printf("\n"); }
+            }
         }
 
         // after everything, the UI included
@@ -635,7 +681,7 @@ namespace tau::runner
 
             capture_this_frame = phase == phase_e::RUNNING &&
                                  (!opts.dump_hdr.empty() || !opts.dump_ldr.empty() || !opts.dump_rayhit.empty() ||
-                                  !opts.dump_gbuffer.empty()) &&
+                                  !opts.dump_gbuffer.empty() || !opts.probe_query.empty()) &&
                                  opts.frames > 0 && frame + 1 == opts.frames;
 
             if (phase == phase_e::RUNNING && opts.timings && seconds_since(run_start_ns) >= TIMING_WARMUP_SECONDS)
@@ -655,14 +701,14 @@ namespace tau::runner
                     capture_this_frame = false;
                     if ((!opts.dump_hdr.empty() && ticket == renderer::READBACK_NONE) ||
                         (!opts.dump_ldr.empty() && ldr_ticket == renderer::READBACK_NONE) ||
+                        (!opts.probe_query.empty() && query_ticket == renderer::READBACK_NONE) ||
                         (!opts.dump_rayhit.empty() && rayhit_ticket == renderer::READBACK_NONE) ||
                         (!opts.dump_gbuffer.empty() &&
                          std::any_of(std::begin(gbuffer_dumps), std::end(gbuffer_dumps),
                                      [](const gbuffer_dump_t& d) { return d.ticket == renderer::READBACK_NONE; })))
                     {
-                        TAU_LOG_ERROR(
-                            "RUNNER",
-                            "A readback was not recorded (no SceneColor / output / ray view / G-buffer this frame?)");
+                        TAU_LOG_ERROR("RUNNER", "A readback was not recorded (no SceneColor / output / ray view / "
+                                                "G-buffer / GI this frame?)");
                         ok = false;
                         finish();
                         return;
@@ -685,6 +731,12 @@ namespace tau::runner
                     if (!renderer::fetch_readback(ticket, texels)) { return; }
                     ok &= write_dump(texels, opts.dump_hdr + "_hdr.bin", 8, HDR_FORMAT_RGBA16F);
                     hdr_written = true;
+                }
+                if (!opts.probe_query.empty() && !query_printed)
+                {
+                    if (!renderer::fetch_readback(query_ticket, texels)) { return; }
+                    print_query(texels);
+                    query_printed = true;
                 }
                 if (!opts.dump_ldr.empty() && !ldr_written)
                 {
@@ -796,6 +848,16 @@ namespace tau::runner
                     out.has_view = good = true;
                 }
             }
+            else if (key == "--probe-query")
+            {
+                vec3 q;
+                const std::size_t a = value.find(',');
+                const std::size_t b = a == std::string_view::npos ? a : value.find(',', a + 1);
+                good = b != std::string_view::npos && out.probe_query.size() < TAU_GI_QUERY_MAX / 6 &&
+                       parse_number(value.substr(0, a), q.x) && parse_number(value.substr(a + 1, b - a - 1), q.y) &&
+                       parse_number(value.substr(b + 1), q.z);
+                if (good) { out.probe_query.push_back(q); }
+            }
             else if (key == "--timings") { out.timings = true; }
             else if (key == "--animate-lights") { out.stress.animate_lights = true; }
             else if (key == "--memory-table") { out.memory_table = true; }
@@ -831,10 +893,12 @@ namespace tau::runner
             }
         }
 
-        if ((!out.dump_hdr.empty() || !out.dump_ldr.empty() || !out.dump_rayhit.empty() || !out.dump_gbuffer.empty()) &&
+        if ((!out.dump_hdr.empty() || !out.dump_ldr.empty() || !out.dump_rayhit.empty() || !out.dump_gbuffer.empty() ||
+             !out.probe_query.empty()) &&
             out.frames == 0)
         {
-            TAU_LOG_ERROR("RUNNER", "--dump-hdr / --dump-ldr / --dump-rayhit / --dump-gbuffer need --frames");
+            TAU_LOG_ERROR("RUNNER",
+                          "--dump-hdr / --dump-ldr / --dump-rayhit / --dump-gbuffer / --probe-query need --frames");
             return false;
         }
         if (!out.dump_rayhit.empty() && !renderer::ray_view::is_ray_view(out.view))
@@ -886,6 +950,11 @@ namespace tau::runner
         {
             renderer::frame::register_producer("RunnerHdrDump"_h, renderer::FEATURE_ORDER_AFTER_POST - 1,
                                                &build_dump_pass);
+        }
+        if (!opts.probe_query.empty())
+        {
+            renderer::frame::register_producer("RunnerProbeQuery"_h, renderer::FEATURE_ORDER_AFTER_POST - 2,
+                                               &build_query_pass);
         }
         if (!opts.dump_ldr.empty())
         {

@@ -6,6 +6,7 @@
 #include "tau/render/settings.h"
 
 #include <string>
+#include <vector>
 
 namespace tau { struct world_t; }
 
@@ -38,6 +39,9 @@ namespace tau::runner
         std::string gbuffer_from;
         // > 0: every view's exposure multiplier (the reference diffs' 1 / k)
         f32 exposure_mult = 0.0f;
+        // --probe-query=x,y,z (repeatable, 10 at most): the GI's irradiance there for 6 normals after the last frame
+        // (--frames), luminance printed, pre-exposed (the HDR dump's units)
+        std::vector<vec3> probe_query;
         // the primary view's debug view (shaded, distance, normal, instance); none: the frame's default
         bool has_view = false;
         renderer::frame::debug_view_e view = renderer::frame::DEFAULT_DEBUG_VIEW;

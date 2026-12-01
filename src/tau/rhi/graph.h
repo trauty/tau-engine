@@ -44,9 +44,10 @@ namespace tau::renderer::graph
         VkClearValue clear = {};
         // beyond what this frame's accesses need: a persistent image read differently on later frames
         VkImageUsageFlags usage = 0;
-        // an 8-bit UNORM format written as sRGB-encoded bytes: the sampled id decodes them (the sRGB view), storage
-        // and attachments see the bytes
-        bool srgb_sampled = false;
+        // the sampled id reads the image through its format's alias view, storage and attachments see the stored
+        // format: an 8-bit UNORM format written as sRGB-encoded bytes (sRGB view), R32_UINT written as packed RGB9E5
+        // (E5B9G9R9 view, filterable)
+        bool sampled_alias = false;
     };
 
     struct buffer_desc_t

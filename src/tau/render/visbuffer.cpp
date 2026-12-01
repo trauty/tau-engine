@@ -266,7 +266,7 @@ namespace tau::renderer::visbuffer
             const auto image = [&](const char* name, VkFormat format, bool srgb = false)
             {
                 return graph::create_image(
-                    g, name, {.format = format, .width = extent.width, .height = extent.height, .srgb_sampled = srgb});
+                    g, name, {.format = format, .width = extent.width, .height = extent.height, .sampled_alias = srgb});
             };
             gb.albedo = image("GBufferAlbedo", VK_FORMAT_R8G8B8A8_UNORM, true);
             // last frame's beside it

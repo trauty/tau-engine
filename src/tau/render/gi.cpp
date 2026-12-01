@@ -1,5 +1,6 @@
 #include "gi.h"
 
+#include "tau/hash.h"
 #include "tau/profiling.h"
 #include "tau/render/classes.h"
 #include "tau/render/decals.h"
@@ -9,13 +10,16 @@
 #include "tau/render/materials.h"
 #include "tau/render/scene.h"
 #include "tau/render/settings.h"
+#include "tau/render/sky.h"
 #include "tau/render/sun_shadows.h"
 #include "tau/rhi/frame_upload.h"
 #include "tau/rhi/pipelines.h"
+#include "tau/rhi/renderer_constants.h"
 #include "tau/rhi/shader_shared.h"
 
 #include <algorithm>
 #include <cmath>
+#include <vector>
 
 namespace tau::renderer::gi
 {
@@ -23,9 +27,12 @@ namespace tau::renderer::gi
     {
         constexpr const char* PROBES_PATH = "engine://assets/shaders/gi_probes.slang";
         constexpr const char* CACHE_PATH = "engine://assets/shaders/gi_cache.slang";
+        constexpr const char* OVERLAY_PATH = "engine://assets/shaders/gi_overlay.slang";
         constexpr const char* PROBE_STATE_NAME = "GiProbeState";
         constexpr const char* CACHE_NAME = "GiCache";
         constexpr const char* STATE_NAME = "GiState";
+        constexpr const char* IRRADIANCE_NAME = "GiProbeIrradiance";
+        constexpr const char* VISIBILITY_NAME = "GiProbeVisibility";
         constexpr u32_t PROBES = TAU_GI_CASCADES * TAU_GI_PROBES_PER_CASCADE;
         constexpr i32 HALF_DIM = TAU_GI_PROBE_DIM / 2;
 
@@ -36,6 +43,10 @@ namespace tau::renderer::gi
         pipelines::pipeline_h g_bin;
         pipelines::pipeline_h g_shade_plain;
         pipelines::pipeline_h g_view;
+        pipelines::pipeline_h g_update;
+        pipelines::pipeline_h g_query;
+        pipelines::pipeline_h g_overlay_probes;
+        pipelines::pipeline_h g_overlay_rays;
         pipelines::class_pipelines_h g_shade;
 
         // the cascades around the main view and their update schedule
@@ -49,6 +60,8 @@ namespace tau::renderer::gi
             u32_t trace_sets[TAU_GI_TRACE_SETS] = {};
             u32_t trace_count = 0;
             u32_t rays = 1;
+            // the cascades updated and read
+            u32_t count = TAU_GI_CASCADES;
         };
 
         struct state_t
@@ -72,6 +85,7 @@ namespace tau::renderer::gi
             u32_t shadowed_lights = 0;
             u32_t class_bins = 0;
             u32_t decal_gi = 0;
+            bool bounce = true;
             // GiData's address once uploaded this frame
             u64_t address = 0;
         };
@@ -124,8 +138,9 @@ namespace tau::renderer::gi
             }
 
             c.trace_count = 0;
-            if (s.freeze) { return; }
             const u32_t count = std::clamp(s.cascades, 1u, TAU_GI_CASCADES);
+            c.count = count;
+            if (s.freeze) { return; }
             const u32_t per = std::clamp(s.cascades_per_frame, 1u, std::min(TAU_GI_TRACE_SETS, count));
             const bool weighted = count > 1;
             for (u32_t i = 0; i < TAU_GI_CASCADES; i++)
@@ -163,6 +178,8 @@ namespace tau::renderer::gi
             graph::buffer_h probe_state;
             graph::buffer_h cache;
             graph::buffer_h state;
+            graph::image_h irradiance;
+            graph::image_h visibility;
         };
 
         void record_clear(const graph::record_ctx_t& rc, const void* data)
@@ -171,6 +188,13 @@ namespace tau::renderer::gi
             for (const graph::buffer_h h : {p.probe_state, p.cache, p.state})
             {
                 vkCmdFillBuffer(rc.cmd, graph::buffer(*rc.graph, h), 0, VK_WHOLE_SIZE, 0);
+            }
+            const VkClearColorValue zero = {};
+            const VkImageSubresourceRange range = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+            for (const graph::image_h h : {p.irradiance, p.visibility})
+            {
+                vkCmdClearColorImage(rc.cmd, graph::image(*rc.graph, h), VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &zero, 1,
+                                     &range);
             }
         }
 
@@ -188,6 +212,7 @@ namespace tau::renderer::gi
             ARGS,
             BIN,
             SHADE,
+            UPDATE,
         };
 
         struct dispatch_pass_t
@@ -249,6 +274,15 @@ namespace tau::renderer::gi
                 }
                 break;
             }
+            case kind_e::UPDATE:
+                if (!pipelines::bind(rc.cmd, g_update, globals)) { return; }
+                // the sets are distinct cascades: disjoint probes and tiles
+                for (u32_t k = 0; k < p.trace_count; k++)
+                {
+                    pipelines::push(rc.cmd, {0, 0, k, 0});
+                    vkCmdDispatch(rc.cmd, TAU_GI_PROBES_PER_CASCADE, 1, 1);
+                }
+                break;
             }
         }
 
@@ -283,6 +317,71 @@ namespace tau::renderer::gi
             graph::use(g, pass, geometry::parts(g), graph::access_e::STORAGE_READ);
             graph::use(g, pass, materials::rows(g), graph::access_e::STORAGE_READ);
         }
+
+        struct query_pass_t
+        {
+            u64_t points = 0;
+            u32_t count = 0;
+            u32_t view_hash = 0;
+            graph::buffer_h out;
+        };
+
+        void record_query(const graph::record_ctx_t& rc, const void* data)
+        {
+            const query_pass_t& p = *static_cast<const query_pass_t*>(data);
+            if (!pipelines::bind(rc.cmd, g_query, frame::view_globals_offset(p.view_hash))) { return; }
+            pipelines::push(rc.cmd, {p.points, graph::address(*rc.graph, p.out), p.count, 0});
+            vkCmdDispatch(rc.cmd, (p.count + 63) / 64, 1, 1);
+        }
+
+        struct overlay_pass_t
+        {
+            u32_t view_hash = 0;
+            bool probes = false;
+            // the probes' cascade + 1, 0: all
+            u32_t cascade = 0;
+            // TAU_GI_OVERLAY_HITS / MISSES
+            u32_t rays = 0;
+            u32_t ray_count = 0;
+        };
+
+        void record_overlay(const graph::record_ctx_t& rc, const void* data)
+        {
+            const overlay_pass_t& p = *static_cast<const overlay_pass_t*>(data);
+            const u32_t globals = frame::view_globals_offset(p.view_hash);
+            if (p.probes && pipelines::bind(rc.cmd, g_overlay_probes, globals))
+            {
+                pipelines::push(rc.cmd, {0, 0, p.cascade, 0});
+                vkCmdDraw(rc.cmd, PROBES * 6, 1, 0, 0);
+            }
+            if (p.rays != 0 && pipelines::bind(rc.cmd, g_overlay_rays, globals))
+            {
+                pipelines::push(rc.cmd, {0, 0, p.rays, 0});
+                vkCmdDraw(rc.cmd, TAU_GI_PROBES_PER_CASCADE * p.ray_count * 6, 1, 0, 0);
+            }
+        }
+
+        // the probe overlay onto the main view's output, after post
+        void build_overlay(graph::graph_t& g, const frame::targets_t& t, ecs::registry_t&)
+        {
+            const gi_settings_t& s = settings::get().gi;
+            if (!g_frame.valid || !t.final_output.valid() || !t.scene_depth.valid()) { return; }
+            overlay_pass_t data = {
+                .view_hash = t.primary_view_hash,
+                .probes = s.overlay_probes,
+                .cascade = s.overlay_cascade < 0 ? 0u : static_cast<u32_t>(s.overlay_cascade) + 1u,
+                .rays = (s.overlay_hits ? TAU_GI_OVERLAY_HITS : 0u) | (s.overlay_misses ? TAU_GI_OVERLAY_MISSES : 0u),
+                .ray_count = g_state.c.rays,
+            };
+            // the hit records are this frame's
+            if (g_state.c.trace_count == 0) { data.rays = 0; }
+            if (!data.probes && data.rays == 0) { return; }
+            const graph::pass_h pass = graph::add_pass(g, "GiOverlay", &record_overlay, data);
+            graph::use(g, pass, t.final_output, graph::access_e::COLOR_READ_WRITE);
+            graph::use(g, pass, t.scene_depth, graph::access_e::DEPTH_READ);
+            graph::use(g, pass, t.gi.probe_state, graph::access_e::STORAGE_READ);
+            if (data.rays != 0) { graph::use(g, pass, t.gi.hits, graph::access_e::STORAGE_READ); }
+        }
     } // namespace
 
     void init()
@@ -295,6 +394,11 @@ namespace tau::renderer::gi
         g_shade = pipelines::find_classes(CACHE_PATH, "cs_gi_cache_shade");
         g_shade_plain = pipelines::find(CACHE_PATH, "cs_gi_cache_shade_plain");
         g_view = pipelines::find(CACHE_PATH, "cs_gi_cache_view");
+        g_update = pipelines::find(PROBES_PATH, "cs_gi_probe_update");
+        g_query = pipelines::find(PROBES_PATH, "cs_gi_probe_query");
+        g_overlay_probes = pipelines::find(OVERLAY_PATH, "fs_gi_overlay_probes");
+        g_overlay_rays = pipelines::find(OVERLAY_PATH, "fs_gi_overlay_rays");
+        frame::register_producer("GiOverlay"_h, FEATURE_ORDER_OVERLAY, &build_overlay);
     }
 
     void shutdown()
@@ -307,6 +411,10 @@ namespace tau::renderer::gi
         g_shade = {};
         g_shade_plain = {};
         g_view = {};
+        g_update = {};
+        g_query = {};
+        g_overlay_probes = {};
+        g_overlay_rays = {};
         g_state = {};
         g_frame = {};
         g_stats = {};
@@ -328,7 +436,8 @@ namespace tau::renderer::gi
         // another scene, a load, the GI back on, or its data freed meanwhile
         const bool reset = !g_state.active || scene != g_state.scene || scene->loads != g_state.loads ||
                            !graph::persistent_alive(g, PROBE_STATE_NAME) || !graph::persistent_alive(g, CACHE_NAME) ||
-                           !graph::persistent_alive(g, STATE_NAME);
+                           !graph::persistent_alive(g, STATE_NAME) || !graph::persistent_alive(g, IRRADIANCE_NAME) ||
+                           !graph::persistent_alive(g, VISIBILITY_NAME);
         g_state.active = true;
         g_state.scene = scene;
         g_state.loads = scene->loads;
@@ -343,6 +452,20 @@ namespace tau::renderer::gi
         b.probe_state = graph::persistent_buffer(g, PROBE_STATE_NAME, {PROBES * 4ull});
         b.cache = graph::persistent_buffer(g, CACHE_NAME, {TAU_GI_CACHE_ENTRIES * 16ull});
         b.state = graph::persistent_buffer(g, STATE_NAME, {sizeof(gpu::GiState)});
+        // read and written every frame, or only read (no update): one usage
+        const VkImageUsageFlags atlas_usage =
+            VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+        b.irradiance = graph::persistent_image(g, IRRADIANCE_NAME,
+                                               {.format = VK_FORMAT_R32_UINT,
+                                                .width = TAU_GI_ATLAS_WIDTH,
+                                                .height = TAU_GI_ATLAS_HEIGHT,
+                                                .usage = atlas_usage,
+                                                .sampled_alias = true});
+        b.visibility = graph::persistent_image(g, VISIBILITY_NAME,
+                                               {.format = VK_FORMAT_R16G16_SFLOAT,
+                                                .width = TAU_GI_ATLAS_WIDTH,
+                                                .height = TAU_GI_ATLAS_HEIGHT,
+                                                .usage = atlas_usage});
         const u32_t budget = std::clamp(s.cache_budget, 1u, TAU_GI_CACHE_MAX_BUDGET);
         const u64_t traced = std::max(c.trace_count, 1u) * u64_t(TAU_GI_PROBES_PER_CASCADE);
         b.hits = graph::create_buffer(g, "GiProbeHits", {traced * c.rays * 16});
@@ -359,14 +482,19 @@ namespace tau::renderer::gi
             .shadowed_lights = s.cache_shadowed_lights,
             .class_bins = class_bins(),
             .decal_gi = settings::get().lighting.decal_lights ? 1u : 0u,
+            .bounce = s.cache_bounce,
         };
 
         const u32_t view_hash = t.primary_view_hash;
         if (reset)
         {
-            const graph::pass_h pass =
-                graph::add_pass(g, "GiClear", &record_clear, clear_pass_t{b.probe_state, b.cache, b.state});
+            const graph::pass_h pass = graph::add_pass(
+                g, "GiClear", &record_clear, clear_pass_t{b.probe_state, b.cache, b.state, b.irradiance, b.visibility});
             for (const graph::buffer_h h : {b.probe_state, b.cache, b.state})
+            {
+                graph::use(g, pass, h, access_e::TRANSFER_DST);
+            }
+            for (const graph::image_h h : {b.irradiance, b.visibility})
             {
                 graph::use(g, pass, h, access_e::TRANSFER_DST);
             }
@@ -418,16 +546,32 @@ namespace tau::renderer::gi
             d.kind = kind_e::SHADE;
             const graph::pass_h shade = graph::add_pass(g, "GiCacheShade", &record_dispatch, d);
             graph::use(g, shade, b.counters, access_e::INDIRECT);
-            for (const graph::buffer_h h : {b.counters, b.jobs, b.job_order, b.hits, b.state})
+            for (const graph::buffer_h h : {b.counters, b.jobs, b.job_order, b.hits})
             {
                 graph::use(g, shade, h, access_e::STORAGE_READ);
             }
             graph::use(g, shade, b.cache, access_e::STORAGE_READ_WRITE);
+            // the bounce: last frame's probes (updated below), the sky outside them
+            use(g, shade, t);
+            sky::use(g, shade, t.sky);
             use_tables(g, shade, *scene);
             light_grid::use(g, shade, t.lights);
             sun_shadows::use(g, shade, t.sun);
             light_shadows::use(g, shade, t.local_shadows);
             if (t.decals.count > 0) { decals::use(g, shade, t.decals); }
+
+            d.kind = kind_e::UPDATE;
+            const graph::pass_h update = graph::add_pass(g, "GiProbeUpdate", &record_dispatch, d);
+            graph::use(g, update, b.probe_state, access_e::STORAGE_READ_WRITE);
+            for (const graph::buffer_h h : {b.hits, b.cache, b.state})
+            {
+                graph::use(g, update, h, access_e::STORAGE_READ);
+            }
+            for (const graph::image_h h : {b.irradiance, b.visibility})
+            {
+                graph::use(g, update, h, access_e::STORAGE_READ_WRITE);
+            }
+            use_tables(g, update, *scene);
             g_stats.traced_sets = c.trace_count;
         }
         g_state.frame++;
@@ -458,21 +602,73 @@ namespace tau::renderer::gi
             d.frame = g_state.frame - 1;
             d.cache_budget = g_frame.budget;
             d.shadowed_lights = g_frame.shadowed_lights;
-            d.flags = g_frame.reset ? TAU_GI_RESET : 0u;
+            d.flags = (g_frame.reset ? TAU_GI_RESET : 0u) | (g_frame.bounce ? TAU_GI_BOUNCE : 0u);
             d.rays = c.rays;
             std::copy_n(c.trace_sets, TAU_GI_TRACE_SETS, d.trace_sets);
             d.trace_count = c.trace_count;
             d.class_bins = g_frame.class_bins;
             d.decal_gi = g_frame.decal_gi;
+            d.irr_sampled = graph::sampled_id(g, b.irradiance);
+            d.irr_storage = graph::storage_id(g, b.irradiance);
+            d.vis_sampled = graph::sampled_id(g, b.visibility);
+            d.vis_storage = graph::storage_id(g, b.visibility);
+            d.cascade_count = c.count;
             g_frame.address = upload_frame_buffer(&d, sizeof(d)).address;
         }
         globals.gi = g_frame.address;
     }
 
-    bool is_view(frame::debug_view_e view)
-    { return view == frame::debug_view_e::GI_CACHE_CELLS || view == frame::debug_view_e::GI_CACHE_RADIANCE; }
+    void use(graph::graph_t& g, graph::pass_h pass, const frame::targets_t& t)
+    {
+        const frame::targets_t::gi_t& gi = t.gi;
+        if (!gi.irradiance.valid()) { return; }
+        graph::use(g, pass, gi.irradiance, graph::access_e::SAMPLED);
+        graph::use(g, pass, gi.visibility, graph::access_e::SAMPLED);
+        graph::use(g, pass, gi.probe_state, graph::access_e::STORAGE_READ);
+        graph::use(g, pass, gi.state, graph::access_e::STORAGE_READ);
+    }
 
-    bool is_raw_view(frame::debug_view_e view) { return view == frame::debug_view_e::GI_CACHE_CELLS; }
+    graph::buffer_h query(graph::graph_t& g, const frame::targets_t& t, std::span<const vec3> points)
+    {
+        if (!g_frame.valid || !t.gi.irradiance.valid() || points.empty()) { return {}; }
+        const u32_t count = static_cast<u32_t>(std::min<size_t>(points.size(), TAU_GI_QUERY_MAX / 6)) * 6;
+        constexpr vec3 NORMALS[6] = {
+            {1.0f,  0.0f,  0.0f },
+            {-1.0f, 0.0f,  0.0f },
+            {0.0f,  1.0f,  0.0f },
+            {0.0f,  -1.0f, 0.0f },
+            {0.0f,  0.0f,  1.0f },
+            {0.0f,  0.0f,  -1.0f}
+        };
+        std::vector<vec4> in;
+        in.reserve(count * 2);
+        for (u32_t i = 0; i < count; i++)
+        {
+            in.push_back(vec4(points[i / 6], 0.0f));
+            in.push_back(vec4(NORMALS[i % 6], 0.0f));
+        }
+        const query_pass_t data = {
+            .points = upload_frame_buffer(in.data(), in.size() * sizeof(vec4)).address,
+            .count = count,
+            .view_hash = t.primary_view_hash,
+            .out = graph::create_buffer(g, "GiQuery", {count * sizeof(vec4)}),
+        };
+        const graph::pass_h pass = graph::add_pass(g, "GiQuery", &record_query, data);
+        graph::use(g, pass, data.out, graph::access_e::STORAGE_WRITE);
+        use(g, pass, t);
+        sky::use(g, pass, t.sky);
+        return data.out;
+    }
+
+    bool is_view(frame::debug_view_e view)
+    {
+        using e = frame::debug_view_e;
+        return view == e::GI_CACHE_CELLS || view == e::GI_CACHE_RADIANCE || view == e::GI_IRRADIANCE ||
+               view == e::GI_PROBE_IRRADIANCE || view == e::GI_PROBE_VISIBILITY;
+    }
+
+    bool is_raw_view(frame::debug_view_e view)
+    { return view == frame::debug_view_e::GI_CACHE_CELLS || view == frame::debug_view_e::GI_PROBE_VISIBILITY; }
 
     void view(graph::graph_t& g, const frame::targets_t& t, u32_t view_hash, frame::debug_view_e view)
     {
@@ -485,7 +681,8 @@ namespace tau::renderer::gi
         if (t.gi.cache.valid())
         {
             graph::use(g, pass, t.gi.cache, graph::access_e::STORAGE_READ);
-            graph::use(g, pass, t.gi.state, graph::access_e::STORAGE_READ);
+            use(g, pass, t);
+            sky::use(g, pass, t.sky);
         }
     }
 

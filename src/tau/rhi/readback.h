@@ -14,6 +14,9 @@ namespace tau::renderer
     TAU_ENGINE_API readback_ticket_t record_readback(VkCommandBuffer cmd, VkImage image, VkImageLayout layout,
                                                      VkImageAspectFlags aspect, u32_t texel_size, VkRect2D rect);
 
+    // call inside a pass callback, the buffer handed over as a transfer source
+    TAU_ENGINE_API readback_ticket_t record_readback(VkCommandBuffer cmd, VkBuffer buffer, u64_t offset, u64_t size);
+
     // while building the frame, before any pass records: room for this many bytes of readbacks this frame (16-byte
     // aligned each); without it the frame's first readback sizes the buffer
     TAU_ENGINE_API void reserve_readback(u64_t bytes);

@@ -74,26 +74,61 @@ namespace tau::renderer
         create(slot, std::max(MIN_CAPACITY, bytes));
     }
 
-    readback_ticket_t record_readback(VkCommandBuffer cmd, VkImage image, VkImageLayout layout,
-                                      VkImageAspectFlags aspect, u32_t texel_size, VkRect2D rect)
+    namespace
     {
-        slot_t& slot = slots[ctx.cur_frame];
-
-        const u64_t size = u64_t(rect.extent.width) * rect.extent.height * texel_size;
-        const u64_t offset = (slot.used + 15) & ~u64_t(15);
-        if (size == 0) { return READBACK_NONE; }
-
-        if (offset + size > slot.capacity)
+        // room for size bytes in this frame's buffer, its offset; false: it does not fit
+        bool place(slot_t& slot, u64_t size, u64_t& offset)
         {
+            offset = (slot.used + 15) & ~u64_t(15);
+            if (size == 0) { return false; }
+            if (offset + size <= slot.capacity) { return true; }
             // grow before the frame's first copy only
             if (slot.used != 0)
             {
                 TAU_LOG_WARN("RENDERER", "Readback of {} bytes does not fit this frame", size);
-                return READBACK_NONE;
+                return false;
             }
             destroy(slot);
             create(slot, std::max(MIN_CAPACITY, size * 2));
+            offset = 0;
+            return true;
         }
+
+        // the copy's bytes made host visible, its ticket
+        readback_ticket_t finish(VkCommandBuffer cmd, slot_t& slot, u64_t offset, u64_t size)
+        {
+            // semaphore wait alone does not make transfer writes host visible
+            const VkBufferMemoryBarrier2 to_host = {
+                .sType = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER_2,
+                .srcStageMask = VK_PIPELINE_STAGE_2_COPY_BIT,
+                .srcAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT,
+                .dstStageMask = VK_PIPELINE_STAGE_2_HOST_BIT,
+                .dstAccessMask = VK_ACCESS_2_HOST_READ_BIT,
+                .buffer = slot.buffer,
+                .offset = offset,
+                .size = size,
+            };
+            const VkDependencyInfo dep = {
+                .sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO,
+                .bufferMemoryBarrierCount = 1,
+                .pBufferMemoryBarriers = &to_host,
+            };
+            vkCmdPipelineBarrier2(cmd, &dep);
+
+            const readback_ticket_t ticket = next_ticket++;
+            slot.pending.push_back({ticket, offset, size});
+            slot.used = offset + size;
+            return ticket;
+        }
+    } // namespace
+
+    readback_ticket_t record_readback(VkCommandBuffer cmd, VkImage image, VkImageLayout layout,
+                                      VkImageAspectFlags aspect, u32_t texel_size, VkRect2D rect)
+    {
+        slot_t& slot = slots[ctx.cur_frame];
+        const u64_t size = u64_t(rect.extent.width) * rect.extent.height * texel_size;
+        u64_t offset = 0;
+        if (!place(slot, size, offset)) { return READBACK_NONE; }
 
         // graph v2 passes hand it over as a transfer source already
         const bool transition = layout != VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
@@ -108,29 +143,17 @@ namespace tau::renderer
         vkCmdCopyImageToBuffer(cmd, image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, slot.buffer, 1, &region);
 
         if (transition) { transition_image(cmd, image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, layout, aspect); }
+        return finish(cmd, slot, offset, size);
+    }
 
-        // semaphore wait alone does not make transfer writes host visible
-        const VkBufferMemoryBarrier2 to_host = {
-            .sType = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER_2,
-            .srcStageMask = VK_PIPELINE_STAGE_2_COPY_BIT,
-            .srcAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT,
-            .dstStageMask = VK_PIPELINE_STAGE_2_HOST_BIT,
-            .dstAccessMask = VK_ACCESS_2_HOST_READ_BIT,
-            .buffer = slot.buffer,
-            .offset = offset,
-            .size = size,
-        };
-        const VkDependencyInfo dep = {
-            .sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO,
-            .bufferMemoryBarrierCount = 1,
-            .pBufferMemoryBarriers = &to_host,
-        };
-        vkCmdPipelineBarrier2(cmd, &dep);
-
-        const readback_ticket_t ticket = next_ticket++;
-        slot.pending.push_back({ticket, offset, size});
-        slot.used = offset + size;
-        return ticket;
+    readback_ticket_t record_readback(VkCommandBuffer cmd, VkBuffer buffer, u64_t offset, u64_t size)
+    {
+        slot_t& slot = slots[ctx.cur_frame];
+        u64_t to = 0;
+        if (!place(slot, size, to)) { return READBACK_NONE; }
+        const VkBufferCopy region = {.srcOffset = offset, .dstOffset = to, .size = size};
+        vkCmdCopyBuffer(cmd, buffer, slot.buffer, 1, &region);
+        return finish(cmd, slot, to, size);
     }
 
     bool fetch_readback(readback_ticket_t ticket, std::vector<u8_t>& out)

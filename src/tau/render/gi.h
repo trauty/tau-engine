@@ -6,21 +6,31 @@
 #include "tau/rhi/gpu_structs.h"
 #include "tau/rhi/graph.h"
 
+#include <span>
+
 namespace tau::renderer { struct render_scene_t; }
 
 // the GI's world side (gi_probes.slang, gi_cache.slang): probe cascades around the main view, whose rays feed the
-// world radiance cache (its entries shaded per material class, Lambert, coarse shadows). Renderer-owned, sized by the
-// settings, started over on a load; the world data holds radiance x the world exposure
+// world radiance cache (its entries shaded per material class, Lambert, coarse shadows, the probes' irradiance) and
+// update the probes' irradiance and visibility atlas. Renderer-owned, sized by the settings, started over on a load;
+// the world data holds radiance x the world exposure
 namespace tau::renderer::gi
 {
     void init();
     void shutdown();
 
-    // after the shadows, before the lighting: this frame's probe rays and cache shading around center (the main
-    // view's position) into t.gi; nothing with the GI off or without a scene
+    // after the shadows, before the lighting: this frame's probe rays, cache shading and probe update around center
+    // (the main view's position) into t.gi; nothing with the GI off or without a scene
     void build(graph::graph_t& g, frame::targets_t& t, const render_scene_t* scene, const vec3& center);
     // after compile: GlobalData.gi of every view
     void fill_globals(const graph::graph_t& g, const frame::targets_t& t, gpu::GlobalData& globals);
+    // a pass reading the irradiance (tau_irradiance.slang; its sky fallback: sky::use); nothing without GI this frame
+    void use(graph::graph_t& g, graph::pass_h pass, const frame::targets_t& t);
+
+    // the irradiance (E / pi, pre-exposed: the HDR dump's units) at each point for 6 normals (+x -x +y -y +z -z),
+    // the view vector the normal, after this frame's update: a float4 (irradiance, the finest cascade holding the
+    // point) each, at most TAU_GI_QUERY_MAX / 6 points; invalid without GI this frame
+    TAU_ENGINE_API graph::buffer_h query(graph::graph_t& g, const frame::targets_t& t, std::span<const vec3> points);
 
     bool is_view(frame::debug_view_e view);
     // a view written as display colours (no exposure, no tone mapping)

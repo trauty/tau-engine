@@ -261,7 +261,12 @@ namespace tau::reflection
             .field<&gi_t::cascades_per_frame>("Cascades per Frame")
             .field<&gi_t::cache_budget>("Cache Budget")
             .field<&gi_t::cache_shadowed_lights>("Cache Shadowed Lights")
-            .field<&gi_t::freeze>("Freeze");
+            .field<&gi_t::cache_bounce>("Cache Bounce")
+            .field<&gi_t::freeze>("Freeze")
+            .field<&gi_t::overlay_probes>("Overlay Probes")
+            .field<&gi_t::overlay_hits>("Overlay Hits")
+            .field<&gi_t::overlay_misses>("Overlay Misses")
+            .field<&gi_t::overlay_cascade>("Overlay Cascade");
 
         using path_trace_t = renderer::path_trace_settings_t;
         enumeration<renderer::path_trace_mode_e>(ctx, "Path Trace Mode");

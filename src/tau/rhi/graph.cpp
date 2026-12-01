@@ -351,17 +351,19 @@ namespace tau::renderer::graph
             return view;
         }
 
-        VkFormat srgb_of(VkFormat format)
+        // image_desc_t.sampled_alias's view format
+        VkFormat alias_of(VkFormat format)
         {
             switch (format)
             {
             case VK_FORMAT_R8G8B8A8_UNORM: return VK_FORMAT_R8G8B8A8_SRGB;
             case VK_FORMAT_B8G8R8A8_UNORM: return VK_FORMAT_B8G8R8A8_SRGB;
+            case VK_FORMAT_R32_UINT: return VK_FORMAT_E5B9G9R9_UFLOAT_PACK32;
             default: return VK_FORMAT_UNDEFINED;
             }
         }
 
-        // a mutable (srgb_sampled) image's create info with its two formats listed
+        // a mutable (sampled_alias) image's create info with its two formats listed
         struct format_list_t
         {
             VkFormat formats[2] = {};
@@ -372,7 +374,7 @@ namespace tau::renderer::graph
             {
                 if ((base.flags & VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT) == 0) { return; }
                 formats[0] = base.format;
-                formats[1] = srgb_of(base.format);
+                formats[1] = alias_of(base.format);
                 list.viewFormatCount = 2;
                 list.pViewFormats = formats;
                 info.pNext = &list;
@@ -380,7 +382,7 @@ namespace tau::renderer::graph
             format_list_t(const format_list_t&) = delete;
         };
 
-        // the bindless slots of a new image: sampled over every level (through an sRGB view when mutable), storage
+        // the bindless slots of a new image: sampled over every level (through the alias view when mutable), storage
         // per level when it has several
         void add_bindless(VkImage image, VkImageView view, const VkImageCreateInfo& info, const char* name,
                           bindless_h& sampled, bindless_h& storage, mip_views_t& mips)
@@ -394,15 +396,15 @@ namespace tau::renderer::graph
                     .pNext = &usage,
                     .image = image,
                     .viewType = info.arrayLayers > 1 ? VK_IMAGE_VIEW_TYPE_2D_ARRAY : VK_IMAGE_VIEW_TYPE_2D,
-                    .format = srgb_of(info.format),
+                    .format = alias_of(info.format),
                     .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, info.mipLevels, 0, info.arrayLayers},
                 };
-                VkImageView srgb_view = VK_NULL_HANDLE;
-                VK_CHECK(vkCreateImageView(ctx.device, &view_info, nullptr, &srgb_view));
-                device::name(srgb_view, VK_OBJECT_TYPE_IMAGE_VIEW, name);
+                VkImageView alias_view = VK_NULL_HANDLE;
+                VK_CHECK(vkCreateImageView(ctx.device, &view_info, nullptr, &alias_view));
+                device::name(alias_view, VK_OBJECT_TYPE_IMAGE_VIEW, name);
                 // retired / destroyed with the mip views
-                mips.views.push_back(srgb_view);
-                sampled = bindless::add_sampled(srgb_view);
+                mips.views.push_back(alias_view);
+                sampled = bindless::add_sampled(alias_view);
             }
             else if (info.usage & VK_IMAGE_USAGE_SAMPLED_BIT) { sampled = bindless::add_sampled(view); }
             if ((info.usage & VK_IMAGE_USAGE_STORAGE_BIT) == 0) { return; }
@@ -572,9 +574,9 @@ namespace tau::renderer::graph
         {
             return {
                 .sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
-                // the sRGB view is sampled only (extended usage: the sRGB format has no storage)
+                // the alias view is sampled only (extended usage: the alias format has no storage)
                 .flags =
-                    (img.desc.srgb_sampled && srgb_of(img.desc.format) != VK_FORMAT_UNDEFINED
+                    (img.desc.sampled_alias && alias_of(img.desc.format) != VK_FORMAT_UNDEFINED
                          ? VkImageCreateFlags(VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT | VK_IMAGE_CREATE_EXTENDED_USAGE_BIT)
                          : VkImageCreateFlags(0)) |
                     (img.desc.cube ? VkImageCreateFlags(VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT) : VkImageCreateFlags(0)),

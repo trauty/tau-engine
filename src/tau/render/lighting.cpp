@@ -3,6 +3,7 @@
 #include "tau/log.h"
 #include "tau/render/classes.h"
 #include "tau/render/geometry_cull.h"
+#include "tau/render/gi.h"
 #include "tau/render/light_grid.h"
 #include "tau/render/light_shadows.h"
 #include "tau/render/ltc_data.h"
@@ -242,6 +243,7 @@ namespace tau::renderer::lighting
             sun_shadows::use(g, pass, t.sun);
             light_shadows::use(g, pass, t.local_shadows);
             sky::use(g, pass, t.sky);
+            gi::use(g, pass, t);
             if (t.sun.vis.valid()) { graph::use(g, pass, t.sun.vis, graph::access_e::STORAGE_READ); }
             for (const graph::image_h h : {t.gbuffer.normal, t.gbuffer.material, t.gbuffer.emissive})
             {

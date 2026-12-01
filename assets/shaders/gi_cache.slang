@@ -1,10 +1,12 @@
 // the radiance cache's shading (gi.h): the jobs the probe rays queued, binned by the hit's material class and shaded
 // once per class (each class's surface() through its own kernel); Lambert: emission + the sun + the local lights at
-// coarse visibility. The debug views read the cache at the G-buffer
+// coarse visibility + the probes' irradiance (last frame's: multi-bounce). The debug views read the cache, the probes
+// and their atlas
 import tau_classes;
 import tau_decals;
 import tau_gbuffer;
 import tau_globals;
+import tau_irradiance;
 import tau_lighting;
 import tau_probes;
 import tau_radiance_cache;
@@ -97,8 +99,12 @@ void shade_job(GiData* gi, CacheJob job, SurfaceInput s, MaterialSample m)
     float3 radiance = m.emission;
     radiance += eval_sun_coarse(s.position, s.geo_normal, s.normal, albedo);
     radiance += eval_local_lights_coarse<1>(gi.lights, s.position, s.geo_normal, s.normal, albedo, gi.shadowed_lights);
+    radiance *= gi_world_exposure(gi);
+    if ((gi.flags & TAU_GI_BOUNCE) != 0u)
+    {
+        radiance += albedo * sample_irradiance(gi, s.position, s.normal, -job.dir);
+    }
     if (any(isnan(radiance)) || any(isinf(radiance))) { radiance = 0.0f; }
-    radiance *= ((GiState*)gi.state).world_exposure;
 
     uint* entry = (uint*)gi.cache + job.slot * 4u;
     const float3 prev = unpack_rgb9e5(entry[1]);
@@ -136,8 +142,26 @@ void cs_gi_cache_shade_plain(uint3 tid: SV_DispatchThreadID)
     shade_job(gi, job, s, m);
 }
 
+// the atlas fit to the screen width: irradiance pre exposed, or the mean distance over the visibility's range (raw)
+float4 atlas_view(GiData* gi, uint2 px, uint view)
+{
+    const float2 texel = float2(px) * (float(TAU_GI_ATLAS_WIDTH) / float(globals.render_size.x));
+    if (texel.y >= float(TAU_GI_ATLAS_HEIGHT)) { return float4(0.0f, 0.0f, 0.0f, 1.0f); }
+    const float2 uv = (texel + 0.5f) / float2(TAU_GI_ATLAS_WIDTH, TAU_GI_ATLAS_HEIGHT);
+    const SamplerState linear = getSampler(SAMPLER_LINEAR_CLAMP);
+    if (view == TAU_DEBUG_VIEW_GI_PROBE_IRRADIANCE)
+    {
+        const float3 e = getTexture(gi.irr_sampled).SampleLevel(linear, uv, 0.0f).rgb;
+        return float4(e / gi_world_exposure(gi) * globals.exposure, 1.0f);
+    }
+    const uint cascade = uint(texel.y) / (TAU_GI_ATLAS_ROWS_PER_CASCADE * TAU_GI_PROBE_TILE);
+    const float max_d = gi.cascades[cascade].spacing * TAU_GI_PROBE_VIS_MAX_SPACINGS;
+    const float d = getTexture(gi.vis_sampled).SampleLevel(linear, uv, 0.0f).r / max_d;
+    return float4(srgb_to_linear(float3(saturate(d))), 1.0f);
+}
+
 // the cache at the G-buffer: a colour per cell (raw), or its radiance pre-exposed (alpha 0 where it holds none, a dark
-// magenta checker)
+// magenta checker); the probes' irradiance at the G-buffer (pre-exposed); the atlas
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void cs_gi_cache_view(uint3 tid: SV_DispatchThreadID)
@@ -149,8 +173,18 @@ void cs_gi_cache_view(uint3 tid: SV_DispatchThreadID)
     if (any(tid.xy >= size)) { return; }
 
     GiData* gi = gi_data();
+    if (globals.gi == 0u)
+    {
+        color[tid.xy] = float4(0.0f, 0.0f, 0.0f, 1.0f);
+        return;
+    }
+    if (p.view == TAU_DEBUG_VIEW_GI_PROBE_IRRADIANCE || p.view == TAU_DEBUG_VIEW_GI_PROBE_VISIBILITY)
+    {
+        color[tid.xy] = atlas_view(gi, tid.xy, p.view);
+        return;
+    }
     const float d = getTexture(p.depth).Load(int3(tid.xy, 0)).r;
-    if (d <= 0.0f || globals.gi == 0u)
+    if (d <= 0.0f)
     {
         color[tid.xy] = float4(0.0f, 0.0f, 0.0f, 1.0f);
         return;
@@ -158,7 +192,14 @@ void cs_gi_cache_view(uint3 tid: SV_DispatchThreadID)
     const float2 uv = (float2(tid.xy) + 0.5f) * globals.inv_render_size;
     const float4 w = mul(globals.inv_view_proj_rel, float4(uv * 2.0f - 1.0f, d, 1.0f));
     const float3 pos = globals.camera_pos.xyz + w.xyz / w.w;
-    const float3 ng = oct_decode(getStorageImage(p.normal)[tid.xy].zw);
+    const float4 nrm = getStorageImage(p.normal)[tid.xy];
+    if (p.view == TAU_DEBUG_VIEW_GI_IRRADIANCE)
+    {
+        const float3 e = sample_irradiance(gi, pos, oct_decode(nrm.xy), normalize(-w.xyz / w.w));
+        color[tid.xy] = float4(e / gi_world_exposure(gi) * globals.exposure, 1.0f);
+        return;
+    }
+    const float3 ng = oct_decode(nrm.zw);
     if (p.view == TAU_DEBUG_VIEW_GI_CACHE_CELLS)
     {
         const uint h = cache_key(gi, pos, ng).checksum;
@@ -170,7 +211,7 @@ void cs_gi_cache_view(uint3 tid: SV_DispatchThreadID)
     uint slot;
     if (cache_lookup(gi, pos, ng, radiance, slot))
     {
-        color[tid.xy] = float4(radiance / ((GiState*)gi.state).world_exposure * globals.exposure, 1.0f);
+        color[tid.xy] = float4(radiance / gi_world_exposure(gi) * globals.exposure, 1.0f);
         return;
     }
     const bool odd = (((tid.x >> 3) ^ (tid.y >> 3)) & 1u) != 0u;

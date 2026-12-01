@@ -1,8 +1,10 @@
-// the lit HDR from the G-buffer: sun, point/spot/area lights, emission and the sky ambient until GI, pre-exposed.
+// the lit HDR from the G-buffer: sun, point/spot/area lights, emission and the ambient (the probes' irradiance, the
+// sky x ambient_scale without GI), pre-exposed.
 // cs_direct_shade<C> lights a shaded class's pixels (albedo alpha 0) with its shade() instead, over the resolve's tile
 // lists; the plain entries leave them alone (skip_shaded)
 import tau_globals;
 import tau_gbuffer;
+import tau_irradiance;
 import tau_lighting;
 import tau_sky;
 import tau_classes;
@@ -36,7 +38,7 @@ float contact_shadow(uint depth_id, float3 pos, float3 ng, float jitter)
 }
 
 // the engine's model: the sun (filtered visibility or the cascades / a ray, contact shadows), the local lights and the
-// sky ambient; raw radiance
+// ambient; raw radiance
 float3 standard_radiance<let AREA : int>(DirectLightParams p, uint2 px, float3 pos, float3 ng, float3 n, float3 v,
                                          float3 albedo, float roughness, float metallic)
 {
@@ -56,13 +58,22 @@ float3 standard_radiance<let AREA : int>(DirectLightParams p, uint2 px, float3 p
         radiance *= contact_shadow(p.depth, pos, ng, 0.0f);
     }
     radiance += eval_local_lights<AREA>(p.lights, pos, ng, n, v, albedo, roughness, metallic);
-    if (globals.ambient_scale > 0.0f)
+    // eval_brdf_cos's diffuse (1 - F) over the ambient: about 1 - F0
+    const float3 kd = albedo * (1.0f - metallic) * (1.0f - lerp(float3(0.04f), albedo, metallic));
+    const float3 spec_dir = specular_dominant_dir(n, v, roughness);
+    if (globals.gi != 0u)
     {
-        // eval_brdf_cos's diffuse (1 - F) over the sky: about 1 - F0
-        const float3 kd = albedo * (1.0f - metallic) * (1.0f - lerp(float3(0.04f), albedo, metallic));
+        // the specular's light: the probes read towards its dominant direction with the diffuse read's weights
+        GiData* gi = (GiData*)globals.gi;
+        float3 spec;
+        const float3 e = sample_irradiance_pair(gi, pos, n, spec_dir, v, spec);
+        const float inv = 1.0f / gi_world_exposure(gi);
+        radiance += (kd * e + spec * env_brdf(n, v, albedo, roughness, metallic)) * inv;
+    }
+    else if (globals.ambient_scale > 0.0f)
+    {
         radiance += kd * sky_irradiance_over_pi(n) * globals.ambient_scale;
-        radiance += sky_specular(specular_dominant_dir(n, v, roughness), roughness) * globals.ambient_scale *
-                    env_brdf(n, v, albedo, roughness, metallic);
+        radiance += sky_specular(spec_dir, roughness) * globals.ambient_scale * env_brdf(n, v, albedo, roughness, metallic);
     }
     return radiance;
 }
@@ -166,10 +177,19 @@ struct ScreenLight<let AREA : int> : ILightContext
         visit_local_lights<AREA>(p.lights, pos, ng, n, visitor);
     }
 
-    float3 diffuse_ambient(float3 dir) { return sky_irradiance_over_pi(dir) * globals.ambient_scale; }
+    float3 diffuse_ambient(float3 dir)
+    {
+        if (globals.gi == 0u) { return sky_irradiance_over_pi(dir) * globals.ambient_scale; }
+        GiData* gi = (GiData*)globals.gi;
+        return sample_irradiance_towards(gi, pos, n, dir, v) / gi_world_exposure(gi);
+    }
 
     float3 specular_ambient(float3 dir, float roughness)
-    { return sky_specular(dir, roughness) * globals.ambient_scale; }
+    {
+        if (globals.gi == 0u) { return sky_specular(dir, roughness) * globals.ambient_scale; }
+        GiData* gi = (GiData*)globals.gi;
+        return sample_irradiance_towards(gi, pos, n, dir, v) / gi_world_exposure(gi);
+    }
 
     float occlusion() { return 1.0f; }
 
