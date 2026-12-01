@@ -1121,6 +1121,25 @@ namespace tau::renderer::graph
         }
     }
 
+    void release_persistent(graph_t& g, const char* name, u32_t key)
+    {
+        const u32_t hash = key != 0 ? key : hash_name(name);
+        std::erase_if(g.cache->persistent_images,
+                      [&](persistent_image_t& p)
+                      {
+                          if (p.hash != hash) { return false; }
+                          if (p.image != VK_NULL_HANDLE) { retire(p); }
+                          return true;
+                      });
+        std::erase_if(g.cache->persistent_buffers,
+                      [&](persistent_buffer_t& p)
+                      {
+                          if (p.hash != hash) { return false; }
+                          if (p.buffer != VK_NULL_HANDLE) { retire(p); }
+                          return true;
+                      });
+    }
+
     buffer_h persistent_buffer(graph_t& g, const char* name, const buffer_desc_t& desc, u32_t key)
     {
         const buffer_h h = create_buffer(g, name, desc);

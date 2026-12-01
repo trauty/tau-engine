@@ -107,6 +107,7 @@ namespace tau::renderer
             u32_t material_count = 0;
             bool active = true;
             bool casts_shadow = true;
+            bool contributes_gi = true;
             // the mesh, or a part's material, was not loaded: tried again when something finished loading
             bool pending = true;
         };
@@ -196,6 +197,33 @@ namespace tau::renderer
             bool moved = false;
         };
         std::vector<caster_change_t> caster_changes;
+
+        // this frame's world boxes the GI's world data no longer matches (gi.h): what an instance shows to probe rays
+        // (came, went, re-materialed, another mesh, a material or mesh edited), decal and local light edits (old and
+        // new box), a mover once it settles (size: its own box's largest side, the GI skips small ones; 0 otherwise)
+        struct gi_change_t
+        {
+            vec3 lo;
+            vec3 hi;
+            f32 size = 0.0f;
+        };
+        std::vector<gi_change_t> gi_changes;
+        // per instance slot: what probe rays saw of it at the last derive (0: nothing); its mesh or a material was
+        // reloaded (the derive takes it as edited)
+        std::vector<u64_t> gi_keys;
+        std::vector<u8_t> gi_reloaded;
+        // per instance slot while it moves: its box at the start of the move's last window (a settle region spans
+        // that box and where it stopped)
+        struct move_anchor_t
+        {
+            vec3 lo;
+            vec3 hi;
+            u64_t frame = 0;
+            bool active = false;
+        };
+        std::vector<move_anchor_t> move_anchors;
+        // syncs since the scene was made
+        u64_t syncs = 0;
 
         // this frame's slots for the TLAS rows, reused
         std::vector<u32_t> derive_slots;

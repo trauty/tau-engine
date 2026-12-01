@@ -92,7 +92,12 @@ public void cache_insert_and_request(GiData* gi, float3 pos, float3 normal, uint
     *cache_word(gi, slot, 2u) = now;
 
     const uint shaded = *cache_word(gi, slot, 3u);
-    if (shaded != 0u && now - shaded <= TAU_GI_CACHE_REUSE) { return; }
+    // shaded lately, and no region holding it changed since
+    if (shaded != 0u && now - shaded <= TAU_GI_CACHE_REUSE &&
+        (gi.region_count == 0u || !region_changed_after(gi, pos, shaded)))
+    {
+        return;
+    }
     uint* counters = (uint*)gi.counters;
     // cheap early-out, the atomic below decides
     if (counters[0] >= gi.cache_budget) { return; }

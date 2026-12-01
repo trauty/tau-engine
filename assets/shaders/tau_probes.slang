@@ -10,6 +10,31 @@ static const float PI = 3.14159265358979f;
 
 public GiData* gi_data() { return (GiData*)globals.gi; }
 
+// the boost weight of the strongest change region holding pos (grown by margin), 0 outside them all
+public float region_weight(GiData* gi, float3 pos, float margin)
+{
+    float w = 0.0f;
+    for (uint i = 0; i < gi.region_count; ++i)
+    {
+        const float4 lo = gi.region_lo[i];
+        const float4 hi = gi.region_hi[i];
+        if (all(pos >= lo.xyz - margin) && all(pos <= hi.xyz + margin)) { w = max(w, lo.w); }
+    }
+    return w;
+}
+
+// a region holding pos changed after the cache frame `frame`: an entry shaded before that is due at once
+public bool region_changed_after(GiData* gi, float3 pos, uint frame)
+{
+    for (uint i = 0; i < gi.region_count; ++i)
+    {
+        const float4 lo = gi.region_lo[i];
+        const float4 hi = gi.region_hi[i];
+        if (all(pos >= lo.xyz) && all(pos <= hi.xyz) && asuint(hi.w) > frame) { return true; }
+    }
+    return false;
+}
+
 // floor division instead of %: % of a negative int behaved like an unsigned remainder on one driver (-5 % 24 = 11);
 // exact for |a| < 2^24
 public int3 positive_mod(int3 a, int m) { return a - m * int3(floor(float3(a) / float(m))); }

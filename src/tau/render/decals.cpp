@@ -247,6 +247,41 @@ namespace tau::renderer::decals
         }
         if (same) { return; }
 
+        // the GI: the decals that came, went or changed (matched by content: a shifted draw order is no change)
+        const auto key = [](const gpu::DecalRecord& record, const vec4& lo, const vec4& hi)
+        {
+            u64_t h = 14695981039346656037ull;
+            for (const auto& [data, size] : {
+                     std::pair<const void*, std::size_t>{&record, sizeof(record)},
+                     std::pair<const void*, std::size_t>{&lo,     sizeof(vec3)  },
+                     std::pair<const void*, std::size_t>{&hi,     sizeof(vec3)  }
+            })
+            {
+                const u8_t* bytes = static_cast<const u8_t*>(data);
+                for (std::size_t i = 0; i < size; i++) { h = (h ^ bytes[i]) * 1099511628211ull; }
+            }
+            return h;
+        };
+        std::unordered_set<u64_t> old_keys;
+        std::unordered_set<u64_t> new_keys;
+        for (u32_t i = 0; i < s.decal_count; i++)
+        {
+            old_keys.insert(key(s.decal_rows[i], s.decal_bounds[2 * i], s.decal_bounds[2 * i + 1]));
+        }
+        for (const entry_t& entry : g_entries)
+        {
+            const u64_t k = key(entry.record, entry.lo, entry.hi);
+            new_keys.insert(k);
+            if (!old_keys.contains(k)) { s.gi_changes.push_back({entry.lo.xyz(), entry.hi.xyz()}); }
+        }
+        for (u32_t i = 0; i < s.decal_count; i++)
+        {
+            if (!new_keys.contains(key(s.decal_rows[i], s.decal_bounds[2 * i], s.decal_bounds[2 * i + 1])))
+            {
+                s.gi_changes.push_back({s.decal_bounds[2 * i].xyz(), s.decal_bounds[2 * i + 1].xyz()});
+            }
+        }
+
         if (n > s.decal_reserved)
         {
             if (s.decal_first != table::NO_SLOT) { table::release(s.decals, s.decal_first, s.decal_reserved); }

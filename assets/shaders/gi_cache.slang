@@ -102,7 +102,7 @@ void shade_job(GiData* gi, CacheJob job, SurfaceInput s, MaterialSample m)
     radiance *= gi_world_exposure(gi);
     if ((gi.flags & TAU_GI_BOUNCE) != 0u)
     {
-        radiance += albedo * sample_irradiance(gi, s.position, s.normal, -job.dir);
+        radiance += albedo * sample_irradiance_bounce(gi, s.position, s.normal, -job.dir);
     }
     if (any(isnan(radiance)) || any(isinf(radiance))) { radiance = 0.0f; }
 
@@ -110,9 +110,11 @@ void shade_job(GiData* gi, CacheJob job, SurfaceInput s, MaterialSample m)
     const float3 prev = unpack_rgb9e5(entry[1]);
     // the blend is per REUSE frames: an entry only the outer cascades touch is shaded less often and blends more per
     // shade (the same time constant in frames)
-    float blend = 1.0f - pow(1.0f - TAU_GI_CACHE_BLEND, max(float(job.age) / float(TAU_GI_CACHE_REUSE), 1.0f));
+    float blend = 1.0f - pow(1.0f - gi.cache_blend, max(float(job.age) / float(TAU_GI_CACHE_REUSE), 1.0f));
     // on a moving instance the cell is another surface point every frame: no history
     if ((inst.flags & TAU_INSTANCE_MOVING) != 0u) { blend = 1.0f; }
+    // something changed here lately
+    if (gi.region_count > 0u) { blend = max(blend, region_weight(gi, s.position, 0.0f)); }
     entry[1] = pack_rgb9e5(job.first ? radiance : lerp(prev, radiance, blend));
 }
 

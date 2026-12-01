@@ -18,6 +18,7 @@
 #include "tau/rhi/shader_shared.h"
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <vector>
 
@@ -36,6 +37,11 @@ namespace tau::renderer::gi
         constexpr i32 HALF_DIM = TAU_GI_PROBE_DIM / 2;
         // the world exposure's EV at most (either sign)
         constexpr i32 WORLD_EV_LIMIT = 40;
+        // a boost starts the probes' hysteresis and the cache's blend here
+        constexpr f32 BOOST_HYSTERESIS = 0.5f;
+        constexpr f32 BOOST_BLEND = 1.0f;
+        // region boxes padded by this for the merge cost (flat boxes have no volume)
+        constexpr f32 REGION_PAD = TAU_GI_CACHE_BASE_CELL;
 
         pipelines::pipeline_h g_rescale_atlas;
         pipelines::pipeline_h g_rescale_cache;
@@ -66,6 +72,31 @@ namespace tau::renderer::gi
             u32_t count = TAU_GI_CASCADES;
         };
 
+        // the sun and sky as the world data last saw them: a change boosts it everywhere
+        struct light_key_t
+        {
+            vec3 sun_dir;
+            vec3 sun_color;
+            f32 sun_cos = 0.0f;
+            bool sun = false;
+            vec3 sky_radiance;
+            f32 sky_rotation = 0.0f;
+            u64_t sky_texture = 0;
+            u32_t sky_derives = 0;
+            bool local_lights = false;
+            bool decal_lights = false;
+
+            bool operator==(const light_key_t&) const = default;
+        };
+
+        // a box where something changed, and the cache frame of its last change
+        struct region_t
+        {
+            vec3 lo;
+            vec3 hi;
+            u32_t frame = 0;
+        };
+
         struct state_t
         {
             cascades_t c;
@@ -73,10 +104,18 @@ namespace tau::renderer::gi
             const render_scene_t* scene = nullptr;
             u32_t loads = 0;
             bool active = false;
+            // the world data ran before: a later start counts as a cut
+            bool ran = false;
             // frames the world passes ran
             u32_t frame = 0;
             // the world exposure is 2^world_ev
             i32 world_ev = 0;
+            // the boost's frames left; after a cut every cascade is updated as often meanwhile
+            u32_t boost = 0;
+            bool boost_cut = false;
+            light_key_t light;
+            region_t regions[TAU_GI_REGIONS];
+            u32_t region_count = 0;
         };
 
         // this frame's, for fill_globals
@@ -90,6 +129,8 @@ namespace tau::renderer::gi
             u32_t class_bins = 0;
             u32_t decal_gi = 0;
             bool bounce = true;
+            f32 hysteresis = TAU_GI_PROBE_HYSTERESIS;
+            f32 blend = TAU_GI_CACHE_BLEND;
             // GiData's address once uploaded this frame
             u64_t address = 0;
         };
@@ -121,10 +162,13 @@ namespace tau::renderer::gi
         }
 
         // snapped windows around center; the frame's sets to trace with a new rotation each: cascade 0 every other
-        // update, the others in turn
-        void update_cascades(cascades_t& c, const vec3& center, f32 base_spacing, const gi_settings_t& s, u32_t frame)
+        // update (weighted, else all in turn), the others in turn. True: every probe starts over (another spacing or
+        // cascade count)
+        bool update_cascades(cascades_t& c, const vec3& center, f32 base_spacing, const gi_settings_t& s, u32_t frame,
+                             bool weighted0)
         {
-            const bool spacing_changed = base_spacing != c.spacing;
+            const u32_t count = std::clamp(s.cascades, 1u, TAU_GI_CASCADES);
+            const bool spacing_changed = base_spacing != c.spacing || count != c.count;
             c.spacing = base_spacing;
             for (u32_t i = 0; i < TAU_GI_CASCADES; i++)
             {
@@ -142,11 +186,10 @@ namespace tau::renderer::gi
             }
 
             c.trace_count = 0;
-            const u32_t count = std::clamp(s.cascades, 1u, TAU_GI_CASCADES);
             c.count = count;
-            if (s.freeze) { return; }
+            if (s.freeze) { return spacing_changed; }
             const u32_t per = std::clamp(s.cascades_per_frame, 1u, std::min(TAU_GI_TRACE_SETS, count));
-            const bool weighted = count > 1;
+            const bool weighted = weighted0 && count > 1;
             for (u32_t i = 0; i < TAU_GI_CASCADES; i++)
             {
                 const u32_t steps = weighted ? (i == 0 ? 2u : 2u * (count - 1)) : count;
@@ -163,6 +206,90 @@ namespace tau::renderer::gi
                 gc.rays = c.rays;
                 gc.last_update = frame;
             }
+            return spacing_changed;
+        }
+
+        bool overlaps(const region_t& r, const vec3& lo, const vec3& hi)
+        {
+            return r.lo.x <= hi.x && lo.x <= r.hi.x && r.lo.y <= hi.y && lo.y <= r.hi.y && r.lo.z <= hi.z &&
+                   lo.z <= r.hi.z;
+        }
+
+        void join(region_t& r, const region_t& b)
+        {
+            for (int k = 0; k < 3; k++)
+            {
+                r.lo[k] = std::min(r.lo[k], b.lo[k]);
+                r.hi[k] = std::max(r.hi[k], b.hi[k]);
+            }
+            r.frame = std::max(r.frame, b.frame);
+        }
+
+        f32 padded_volume(const region_t& r)
+        {
+            const vec3 d = r.hi - r.lo;
+            return (d.x + REGION_PAD) * (d.y + REGION_PAD) * (d.z + REGION_PAD);
+        }
+
+        // joins one it overlaps, else a free slot, else the pair (of the live ones and it) whose union grows least
+        void add_region(state_t& st, const region_t& in)
+        {
+            for (u32_t i = 0; i < st.region_count; i++)
+            {
+                if (overlaps(st.regions[i], in.lo, in.hi))
+                {
+                    join(st.regions[i], in);
+                    return;
+                }
+            }
+            if (st.region_count < TAU_GI_REGIONS)
+            {
+                st.regions[st.region_count++] = in;
+                return;
+            }
+            region_t all[TAU_GI_REGIONS + 1];
+            std::copy_n(st.regions, TAU_GI_REGIONS, all);
+            all[TAU_GI_REGIONS] = in;
+            u32_t best_a = 0, best_b = 1;
+            f32 best = INFINITY;
+            for (u32_t a = 0; a <= TAU_GI_REGIONS; a++)
+            {
+                for (u32_t b = a + 1; b <= TAU_GI_REGIONS; b++)
+                {
+                    region_t u = all[a];
+                    join(u, all[b]);
+                    const f32 cost = padded_volume(u) - padded_volume(all[a]) - padded_volume(all[b]);
+                    if (cost < best)
+                    {
+                        best = cost;
+                        best_a = a;
+                        best_b = b;
+                    }
+                }
+            }
+            join(all[best_a], all[best_b]);
+            all[best_b] = all[TAU_GI_REGIONS];
+            std::copy_n(all, TAU_GI_REGIONS, st.regions);
+        }
+
+        light_key_t light_key(const render_scene_t& scene)
+        {
+            const lighting_settings_t& l = settings::get().lighting;
+            light_key_t k;
+            k.sun = scene.sun.valid && l.sun;
+            if (k.sun)
+            {
+                k.sun_dir = scene.sun.direction;
+                k.sun_color = scene.sun.color;
+                k.sun_cos = scene.sun.cos_radius;
+            }
+            k.sky_radiance = scene.environment.sky_radiance;
+            k.sky_rotation = scene.environment.sky_rotation;
+            k.sky_texture = scene.environment.sky_texture.handle.guid;
+            k.sky_derives = sky::stats().derives;
+            k.local_lights = l.local_lights;
+            k.decal_lights = l.decal_lights;
+            return k;
         }
 
         // a class with its own shade kernel gets its own bin
@@ -439,12 +566,22 @@ namespace tau::renderer::gi
         g_stats = {};
     }
 
-    void build(graph::graph_t& g, frame::targets_t& t, const render_scene_t* scene, const vec3& center, f32 exposure)
+    void build(graph::graph_t& g, frame::targets_t& t, const render_scene_t* scene, const vec3& center, f32 exposure,
+               bool cut)
     {
         g_frame = {};
         g_stats.active = false;
         g_stats.traced_sets = 0;
+        g_stats.regions = 0;
         const gi_settings_t& s = settings::get().gi;
+        if (s.level == gi_level_e::OFF)
+        {
+            // no world data kept
+            for (const char* name : {PROBE_STATE_NAME, CACHE_NAME, IRRADIANCE_NAME, VISIBILITY_NAME})
+            {
+                if (graph::persistent_alive(g, name)) { graph::release_persistent(g, name); }
+            }
+        }
         if (!scene || s.level == gi_level_e::OFF || scene::tlas_address(*scene) == 0)
         {
             g_state.active = false;
@@ -456,10 +593,17 @@ namespace tau::renderer::gi
         const bool reset = !g_state.active || scene != g_state.scene || scene->loads != g_state.loads ||
                            !graph::persistent_alive(g, PROBE_STATE_NAME) || !graph::persistent_alive(g, CACHE_NAME) ||
                            !graph::persistent_alive(g, IRRADIANCE_NAME) || !graph::persistent_alive(g, VISIBILITY_NAME);
+        // every start but the first fills the cascades at a cut's rate
+        const bool cut_now = cut || (reset && g_state.ran);
         g_state.active = true;
+        g_state.ran = true;
         g_state.scene = scene;
         g_state.loads = scene->loads;
-        if (reset) { g_stats.resets++; }
+        if (reset)
+        {
+            g_stats.resets++;
+            g_state.region_count = 0;
+        }
 
         // the world exposure: the view's nearest power of two at a start, stepped there once the view is past the
         // dead zone
@@ -483,7 +627,51 @@ namespace tau::renderer::gi
 
         cascades_t& c = g_state.c;
         const f32 spacing = std::max(scene->environment.probe_spacing * s.spacing_scale, 0.01f);
-        update_cascades(c, center, spacing, s, g_state.frame);
+        // the boost as it was: a cut's schedule starts the frame after it
+        const bool weighted0 = !(g_state.boost > 0 && g_state.boost_cut);
+        const bool restarted = update_cascades(c, center, spacing, s, g_state.frame, weighted0);
+
+        // the boost: probes and cache entries follow at once, easing back to their hysteresis
+        const light_key_t key = light_key(*scene);
+        const bool light_edit = key != g_state.light;
+        g_state.light = key;
+        if (reset || restarted || light_edit || cut_now)
+        {
+            g_state.boost = s.boost_frames;
+            g_state.boost_cut = cut_now;
+            if (s.boost_frames > 0) { g_stats.boosts++; }
+        }
+        f32 hysteresis = TAU_GI_PROBE_HYSTERESIS;
+        f32 blend = TAU_GI_CACHE_BLEND;
+        if (g_state.boost > 0)
+        {
+            const f32 bt = static_cast<f32>(g_state.boost) / static_cast<f32>(std::max(s.boost_frames, 1u));
+            hysteresis += (BOOST_HYSTERESIS - hysteresis) * bt;
+            blend += (BOOST_BLEND - blend) * bt;
+            g_state.boost--;
+        }
+        g_stats.boost = g_state.boost;
+
+        // the regions: expired ones go, this frame's changes join (a settled mover only when it is not smaller than
+        // the finest spacing); the cache frame this frame is frame + 1
+        const u32_t now = g_state.frame + 1;
+        const u32_t life = std::max(s.boost_frames, 1u);
+        u32_t kept = 0;
+        for (u32_t i = 0; i < g_state.region_count; i++)
+        {
+            if (now - g_state.regions[i].frame < life) { g_state.regions[kept++] = g_state.regions[i]; }
+        }
+        g_state.region_count = kept;
+        if (!reset && s.boost_frames > 0)
+        {
+            for (const render_scene_t::gi_change_t& change : scene->gi_changes)
+            {
+                if (change.size > 0.0f && change.size < spacing) { continue; }
+                add_region(g_state, {change.lo, change.hi, now});
+                g_stats.region_changes++;
+            }
+        }
+        g_stats.regions = g_state.region_count;
 
         using graph::access_e;
         frame::targets_t::gi_t& b = t.gi;
@@ -520,6 +708,8 @@ namespace tau::renderer::gi
             .class_bins = class_bins(),
             .decal_gi = settings::get().lighting.decal_lights ? 1u : 0u,
             .bounce = s.cache_bounce,
+            .hysteresis = hysteresis,
+            .blend = blend,
         };
 
         const u32_t view_hash = t.primary_view_hash;
@@ -652,6 +842,18 @@ namespace tau::renderer::gi
             d.vis_sampled = graph::sampled_id(g, b.visibility);
             d.vis_storage = graph::storage_id(g, b.visibility);
             d.cascade_count = c.count;
+            d.probe_hysteresis = g_frame.hysteresis;
+            d.cache_blend = g_frame.blend;
+            // the frame the passes ran in is g_state.frame - 1: its cache frame g_state.frame
+            const u32_t now = g_state.frame;
+            const f32 life = static_cast<f32>(std::max(settings::get().gi.boost_frames, 1u));
+            d.region_count = g_state.region_count;
+            for (u32_t i = 0; i < g_state.region_count; i++)
+            {
+                const region_t& r = g_state.regions[i];
+                d.region_lo[i] = vec4(r.lo, 1.0f - static_cast<f32>(now - r.frame) / life);
+                d.region_hi[i] = vec4(r.hi, std::bit_cast<f32>(r.frame));
+            }
             g_frame.address = upload_frame_buffer(&d, sizeof(d)).address;
         }
         globals.gi = g_frame.address;

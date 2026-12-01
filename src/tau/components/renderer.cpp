@@ -26,6 +26,7 @@ namespace tau::reflection
             .field<&mesh_renderer_t::mesh>("Mesh")
             .field<&mesh_renderer_t::materials>("Materials")
             .field<&mesh_renderer_t::active>("Active")
-            .field<&mesh_renderer_t::casts_shadow>("Casts Shadow");
+            .field<&mesh_renderer_t::casts_shadow>("Casts Shadow")
+            .field<&mesh_renderer_t::contributes_gi>("Contributes GI");
     }
 } // namespace tau::reflection

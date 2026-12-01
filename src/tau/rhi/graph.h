@@ -219,6 +219,9 @@ namespace tau::renderer::graph
     TAU_ENGINE_API bool persistent_alive(const graph_t& g, const char* name, u32_t key = 0);
     // not freed as unused although no pass declares it this frame (contents kept for a later one)
     TAU_ENGINE_API void keep_persistent(graph_t& g, const char* name, u32_t key = 0);
+    // freed now (retired after the frames in flight), not after the unused frames; a later declaration starts empty.
+    // Not in a frame that declares it; key as persistent_image's
+    TAU_ENGINE_API void release_persistent(graph_t& g, const char* name, u32_t key = 0);
     TAU_ENGINE_API buffer_h import_buffer(graph_t& g, const char* name, VkBuffer buffer, VkDeviceSize size,
                                           VkDeviceAddress address = 0);
 

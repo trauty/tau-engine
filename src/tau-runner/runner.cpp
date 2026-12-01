@@ -580,7 +580,8 @@ namespace tau::runner
             const renderer::gi::stats_t gs = renderer::gi::stats();
             if (gs.active)
             {
-                std::printf("gi: world exposure 2^%d, %u steps, %u resets\n", gs.world_ev, gs.world_steps, gs.resets);
+                std::printf("gi: world exposure 2^%d, %u steps, %u resets, %u boosts, %u region changes\n", gs.world_ev,
+                            gs.world_steps, gs.resets, gs.boosts, gs.region_changes);
             }
 
             const renderer::path_trace::stats_t pt = renderer::path_trace::stats();

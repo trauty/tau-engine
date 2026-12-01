@@ -641,7 +641,7 @@ namespace tau::renderer::frame
             if (drawn && primary) { sun_shadows::build(g, t, rs, *primary, debug_view, !h.valid); }
             light_shadows::build(g, t, rs, in.post_view_hash, debug_view);
             // around the main view: its cascades, cells and shadows
-            gi::build(g, t, rs, hv.position, ex.latest);
+            gi::build(g, t, rs, hv.position, ex.latest, h.cut);
             size_t i = 0;
             for (; i < g_producers.size() && g_producers[i].order < FEATURE_ORDER_LIGHTING; i++)
             {

@@ -17,6 +17,9 @@ namespace tau
 
         bool active = true;
         bool casts_shadow = true;
+        // off: the GI's probe rays pass through it (it neither bounces light nor blocks it there), it still receives
+        // the GI; for small or fast movers
+        bool contributes_gi = true;
     };
 
     TAU_ENGINE_API asset_t<material_t> slot_material(const mesh_renderer_t& renderer, const mesh_t* mesh,

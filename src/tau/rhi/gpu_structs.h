@@ -391,6 +391,15 @@ namespace tau::gpu
         uint vis_sampled;
         uint vis_storage;
         uint cascade_count; // the cascades updated and read (the finest)
+        // this frame's: a boost eases them from 0.5 and 1 back to TAU_GI_PROBE_HYSTERESIS and TAU_GI_CACHE_BLEND
+        float probe_hysteresis;
+        float cache_blend;
+        uint region_count;
+        uint _pad1;
+        // TAU_GI_REGIONS boxes: lo.w the weight (1 at the change, 0 after the boost frames), hi.w the cache frame of
+        // the change (asfloat)
+        float4 region_lo[8];
+        float4 region_hi[8];
     };
 
     // gi_cache.slang's debug views; storage ids
@@ -789,7 +798,7 @@ namespace tau::gpu
     X(SkyParams, 40)                                                                                                   \
     X(SkySH, 144)                                                                                                      \
     X(GiCascade, 80)                                                                                                   \
-    X(GiData, 800)                                                                                                     \
+    X(GiData, 1072)                                                                                                    \
     X(GiViewParams, 16)
 
 #ifdef __cplusplus

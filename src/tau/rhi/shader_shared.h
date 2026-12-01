@@ -211,7 +211,8 @@
 #define TAU_GI_ATLAS_HEIGHT 3240u
 // visibility distances clamp to this many spacings
 #define TAU_GI_PROBE_VIS_MAX_SPACINGS 4.0f
-// per cascade-0 update (every other frame): cascades updated less often blend more per update
+// per cascade-0 update (every other frame): cascades updated less often blend more per update; a boost eases
+// GiData's from 0.5 back to this
 #define TAU_GI_PROBE_HYSTERESIS 0.95f
 // lookups: offsets along the normal and towards the viewer (spacings), the blend into the next cascade (probes)
 #define TAU_GI_PROBE_NORMAL_BIAS 0.5f
@@ -231,12 +232,15 @@
 #define TAU_GI_CACHE_WINDOW 8u
 #define TAU_GI_CACHE_BASE_CELL 0.25f
 #define TAU_GI_CACHE_LOD_DISTANCE 8.0f
-// an entry is shaded again after REUSE frames, blending BLEND per REUSE frames in; untouched for EVICT frames: free
+// an entry is shaded again after REUSE frames, blending BLEND per REUSE frames in (a boost eases GiData's from 1
+// back to this); untouched for EVICT frames: free
 #define TAU_GI_CACHE_REUSE 4u
 #define TAU_GI_CACHE_BLEND 0.1f
 #define TAU_GI_CACHE_EVICT 240u
 #define TAU_GI_CACHE_MAX_BUDGET 65536u
 #define TAU_GI_CACHE_GROUP 64u
+// world boxes where something changed lately (gi.h): probes and cache entries in them follow faster
+#define TAU_GI_REGIONS 8u
 // a shading job: (entry, FIRST | age << AGE_SHIFT | probe << 6 | ray), probe this frame's traced index
 #define TAU_GI_JOB_FIRST 0x80000000u
 #define TAU_GI_JOB_AGE_SHIFT 23u
@@ -268,6 +272,7 @@
 #define TAU_RAY_MASK_OPAQUE 0x01u
 #define TAU_RAY_MASK_TRANSPARENT 0x02u
 #define TAU_RAY_MASK_SHADOW 0x04u // opaque or masked and casts shadows: what shadow rays test
+#define TAU_RAY_MASK_GI 0x08u     // opaque or masked and contributes to the GI: what probe rays test
 
 // GlobalData.sun_flags
 #define TAU_SUN_VALID 1u
@@ -346,6 +351,7 @@
 #define TAU_INSTANCE_DYNAMIC 8u  // moved while simulating, or skinned: takes dynamic decals only
 #define TAU_INSTANCE_HIDDEN 16u  // its mesh renderer is inactive
 #define TAU_INSTANCE_NO_SHADOW 32u
+#define TAU_INSTANCE_NO_GI 64u // probe rays pass through it (mesh_renderer_t.contributes_gi off)
 
 // SkinParams.flags
 #define TAU_SKIN_FIRST 1u // the copy holds nothing yet: the previous pose takes this one

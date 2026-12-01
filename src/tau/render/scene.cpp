@@ -16,6 +16,7 @@
 #include "tau/render/frame.h"
 #include "tau/render/geometry.h"
 #include "tau/render/materials.h"
+#include "tau/render/settings.h"
 #include "tau/rhi/context.h"
 #include "tau/rhi/gpu_structs.h"
 #include "tau/rhi/renderer_constants.h"
@@ -29,6 +30,7 @@
 #include <cmath>
 #include <cstring>
 #include <unordered_set>
+#include <utility>
 
 namespace tau::renderer::scene
 {
@@ -46,6 +48,29 @@ namespace tau::renderer::scene
         constexpr u32_t NO_INDEX = table::NO_SLOT;
 
         u32_t key_of(ecs::entity_t e) { return static_cast<u32_t>(entt::to_entity(e)); }
+
+        // lo / hi take in the box b_lo / b_hi
+        void grow(vec3& lo, vec3& hi, const vec3& b_lo, const vec3& b_hi)
+        {
+            for (int k = 0; k < 3; k++)
+            {
+                lo[k] = std::min(lo[k], b_lo[k]);
+                hi[k] = std::max(hi[k], b_hi[k]);
+            }
+        }
+
+        // what probe rays see of an instance's TLAS row (0: nothing); not the BLAS address (a compaction moves it)
+        u64_t gi_key(const gpu::Instance& inst, const VkAccelerationStructureInstanceKHR& row)
+        {
+            if ((row.mask & TAU_RAY_MASK_GI) == 0 || row.accelerationStructureReference == 0) { return 0; }
+            u64_t h = 0x9E3779B97F4A7C15ull;
+            for (const u64_t v : {u64_t(inst.part), u64_t(inst.material), u64_t(row.flags)})
+            {
+                h = (h ^ v) * 0xBF58476D1CE4E5B9ull;
+                h ^= h >> 31;
+            }
+            return h | 1u;
+        }
 
         u32_t find_index(const render_scene_t& s, ecs::entity_t e)
         {
@@ -309,6 +334,7 @@ namespace tau::renderer::scene
             hot.material_count = static_cast<u32_t>(mr.materials.size());
             hot.active = mr.active;
             hot.casts_shadow = mr.casts_shadow;
+            hot.contributes_gi = mr.contributes_gi;
 
             const mesh_t* mesh = assets::get(mr.mesh);
             if (!mesh)
@@ -345,6 +371,7 @@ namespace tau::renderer::scene
             if (r.dynamic) { flags |= TAU_INSTANCE_DYNAMIC; }
             if (!mr.active) { flags |= TAU_INSTANCE_HIDDEN; }
             if (!mr.casts_shadow) { flags |= TAU_INSTANCE_NO_SHADOW; }
+            if (!mr.contributes_gi) { flags |= TAU_INSTANCE_NO_GI; }
 
             const mat4 world = transform_system::world_matrix(reg, e);
             bool pending = false;
@@ -449,13 +476,33 @@ namespace tau::renderer::scene
             out.color = l.color * scale;
         }
 
+        // a light slot's reach as a GI change box; nothing for an inert record
+        void light_change(render_scene_t& s, u32_t slot)
+        {
+            gpu::Light row;
+            gpu::LightShape shape;
+            table::read(s.lights, 0, slot, &row);
+            table::read(s.lights, 1, slot, &shape);
+            if (row.range <= 0.0f) { return; }
+            const f32 r = row.range + length(shape.axis) + shape.half_height;
+            s.gi_changes.push_back({row.position - vec3(r, r, r), row.position + vec3(r, r, r)});
+        }
+
+        // a changed record: the GI's old and new reach
+        void write_light_rows(render_scene_t& s, u32_t slot, const gpu::Light& row, const gpu::LightShape& shape)
+        {
+            light_change(s, slot);
+            table::write(s.lights, 0, slot, &row);
+            table::write(s.lights, 1, slot, &shape);
+            light_change(s, slot);
+        }
+
         void write_light(render_scene_t& s, render_scene_t::light_state_t& st, const light_t& l, const mat4& world)
         {
             gpu::Light row;
             gpu::LightShape shape;
             light_rows(l, world, row, shape);
-            table::write(s.lights, 0, st.slot, &row);
-            table::write(s.lights, 1, st.slot, &shape);
+            write_light_rows(s, st.slot, row, shape);
             st.built_hash = light_hash(l, world);
         }
 
@@ -463,6 +510,7 @@ namespace tau::renderer::scene
         void release_light(render_scene_t& s, u32_t slot)
         {
             if (slot == table::NO_SLOT) { return; }
+            light_change(s, slot);
             gpu::Light row = {};
             row.shadow_tile = TAU_LIGHT_SHADOW_NONE;
             const gpu::LightShape shape = {};
@@ -509,6 +557,9 @@ namespace tau::renderer::scene
             s.decal_lights.clear();
             for (const u32_t slot : s.moving) { s.moving_left[slot] = 0; }
             s.moving.clear();
+            s.gi_keys.clear();
+            s.gi_reloaded.clear();
+            s.move_anchors.clear();
             s.links.clear();
             s.by_part.clear();
             s.by_material.clear();
@@ -595,7 +646,7 @@ namespace tau::renderer::scene
                 const mesh_renderer_t& mr = *component;
                 bool again = (hot.pending && any_ready) || mr.mesh.handle.guid != hot.mesh ||
                              mr.materials.size() != hot.material_count || mr.active != hot.active ||
-                             mr.casts_shadow != hot.casts_shadow ||
+                             mr.casts_shadow != hot.casts_shadow || mr.contributes_gi != hot.contributes_gi ||
                              (hot.material_count > 0 && hash_materials(mr.materials) != hot.materials);
                 if (!again && !reloaded.empty())
                 {
@@ -605,6 +656,19 @@ namespace tau::renderer::scene
                                         [&](asset_handle_t h) { return reloaded.contains(h.guid); });
                 }
                 if (again) { resolve(s, reg, e, s.renderers[i], hot, mr); }
+                // reloaded in place (same parts and rows): the GI sees it anew
+                if (!reloaded.empty())
+                {
+                    const render_scene_t::renderer_t& r = s.renderers[i];
+                    const bool reload = reloaded.contains(hot.mesh) ||
+                                        std::any_of(r.part_materials.begin(), r.part_materials.end(),
+                                                    [&](asset_handle_t h) { return reloaded.contains(h.guid); });
+                    if (reload && r.first != table::NO_SLOT)
+                    {
+                        if (s.gi_reloaded.size() < r.first + r.count) { s.gi_reloaded.resize(r.first + r.count, 0); }
+                        std::fill_n(s.gi_reloaded.begin() + r.first, r.count, u8_t(1));
+                    }
+                }
             }
 
             auto lock = table::lock(s.instances);
@@ -707,7 +771,8 @@ namespace tau::renderer::scene
             for (auto& [guid, o] : s.renderer_orphans) { reset(o.renderer); }
         }
 
-        // the frame after a move the previous matrix catches up; the flag goes after MOVING_FRAMES
+        // the frame after a move the previous matrix catches up; the flag goes after MOVING_FRAMES, and a mover that
+        // settles leaves the GI a box over its last stretch (the anchor) and where it stopped
         void age_moving(render_scene_t& s)
         {
             if (s.moving.empty()) { return; }
@@ -716,6 +781,20 @@ namespace tau::renderer::scene
             {
                 const u8_t left = --s.moving_left[slot];
                 auto* row = static_cast<gpu::Instance*>(table::row(s.instances, 0, slot));
+                render_scene_t::move_anchor_t* anchor = slot < s.move_anchors.size() ? &s.move_anchors[slot] : nullptr;
+                if (left == 0 && anchor && anchor->active)
+                {
+                    anchor->active = false;
+                    const auto& cull = *static_cast<const gpu::CullRecord*>(table::row(s.instances, 2, slot));
+                    if (cull.bucket != TAU_CULL_BUCKET_NONE && (row->flags & TAU_INSTANCE_REMOVED) == 0)
+                    {
+                        const vec3 size = cull.aabb_max - cull.aabb_min;
+                        render_scene_t::gi_change_t c = {cull.aabb_min, cull.aabb_max,
+                                                         std::max({size.x, size.y, size.z})};
+                        grow(c.lo, c.hi, anchor->lo, anchor->hi);
+                        s.gi_changes.push_back(c);
+                    }
+                }
                 if ((row->flags & TAU_INSTANCE_REMOVED) != 0) { continue; }
                 row->prev_world = row->world;
                 if (left == 0) { row->flags &= ~TAU_INSTANCE_MOVING; }
@@ -838,9 +917,10 @@ namespace tau::renderer::scene
             const u32_t domain = materials::flags_locked(inst.material) & TAU_MATERIAL_DOMAIN_MASK;
             out.instanceCustomIndex = slot;
             out.mask = domain == TAU_MATERIAL_DOMAIN_TRANSPARENT ? TAU_RAY_MASK_TRANSPARENT : TAU_RAY_MASK_OPAQUE;
-            if (out.mask == TAU_RAY_MASK_OPAQUE && (inst.flags & TAU_INSTANCE_NO_SHADOW) == 0)
+            if (out.mask == TAU_RAY_MASK_OPAQUE)
             {
-                out.mask |= TAU_RAY_MASK_SHADOW;
+                if ((inst.flags & TAU_INSTANCE_NO_SHADOW) == 0) { out.mask |= TAU_RAY_MASK_SHADOW; }
+                if ((inst.flags & TAU_INSTANCE_NO_GI) == 0) { out.mask |= TAU_RAY_MASK_GI; }
             }
             // masked: candidates for the tracer's alpha test
             out.flags = VK_GEOMETRY_INSTANCE_TRIANGLE_FACING_CULL_DISABLE_BIT_KHR |
@@ -923,11 +1003,17 @@ namespace tau::renderer::scene
             auto lock = table::lock(t);
             auto blas_lock = geometry::lock_blas();
             auto material_lock = materials::lock();
-            auto derive = [&](u32_t slot)
+            if (s.gi_keys.size() < t.slots) { s.gi_keys.resize(t.slots, 0); }
+            if (s.gi_reloaded.size() < t.slots) { s.gi_reloaded.resize(t.slots, 0); }
+            if (s.move_anchors.size() < t.slots) { s.move_anchors.resize(t.slots); }
+            const u64_t window = std::max(settings::get().gi.boost_frames, 1u);
+            // edited: its material row changed in place
+            auto derive = [&](u32_t slot, bool edited)
             {
                 const auto& inst = *static_cast<const gpu::Instance*>(table::row(t, 0, slot));
                 auto* const cull_at = static_cast<gpu::CullRecord*>(table::row(t, 2, slot));
                 const gpu::CullRecord cull = cull_record(inst);
+                const gpu::CullRecord old_cull = *cull_at;
                 const bool cull_changed = std::memcmp(cull_at, &cull, sizeof(cull)) != 0;
                 const bool box_changed = cull_changed && (std::memcmp(&cull_at->aabb_min, &cull.aabb_min, 12) != 0 ||
                                                           std::memcmp(&cull_at->aabb_max, &cull.aabb_max, 12) != 0);
@@ -947,6 +1033,32 @@ namespace tau::renderer::scene
                 const bool moved = box_changed || (inst.flags & REPOSED) == REPOSED ||
                                    std::memcmp(&prev.transform, &next.transform, sizeof(next.transform)) != 0;
                 if (moved || cull_changed || prev.mask != next.mask) { s.caster_changes.push_back({slot, moved}); }
+
+                // the GI: what probe rays see changed (moves leave a box once they settle, age_moving)
+                const u64_t key = cull.bucket != TAU_CULL_BUCKET_NONE ? gi_key(inst, next) : 0;
+                u64_t& seen = s.gi_keys[slot];
+                edited = edited || std::exchange(s.gi_reloaded[slot], u8_t(0)) != 0;
+                if (key != seen && seen != 0 && old_cull.bucket != TAU_CULL_BUCKET_NONE)
+                {
+                    s.gi_changes.push_back({old_cull.aabb_min, old_cull.aabb_max});
+                }
+                if (key != 0 && (key != seen || edited)) { s.gi_changes.push_back({cull.aabb_min, cull.aabb_max}); }
+                seen = key;
+                // a real move: traced before and now (a new or re-made instance carries MOVING too, a BLAS that came
+                // gives the row its transform)
+                const bool traced = prev.accelerationStructureReference != 0 &&
+                                    old_cull.bucket != TAU_CULL_BUCKET_NONE &&
+                                    next.accelerationStructureReference != 0 && cull.bucket != TAU_CULL_BUCKET_NONE;
+                const bool transformed = (inst.flags & REPOSED) == REPOSED ||
+                                         std::memcmp(&prev.transform, &next.transform, sizeof(next.transform)) != 0;
+                if (traced && transformed)
+                {
+                    render_scene_t::move_anchor_t& a = s.move_anchors[slot];
+                    if (!a.active || s.syncs - a.frame >= window)
+                    {
+                        a = {old_cull.aabb_min, old_cull.aabb_max, s.syncs, true};
+                    }
+                }
                 if (std::memcmp(&prev, &next, sizeof(next)) == 0) { return cull_changed; }
                 const bool same_structure =
                     prev.accelerationStructureReference == next.accelerationStructureReference &&
@@ -985,7 +1097,7 @@ namespace tau::renderer::scene
             {
                 for (u32_t slot = 0; slot < t.slots; slot++)
                 {
-                    if (derive(slot)) { table::mark_dirty(t, slot); }
+                    if (derive(slot, true)) { table::mark_dirty(t, slot); }
                 }
                 rebound();
                 return;
@@ -993,15 +1105,17 @@ namespace tau::renderer::scene
 
             // the table's own dirty list carries both columns to the GPU
             s.derive_slots.assign(t.dirty.begin(), t.dirty.end());
-            for (const u32_t slot : s.derive_slots) { derive(slot); }
+            for (const u32_t slot : s.derive_slots) { derive(slot, false); }
             for (std::size_t k = 0; k < s.derive_ids.size(); k++)
             {
                 const u32_t id = s.derive_ids[k];
-                const std::vector<std::vector<u32_t>>& lists = k < blas_ids ? s.by_part : s.by_material;
+                const bool blas = k < blas_ids;
+                const std::vector<std::vector<u32_t>>& lists = blas ? s.by_part : s.by_material;
                 if (id >= lists.size()) { continue; }
                 for (const u32_t slot : lists[id])
                 {
-                    if (derive(slot)) { table::mark_dirty(t, slot); }
+                    // a BLAS change is a build, compaction or rebuild: what came or went shows in the key
+                    if (derive(slot, !blas)) { table::mark_dirty(t, slot); }
                 }
             }
             rebound();
@@ -1014,6 +1128,8 @@ namespace tau::renderer::scene
         if (!world.render_scene) { world.render_scene = create(world); }
         render_scene_t& s = *world.render_scene;
         ecs::registry_t& reg = world.registry;
+        s.syncs++;
+        s.gi_changes.clear();
 
         const content_e content = std::exchange(world.pending_content, content_e::NONE);
         if (content == content_e::LOAD)
@@ -1154,8 +1270,7 @@ namespace tau::renderer::scene
             }
             if (h != l.built_hash)
             {
-                table::write(s.lights, 0, l.slot, &d.light);
-                table::write(s.lights, 1, l.slot, &d.shape);
+                write_light_rows(s, l.slot, d.light, d.shape);
                 l.built_hash = h;
             }
         }

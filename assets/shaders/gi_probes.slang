@@ -72,7 +72,7 @@ void cs_gi_probe_trace(uint3 tid: SV_DispatchThreadID)
     const float3 dir = probe_ray_dir(c, ray);
 
     TraceHit hit;
-    const bool any_hit = trace_closest(origin, dir, TAU_GI_PROBE_RAY_DIST, TAU_RAY_MASK_OPAQUE, hit);
+    const bool any_hit = trace_closest(origin, dir, TAU_GI_PROBE_RAY_DIST, TAU_RAY_MASK_GI, hit);
     const uint probe = k * TAU_GI_PROBES_PER_CASCADE + slot;
     hit_records(gi)[probe * rays + ray] = pack_hit(hit, any_hit);
     if (any_hit && hit.front_face)
@@ -96,6 +96,8 @@ groupshared float gs_valid[TAU_GI_PROBE_MAX_RAYS];
 groupshared float3 gs_irr[TEXELS];
 groupshared float2 gs_vis[TEXELS];
 groupshared uint gs_moving;
+// rays whose hit lies in a change region
+groupshared uint gs_changed;
 groupshared uint gs_back;
 
 // a perimeter texel of a tile -> the interior texel it mirrors
@@ -134,6 +136,7 @@ void cs_gi_probe_update(uint3 gid: SV_GroupID, uint3 gtid: SV_GroupThreadID, uin
     if (index == 0u)
     {
         gs_moving = 0u;
+        gs_changed = 0u;
         gs_back = 0u;
     }
     GroupMemoryBarrierWithGroupSync();
@@ -163,10 +166,12 @@ void cs_gi_probe_update(uint3 gid: SV_GroupID, uint3 gtid: SV_GroupThreadID, uin
             float3 n = hit_geo_normal(h);
             if (dot(n, dir) > 0.0f) { n = -n; }
             uint entry;
-            valid = cache_lookup(gi, origin + dir * h.t, n, radiance, entry) ? 1.0f : 0.0f;
+            const float3 hit_pos = origin + dir * h.t;
+            valid = cache_lookup(gi, hit_pos, n, radiance, entry) ? 1.0f : 0.0f;
             dist = h.t;
             const Instance inst = getBufferAs<Instance>(globals.instances)[h.instance];
             if ((inst.flags & TAU_INSTANCE_MOVING) != 0u) { InterlockedOr(gs_moving, 1u); }
+            if (gi.region_count > 0u && region_weight(gi, hit_pos, 0.0f) > 0.0f) { InterlockedAdd(gs_changed, 1u); }
         }
         gs_radiance[index] = radiance;
         gs_dir[index] = dir;
@@ -204,10 +209,14 @@ void cs_gi_probe_update(uint3 gid: SV_GroupID, uint3 gtid: SV_GroupThreadID, uin
     const uint history = max(state[g], 1u);
     // the hysteresis is per cascade-0 update: cascades updated less often blend more per update (the same time
     // constant in frames)
-    const float h_eff = pow(TAU_GI_PROBE_HYSTERESIS, max(float(c.update_interval), 1.0f) * 0.5f);
+    const float h_eff = pow(gi.probe_hysteresis, max(float(c.update_interval), 1.0f) * 0.5f);
     float alpha = max(1.0f - h_eff, 1.0f / float(history));
     // a moving object in view: follow it
     if (gs_moving != 0u) { alpha = max(alpha, 0.5f); }
+    // a change in view (a quarter of the rays: fully) or around the probe: follow it as much
+    float follow = saturate(4.0f * float(gs_changed) / float(max(rays, 1u)));
+    if (gi.region_count > 0u) { follow = max(follow, region_weight(gi, origin, c.spacing)); }
+    alpha = max(alpha, lerp(alpha, 0.5f, follow));
     const float3 old_irr = unpack_rgb9e5(irr_atlas[p]);
     const float2 old_vis = vis_atlas[p].rg;
     float3 new_irr = irr_w > 1e-4f ? lerp(old_irr, irr / irr_w, alpha) : old_irr;

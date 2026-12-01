@@ -97,6 +97,9 @@ namespace tau::renderer
         u32_t cache_shadowed_lights = 2;
         // debug: the cache shading adds the probes' irradiance (multi-bounce); off: direct light only
         bool cache_bounce = true;
+        // after a start or load, a cut of the main view, a sun or sky edit (and in a changed region for as long):
+        // probes and cache entries follow at once, easing back to their hysteresis over this many frames; 0: never
+        u32_t boost_frames = 32;
         // debug: the cascades, their schedule and the cache stay as they are
         bool freeze = false;
         // debug overlay on the main view: the probes (dimmed until traced, grey when buried), and of every 16th probe
