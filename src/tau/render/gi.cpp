@@ -470,6 +470,28 @@ namespace tau::renderer::gi
             }
         }
 
+        // a volume starting over: an update whose rays all miss the cache keeps the texel, so nothing of the slot's
+        // last life (another placement, world exposure, or recycled memory) may stay
+        struct volume_clear_pass_t
+        {
+            graph::buffer_h state;
+            graph::image_h irradiance;
+            graph::image_h visibility;
+        };
+
+        void record_volume_clear(const graph::record_ctx_t& rc, const void* data)
+        {
+            const volume_clear_pass_t& p = *static_cast<const volume_clear_pass_t*>(data);
+            vkCmdFillBuffer(rc.cmd, graph::buffer(*rc.graph, p.state), 0, VK_WHOLE_SIZE, 0);
+            const VkClearColorValue zero = {};
+            const VkImageSubresourceRange range = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+            for (const graph::image_h h : {p.irradiance, p.visibility})
+            {
+                vkCmdClearColorImage(rc.cmd, graph::image(*rc.graph, h), VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &zero, 1,
+                                     &range);
+            }
+        }
+
         void record_counters_clear(const graph::record_ctx_t& rc, const void* data)
         {
             const graph::buffer_h h = *static_cast<const graph::buffer_h*>(data);
@@ -979,8 +1001,13 @@ namespace tau::renderer::gi
             if (!v.clear) { continue; }
             v.clear = false;
             g_stats.volume_starts++;
-            graph::use(g, graph::add_pass(g, "GiVolumeClear", &record_counters_clear, f.state), f.state,
-                       access_e::TRANSFER_DST);
+            const graph::pass_h pass = graph::add_pass(g, "GiVolumeClear", &record_volume_clear,
+                                                       volume_clear_pass_t{f.state, f.irradiance, f.visibility});
+            graph::use(g, pass, f.state, access_e::TRANSFER_DST);
+            for (const graph::image_h h : {f.irradiance, f.visibility})
+            {
+                graph::use(g, pass, h, access_e::TRANSFER_DST);
+            }
         }
         dispatch_pass_t d = {.view_hash = view_hash,
                              .trace_count = c.trace_count,
