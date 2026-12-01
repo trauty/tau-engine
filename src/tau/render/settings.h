@@ -56,7 +56,7 @@ namespace tau::renderer
 
     struct lighting_settings_t
     {
-        // the diffuse ambient until GI: sky radiance x this
+        // the sky ambient until GI (diffuse and specular): the sky x this
         f32 ambient_scale = 0.3f;
         // debug: off drops the sun's light (the sky stays)
         bool sun = true;

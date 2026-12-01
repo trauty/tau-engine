@@ -338,9 +338,10 @@ namespace tau::renderer::graph
             const VkImageViewCreateInfo view_info = {
                 .sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
                 .image = image,
-                .viewType = info.imageType == VK_IMAGE_TYPE_3D ? VK_IMAGE_VIEW_TYPE_3D
-                            : info.arrayLayers > 1             ? VK_IMAGE_VIEW_TYPE_2D_ARRAY
-                                                               : VK_IMAGE_VIEW_TYPE_2D,
+                .viewType = info.imageType == VK_IMAGE_TYPE_3D                        ? VK_IMAGE_VIEW_TYPE_3D
+                            : (info.flags & VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT) != 0 ? VK_IMAGE_VIEW_TYPE_CUBE
+                            : info.arrayLayers > 1                                    ? VK_IMAGE_VIEW_TYPE_2D_ARRAY
+                                                                                      : VK_IMAGE_VIEW_TYPE_2D,
                 .format = info.format,
                 .subresourceRange = {aspect_of(info.format), 0, info.mipLevels, 0, info.arrayLayers},
             };
@@ -405,7 +406,7 @@ namespace tau::renderer::graph
             }
             else if (info.usage & VK_IMAGE_USAGE_SAMPLED_BIT) { sampled = bindless::add_sampled(view); }
             if ((info.usage & VK_IMAGE_USAGE_STORAGE_BIT) == 0) { return; }
-            if (info.mipLevels <= 1)
+            if (info.mipLevels <= 1 && (info.flags & VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT) == 0)
             {
                 storage = bindless::add_storage(view);
                 return;
@@ -573,9 +574,10 @@ namespace tau::renderer::graph
                 .sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
                 // the sRGB view is sampled only (extended usage: the sRGB format has no storage)
                 .flags =
-                    img.desc.srgb_sampled && srgb_of(img.desc.format) != VK_FORMAT_UNDEFINED
-                        ? VkImageCreateFlags(VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT | VK_IMAGE_CREATE_EXTENDED_USAGE_BIT)
-                        : VkImageCreateFlags(0),
+                    (img.desc.srgb_sampled && srgb_of(img.desc.format) != VK_FORMAT_UNDEFINED
+                         ? VkImageCreateFlags(VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT | VK_IMAGE_CREATE_EXTENDED_USAGE_BIT)
+                         : VkImageCreateFlags(0)) |
+                    (img.desc.cube ? VkImageCreateFlags(VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT) : VkImageCreateFlags(0)),
                 .imageType = img.desc.depth > 1 ? VK_IMAGE_TYPE_3D : VK_IMAGE_TYPE_2D,
                 .format = img.desc.format,
                 .extent = {img.desc.width, img.desc.height, img.desc.depth},
@@ -871,7 +873,13 @@ namespace tau::renderer::graph
         void realize_persistent(graph_t& g, graph_t::buffer_t& buf, sync_t& sync)
         {
             persistent_buffer_t* p = find_persistent_buffer(*g.cache, buf.persistent_hash);
-            if (p != nullptr && (p->size != buf.desc.size || p->usage != buf.usage)) { retire(*p); }
+            // the usage only grows: a frame with fewer accesses keeps the buffer (and what it holds), a new access
+            // recreates it once with every usage so far
+            if (p != nullptr && p->buffer != VK_NULL_HANDLE)
+            {
+                buf.usage |= p->usage;
+                if (p->size != buf.desc.size || p->usage != buf.usage) { retire(*p); }
+            }
             if (p == nullptr)
             {
                 g.cache->persistent_buffers.push_back({});
@@ -1261,8 +1269,9 @@ namespace tau::renderer::graph
             else
             {
                 graph_t::buffer_t& buf = g.buffers[u.resource];
-                buf.usage |=
-                    a.buffer_usage | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+                // transfers either way (fills, readbacks) never change a buffer's usage
+                buf.usage |= a.buffer_usage | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT |
+                             VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
                 if (buf.first == NONE) { buf.first = u.pass; }
                 buf.last = u.pass;
             }

@@ -1,0 +1,35 @@
+#pragma once
+
+#include "tau/defines.h"
+#include "tau/render/frame.h"
+#include "tau/rhi/gpu_structs.h"
+#include "tau/rhi/graph.h"
+
+namespace tau::renderer { struct render_scene_t; }
+
+// the environment's HDRI on the GPU: its GGX-prefiltered cube and L2 SH (sky.slang), renderer-owned by the texture's
+// guid and derived again only when the texture is new or reloaded; rotation and intensity apply at lookup
+// (tau_sky.slang)
+namespace tau::renderer::sky
+{
+    void init();
+    void shutdown();
+
+    // after the scene's build, before any lit pass: the HDRI's derived data into t.sky (invalid: the constant sky)
+    void build(graph::graph_t& g, frame::targets_t& t, const render_scene_t* rs);
+    // a pass that reads the sky through tau_sky.slang
+    void use(graph::graph_t& g, graph::pass_h pass, const frame::targets_t::sky_t& sky);
+    // a shaded view with nothing drawn: the sky into scene_color
+    void background(graph::graph_t& g, const frame::targets_t& t);
+    // after compile: the sky's ids in a view's globals (sky_radiance is the frame's)
+    void fill_globals(const graph::graph_t& g, const frame::targets_t& t, gpu::GlobalData& globals);
+
+    struct stats_t
+    {
+        // derived since start
+        u32_t derives = 0;
+        bool hdri = false;
+        u32_t source_size = 0;
+    };
+    TAU_ENGINE_API stats_t stats();
+} // namespace tau::renderer::sky

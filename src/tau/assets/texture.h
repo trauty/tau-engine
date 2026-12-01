@@ -6,6 +6,7 @@
 #include "tau/rhi/renderer_constants.h"
 #include "tau/rhi/vulkan.h"
 
+#include <array>
 #include <memory>
 #include <optional>
 #include <span>
@@ -23,10 +24,21 @@ namespace tau
         vec3 mean = {1.0f, 1.0f, 1.0f};
 
         VkImage image = VK_NULL_HANDLE;
+        // a cube: its +X face, as every 2D reader sees it
         VkImageView view = VK_NULL_HANDLE;
         VmaAllocation allocation = VK_NULL_HANDLE;
         u32_t bindless_id = renderer::BINDLESS_NULL_HANDLE;
         renderer::bindless_h bindless;
+
+        // an HDRI: six faces (+X, -X, +Y, -Y, +Z, -Z), sampled through cube_id
+        bool cube = false;
+        u32_t mips = 1;
+        VkImageView cube_view = VK_NULL_HANDLE;
+        renderer::bindless_h cube_bindless;
+        u32_t cube_id = renderer::BINDLESS_NULL_HANDLE;
+        // the other faces' 2D views (previews), [0] is view
+        std::array<VkImageView, 6> face_views = {};
+        std::array<renderer::bindless_h, 6> face_bindless = {};
     };
 
     template <>

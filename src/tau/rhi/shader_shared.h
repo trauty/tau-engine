@@ -233,6 +233,14 @@
 #define TAU_EXPOSURE_AUTO 1u     // adapt to the histogram, else the fixed value
 #define TAU_EXPOSURE_MEASURED 2u // the histogram ran this frame
 #define TAU_EXPOSURE_RESTART 4u  // the state holds nothing: start from start_ev100, snap to the target
+// the HDRI sky's prefiltered cube (sky.slang): face side, levels (roughness level / (mips - 1)), GGX samples (once per
+// HDRI: 32 with Krivanek's +1 level bias blurred a clipped sun by up to 29 %, 512 unbiased 1.3 %)
+#define TAU_SKY_SPECULAR_SIZE 128u
+#define TAU_SKY_SPECULAR_MIPS 6u
+#define TAU_SKY_SAMPLES 512u
+#define TAU_SKY_LOD_BIAS 0.0f
+// the largest face side the SH projects from
+#define TAU_SKY_SH_SIZE 32u
 // SunFitParams.flags
 #define TAU_SUN_FIT_RESET 1u           // the atlas and the fit state hold nothing: every cascade renders
 #define TAU_SUN_FIT_CASTERS_CHANGED 2u // a caster moved, came or went: no cascade is skipped as unchanged

@@ -34,7 +34,7 @@ namespace tau::assets
         reg<texture_t>({
             .display_name = "Texture",
             .cooked_extension = ".ktx2",
-            .source_extensions = {".png", ".jpg", ".jpeg", ".ktx2"},
+            .source_extensions = {".png", ".jpg", ".jpeg", ".ktx2", ".hdr"},
             .import_type = hash_string(type_name<texture_import_t>()),
             .async = true,
         });

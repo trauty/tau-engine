@@ -16,6 +16,8 @@ namespace tau
         COLOR,
         NORMAL,
         DATA,
+        // an equirect HDR image cooked into an RGBA16F cube, a sky
+        HDRI,
     };
 
     enum class texture_compression_e : u8_t
@@ -33,6 +35,8 @@ namespace tau
         u32_t max_size = 0;
         bool mips = true;
         texture_compression_e compression = texture_compression_e::UASTC;
+        // hdri: the brightest luminance as a multiple of the cooked mean (a sun cut out for a sun light), 0: off
+        f32 clip = 0.0f;
     };
 
     struct material_t;

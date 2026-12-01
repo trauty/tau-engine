@@ -74,6 +74,12 @@ namespace tau::import_settings
 
 namespace tau::reflection
 {
+    namespace
+    {
+        bool is_hdri(const texture_import_t& t) { return t.kind == texture_kind_e::HDRI; }
+        bool not_hdri(const texture_import_t& t) { return t.kind != texture_kind_e::HDRI; }
+    } // namespace
+
     void reflect_import_settings(ctx_t& ctx)
     {
         enumeration<texture_kind_e>(ctx, "Texture Kind");
@@ -82,9 +88,14 @@ namespace tau::reflection
         structure<texture_import_t>(ctx, "Texture Import")
             .field<&texture_import_t::kind>("Kind")
             .field<&texture_import_t::srgb>("sRGB")
+            .visible_if<&not_hdri>()
             .field<&texture_import_t::max_size>("Max Size")
             .field<&texture_import_t::mips>("Mips")
-            .field<&texture_import_t::compression>("Compression");
+            .visible_if<&not_hdri>()
+            .field<&texture_import_t::compression>("Compression")
+            .visible_if<&not_hdri>()
+            .field<&texture_import_t::clip>("Clip (x mean)")
+            .visible_if<&is_hdri>();
 
         structure<material_remap_t>(ctx, "Material Remap")
             .field<&material_remap_t::name>("Model Material")

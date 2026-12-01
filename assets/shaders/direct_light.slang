@@ -1,7 +1,8 @@
-// the lit HDR from the G-buffer: sun, point/spot/area lights, emission and the ambient fallback until GI, pre-exposed
+// the lit HDR from the G-buffer: sun, point/spot/area lights, emission and the sky ambient until GI, pre-exposed
 import tau_globals;
 import tau_gbuffer;
 import tau_lighting;
+import tau_sky;
 
 #include "tau/rhi/shader_shared.h"
 
@@ -39,7 +40,7 @@ void direct_light<let AREA : int>(uint3 tid)
     const float depth = getTexture(p.depth).Load(int3(tid.xy, 0)).r;
     if (depth <= 0.0f)
     {
-        out_hdr[tid.xy] = float4(globals.sky_radiance.rgb * globals.exposure, 1.0f);
+        out_hdr[tid.xy] = float4(sky_background(tid.xy) * globals.exposure, 1.0f);
         return;
     }
 
@@ -72,7 +73,12 @@ void direct_light<let AREA : int>(uint3 tid)
         radiance *= contact_shadow(p.depth, pos, ng, 0.0f);
     }
     radiance += eval_local_lights<AREA>(p.lights, pos, ng, n, v, albedo, mat.x, mat.y);
-    radiance += albedo * (1.0f - mat.y) * globals.sky_radiance.rgb * globals.ambient_scale;
+    if (globals.ambient_scale > 0.0f)
+    {
+        radiance += albedo * (1.0f - mat.y) * sky_irradiance_over_pi(n) * globals.ambient_scale;
+        radiance += sky_specular(specular_dominant_dir(n, v, mat.x), mat.x) * globals.ambient_scale *
+                    env_brdf(n, v, albedo, mat.x, mat.y);
+    }
     out_hdr[tid.xy] = float4(radiance * globals.exposure + emission, 1.0f);
 }
 

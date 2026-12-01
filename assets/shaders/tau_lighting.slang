@@ -38,6 +38,25 @@ public float3 eval_brdf_cos(float3 n, float3 v, float3 l, float3 albedo, float r
 // Lambert only, view independent
 public float3 eval_diffuse_cos(float3 n, float3 l, float3 albedo) { return albedo / PI * max(dot(n, l), 0.0f); }
 
+// the GGX lobe's dominant direction (Lagarde & de Rousiers 2014): towards the normal as the roughness grows
+public float3 specular_dominant_dir(float3 n, float3 v, float roughness)
+{
+    const float a = roughness * roughness;
+    return normalize(lerp(n, reflect(-v, n), (1.0f - a) * (sqrt(1.0f - a) + a)));
+}
+
+// the split sum's environment BRDF (Karis 2014, the analytic mobile fit): x the prefiltered light towards the lobe
+public float3 env_brdf(float3 n, float3 v, float3 albedo, float roughness, float metallic)
+{
+    const float4 c0 = float4(-1.0f, -0.0275f, -0.572f, 0.022f);
+    const float4 c1 = float4(1.0f, 0.0425f, 1.04f, -0.04f);
+    const float4 r = roughness * c0 + c1;
+    const float a004 = min(r.x * r.x, exp2(-9.28f * saturate(dot(n, v)))) * r.x + r.y;
+    const float2 ab = float2(-1.04f, 1.04f) * a004 + r.zw;
+    const float3 f0 = lerp(float3(0.04f), albedo, metallic);
+    return f0 * ab.x + ab.y;
+}
+
 // roughness < 0: Lambert only
 public float3 eval_any_brdf_cos(float3 n, float3 v, float3 l, float3 albedo, float roughness, float metallic)
 { return roughness < 0.0f ? eval_diffuse_cos(n, l, albedo) : eval_brdf_cos(n, v, l, albedo, roughness, metallic); }

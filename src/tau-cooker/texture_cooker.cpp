@@ -7,6 +7,8 @@
 #include "tau/rhi/vulkan.h"
 
 #include <algorithm>
+#include <array>
+#include <bit>
 #include <cctype>
 #include <cmath>
 #include <cstring>
@@ -42,6 +44,7 @@ namespace tau::cooker::texture
             {
                 return texture_kind_e::NORMAL;
             }
+            if (lower.ends_with(".hdr")) { return texture_kind_e::HDRI; }
             if (lower.find("_orm") != std::string::npos || lower.find("_mask") != std::string::npos ||
                 lower.find("_roughness") != std::string::npos || lower.find("_metallic") != std::string::npos)
             {
@@ -57,6 +60,7 @@ namespace tau::cooker::texture
             case texture_kind_e::COLOR: return "color";
             case texture_kind_e::NORMAL: return "normal";
             case texture_kind_e::DATA: return "data";
+            case texture_kind_e::HDRI: return "hdri";
             }
             return "color";
         }
@@ -171,6 +175,289 @@ namespace tau::cooker::texture
             ktxTexture_Destroy(ktxTexture(tex));
             return ok;
         }
+
+        // a cube texel's direction, (u, v) in [-1, 1] across the face; Vulkan's face order and orientation
+        vec3 face_dir(u32_t face, f32 u, f32 v)
+        {
+            switch (face)
+            {
+            case 0: return {1.0f, -v, -u};
+            case 1: return {-1.0f, -v, u};
+            case 2: return {u, 1.0f, v};
+            case 3: return {u, -1.0f, -v};
+            case 4: return {u, -v, 1.0f};
+            default: return {-u, -v, -1.0f};
+            }
+        }
+
+        struct equirect_t
+        {
+            i32 width = 0;
+            i32 height = 0;
+            std::vector<f32> rgb;
+
+            const f32* at(i32 x, i32 y) const { return &rgb[(static_cast<std::size_t>(y) * width + x) * 3]; }
+
+            // Blender's mapping on the engine's axes: the image centre faces +X, -Z a quarter to the left, row 0 is up
+            vec3 sample(const vec3& d) const
+            {
+                const f32 u = std::atan2(d.z, d.x) / (2.0f * PI) + 0.5f;
+                const f32 v = std::acos(std::clamp(d.y, -1.0f, 1.0f)) / PI;
+                const f32 fx = u * static_cast<f32>(width) - 0.5f;
+                const f32 fy = std::clamp(v * static_cast<f32>(height) - 0.5f, 0.0f, static_cast<f32>(height - 1));
+                const i32 x0 = static_cast<i32>(std::floor(fx));
+                const i32 y0 = static_cast<i32>(fy);
+                const f32 tx = fx - static_cast<f32>(x0);
+                const f32 ty = fy - static_cast<f32>(y0);
+                const i32 xa = ((x0 % width) + width) % width;
+                const i32 xb = (xa + 1) % width;
+                const i32 y1 = std::min(y0 + 1, height - 1);
+                vec3 c;
+                for (int k = 0; k < 3; k++)
+                {
+                    const f32 top = at(xa, y0)[k] + (at(xb, y0)[k] - at(xa, y0)[k]) * tx;
+                    const f32 bottom = at(xa, y1)[k] + (at(xb, y1)[k] - at(xa, y1)[k]) * tx;
+                    c[k] = top + (bottom - top) * ty;
+                }
+                return c;
+            }
+        };
+
+        f32 luminance(const f32* c) { return 0.2126f * c[0] + 0.7152f * c[1] + 0.0722f * c[2]; }
+
+        // the cosine-weighted mean luminance over the upper hemisphere (pi x it: the light on an upward surface),
+        // each luminance capped at `cap`
+        f64 upward_mean(const equirect_t& img, f32 cap)
+        {
+            f64 sum = 0.0;
+            f64 weight = 0.0;
+            for (i32 y = 0; y < img.height / 2; y++)
+            {
+                const f64 theta = (y + 0.5) / img.height * PI;
+                const f64 w = std::cos(theta) * std::sin(theta);
+                f64 row = 0.0;
+                for (i32 x = 0; x < img.width; x++) { row += std::min(luminance(img.at(x, y)), cap); }
+                sum += row * w;
+                weight += w * img.width;
+            }
+            return weight > 0.0 ? sum / weight : 0.0;
+        }
+
+        // the share of the upward light from texels brighter than `over`
+        f64 upward_share(const equirect_t& img, f32 over)
+        {
+            f64 above = 0.0;
+            f64 all = 0.0;
+            for (i32 y = 0; y < img.height / 2; y++)
+            {
+                const f64 theta = (y + 0.5) / img.height * PI;
+                const f64 w = std::cos(theta) * std::sin(theta);
+                for (i32 x = 0; x < img.width; x++)
+                {
+                    const f32 l = luminance(img.at(x, y));
+                    all += l * w;
+                    if (l > over) { above += l * w; }
+                }
+            }
+            return all > 0.0 ? above / all : 0.0;
+        }
+
+        using cube_level_t = std::array<std::vector<f32>, 6>; // RGBA per face
+
+        constexpr u32_t HDRI_SUBSAMPLES = 4;
+        constexpr f32 HALF_MAX = 65504.0f;
+
+        bool cook_hdri(std::span<const u8_t> bytes, const std::string& output_path, const texture_import_t& settings,
+                       const std::string& owner)
+        {
+            equirect_t img;
+            i32 channels = 0;
+            f32* pixels = stbi_loadf_from_memory(bytes.data(), static_cast<i32>(bytes.size()), &img.width, &img.height,
+                                                 &channels, STBI_rgb);
+            if (!pixels)
+            {
+                TAU_LOG_ERROR("TEXTURE_COOKER", "Failed to decode HDR image: {}", owner);
+                return false;
+            }
+            img.rgb.assign(pixels, pixels + static_cast<std::size_t>(img.width) * img.height * 3);
+            stbi_image_free(pixels);
+            for (f32& c : img.rgb) { c = std::isfinite(c) ? std::max(c, 0.0f) : 0.0f; }
+
+            // the clip is relative to the mean after it: iterated, the mean only falls
+            const f64 raw_mean = upward_mean(img, INFINITY);
+            f64 mean = raw_mean;
+            f32 cap = INFINITY;
+            if (settings.clip > 0.0f && mean > 0.0)
+            {
+                for (int i = 0; i < 32; i++)
+                {
+                    cap = static_cast<f32>(settings.clip * mean);
+                    const f64 next = upward_mean(img, cap);
+                    const bool done = std::abs(next - mean) <= 1e-5 * mean;
+                    mean = next;
+                    if (done) { break; }
+                }
+                cap = static_cast<f32>(settings.clip * mean);
+            }
+            const f64 clipped_share = std::isfinite(cap) ? upward_share(img, cap) : 0.0;
+            if (mean <= 0.0)
+            {
+                TAU_LOG_WARN("TEXTURE_COOKER", "{} is black above the horizon: not normalised", owner);
+                mean = 1.0;
+            }
+            const f32 scale = static_cast<f32>(1.0 / mean);
+            u64_t overflow = 0;
+            f32 peak = 0.0f;
+            for (std::size_t k = 0; k < img.rgb.size(); k += 3)
+            {
+                f32* c = &img.rgb[k];
+                const f32 l = luminance(c);
+                const f32 s = (l > cap ? cap / l : 1.0f) * scale;
+                for (int j = 0; j < 3; j++)
+                {
+                    c[j] *= s;
+                    if (c[j] > HALF_MAX)
+                    {
+                        c[j] = HALF_MAX;
+                        overflow++;
+                    }
+                }
+                peak = std::max(peak, luminance(c));
+            }
+
+            const u32_t natural = std::bit_floor(std::max(1u, static_cast<u32_t>(img.width) / 4));
+            const u32_t cap_size = settings.max_size > 0 ? std::bit_floor(settings.max_size) : natural;
+            const u32_t size = std::min(natural, cap_size);
+
+            // sampled at the source's density, box filtered down to the face size
+            cube_level_t level;
+            {
+                std::vector<std::thread> workers;
+                for (u32_t face = 0; face < 6; face++)
+                {
+                    workers.emplace_back(
+                        [&, face]
+                        {
+                            std::vector<f32>& out = level[face];
+                            out.assign(static_cast<std::size_t>(natural) * natural * 4, 1.0f);
+                            const f32 inv = 1.0f / static_cast<f32>(natural * HDRI_SUBSAMPLES);
+                            for (u32_t y = 0; y < natural; y++)
+                            {
+                                for (u32_t x = 0; x < natural; x++)
+                                {
+                                    vec3 acc = {0.0f, 0.0f, 0.0f};
+                                    for (u32_t b = 0; b < HDRI_SUBSAMPLES; b++)
+                                    {
+                                        for (u32_t a = 0; a < HDRI_SUBSAMPLES; a++)
+                                        {
+                                            const f32 u = (static_cast<f32>(x * HDRI_SUBSAMPLES + a) + 0.5f) * inv;
+                                            const f32 v = (static_cast<f32>(y * HDRI_SUBSAMPLES + b) + 0.5f) * inv;
+                                            acc +=
+                                                img.sample(normalize(face_dir(face, u * 2.0f - 1.0f, v * 2.0f - 1.0f)));
+                                        }
+                                    }
+                                    acc = acc * (1.0f / static_cast<f32>(HDRI_SUBSAMPLES * HDRI_SUBSAMPLES));
+                                    f32* o = &out[(static_cast<std::size_t>(y) * natural + x) * 4];
+                                    o[0] = acc.x;
+                                    o[1] = acc.y;
+                                    o[2] = acc.z;
+                                }
+                            }
+                        });
+                }
+                for (std::thread& w : workers) { w.join(); }
+            }
+
+            const auto half_level = [](const cube_level_t& from, u32_t from_size)
+            {
+                const u32_t to_size = std::max(1u, from_size / 2);
+                cube_level_t to;
+                for (u32_t face = 0; face < 6; face++)
+                {
+                    to[face].resize(static_cast<std::size_t>(to_size) * to_size * 4);
+                    for (u32_t y = 0; y < to_size; y++)
+                    {
+                        for (u32_t x = 0; x < to_size; x++)
+                        {
+                            for (u32_t c = 0; c < 4; c++)
+                            {
+                                const auto src = [&](u32_t sx, u32_t sy)
+                                { return from[face][(static_cast<std::size_t>(sy) * from_size + sx) * 4 + c]; };
+                                to[face][(static_cast<std::size_t>(y) * to_size + x) * 4 + c] =
+                                    0.25f * (src(2 * x, 2 * y) + src(2 * x + 1, 2 * y) + src(2 * x, 2 * y + 1) +
+                                             src(2 * x + 1, 2 * y + 1));
+                            }
+                        }
+                    }
+                }
+                return to;
+            };
+
+            u32_t level_size = natural;
+            while (level_size > size)
+            {
+                level = half_level(level, level_size);
+                level_size /= 2;
+            }
+
+            const u32_t mip_count = static_cast<u32_t>(std::countr_zero(size)) + 1;
+            const ktxTextureCreateInfo create_info = {
+                .vkFormat = static_cast<u32_t>(VK_FORMAT_R16G16B16A16_SFLOAT),
+                .baseWidth = size,
+                .baseHeight = size,
+                .baseDepth = 1,
+                .numDimensions = 2,
+                .numLevels = mip_count,
+                .numLayers = 1,
+                .numFaces = 6,
+                .isArray = KTX_FALSE,
+                .generateMipmaps = KTX_FALSE,
+            };
+            ktxTexture2* tex = nullptr;
+            if (ktxTexture2_Create(&create_info, KTX_TEXTURE_CREATE_ALLOC_STORAGE, &tex) != KTX_SUCCESS)
+            {
+                TAU_LOG_ERROR("TEXTURE_COOKER", "Failed to create ktx2 cube: {}", owner);
+                return false;
+            }
+
+            std::vector<u16_t> halfs;
+            for (u32_t mip = 0; mip < mip_count; mip++)
+            {
+                if (mip > 0) { level = half_level(level, size >> (mip - 1)); }
+                for (u32_t face = 0; face < 6; face++)
+                {
+                    halfs.resize(level[face].size());
+                    for (std::size_t k = 0; k < halfs.size(); k++)
+                    {
+                        halfs[k] = std::bit_cast<u16_t>(static_cast<_Float16>(level[face][k]));
+                    }
+                    ktxTexture_SetImageFromMemory(ktxTexture(tex), mip, 0, face,
+                                                  reinterpret_cast<const ktx_uint8_t*>(halfs.data()),
+                                                  halfs.size() * sizeof(u16_t));
+                }
+            }
+
+            add_kv(tex, "tau_tex_type", kind_key(texture_kind_e::HDRI));
+            add_kv(tex, "tau_hdri_scale", std::format("{}", scale));
+
+            TAU_LOG_INFO(
+                "TEXTURE_COOKER",
+                "HDRI {}: {}x{} -> 6 x {}^2, upward mean {:.4g} ({:.4g} after the clip) scaled to 1, peak {:.4g} "
+                "x the mean, {:.1f} % of the upward light over 100 x the mean{}",
+                owner, img.width, img.height, size, raw_mean, 1.0 / scale, peak, 100.0 * upward_share(img, 100.0f),
+                std::isfinite(cap)
+                    ? std::format(", the clip at {} removed {:.1f} %", settings.clip, 100.0 * clipped_share)
+                    : std::string{});
+            if (overflow > 0)
+            {
+                TAU_LOG_WARN("TEXTURE_COOKER", "{}: {} values over the fp16 maximum clamped (clip the sun?)", owner,
+                             overflow);
+            }
+
+            const bool ok = deflate(tex, owner) && save(tex, output_path, owner);
+            ktxTexture_Destroy(ktxTexture(tex));
+            return ok;
+        }
     } // namespace
 
     void init_encoder() { basisu::basisu_encoder_init(false, false); }
@@ -231,6 +518,7 @@ namespace tau::cooker::texture
         TAU_LOG_INFO("TEXTURE_COOKER", "Cooking texture: {} -> {}", input_path, output_path);
 
         if (extension == ".ktx2") { return pass_through(bytes, output_path, settings, owner); }
+        if (settings.kind == texture_kind_e::HDRI) { return cook_hdri(bytes, output_path, settings, owner); }
 
         const bool srgb = settings.kind == texture_kind_e::COLOR && settings.srgb;
 

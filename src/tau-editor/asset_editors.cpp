@@ -44,9 +44,38 @@ namespace tau::editor::asset_editors
             const texture_t* tex = assets::get(asset_t<texture_t>{handle});
             if (!tex) { return; }
 
-            ImGui::Text("%d x %d", tex->width, tex->height);
+            ImGui::Text(tex->cube ? "6 x %d x %d (HDRI)" : "%d x %d", tex->width, tex->height);
             const f32 width = std::min(ImGui::GetContentRegionAvail().x, 512.0f);
-            if (tex->width > 0)
+            if (tex->cube)
+            {
+                // a cross whose middle row reads like the equirect (-X, -Z, +X, +Z), seen from inside: Vulkan's
+                // faces mirrored
+                struct cell_t
+                {
+                    u32_t face;
+                    f32 col, row;
+                    ImVec2 uv0, uv1;
+                };
+                const cell_t cells[6] = {
+                    {1, 0, 1, {1, 0}, {0, 1}},
+                    {5, 1, 1, {1, 0}, {0, 1}},
+                    {0, 2, 1, {1, 0}, {0, 1}},
+                    {4, 3, 1, {1, 0}, {0, 1}},
+                    {2, 1, 0, {0, 1}, {1, 0}},
+                    {3, 1, 2, {0, 1}, {1, 0}},
+                };
+                const f32 side = width / 4.0f;
+                const ImVec2 at = ImGui::GetCursorScreenPos();
+                for (const cell_t& c : cells)
+                {
+                    ImGui::SetCursorScreenPos(ImVec2(at.x + c.col * side, at.y + c.row * side));
+                    ImGui::Image((ImTextureID)(intptr_t)tex->face_bindless[c.face].index, ImVec2(side, side), c.uv0,
+                                 c.uv1);
+                }
+                ImGui::SetCursorScreenPos(at);
+                ImGui::Dummy(ImVec2(width, 3.0f * side));
+            }
+            else if (tex->width > 0)
             {
                 ImGui::Image((ImTextureID)(intptr_t)tex->bindless_id,
                              ImVec2(width, width * static_cast<f32>(tex->height) / static_cast<f32>(tex->width)));

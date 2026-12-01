@@ -102,14 +102,18 @@ namespace tau
         }
 
         VkFormat format = (VkFormat)k_tex->vkFormat;
+        tex.cube = k_tex->numFaces == 6;
+        tex.mips = k_tex->numLevels;
+        const u32_t layers = tex.cube ? 6u : 1u;
 
         VkImageCreateInfo image_info = {
             .sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
+            .flags = tex.cube ? VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT : 0u,
             .imageType = VK_IMAGE_TYPE_2D,
             .format = format,
             .extent = {static_cast<u32_t>(tex.width), static_cast<u32_t>(tex.height), 1},
             .mipLevels = k_tex->numLevels,
-            .arrayLayers = 1,
+            .arrayLayers = layers,
             .samples = VK_SAMPLE_COUNT_1_BIT,
             .tiling = VK_IMAGE_TILING_OPTIMAL,
             .usage = VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
@@ -128,54 +132,97 @@ namespace tau
         }
         renderer::device::name_allocation(tex.allocation, "textures");
 
-        VkImageViewCreateInfo view_info = {
-            .sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
-            .image = tex.image,
-            .viewType = VK_IMAGE_VIEW_TYPE_2D,
-            .format = format,
-            .subresourceRange = {.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
-                                 .baseMipLevel = 0,
-                                 .levelCount = k_tex->numLevels,
-                                 .baseArrayLayer = 0,
-                                 .layerCount = 1},
+        const auto make_view = [&](VkImageViewType type, u32_t first_layer, u32_t layer_count)
+        {
+            const VkImageViewCreateInfo view_info = {
+                .sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
+                .image = tex.image,
+                .viewType = type,
+                .format = format,
+                .subresourceRange = {.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
+                                     .baseMipLevel = 0,
+                                     .levelCount = k_tex->numLevels,
+                                     .baseArrayLayer = first_layer,
+                                     .layerCount = layer_count},
+            };
+            VkImageView view = VK_NULL_HANDLE;
+            if (vkCreateImageView(renderer::ctx.device, &view_info, nullptr, &view) != VK_SUCCESS)
+            {
+                return VkImageView(VK_NULL_HANDLE);
+            }
+            renderer::device::name(view, VK_OBJECT_TYPE_IMAGE_VIEW, path.c_str());
+            return view;
         };
 
-        if (vkCreateImageView(renderer::ctx.device, &view_info, nullptr, &tex.view) != VK_SUCCESS)
+        bool views_ok = true;
+        for (u32_t face = 0; face < layers; face++)
+        {
+            tex.face_views[face] = make_view(VK_IMAGE_VIEW_TYPE_2D, face, 1);
+            views_ok = views_ok && tex.face_views[face] != VK_NULL_HANDLE;
+        }
+        if (tex.cube)
+        {
+            tex.cube_view = make_view(VK_IMAGE_VIEW_TYPE_CUBE, 0, 6);
+            views_ok = views_ok && tex.cube_view != VK_NULL_HANDLE;
+        }
+        if (!views_ok)
         {
             TAU_LOG_ERROR("TEXTURE", "Failed to create image view for texture: {}", path);
+            for (VkImageView v : tex.face_views)
+            {
+                if (v != VK_NULL_HANDLE) { vkDestroyImageView(renderer::ctx.device, v, nullptr); }
+            }
+            if (tex.cube_view != VK_NULL_HANDLE) { vkDestroyImageView(renderer::ctx.device, tex.cube_view, nullptr); }
             vmaDestroyImage(renderer::ctx.allocator, tex.image, tex.allocation);
             renderer::transfer::discard(staging);
             ktxTexture_Destroy(ktxTexture(k_tex));
             return std::nullopt;
         }
+        tex.view = tex.face_views[0];
         renderer::device::name(tex.image, VK_OBJECT_TYPE_IMAGE, path.c_str());
-        renderer::device::name(tex.view, VK_OBJECT_TYPE_IMAGE_VIEW, path.c_str());
 
         std::vector<VkBufferImageCopy> copy_regions;
         for (u32_t mip = 0; mip < k_tex->numLevels; mip++)
         {
-            ktx_size_t offset;
-            if (ktxTexture_GetImageOffset(ktxTexture(k_tex), mip, 0, 0, &offset) != KTX_SUCCESS) { continue; }
+            for (u32_t face = 0; face < layers; face++)
+            {
+                ktx_size_t offset;
+                if (ktxTexture_GetImageOffset(ktxTexture(k_tex), mip, 0, face, &offset) != KTX_SUCCESS) { continue; }
 
-            VkBufferImageCopy region = {
-                .bufferOffset = staging.offset + offset,
-                .imageSubresource = {.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
-                                     .mipLevel = mip,
-                                     .baseArrayLayer = 0,
-                                     .layerCount = 1},
-                .imageExtent = {.width = std::max(1u, k_tex->baseWidth >> mip),
-                                     .height = std::max(1u, k_tex->baseHeight >> mip),
-                                     .depth = 1}
-            };
+                VkBufferImageCopy region = {
+                    .bufferOffset = staging.offset + offset,
+                    .imageSubresource = {.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
+                                         .mipLevel = mip,
+                                         .baseArrayLayer = face,
+                                         .layerCount = 1},
+                    .imageExtent = {.width = std::max(1u, k_tex->baseWidth >> mip),
+                                         .height = std::max(1u, k_tex->baseHeight >> mip),
+                                         .depth = 1}
+                };
 
-            copy_regions.push_back(region);
+                copy_regions.push_back(region);
+            }
         }
 
-        renderer::transfer::upload_image(staging, tex.image, view_info.subresourceRange, copy_regions.data(),
+        const VkImageSubresourceRange range = {.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
+                                               .baseMipLevel = 0,
+                                               .levelCount = k_tex->numLevels,
+                                               .baseArrayLayer = 0,
+                                               .layerCount = layers};
+        renderer::transfer::upload_image(staging, tex.image, range, copy_regions.data(),
                                          static_cast<u32_t>(copy_regions.size()));
 
-        tex.bindless = renderer::bindless::add_sampled(tex.view);
+        for (u32_t face = 0; face < layers; face++)
+        {
+            tex.face_bindless[face] = renderer::bindless::add_sampled(tex.face_views[face]);
+        }
+        tex.bindless = tex.face_bindless[0];
         tex.bindless_id = tex.bindless.index;
+        if (tex.cube)
+        {
+            tex.cube_bindless = renderer::bindless::add_sampled(tex.cube_view);
+            tex.cube_id = tex.cube_bindless.index;
+        }
 
         ktxTexture_Destroy(ktxTexture(k_tex));
 
@@ -188,5 +235,16 @@ namespace tau
 
         renderer::deletion::retire(renderer::deletion::image(tex.image, tex.allocation, tex.view));
         renderer::bindless::remove(tex.bindless);
+        for (u32_t face = 1; face < 6; face++)
+        {
+            if (tex.face_views[face] == VK_NULL_HANDLE) { continue; }
+            renderer::deletion::retire(renderer::deletion::view(tex.face_views[face]));
+            renderer::bindless::remove(tex.face_bindless[face]);
+        }
+        if (tex.cube_view != VK_NULL_HANDLE)
+        {
+            renderer::deletion::retire(renderer::deletion::view(tex.cube_view));
+            renderer::bindless::remove(tex.cube_bindless);
+        }
     }
 } // namespace tau

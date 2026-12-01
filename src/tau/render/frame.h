@@ -172,6 +172,14 @@ namespace tau::renderer::frame
             // (min, max) per TAU_LIGHT_SHADOW_MINMAX_CELL^2 texels
             graph::image_h minmax;
         } local_shadows;
+        // the HDRI sky's derived data (sky.h): invalid with a constant sky
+        struct sky_t
+        {
+            // GGX-prefiltered cube, TAU_SKY_SPECULAR_MIPS levels
+            graph::image_h specular;
+            // SkySH
+            graph::buffer_h sh;
+        } sky;
         // invalid when headless
         graph::image_h swapchain;
         bool final_is_swapchain = false;

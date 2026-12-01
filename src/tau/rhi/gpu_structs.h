@@ -74,10 +74,10 @@ namespace tau::gpu
         // every lit target holds radiance x exposure; frame N shades with N-1's (previous: history rescale)
         float exposure;
         float prev_exposure;
-        // the diffuse ambient until GI: sky radiance x ambient_scale
+        // the sky ambient (diffuse and specular) until GI: the sky x ambient_scale
         float ambient_scale;
         uint sun_flags;         // TAU_SUN_*
-        float4 sky_radiance;    // nits
+        float4 sky_radiance;    // nits: the constant sky, or the scale of the HDRI's normalised cube
         float4 sun_dir;         // towards the sun
         float4 sun_illuminance; // colour x lux at normal incidence
 
@@ -86,7 +86,13 @@ namespace tau::gpu
         // refl_fade of the range
         float refl_rough_max;
         float refl_fade;
-        uint _pad_lighting;
+        // the HDRI sky (tau_sky.slang); sampled cube ids, sky_cube 0: the constant sky_radiance
+        uint sky_cube;         // its radiance x sky_radiance
+        uint sky_specular;     // GGX-prefiltered, roughness mip / (TAU_SKY_SPECULAR_MIPS - 1)
+        float sky_texel_angle; // radians across one of sky_cube's level-0 texels (a face centre's)
+        float2 sky_rotation;   // cos, sin of its yaw about +Y
+        uint64_t sky_sh;       // SkySH
+        uint64_t _pad_sky2;
 
         // the sun cascades (sun_shadows.slang); sun_flags & TAU_SUN_MAPS says whether they are used
         uint64_t sun_cascades; // SunCascades
@@ -602,6 +608,24 @@ namespace tau::gpu
         uint _pad[2];
     };
 
+    // sky.slang: an HDRI's derived data
+    struct SkyParams
+    {
+        uint64_t sh;      // SkySH out
+        uint source;      // sampled cube id: the HDRI with its box-filtered mips
+        uint source_size; // its mip 0's face side
+        uint source_mips;
+        uint target; // storage id of the written level (a 2D array of the 6 faces)
+        uint mip;    // that level
+        uint samples;
+        float lod_bias; // added to the filtered importance sampling's level
+        uint _pad;
+    };
+
+    // the cosine-convolved L2 SH of the normalised HDRI, / pi: diffuse = albedo x sum(c[i] Y_i(n)); rgb
+    struct SkySH
+    { float4 c[9]; };
+
     // sun_shadow_filter.slang; storage ids unless noted
     struct SunVisParams
     {
@@ -623,7 +647,7 @@ namespace tau::gpu
 
 #define TAU_GPU_STRUCT_SIZES(X)                                                                                        \
     X(PushConstants, 24)                                                                                               \
-    X(GlobalData, 656)                                                                                                 \
+    X(GlobalData, 688)                                                                                                 \
     X(OverlayItem, 112)                                                                                                \
     X(OverlayLine, 48)                                                                                                 \
     X(MeshLod, 16)                                                                                                     \
@@ -662,7 +686,9 @@ namespace tau::gpu
     X(LightFace, 16)                                                                                                   \
     X(LightClearanceParams, 24)                                                                                        \
     X(LightShadowDrawParams, 48)                                                                                       \
-    X(LocalShadowViewParams, 24)
+    X(LocalShadowViewParams, 24)                                                                                       \
+    X(SkyParams, 40)                                                                                                   \
+    X(SkySH, 144)
 
 #ifdef __cplusplus
     #define TAU_GPU_SIZE_CHECK(T, n)                                                                                   \

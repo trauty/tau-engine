@@ -39,6 +39,8 @@ namespace tau::renderer::graph
         u32_t depth = 1;
         u32_t mips = 1;
         u32_t layers = 1;
+        // 6 layers sampled as a cube; storage per level as 2D arrays
+        bool cube = false;
         VkClearValue clear = {};
         // beyond what this frame's accesses need: a persistent image read differently on later frames
         VkImageUsageFlags usage = 0;

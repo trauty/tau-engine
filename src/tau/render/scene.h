@@ -22,6 +22,7 @@ namespace tau
     struct world_t;
     struct material_t;
     struct profile_volume_t;
+    struct texture_t;
 } // namespace tau
 
 // a world's GPU content: instances and lights by slot, the active camera, the profile volumes; filled by the sync
@@ -69,7 +70,10 @@ namespace tau::renderer
     // the first environment_t, else its defaults
     struct scene_environment_t
     {
-        vec3 sky_radiance; // nits
+        vec3 sky_radiance; // nits: the constant sky, or the scale of the HDRI's normalised cube
+        // none: the constant sky
+        asset_t<texture_t> sky_texture;
+        f32 sky_rotation = 0.0f; // radians about +Y
         // the sun cascades' reach before the preset's scale
         f32 shadow_distance = 150.0f;
     };
