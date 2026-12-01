@@ -12,7 +12,9 @@
 #include "tau/guid.h"
 #include "tau/hash.h"
 #include "tau/log.h"
+#include "tau/serialization.h"
 #include "tau/vfs.h"
+#include "tau/world.h"
 
 #include <fstream>
 #include <json/json.hpp>
@@ -384,10 +386,11 @@ namespace tau::editor::asset_files
 
     std::string create_scene(world_t& world, const std::string& dir)
     {
-        const nlohmann::json scene = {
-            {"guid",     guid::to_string(guid::generate())},
-            {"entities", nlohmann::json::array()          },
-        };
+        world_t scratch;
+        scratch.reflection_ctx = world.reflection_ctx;
+        scene_io::add_defaults(scratch);
+        nlohmann::json scene = serialization::serialize_scene(scratch);
+        scene["guid"] = guid::to_string(guid::generate());
         return create_file(world, "Create Scene", unique_name(dir, "New Scene", ".scene"), scene.dump(4) + "\n");
     }
 

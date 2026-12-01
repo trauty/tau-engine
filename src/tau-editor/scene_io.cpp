@@ -10,9 +10,13 @@
 #include "tau/asset_sources.h"
 #include "tau/assets/prefab.h"
 #include "tau/assets/scene.h"
+#include "tau/components/environment.h"
+#include "tau/components/light.h"
+#include "tau/entity.h"
 #include "tau/log.h"
 #include "tau/prefab.h"
 #include "tau/serialization.h"
+#include "tau/systems/transform.h"
 #include "tau/window.h"
 #include "tau/world.h"
 
@@ -177,12 +181,28 @@ namespace tau::editor::scene_io
         world.announce(content_e::LOAD);
         serialization::clear_scene(world);
         assets::collect();
+        add_defaults(world);
 
         set_path(ctx, {});
         ctx.selection.clear();
         history::drop(history::OPEN_SCENE);
 
         TAU_LOG_INFO("EDITOR", "New scene created");
+    }
+
+    void add_defaults(world_t& world)
+    {
+        entity::create(world, "Environment").add<environment_t>();
+
+        const entity_ref_t sun = entity::create(world, "Sun");
+        light_t& light = sun.add<light_t>();
+        light.type = light_type_e::SUN;
+        light.color = {1.0f, 0.95f, 0.88f};
+        light.intensity = 100000.0f;
+
+        transform_system::set_local_rotation(world.registry, sun.id,
+                                             angle_axis(radians(30.0f), {0.0f, 1.0f, 0.0f}) *
+                                                 angle_axis(radians(-50.0f), {1.0f, 0.0f, 0.0f}));
     }
 
     void report_unknown_keys(const world_t& world, const editor_context_t& ctx)

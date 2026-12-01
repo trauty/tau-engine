@@ -364,9 +364,10 @@ namespace tau::runner
             }
             for (u32_t i = 0; i < 5; i++)
             {
+                const VkImageAspectFlags aspect = i == 4 ? VK_IMAGE_ASPECT_DEPTH_BIT : VK_IMAGE_ASPECT_COLOR_BIT;
                 const VkBufferImageCopy region = {
                     .bufferOffset = gbuffer_source.offsets[i],
-                    .imageSubresource = {i == 4 ? VK_IMAGE_ASPECT_DEPTH_BIT : VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1},
+                    .imageSubresource = {aspect, 0, 0, 1},
                     .imageExtent = {gbuffer_source.extent.width, gbuffer_source.extent.height, 1},
                 };
                 vkCmdCopyBufferToImage(rc.cmd, source, renderer::graph::image(*rc.graph, load.images[i]),

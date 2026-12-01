@@ -1,3 +1,169 @@
 {
-    "entities": []
+    "entities": [
+        {
+            "components": {
+                "environment_t": {
+                    "shadow_distance": {
+                        "ty": 2,
+                        "v": 150.0
+                    },
+                    "sky_color": {
+                        "ty": 5,
+                        "v": [
+                            0.550000011920929,
+                            0.699999988079071,
+                            1.0
+                        ]
+                    },
+                    "sky_intensity": {
+                        "ty": 2,
+                        "v": 8000.0
+                    },
+                    "sky_rotation": {
+                        "ty": 2,
+                        "v": 0.0
+                    },
+                    "sky_texture": {
+                        "ty": 6,
+                        "v": {
+                            "g": "",
+                            "p": "",
+                            "t": "texture"
+                        }
+                    },
+                    "sun": {
+                        "ty": 8,
+                        "v": null
+                    }
+                },
+                "tag_t": {
+                    "name": {
+                        "ty": 4,
+                        "v": "Environment"
+                    }
+                },
+                "transform_t": {
+                    "local_position": {
+                        "ty": 5,
+                        "v": [
+                            0.0,
+                            0.0,
+                            0.0
+                        ]
+                    },
+                    "local_rotation": {
+                        "ty": 13,
+                        "v": [
+                            0.0,
+                            0.0,
+                            0.0,
+                            1.0
+                        ]
+                    },
+                    "local_scale": {
+                        "ty": 5,
+                        "v": [
+                            1.0,
+                            1.0,
+                            1.0
+                        ]
+                    }
+                }
+            },
+            "id": "3c90771b5522b12f"
+        },
+        {
+            "components": {
+                "light_t": {
+                    "angular_diameter": {
+                        "ty": 2,
+                        "v": 0.5400000214576721
+                    },
+                    "color": {
+                        "ty": 5,
+                        "v": [
+                            1.0,
+                            0.949999988079071,
+                            0.8799999952316284
+                        ]
+                    },
+                    "inner_angle": {
+                        "ty": 2,
+                        "v": 30.0
+                    },
+                    "intensity": {
+                        "ty": 2,
+                        "v": 100000.0
+                    },
+                    "outer_angle": {
+                        "ty": 2,
+                        "v": 45.0
+                    },
+                    "radius": {
+                        "ty": 2,
+                        "v": 0.07500000298023224
+                    },
+                    "range": {
+                        "ty": 2,
+                        "v": 10.0
+                    },
+                    "shadows": {
+                        "n": "ON",
+                        "ty": 0,
+                        "v": 1
+                    },
+                    "size": {
+                        "ty": 11,
+                        "v": [
+                            1.0,
+                            1.0
+                        ]
+                    },
+                    "type": {
+                        "n": "SUN",
+                        "ty": 0,
+                        "v": 0
+                    },
+                    "volumetric": {
+                        "ty": 2,
+                        "v": 1.0
+                    }
+                },
+                "tag_t": {
+                    "name": {
+                        "ty": 4,
+                        "v": "Sun"
+                    }
+                },
+                "transform_t": {
+                    "local_position": {
+                        "ty": 5,
+                        "v": [
+                            0.0,
+                            0.0,
+                            0.0
+                        ]
+                    },
+                    "local_rotation": {
+                        "ty": 13,
+                        "v": [
+                            -0.4082179069519043,
+                            0.23456971347332,
+                            0.10938165336847305,
+                            0.8754260540008545
+                        ]
+                    },
+                    "local_scale": {
+                        "ty": 5,
+                        "v": [
+                            1.0,
+                            1.0,
+                            1.0
+                        ]
+                    }
+                }
+            },
+            "id": "b5bcbccfd2a0853f"
+        }
+    ]
 }

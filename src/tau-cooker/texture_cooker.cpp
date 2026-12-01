@@ -31,6 +31,31 @@ namespace tau::cooker::texture
 {
     namespace
     {
+        // round to nearest even, like a _Float16 cast (Windows runtime doens't have this one)
+        u16_t to_half(f32 value)
+        {
+            const u32_t bits = std::bit_cast<u32_t>(value);
+            const u32_t sign = (bits >> 16) & 0x8000u;
+            const u32_t abs = bits & 0x7fffffffu;
+            // nan, inf, or rounds to inf (>= 65520)
+            if (abs >= 0x7f800000u) { return static_cast<u16_t>(sign | (abs > 0x7f800000u ? 0x7e00u : 0x7c00u)); }
+            if (abs >= 0x477ff000u) { return static_cast<u16_t>(sign | 0x7c00u); }
+
+            const auto round = [](u32_t kept, u32_t rest, u32_t halfway)
+            { return kept + ((rest > halfway || (rest == halfway && (kept & 1u))) ? 1u : 0u); };
+
+            // below 2^-14: a subnormal half, 2^-25 and less round to zero
+            if (abs < 0x38800000u)
+            {
+                if (abs <= 0x33000000u) { return static_cast<u16_t>(sign); }
+                const u32_t shift = 126u - (abs >> 23);
+                const u32_t mantissa = (abs & 0x7fffffu) | 0x800000u;
+                return static_cast<u16_t>(
+                    sign | round(mantissa >> shift, mantissa & ((1u << shift) - 1u), 1u << (shift - 1u)));
+            }
+            return static_cast<u16_t>(sign | round((abs - 0x38000000u) >> 13, abs & 0x1fffu, 0x1000u));
+        }
+
         std::string to_lower(std::string s)
         {
             std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) { return std::tolower(c); });
@@ -427,10 +452,7 @@ namespace tau::cooker::texture
                 for (u32_t face = 0; face < 6; face++)
                 {
                     halfs.resize(level[face].size());
-                    for (std::size_t k = 0; k < halfs.size(); k++)
-                    {
-                        halfs[k] = std::bit_cast<u16_t>(static_cast<_Float16>(level[face][k]));
-                    }
+                    for (std::size_t k = 0; k < halfs.size(); k++) { halfs[k] = to_half(level[face][k]); }
                     ktxTexture_SetImageFromMemory(ktxTexture(tex), mip, 0, face,
                                                   reinterpret_cast<const ktx_uint8_t*>(halfs.data()),
                                                   halfs.size() * sizeof(u16_t));
