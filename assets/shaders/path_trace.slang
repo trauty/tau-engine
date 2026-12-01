@@ -11,7 +11,7 @@ import tau_sky;
 // the reference path tracer, ground truth for the raster passes: primary rays traced too, every class through its
 // surface() (decals applied, mip 0, normal maps), physical lights (each traced, every opaque surface blocks), the sky on
 // a miss and nowhere else, no clamp. Full mode: one sample of a mixture of GGX visible normals and the cosine lobe;
-// the others Lambert only. One sample per pixel and dispatch, summed until the cap
+// direct: full's first hit only; the others Lambert only. One sample per pixel and dispatch, summed until the cap
 
 static const float PI = 3.14159265358979f;
 
@@ -43,7 +43,8 @@ float3 trace_path(PathTraceParams p, uint2 pixel, uint2 size)
     float3 origin = globals.camera_pos.xyz;
     float3 dir = normalize(w.xyz / w.w);
 
-    const bool diffuse_only = p.mode != TAU_PT_MODE_FULL;
+    const bool direct_only = p.mode == TAU_PT_MODE_DIRECT;
+    const bool diffuse_only = p.mode != TAU_PT_MODE_FULL && !direct_only;
     const uint indirect = p.mode == TAU_PT_MODE_INDIRECT ? 1u : p.mode == TAU_PT_MODE_IRRADIANCE ? 2u : 0u;
     float3 radiance = 0.0f;
     float3 throughput = 1.0f;
@@ -92,6 +93,7 @@ float3 trace_path(PathTraceParams p, uint2 pixel, uint2 size)
                 radiance += throughput * trace_local_lights(p.lights, s.position, ng, ns, v, m.albedo, rough,
                                                             m.metallic, float2(rng_next(rng), rng_next(rng)));
             }
+            if (direct_only) { break; }
 
             // the lobe by the expected weights: Fresnel at F0 against the diffuse albedo
             const float3 f0 = lerp(float3(0.04f), m.albedo, m.metallic);

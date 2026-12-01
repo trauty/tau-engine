@@ -81,6 +81,8 @@ namespace tau::renderer
         INDIRECT,
         // INDIRECT on a white first hit, sky pixels black: E / pi there
         IRRADIANCE,
+        // FULL's first hit only (emission, sun, lights; the sky behind it): the raster's direct terms at ambient 0
+        DIRECT,
     };
 
     // the reference path tracer (debug view "Path traced")

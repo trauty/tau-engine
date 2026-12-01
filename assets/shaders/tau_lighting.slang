@@ -48,16 +48,13 @@ public float3 specular_dominant_dir(float3 n, float3 v, float roughness)
     return normalize(lerp(n, reflect(-v, n), (1.0f - a) * (sqrt(1.0f - a) + a)));
 }
 
-// the split sum's environment BRDF (Karis 2014, the analytic mobile fit): x the prefiltered light towards the lobe
+// the split sum's environment BRDF: eval_brdf_cos's specular directional albedo (the LTC table's amplitude), x the
+// prefiltered light towards the lobe
 public float3 env_brdf(float3 n, float3 v, float3 albedo, float roughness, float metallic)
 {
-    const float4 c0 = float4(-1.0f, -0.0275f, -0.572f, 0.022f);
-    const float4 c1 = float4(1.0f, 0.0425f, 1.04f, -0.04f);
-    const float4 r = roughness * c0 + c1;
-    const float a004 = min(r.x * r.x, exp2(-9.28f * saturate(dot(n, v)))) * r.x + r.y;
-    const float2 ab = float2(-1.04f, 1.04f) * a004 + r.zw;
+    const float2 amp = ltc_amplitude(roughness, saturate(dot(n, v)));
     const float3 f0 = lerp(float3(0.04f), albedo, metallic);
-    return f0 * ab.x + ab.y;
+    return f0 * amp.x + (1.0f - f0) * amp.y;
 }
 
 // roughness < 0: Lambert only

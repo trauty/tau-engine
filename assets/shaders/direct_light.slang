@@ -58,7 +58,9 @@ float3 standard_radiance<let AREA : int>(DirectLightParams p, uint2 px, float3 p
     radiance += eval_local_lights<AREA>(p.lights, pos, ng, n, v, albedo, roughness, metallic);
     if (globals.ambient_scale > 0.0f)
     {
-        radiance += albedo * (1.0f - metallic) * sky_irradiance_over_pi(n) * globals.ambient_scale;
+        // eval_brdf_cos's diffuse (1 - F) over the sky: about 1 - F0
+        const float3 kd = albedo * (1.0f - metallic) * (1.0f - lerp(float3(0.04f), albedo, metallic));
+        radiance += kd * sky_irradiance_over_pi(n) * globals.ambient_scale;
         radiance += sky_specular(specular_dominant_dir(n, v, roughness), roughness) * globals.ambient_scale *
                     env_brdf(n, v, albedo, roughness, metallic);
     }

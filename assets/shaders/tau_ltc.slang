@@ -12,6 +12,21 @@ import tau_sampling;
 
 public bool light_is_area(Light light) { return (light.flags & TAU_LIGHT_AREA) != 0u; }
 
+// the table's texel for a perceptual roughness and n.v; the amplitude half starts at u = 0.5
+float2 ltc_uv(float roughness, float nv)
+{
+    return (float2(saturate(roughness), sqrt(saturate(1.0 - nv))) * float(TAU_LTC_SIZE - 1) + 0.5) /
+           float2(2.0 * TAU_LTC_SIZE, TAU_LTC_SIZE);
+}
+
+// tau's GGX directional albedo with F = 1 and its Schlick part: integral of BRDF x cos = F0 x + (1 - F0) y
+public float2 ltc_amplitude(float roughness, float nv)
+{
+    return getTexture(globals.ltc_lut)
+        .SampleLevel(getSampler(TAU_SAMPLER_LINEAR_CLAMP), ltc_uv(roughness, nv) + float2(0.5, 0.0), 0.0)
+        .xy;
+}
+
 // the light's emitting quad as seen from pos: its half-edge vectors a, b (corners centre +- a +- b), the normal of its
 // side facing pos and its area; false when pos is behind a rectangle
 public bool area_light_quad(Light light, LightShape shape, float3 pos, out float3 a, out float3 b, out float3 nq,
@@ -157,8 +172,7 @@ public float3 area_light_shade(Light light, LightShape shape, float3 pos, float3
     const float diff = ltc_quad(p0, p1, p2, p3);
     if (roughness < 0.0) { return albedo * diff * radiance; }
 
-    const float2 uv = (float2(saturate(roughness), sqrt(saturate(1.0 - nv))) * float(TAU_LTC_SIZE - 1) + 0.5) /
-                      float2(2.0 * TAU_LTC_SIZE, TAU_LTC_SIZE);
+    const float2 uv = ltc_uv(roughness, nv);
     const Texture2D lut = getTexture(globals.ltc_lut);
     const SamplerState clamp = getSampler(TAU_SAMPLER_LINEAR_CLAMP);
     const float4 m = lut.SampleLevel(clamp, uv, 0.0);
