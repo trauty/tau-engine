@@ -274,10 +274,13 @@ namespace tau::reflection
             .field<&gi_t::overlay_cascade>("Overlay Cascade");
 
         using reflections_t = renderer::reflection_settings_t;
+        enumeration<renderer::reflection_trace_e>(ctx, "Reflection Trace");
         structure<reflections_t>(ctx, "Reflections")
             .field<&reflections_t::rough_max>("Max Roughness")
             .field<&reflections_t::fade>("Fade")
+            .field<&reflections_t::trace>("Trace")
             .field<&reflections_t::scale>("Scale")
+            .field<&reflections_t::ssr_thickness>("SSR Thickness")
             .field<&reflections_t::resolve>("Resolve")
             .field<&reflections_t::history>("History (s)")
             .field<&reflections_t::cache>("Read Cache")

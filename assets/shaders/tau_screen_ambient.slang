@@ -1,0 +1,74 @@
+// the ambient's light at a screen pixel, raw radiance: the screen GI (its diffuse under the directional occlusion, its
+// specular x the spec ratio under the specular occlusion), the raw gather under its view (its light for both), else
+// the probes, else the sky x ambient_scale. The lighting's ambient and SSR's fallback where the screen doesn't know
+module tau_screen_ambient;
+
+import tau_gi_screen;
+import tau_globals;
+import tau_irradiance;
+import tau_lighting;
+import tau_sky;
+
+#include "tau/rhi/shader_shared.h"
+
+// the raw gather's nearest texel towards dir as the ambient's light (raw radiance)
+public float3 gather_ambient(ScreenAmbientRefs a, uint2 px, float3 dir)
+{
+    return gather_irradiance(a.gather_sh, a.gather_l1, gather_texel(px, a.gather_scale), dir) /
+           max(globals.exposure, 1e-30f);
+}
+
+// the screen GI at the pixel: E / pi at the G-buffer's shading normal (raw radiance) and its side word
+public float3 screen_gi(ScreenAmbientRefs a, uint2 px, out GiSide side)
+{
+    side = gi_side_unpack(getStorageImageUint(a.gi_side)[px]);
+    return getStorageImage(a.gi)[px].rgb / max(globals.exposure, 1e-30f);
+}
+
+// the visibility the screen GI's occlusion takes at the pixel: the directional occlusion's, without it the side
+// word's near-field obscurance (specular only: has_diffuse false)
+public float screen_visibility(ScreenAmbientRefs a, uint depth_id, uint2 px, float3 ng, GiSide side,
+                               out bool has_diffuse)
+{
+    has_diffuse = a.occlusion != 0u;
+    if (!has_diffuse) { return side.ao; }
+    const float depth = getTexture(depth_id).Load(int3(px, 0)).r;
+    return occlusion_at(a.occlusion, a.occlusion_guide, a.occlusion_scale, px, depth, ng);
+}
+
+// the ambient's diffuse light (E / pi) and the specular's prefiltered light (under its specular occlusion) at the
+// pixel; 0 without an ambient
+public void ambient_light(ScreenAmbientRefs a, uint depth_id, uint2 px, float3 pos, float3 ng, float3 n, float3 v,
+                          float roughness, out float3 diffuse, out float3 env)
+{
+    diffuse = 0.0f;
+    env = 0.0f;
+    const float3 spec_dir = specular_dominant_dir(n, v, roughness);
+    if (a.gather_sh != 0u)
+    {
+        diffuse = gather_ambient(a, px, n);
+        env = diffuse;
+    }
+    else if (a.gi != 0u)
+    {
+        GiSide side;
+        const float3 e = screen_gi(a, px, side);
+        bool has_diffuse;
+        const float vis = screen_visibility(a, depth_id, px, ng, side, has_diffuse);
+        diffuse = e * (has_diffuse ? occlusion_diffuse(vis) : 1.0f);
+        env = e * side.spec_ratio * specular_occlusion(saturate(dot(n, v)), vis, roughness);
+    }
+    else if (globals.gi != 0u)
+    {
+        // the specular's light: the probes read towards its dominant direction with the diffuse read's weights
+        GiData* gi = (GiData*)globals.gi;
+        const float inv = 1.0f / gi_world_exposure(gi);
+        diffuse = sample_irradiance_pair(gi, pos, n, spec_dir, v, env) * inv;
+        env *= inv;
+    }
+    else if (globals.ambient_scale > 0.0f)
+    {
+        diffuse = sky_irradiance_over_pi(n) * globals.ambient_scale;
+        env = sky_specular(spec_dir, roughness) * globals.ambient_scale;
+    }
+}

@@ -374,6 +374,15 @@
 #define TAU_REFL_SRC_SCREEN 2u
 #define TAU_REFL_SRC_CACHE 3u
 #define TAU_REFL_SRC_SHADED 4u
+#define TAU_REFL_SRC_SSR 5u // SSR's hit (under the fallback where it fades)
+#define TAU_REFL_SRC_ENV 6u // SSR's fallback, the specular ambient
+// the trace's variants (cs_reflect_trace*): rays; SSR, the specular ambient where the march finds nothing; hybrid,
+// rays there. The march: STEPS at most through the closest-depth pyramid's HIZ_MIPS levels (cells of 2..256 pixels)
+#define TAU_REFL_MODE_RAYS 0
+#define TAU_REFL_MODE_SSR 1
+#define TAU_REFL_MODE_HYBRID 2
+#define TAU_REFL_SSR_STEPS 96u
+#define TAU_REFL_HIZ_MIPS 8u
 
 // the visibility buffer's clear value
 #define TAU_VIS_NONE 0xFFFFFFFFu

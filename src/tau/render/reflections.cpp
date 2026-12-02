@@ -3,7 +3,9 @@
 #include "tau/profiling.h"
 #include "tau/render/decals.h"
 #include "tau/render/gi.h"
+#include "tau/render/gi_screen.h"
 #include "tau/render/history.h"
+#include "tau/render/hiz.h"
 #include "tau/render/light_grid.h"
 #include "tau/render/light_shadows.h"
 #include "tau/render/settings.h"
@@ -24,7 +26,8 @@ namespace tau::renderer::reflections
         constexpr const char* PATH = "engine://assets/shaders/reflect.slang";
         constexpr const char* HISTORY = "Reflections";
 
-        pipelines::pipeline_h g_trace;
+        // per TAU_REFL_MODE_*
+        pipelines::pipeline_h g_trace[3];
         pipelines::pipeline_h g_resolve;
         pipelines::pipeline_h g_temporal;
         pipelines::pipeline_h g_view;
@@ -50,6 +53,12 @@ namespace tau::renderer::reflections
             graph::image_h prev_color;
             graph::image_h prev_depth;
             graph::image_h prev_normal;
+            // SSR: the closest-depth pyramid, invalid for rays
+            graph::image_h hiz;
+            u32_t hiz_mips = 0;
+            // SSR's fallback: the screen GI as the lighting reads it
+            frame::targets_t::gi_screen_t ambient;
+            bool has_ambient = false;
             visbuffer::drawn_lod_t lod;
             frame::targets_t::lights_t lights;
             decals::view_t decals;
@@ -63,6 +72,9 @@ namespace tau::renderer::reflections
             graph::image_h out;
             u32_t scale = 0;
             u32_t flags = 0;
+            // TAU_REFL_MODE_*
+            u32_t mode = TAU_REFL_MODE_RAYS;
+            f32 ssr_thickness = 0.0f;
             f32 rough_max = 0.0f;
             f32 n_max = 1.0f;
             f32 pixel_spread = 0.0f;
@@ -101,6 +113,10 @@ namespace tau::renderer::reflections
                 .shadowed_lights = d.shadowed_lights,
                 .view = d.view,
                 .out = storage_or_none(g, d.out),
+                .hiz = d.hiz.valid() ? graph::sampled_id(g, d.hiz) : 0u,
+                .hiz_mips = d.hiz_mips,
+                .ssr_thickness = d.ssr_thickness,
+                .ambient = d.has_ambient ? gi_screen::ambient_refs(g, d.ambient) : gpu::ScreenAmbientRefs{},
             };
         }
 
@@ -116,7 +132,13 @@ namespace tau::renderer::reflections
         void record_trace(const graph::record_ctx_t& rc, const void* data)
         {
             const pass_t& d = *static_cast<const pass_t*>(data);
-            dispatch(rc, g_trace, d, graph::extent(*rc.graph, d.ray_a));
+            dispatch(rc, g_trace[d.mode], d, graph::extent(*rc.graph, d.ray_a));
+        }
+
+        void record_hiz(const graph::record_ctx_t& rc, const void* data)
+        {
+            const pass_t& d = *static_cast<const pass_t*>(data);
+            hiz::record(rc, d.depth, d.hiz, d.hiz_mips, graph::extent(*rc.graph, d.depth), true, d.view_hash);
         }
 
         void record_resolve(const graph::record_ctx_t& rc, const void* data)
@@ -143,7 +165,9 @@ namespace tau::renderer::reflections
 
     void init()
     {
-        g_trace = pipelines::find(PATH, "cs_reflect_trace");
+        g_trace[TAU_REFL_MODE_RAYS] = pipelines::find(PATH, "cs_reflect_trace");
+        g_trace[TAU_REFL_MODE_SSR] = pipelines::find(PATH, "cs_reflect_trace_ssr");
+        g_trace[TAU_REFL_MODE_HYBRID] = pipelines::find(PATH, "cs_reflect_trace_hybrid");
         g_resolve = pipelines::find(PATH, "cs_reflect_resolve");
         g_temporal = pipelines::find(PATH, "cs_reflect_temporal");
         g_view = pipelines::find(PATH, "cs_reflect_view");
@@ -151,7 +175,7 @@ namespace tau::renderer::reflections
 
     void shutdown()
     {
-        g_trace = {};
+        for (pipelines::pipeline_h& h : g_trace) { h = {}; }
         g_resolve = {};
         g_temporal = {};
         g_view = {};
@@ -183,6 +207,10 @@ namespace tau::renderer::reflections
         ZoneScoped;
 
         const u32_t scale = std::clamp(s.scale, 1u, 4u);
+        // AUTO: rays (the minimum spec traces in hardware)
+        const u32_t mode = s.trace == reflection_trace_e::SSR      ? TAU_REFL_MODE_SSR
+                           : s.trace == reflection_trace_e::HYBRID ? TAU_REFL_MODE_HYBRID
+                                                                   : TAU_REFL_MODE_RAYS;
         const VkExtent2D extent = graph::extent(g, t.scene_depth);
         const u64_t now = frame::frame_number();
         const bool valid = t.prev.valid && g_hist.frame + 1 == now && g_hist.view_hash == view.name_hash &&
@@ -226,6 +254,8 @@ namespace tau::renderer::reflections
             .scale = scale,
             .flags = (s.resolve ? TAU_REFL_RESOLVE : 0u) | (temporal ? TAU_REFL_TEMPORAL : 0u) |
                      (s.cache ? 0u : TAU_REFL_NO_CACHE) | (s.screen ? 0u : TAU_REFL_NO_SCREEN),
+            .mode = mode,
+            .ssr_thickness = s.ssr_thickness,
             .rough_max = s.rough_max,
             // the history's seconds as frames at this frame rate
             .n_max = std::clamp(s.history / frame::history_dt(), 1.0f, TAU_REFL_HISTORY_MAX),
@@ -234,13 +264,33 @@ namespace tau::renderer::reflections
             .view_hash = view.name_hash,
         };
 
-        graph::pass_h pass = graph::add_pass(g, "ReflectTrace", &record_trace, d);
+        graph::pass_h pass;
+        if (mode != TAU_REFL_MODE_RAYS)
+        {
+            d.hiz_mips = hiz::mip_count(extent, TAU_REFL_HIZ_MIPS);
+            d.hiz = graph::create_image(g, "ReflectHiZ",
+                                        {.format = VK_FORMAT_R32_SFLOAT,
+                                         .width = std::max((extent.width + 1) / 2, 1u),
+                                         .height = std::max((extent.height + 1) / 2, 1u),
+                                         .mips = d.hiz_mips});
+            d.ambient = t.gi_screen;
+            d.has_ambient = mode == TAU_REFL_MODE_SSR;
+            pass = graph::add_pass(g, "ReflectHiZ", &record_hiz, d);
+            graph::use(g, pass, t.scene_depth, access_e::SAMPLED);
+            // every level written, each from the one above it (a barrier between the dispatches)
+            graph::use(g, pass, d.hiz, access_e::STORAGE_WRITE);
+        }
+
+        pass = graph::add_pass(g, "ReflectTrace", &record_trace, d);
         graph::use(g, pass, t.scene_depth, access_e::SAMPLED);
         for (const graph::image_h im : {t.gbuffer.normal, t.gbuffer.material, t.gbuffer.motion})
         {
             graph::use(g, pass, im, access_e::STORAGE_READ);
         }
         if (d.prev_color.valid()) { graph::use(g, pass, d.prev_color, access_e::SAMPLED); }
+        if (d.hiz.valid()) { graph::use(g, pass, d.hiz, access_e::SAMPLED); }
+        // SSR's fallback: the lighting's ambient
+        if (d.has_ambient) { gi_screen::use_lit(g, pass, t); }
         graph::use(g, pass, d.ray_a, access_e::STORAGE_WRITE);
         graph::use(g, pass, d.ray_b, access_e::STORAGE_WRITE);
         visbuffer::use_drawn_lod(g, pass, t);

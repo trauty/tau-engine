@@ -126,15 +126,32 @@ namespace tau::renderer
         i32 overlay_cascade = -1;
     };
 
-    // traced reflections (reflections.h): a GGX ray per scale^2 pixel block below rough_max, resolved at full
-    // resolution and blended over seconds; independent of the GI (without it the hits take the sky's ambient)
+    // how the reflections find their hits (reflections.h)
+    enum class reflection_trace_e : u8_t
+    {
+        // ray traced
+        RAYS,
+        // screen-space: marched through the depth, last frame's lit image at a hit, the specular ambient where the
+        // screen doesn't know (behind a thick object, off screen)
+        SSR,
+        // marched, then ray traced where the march found nothing
+        HYBRID,
+        // rays where the device traces in hardware (every device of the minimum spec), else SSR
+        AUTO,
+    };
+
+    // reflections (reflections.h): a GGX ray per scale^2 pixel block below rough_max, resolved at full resolution and
+    // blended over seconds; independent of the GI (without it the hits take the sky's ambient)
     struct reflection_settings_t
     {
         // traced below this roughness, fading in over the top `fade` of the range; 0: off (the specular ambient alone)
         f32 rough_max = 0.3f;
         f32 fade = 0.2f;
+        reflection_trace_e trace = reflection_trace_e::AUTO;
         // a ray per scale^2 pixel block, 1..4
         u32_t scale = 2;
+        // SSR's surface thickness: x the depth at the hit, + 5 cm
+        f32 ssr_thickness = 0.03f;
         // each pixel weighs the rays around it by its lobe; off: its block's ray alone
         bool resolve = true;
         // seconds of history (64 frames at most); 0: this frame's rays alone

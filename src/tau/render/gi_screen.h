@@ -2,6 +2,7 @@
 
 #include "tau/defines.h"
 #include "tau/render/frame.h"
+#include "tau/rhi/gpu_structs.h"
 #include "tau/rhi/graph.h"
 
 // the GI's screen side (gi_gather.slang, gi_denoise.slang, gi_upscale.slang): one cosine ray per gather texel (a
@@ -24,6 +25,8 @@ namespace tau::renderer::gi_screen
     void release(graph::graph_t& g);
     // a lighting pass reading the screen GI (the raw gather under its view: t.gi_screen.lit_from_gather)
     void use_lit(graph::graph_t& g, graph::pass_h pass, const frame::targets_t& t);
+    // at record time: what that pass reads, for tau_screen_ambient.slang (zeros without the screen GI: the volumes)
+    gpu::ScreenAmbientRefs ambient_refs(const graph::graph_t& g, const frame::targets_t::gi_screen_t& s);
 
     // the views keep the lighting: it is the next frame's screen reuse
     bool is_view(frame::debug_view_e view);

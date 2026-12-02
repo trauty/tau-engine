@@ -548,6 +548,29 @@ namespace tau::renderer::gi_screen
         }
     }
 
+    gpu::ScreenAmbientRefs ambient_refs(const graph::graph_t& g, const frame::targets_t::gi_screen_t& s)
+    {
+        gpu::ScreenAmbientRefs a = {};
+        if (s.lit_from_gather)
+        {
+            a.gather_sh = graph::storage_id(g, s.sh);
+            a.gather_l1 = graph::storage_id(g, s.l1);
+            a.gather_scale = s.scale;
+        }
+        else if (s.gi.valid())
+        {
+            a.gi = graph::storage_id(g, s.gi);
+            a.gi_side = graph::storage_id(g, s.side);
+            if (s.occlusion.valid())
+            {
+                a.occlusion = graph::storage_id(g, s.occlusion);
+                a.occlusion_guide = graph::storage_id(g, s.occlusion_guide);
+                a.occlusion_scale = s.occlusion_scale;
+            }
+        }
+        return a;
+    }
+
     bool is_view(frame::debug_view_e view)
     {
         using e = frame::debug_view_e;

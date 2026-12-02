@@ -1,8 +1,10 @@
-// traced reflections (reflections.h) below the roughness threshold; rougher surfaces keep the specular ambient.
+// reflections (reflections.h) below the roughness threshold; rougher surfaces keep the specular ambient.
 // 1. cs_reflect_trace, 1 / scale res: one GGX visible-normal ray per block, from a pixel that cycles through the block.
 //    Its radiance: last frame's lit image where the hit is the visible surface there; else the radiance cache where
 //    the ray's footprint is wider than a cache cell anyway; else the hit shaded (tau_reflection_hit.slang); the sky
-//    for a miss, black for a back face.
+//    for a miss, black for a back face. The SSR variants march the ray through the closest-depth pyramid first and
+//    take last frame's lit image at a hit; where the march finds nothing the SSR variant takes the specular ambient,
+//    the hybrid one traces the ray (each under a hit fading out towards the screen's edges).
 // 2. cs_reflect_resolve, full res: the rays around the pixel, each hit seen from it and weighted by how well it fits
 //    the pixel's lobe (widened on curved mirrors): a flat mirror averages its neighbours, a sphere interpolates
 // 3. cs_reflect_temporal: reprojects the reflected point (the surface pushed back along the view ray by the hit
@@ -19,6 +21,7 @@ import tau_probes;
 import tau_radiance_cache;
 import tau_reflection_hit;
 import tau_sampling;
+import tau_screen_ambient;
 import tau_sky;
 import tau_trace;
 
@@ -101,15 +104,175 @@ bool screen_lookup(ReflectParams p, float3 hit_pos, float3 hit_ng, out float3 ra
     return all(c == c);
 }
 
+// the closest-depth pyramid's level: 0 the depth itself, level >= 1 the pyramid's mip level - 1 (sizes rounding up)
+float ssr_depth(ReflectParams p, int2 cell, int level)
+{
+    if (level == 0) { return getTexture(p.depth).Load(int3(cell, 0)).r; }
+    const int2 size = max((int2(globals.render_size) + (1 << level) - 1) >> level, 1);
+    return getTexture(p.hiz).Load(int3(min(cell, size - 1), level - 1)).r;
+}
+
+// the march of pos + s l through the screen (Uludag 2014, reverse z): in pixel space with NDC depth and 1 / w, both
+// linear along the screen's segment. A cell whose closest surface (the pyramid) lies behind the whole segment through
+// it is skipped and the march goes up a level, else down; at full res the ray hits the pixel's surface if it passes
+// behind it by less than the thickness. Behind a thicker object the screen doesn't know what the ray hits: a miss.
+// The confidence (0: nothing found, fading out towards the screen's edges), the hit pixel and its position
+float ssr_march(ReflectParams p, float3 pos, float3 l, out int2 hit_px, out float3 hit_pos)
+{
+    hit_px = 0;
+    hit_pos = 0.0f;
+    const float4 c0 = mul(globals.view_proj, float4(pos, 1.0f));
+    const float4 cd = mul(globals.view_proj, float4(l, 0.0f));
+    float len = TAU_REFL_RAY_MAX;
+    // towards the camera: short of the near plane
+    if (cd.w < 0.0f) { len = min(len, 0.99f * (c0.w - 1e-3f) / -cd.w); }
+    const float4 c1 = c0 + cd * len;
+    const float2 size = float2(globals.render_size);
+    const float3 p0 = float3((c0.xy / c0.w * 0.5f + 0.5f) * size, c0.z / c0.w);
+    const float3 p1 = float3((c1.xy / c1.w * 0.5f + 0.5f) * size, c1.z / c1.w);
+    const float iw0 = 1.0f / c0.w, iw1 = 1.0f / c1.w;
+    const float3 d = p1 - p0;
+    if (dot(d.xy, d.xy) < 1e-6f) { return 0.0f; }
+    // the segment clipped to the screen
+    float t_end = 1.0f;
+    if (d.x > 0.0f) { t_end = min(t_end, (size.x - 0.5f - p0.x) / d.x); }
+    if (d.x < 0.0f) { t_end = min(t_end, (0.5f - p0.x) / d.x); }
+    if (d.y > 0.0f) { t_end = min(t_end, (size.y - 0.5f - p0.y) / d.y); }
+    if (d.y < 0.0f) { t_end = min(t_end, (0.5f - p0.y) / d.y); }
+    // t per pixel; the march leaves the origin's pixel
+    const float t_px = 1.0f / max(abs(d.x), abs(d.y));
+    float t = 1.5f * t_px;
+    int level = 0;
+    const int top = int(p.hiz_mips);
+    for (uint i = 0u; i < TAU_REFL_SSR_STEPS && t < t_end; ++i)
+    {
+        const float3 at = p0 + d * t;
+        const int2 cell = int2(at.xy) >> level;
+        const float cs = float(1 << level);
+        const float2 lo = float2(cell) * cs, hi = lo + cs;
+        const float tx = d.x > 0.0f ? (hi.x - at.x) / d.x : (d.x < 0.0f ? (lo.x - at.x) / d.x : 1e30f);
+        const float ty = d.y > 0.0f ? (hi.y - at.y) / d.y : (d.y < 0.0f ? (lo.y - at.y) / d.y : 1e30f);
+        const float t_out = min(t + min(tx, ty) + 1e-3f * t_px, t_end);
+        const float z_in = at.z, z_out = p0.z + d.z * t_out;
+        const float tile = ssr_depth(p, cell, level);
+        // in front of everything in the cell (reverse z: larger is closer)
+        if (min(z_in, z_out) > tile)
+        {
+            t = t_out;
+            level = min(level + 1, top);
+            continue;
+        }
+        // the segment reaches the cell's closest depth: on to where it does, then a level down
+        const float t_cross = d.z < 0.0f && z_in > tile ? t + (z_in - tile) / -d.z : t;
+        if (level > 0)
+        {
+            t = t_cross;
+            --level;
+            continue;
+        }
+        const float zh = p0.z + d.z * t_cross;
+        const float wr = 1.0f / lerp(iw0, iw1, t_cross);
+        // metres the ray is behind the pixel's surface
+        const float behind = wr * (1.0f - zh / max(tile, 1e-7f));
+        // the sky can't be in front of the ray (kept for safety)
+        if (tile <= 0.0f) { return 0.0f; }
+        // behind a surface thicker than the tolerance: unknown
+        if (behind >= p.ssr_thickness * wr + 0.05f) { return 0.0f; }
+        // a surface facing the ray, not the ray's own plane further along
+        const float3 sn = oct_decode(getStorageImage(p.normal)[cell].zw);
+        if (dot(sn, l) < 0.0f)
+        {
+            const float2 uv = (float2(cell) + 0.5f) * globals.inv_render_size;
+            hit_px = cell;
+            hit_pos = world_pos(uv, tile);
+            const float2 e = min(uv, 1.0f - uv);
+            return saturate(min(e.x, e.y) / 0.05f);
+        }
+        t = t_out;
+    }
+    return 0.0f;
+}
+
+// last frame's lit image at an SSR hit, in this frame's exposure, and whether the hit moved (its motion vector
+// disagrees with the camera's reprojection); false: off last frame's screen
+bool ssr_radiance(ReflectParams p, int2 px, float3 hit_pos, out float3 radiance, out bool moving)
+{
+    radiance = 0.0f;
+    const float2 uv = (float2(px) + 0.5f) * globals.inv_render_size;
+    const float2 prev_uv = uv + getStorageImage(p.motion)[px].xy;
+    const float4 pclip = mul(globals.prev_view_proj, float4(hit_pos, 1.0f));
+    const float2 cam_uv = pclip.xy / pclip.w * 0.5f + 0.5f - (globals.prev_jitter - globals.jitter) * globals.inv_render_size;
+    moving = pclip.w <= 1e-4f || any(abs(cam_uv - prev_uv) * float2(globals.render_size) > 0.5f);
+    if (any(prev_uv <= 0.0f) || any(prev_uv >= 1.0f)) { return false; }
+    const float4 c = getTexture(p.prev_color).Load(int3(int2(prev_uv * float2(globals.render_size)), 0));
+    radiance = c.rgb * (globals.exposure / max(globals.prev_exposure, 1e-30f));
+    return all(c == c);
+}
+
+struct RayResult
+{
+    float3 radiance; // pre-exposed
+    uint src;        // TAU_REFL_SRC_*
+    bool moving;
+    float t; // TAU_REFL_MISS_T: the sky
+};
+
+// the ray traced: last frame's lit image, the radiance cache or the hit shaded; the sky for a miss, black inside
+RayResult trace_reflection(ReflectParams p, float3 pos, float3 origin, float3 l, float a, float spread)
+{
+    RayResult r;
+    r.radiance = 0.0f;
+    r.src = TAU_REFL_SRC_SKY;
+    r.moving = false;
+    r.t = TAU_REFL_MISS_T;
+    TraceHit hit;
+    if (!trace_closest(origin, l, TAU_REFL_RAY_MAX, TAU_RAY_MASK_OPAQUE, hit))
+    {
+        r.radiance = sky_radiance(l, spread + 2.0f * a) * globals.exposure;
+        return r;
+    }
+    r.t = hit.t;
+    // inside geometry
+    if (!hit.front_face)
+    {
+        r.src = TAU_REFL_SRC_BACK;
+        return r;
+    }
+    const Instance inst = getBufferAs<Instance>(globals.instances)[hit.instance];
+    r.moving = (inst.flags & TAU_INSTANCE_MOVING) != 0u;
+    const float3 hit_pos = origin + l * hit.t;
+    float3 hit_ng = hit_geo_normal(hit);
+    if (dot(hit_ng, l) > 0.0f) { hit_ng = -hit_ng; }
+
+    r.src = TAU_REFL_SRC_SCREEN;
+    if ((p.flags & TAU_REFL_NO_SCREEN) != 0u || p.prev_color == 0u || !screen_lookup(p, hit_pos, hit_ng, r.radiance))
+    {
+        const float footprint = length(pos - globals.camera_pos.xyz) * spread + hit.t * (spread + 2.0f * a);
+        if ((p.flags & TAU_REFL_NO_CACHE) == 0u && globals.gi != 0)
+        {
+            GiData* gi = gi_data();
+            float3 c;
+            uint slot;
+            if (footprint > cache_key(gi, hit_pos, hit_ng).cell_size && cache_lookup(gi, hit_pos, hit_ng, c, slot))
+            {
+                r.radiance = c * (globals.exposure / gi_world_exposure(gi));
+                r.src = TAU_REFL_SRC_CACHE;
+                return r;
+            }
+        }
+        r.radiance = shade_reflection_hit(hit, l, footprint, p.lights, p.shadowed_lights, p.decals) * globals.exposure;
+        r.src = TAU_REFL_SRC_SHADED;
+    }
+    return r;
+}
+
 void write_ray(ReflectParams p, uint2 q, float3 radiance, uint src, bool moving, float3 dir, float t)
 {
     getStorageImage(p.ray_a)[q] = float4(radiance, float(src * 2u + (moving ? 1u : 0u)));
     getStorageImage(p.ray_b)[q] = float4(dir, t);
 }
 
-[shader("compute")]
-[numthreads(TAU_REFL_GROUP, TAU_REFL_GROUP, 1)]
-void cs_reflect_trace(uint3 tid: SV_DispatchThreadID)
+void reflect_trace<let MODE : int>(uint3 tid)
 {
     const ReflectParams p = getBufferAs<ReflectParams>(pc.object_buffer)[0];
     const uint2 rsize = (globals.render_size + p.scale - 1u) / p.scale;
@@ -142,53 +305,69 @@ void cs_reflect_trace(uint3 tid: SV_DispatchThreadID)
     const float3 origin = offset_ray_origin(pos, ng, drawn_lod(p.clusters, getStorageImageUint(p.vis)[px]));
     // the pixel's cone (at ray resolution) plus the lobe's spread: radians, and metres at the hit
     const float spread = p.pixel_spread * float(p.scale);
-    TraceHit hit;
-    if (!trace_closest(origin, l, TAU_REFL_RAY_MAX, TAU_RAY_MASK_OPAQUE, hit))
-    {
-        write_ray(p, tid.xy, sky_radiance(l, spread + 2.0f * a) * globals.exposure, TAU_REFL_SRC_SKY, false, l,
-                  TAU_REFL_MISS_T);
-        return;
-    }
-    // inside geometry
-    if (!hit.front_face)
-    {
-        write_ray(p, tid.xy, 0.0f, TAU_REFL_SRC_BACK, false, l, hit.t);
-        return;
-    }
-    const Instance inst = getBufferAs<Instance>(globals.instances)[hit.instance];
-    const bool moving = (inst.flags & TAU_INSTANCE_MOVING) != 0u;
-    const float3 hit_pos = origin + l * hit.t;
-    float3 hit_ng = hit_geo_normal(hit);
-    if (dot(hit_ng, l) > 0.0f) { hit_ng = -hit_ng; }
 
-    float3 radiance;
-    uint src = TAU_REFL_SRC_SCREEN;
-    if ((p.flags & TAU_REFL_NO_SCREEN) != 0u || p.prev_color == 0u || !screen_lookup(p, hit_pos, hit_ng, radiance))
+    // the march first: a hit away from the screen's edges needs no ray
+    float conf = 0.0f;
+    RayResult ssr;
+    ssr.radiance = 0.0f;
+    ssr.src = TAU_REFL_SRC_SSR;
+    ssr.moving = false;
+    ssr.t = TAU_REFL_MISS_T;
+    if (MODE != TAU_REFL_MODE_RAYS && p.prev_color != 0u)
     {
-        const float footprint = length(pos - globals.camera_pos.xyz) * spread + hit.t * (spread + 2.0f * a);
-        bool cached = false;
-        if ((p.flags & TAU_REFL_NO_CACHE) == 0u && globals.gi != 0)
+        int2 hit_px;
+        float3 hit_pos;
+        conf = ssr_march(p, origin, l, hit_px, hit_pos);
+        if (conf > 0.0f)
         {
-            GiData* gi = gi_data();
-            float3 c;
-            uint slot;
-            if (footprint > cache_key(gi, hit_pos, hit_ng).cell_size && cache_lookup(gi, hit_pos, hit_ng, c, slot))
+            if (ssr_radiance(p, hit_px, hit_pos, ssr.radiance, ssr.moving)) { ssr.t = length(hit_pos - pos); }
+            else { conf = 0.0f; }
+        }
+    }
+    RayResult r;
+    if (MODE != TAU_REFL_MODE_RAYS && conf >= 1.0f) { r = ssr; }
+    else if (MODE == TAU_REFL_MODE_SSR)
+    {
+        // the specular ambient the lighting shows without reflections, under the fading hit
+        float3 diffuse, env;
+        ambient_light(p.ambient, p.depth, px, pos, ng, n, v, roughness, diffuse, env);
+        r.radiance = lerp(env * globals.exposure, ssr.radiance, conf);
+        // mostly the hit: its distance and motion
+        const bool found = conf > 0.5f;
+        r.src = found ? TAU_REFL_SRC_SSR : TAU_REFL_SRC_ENV;
+        r.moving = found && ssr.moving;
+        r.t = found ? ssr.t : TAU_REFL_MISS_T;
+    }
+    else
+    {
+        r = trace_reflection(p, pos, origin, l, a, spread);
+        // hybrid: the ray under the fading hit
+        if (MODE == TAU_REFL_MODE_HYBRID && conf > 0.0f)
+        {
+            r.radiance = lerp(r.radiance, ssr.radiance, conf);
+            if (conf > 0.5f)
             {
-                radiance = c * (globals.exposure / gi_world_exposure(gi));
-                src = TAU_REFL_SRC_CACHE;
-                cached = true;
+                r.src = TAU_REFL_SRC_SSR;
+                r.moving = ssr.moving;
+                r.t = ssr.t;
             }
         }
-        if (!cached)
-        {
-            radiance = shade_reflection_hit(hit, l, footprint, p.lights, p.shadowed_lights, p.decals) *
-                       globals.exposure;
-            src = TAU_REFL_SRC_SHADED;
-        }
     }
-    if (!all(isfinite(radiance))) { radiance = 0.0f; }
-    write_ray(p, tid.xy, radiance, src, moving, l, hit.t);
+    if (!all(isfinite(r.radiance))) { r.radiance = 0.0f; }
+    write_ray(p, tid.xy, r.radiance, r.src, r.moving, l, r.t);
 }
+
+[shader("compute")]
+[numthreads(TAU_REFL_GROUP, TAU_REFL_GROUP, 1)]
+void cs_reflect_trace(uint3 tid: SV_DispatchThreadID) { reflect_trace<TAU_REFL_MODE_RAYS>(tid); }
+
+[shader("compute")]
+[numthreads(TAU_REFL_GROUP, TAU_REFL_GROUP, 1)]
+void cs_reflect_trace_ssr(uint3 tid: SV_DispatchThreadID) { reflect_trace<TAU_REFL_MODE_SSR>(tid); }
+
+[shader("compute")]
+[numthreads(TAU_REFL_GROUP, TAU_REFL_GROUP, 1)]
+void cs_reflect_trace_hybrid(uint3 tid: SV_DispatchThreadID) { reflect_trace<TAU_REFL_MODE_HYBRID>(tid); }
 
 [shader("compute")]
 [numthreads(TAU_REFL_GROUP, TAU_REFL_GROUP, 1)]
@@ -347,7 +526,8 @@ void cs_reflect_temporal(uint3 tid: SV_DispatchThreadID)
 }
 
 // Reflections: the reflected radiance (pre-exposed), black without it; Reflection source: the ray of the pixel's
-// block as display colours (sky blue, screen green, cache yellow, shaded white, back face red, no ray black)
+// block as display colours (sky blue, screen green, cache yellow, shaded white, SSR cyan, SSR's fallback magenta, back
+// face red, no ray black)
 [shader("compute")]
 [numthreads(TAU_REFL_GROUP, TAU_REFL_GROUP, 1)]
 void cs_reflect_view(uint3 tid: SV_DispatchThreadID)
@@ -371,6 +551,8 @@ void cs_reflect_view(uint3 tid: SV_DispatchThreadID)
                 : src == TAU_REFL_SRC_SCREEN ? float3(0.1f, 0.9f, 0.1f)
                 : src == TAU_REFL_SRC_CACHE  ? float3(1.0f, 0.9f, 0.1f)
                 : src == TAU_REFL_SRC_SHADED ? float3(0.9f, 0.9f, 0.9f)
+                : src == TAU_REFL_SRC_SSR    ? float3(0.1f, 0.9f, 0.9f)
+                : src == TAU_REFL_SRC_ENV    ? float3(0.9f, 0.2f, 0.9f)
                                              : float3(1.0f, 0.1f, 0.1f);
         }
     }

@@ -544,6 +544,24 @@ namespace tau::gpu
         uint _pad[2];
     };
 
+    // the ambient's light at a screen pixel (tau_screen_ambient.slang); storage ids
+    struct ScreenAmbientRefs
+    {
+        // the screen GI's raw gather (gi_screen.h) as the ambient's light, nearest texel (its view)
+        uint gather_sh;
+        uint gather_l1;
+        uint gather_scale;
+        // the screen GI: RGBA16F E / pi pre-exposed, R32_UINT its side word (GiUpscaleParams); 0 (and no gather):
+        // the volumes
+        uint gi;
+        uint gi_side;
+        // the directional occlusion (gi_occlusion.h): R16F visibility, R32_UINT its guide, at 1 / occlusion_scale; 0:
+        // none (the specular occlusion from the side word's obscurance)
+        uint occlusion;
+        uint occlusion_guide;
+        uint occlusion_scale;
+    };
+
     // reflect.slang's passes; storage ids unless noted
     struct ReflectParams
     {
@@ -575,7 +593,13 @@ namespace tau::gpu
         uint shadowed_lights; // a hit's local lights with a shadow test at most (the brightest)
         uint view;            // cs_reflect_view: the debug view
         uint out;             // cs_reflect_view: RGBA16F
-        uint _pad[3];
+        // SSR: the closest-depth pyramid (sampled id, every mip; its first level half the depth's size) and its
+        // levels, the surface thickness (x the depth at the hit, + 5 cm)
+        uint hiz;
+        uint hiz_mips;
+        float ssr_thickness;
+        // SSR's fallback: the ambient's specular light at the ray's pixel
+        ScreenAmbientRefs ambient;
     };
 
     // blas_input.slang's parameters: one part's level-0 meshlets expanded into a BLAS's u32 index input, in meshlet
@@ -667,9 +691,9 @@ namespace tau::gpu
         uint src; // from_depth: the depth's sampled id, else a storage id
         uint from_depth;
         uint2 src_size;
-        uint count; // levels written
-        uint _pad;
-        uint dst[6]; // storage ids, TAU_HIZ_PASS_MIPS
+        uint count;   // levels written
+        uint closest; // 1: the closest depth (max), 0: the farthest (min)
+        uint dst[6];  // storage ids, TAU_HIZ_PASS_MIPS
         uint2 dst_size[6];
     };
 
@@ -743,19 +767,7 @@ namespace tau::gpu
         uint max_dispatch;
         uint list;      // the shaded class
         uint tile_list; // list, + plain_list + 1 for the tiles a decal touches
-        // the screen GI's raw gather (gi_screen.h) as the ambient's light, nearest texel (its view)
-        uint gather_sh;
-        uint gather_l1;
-        uint gather_scale;
-        // the screen GI: RGBA16F E / pi pre-exposed, R32_UINT its side word (GiUpscaleParams); 0 (and no gather):
-        // the volumes
-        uint gi;
-        uint gi_side;
-        // the directional occlusion (gi_occlusion.h): R16F visibility, R32_UINT its guide, at 1 / occlusion_scale; 0:
-        // none (the specular occlusion from the side word's obscurance)
-        uint occlusion;
-        uint occlusion_guide;
-        uint occlusion_scale;
+        ScreenAmbientRefs ambient;
         // the traced reflections (reflections.h): RGBA16F radiance pre-exposed | frame count; 0: none
         uint refl;
     };
@@ -967,6 +979,7 @@ namespace tau::gpu
     X(VisResolveParams, 96)                                                                                            \
     X(VisPickParams, 24)                                                                                               \
     X(GbufferViewParams, 152)                                                                                          \
+    X(ScreenAmbientRefs, 32)                                                                                           \
     X(DirectLightParams, 160)                                                                                          \
     X(OutlineParams, 112)                                                                                              \
     X(SunCascade, 112)                                                                                                 \
@@ -992,7 +1005,7 @@ namespace tau::gpu
     X(GiDenoiseParams, 48)                                                                                             \
     X(GiScreenViewParams, 48)                                                                                          \
     X(GiOcclusionParams, 64)                                                                                           \
-    X(ReflectParams, 192)
+    X(ReflectParams, 224)
 
 #ifdef __cplusplus
     #define TAU_GPU_SIZE_CHECK(T, n)                                                                                   \

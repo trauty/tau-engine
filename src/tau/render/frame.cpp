@@ -18,6 +18,7 @@
 #include "tau/render/gi_occlusion.h"
 #include "tau/render/gi_screen.h"
 #include "tau/render/history.h"
+#include "tau/render/hiz.h"
 #include "tau/render/light_grid.h"
 #include "tau/render/light_shadows.h"
 #include "tau/render/lighting.h"
@@ -409,6 +410,7 @@ namespace tau::renderer::frame
         post::init();
         ray_view::init();
         path_trace::init();
+        hiz::init();
         visbuffer::init();
         lighting::init();
         light_grid::init();
@@ -440,6 +442,7 @@ namespace tau::renderer::frame
         post::shutdown();
         ray_view::shutdown();
         path_trace::shutdown();
+        hiz::shutdown();
         visbuffer::shutdown();
         lighting::shutdown();
         light_grid::shutdown();

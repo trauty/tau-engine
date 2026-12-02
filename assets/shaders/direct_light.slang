@@ -9,6 +9,7 @@ import tau_gi_screen;
 import tau_irradiance;
 import tau_lighting;
 import tau_sampling;
+import tau_screen_ambient;
 import tau_sky;
 import tau_classes;
 import tau_vis_surface;
@@ -43,30 +44,6 @@ float contact_shadow(uint depth_id, float3 pos, float3 ng, float jitter)
 // the pixel's drawn level: its rays leave from past that level's error
 DrawnLod pixel_lod(DirectLightParams p, uint2 px)
 { return drawn_lod(p.clusters, p.vis != 0u ? getStorageImageUint(p.vis)[px] : TAU_VIS_NONE); }
-
-// the raw gather's nearest texel towards dir as the ambient's light (raw radiance)
-float3 gather_ambient(DirectLightParams p, uint2 px, float3 dir)
-{
-    return gather_irradiance(p.gather_sh, p.gather_l1, gather_texel(px, p.gather_scale), dir) /
-           max(globals.exposure, 1e-30f);
-}
-
-// the screen GI at the pixel: E / pi at the G-buffer's shading normal (raw radiance) and its side word
-float3 screen_gi(DirectLightParams p, uint2 px, out GiSide side)
-{
-    side = gi_side_unpack(getStorageImageUint(p.gi_side)[px]);
-    return getStorageImage(p.gi)[px].rgb / max(globals.exposure, 1e-30f);
-}
-
-// the visibility the screen GI's occlusion takes at the pixel: the directional occlusion's, without it the side
-// word's near-field obscurance (specular only: has_diffuse false)
-float screen_visibility(DirectLightParams p, uint2 px, float3 ng, GiSide side, out bool has_diffuse)
-{
-    has_diffuse = p.occlusion != 0u;
-    if (!has_diffuse) { return side.ao; }
-    const float depth = getTexture(p.depth).Load(int3(px, 0)).r;
-    return occlusion_at(p.occlusion, p.occlusion_guide, p.occlusion_scale, px, depth, ng);
-}
 
 // the traced reflections at the pixel (raw radiance) and their weight: 1 below the threshold's top `fade`, fading to 0
 // at it; 0 without them
@@ -104,36 +81,8 @@ float3 standard_radiance<let AREA : int>(DirectLightParams p, uint2 px, float3 p
     radiance += eval_local_lights<AREA>(p.lights, pos, ng, n, v, albedo, roughness, metallic, lod);
     // eval_brdf_cos's diffuse (1 - F) over the ambient: about 1 - F0
     const float3 kd = albedo * (1.0f - metallic) * (1.0f - lerp(float3(0.04f), albedo, metallic));
-    const float3 spec_dir = specular_dominant_dir(n, v, roughness);
-    // the ambient's light: diffuse (E / pi) and the specular's prefiltered light (under its specular occlusion)
-    float3 diffuse = 0.0f, env = 0.0f;
-    if (p.gather_sh != 0u)
-    {
-        diffuse = gather_ambient(p, px, n);
-        env = diffuse;
-    }
-    else if (p.gi != 0u)
-    {
-        GiSide side;
-        const float3 e = screen_gi(p, px, side);
-        bool has_diffuse;
-        const float vis = screen_visibility(p, px, ng, side, has_diffuse);
-        diffuse = e * (has_diffuse ? occlusion_diffuse(vis) : 1.0f);
-        env = e * side.spec_ratio * specular_occlusion(saturate(dot(n, v)), vis, roughness);
-    }
-    else if (globals.gi != 0u)
-    {
-        // the specular's light: the probes read towards its dominant direction with the diffuse read's weights
-        GiData* gi = (GiData*)globals.gi;
-        const float inv = 1.0f / gi_world_exposure(gi);
-        diffuse = sample_irradiance_pair(gi, pos, n, spec_dir, v, env) * inv;
-        env *= inv;
-    }
-    else if (globals.ambient_scale > 0.0f)
-    {
-        diffuse = sky_irradiance_over_pi(n) * globals.ambient_scale;
-        env = sky_specular(spec_dir, roughness) * globals.ambient_scale;
-    }
+    float3 diffuse, env;
+    ambient_light(p.ambient, p.depth, px, pos, ng, n, v, roughness, diffuse, env);
     // the traced reflections in its place below their threshold (they see their own occluders: no specular occlusion)
     const float4 refl = traced_reflection(p, px, roughness);
     return radiance + kd * diffuse + lerp(env, refl.rgb, refl.a) * env_brdf(n, v, albedo, roughness, metallic);
@@ -244,7 +193,7 @@ struct ScreenLight<let AREA : int> : ILightContext
     float3 screen_towards(float3 dir)
     {
         GiSide side;
-        const float3 e = screen_gi(p, px, side);
+        const float3 e = screen_gi(p.ambient, px, side);
         GiData* gi = (GiData*)globals.gi;
         const float at_n = luminance(sample_irradiance_towards(gi, pos, n, n, v));
         const float at_dir = luminance(sample_irradiance_towards(gi, pos, n, dir, v));
@@ -253,8 +202,8 @@ struct ScreenLight<let AREA : int> : ILightContext
 
     float3 diffuse_ambient(float3 dir)
     {
-        if (p.gather_sh != 0u) { return gather_ambient(p, px, dir); }
-        if (p.gi != 0u) { return screen_towards(dir); }
+        if (p.ambient.gather_sh != 0u) { return gather_ambient(p.ambient, px, dir); }
+        if (p.ambient.gi != 0u) { return screen_towards(dir); }
         if (globals.gi == 0u) { return sky_irradiance_over_pi(dir) * globals.ambient_scale; }
         GiData* gi = (GiData*)globals.gi;
         return sample_irradiance_towards(gi, pos, n, dir, v) / gi_world_exposure(gi);
@@ -263,12 +212,12 @@ struct ScreenLight<let AREA : int> : ILightContext
     // the screen GI's under its specular occlusion (the pixel's n.v)
     float3 specular_ambient(float3 dir, float roughness)
     {
-        if (p.gather_sh != 0u) { return gather_ambient(p, px, dir); }
-        if (p.gi != 0u)
+        if (p.ambient.gather_sh != 0u) { return gather_ambient(p.ambient, px, dir); }
+        if (p.ambient.gi != 0u)
         {
-            const GiSide side = gi_side_unpack(getStorageImageUint(p.gi_side)[px]);
+            const GiSide side = gi_side_unpack(getStorageImageUint(p.ambient.gi_side)[px]);
             bool has_diffuse;
-            const float vis = screen_visibility(p, px, ng, side, has_diffuse);
+            const float vis = screen_visibility(p.ambient, p.depth, px, ng, side, has_diffuse);
             return screen_towards(dir) * specular_occlusion(saturate(dot(n, v)), vis, roughness);
         }
         if (globals.gi == 0u) { return sky_specular(dir, roughness) * globals.ambient_scale; }
@@ -279,10 +228,10 @@ struct ScreenLight<let AREA : int> : ILightContext
     // the directional occlusion's factor on the screen GI's diffuse
     float occlusion()
     {
-        if (p.gi == 0u || p.occlusion == 0u) { return 1.0f; }
-        const GiSide side = gi_side_unpack(getStorageImageUint(p.gi_side)[px]);
+        if (p.ambient.gi == 0u || p.ambient.occlusion == 0u) { return 1.0f; }
+        const GiSide side = gi_side_unpack(getStorageImageUint(p.ambient.gi_side)[px]);
         bool has_diffuse;
-        return occlusion_diffuse(screen_visibility(p, px, ng, side, has_diffuse));
+        return occlusion_diffuse(screen_visibility(p.ambient, p.depth, px, ng, side, has_diffuse));
     }
 
     float3 standard(MaterialSample m)

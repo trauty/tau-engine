@@ -64,6 +64,11 @@
         "reflections": {
             "ty": 9,
             "v": {
+                "trace": {
+                    "ty": 0,
+                    "v": 1,
+                    "n": "SSR"
+                },
                 "scale": {
                     "ty": 1,
                     "v": 4

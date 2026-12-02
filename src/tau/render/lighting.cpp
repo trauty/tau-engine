@@ -73,23 +73,7 @@ namespace tau::renderer::lighting
             p.vis = visbuffer::drawn_lod_vis(g, d.lod);
             p.clusters = visbuffer::drawn_lod_clusters(g, d.lod);
             p.refl = d.refl.valid() ? graph::storage_id(g, d.refl) : 0u;
-            if (d.gather.lit_from_gather)
-            {
-                p.gather_sh = graph::storage_id(g, d.gather.sh);
-                p.gather_l1 = graph::storage_id(g, d.gather.l1);
-                p.gather_scale = d.gather.scale;
-            }
-            else if (d.gather.gi.valid())
-            {
-                p.gi = graph::storage_id(g, d.gather.gi);
-                p.gi_side = graph::storage_id(g, d.gather.side);
-                if (d.gather.occlusion.valid())
-                {
-                    p.occlusion = graph::storage_id(g, d.gather.occlusion);
-                    p.occlusion_guide = graph::storage_id(g, d.gather.occlusion_guide);
-                    p.occlusion_scale = d.gather.occlusion_scale;
-                }
-            }
+            p.ambient = gi_screen::ambient_refs(g, d.gather);
         }
 
         // a shaded class with a material in use

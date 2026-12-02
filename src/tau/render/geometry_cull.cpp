@@ -4,6 +4,7 @@
 #include "tau/log.h"
 #include "tau/render/frame.h"
 #include "tau/render/geometry.h"
+#include "tau/render/hiz.h"
 #include "tau/render/materials.h"
 #include "tau/render/scene.h"
 #include "tau/render/settings.h"
@@ -112,7 +113,6 @@ namespace tau::renderer::geometry_cull
         pipelines::pipeline_h g_clusters;
         pipelines::pipeline_h g_occluded;
         pipelines::pipeline_h g_args;
-        pipelines::pipeline_h g_hiz;
         u32_t g_max_dispatch = 65535;
         u32_t g_max_mesh_groups = 65535;
         // stable addresses: passes name a state by index
@@ -184,44 +184,7 @@ namespace tau::renderer::geometry_cull
         {
             const hiz_pass_t& h = *static_cast<const hiz_pass_t*>(data);
             if (h.keep) { return; }
-            if (!pipelines::bind(rc.cmd, g_hiz, frame::view_globals_offset(h.view_hash))) { return; }
-            u32_t src_w = h.extent.width;
-            u32_t src_h = h.extent.height;
-            for (u32_t first = 0; first < h.mips; first += TAU_HIZ_PASS_MIPS)
-            {
-                gpu::HizParams params = {
-                    .src = first == 0 ? graph::sampled_id(*rc.graph, h.depth)
-                                      : graph::storage_id(*rc.graph, h.hiz, first - 1),
-                    .from_depth = first == 0 ? 1u : 0u,
-                    .src_size = {src_w, src_h},
-                    .count = std::min(h.mips - first, TAU_HIZ_PASS_MIPS),
-                };
-                for (u32_t i = 0; i < params.count; i++)
-                {
-                    src_w = std::max((src_w + 1) / 2, 1u);
-                    src_h = std::max((src_h + 1) / 2, 1u);
-                    params.dst[i] = graph::storage_id(*rc.graph, h.hiz, first + i);
-                    params.dst_size[i] = {src_w, src_h};
-                }
-                pipelines::push(rc.cmd, {upload_frame_data(&params, sizeof(params)), 0, 0, 0});
-                vkCmdDispatch(rc.cmd, (params.dst_size[0].x + 15) / 16, (params.dst_size[0].y + 15) / 16, 1);
-                if (first + TAU_HIZ_PASS_MIPS < h.mips)
-                {
-                    const VkMemoryBarrier2 barrier = {
-                        .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER_2,
-                        .srcStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
-                        .srcAccessMask = VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
-                        .dstStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
-                        .dstAccessMask = VK_ACCESS_2_SHADER_STORAGE_READ_BIT,
-                    };
-                    const VkDependencyInfo dep = {
-                        .sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO,
-                        .memoryBarrierCount = 1,
-                        .pMemoryBarriers = &barrier,
-                    };
-                    vkCmdPipelineBarrier2(rc.cmd, &dep);
-                }
-            }
+            hiz::record(rc, h.depth, h.hiz, h.mips, h.extent, false, h.view_hash);
         }
 
         void record_stats(const graph::record_ctx_t& rc, const void* data)
@@ -357,7 +320,6 @@ namespace tau::renderer::geometry_cull
         g_clusters = pipelines::find(SHADER_PATH, "cs_cull_clusters");
         g_occluded = pipelines::find(SHADER_PATH, "cs_cull_occluded");
         g_args = pipelines::find(SHADER_PATH, "cs_cull_args");
-        g_hiz = pipelines::find(SHADER_PATH, "cs_hiz_reduce");
 
         VkPhysicalDeviceMeshShaderPropertiesEXT mesh = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MESH_SHADER_PROPERTIES_EXT};
         VkPhysicalDeviceProperties2 props = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, &mesh};
@@ -393,7 +355,7 @@ namespace tau::renderer::geometry_cull
         }
         g_views.clear();
         g_stats = {};
-        g_instances = g_clusters = g_occluded = g_args = g_hiz = {};
+        g_instances = g_clusters = g_occluded = g_args = {};
     }
 
     bool begin(graph::graph_t& g, const render_scene_t& scene, u32_t view_hash, VkExtent2D extent, bool cut,
@@ -461,9 +423,7 @@ namespace tau::renderer::geometry_cull
         }
         out.frozen = keep;
 
-        out.hiz_mips = 1;
-        while ((std::max(hiz_extent.width, hiz_extent.height) >> out.hiz_mips) > 0) { out.hiz_mips++; }
-        out.hiz_mips = std::min(out.hiz_mips, TAU_HIZ_MAX_MIPS);
+        out.hiz_mips = hiz::mip_count(extent, TAU_HIZ_MAX_MIPS);
 
         const u32_t batch_capacity = static_cast<u32_t>(std::min<u64_t>(scene.cull_batches, MAX_CLUSTERS));
         out.slots = slots;
