@@ -57,7 +57,7 @@ namespace tau::renderer::lighting
             graph::image_h out;
             // the ray shadows' drawn level
             visbuffer::drawn_lod_t lod;
-            // the raw gather as the ambient's light (its view), sh invalid: the probes
+            // the screen GI as the ambient's light (the raw gather under its view), invalid: the probes
             frame::targets_t::gi_screen_t gather;
             u32_t view_hash = 0;
             bool area = false;
@@ -74,6 +74,11 @@ namespace tau::renderer::lighting
                 p.gather_sh = graph::storage_id(g, d.gather.sh);
                 p.gather_l1 = graph::storage_id(g, d.gather.l1);
                 p.gather_scale = d.gather.scale;
+            }
+            else if (d.gather.gi.valid())
+            {
+                p.gi = graph::storage_id(g, d.gather.gi);
+                p.gi_side = graph::storage_id(g, d.gather.side);
             }
         }
 

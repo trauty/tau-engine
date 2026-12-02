@@ -938,6 +938,8 @@ namespace tau::renderer::frame
 
     f32 frame_dt() { return g_dt_smooth > 0.0f ? g_dt_smooth : 1.0f / 60.0f; }
 
+    u64_t frame_number() { return g_frame_number; }
+
     void restart_noise() { g_noise_frame = 0; }
 
     const gpu::GlobalData* find_view_globals(u32_t view_name_hash)

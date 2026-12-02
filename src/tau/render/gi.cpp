@@ -915,6 +915,7 @@ namespace tau::renderer::gi
 
         using graph::access_e;
         frame::targets_t::gi_t& b = t.gi;
+        b.light_edit = light_edit;
         b.probe_state = graph::persistent_buffer(g, PROBE_STATE_NAME, {PROBES * 4ull});
         b.cache = graph::persistent_buffer(g, CACHE_NAME, {TAU_GI_CACHE_ENTRIES * 16ull});
         // read and written every frame, or only read (no update): one usage

@@ -312,6 +312,25 @@
 #define TAU_GI_DENOISE_NORMAL_CAP 5u
 #define TAU_GI_YOUNG_RADIUS 24u
 #define TAU_GI_YOUNG_FRAMES 32u
+// the gather's history (last frame's denoised pair, reprojected): HISTORY_S seconds, DYN_S on movers and changed
+// regions, as frames 2..64
+#define TAU_GI_GATHER_HISTORY_S 0.067f
+// the upscale: 4 rotated taps TAP_RADIUS gather texels out, weighted by depth (relative difference x DEPTH_K) and
+// geometric normal (^NORMAL_POW); the near-field obscurance from the taps' hit distances over AO_RADIUS m
+#define TAU_GI_UPSCALE_GROUP 8u
+#define TAU_GI_UPSCALE_TAP_RADIUS 1.2f
+#define TAU_GI_UPSCALE_DEPTH_K 20.0f
+#define TAU_GI_UPSCALE_NORMAL_POW 8.0f
+#define TAU_GI_UPSCALE_AO_RADIUS 1.0f
+// its temporal history: HISTORY_S seconds (8..256 frames), DYN_S on movers and where the taps saw one; image motion
+// (pixels^2, saturated) x MOTION_K added to the blend
+#define TAU_GI_HISTORY_S 0.7f
+#define TAU_GI_HISTORY_DYN_S 0.1f
+#define TAU_GI_UPSCALE_MOTION_K 0.02f
+// the pixels no tap matched (GiUpscaleFixup): args (groups, 1, 1; zero without pixels), count, then x | y << 16 per
+// pixel
+#define TAU_GI_FIXUP_GROUP 64u
+#define TAU_GI_FIXUP_HEADER 4u
 
 // the visibility buffer's clear value
 #define TAU_VIS_NONE 0xFFFFFFFFu

@@ -95,6 +95,8 @@ namespace tau::renderer::frame
     TAU_ENGINE_API u32_t first_view_globals_offset();
     // seconds, smoothed over ~20 frames: what histories kept in seconds divide by
     f32 frame_dt();
+    // frames rendered so far (this frame's number while recording)
+    u64_t frame_number();
     // the screen noise's frame counter (GlobalData.noise_frame) starts over: repeatable runs
     TAU_ENGINE_API void restart_noise();
 
@@ -211,9 +213,12 @@ namespace tau::renderer::frame
             graph::buffer_h jobs;
             graph::buffer_h job_bin;
             graph::buffer_h job_order;
+            // the sun or the sky changed this frame
+            bool light_edit = false;
         } gi;
-        // the GI's screen side (gi_screen.h) at gather resolution: the raw gather (luma SH pair, aux, guide) and its
-        // denoised pair; invalid without it this frame
+        // the GI's screen side (gi_screen.h): at gather resolution the gather (luma SH pair, aux, guide) and its
+        // denoised pair, at full resolution the GI (RGBA16F E / pi pre-exposed | frame count) and its side word (spec
+        // ratio | near-field obscurance | moving share, gi_upscale.slang); invalid without it this frame
         struct gi_screen_t
         {
             graph::image_h sh;
@@ -222,6 +227,8 @@ namespace tau::renderer::frame
             graph::image_h guide;
             graph::image_h denoised_sh;
             graph::image_h denoised_l1;
+            graph::image_h gi;
+            graph::image_h side;
             u32_t scale = 0;
             // the lit image's ambient reads the raw gather (its view)
             bool lit_from_gather = false;

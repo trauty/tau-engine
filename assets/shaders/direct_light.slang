@@ -1,5 +1,6 @@
-// the lit HDR from the G-buffer: sun, point/spot/area lights, emission and the ambient (the probes' irradiance, the
-// raw gather's under its view, the sky x ambient_scale without GI), pre-exposed; ray shadows leave the drawn level.
+// the lit HDR from the G-buffer: sun, point/spot/area lights, emission and the ambient (the screen GI, the raw
+// gather's under its view, the probes' irradiance without the screen GI, the sky x ambient_scale without GI),
+// pre-exposed; ray shadows leave the drawn level.
 // cs_direct_shade<C> lights a shaded class's pixels (albedo_shaded) with its shade() instead, over the resolve's tile
 // lists; the plain entries leave them alone (skip_shaded)
 import tau_globals;
@@ -7,6 +8,7 @@ import tau_gbuffer;
 import tau_gi_screen;
 import tau_irradiance;
 import tau_lighting;
+import tau_sampling;
 import tau_sky;
 import tau_classes;
 import tau_vis_surface;
@@ -49,8 +51,16 @@ float3 gather_ambient(DirectLightParams p, uint2 px, float3 dir)
            max(globals.exposure, 1e-30f);
 }
 
+// the screen GI at the pixel: E / pi at the G-buffer's shading normal (raw radiance) and its side word
+float3 screen_gi(DirectLightParams p, uint2 px, out GiSide side)
+{
+    side = gi_side_unpack(getStorageImageUint(p.gi_side)[px]);
+    return getStorageImage(p.gi)[px].rgb / max(globals.exposure, 1e-30f);
+}
+
 // the engine's model: the sun (filtered visibility or the cascades / a ray, contact shadows), the local lights and the
-// ambient (the probes, or the raw gather under its view: its light for the diffuse and the specular); raw radiance
+// ambient: the screen GI (the diffuse's light, x the spec ratio the specular's under the near-field occlusion), the raw
+// gather under its view (its light for both), else the probes; raw radiance
 float3 standard_radiance<let AREA : int>(DirectLightParams p, uint2 px, float3 pos, float3 ng, float3 n, float3 v,
                                          float3 albedo, float roughness, float metallic)
 {
@@ -77,6 +87,13 @@ float3 standard_radiance<let AREA : int>(DirectLightParams p, uint2 px, float3 p
     if (p.gather_sh != 0u)
     {
         radiance += gather_ambient(p, px, n) * (kd + env_brdf(n, v, albedo, roughness, metallic));
+    }
+    else if (p.gi != 0u)
+    {
+        GiSide side;
+        const float3 e = screen_gi(p, px, side);
+        const float so = specular_occlusion(saturate(dot(n, v)), side.ao, roughness);
+        radiance += e * (kd + side.spec_ratio * so * env_brdf(n, v, albedo, roughness, metallic));
     }
     else if (globals.gi != 0u)
     {
@@ -195,9 +212,22 @@ struct ScreenLight<let AREA : int> : ILightContext
         visit_local_lights<AREA>(p.lights, pos, ng, n, lod, visitor);
     }
 
+    // the screen GI turned towards dir by the probes: x their luminance towards dir over at n, bounded as the spec
+    // ratio
+    float3 screen_towards(float3 dir)
+    {
+        GiSide side;
+        const float3 e = screen_gi(p, px, side);
+        GiData* gi = (GiData*)globals.gi;
+        const float at_n = luminance(sample_irradiance_towards(gi, pos, n, n, v));
+        const float at_dir = luminance(sample_irradiance_towards(gi, pos, n, dir, v));
+        return e * (at_n > 0.0f ? clamp(at_dir / at_n, 0.0f, 2.0f) : 1.0f);
+    }
+
     float3 diffuse_ambient(float3 dir)
     {
         if (p.gather_sh != 0u) { return gather_ambient(p, px, dir); }
+        if (p.gi != 0u) { return screen_towards(dir); }
         if (globals.gi == 0u) { return sky_irradiance_over_pi(dir) * globals.ambient_scale; }
         GiData* gi = (GiData*)globals.gi;
         return sample_irradiance_towards(gi, pos, n, dir, v) / gi_world_exposure(gi);
@@ -206,6 +236,7 @@ struct ScreenLight<let AREA : int> : ILightContext
     float3 specular_ambient(float3 dir, float roughness)
     {
         if (p.gather_sh != 0u) { return gather_ambient(p, px, dir); }
+        if (p.gi != 0u) { return screen_towards(dir); }
         if (globals.gi == 0u) { return sky_specular(dir, roughness) * globals.ambient_scale; }
         GiData* gi = (GiData*)globals.gi;
         return sample_irradiance_towards(gi, pos, n, dir, v) / gi_world_exposure(gi);

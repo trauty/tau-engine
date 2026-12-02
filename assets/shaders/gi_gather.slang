@@ -2,7 +2,8 @@
 // radiance, in order: last frame's lit image where the hit is the visible surface there (up to SCREEN_MAX m), the
 // radiance cache (front faces, lookup only), the hit's material at a coarse texture level x the probes (a front face
 // the cache misses; back faces stay black); past RAY_MAX m the far field there, a miss that far field blended into the
-// sky. Projected into the luma SH pair, pre-exposed. The views read the nearest texel at each pixel
+// sky. Projected into the luma SH pair and blended into last frame's denoised pair, pre-exposed. The views read the
+// raw gather's nearest texel at each pixel, or the full-res GI
 import tau_classes;
 import tau_gbuffer;
 import tau_gi_screen;
@@ -44,11 +45,57 @@ bool screen_lookup(GiGatherParams p, float3 hit_pos, float3 hit_ng, out float3 r
     return all(c == c);
 }
 
+// last frame's denoised pair, reprojected (bilinear over last frame's picks, each texel tested against its guide),
+// under this frame's ray at 1 / (n + 1): n the full-res GI's frame count there, capped at n_max (n_dyn on a mover or
+// for a ray that saw one). The denoise filters the blend into the next frame's history: a recursive filter
+void blend_history(GiGatherParams p, int2 px, float2 uv, float3 pos, float3 ng, bool dyn_ray, inout float4 sh,
+                   inout float2 l1)
+{
+    const float2 motion = getStorageImage(p.motion)[px].xy;
+    const float2 prev_uv = uv + motion;
+    // where this surface was in last frame's depth (if it stood still)
+    const float4 pclip = mul(globals.prev_view_proj, float4(pos, 1.0f));
+    const float expect = pclip.z / pclip.w;
+    const bool mover = gi_on_mover(pos, pclip, motion);
+    const float tol = mover ? 0.1f : 0.03f;
+    // last frame's texels hold its jittered samples at its picks, the motion is jitter-free
+    const float2 pixel = prev_uv * float2(globals.render_size) + (globals.prev_jitter - globals.jitter) - 0.5f;
+    const float2 pp = (pixel - float2(gather_pick(p.scale, p.prev_noise_frame))) / float(p.scale);
+    const int2 p0 = int2(floor(pp));
+    const float2 fr = pp - float2(p0);
+    const int2 gsize = int2(gather_size(p.scale));
+    float4 hs = 0.0f;
+    float2 hl = 0.0f;
+    float hw = 0.0f;
+    for (uint i = 0; i < 4; ++i)
+    {
+        const int2 q = p0 + int2(i & 1u, i >> 1u);
+        if (any(q < 0) || any(q >= gsize)) { continue; }
+        const uint g = getStorageImageUint(p.prev_guide)[q];
+        if (!gi_history_match(guide_depth(g), guide_normal(g), expect, tol, ng)) { continue; }
+        const float w = bilinear_weight(i, fr);
+        hs += getStorageImage(p.prev_sh)[q] * w;
+        hl += getStorageImage(p.prev_l1)[q].xy * w;
+        hw += w;
+    }
+    if (hw <= 1e-3f || any(prev_uv <= 0.0f) || any(prev_uv >= 1.0f)) { return; }
+    const float n_cap = mover || dyn_ray ? min(p.n_dyn, p.n_max) : p.n_max;
+    const float n_full = getStorageImage(p.prev_gi)[int2(prev_uv * float2(globals.render_size))].a;
+    const float w_cur = 1.0f / (clamp(n_full, 0.0f, n_cap - 1.0f) + 1.0f);
+    // last frame's exposure into this one's
+    const float rescale = globals.exposure / max(globals.prev_exposure, 1e-30f);
+    // one bad texel never spreads through the history
+    const float4 bs = lerp(hs / hw * rescale, sh, w_cur);
+    const float2 bl = lerp(hl / hw * rescale, l1, w_cur);
+    if (all(isfinite(bs))) { sh = bs; }
+    if (all(isfinite(bl))) { l1 = bl; }
+}
+
 void write_out(GiGatherParams p, uint2 gp, float4 sh, float2 l1, float hit_t, uint src, float age)
 {
     getStorageImage(p.sh)[gp] = sh;
-    getStorageImage(p.l1)[gp] = float4(l1, 0.0f, 0.0f);
-    getStorageImageUint(p.aux)[gp] = aux_pack(hit_t, src, age);
+    getStorageImage(p.l1) [gp] = float4(l1, 0.0f, 0.0f);
+    getStorageImageUint(p.aux) [gp] = aux_pack(hit_t, src, age);
 }
 
 [shader("compute")]
@@ -63,7 +110,7 @@ void cs_gi_gather(uint3 tid: SV_DispatchThreadID)
     const float depth = getTexture(p.depth).Load(int3(px, 0)).r;
     if (depth <= 0.0f)
     {
-        getStorageImageUint(p.guide)[gp] = guide_pack(0.0f, float3(0.0f, 0.0f, 1.0f));
+        getStorageImageUint(p.guide) [gp] = guide_pack(0.0f, float3(0.0f, 0.0f, 1.0f));
         write_out(p, gp, 0.0f, 0.0f, -1.0f, TAU_GI_SRC_NONE, 255.0f);
         return;
     }
@@ -73,9 +120,18 @@ void cs_gi_gather(uint3 tid: SV_DispatchThreadID)
     const float4 nrm = getStorageImage(p.normal)[px];
     const float3 n = oct_decode(nrm.xy);
     const float3 ng = oct_decode(nrm.zw);
-    getStorageImageUint(p.guide)[gp] = guide_pack(depth, ng);
-    // the history's frame count while the view moves (the full-res history's, none yet), else long
-    const float age = p.young != 0u ? 0.0f : 255.0f;
+    getStorageImageUint(p.guide) [gp] = guide_pack(depth, ng);
+    // the history's frame count while the view moves (the full-res GI's where the pixel was, 0 off screen), else long
+    float age = 255.0f;
+    if (p.young != 0u)
+    {
+        const float2 prev_uv = uv + getStorageImage(p.motion)[px].xy;
+        age = 0.0f;
+        if (p.prev_gi != 0u && all(prev_uv > 0.0f) && all(prev_uv < 1.0f))
+        {
+            age = getStorageImage(p.prev_gi)[int2(prev_uv * float2(globals.render_size))].a;
+        }
+    }
 
     const float2 u = screen_noise(gp, NOISE_GATHER);
     float3 dir = sample_cosine(n, u);
@@ -104,10 +160,7 @@ void cs_gi_gather(uint3 tid: SV_DispatchThreadID)
                         smoothstep(TAU_GI_GATHER_SKY_LO, TAU_GI_GATHER_SKY_HI, ratio));
         src = TAU_GI_SRC_SKY;
     }
-    else if (hit.t > TAU_GI_GATHER_RAY_MAX)
-    {
-        radiance = sample_irradiance_far(gi, far_at, dir) * to_view;
-    }
+    else if (hit.t > TAU_GI_GATHER_RAY_MAX) { radiance = sample_irradiance_far(gi, far_at, dir) * to_view; }
     else
     {
         hit_t = hit.t;
@@ -144,12 +197,13 @@ void cs_gi_gather(uint3 tid: SV_DispatchThreadID)
     float4 sh;
     float2 l1;
     sh_luma_project(dir, radiance, w, sh, l1);
+    if (p.prev_sh != 0u) { blend_history(p, px, uv, pos, ng, changed, sh, l1); }
     write_out(p, gp, sh, l1, hit_t, src + (changed ? TAU_GI_SRC_MOVING : 0u), age);
 }
 
-// the nearest gather texel at each pixel: GI only (the denoised gather) and GI gather (the raw one) as E / pi on a
-// white surface (pre-exposed, the sky where nothing is drawn), the gather's source as display colours (sky blue,
-// screen green, cache yellow, far field / fallback / back face red, nothing black)
+// GI only: the full-res GI, GI gather: the raw gather's nearest texel, both as E / pi on a white surface (pre-exposed,
+// the sky where nothing is drawn); the gather's source as display colours (sky blue, screen green, cache yellow, far
+// field / fallback / back face red, nothing black)
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void cs_gi_screen_view(uint3 tid: SV_DispatchThreadID)
@@ -173,6 +227,11 @@ void cs_gi_screen_view(uint3 tid: SV_DispatchThreadID)
     if (d <= 0.0f)
     {
         color[tid.xy] = float4(sky_background(tid.xy) * globals.exposure, 1.0f);
+        return;
+    }
+    if (p.view == TAU_DEBUG_VIEW_GI_ONLY)
+    {
+        color[tid.xy] = float4(getStorageImage(p.gi)[tid.xy].rgb, 1.0f);
         return;
     }
     const float3 n = oct_decode(getStorageImage(p.normal)[tid.xy].xy);

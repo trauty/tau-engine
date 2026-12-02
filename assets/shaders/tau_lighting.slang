@@ -57,6 +57,10 @@ public float3 env_brdf(float3 n, float3 v, float3 albedo, float roughness, float
     return f0 * amp.x + (1.0f - f0) * amp.y;
 }
 
+// the specular occlusion of an obscurance ao (1: open) (Lagarde & de Rousiers 2014)
+public float specular_occlusion(float nv, float ao, float roughness)
+{ return saturate(pow(nv + ao, exp2(-16.0f * roughness - 1.0f)) - 1.0f + ao); }
+
 // roughness < 0: Lambert only
 public float3 eval_any_brdf_cos(float3 n, float3 v, float3 l, float3 albedo, float roughness, float metallic)
 { return roughness < 0.0f ? eval_diffuse_cos(n, l, albedo) : eval_brdf_cos(n, v, l, albedo, roughness, metallic); }
@@ -117,8 +121,7 @@ public float sun_visibility(float3 pos, float3 ng, DrawnLod lod)
         float vis;
         if (sun_shadow_pcf(pos, ng, 0.0f, vis)) { return vis; }
     }
-    return trace_visible(offset_ray_origin(pos, ng, lod), globals.sun_dir.xyz, 1e5f, TAU_RAY_MASK_SHADOW) ? 1.0f
-                                                                                                         : 0.0f;
+    return trace_visible(offset_ray_origin(pos, ng, lod), globals.sun_dir.xyz, 1e5f, TAU_RAY_MASK_SHADOW) ? 1.0f : 0.0f;
 }
 
 // the sun without its shadow, 0 below the geometric surface; ng: the geometric normal (terminator)
@@ -182,7 +185,7 @@ float local_light_visibility(Light light, float3 pos, float3 ng, DrawnLod lod, f
     // fixed taps until TAA integrates rotated ones
     if (local_shadow_map(light, pos, ng, 0.0f, vis)) { return vis; }
     return trace_visible(offset_ray_origin(pos, ng, lod), l, max(dist - 0.01f, 0.0f), TAU_RAY_MASK_SHADOW) ? 1.0f
-                                                                                                          : 0.0f;
+                                                                                                           : 0.0f;
 }
 
 // every local light the grid lists at pos, each tested (its atlas faces, else a ray), NO_SHADOW ones as they are.
@@ -416,8 +419,8 @@ public float3 eval_local_lights_coarse<let AREA : int>(LightRefs r, float3 pos, 
 // the path tracer's local lights: every light the grid lists at pos traced to a point on it (a point / spot light's
 // sphere through the cone it subtends, an area light's quad uniformly), NO_SHADOW ones too, every opaque surface
 // blocking; xi turned per light
-public float3 trace_local_lights(LightRefs r, float3 pos, float3 ng, float3 n, float3 v, float3 albedo,
-                                 float roughness, float metallic, float2 xi)
+public float3 trace_local_lights(LightRefs r, float3 pos, float3 ng, float3 n, float3 v, float3 albedo, float roughness,
+                                 float metallic, float2 xi)
 {
     if (r.count == 0u) { return 0.0f; }
     Light* lights = (Light*)r.lights;

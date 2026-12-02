@@ -48,4 +48,48 @@ public float aux_age(uint a) { return float(a >> 24); }
 
 // E / pi of a luma pair's texel towards n (pre-exposed)
 public float3 gather_irradiance(uint sh, uint l1, uint2 gp, float3 n)
-{ return sh_luma_irradiance_over_pi(getStorageImage(sh)[gp], getStorageImage(l1)[gp].xy, n); }
+{ return sh_luma_irradiance_over_pi(getStorageImage(sh) [gp], getStorageImage(l1)[gp].xy, n); }
+
+// the full-res GI's side word: the specular ratio (f16, 0..2), the near-field obscurance (unorm8, 1: open) and the
+// moving share (unorm8: of the pixel's gather rays that saw a mover or a changed region, smoothed)
+public struct GiSide
+{
+    public float spec_ratio;
+    public float ao;
+    public float dyn;
+};
+
+public uint gi_side_pack(GiSide s)
+{
+    const uint a = uint(round(saturate(s.ao) * 255.0f));
+    const uint d = uint(round(saturate(s.dyn) * 255.0f));
+    return (f32tof16(clamp(s.spec_ratio, 0.0f, 2.0f)) & 0xFFFFu) | (a << 16) | (d << 24);
+}
+
+public GiSide gi_side_unpack(uint v)
+{
+    GiSide s;
+    s.spec_ratio = f16tof32(v & 0xFFFFu);
+    s.ao = float((v >> 16) & 0xFFu) / 255.0f;
+    s.dyn = float(v >> 24) / 255.0f;
+    return s;
+}
+
+// a mover's pixel: its motion (jitter-free, as the G-buffer's) beyond what the camera alone explains by more than a
+// quarter pixel; pclip: the position through last frame's view
+public bool gi_on_mover(float3 pos, float4 pclip, float2 motion)
+{
+    const float4 cclip = mul(globals.view_proj, float4(pos, 1.0f));
+    const float2 cam = (pclip.xy / pclip.w - cclip.xy / cclip.w) * 0.5f -
+                       (globals.prev_jitter - globals.jitter) * globals.inv_render_size;
+    return length((motion - cam) * float2(globals.render_size)) > 0.25f;
+}
+
+// last frame's history texel q of a surface at expect (last frame's device depth) with geometric normal ng: depth
+// within tol (relative), normals within ~37 deg
+public bool gi_history_match(float pd, float3 pn, float expect, float tol, float3 ng)
+{ return pd > 0.0f && abs(pd - expect) <= tol * expect && dot(pn, ng) >= 0.8f; }
+
+// a bilinear tap's weight, i in 0..3 over (0,0) (1,0) (0,1) (1,1)
+public float bilinear_weight(uint i, float2 fr)
+{ return ((i & 1u) != 0u ? fr.x : 1.0f - fr.x) * ((i >> 1u) != 0u ? fr.y : 1.0f - fr.y); }

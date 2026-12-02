@@ -453,8 +453,40 @@ namespace tau::gpu
         uint aux;          // R32_UINT: f16 hit distance | TAU_GI_SRC_* << 16 | age << 24
         uint guide;        // R32_UINT: f16 device depth | the geometric normal, oct 8:8 (the picked pixel's)
         uint scale;        // a gather texel is a scale^2 pixel block
-        uint young;        // 1: the view moved within TAU_GI_YOUNG_FRAMES (age 0)
-        uint _pad[2];
+        uint young;        // 1: the view moved within TAU_GI_YOUNG_FRAMES (age from prev_gi)
+        // the history, 0: none: last frame's denoised pair, its guide and its full-res GI (alpha: frame count)
+        uint prev_sh;
+        uint prev_l1;
+        uint prev_guide;
+        uint prev_gi;
+        uint prev_noise_frame; // last frame's pick
+        float n_max;
+        float n_dyn;
+        uint _pad[3];
+    };
+
+    // gi_upscale.slang's cs_gi_upscale / cs_gi_upscale_fixup; storage ids unless noted
+    struct GiUpscaleParams
+    {
+        uint64_t fixup; // TAU_GI_FIXUP_HEADER words (indirect args, count), then the listed pixels
+        uint sh;        // the denoised pair at gather resolution
+        uint l1;
+        uint guide; // this frame's
+        uint aux;
+        uint depth;    // sampled id
+        uint normal;   // the G-buffer's
+        uint material; // the G-buffer's: roughness in r
+        uint motion;
+        uint prev_depth; // sampled id
+        uint prev_normal;
+        uint gi_in; // RGBA16F E / pi (pre-exposed at prev_exposure) | frame count; 0: no history
+        uint gi_out;
+        uint side_in; // R32_UINT spec ratio f16 | obscurance unorm8 | moving share unorm8
+        uint side_out;
+        uint scale;
+        float n_max;
+        float n_dyn;
+        uint _pad;
     };
 
     // gi_denoise.slang's cs_gi_denoise, one axis; storage ids at gather resolution
@@ -477,7 +509,7 @@ namespace tau::gpu
     // gi_gather.slang's cs_gi_screen_view: the nearest gather texel at each pixel; storage ids
     struct GiScreenViewParams
     {
-        uint sh; // TAU_DEBUG_VIEW_GI_ONLY: the denoised gather, GI_GATHER: the raw one
+        uint sh; // TAU_DEBUG_VIEW_GI_GATHER: the raw gather
         uint l1;
         uint aux; // TAU_DEBUG_VIEW_GI_GATHER_SOURCE
         uint scale;
@@ -485,6 +517,8 @@ namespace tau::gpu
         uint normal;
         uint depth; // sampled id
         uint view;
+        uint gi; // TAU_DEBUG_VIEW_GI_ONLY: the screen GI (E / pi pre-exposed)
+        uint _pad[3];
     };
 
     // blas_input.slang's parameters: one part's level-0 meshlets expanded into a BLAS's u32 index input, in meshlet
@@ -652,10 +686,14 @@ namespace tau::gpu
         uint max_dispatch;
         uint list;      // the shaded class
         uint tile_list; // list, + plain_list + 1 for the tiles a decal touches
-        // the screen GI's raw gather (gi_screen.h) as the ambient's light, nearest texel; gather_sh 0: the volumes
+        // the screen GI's raw gather (gi_screen.h) as the ambient's light, nearest texel (its view)
         uint gather_sh;
         uint gather_l1;
         uint gather_scale;
+        // the screen GI: RGBA16F E / pi pre-exposed, R32_UINT its side word (GiUpscaleParams); 0 (and no gather):
+        // the volumes
+        uint gi;
+        uint gi_side;
     };
 
     // vis_view.slang's cs_gbuffer_view; storage ids
@@ -865,7 +903,7 @@ namespace tau::gpu
     X(VisResolveParams, 96)                                                                                            \
     X(VisPickParams, 24)                                                                                               \
     X(GbufferViewParams, 152)                                                                                          \
-    X(DirectLightParams, 136)                                                                                          \
+    X(DirectLightParams, 144)                                                                                          \
     X(OutlineParams, 112)                                                                                              \
     X(SunCascade, 112)                                                                                                 \
     X(SunCascades, 496)                                                                                                \
@@ -885,9 +923,10 @@ namespace tau::gpu
     X(GiData, 1088)                                                                                                    \
     X(GiVolume, 192)                                                                                                   \
     X(GiViewParams, 16)                                                                                                \
-    X(GiGatherParams, 64)                                                                                              \
+    X(GiGatherParams, 96)                                                                                              \
+    X(GiUpscaleParams, 80)                                                                                             \
     X(GiDenoiseParams, 48)                                                                                             \
-    X(GiScreenViewParams, 32)
+    X(GiScreenViewParams, 48)
 
 #ifdef __cplusplus
     #define TAU_GPU_SIZE_CHECK(T, n)                                                                                   \
