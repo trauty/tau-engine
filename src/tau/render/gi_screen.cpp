@@ -44,6 +44,8 @@ namespace tau::renderer::gi_screen
         };
         history_state_t g_hist;
         f32 g_n_max = 0.0f;
+        // the view whose persistents are allocated (the gather view keeps some without the whole chain)
+        u32_t g_alloc_view = 0;
 
         // a single persistent image per view, apart from the history pairs' keys (bit 1 set there)
         u32_t view_key(u32_t view_hash, const char* name)
@@ -311,10 +313,29 @@ namespace tau::renderer::gi_screen
         g_view = {};
         g_young = {};
         g_hist = {};
+        g_alloc_view = 0;
         g_n_max = 0.0f;
     }
 
     f32 history_n_max() { return g_n_max; }
+
+    void release(graph::graph_t& g)
+    {
+        gi_occlusion::release(g);
+        const u32_t vh = g_alloc_view;
+        if (vh == 0) { return; }
+        for (const char* name : {"GiScreen", "GiScreenSide", "GiGatherGuide"}) { history::release_pair(g, vh, name); }
+        for (const char* name : {"GiDenoisedSH", "GiDenoisedL1"})
+        {
+            if (graph::persistent_alive(g, name, view_key(vh, name)))
+            {
+                graph::release_persistent(g, name, view_key(vh, name));
+            }
+        }
+        g_alloc_view = 0;
+        g_hist = {};
+        g_young = {};
+    }
 
     void build(graph::graph_t& g, frame::targets_t& t, const frame::render_view_t& view, frame::debug_view_e debug_view)
     {
@@ -370,6 +391,7 @@ namespace tau::renderer::gi_screen
                                                 view_key(view.name_hash, "GiDenoisedSH"));
         o.denoised_l1 = graph::persistent_image(g, "GiDenoisedL1", storage(VK_FORMAT_R16G16_SFLOAT, w, h),
                                                 view_key(view.name_hash, "GiDenoisedL1"));
+        g_alloc_view = view.name_hash;
         history::pair_t gi;
         history::pair_t side;
         if (!o.lit_from_gather)

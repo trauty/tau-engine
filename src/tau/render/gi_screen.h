@@ -20,6 +20,8 @@ namespace tau::renderer::gi_screen
     // after the G-buffer and its producers, before the lighting: t.gi_screen; nothing without the world data (t.gi)
     void build(graph::graph_t& g, frame::targets_t& t, const frame::render_view_t& view,
                frame::debug_view_e debug_view);
+    // the main view's histories freed now, the directional occlusion's too (the GI off); not in a frame that builds it
+    void release(graph::graph_t& g);
     // a lighting pass reading the screen GI (the raw gather under its view: t.gi_screen.lit_from_gather)
     void use_lit(graph::graph_t& g, graph::pass_h pass, const frame::targets_t& t);
 

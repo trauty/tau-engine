@@ -30,6 +30,11 @@ namespace tau::renderer::history
 
         u32_t mix(u32_t a, u32_t b) { return a ^ (b + 0x9E3779B9u + (a << 6) + (a >> 2)); }
 
+        // one key per (view, target, parity): the base name names the target, bit 0 is the parity, bit 1 keeps the
+        // key from 0 (0: the name's hash)
+        u32_t pair_base(u32_t view_hash, const char* current_name)
+        { return (mix(view_hash, hash_string(current_name)) & ~3u) | 2u; }
+
         state_t* find(u32_t view_hash)
         {
             for (state_t& s : g_states)
@@ -83,13 +88,23 @@ namespace tau::renderer::history
     pair_t persistent_pair(graph::graph_t& g, u32_t view_hash, const char* current_name, const char* previous_name,
                            const graph::image_desc_t& desc, const history_t& h)
     {
-        // one key per (view, target, parity): the base name names the target, bit 0 is the parity, bit 1 keeps the key
-        // from 0 (0: the name's hash)
-        const u32_t base = (mix(view_hash, hash_string(current_name)) & ~3u) | 2u;
+        const u32_t base = pair_base(view_hash, current_name);
         pair_t out;
         out.current = graph::persistent_image(g, current_name, desc, base | h.parity);
         out.previous = graph::persistent_image(g, previous_name, desc, base | (h.parity ^ 1u));
         return out;
+    }
+
+    void release_pair(graph::graph_t& g, u32_t view_hash, const char* current_name)
+    {
+        const u32_t base = pair_base(view_hash, current_name);
+        for (u32_t parity = 0; parity < 2; parity++)
+        {
+            if (graph::persistent_alive(g, current_name, base | parity))
+            {
+                graph::release_persistent(g, current_name, base | parity);
+            }
+        }
     }
 
     void collect(u64_t frame_number)

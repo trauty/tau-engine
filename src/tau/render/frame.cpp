@@ -653,6 +653,8 @@ namespace tau::renderer::frame
             light_shadows::build(g, t, rs, in.post_view_hash, debug_view);
             // around the main view: its cascades, cells and shadows
             gi::build(g, t, rs, hv.position, ex.latest, h.cut);
+            // no world data: no screen GI kept either
+            if (!t.gi.cache.valid()) { gi_screen::release(g); }
             size_t i = 0;
             for (; i < g_producers.size() && g_producers[i].order < FEATURE_ORDER_LIGHTING; i++)
             {

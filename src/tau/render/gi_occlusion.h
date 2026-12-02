@@ -15,4 +15,6 @@ namespace tau::renderer::gi_occlusion
 
     // within the screen GI's chain (gi_screen::build): t.gi_screen.occlusion*
     void build(graph::graph_t& g, frame::targets_t& t, const frame::render_view_t& view);
+    // its histories freed now (GI or the occlusion off); not in a frame that builds it
+    void release(graph::graph_t& g);
 } // namespace tau::renderer::gi_occlusion

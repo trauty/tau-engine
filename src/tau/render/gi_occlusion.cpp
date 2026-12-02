@@ -121,13 +121,21 @@ namespace tau::renderer::gi_occlusion
         g_hist = {};
     }
 
+    void release(graph::graph_t& g)
+    {
+        if (g_hist.view_hash == 0) { return; }
+        history::release_pair(g, g_hist.view_hash, "GiOcclusionHistory");
+        history::release_pair(g, g_hist.view_hash, "GiOcclusionGuide");
+        g_hist = {};
+    }
+
     void build(graph::graph_t& g, frame::targets_t& t, const frame::render_view_t& view)
     {
         using graph::access_e;
         const gi_occlusion_e quality = settings::get().gi.occlusion;
         if (quality == gi_occlusion_e::OFF)
         {
-            g_hist = {};
+            release(g);
             return;
         }
         ZoneScoped;
