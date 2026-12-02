@@ -247,6 +247,14 @@ public float3 sample_irradiance(GiData* gi, float3 pos, float3 n, float3 v)
     return sample_world<0>(gi, pos, n, n, 0.0f, v, 1e9f, true, unused);
 }
 
+// sample_irradiance with the lookup's offset towards n and v shortened to bias_max metres (a short ray's free
+// distance: the offset never crosses nearby geometry)
+public float3 sample_irradiance_clipped(GiData* gi, float3 pos, float3 n, float3 v, float bias_max)
+{
+    float3 unused;
+    return sample_world<0>(gi, pos, n, n, 0.0f, v, bias_max, true, unused);
+}
+
 // sample_irradiance for the world data's own bounce: no fade-in ambient (black until traced, as the world data
 // starts): a closed room's bounce converges over hundreds of frames and would keep the ambient that long
 public float3 sample_irradiance_bounce(GiData* gi, float3 pos, float3 n, float3 v)

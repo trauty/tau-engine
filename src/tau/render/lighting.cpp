@@ -9,6 +9,7 @@
 #include "tau/render/light_shadows.h"
 #include "tau/render/ltc_data.h"
 #include "tau/render/materials.h"
+#include "tau/render/reflections.h"
 #include "tau/render/sky.h"
 #include "tau/render/sun_shadows.h"
 #include "tau/render/visbuffer.h"
@@ -59,6 +60,8 @@ namespace tau::renderer::lighting
             visbuffer::drawn_lod_t lod;
             // the screen GI as the ambient's light (the raw gather under its view), invalid: the probes
             frame::targets_t::gi_screen_t gather;
+            // invalid: none
+            graph::image_h refl;
             u32_t view_hash = 0;
             bool area = false;
             // DirectLight: the shaded classes' pixels are DirectShade's; DirectShade: this pass
@@ -69,6 +72,7 @@ namespace tau::renderer::lighting
         {
             p.vis = visbuffer::drawn_lod_vis(g, d.lod);
             p.clusters = visbuffer::drawn_lod_clusters(g, d.lod);
+            p.refl = d.refl.valid() ? graph::storage_id(g, d.refl) : 0u;
             if (d.gather.lit_from_gather)
             {
                 p.gather_sh = graph::storage_id(g, d.gather.sh);
@@ -266,11 +270,22 @@ namespace tau::renderer::lighting
         if (!t.gbuffer.albedo.valid() || !t.scene_color.valid()) { return false; }
         const bool area = (t.lights.flags & TAU_LIGHT_REFS_AREA) != 0u && t.lights.count > 0;
         const bool shade = t.vis_tiles.tiles.valid() && t.vis.valid() && shade_ready(t.vis_tiles.plain_list, area);
-        direct_pass_t data = {t.gbuffer,     t.lights,       t.vis_tiles,
-                              t.vis,         t.vis_clusters, t.sun.vis,
-                              t.scene_depth, t.scene_color,  visbuffer::drawn_lod(t),
-                              t.gi_screen,   view_hash,      area,
-                              shade};
+        direct_pass_t data = {
+            .gbuffer = t.gbuffer,
+            .lights = t.lights,
+            .tiles = t.vis_tiles,
+            .vis = t.vis,
+            .clusters = t.vis_clusters,
+            .sun_vis = t.sun.vis,
+            .depth = t.scene_depth,
+            .out = t.scene_color,
+            .lod = visbuffer::drawn_lod(t),
+            .gather = t.gi_screen,
+            .refl = t.reflections.out,
+            .view_hash = view_hash,
+            .area = area,
+            .shade = shade,
+        };
         const auto uses = [&](graph::pass_h pass)
         {
             light_grid::use(g, pass, t.lights);
@@ -279,6 +294,7 @@ namespace tau::renderer::lighting
             sky::use(g, pass, t.sky);
             gi::use(g, pass, t);
             gi_screen::use_lit(g, pass, t);
+            reflections::use_lit(g, pass, t);
             visbuffer::use_drawn_lod(g, pass, t);
             if (t.sun.vis.valid()) { graph::use(g, pass, t.sun.vis, graph::access_e::STORAGE_READ); }
             for (const graph::image_h h : {t.gbuffer.normal, t.gbuffer.material, t.gbuffer.emissive})

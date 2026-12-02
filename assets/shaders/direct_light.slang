@@ -68,6 +68,17 @@ float screen_visibility(DirectLightParams p, uint2 px, float3 ng, GiSide side, o
     return occlusion_at(p.occlusion, p.occlusion_guide, p.occlusion_scale, px, depth, ng);
 }
 
+// the traced reflections at the pixel (raw radiance) and their weight: 1 below the threshold's top `fade`, fading to 0
+// at it; 0 without them
+float4 traced_reflection(DirectLightParams p, uint2 px, float roughness)
+{
+    if (p.refl == 0u || roughness >= globals.refl_rough_max) { return 0.0f; }
+    const float4 r = getStorageImage(p.refl)[px];
+    if (!(r.a > 0.0f)) { return 0.0f; }
+    const float w = saturate((globals.refl_rough_max - roughness) / max(globals.refl_fade * globals.refl_rough_max, 1e-4f));
+    return float4(r.rgb / max(globals.exposure, 1e-30f), w);
+}
+
 // the engine's model: the sun (filtered visibility or the cascades / a ray, contact shadows), the local lights and the
 // ambient: the screen GI (the diffuse's light x the directional occlusion's factor, x the spec ratio the specular's
 // under the specular occlusion), the raw gather under its view (its light for both), else the probes; raw radiance
@@ -94,9 +105,12 @@ float3 standard_radiance<let AREA : int>(DirectLightParams p, uint2 px, float3 p
     // eval_brdf_cos's diffuse (1 - F) over the ambient: about 1 - F0
     const float3 kd = albedo * (1.0f - metallic) * (1.0f - lerp(float3(0.04f), albedo, metallic));
     const float3 spec_dir = specular_dominant_dir(n, v, roughness);
+    // the ambient's light: diffuse (E / pi) and the specular's prefiltered light (under its specular occlusion)
+    float3 diffuse = 0.0f, env = 0.0f;
     if (p.gather_sh != 0u)
     {
-        radiance += gather_ambient(p, px, n) * (kd + env_brdf(n, v, albedo, roughness, metallic));
+        diffuse = gather_ambient(p, px, n);
+        env = diffuse;
     }
     else if (p.gi != 0u)
     {
@@ -104,25 +118,25 @@ float3 standard_radiance<let AREA : int>(DirectLightParams p, uint2 px, float3 p
         const float3 e = screen_gi(p, px, side);
         bool has_diffuse;
         const float vis = screen_visibility(p, px, ng, side, has_diffuse);
-        const float kv = has_diffuse ? occlusion_diffuse(vis) : 1.0f;
-        const float so = specular_occlusion(saturate(dot(n, v)), vis, roughness);
-        radiance += e * (kd * kv + side.spec_ratio * so * env_brdf(n, v, albedo, roughness, metallic));
+        diffuse = e * (has_diffuse ? occlusion_diffuse(vis) : 1.0f);
+        env = e * side.spec_ratio * specular_occlusion(saturate(dot(n, v)), vis, roughness);
     }
     else if (globals.gi != 0u)
     {
         // the specular's light: the probes read towards its dominant direction with the diffuse read's weights
         GiData* gi = (GiData*)globals.gi;
-        float3 spec;
-        const float3 e = sample_irradiance_pair(gi, pos, n, spec_dir, v, spec);
         const float inv = 1.0f / gi_world_exposure(gi);
-        radiance += (kd * e + spec * env_brdf(n, v, albedo, roughness, metallic)) * inv;
+        diffuse = sample_irradiance_pair(gi, pos, n, spec_dir, v, env) * inv;
+        env *= inv;
     }
     else if (globals.ambient_scale > 0.0f)
     {
-        radiance += kd * sky_irradiance_over_pi(n) * globals.ambient_scale;
-        radiance += sky_specular(spec_dir, roughness) * globals.ambient_scale * env_brdf(n, v, albedo, roughness, metallic);
+        diffuse = sky_irradiance_over_pi(n) * globals.ambient_scale;
+        env = sky_specular(spec_dir, roughness) * globals.ambient_scale;
     }
-    return radiance;
+    // the traced reflections in its place below their threshold (they see their own occluders: no specular occlusion)
+    const float4 refl = traced_reflection(p, px, roughness);
+    return radiance + kd * diffuse + lerp(env, refl.rgb, refl.a) * env_brdf(n, v, albedo, roughness, metallic);
 }
 
 // a G-buffer pixel with something drawn

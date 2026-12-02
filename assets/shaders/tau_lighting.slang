@@ -307,14 +307,22 @@ float local_light_visibility_coarse(Light light, float3 pos, float3 ng, float3 l
     return trace_visible(offset_ray_origin(pos, ng), l, max(dist - 0.01f, 0.0f), TAU_RAY_MASK_SHADOW) ? 1.0f : 0.0f;
 }
 
+// COARSE: the GI's one 2x2 gather, else the screen's filter (a reflection hit, seen sharp)
+float local_light_visibility_at<let COARSE : int>(Light light, float3 pos, float3 ng, float3 l, float dist)
+{
+    return COARSE != 0 ? local_light_visibility_coarse(light, pos, ng, l, dist)
+                       : local_light_visibility(light, pos, ng, no_drawn_lod(), l, dist);
+}
+
 // a top-K entry: the luminance's bits (positive floats sort like them) over the light's list position
 static const uint TOPK_INDEX_MASK = 0xFFFu;
 
-// every local light the grid lists at pos; with more shadowed lights than shadow_max the brightest shadow_max (by
-// unshadowed luminance) are tested and the rest scaled by their contribution-weighted visibility, so lights behind
-// walls do not leak in; NO_SHADOW ones as they are, an untested share (shadow_fade < 1) like the rest
-public float3 eval_local_lights_coarse<let AREA : int>(LightRefs r, float3 pos, float3 ng, float3 n, float3 albedo,
-                                                       uint shadow_max)
+// Lambert at a ray hit from every local light the grid lists at pos; with more shadowed lights than shadow_max the
+// brightest shadow_max (by unshadowed luminance) are tested and the rest scaled by their contribution-weighted
+// visibility, so lights behind walls do not leak in; NO_SHADOW ones as they are, an untested share (shadow_fade < 1)
+// like the rest. COARSE: the GI's visibility (the radiance cache), else the screen's (reflection hits)
+public float3 eval_local_lights_lambert<let AREA : int, let COARSE : int>(LightRefs r, float3 pos, float3 ng, float3 n,
+                                                                         float3 albedo, uint shadow_max)
 {
     if (r.count == 0u) { return 0.0f; }
     Light* lights = (Light*)r.lights;
@@ -347,7 +355,7 @@ public float3 eval_local_lights_coarse<let AREA : int>(LightRefs r, float3 pos, 
             }
             const float fd = light.shadow_fade;
             const float lum = luminance(c) * fd;
-            const float vis = fd > 0.0f ? local_light_visibility_coarse(light, pos, ng, l, dist) : 1.0f;
+            const float vis = fd > 0.0f ? local_light_visibility_at<COARSE>(light, pos, ng, l, dist) : 1.0f;
             rest += c * (1.0f - fd);
             all_lum += lum;
             vis_lum += lum * vis;
@@ -399,7 +407,7 @@ public float3 eval_local_lights_coarse<let AREA : int>(LightRefs r, float3 pos, 
             float dist;
             const float3 c = point_light_shade(light, pos, ng, n, v, albedo, -1.0f, 0.0f, l, dist);
             const float fd = light.shadow_fade;
-            const float vis = local_light_visibility_coarse(light, pos, ng, l, dist);
+            const float vis = local_light_visibility_at<COARSE>(light, pos, ng, l, dist);
             tested += c * fd;
             all_lum += lum * fd;
             vis_lum += lum * vis * fd;
@@ -410,7 +418,7 @@ public float3 eval_local_lights_coarse<let AREA : int>(LightRefs r, float3 pos, 
     }
     if (AREA != 0 && (r.flags & TAU_LIGHT_REFS_AREA) != 0u)
     {
-        result += eval_area_lights<1>(r, cell, brute, brute ? 0u : count, listed, pos, ng, n, v, albedo, -1.0f, 0.0f,
+        result += eval_area_lights<COARSE>(r, cell, brute, brute ? 0u : count, listed, pos, ng, n, v, albedo, -1.0f, 0.0f,
                                       no_drawn_lod(), ratio);
     }
     return result;

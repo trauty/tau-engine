@@ -98,7 +98,7 @@ void shade_job(GiData* gi, CacheJob job, SurfaceInput s, MaterialSample m)
     const float3 albedo = m.albedo * (1.0f - m.metallic);
     float3 radiance = m.emission;
     radiance += eval_sun_coarse(s.position, s.geo_normal, s.normal, albedo);
-    radiance += eval_local_lights_coarse<1>(gi.lights, s.position, s.geo_normal, s.normal, albedo, gi.shadowed_lights);
+    radiance += eval_local_lights_lambert<1, 1>(gi.lights, s.position, s.geo_normal, s.normal, albedo, gi.shadowed_lights);
     radiance *= gi_world_exposure(gi);
     if ((gi.flags & TAU_GI_BOUNCE) != 0u)
     {

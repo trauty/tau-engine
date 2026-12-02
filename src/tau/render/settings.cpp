@@ -273,6 +273,16 @@ namespace tau::reflection
             .field<&gi_t::overlay_misses>("Overlay Misses")
             .field<&gi_t::overlay_cascade>("Overlay Cascade");
 
+        using reflections_t = renderer::reflection_settings_t;
+        structure<reflections_t>(ctx, "Reflections")
+            .field<&reflections_t::rough_max>("Max Roughness")
+            .field<&reflections_t::fade>("Fade")
+            .field<&reflections_t::scale>("Scale")
+            .field<&reflections_t::resolve>("Resolve")
+            .field<&reflections_t::history>("History (s)")
+            .field<&reflections_t::cache>("Read Cache")
+            .field<&reflections_t::screen>("Read Screen");
+
         using path_trace_t = renderer::path_trace_settings_t;
         enumeration<renderer::path_trace_mode_e>(ctx, "Path Trace Mode");
         structure<path_trace_t>(ctx, "Path Tracer")
@@ -288,6 +298,7 @@ namespace tau::reflection
             .field<&renderer::graphics_settings_t::geometry>("Geometry")
             .field<&renderer::graphics_settings_t::lighting>("Lighting")
             .field<&renderer::graphics_settings_t::gi>("GI")
+            .field<&renderer::graphics_settings_t::reflections>("Reflections")
             .field<&renderer::graphics_settings_t::pt>("Path Tracer");
 
         structure<renderer::graphics_preset_ref_t>(ctx, "Graphics Preset")

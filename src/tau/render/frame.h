@@ -246,6 +246,14 @@ namespace tau::renderer::frame
             // the lit image's ambient reads the raw gather (its view)
             bool lit_from_gather = false;
         } gi_screen;
+        // the traced reflections (reflections.h): RGBA16F radiance pre-exposed | frame count; invalid without them
+        // this frame
+        struct reflections_t
+        {
+            graph::image_h out;
+            f32 rough_max = 0.0f;
+            f32 fade = 0.0f;
+        } reflections;
         // invalid when headless
         graph::image_h swapchain;
         bool final_is_swapchain = false;

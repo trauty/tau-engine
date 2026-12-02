@@ -544,6 +544,40 @@ namespace tau::gpu
         uint _pad[2];
     };
 
+    // reflect.slang's passes; storage ids unless noted
+    struct ReflectParams
+    {
+        uint64_t clusters; // the visibility buffer's clusters: rays leave the drawn level
+        LightRefs lights;  // the hits' local lights
+        DecalRefs decals;  // the hits' decals
+        uint depth;        // sampled id
+        uint normal;       // the G-buffer's, geometric in zw
+        uint material;
+        uint motion;
+        uint vis;         // the visibility buffer
+        uint prev_color;  // sampled id: last frame's lit HDR at its exposure, 0: none (a cut, the first frame)
+        uint prev_depth;  // sampled id
+        uint prev_normal; // last frame's G-buffer normal
+        // RGBA16F at 1 / scale: the ray's radiance (pre-exposed) | TAU_REFL_SRC_* x 2 + moving
+        uint ray_a;
+        // RGBA16F at 1 / scale: its direction | hit distance (< 0: no ray, TAU_REFL_MISS_T: the sky)
+        uint ray_b;
+        // RGBA16F: the rays seen from the pixel (pre-exposed) | their mean hit distance (< 0: none)
+        uint resolved;
+        // RGBA16F: radiance (pre-exposed) | frame count (0: none); last frame's (0: no history) and this frame's
+        uint hist_in;
+        uint hist_out;
+        uint scale; // a ray per scale^2 pixel block
+        uint flags; // TAU_REFL_*
+        float rough_max;
+        float n_max;          // the history's frame count cap
+        float pixel_spread;   // metres per pixel at 1 m
+        uint shadowed_lights; // a hit's local lights with a shadow test at most (the brightest)
+        uint view;            // cs_reflect_view: the debug view
+        uint out;             // cs_reflect_view: RGBA16F
+        uint _pad[3];
+    };
+
     // blas_input.slang's parameters: one part's level-0 meshlets expanded into a BLAS's u32 index input, in meshlet
     // order
     struct BlasInputParams
@@ -722,7 +756,8 @@ namespace tau::gpu
         uint occlusion;
         uint occlusion_guide;
         uint occlusion_scale;
-        uint _pad;
+        // the traced reflections (reflections.h): RGBA16F radiance pre-exposed | frame count; 0: none
+        uint refl;
     };
 
     // vis_view.slang's cs_gbuffer_view; storage ids
@@ -956,7 +991,8 @@ namespace tau::gpu
     X(GiUpscaleParams, 80)                                                                                             \
     X(GiDenoiseParams, 48)                                                                                             \
     X(GiScreenViewParams, 48)                                                                                          \
-    X(GiOcclusionParams, 64)
+    X(GiOcclusionParams, 64)                                                                                           \
+    X(ReflectParams, 192)
 
 #ifdef __cplusplus
     #define TAU_GPU_SIZE_CHECK(T, n)                                                                                   \

@@ -56,7 +56,9 @@
     X(GI_ONLY, 36, "GI only", "gi_only")                                                                               \
     X(GI_GATHER, 37, "GI gather", "gi_gather")                                                                         \
     X(GI_GATHER_SOURCE, 38, "GI gather source", "gi_gather_source")                                                    \
-    X(GI_OCCLUSION, 39, "GI occlusion", "gi_occlusion")
+    X(GI_OCCLUSION, 39, "GI occlusion", "gi_occlusion")                                                                \
+    X(REFLECTIONS, 40, "Reflections", "reflections")                                                                   \
+    X(REFLECTION_SOURCE, 41, "Reflection source", "reflection_source")
 
 #define TAU_DEBUG_VIEW_RAY_DISTANCE 1u
 #define TAU_DEBUG_VIEW_RAY_NORMAL 2u
@@ -97,6 +99,8 @@
 #define TAU_DEBUG_VIEW_GI_GATHER 37u
 #define TAU_DEBUG_VIEW_GI_GATHER_SOURCE 38u
 #define TAU_DEBUG_VIEW_GI_OCCLUSION 39u
+#define TAU_DEBUG_VIEW_REFLECTIONS 40u
+#define TAU_DEBUG_VIEW_REFLECTION_SOURCE 41u
 
 // meshlets (mesh_format.h): a triangle is named meshlet << TAU_MESHLET_TRIANGLE_BITS | triangle
 #define TAU_MESHLET_MAX_VERTICES 64u
@@ -348,6 +352,28 @@
 #define TAU_GI_DO_DEPTH_REL 0.1f
 #define TAU_GI_DO_NORMAL_POW 32.0f
 #define TAU_GI_DO_STRENGTH 0.25f
+
+// traced reflections (reflections.h): a GGX ray per scale^2 block (lobe alpha at least ALPHA_MIN^2, RAY_MAX m), a sky
+// ray's hit distance MISS_T; hits shade with the probes' irradiance, their lookup offset clipped by a BIAS_RAY m ray;
+// the history holds n_max frames, DYN_FRAMES on a moving surface or hit
+#define TAU_REFL_GROUP 8u
+#define TAU_REFL_ALPHA_MIN 0.03f
+#define TAU_REFL_RAY_MAX 1000.0f
+#define TAU_REFL_MISS_T 1000.0f
+#define TAU_REFL_BIAS_RAY 2.0f
+#define TAU_REFL_DYN_FRAMES 3.0f
+#define TAU_REFL_HISTORY_MAX 64.0f
+// ReflectParams.flags
+#define TAU_REFL_RESOLVE 1u   // the rays around a pixel weighed by its lobe; off: its block's ray
+#define TAU_REFL_TEMPORAL 2u  // the history blend
+#define TAU_REFL_NO_CACHE 4u  // debug: hits never read the radiance cache
+#define TAU_REFL_NO_SCREEN 8u // debug: nor last frame's image
+// a ray's source (the source view): ray_a's alpha = src x 2 + moving
+#define TAU_REFL_SRC_SKY 0u
+#define TAU_REFL_SRC_BACK 1u
+#define TAU_REFL_SRC_SCREEN 2u
+#define TAU_REFL_SRC_CACHE 3u
+#define TAU_REFL_SRC_SHADED 4u
 
 // the visibility buffer's clear value
 #define TAU_VIS_NONE 0xFFFFFFFFu
