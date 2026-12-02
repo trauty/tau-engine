@@ -3,6 +3,7 @@
 #include "tau/render/history.h"
 #include "tau/render/settings.h"
 #include "tau/render/sun_shadows.h"
+#include "tau/render/visbuffer.h"
 #include "tau/rhi/frame_upload.h"
 #include "tau/rhi/gpu_structs.h"
 #include "tau/rhi/pipelines.h"
@@ -52,6 +53,8 @@ namespace tau::renderer::sun_shadow_filter
             graph::image_h hist_out;
             graph::image_h out;
             graph::image_h minmax;
+            // the drawn level's ray offset
+            visbuffer::drawn_lod_t lod;
             u32_t flags = 0;
             f32 n_max = 1.0f;
             // |projection[1][1]|: the pixel footprint
@@ -67,6 +70,7 @@ namespace tau::renderer::sun_shadow_filter
             graph::image_h normal;
             graph::image_h depth;
             graph::image_h color;
+            visbuffer::drawn_lod_t lod;
             u32_t view_hash = 0;
         };
 
@@ -101,6 +105,8 @@ namespace tau::renderer::sun_shadow_filter
                 .flags = f.flags,
                 .n_max = f.n_max,
                 .pixel_spread = 2.0f / (f.proj_y * static_cast<f32>(extent.height)),
+                .vis = visbuffer::drawn_lod_vis(g, f.lod),
+                .clusters = visbuffer::drawn_lod_clusters(g, f.lod),
             };
             pipelines::pipeline_h pipeline = g_vis;
             if (f.kind == kind_e::TEMPORAL)
@@ -131,6 +137,8 @@ namespace tau::renderer::sun_shadow_filter
             p.color = graph::storage_id(g, v.color);
             p.view = TAU_DEBUG_VIEW_SUN_VISIBILITY;
             p.depth = graph::sampled_id(g, v.depth);
+            p.vis = visbuffer::drawn_lod_vis(g, v.lod);
+            p.clusters = visbuffer::drawn_lod_clusters(g, v.lod);
             if (!pipelines::bind(rc.cmd, g_view, frame::view_globals_offset(v.view_hash))) { return; }
             pipelines::push(rc.cmd, {upload_frame_data(&p, sizeof(p)), 0, 0, 0});
             const VkExtent2D extent = graph::extent(g, v.color);
@@ -166,6 +174,7 @@ namespace tau::renderer::sun_shadow_filter
             f.proj_y = std::fabs(view.projection[1][1]);
             f.view_hash = view.name_hash;
             f.build = g_build;
+            f.lod = visbuffer::drawn_lod(t);
             if (h.valid)
             {
                 f.prev_depth = t.prev.depth;
@@ -179,6 +188,7 @@ namespace tau::renderer::sun_shadow_filter
             graph::use(g, pass, t.gbuffer.normal, access_e::STORAGE_READ);
             graph::use(g, pass, f.raw, access_e::STORAGE_WRITE);
             sun_shadows::use(g, pass, t.sun);
+            visbuffer::use_drawn_lod(g, pass, t);
 
             f.kind = kind_e::TEMPORAL;
             pass = graph::add_pass(g, "SunVisTemporal", &record_filter, f);
@@ -242,12 +252,14 @@ namespace tau::renderer::sun_shadow_filter
         {
             const graph::pass_h pass =
                 graph::add_pass(g, "SunVisView", &record_view,
-                                view_pass_t{t.sun.vis, t.gbuffer.normal, t.scene_depth, t.scene_color, view.name_hash});
+                                view_pass_t{t.sun.vis, t.gbuffer.normal, t.scene_depth, t.scene_color,
+                                            visbuffer::drawn_lod(t), view.name_hash});
             graph::use(g, pass, t.scene_color, access_e::STORAGE_WRITE);
             if (t.sun.vis.valid()) { graph::use(g, pass, t.sun.vis, access_e::STORAGE_READ); }
             graph::use(g, pass, t.gbuffer.normal, access_e::STORAGE_READ);
             graph::use(g, pass, t.scene_depth, access_e::SAMPLED);
             sun_shadows::use(g, pass, t.sun);
+            visbuffer::use_drawn_lod(g, pass, t);
         }
     }
 

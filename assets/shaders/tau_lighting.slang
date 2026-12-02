@@ -68,8 +68,48 @@ public float3 offset_ray_origin(float3 p, float3 ng)
     return p + ng * (2e-3f + scale);
 }
 
+// the surface a screen pixel's rays leave: its visibility-buffer id, whose drawn level may lie inside level 0 (what
+// rays see) by up to that level's error; clusters 0: level 0 (a ray hit)
+public struct DrawnLod
+{
+    public uint64_t clusters;
+    public uint id;
+}
+
+public DrawnLod drawn_lod(uint64_t clusters, uint id)
+{
+    DrawnLod d;
+    d.clusters = clusters;
+    d.id = id;
+    return d;
+}
+
+public DrawnLod no_drawn_lod() { return drawn_lod(0, TAU_VIS_NONE); }
+
+// the drawn level's simplification error in metres, 0 at level 0
+public float drawn_lod_error(DrawnLod d)
+{
+    if (d.clusters == 0 || d.id == TAU_VIS_NONE) { return 0.0f; }
+    const uint2 c = ((uint2*)d.clusters)[d.id >> TAU_MESHLET_TRIANGLE_BITS];
+    const uint lod = (c.y >> TAU_VIS_LOD_SHIFT) & 7u;
+    if (lod == 0u) { return 0.0f; }
+    Instance* inst = (Instance*)globals.instances + c.x;
+    const float3x4 w = inst.world;
+    // the longest axis's scale: columns of the rows
+    const float3 sq = w[0].xyz * w[0].xyz + w[1].xyz * w[1].xyz + w[2].xyz * w[2].xyz;
+    MeshPart* part = (MeshPart*)globals.mesh_parts + inst.part;
+    return part.lods[lod].error * sqrt(max(sq.x, max(sq.y, sq.z)));
+}
+
+// offset_ray_origin, at least past the drawn level's error
+public float3 offset_ray_origin(float3 p, float3 ng, DrawnLod d)
+{
+    const float scale = 1e-4f * max(1.0f, max(abs(p.x), max(abs(p.y), abs(p.z))));
+    return p + ng * max(2e-3f + scale, drawn_lod_error(d));
+}
+
 // the cascades' filter, else (or outside them) one ray towards the sun
-public float sun_visibility(float3 pos, float3 ng)
+public float sun_visibility(float3 pos, float3 ng, DrawnLod lod)
 {
     if ((globals.sun_flags & TAU_SUN_SHADOWS) == 0u) { return 1.0f; }
     if ((globals.sun_flags & TAU_SUN_MAPS) != 0u)
@@ -77,7 +117,8 @@ public float sun_visibility(float3 pos, float3 ng)
         float vis;
         if (sun_shadow_pcf(pos, ng, 0.0f, vis)) { return vis; }
     }
-    return trace_visible(offset_ray_origin(pos, ng), globals.sun_dir.xyz, 1e5f, TAU_RAY_MASK_SHADOW) ? 1.0f : 0.0f;
+    return trace_visible(offset_ray_origin(pos, ng, lod), globals.sun_dir.xyz, 1e5f, TAU_RAY_MASK_SHADOW) ? 1.0f
+                                                                                                         : 0.0f;
 }
 
 // the sun without its shadow, 0 below the geometric surface; ng: the geometric normal (terminator)
@@ -90,11 +131,12 @@ public float3 eval_sun_unshadowed(float3 ng, float3 n, float3 v, float3 albedo, 
 }
 
 // the shadowed sun; ng: the geometric normal (ray offset, terminator)
-public float3 eval_sun(float3 pos, float3 ng, float3 n, float3 v, float3 albedo, float roughness, float metallic)
+public float3 eval_sun(float3 pos, float3 ng, float3 n, float3 v, float3 albedo, float roughness, float metallic,
+                       DrawnLod lod)
 {
     const float3 sun = eval_sun_unshadowed(ng, n, v, albedo, roughness, metallic);
     if (all(sun <= 0.0f)) { return 0.0f; }
-    const float vis = sun_visibility(pos, ng);
+    const float vis = sun_visibility(pos, ng, lod);
     return vis > 0.0f ? sun * vis : 0.0f;
 }
 
@@ -133,13 +175,14 @@ float3 point_light_shade(Light light, float3 pos, float3 ng, float3 n, float3 v,
     return eval_any_brdf_cos(n, v, l, albedo, roughness, metallic) * li;
 }
 
-// the light's atlas faces where it has them, else one ray to its centre; origin: offset_ray_origin
-float local_light_visibility(Light light, float3 pos, float3 ng, float3 origin, float3 l, float dist)
+// the light's atlas faces where it has them, else one ray to its centre
+float local_light_visibility(Light light, float3 pos, float3 ng, DrawnLod lod, float3 l, float dist)
 {
     float vis;
     // fixed taps until TAA integrates rotated ones
     if (local_shadow_map(light, pos, ng, 0.0f, vis)) { return vis; }
-    return trace_visible(origin, l, max(dist - 0.01f, 0.0f), TAU_RAY_MASK_SHADOW) ? 1.0f : 0.0f;
+    return trace_visible(offset_ray_origin(pos, ng, lod), l, max(dist - 0.01f, 0.0f), TAU_RAY_MASK_SHADOW) ? 1.0f
+                                                                                                          : 0.0f;
 }
 
 // every local light the grid lists at pos, each tested (its atlas faces, else a ray), NO_SHADOW ones as they are.
@@ -147,7 +190,7 @@ float local_light_visibility(Light light, float3 pos, float3 ng, float3 origin, 
 // it is scaled by the tested point/spot lights' contribution-weighted visibility. AREA = 0 compiles the area lights
 // out (no slot holds one)
 public float3 eval_local_lights<let AREA : int>(LightRefs r, float3 pos, float3 ng, float3 n, float3 v, float3 albedo,
-                                                float roughness, float metallic)
+                                                float roughness, float metallic, DrawnLod lod)
 {
     if (r.count == 0u) { return 0.0f; }
     Light* lights = (Light*)r.lights;
@@ -157,7 +200,6 @@ public float3 eval_local_lights<let AREA : int>(LightRefs r, float3 pos, float3 
     // the cell lists its area lights last
     const uint listed = brute ? r.count : world_grid_count(grid, cell);
     const uint count = brute ? listed : listed - min(world_grid_extra(grid, cell), listed);
-    const float3 origin = offset_ray_origin(pos, ng);
 
     float3 sum = 0.0, rest = 0.0;
     float vis_lum = 0.0, all_lum = 0.0;
@@ -179,7 +221,7 @@ public float3 eval_local_lights<let AREA : int>(LightRefs r, float3 pos, float3 
         }
         float fd = light.shadow_fade;
         float lum = dot(c, float3(0.2126, 0.7152, 0.0722)) * fd;
-        float vis = fd > 0.0 ? local_light_visibility(light, pos, ng, origin, l, dist) : 1.0;
+        float vis = fd > 0.0 ? local_light_visibility(light, pos, ng, lod, l, dist) : 1.0;
         rest += c * (1.0 - fd);
         all_lum += lum;
         vis_lum += lum * vis;
@@ -190,7 +232,7 @@ public float3 eval_local_lights<let AREA : int>(LightRefs r, float3 pos, float3 
     if (AREA != 0 && (r.flags & TAU_LIGHT_REFS_AREA) != 0u)
     {
         sum += eval_area_lights<0>(r, cell, brute, brute ? 0u : count, listed, pos, ng, n, v, albedo, roughness,
-                                   metallic, origin, ratio);
+                                   metallic, lod, ratio);
     }
     return sum;
 }
@@ -199,7 +241,7 @@ public float3 eval_local_lights<let AREA : int>(LightRefs r, float3 pos, float3 
 // at its centre; ratio: the point/spot lights' visibility for an untested share; COARSE: local_light_visibility_coarse
 float3 eval_area_lights<let COARSE : int>(LightRefs r, uint cell, bool brute, uint k0, uint k1, float3 pos, float3 ng,
                                           float3 n, float3 v, float3 albedo, float roughness, float metallic,
-                                          float3 origin, float ratio)
+                                          DrawnLod lod, float ratio)
 {
     Light* lights = (Light*)r.lights;
     LightShape* shapes = (LightShape*)r.shapes;
@@ -225,8 +267,8 @@ float3 eval_area_lights<let COARSE : int>(LightRefs r, uint cell, bool brute, ui
         float vis = 1.0;
         if (fd > 0.0)
         {
-            vis = COARSE != 0 ? local_light_visibility_coarse(light, pos, ng, origin, l, dist)
-                              : local_light_visibility(light, pos, ng, origin, l, dist);
+            vis = COARSE != 0 ? local_light_visibility_coarse(light, pos, ng, l, dist)
+                              : local_light_visibility(light, pos, ng, lod, l, dist);
         }
         sum += c * (vis * fd + (1.0 - fd) * ratio);
     }
@@ -255,11 +297,11 @@ public float3 eval_sun_coarse(float3 pos, float3 ng, float3 n, float3 albedo)
     return vis > 0.0f ? sun * vis : 0.0f;
 }
 
-float local_light_visibility_coarse(Light light, float3 pos, float3 ng, float3 origin, float3 l, float dist)
+float local_light_visibility_coarse(Light light, float3 pos, float3 ng, float3 l, float dist)
 {
     float vis;
     if (local_shadow_coarse(light, pos, ng, vis)) { return vis; }
-    return trace_visible(origin, l, max(dist - 0.01f, 0.0f), TAU_RAY_MASK_SHADOW) ? 1.0f : 0.0f;
+    return trace_visible(offset_ray_origin(pos, ng), l, max(dist - 0.01f, 0.0f), TAU_RAY_MASK_SHADOW) ? 1.0f : 0.0f;
 }
 
 // a top-K entry: the luminance's bits (positive floats sort like them) over the light's list position
@@ -278,7 +320,6 @@ public float3 eval_local_lights_coarse<let AREA : int>(LightRefs r, float3 pos, 
     const uint cell = brute ? ~0u : light_grid_cell(r, pos);
     const uint listed = brute ? r.count : world_grid_count(grid, cell);
     const uint count = brute ? listed : listed - min(world_grid_extra(grid, cell), listed);
-    const float3 origin = offset_ray_origin(pos, ng);
     // Lambert: no view direction
     const float3 v = ng;
 
@@ -303,7 +344,7 @@ public float3 eval_local_lights_coarse<let AREA : int>(LightRefs r, float3 pos, 
             }
             const float fd = light.shadow_fade;
             const float lum = luminance(c) * fd;
-            const float vis = fd > 0.0f ? local_light_visibility_coarse(light, pos, ng, origin, l, dist) : 1.0f;
+            const float vis = fd > 0.0f ? local_light_visibility_coarse(light, pos, ng, l, dist) : 1.0f;
             rest += c * (1.0f - fd);
             all_lum += lum;
             vis_lum += lum * vis;
@@ -355,7 +396,7 @@ public float3 eval_local_lights_coarse<let AREA : int>(LightRefs r, float3 pos, 
             float dist;
             const float3 c = point_light_shade(light, pos, ng, n, v, albedo, -1.0f, 0.0f, l, dist);
             const float fd = light.shadow_fade;
-            const float vis = local_light_visibility_coarse(light, pos, ng, origin, l, dist);
+            const float vis = local_light_visibility_coarse(light, pos, ng, l, dist);
             tested += c * fd;
             all_lum += lum * fd;
             vis_lum += lum * vis * fd;
@@ -367,7 +408,7 @@ public float3 eval_local_lights_coarse<let AREA : int>(LightRefs r, float3 pos, 
     if (AREA != 0 && (r.flags & TAU_LIGHT_REFS_AREA) != 0u)
     {
         result += eval_area_lights<1>(r, cell, brute, brute ? 0u : count, listed, pos, ng, n, v, albedo, -1.0f, 0.0f,
-                                      origin, ratio);
+                                      no_drawn_lod(), ratio);
     }
     return result;
 }
@@ -468,7 +509,7 @@ bool point_light_sample(LightRefs r, uint id, float3 pos, float3 ng, out Light l
 // tiles) takes the tested lights' visibility ratio, weighted by Lambert here (the class's response is unknown): those
 // lights wait for a second loop, the area lights come last
 public void visit_local_lights<let AREA : int, V : ILightVisitor>(LightRefs r, float3 pos, float3 ng, float3 n,
-                                                                  inout V v)
+                                                                  DrawnLod lod, inout V v)
 {
     if (r.count == 0u) { return; }
     uint* grid = (uint*)r.grid;
@@ -476,7 +517,6 @@ public void visit_local_lights<let AREA : int, V : ILightVisitor>(LightRefs r, f
     const uint cell = brute ? ~0u : light_grid_cell(r, pos);
     const uint listed = brute ? r.count : world_grid_count(grid, cell);
     const uint count = brute ? listed : listed - min(world_grid_extra(grid, cell), listed);
-    const float3 origin = offset_ray_origin(pos, ng);
 
     float vis_lum = 0.0, all_lum = 0.0;
     bool deferred = false;
@@ -492,7 +532,7 @@ public void visit_local_lights<let AREA : int, V : ILightVisitor>(LightRefs r, f
             continue;
         }
         const float fd = light.shadow_fade;
-        const float vis = fd > 0.0 ? local_light_visibility(light, pos, ng, origin, s.l, s.distance) : 1.0;
+        const float vis = fd > 0.0 ? local_light_visibility(light, pos, ng, lod, s.l, s.distance) : 1.0;
         const float lum = dot(s.illuminance, LUMA) * saturate(dot(n, s.l)) * fd;
         all_lum += lum;
         vis_lum += lum * vis;
@@ -517,7 +557,7 @@ public void visit_local_lights<let AREA : int, V : ILightVisitor>(LightRefs r, f
             if (!point_light_sample(r, id, pos, ng, light, s)) { continue; }
             const float fd = light.shadow_fade;
             if (s.visibility <= 0.0 || (light.flags & TAU_LIGHT_NO_SHADOW) != 0u || fd >= 1.0) { continue; }
-            const float vis = fd > 0.0 ? local_light_visibility(light, pos, ng, origin, s.l, s.distance) : 1.0;
+            const float vis = fd > 0.0 ? local_light_visibility(light, pos, ng, lod, s.l, s.distance) : 1.0;
             s.visibility = vis * fd + (1.0 - fd) * ratio;
             v.light(s);
         }
@@ -542,7 +582,7 @@ public void visit_local_lights<let AREA : int, V : ILightVisitor>(LightRefs r, f
         else if ((light.flags & TAU_LIGHT_NO_SHADOW) == 0u)
         {
             const float fd = light.shadow_fade;
-            const float vis = fd > 0.0 ? local_light_visibility(light, pos, ng, origin, l, dist) : 1.0;
+            const float vis = fd > 0.0 ? local_light_visibility(light, pos, ng, lod, l, dist) : 1.0;
             s.visibility = vis * fd + (1.0 - fd) * ratio;
         }
         v.light(s);

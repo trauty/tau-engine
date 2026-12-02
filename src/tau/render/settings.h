@@ -97,6 +97,10 @@ namespace tau::renderer
         u32_t cache_shadowed_lights = 2;
         // debug: the cache shading adds the probes' irradiance (multi-bounce); off: direct light only
         bool cache_bounce = true;
+        // the screen side (gi_screen.h): a gather ray per scale^2 pixel block (2: half res, 4: quarter), 1..4
+        u32_t gather_scale = 2;
+        // the gather's denoise radius in gather texels, 1..24
+        u32_t denoise_radius = 16;
         // after a start or load, a cut of the main view, a sun or sky edit (and in a changed region for as long):
         // probes and cache entries follow at once, easing back to their hysteresis over this many frames; 0: never
         u32_t boost_frames = 32;

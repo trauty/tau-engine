@@ -133,10 +133,14 @@ void resolve<E : ISurfaceEval, let DECALS : bool>(uint3 gid, uint3 ltid)
     const VisSurface v = vis_surface(cluster, id, px);
     E eval;
     MaterialSample ms = eval.eval(v.block, v.s, v.tex);
-    if (DECALS) { apply_decals(p.decals, globals.camera_pos.xyz, v.s, v.dpdx, v.dpdy, decal_receive(v.inst), v.tex, ms); }
+    float glow = 0.0f;
+    if (DECALS)
+    {
+        apply_decals(p.decals, globals.camera_pos.xyz, v.s, v.dpdx, v.dpdy, decal_receive(v.inst), v.tex, ms, glow);
+    }
 
     const bool shaded = ((MATERIAL_CLASS_SHADED >> p.list) & 1u) != 0u;
-    getStorageImage(p.albedo)[px] = float4(linear_to_srgb(ms.albedo), shaded ? 0.0f : 1.0f);
+    getStorageImage(p.albedo)[px] = float4(linear_to_srgb(ms.albedo), albedo_alpha(shaded, glow > 0.5f));
     getStorageImage(p.normal)[px] = float4(oct_encode(ms.normal), oct_encode(v.s.geo_normal));
     getStorageImage(p.material)[px] =
         float4(specular_aa_roughness(ms.roughness, ms.normal_len, v.var_ss), ms.metallic, 0.0f, 0.0f);

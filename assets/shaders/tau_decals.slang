@@ -93,6 +93,14 @@ float2 decal_parallax(uint tex, uint sampler, float depth_q, float2 uv, float3 v
 public void apply_decals<L : ITexLookup>(DecalRefs r, float3 camera, SurfaceInput s, float3 dpdx_in, float3 dpdy_in,
                                          uint receive, L tex, inout MaterialSample o)
 {
+    float glow = 0.0f;
+    apply_decals(r, camera, s, dpdx_in, dpdy_in, receive, tex, o, glow);
+}
+
+// apply_decals, and glow: the share of the emission a light-backed decal's glow holds (blended like the emission)
+public void apply_decals<L : ITexLookup>(DecalRefs r, float3 camera, SurfaceInput s, float3 dpdx_in, float3 dpdy_in,
+                                         uint receive, L tex, inout MaterialSample o, inout float glow)
+{
     if (r.count == 0u) { return; }
     const uint cell = decal_grid_cell(s.position, camera);
     if (cell == ~0u) { return; }
@@ -215,6 +223,7 @@ public void apply_decals<L : ITexLookup>(DecalRefs r, float3 camera, SurfaceInpu
             const uint emission_tex = m.emission_tex;
             if (emission_tex != NULL_HANDLE) { em *= decal_sample(emission_tex, sampler, uv, dx, dy).rgb; }
             o.emission = lerp(o.emission, em, alpha * weights.w);
+            glow = lerp(glow, (flags & TAU_DECAL_LIGHT) != 0u && any(em > 0.0f) ? 1.0f : 0.0f, alpha * weights.w);
         }
     }
 }

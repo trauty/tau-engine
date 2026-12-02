@@ -406,6 +406,29 @@ namespace tau::renderer::visbuffer
         }
     }
 
+    void use_drawn_lod(graph::graph_t& g, graph::pass_h pass, const frame::targets_t& t)
+    {
+        if (!t.vis.valid() || !t.vis_clusters.valid()) { return; }
+        graph::use(g, pass, t.vis, graph::access_e::STORAGE_READ);
+        graph::use(g, pass, t.vis_clusters, graph::access_e::STORAGE_READ);
+        for (const graph::buffer_h h : {t.vis_tiles.instances, t.vis_tiles.parts})
+        {
+            if (h.valid()) { graph::use(g, pass, h, graph::access_e::STORAGE_READ); }
+        }
+    }
+
+    drawn_lod_t drawn_lod(const frame::targets_t& t)
+    {
+        if (!t.vis.valid() || !t.vis_clusters.valid()) { return {}; }
+        return {t.vis, t.vis_clusters};
+    }
+
+    u32_t drawn_lod_vis(const graph::graph_t& g, const drawn_lod_t& d)
+    { return d.vis.valid() ? graph::storage_id(g, d.vis) : 0u; }
+
+    u64_t drawn_lod_clusters(const graph::graph_t& g, const drawn_lod_t& d)
+    { return d.clusters.valid() ? graph::address(g, d.clusters) : 0ull; }
+
     bool is_gbuffer_view(frame::debug_view_e view)
     {
         switch (view)

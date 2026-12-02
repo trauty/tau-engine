@@ -52,7 +52,10 @@
     X(GI_IRRADIANCE, 32, "GI irradiance", "gi_irradiance")                                                             \
     X(GI_PROBE_IRRADIANCE, 33, "GI probe irradiance", "gi_probe_irradiance")                                           \
     X(GI_PROBE_VISIBILITY, 34, "GI probe visibility", "gi_probe_visibility")                                           \
-    X(GI_VOLUMES, 35, "GI volumes", "gi_volumes")
+    X(GI_VOLUMES, 35, "GI volumes", "gi_volumes")                                                                      \
+    X(GI_ONLY, 36, "GI only", "gi_only")                                                                               \
+    X(GI_GATHER, 37, "GI gather", "gi_gather")                                                                         \
+    X(GI_GATHER_SOURCE, 38, "GI gather source", "gi_gather_source")
 
 #define TAU_DEBUG_VIEW_RAY_DISTANCE 1u
 #define TAU_DEBUG_VIEW_RAY_NORMAL 2u
@@ -89,6 +92,9 @@
 #define TAU_DEBUG_VIEW_GI_PROBE_IRRADIANCE 33u
 #define TAU_DEBUG_VIEW_GI_PROBE_VISIBILITY 34u
 #define TAU_DEBUG_VIEW_GI_VOLUMES 35u
+#define TAU_DEBUG_VIEW_GI_ONLY 36u
+#define TAU_DEBUG_VIEW_GI_GATHER 37u
+#define TAU_DEBUG_VIEW_GI_GATHER_SOURCE 38u
 
 // meshlets (mesh_format.h): a triangle is named meshlet << TAU_MESHLET_TRIANGLE_BITS | triangle
 #define TAU_MESHLET_MAX_VERTICES 64u
@@ -271,6 +277,41 @@
 #define TAU_GI_BOUNCE 1u // the cache shading adds the probes' irradiance (last frame's): multi-bounce
 // the shading's top-K: the brightest shadowed lights tested at most
 #define TAU_GI_SHADOW_TOPK 16u
+// the screen side (gi_screen.h): one cosine ray per gather texel (a full-res pixel of its scale^2 block, the pick
+// rotating per frame); up to RAY_MAX m its hit's radiance (last frame's lit image up to SCREEN_MAX m, the cache, the
+// fallback material at texture level FALLBACK_LOD x the probes), past it and on a miss the far field at RAY_MAX m (a
+// miss: blended into the sky by the far field's luminance over the sky's, SKY_LO..SKY_HI); radiance pre-exposed,
+// luminance clamped at FIREFLY; weight pi / max(cos, MIN_COS)
+#define TAU_GI_GATHER_GROUP 8u
+#define TAU_GI_GATHER_RAY_MAX 8.0f
+#define TAU_GI_GATHER_SCREEN_MAX 2.0f
+#define TAU_GI_GATHER_MIN_COS 0.1f
+#define TAU_GI_GATHER_FIREFLY 20.0f
+#define TAU_GI_GATHER_SKY_LO 0.25f
+#define TAU_GI_GATHER_SKY_HI 0.75f
+#define TAU_GI_GATHER_FALLBACK_LOD 6.0f
+// the sky's footprint at a ray (radians): the cosine lobe's light needs no sharper sky
+#define TAU_GI_GATHER_SKY_ANGLE 0.5f
+// the far field's hard visibility test in the cascades below this
+#define TAU_GI_FAR_VIS_CASCADES 4u
+// the gather's aux word: f16 hit distance (< 0: none) | source << 16 | age << 24 (frames of history, 255: long)
+#define TAU_GI_SRC_SKY 0u
+#define TAU_GI_SRC_SCREEN 1u
+#define TAU_GI_SRC_CACHE 2u
+#define TAU_GI_SRC_VOLUME 3u
+#define TAU_GI_SRC_NONE 4u
+#define TAU_GI_SRC_MOVING 8u // + a source: the ray saw a moving instance or a changed region
+#define TAU_GI_SRC_MASK 7u
+// the gather's denoise: a separable Gaussian (sigma SIGMA x the radius) x depth x geometric normal weight, floored;
+// for YOUNG_FRAMES after the view moves the radius grows towards YOUNG_RADIUS by age
+#define TAU_GI_DENOISE_GROUP 64u
+#define TAU_GI_DENOISE_MAX_RADIUS 24u
+#define TAU_GI_DENOISE_SIGMA 0.75f
+#define TAU_GI_DENOISE_DEPTH_K 0.5f
+#define TAU_GI_DENOISE_FLOOR 0.04f
+#define TAU_GI_DENOISE_NORMAL_CAP 5u
+#define TAU_GI_YOUNG_RADIUS 24u
+#define TAU_GI_YOUNG_FRAMES 32u
 
 // the visibility buffer's clear value
 #define TAU_VIS_NONE 0xFFFFFFFFu

@@ -45,6 +45,14 @@
                 "cache_shadowed_lights": {
                     "ty": 1,
                     "v": 1
+                },
+                "gather_scale": {
+                    "ty": 1,
+                    "v": 4
+                },
+                "denoise_radius": {
+                    "ty": 1,
+                    "v": 12
                 }
             }
         }

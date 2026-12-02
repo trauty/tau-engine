@@ -212,6 +212,20 @@ namespace tau::renderer::frame
             graph::buffer_h job_bin;
             graph::buffer_h job_order;
         } gi;
+        // the GI's screen side (gi_screen.h) at gather resolution: the raw gather (luma SH pair, aux, guide) and its
+        // denoised pair; invalid without it this frame
+        struct gi_screen_t
+        {
+            graph::image_h sh;
+            graph::image_h l1;
+            graph::image_h aux;
+            graph::image_h guide;
+            graph::image_h denoised_sh;
+            graph::image_h denoised_l1;
+            u32_t scale = 0;
+            // the lit image's ambient reads the raw gather (its view)
+            bool lit_from_gather = false;
+        } gi_screen;
         // invalid when headless
         graph::image_h swapchain;
         bool final_is_swapchain = false;

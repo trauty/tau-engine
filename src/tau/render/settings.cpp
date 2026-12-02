@@ -262,6 +262,8 @@ namespace tau::reflection
             .field<&gi_t::cache_budget>("Cache Budget")
             .field<&gi_t::cache_shadowed_lights>("Cache Shadowed Lights")
             .field<&gi_t::cache_bounce>("Cache Bounce")
+            .field<&gi_t::gather_scale>("Gather Scale")
+            .field<&gi_t::denoise_radius>("Denoise Radius")
             .field<&gi_t::boost_frames>("Boost Frames")
             .field<&gi_t::freeze>("Freeze")
             .field<&gi_t::overlay_probes>("Overlay Probes")

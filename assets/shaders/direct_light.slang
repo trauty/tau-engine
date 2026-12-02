@@ -1,9 +1,10 @@
 // the lit HDR from the G-buffer: sun, point/spot/area lights, emission and the ambient (the probes' irradiance, the
-// sky x ambient_scale without GI), pre-exposed.
-// cs_direct_shade<C> lights a shaded class's pixels (albedo alpha 0) with its shade() instead, over the resolve's tile
+// raw gather's under its view, the sky x ambient_scale without GI), pre-exposed; ray shadows leave the drawn level.
+// cs_direct_shade<C> lights a shaded class's pixels (albedo_shaded) with its shade() instead, over the resolve's tile
 // lists; the plain entries leave them alone (skip_shaded)
 import tau_globals;
 import tau_gbuffer;
+import tau_gi_screen;
 import tau_irradiance;
 import tau_lighting;
 import tau_sky;
@@ -37,11 +38,23 @@ float contact_shadow(uint depth_id, float3 pos, float3 ng, float jitter)
     return 1.0f;
 }
 
+// the pixel's drawn level: its rays leave from past that level's error
+DrawnLod pixel_lod(DirectLightParams p, uint2 px)
+{ return drawn_lod(p.clusters, p.vis != 0u ? getStorageImageUint(p.vis)[px] : TAU_VIS_NONE); }
+
+// the raw gather's nearest texel towards dir as the ambient's light (raw radiance)
+float3 gather_ambient(DirectLightParams p, uint2 px, float3 dir)
+{
+    return gather_irradiance(p.gather_sh, p.gather_l1, gather_texel(px, p.gather_scale), dir) /
+           max(globals.exposure, 1e-30f);
+}
+
 // the engine's model: the sun (filtered visibility or the cascades / a ray, contact shadows), the local lights and the
-// ambient; raw radiance
+// ambient (the probes, or the raw gather under its view: its light for the diffuse and the specular); raw radiance
 float3 standard_radiance<let AREA : int>(DirectLightParams p, uint2 px, float3 pos, float3 ng, float3 n, float3 v,
                                          float3 albedo, float roughness, float metallic)
 {
+    const DrawnLod lod = pixel_lod(p, px);
     float3 radiance;
     if (p.sun_vis != 0u)
     {
@@ -50,18 +63,22 @@ float3 standard_radiance<let AREA : int>(DirectLightParams p, uint2 px, float3 p
     }
     else
     {
-        radiance = eval_sun(pos, ng, n, v, albedo, roughness, metallic);
+        radiance = eval_sun(pos, ng, n, v, albedo, roughness, metallic, lod);
     }
     const bool maps = (globals.sun_flags & TAU_SUN_MAPS) != 0u;
     if (maps && globals.sun_contact_len > 0.0f && any(radiance > 0.0f))
     {
         radiance *= contact_shadow(p.depth, pos, ng, 0.0f);
     }
-    radiance += eval_local_lights<AREA>(p.lights, pos, ng, n, v, albedo, roughness, metallic);
+    radiance += eval_local_lights<AREA>(p.lights, pos, ng, n, v, albedo, roughness, metallic, lod);
     // eval_brdf_cos's diffuse (1 - F) over the ambient: about 1 - F0
     const float3 kd = albedo * (1.0f - metallic) * (1.0f - lerp(float3(0.04f), albedo, metallic));
     const float3 spec_dir = specular_dominant_dir(n, v, roughness);
-    if (globals.gi != 0u)
+    if (p.gather_sh != 0u)
+    {
+        radiance += gather_ambient(p, px, n) * (kd + env_brdf(n, v, albedo, roughness, metallic));
+    }
+    else if (globals.gi != 0u)
     {
         // the specular's light: the probes read towards its dominant direction with the diffuse read's weights
         GiData* gi = (GiData*)globals.gi;
@@ -124,7 +141,7 @@ void direct_light<let AREA : int>(uint3 tid)
         return;
     }
     // a shaded class's pixel (the sky's albedo alpha is 0 too)
-    if (p.skip_shaded != 0u && getTexture(p.albedo).Load(int3(tid.xy, 0)).a < 0.5f) { return; }
+    if (p.skip_shaded != 0u && albedo_shaded(getTexture(p.albedo).Load(int3(tid.xy, 0)).a)) { return; }
     const Pixel px = load_pixel(p, tid.xy, depth);
     const float3 radiance =
         standard_radiance<AREA>(p, tid.xy, px.pos, px.ng, px.n, px.v, px.albedo, px.mat.x, px.mat.y);
@@ -149,6 +166,7 @@ struct ScreenLight<let AREA : int> : ILightContext
     // the G-buffer's shading normal (the ratio's Lambert weight)
     float3 n;
     float3 v;
+    DrawnLod lod;
 
     void each_light<V : ILightVisitor>(inout V visitor)
     {
@@ -164,7 +182,7 @@ struct ScreenLight<let AREA : int> : ILightContext
                 }
                 else
                 {
-                    s.visibility = sun_visibility(pos, ng);
+                    s.visibility = sun_visibility(pos, ng, lod);
                 }
                 const bool maps = (globals.sun_flags & TAU_SUN_MAPS) != 0u;
                 if (maps && globals.sun_contact_len > 0.0f && s.visibility > 0.0f)
@@ -174,11 +192,12 @@ struct ScreenLight<let AREA : int> : ILightContext
             }
             visitor.light(s);
         }
-        visit_local_lights<AREA>(p.lights, pos, ng, n, visitor);
+        visit_local_lights<AREA>(p.lights, pos, ng, n, lod, visitor);
     }
 
     float3 diffuse_ambient(float3 dir)
     {
+        if (p.gather_sh != 0u) { return gather_ambient(p, px, dir); }
         if (globals.gi == 0u) { return sky_irradiance_over_pi(dir) * globals.ambient_scale; }
         GiData* gi = (GiData*)globals.gi;
         return sample_irradiance_towards(gi, pos, n, dir, v) / gi_world_exposure(gi);
@@ -186,6 +205,7 @@ struct ScreenLight<let AREA : int> : ILightContext
 
     float3 specular_ambient(float3 dir, float roughness)
     {
+        if (p.gather_sh != 0u) { return gather_ambient(p, px, dir); }
         if (globals.gi == 0u) { return sky_specular(dir, roughness) * globals.ambient_scale; }
         GiData* gi = (GiData*)globals.gi;
         return sample_irradiance_towards(gi, pos, n, dir, v) / gi_world_exposure(gi);
@@ -226,7 +246,7 @@ void direct_shade<C : IShadedClass, let AREA : int>(uint3 gid, uint3 ltid)
     m.metallic = g.mat.y;
     m.normal = g.n;
     m.emission = g.emission / max(globals.exposure, 1e-30f);
-    ScreenLight<AREA> light = { p, px, g.pos, g.ng, g.n, g.v };
+    ScreenLight<AREA> light = { p, px, g.pos, g.ng, g.n, g.v, pixel_lod(p, px) };
     const float3 radiance = load_material<C>(vs.block).shade(vs.s, m, vs.tex, light);
     getStorageImage(p.out_hdr) [px] = float4(radiance * globals.exposure + g.emission, 1.0f);
 }

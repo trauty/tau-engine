@@ -44,7 +44,8 @@ void cs_sun_vis(uint3 tid: SV_DispatchThreadID)
             const float2 noise = screen_noise(tid.xy, NOISE_SHADOW);
             if (!sun_shadow_pcss(pos, ng, noise, p.minmax, (p.flags & TAU_SUN_VIS_WIDTH) != 0u, vis, width))
             {
-                const float3 origin = offset_ray_origin(pos, ng);
+                const uint id = p.vis != 0u ? getStorageImageUint(p.vis)[tid.xy] : TAU_VIS_NONE;
+                const float3 origin = offset_ray_origin(pos, ng, drawn_lod(p.clusters, id));
                 vis = trace_visible(origin, globals.sun_dir.xyz, 1e5f, TAU_RAY_MASK_SHADOW) ? 1.0f : 0.0f;
                 width = 0.0f;
             }
@@ -220,7 +221,10 @@ void cs_sun_vis_view(uint3 tid: SV_DispatchThreadID)
         const float3 pos = globals.camera_pos.xyz + view_rel(tid.xy, d);
         const float3 ng = oct_decode(getStorageImage(p.normal)[tid.xy].zw);
         const bool reached = (globals.sun_flags & TAU_SUN_VALID) != 0u && dot(ng, globals.sun_dir.xyz) > 0.0f;
-        const float v = p.albedo != 0u ? getStorageImage(p.albedo)[tid.xy].x : reached ? sun_visibility(pos, ng) : -1.0f;
+        const DrawnLod lod = drawn_lod(p.clusters, p.vis != 0u ? getStorageImageUint(p.vis)[tid.xy] : TAU_VIS_NONE);
+        const float v = p.albedo != 0u ? getStorageImage(p.albedo)[tid.xy].x
+                      : reached         ? sun_visibility(pos, ng, lod)
+                                        : -1.0f;
         if (v < 0.0f) { c = float3(0.25f, 0.0f, 0.0f); }
         else
         {

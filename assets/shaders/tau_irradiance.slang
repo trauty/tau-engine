@@ -266,6 +266,61 @@ public float3 sample_irradiance_towards(GiData* gi, float3 pos, float3 n, float3
 public float3 sample_irradiance_pair(GiData* gi, float3 pos, float3 n, float3 dir2, float3 v, out float3 e_dir2)
 { return sample_world<1>(gi, pos, n, n, dir2, v, 1e9f, true, e_dir2); }
 
+// the far field at a point in free space (where the gather's rays end): one cascade, the finest whose window holds pos
+// (the next coarser one at the window's outer edge); trilinear over its 8 probes (never-traced and buried ones
+// skipped), no back-face term, no offset, no local volumes; a hard Chebyshev visibility in the
+// TAU_GI_FAR_VIS_CASCADES finest; read towards dir, x the world exposure. Outside every cascade the sky's E / pi,
+// black where no probe counts
+public float3 sample_irradiance_far(GiData* gi, float3 pos, float3 dir)
+{
+    const uint count = min(gi.cascade_count, TAU_GI_CASCADES);
+    int c = -1;
+    for (uint k = 0; k < count && c < 0; ++k)
+    {
+        const GiCascade cc = gi.cascades[k];
+        const float3 g = pos / cc.spacing - 0.5f - float3(cc.origin);
+        if (all(g >= 0.0f) && all(g < float(TAU_GI_PROBE_DIM - 1))) { c = int(k); }
+    }
+    if (c < 0) { return sky_irradiance_over_pi(dir) * gi_world_exposure(gi); }
+    {
+        const GiCascade cc = gi.cascades[c];
+        const float3 u = saturate((pos / cc.spacing - float3(cc.origin)) / float(TAU_GI_PROBE_DIM));
+        const float3 e = abs(u * (1.0f + 1.0f / float(TAU_GI_PROBE_DIM)) * 2.0f - 1.0f);
+        if (saturate(pow(max(e.x, max(e.y, e.z)), 4.0f)) >= 1.0f && uint(c) + 1u < count) { c += 1; }
+    }
+    const GiCascade cc = gi.cascades[c];
+    const float3 g = pos / cc.spacing - 0.5f;
+    const int3 base = int3(floor(g));
+    const float3 a = g - float3(base);
+    const bool vis = uint(c) < TAU_GI_FAR_VIS_CASCADES;
+    uint* state = (uint*)gi.probe_state;
+    float3 sum = 0.0f;
+    float wsum = 0.0f;
+    [unroll]
+    for (uint i = 0; i < 8; ++i)
+    {
+        const int3 off = int3(i & 1, (i >> 1) & 1, i >> 2);
+        const uint slot = probe_slot_index(probe_slot_from_world(base + off));
+        const uint ps = state[probe_global(uint(c), slot)];
+        const float3 t3 = lerp(1.0f - a, a, float3(off));
+        float w = (ps == 0u || (ps & TAU_GI_PROBE_BURIED) != 0u) ? 0.0f : t3.x * t3.y * t3.z;
+        const float3 d = pos - probe_position(cc, base + off);
+        const float dist = length(d);
+        if (vis)
+        {
+            const float2 m = atlas(gi.vis_sampled, probe_atlas_uv(uint(c), slot, d / max(dist, 1e-6f))).rg;
+            if (dist > m.x)
+            {
+                const float var = saturate(m.y - m.x * m.x + 1e-5f);
+                w *= pow(var / (var + sq(dist - m.x)), 1000000.0f);
+            }
+        }
+        sum += atlas(gi.irr_sampled, probe_atlas_uv(uint(c), slot, dir)).rgb * w;
+        wsum += w;
+    }
+    return wsum > 0.0f ? sum / wsum : 0.0f;
+}
+
 // the finest cascade whose window holds pos, the cascade count outside all
 public uint finest_cascade(GiData* gi, float3 pos)
 {

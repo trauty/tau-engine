@@ -7,6 +7,7 @@ import tau_globals;
 
 #include "tau/rhi/shader_shared.h"
 
+public static const uint NOISE_GATHER = 0;         // the GI gather's ray (at the gather texel)
 public static const uint NOISE_SHADOW = 1;         // the sun's PCSS rotation
 public static const uint NOISE_SHADOW_SPATIAL = 4; // the shadow filter's rotation (x only)
 

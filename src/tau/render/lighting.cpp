@@ -4,12 +4,14 @@
 #include "tau/render/classes.h"
 #include "tau/render/geometry_cull.h"
 #include "tau/render/gi.h"
+#include "tau/render/gi_screen.h"
 #include "tau/render/light_grid.h"
 #include "tau/render/light_shadows.h"
 #include "tau/render/ltc_data.h"
 #include "tau/render/materials.h"
 #include "tau/render/sky.h"
 #include "tau/render/sun_shadows.h"
+#include "tau/render/visbuffer.h"
 #include "tau/rhi/bindless.h"
 #include "tau/rhi/context.h"
 #include "tau/rhi/deletion.h"
@@ -53,11 +55,27 @@ namespace tau::renderer::lighting
             graph::image_h sun_vis;
             graph::image_h depth;
             graph::image_h out;
+            // the ray shadows' drawn level
+            visbuffer::drawn_lod_t lod;
+            // the raw gather as the ambient's light (its view), sh invalid: the probes
+            frame::targets_t::gi_screen_t gather;
             u32_t view_hash = 0;
             bool area = false;
             // DirectLight: the shaded classes' pixels are DirectShade's; DirectShade: this pass
             bool shade = false;
         };
+
+        void fill_common(const graph::graph_t& g, const direct_pass_t& d, gpu::DirectLightParams& p)
+        {
+            p.vis = visbuffer::drawn_lod_vis(g, d.lod);
+            p.clusters = visbuffer::drawn_lod_clusters(g, d.lod);
+            if (d.gather.lit_from_gather)
+            {
+                p.gather_sh = graph::storage_id(g, d.gather.sh);
+                p.gather_l1 = graph::storage_id(g, d.gather.l1);
+                p.gather_scale = d.gather.scale;
+            }
+        }
 
         // a shaded class with a material in use
         bool shades(u32_t cls) { return classes::shaded(cls) && (materials::class_mask() >> cls & 1u) != 0; }
@@ -93,6 +111,7 @@ namespace tau::renderer::lighting
                 .skip_shaded = d.shade ? 1u : 0u,
                 .lights = light_grid::refs(g, d.lights),
             };
+            fill_common(g, d, p);
             const u32_t globals = frame::view_globals_offset(d.view_hash);
             if (!pipelines::bind(rc.cmd, d.area ? g_direct_area : g_direct, globals)) { return; }
             pipelines::push(rc.cmd, {upload_frame_data(&p, sizeof(p)), 0, 0, 0});
@@ -121,6 +140,7 @@ namespace tau::renderer::lighting
                 .max_tiles = d.tiles.max_tiles,
                 .max_dispatch = geometry_cull::max_dispatch(),
             };
+            fill_common(g, d, p);
             const u32_t globals = frame::view_globals_offset(d.view_hash);
             const VkBuffer args = graph::buffer(g, d.tiles.tiles);
             const u32_t lists = d.tiles.plain_list + 1;
@@ -235,8 +255,11 @@ namespace tau::renderer::lighting
         if (!t.gbuffer.albedo.valid() || !t.scene_color.valid()) { return false; }
         const bool area = (t.lights.flags & TAU_LIGHT_REFS_AREA) != 0u && t.lights.count > 0;
         const bool shade = t.vis_tiles.tiles.valid() && t.vis.valid() && shade_ready(t.vis_tiles.plain_list, area);
-        direct_pass_t data = {t.gbuffer,     t.lights,      t.vis_tiles, t.vis, t.vis_clusters, t.sun.vis,
-                              t.scene_depth, t.scene_color, view_hash,   area,  shade};
+        direct_pass_t data = {t.gbuffer,     t.lights,       t.vis_tiles,
+                              t.vis,         t.vis_clusters, t.sun.vis,
+                              t.scene_depth, t.scene_color,  visbuffer::drawn_lod(t),
+                              t.gi_screen,   view_hash,      area,
+                              shade};
         const auto uses = [&](graph::pass_h pass)
         {
             light_grid::use(g, pass, t.lights);
@@ -244,6 +267,8 @@ namespace tau::renderer::lighting
             light_shadows::use(g, pass, t.local_shadows);
             sky::use(g, pass, t.sky);
             gi::use(g, pass, t);
+            gi_screen::use_lit(g, pass, t);
+            visbuffer::use_drawn_lod(g, pass, t);
             if (t.sun.vis.valid()) { graph::use(g, pass, t.sun.vis, graph::access_e::STORAGE_READ); }
             for (const graph::image_h h : {t.gbuffer.normal, t.gbuffer.material, t.gbuffer.emissive})
             {
@@ -261,12 +286,8 @@ namespace tau::renderer::lighting
         uses(pass);
         graph::use(g, pass, t.vis_tiles.tiles, graph::access_e::INDIRECT);
         graph::use(g, pass, t.vis_tiles.tiles, graph::access_e::STORAGE_READ);
-        graph::use(g, pass, t.vis, graph::access_e::STORAGE_READ);
-        for (const graph::buffer_h h :
-             {t.vis_clusters, t.vis_tiles.instances, t.vis_tiles.parts, t.vis_tiles.materials})
-        {
-            graph::use(g, pass, h, graph::access_e::STORAGE_READ);
-        }
+        // the visibility buffer, its clusters, instances and parts: use_drawn_lod above
+        graph::use(g, pass, t.vis_tiles.materials, graph::access_e::STORAGE_READ);
         return true;
     }
 } // namespace tau::renderer::lighting

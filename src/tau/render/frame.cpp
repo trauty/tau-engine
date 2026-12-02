@@ -15,6 +15,7 @@
 #include "tau/render/decals.h"
 #include "tau/render/geometry.h"
 #include "tau/render/gi.h"
+#include "tau/render/gi_screen.h"
 #include "tau/render/history.h"
 #include "tau/render/light_grid.h"
 #include "tau/render/light_shadows.h"
@@ -411,6 +412,7 @@ namespace tau::renderer::frame
         sun_shadow_filter::init();
         light_shadows::init();
         gi::init();
+        gi_screen::init();
         exposure::init();
         sky::init();
         noise::init();
@@ -439,6 +441,7 @@ namespace tau::renderer::frame
         sun_shadow_filter::shutdown();
         light_shadows::shutdown();
         gi::shutdown();
+        gi_screen::shutdown();
         exposure::shutdown();
         sky::shutdown();
         profile_blend::shutdown();
@@ -632,7 +635,9 @@ namespace tau::renderer::frame
             const bool luminance_view = debug_view == debug_view_e::LUMINANCE;
             // the path tracer in place of the lighting, the raster passes still drawn (depth, picking, outline)
             const bool traced = debug_view == debug_view_e::PATH_TRACED;
-            const bool shaded = debug_view == debug_view_e::OFF || luminance_view || traced;
+            // the screen GI's views keep the lighting: it is the next frame's screen reuse
+            const bool gi_screen_view = gi_screen::is_view(debug_view);
+            const bool shaded = debug_view == debug_view_e::OFF || luminance_view || traced || gi_screen_view;
             if (!shaded) { clear_color(g, t); }
             // around the main view (the post view until there are mutliple)
             light_grid::build(g, t, rs, hv.position, in.post_view_hash);
@@ -649,6 +654,7 @@ namespace tau::renderer::frame
             }
             // the G-buffer as the producers above left it
             if (drawn && primary) { sun_shadow_filter::build(g, t, *primary, debug_view); }
+            if (drawn && primary && shaded && !traced) { gi_screen::build(g, t, *primary, debug_view); }
             const bool lit = traced ? path_trace::build(g, t, rs, in.post_view_hash, h.restart)
                                     : shaded && drawn && lighting::build(g, t, in.post_view_hash);
             // nothing in front of the sky
@@ -657,6 +663,7 @@ namespace tau::renderer::frame
             else if (shaded && !lit) { clear_color(g, t); }
             // where the producers (captures) see it, like the lit HDR
             gi::view(g, t, in.post_view_hash, debug_view);
+            gi_screen::view(g, t, in.post_view_hash, debug_view);
 
             for (; i < g_producers.size() && g_producers[i].order < FEATURE_ORDER_AFTER_POST; i++)
             {
@@ -667,9 +674,9 @@ namespace tau::renderer::frame
             const bool raw = ray_view::is_ray_view(debug_view) || visbuffer::is_vis_view(debug_view) ||
                              visbuffer::is_gbuffer_view(debug_view) || sun_shadows::is_view(debug_view) ||
                              sun_shadow_filter::is_view(debug_view) || light_shadows::is_view(debug_view) ||
-                             gi::is_raw_view(debug_view) || luminance_view;
-            // the lit HDR as post reads it
-            exposure::build(g, t, lit || sky_only, luminance_view);
+                             gi::is_raw_view(debug_view) || gi_screen::is_raw_view(debug_view) || luminance_view;
+            // the lit HDR as post reads it; the screen GI's views keep the lit image's exposure
+            exposure::build(g, t, (lit || sky_only) && !gi_screen_view, luminance_view);
             post::build(g, t, rs, in.post_view_hash, in.post_view_pos, profile, in.post_enabled && !raw, raw);
             for (; i < g_producers.size(); i++) { g_producers[i].fn(g, t, reg); }
 
