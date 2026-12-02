@@ -93,3 +93,42 @@ public bool gi_history_match(float pd, float3 pn, float expect, float tol, float
 // a bilinear tap's weight, i in 0..3 over (0,0) (1,0) (0,1) (1,1)
 public float bilinear_weight(uint i, float2 fr)
 { return ((i & 1u) != 0u ? fr.x : 1.0f - fr.x) * ((i >> 1u) != 0u ? fr.y : 1.0f - fr.y); }
+
+// the directional occlusion's texels (gi_occlusion.h) at 1 / scale resolution: texel q holds full-res pixel q x scale
+public uint2 occlusion_size(uint scale) { return (globals.render_size + scale - 1u) / scale; }
+
+// a texel's weight against a surface at device depth d0 with geometric normal n0 (guide g, 0: sky): 0 beyond
+// TAU_GI_DO_DEPTH_REL (reverse depth is 1 / distance up to a constant, the relative test works on it directly)
+public float occlusion_weight(float d0, float3 n0, uint g)
+{
+    const float d = guide_depth(g);
+    if (g == 0u || abs(d - d0) > TAU_GI_DO_DEPTH_REL * d0) { return 0.0f; }
+    return pow(saturate(dot(n0, guide_normal(g))), TAU_GI_DO_NORMAL_POW);
+}
+
+// the visibility at a full-res pixel (1: open): its 4 nearest texels bilinearly, those of the pixel's surface only;
+// none of them: the texel of its block
+public float occlusion_at(uint occlusion, uint guide, uint scale, uint2 px, float depth, float3 ng)
+{
+    RWTexture2D<float4> occ = getStorageImage(occlusion);
+    RWTexture2D<uint> gd = getStorageImageUint(guide);
+    const int2 last = int2(occlusion_size(scale)) - 1;
+    const float2 f = float2(px) / float(scale);
+    const int2 q0 = int2(f);
+    const float2 fr = f - float2(q0);
+    float sum = 0.0f;
+    float wsum = 0.0f;
+    for (uint i = 0; i < 4; ++i)
+    {
+        const int2 q = min(q0 + int2(i & 1u, i >> 1u), last);
+        const float w = bilinear_weight(i, fr);
+        if (w <= 0.0f) { continue; }
+        const float wg = w * occlusion_weight(depth, ng, gd[q]);
+        sum += occ[q].r * wg;
+        wsum += wg;
+    }
+    return wsum > 1e-3f ? sum / wsum : occ[min(q0, last)].r;
+}
+
+// the diffuse GI's factor at a visibility
+public float occlusion_diffuse(float vis) { return 1.0f - TAU_GI_DO_STRENGTH * (1.0f - vis); }

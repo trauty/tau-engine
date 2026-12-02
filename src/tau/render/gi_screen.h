@@ -10,7 +10,8 @@
 // blended into last frame's denoised pair; denoised by a separable bilateral filter at gather resolution; upscaled to
 // full resolution at the shading normal (with the specular ratio, a near-field obscurance) and blended into the
 // full-res history over seconds, the pixels without a matching gather texel from the probes. Pre-exposed histories.
-// Runs for the main view while the world data is there
+// The directional occlusion (gi_occlusion.h) runs within the chain. Runs for the main view while the world data is
+// there
 namespace tau::renderer::gi_screen
 {
     void init();

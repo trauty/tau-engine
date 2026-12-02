@@ -3,6 +3,7 @@
 #include "tau/hash.h"
 #include "tau/profiling.h"
 #include "tau/render/gi.h"
+#include "tau/render/gi_occlusion.h"
 #include "tau/render/history.h"
 #include "tau/render/settings.h"
 #include "tau/render/sky.h"
@@ -240,6 +241,9 @@ namespace tau::renderer::gi_screen
             graph::image_h normal;
             graph::image_h depth;
             graph::image_h gi;
+            graph::image_h occlusion;
+            graph::image_h occlusion_guide;
+            u32_t occlusion_scale = 0;
             u32_t scale = 0;
             u32_t view = 0;
             u32_t view_hash = 0;
@@ -259,6 +263,9 @@ namespace tau::renderer::gi_screen
                 .depth = graph::sampled_id(g, d.depth),
                 .view = d.view,
                 .gi = storage_or_none(g, d.gi),
+                .occlusion = storage_or_none(g, d.occlusion),
+                .occlusion_guide = storage_or_none(g, d.occlusion_guide),
+                .occlusion_scale = d.occlusion_scale,
             };
             if (!pipelines::bind(rc.cmd, g_view, frame::view_globals_offset(d.view_hash))) { return; }
             pipelines::push(rc.cmd, {upload_frame_data(&p, sizeof(p)), 0, 0, 0});
@@ -275,6 +282,13 @@ namespace tau::renderer::gi_screen
             }
             else if (g_young.left > 0) { g_young.left--; }
             return g_young.left > 0;
+        }
+
+        void use_occlusion(graph::graph_t& g, graph::pass_h pass, const frame::targets_t& t)
+        {
+            if (!t.gi_screen.occlusion.valid()) { return; }
+            graph::use(g, pass, t.gi_screen.occlusion, graph::access_e::STORAGE_READ);
+            graph::use(g, pass, t.gi_screen.occlusion_guide, graph::access_e::STORAGE_READ);
         }
     } // namespace
 
@@ -481,6 +495,8 @@ namespace tau::renderer::gi_screen
         pass = graph::add_pass(g, "GiUpscale", &record_upscale, up);
         upscale_reads(pass);
         graph::use(g, pass, up.fixup, access_e::STORAGE_READ_WRITE);
+        // reads no GI: fills the gap before the fixup's barrier
+        gi_occlusion::build(g, t, view);
         pass = graph::add_pass(g, "GiUpscaleFixup", &record_fixup, up);
         upscale_reads(pass);
         graph::use(g, pass, up.fixup, access_e::INDIRECT);
@@ -501,16 +517,18 @@ namespace tau::renderer::gi_screen
         {
             graph::use(g, pass, o.gi, graph::access_e::STORAGE_READ);
             graph::use(g, pass, o.side, graph::access_e::STORAGE_READ);
+            use_occlusion(g, pass, t);
         }
     }
 
     bool is_view(frame::debug_view_e view)
     {
         using e = frame::debug_view_e;
-        return view == e::GI_ONLY || view == e::GI_GATHER || view == e::GI_GATHER_SOURCE;
+        return view == e::GI_ONLY || view == e::GI_GATHER || view == e::GI_GATHER_SOURCE || view == e::GI_OCCLUSION;
     }
 
-    bool is_raw_view(frame::debug_view_e view) { return view == frame::debug_view_e::GI_GATHER_SOURCE; }
+    bool is_raw_view(frame::debug_view_e view)
+    { return view == frame::debug_view_e::GI_GATHER_SOURCE || view == frame::debug_view_e::GI_OCCLUSION; }
 
     void view(graph::graph_t& g, frame::targets_t& t, u32_t view_hash, frame::debug_view_e view)
     {
@@ -543,12 +561,16 @@ namespace tau::renderer::gi_screen
             .normal = t.gbuffer.normal,
             .depth = t.scene_depth,
             .gi = o.gi,
+            .occlusion = o.occlusion,
+            .occlusion_guide = o.occlusion_guide,
+            .occlusion_scale = o.occlusion_scale,
             .scale = o.scale,
             .view = static_cast<u32_t>(view),
             .view_hash = view_hash,
         };
         const graph::pass_h pass = graph::add_pass(g, "GiScreenView", &record_view, data);
-        for (const graph::image_h im : {data.sh, data.l1, data.aux, data.normal, data.gi})
+        for (const graph::image_h im :
+             {data.sh, data.l1, data.aux, data.normal, data.gi, data.occlusion, data.occlusion_guide})
         {
             if (im.valid()) { graph::use(g, pass, im, access_e::STORAGE_READ); }
         }

@@ -169,11 +169,11 @@ public interface ILightContext
 {
     // v.light() once per light reaching the surface: the sun, then the light grid's lights
     void each_light<V : ILightVisitor>(inout V v);
-    // indirect diffuse: irradiance / pi arriving around n
+    // indirect diffuse: irradiance / pi arriving around n, unoccluded (the engine's model takes it x occlusion())
     float3 diffuse_ambient(float3 n);
-    // indirect specular: prefiltered radiance from dir at the GGX roughness
+    // indirect specular: prefiltered radiance from dir at the GGX roughness, under its specular occlusion
     float3 specular_ambient(float3 dir, float roughness);
-    // ambient occlusion, 1: none
+    // the factor the engine's model takes the diffuse ambient by (the screen GI's directional occlusion), 1: none
     float occlusion();
     // what the engine's own model gives for m here (direct + ambient, no emission)
     float3 standard(MaterialSample m);

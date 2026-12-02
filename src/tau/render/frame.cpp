@@ -15,6 +15,7 @@
 #include "tau/render/decals.h"
 #include "tau/render/geometry.h"
 #include "tau/render/gi.h"
+#include "tau/render/gi_occlusion.h"
 #include "tau/render/gi_screen.h"
 #include "tau/render/history.h"
 #include "tau/render/light_grid.h"
@@ -413,6 +414,7 @@ namespace tau::renderer::frame
         light_shadows::init();
         gi::init();
         gi_screen::init();
+        gi_occlusion::init();
         exposure::init();
         sky::init();
         noise::init();
@@ -441,6 +443,7 @@ namespace tau::renderer::frame
         sun_shadow_filter::shutdown();
         light_shadows::shutdown();
         gi::shutdown();
+        gi_occlusion::shutdown();
         gi_screen::shutdown();
         exposure::shutdown();
         sky::shutdown();

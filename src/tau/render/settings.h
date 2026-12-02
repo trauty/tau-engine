@@ -79,6 +79,14 @@ namespace tau::renderer
         FULL,
     };
 
+    // the screen GI's directional occlusion (gi_occlusion.h): off, 1/4 res with a slice per frame, 1/2 res with two
+    enum class gi_occlusion_e : u8_t
+    {
+        OFF,
+        HIGH,
+        VERY_HIGH,
+    };
+
     // the GI's world side (gi.h)
     struct gi_settings_t
     {
@@ -101,6 +109,9 @@ namespace tau::renderer
         u32_t gather_scale = 2;
         // the gather's denoise radius in gather texels, 1..24
         u32_t denoise_radius = 16;
+        // the occlusion of the diffuse GI and the specular's; off: the gather's near-field obscurance occludes the
+        // specular only
+        gi_occlusion_e occlusion = gi_occlusion_e::HIGH;
         // after a start or load, a cut of the main view, a sun or sky edit (and in a changed region for as long):
         // probes and cache entries follow at once, easing back to their hysteresis over this many frames; 0: never
         u32_t boost_frames = 32;

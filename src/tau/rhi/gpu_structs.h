@@ -518,7 +518,30 @@ namespace tau::gpu
         uint depth; // sampled id
         uint view;
         uint gi; // TAU_DEBUG_VIEW_GI_ONLY: the screen GI (E / pi pre-exposed)
-        uint _pad[3];
+        // the directional occlusion (DirectLightParams), 0: none
+        uint occlusion;
+        uint occlusion_guide;
+        uint occlusion_scale;
+    };
+
+    // gi_occlusion.slang's passes; storage ids unless noted, at 1 / scale resolution unless noted
+    struct GiOcclusionParams
+    {
+        uint depth;      // sampled id, full res
+        uint normal;     // the G-buffer's
+        uint motion;     // the G-buffer's
+        uint raw;        // R16F visibility, unclamped
+        uint guide;      // R32_UINT guide_pack (depth | geometric normal), 0: sky
+        uint prev_guide; // last frame's; 0: no history
+        uint hist_in;    // RG16F visibility | frame count; 0: no history
+        uint hist_out;
+        uint tmp; // RG16F the filter's x pass
+        uint out; // R16F visibility, 1: open
+        uint scale;
+        uint slices;
+        uint axis; // the filter's: 0 along x, 1 along y
+        float n_max;
+        uint _pad[2];
     };
 
     // blas_input.slang's parameters: one part's level-0 meshlets expanded into a BLAS's u32 index input, in meshlet
@@ -694,6 +717,12 @@ namespace tau::gpu
         // the volumes
         uint gi;
         uint gi_side;
+        // the directional occlusion (gi_occlusion.h): R16F visibility, R32_UINT its guide, at 1 / occlusion_scale; 0:
+        // none (the specular occlusion from the side word's obscurance)
+        uint occlusion;
+        uint occlusion_guide;
+        uint occlusion_scale;
+        uint _pad;
     };
 
     // vis_view.slang's cs_gbuffer_view; storage ids
@@ -903,7 +932,7 @@ namespace tau::gpu
     X(VisResolveParams, 96)                                                                                            \
     X(VisPickParams, 24)                                                                                               \
     X(GbufferViewParams, 152)                                                                                          \
-    X(DirectLightParams, 144)                                                                                          \
+    X(DirectLightParams, 160)                                                                                          \
     X(OutlineParams, 112)                                                                                              \
     X(SunCascade, 112)                                                                                                 \
     X(SunCascades, 496)                                                                                                \
@@ -926,7 +955,8 @@ namespace tau::gpu
     X(GiGatherParams, 96)                                                                                              \
     X(GiUpscaleParams, 80)                                                                                             \
     X(GiDenoiseParams, 48)                                                                                             \
-    X(GiScreenViewParams, 48)
+    X(GiScreenViewParams, 48)                                                                                          \
+    X(GiOcclusionParams, 64)
 
 #ifdef __cplusplus
     #define TAU_GPU_SIZE_CHECK(T, n)                                                                                   \

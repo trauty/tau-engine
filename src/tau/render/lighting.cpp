@@ -79,6 +79,12 @@ namespace tau::renderer::lighting
             {
                 p.gi = graph::storage_id(g, d.gather.gi);
                 p.gi_side = graph::storage_id(g, d.gather.side);
+                if (d.gather.occlusion.valid())
+                {
+                    p.occlusion = graph::storage_id(g, d.gather.occlusion);
+                    p.occlusion_guide = graph::storage_id(g, d.gather.occlusion_guide);
+                    p.occlusion_scale = d.gather.occlusion_scale;
+                }
             }
         }
 

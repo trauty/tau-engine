@@ -253,6 +253,7 @@ namespace tau::reflection
 
         using gi_t = renderer::gi_settings_t;
         enumeration<renderer::gi_level_e>(ctx, "GI Level");
+        enumeration<renderer::gi_occlusion_e>(ctx, "GI Occlusion");
         structure<gi_t>(ctx, "GI")
             .field<&gi_t::level>("Level")
             .field<&gi_t::spacing_scale>("Probe Spacing Scale")
@@ -264,6 +265,7 @@ namespace tau::reflection
             .field<&gi_t::cache_bounce>("Cache Bounce")
             .field<&gi_t::gather_scale>("Gather Scale")
             .field<&gi_t::denoise_radius>("Denoise Radius")
+            .field<&gi_t::occlusion>("Occlusion")
             .field<&gi_t::boost_frames>("Boost Frames")
             .field<&gi_t::freeze>("Freeze")
             .field<&gi_t::overlay_probes>("Overlay Probes")

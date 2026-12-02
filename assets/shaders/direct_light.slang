@@ -58,9 +58,19 @@ float3 screen_gi(DirectLightParams p, uint2 px, out GiSide side)
     return getStorageImage(p.gi)[px].rgb / max(globals.exposure, 1e-30f);
 }
 
+// the visibility the screen GI's occlusion takes at the pixel: the directional occlusion's, without it the side
+// word's near-field obscurance (specular only: has_diffuse false)
+float screen_visibility(DirectLightParams p, uint2 px, float3 ng, GiSide side, out bool has_diffuse)
+{
+    has_diffuse = p.occlusion != 0u;
+    if (!has_diffuse) { return side.ao; }
+    const float depth = getTexture(p.depth).Load(int3(px, 0)).r;
+    return occlusion_at(p.occlusion, p.occlusion_guide, p.occlusion_scale, px, depth, ng);
+}
+
 // the engine's model: the sun (filtered visibility or the cascades / a ray, contact shadows), the local lights and the
-// ambient: the screen GI (the diffuse's light, x the spec ratio the specular's under the near-field occlusion), the raw
-// gather under its view (its light for both), else the probes; raw radiance
+// ambient: the screen GI (the diffuse's light x the directional occlusion's factor, x the spec ratio the specular's
+// under the specular occlusion), the raw gather under its view (its light for both), else the probes; raw radiance
 float3 standard_radiance<let AREA : int>(DirectLightParams p, uint2 px, float3 pos, float3 ng, float3 n, float3 v,
                                          float3 albedo, float roughness, float metallic)
 {
@@ -92,8 +102,11 @@ float3 standard_radiance<let AREA : int>(DirectLightParams p, uint2 px, float3 p
     {
         GiSide side;
         const float3 e = screen_gi(p, px, side);
-        const float so = specular_occlusion(saturate(dot(n, v)), side.ao, roughness);
-        radiance += e * (kd + side.spec_ratio * so * env_brdf(n, v, albedo, roughness, metallic));
+        bool has_diffuse;
+        const float vis = screen_visibility(p, px, ng, side, has_diffuse);
+        const float kv = has_diffuse ? occlusion_diffuse(vis) : 1.0f;
+        const float so = specular_occlusion(saturate(dot(n, v)), vis, roughness);
+        radiance += e * (kd * kv + side.spec_ratio * so * env_brdf(n, v, albedo, roughness, metallic));
     }
     else if (globals.gi != 0u)
     {
@@ -233,16 +246,30 @@ struct ScreenLight<let AREA : int> : ILightContext
         return sample_irradiance_towards(gi, pos, n, dir, v) / gi_world_exposure(gi);
     }
 
+    // the screen GI's under its specular occlusion (the pixel's n.v)
     float3 specular_ambient(float3 dir, float roughness)
     {
         if (p.gather_sh != 0u) { return gather_ambient(p, px, dir); }
-        if (p.gi != 0u) { return screen_towards(dir); }
+        if (p.gi != 0u)
+        {
+            const GiSide side = gi_side_unpack(getStorageImageUint(p.gi_side)[px]);
+            bool has_diffuse;
+            const float vis = screen_visibility(p, px, ng, side, has_diffuse);
+            return screen_towards(dir) * specular_occlusion(saturate(dot(n, v)), vis, roughness);
+        }
         if (globals.gi == 0u) { return sky_specular(dir, roughness) * globals.ambient_scale; }
         GiData* gi = (GiData*)globals.gi;
         return sample_irradiance_towards(gi, pos, n, dir, v) / gi_world_exposure(gi);
     }
 
-    float occlusion() { return 1.0f; }
+    // the directional occlusion's factor on the screen GI's diffuse
+    float occlusion()
+    {
+        if (p.gi == 0u || p.occlusion == 0u) { return 1.0f; }
+        const GiSide side = gi_side_unpack(getStorageImageUint(p.gi_side)[px]);
+        bool has_diffuse;
+        return occlusion_diffuse(screen_visibility(p, px, ng, side, has_diffuse));
+    }
 
     float3 standard(MaterialSample m)
     { return standard_radiance<AREA>(p, px, pos, ng, m.normal, v, m.albedo, m.roughness, m.metallic); }

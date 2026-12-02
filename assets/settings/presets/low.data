@@ -53,6 +53,11 @@
                 "denoise_radius": {
                     "ty": 1,
                     "v": 12
+                },
+                "occlusion": {
+                    "ty": 0,
+                    "v": 0,
+                    "n": "OFF"
                 }
             }
         }

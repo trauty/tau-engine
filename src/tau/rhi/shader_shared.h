@@ -55,7 +55,8 @@
     X(GI_VOLUMES, 35, "GI volumes", "gi_volumes")                                                                      \
     X(GI_ONLY, 36, "GI only", "gi_only")                                                                               \
     X(GI_GATHER, 37, "GI gather", "gi_gather")                                                                         \
-    X(GI_GATHER_SOURCE, 38, "GI gather source", "gi_gather_source")
+    X(GI_GATHER_SOURCE, 38, "GI gather source", "gi_gather_source")                                                    \
+    X(GI_OCCLUSION, 39, "GI occlusion", "gi_occlusion")
 
 #define TAU_DEBUG_VIEW_RAY_DISTANCE 1u
 #define TAU_DEBUG_VIEW_RAY_NORMAL 2u
@@ -95,6 +96,7 @@
 #define TAU_DEBUG_VIEW_GI_ONLY 36u
 #define TAU_DEBUG_VIEW_GI_GATHER 37u
 #define TAU_DEBUG_VIEW_GI_GATHER_SOURCE 38u
+#define TAU_DEBUG_VIEW_GI_OCCLUSION 39u
 
 // meshlets (mesh_format.h): a triangle is named meshlet << TAU_MESHLET_TRIANGLE_BITS | triangle
 #define TAU_MESHLET_MAX_VERTICES 64u
@@ -331,6 +333,21 @@
 // pixel
 #define TAU_GI_FIXUP_GROUP 64u
 #define TAU_GI_FIXUP_HEADER 4u
+// the directional occlusion (gi_occlusion.h): per texel of 1 / scale resolution a horizon search over STEPS depth
+// samples to each side of 1 or 2 screen slices, RADIUS m out (MAX_PX full-res pixels at most); a temporal over
+// HISTORY_S seconds (1..64 frames); a separable filter FILTER_R / (1 + count x FILTER_K) texels wide. Neighbours,
+// history taps and the upsample's taps count on the same surface only: device depth within DEPTH_REL, geometric normal
+// ^NORMAL_POW. The diffuse GI x 1 - STRENGTH x (1 - visibility)
+#define TAU_GI_DO_GROUP 8u
+#define TAU_GI_DO_STEPS 6u
+#define TAU_GI_DO_RADIUS 0.2f
+#define TAU_GI_DO_MAX_PX 48.0f
+#define TAU_GI_DO_HISTORY_S 0.5f
+#define TAU_GI_DO_FILTER_R 8
+#define TAU_GI_DO_FILTER_K 0.25f
+#define TAU_GI_DO_DEPTH_REL 0.1f
+#define TAU_GI_DO_NORMAL_POW 32.0f
+#define TAU_GI_DO_STRENGTH 0.25f
 
 // the visibility buffer's clear value
 #define TAU_VIS_NONE 0xFFFFFFFFu

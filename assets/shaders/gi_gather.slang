@@ -201,9 +201,10 @@ void cs_gi_gather(uint3 tid: SV_DispatchThreadID)
     write_out(p, gp, sh, l1, hit_t, src + (changed ? TAU_GI_SRC_MOVING : 0u), age);
 }
 
-// GI only: the full-res GI, GI gather: the raw gather's nearest texel, both as E / pi on a white surface (pre-exposed,
-// the sky where nothing is drawn); the gather's source as display colours (sky blue, screen green, cache yellow, far
-// field / fallback / back face red, nothing black)
+// GI only: the full-res GI x the directional occlusion's diffuse factor, GI gather: the raw gather's nearest texel,
+// both as E / pi on a white surface (pre-exposed, the sky where nothing is drawn); as display colours the gather's
+// source (sky blue, screen green, cache yellow, far field / fallback / back face red, nothing black) and the directional
+// occlusion's visibility (white: open, also without it)
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void cs_gi_screen_view(uint3 tid: SV_DispatchThreadID)
@@ -224,6 +225,17 @@ void cs_gi_screen_view(uint3 tid: SV_DispatchThreadID)
         color[tid.xy] = float4(c, 1.0f);
         return;
     }
+    float vis = 1.0f;
+    if (d > 0.0f && p.occlusion != 0u)
+    {
+        const float3 ng = oct_decode(getStorageImage(p.normal)[tid.xy].zw);
+        vis = occlusion_at(p.occlusion, p.occlusion_guide, p.occlusion_scale, tid.xy, d, ng);
+    }
+    if (p.view == TAU_DEBUG_VIEW_GI_OCCLUSION)
+    {
+        color[tid.xy] = float4(vis.xxx, 1.0f);
+        return;
+    }
     if (d <= 0.0f)
     {
         color[tid.xy] = float4(sky_background(tid.xy) * globals.exposure, 1.0f);
@@ -231,7 +243,7 @@ void cs_gi_screen_view(uint3 tid: SV_DispatchThreadID)
     }
     if (p.view == TAU_DEBUG_VIEW_GI_ONLY)
     {
-        color[tid.xy] = float4(getStorageImage(p.gi)[tid.xy].rgb, 1.0f);
+        color[tid.xy] = float4(getStorageImage(p.gi)[tid.xy].rgb * occlusion_diffuse(vis), 1.0f);
         return;
     }
     const float3 n = oct_decode(getStorageImage(p.normal)[tid.xy].xy);

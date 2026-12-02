@@ -229,6 +229,11 @@ namespace tau::renderer::frame
             graph::image_h denoised_l1;
             graph::image_h gi;
             graph::image_h side;
+            // the directional occlusion (gi_occlusion.h) at 1 / occlusion_scale: R16F visibility, R32_UINT its guide;
+            // invalid when off
+            graph::image_h occlusion;
+            graph::image_h occlusion_guide;
+            u32_t occlusion_scale = 0;
             u32_t scale = 0;
             // the lit image's ambient reads the raw gather (its view)
             bool lit_from_gather = false;
