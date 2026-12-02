@@ -49,8 +49,6 @@ namespace tau::runner
 {
     namespace
     {
-        // 144 Hz: histories kept in seconds see the frame time the comparison captures were made at
-        constexpr f64 FRAME_STEP = 1.0 / 144.0;
         constexpr f64 TIMING_WARMUP_SECONDS = 3.0;
         // loads can start while the first frames draw, so idle has to hold a while
         constexpr u32_t SETTLE_FRAMES = 10;
@@ -657,6 +655,22 @@ namespace tau::runner
             walk.time += dt;
         }
 
+        void step_auto_camera(world_t& world)
+        {
+            if ((opts.auto_move == 0.0f && opts.auto_turn == 0.0f) ||
+                (opts.stability.frames > 0 && !noise::camera_moves(frame)))
+            {
+                return;
+            }
+            auto active = world.registry.view<active_camera_tag, transform_t>();
+            if (active.begin() == active.end()) { return; }
+            transform_t& t = world.registry.get<transform_t>(*active.begin());
+            const f32 dt =
+                std::min(opts.camera_fps > 0.0f ? 1.0f / opts.camera_fps : static_cast<f32>(time::get_dt()), 0.1f);
+            t.local_position = t.local_position + forward(t.local_rotation) * (opts.auto_move * dt);
+            t.local_rotation = angle_axis(-opts.auto_turn * dt, {0.0f, 1.0f, 0.0f}) * t.local_rotation;
+        }
+
         void before_frame()
         {
             if (opts.anim_time >= 0.0)
@@ -697,6 +711,8 @@ namespace tau::runner
             {
                 stress::step(engine::get_active_world(), static_cast<f32>(time::get_dt()));
                 step_walk(engine::get_active_world(), static_cast<f32>(time::get_dt()));
+                step_auto_camera(engine::get_active_world());
+                if (opts.stability.frames > 0) { noise::before_frame(frame); }
             }
 
             if (phase == phase_e::RUNNING && frame + 1 == opts.capture_frame)
@@ -718,6 +734,20 @@ namespace tau::runner
 
         void after_frame()
         {
+            if (phase == phase_e::RUNNING && opts.stability.frames > 0)
+            {
+                frame++;
+                // readbacks still in flight hold the exit a few frames
+                const bool overrun = frame > noise::length() + 64;
+                if (noise::after_frame(ok) || overrun)
+                {
+                    if (overrun) { TAU_LOG_ERROR("RUNNER", "--stability: readbacks never arrived"); }
+                    ok = ok && !overrun;
+                    finish();
+                }
+                return;
+            }
+
             if (phase == phase_e::RUNNING)
             {
                 frame++;
@@ -845,6 +875,23 @@ namespace tau::runner
                        parse_number(value.substr(x + 1), out.height) && out.width > 0 && out.height > 0;
             }
             else if (key == "--frames") { good = parse_number(value, out.frames) && out.frames > 0; }
+            else if (key == "--fps") { good = parse_number(value, out.fps) && out.fps > 0.0f; }
+            else if (key == "--camera-fps") { good = parse_number(value, out.camera_fps) && out.camera_fps >= 0.0f; }
+            else if (key == "--auto-move") { good = parse_number(value, out.auto_move); }
+            else if (key == "--auto-turn") { good = parse_number(value, out.auto_turn); }
+            else if (key == "--seed") { good = parse_number(value, out.seed); }
+            else if (key == "--history-rate")
+            {
+                good = parse_number(value, out.history_rate) && out.history_rate > 0.0f;
+            }
+            else if (key == "--stability")
+            {
+                good = parse_number(value, out.stability.frames) && out.stability.frames > 0;
+            }
+            else if (key == "--warmup") { good = parse_number(value, out.stability.warmup); }
+            else if (key == "--noise-dump") { out.stability.dump = value; }
+            else if (key == "--noise-ref") { out.stability.ref = value; }
+            else if (key == "--turn-ref") { out.stability.turn_ref = true; }
             else if (key == "--dump-hdr") { out.dump_hdr = value; }
             else if (key == "--dump-ldr") { out.dump_ldr = value; }
             else if (key == "--dump-rayhit") { out.dump_rayhit = value; }
@@ -933,7 +980,8 @@ namespace tau::runner
             }
 
             const bool is_switch = key == "--timings" || key == "--memory-table" || key == "--headless" ||
-                                   key == "--animate-lights" || key == "--validation" || key == "--renderdoc";
+                                   key == "--animate-lights" || key == "--validation" || key == "--renderdoc" ||
+                                   key == "--turn-ref";
             if (!good || (eq == std::string_view::npos) != is_switch)
             {
                 TAU_LOG_ERROR("RUNNER", "Bad argument: {}", arg);
@@ -947,6 +995,17 @@ namespace tau::runner
         {
             TAU_LOG_ERROR("RUNNER",
                           "--dump-hdr / --dump-ldr / --dump-rayhit / --dump-gbuffer / --probe-query need --frames");
+            return false;
+        }
+        const bool stability = out.stability.frames > 0;
+        if (stability && (out.frames > 0 || out.quit_after > 0.0))
+        {
+            TAU_LOG_ERROR("RUNNER", "--stability sets the run's length: no --frames / --quit-after");
+            return false;
+        }
+        if (!stability && (!out.stability.dump.empty() || !out.stability.ref.empty() || out.stability.turn_ref))
+        {
+            TAU_LOG_ERROR("RUNNER", "--noise-dump / --noise-ref / --turn-ref need --stability");
             return false;
         }
         if (!out.dump_rayhit.empty() && !renderer::ray_view::is_ray_view(out.view))
@@ -987,7 +1046,10 @@ namespace tau::runner
         volkInitialize();
         volkLoadInstance(renderer::ctx.instance);
         volkLoadDevice(renderer::ctx.device);
-        if (opts.frames > 0) { time::set_frame_step(FRAME_STEP); }
+        if (opts.frames > 0 || opts.stability.frames > 0) { time::set_frame_step(1.0 / opts.fps); }
+        if (opts.seed != 0) { renderer::frame::set_noise_seed(opts.seed); }
+        renderer::frame::set_history_rate(opts.history_rate);
+        if (opts.stability.frames > 0 && !noise::start(opts.stability)) { ok = false; }
         if (opts.timings) { tools::gpu_telemetry::start(renderer::device::identity()); }
         if (opts.capture_frame > 0 && !renderer::renderdoc::active())
         {

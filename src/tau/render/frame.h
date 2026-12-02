@@ -93,8 +93,16 @@ namespace tau::renderer::frame
     // 0: the primary view; a missing view: the frame's first
     TAU_ENGINE_API u32_t view_globals_offset(u32_t view_name_hash);
     TAU_ENGINE_API u32_t first_view_globals_offset();
-    // seconds, smoothed over ~20 frames: what histories kept in seconds divide by
+    // seconds, smoothed over ~20 frames
     f32 frame_dt();
+    // what histories kept in seconds divide by: frame_dt(), at most 1/144 s (slower frame rates keep 144 Hz's frame
+    // counts), or 1 / set_history_rate's rate
+    f32 history_dt();
+    // > 0: the histories size their frame counts for this rate whatever the frame time (a measurement switch); 0: off
+    TAU_ENGINE_API void set_history_rate(f32 hz);
+    // repeatable runs with other noise, once before the first frame: offsets the screen noise in time (not the gather's
+    // pick) and mixes the seed into the GI's ray rotations; 0: the default sequence
+    TAU_ENGINE_API void set_noise_seed(u32_t seed);
     // frames rendered so far (this frame's number while recording)
     u64_t frame_number();
     // the screen noise's frame counter (GlobalData.noise_frame) starts over: repeatable runs

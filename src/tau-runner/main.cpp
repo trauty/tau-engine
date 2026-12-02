@@ -24,7 +24,8 @@ int main(int argc, char* argv[])
         TAU_LOG_FATAL(
             "RUNNER",
             "Usage: tau-runner <project> [--scene=PATH] [--camera=NAME] [--walk=CAMERA,SECONDS] [--size=WxH] "
-            "[--frames=N] "
+            "[--frames=N] [--fps=HZ] [--stability=N [--warmup=N] [--noise-dump=FILE] [--noise-ref=FILE] [--turn-ref]] "
+            "[--seed=N] [--auto-move=M_PER_S] [--auto-turn=RAD_PER_S] [--camera-fps=HZ] [--history-rate=HZ] "
             "[--dump-hdr=PREFIX] [--dump-ldr=PREFIX] [--dump-rayhit=PREFIX] [--exposure-mult=X] "
             "[--gbuffer-from=PREFIX] [--probe-query=X,Y,Z] [--irr-volume=CX,CY,CZ,SX,SY,SZ[,NX,NY,NZ]] "
             "[--view=shaded|distance|normal|instance|albedo|roughness|metallic|emission|shading_normal] "

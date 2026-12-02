@@ -1,5 +1,6 @@
 #pragma once
 
+#include "tau-runner/noise.h"
 #include "tau-runner/stress.h"
 #include "tau/defines.h"
 #include "tau/render/frame.h"
@@ -23,8 +24,21 @@ namespace tau::runner
         f32 walk_seconds = 0.0f;
         u32_t width = 0;
         u32_t height = 0;
-        // fixed 1/60 s clock after loading, then exit
+        // on the frame clock after loading, then exit
         u32_t frames = 0;
+        // the frame clock's rate (--fps) for --frames and --stability: histories kept in seconds see this frame time
+        f32 fps = 144.0f;
+        // --auto-move=M_PER_S along the camera's forward, --auto-turn=RAD_PER_S about world up (positive: forward turns
+        // from +x towards +z); on a 1 / camera_fps step per frame (--camera-fps, 0: the frame clock)
+        f32 auto_move = 0.0f;
+        f32 auto_turn = 0.0f;
+        f32 camera_fps = 60.0f;
+        // --seed: frame::set_noise_seed
+        u32_t seed = 0;
+        // --history-rate=HZ: frame::set_history_rate (the histories' frame counts pinned to this rate)
+        f32 history_rate = 0.0f;
+        // --stability=N [--warmup=N] [--noise-dump=FILE] [--noise-ref=FILE] [--turn-ref]
+        noise::config_t stability;
         // PREFIX_hdr.bin: last SceneColor, RGBA16F, 16 B header
         std::string dump_hdr;
         // PREFIX_ldr.bin: the final output after every pass, 4 bytes per texel, 16 B header

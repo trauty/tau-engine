@@ -121,8 +121,9 @@ namespace tau::gpu
         float sun_cos;         // cos of the sun's angular radius: its disc (PCSS penumbrae)
 
         // screen noise (tau_noise.slang)
-        uint noise_frame; // follows the frames, restarts with frame::restart_noise
-        uint blue_noise;  // sampled id: TAU_BLUE_NOISE_SIZE^2, two independent channels
+        uint noise_frame;  // follows the frames, restarts with frame::restart_noise
+        uint blue_noise;   // sampled id: TAU_BLUE_NOISE_SIZE^2, two independent channels
+        uint noise_offset; // the seed's offset in time (frame::set_noise_seed), the noise only: picks follow the frame
 
         // the local lights' shadow atlas (light_shadows.slang), read for a light whose shadow_tile is set
         uint light_shadow_atlas;   // sampled id, depth; 0: none
@@ -130,7 +131,6 @@ namespace tau::gpu
         uint light_shadow_tiles_x; // faces per atlas row
         float light_shadow_scale;  // a cube face covers tan in [-scale, scale]: 90 degrees + TAU_LIGHT_SHADOW_BORDER
         uint light_shadow_minmax;  // sampled id: (min, max) per TAU_LIGHT_SHADOW_MINMAX_CELL^2 texels; 0: no early-out
-        uint _pad_light_shadow;
 
         uint64_t gi; // GiData, 0: no GI this frame
     };

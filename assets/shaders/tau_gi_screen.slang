@@ -62,7 +62,8 @@ public struct GiSide
 public uint gi_side_pack(GiSide s)
 {
     const uint a = uint(round(saturate(s.ao) * 255.0f));
-    const uint d = uint(round(saturate(s.dyn) * 255.0f));
+    // truncated: rounded, the upscale's x 0.75 decay sticks at 1 / 255 and keeps the history below n_max
+    const uint d = uint(saturate(s.dyn) * 255.0f);
     return (f32tof16(clamp(s.spec_ratio, 0.0f, 2.0f)) & 0xFFFFu) | (a << 16) | (d << 24);
 }
 

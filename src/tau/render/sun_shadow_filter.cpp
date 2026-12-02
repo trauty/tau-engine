@@ -170,7 +170,7 @@ namespace tau::renderer::sun_shadow_filter
             f.hist_out = hist.current;
             f.minmax = t.sun.minmax;
             f.flags = s.pcss_spatial ? TAU_SUN_VIS_WIDTH : 0u;
-            f.n_max = std::clamp(s.pcss_history / frame::frame_dt(), 1.0f, 64.0f);
+            f.n_max = std::clamp(s.pcss_history / frame::history_dt(), 1.0f, 64.0f);
             f.proj_y = std::fabs(view.projection[1][1]);
             f.view_hash = view.name_hash;
             f.build = g_build;

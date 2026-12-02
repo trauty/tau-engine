@@ -168,7 +168,7 @@ namespace tau::renderer::gi_occlusion
             .scale = scale,
             .slices = very_high ? 2u : 1u,
             // the history's seconds as frames at this frame rate
-            .n_max = std::clamp(TAU_GI_DO_HISTORY_S / std::max(frame::frame_dt(), 1e-4f), 1.0f, 64.0f),
+            .n_max = std::clamp(TAU_GI_DO_HISTORY_S / std::max(frame::history_dt(), 1e-4f), 1.0f, 64.0f),
             .view_hash = view.name_hash,
         };
 

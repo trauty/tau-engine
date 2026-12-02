@@ -760,6 +760,8 @@ namespace tau::renderer::gi
         frame::register_producer("GiOverlay"_h, FEATURE_ORDER_OVERLAY, &build_overlay);
     }
 
+    void seed(u32_t seed) { g_state.c.rng ^= seed * 0x632BE5ABu; }
+
     void shutdown()
     {
         g_rescale_atlas = {};

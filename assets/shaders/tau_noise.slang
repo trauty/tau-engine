@@ -15,7 +15,7 @@ public static const uint NOISE_DO = 7;             // the directional occlusion'
 // two values in [0, 1) for this pixel, frame and stream
 public float2 screen_noise(uint2 pixel, uint stream)
 {
-    const float t = float((globals.noise_frame + stream * 1013u) % 65536u);
+    const float t = float((globals.noise_frame + globals.noise_offset + stream * 1013u) % 65536u);
     const uint2 q = (pixel + stream * uint2(47u, 79u)) % TAU_BLUE_NOISE_SIZE;
     const float2 bn = (getTexture(globals.blue_noise).Load(int3(q, 0)).rg * 255.0f + 0.5f) / 256.0f;
     // R2 (Roberts 2018)

@@ -43,6 +43,7 @@ namespace tau::renderer::gi_screen
             f32 n_cap = 1.0f;
         };
         history_state_t g_hist;
+        f32 g_n_max = 0.0f;
 
         // a single persistent image per view, apart from the history pairs' keys (bit 1 set there)
         u32_t view_key(u32_t view_hash, const char* name)
@@ -310,7 +311,10 @@ namespace tau::renderer::gi_screen
         g_view = {};
         g_young = {};
         g_hist = {};
+        g_n_max = 0.0f;
     }
+
+    f32 history_n_max() { return g_n_max; }
 
     void build(graph::graph_t& g, frame::targets_t& t, const frame::render_view_t& view, frame::debug_view_e debug_view)
     {
@@ -347,8 +351,9 @@ namespace tau::renderer::gi_screen
             g_hist.n_cap = std::min(g_hist.n_cap + 1.0f, 1e4f);
         }
         // the histories' seconds as frames at this frame rate
-        const f32 dt = frame::frame_dt();
+        const f32 dt = frame::history_dt();
         const f32 n_max = std::min(std::clamp(TAU_GI_HISTORY_S / dt, 8.0f, 256.0f), g_hist.n_cap);
+        g_n_max = n_max;
         const f32 n_dyn = std::min(std::max(TAU_GI_HISTORY_DYN_S / dt, 4.0f), n_max);
         const f32 gather_max = std::clamp(TAU_GI_GATHER_HISTORY_S / dt, 2.0f, 64.0f);
         const f32 gather_dyn = std::min(std::max(TAU_GI_HISTORY_DYN_S / dt, 2.0f), gather_max);

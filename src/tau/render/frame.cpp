@@ -103,7 +103,9 @@ namespace tau::renderer::frame
         // frames rendered, for the views' history
         u64_t g_frame_number = 0;
         u32_t g_noise_frame = 0;
+        u32_t g_noise_offset = 0;
         f32 g_dt_smooth = 0.0f;
+        f32 g_history_rate = 0.0f;
         VkBuffer g_globals_buffer = VK_NULL_HANDLE;
         VmaAllocation g_globals_alloc = VK_NULL_HANDLE;
         u8* g_globals_mapped = nullptr;
@@ -534,6 +536,7 @@ namespace tau::renderer::frame
             globals.ambient_scale = settings::get().lighting.ambient_scale;
             globals.ltc_lut = lighting::ltc_lut();
             globals.noise_frame = g_noise_frame;
+            globals.noise_offset = g_noise_offset;
             globals.blue_noise = noise::blue_noise();
             if (!rs) { return; }
             globals.sky_radiance = vec4(rs->environment.sky_radiance, 0.0f);
@@ -940,6 +943,21 @@ namespace tau::renderer::frame
     }
 
     f32 frame_dt() { return g_dt_smooth > 0.0f ? g_dt_smooth : 1.0f / 60.0f; }
+
+    f32 history_dt()
+    {
+        // below 144 Hz the histories keep 144 Hz's frame counts: less noise for a slower response
+        constexpr f32 FLOOR_HZ = 144.0f;
+        return g_history_rate > 0.0f ? 1.0f / g_history_rate : std::min(frame_dt(), 1.0f / FLOOR_HZ);
+    }
+
+    void set_history_rate(f32 hz) { g_history_rate = std::max(hz, 0.0f); }
+
+    void set_noise_seed(u32_t seed)
+    {
+        g_noise_offset = seed * 1031u;
+        gi::seed(seed);
+    }
 
     u64_t frame_number() { return g_frame_number; }
 
