@@ -8,6 +8,7 @@ import tau_gbuffer;
 import tau_gi_screen;
 import tau_irradiance;
 import tau_lighting;
+import tau_refl_probes;
 import tau_sampling;
 import tau_screen_ambient;
 import tau_sky;
@@ -209,20 +210,30 @@ struct ScreenLight<let AREA : int> : ILightContext
         return sample_irradiance_towards(gi, pos, n, dir, v) / gi_world_exposure(gi);
     }
 
-    // the screen GI's under its specular occlusion (the pixel's n.v)
+    // the screen GI's under its specular occlusion (the pixel's n.v); the reflection probes in its place where they
+    // cover
     float3 specular_ambient(float3 dir, float roughness)
     {
-        if (p.ambient.gather_sh != 0u) { return gather_ambient(p.ambient, px, dir); }
-        if (p.ambient.gi != 0u)
+        float3 env;
+        float so = 1.0f;
+        if (p.ambient.gather_sh != 0u) { env = gather_ambient(p.ambient, px, dir); }
+        else if (p.ambient.gi != 0u)
         {
             const GiSide side = gi_side_unpack(getStorageImageUint(p.ambient.gi_side)[px]);
             bool has_diffuse;
             const float vis = screen_visibility(p.ambient, p.depth, px, ng, side, has_diffuse);
-            return screen_towards(dir) * specular_occlusion(saturate(dot(n, v)), vis, roughness);
+            so = specular_occlusion(saturate(dot(n, v)), vis, roughness);
+            env = screen_towards(dir) * so;
         }
-        if (globals.gi == 0u) { return sky_specular(dir, roughness) * globals.ambient_scale; }
-        GiData* gi = (GiData*)globals.gi;
-        return sample_irradiance_towards(gi, pos, n, dir, v) / gi_world_exposure(gi);
+        else if (globals.gi == 0u) { env = sky_specular(dir, roughness) * globals.ambient_scale; }
+        else
+        {
+            GiData* gi = (GiData*)globals.gi;
+            env = sample_irradiance_towards(gi, pos, n, dir, v) / gi_world_exposure(gi);
+        }
+        if (globals.refl_probes == 0) { return env; }
+        return refl_probe_environment(env, so, pos, n, dir, roughness, diffuse_ambient(n) * occlusion(),
+                                      globals.gi != 0u);
     }
 
     // the directional occlusion's factor on the screen GI's diffuse

@@ -28,6 +28,7 @@ int main(int argc, char* argv[])
             "[--seed=N] [--auto-move=M_PER_S] [--auto-turn=RAD_PER_S] [--camera-fps=HZ] [--history-rate=HZ] "
             "[--dump-hdr=PREFIX] [--dump-ldr=PREFIX] [--dump-rayhit=PREFIX] [--exposure-mult=X] "
             "[--gbuffer-from=PREFIX] [--probe-query=X,Y,Z] [--irr-volume=CX,CY,CZ,SX,SY,SZ[,NX,NY,NZ]] "
+            "[--refl-probe=CX,CY,CZ,SX,SY,SZ[,PX,PY,PZ]] "
             "[--view=shaded|distance|normal|instance|albedo|roughness|metallic|emission|shading_normal] "
             "[--timings] [--memory-table] [--preset=NAME] [--set PATH=VALUE] "
             "[--quit-after=SECONDS] [--anim-time=SECONDS] [--churn=N] [--movers=M[,AMPLITUDE]] [--animate-lights] "

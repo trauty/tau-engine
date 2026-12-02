@@ -6,6 +6,7 @@
 #include "tau/assets/mesh.h"
 #include "tau/components/camera.h"
 #include "tau/components/irradiance_volume.h"
+#include "tau/components/reflection_probe.h"
 #include "tau/components/renderer.h"
 #include "tau/components/skinning.h"
 #include "tau/components/tag.h"
@@ -22,6 +23,7 @@
 #include "tau/render/path_trace.h"
 #include "tau/render/post/exposure.h"
 #include "tau/render/ray_view.h"
+#include "tau/render/reflection_probes.h"
 #include "tau/render/scene.h"
 #include "tau/rhi/context.h"
 #include "tau/rhi/device.h"
@@ -500,6 +502,12 @@ namespace tau::runner
             {
                 std::printf("timing: %-40s %.3f ms\n", r.name.c_str(), r.mean_ms);
             }
+            // a pass that ran on some frames only: its mean is over those
+            const u32_t total = results.empty() ? 0u : results.front().frames;
+            for (const renderer::gpu_timers::result_t& r : results)
+            {
+                if (r.frames < total) { std::printf("timing frames: %-40s %u\n", r.name.c_str(), r.frames); }
+            }
 
             std::printf("telemetry: %s\n", tools::gpu_telemetry::source().c_str());
             if (telemetry.samples > 0)
@@ -586,6 +594,14 @@ namespace tau::runner
                             gs.world_ev, gs.world_steps, gs.resets, gs.boosts, gs.region_changes, gs.volumes);
             }
 
+            const renderer::reflection_probes::stats_t rp = renderer::reflection_probes::stats();
+            if (rp.active && rp.probes > 0)
+            {
+                std::printf("reflection probes: %u, %u ready (all at frame %d), %u captures, %u faces last frame\n",
+                            rp.probes, rp.ready, rp.all_ready == ~0u ? -1 : static_cast<i32>(rp.all_ready), rp.captures,
+                            rp.faces);
+            }
+
             const renderer::path_trace::stats_t pt = renderer::path_trace::stats();
             if (pt.valid)
             {
@@ -617,6 +633,20 @@ namespace tau::runner
                 t.local_position = v.center;
                 t.local_scale = v.size;
                 reg.emplace<irradiance_volume_t>(e, irradiance_volume_t{v.probes[0], v.probes[1], v.probes[2]});
+            }
+        }
+
+        void add_refl_probes(world_t& world)
+        {
+            ecs::registry_t& reg = world.registry;
+            for (const options_t::refl_probe_t& p : opts.refl_probes)
+            {
+                const ecs::entity_t e = reg.create();
+                guid_system::ensure(reg, e);
+                transform_t& t = reg.emplace<transform_t>(e);
+                t.local_position = p.center;
+                t.local_scale = p.size;
+                reg.emplace<reflection_probe_t>(e, reflection_probe_t{.capture_offset = p.capture - p.center});
             }
         }
 
@@ -697,6 +727,7 @@ namespace tau::runner
                 if (opts.memory_table) { print_memory_table(); }
                 stress::start(engine::get_active_world(), opts.stress);
                 add_volumes(engine::get_active_world());
+                add_refl_probes(engine::get_active_world());
                 if (!opts.walk_to.empty() && !start_walk(engine::get_active_world()))
                 {
                     ok = false;
@@ -951,6 +982,30 @@ namespace tau::runner
                     };
                     for (int k = 0; n == 9 && k < 3; k++) { v.probes[k] = static_cast<u32_t>(f[6 + k]); }
                     out.volumes.push_back(v);
+                }
+            }
+            else if (key == "--refl-probe")
+            {
+                f32 f[9] = {};
+                u32_t n = 0;
+                good = true;
+                for (std::string_view rest = value; good && n < 9;)
+                {
+                    const std::size_t c = rest.find(',');
+                    good = parse_number(rest.substr(0, c), f[n++]);
+                    if (c == std::string_view::npos) { break; }
+                    rest = rest.substr(c + 1);
+                }
+                good = good && (n == 6 || n == 9) && f[3] > 0.0f && f[4] > 0.0f && f[5] > 0.0f;
+                if (good)
+                {
+                    const vec3 center = {f[0], f[1], f[2]};
+                    out.refl_probes.push_back({
+                        .center = center,
+                        .size = {f[3], f[4], f[5]},
+                        .capture = n == 9 ? vec3{f[6], f[7], f[8]}
+                          : center
+                    });
                 }
             }
             else if (key == "--timings") { out.timings = true; }

@@ -161,6 +161,29 @@ namespace tau::renderer
         bool screen = true;
     };
 
+    // reflection probes (reflection_probes.h): captured at runtime from their capture points, one probe at a time in
+    // turn; independent of the GI (without it the hits take the sky's ambient and nothing refits them)
+    struct reflection_probe_settings_t
+    {
+        // probes replace the specular ambient where they cover; off: none, no capture work (their cubes freed)
+        bool enabled = true;
+        // debug: off, no refit by the pixel's ambient over the probe's irradiance / no box projection / no specular
+        // occlusion on the probe term
+        bool refit = true;
+        bool box = true;
+        bool specular_occlusion = true;
+        // cube faces captured per frame (1..6); the load fade-in (gi.boost_frames) raises it so every probe is
+        // captured inside it
+        u32_t faces_per_frame = 1;
+        // a refresh's blend into the last capture (replacing inside the fade-in, easing back); 0: no refresh, only
+        // new and changed probes captured
+        f32 refresh_blend = 0.25f;
+        // the probe term fades out over the 0.2 below this roughness (the specular ambient above)
+        f32 rough_max = 0.7f;
+        // the refit's ratio at most
+        f32 refit_max = 4.0f;
+    };
+
     // the path tracer's estimator (path_trace.h)
     enum class path_trace_mode_e : u8_t
     {
@@ -209,6 +232,7 @@ namespace tau::renderer
         lighting_settings_t lighting;
         gi_settings_t gi;
         reflection_settings_t reflections;
+        reflection_probe_settings_t probes;
         path_trace_settings_t pt;
     };
 } // namespace tau::renderer

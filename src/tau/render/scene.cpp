@@ -8,6 +8,7 @@
 #include "tau/components/irradiance_volume.h"
 #include "tau/components/light.h"
 #include "tau/components/profile_volume.h"
+#include "tau/components/reflection_probe.h"
 #include "tau/components/renderer.h"
 #include "tau/components/skinning.h"
 #include "tau/components/transform.h"
@@ -900,6 +901,31 @@ namespace tau::renderer::scene
             }
         }
 
+        void sync_refl_probes(render_scene_t& s, ecs::registry_t& reg)
+        {
+            s.refl_probes.clear();
+            for (auto [e, p, t] : reg.view<reflection_probe_t, transform_t>().each())
+            {
+                render_scene_t::refl_probe_t out;
+                const u64_t guid = guid_system::of(reg, e);
+                out.key = guid != 0 ? guid : (u64_t(static_cast<u32_t>(e)) | (1ull << 63));
+                const mat4 world = transform_system::world_matrix(reg, e);
+                out.box_to_world = world;
+                for (int k = 0; k < 3; k++) { out.box_to_world[k] = world[k] * 0.5f; }
+                // the offset along the box's axes, unscaled
+                out.capture = world[3].xyz();
+                const f32 offset[3] = {p.capture_offset.x, p.capture_offset.y, p.capture_offset.z};
+                for (int k = 0; k < 3; k++)
+                {
+                    const vec3 axis = world[k].xyz();
+                    const f32 len = length(axis);
+                    if (len > 0.0f) { out.capture = out.capture + axis * (offset[k] / len); }
+                }
+                out.fade = std::max(p.fade, 0.0f);
+                s.refl_probes.push_back(out);
+            }
+        }
+
         void sync_view_data(render_scene_t& s, ecs::registry_t& reg)
         {
             s.camera = {};
@@ -1179,6 +1205,7 @@ namespace tau::renderer::scene
         sync_lights(s, reg);
         decals::sync(s, reg);
         sync_gi_volumes(s, reg);
+        sync_refl_probes(s, reg);
         sync_view_data(s, reg);
     }
 

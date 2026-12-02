@@ -65,6 +65,15 @@ namespace tau::runner
             u32_t probes[3] = {10, 10, 10};
         };
         std::vector<volume_t> volumes;
+        // --refl-probe=CX,CY,CZ,SX,SY,SZ[,PX,PY,PZ] (repeatable): a reflection probe entity added once loaded, the
+        // box's centre and full size (axis-aligned), the capture point (default the centre)
+        struct refl_probe_t
+        {
+            vec3 center;
+            vec3 size;
+            vec3 capture;
+        };
+        std::vector<refl_probe_t> refl_probes;
         // the primary view's debug view (shaded, distance, normal, instance); none: the frame's default
         bool has_view = false;
         renderer::frame::debug_view_e view = renderer::frame::DEFAULT_DEBUG_VIEW;

@@ -58,7 +58,8 @@
     X(GI_GATHER_SOURCE, 38, "GI gather source", "gi_gather_source")                                                    \
     X(GI_OCCLUSION, 39, "GI occlusion", "gi_occlusion")                                                                \
     X(REFLECTIONS, 40, "Reflections", "reflections")                                                                   \
-    X(REFLECTION_SOURCE, 41, "Reflection source", "reflection_source")
+    X(REFLECTION_SOURCE, 41, "Reflection source", "reflection_source")                                                 \
+    X(REFLECTION_PROBES, 42, "Reflection probes", "reflection_probes")
 
 #define TAU_DEBUG_VIEW_RAY_DISTANCE 1u
 #define TAU_DEBUG_VIEW_RAY_NORMAL 2u
@@ -101,6 +102,7 @@
 #define TAU_DEBUG_VIEW_GI_OCCLUSION 39u
 #define TAU_DEBUG_VIEW_REFLECTIONS 40u
 #define TAU_DEBUG_VIEW_REFLECTION_SOURCE 41u
+#define TAU_DEBUG_VIEW_REFLECTION_PROBES 42u
 
 // meshlets (mesh_format.h): a triangle is named meshlet << TAU_MESHLET_TRIANGLE_BITS | triangle
 #define TAU_MESHLET_MAX_VERTICES 64u
@@ -383,6 +385,26 @@
 #define TAU_REFL_MODE_HYBRID 2
 #define TAU_REFL_SSR_STEPS 96u
 #define TAU_REFL_HIZ_MIPS 8u
+
+// reflection probes (reflection_probes.h): a cube per probe, level 0 the capture, level m GGX-prefiltered at roughness
+// m / (MIPS - 1) from the staging capture's STAGE_MIPS chain with SAMPLES samples; the staging level SH_MIP projected
+// into the refit's SH. Binned on the light grid's cells (base 2 m), at most GRID_MAX_PER_CELL per cell, smallest box
+// first; the term fades out over ROUGH_FADE below the roughness cut
+#define TAU_REFL_PROBE_SIZE 128u
+#define TAU_REFL_PROBE_MIPS 6u
+#define TAU_REFL_PROBE_STAGE_MIPS 8u
+#define TAU_REFL_PROBE_SH_MIP 4u
+#define TAU_REFL_PROBE_SAMPLES 32u
+#define TAU_REFL_PROBE_RAY_MAX 1000.0f
+#define TAU_REFL_PROBE_ROUGH_FADE 0.2f
+#define TAU_REFL_PROBE_GROUP 8u
+#define TAU_REFL_PROBE_GRID_CELL_WORDS 5u
+#define TAU_REFL_PROBE_GRID_MAX_PER_CELL 8u
+// ReflProbeData.flags, 0: no probes
+#define TAU_REFL_PROBE_ON 1u    // probes replace the specular ambient where they cover
+#define TAU_REFL_PROBE_REFIT 2u // x the pixel's diffuse ambient over the probe's own irradiance
+#define TAU_REFL_PROBE_BOX 4u   // box projection, else the plain direction
+#define TAU_REFL_PROBE_NO_SO 8u // debug: no specular occlusion on the probe term
 
 // the visibility buffer's clear value
 #define TAU_VIS_NONE 0xFFFFFFFFu

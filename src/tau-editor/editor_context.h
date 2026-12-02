@@ -77,6 +77,8 @@ namespace tau
         bool show_decals = false;
         // every irradiance volume's box, not only the selected ones
         bool show_gi_volumes = false;
+        // every reflection probe's box, not only the selected ones
+        bool show_refl_probes = false;
 
         std::vector<panel_draw_func> custom_panels;
 

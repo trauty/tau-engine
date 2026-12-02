@@ -22,6 +22,8 @@ public RWTexture2D<uint> global_storage_images_uint[];
 public RWTexture3D<float4> global_storage_images_3d[];
 [[vk::binding(2, 0)]]
 public RWTexture2DArray<float4> global_storage_images_array[];
+[[vk::binding(2, 0)]]
+public RWTexture2DArray<uint> global_storage_images_array_uint[];
 
 [[vk::binding(0, 1)]]
 public ConstantBuffer<GlobalData> globals;
@@ -42,6 +44,8 @@ public RWTexture2D<uint> getStorageImageUint(uint id)
 public RWTexture3D<float4> getStorageImage3D(uint id) { return global_storage_images_3d[NonUniformResourceIndex(id)]; }
 public RWTexture2DArray<float4> getStorageImageArray(uint id)
 { return global_storage_images_array[NonUniformResourceIndex(id)]; }
+public RWTexture2DArray<uint> getStorageImageArrayUint(uint id)
+{ return global_storage_images_array_uint[NonUniformResourceIndex(id)]; }
 public SamplerState getSampler(uint id) { return global_samplers[NonUniformResourceIndex(id)]; }
 public SamplerComparisonState getCmpSampler(uint id) { return global_cmp_samplers[NonUniformResourceIndex(id)]; }
 

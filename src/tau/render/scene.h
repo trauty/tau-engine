@@ -103,6 +103,17 @@ namespace tau::renderer
             u32_t dims[3] = {};
         };
         std::vector<gi_volume_t> gi_volumes;
+        // the reflection probes this frame (reflection_probe_t; reflection_probes.h keeps their cubes by key)
+        struct refl_probe_t
+        {
+            // the entity's guid (else its id with the top bit)
+            u64_t key = 0;
+            // [-1, 1]^3 to world: the box
+            mat4 box_to_world;
+            vec3 capture;
+            f32 fade = 0.0f;
+        };
+        std::vector<refl_probe_t> refl_probes;
         tlas::tlas_t tlas;
         // change log cursors of the BLAS and material rows the TLAS rows were derived against
         u64_t tlas_blas_cursor = ~0ull;

@@ -1,12 +1,14 @@
 // the ambient's light at a screen pixel, raw radiance: the screen GI (its diffuse under the directional occlusion, its
 // specular x the spec ratio under the specular occlusion), the raw gather under its view (its light for both), else
-// the probes, else the sky x ambient_scale. The lighting's ambient and SSR's fallback where the screen doesn't know
+// the probes, else the sky x ambient_scale; the specular's replaced by the reflection probes where they cover. The
+// lighting's ambient and SSR's fallback where the screen doesn't know
 module tau_screen_ambient;
 
 import tau_gi_screen;
 import tau_globals;
 import tau_irradiance;
 import tau_lighting;
+import tau_refl_probes;
 import tau_sky;
 
 #include "tau/rhi/shader_shared.h"
@@ -44,6 +46,8 @@ public void ambient_light(ScreenAmbientRefs a, uint depth_id, uint2 px, float3 p
     diffuse = 0.0f;
     env = 0.0f;
     const float3 spec_dir = specular_dominant_dir(n, v, roughness);
+    // the specular's occlusion
+    float so = 1.0f;
     if (a.gather_sh != 0u)
     {
         diffuse = gather_ambient(a, px, n);
@@ -56,7 +60,8 @@ public void ambient_light(ScreenAmbientRefs a, uint depth_id, uint2 px, float3 p
         bool has_diffuse;
         const float vis = screen_visibility(a, depth_id, px, ng, side, has_diffuse);
         diffuse = e * (has_diffuse ? occlusion_diffuse(vis) : 1.0f);
-        env = e * side.spec_ratio * specular_occlusion(saturate(dot(n, v)), vis, roughness);
+        so = specular_occlusion(saturate(dot(n, v)), vis, roughness);
+        env = e * side.spec_ratio * so;
     }
     else if (globals.gi != 0u)
     {
@@ -71,4 +76,6 @@ public void ambient_light(ScreenAmbientRefs a, uint depth_id, uint2 px, float3 p
         diffuse = sky_irradiance_over_pi(n) * globals.ambient_scale;
         env = sky_specular(spec_dir, roughness) * globals.ambient_scale;
     }
+    // refit by the GI only: without it the capture saw the same sky ambient
+    env = refl_probe_environment(env, so, pos, n, spec_dir, roughness, diffuse, globals.gi != 0);
 }

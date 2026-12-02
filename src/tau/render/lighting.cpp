@@ -9,6 +9,7 @@
 #include "tau/render/light_shadows.h"
 #include "tau/render/ltc_data.h"
 #include "tau/render/materials.h"
+#include "tau/render/reflection_probes.h"
 #include "tau/render/reflections.h"
 #include "tau/render/sky.h"
 #include "tau/render/sun_shadows.h"
@@ -279,6 +280,7 @@ namespace tau::renderer::lighting
             gi::use(g, pass, t);
             gi_screen::use_lit(g, pass, t);
             reflections::use_lit(g, pass, t);
+            reflection_probes::use(g, pass, t);
             visbuffer::use_drawn_lod(g, pass, t);
             if (t.sun.vis.valid()) { graph::use(g, pass, t.sun.vis, graph::access_e::STORAGE_READ); }
             for (const graph::image_h h : {t.gbuffer.normal, t.gbuffer.material, t.gbuffer.emissive})

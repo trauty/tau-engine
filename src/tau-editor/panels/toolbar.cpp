@@ -138,6 +138,14 @@ namespace tau::editor::panels
         }
 
         ImGui::SameLine();
+        ImGui::Checkbox("Reflection Probes", &ctx.show_refl_probes);
+        if (ImGui::IsItemHovered())
+        {
+            ImGui::SetTooltip("Every reflection probe's box, where its fade ends and its capture point; the selected "
+                              "ones show without it.");
+        }
+
+        ImGui::SameLine();
         ImGui::SetNextItemWidth(150.0f);
 
 #define TAU_DEBUG_VIEW_LABEL(name, value, label, key) label,

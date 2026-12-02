@@ -1,7 +1,7 @@
-// a reflection ray's hit off screen, shaded (reflect.slang): emission, the sun and the local lights through the
-// screen's shadow filters (a ray only where no map holds the point), the probes' irradiance x the albedo. Metals take
-// their albedo x it too, a stand-in for their own specular (no reflections of reflections). Lambert at the
-// interpolated normal, the texture level from the ray's footprint; raw radiance
+// a reflection ray's hit off screen, shaded (reflect.slang, refl_probe.slang): emission, the sun and the local lights
+// through the screen's shadow filters (a ray only where no map holds the point), the probes' irradiance x the albedo.
+// Metals take their albedo x it too, a stand-in for their own specular (no reflections of reflections). Lambert at
+// the interpolated normal, the texture level from the ray's footprint; raw radiance
 module tau_reflection_hit;
 
 import tau_classes;
@@ -15,9 +15,10 @@ import tau_trace;
 
 #include "tau/rhi/shader_shared.h"
 
-// footprint: the ray's width at the hit (m)
+// footprint: the ray's width at the hit (m); sun_ray: the sun's shadow from a ray, not the cascades that follow the
+// camera (a probe capture doesn't change with the view)
 public float3 shade_reflection_hit(TraceHit hit, float3 dir, float footprint, LightRefs lights, uint shadowed_lights,
-                                   DecalRefs decals)
+                                   DecalRefs decals, bool sun_ray = false)
 {
     const SurfaceInput s = hit_surface(hit, dir, false);
     const FixedLod lod = FixedLod(clamp(log2(max(footprint * 512.0f, 1.0f)), 0.0f, 10.0f));
@@ -30,7 +31,20 @@ public float3 shade_reflection_hit(TraceHit hit, float3 dir, float footprint, Li
     }
     const float3 albedo = m.albedo * (1.0f - m.metallic);
     float3 radiance = m.emission;
-    radiance += eval_sun(s.position, s.geo_normal, s.normal, -dir, albedo, -1.0f, 0.0f, no_drawn_lod());
+    if (!sun_ray)
+    {
+        radiance += eval_sun(s.position, s.geo_normal, s.normal, -dir, albedo, -1.0f, 0.0f, no_drawn_lod());
+    }
+    else
+    {
+        const float3 sun = eval_sun_unshadowed(s.geo_normal, s.normal, -dir, albedo, -1.0f, 0.0f);
+        const bool shadows = (globals.sun_flags & TAU_SUN_SHADOWS) != 0u;
+        if (any(sun > 0.0f) && (!shadows || trace_visible(offset_ray_origin(s.position, s.geo_normal),
+                                                          globals.sun_dir.xyz, 1e5f, TAU_RAY_MASK_SHADOW)))
+        {
+            radiance += sun;
+        }
+    }
     radiance += eval_local_lights_lambert<1, 0>(lights, s.position, s.geo_normal, s.normal, albedo, shadowed_lights);
 
     float3 irradiance;

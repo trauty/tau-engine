@@ -8,6 +8,7 @@
 #include "tau/render/hiz.h"
 #include "tau/render/light_grid.h"
 #include "tau/render/light_shadows.h"
+#include "tau/render/reflection_probes.h"
 #include "tau/render/settings.h"
 #include "tau/render/sky.h"
 #include "tau/render/sun_shadows.h"
@@ -290,7 +291,11 @@ namespace tau::renderer::reflections
         if (d.prev_color.valid()) { graph::use(g, pass, d.prev_color, access_e::SAMPLED); }
         if (d.hiz.valid()) { graph::use(g, pass, d.hiz, access_e::SAMPLED); }
         // SSR's fallback: the lighting's ambient
-        if (d.has_ambient) { gi_screen::use_lit(g, pass, t); }
+        if (d.has_ambient)
+        {
+            gi_screen::use_lit(g, pass, t);
+            reflection_probes::use(g, pass, t);
+        }
         graph::use(g, pass, d.ray_a, access_e::STORAGE_WRITE);
         graph::use(g, pass, d.ray_b, access_e::STORAGE_WRITE);
         visbuffer::use_drawn_lod(g, pass, t);

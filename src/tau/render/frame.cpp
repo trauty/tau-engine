@@ -31,6 +31,7 @@
 #include "tau/render/post/exposure.h"
 #include "tau/render/post/profile_blend.h"
 #include "tau/render/ray_view.h"
+#include "tau/render/reflection_probes.h"
 #include "tau/render/reflections.h"
 #include "tau/render/scene.h"
 #include "tau/render/settings.h"
@@ -420,6 +421,7 @@ namespace tau::renderer::frame
         gi::init();
         gi_screen::init();
         reflections::init();
+        reflection_probes::init();
         gi_occlusion::init();
         exposure::init();
         sky::init();
@@ -453,6 +455,7 @@ namespace tau::renderer::frame
         gi_occlusion::shutdown();
         gi_screen::shutdown();
         reflections::shutdown();
+        reflection_probes::shutdown();
         exposure::shutdown();
         sky::shutdown();
         profile_blend::shutdown();
@@ -648,7 +651,8 @@ namespace tau::renderer::frame
             // the path tracer in place of the lighting, the raster passes still drawn (depth, picking, outline)
             const bool traced = debug_view == debug_view_e::PATH_TRACED;
             // the screen GI's and the reflections' views keep the lighting: it is the next frame's screen reuse
-            const bool lit_view = gi_screen::is_view(debug_view) || reflections::is_view(debug_view);
+            const bool lit_view = gi_screen::is_view(debug_view) || reflections::is_view(debug_view) ||
+                                  reflection_probes::is_view(debug_view);
             const bool shaded = debug_view == debug_view_e::OFF || luminance_view || traced || lit_view;
             if (!shaded) { clear_color(g, t); }
             // around the main view (the post view until there are mutliple)
@@ -659,6 +663,8 @@ namespace tau::renderer::frame
             light_shadows::build(g, t, rs, in.post_view_hash, debug_view);
             // around the main view: its cascades, cells and shadows
             gi::build(g, t, rs, hv.position, ex.latest, h.cut);
+            // their hits read the GI's world data
+            reflection_probes::build(g, t, rs, hv.position, ex.latest);
             // no world data: no screen GI kept either
             if (!t.gi.cache.valid()) { gi_screen::release(g); }
             size_t i = 0;
@@ -683,6 +689,7 @@ namespace tau::renderer::frame
             gi::view(g, t, in.post_view_hash, debug_view);
             gi_screen::view(g, t, in.post_view_hash, debug_view);
             reflections::view(g, t, in.post_view_hash, debug_view);
+            reflection_probes::view(g, t, in.post_view_hash, debug_view);
 
             for (; i < g_producers.size() && g_producers[i].order < FEATURE_ORDER_AFTER_POST; i++)
             {
@@ -715,6 +722,7 @@ namespace tau::renderer::frame
                 sky::fill_globals(g, t, *view_globals(view_idx));
                 gi::fill_globals(g, t, *view_globals(view_idx));
                 reflections::fill_globals(t, *view_globals(view_idx));
+                reflection_probes::fill_globals(g, t, *view_globals(view_idx));
             }
 
             g_output_texture_ids.clear();

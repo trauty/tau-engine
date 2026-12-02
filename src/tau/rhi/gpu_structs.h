@@ -132,7 +132,9 @@ namespace tau::gpu
         float light_shadow_scale;  // a cube face covers tan in [-scale, scale]: 90 degrees + TAU_LIGHT_SHADOW_BORDER
         uint light_shadow_minmax;  // sampled id: (min, max) per TAU_LIGHT_SHADOW_MINMAX_CELL^2 texels; 0: no early-out
 
-        uint64_t gi; // GiData, 0: no GI this frame
+        uint64_t gi;          // GiData, 0: no GI this frame
+        uint64_t refl_probes; // ReflProbeData, 0: no probe ready this frame
+        uint64_t _pad_refl;
     };
 
     struct OverlayItem
@@ -602,6 +604,60 @@ namespace tau::gpu
         ScreenAmbientRefs ambient;
     };
 
+    // a ready reflection probe (tau_refl_probes.slang), in blend order: the smallest box first
+    struct ReflProbe
+    {
+        float4 world_to_box[3]; // rows: world to the box's [-1, 1]^3
+        float3 capture_pos;
+        float fade;         // metres outside the box over which its weight falls to 0
+        float3 half_size;   // the box's half extents (m)
+        float inv_exposure; // 1 / the exposure its cube holds radiance x
+        float3 aabb_lo;     // the box and its fade band, world axes: the grid's test
+        uint cube;          // sampled id: RGB9E5, TAU_REFL_PROBE_MIPS levels
+        float3 aabb_hi;
+        uint _pad;
+        uint64_t sh; // float4 per channel (r, g, b): L1 SH of its radiance (raw), the refit's irradiance
+        uint64_t _pad1;
+    };
+
+    // GlobalData.refl_probes
+    struct ReflProbeData
+    {
+        uint64_t probes; // ReflProbe in blend order
+        uint64_t grid;   // TAU_REFL_PROBE_GRID_* cells around center (the light grid's cascades)
+        float3 center;
+        uint count;
+        uint flags; // TAU_REFL_PROBE_*
+        float refit_max;
+        float rough_max;
+        uint _pad;
+    };
+
+    // refl_probe.slang; storage ids unless noted
+    struct ReflProbeParams
+    {
+        LightRefs lights; // the hits' local lights
+        DecalRefs decals; // the hits' decals
+        uint64_t sh;      // the captured probe's SH (float4 x 3)
+        float3 capture_pos;
+        float exposure; // the capture's: radiance x it into the staging cube
+        uint face;      // cs_probe_capture: the first face (z adds)
+        uint mip;       // the level written
+        uint src;       // downsample: the level read; prefilter: the staging cube's sampled id
+        uint dst;       // the level written: staging (float4 array) or the probe's cube (uint array, RGB9E5)
+        float blend;    // into what the level holds: 1 replaces
+        float rescale;  // the old content x it: the new exposure over the old
+        uint samples;
+        uint shadowed_lights;
+        uint view;   // cs_refl_probe_view: the debug view
+        uint out;    // cs_refl_probe_view: RGBA16F
+        uint depth;  // cs_refl_probe_view: sampled id
+        uint normal; // cs_refl_probe_view: the G-buffer's
+        uint material;
+        uint _pad;
+        ScreenAmbientRefs ambient; // cs_refl_probe_view: the refit's diffuse ambient
+    };
+
     // blas_input.slang's parameters: one part's level-0 meshlets expanded into a BLAS's u32 index input, in meshlet
     // order
     struct BlasInputParams
@@ -952,7 +1008,7 @@ namespace tau::gpu
 
 #define TAU_GPU_STRUCT_SIZES(X)                                                                                        \
     X(PushConstants, 24)                                                                                               \
-    X(GlobalData, 688)                                                                                                 \
+    X(GlobalData, 704)                                                                                                 \
     X(OverlayItem, 112)                                                                                                \
     X(OverlayLine, 48)                                                                                                 \
     X(MeshLod, 16)                                                                                                     \
@@ -1005,7 +1061,10 @@ namespace tau::gpu
     X(GiDenoiseParams, 48)                                                                                             \
     X(GiScreenViewParams, 48)                                                                                          \
     X(GiOcclusionParams, 64)                                                                                           \
-    X(ReflectParams, 224)
+    X(ReflectParams, 224)                                                                                              \
+    X(ReflProbe, 128)                                                                                                  \
+    X(ReflProbeData, 48)                                                                                               \
+    X(ReflProbeParams, 200)
 
 #ifdef __cplusplus
     #define TAU_GPU_SIZE_CHECK(T, n)                                                                                   \

@@ -286,6 +286,17 @@ namespace tau::reflection
             .field<&reflections_t::cache>("Read Cache")
             .field<&reflections_t::screen>("Read Screen");
 
+        using probes_t = renderer::reflection_probe_settings_t;
+        structure<probes_t>(ctx, "Reflection Probes")
+            .field<&probes_t::enabled>("Enabled")
+            .field<&probes_t::refit>("Refit")
+            .field<&probes_t::box>("Box Projection")
+            .field<&probes_t::specular_occlusion>("Specular Occlusion")
+            .field<&probes_t::faces_per_frame>("Faces Per Frame")
+            .field<&probes_t::refresh_blend>("Refresh Blend")
+            .field<&probes_t::rough_max>("Max Roughness")
+            .field<&probes_t::refit_max>("Max Refit");
+
         using path_trace_t = renderer::path_trace_settings_t;
         enumeration<renderer::path_trace_mode_e>(ctx, "Path Trace Mode");
         structure<path_trace_t>(ctx, "Path Tracer")
@@ -302,6 +313,7 @@ namespace tau::reflection
             .field<&renderer::graphics_settings_t::lighting>("Lighting")
             .field<&renderer::graphics_settings_t::gi>("GI")
             .field<&renderer::graphics_settings_t::reflections>("Reflections")
+            .field<&renderer::graphics_settings_t::probes>("Reflection Probes")
             .field<&renderer::graphics_settings_t::pt>("Path Tracer");
 
         structure<renderer::graphics_preset_ref_t>(ctx, "Graphics Preset")

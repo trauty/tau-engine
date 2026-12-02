@@ -3,41 +3,13 @@
 //     box-filtered cube into TAU_SKY_SPECULAR_SIZE faces; level m holds roughness m / (mips - 1), level 0 the cube
 //   cs_sky_sh: the cosine-convolved L2 SH / pi of one of its levels (at most TAU_SKY_SH_SIZE a side)
 // and cs_sky_background: a view with nothing drawn, only the sky (any sky)
+import tau_cube;
 import tau_globals;
 import tau_sky;
 
 #include "tau/rhi/shader_shared.h"
 
 static const float PI = 3.14159265358979f;
-
-// a cube texel's direction, uv in [-1, 1] over the face; Vulkan's face order and orientation
-float3 face_dir(uint face, float2 uv)
-{
-    switch (face)
-    {
-    case 0: return float3(1.0f, -uv.y, -uv.x);
-    case 1: return float3(-1.0f, -uv.y, uv.x);
-    case 2: return float3(uv.x, 1.0f, uv.y);
-    case 3: return float3(uv.x, -1.0f, -uv.y);
-    case 4: return float3(uv.x, -uv.y, 1.0f);
-    default: return float3(-uv.x, -uv.y, -1.0f);
-    }
-}
-
-float2 texel_uv(uint2 t, uint size) { return (float2(t) + 0.5f) / float(size) * 2.0f - 1.0f; }
-
-float2 hammersley(uint i, uint n)
-{ return float2((float(i) + 0.5f) / float(n), float(reversebits(i)) * 2.3283064365386963e-10f); }
-
-// an orthonormal basis around n (Duff et al. 2017)
-void make_basis(float3 n, out float3 t, out float3 b)
-{
-    const float s = n.z >= 0.0f ? 1.0f : -1.0f;
-    const float a = -1.0f / (s + n.z);
-    const float c = n.x * n.y * a;
-    t = float3(1.0f + s * n.x * n.x * a, s * c, -s * n.x);
-    b = float3(c, s + n.y * n.y * a, -n.y);
-}
 
 [shader("compute")]
 [numthreads(8, 8, 1)]
@@ -49,44 +21,19 @@ void cs_sky_prefilter(uint3 tid: SV_DispatchThreadID)
     const uint face = tid.z;
     const float3 n = normalize(face_dir(face, texel_uv(tid.xy, size)));
     TextureCube src = getTextureCube(p.source);
-    SamplerState smp = getSampler(SAMPLER_LINEAR_CLAMP);
     float3 c;
     if (p.mip == 0u)
     {
         // the source's level with this one's texels
-        c = src.SampleLevel(smp, n, max(log2(float(p.source_size) / float(size)), 0.0f)).rgb;
+        c = src.SampleLevel(getSampler(SAMPLER_LINEAR_CLAMP), n, max(log2(float(p.source_size) / float(size)), 0.0f))
+                .rgb;
     }
     else
     {
-        const float rough = float(p.mip) / float(TAU_SKY_SPECULAR_MIPS - 1u);
-        const float a = rough * rough;
-        const float a2 = a * a;
-        float3 tb, bb;
-        make_basis(n, tb, bb);
         // a source level-0 texel's solid angle (at a face centre), for the sample's level
         const float omega_p = 4.0f * PI / (6.0f * float(p.source_size * p.source_size));
-        float3 sum = 0.0f;
-        float wsum = 0.0f;
-        for (uint i = 0; i < p.samples; i++)
-        {
-            const float2 u = hammersley(i, p.samples);
-            const float phi = 2.0f * PI * u.x;
-            // GGX D importance sampling of h
-            const float ct = sqrt((1.0f - u.y) / (1.0f + (a2 - 1.0f) * u.y));
-            const float st = sqrt(max(1.0f - ct * ct, 0.0f));
-            const float3 h = tb * (st * cos(phi)) + bb * (st * sin(phi)) + n * ct;
-            const float3 l = 2.0f * dot(n, h) * h - n;
-            const float nl = dot(n, l);
-            if (nl <= 0.0f) { continue; }
-            const float dd = ct * ct * (a2 - 1.0f) + 1.0f;
-            // D(h) (n.h) / (4 v.h) with v = n
-            const float pdf = a2 / (PI * dd * dd) * 0.25f;
-            const float omega_s = 1.0f / (float(p.samples) * pdf + 1e-6f);
-            const float lod = clamp(0.5f * log2(omega_s / omega_p) + p.lod_bias, 0.0f, float(p.source_mips - 1u));
-            sum += src.SampleLevel(smp, l, lod).rgb * nl;
-            wsum += nl;
-        }
-        c = wsum > 0.0f ? sum / wsum : 0.0f;
+        c = ggx_prefilter(src, n, float(p.mip) / float(TAU_SKY_SPECULAR_MIPS - 1u), p.samples, omega_p, p.lod_bias,
+                          float(p.source_mips - 1u));
     }
     getStorageImageArray(p.target) [uint3(tid.xy, face)] = float4(c, 1.0f);
 }

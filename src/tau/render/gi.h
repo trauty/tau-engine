@@ -38,6 +38,8 @@ namespace tau::renderer::gi
     void fill_globals(const graph::graph_t& g, const frame::targets_t& t, gpu::GlobalData& globals);
     // a pass reading the irradiance (tau_irradiance.slang; its sky fallback: sky::use); nothing without GI this frame
     void use(graph::graph_t& g, graph::pass_h pass, const frame::targets_t& t);
+    // this frame's world exposure (the world data holds radiance x it), 0 without GI this frame; after build
+    f32 world_exposure();
 
     // the irradiance (E / pi, pre-exposed: the HDR dump's units) at each point for 6 normals (+x -x +y -y +z -z),
     // the view vector the normal, after this frame's update: a float4 (irradiance, the finest cascade holding the

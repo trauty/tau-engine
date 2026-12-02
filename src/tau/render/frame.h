@@ -254,6 +254,12 @@ namespace tau::renderer::frame
             f32 rough_max = 0.0f;
             f32 fade = 0.0f;
         } reflections;
+        // the reflection probes ready this frame (reflection_probes.h), binned around the main view; count 0: none
+        struct refl_probes_t
+        {
+            graph::buffer_h grid;
+            u32_t count = 0;
+        } refl_probes;
         // invalid when headless
         graph::image_h swapchain;
         bool final_is_swapchain = false;

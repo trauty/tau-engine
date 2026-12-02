@@ -395,7 +395,9 @@ namespace tau::renderer::graph
                     .sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
                     .pNext = &usage,
                     .image = image,
-                    .viewType = info.arrayLayers > 1 ? VK_IMAGE_VIEW_TYPE_2D_ARRAY : VK_IMAGE_VIEW_TYPE_2D,
+                    .viewType = (info.flags & VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT) != 0 ? VK_IMAGE_VIEW_TYPE_CUBE
+                                : info.arrayLayers > 1                                  ? VK_IMAGE_VIEW_TYPE_2D_ARRAY
+                                                                                        : VK_IMAGE_VIEW_TYPE_2D,
                     .format = alias_of(info.format),
                     .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, info.mipLevels, 0, info.arrayLayers},
                 };

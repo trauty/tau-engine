@@ -1186,6 +1186,8 @@ namespace tau::renderer::gi
         globals.gi = g_frame.address;
     }
 
+    f32 world_exposure() { return g_frame.valid ? g_frame.world_exposure : 0.0f; }
+
     void use(graph::graph_t& g, graph::pass_h pass, const frame::targets_t& t)
     {
         const frame::targets_t::gi_t& gi = t.gi;
