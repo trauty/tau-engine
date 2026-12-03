@@ -54,7 +54,8 @@ float4 traced_reflection(DirectLightParams p, uint2 px, float roughness)
     if (p.refl == 0u || roughness >= globals.refl_rough_max) { return 0.0f; }
     const float4 r = getStorageImage(p.refl)[px];
     if (!(r.a > 0.0f)) { return 0.0f; }
-    const float w = saturate((globals.refl_rough_max - roughness) / max(globals.refl_fade * globals.refl_rough_max, 1e-4f));
+    const float w =
+        saturate((globals.refl_rough_max - roughness) / max(globals.refl_fade * globals.refl_rough_max, 1e-4f));
     return float4(r.rgb / max(globals.exposure, 1e-30f), w);
 }
 
@@ -69,8 +70,13 @@ float3 standard_radiance<let AREA : int>(DirectLightParams p, uint2 px, float3 p
     if (p.sun_vis != 0u)
     {
         const float sv = getStorageImage(p.sun_vis)[px].x;
-        radiance = eval_sun_unshadowed(ng, n, v, albedo, roughness, metallic) * (sv >= 0.0f ? sv : 1.0f) *
-                   fog_sun_transmittance(pos);
+        const float vis = sv >= 0.0f ? sv : 1.0f;
+        // the fog's chords only where the sun arrives
+        radiance = 0.0f;
+        if (vis > 0.0f)
+        {
+            radiance = eval_sun_unshadowed(ng, n, v, albedo, roughness, metallic) * vis * fog_sun_transmittance(pos);
+        }
     }
     else
     {

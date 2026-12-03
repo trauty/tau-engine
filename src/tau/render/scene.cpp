@@ -859,8 +859,12 @@ namespace tau::renderer::scene
             f32 sun_luminance = -1.0f;
             const auto sun_of = [&](const light_t& l, const mat4& world) -> scene_sun_t
             {
-                return {true, normalize(world[2].xyz()), l.color * l.intensity, l.shadows == light_shadows_e::ON,
-                        std::cos(radians(std::max(l.angular_diameter, 0.0f) * 0.5f)), std::max(l.volumetric, 0.0f)};
+                return {true,
+                        normalize(world[2].xyz()),
+                        l.color * l.intensity,
+                        l.shadows == light_shadows_e::ON,
+                        std::cos(radians(std::max(l.angular_diameter, 0.0f) * 0.5f)),
+                        std::max(l.volumetric, 0.0f)};
             };
             s.area_lights = 0;
             for (auto& [e, st] : s.light_states)
@@ -940,8 +944,8 @@ namespace tau::renderer::scene
             }
         }
 
-        // the [-1, 1]^3 of the box (the unit cube scaled by the transform) to world, inverted into rows; world bounds of
-        // the box (an ellipsoid's are inside them)
+        // the [-1, 1]^3 of the box (the unit cube scaled by the transform) to world, inverted into rows; world bounds
+        // of the box (an ellipsoid's are inside them)
         void sync_fog_volumes(render_scene_t& s, ecs::registry_t& reg)
         {
             s.fog_volumes.clear();

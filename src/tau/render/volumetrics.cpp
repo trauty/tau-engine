@@ -32,6 +32,7 @@ namespace tau::renderer::volumetrics
 
         pipelines::pipeline_h g_gi;
         pipelines::pipeline_h g_light;
+        pipelines::pipeline_h g_light_near;
         pipelines::pipeline_h g_integrate;
         pipelines::pipeline_h g_apply;
 
@@ -82,6 +83,18 @@ namespace tau::renderer::volumetrics
 
         u32_t gi_dim(u32_t n) { return (n + TAU_FROXEL_GI_DIV - 1) / TAU_FROXEL_GI_DIV; }
 
+        // the columns' cell count at 16:9 (160: 160 x 90) at any aspect, split by it; at most a cell per 4 px
+        void grid_xy(u32_t columns, VkExtent2D extent, u32_t& x, u32_t& y)
+        {
+            const f64 c = static_cast<f64>(std::clamp(columns, 16u, 512u));
+            const f64 cells = c * std::round(c * 9.0 / 16.0);
+            const f64 aspect = static_cast<f64>(extent.width) / static_cast<f64>(extent.height);
+            const auto axis = [](f64 v, u32_t pixels)
+            { return std::clamp(static_cast<u32_t>(std::lround(v)), 1u, std::min(512u, (pixels + 3) / 4)); };
+            x = axis(std::sqrt(cells * aspect), extent.width);
+            y = axis(std::sqrt(cells / aspect), extent.height);
+        }
+
         void release(graph::graph_t& g)
         {
             if (g_state.view_hash == 0) { return; }
@@ -101,6 +114,7 @@ namespace tau::renderer::volumetrics
             graph::image_h source;
             f32 blend = 1.0f;
             u32_t flags = 0;
+            u32_t near_taps = 1;
             u32_t dims[3] = {};
             u32_t view_hash = 0;
         };
@@ -118,6 +132,7 @@ namespace tau::renderer::volumetrics
             p.source_out = graph::storage_id(g, d.source);
             p.blend = d.blend;
             p.flags = d.flags;
+            p.near_taps = d.near_taps;
             if (!pipelines::bind(rc.cmd, pipeline, frame::view_globals_offset(d.view_hash))) { return; }
             pipelines::push(rc.cmd, {upload_frame_data(&p, sizeof(p)), 0, 0, 0});
             vkCmdDispatch(rc.cmd, (x + TAU_FROXEL_GROUP - 1) / TAU_FROXEL_GROUP,
@@ -133,7 +148,7 @@ namespace tau::renderer::volumetrics
         void record_light(const graph::record_ctx_t& rc, const void* data)
         {
             const pass_t& d = *static_cast<const pass_t*>(data);
-            dispatch(rc, g_light, d, d.dims[0], d.dims[1], d.dims[2]);
+            dispatch(rc, d.near_taps > 1 ? g_light_near : g_light, d, d.dims[0], d.dims[1], d.dims[2]);
         }
 
         void record_integrate(const graph::record_ctx_t& rc, const void* data)
@@ -170,6 +185,7 @@ namespace tau::renderer::volumetrics
     {
         g_gi = pipelines::find(FROXELS, "cs_froxel_gi");
         g_light = pipelines::find(FROXELS, "cs_froxel_light");
+        g_light_near = pipelines::find(FROXELS, "cs_froxel_light_near");
         g_integrate = pipelines::find(FROXELS, "cs_froxel_integrate");
         g_apply = pipelines::find(APPLY, "cs_fog_apply");
     }
@@ -178,6 +194,7 @@ namespace tau::renderer::volumetrics
     {
         g_gi = {};
         g_light = {};
+        g_light_near = {};
         g_integrate = {};
         g_apply = {};
         g_frame = {};
@@ -209,7 +226,7 @@ namespace tau::renderer::volumetrics
         d.anisotropy = env.fog_anisotropy;
         d.volume_count = static_cast<u32_t>(g_frame.volumes.size());
         d.sun_volumetric = scene->sun.volumetric;
-        d.flags = (s.gi_rays ? TAU_FOG_RAYS : 0u) | (s.beyond ? TAU_FOG_BEYOND : 0u);
+        d.flags = (s.gi_rays ? TAU_FOG_RAYS : 0u) | (s.beyond ? TAU_FOG_BEYOND : 0u) | (s.smooth ? TAU_FOG_SMOOTH : 0u);
         g_stats.medium = true;
         g_stats.volumes = d.volume_count;
         if (!view || view->extent.width == 0 || view->extent.height == 0)
@@ -218,9 +235,9 @@ namespace tau::renderer::volumetrics
             return;
         }
 
-        const u32_t x = std::clamp(s.columns, 16u, 512u);
-        const f32 aspect = static_cast<f32>(view->extent.height) / static_cast<f32>(view->extent.width);
-        const u32_t y = std::clamp(static_cast<u32_t>(std::lround(static_cast<f32>(x) * aspect)), 1u, 512u);
+        u32_t x = 0;
+        u32_t y = 0;
+        grid_xy(s.columns, view->extent, x, y);
         const u32_t z = std::clamp(s.slices, 8u, 256u);
         if (g_state.view_hash != 0 && g_state.view_hash != view->name_hash) { release(g); }
         const bool same = g_state.view_hash == view->name_hash && g_state.dims[0] == x && g_state.dims[1] == y &&
@@ -296,6 +313,7 @@ namespace tau::renderer::volumetrics
         d.source = t.fog.source;
         d.blend = g_frame.hist_in.valid() ? g_frame.blend : 1.0f;
         d.flags = g_frame.flags;
+        d.near_taps = std::clamp(settings::get().volumetrics.near_taps, 1u, 32u);
 
         // the medium's light: the GI's probes and the sky, the lights and their shadows
         const auto lighting = [&](graph::pass_h pass)

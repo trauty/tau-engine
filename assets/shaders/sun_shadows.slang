@@ -1,7 +1,8 @@
 // the sun cascades (sun_shadows.cpp), each frame after the visibility buffer's depth and before the lighting:
 //   cs_depth_reduce: the visible depth range (sky excluded)
 //   cs_sun_fit: TAU_SUN_CASCADES cascades over that range, which of them render this frame
-//   per cascade: geometry_cull.slang in cascade mode, a conditional clear of its quadrant (when it renders), the casters
+//   per cascade: geometry_cull.slang in cascade mode, a conditional clear of its quadrant (when it renders), the
+//   casters
 //   cs_shadow_minmax (shadow_minmax.slang, PCSS): the rendered quadrants' min / max pyramid
 // depth 0 is towards the sun; tau_shadow.slang samples them
 import tau_classes;
@@ -66,11 +67,14 @@ float4x4 look_at(float3 eye, float3 center, float3 up)
 float4x4 ortho(float l, float r, float b, float t, float n, float f)
 {
     return float4x4(float4(2.0f / (r - l), 0.0f, 0.0f, -(r + l) / (r - l)),
-                    float4(0.0f, 2.0f / (t - b), 0.0f, -(t + b) / (t - b)), float4(0.0f, 0.0f, -1.0f / (f - n), -n / (f - n)),
-                    float4(0.0f, 0.0f, 0.0f, 1.0f));
+                    float4(0.0f, 2.0f / (t - b), 0.0f, -(t + b) / (t - b)),
+                    float4(0.0f, 0.0f, -1.0f / (f - n), -n / (f - n)), float4(0.0f, 0.0f, 0.0f, 1.0f));
 }
 
-bool same(float4x4 a, float4x4 b) { return all(a[0] == b[0]) && all(a[1] == b[1]) && all(a[2] == b[2]) && all(a[3] == b[3]); }
+bool same(float4x4 a, float4x4 b)
+{
+    return all(a[0] == b[0]) && all(a[1] == b[1]) && all(a[2] == b[2]) && all(a[3] == b[3]);
+}
 
 // one thread: the splits over the visible range, a texel-snapped bounding sphere per slice, the caster range up to the
 // scene's top towards the sun. Cascade 2 renders on odd frames, 3 on every 4th even one; a cascade whose matrix is

@@ -9,8 +9,8 @@ import tau_sky;
 #include "tau/rhi/shader_shared.h"
 
 // the reference path tracer, ground truth for the raster passes: primary rays traced too, every class through its
-// surface() (decals applied, mip 0, normal maps), physical lights (each traced, every opaque surface blocks), the sky on
-// a miss and nowhere else, no clamp. Full mode: one sample of a mixture of GGX visible normals and the cosine lobe;
+// surface() (decals applied, mip 0, normal maps), physical lights (each traced, every opaque surface blocks), the sky
+// on a miss and nowhere else, no clamp. Full mode: one sample of a mixture of GGX visible normals and the cosine lobe;
 // direct: full's first hit only; the others Lambert only. One sample per pixel and dispatch, summed until the cap
 
 static const float PI = 3.14159265358979f;

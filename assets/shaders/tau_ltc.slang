@@ -122,7 +122,8 @@ public float ltc_quad(float3 l0, float3 l1, float3 l2, float3 l3)
     case 9:  n = 4; L[1] = -L[1].z * L[0] + L[0].z * L[1]; L[2] = -L[2].z * L[3] + L[3].z * L[2]; break;
     case 11: n = 5; L[4] = L[3]; L[3] = -L[2].z * L[3] + L[3].z * L[2]; L[2] = -L[2].z * L[1] + L[1].z * L[2]; break;
     case 12: n = 4; L[1] = -L[1].z * L[2] + L[2].z * L[1]; L[0] = -L[0].z * L[3] + L[3].z * L[0]; break;
-    case 13: n = 5; L[4] = L[3]; L[3] = L[2]; L[2] = -L[1].z * L[2] + L[2].z * L[1]; L[1] = -L[1].z * L[0] + L[0].z * L[1]; break;
+    case 13: n = 5; L[4] = L[3]; L[3] = L[2]; L[2] = -L[1].z * L[2] + L[2].z * L[1];
+             L[1] = -L[1].z * L[0] + L[0].z * L[1]; break;
     case 14: n = 5; L[4] = -L[0].z * L[3] + L[3].z * L[0]; L[0] = -L[0].z * L[1] + L[1].z * L[0]; break;
     case 15: n = 4; break;
     // 0: below the horizon; 5, 10: impossible for a planar quad
@@ -217,8 +218,9 @@ public bool area_light_facing(Light light, LightShape shape, float3 pos, float3 
     below = max(max(dot(ng, q0), dot(ng, q1)), max(dot(ng, q2), dot(ng, q3))) <= 0.0;
     float3 t1, t2;
     make_basis(l, t1, t2);
-    const float ff = ltc_quad(float3(dot(q0, t1), dot(q0, t2), dot(q0, l)), float3(dot(q1, t1), dot(q1, t2), dot(q1, l)),
-                              float3(dot(q2, t1), dot(q2, t2), dot(q2, l)), float3(dot(q3, t1), dot(q3, t2), dot(q3, l)));
+    const float ff =
+        ltc_quad(float3(dot(q0, t1), dot(q0, t2), dot(q0, l)), float3(dot(q1, t1), dot(q1, t2), dot(q1, l)),
+                 float3(dot(q2, t1), dot(q2, t2), dot(q2, l)), float3(dot(q3, t1), dot(q3, t2), dot(q3, l)));
     illuminance = light.color * (range_window(d2, light.range) / max(area, 1e-8) * 3.14159265 * ff);
     return any(illuminance > 0.0);
 }

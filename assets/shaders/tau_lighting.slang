@@ -346,7 +346,8 @@ public float sun_visibility_volume(float3 pos)
     const SunCascade sc = sun_cascade(c);
     const float2 uv = q.xy * 0.5f + 0.5f;
     const float4 d = getTexture(globals.sun_atlas)
-                         .GatherRed(getSampler(SAMPLER_LINEAR_CLAMP), (uv + float2(float(c & 1u), float(c >> 1u))) * 0.5f);
+                         .GatherRed(getSampler(SAMPLER_LINEAR_CLAMP),
+                                    (uv + float2(float(c & 1u), float(c >> 1u))) * 0.5f);
     return dot(float4(d >= q.z - sc.info.x / sc.info.y), 0.25f);
 }
 
@@ -510,8 +511,8 @@ public float3 eval_local_lights_lambert<let AREA : int, let COARSE : int>(LightR
     }
     if (AREA != 0 && (r.flags & TAU_LIGHT_REFS_AREA) != 0u)
     {
-        result += eval_area_lights<COARSE>(r, cell, brute, brute ? 0u : count, listed, pos, ng, n, v, albedo, -1.0f, 0.0f,
-                                      no_drawn_lod(), ratio);
+        result += eval_area_lights<COARSE>(r, cell, brute, brute ? 0u : count, listed, pos, ng, n, v, albedo, -1.0f,
+                                           0.0f, no_drawn_lod(), ratio);
     }
     return result;
 }

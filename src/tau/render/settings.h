@@ -192,7 +192,8 @@ namespace tau::renderer
     struct volumetric_settings_t
     {
         bool enabled = true;
-        // the grid's columns; its rows follow the view's aspect (160: 90 rows at 16:9)
+        // the grid's columns at 16:9 (160: 160 x 90); any other aspect keeps that cell count per slice, split by
+        // the aspect (square 120 x 120, portrait 90 x 160), at most a cell per 4 px
         u32_t columns = 160;
         // depth slices, exponential from 0.5 m to the scene's fog distance
         u32_t slices = 128;
@@ -208,6 +209,11 @@ namespace tau::renderer
         bool gi_rays = true;
         // the height fog past the grid's far end, analytically (unshadowed sun, the sky's ambient)
         bool beyond = true;
+        // the grid read with a cubic B-spline across the screen (no cell edges near lights); off: one linear tap
+        bool smooth = true;
+        // a light beside a froxel taken at this many points along the cell's depth (a single jittered sample misses
+        // the peak by the light: its halo flickers and averages ~30 % dark); 1: the jittered point alone
+        u32_t near_taps = 8;
     };
 
     // the path tracer's estimator (path_trace.h)

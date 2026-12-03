@@ -309,7 +309,9 @@ namespace tau::reflection
             .field<&volumetrics_t::local_lights>("Local Light Scatter")
             .field<&volumetrics_t::gi>("GI Scatter")
             .field<&volumetrics_t::gi_rays>("Fog on GI Rays")
-            .field<&volumetrics_t::beyond>("Height Fog Beyond");
+            .field<&volumetrics_t::beyond>("Height Fog Beyond")
+            .field<&volumetrics_t::smooth>("Smooth Lookup")
+            .field<&volumetrics_t::near_taps>("Near Light Taps");
 
         using path_trace_t = renderer::path_trace_settings_t;
         enumeration<renderer::path_trace_mode_e>(ctx, "Path Trace Mode");

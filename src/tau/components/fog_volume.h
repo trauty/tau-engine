@@ -12,8 +12,8 @@ namespace tau
         ELLIPSOID,
     };
 
-    // a fog volume: the entity's box (the unit cube scaled by the transform), or the ellipsoid inside it, holds a medium
-    // of its own on top of the environment's height fog; seen through the froxels around the main view
+    // a fog volume: the entity's box (the unit cube scaled by the transform), or the ellipsoid inside it, holds a
+    // medium of its own on top of the environment's height fog; seen through the froxels around the main view
     struct TAU_ENGINE_API fog_volume_t
     {
         fog_shape_e shape = fog_shape_e::BOX;

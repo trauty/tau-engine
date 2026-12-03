@@ -213,8 +213,8 @@ void cs_gi_gather(uint3 tid: SV_DispatchThreadID)
 
 // GI only: the full-res GI x the directional occlusion's diffuse factor, GI gather: the raw gather's nearest texel,
 // both as E / pi on a white surface (pre-exposed, the sky where nothing is drawn); as display colours the gather's
-// source (sky blue, screen green, cache yellow, far field / fallback / back face red, nothing black) and the directional
-// occlusion's visibility (white: open, also without it)
+// source (sky blue, screen green, cache yellow, far field / fallback / back face red, nothing black) and the
+// directional occlusion's visibility (white: open, also without it)
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void cs_gi_screen_view(uint3 tid: SV_DispatchThreadID)

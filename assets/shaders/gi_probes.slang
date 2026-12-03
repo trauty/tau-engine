@@ -329,6 +329,7 @@ void cs_gi_probe_query(uint3 tid: SV_DispatchThreadID)
     const float3 e = sample_irradiance(gi, pos, n, n) / gi_world_exposure(gi) * globals.exposure;
     float weight;
     const uint volume = gi.volume_count > 0u ? winning_volume(gi, pos, weight) : ~0u;
-    const float w = float(finest_cascade(gi, pos)) + (volume != ~0u ? float(volume + 1u) * TAU_GI_QUERY_VOLUME_STEP : 0.0f);
+    const float w =
+        float(finest_cascade(gi, pos)) + (volume != ~0u ? float(volume + 1u) * TAU_GI_QUERY_VOLUME_STEP : 0.0f);
     ((float4*)pc.material_buffer)[tid.x] = float4(e, w);
 }

@@ -88,8 +88,9 @@ float2 decal_parallax(uint tex, uint sampler, float depth_q, float2 uv, float3 v
 }
 
 // blends every decal covering s.position into o, in draw order; s.instance names the surface's instance, receive its
-// group (decal_receive), | TAU_DECAL_CONTEXT_GI in a GI context. Texture gradients: the surface's world footprint (dpdx / dpdy) onto the box's axes; contexts
-// without one (zero: ray hits) get an isotropic footprint of the lookup's width and no parallax
+// group (decal_receive), | TAU_DECAL_CONTEXT_GI in a GI context. Texture gradients: the surface's world footprint
+// (dpdx / dpdy) onto the box's axes; contexts without one (zero: ray hits) get an isotropic footprint of the lookup's
+// width and no parallax
 public void apply_decals<L : ITexLookup>(DecalRefs r, float3 camera, SurfaceInput s, float3 dpdx_in, float3 dpdy_in,
                                          uint receive, L tex, inout MaterialSample o)
 {

@@ -11,7 +11,7 @@ public static const uint NOISE_GATHER = 0;         // the GI gather's ray (at th
 public static const uint NOISE_SHADOW = 1;         // the sun's PCSS rotation
 public static const uint NOISE_SHADOW_SPATIAL = 4; // the shadow filter's rotation (x only)
 public static const uint NOISE_REFLECT = 5;        // the traced reflections' GGX sample (at the ray texel)
-public static const uint NOISE_DO = 7;             // the directional occlusion's slice turn and step jitter (at its texel)
+public static const uint NOISE_DO = 7;             // directional occlusion: slice turn and step jitter (at its texel)
 
 // two values in [0, 1) for this pixel, frame and stream
 public float2 screen_noise(uint2 pixel, uint stream)

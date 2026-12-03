@@ -8,9 +8,9 @@
 namespace tau::renderer { struct render_scene_t; }
 
 // volumetric fog (tau_fog.slang, froxels.slang, fog_apply.slang): the medium is the environment's height fog and the
-// fog volumes; where the scene has one, a froxel grid around the main view (columns from the settings, rows from the
-// aspect, slices exponential to the environment's fog distance) is lit by the sun, the local lights and the GI each
-// frame at jittered points and blended over seconds, then integrated front to back and put over the lit image in a
+// fog volumes; where the scene has one, a froxel grid around the main view (the settings' cell count per slice split
+// by the aspect, slices exponential to the environment's fog distance) is lit by the sun, the local lights and the GI
+// each frame at jittered points and blended over seconds, then integrated front to back and put over the lit image in a
 // target of its own (the lit image stays the next frame's screen reuse source). The sun reaching a surface or a ray hit
 // dims through the medium, the GI's rays through it are attenuated and take its light. Off frees the grid: no fog then
 namespace tau::renderer::volumetrics

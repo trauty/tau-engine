@@ -228,7 +228,8 @@ void cs_sun_vis_view(uint3 tid: SV_DispatchThreadID)
         if (v < 0.0f) { c = float3(0.25f, 0.0f, 0.0f); }
         else
         {
-            const float border = (p.albedo != 0u ? TAU_SUN_SHADOW_MAX_RADIUS + 2.0f : 4.0f) / float(globals.sun_shadow_res);
+            const float border =
+                (p.albedo != 0u ? TAU_SUN_SHADOW_MAX_RADIUS + 2.0f : 4.0f) / float(globals.sun_shadow_res);
             float4 q;
             const bool mapped = (globals.sun_flags & TAU_SUN_MAPS) != 0u && sun_cascade_at(pos, ng, border, q) >= 0;
             c = mapped ? float3(v) : float3(0.6f, 0.7f, 1.0f) * v;

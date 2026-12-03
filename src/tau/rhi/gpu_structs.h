@@ -687,7 +687,9 @@ namespace tau::gpu
         uint source_out;
         float blend; // into the history (rescaled to this frame's exposure): 1 replaces
         uint flags;  // TAU_FROXEL_*
-        uint _pad;
+        // taps along a cell's depth for a light beside it (its cone, falloff and shadow change inside the cell); 1:
+        // the jittered point alone
+        uint near_taps;
     };
 
     // fog_apply.slang

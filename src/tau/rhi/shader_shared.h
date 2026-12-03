@@ -59,7 +59,7 @@
     X(GI_OCCLUSION, 39, "GI occlusion", "gi_occlusion")                                                                \
     X(REFLECTIONS, 40, "Reflections", "reflections")                                                                   \
     X(REFLECTION_SOURCE, 41, "Reflection source", "reflection_source")                                                 \
-    X(REFLECTION_PROBES, 42, "Reflection probes", "reflection_probes")                                                \
+    X(REFLECTION_PROBES, 42, "Reflection probes", "reflection_probes")                                                 \
     X(FOG_INSCATTER, 43, "Fog in-scatter", "fog_inscatter")                                                            \
     X(FOG_TRANSMITTANCE, 44, "Fog transmittance", "fog_transmittance")
 
@@ -419,6 +419,8 @@
 #define TAU_FOG_BEYOND 4u // the height fog past the grid's far end, analytically
 // source holds last frame's (x prev_exposure) until this frame's froxels write it: what the GI's world passes read
 #define TAU_FOG_SOURCE_PREV 8u
+// the grid read with a cubic B-spline across the screen; off: one linear tap
+#define TAU_FOG_SMOOTH 16u
 // a ray to the sky
 #define TAU_FOG_FAR 1e5f
 // local volumes' optical depth: midpoints along the chord through the shape

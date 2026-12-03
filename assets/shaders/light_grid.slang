@@ -114,7 +114,10 @@ void cs_light_clearance(uint3 gid: SV_GroupID, uint lane: SV_GroupIndex)
         const int3 o = int3(int(k % 3u) - 1, int(k / 3u % 3u) - 1, int(k / 9u) - 1);
         TraceHit h;
         // positive floats order like their bits
-        if (trace_closest(l.position, normalize(float3(o)), reach, 0xFFu, h)) { InterlockedMin(gs_clearance, asuint(h.t)); }
+        if (trace_closest(l.position, normalize(float3(o)), reach, 0xFFu, h))
+        {
+            InterlockedMin(gs_clearance, asuint(h.t));
+        }
     }
     GroupMemoryBarrierWithGroupSync();
     if (lane == 0u) { ((float*)p.out)[i] = asfloat(gs_clearance); }

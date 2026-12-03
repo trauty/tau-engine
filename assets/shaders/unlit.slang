@@ -36,7 +36,10 @@ public struct Unlit : IShadedClass
         return o;
     }
 
-    public float alpha<L : ITexLookup>(float2 uv, L tex) { return sample_or(tex, color_tex, tex_sampler, uv, 1.0f).a * color.a; }
+    public float alpha<L : ITexLookup>(float2 uv, L tex)
+    {
+        return sample_or(tex, color_tex, tex_sampler, uv, 1.0f).a * color.a;
+    }
 
     // Flat: the albedo at display value; Emits: albedo 0, only the engine's emission
     public float3 shade<L : ITexLookup, C : ILightContext>(SurfaceInput s, MaterialSample m, L tex, C light)

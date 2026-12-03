@@ -1,6 +1,7 @@
 // the editor's selection outline: visible edges at full strength from the visibility buffer, edges behind geometry
 // dimmed from a mask the outlined instances are drawn into without depth test
-//   ms_outline_mask + fs_outline_mask: a workgroup per outlined level-0 meshlet into an RG8 mask (r selected, g highlight)
+//   ms_outline_mask + fs_outline_mask: a workgroup per outlined level-0 meshlet into an RG8 mask (r selected,
+//   g highlight)
 //   vs_outline + fs_outline: full screen, blended onto the output where a flagged surface ends within 2 px
 import tau_meshlet;
 

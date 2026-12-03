@@ -201,7 +201,8 @@ bool ssr_radiance(ReflectParams p, int2 px, float3 hit_pos, out float3 radiance,
     const float2 uv = (float2(px) + 0.5f) * globals.inv_render_size;
     const float2 prev_uv = uv + getStorageImage(p.motion)[px].xy;
     const float4 pclip = mul(globals.prev_view_proj, float4(hit_pos, 1.0f));
-    const float2 cam_uv = pclip.xy / pclip.w * 0.5f + 0.5f - (globals.prev_jitter - globals.jitter) * globals.inv_render_size;
+    const float2 cam_uv =
+        pclip.xy / pclip.w * 0.5f + 0.5f - (globals.prev_jitter - globals.jitter) * globals.inv_render_size;
     moving = pclip.w <= 1e-4f || any(abs(cam_uv - prev_uv) * float2(globals.render_size) > 0.5f);
     if (any(prev_uv <= 0.0f) || any(prev_uv >= 1.0f)) { return false; }
     const float4 c = getTexture(p.prev_color).Load(int3(int2(prev_uv * float2(globals.render_size)), 0));
@@ -480,8 +481,8 @@ void cs_reflect_temporal(uint3 tid: SV_DispatchThreadID)
     const float3 n = oct_decode(getStorageImage(p.normal)[px].xy);
     // the reflected point as the mirror shows it: behind the surface along the view ray. A moving surface follows its
     // motion instead, and it or a moving object in the reflection keeps a few frames. Jitter-free: last frame's
-    // jittered texels at the same pixel supersample it, as TAA does (resampling at the jitter offset blurs a little each
-    // frame, a few pixels over the history: a chrome sphere looked rough)
+    // jittered texels at the same pixel supersample it, as TAA does (resampling at the jitter offset blurs a little
+    // each frame, a few pixels over the history: a chrome sphere looked rough)
     const float2 jd = (globals.prev_jitter - globals.jitter) * globals.inv_render_size;
     const float4 sclip = mul(globals.prev_view_proj, float4(pos, 1.0f));
     // where the surface was had only the camera moved, and where it was

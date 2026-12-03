@@ -1,7 +1,7 @@
 // volumetric fog (volumetrics.h): the medium (the environment's height fog and the fog volumes; coefficients per metre,
 // emission as radiance per metre, raw) and the froxel grid's lookups. froxels.slang lights and integrates the grid,
-// fog_apply.slang puts it over the lit image; the sun reaching a surface dims through the medium (fog_sun_transmittance)
-// and the GI's rays through it are attenuated and take its light (froxel_ray)
+// fog_apply.slang puts it over the lit image; the sun reaching a surface dims through the medium
+// (fog_sun_transmittance) and the GI's rays through it are attenuated and take its light (froxel_ray)
 module tau_fog;
 
 import tau_globals;
@@ -145,7 +145,10 @@ public float fog_volume_optical_depth(FogVolume v, float3 o, float3 d, float t0,
     if (ex <= en) { return 0.0f; }
     const float dt = (ex - en) / float(TAU_FOG_CHORD_STEPS);
     float tau = 0.0f;
-    for (uint k = 0; k < TAU_FOG_CHORD_STEPS; ++k) { tau += fog_volume_density(v, o + d * (en + (float(k) + 0.5f) * dt)); }
+    for (uint k = 0; k < TAU_FOG_CHORD_STEPS; ++k)
+    {
+        tau += fog_volume_density(v, o + d * (en + (float(k) + 0.5f) * dt));
+    }
     return tau * dt;
 }
 
@@ -157,7 +160,10 @@ public float fog_sun_transmittance(float3 p)
     if (f == nullptr) { return 1.0f; }
     const float3 l = globals.sun_dir.xyz;
     float tau = f.density > 0.0f ? fog_height_optical_depth(f, p, l) : 0.0f;
-    for (uint i = 0; i < f.volume_count; ++i) { tau += fog_volume_optical_depth(fog_volume(f, i), p, l, 0.0f, TAU_FOG_FAR); }
+    for (uint i = 0; i < f.volume_count; ++i)
+    {
+        tau += fog_volume_optical_depth(fog_volume(f, i), p, l, 0.0f, TAU_FOG_FAR);
+    }
     return tau > 0.0f ? exp(-tau) : 1.0f;
 }
 
@@ -241,6 +247,26 @@ bool froxel_coord(FogData* f, float3 q, out float3 c)
 
 uint3 froxel_gi_dims(FogData* f) { return (f.dims + TAU_FROXEL_GI_DIV - 1u) / TAU_FROXEL_GI_DIV; }
 
+// cubic B-spline across the screen (the cells' edges hidden), 4 linear taps; linear in depth
+float4 froxel_smooth(Texture3D tex, SamplerState smp, float3 dim, float2 uv, float z)
+{
+    const float2 t = uv * dim.xy - 0.5f;
+    const float2 i = floor(t);
+    const float2 a = t - i;
+    const float2 b = 1.0f - a;
+    const float2 w0 = b * b * b / 6.0f;
+    const float2 w1 = (4.0f - 6.0f * a * a + 3.0f * a * a * a) / 6.0f;
+    const float2 w3 = a * a * a / 6.0f;
+    const float2 g0 = w0 + w1;
+    const float2 g1 = 1.0f - g0;
+    const float2 p0 = (i - 0.5f + w1 / g0) / dim.xy;
+    const float2 p1 = (i + 1.5f + w3 / g1) / dim.xy;
+    return g0.y * (g0.x * tex.SampleLevel(smp, float3(p0.x, p0.y, z), 0.0f) +
+                   g1.x * tex.SampleLevel(smp, float3(p1.x, p0.y, z), 0.0f)) +
+           g1.y * (g0.x * tex.SampleLevel(smp, float3(p0.x, p1.y, z), 0.0f) +
+                   g1.x * tex.SampleLevel(smp, float3(p1.x, p1.y, z), 0.0f));
+}
+
 // (in-scattered radiance x exposure, transmittance) between the camera and view depth d at screen uv, d <= 0: the sky
 // (the grid's far end); apply as colour x a + rgb. (0, 0, 0, 1) without the grid
 public float4 froxel_fog(FogData* f, float2 uv, float d)
@@ -250,8 +276,18 @@ public float4 froxel_fog(FogData* f, float2 uv, float d)
     const float s = d <= 0.0f ? float(f.dims.z) : froxel_slice(f, d);
     const float3 dim = float3(f.dims);
     // texel k holds the integral up to boundary k + 1; clamped half a texel in
-    const float3 c = clamp(float3(uv, (s - 0.5f) / dim.z), 0.5f / dim, 1.0f - 0.5f / dim);
-    const float4 v = getTexture3D(f.integrated).SampleLevel(getSampler(SAMPLER_LINEAR_CLAMP), c, 0.0f);
+    Texture3D tex = getTexture3D(f.integrated);
+    SamplerState smp = getSampler(SAMPLER_LINEAR_CLAMP);
+    float4 v;
+    if ((f.flags & TAU_FOG_SMOOTH) == 0u)
+    {
+        const float3 c = clamp(float3(uv, (s - 0.5f) / dim.z), 0.5f / dim, 1.0f - 0.5f / dim);
+        v = tex.SampleLevel(smp, c, 0.0f);
+    }
+    else
+    {
+        v = froxel_smooth(tex, smp, dim, uv, clamp((s - 0.5f) / dim.z, 0.5f / dim.z, 1.0f - 0.5f / dim.z));
+    }
     // before boundary 1: towards nothing at the camera
     return s < 1.0f ? lerp(float4(0.0f, 0.0f, 0.0f, 1.0f), v, s) : v;
 }
@@ -314,16 +350,17 @@ public bool froxel_source(FogData* f, float3 q, out float3 J)
     float3 c;
     if (!froxel_coord(f, q, c)) { return false; }
     const float3 dim = float3(froxel_gi_dims(f));
-    J = getTexture3D(f.source).SampleLevel(getSampler(SAMPLER_LINEAR_CLAMP), clamp(c, 0.5f / dim, 1.0f - 0.5f / dim), 0.0f)
+    J = getTexture3D(f.source)
+            .SampleLevel(getSampler(SAMPLER_LINEAR_CLAMP), clamp(c, 0.5f / dim, 1.0f - 0.5f / dim), 0.0f)
             .rgb;
     return true;
 }
 
 // radiance L arriving at p along d from distance t (TAU_FOG_FAR: the sky) through the medium: L T + J (1 - T), as if
 // the medium along the ray were uniform. J: the source function at the ray's midpoint (at most TAU_FOG_SOURCE_MAX out),
-// so a ray crossing the sun's shafts sees them glow; J_fallback off the grid. (Read at p itself, the coarse grid's cells
-// straddle the surface p lies on and the ones behind a wall read the probes inside it.) to_units: the caller's exposure
-// over the source's; J_fallback in the caller's units
+// so a ray crossing the sun's shafts sees them glow; J_fallback off the grid. (Read at p itself, the coarse grid's
+// cells straddle the surface p lies on and the ones behind a wall read the probes inside it.) to_units: the caller's
+// exposure over the source's; J_fallback in the caller's units
 public float3 froxel_ray(FogData* f, float3 p, float3 d, float t, float3 L, float3 J_fallback, float to_units)
 {
     if (f == nullptr) { return L; }

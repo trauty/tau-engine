@@ -122,7 +122,8 @@ public bool sun_shadow_coarse(float3 pos, float3 ng, out float vis)
     const SunCascade sc = sun_cascade(c);
     const float2 uv = q.xy * 0.5f + 0.5f;
     const float4 d = getTexture(globals.sun_atlas)
-                         .GatherRed(getSampler(SAMPLER_LINEAR_CLAMP), (uv + float2(float(c & 1u), float(c >> 1u))) * 0.5f);
+                         .GatherRed(getSampler(SAMPLER_LINEAR_CLAMP),
+                                    (uv + float2(float(c & 1u), float(c >> 1u))) * 0.5f);
     vis = dot(float4(d >= q.z - 0.5f * sc.info.x / sc.info.y), 0.25f);
     return true;
 }
