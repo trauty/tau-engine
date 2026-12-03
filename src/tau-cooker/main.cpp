@@ -339,6 +339,7 @@ namespace
         const tau::asset_type_t* type = nullptr;
         tau::cooker::cooker_t cooker;
         tau::cooker::cook_result_t result;
+        tau::cooker::file_hashes_t before;
     };
 
     // a cook's result into the run and the cache, on the main thread
@@ -365,13 +366,13 @@ namespace
 
         if (!result.produced_output)
         {
-            cache.mark_non_output(job.path, result.deps, job.identity);
+            cache.mark_non_output(job.path, result.deps, job.identity, &job.before);
             run.live_cache_keys.insert(job.path);
             return;
         }
 
         run.expected_outputs.insert(job.out);
-        cache.update_cache(job.out, result.deps, job.identity, job.path, job.settings, result.outputs);
+        cache.update_cache(job.out, result.deps, job.identity, job.path, job.settings, result.outputs, &job.before);
         const std::string vfs_path = tau::cooker::vfs_of(run.env, job.path);
         if (!vfs_path.empty()) { run.reload.push_back(vfs_path); }
     }
@@ -440,7 +441,8 @@ namespace
                 tau::import_settings::fingerprint(type->id, run.env.import_defaults, meta, path) +
                 (cooker.other_settings ? cooker.other_settings(run.env) : std::string{});
 
-            if (!cache.needs_cooking(out, {fs::path(path)}, identity, settings))
+            tau::cooker::file_hashes_t before;
+            if (!cache.needs_cooking(out, {fs::path(path)}, identity, settings, &before))
             {
                 // entries from before sources were recorded get them here, so dependents are found without a recook
                 cache.remember_source(out, path);
@@ -449,7 +451,7 @@ namespace
                 continue;
             }
 
-            cook_job_t job{path, out, settings, identity, type, cooker, {}};
+            cook_job_t job{path, out, settings, identity, type, cooker, {}, std::move(before)};
             if (cooker.parallel)
             {
                 parallel.push_back(std::move(job));
@@ -495,7 +497,8 @@ namespace
                     run.live_cache_keys.insert(source);
                     continue;
                 }
-                if (!cache.needs_cooking(out, {it->path()}, identity))
+                tau::cooker::file_hashes_t before;
+                if (!cache.needs_cooking(out, {it->path()}, identity, {}, &before))
                 {
                     run.expected_outputs.insert(out);
                     run.overrides.push_back(vfs_path);
@@ -515,12 +518,12 @@ namespace
                     break;
                 case tau::cooker::shader::cook_status_e::SKIPPED:
                     cache.forget(out);
-                    cache.mark_non_output(source, deps, identity);
+                    cache.mark_non_output(source, deps, identity, &before);
                     run.live_cache_keys.insert(source);
                     break;
                 case tau::cooker::shader::cook_status_e::COOKED:
                     cache.forget(source);
-                    cache.update_cache(out, deps, identity, source);
+                    cache.update_cache(out, deps, identity, source, {}, {}, &before);
                     run.expected_outputs.insert(out);
                     run.overrides.push_back(vfs_path);
                     run.reload.push_back(vfs_path);

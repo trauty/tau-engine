@@ -12,6 +12,8 @@
 #include <filesystem>
 #include <fstream>
 #include <meshoptimizer.h>
+#include <string>
+#include <unordered_map>
 #include <unordered_set>
 #include <vector>
 #define XXH_INLINE_ALL
@@ -58,6 +60,9 @@ namespace tau::cooker
         return final_hash;
     }
 
+    // a cook's inputs by content hash, as needs_cooking read them before it
+    using file_hashes_t = std::unordered_map<std::string, u64_t>;
+
     struct asset_cache_t
     {
         nlohmann::json data;
@@ -71,18 +76,23 @@ namespace tau::cooker
         // uses the deps the previous cook recorded, else `deps`
         // a cook that finds more than predicted passes the real list to update_cache
         // identity: what the type's output depends on besides its files and settings (cooker_t::identity)
+        // before: the inputs' hashes, for update_cache / mark_non_output after the cook
         bool needs_cooking(const std::string& out_path, const std::vector<std::filesystem::path>& deps,
-                           const std::string& identity, const std::string& settings = {});
+                           const std::string& identity, const std::string& settings = {},
+                           file_hashes_t* before = nullptr);
         void forget(const std::string& out_path);
 
         // a source that cooked to nothing on purpose, e.g. an import only .slang
         // recorded so it is not recompiled every run
         bool is_known_non_output(const std::string& source_path, const std::string& identity) const;
+        // before: an input whose content differs from it now was edited during the cook, so the entry is left
+        // stale and the next run cooks it again
         void mark_non_output(const std::string& source_path, const std::vector<std::filesystem::path>& deps,
-                             const std::string& identity);
+                             const std::string& identity, const file_hashes_t* before = nullptr);
         void update_cache(const std::string& out_path, const std::vector<std::filesystem::path>& deps,
                           const std::string& identity, const std::string& source_path = {},
-                          const std::string& settings = {}, const std::vector<std::filesystem::path>& outputs = {});
+                          const std::string& settings = {}, const std::vector<std::filesystem::path>& outputs = {},
+                          const file_hashes_t* before = nullptr);
         // files the cook of out_path wrote besides it
         std::vector<std::string> outputs_of(const std::string& out_path) const;
 
@@ -95,7 +105,10 @@ namespace tau::cooker
         size_t retain_only(const std::unordered_set<std::string>& keys);
 
       private:
+        // read: each dep's hash; changed: set when a dep's hash differs from before's
         static std::string combined_dep_hash(const std::vector<std::filesystem::path>& deps,
-                                             const std::string& identity, const std::string& settings);
+                                             const std::string& identity, const std::string& settings,
+                                             file_hashes_t* read = nullptr, const file_hashes_t* before = nullptr,
+                                             bool* changed = nullptr);
     };
 } // namespace tau::cooker
