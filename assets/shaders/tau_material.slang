@@ -102,6 +102,8 @@ public struct MaterialSample
     public float3 normal;
     // length of the filtered normal map texel (1: no variance)
     public float normal_len;
+    // the transparent domain: the covered share's light passing through tinted by the albedo (thin, no refraction)
+    public float transmission;
 };
 
 public MaterialSample material_sample(SurfaceInput s)
@@ -114,6 +116,7 @@ public MaterialSample material_sample(SurfaceInput s)
     o.metallic = 0.0f;
     o.normal = s.normal;
     o.normal_len = 1.0f;
+    o.transmission = 0.0f;
     return o;
 }
 

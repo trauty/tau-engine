@@ -1,7 +1,8 @@
 // the editor's selection outline: visible edges at full strength from the visibility buffer, edges behind geometry
 // dimmed from a mask the outlined instances are drawn into without depth test
-//   ms_outline_mask + fs_outline_mask: a workgroup per outlined level-0 meshlet into an RG8 mask (r selected,
-//   g highlight)
+//   ms_outline_mask + fs_outline_mask: a workgroup per outlined level-0 meshlet into an RGBA8 mask (r selected,
+//   g highlight; b, a the same for a transparent instance in front of the opaque depth: the transparent
+//   domain is not in the visibility buffer)
 //   vs_outline + fs_outline: full screen, blended onto the output where a flagged surface ends within 2 px
 import tau_meshlet;
 
@@ -36,6 +37,8 @@ void ms_outline_mask(uint lane: SV_GroupThreadID, uint3 gid: SV_GroupID, out ver
     const Meshlet m = part_meshlet(part, 0, e.y & 0x7FFFFFFFu);
     const uint vertex_count = meshlet_vertex_count(m);
     const uint triangle_count = meshlet_triangle_count(m);
+    const bool transparent = (getBufferAs<MaterialRow>(globals.material_rows)[inst.material].flags &
+                              TAU_MATERIAL_DOMAIN_MASK) == TAU_MATERIAL_DOMAIN_TRANSPARENT;
     SetMeshOutputCounts(vertex_count, triangle_count);
     if (lane < vertex_count)
     {
@@ -44,7 +47,7 @@ void ms_outline_mask(uint lane: SV_GroupThreadID, uint3 gid: SV_GroupID, out ver
         const float3 position = float3(positions[v * 3], positions[v * 3 + 1], positions[v * 3 + 2]);
         MaskVertex o;
         o.position = mul(globals.view_proj, float4(mul(inst.world, float4(position, 1.0f)), 1.0f));
-        o.flag = e.y >> 31;
+        o.flag = e.y >> 31 | (transparent ? 2u : 0u);
         verts[lane] = o;
     }
     for (uint t = lane; t < triangle_count; t += 64) { tris[t] = meshlet_local_triangle(part, m, t); }
@@ -53,7 +56,7 @@ void ms_outline_mask(uint lane: SV_GroupThreadID, uint3 gid: SV_GroupID, out ver
 [RenderTargetsConfig]
 struct MaskOut
 {
-    [RenderTarget("RG8_UNORM")]
+    [RenderTarget("RGBA8_UNORM")]
     float4 mask : SV_Target0;
 };
 
@@ -62,7 +65,11 @@ struct MaskOut
 MaskOut fs_outline_mask(MaskVertex v)
 {
     MaskOut o;
-    o.mask = v.flag == 0u ? float4(1.0f, 0.0f, 0.0f, 0.0f) : float4(0.0f, 1.0f, 0.0f, 0.0f);
+    const float2 bit = (v.flag & 1u) == 0u ? float2(1.0f, 0.0f) : float2(0.0f, 1.0f);
+    // reverse z: in front of the opaque surface
+    const bool shown =
+        (v.flag & 2u) != 0u && v.position.z >= getTexture(params().depth).Load(int3(int2(v.position.xy), 0)).r;
+    o.mask = float4(bit, shown ? bit : float2(0.0f));
     return o;
 }
 
@@ -90,14 +97,16 @@ struct OutlineOut
 bool slot_bit(uint64_t bits, uint slot)
 { return bits != 0 && ((((uint*)bits)[slot >> 5] >> (slot & 31u)) & 1u) != 0u; }
 
-// bit 0 selected, bit 1 highlight: the visible surface at a pixel
+// bit 0 selected, bit 1 highlight: the visible surface at a pixel, flagged transparent ones in front of it
 uint visible_flags(OutlineParams* p, int2 q)
 {
+    const float2 g = getStorageImage(p.mask)[q].ba;
+    const uint front = (g.x > 0.0f ? 1u : 0u) | (g.y > 0.0f ? 2u : 0u);
     const uint id = getStorageImageUint(p.vis)[q];
-    if (id == TAU_VIS_NONE) { return 0u; }
+    if (id == TAU_VIS_NONE) { return front; }
     const uint slot = ((uint2*)p.clusters)[id >> TAU_MESHLET_TRIANGLE_BITS].x;
-    if (slot >= p.slot_count) { return 0u; }
-    return (slot_bit(p.selected_bits, slot) ? 1u : 0u) | (slot_bit(p.highlight_bits, slot) ? 2u : 0u);
+    if (slot >= p.slot_count) { return front; }
+    return front | (slot_bit(p.selected_bits, slot) ? 1u : 0u) | (slot_bit(p.highlight_bits, slot) ? 2u : 0u);
 }
 
 // every flagged surface at a pixel, hidden ones included

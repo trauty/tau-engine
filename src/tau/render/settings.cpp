@@ -249,7 +249,8 @@ namespace tau::reflection
             .field<&lighting_t::sun>("Sun")
             .field<&lighting_t::local_lights>("Local Lights")
             .field<&lighting_t::brute_force_lights>("Brute Force Lights")
-            .field<&lighting_t::decal_lights>("Decal Lights");
+            .field<&lighting_t::decal_lights>("Decal Lights")
+            .field<&lighting_t::transparency>("Transparency");
 
         using gi_t = renderer::gi_settings_t;
         enumeration<renderer::gi_level_e>(ctx, "GI Level");

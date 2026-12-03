@@ -3,6 +3,7 @@ import tau_cull;
 import tau_gbuffer;
 import tau_decals;
 import tau_lighting;
+import tau_trace;
 
 #include "tau/rhi/shader_shared.h"
 
@@ -54,8 +55,25 @@ void cs_vis_pick()
 {
     const VisPickParams p = getBufferAs<VisPickParams>(pc.object_buffer)[0];
     const uint id = getStorageImageUint(p.vis)[uint2(p.x, p.y)];
-    const uint slot =
-        id == TAU_VIS_NONE ? 0xFFFFFFFFu : getBufferAs<uint2>(p.clusters)[id >> TAU_MESHLET_TRIANGLE_BITS].x;
+    uint slot = id == TAU_VIS_NONE ? 0xFFFFFFFFu : getBufferAs<uint2>(p.clusters)[id >> TAU_MESHLET_TRIANGLE_BITS].x;
+    // a transparent surface in front of the drawn one (or the sky): the camera's ray through the pixel, nearest wins
+    if (p.transparent != 0u)
+    {
+        const float2 ndc = (float2(p.x, p.y) + 0.5f) * globals.inv_render_size * 2.0f - 1.0f;
+        const float depth = getTexture(p.depth).Load(int3(p.x, p.y, 0)).r;
+        const float4 mid = mul(globals.inv_view_proj_rel, float4(ndc, 0.5f, 1.0f));
+        float tmax = 1e30f;
+        if (depth > 0.0f)
+        {
+            const float4 s = mul(globals.inv_view_proj_rel, float4(ndc, depth, 1.0f));
+            tmax = length(s.xyz / s.w);
+        }
+        TraceHit hit;
+        if (trace_closest(globals.camera_pos.xyz, normalize(mid.xyz / mid.w), tmax, TAU_RAY_MASK_TRANSPARENT, hit))
+        {
+            slot = hit.instance;
+        }
+    }
     getStorageImageUint(p.result)[uint2(0, 0)] = slot;
 }
 

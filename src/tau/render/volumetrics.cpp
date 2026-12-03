@@ -385,12 +385,12 @@ namespace tau::renderer::volumetrics
 
     bool is_raw_view(frame::debug_view_e view) { return view == frame::debug_view_e::FOG_TRANSMITTANCE; }
 
-    void apply(graph::graph_t& g, frame::targets_t& t, u32_t view_hash, frame::debug_view_e view)
+    bool apply(graph::graph_t& g, frame::targets_t& t, u32_t view_hash, frame::debug_view_e view)
     {
         using graph::access_e;
         if (!t.fog.grid || !t.fog.integrated.valid() || !t.scene_color.valid() || view_hash != g_frame.view_hash)
         {
-            return;
+            return false;
         }
         ZoneScoped;
         const VkExtent2D extent = graph::extent(g, t.scene_color);
@@ -415,6 +415,7 @@ namespace tau::renderer::volumetrics
         use(g, pass, t);
         graph::use(g, pass, out, access_e::STORAGE_WRITE);
         t.scene_color = out;
+        return true;
     }
 
     stats_t stats() { return g_stats; }

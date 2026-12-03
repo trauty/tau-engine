@@ -15,6 +15,9 @@ public struct Pbr : IMaterialClass
     uint normal_tex = 0xffffffffu;
     [Texture]
     uint emission_tex = 0xffffffffu;
+    // r: transmission
+    [Texture]
+    uint transmission_tex = 0xffffffffu;
     [Sampler]
     uint tex_sampler;
 
@@ -22,6 +25,9 @@ public struct Pbr : IMaterialClass
     float roughness = 0.5f;
     [Range(0.0, 1.0)]
     float metallic = 0.0f;
+    [Range(0.0, 1.0)]
+    [Tooltip("Transparent domain: the share of the light passing through, tinted by the base colour")]
+    float transmission = 0.0f;
     float normal_scale = 1.0f;
 
     [Color]
@@ -48,6 +54,8 @@ public struct Pbr : IMaterialClass
         o.roughness = clamp(mr.g * roughness, 0.02f, 1.0f);
         o.metallic = saturate(mr.b * metallic);
         o.emission = sample_or(tex, emission_tex, tex_sampler, s.uv, 1.0f).rgb * emission * emission_nits;
+        o.transmission =
+            transmission > 0.0f ? sample_or(tex, transmission_tex, tex_sampler, s.uv, 1.0f).r * transmission : 0.0f;
         return o;
     }
 

@@ -66,6 +66,8 @@ namespace tau::renderer
         bool brute_force_lights = false;
         // debug: off leaves emissive decals' emission without its area light
         bool decal_lights = true;
+        // debug: off skips the transparent domain
+        bool transparency = true;
 
         bool operator==(const lighting_settings_t&) const = default;
     };

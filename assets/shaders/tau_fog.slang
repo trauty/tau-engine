@@ -319,6 +319,15 @@ public float4 fog_beyond(FogData* f, float2 uv, float d)
     return float4(J * globals.exposure * (1.0f - T), T);
 }
 
+// the whole fog between the camera and view depth d at screen uv (d <= 0: the sky): the grid, the height fog beyond it
+// behind; (in-scattered radiance x exposure, transmittance), apply as colour x a + rgb
+public float4 fog_at(FogData* f, float2 uv, float d)
+{
+    const float4 near = froxel_fog(f, uv, d);
+    const float4 beyond = fog_beyond(f, uv, d);
+    return float4(near.rgb + near.a * beyond.rgb, near.a * beyond.a);
+}
+
 // the GI as radiance SH x exposure at a world point inside the grid, per channel (L0, L1 xyz)
 public bool froxel_gi_sh(FogData* f, float3 pos, out float4 r, out float4 g, out float4 b)
 {

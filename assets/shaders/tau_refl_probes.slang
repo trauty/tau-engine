@@ -6,12 +6,10 @@
 module tau_refl_probes;
 
 import tau_globals;
+import tau_sh;
 import tau_world_grid;
 
 #include "tau/rhi/shader_shared.h"
-
-static const float SH_Y0 = 0.282094792f;
-static const float SH_Y1 = 0.488602512f;
 
 float3 probe_box_local(ReflProbe p, float3 pos)
 {
@@ -41,9 +39,6 @@ float3 refl_probe_dir(ReflProbe p, float3 pos, float3 dir)
     const float t = max(min(t3.x, min(t3.y, t3.z)), 0.0f);
     return pos + dir * t - p.capture_pos;
 }
-
-float sh_irradiance_over_pi(float4 c, float3 n)
-{ return max(0.0f, SH_Y0 * c.x + (2.0f / 3.0f) * SH_Y1 * dot(c.yzw, n)); }
 
 // E / pi of the capture towards n (raw)
 float3 refl_probe_irradiance(ReflProbe p, float3 n)

@@ -861,7 +861,8 @@ namespace tau::gpu
         DecalRefs decals;
     };
 
-    // vis_view.slang's cs_vis_pick: the instance slot under a pixel, ~0 for none
+    // vis_view.slang's cs_vis_pick: the instance slot under a pixel, ~0 for none; the nearest transparent instance in
+    // front of the drawn surface wins
     struct VisPickParams
     {
         uint64_t clusters;
@@ -869,6 +870,8 @@ namespace tau::gpu
         uint result; // storage id, R32_UINT 1x1
         uint x;
         uint y;
+        uint depth;       // sampled id
+        uint transparent; // 1: a ray for the transparent instances (a scene with some and a TLAS)
     };
 
     // direct_light.slang's cs_direct_light; storage ids
@@ -894,6 +897,14 @@ namespace tau::gpu
         ScreenAmbientRefs ambient;
         // the traced reflections (reflections.h): RGBA16F radiance pre-exposed | frame count; 0: none
         uint refl;
+    };
+
+    // transparent.slang's parameters (transparency.h); pc.custom_data: the drawn instance slot
+    struct TransparentParams
+    {
+        LightRefs lights;
+        uint fog; // 1: the fog was applied over the image this frame, surfaces take it at their own depth
+        uint _pad;
     };
 
     // vis_view.slang's cs_gbuffer_view; storage ids
@@ -936,7 +947,8 @@ namespace tau::gpu
         float hidden_alpha;
         float2 scale; // output pixel -> render pixel
         float2 render_size;
-        uint2 _pad;
+        uint depth; // sampled id: a transparent instance's pixels in front of it count as visible
+        uint _pad;
     };
 
     // one sun cascade as fitted (sun_shadows.slang cs_sun_fit)
@@ -1101,10 +1113,11 @@ namespace tau::gpu
     X(VisParams, 32)                                                                                                   \
     X(VisViewParams, 24)                                                                                               \
     X(VisResolveParams, 96)                                                                                            \
-    X(VisPickParams, 24)                                                                                               \
+    X(VisPickParams, 32)                                                                                               \
     X(GbufferViewParams, 152)                                                                                          \
     X(ScreenAmbientRefs, 32)                                                                                           \
     X(DirectLightParams, 160)                                                                                          \
+    X(TransparentParams, 64)                                                                                           \
     X(OutlineParams, 112)                                                                                              \
     X(SunCascade, 112)                                                                                                 \
     X(SunCascades, 496)                                                                                                \

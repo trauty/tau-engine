@@ -673,6 +673,8 @@ namespace tau::cooker::model
                   {"emission_nits", m.emissive_strength * emission_scale}}},
             };
 
+            if (m.transmission > 0.0f) { out["properties"]["transmission"] = m.transmission; }
+
             nlohmann::json textures = nlohmann::json::object();
             nlohmann::json guids = nlohmann::json::object();
             const auto bind = [&](const char* slot, const texture_ref_t& ref)
@@ -686,6 +688,7 @@ namespace tau::cooker::model
             bind("metal_rough_tex", m.metallic_roughness_tex);
             bind("normal_tex", m.normal_tex);
             bind("emission_tex", m.emissive_tex);
+            bind("transmission_tex", m.transmission_tex);
             if (!textures.empty()) { out["textures"] = std::move(textures); }
             if (!guids.empty()) { out["texture_guids"] = std::move(guids); }
 

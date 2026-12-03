@@ -19,6 +19,10 @@ public void sh_luma_project(float3 dir, float3 radiance, float w, out float4 a, 
     b = y.zw;
 }
 
+// one channel's radiance SH (L0, L1 xyz) as E(n) / pi (what albedo multiplies)
+public float sh_irradiance_over_pi(float4 c, float3 n)
+{ return max(0.0f, SH_Y0 * c.x + (2.0f / 3.0f) * SH_Y1 * dot(c.yzw, n)); }
+
 // the luma pair's E(n) / pi (what albedo multiplies): each channel's L1 is the luminance's x its share of L0, one
 // colour for the directional part
 public float3 sh_luma_irradiance_over_pi(float4 a, float2 b, float3 n)

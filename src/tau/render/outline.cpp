@@ -3,6 +3,7 @@
 #include "tau/hash.h"
 #include "tau/render/frame.h"
 #include "tau/render/geometry.h"
+#include "tau/render/materials.h"
 #include "tau/render/scene.h"
 #include "tau/render/table.h"
 #include "tau/rhi/context.h"
@@ -47,6 +48,7 @@ namespace tau::renderer::outline
             graph::buffer_h clusters;
             graph::image_h vis;
             graph::image_h mask;
+            graph::image_h depth;
             u32_t groups_y = 1;
             u32_t view_hash = 0;
         };
@@ -57,6 +59,7 @@ namespace tau::renderer::outline
             out.clusters = graph::address(g, p.clusters);
             out.vis = graph::storage_id(g, p.vis);
             out.mask = graph::storage_id(g, p.mask);
+            out.depth = graph::sampled_id(g, p.depth);
             return out;
         }
 
@@ -92,7 +95,8 @@ namespace tau::renderer::outline
         void build(graph::graph_t& g, const frame::targets_t& t, ecs::registry_t&)
         {
             render_scene_t* scene = g_scene;
-            if (!scene || g_entries.empty() || !t.vis.valid() || !t.vis_clusters.valid() || !t.final_output.valid())
+            if (!scene || g_entries.empty() || !t.vis.valid() || !t.vis_clusters.valid() || !t.final_output.valid() ||
+                !t.scene_depth.valid())
             {
                 clear_frame();
                 return;
@@ -106,6 +110,7 @@ namespace tau::renderer::outline
             p.view_hash = t.primary_view_hash;
             p.clusters = t.vis_clusters;
             p.vis = t.vis;
+            p.depth = t.scene_depth;
             p.params.entries = upload_frame_data(g_entries.data(), g_entries.size() * sizeof(u32_t));
             p.params.selected_bits =
                 g_any_selected ? upload_frame_data(g_selected_bits.data(), g_selected_bits.size() * sizeof(u32_t)) : 0;
@@ -123,12 +128,14 @@ namespace tau::renderer::outline
             p.params.render_size = vec2(static_cast<f32>(render.width), static_cast<f32>(render.height));
             p.groups_y = (entries + p.params.groups_x - 1) / p.params.groups_x;
             p.mask = graph::create_image(
-                g, "OutlineMask", {.format = VK_FORMAT_R8G8_UNORM, .width = render.width, .height = render.height});
+                g, "OutlineMask", {.format = VK_FORMAT_R8G8B8A8_UNORM, .width = render.width, .height = render.height});
 
             graph::pass_h pass = graph::add_pass(g, "OutlineMask", &record_mask, p);
             graph::use(g, pass, p.mask, graph::access_e::COLOR_WRITE, graph::load_e::CLEAR);
             graph::use(g, pass, scene::instances(*scene), graph::access_e::STORAGE_READ, MESH_STAGES);
             graph::use(g, pass, geometry::parts(g), graph::access_e::STORAGE_READ, MESH_STAGES);
+            graph::use(g, pass, materials::rows(g), graph::access_e::STORAGE_READ, MESH_STAGES);
+            graph::use(g, pass, t.scene_depth, graph::access_e::SAMPLED);
 
             pass = graph::add_pass(g, "Outline", &record_composite, p);
             graph::use(g, pass, t.final_output, graph::access_e::COLOR_READ_WRITE);

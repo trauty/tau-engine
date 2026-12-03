@@ -6,6 +6,7 @@
 #include "tau/render/history.h"
 #include "tau/render/light_grid.h"
 #include "tau/render/scene.h"
+#include "tau/render/settings.h"
 #include "tau/rhi/frame_upload.h"
 #include "tau/rhi/gpu_structs.h"
 #include "tau/rhi/pipelines.h"
@@ -67,6 +68,9 @@ namespace tau::renderer::visbuffer
             graph::image_h result;
             u32_t x = 0;
             u32_t y = 0;
+            graph::image_h depth;
+            // the transparent instances drawn: a ray for them
+            bool transparent = false;
         };
 
         struct gbuffer_view_pass_t
@@ -215,6 +219,8 @@ namespace tau::renderer::visbuffer
                 .result = graph::storage_id(g, k.result),
                 .x = k.x,
                 .y = k.y,
+                .depth = graph::sampled_id(g, k.depth),
+                .transparent = k.transparent ? 1u : 0u,
             };
             if (!pipelines::bind(rc.cmd, g_pick, frame::first_view_globals_offset())) { return; }
             pipelines::push(rc.cmd, {upload_frame_data(&p, sizeof(p)), 0, 0, 0});
@@ -512,14 +518,15 @@ namespace tau::renderer::visbuffer
 
     graph::image_h pick(graph::graph_t& g, const frame::targets_t& t, u32_t x, u32_t y)
     {
-        if (!t.vis.valid() || !t.vis_clusters.valid()) { return {}; }
+        if (!t.vis.valid() || !t.vis_clusters.valid() || !t.scene_depth.valid()) { return {}; }
         const VkExtent2D extent = graph::extent(g, t.vis);
         if (x >= extent.width || y >= extent.height) { return {}; }
-        pick_pass_t data = {t.vis_clusters, t.vis, {}, x, y};
+        pick_pass_t data = {t.vis_clusters, t.vis, {}, x, y, t.scene_depth, settings::get().lighting.transparency};
         data.result = graph::create_image(g, "VisPick", {.format = VK_FORMAT_R32_UINT, .width = 1, .height = 1});
         const graph::pass_h pass = graph::add_pass(g, "VisPick", &record_pick, data);
         graph::use(g, pass, t.vis, graph::access_e::STORAGE_READ);
         graph::use(g, pass, t.vis_clusters, graph::access_e::STORAGE_READ);
+        graph::use(g, pass, t.scene_depth, graph::access_e::SAMPLED);
         graph::use(g, pass, data.result, graph::access_e::STORAGE_WRITE);
         return data.result;
     }

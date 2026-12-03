@@ -33,8 +33,8 @@ namespace tau::renderer::volumetrics
     bool is_view(frame::debug_view_e view);
     bool is_raw_view(frame::debug_view_e view);
     // after the lighting: the fog over t.scene_color into a target of its own that the later passes read as
-    // t.scene_color (or its views); nothing without the grid
-    void apply(graph::graph_t& g, frame::targets_t& t, u32_t view_hash, frame::debug_view_e view);
+    // t.scene_color (or its views); nothing without the grid (false)
+    bool apply(graph::graph_t& g, frame::targets_t& t, u32_t view_hash, frame::debug_view_e view);
 
     struct stats_t
     {

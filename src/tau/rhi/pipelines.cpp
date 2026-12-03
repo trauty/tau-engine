@@ -137,17 +137,19 @@ namespace tau::renderer::pipelines
             case blend_mode_e::TRANSPARENT_ALPHA: return alpha ? VK_BLEND_FACTOR_ONE : VK_BLEND_FACTOR_SRC_ALPHA;
             case blend_mode_e::TRANSPARENT_ADD: return VK_BLEND_FACTOR_ONE;
             case blend_mode_e::TRANSPARENT_MULT: return alpha ? VK_BLEND_FACTOR_DST_ALPHA : VK_BLEND_FACTOR_DST_COLOR;
+            case blend_mode_e::TRANSPARENT_DUAL: return alpha ? VK_BLEND_FACTOR_ZERO : VK_BLEND_FACTOR_ONE;
             case blend_mode_e::SOLID: break;
             }
             return VK_BLEND_FACTOR_ONE;
         }
 
-        VkBlendFactor dst_factor(blend_mode_e blend)
+        VkBlendFactor dst_factor(blend_mode_e blend, bool alpha)
         {
             switch (blend)
             {
             case blend_mode_e::TRANSPARENT_ALPHA: return VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
             case blend_mode_e::TRANSPARENT_ADD: return VK_BLEND_FACTOR_ONE;
+            case blend_mode_e::TRANSPARENT_DUAL: return alpha ? VK_BLEND_FACTOR_ONE : VK_BLEND_FACTOR_SRC1_COLOR;
             case blend_mode_e::TRANSPARENT_MULT:
             case blend_mode_e::SOLID: break;
             }
@@ -242,10 +244,10 @@ namespace tau::renderer::pipelines
                 const VkPipelineColorBlendAttachmentState attachment = {
                     .blendEnable = blending ? VK_TRUE : VK_FALSE,
                     .srcColorBlendFactor = src_factor(d.blend, false),
-                    .dstColorBlendFactor = dst_factor(d.blend),
+                    .dstColorBlendFactor = dst_factor(d.blend, false),
                     .colorBlendOp = VK_BLEND_OP_ADD,
                     .srcAlphaBlendFactor = src_factor(d.blend, true),
-                    .dstAlphaBlendFactor = dst_factor(d.blend),
+                    .dstAlphaBlendFactor = dst_factor(d.blend, true),
                     .alphaBlendOp = VK_BLEND_OP_ADD,
                     .colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT |
                                       VK_COLOR_COMPONENT_A_BIT,

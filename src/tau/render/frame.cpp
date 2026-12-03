@@ -40,6 +40,7 @@
 #include "tau/render/sun_shadow_filter.h"
 #include "tau/render/sun_shadows.h"
 #include "tau/render/table.h"
+#include "tau/render/transparency.h"
 #include "tau/render/visbuffer.h"
 #include "tau/render/volumetrics.h"
 #include "tau/rhi/bindless.h"
@@ -424,6 +425,7 @@ namespace tau::renderer::frame
         reflections::init();
         reflection_probes::init();
         volumetrics::init();
+        transparency::init();
         gi_occlusion::init();
         exposure::init();
         sky::init();
@@ -459,6 +461,7 @@ namespace tau::renderer::frame
         reflections::shutdown();
         reflection_probes::shutdown();
         volumetrics::shutdown();
+        transparency::shutdown();
         exposure::shutdown();
         sky::shutdown();
         profile_blend::shutdown();
@@ -693,8 +696,12 @@ namespace tau::renderer::frame
             const bool sky_only = shaded && !traced && !drawn && rs != nullptr;
             if (sky_only) { sky::background(g, t); }
             else if (shaded && !lit) { clear_color(g, t); }
-            // the lit image stays the next frame's screen reuse source
-            if ((lit || sky_only) && !traced) { volumetrics::apply(g, t, in.post_view_hash, debug_view); }
+            // the lit image stays the next frame's screen reuse source: fog and transparency draw into other targets
+            const bool fogged = (lit || sky_only) && !traced && volumetrics::apply(g, t, in.post_view_hash, debug_view);
+            if ((lit || sky_only) && !traced && (debug_view == debug_view_e::OFF || luminance_view) && primary)
+            {
+                transparency::build(g, t, world.render_scene, *primary, fogged);
+            }
             // where the producers (captures) see it, like the lit HDR
             gi::view(g, t, in.post_view_hash, debug_view);
             gi_screen::view(g, t, in.post_view_hash, debug_view);

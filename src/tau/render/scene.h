@@ -214,6 +214,10 @@ namespace tau::renderer
         // slots carrying TAU_INSTANCE_MOVING, and per slot the frames it has left
         std::vector<u32_t> moving;
         std::vector<u8_t> moving_left;
+        // the slots drawn by transparency.h (transparent material, shown, a part with meshlets), any order; per slot
+        // whether it is listed
+        std::vector<u32_t> transparent;
+        std::vector<u8_t> transparent_at;
         // level-0 meshlets (the most of any level) of the instances in each cull bucket, and their batches
         u32_t cull_meshlets[TAU_CULL_BUCKETS] = {};
         u64_t cull_batches = 0;

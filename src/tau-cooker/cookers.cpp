@@ -163,10 +163,11 @@ namespace tau::cooker
         // meshes, skeletons, clips, materials, the prefab and embedded textures
         std::string model_identity()
         {
-            return "model" + std::to_string(TAU_MODEL_VERSION) + ".mesh" + std::to_string(TAU_MESH_VERSION) + ".skel" +
-                   std::to_string(TAU_SKELETON_VERSION) + ".clip" + std::to_string(TAU_CLIP_VERSION) + ".mat" +
-                   std::to_string(TAU_MATERIAL_VERSION) + ".scene" + std::to_string(TAU_SCENE_VERSION) + ".meshopt-" +
-                   std::to_string(MESHOPTIMIZER_VERSION) + "." + texture_identity();
+            return "model" + std::to_string(TAU_MODEL_VERSION) + "." + std::to_string(model::COOK_VERSION) + ".mesh" +
+                   std::to_string(TAU_MESH_VERSION) + ".skel" + std::to_string(TAU_SKELETON_VERSION) + ".clip" +
+                   std::to_string(TAU_CLIP_VERSION) + ".mat" + std::to_string(TAU_MATERIAL_VERSION) + ".scene" +
+                   std::to_string(TAU_SCENE_VERSION) + ".meshopt-" + std::to_string(MESHOPTIMIZER_VERSION) + "." +
+                   texture_identity();
         }
 
         std::string material_identity() { return "material" + std::to_string(TAU_MATERIAL_VERSION); }

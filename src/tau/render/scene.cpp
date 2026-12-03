@@ -565,6 +565,8 @@ namespace tau::renderer::scene
             s.gi_keys.clear();
             s.gi_reloaded.clear();
             s.move_anchors.clear();
+            s.transparent.clear();
+            s.transparent_at.clear();
             s.links.clear();
             s.by_part.clear();
             s.by_material.clear();
@@ -1038,7 +1040,7 @@ namespace tau::renderer::scene
             if (part.meshlets == 0) { return out; }
             const gpu::MaterialRow row = materials::row_locked(inst.material);
             const u32_t domain = row.flags & TAU_MATERIAL_DOMAIN_MASK;
-            // transparent: Part 10, decals: P5.6
+            // transparent: transparency.h draws them, decals: decals.h
             if (domain == TAU_MATERIAL_DOMAIN_TRANSPARENT || domain == TAU_MATERIAL_DOMAIN_DECAL) { return out; }
 
             const vec4* m = inst.world.rows;
@@ -1072,6 +1074,29 @@ namespace tau::renderer::scene
             const bool masked = domain == TAU_MATERIAL_DOMAIN_MASKED && row.material_class < TAU_MATERIAL_CLASS_MAX;
             out.bucket = mode * TAU_CULL_KINDS + (masked ? 1u + row.material_class : 0u);
             return out;
+        }
+
+        // drawn by transparency.h; with the BLAS and material locks held
+        bool transparent_row(const gpu::Instance& inst)
+        {
+            if ((inst.flags & (TAU_INSTANCE_REMOVED | TAU_INSTANCE_HIDDEN)) != 0) { return false; }
+            if ((materials::flags_locked(inst.material) & TAU_MATERIAL_DOMAIN_MASK) != TAU_MATERIAL_DOMAIN_TRANSPARENT)
+            {
+                return false;
+            }
+            return geometry::part_cull_locked(inst.part).level0_meshlets > 0;
+        }
+
+        void list_transparent(render_scene_t& s, u32_t slot, bool listed)
+        {
+            if (s.transparent_at.size() <= slot) { s.transparent_at.resize(slot + 1, 0); }
+            if ((s.transparent_at[slot] != 0) == listed) { return; }
+            s.transparent_at[slot] = listed ? 1 : 0;
+            if (listed) { s.transparent.push_back(slot); }
+            else
+            {
+                s.transparent.erase(std::find(s.transparent.begin(), s.transparent.end(), slot));
+            }
         }
 
         void count_cull(render_scene_t& s, const gpu::CullRecord& r, i64 sign)
@@ -1112,6 +1137,7 @@ namespace tau::renderer::scene
                 auto* const cull_at = static_cast<gpu::CullRecord*>(table::row(t, 2, slot));
                 const gpu::CullRecord cull = cull_record(inst);
                 const gpu::CullRecord old_cull = *cull_at;
+                list_transparent(s, slot, transparent_row(inst));
                 const bool cull_changed = std::memcmp(cull_at, &cull, sizeof(cull)) != 0;
                 const bool box_changed = cull_changed && (std::memcmp(&cull_at->aabb_min, &cull.aabb_min, 12) != 0 ||
                                                           std::memcmp(&cull_at->aabb_max, &cull.aabb_max, 12) != 0);

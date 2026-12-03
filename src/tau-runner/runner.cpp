@@ -25,6 +25,7 @@
 #include "tau/render/ray_view.h"
 #include "tau/render/reflection_probes.h"
 #include "tau/render/scene.h"
+#include "tau/render/transparency.h"
 #include "tau/render/volumetrics.h"
 #include "tau/rhi/context.h"
 #include "tau/rhi/device.h"
@@ -609,6 +610,13 @@ namespace tau::runner
                 std::printf("fog: %u volumes, grid %ux%ux%u to %.1f m, history %u frames, %.1f MB\n", vs.volumes,
                             vs.dims[0], vs.dims[1], vs.dims[2], vs.far, vs.history_frames,
                             static_cast<f64>(vs.bytes) / (1024.0 * 1024.0));
+            }
+
+            const renderer::transparency::stats_t ts = renderer::transparency::stats();
+            if (ts.listed > 0)
+            {
+                std::printf("transparent: %u instances, %u drawn (%u draws)%s\n", ts.listed, ts.drawn, ts.draws,
+                            ts.copied ? ", lit image copied" : "");
             }
 
             const renderer::path_trace::stats_t pt = renderer::path_trace::stats();
