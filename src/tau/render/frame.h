@@ -260,6 +260,20 @@ namespace tau::renderer::frame
             graph::buffer_h grid;
             u32_t count = 0;
         } refl_probes;
+        // the volumetric fog around the main view (volumetrics.h); grid false: no froxels this frame (the medium may
+        // still dim the sun and the GI's rays)
+        struct fog_t
+        {
+            // RGBA16F 3D: (in-scatter x exposure, transmittance) to each slice's far boundary
+            graph::image_h integrated;
+            // the lit froxels (in-scatter x exposure, extinction): this frame's history
+            graph::image_h lit;
+            // FROXEL_GI_DIV coarser: the GI's radiance SH per channel, the source function (persistent: the GI's
+            // world passes read last frame's before the froxels write it)
+            graph::image_h gi_sh[3];
+            graph::image_h source;
+            bool grid = false;
+        } fog;
         // invalid when headless
         graph::image_h swapchain;
         bool final_is_swapchain = false;

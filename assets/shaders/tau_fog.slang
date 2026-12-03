@@ -1,0 +1,345 @@
+// volumetric fog (volumetrics.h): the medium (the environment's height fog and the fog volumes; coefficients per metre,
+// emission as radiance per metre, raw) and the froxel grid's lookups. froxels.slang lights and integrates the grid,
+// fog_apply.slang puts it over the lit image; the sun reaching a surface dims through the medium (fog_sun_transmittance)
+// and the GI's rays through it are attenuated and take its light (froxel_ray)
+module tau_fog;
+
+import tau_globals;
+import tau_sampling;
+import tau_sh;
+import tau_sky;
+
+#include "tau/rhi/shader_shared.h"
+
+static const float PI = 3.14159265358979f;
+
+// null: no fog this frame
+public FogData* fog_data() { return (FogData*)globals.fog; }
+
+public FogVolume fog_volume(FogData* f, uint i) { return ((FogVolume*)f.volumes)[i]; }
+
+public struct FogMedium
+{
+    public float sigma_t;    // extinction
+    public float3 sigma_s;   // scattering (extinction x albedo, summed over the media)
+    public float3 emission;  // radiance per metre
+    public float g;          // extinction-weighted Henyey-Greenstein anisotropy
+};
+
+public float3 fog_local(FogVolume v, float3 p)
+{
+    return float3(dot(v.world_to_local[0].xyz, p) + v.world_to_local[0].w,
+                  dot(v.world_to_local[1].xyz, p) + v.world_to_local[1].w,
+                  dot(v.world_to_local[2].xyz, p) + v.world_to_local[2].w);
+}
+
+// value noise in [0, 1]: trilinear over a hashed lattice, smoothstep weights
+float lattice(int3 c)
+{ return float(pcg_hash(uint(c.x) * 73856093u ^ uint(c.y) * 19349663u ^ uint(c.z) * 83492791u) & 0xFFFFu) / 65535.0f; }
+
+public float fog_noise(float3 p)
+{
+    const int3 c = int3(floor(p));
+    float3 t = p - float3(c);
+    t = t * t * (3.0f - 2.0f * t);
+    const float x00 = lerp(lattice(c), lattice(c + int3(1, 0, 0)), t.x);
+    const float x10 = lerp(lattice(c + int3(0, 1, 0)), lattice(c + int3(1, 1, 0)), t.x);
+    const float x01 = lerp(lattice(c + int3(0, 0, 1)), lattice(c + int3(1, 0, 1)), t.x);
+    const float x11 = lerp(lattice(c + int3(0, 1, 1)), lattice(c + int3(1, 1, 1)), t.x);
+    return lerp(lerp(x00, x10, t.y), lerp(x01, x11, t.y), t.z);
+}
+
+// a volume's extinction at p (0 outside)
+public float fog_volume_density(FogVolume v, float3 p)
+{
+    const float3 q = fog_local(v, p);
+    const float d = v.shape == TAU_FOG_SHAPE_ELLIPSOID ? length(q) : max(abs(q.x), max(abs(q.y), abs(q.z)));
+    if (d >= 1.0f) { return 0.0f; }
+    float s = v.density * (v.edge > 0.0f ? saturate((1.0f - d) / v.edge) : 1.0f);
+    if (v.noise_freq > 0.0f) { s *= 1.0f - v.noise_amount + v.noise_amount * fog_noise(p * v.noise_freq); }
+    return s;
+}
+
+// constant below the base
+public float fog_height_density(FogData* f, float h)
+{ return f.density * exp(-f.falloff * max(h - f.base_height, 0.0f)); }
+
+public FogMedium fog_medium(FogData* f, float3 p)
+{
+    FogMedium m;
+    const float sg = fog_height_density(f, p.y);
+    m.sigma_t = sg;
+    m.sigma_s = sg * f.albedo;
+    m.emission = sg > 0.0f && f.density > 0.0f ? f.emission * (sg / f.density) : 0.0f;
+    float gs = sg * f.anisotropy;
+    for (uint i = 0; i < f.volume_count; ++i)
+    {
+        const FogVolume v = fog_volume(f, i);
+        if (any(p < v.aabb_lo) || any(p > v.aabb_hi)) { continue; }
+        const float s = fog_volume_density(v, p);
+        if (s <= 0.0f) { continue; }
+        m.sigma_t += s;
+        m.sigma_s += s * v.albedo;
+        m.emission += v.emission * (v.density > 0.0f ? s / v.density : 0.0f);
+        gs += s * v.anisotropy;
+    }
+    m.g = m.sigma_t > 0.0f ? gs / m.sigma_t : 0.0f;
+    return m;
+}
+
+// Henyey-Greenstein: scattering from propagation direction wi into wo, cos_t = dot(wi, wo)
+public float hg_phase(float cos_t, float g)
+{
+    const float d = 1.0f + g * g - 2.0f * g * cos_t;
+    return (1.0f - g * g) / (4.0f * PI * d * sqrt(max(d, 1e-8f)));
+}
+
+// the height fog's optical depth from p towards the sky along d, analytic; infinite for rays that do not climb
+public float fog_height_optical_depth(FogData* f, float3 p, float3 d)
+{
+    if (f.density <= 0.0f) { return 0.0f; }
+    if (d.y <= 1e-4f || f.falloff <= 1e-6f) { return 1e30f; }
+    // the constant layer under the base
+    const float below = max(f.base_height - p.y, 0.0f) * f.density;
+    const float h = max(p.y, f.base_height);
+    return (below + f.density * exp(-f.falloff * (h - f.base_height)) / f.falloff) / d.y;
+}
+
+// one volume's optical depth along o + t d, t in [t0, t1]: the chord through its shape in its local frame, the density
+// at TAU_FOG_CHORD_STEPS midpoints (edge fade and noise count); deterministic
+public float fog_volume_optical_depth(FogVolume v, float3 o, float3 d, float t0, float t1)
+{
+    // world bounds first: most volumes miss
+    const float3 inv = 1.0f / select(abs(d) < 1e-8f, float3(1e-8f), d);
+    const float3 ta = (v.aabb_lo - o) * inv;
+    const float3 tb = (v.aabb_hi - o) * inv;
+    const float3 lo = min(ta, tb);
+    const float3 hi = max(ta, tb);
+    if (max(max(lo.x, lo.y), max(lo.z, t0)) > min(min(hi.x, hi.y), min(hi.z, t1))) { return 0.0f; }
+    const float3 ol = fog_local(v, o);
+    const float3 dl = float3(dot(v.world_to_local[0].xyz, d), dot(v.world_to_local[1].xyz, d),
+                             dot(v.world_to_local[2].xyz, d));
+    float en, ex;
+    if (v.shape == TAU_FOG_SHAPE_ELLIPSOID)
+    {
+        const float a = dot(dl, dl);
+        const float b = dot(ol, dl);
+        const float c = dot(ol, ol) - 1.0f;
+        const float disc = b * b - a * c;
+        if (a < 1e-12f || disc <= 0.0f) { return 0.0f; }
+        en = (-b - sqrt(disc)) / a;
+        ex = (-b + sqrt(disc)) / a;
+    }
+    else
+    {
+        const float3 il = 1.0f / select(abs(dl) < 1e-12f, float3(1e-12f), dl);
+        const float3 la = (-1.0f - ol) * il;
+        const float3 lb = (1.0f - ol) * il;
+        const float3 l0 = min(la, lb);
+        const float3 l1 = max(la, lb);
+        en = max(l0.x, max(l0.y, l0.z));
+        ex = min(l1.x, min(l1.y, l1.z));
+    }
+    en = max(en, t0);
+    ex = min(ex, t1);
+    if (ex <= en) { return 0.0f; }
+    const float dt = (ex - en) / float(TAU_FOG_CHORD_STEPS);
+    float tau = 0.0f;
+    for (uint k = 0; k < TAU_FOG_CHORD_STEPS; ++k) { tau += fog_volume_density(v, o + d * (en + (float(k) + 0.5f) * dt)); }
+    return tau * dt;
+}
+
+// the sunlight reaching p through the medium (surfaces, the GI's hits, the froxels): the height fog analytically, the
+// volumes by their chords towards the sun; geometry is the shadow's job. 1 without fog
+public float fog_sun_transmittance(float3 p)
+{
+    FogData* f = fog_data();
+    if (f == nullptr) { return 1.0f; }
+    const float3 l = globals.sun_dir.xyz;
+    float tau = f.density > 0.0f ? fog_height_optical_depth(f, p, l) : 0.0f;
+    for (uint i = 0; i < f.volume_count; ++i) { tau += fog_volume_optical_depth(fog_volume(f, i), p, l, 0.0f, TAU_FOG_FAR); }
+    return tau > 0.0f ? exp(-tau) : 1.0f;
+}
+
+// the segment lies at or above the base throughout
+float height_segment(FogData* f, float y0, float dy, float t)
+{
+    const float k = f.falloff;
+    const float r0 = fog_height_density(f, y0);
+    if (abs(k * dy * t) < 1e-4f) { return r0 * t; }
+    return r0 * (1.0f - exp(-k * dy * t)) / (k * dy);
+}
+
+// the height fog's optical depth along o + s d, s in [0, t], analytic
+public float fog_height_segment_depth(FogData* f, float3 o, float3 d, float t)
+{
+    if (f.density <= 0.0f) { return 0.0f; }
+    const float b = f.base_height;
+    const float y0 = o.y;
+    const float y1 = o.y + d.y * t;
+    if (y0 >= b && y1 >= b) { return height_segment(f, y0, d.y, t); }
+    if (y0 <= b && y1 <= b) { return f.density * t; }
+    // where it crosses the base
+    const float sc = (b - y0) / d.y;
+    return y0 < b ? f.density * sc + height_segment(f, b, d.y, t - sc)
+                  : height_segment(f, y0, d.y, sc) + f.density * (t - sc);
+}
+
+// the medium's optical depth along o + s d, s in [0, t]: the height fog analytically, each volume by its chord
+public float fog_optical_depth(FogData* f, float3 o, float3 d, float t)
+{
+    float tau = fog_height_segment_depth(f, o, d, t);
+    for (uint i = 0; i < f.volume_count; ++i) { tau += fog_volume_optical_depth(fog_volume(f, i), o, d, 0.0f, t); }
+    return tau;
+}
+
+// the grid: view depth of slice boundary s (0 .. dims.z), exponential from near to far
+public float froxel_depth(FogData* f, float s) { return f.near * pow(f.far / f.near, s / float(f.dims.z)); }
+
+// the continuous slice boundary at view depth d (0 at and before near, dims.z at and beyond far)
+public float froxel_slice(FogData* f, float d)
+{
+    if (d <= f.near) { return 0.0f; }
+    return min(log(d / f.near) / log(f.far / f.near), 1.0f) * float(f.dims.z);
+}
+
+// a point on the view's near plane through screen uv, relative to the camera, and its view depth
+float3 near_point(float2 uv, out float w)
+{
+    // reverse Z: 1 = the near plane
+    const float4 p = mul(globals.inv_view_proj_rel, float4(uv * 2.0f - 1.0f, 1.0f, 1.0f));
+    const float3 rel = p.xyz / p.w;
+    w = mul(globals.view_proj, float4(globals.camera_pos.xyz + rel, 1.0f)).w;
+    return rel;
+}
+
+// the world point at screen uv and view depth d
+public float3 froxel_world(float2 uv, float d)
+{
+    float w;
+    const float3 rel = near_point(uv, w);
+    return globals.camera_pos.xyz + rel * (d / w);
+}
+
+// ray length per metre of view depth at uv
+public float froxel_ray_scale(float2 uv)
+{
+    float w;
+    const float3 rel = near_point(uv, w);
+    return length(rel) / w;
+}
+
+// the grid's texel coordinate of a world point (FROXEL_GI_DIV coarser grids clamp alike), false outside the grid
+bool froxel_coord(FogData* f, float3 q, out float3 c)
+{
+    c = 0.0f;
+    const float4 clip = mul(globals.view_proj, float4(q, 1.0f));
+    if (clip.w <= 1e-4f) { return false; }
+    c = float3(clip.xy / clip.w * 0.5f + 0.5f, froxel_slice(f, clip.w) / float(f.dims.z));
+    return all(c >= 0.0f) && all(c <= 1.0f);
+}
+
+uint3 froxel_gi_dims(FogData* f) { return (f.dims + TAU_FROXEL_GI_DIV - 1u) / TAU_FROXEL_GI_DIV; }
+
+// (in-scattered radiance x exposure, transmittance) between the camera and view depth d at screen uv, d <= 0: the sky
+// (the grid's far end); apply as colour x a + rgb. (0, 0, 0, 1) without the grid
+public float4 froxel_fog(FogData* f, float2 uv, float d)
+{
+    if (f == nullptr) { return float4(0.0f, 0.0f, 0.0f, 1.0f); }
+    if ((f.flags & TAU_FOG_GRID) == 0u) { return float4(0.0f, 0.0f, 0.0f, 1.0f); }
+    const float s = d <= 0.0f ? float(f.dims.z) : froxel_slice(f, d);
+    const float3 dim = float3(f.dims);
+    // texel k holds the integral up to boundary k + 1; clamped half a texel in
+    const float3 c = clamp(float3(uv, (s - 0.5f) / dim.z), 0.5f / dim, 1.0f - 0.5f / dim);
+    const float4 v = getTexture3D(f.integrated).SampleLevel(getSampler(SAMPLER_LINEAR_CLAMP), c, 0.0f);
+    // before boundary 1: towards nothing at the camera
+    return s < 1.0f ? lerp(float4(0.0f, 0.0f, 0.0f, 1.0f), v, s) : v;
+}
+
+// the height fog behind the grid's far end along the pixel's ray, to view depth d (d <= 0: the sky): (in-scattered
+// radiance x exposure, transmittance) from the far end on, lit by the unshadowed sun through the medium and the sky's
+// mean radiance; (0, 0, 0, 1) where nothing lies beyond
+public float4 fog_beyond(FogData* f, float2 uv, float d)
+{
+    if (f == nullptr) { return float4(0.0f, 0.0f, 0.0f, 1.0f); }
+    if ((f.flags & TAU_FOG_BEYOND) == 0u || f.density <= 0.0f) { return float4(0.0f, 0.0f, 0.0f, 1.0f); }
+    if (d > 0.0f && d <= f.far) { return float4(0.0f, 0.0f, 0.0f, 1.0f); }
+    const float3 o = froxel_world(uv, f.far);
+    const float3 dir = normalize(o - globals.camera_pos.xyz);
+    const float t = d > 0.0f ? (d - f.far) * froxel_ray_scale(uv) : TAU_FOG_FAR;
+    const float T = exp(-fog_height_segment_depth(f, o, dir, t));
+    if (T >= 1.0f) { return float4(0.0f, 0.0f, 0.0f, 1.0f); }
+    // the medium's light where the fog along the segment is (weighted to its start: the density falls with height)
+    const float3 p = o + dir * min(0.5f * t, 2.0f / max(f.falloff, 1e-3f));
+    float3 L = 0.0f;
+    if ((globals.sun_flags & TAU_SUN_VALID) != 0u)
+    {
+        const float3 l = globals.sun_dir.xyz;
+        const float ts = exp(-fog_height_optical_depth(f, p, l));
+        L += globals.sun_illuminance.xyz * hg_phase(dot(l, dir), f.anisotropy) * ts * f.sun_volumetric;
+    }
+    L += 0.5f * (sky_irradiance_over_pi(float3(0.0f, 1.0f, 0.0f)) + sky_irradiance_over_pi(float3(0.0f, -1.0f, 0.0f)));
+    const float3 J = f.albedo * L + f.emission / f.density;
+    return float4(J * globals.exposure * (1.0f - T), T);
+}
+
+// the GI as radiance SH x exposure at a world point inside the grid, per channel (L0, L1 xyz)
+public bool froxel_gi_sh(FogData* f, float3 pos, out float4 r, out float4 g, out float4 b)
+{
+    r = g = b = 0.0f;
+    if (f == nullptr) { return false; }
+    if ((f.flags & TAU_FOG_GRID) == 0u) { return false; }
+    float3 c;
+    if (!froxel_coord(f, pos, c)) { return false; }
+    const float3 dim = float3(froxel_gi_dims(f));
+    c = clamp(c, 0.5f / dim, 1.0f - 0.5f / dim);
+    const SamplerState s = getSampler(SAMPLER_LINEAR_CLAMP);
+    r = getTexture3D(f.gi_sh[0]).SampleLevel(s, c, 0.0f);
+    g = getTexture3D(f.gi_sh[1]).SampleLevel(s, c, 0.0f);
+    b = getTexture3D(f.gi_sh[2]).SampleLevel(s, c, 0.0f);
+    return true;
+}
+
+// the GI in-scattered towards wo (unit, the direction the light leaves in) by a Henyey-Greenstein medium from radiance
+// SH: the phase's zonal bands are 1 and g, its mean incoming direction -g wo
+public float sh_phase_inscatter(float4 c, float3 wo, float g)
+{ return max(SH_Y0 * c.x - g * SH_Y1 * dot(c.yzw, wo), 0.0f); }
+
+// the medium's isotropic source function at a world point x the exposure it was written at (this frame's after the
+// froxels, globals.prev_exposure before them: TAU_FOG_SOURCE_PREV), false outside the grid
+public bool froxel_source(FogData* f, float3 q, out float3 J)
+{
+    J = 0.0f;
+    if ((f.flags & TAU_FOG_GRID) == 0u || f.source == 0u) { return false; }
+    float3 c;
+    if (!froxel_coord(f, q, c)) { return false; }
+    const float3 dim = float3(froxel_gi_dims(f));
+    J = getTexture3D(f.source).SampleLevel(getSampler(SAMPLER_LINEAR_CLAMP), clamp(c, 0.5f / dim, 1.0f - 0.5f / dim), 0.0f)
+            .rgb;
+    return true;
+}
+
+// radiance L arriving at p along d from distance t (TAU_FOG_FAR: the sky) through the medium: L T + J (1 - T), as if
+// the medium along the ray were uniform. J: the source function at the ray's midpoint (at most TAU_FOG_SOURCE_MAX out),
+// so a ray crossing the sun's shafts sees them glow; J_fallback off the grid. (Read at p itself, the coarse grid's cells
+// straddle the surface p lies on and the ones behind a wall read the probes inside it.) to_units: the caller's exposure
+// over the source's; J_fallback in the caller's units
+public float3 froxel_ray(FogData* f, float3 p, float3 d, float t, float3 L, float3 J_fallback, float to_units)
+{
+    if (f == nullptr) { return L; }
+    if ((f.flags & (TAU_FOG_GRID | TAU_FOG_RAYS)) != (TAU_FOG_GRID | TAU_FOG_RAYS)) { return L; }
+    const float T = exp(-fog_optical_depth(f, p, d, t));
+    if (T >= 1.0f) { return L; }
+    float3 J;
+    if (froxel_source(f, p + d * min(0.5f * t, TAU_FOG_SOURCE_MAX), J)) { J *= to_units; }
+    else { J = J_fallback; }
+    return L * T + J * (1.0f - T);
+}
+
+// the medium's source function at p for a GI estimate gi (E / pi, the mean incoming radiance, in the caller's units):
+// albedo x gi + emission; exposure: the caller's
+public float3 fog_source(FogData* f, float3 p, float3 gi, float exposure)
+{
+    const FogMedium m = fog_medium(f, p);
+    return m.sigma_t > 1e-6f ? (m.sigma_s * gi + m.emission * exposure) / m.sigma_t : 0.0f;
+}

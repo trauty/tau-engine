@@ -8,6 +8,7 @@
 #include "tau/render/settings.h"
 #include "tau/render/sky.h"
 #include "tau/render/visbuffer.h"
+#include "tau/render/volumetrics.h"
 #include "tau/rhi/frame_upload.h"
 #include "tau/rhi/gpu_structs.h"
 #include "tau/rhi/pipelines.h"
@@ -426,6 +427,8 @@ namespace tau::renderer::gi_screen
         g_hist.noise_frame = noise_frame;
         graph::pass_h pass = graph::add_pass(g, "GiGather", &record_gather, gp);
         graph::use(g, pass, t.scene_depth, access_e::SAMPLED);
+        // the rays through the fog
+        volumetrics::use(g, pass, t);
         graph::use(g, pass, t.gbuffer.albedo, access_e::SAMPLED);
         for (const graph::image_h im : {t.gbuffer.normal, t.gbuffer.motion})
         {

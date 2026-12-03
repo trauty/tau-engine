@@ -268,6 +268,7 @@ namespace tau::reflection
             .field<&gi_t::occlusion>("Occlusion")
             .field<&gi_t::boost_frames>("Boost Frames")
             .field<&gi_t::freeze>("Freeze")
+            .field<&gi_t::surface>("Surface GI")
             .field<&gi_t::overlay_probes>("Overlay Probes")
             .field<&gi_t::overlay_hits>("Overlay Hits")
             .field<&gi_t::overlay_misses>("Overlay Misses")
@@ -297,6 +298,19 @@ namespace tau::reflection
             .field<&probes_t::rough_max>("Max Roughness")
             .field<&probes_t::refit_max>("Max Refit");
 
+        using volumetrics_t = renderer::volumetric_settings_t;
+        structure<volumetrics_t>(ctx, "Volumetrics")
+            .field<&volumetrics_t::enabled>("Enabled")
+            .field<&volumetrics_t::columns>("Columns")
+            .field<&volumetrics_t::slices>("Slices")
+            .field<&volumetrics_t::distance_scale>("Distance Scale")
+            .field<&volumetrics_t::history>("History (s)")
+            .field<&volumetrics_t::sun>("Sun Scatter")
+            .field<&volumetrics_t::local_lights>("Local Light Scatter")
+            .field<&volumetrics_t::gi>("GI Scatter")
+            .field<&volumetrics_t::gi_rays>("Fog on GI Rays")
+            .field<&volumetrics_t::beyond>("Height Fog Beyond");
+
         using path_trace_t = renderer::path_trace_settings_t;
         enumeration<renderer::path_trace_mode_e>(ctx, "Path Trace Mode");
         structure<path_trace_t>(ctx, "Path Tracer")
@@ -314,6 +328,7 @@ namespace tau::reflection
             .field<&renderer::graphics_settings_t::gi>("GI")
             .field<&renderer::graphics_settings_t::reflections>("Reflections")
             .field<&renderer::graphics_settings_t::probes>("Reflection Probes")
+            .field<&renderer::graphics_settings_t::volumetrics>("Volumetrics")
             .field<&renderer::graphics_settings_t::pt>("Path Tracer");
 
         structure<renderer::graphics_preset_ref_t>(ctx, "Graphics Preset")

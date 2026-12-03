@@ -45,6 +45,7 @@ public void ambient_light(ScreenAmbientRefs a, uint depth_id, uint2 px, float3 p
 {
     diffuse = 0.0f;
     env = 0.0f;
+    if ((globals.flags & TAU_GLOBAL_NO_SURFACE_GI) != 0u) { return; }
     const float3 spec_dir = specular_dominant_dir(n, v, roughness);
     // the specular's occlusion
     float so = 1.0f;

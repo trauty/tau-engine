@@ -117,6 +117,8 @@ namespace tau::renderer
         u32_t boost_frames = 32;
         // debug: the cascades, their schedule and the cache stay as they are
         bool freeze = false;
+        // debug: off, surfaces take no GI and no ambient (the world side keeps running for the fog's light)
+        bool surface = true;
         // debug overlay on the main view: the probes (dimmed until traced, grey when buried), and of every 16th probe
         // of the set traced last the ray hits (green front face, red back face) and misses
         bool overlay_probes = false;
@@ -184,6 +186,30 @@ namespace tau::renderer
         f32 refit_max = 4.0f;
     };
 
+    // volumetric fog (volumetrics.h): froxels around the main view wherever the scene has fog (the environment's height
+    // fog or a fog volume), lit by the sun, the local lights and the GI, blended over seconds; off: no fog drawn, its
+    // grid freed (the sun still dims through the medium on surfaces)
+    struct volumetric_settings_t
+    {
+        bool enabled = true;
+        // the grid's columns; its rows follow the view's aspect (160: 90 rows at 16:9)
+        u32_t columns = 160;
+        // depth slices, exponential from 0.5 m to the scene's fog distance
+        u32_t slices = 128;
+        // multiplies the scene's fog distance
+        f32 distance_scale = 1.0f;
+        // seconds of history (the per-frame jitter converges in it, 50 frames at most); 0: this frame's alone
+        f32 history = 0.15f;
+        // debug: off, the sun / the local lights / the GI scatter nothing (the fog still absorbs)
+        bool sun = true;
+        bool local_lights = true;
+        bool gi = true;
+        // debug: off, the GI's rays pass the fog untouched
+        bool gi_rays = true;
+        // the height fog past the grid's far end, analytically (unshadowed sun, the sky's ambient)
+        bool beyond = true;
+    };
+
     // the path tracer's estimator (path_trace.h)
     enum class path_trace_mode_e : u8_t
     {
@@ -233,6 +259,7 @@ namespace tau::renderer
         gi_settings_t gi;
         reflection_settings_t reflections;
         reflection_probe_settings_t probes;
+        volumetric_settings_t volumetrics;
         path_trace_settings_t pt;
     };
 } // namespace tau::renderer

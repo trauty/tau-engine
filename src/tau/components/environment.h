@@ -25,6 +25,22 @@ namespace tau
         f32 shadow_distance = 150.0f;
         // metres between the GI's finest probes, x the preset's spacing scale; each coarser cascade doubles it
         f32 probe_spacing = 1.0f;
+        // the height fog: extinction per metre at and below fog_base_height, falling off exponentially above; 0: none
+        f32 fog_density = 0.0f;
+        // per metre above the base
+        f32 fog_falloff = 0.2f;
+        // metres
+        f32 fog_base_height = 0.0f;
+        // multiplies: the share of the extinction that scatters
+        vec3 fog_albedo = {0.9f, 0.9f, 0.9f};
+        // Henyey-Greenstein g, -0.95..0.95: > 0 scatters forward (bright looking towards the sun)
+        f32 fog_anisotropy = 0.5f;
+        // nits per metre at fog_density, x fog_emission_color
+        f32 fog_emission = 0.0f;
+        vec3 fog_emission_color = {1.0f, 1.0f, 1.0f};
+        // metres the volumetric fog is resolved to (the froxels' far end), x the preset's far scale; the height fog
+        // continues past it analytically, fog volumes end there
+        f32 fog_distance = 128.0f;
         // a sun light; none: the brightest sun
         ecs::entity_t sun = ecs::NULL_ENTITY;
     };

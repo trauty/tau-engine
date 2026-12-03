@@ -139,6 +139,7 @@ namespace tau::editor::panels
 
         ImGui::SameLine();
         ImGui::Checkbox("Reflection Probes", &ctx.show_refl_probes);
+        ImGui::Checkbox("Fog Volumes", &ctx.show_fog_volumes);
         if (ImGui::IsItemHovered())
         {
             ImGui::SetTooltip("Every reflection probe's box, where its fade ends and its capture point; the selected "

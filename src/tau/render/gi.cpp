@@ -12,6 +12,7 @@
 #include "tau/render/settings.h"
 #include "tau/render/sky.h"
 #include "tau/render/sun_shadows.h"
+#include "tau/render/volumetrics.h"
 #include "tau/rhi/frame_upload.h"
 #include "tau/rhi/pipelines.h"
 #include "tau/rhi/renderer_constants.h"
@@ -1106,6 +1107,8 @@ namespace tau::renderer::gi
             d.kind = kind_e::UPDATE;
             const graph::pass_h update = graph::add_pass(g, "GiProbeUpdate", &record_dispatch, d);
             graph::use(g, update, b.probe_state, access_e::STORAGE_READ_WRITE);
+            // the rays through the fog: last frame's source function
+            volumetrics::use_source(g, update, t);
             for (const graph::buffer_h h : {b.hits, b.cache}) { graph::use(g, update, h, access_e::STORAGE_READ); }
             for (const graph::image_h h : {b.irradiance, b.visibility})
             {

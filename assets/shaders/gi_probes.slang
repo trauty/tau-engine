@@ -1,5 +1,6 @@
 // the GI's probe passes (gi.h): the world data's rescale, the scrolled-in probes' reset, the probe rays with their
 // cache requests, the probes' update from them (the traced cascades and volume), the irradiance query
+import tau_fog;
 import tau_globals;
 import tau_irradiance;
 import tau_probes;
@@ -108,6 +109,8 @@ groupshared float3 gs_dir[TAU_GI_PROBE_MAX_RAYS];
 groupshared float gs_dist[TAU_GI_PROBE_MAX_RAYS];
 // 0: a cache miss, left out of the irradiance
 groupshared float gs_valid[TAU_GI_PROBE_MAX_RAYS];
+// the hit's distance, TAU_FOG_FAR on a miss (the fog along it)
+groupshared float gs_hit_t[TAU_GI_PROBE_MAX_RAYS];
 groupshared float3 gs_irr[TEXELS];
 groupshared float2 gs_vis[TEXELS];
 groupshared uint gs_moving;
@@ -192,12 +195,49 @@ void cs_gi_probe_update(uint3 gid: SV_GroupID, uint3 gtid: SV_GroupThreadID, uin
         gs_dir[index] = dir;
         gs_dist[index] = min(dist, max_d);
         gs_valid[index] = valid;
+        gs_hit_t[index] = hit ? h.t : TAU_FOG_FAR;
     }
     GroupMemoryBarrierWithGroupSync();
     if (gs_back * 4u > rays)
     {
         if (index == 0u) { *state |= TAU_GI_PROBE_BURIED; }
         return;
+    }
+
+    // the fog: each ray's light attenuated along it and the medium's own light added, L T + J (1 - T), J the froxels'
+    // source function at the ray's midpoint (last frame's), off the grid the medium's albedo x this probe's mean
+    // incoming radiance (as if the fog along the ray were lit like the probe): the irradiance holds the fogged light
+    // field, the fog's multiple scattering builds up through the probe <-> cache loop as the bounces do
+    FogData* fog = fog_data();
+    bool fog_rays = false;
+    if (fog != nullptr) { fog_rays = (fog.flags & TAU_FOG_RAYS) != 0u; }
+    if (fog_rays)
+    {
+        const FogMedium m = fog_medium(fog, origin);
+        float3 mean = 0.0f;
+        float cnt = 0.0f;
+        for (uint r = 0; r < rays; ++r)
+        {
+            mean += gs_radiance[r] * gs_valid[r];
+            cnt += gs_valid[r];
+        }
+        const float3 J = m.sigma_t > 1e-6f
+                             ? (m.sigma_s / m.sigma_t) * mean / max(cnt, 1.0f) + m.emission * world_exposure / m.sigma_t
+                             : 0.0f;
+        GroupMemoryBarrierWithGroupSync();
+        if (index < rays)
+        {
+            const float T = exp(-fog_optical_depth(fog, origin, gs_dir[index], gs_hit_t[index]));
+            float3 Jr;
+            if ((fog.flags & TAU_FOG_SOURCE_PREV) != 0u &&
+                froxel_source(fog, origin + gs_dir[index] * min(0.5f * gs_hit_t[index], TAU_FOG_SOURCE_MAX), Jr))
+            {
+                Jr *= world_exposure / max(globals.prev_exposure, 1e-30f);
+            }
+            else { Jr = J; }
+            gs_radiance[index] = gs_radiance[index] * T + Jr * (1.0f - T);
+        }
+        GroupMemoryBarrierWithGroupSync();
     }
 
     const float3 n_t = probe_texel_dir(gtid.xy);

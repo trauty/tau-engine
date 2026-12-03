@@ -65,6 +65,7 @@ namespace tau::renderer
         vec3 color;     // colour x illuminance (lux)
         bool shadows = true;
         f32 cos_radius = 1.0f; // cos of its angular radius
+        f32 volumetric = 1.0f; // its scattering in fog x this
     };
 
     // the first environment_t, else its defaults
@@ -78,6 +79,15 @@ namespace tau::renderer
         f32 shadow_distance = 150.0f;
         // the GI's finest probe spacing before the preset's scale
         f32 probe_spacing = 1.0f;
+        // the height fog (environment_t's, emission x its colour); density 0: none
+        f32 fog_density = 0.0f;
+        f32 fog_falloff = 0.2f;
+        f32 fog_base_height = 0.0f;
+        vec3 fog_albedo = {0.9f, 0.9f, 0.9f};
+        f32 fog_anisotropy = 0.5f;
+        vec3 fog_emission = {};
+        // the froxels' far end before the preset's scale
+        f32 fog_distance = 128.0f;
     };
 
     struct render_scene_t
@@ -114,6 +124,8 @@ namespace tau::renderer
             f32 fade = 0.0f;
         };
         std::vector<refl_probe_t> refl_probes;
+        // the fog volumes this frame (fog_volume_t), as the shaders read them
+        std::vector<gpu::FogVolume> fog_volumes;
         tlas::tlas_t tlas;
         // change log cursors of the BLAS and material rows the TLAS rows were derived against
         u64_t tlas_blas_cursor = ~0ull;

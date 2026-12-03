@@ -111,7 +111,8 @@ namespace tau::gpu
         float sky_texel_angle; // radians across one of sky_cube's level-0 texels (a face centre's)
         float2 sky_rotation;   // cos, sin of its yaw about +Y
         uint64_t sky_sh;       // SkySH
-        uint64_t _pad_sky2;
+        uint flags;            // TAU_GLOBAL_*
+        uint _pad_flags;
 
         // the sun cascades (sun_shadows.slang); sun_flags & TAU_SUN_MAPS says whether they are used
         uint64_t sun_cascades; // SunCascades
@@ -134,7 +135,7 @@ namespace tau::gpu
 
         uint64_t gi;          // GiData, 0: no GI this frame
         uint64_t refl_probes; // ReflProbeData, 0: no probe ready this frame
-        uint64_t _pad_refl;
+        uint64_t fog;         // FogData, 0: no fog this frame
     };
 
     struct OverlayItem
@@ -260,6 +261,8 @@ namespace tau::gpu
     {
         float3 axis;       // rect: half the width along an edge; tube: half the length
         float half_height; // rect: half the height; tube: its radius
+        float volumetric;  // its scattering in fog x this
+        uint _pad[3];
     };
 
     // the local lights and their grid (tau_lighting.slang), centred on the main view: every view reads the same cells
@@ -631,6 +634,69 @@ namespace tau::gpu
         float refit_max;
         float rough_max;
         uint _pad;
+    };
+
+    // a fog volume (fog_volume_t, tau_fog.slang): the medium inside its shape, [-1, 1]^3 in its local frame
+    struct FogVolume
+    {
+        float4 world_to_local[3]; // rows
+        float3 albedo;
+        float density;   // extinction per metre inside, before the edge fade and the noise
+        float3 emission; // radiance per metre at density (raw)
+        float anisotropy;
+        float3 aabb_lo; // world bounds
+        float edge;     // the fade's share of the shape's radius, 0: a hard edge
+        float3 aabb_hi;
+        uint shape; // TAU_FOG_SHAPE_*
+        float noise_freq;
+        float noise_amount;
+        uint _pad[2];
+    };
+
+    // GlobalData.fog: the medium (the environment's height fog and the volumes) and the froxel grid around the main
+    // view (volumetrics.h)
+    struct FogData
+    {
+        float3 albedo;   // the height fog's
+        float density;   // the height fog's extinction per metre at and below base_height
+        float3 emission; // radiance per metre at density (raw)
+        float falloff;   // per metre above base_height
+        float base_height;
+        float anisotropy;
+        uint volume_count;
+        uint flags;           // TAU_FOG_*
+        uint64_t volumes;     // FogVolume
+        float sun_volumetric; // the sun's scattering x this
+        float far;            // view depth of the grid's last slice boundary
+        uint3 dims;           // the grid (flags & TAU_FOG_GRID)
+        float near;
+        uint integrated; // sampled ids (3D): (in-scatter x exposure, transmittance) to each slice's far boundary
+        uint source;     // the isotropic source function x the exposure it was written at (FROXEL_GI_DIV coarser)
+        uint gi_sh[3];   // radiance SH x exposure per channel (L0, L1 xyz), FROXEL_GI_DIV coarser
+        uint _pad[3];
+    };
+
+    // froxels.slang; storage ids unless noted
+    struct FroxelParams
+    {
+        LightRefs lights;
+        uint hist_in;    // sampled id of last frame's lit froxels, 0: none
+        uint hist_out;   // this frame's lit froxels: (in-scatter x exposure, extinction)
+        uint integrated; // FogData.integrated's storage view
+        uint sh_out[3];
+        uint source_out;
+        float blend; // into the history (rescaled to this frame's exposure): 1 replaces
+        uint flags;  // TAU_FROXEL_*
+        uint _pad;
+    };
+
+    // fog_apply.slang
+    struct FogApplyParams
+    {
+        uint in_color;  // storage id: the lit HDR
+        uint out_color; // storage id
+        uint depth;     // sampled id
+        uint view;      // 0: the fogged image, else the debug view's
     };
 
     // refl_probe.slang; storage ids unless noted
@@ -1017,7 +1083,7 @@ namespace tau::gpu
     X(MeshPart, 256)                                                                                                   \
     X(Instance, 160)                                                                                                   \
     X(Light, 64)                                                                                                       \
-    X(LightShape, 16)                                                                                                  \
+    X(LightShape, 32)                                                                                                  \
     X(LightRefs, 56)                                                                                                   \
     X(LightGridParams, 72)                                                                                             \
     X(MaterialRow, 16)                                                                                                 \
@@ -1064,7 +1130,11 @@ namespace tau::gpu
     X(ReflectParams, 224)                                                                                              \
     X(ReflProbe, 128)                                                                                                  \
     X(ReflProbeData, 48)                                                                                               \
-    X(ReflProbeParams, 200)
+    X(ReflProbeParams, 200)                                                                                            \
+    X(FogVolume, 128)                                                                                                  \
+    X(FogData, 112)                                                                                                    \
+    X(FroxelParams, 96)                                                                                                \
+    X(FogApplyParams, 16)
 
 #ifdef __cplusplus
     #define TAU_GPU_SIZE_CHECK(T, n)                                                                                   \

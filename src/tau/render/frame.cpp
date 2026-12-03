@@ -41,6 +41,7 @@
 #include "tau/render/sun_shadows.h"
 #include "tau/render/table.h"
 #include "tau/render/visbuffer.h"
+#include "tau/render/volumetrics.h"
 #include "tau/rhi/bindless.h"
 #include "tau/rhi/context.h"
 #include "tau/rhi/deletion.h"
@@ -422,6 +423,7 @@ namespace tau::renderer::frame
         gi_screen::init();
         reflections::init();
         reflection_probes::init();
+        volumetrics::init();
         gi_occlusion::init();
         exposure::init();
         sky::init();
@@ -456,6 +458,7 @@ namespace tau::renderer::frame
         gi_screen::shutdown();
         reflections::shutdown();
         reflection_probes::shutdown();
+        volumetrics::shutdown();
         exposure::shutdown();
         sky::shutdown();
         profile_blend::shutdown();
@@ -543,6 +546,7 @@ namespace tau::renderer::frame
             globals.exposure = ex.exposure;
             globals.prev_exposure = ex.prev_exposure;
             globals.ambient_scale = settings::get().lighting.ambient_scale;
+            globals.flags = settings::get().gi.surface ? 0u : TAU_GLOBAL_NO_SURFACE_GI;
             globals.ltc_lut = lighting::ltc_lut();
             globals.noise_frame = g_noise_frame;
             globals.noise_offset = g_noise_offset;
@@ -652,7 +656,7 @@ namespace tau::renderer::frame
             const bool traced = debug_view == debug_view_e::PATH_TRACED;
             // the screen GI's and the reflections' views keep the lighting: it is the next frame's screen reuse
             const bool lit_view = gi_screen::is_view(debug_view) || reflections::is_view(debug_view) ||
-                                  reflection_probes::is_view(debug_view);
+                                  reflection_probes::is_view(debug_view) || volumetrics::is_view(debug_view);
             const bool shaded = debug_view == debug_view_e::OFF || luminance_view || traced || lit_view;
             if (!shaded) { clear_color(g, t); }
             // around the main view (the post view until there are mutliple)
@@ -661,10 +665,14 @@ namespace tau::renderer::frame
             if (!drawn) { clear_depth(g, t); }
             if (drawn && primary) { sun_shadows::build(g, t, rs, *primary, debug_view, !h.valid); }
             light_shadows::build(g, t, rs, in.post_view_hash, debug_view);
+            // the medium, and the froxels' source the GI's world passes read (last frame's)
+            volumetrics::begin(g, t, rs, primary);
             // around the main view: its cascades, cells and shadows
             gi::build(g, t, rs, hv.position, ex.latest, h.cut);
             // their hits read the GI's world data
             reflection_probes::build(g, t, rs, hv.position, ex.latest);
+            // the froxels read the GI's world data; the screen GI's rays read them
+            volumetrics::build(g, t);
             // no world data: no screen GI kept either
             if (!t.gi.cache.valid()) { gi_screen::release(g); }
             size_t i = 0;
@@ -685,6 +693,8 @@ namespace tau::renderer::frame
             const bool sky_only = shaded && !traced && !drawn && rs != nullptr;
             if (sky_only) { sky::background(g, t); }
             else if (shaded && !lit) { clear_color(g, t); }
+            // the lit image stays the next frame's screen reuse source
+            if ((lit || sky_only) && !traced) { volumetrics::apply(g, t, in.post_view_hash, debug_view); }
             // where the producers (captures) see it, like the lit HDR
             gi::view(g, t, in.post_view_hash, debug_view);
             gi_screen::view(g, t, in.post_view_hash, debug_view);
@@ -701,7 +711,8 @@ namespace tau::renderer::frame
                              visbuffer::is_gbuffer_view(debug_view) || sun_shadows::is_view(debug_view) ||
                              sun_shadow_filter::is_view(debug_view) || light_shadows::is_view(debug_view) ||
                              gi::is_raw_view(debug_view) || gi_screen::is_raw_view(debug_view) ||
-                             reflections::is_raw_view(debug_view) || luminance_view;
+                             reflections::is_raw_view(debug_view) || volumetrics::is_raw_view(debug_view) ||
+                             luminance_view;
             // the lit HDR as post reads it; the screen GI's and the reflections' views keep the lit image's exposure
             exposure::build(g, t, (lit || sky_only) && !lit_view, luminance_view);
             post::build(g, t, rs, in.post_view_hash, in.post_view_pos, profile, in.post_enabled && !raw, raw);
@@ -723,6 +734,7 @@ namespace tau::renderer::frame
                 gi::fill_globals(g, t, *view_globals(view_idx));
                 reflections::fill_globals(t, *view_globals(view_idx));
                 reflection_probes::fill_globals(g, t, *view_globals(view_idx));
+                volumetrics::fill_globals(g, t, *view_globals(view_idx));
             }
 
             g_output_texture_ids.clear();

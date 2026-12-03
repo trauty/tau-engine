@@ -1,0 +1,54 @@
+#pragma once
+
+#include "tau/defines.h"
+#include "tau/render/frame.h"
+#include "tau/rhi/gpu_structs.h"
+#include "tau/rhi/graph.h"
+
+namespace tau::renderer { struct render_scene_t; }
+
+// volumetric fog (tau_fog.slang, froxels.slang, fog_apply.slang): the medium is the environment's height fog and the
+// fog volumes; where the scene has one, a froxel grid around the main view (columns from the settings, rows from the
+// aspect, slices exponential to the environment's fog distance) is lit by the sun, the local lights and the GI each
+// frame at jittered points and blended over seconds, then integrated front to back and put over the lit image in a
+// target of its own (the lit image stays the next frame's screen reuse source). The sun reaching a surface or a ray hit
+// dims through the medium, the GI's rays through it are attenuated and take its light. Off frees the grid: no fog then
+namespace tau::renderer::volumetrics
+{
+    void init();
+    void shutdown();
+
+    // before the GI's world passes: this frame's medium and, with a main view, the grid's persistent source (the GI's
+    // world passes read last frame's)
+    void begin(graph::graph_t& g, frame::targets_t& t, const render_scene_t* scene, const frame::render_view_t* view);
+    // after the GI's world passes and the reflection probes, before the screen GI: the grid into t.fog
+    void build(graph::graph_t& g, frame::targets_t& t);
+    // after compile: GlobalData.fog of every view
+    void fill_globals(const graph::graph_t& g, const frame::targets_t& t, gpu::GlobalData& globals);
+    // a pass reading the grid after build (froxel_fog, froxel_gi_sh, froxel_ray)
+    void use(graph::graph_t& g, graph::pass_h pass, const frame::targets_t& t);
+    // a pass reading the source before build (the GI's world passes)
+    void use_source(graph::graph_t& g, graph::pass_h pass, const frame::targets_t& t);
+
+    bool is_view(frame::debug_view_e view);
+    bool is_raw_view(frame::debug_view_e view);
+    // after the lighting: the fog over t.scene_color into a target of its own that the later passes read as
+    // t.scene_color (or its views); nothing without the grid
+    void apply(graph::graph_t& g, frame::targets_t& t, u32_t view_hash, frame::debug_view_e view);
+
+    struct stats_t
+    {
+        // a medium this frame (the sun dims on surfaces), the grid lit this frame
+        bool medium = false;
+        bool grid = false;
+        u32_t dims[3] = {};
+        u32_t volumes = 0;
+        // frames the grid's history has run in a row
+        u32_t history_frames = 0;
+        // the grid's persistent bytes (history pair, source), 0: freed
+        u64_t bytes = 0;
+        f32 far = 0.0f;
+    };
+    // this frame's, as recorded
+    TAU_ENGINE_API stats_t stats();
+} // namespace tau::renderer::volumetrics

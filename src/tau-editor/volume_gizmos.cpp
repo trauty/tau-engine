@@ -1,6 +1,7 @@
 #include "volume_gizmos.h"
 
 #include "tau-editor/editor_context.h"
+#include "tau/components/fog_volume.h"
 #include "tau/components/irradiance_volume.h"
 #include "tau/components/reflection_probe.h"
 #include "tau/components/transform.h"
@@ -11,6 +12,7 @@
 #include "tau/systems/transform.h"
 
 #include <algorithm>
+#include <cmath>
 #include <vector>
 
 namespace tau::editor::volume_gizmos
@@ -24,6 +26,9 @@ namespace tau::editor::volume_gizmos
         // where a probe's fade ends
         constexpr vec4 PROBE_BAND_COLOR = {0.22f, 0.4f, 0.55f, 1.0f};
         constexpr vec4 CAPTURE_COLOR = {1.0f, 0.85f, 0.3f, 1.0f};
+        constexpr vec4 FOG_COLOR = {0.85f, 0.85f, 0.9f, 1.0f};
+        // where the edge fade reaches full density
+        constexpr vec4 FOG_EDGE_COLOR = {0.45f, 0.45f, 0.5f, 1.0f};
 
         vec3 point(const mat4& m, vec3 p)
         {
@@ -44,6 +49,28 @@ namespace tau::editor::volume_gizmos
                     const u32_t j = i | bit;
                     const vec3 b = {j & 1 ? half.x : -half.x, j & 2 ? half.y : -half.y, j & 4 ? half.z : -half.z};
                     out.push_back({point(m, a), point(m, b), color});
+                }
+            }
+        }
+
+        // the ellipsoid of radii r inside the unit cube's space: a circle in each axis plane
+        void ellipsoid(std::vector<renderer::overlay_line_t>& out, const mat4& m, f32 r, vec4 color)
+        {
+            constexpr u32_t SEGMENTS = 48;
+            for (u32_t axis = 0; axis < 3; axis++)
+            {
+                const u32_t a = (axis + 1) % 3;
+                const u32_t b = (axis + 2) % 3;
+                vec3 prev = {};
+                for (u32_t i = 0; i <= SEGMENTS; i++)
+                {
+                    const f32 t = 6.2831853f * static_cast<f32>(i) / static_cast<f32>(SEGMENTS);
+                    vec3 p = {};
+                    p[a] = std::cos(t) * r;
+                    p[b] = std::sin(t) * r;
+                    const vec3 w = point(m, p);
+                    if (i > 0) { out.push_back({prev, w, color}); }
+                    prev = w;
                 }
             }
         }
@@ -85,6 +112,20 @@ namespace tau::editor::volume_gizmos
             // the capture point: a cross along the box's axes
             constexpr f32 ARM = 0.25f;
             for (const vec3& a : axes) { out.push_back({capture - a * ARM, capture + a * ARM, CAPTURE_COLOR}); }
+        }
+        for (auto [entity, f, transform] : reg.view<fog_volume_t, transform_t>().each())
+        {
+            if (!ctx.show_fog_volumes && !ctx.selection.contains(guid_system::of(reg, entity))) { continue; }
+            const mat4 m = transform_system::world_matrix(reg, entity);
+            const f32 inner = 0.5f * std::clamp(1.0f - f.edge, 0.0f, 1.0f);
+            if (f.shape == fog_shape_e::ELLIPSOID)
+            {
+                ellipsoid(out, m, 0.5f, FOG_COLOR);
+                if (f.edge > 0.0f) { ellipsoid(out, m, inner, FOG_EDGE_COLOR); }
+                continue;
+            }
+            box(out, m, {0.5f, 0.5f, 0.5f}, FOG_COLOR);
+            if (f.edge > 0.0f) { box(out, m, {inner, inner, inner}, FOG_EDGE_COLOR); }
         }
         if (!out.empty()) { renderer::submit_overlay_lines(view_hash, out, 1.5f, renderer::overlay_depth_e::ON_TOP); }
     }

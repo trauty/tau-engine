@@ -5,6 +5,7 @@
 // sky. Projected into the luma SH pair and blended into last frame's denoised pair, pre-exposed. The views read the
 // raw gather's nearest texel at each pixel, or the full-res GI
 import tau_classes;
+import tau_fog;
 import tau_gbuffer;
 import tau_gi_screen;
 import tau_globals;
@@ -189,6 +190,15 @@ void cs_gi_gather(uint3 tid: SV_DispatchThreadID)
             radiance = m.emission * globals.exposure +
                        m.albedo * (1.0f - m.metallic) * sample_irradiance(gi, s.position, s.geo_normal, -dir) * to_view;
         }
+    }
+    // through the fog between here and the hit: attenuated, its own light added (its source off the grid: the medium
+    // lit like this pixel last frame)
+    FogData* fog = fog_data();
+    if (fog != nullptr)
+    {
+        const float3 prev = p.prev_gi != 0u ? max(getStorageImage(p.prev_gi)[px].rgb, 0.0f) : 0.0f;
+        radiance = froxel_ray(fog, pos, dir, hit_t >= 0.0f ? hit_t : TAU_FOG_FAR, radiance,
+                              fog_source(fog, pos, prev, globals.exposure), 1.0f);
     }
     const float lum = luminance(radiance);
     if (!all(isfinite(radiance)) || !(lum >= 0.0f)) { radiance = 0.0f; }

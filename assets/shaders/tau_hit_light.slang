@@ -2,6 +2,7 @@
 // a radiance cache cell at coarse visibility) and HitLight, the ILightContext a shaded class sees there
 module tau_hit_light;
 
+import tau_fog;
 import tau_globals;
 import tau_irradiance;
 import tau_lighting;
@@ -40,7 +41,7 @@ public float3 reflection_hit_model(float3 radiance, float3 pos, float3 ng, float
         if (any(sun > 0.0f) &&
             (!shadows || trace_visible(offset_ray_origin(pos, ng), globals.sun_dir.xyz, 1e5f, TAU_RAY_MASK_SHADOW)))
         {
-            radiance += sun;
+            radiance += sun * fog_sun_transmittance(pos);
         }
     }
     radiance += eval_local_lights_lambert<1, 0>(lights, pos, ng, n, albedo, shadow_max);
@@ -87,12 +88,19 @@ public struct HitLight<let COARSE : int> : ILightContext
     public bool sun_ray;
     public float view_exposure;
 
+    // through the fog
     float sun_visibility_hit()
     {
-        if (COARSE != 0) { return sun_visibility_coarse(pos, ng); }
-        if (!sun_ray) { return sun_visibility(pos, ng, no_drawn_lod()); }
-        if ((globals.sun_flags & TAU_SUN_SHADOWS) == 0u) { return 1.0f; }
-        return trace_visible(offset_ray_origin(pos, ng), globals.sun_dir.xyz, 1e5f, TAU_RAY_MASK_SHADOW) ? 1.0f : 0.0f;
+        float vis;
+        if (COARSE != 0) { vis = sun_visibility_coarse(pos, ng); }
+        else if (!sun_ray) { vis = sun_visibility(pos, ng, no_drawn_lod()); }
+        else if ((globals.sun_flags & TAU_SUN_SHADOWS) == 0u) { vis = 1.0f; }
+        else
+        {
+            vis = trace_visible(offset_ray_origin(pos, ng), globals.sun_dir.xyz, 1e5f, TAU_RAY_MASK_SHADOW) ? 1.0f
+                                                                                                             : 0.0f;
+        }
+        return vis > 0.0f ? vis * fog_sun_transmittance(pos) : 0.0f;
     }
 
     public void each_light<V : ILightVisitor>(inout V visitor)

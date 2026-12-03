@@ -13,6 +13,7 @@ import tau_sampling;
 import tau_screen_ambient;
 import tau_sky;
 import tau_classes;
+import tau_fog;
 import tau_vis_surface;
 
 #include "tau/rhi/shader_shared.h"
@@ -68,7 +69,8 @@ float3 standard_radiance<let AREA : int>(DirectLightParams p, uint2 px, float3 p
     if (p.sun_vis != 0u)
     {
         const float sv = getStorageImage(p.sun_vis)[px].x;
-        radiance = eval_sun_unshadowed(ng, n, v, albedo, roughness, metallic) * (sv >= 0.0f ? sv : 1.0f);
+        radiance = eval_sun_unshadowed(ng, n, v, albedo, roughness, metallic) * (sv >= 0.0f ? sv : 1.0f) *
+                   fog_sun_transmittance(pos);
     }
     else
     {
@@ -183,6 +185,7 @@ struct ScreenLight<let AREA : int> : ILightContext
                 {
                     s.visibility *= contact_shadow(p.depth, pos, ng, 0.0f);
                 }
+                if (s.visibility > 0.0f) { s.visibility *= fog_sun_transmittance(pos); }
             }
             visitor.light(s);
         }
@@ -203,6 +206,7 @@ struct ScreenLight<let AREA : int> : ILightContext
 
     float3 diffuse_ambient(float3 dir)
     {
+        if ((globals.flags & TAU_GLOBAL_NO_SURFACE_GI) != 0u) { return 0.0f; }
         if (p.ambient.gather_sh != 0u) { return gather_ambient(p.ambient, px, dir); }
         if (p.ambient.gi != 0u) { return screen_towards(dir); }
         if (globals.gi == 0u) { return sky_irradiance_over_pi(dir) * globals.ambient_scale; }
@@ -214,6 +218,7 @@ struct ScreenLight<let AREA : int> : ILightContext
     // cover
     float3 specular_ambient(float3 dir, float roughness)
     {
+        if ((globals.flags & TAU_GLOBAL_NO_SURFACE_GI) != 0u) { return 0.0f; }
         float3 env;
         float so = 1.0f;
         if (p.ambient.gather_sh != 0u) { env = gather_ambient(p.ambient, px, dir); }

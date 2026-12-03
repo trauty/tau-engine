@@ -59,7 +59,9 @@
     X(GI_OCCLUSION, 39, "GI occlusion", "gi_occlusion")                                                                \
     X(REFLECTIONS, 40, "Reflections", "reflections")                                                                   \
     X(REFLECTION_SOURCE, 41, "Reflection source", "reflection_source")                                                 \
-    X(REFLECTION_PROBES, 42, "Reflection probes", "reflection_probes")
+    X(REFLECTION_PROBES, 42, "Reflection probes", "reflection_probes")                                                \
+    X(FOG_INSCATTER, 43, "Fog in-scatter", "fog_inscatter")                                                            \
+    X(FOG_TRANSMITTANCE, 44, "Fog transmittance", "fog_transmittance")
 
 #define TAU_DEBUG_VIEW_RAY_DISTANCE 1u
 #define TAU_DEBUG_VIEW_RAY_NORMAL 2u
@@ -103,6 +105,8 @@
 #define TAU_DEBUG_VIEW_REFLECTIONS 40u
 #define TAU_DEBUG_VIEW_REFLECTION_SOURCE 41u
 #define TAU_DEBUG_VIEW_REFLECTION_PROBES 42u
+#define TAU_DEBUG_VIEW_FOG_INSCATTER 43u
+#define TAU_DEBUG_VIEW_FOG_TRANSMITTANCE 44u
 
 // meshlets (mesh_format.h): a triangle is named meshlet << TAU_MESHLET_TRIANGLE_BITS | triangle
 #define TAU_MESHLET_MAX_VERTICES 64u
@@ -406,6 +410,31 @@
 #define TAU_REFL_PROBE_BOX 4u   // box projection, else the plain direction
 #define TAU_REFL_PROBE_NO_SO 8u // debug: no specular occlusion on the probe term
 
+// fog (tau_fog.slang, volumetrics.h): coefficients per metre, emission as radiance per metre
+#define TAU_FOG_SHAPE_BOX 0u
+#define TAU_FOG_SHAPE_ELLIPSOID 1u
+// FogData.flags
+#define TAU_FOG_GRID 1u   // the froxels hold this frame's fog
+#define TAU_FOG_RAYS 2u   // the GI's rays through it: attenuated, its light added
+#define TAU_FOG_BEYOND 4u // the height fog past the grid's far end, analytically
+// source holds last frame's (x prev_exposure) until this frame's froxels write it: what the GI's world passes read
+#define TAU_FOG_SOURCE_PREV 8u
+// a ray to the sky
+#define TAU_FOG_FAR 1e5f
+// local volumes' optical depth: midpoints along the chord through the shape
+#define TAU_FOG_CHORD_STEPS 8u
+// FroxelParams.flags: what scatters (off: the fog only absorbs it)
+#define TAU_FROXEL_SUN 1u
+#define TAU_FROXEL_LOCAL 2u
+#define TAU_FROXEL_GI 4u
+#define TAU_FROXEL_GROUP 8u
+// the GI's SH and the source function: this much coarser per axis
+#define TAU_FROXEL_GI_DIV 2u
+// view depth of the first slice boundary, metres
+#define TAU_FROXEL_NEAR 0.5f
+// a ray's fog source: read at its midpoint, at most this far out
+#define TAU_FOG_SOURCE_MAX 15.0f
+
 // the visibility buffer's clear value
 #define TAU_VIS_NONE 0xFFFFFFFFu
 #define TAU_HIZ_MAX_MIPS 16u
@@ -420,6 +449,9 @@
 #define TAU_RAY_MASK_TRANSPARENT 0x02u
 #define TAU_RAY_MASK_SHADOW 0x04u // opaque or masked and casts shadows: what shadow rays test
 #define TAU_RAY_MASK_GI 0x08u     // opaque or masked and contributes to the GI: what probe rays test
+
+// GlobalData.flags
+#define TAU_GLOBAL_NO_SURFACE_GI 1u // debug: surfaces take no GI or ambient, the world side keeps running
 
 // GlobalData.sun_flags
 #define TAU_SUN_VALID 1u

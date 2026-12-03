@@ -5,6 +5,7 @@
 #include "tau/components/camera.h"
 #include "tau/components/decal.h"
 #include "tau/components/environment.h"
+#include "tau/components/fog_volume.h"
 #include "tau/components/irradiance_volume.h"
 #include "tau/components/light.h"
 #include "tau/components/profile_volume.h"
@@ -411,6 +412,7 @@ namespace tau::renderer::scene
             mix(&l.size, sizeof(l.size));
             mix(&l.radius, sizeof(l.radius));
             mix(&l.shadows, sizeof(l.shadows));
+            mix(&l.volumetric, sizeof(l.volumetric));
             mix(&world, sizeof(world));
             return h;
         }
@@ -476,6 +478,7 @@ namespace tau::renderer::scene
             case light_type_e::SUN: break;
             }
             out.color = l.color * scale;
+            shape.volumetric = std::max(l.volumetric, 0.0f);
         }
 
         // a light slot's reach as a GI change box; nothing for an inert record
@@ -837,8 +840,19 @@ namespace tau::renderer::scene
             {
                 env = envs.get<environment_t>(*envs.begin());
             }
-            s.environment = {env.sky_color * env.sky_intensity, env.sky_texture, radians(env.sky_rotation),
-                             env.shadow_distance, env.probe_spacing};
+            s.environment = {};
+            s.environment.sky_radiance = env.sky_color * env.sky_intensity;
+            s.environment.sky_texture = env.sky_texture;
+            s.environment.sky_rotation = radians(env.sky_rotation);
+            s.environment.shadow_distance = env.shadow_distance;
+            s.environment.probe_spacing = env.probe_spacing;
+            s.environment.fog_density = std::max(env.fog_density, 0.0f);
+            s.environment.fog_falloff = std::max(env.fog_falloff, 0.0f);
+            s.environment.fog_base_height = env.fog_base_height;
+            s.environment.fog_albedo = env.fog_albedo;
+            s.environment.fog_anisotropy = std::clamp(env.fog_anisotropy, -0.95f, 0.95f);
+            s.environment.fog_emission = env.fog_emission_color * std::max(env.fog_emission, 0.0f);
+            s.environment.fog_distance = std::max(env.fog_distance, 1.0f);
 
             // a handful: compared every frame
             s.sun = {};
@@ -846,7 +860,7 @@ namespace tau::renderer::scene
             const auto sun_of = [&](const light_t& l, const mat4& world) -> scene_sun_t
             {
                 return {true, normalize(world[2].xyz()), l.color * l.intensity, l.shadows == light_shadows_e::ON,
-                        std::cos(radians(std::max(l.angular_diameter, 0.0f) * 0.5f))};
+                        std::cos(radians(std::max(l.angular_diameter, 0.0f) * 0.5f)), std::max(l.volumetric, 0.0f)};
             };
             s.area_lights = 0;
             for (auto& [e, st] : s.light_states)
@@ -923,6 +937,41 @@ namespace tau::renderer::scene
                 }
                 out.fade = std::max(p.fade, 0.0f);
                 s.refl_probes.push_back(out);
+            }
+        }
+
+        // the [-1, 1]^3 of the box (the unit cube scaled by the transform) to world, inverted into rows; world bounds of
+        // the box (an ellipsoid's are inside them)
+        void sync_fog_volumes(render_scene_t& s, ecs::registry_t& reg)
+        {
+            s.fog_volumes.clear();
+            for (auto [e, v, t] : reg.view<fog_volume_t, transform_t>().each())
+            {
+                if (v.density <= 0.0f) { continue; }
+                mat4 box = transform_system::world_matrix(reg, e);
+                for (int k = 0; k < 3; k++) { box[k] = box[k] * 0.5f; }
+                if (std::abs(dot(box[0].xyz(), cross(box[1].xyz(), box[2].xyz()))) < 1e-12f) { continue; }
+                const mat4 inv = inverse(box);
+                gpu::FogVolume out = {};
+                for (int r = 0; r < 3; r++) { out.world_to_local[r] = {inv[0][r], inv[1][r], inv[2][r], inv[3][r]}; }
+                const vec3 c = box[3].xyz();
+                vec3 half = {};
+                for (int k = 0; k < 3; k++)
+                {
+                    const vec3 a = box[k].xyz();
+                    half = half + vec3(std::abs(a.x), std::abs(a.y), std::abs(a.z));
+                }
+                out.aabb_lo = c - half;
+                out.aabb_hi = c + half;
+                out.density = v.density;
+                out.albedo = v.albedo;
+                out.emission = v.emission_color * std::max(v.emission, 0.0f);
+                out.anisotropy = std::clamp(v.anisotropy, -0.95f, 0.95f);
+                out.edge = std::max(v.edge, 0.0f);
+                out.shape = v.shape == fog_shape_e::ELLIPSOID ? TAU_FOG_SHAPE_ELLIPSOID : TAU_FOG_SHAPE_BOX;
+                out.noise_freq = std::max(v.noise_frequency, 0.0f);
+                out.noise_amount = std::clamp(v.noise_amount, 0.0f, 1.0f);
+                s.fog_volumes.push_back(out);
             }
         }
 
@@ -1206,6 +1255,7 @@ namespace tau::renderer::scene
         decals::sync(s, reg);
         sync_gi_volumes(s, reg);
         sync_refl_probes(s, reg);
+        sync_fog_volumes(s, reg);
         sync_view_data(s, reg);
     }
 

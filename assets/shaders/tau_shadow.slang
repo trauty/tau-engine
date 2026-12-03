@@ -276,7 +276,7 @@ public float4 light_face_clip(Light light, uint face, float3 world)
     return float4(dot(d, right) / s, dot(d, up) / s, r * (z - n) / (r - n), z);
 }
 
-float light_linear_depth(float d, float range)
+public float light_linear_depth(float d, float range)
 {
     const float n = TAU_LIGHT_SHADOW_NEAR;
     return n * range / max(range - d * (range - n), 1e-6f);

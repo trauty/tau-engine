@@ -2,6 +2,7 @@
 // The visit_* functions hand the same lights to a shaded class (tau_material.slang ILightContext)
 module tau_lighting;
 
+import tau_fog;
 import tau_globals;
 import tau_ltc;
 import tau_material;
@@ -105,11 +106,22 @@ public float drawn_lod_error(DrawnLod d)
     return part.lods[lod].error * sqrt(max(sq.x, max(sq.y, sq.z)));
 }
 
-// offset_ray_origin, at least past the drawn level's error
+// offset_ray_origin from level 0's surface (what the rays test) where the drawn level is simplified: a short ray back
+// through the drawn surface from past its error finds its front face on the pixel's instance; anything else (another
+// instance, a back face: the start lay inside level 0, nothing): from the drawn surface
 public float3 offset_ray_origin(float3 p, float3 ng, DrawnLod d)
 {
-    const float scale = 1e-4f * max(1.0f, max(abs(p.x), max(abs(p.y), abs(p.z))));
-    return p + ng * max(2e-3f + scale, drawn_lod_error(d));
+    const float base = 2e-3f + 1e-4f * max(1.0f, max(abs(p.x), max(abs(p.y), abs(p.z))));
+    const float err = drawn_lod_error(d);
+    if (err <= base) { return p + ng * base; }
+    const float3 o = p + ng * err;
+    TraceHit hit;
+    if (trace_closest(o, -ng, 2.0f * err, 0xFFu, hit) && hit.front_face &&
+        hit.instance == ((uint2*)d.clusters)[d.id >> TAU_MESHLET_TRIANGLE_BITS].x)
+    {
+        return o - ng * (hit.t - base);
+    }
+    return p + ng * base;
 }
 
 // the cascades' filter, else (or outside them) one ray towards the sun
@@ -133,17 +145,17 @@ public float3 eval_sun_unshadowed(float3 ng, float3 n, float3 v, float3 albedo, 
     return eval_any_brdf_cos(n, v, l, albedo, roughness, metallic) * globals.sun_illuminance.rgb;
 }
 
-// the shadowed sun; ng: the geometric normal (ray offset, terminator)
+// the shadowed sun through the fog; ng: the geometric normal (ray offset, terminator)
 public float3 eval_sun(float3 pos, float3 ng, float3 n, float3 v, float3 albedo, float roughness, float metallic,
                        DrawnLod lod)
 {
     const float3 sun = eval_sun_unshadowed(ng, n, v, albedo, roughness, metallic);
     if (all(sun <= 0.0f)) { return 0.0f; }
     const float vis = sun_visibility(pos, ng, lod);
-    return vis > 0.0f ? sun * vis : 0.0f;
+    return vis > 0.0f ? sun * (vis * fog_sun_transmittance(pos)) : 0.0f;
 }
 
-uint light_grid_cell(LightRefs r, float3 pos)
+public uint light_grid_cell(LightRefs r, float3 pos)
 { return world_grid_cell(pos, r.center, TAU_LIGHT_GRID_BASE_CELL, TAU_LIGHT_GRID_CELL_WORDS); }
 
 // the lights the grid lists at pos (debug view)
@@ -167,6 +179,24 @@ public float3 local_light_incident(Light light, float3 pos, out float3 l, out fl
         atten *= s * s;
     }
     return light.color * atten;
+}
+
+// in a medium (the froxels, particles): local_light_incident with an area light's far field (its projected area seen
+// from pos over d^2, the distance held at the light's size)
+public float3 local_light_incident_medium(Light light, float3 pos, out float3 l, out float dist)
+{
+    if ((light.flags & TAU_LIGHT_AREA) == 0u) { return local_light_incident(light, pos, l, dist); }
+    const float3 to = light.position - pos;
+    const float d2 = dot(to, to);
+    dist = sqrt(d2);
+    l = to / max(dist, 1e-4f);
+    if (dist >= light.range) { return 0.0f; }
+    const float r4 = (d2 * d2) / (light.range * light.range * light.range * light.range);
+    const float window = saturate(1.0f - r4);
+    const float c = dot(light.direction, l);
+    const float cosf = (light.flags & TAU_LIGHT_RECT) != 0u ? -c : sqrt(max(1.0f - c * c, 0.0f));
+    if (cosf <= 0.0f) { return 0.0f; }
+    return light.color * (window * window * cosf / max(d2, max(light.spot_scale * (1.0f / PI), 0.01f)));
 }
 
 // one point/spot light's unshadowed BRDF x cos x incident radiance, 0 below the geometric surface
@@ -297,7 +327,65 @@ public float3 eval_sun_coarse(float3 pos, float3 ng, float3 n, float3 albedo)
     const float3 sun = eval_sun_unshadowed(ng, n, ng, albedo, -1.0f, 0.0f);
     if (all(sun <= 0.0f)) { return 0.0f; }
     const float vis = sun_visibility_coarse(pos, ng);
-    return vis > 0.0f ? sun * vis : 0.0f;
+    return vis > 0.0f ? sun * (vis * fog_sun_transmittance(pos)) : 0.0f;
+}
+
+// visibility in the medium (the froxels, particles): one 2x2 comparison, no normal offset and no filter (a froxel and
+// its history are wider than a texel); beyond the sun's cascades lit, without cascades one ray
+public float sun_visibility_volume(float3 pos)
+{
+    if ((globals.sun_flags & TAU_SUN_SHADOWS) == 0u) { return 1.0f; }
+    if ((globals.sun_flags & TAU_SUN_MAPS) == 0u)
+    {
+        return trace_visible(pos, globals.sun_dir.xyz, 1e5f, TAU_RAY_MASK_SHADOW) ? 1.0f : 0.0f;
+    }
+    float4 q;
+    const int ci = sun_cascade_at(pos, 0.0f, 1.0f / float(globals.sun_shadow_res), q);
+    if (ci < 0) { return 1.0f; }
+    const uint c = uint(ci);
+    const SunCascade sc = sun_cascade(c);
+    const float2 uv = q.xy * 0.5f + 0.5f;
+    const float4 d = getTexture(globals.sun_atlas)
+                         .GatherRed(getSampler(SAMPLER_LINEAR_CLAMP), (uv + float2(float(c & 1u), float(c >> 1u))) * 0.5f);
+    return dot(float4(d >= q.z - sc.info.x / sc.info.y), 0.25f);
+}
+
+// a local light's visibility in the medium: one 2x2 comparison in its atlas face; NO_SHADOW lights and, with the
+// atlas, lights without faces count as unshadowed (their range bounds the leak); without the atlas a ray to its centre
+public float local_light_visibility_volume(Light light, float3 pos)
+{
+    if ((light.flags & TAU_LIGHT_NO_SHADOW) != 0u) { return 1.0f; }
+    const float3 d0 = pos - light.position;
+    if (globals.light_shadow_atlas == 0u)
+    {
+        const float dist = length(d0);
+        return trace_visible(pos, -d0 / max(dist, 1e-4f), max(dist - 0.01f, 0.0f), TAU_RAY_MASK_SHADOW) ? 1.0f : 0.0f;
+    }
+    if (light.shadow_tile == TAU_LIGHT_SHADOW_NONE) { return 1.0f; }
+    const float3 ad = abs(d0);
+    uint face = 0u;
+    if (!light_is_spot(light))
+    {
+        face = ad.x >= ad.y && ad.x >= ad.z ? (d0.x < 0.0f ? 1u : 0u)
+               : ad.y >= ad.z               ? (d0.y < 0.0f ? 3u : 2u)
+                                            : (d0.z < 0.0f ? 5u : 4u);
+    }
+    float3 fwd, right, up;
+    light_face_basis(light, face, fwd, right, up);
+    const float s = light_face_scale(light);
+    const float z = dot(d0, fwd);
+    if (z <= TAU_LIGHT_SHADOW_NEAR) { return 1.0f; }
+    const float2 c = float2(dot(d0, right), dot(d0, up)) / (z * s);
+    if (any(abs(c) > 1.0f)) { return 1.0f; }
+    const float t = float(globals.light_shadow_tile);
+    const uint tiles_x = globals.light_shadow_tiles_x;
+    const uint tile = light.shadow_tile + face;
+    const float2 base = (float2(float(tile % tiles_x), float(tile / tiles_x)) + c * 0.5f + 0.5f) / float(tiles_x);
+    const float texel_w = 2.0f * s * z / t;
+    const float4 dd = getTexture(globals.light_shadow_atlas).GatherRed(getSampler(SAMPLER_LINEAR_CLAMP), base);
+    float lit = 0.0f;
+    for (uint k = 0; k < 4; ++k) { lit += light_linear_depth(dd[k], light.range) >= z - texel_w ? 0.25f : 0.0f; }
+    return lit;
 }
 
 float local_light_visibility_coarse(Light light, float3 pos, float3 ng, float3 l, float dist)

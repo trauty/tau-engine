@@ -23,7 +23,8 @@ namespace tau::renderer::bindless
         struct pool_t
         {
             u32_t capacity = 0;
-            u32_t next_unused = 0;
+            // slot 0 never handed out: pass parameters use 0 for "none"
+            u32_t next_unused = 1;
             u32_t in_use = 0;
             std::vector<u32_t> free;
             std::vector<u32_t> generation;
