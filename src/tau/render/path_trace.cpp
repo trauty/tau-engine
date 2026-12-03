@@ -35,10 +35,10 @@ namespace tau::renderer::path_trace
             u32_t height = 0;
             // view_proj and camera_pos
             std::array<f32, 20> camera = {};
-            bool sun = false;
-            vec3 sun_dir;
-            vec3 sun_color;
-            f32 sun_cos = 1.0f;
+            bool dir_light = false;
+            vec3 dir_light_direction;
+            vec3 dir_light_color;
+            f32 dir_light_cos = 1.0f;
             vec3 sky_radiance;
             f32 sky_rotation = 0.0f;
             u32_t sky_derives = 0;
@@ -115,10 +115,10 @@ namespace tau::renderer::path_trace
                 std::memcpy(k.camera.data(), &gd->view_proj, sizeof(gd->view_proj));
                 std::memcpy(k.camera.data() + 16, &gd->camera_pos, sizeof(gd->camera_pos));
             }
-            k.sun = scene.sun.valid;
-            k.sun_dir = scene.sun.direction;
-            k.sun_color = scene.sun.color;
-            k.sun_cos = scene.sun.cos_radius;
+            k.dir_light = scene.dir_light.valid;
+            k.dir_light_direction = scene.dir_light.direction;
+            k.dir_light_color = scene.dir_light.color;
+            k.dir_light_cos = scene.dir_light.cos_radius;
             k.sky_radiance = scene.environment.sky_radiance;
             k.sky_rotation = scene.environment.sky_rotation;
             k.sky_derives = sky::stats().derives;

@@ -1,11 +1,11 @@
-// the sun's PCSS visibility in passes of its own (sun_shadow_filter.cpp), after the cascades and before the lighting,
-// so it converges in its own history with or without TAA:
-//   cs_sun_vis: PCSS per pixel, its taps rotated per frame; outside the cascades one ray (width 0); -1 where the sun
-//     does not reach the surface
-//   cs_sun_temporal: last frame's visibility reprojected and clamped to this frame's 3x3 range, a short history in
-//     frames (n_max); flat neighbourhoods take this frame's value
-//   cs_sun_spatial (option): an edge-aware 16-tap disc whose radius is half the largest penumbra width nearby
-//   cs_sun_vis_view: the debug view
+// the directional light's PCSS visibility in passes of its own (dir_light_shadow_filter.cpp), after the cascades and
+// before the lighting, so it converges in its own history with or without TAA:
+//   cs_dir_light_vis: PCSS per pixel, its taps rotated per frame; outside the cascades one ray (width 0); -1 where the
+//     directional light does not reach the surface
+//   cs_dir_light_temporal: last frame's visibility reprojected and clamped to this frame's 3x3 range, a short history
+//     in frames (n_max); flat neighbourhoods take this frame's value
+//   cs_dir_light_spatial (option): an edge-aware 16-tap disc whose radius is half the largest penumbra width nearby
+//   cs_dir_light_vis_view: the debug view
 import tau_globals;
 import tau_gbuffer;
 import tau_lighting;
@@ -27,9 +27,9 @@ float3 view_rel(uint2 px, float depth)
 
 [shader("compute")]
 [numthreads(8, 8, 1)]
-void cs_sun_vis(uint3 tid: SV_DispatchThreadID)
+void cs_dir_light_vis(uint3 tid: SV_DispatchThreadID)
 {
-    const SunVisParams p = getBufferAs<SunVisParams>(pc.object_buffer)[0];
+    const DirLightVisParams p = getBufferAs<DirLightVisParams>(pc.object_buffer)[0];
     if (any(tid.xy >= globals.render_size)) { return; }
     const float depth = getTexture(p.depth).Load(int3(tid.xy, 0)).r;
     float2 o = float2(-1.0f, 0.0f);
@@ -37,16 +37,16 @@ void cs_sun_vis(uint3 tid: SV_DispatchThreadID)
     {
         const float3 pos = globals.camera_pos.xyz + view_rel(tid.xy, depth);
         const float3 ng = oct_decode(getStorageImage(p.normal)[tid.xy].zw);
-        if (dot(ng, globals.sun_dir.xyz) > 0.0f)
+        if (dot(ng, globals.dir_light_direction.xyz) > 0.0f)
         {
             float vis;
             float width;
             const float2 noise = screen_noise(tid.xy, NOISE_SHADOW);
-            if (!sun_shadow_pcss(pos, ng, noise, p.minmax, (p.flags & TAU_SUN_VIS_WIDTH) != 0u, vis, width))
+            if (!dir_light_shadow_pcss(pos, ng, noise, p.minmax, (p.flags & TAU_DIR_LIGHT_VIS_WIDTH) != 0u, vis, width))
             {
                 const uint id = p.vis != 0u ? getStorageImageUint(p.vis)[tid.xy] : TAU_VIS_NONE;
                 const float3 origin = offset_ray_origin(pos, ng, drawn_lod(p.clusters, id));
-                vis = trace_visible(origin, globals.sun_dir.xyz, 1e5f, TAU_RAY_MASK_SHADOW) ? 1.0f : 0.0f;
+                vis = trace_visible(origin, globals.dir_light_direction.xyz, 1e5f, TAU_RAY_MASK_SHADOW) ? 1.0f : 0.0f;
                 width = 0.0f;
             }
             o = float2(vis, width);
@@ -57,9 +57,9 @@ void cs_sun_vis(uint3 tid: SV_DispatchThreadID)
 
 [shader("compute")]
 [numthreads(8, 8, 1)]
-void cs_sun_temporal(uint3 tid: SV_DispatchThreadID)
+void cs_dir_light_temporal(uint3 tid: SV_DispatchThreadID)
 {
-    const SunVisParams p = getBufferAs<SunVisParams>(pc.object_buffer)[0];
+    const DirLightVisParams p = getBufferAs<DirLightVisParams>(pc.object_buffer)[0];
     if (any(tid.xy >= globals.render_size)) { return; }
     const int2 px = int2(tid.xy);
     const int2 last = int2(globals.render_size) - 1;
@@ -93,7 +93,7 @@ void cs_sun_temporal(uint3 tid: SV_DispatchThreadID)
         out[px] = float4(v, p.n_max, 0.0f, 0.0f);
         return;
     }
-    if ((p.flags & TAU_SUN_VIS_HISTORY) == 0u)
+    if ((p.flags & TAU_DIR_LIGHT_VIS_HISTORY) == 0u)
     {
         out[px] = float4(v, 1.0f, 0.0f, 0.0f);
         return;
@@ -112,7 +112,7 @@ void cs_sun_temporal(uint3 tid: SV_DispatchThreadID)
     Texture2D prev_depth = getTexture(p.prev_depth);
     RWTexture2D<float4> prev_normal = getStorageImage(p.prev_normal);
     RWTexture2D<float4> hist = getStorageImage(p.hist_in);
-    // a texel the sun did not reach (V < 0) is not averaged in
+    // a texel the directional light did not reach (V < 0) is not averaged in
     float hv = 0.0f;
     float hvw = 0.0f;
     float hn = 0.0f;
@@ -144,9 +144,9 @@ void cs_sun_temporal(uint3 tid: SV_DispatchThreadID)
 
 [shader("compute")]
 [numthreads(8, 8, 1)]
-void cs_sun_spatial(uint3 tid: SV_DispatchThreadID)
+void cs_dir_light_spatial(uint3 tid: SV_DispatchThreadID)
 {
-    const SunVisParams p = getBufferAs<SunVisParams>(pc.object_buffer)[0];
+    const DirLightVisParams p = getBufferAs<DirLightVisParams>(pc.object_buffer)[0];
     if (any(tid.xy >= globals.render_size)) { return; }
     const int2 px = int2(tid.xy);
     const int2 last = int2(globals.render_size) - 1;
@@ -202,11 +202,11 @@ void cs_sun_spatial(uint3 tid: SV_DispatchThreadID)
     out[px] = float4(o, 0.0f, 0.0f, 0.0f);
 }
 
-// the sun's visibility as the lighting sees it, grey (the filter's mask, else the inline PCF or the ray), dark red
-// where the sun does not reach the surface, blue tinted outside the cascades (one ray there)
+// the directional light's visibility as the lighting sees it, grey (the filter's mask, else the inline PCF or the ray),
+// dark red where the directional light does not reach the surface, blue tinted outside the cascades (one ray there)
 [shader("compute")]
 [numthreads(8, 8, 1)]
-void cs_sun_vis_view(uint3 tid: SV_DispatchThreadID)
+void cs_dir_light_vis_view(uint3 tid: SV_DispatchThreadID)
 {
     // GbufferViewParams.albedo: the filter's visibility, 0: none
     const GbufferViewParams p = getBufferAs<GbufferViewParams>(pc.object_buffer)[0];
@@ -220,18 +220,20 @@ void cs_sun_vis_view(uint3 tid: SV_DispatchThreadID)
     {
         const float3 pos = globals.camera_pos.xyz + view_rel(tid.xy, d);
         const float3 ng = oct_decode(getStorageImage(p.normal)[tid.xy].zw);
-        const bool reached = (globals.sun_flags & TAU_SUN_VALID) != 0u && dot(ng, globals.sun_dir.xyz) > 0.0f;
+        const bool reached =
+            (globals.dir_light_flags & TAU_DIR_LIGHT_VALID) != 0u && dot(ng, globals.dir_light_direction.xyz) > 0.0f;
         const DrawnLod lod = drawn_lod(p.clusters, p.vis != 0u ? getStorageImageUint(p.vis)[tid.xy] : TAU_VIS_NONE);
         const float v = p.albedo != 0u ? getStorageImage(p.albedo)[tid.xy].x
-                      : reached         ? sun_visibility(pos, ng, lod)
+                      : reached         ? dir_light_visibility(pos, ng, lod)
                                         : -1.0f;
         if (v < 0.0f) { c = float3(0.25f, 0.0f, 0.0f); }
         else
         {
             const float border =
-                (p.albedo != 0u ? TAU_SUN_SHADOW_MAX_RADIUS + 2.0f : 4.0f) / float(globals.sun_shadow_res);
+                (p.albedo != 0u ? TAU_DIR_LIGHT_SHADOW_MAX_RADIUS + 2.0f : 4.0f) / float(globals.dir_light_shadow_res);
             float4 q;
-            const bool mapped = (globals.sun_flags & TAU_SUN_MAPS) != 0u && sun_cascade_at(pos, ng, border, q) >= 0;
+            const bool mapped =
+                (globals.dir_light_flags & TAU_DIR_LIGHT_MAPS) != 0u && dir_light_cascade_at(pos, ng, border, q) >= 0;
             c = mapped ? float3(v) : float3(0.6f, 0.7f, 1.0f) * v;
         }
     }

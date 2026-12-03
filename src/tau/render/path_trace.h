@@ -8,7 +8,7 @@ namespace tau::renderer { struct render_scene_t; }
 
 // the reference path tracer (path_trace.slang), the debug view PATH_TRACED in place of the lit image: one sample per
 // pixel and frame summed per view until settings' pt.max_samples, started over on any change to the view, the scene's
-// tables, materials, sky, sun, settings or the pipeline
+// tables, materials, sky, directional light, settings or the pipeline
 namespace tau::renderer::path_trace
 {
     void init();

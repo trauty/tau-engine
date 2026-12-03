@@ -60,7 +60,7 @@ namespace tau::editor::light_gizmos
             };
         }
 
-        void add_sun(lines_t& l, const frame_t& f)
+        void add_dir_light(lines_t& l, const frame_t& f)
         {
             constexpr f32 RADIUS = 0.4f;
             constexpr f32 LENGTH = 2.0f;
@@ -120,7 +120,7 @@ namespace tau::editor::light_gizmos
             const frame_t f = frame_of(transform_system::world_matrix(reg, entity));
             switch (light.type)
             {
-            case light_type_e::SUN: add_sun(lines, f); break;
+            case light_type_e::DIRECTIONAL: add_dir_light(lines, f); break;
             case light_type_e::POINT:
                 lines.circle(f.origin, f.right, f.up, light.range);
                 lines.circle(f.origin, f.right, f.forward, light.range);

@@ -2,6 +2,7 @@
 
 #include "tau/profiling.h"
 #include "tau/render/decals.h"
+#include "tau/render/dir_light_shadows.h"
 #include "tau/render/gi.h"
 #include "tau/render/gi_screen.h"
 #include "tau/render/history.h"
@@ -11,7 +12,6 @@
 #include "tau/render/reflection_probes.h"
 #include "tau/render/settings.h"
 #include "tau/render/sky.h"
-#include "tau/render/sun_shadows.h"
 #include "tau/render/visbuffer.h"
 #include "tau/rhi/frame_upload.h"
 #include "tau/rhi/pipelines.h"
@@ -310,7 +310,7 @@ namespace tau::renderer::reflections
         gi::use(g, pass, t);
         sky::use(g, pass, t.sky);
         light_grid::use(g, pass, t.lights);
-        sun_shadows::use(g, pass, t.sun);
+        dir_light_shadows::use(g, pass, t.dir_light);
         light_shadows::use(g, pass, t.local_shadows);
         if (t.decals.count > 0) { decals::use(g, pass, t.decals); }
 

@@ -1,12 +1,12 @@
 // a depth atlas's (min, max) cells (the shadow filters' exact early-out), rebuilt for what was rendered this frame:
-// the sun's quadrants (sun_shadows.cpp) or a list of the local atlas's blocks (light_shadows.cpp)
+// the directional light's quadrants (dir_light_shadows.cpp) or a list of the local atlas's blocks (light_shadows.cpp)
 import tau_globals;
 
 #include "tau/rhi/shader_shared.h"
 
 groupshared float2 gs_minmax[16 * 16];
 
-// one TAU_SUN_MINMAX_TILE^2 block per group, 4x4 texels per thread, then each level's cells from the finer ones
+// one TAU_SHADOW_MINMAX_TILE^2 block per group, 4x4 texels per thread, then each level's cells from the finer ones
 [shader("compute")]
 [numthreads(16, 16, 1)]
 void cs_shadow_minmax(uint3 gid: SV_GroupID, uint3 gtid: SV_GroupThreadID, uint gi: SV_GroupIndex)
@@ -21,14 +21,14 @@ void cs_shadow_minmax(uint3 gid: SV_GroupID, uint3 gtid: SV_GroupThreadID, uint 
     else
     {
         // the quadrants the fit did not render keep theirs
-        const uint half_tiles = p.atlas_res / (2u * TAU_SUN_MINMAX_TILE);
+        const uint half_tiles = p.atlas_res / (2u * TAU_SHADOW_MINMAX_TILE);
         const uint quadrant = (gid.x >= half_tiles ? 1u : 0u) + (gid.y >= half_tiles ? 2u : 0u);
-        if (p.all == 0u && ((SunCascades*)p.cascades).renders[quadrant] == 0u) { return; }
+        if (p.all == 0u && ((DirLightCascades*)p.cascades).renders[quadrant] == 0u) { return; }
     }
 
     Texture2D atlas = getTexture(p.atlas);
     SamplerState smp = getSampler(SAMPLER_LINEAR_CLAMP);
-    const uint2 t0 = block * TAU_SUN_MINMAX_TILE + gtid.xy * 4u;
+    const uint2 t0 = block * TAU_SHADOW_MINMAX_TILE + gtid.xy * 4u;
     const float inv = 1.0f / float(p.atlas_res);
     float lo = 1.0f;
     float hi = 0.0f;
@@ -59,7 +59,8 @@ void cs_shadow_minmax(uint3 gid: SV_GroupID, uint3 gtid: SV_GroupThreadID, uint 
             gs_minmax[gi] = m;
             if (l >= p.first_level)
             {
-                const uint2 cell = block * (TAU_SUN_MINMAX_TILE / (TAU_SUN_MINMAX_CELL << l)) + gtid.xy / (2u * step);
+                const uint2 cell =
+                    block * (TAU_SHADOW_MINMAX_TILE / (TAU_DIR_LIGHT_MINMAX_CELL << l)) + gtid.xy / (2u * step);
                 getStorageImage(p.out[l - p.first_level])[cell] = float4(m, 0.0f, 0.0f);
             }
         }

@@ -475,7 +475,7 @@ namespace tau::renderer::scene
                 break;
             }
             case light_type_e::POINT:
-            case light_type_e::SUN: break;
+            case light_type_e::DIRECTIONAL: break;
             }
             out.color = l.color * scale;
             shape.volumetric = std::max(l.volumetric, 0.0f);
@@ -826,7 +826,7 @@ namespace tau::renderer::scene
                     s.light_orphans.erase(it);
                 }
                 st.guid = guid;
-                if (st.slot == table::NO_SLOT && reg.get<light_t>(e).type != light_type_e::SUN)
+                if (st.slot == table::NO_SLOT && reg.get<light_t>(e).type != light_type_e::DIRECTIONAL)
                 {
                     st.slot = table::alloc(s.lights, 1);
                     st.built_hash = 0;
@@ -857,9 +857,9 @@ namespace tau::renderer::scene
             s.environment.fog_distance = std::max(env.fog_distance, 1.0f);
 
             // a handful: compared every frame
-            s.sun = {};
-            f32 sun_luminance = -1.0f;
-            const auto sun_of = [&](const light_t& l, const mat4& world) -> scene_sun_t
+            s.dir_light = {};
+            f32 dir_light_luminance = -1.0f;
+            const auto dir_light_of = [&](const light_t& l, const mat4& world) -> scene_dir_light_t
             {
                 return {true,
                         normalize(world[2].xyz()),
@@ -874,23 +874,23 @@ namespace tau::renderer::scene
                 const light_t& l = reg.get<light_t>(e);
                 const mat4 world = transform_system::world_matrix(reg, e);
                 if (l.type == light_type_e::RECT || l.type == light_type_e::TUBE) { s.area_lights++; }
-                if (l.type == light_type_e::SUN)
+                if (l.type == light_type_e::DIRECTIONAL)
                 {
                     if (st.slot != table::NO_SLOT)
                     {
                         release_light(s, st.slot);
                         st.slot = table::NO_SLOT;
                     }
-                    if (e == env.sun)
+                    if (e == env.dir_light)
                     {
-                        s.sun = sun_of(l, world);
-                        sun_luminance = INFINITY;
+                        s.dir_light = dir_light_of(l, world);
+                        dir_light_luminance = INFINITY;
                     }
                     else if (const f32 lum = dot(l.color, vec3(0.2126f, 0.7152f, 0.0722f)) * l.intensity;
-                             lum > sun_luminance)
+                             lum > dir_light_luminance)
                     {
-                        s.sun = sun_of(l, world);
-                        sun_luminance = lum;
+                        s.dir_light = dir_light_of(l, world);
+                        dir_light_luminance = lum;
                     }
                     continue;
                 }

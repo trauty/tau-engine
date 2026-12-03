@@ -9,7 +9,7 @@
                     "ty": 2,
                     "v": 0.6
                 },
-                "sun_resolution": {
+                "dir_light_resolution": {
                     "ty": 1,
                     "v": 1024
                 },

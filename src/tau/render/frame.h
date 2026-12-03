@@ -182,16 +182,16 @@ namespace tau::renderer::frame
             u32_t count = 0;
             u32_t flags = 0;
         } lights;
-        // the sun cascades (sun_shadows.h): invalid without them
-        struct sun_t
+        // the directional light cascades (dir_light_shadows.h): invalid without them
+        struct dir_light_t
         {
             graph::image_h atlas;
             graph::buffer_h cascades;
-            // PCSS: the atlas's min / max pyramid (TAU_SUN_MINMAX_LEVELS mips)
+            // PCSS: the atlas's min / max pyramid (TAU_DIR_LIGHT_MINMAX_LEVELS mips)
             graph::image_h minmax;
-            // PCSS: the filtered visibility the lighting reads, x (sun_shadow_filter.h); invalid: the inline PCF
+            // PCSS: the filtered visibility the lighting reads, x (dir_light_shadow_filter.h); invalid: the inline PCF
             graph::image_h vis;
-        } sun;
+        } dir_light;
         // the local lights' shadow atlas (light_shadows.h): invalid while no light reads it
         struct local_shadows_t
         {
@@ -221,7 +221,7 @@ namespace tau::renderer::frame
             graph::buffer_h jobs;
             graph::buffer_h job_bin;
             graph::buffer_h job_order;
-            // the sun or the sky changed this frame
+            // the directional light or the sky changed this frame
             bool light_edit = false;
         } gi;
         // the GI's screen side (gi_screen.h): at gather resolution the gather (luma SH pair, aux, guide) and its
@@ -261,7 +261,7 @@ namespace tau::renderer::frame
             u32_t count = 0;
         } refl_probes;
         // the volumetric fog around the main view (volumetrics.h); grid false: no froxels this frame (the medium may
-        // still dim the sun and the GI's rays)
+        // still dim the directional light and the GI's rays)
         struct fog_t
         {
             // RGBA16F 3D: (in-scatter x exposure, transmittance) to each slice's far boundary

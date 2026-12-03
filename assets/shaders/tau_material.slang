@@ -136,7 +136,7 @@ public interface IMaterialClass
     float alpha<L : ITexLookup>(float2 uv, L tex);
 }
 
-public static const uint LIGHT_KIND_SUN = 0u;
+public static const uint LIGHT_KIND_DIRECTIONAL = 0u;
 public static const uint LIGHT_KIND_POINT = 1u;
 public static const uint LIGHT_KIND_SPOT = 2u;
 // rectangles, tubes and emissive decals: one direction (to the centre) for the whole shape
@@ -151,7 +151,7 @@ public struct LightSample
     public float3 illuminance;
     // the engine's shadowing in [0, 1]; 0 where the light is below the geometric surface
     public float visibility;
-    // m, a large value for the sun
+    // m, a large value for the directional light
     public float distance;
     // radians, the light's size as seen from the surface (area lights: the disc of the same area), for widening a
     // highlight that a single direction would make too sharp
@@ -171,7 +171,7 @@ public interface ILightVisitor
 // GI's radiance cache (seen head-on there: s.view = the shading normal, the cell serves every direction)
 public interface ILightContext
 {
-    // v.light() once per light reaching the surface: the sun, then the light grid's lights
+    // v.light() once per light reaching the surface: the directional light, then the light grid's lights
     void each_light<V : ILightVisitor>(inout V v);
     // indirect diffuse: irradiance / pi arriving around n, unoccluded (the engine's model takes it x occlusion())
     float3 diffuse_ambient(float3 n);

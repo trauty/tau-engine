@@ -43,7 +43,7 @@
     X(VIS_DECALS, 23, "Vis decals", "vis_decals")                                                                      \
     X(LIGHT_GRID, 24, "Light grid", "light_grid")                                                                      \
     X(SHADOW_CASCADES, 25, "Shadow cascades", "shadow_cascades")                                                       \
-    X(SUN_VISIBILITY, 26, "Sun visibility", "sun_visibility")                                                          \
+    X(DIR_LIGHT_VISIBILITY, 26, "Directional light visibility", "dir_light_visibility")                                \
     X(LOCAL_SHADOWS, 27, "Local shadow atlas", "local_shadows")                                                        \
     X(LUMINANCE, 28, "Luminance (EV100)", "luminance")                                                                 \
     X(PATH_TRACED, 29, "Path traced", "pt")                                                                            \
@@ -88,7 +88,7 @@
 #define TAU_DEBUG_VIEW_VIS_DECALS 23u
 #define TAU_DEBUG_VIEW_LIGHT_GRID 24u
 #define TAU_DEBUG_VIEW_SHADOW_CASCADES 25u
-#define TAU_DEBUG_VIEW_SUN_VISIBILITY 26u
+#define TAU_DEBUG_VIEW_DIR_LIGHT_VISIBILITY 26u
 #define TAU_DEBUG_VIEW_LOCAL_SHADOWS 27u
 #define TAU_DEBUG_VIEW_LUMINANCE 28u
 #define TAU_DEBUG_VIEW_PATH_TRACED 29u
@@ -125,8 +125,9 @@
 #define TAU_CULL_FRUSTUM 1u
 #define TAU_CULL_OCCLUSION 2u // the Hi-Z holds something to test against
 #define TAU_CULL_CONES 4u
-#define TAU_CULL_LOD_HISTORY 8u  // the per-slot levels hold last frame's
-#define TAU_CULL_CASCADE 16u     // a sun cascade's casters: its rect and texel size from the cascade buffer, one phase
+#define TAU_CULL_LOD_HISTORY 8u // the per-slot levels hold last frame's
+#define TAU_CULL_CASCADE                                                                                               \
+    16u // a directional light cascade's casters: its rect and texel size from the cascade buffer, one phase
 #define TAU_CULL_LIGHT_FACES 32u // light faces' casters: CullParams.pairs instead of the slots, one phase
 // a cluster batch: up to this many meshlets of one instance, a workgroup each
 #define TAU_CULL_BATCH 64u
@@ -201,7 +202,8 @@
 #define TAU_PT_MODE_DIFFUSE 1u
 #define TAU_PT_MODE_INDIRECT 2u   // no emission or light at the first hit: the light that bounced at least once
 #define TAU_PT_MODE_IRRADIANCE 3u // INDIRECT on a white first hit, sky pixels black: E / pi there
-#define TAU_PT_MODE_DIRECT 4u     // FULL's first hit only (emission, sun, lights), the sky where the camera ray misses
+#define TAU_PT_MODE_DIRECT                                                                                             \
+    4u // FULL's first hit only (emission, directional light, lights), the sky where the camera ray misses
 
 // the GI's world side (gi.h): TAU_GI_CASCADES cascades of TAU_GI_PROBE_DIM^3 probes at cell centres, cascade c's
 // spacing the base x 2^c, camera-centred and snapped; a probe with integer world coordinate w lives in slot w mod DIM
@@ -426,7 +428,7 @@
 // local volumes' optical depth: midpoints along the chord through the shape
 #define TAU_FOG_CHORD_STEPS 8u
 // FroxelParams.flags: what scatters (off: the fog only absorbs it)
-#define TAU_FROXEL_SUN 1u
+#define TAU_FROXEL_DIR_LIGHT 1u
 #define TAU_FROXEL_LOCAL 2u
 #define TAU_FROXEL_GI 4u
 #define TAU_FROXEL_GROUP 8u
@@ -455,27 +457,28 @@
 // GlobalData.flags
 #define TAU_GLOBAL_NO_SURFACE_GI 1u // debug: surfaces take no GI or ambient, the world side keeps running
 
-// GlobalData.sun_flags
-#define TAU_SUN_VALID 1u
-#define TAU_SUN_SHADOWS 2u
-#define TAU_SUN_MAPS 4u // the cascades (else one ray); a ray outside them
+// GlobalData.dir_light_flags
+#define TAU_DIR_LIGHT_VALID 1u
+#define TAU_DIR_LIGHT_SHADOWS 2u
+#define TAU_DIR_LIGHT_MAPS 4u // the cascades (else one ray); a ray outside them
 
-// sun cascades (sun_shadows.slang): orthographic, in the 2x2 quadrants of one depth atlas, depth 0 towards the sun
-#define TAU_SUN_CASCADES 4u
-#define TAU_SUN_SPLIT_NEAR 0.05f
+// directional light cascades (dir_light_shadows.slang): orthographic, in the 2x2 quadrants of one depth atlas, depth 0
+// towards the directional light
+#define TAU_DIR_LIGHT_CASCADES 4u
+#define TAU_DIR_LIGHT_SPLIT_NEAR 0.05f
 // filter radius cap in cascade texels: the caster margin and the escape test keep it inside the drawn rect
-#define TAU_SUN_SHADOW_MAX_RADIUS 16.0f
+#define TAU_DIR_LIGHT_SHADOW_MAX_RADIUS 16.0f
 // texels beyond the drawn rect the cascade cull keeps casters for: a PCSS lookup (inset by MAX_RADIUS + 2) reaches
 // MAX_RADIUS x 1.24 + a gather's 1.5 texels
-#define TAU_SUN_CULL_MARGIN 4.0f
+#define TAU_DIR_LIGHT_CULL_MARGIN 4.0f
 // PCSS: the blocker search covers the penumbrae of casters up to this far above the receiver (m)
-#define TAU_SUN_SHADOW_MAX_BLOCKER 10.0f
+#define TAU_DIR_LIGHT_SHADOW_MAX_BLOCKER 10.0f
 // the atlas's min / max pyramid (PCSS's exact early-out): level l holds one texel per (CELL << l)^2 atlas texels; a
 // lookup reads the 2x2 cells of the finest level whose cell spans its footprint's diameter
-#define TAU_SUN_MINMAX_LEVELS 4u
-#define TAU_SUN_MINMAX_CELL 8u
+#define TAU_DIR_LIGHT_MINMAX_LEVELS 4u
+#define TAU_DIR_LIGHT_MINMAX_CELL 8u
 // one group reduces a tile of the coarsest cell
-#define TAU_SUN_MINMAX_TILE 64u
+#define TAU_SHADOW_MINMAX_TILE 64u
 // the local lights' shadow atlas (light_shadows.slang): square faces, 6 per group; a point, tube or rect light takes a
 // group (its cube faces: +x, -x, +y, -y, +z, -z), a spot one face of a group of spots. Perspective depth over
 // [NEAR, range], 0 at NEAR, linear in 1 / z
@@ -501,9 +504,9 @@
 // the screen noise's blue-noise tile (tau_noise.slang)
 #define TAU_BLUE_NOISE_SIZE 128u
 
-// SunVisParams.flags
-#define TAU_SUN_VIS_HISTORY 1u // hist_in, prev_depth and prev_normal hold last frame's
-#define TAU_SUN_VIS_WIDTH 2u   // the spatial filter reads penumbra widths: shadowed pixels search their blockers
+// DirLightVisParams.flags
+#define TAU_DIR_LIGHT_VIS_HISTORY 1u // hist_in, prev_depth and prev_normal hold last frame's
+#define TAU_DIR_LIGHT_VIS_WIDTH 2u   // the spatial filter reads penumbra widths: shadowed pixels search their blockers
 // the exposure histogram (exposure.slang): bins over absolute EV100 (log2 of nits x 100 / 12.5)
 #define TAU_EXPOSURE_BINS 256u
 #define TAU_EXPOSURE_MIN_EV100 (-10.0f)
@@ -521,9 +524,9 @@
 #define TAU_SKY_LOD_BIAS 0.0f
 // the largest face side the SH projects from
 #define TAU_SKY_SH_SIZE 32u
-// SunFitParams.flags
-#define TAU_SUN_FIT_RESET 1u           // the atlas and the fit state hold nothing: every cascade renders
-#define TAU_SUN_FIT_CASTERS_CHANGED 2u // a caster moved, came or went: no cascade is skipped as unchanged
+// DirLightFitParams.flags
+#define TAU_DIR_LIGHT_FIT_RESET 1u           // the atlas and the fit state hold nothing: every cascade renders
+#define TAU_DIR_LIGHT_FIT_CASTERS_CHANGED 2u // a caster moved, came or went: no cascade is skipped as unchanged
 
 // Instance.flags
 #define TAU_INSTANCE_MOVING 1u   // moved, added or re-materialed lately: no history on it (two frames)

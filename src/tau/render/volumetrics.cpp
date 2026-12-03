@@ -2,6 +2,7 @@
 
 #include "tau/hash.h"
 #include "tau/profiling.h"
+#include "tau/render/dir_light_shadows.h"
 #include "tau/render/gi.h"
 #include "tau/render/history.h"
 #include "tau/render/light_grid.h"
@@ -9,7 +10,6 @@
 #include "tau/render/scene.h"
 #include "tau/render/settings.h"
 #include "tau/render/sky.h"
-#include "tau/render/sun_shadows.h"
 #include "tau/rhi/frame_upload.h"
 #include "tau/rhi/pipelines.h"
 #include "tau/rhi/shader_shared.h"
@@ -225,7 +225,7 @@ namespace tau::renderer::volumetrics
         d.base_height = env.fog_base_height;
         d.anisotropy = env.fog_anisotropy;
         d.volume_count = static_cast<u32_t>(g_frame.volumes.size());
-        d.sun_volumetric = scene->sun.volumetric;
+        d.dir_light_volumetric = scene->dir_light.volumetric;
         d.flags = (s.gi_rays ? TAU_FOG_RAYS : 0u) | (s.beyond ? TAU_FOG_BEYOND : 0u) | (s.smooth ? TAU_FOG_SMOOTH : 0u);
         g_stats.medium = true;
         g_stats.volumes = d.volume_count;
@@ -262,8 +262,8 @@ namespace tau::renderer::volumetrics
             g_frame.hist_in = hist.previous;
             g_frame.blend = std::clamp(frame::history_dt() / s.history, MIN_BLEND, 1.0f);
         }
-        g_frame.flags =
-            (s.sun ? TAU_FROXEL_SUN : 0u) | (s.local_lights ? TAU_FROXEL_LOCAL : 0u) | (s.gi ? TAU_FROXEL_GI : 0u);
+        g_frame.flags = (s.dir_light ? TAU_FROXEL_DIR_LIGHT : 0u) | (s.local_lights ? TAU_FROXEL_LOCAL : 0u) |
+                        (s.gi ? TAU_FROXEL_GI : 0u);
         d.flags |= TAU_FOG_GRID | (consecutive && g_state.source ? TAU_FOG_SOURCE_PREV : 0u);
         d.dims = {x, y, z};
         d.near = TAU_FROXEL_NEAR;
@@ -321,7 +321,7 @@ namespace tau::renderer::volumetrics
             gi::use(g, pass, t);
             sky::use(g, pass, t.sky);
             light_grid::use(g, pass, t.lights);
-            sun_shadows::use(g, pass, t.sun);
+            dir_light_shadows::use(g, pass, t.dir_light);
             light_shadows::use(g, pass, t.local_shadows);
         };
         graph::pass_h pass = graph::add_pass(g, "FroxelGI", &record_gi, d);

@@ -57,11 +57,11 @@ namespace tau::renderer
         vec3 position;
     };
 
-    // the environment's sun light, else the brightest
-    struct scene_sun_t
+    // the environment's directional light, else the brightest
+    struct scene_dir_light_t
     {
         bool valid = false;
-        vec3 direction; // towards the sun
+        vec3 direction; // towards the directional light
         vec3 color;     // colour x illuminance (lux)
         bool shadows = true;
         f32 cos_radius = 1.0f; // cos of its angular radius
@@ -75,7 +75,7 @@ namespace tau::renderer
         // none: the constant sky
         asset_t<texture_t> sky_texture;
         f32 sky_rotation = 0.0f; // radians about +Y
-        // the sun cascades' reach before the preset's scale
+        // the directional light cascades' reach before the preset's scale
         f32 shadow_distance = 150.0f;
         // the GI's finest probe spacing before the preset's scale
         f32 probe_spacing = 1.0f;
@@ -221,7 +221,8 @@ namespace tau::renderer
         // level-0 meshlets (the most of any level) of the instances in each cull bucket, and their batches
         u32_t cull_meshlets[TAU_CULL_BUCKETS] = {};
         u64_t cull_batches = 0;
-        // every culled instance's world box (the sun cascades' caster range), when one changed; empty: lo > hi
+        // every culled instance's world box (the directional light cascades' caster range), when one changed;
+        // empty: lo > hi
         vec3 bounds_min = {1e30f, 1e30f, 1e30f};
         vec3 bounds_max = {-1e30f, -1e30f, -1e30f};
         // bumped when a build changes a culling or TLAS row (moved, added, removed, re-materialed) or refits a BLAS
@@ -268,7 +269,7 @@ namespace tau::renderer
 
         scene_camera_t camera;
         std::vector<scene_volume_t> volumes;
-        scene_sun_t sun;
+        scene_dir_light_t dir_light;
         scene_environment_t environment;
 
         // loads since the scene was made: the GI resets on a change (Part 7)

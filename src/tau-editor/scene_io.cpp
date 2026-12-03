@@ -194,13 +194,13 @@ namespace tau::editor::scene_io
     {
         entity::create(world, "Environment").add<environment_t>();
 
-        const entity_ref_t sun = entity::create(world, "Sun");
-        light_t& light = sun.add<light_t>();
-        light.type = light_type_e::SUN;
+        const entity_ref_t dir_light = entity::create(world, "Sun");
+        light_t& light = dir_light.add<light_t>();
+        light.type = light_type_e::DIRECTIONAL;
         light.color = {1.0f, 0.95f, 0.88f};
         light.intensity = 100000.0f;
 
-        transform_system::set_local_rotation(world.registry, sun.id,
+        transform_system::set_local_rotation(world.registry, dir_light.id,
                                              angle_axis(radians(30.0f), {0.0f, 1.0f, 0.0f}) *
                                                  angle_axis(radians(-50.0f), {1.0f, 0.0f, 0.0f}));
     }

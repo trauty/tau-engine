@@ -35,7 +35,8 @@ namespace tau
         u32_t max_size = 0;
         bool mips = true;
         texture_compression_e compression = texture_compression_e::UASTC;
-        // hdri: the brightest luminance as a multiple of the cooked mean (a sun cut out for a sun light), 0: off
+        // hdri: the brightest luminance as a multiple of the cooked mean (a sun cut out for a directional light),
+        // 0: off
         f32 clip = 0.0f;
     };
 

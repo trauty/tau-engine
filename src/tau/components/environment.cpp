@@ -23,6 +23,6 @@ namespace tau::reflection
             .field<&environment_t::fog_emission>("Fog Emission (nits/m)")
             .field<&environment_t::fog_emission_color>("Fog Emission Color")
             .field<&environment_t::fog_distance>("Fog Distance (m)")
-            .field<&environment_t::sun>("Sun");
+            .field<&environment_t::dir_light>("Directional Light");
     }
 } // namespace tau::reflection

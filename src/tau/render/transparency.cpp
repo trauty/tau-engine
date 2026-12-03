@@ -2,6 +2,7 @@
 
 #include "tau/profiling.h"
 #include "tau/render/classes.h"
+#include "tau/render/dir_light_shadows.h"
 #include "tau/render/geometry.h"
 #include "tau/render/gi.h"
 #include "tau/render/light_grid.h"
@@ -11,7 +12,6 @@
 #include "tau/render/scene.h"
 #include "tau/render/settings.h"
 #include "tau/render/sky.h"
-#include "tau/render/sun_shadows.h"
 #include "tau/render/table.h"
 #include "tau/render/volumetrics.h"
 #include "tau/rhi/context.h"
@@ -236,7 +236,7 @@ namespace tau::renderer::transparency
         graph::use(g, pass, geometry::parts(g), access_e::STORAGE_READ, MESH_STAGES);
         graph::use(g, pass, materials::rows(g), access_e::STORAGE_READ, MESH_STAGES);
         light_grid::use(g, pass, t.lights);
-        sun_shadows::use(g, pass, t.sun);
+        dir_light_shadows::use(g, pass, t.dir_light);
         light_shadows::use(g, pass, t.local_shadows);
         sky::use(g, pass, t.sky);
         gi::use(g, pass, t);

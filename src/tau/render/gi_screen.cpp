@@ -365,7 +365,7 @@ namespace tau::renderer::gi_screen
         const bool valid = !o.lit_from_gather && t.prev.valid && g_hist.frame + 1 == now &&
                            g_hist.view_hash == view.name_hash && g_hist.scale == scale &&
                            g_hist.extent.width == extent.width && g_hist.extent.height == extent.height;
-        // the full-res history's cap: 1 as it starts over, 8 after a sun or sky edit, one more per frame
+        // the full-res history's cap: 1 as it starts over, 8 after a directional light or sky edit, one more per frame
         if (!valid) { g_hist.n_cap = 1.0f; }
         else
         {

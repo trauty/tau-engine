@@ -1,5 +1,5 @@
-// the lit HDR from the G-buffer: sun, point/spot/area lights, emission and the ambient (the screen GI, the raw
-// gather's under its view, the probes' irradiance without the screen GI, the sky x ambient_scale without GI),
+// the lit HDR from the G-buffer: directional light, point/spot/area lights, emission and the ambient (the screen GI,
+// the raw gather's under its view, the probes' irradiance without the screen GI, the sky x ambient_scale without GI),
 // pre-exposed; ray shadows leave the drawn level.
 // cs_direct_shade<C> lights a shaded class's pixels (albedo_shaded) with its shade() instead, over the resolve's tile
 // lists; the plain entries leave them alone (skip_shaded)
@@ -22,15 +22,15 @@ static const uint CONTACT_STEPS = 12;
 // a depth-buffer surface in front of the ray by more than this is not an occluder (m)
 static const float CONTACT_THICKNESS = 0.03f;
 
-// a short march towards the sun through the depth buffer, for the contact the cascades' normal offset and resolution
-// lose; 0: occluded
+// a short march towards the directional light through the depth buffer, for the contact the cascades' normal offset and
+// resolution lose; 0: occluded
 float contact_shadow(uint depth_id, float3 pos, float3 ng, float jitter)
 {
     const float3 o = pos + ng * 0.02f;
     for (uint i = 0; i < CONTACT_STEPS; i++)
     {
-        const float3 q =
-            o + globals.sun_dir.xyz * (globals.sun_contact_len * (float(i) + jitter) / float(CONTACT_STEPS));
+        const float3 q = o + globals.dir_light_direction.xyz *
+                                 (globals.dir_light_contact_len * (float(i) + jitter) / float(CONTACT_STEPS));
         const float4 clip = mul(globals.view_proj, float4(q, 1.0f));
         if (clip.w <= 1e-4f) { return 1.0f; }
         const float3 ndc = clip.xyz / clip.w;
@@ -59,31 +59,33 @@ float4 traced_reflection(DirectLightParams p, uint2 px, float roughness)
     return float4(r.rgb / max(globals.exposure, 1e-30f), w);
 }
 
-// the engine's model: the sun (filtered visibility or the cascades / a ray, contact shadows), the local lights and the
-// ambient: the screen GI (the diffuse's light x the directional occlusion's factor, x the spec ratio the specular's
-// under the specular occlusion), the raw gather under its view (its light for both), else the probes; raw radiance
+// the engine's model: the directional light (filtered visibility or the cascades / a ray, contact shadows), the local
+// lights and the ambient: the screen GI (the diffuse's light x the directional occlusion's factor, x the spec ratio the
+// specular's under the specular occlusion), the raw gather under its view (its light for both), else the probes; raw
+// radiance
 float3 standard_radiance<let AREA : int>(DirectLightParams p, uint2 px, float3 pos, float3 ng, float3 n, float3 v,
                                          float3 albedo, float roughness, float metallic)
 {
     const DrawnLod lod = pixel_lod(p, px);
     float3 radiance;
-    if (p.sun_vis != 0u)
+    if (p.dir_light_vis != 0u)
     {
-        const float sv = getStorageImage(p.sun_vis)[px].x;
+        const float sv = getStorageImage(p.dir_light_vis)[px].x;
         const float vis = sv >= 0.0f ? sv : 1.0f;
-        // the fog's chords only where the sun arrives
+        // the fog's chords only where the directional light arrives
         radiance = 0.0f;
         if (vis > 0.0f)
         {
-            radiance = eval_sun_unshadowed(ng, n, v, albedo, roughness, metallic) * vis * fog_sun_transmittance(pos);
+            radiance = eval_dir_light_unshadowed(ng, n, v, albedo, roughness, metallic) * vis *
+                       fog_dir_light_transmittance(pos);
         }
     }
     else
     {
-        radiance = eval_sun(pos, ng, n, v, albedo, roughness, metallic, lod);
+        radiance = eval_dir_light(pos, ng, n, v, albedo, roughness, metallic, lod);
     }
-    const bool maps = (globals.sun_flags & TAU_SUN_MAPS) != 0u;
-    if (maps && globals.sun_contact_len > 0.0f && any(radiance > 0.0f))
+    const bool maps = (globals.dir_light_flags & TAU_DIR_LIGHT_MAPS) != 0u;
+    if (maps && globals.dir_light_contact_len > 0.0f && any(radiance > 0.0f))
     {
         radiance *= contact_shadow(p.depth, pos, ng, 0.0f);
     }
@@ -173,25 +175,25 @@ struct ScreenLight<let AREA : int> : ILightContext
     void each_light<V : ILightVisitor>(inout V visitor)
     {
         LightSample s;
-        if (sun_sample(ng, s))
+        if (dir_light_sample(ng, s))
         {
             if (s.visibility > 0.0f && any(s.illuminance > 0.0f))
             {
-                if (p.sun_vis != 0u)
+                if (p.dir_light_vis != 0u)
                 {
-                    const float sv = getStorageImage(p.sun_vis)[px].x;
+                    const float sv = getStorageImage(p.dir_light_vis)[px].x;
                     s.visibility = sv >= 0.0f ? sv : 1.0f;
                 }
                 else
                 {
-                    s.visibility = sun_visibility(pos, ng, lod);
+                    s.visibility = dir_light_visibility(pos, ng, lod);
                 }
-                const bool maps = (globals.sun_flags & TAU_SUN_MAPS) != 0u;
-                if (maps && globals.sun_contact_len > 0.0f && s.visibility > 0.0f)
+                const bool maps = (globals.dir_light_flags & TAU_DIR_LIGHT_MAPS) != 0u;
+                if (maps && globals.dir_light_contact_len > 0.0f && s.visibility > 0.0f)
                 {
                     s.visibility *= contact_shadow(p.depth, pos, ng, 0.0f);
                 }
-                if (s.visibility > 0.0f) { s.visibility *= fog_sun_transmittance(pos); }
+                if (s.visibility > 0.0f) { s.visibility *= fog_dir_light_transmittance(pos); }
             }
             visitor.light(s);
         }

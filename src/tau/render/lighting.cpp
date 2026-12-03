@@ -2,6 +2,7 @@
 
 #include "tau/log.h"
 #include "tau/render/classes.h"
+#include "tau/render/dir_light_shadows.h"
 #include "tau/render/geometry_cull.h"
 #include "tau/render/gi.h"
 #include "tau/render/gi_screen.h"
@@ -12,7 +13,6 @@
 #include "tau/render/reflection_probes.h"
 #include "tau/render/reflections.h"
 #include "tau/render/sky.h"
-#include "tau/render/sun_shadows.h"
 #include "tau/render/visbuffer.h"
 #include "tau/rhi/bindless.h"
 #include "tau/rhi/context.h"
@@ -54,7 +54,7 @@ namespace tau::renderer::lighting
             frame::targets_t::vis_tiles_t tiles;
             graph::image_h vis;
             graph::buffer_h clusters;
-            graph::image_h sun_vis;
+            graph::image_h dir_light_vis;
             graph::image_h depth;
             graph::image_h out;
             // the ray shadows' drawn level
@@ -107,7 +107,7 @@ namespace tau::renderer::lighting
                 .emissive = graph::storage_id(g, d.gbuffer.emissive),
                 .depth = graph::sampled_id(g, d.depth),
                 .out_hdr = graph::storage_id(g, d.out),
-                .sun_vis = d.sun_vis.valid() ? graph::storage_id(g, d.sun_vis) : 0u,
+                .dir_light_vis = d.dir_light_vis.valid() ? graph::storage_id(g, d.dir_light_vis) : 0u,
                 .skip_shaded = d.shade ? 1u : 0u,
                 .lights = light_grid::refs(g, d.lights),
             };
@@ -131,7 +131,7 @@ namespace tau::renderer::lighting
                 .emissive = graph::storage_id(g, d.gbuffer.emissive),
                 .depth = graph::sampled_id(g, d.depth),
                 .out_hdr = graph::storage_id(g, d.out),
-                .sun_vis = d.sun_vis.valid() ? graph::storage_id(g, d.sun_vis) : 0u,
+                .dir_light_vis = d.dir_light_vis.valid() ? graph::storage_id(g, d.dir_light_vis) : 0u,
                 .skip_shaded = 1u,
                 .lights = light_grid::refs(g, d.lights),
                 .tiles = graph::address(g, d.tiles.tiles),
@@ -261,7 +261,7 @@ namespace tau::renderer::lighting
             .tiles = t.vis_tiles,
             .vis = t.vis,
             .clusters = t.vis_clusters,
-            .sun_vis = t.sun.vis,
+            .dir_light_vis = t.dir_light.vis,
             .depth = t.scene_depth,
             .out = t.scene_color,
             .lod = visbuffer::drawn_lod(t),
@@ -274,7 +274,7 @@ namespace tau::renderer::lighting
         const auto uses = [&](graph::pass_h pass)
         {
             light_grid::use(g, pass, t.lights);
-            sun_shadows::use(g, pass, t.sun);
+            dir_light_shadows::use(g, pass, t.dir_light);
             light_shadows::use(g, pass, t.local_shadows);
             sky::use(g, pass, t.sky);
             gi::use(g, pass, t);
@@ -282,7 +282,7 @@ namespace tau::renderer::lighting
             reflections::use_lit(g, pass, t);
             reflection_probes::use(g, pass, t);
             visbuffer::use_drawn_lod(g, pass, t);
-            if (t.sun.vis.valid()) { graph::use(g, pass, t.sun.vis, graph::access_e::STORAGE_READ); }
+            if (t.dir_light.vis.valid()) { graph::use(g, pass, t.dir_light.vis, graph::access_e::STORAGE_READ); }
             for (const graph::image_h h : {t.gbuffer.normal, t.gbuffer.material, t.gbuffer.emissive})
             {
                 graph::use(g, pass, h, graph::access_e::STORAGE_READ);

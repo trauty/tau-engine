@@ -103,9 +103,9 @@ public uint select_lod(CullParams* p, MeshPart* part, float3 bmin, float3 bmax, 
 }
 
 // a box can shadow the cascade's drawn rect, widened by what PCSS reads beyond it
-public bool cascade_box_visible(SunCascade c, float3 bmin, float3 bmax)
+public bool cascade_box_visible(DirLightCascade c, float3 bmin, float3 bmax)
 {
-    const float margin = TAU_SUN_CULL_MARGIN / float(max(globals.sun_shadow_res, 1u));
+    const float margin = TAU_DIR_LIGHT_CULL_MARGIN / float(max(globals.dir_light_shadow_res, 1u));
     float2 lo = 1e30f;
     float2 hi = -1e30f;
     float zmin = 1e30f;

@@ -4,6 +4,7 @@
 #include "tau/profiling.h"
 #include "tau/render/classes.h"
 #include "tau/render/decals.h"
+#include "tau/render/dir_light_shadows.h"
 #include "tau/render/geometry.h"
 #include "tau/render/light_grid.h"
 #include "tau/render/light_shadows.h"
@@ -11,7 +12,6 @@
 #include "tau/render/scene.h"
 #include "tau/render/settings.h"
 #include "tau/render/sky.h"
-#include "tau/render/sun_shadows.h"
 #include "tau/render/volumetrics.h"
 #include "tau/rhi/frame_upload.h"
 #include "tau/rhi/pipelines.h"
@@ -81,13 +81,13 @@ namespace tau::renderer::gi
             u32_t count = TAU_GI_CASCADES;
         };
 
-        // the sun and sky as the world data last saw them: a change boosts it everywhere
+        // the directional light and sky as the world data last saw them: a change boosts it everywhere
         struct light_key_t
         {
-            vec3 sun_dir;
-            vec3 sun_color;
-            f32 sun_cos = 0.0f;
-            bool sun = false;
+            vec3 dir_light_direction;
+            vec3 dir_light_color;
+            f32 dir_light_cos = 0.0f;
+            bool dir_light = false;
             vec3 sky_radiance;
             f32 sky_rotation = 0.0f;
             u64_t sky_texture = 0;
@@ -421,12 +421,12 @@ namespace tau::renderer::gi
         {
             const lighting_settings_t& l = settings::get().lighting;
             light_key_t k;
-            k.sun = scene.sun.valid && l.sun;
-            if (k.sun)
+            k.dir_light = scene.dir_light.valid && l.dir_light;
+            if (k.dir_light)
             {
-                k.sun_dir = scene.sun.direction;
-                k.sun_color = scene.sun.color;
-                k.sun_cos = scene.sun.cos_radius;
+                k.dir_light_direction = scene.dir_light.direction;
+                k.dir_light_color = scene.dir_light.color;
+                k.dir_light_cos = scene.dir_light.cos_radius;
             }
             k.sky_radiance = scene.environment.sky_radiance;
             k.sky_rotation = scene.environment.sky_rotation;
@@ -1100,7 +1100,7 @@ namespace tau::renderer::gi
             sky::use(g, shade, t.sky);
             use_tables(g, shade, *scene);
             light_grid::use(g, shade, t.lights);
-            sun_shadows::use(g, shade, t.sun);
+            dir_light_shadows::use(g, shade, t.dir_light);
             light_shadows::use(g, shade, t.local_shadows);
             if (t.decals.count > 0) { decals::use(g, shade, t.decals); }
 

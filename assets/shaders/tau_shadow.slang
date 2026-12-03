@@ -1,8 +1,9 @@
-// sun visibility from the cascades (sun_shadows.slang renders them), false outside every cascade (the caller traces):
-//   sun_shadow_pcf: 5x5 texels in 9 bilinear compare taps
-//   sun_shadow_pcss: a blocker search gives the mean blocker distance, the penumbra's half width is that distance x
-//     tan(the sun's angular radius); both steps take rotated Poisson taps, each a 2x2 gather; the atlas's min / max
-//     pyramid decides fully lit and fully shadowed lookups without taps (exact)
+// directional light visibility from the cascades (dir_light_shadows.slang renders them), false outside every cascade
+// (the caller traces):
+//   dir_light_shadow_pcf: 5x5 texels in 9 bilinear compare taps
+//   dir_light_shadow_pcss: a blocker search gives the mean blocker distance, the penumbra's half width is that distance
+//     x tan(the directional light's angular radius); both steps take rotated Poisson taps, each a 2x2 gather; the
+//     atlas's min / max pyramid decides fully lit and fully shadowed lookups without taps (exact)
 // both with a normal offset, half a texel of depth bias and a receiver plane bias
 // local lights' visibility from their atlas faces (light_shadows.slang renders them):
 //   local_shadow_map: PCSS with the light's radius (4 blocker gathers, 8 filter gathers), the atlas's min / max
@@ -13,7 +14,7 @@ import tau_globals;
 
 #include "tau/rhi/shader_shared.h"
 
-public SunCascade sun_cascade(uint c) { return ((SunCascades*)globals.sun_cascades).cascades[c]; }
+public DirLightCascade dir_light_cascade(uint c) { return ((DirLightCascades*)globals.dir_light_cascades).cascades[c]; }
 
 // clang-format off
 public static const float2 POISSON16[16] = {
@@ -44,13 +45,13 @@ float2 receiver_plane_grad(float4x4 m, float3 ng, float max_grad)
 }
 
 // the first cascade whose drawn rect (inset by border uv) holds pos, -1: none; q: the offset position in its clip space
-public int sun_cascade_at(float3 pos, float3 ng, float border, out float4 q)
+public int dir_light_cascade_at(float3 pos, float3 ng, float border, out float4 q)
 {
     q = 0.0f;
-    if (globals.sun_cascades == 0u) { return -1; }
-    for (uint c = 0; c < TAU_SUN_CASCADES; c++)
+    if (globals.dir_light_cascades == 0u) { return -1; }
+    for (uint c = 0; c < TAU_DIR_LIGHT_CASCADES; c++)
     {
-        const SunCascade sc = sun_cascade(c);
+        const DirLightCascade sc = dir_light_cascade(c);
         q = mul(sc.view_proj, float4(pos + ng * sc.info.x, 1.0f));
         const float2 uv = q.xy * 0.5f + 0.5f;
         if (any(uv < sc.rect.xy + border) || any(uv > sc.rect.zw - border) || q.z <= 0.0f || q.z >= 1.0f) { continue; }
@@ -61,16 +62,16 @@ public int sun_cascade_at(float3 pos, float3 ng, float border, out float4 q)
 
 // optimized PCF (Castano 2013): 5x5 texels in 9 bilinear taps, each one gather compared and weighted by hand;
 // jitter: a sub texel offset per pixel and frame, only where TAA integrates it
-public bool sun_shadow_pcf(float3 pos, float3 ng, float2 jitter, out float vis)
+public bool dir_light_shadow_pcf(float3 pos, float3 ng, float2 jitter, out float vis)
 {
     vis = 1.0f;
-    const float res = float(globals.sun_shadow_res);
+    const float res = float(globals.dir_light_shadow_res);
     const float texel_ndc = 2.0f / res;
     float4 q;
-    const int ci = sun_cascade_at(pos, ng, 4.0f / res, q);
+    const int ci = dir_light_cascade_at(pos, ng, 4.0f / res, q);
     if (ci < 0) { return false; }
     const uint c = uint(ci);
-    const SunCascade sc = sun_cascade(c);
+    const DirLightCascade sc = dir_light_cascade(c);
     const float2 uv = q.xy * 0.5f + 0.5f;
     const float z = q.z - 0.5f * sc.info.x / sc.info.y;
     const float2 grad = receiver_plane_grad(sc.view_proj, ng, 5.0f * (0.5f * res * sc.info.x) / sc.info.y) * texel_ndc;
@@ -87,7 +88,7 @@ public bool sun_shadow_pcf(float3 pos, float3 ng, float2 jitter, out float vis)
     const float2 o2 = s / w2 + 2.0f;
     const float2 ws[3] = { w0, float2(7.0f), w2 };
     const float2 os[3] = { o0, o1, o2 };
-    Texture2D atlas = getTexture(globals.sun_atlas);
+    Texture2D atlas = getTexture(globals.dir_light_atlas);
     SamplerState smp = getSampler(SAMPLER_LINEAR_CLAMP);
     float sum = 0.0f;
     for (uint j = 0; j < 3; j++)
@@ -112,16 +113,16 @@ public bool sun_shadow_pcf(float3 pos, float3 ng, float2 jitter, out float vis)
 
 // the GI's secondary shading (its samples average over many rays, cells and frames): the same normal offset and depth
 // bias as the filters, one 2x2 gather at the centre; false outside every cascade (the caller traces)
-public bool sun_shadow_coarse(float3 pos, float3 ng, out float vis)
+public bool dir_light_shadow_coarse(float3 pos, float3 ng, out float vis)
 {
     vis = 1.0f;
     float4 q;
-    const int ci = sun_cascade_at(pos, ng, 2.0f / float(globals.sun_shadow_res), q);
+    const int ci = dir_light_cascade_at(pos, ng, 2.0f / float(globals.dir_light_shadow_res), q);
     if (ci < 0) { return false; }
     const uint c = uint(ci);
-    const SunCascade sc = sun_cascade(c);
+    const DirLightCascade sc = dir_light_cascade(c);
     const float2 uv = q.xy * 0.5f + 0.5f;
-    const float4 d = getTexture(globals.sun_atlas)
+    const float4 d = getTexture(globals.dir_light_atlas)
                          .GatherRed(getSampler(SAMPLER_LINEAR_CLAMP),
                                     (uv + float2(float(c & 1u), float(c >> 1u))) * 0.5f);
     vis = dot(float4(d >= q.z - 0.5f * sc.info.x / sc.info.y), 0.25f);
@@ -158,31 +159,32 @@ bool shadow_minmax(uint minmax, uint cell, uint levels, float2 tc, float reach, 
 // noise.x rotates the taps per pixel and frame (the filter pass's history averages them); width: the penumbra's full
 // width in metres, 0 where no blocker was found; minmax: the pyramid's sampled id, 0: no early-out; need_width: a
 // fully shadowed lookup still searches its blockers for the width
-public bool sun_shadow_pcss(float3 pos, float3 ng, float2 noise, uint minmax, bool need_width, out float vis,
+public bool dir_light_shadow_pcss(float3 pos, float3 ng, float2 noise, uint minmax, bool need_width, out float vis,
                             out float width)
 {
     vis = 1.0f;
     width = 0.0f;
-    const float res = float(globals.sun_shadow_res);
-    const float cos_sun = globals.sun_cos;
-    const float tan_sun = sqrt(max(1.0f - cos_sun * cos_sun, 0.0f)) / max(cos_sun, 1e-4f);
+    const float res = float(globals.dir_light_shadow_res);
+    const float cos_radius = globals.dir_light_cos;
+    const float tan_radius = sqrt(max(1.0f - cos_radius * cos_radius, 0.0f)) / max(cos_radius, 1e-4f);
     const float texel_uv = 0.5f / res;
     const float texel_ndc = 2.0f / res;
     float4 q;
-    const int ci = sun_cascade_at(pos, ng, (TAU_SUN_SHADOW_MAX_RADIUS + 2.0f) / res, q);
+    const int ci = dir_light_cascade_at(pos, ng, (TAU_DIR_LIGHT_SHADOW_MAX_RADIUS + 2.0f) / res, q);
     if (ci < 0) { return false; }
     const uint c = uint(ci);
-    const SunCascade sc = sun_cascade(c);
+    const DirLightCascade sc = dir_light_cascade(c);
     const float a = noise.x * 6.2831853f;
     const float2x2 rot = float2x2(cos(a), -sin(a), sin(a), cos(a));
-    Texture2D atlas = getTexture(globals.sun_atlas);
+    Texture2D atlas = getTexture(globals.dir_light_atlas);
     SamplerState smp = getSampler(SAMPLER_LINEAR_CLAMP);
     const float2 base = (q.xy * 0.5f + 0.5f + float2(float(c & 1u), float(c >> 1u))) * 0.5f;
     const float z = q.z - 0.5f * sc.info.x / sc.info.y;
     // world slope capped at 5 (~79 degrees): clip z spans info.y metres, clip xy res x texel / 2 per unit
     const float2 grad = receiver_plane_grad(sc.view_proj, ng, 5.0f * (0.5f * res * sc.info.x) / sc.info.y) * texel_ndc;
-    // the blocker search over the largest penumbra considered (casters up to TAU_SUN_SHADOW_MAX_BLOCKER above)
-    const float search = clamp(tan_sun * TAU_SUN_SHADOW_MAX_BLOCKER / sc.info.x, 1.5f, TAU_SUN_SHADOW_MAX_RADIUS);
+    // the blocker search over the largest penumbra considered (casters up to TAU_DIR_LIGHT_SHADOW_MAX_BLOCKER above)
+    const float search =
+        clamp(tan_radius * TAU_DIR_LIGHT_SHADOW_MAX_BLOCKER / sc.info.x, 1.5f, TAU_DIR_LIGHT_SHADOW_MAX_RADIUS);
 
     // every texel in reach in front of the receiver (each tap's plane depth included): no blocker; every texel up to
     // the widest filter behind it: every tap blocked
@@ -193,13 +195,13 @@ public bool sun_shadow_pcss(float3 pos, float3 ng, float2 noise, uint minmax, bo
         const float g = abs(grad.x) + abs(grad.y);
         const float reach_s = search * POISSON16_REACH + 1.5f;
         float lo, hi;
-        if (shadow_minmax(minmax, TAU_SUN_MINMAX_CELL, TAU_SUN_MINMAX_LEVELS, tc, reach_s, lo, hi) &&
+        if (shadow_minmax(minmax, TAU_DIR_LIGHT_MINMAX_CELL, TAU_DIR_LIGHT_MINMAX_LEVELS, tc, reach_s, lo, hi) &&
             lo >= z + g * reach_s)
         {
             return true;
         }
-        const float reach_f = TAU_SUN_SHADOW_MAX_RADIUS * POISSON16_REACH + 1.5f;
-        if (shadow_minmax(minmax, TAU_SUN_MINMAX_CELL, TAU_SUN_MINMAX_LEVELS, tc, reach_f, lo, hi) &&
+        const float reach_f = TAU_DIR_LIGHT_SHADOW_MAX_RADIUS * POISSON16_REACH + 1.5f;
+        if (shadow_minmax(minmax, TAU_DIR_LIGHT_MINMAX_CELL, TAU_DIR_LIGHT_MINMAX_LEVELS, tc, reach_f, lo, hi) &&
             hi < z - g * reach_f)
         {
             vis = 0.0f;
@@ -221,9 +223,9 @@ public bool sun_shadow_pcss(float3 pos, float3 ng, float2 noise, uint minmax, bo
         bcnt += b.x + b.y + b.z + b.w;
     }
     if (bcnt == 0.0f) { return true; }
-    // the penumbra's half width = the distance to the mean blocker x tan(the sun's angular radius)
+    // the penumbra's half width = the distance to the mean blocker x tan(the directional light's angular radius)
     const float d_blk = bsum / bcnt * sc.info.y;
-    const float radius = clamp(tan_sun * d_blk / sc.info.x, 1.0f, TAU_SUN_SHADOW_MAX_RADIUS);
+    const float radius = clamp(tan_radius * d_blk / sc.info.x, 1.0f, TAU_DIR_LIGHT_SHADOW_MAX_RADIUS);
     width = 2.0f * radius * sc.info.x;
     if (shadowed) { return true; }
     float lit = 0.0f;
@@ -326,7 +328,7 @@ public bool local_shadow_map(Light light, float3 pos, float3 ng, float2 noise, o
     const float z_r = z - 0.5f * texel_w;
     // the receiver plane's stored depth per tap: across a flat receiver 1 / z is linear in the face's coordinates and
     // the stored depth linear in 1 / z, so at a tap offset o (texels) it is d_r + dot(grad, o); slope capped at ~78
-    // degrees like the sun's
+    // degrees like the directional light's
     const float3 ng_f = float3(dot(ng, right), dot(ng, up), dot(ng, fwd));
     const float k_p = dot(ng, d);
     const float k_c = (k_p < 0.0f ? -1.0f : 1.0f) * max(abs(k_p), 0.2f * length(d));
@@ -381,7 +383,7 @@ public bool local_shadow_map(Light light, float3 pos, float3 ng, float2 noise, o
     return true;
 }
 
-// the GI's secondary shading (see sun_shadow_coarse): local_shadow_map's normal offset and bias, one 2x2 gather;
+// the GI's secondary shading (see dir_light_shadow_coarse): local_shadow_map's normal offset and bias, one 2x2 gather;
 // false when the light has no faces
 public bool local_shadow_coarse(Light light, float3 pos, float3 ng, out float vis)
 {

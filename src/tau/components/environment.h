@@ -9,7 +9,7 @@ namespace tau
 {
     struct texture_t;
 
-    // the scene's sky and sun choice; the first one in a scene counts, none: these defaults
+    // the scene's sky and directional light choice; the first one in a scene counts, none: these defaults
     struct TAU_ENGINE_API environment_t
     {
         // multiplies, not normalised
@@ -21,7 +21,7 @@ namespace tau
         asset_t<texture_t> sky_texture;
         // degrees about +Y, turning the HDRI like an entity's yaw
         f32 sky_rotation = 0.0f;
-        // metres the sun's cascades reach, x the preset's distance scale
+        // metres the directional light's cascades reach, x the preset's distance scale
         f32 shadow_distance = 150.0f;
         // metres between the GI's finest probes, x the preset's spacing scale; each coarser cascade doubles it
         f32 probe_spacing = 1.0f;
@@ -33,7 +33,7 @@ namespace tau
         f32 fog_base_height = 0.0f;
         // multiplies: the share of the extinction that scatters
         vec3 fog_albedo = {0.9f, 0.9f, 0.9f};
-        // Henyey-Greenstein g, -0.95..0.95: > 0 scatters forward (bright looking towards the sun)
+        // Henyey-Greenstein g, -0.95..0.95: > 0 scatters forward (bright looking towards the directional light)
         f32 fog_anisotropy = 0.5f;
         // nits per metre at fog_density, x fog_emission_color
         f32 fog_emission = 0.0f;
@@ -41,7 +41,7 @@ namespace tau
         // metres the volumetric fog is resolved to (the froxels' far end), x the preset's far scale; the height fog
         // continues past it analytically, fog volumes end there
         f32 fog_distance = 128.0f;
-        // a sun light; none: the brightest sun
-        ecs::entity_t sun = ecs::NULL_ENTITY;
+        // a directional light; none: the brightest one
+        ecs::entity_t dir_light = ecs::NULL_ENTITY;
     };
 } // namespace tau

@@ -95,10 +95,10 @@ namespace tau::gpu
         float prev_exposure;
         // the ambient (diffuse and specular) with the GI off: the sky x ambient_scale
         float ambient_scale;
-        uint sun_flags;         // TAU_SUN_*
-        float4 sky_radiance;    // nits: the constant sky, or the scale of the HDRI's normalised cube
-        float4 sun_dir;         // towards the sun
-        float4 sun_illuminance; // colour x lux at normal incidence
+        uint dir_light_flags;         // TAU_DIR_LIGHT_*
+        float4 sky_radiance;          // nits: the constant sky, or the scale of the HDRI's normalised cube
+        float4 dir_light_direction;   // towards the directional light
+        float4 dir_light_illuminance; // colour x lux at normal incidence
 
         uint ltc_lut; // sampled texture id (TAU_LTC_SIZE)
         // traced reflections below this roughness (0: none) fade an emissive decal light's highlight out, over
@@ -114,12 +114,13 @@ namespace tau::gpu
         uint flags;            // TAU_GLOBAL_*
         uint _pad_flags;
 
-        // the sun cascades (sun_shadows.slang); sun_flags & TAU_SUN_MAPS says whether they are used
-        uint64_t sun_cascades; // SunCascades
-        uint sun_atlas;        // sampled id, depth
-        uint sun_shadow_res;   // a cascade's side in texels, the atlas is twice that
-        float sun_contact_len; // metres along the sun, 0: no contact shadows
-        float sun_cos;         // cos of the sun's angular radius: its disc (PCSS penumbrae)
+        // the directional light cascades (dir_light_shadows.slang); dir_light_flags & TAU_DIR_LIGHT_MAPS says whether
+        // they are used
+        uint64_t dir_light_cascades; // DirLightCascades
+        uint dir_light_atlas;        // sampled id, depth
+        uint dir_light_shadow_res;   // a cascade's side in texels, the atlas is twice that
+        float dir_light_contact_len; // metres along the directional light, 0: no contact shadows
+        float dir_light_cos;         // cos of the directional light's angular radius: its disc (PCSS penumbrae)
 
         // screen noise (tau_noise.slang)
         uint noise_frame;  // follows the frames, restarts with frame::restart_noise
@@ -211,7 +212,7 @@ namespace tau::gpu
         uint prev_vertex_offset;
     };
 
-    // a point / spot / area light, indexed by light slot; the sun is not one
+    // a point / spot / area light, indexed by light slot; the directional light is not one
     struct Light
     {
         float3 position;
@@ -664,11 +665,11 @@ namespace tau::gpu
         float base_height;
         float anisotropy;
         uint volume_count;
-        uint flags;           // TAU_FOG_*
-        uint64_t volumes;     // FogVolume
-        float sun_volumetric; // the sun's scattering x this
-        float far;            // view depth of the grid's last slice boundary
-        uint3 dims;           // the grid (flags & TAU_FOG_GRID)
+        uint flags;                 // TAU_FOG_*
+        uint64_t volumes;           // FogVolume
+        float dir_light_volumetric; // the directional light's scattering x this
+        float far;                  // view depth of the grid's last slice boundary
+        uint3 dims;                 // the grid (flags & TAU_FOG_GRID)
         float near;
         uint integrated; // sampled ids (3D): (in-scatter x exposure, transmittance) to each slice's far boundary
         uint source;     // the isotropic source function x the exposure it was written at (FROXEL_GI_DIV coarser)
@@ -798,7 +799,7 @@ namespace tau::gpu
         float2 render_size;
         uint max_dispatch;    // compute groups per dimension
         uint max_mesh_groups; // mesh task groups per dimension
-        // TAU_CULL_CASCADE: the cascade (GlobalData.sun_cascades) and the LOD error allowed in its texels
+        // TAU_CULL_CASCADE: the cascade (GlobalData.dir_light_cascades) and the LOD error allowed in its texels
         uint cascade;
         float lod_texels;
         // TAU_CULL_LIGHT_FACES: slot_count (instance | face << TAU_LIGHT_FACE_SHIFT) pairs, the faces they index and
@@ -828,7 +829,7 @@ namespace tau::gpu
         uint64_t counters;
         uint64_t buckets;
         uint mesh_groups_x; // the indirect args' x split
-        uint cascade;       // sun_shadows.slang: the cascade drawn
+        uint cascade;       // dir_light_shadows.slang: the cascade drawn
     };
 
     // vis_view.slang: a debug view of the visibility buffer
@@ -883,8 +884,9 @@ namespace tau::gpu
         uint emissive;
         uint depth; // sampled id
         uint out_hdr;
-        uint sun_vis;     // the sun's filtered visibility (sun_shadow_filter.h), x; 0: the cascades' inline filter
-        uint skip_shaded; // 1: pixels of a shaded class (albedo alpha 0) are cs_direct_shade's
+        uint dir_light_vis; // the directional light's filtered visibility (dir_light_shadow_filter.h), x; 0: the
+                            // cascades' inline filter
+        uint skip_shaded;   // 1: pixels of a shaded class (albedo alpha 0) are cs_direct_shade's
         LightRefs lights;
         // cs_direct_shade: the resolve's tile lists (VisResolveParams) and the visibility buffer
         uint64_t tiles;
@@ -924,7 +926,7 @@ namespace tau::gpu
         uint _pad;
         DecalRefs decals; // TAU_DEBUG_VIEW_VIS_DECALS
         LightRefs lights; // TAU_DEBUG_VIEW_LIGHT_GRID
-        // TAU_DEBUG_VIEW_SUN_VISIBILITY: the visibility buffer (its rays leave the drawn level), clusters 0: none
+        // TAU_DEBUG_VIEW_DIR_LIGHT_VISIBILITY: the visibility buffer (its rays leave the drawn level), clusters 0: none
         uint64_t clusters;
         uint vis;
         uint _pad1;
@@ -951,48 +953,49 @@ namespace tau::gpu
         uint _pad;
     };
 
-    // one sun cascade as fitted (sun_shadows.slang cs_sun_fit)
-    struct SunCascade
+    // one directional light cascade as fitted (dir_light_shadows.slang cs_dir_light_fit)
+    struct DirLightCascade
     {
-        float4x4 view_proj; // world -> cascade clip: xy in [-1, 1] (its atlas quadrant), z in [0, 1] from the sun
+        float4x4 view_proj; // world -> cascade clip: xy in [-1, 1] (its atlas quadrant), z in [0, 1] from the
+                            // directional light
         float4 info;        // x texel size (m), y depth range (m), z the split's far distance
         float4 rect;        // cascade uv (min, max) whose casters were drawn: lookups outside it read as outside
         float4 cast_rect;   // the same rect in light space (lo.xy, hi.xy), for the escape test
     };
 
     // the fit's output and its state across frames, in a renderer-owned buffer
-    struct SunCascades
+    struct DirLightCascades
     {
-        SunCascade cascades[4]; // TAU_SUN_CASCADES
+        DirLightCascade cascades[4]; // TAU_DIR_LIGHT_CASCADES
         // per cascade non-zero when it renders this frame: the conditional-rendering predicate of its quadrant's clear
         uint renders[4];
-        float4 sun_dir; // as fitted; w 1 once fitted
+        float4 direction; // as fitted; w 1 once fitted
         float split_near;
         float split_far;
         uint update_mask; // the cascades rendered this frame
         uint stale_mask;  // cascades whose casters changed since they last rendered
     };
 
-    // sun_shadows.slang's cs_sun_fit
-    struct SunFitParams
+    // dir_light_shadows.slang's cs_dir_light_fit
+    struct DirLightFitParams
     {
         float4x4 inv_view; // the main camera's
         float4 bounds_min; // every instance's world box
         float4 bounds_max;
-        float4 sun_dir; // towards the sun
-        float tan_x;    // the half angles' tangents
+        float4 direction; // towards the light
+        float tan_x;                // the half angles' tangents
         float tan_y;
         float near_z; // reverse infinite projection: view depth = near_z / depth
         float max_dist;
         uint64_t range;    // the depth reduce's (min, max) depth bits
-        uint64_t cascades; // SunCascades
+        uint64_t cascades; // DirLightCascades
         uint res;
         uint frame;
-        uint flags;         // TAU_SUN_FIT_*
+        uint flags;         // TAU_DIR_LIGHT_FIT_*
         float split_lambda; // 0 uniform, 1 logarithmic
     };
 
-    // sun_shadows.slang's cs_depth_reduce
+    // dir_light_shadows.slang's cs_depth_reduce
     struct DepthReduceParams
     {
         uint64_t out; // uint2 (min, max) depth bits, (~0, 0) before
@@ -1001,16 +1004,16 @@ namespace tau::gpu
         uint _pad;
     };
 
-    // shadow_minmax.slang's cs_shadow_minmax: a depth atlas's (min, max) cells, one group per TAU_SUN_MINMAX_TILE^2
+    // shadow_minmax.slang's cs_shadow_minmax: a depth atlas's (min, max) cells, one group per TAU_SHADOW_MINMAX_TILE^2
     // texel block rendered this frame
     struct ShadowMinMaxParams
     {
-        uint64_t cascades; // sun (blocks 0): SunCascades.renders[] picks the quadrants
+        uint64_t cascades; // directional light (blocks 0): DirLightCascades.renders[] picks the quadrants
         uint64_t blocks;   // else: the blocks, x | y << 16 in block units
         uint atlas;        // sampled id, depth
         uint atlas_res;
-        uint out[4];      // storage ids: out[k] is level first_level + k, (min, max) per TAU_SUN_MINMAX_CELL << level
-        uint all;         // sun: every quadrant (a new pyramid)
+        uint out[4]; // storage ids: out[k] is level first_level + k, (min, max) per TAU_DIR_LIGHT_MINMAX_CELL << level
+        uint all;    // directional light: every quadrant (a new pyramid)
         uint first_level; // levels below are reduced, not stored
         uint levels;      // reduced up to here
         uint _pad;
@@ -1066,8 +1069,8 @@ namespace tau::gpu
     struct SkySH
     { float4 c[9]; };
 
-    // sun_shadow_filter.slang; storage ids unless noted
-    struct SunVisParams
+    // dir_light_shadow_filter.slang; storage ids unless noted
+    struct DirLightVisParams
     {
         uint depth;       // sampled id
         uint normal;      // the G-buffer's, geometric in zw
@@ -1077,10 +1080,10 @@ namespace tau::gpu
         uint raw;         // RG16F: visibility (< 0: no light reaches), penumbra width (m)
         uint hist_in;     // RG16F: visibility, frame count; last frame's
         uint hist_out;
-        uint out;           // R16F: the spatial filter's visibility
-        uint minmax;        // sampled id: the atlas's min / max pyramid (TAU_SUN_MINMAX_LEVELS mips), 0: no early-out
-        uint flags;         // TAU_SUN_VIS_*
-        float n_max;        // the history's frame count cap
+        uint out;    // R16F: the spatial filter's visibility
+        uint minmax; // sampled id: the atlas's min / max pyramid (TAU_DIR_LIGHT_MINMAX_LEVELS mips), 0: no early-out
+        uint flags;  // TAU_DIR_LIGHT_VIS_*
+        float n_max; // the history's frame count cap
         float pixel_spread; // metres per pixel at 1 m
         uint vis;           // the visibility buffer: its rays leave the drawn level (clusters 0: none)
         uint64_t clusters;
@@ -1119,14 +1122,14 @@ namespace tau::gpu
     X(DirectLightParams, 160)                                                                                          \
     X(TransparentParams, 64)                                                                                           \
     X(OutlineParams, 112)                                                                                              \
-    X(SunCascade, 112)                                                                                                 \
-    X(SunCascades, 496)                                                                                                \
-    X(SunFitParams, 160)                                                                                               \
+    X(DirLightCascade, 112)                                                                                            \
+    X(DirLightCascades, 496)                                                                                           \
+    X(DirLightFitParams, 160)                                                                                          \
     X(DepthReduceParams, 24)                                                                                           \
     X(ShadowMinMaxParams, 56)                                                                                          \
     X(ExposureState, 1056)                                                                                             \
     X(ExposureParams, 64)                                                                                              \
-    X(SunVisParams, 64)                                                                                                \
+    X(DirLightVisParams, 64)                                                                                           \
     X(LightFace, 16)                                                                                                   \
     X(LightClearanceParams, 24)                                                                                        \
     X(LightShadowDrawParams, 48)                                                                                       \

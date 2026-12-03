@@ -2,8 +2,9 @@
 // one's back faces before its front faces, depth-tested against the opaque surfaces, blended dst = colour + dst x
 // transmittance (dual source). Thin surfaces: of the covered share (alpha) the transmission x (1 - F) passes tinted by
 // the albedo (no refraction offset), the rest reflects and scatters with the albedo x (1 - transmission). Lit by the
-// sun and the light grid's lights through the shadow maps (fixed taps, else rays), the GI from the froxels' SH (the
-// probes outside the grid), the reflection probes over the specular ambient at ao 1; fogged at its own depth.
+// directional light and the light grid's lights through the shadow maps (fixed taps, else rays), the GI from the
+// froxels' SH (the probes outside the grid), the reflection probes over the specular ambient at ao 1; fogged at its own
+// depth.
 //   ms_transparent: a workgroup per level-0 meshlet of the instance pc.custom_data
 //   fs_transparent<C>, fs_transparent_shaded<C> (shade() through TransparentLight), fs_transparent_plain (no class)
 import tau_classes;
@@ -107,12 +108,12 @@ struct TransparentLight : ILightContext
     void each_light<V : ILightVisitor>(inout V visitor)
     {
         LightSample s;
-        if (sun_sample(ng, s))
+        if (dir_light_sample(ng, s))
         {
             if (s.visibility > 0.0f && any(s.illuminance > 0.0f))
             {
-                s.visibility = sun_visibility(pos, ng, no_drawn_lod());
-                if (s.visibility > 0.0f) { s.visibility *= fog_sun_transmittance(pos); }
+                s.visibility = dir_light_visibility(pos, ng, no_drawn_lod());
+                if (s.visibility > 0.0f) { s.visibility *= fog_dir_light_transmittance(pos); }
             }
             visitor.light(s);
         }
@@ -136,13 +137,13 @@ struct TransparentLight : ILightContext
     float exposure() { return globals.exposure; }
 }
 
-// the engine's model at a transparent surface (raw, no emission): the sun and the grid's lights and the GI on the
-// scattering share albedo x (1 - transmission), the specular environment (the GI along the reflection, the probes over
-// it) x the environment BRDF
+// the engine's model at a transparent surface (raw, no emission): the directional light and the grid's lights and the
+// GI on the scattering share albedo x (1 - transmission), the specular environment (the GI along the reflection, the
+// probes over it) x the environment BRDF
 float3 transparent_standard(TransparentLight c, MaterialSample m)
 {
     const float3 alb = m.albedo * (1.0f - m.transmission);
-    float3 radiance = eval_sun(c.pos, c.ng, m.normal, c.v, alb, m.roughness, m.metallic, no_drawn_lod());
+    float3 radiance = eval_dir_light(c.pos, c.ng, m.normal, c.v, alb, m.roughness, m.metallic, no_drawn_lod());
     radiance +=
         eval_local_lights<1>(c.lights, c.pos, c.ng, m.normal, c.v, alb, m.roughness, m.metallic, no_drawn_lod());
     if ((globals.flags & TAU_GLOBAL_NO_SURFACE_GI) != 0u) { return radiance; }

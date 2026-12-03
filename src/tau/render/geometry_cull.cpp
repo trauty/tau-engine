@@ -481,7 +481,7 @@ namespace tau::renderer::geometry_cull
         const u32_t slots = scene.instances.slots;
         if (total == 0 || slots == 0) { return false; }
 
-        out.state = view_state("SunCascades"_h);
+        out.state = view_state("DirLightCascades"_h);
         view_state_t& vs = g_views[out.state];
         const u32_t batch_capacity = static_cast<u32_t>(std::min<u64_t>(scene.cull_batches, MAX_CLUSTERS));
         out.slots = slots;
@@ -516,7 +516,7 @@ namespace tau::renderer::geometry_cull
         // a cascade that keeps its quadrant skips the instance pass; the cleared counters then draw nothing
         graph::pass_h pass =
             add_dispatch(g, "CascadeCullInstances", v, g_instances, 0, 0, -1, (v.slots + GROUP - 1) / GROUP, cascade,
-                         cascades, offsetof(gpu::SunCascades, renders) + cascade * 4);
+                         cascades, offsetof(gpu::DirLightCascades, renders) + cascade * 4);
         use_tables(g, pass, v);
         graph::use(g, pass, cascades, access_e::STORAGE_READ);
         graph::use(g, pass, cascades, access_e::CONDITIONAL);

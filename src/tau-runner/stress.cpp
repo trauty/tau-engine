@@ -488,7 +488,7 @@ namespace tau::runner::stress
         {
             for (auto [e, l, t] : world.registry.view<light_t, transform_t>().each())
             {
-                if (l.type != light_type_e::SUN)
+                if (l.type != light_type_e::DIRECTIONAL)
                 {
                     g_light_movers.push_back({e, t.local_position, unit() * TWO_PI, 0.6f});
                 }

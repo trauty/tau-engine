@@ -1,7 +1,7 @@
 // volumetric fog (volumetrics.h): the medium (the environment's height fog and the fog volumes; coefficients per metre,
 // emission as radiance per metre, raw) and the froxel grid's lookups. froxels.slang lights and integrates the grid,
-// fog_apply.slang puts it over the lit image; the sun reaching a surface dims through the medium
-// (fog_sun_transmittance) and the GI's rays through it are attenuated and take its light (froxel_ray)
+// fog_apply.slang puts it over the lit image; the directional light reaching a surface dims through the medium
+// (fog_dir_light_transmittance) and the GI's rays through it are attenuated and take its light (froxel_ray)
 module tau_fog;
 
 import tau_globals;
@@ -152,13 +152,13 @@ public float fog_volume_optical_depth(FogVolume v, float3 o, float3 d, float t0,
     return tau * dt;
 }
 
-// the sunlight reaching p through the medium (surfaces, the GI's hits, the froxels): the height fog analytically, the
-// volumes by their chords towards the sun; geometry is the shadow's job. 1 without fog
-public float fog_sun_transmittance(float3 p)
+// the directional light reaching p through the medium (surfaces, the GI's hits, the froxels): the height fog
+// analytically, the volumes by their chords towards the directional light; geometry is the shadow's job. 1 without fog
+public float fog_dir_light_transmittance(float3 p)
 {
     FogData* f = fog_data();
     if (f == nullptr) { return 1.0f; }
-    const float3 l = globals.sun_dir.xyz;
+    const float3 l = globals.dir_light_direction.xyz;
     float tau = f.density > 0.0f ? fog_height_optical_depth(f, p, l) : 0.0f;
     for (uint i = 0; i < f.volume_count; ++i)
     {
@@ -293,8 +293,8 @@ public float4 froxel_fog(FogData* f, float2 uv, float d)
 }
 
 // the height fog behind the grid's far end along the pixel's ray, to view depth d (d <= 0: the sky): (in-scattered
-// radiance x exposure, transmittance) from the far end on, lit by the unshadowed sun through the medium and the sky's
-// mean radiance; (0, 0, 0, 1) where nothing lies beyond
+// radiance x exposure, transmittance) from the far end on, lit by the unshadowed directional light through the medium
+// and the sky's mean radiance; (0, 0, 0, 1) where nothing lies beyond
 public float4 fog_beyond(FogData* f, float2 uv, float d)
 {
     if (f == nullptr) { return float4(0.0f, 0.0f, 0.0f, 1.0f); }
@@ -308,11 +308,11 @@ public float4 fog_beyond(FogData* f, float2 uv, float d)
     // the medium's light where the fog along the segment is (weighted to its start: the density falls with height)
     const float3 p = o + dir * min(0.5f * t, 2.0f / max(f.falloff, 1e-3f));
     float3 L = 0.0f;
-    if ((globals.sun_flags & TAU_SUN_VALID) != 0u)
+    if ((globals.dir_light_flags & TAU_DIR_LIGHT_VALID) != 0u)
     {
-        const float3 l = globals.sun_dir.xyz;
+        const float3 l = globals.dir_light_direction.xyz;
         const float ts = exp(-fog_height_optical_depth(f, p, l));
-        L += globals.sun_illuminance.xyz * hg_phase(dot(l, dir), f.anisotropy) * ts * f.sun_volumetric;
+        L += globals.dir_light_illuminance.xyz * hg_phase(dot(l, dir), f.anisotropy) * ts * f.dir_light_volumetric;
     }
     L += 0.5f * (sky_irradiance_over_pi(float3(0.0f, 1.0f, 0.0f)) + sky_irradiance_over_pi(float3(0.0f, -1.0f, 0.0f)));
     const float3 J = f.albedo * L + f.emission / f.density;
@@ -367,9 +367,9 @@ public bool froxel_source(FogData* f, float3 q, out float3 J)
 
 // radiance L arriving at p along d from distance t (TAU_FOG_FAR: the sky) through the medium: L T + J (1 - T), as if
 // the medium along the ray were uniform. J: the source function at the ray's midpoint (at most TAU_FOG_SOURCE_MAX out),
-// so a ray crossing the sun's shafts sees them glow; J_fallback off the grid. (Read at p itself, the coarse grid's
-// cells straddle the surface p lies on and the ones behind a wall read the probes inside it.) to_units: the caller's
-// exposure over the source's; J_fallback in the caller's units
+// so a ray crossing the directional light's shafts sees them glow; J_fallback off the grid. (Read at p itself, the
+// coarse grid's cells straddle the surface p lies on and the ones behind a wall read the probes inside it.) to_units:
+// the caller's exposure over the source's; J_fallback in the caller's units
 public float3 froxel_ray(FogData* f, float3 p, float3 d, float t, float3 L, float3 J_fallback, float to_units)
 {
     if (f == nullptr) { return L; }

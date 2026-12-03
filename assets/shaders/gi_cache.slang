@@ -1,7 +1,7 @@
 // the radiance cache's shading (gi.h): the jobs the probe rays queued, binned by the hit's material class and shaded
 // once per class (each class's surface() through its own kernel); emission + the hit model (tau_hit_light.slang:
-// Lambert, the sun and the local lights at coarse visibility, the probes' irradiance: last frame's, multi-bounce), a
-// shaded class's shade() in its place. The debug views read the cache, the probes and their atlas
+// Lambert, the directional light and the local lights at coarse visibility, the probes' irradiance: last frame's,
+// multi-bounce), a shaded class's shade() in its place. The debug views read the cache, the probes and their atlas
 import tau_classes;
 import tau_decals;
 import tau_gbuffer;

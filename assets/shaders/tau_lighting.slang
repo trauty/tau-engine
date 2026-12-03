@@ -1,5 +1,5 @@
-// light evaluation: BRDF, the sun, the local lights and their visibility; raw radiance, the callers apply the exposure.
-// The visit_* functions hand the same lights to a shaded class (tau_material.slang ILightContext)
+// light evaluation: BRDF, the directional light, the local lights and their visibility; raw radiance, the callers apply
+// the exposure. The visit_* functions hand the same lights to a shaded class (tau_material.slang ILightContext)
 module tau_lighting;
 
 import tau_fog;
@@ -124,35 +124,37 @@ public float3 offset_ray_origin(float3 p, float3 ng, DrawnLod d)
     return p + ng * base;
 }
 
-// the cascades' filter, else (or outside them) one ray towards the sun
-public float sun_visibility(float3 pos, float3 ng, DrawnLod lod)
+// the cascades' filter, else (or outside them) one ray towards the directional light
+public float dir_light_visibility(float3 pos, float3 ng, DrawnLod lod)
 {
-    if ((globals.sun_flags & TAU_SUN_SHADOWS) == 0u) { return 1.0f; }
-    if ((globals.sun_flags & TAU_SUN_MAPS) != 0u)
+    if ((globals.dir_light_flags & TAU_DIR_LIGHT_SHADOWS) == 0u) { return 1.0f; }
+    if ((globals.dir_light_flags & TAU_DIR_LIGHT_MAPS) != 0u)
     {
         float vis;
-        if (sun_shadow_pcf(pos, ng, 0.0f, vis)) { return vis; }
+        if (dir_light_shadow_pcf(pos, ng, 0.0f, vis)) { return vis; }
     }
-    return trace_visible(offset_ray_origin(pos, ng, lod), globals.sun_dir.xyz, 1e5f, TAU_RAY_MASK_SHADOW) ? 1.0f : 0.0f;
+    return trace_visible(offset_ray_origin(pos, ng, lod), globals.dir_light_direction.xyz, 1e5f, TAU_RAY_MASK_SHADOW)
+               ? 1.0f
+               : 0.0f;
 }
 
-// the sun without its shadow, 0 below the geometric surface; ng: the geometric normal (terminator)
-public float3 eval_sun_unshadowed(float3 ng, float3 n, float3 v, float3 albedo, float roughness, float metallic)
+// the directional light without its shadow, 0 below the geometric surface; ng: the geometric normal (terminator)
+public float3 eval_dir_light_unshadowed(float3 ng, float3 n, float3 v, float3 albedo, float roughness, float metallic)
 {
-    if ((globals.sun_flags & TAU_SUN_VALID) == 0u) { return 0.0f; }
-    const float3 l = globals.sun_dir.xyz;
+    if ((globals.dir_light_flags & TAU_DIR_LIGHT_VALID) == 0u) { return 0.0f; }
+    const float3 l = globals.dir_light_direction.xyz;
     if (dot(ng, l) <= 0.0f) { return 0.0f; }
-    return eval_any_brdf_cos(n, v, l, albedo, roughness, metallic) * globals.sun_illuminance.rgb;
+    return eval_any_brdf_cos(n, v, l, albedo, roughness, metallic) * globals.dir_light_illuminance.rgb;
 }
 
-// the shadowed sun through the fog; ng: the geometric normal (ray offset, terminator)
-public float3 eval_sun(float3 pos, float3 ng, float3 n, float3 v, float3 albedo, float roughness, float metallic,
+// the shadowed directional light through the fog; ng: the geometric normal (ray offset, terminator)
+public float3 eval_dir_light(float3 pos, float3 ng, float3 n, float3 v, float3 albedo, float roughness, float metallic,
                        DrawnLod lod)
 {
-    const float3 sun = eval_sun_unshadowed(ng, n, v, albedo, roughness, metallic);
-    if (all(sun <= 0.0f)) { return 0.0f; }
-    const float vis = sun_visibility(pos, ng, lod);
-    return vis > 0.0f ? sun * (vis * fog_sun_transmittance(pos)) : 0.0f;
+    const float3 dir_light = eval_dir_light_unshadowed(ng, n, v, albedo, roughness, metallic);
+    if (all(dir_light <= 0.0f)) { return 0.0f; }
+    const float vis = dir_light_visibility(pos, ng, lod);
+    return vis > 0.0f ? dir_light * (vis * fog_dir_light_transmittance(pos)) : 0.0f;
 }
 
 public uint light_grid_cell(LightRefs r, float3 pos)
@@ -309,43 +311,44 @@ float3 eval_area_lights<let COARSE : int>(LightRefs r, uint cell, bool brute, ui
 }
 
 // the GI's secondary shading (the radiance cache): Lambert, and coarse visibility, its samples averaged over many rays,
-// cells and frames: one 2x2 gather in the sun's cascades or a light's atlas face, else a ray
+// cells and frames: one 2x2 gather in the directional light's cascades or a light's atlas face, else a ray
 
-public float sun_visibility_coarse(float3 pos, float3 ng)
+public float dir_light_visibility_coarse(float3 pos, float3 ng)
 {
-    if ((globals.sun_flags & TAU_SUN_SHADOWS) == 0u) { return 1.0f; }
-    if ((globals.sun_flags & TAU_SUN_MAPS) != 0u)
+    if ((globals.dir_light_flags & TAU_DIR_LIGHT_SHADOWS) == 0u) { return 1.0f; }
+    if ((globals.dir_light_flags & TAU_DIR_LIGHT_MAPS) != 0u)
     {
         float vis;
-        if (sun_shadow_coarse(pos, ng, vis)) { return vis; }
+        if (dir_light_shadow_coarse(pos, ng, vis)) { return vis; }
     }
-    return trace_visible(offset_ray_origin(pos, ng), globals.sun_dir.xyz, 1e5f, TAU_RAY_MASK_SHADOW) ? 1.0f : 0.0f;
+    return trace_visible(offset_ray_origin(pos, ng), globals.dir_light_direction.xyz, 1e5f, TAU_RAY_MASK_SHADOW) ? 1.0f
+                                                                                                             : 0.0f;
 }
 
-public float3 eval_sun_coarse(float3 pos, float3 ng, float3 n, float3 albedo)
+public float3 eval_dir_light_coarse(float3 pos, float3 ng, float3 n, float3 albedo)
 {
-    const float3 sun = eval_sun_unshadowed(ng, n, ng, albedo, -1.0f, 0.0f);
-    if (all(sun <= 0.0f)) { return 0.0f; }
-    const float vis = sun_visibility_coarse(pos, ng);
-    return vis > 0.0f ? sun * (vis * fog_sun_transmittance(pos)) : 0.0f;
+    const float3 dir_light = eval_dir_light_unshadowed(ng, n, ng, albedo, -1.0f, 0.0f);
+    if (all(dir_light <= 0.0f)) { return 0.0f; }
+    const float vis = dir_light_visibility_coarse(pos, ng);
+    return vis > 0.0f ? dir_light * (vis * fog_dir_light_transmittance(pos)) : 0.0f;
 }
 
 // visibility in the medium (the froxels, particles): one 2x2 comparison, no normal offset and no filter (a froxel and
-// its history are wider than a texel); beyond the sun's cascades lit, without cascades one ray
-public float sun_visibility_volume(float3 pos)
+// its history are wider than a texel); beyond the directional light's cascades lit, without cascades one ray
+public float dir_light_visibility_volume(float3 pos)
 {
-    if ((globals.sun_flags & TAU_SUN_SHADOWS) == 0u) { return 1.0f; }
-    if ((globals.sun_flags & TAU_SUN_MAPS) == 0u)
+    if ((globals.dir_light_flags & TAU_DIR_LIGHT_SHADOWS) == 0u) { return 1.0f; }
+    if ((globals.dir_light_flags & TAU_DIR_LIGHT_MAPS) == 0u)
     {
-        return trace_visible(pos, globals.sun_dir.xyz, 1e5f, TAU_RAY_MASK_SHADOW) ? 1.0f : 0.0f;
+        return trace_visible(pos, globals.dir_light_direction.xyz, 1e5f, TAU_RAY_MASK_SHADOW) ? 1.0f : 0.0f;
     }
     float4 q;
-    const int ci = sun_cascade_at(pos, 0.0f, 1.0f / float(globals.sun_shadow_res), q);
+    const int ci = dir_light_cascade_at(pos, 0.0f, 1.0f / float(globals.dir_light_shadow_res), q);
     if (ci < 0) { return 1.0f; }
     const uint c = uint(ci);
-    const SunCascade sc = sun_cascade(c);
+    const DirLightCascade sc = dir_light_cascade(c);
     const float2 uv = q.xy * 0.5f + 0.5f;
-    const float4 d = getTexture(globals.sun_atlas)
+    const float4 d = getTexture(globals.dir_light_atlas)
                          .GatherRed(getSampler(SAMPLER_LINEAR_CLAMP),
                                     (uv + float2(float(c & 1u), float(c >> 1u))) * 0.5f);
     return dot(float4(d >= q.z - sc.info.x / sc.info.y), 0.25f);
@@ -584,13 +587,15 @@ LightSample light_sample(float3 l, float3 illuminance, float dist, float radius,
     return s;
 }
 
-// the sun for a shaded class, unshadowed (visibility 0 below the geometric surface); false: no sun
-public bool sun_sample(float3 ng, out LightSample s)
+// the directional light for a shaded class, unshadowed (visibility 0 below the geometric surface); false: no
+// directional light
+public bool dir_light_sample(float3 ng, out LightSample s)
 {
-    s = light_sample(globals.sun_dir.xyz, globals.sun_illuminance.rgb, 1e30, 0.0, LIGHT_KIND_SUN, false);
-    s.angular_radius = acos(globals.sun_cos);
+    s = light_sample(globals.dir_light_direction.xyz, globals.dir_light_illuminance.rgb, 1e30, 0.0,
+                     LIGHT_KIND_DIRECTIONAL, false);
+    s.angular_radius = acos(globals.dir_light_cos);
     if (dot(ng, s.l) <= 0.0) { s.visibility = 0.0; }
-    return (globals.sun_flags & TAU_SUN_VALID) != 0u;
+    return (globals.dir_light_flags & TAU_DIR_LIGHT_VALID) != 0u;
 }
 
 // a point / spot light of the grid, unshadowed (visibility 0 below the geometric surface); false: out of reach or an

@@ -132,12 +132,18 @@ after_build(function(target)
         os.cp(info.engine_cooked, proj.cooked_assets_dir)
         os.tryrm(path.join(engine_out, "cooker_cache.json"))
 
+        -- engine entries only from the engine's map: a renamed engine asset leaves no stale path behind
         local merged = {}
-        for _, mapfile in ipairs({ guid_map, info.engine_guid_map }) do
-            if os.isfile(mapfile) then
-                for key, value in pairs(json.loadfile(mapfile)) do
+        if os.isfile(guid_map) then
+            for key, value in pairs(json.loadfile(guid_map)) do
+                if not key:startswith("engine://") then
                     merged[key] = value
                 end
+            end
+        end
+        if os.isfile(info.engine_guid_map) then
+            for key, value in pairs(json.loadfile(info.engine_guid_map)) do
+                merged[key] = value
             end
         end
         json.savefile(guid_map, merged)

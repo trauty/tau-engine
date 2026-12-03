@@ -14,30 +14,30 @@ namespace tau::renderer
     struct renderer_settings_t
     { bool vsync = true; };
 
-    // the sun cascades' filter
-    enum class sun_filter_e : u8_t
+    // the directional light cascades' filter
+    enum class dir_light_filter_e : u8_t
     {
         // 5x5 texels in 9 taps, inline in the lighting
         PCF,
-        // penumbrae from the sun's size and the blocker distance, in a filter pass with its own history
+        // penumbrae from the directional light's size and the blocker distance, in a filter pass with its own history
         PCSS,
     };
 
     struct shadow_settings_t
     {
-        // the sun's cascades; off: one ray towards the sun
-        bool sun_maps = true;
+        // the directional light's cascades; off: one ray towards the directional light
+        bool dir_light_maps = true;
         // a cascade's side in texels (the atlas is twice that)
-        u32_t sun_resolution = 2048;
+        u32_t dir_light_resolution = 2048;
         // multiplies the scene's base shadow distance
         f32 distance_scale = 1.0f;
         // 0 uniform, 1 logarithmic cascade splits
         f32 split_lambda = 0.8f;
         // the coarsest level whose error stays below this many cascade texels; 0: level 0
         f32 lod_error_texels = 1.0f;
-        // screen-space march towards the sun after the cascades, metres; 0: off
+        // screen-space march towards the directional light after the cascades, metres; 0: off
         f32 contact_length = 0.0f;
-        sun_filter_e sun_filter = sun_filter_e::PCF;
+        dir_light_filter_e dir_light_filter = dir_light_filter_e::PCF;
         // PCSS: seconds of history per pixel; 0: this frame's taps only
         f32 pcss_history = 0.1f;
         // PCSS: an edge-aware blur as wide as the penumbrae around
@@ -58,9 +58,9 @@ namespace tau::renderer
     {
         // the ambient with the GI off (diffuse and specular): the sky x this
         f32 ambient_scale = 0.3f;
-        // debug: off drops the sun's light (the sky stays)
-        bool sun = true;
-        // debug: off leaves only the sun, sky and emission
+        // debug: off drops the directional light (the sky stays)
+        bool dir_light = true;
+        // debug: off leaves only the directional light, sky and emission
         bool local_lights = true;
         // debug: every light slot at every pixel instead of the light grid's lists (checks the grid)
         bool brute_force_lights = false;
@@ -114,8 +114,9 @@ namespace tau::renderer
         // the occlusion of the diffuse GI and the specular's; off: the gather's near-field obscurance occludes the
         // specular only
         gi_occlusion_e occlusion = gi_occlusion_e::HIGH;
-        // after a start or load, a cut of the main view, a sun or sky edit (and in a changed region for as long):
-        // probes and cache entries follow at once, easing back to their hysteresis over this many frames; 0: never
+        // after a start or load, a cut of the main view, a directional light or sky edit (and in a changed region for
+        // as long): probes and cache entries follow at once, easing back to their hysteresis over this many
+        // frames; 0: never
         u32_t boost_frames = 32;
         // debug: the cascades, their schedule and the cache stay as they are
         bool freeze = false;
@@ -189,8 +190,8 @@ namespace tau::renderer
     };
 
     // volumetric fog (volumetrics.h): froxels around the main view wherever the scene has fog (the environment's height
-    // fog or a fog volume), lit by the sun, the local lights and the GI, blended over seconds; off: no fog drawn, its
-    // grid freed (the sun still dims through the medium on surfaces)
+    // fog or a fog volume), lit by the directional light, the local lights and the GI, blended over seconds; off: no
+    // fog drawn, its grid freed (the directional light still dims through the medium on surfaces)
     struct volumetric_settings_t
     {
         bool enabled = true;
@@ -203,13 +204,13 @@ namespace tau::renderer
         f32 distance_scale = 1.0f;
         // seconds of history (the per-frame jitter converges in it, 50 frames at most); 0: this frame's alone
         f32 history = 0.15f;
-        // debug: off, the sun / the local lights / the GI scatter nothing (the fog still absorbs)
-        bool sun = true;
+        // debug: off, the directional light / the local lights / the GI scatter nothing (the fog still absorbs)
+        bool dir_light = true;
         bool local_lights = true;
         bool gi = true;
         // debug: off, the GI's rays pass the fog untouched
         bool gi_rays = true;
-        // the height fog past the grid's far end, analytically (unshadowed sun, the sky's ambient)
+        // the height fog past the grid's far end, analytically (unshadowed directional light, the sky's ambient)
         bool beyond = true;
         // the grid read with a cubic B-spline across the screen (no cell edges near lights); off: one linear tap
         bool smooth = true;
@@ -229,7 +230,8 @@ namespace tau::renderer
         INDIRECT,
         // INDIRECT on a white first hit, sky pixels black: E / pi there
         IRRADIANCE,
-        // FULL's first hit only (emission, sun, lights; the sky behind it): the raster's direct terms at ambient 0
+        // FULL's first hit only (emission, directional light, lights; the sky behind it): the raster's direct terms at
+        // ambient 0
         DIRECT,
     };
 

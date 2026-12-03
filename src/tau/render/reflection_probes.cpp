@@ -3,6 +3,7 @@
 #include "tau/hash.h"
 #include "tau/profiling.h"
 #include "tau/render/decals.h"
+#include "tau/render/dir_light_shadows.h"
 #include "tau/render/gi.h"
 #include "tau/render/gi_screen.h"
 #include "tau/render/light_grid.h"
@@ -10,7 +11,6 @@
 #include "tau/render/scene.h"
 #include "tau/render/settings.h"
 #include "tau/render/sky.h"
-#include "tau/render/sun_shadows.h"
 #include "tau/rhi/frame_upload.h"
 #include "tau/rhi/pipelines.h"
 #include "tau/rhi/shader_shared.h"
@@ -194,13 +194,13 @@ namespace tau::renderer::reflection_probes
                 const u8_t* b = static_cast<const u8_t*>(data);
                 for (size_t i = 0; i < size; i++) { h = (h ^ b[i]) * 0x100000001b3ull; }
             };
-            const bool sun = scene.sun.valid && l.sun;
-            mix(&sun, sizeof(sun));
-            if (sun)
+            const bool dir_light = scene.dir_light.valid && l.dir_light;
+            mix(&dir_light, sizeof(dir_light));
+            if (dir_light)
             {
-                mix(&scene.sun.direction, sizeof(vec3));
-                mix(&scene.sun.color, sizeof(vec3));
-                mix(&scene.sun.shadows, sizeof(scene.sun.shadows));
+                mix(&scene.dir_light.direction, sizeof(vec3));
+                mix(&scene.dir_light.color, sizeof(vec3));
+                mix(&scene.dir_light.shadows, sizeof(scene.dir_light.shadows));
             }
             mix(&scene.environment.sky_radiance, sizeof(vec3));
             mix(&scene.environment.sky_rotation, sizeof(f32));
@@ -441,7 +441,7 @@ namespace tau::renderer::reflection_probes
             gi::use(g, pass, t);
             sky::use(g, pass, t.sky);
             light_grid::use(g, pass, t.lights);
-            sun_shadows::use(g, pass, t.sun);
+            dir_light_shadows::use(g, pass, t.dir_light);
             light_shadows::use(g, pass, t.local_shadows);
             if (t.decals.count > 0) { decals::use(g, pass, t.decals); }
         }
@@ -522,8 +522,8 @@ namespace tau::renderer::reflection_probes
         }
         if (capture.slot != ~0u && !graph::persistent_alive(g, STAGE_NAME)) { capture.next_face = 0; }
 
-        // changes: a light, sun, sky or ambient edit everywhere, the scene's boxes locally (a capture under way is
-        // already current: it captures again after)
+        // changes: a light, directional light, sky or ambient edit everywhere, the scene's boxes locally (a capture
+        // under way is already current: it captures again after)
         const u64_t key = light_key(*scene);
         const bool light_edit = key != g_state.light_key;
         g_state.light_key = key;

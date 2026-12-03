@@ -22,26 +22,27 @@ float probe_bias_max(float3 pos, float3 ng, float3 n, float3 dir)
     return 0.5f * t;
 }
 
-// a reflection / capture hit, added to `radiance`: the sun (the cascades, or a ray: a probe capture doesn't change
-// with the view), the local lights through the screen's filters, the probes' irradiance x the albedo. Metals take
-// their albedo x it too, a stand-in for their own specular (no reflections of reflections). n: Lambert's normal;
-// dir: the ray's; raw
+// a reflection / capture hit, added to `radiance`: the directional light (the cascades, or a ray: a probe capture
+// doesn't change with the view), the local lights through the screen's filters, the probes' irradiance x the albedo.
+// Metals take their albedo x it too, a stand-in for their own specular (no reflections of reflections). n: Lambert's
+// normal; dir: the ray's; raw
 public float3 reflection_hit_model(float3 radiance, float3 pos, float3 ng, float3 n, float3 dir, MaterialSample m,
-                                   LightRefs lights, uint shadow_max, bool sun_ray)
+                                   LightRefs lights, uint shadow_max, bool dir_light_ray)
 {
     const float3 albedo = m.albedo * (1.0f - m.metallic);
-    if (!sun_ray)
+    if (!dir_light_ray)
     {
-        radiance += eval_sun(pos, ng, n, -dir, albedo, -1.0f, 0.0f, no_drawn_lod());
+        radiance += eval_dir_light(pos, ng, n, -dir, albedo, -1.0f, 0.0f, no_drawn_lod());
     }
     else
     {
-        const float3 sun = eval_sun_unshadowed(ng, n, -dir, albedo, -1.0f, 0.0f);
-        const bool shadows = (globals.sun_flags & TAU_SUN_SHADOWS) != 0u;
-        if (any(sun > 0.0f) &&
-            (!shadows || trace_visible(offset_ray_origin(pos, ng), globals.sun_dir.xyz, 1e5f, TAU_RAY_MASK_SHADOW)))
+        const float3 dir_light = eval_dir_light_unshadowed(ng, n, -dir, albedo, -1.0f, 0.0f);
+        const bool shadows = (globals.dir_light_flags & TAU_DIR_LIGHT_SHADOWS) != 0u;
+        if (any(dir_light > 0.0f) &&
+            (!shadows ||
+             trace_visible(offset_ray_origin(pos, ng), globals.dir_light_direction.xyz, 1e5f, TAU_RAY_MASK_SHADOW)))
         {
-            radiance += sun * fog_sun_transmittance(pos);
+            radiance += dir_light * fog_dir_light_transmittance(pos);
         }
     }
     radiance += eval_local_lights_lambert<1, 0>(lights, pos, ng, n, albedo, shadow_max);
@@ -60,11 +61,12 @@ public float3 reflection_hit_model(float3 radiance, float3 pos, float3 ng, float
     return radiance + m.albedo * irradiance;
 }
 
-// a radiance cache cell from `radiance` (raw): the sun and the local lights at coarse visibility, x the GI's world
-// exposure, + the probes' irradiance (last frame's: multi-bounce) x the albedo. albedo: the diffuse one; dir: the ray's
+// a radiance cache cell from `radiance` (raw): the directional light and the local lights at coarse visibility, x the
+// GI's world exposure, + the probes' irradiance (last frame's: multi-bounce) x the albedo. albedo: the diffuse one;
+// dir: the ray's
 public float3 cache_hit_model(GiData* gi, float3 radiance, float3 pos, float3 ng, float3 n, float3 dir, float3 albedo)
 {
-    radiance += eval_sun_coarse(pos, ng, n, albedo);
+    radiance += eval_dir_light_coarse(pos, ng, n, albedo);
     radiance += eval_local_lights_lambert<1, 1>(gi.lights, pos, ng, n, albedo, gi.shadowed_lights);
     radiance *= gi_world_exposure(gi);
     if ((gi.flags & TAU_GI_BOUNCE) != 0u) { radiance += albedo * sample_irradiance_bounce(gi, pos, n, -dir); }
@@ -84,31 +86,32 @@ public struct HitLight<let COARSE : int> : ILightContext
     public LightRefs lights;
     // the shadowed point / spot lights tested, the rest at their ratio
     public uint shadow_max;
-    // the sun's shadow from a ray (a probe capture), else the cascades
-    public bool sun_ray;
+    // the directional light's shadow from a ray (a probe capture), else the cascades
+    public bool dir_light_ray;
     public float view_exposure;
 
     // through the fog
-    float sun_visibility_hit()
+    float dir_light_visibility_hit()
     {
         float vis;
-        if (COARSE != 0) { vis = sun_visibility_coarse(pos, ng); }
-        else if (!sun_ray) { vis = sun_visibility(pos, ng, no_drawn_lod()); }
-        else if ((globals.sun_flags & TAU_SUN_SHADOWS) == 0u) { vis = 1.0f; }
+        if (COARSE != 0) { vis = dir_light_visibility_coarse(pos, ng); }
+        else if (!dir_light_ray) { vis = dir_light_visibility(pos, ng, no_drawn_lod()); }
+        else if ((globals.dir_light_flags & TAU_DIR_LIGHT_SHADOWS) == 0u) { vis = 1.0f; }
         else
         {
-            vis = trace_visible(offset_ray_origin(pos, ng), globals.sun_dir.xyz, 1e5f, TAU_RAY_MASK_SHADOW) ? 1.0f
-                                                                                                             : 0.0f;
+            vis = trace_visible(offset_ray_origin(pos, ng), globals.dir_light_direction.xyz, 1e5f, TAU_RAY_MASK_SHADOW)
+                      ? 1.0f
+                      : 0.0f;
         }
-        return vis > 0.0f ? vis * fog_sun_transmittance(pos) : 0.0f;
+        return vis > 0.0f ? vis * fog_dir_light_transmittance(pos) : 0.0f;
     }
 
     public void each_light<V : ILightVisitor>(inout V visitor)
     {
         LightSample s;
-        if (sun_sample(ng, s))
+        if (dir_light_sample(ng, s))
         {
-            if (s.visibility > 0.0f && any(s.illuminance > 0.0f)) { s.visibility = sun_visibility_hit(); }
+            if (s.visibility > 0.0f && any(s.illuminance > 0.0f)) { s.visibility = dir_light_visibility_hit(); }
             visitor.light(s);
         }
         visit_local_lights<1, COARSE>(lights, pos, ng, n, no_drawn_lod(), shadow_max, visitor);
@@ -145,7 +148,7 @@ public struct HitLight<let COARSE : int> : ILightContext
             return cache_hit_model(gi, 0.0f, pos, ng, m.normal, dir, m.albedo * (1.0f - m.metallic)) /
                    gi_world_exposure(gi);
         }
-        return reflection_hit_model(0.0f, pos, ng, m.normal, dir, m, lights, shadow_max, sun_ray);
+        return reflection_hit_model(0.0f, pos, ng, m.normal, dir, m, lights, shadow_max, dir_light_ray);
     }
 
     public float exposure() { return view_exposure; }
@@ -154,7 +157,7 @@ public struct HitLight<let COARSE : int> : ILightContext
 // s: the hit's surface (hit_surface); exposure: what the result is viewed at (the view's, a capture's, the GI's
 // world exposure for a cache cell)
 public HitLight<COARSE> hit_light<let COARSE : int>(SurfaceInput s, float3 dir, LightRefs lights, uint shadow_max,
-                                                     bool sun_ray, float exposure)
+                                                     bool dir_light_ray, float exposure)
 {
     HitLight<COARSE> h;
     h.pos = s.position;
@@ -163,7 +166,7 @@ public HitLight<COARSE> hit_light<let COARSE : int>(SurfaceInput s, float3 dir, 
     h.dir = dir;
     h.lights = lights;
     h.shadow_max = shadow_max;
-    h.sun_ray = sun_ray;
+    h.dir_light_ray = dir_light_ray;
     h.view_exposure = exposure;
     return h;
 }

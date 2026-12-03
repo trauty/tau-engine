@@ -6,8 +6,8 @@
 //   phase 1: the waiting instances and clusters against this frame's Hi-Z, appended after phase 0
 // the Hi-Z built between the phases is next frame's (one depth read per frame; phase 1's clusters are missing from
 // it, so next frame's phase 0 may draw a few clusters they occlude)
-// one-phase modes: a sun cascade's casters (TAU_CULL_CASCADE), the local shadow atlas's faces (TAU_CULL_LIGHT_FACES:
-// the face rides in the instance word's top bits of batches and clusters)
+// one-phase modes: a directional light cascade's casters (TAU_CULL_CASCADE), the local shadow atlas's faces
+// (TAU_CULL_LIGHT_FACES: the face rides in the instance word's top bits of batches and clusters)
 import tau_cull;
 import tau_shadow;
 
@@ -124,9 +124,9 @@ void cs_cull_instances(uint3 tid: SV_DispatchThreadID, uint3 gid: SV_GroupID, ui
     if ((p.flags & TAU_CULL_CASCADE) != 0u)
     {
         // casters that can shadow the cascade's rect, at least 2 texels wide (the filter averages smaller ones away)
-        SunCascades* sun = (SunCascades*)globals.sun_cascades;
-        if ((inst.flags & TAU_INSTANCE_NO_SHADOW) != 0u || ((sun.update_mask >> p.cascade) & 1u) == 0u) { return; }
-        const SunCascade c = sun.cascades[p.cascade];
+        DirLightCascades* cascades = (DirLightCascades*)globals.dir_light_cascades;
+        if ((inst.flags & TAU_INSTANCE_NO_SHADOW) != 0u || ((cascades.update_mask >> p.cascade) & 1u) == 0u) { return; }
+        const DirLightCascade c = cascades.cascades[p.cascade];
         const float texel = c.info.x;
         const float3 e = rec.aabb_max - rec.aabb_min;
         if (max(e.x, max(e.y, e.z)) < 2.0f * texel || !cascade_box_visible(c, rec.aabb_min, rec.aabb_max)) { return; }
@@ -239,7 +239,8 @@ void cs_cull_clusters(uint3 gid: SV_GroupID, uint lane: SV_GroupIndex)
             if ((p.flags & TAU_CULL_FRUSTUM) != 0u) { visible = sphere_in_frustum(p, c, r); }
             if ((p.flags & TAU_CULL_CASCADE) != 0u)
             {
-                visible = cascade_box_visible(((SunCascades*)globals.sun_cascades).cascades[p.cascade], c - r, c + r);
+                DirLightCascades* cascades = (DirLightCascades*)globals.dir_light_cascades;
+                visible = cascade_box_visible(cascades.cascades[p.cascade], c - r, c + r);
             }
             if (faces)
             {

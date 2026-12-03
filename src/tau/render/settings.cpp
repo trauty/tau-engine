@@ -218,15 +218,15 @@ namespace tau::reflection
         structure<renderer::renderer_settings_t>(ctx, "Renderer").field<&renderer::renderer_settings_t::vsync>("VSync");
 
         using shadows_t = renderer::shadow_settings_t;
-        enumeration<renderer::sun_filter_e>(ctx, "Sun Filter");
+        enumeration<renderer::dir_light_filter_e>(ctx, "Directional Light Filter");
         structure<shadows_t>(ctx, "Shadows")
-            .field<&shadows_t::sun_maps>("Sun Cascades")
-            .field<&shadows_t::sun_resolution>("Sun Resolution")
+            .field<&shadows_t::dir_light_maps>("Directional Light Cascades")
+            .field<&shadows_t::dir_light_resolution>("Directional Light Resolution")
             .field<&shadows_t::distance_scale>("Distance Scale")
             .field<&shadows_t::split_lambda>("Split Lambda")
             .field<&shadows_t::lod_error_texels>("LOD Error (texels)")
             .field<&shadows_t::contact_length>("Contact Length")
-            .field<&shadows_t::sun_filter>("Sun Filter")
+            .field<&shadows_t::dir_light_filter>("Directional Light Filter")
             .field<&shadows_t::pcss_history>("PCSS History (s)")
             .field<&shadows_t::pcss_spatial>("PCSS Spatial")
             .field<&shadows_t::local_maps>("Local Light Maps")
@@ -246,7 +246,7 @@ namespace tau::reflection
         using lighting_t = renderer::lighting_settings_t;
         structure<lighting_t>(ctx, "Lighting")
             .field<&lighting_t::ambient_scale>("Ambient Scale")
-            .field<&lighting_t::sun>("Sun")
+            .field<&lighting_t::dir_light>("Directional Light")
             .field<&lighting_t::local_lights>("Local Lights")
             .field<&lighting_t::brute_force_lights>("Brute Force Lights")
             .field<&lighting_t::decal_lights>("Decal Lights")
@@ -306,7 +306,7 @@ namespace tau::reflection
             .field<&volumetrics_t::slices>("Slices")
             .field<&volumetrics_t::distance_scale>("Distance Scale")
             .field<&volumetrics_t::history>("History (s)")
-            .field<&volumetrics_t::sun>("Sun Scatter")
+            .field<&volumetrics_t::dir_light>("Directional Light Scatter")
             .field<&volumetrics_t::local_lights>("Local Light Scatter")
             .field<&volumetrics_t::gi>("GI Scatter")
             .field<&volumetrics_t::gi_rays>("Fog on GI Rays")

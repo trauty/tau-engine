@@ -1,10 +1,11 @@
-// the sun cascades (sun_shadows.cpp), each frame after the visibility buffer's depth and before the lighting:
+// the directional light cascades (dir_light_shadows.cpp), each frame after the visibility buffer's depth and before the
+// lighting:
 //   cs_depth_reduce: the visible depth range (sky excluded)
-//   cs_sun_fit: TAU_SUN_CASCADES cascades over that range, which of them render this frame
+//   cs_dir_light_fit: TAU_DIR_LIGHT_CASCADES cascades over that range, which of them render this frame
 //   per cascade: geometry_cull.slang in cascade mode, a conditional clear of its quadrant (when it renders), the
 //   casters
 //   cs_shadow_minmax (shadow_minmax.slang, PCSS): the rendered quadrants' min / max pyramid
-// depth 0 is towards the sun; tau_shadow.slang samples them
+// depth 0 is towards the directional light; tau_shadow.slang samples them
 import tau_classes;
 import tau_meshlet;
 import tau_gbuffer;
@@ -77,57 +78,58 @@ bool same(float4x4 a, float4x4 b)
 }
 
 // one thread: the splits over the visible range, a texel-snapped bounding sphere per slice, the caster range up to the
-// scene's top towards the sun. Cascade 2 renders on odd frames, 3 on every 4th even one; a cascade whose matrix is
-// unchanged (a still camera) and no caster changed keeps its quadrant; one whose slice left its drawn rect renders
+// scene's top towards the directional light. Cascade 2 renders on odd frames, 3 on every 4th even one; a cascade whose
+// matrix is unchanged (a still camera) and no caster changed keeps its quadrant; one whose slice left its drawn rect
+// renders
 [shader("compute")]
 [numthreads(1, 1, 1)]
-void cs_sun_fit()
+void cs_dir_light_fit()
 {
-    const SunFitParams p = getBufferAs<SunFitParams>(pc.object_buffer)[0];
-    SunCascades* sc = (SunCascades*)p.cascades;
-    const uint interval[TAU_SUN_CASCADES] = {1u, 1u, 2u, 4u};
-    const uint phase[TAU_SUN_CASCADES] = {0u, 0u, 1u, 0u};
-    const float3 sun_dir = p.sun_dir.xyz;
-    const bool reset = (p.flags & TAU_SUN_FIT_RESET) != 0u;
-    bool all_render = reset || sc.sun_dir.w == 0.0f || any(sc.sun_dir.xyz != sun_dir);
+    const DirLightFitParams p = getBufferAs<DirLightFitParams>(pc.object_buffer)[0];
+    DirLightCascades* sc = (DirLightCascades*)p.cascades;
+    const uint interval[TAU_DIR_LIGHT_CASCADES] = {1u, 1u, 2u, 4u};
+    const uint phase[TAU_DIR_LIGHT_CASCADES] = {0u, 0u, 1u, 0u};
+    const float3 to_light = p.direction.xyz;
+    const bool reset = (p.flags & TAU_DIR_LIGHT_FIT_RESET) != 0u;
+    bool all_render = reset || sc.direction.w == 0.0f || any(sc.direction.xyz != to_light);
     // a staggered cascade skipping the frame of a change still renders it at its next turn
-    const uint stale = (p.flags & TAU_SUN_FIT_CASTERS_CHANGED) != 0u ? 0xFu : sc.stale_mask;
-    sc.sun_dir = float4(sun_dir, 1.0f);
+    const uint stale = (p.flags & TAU_DIR_LIGHT_FIT_CASTERS_CHANGED) != 0u ? 0xFu : sc.stale_mask;
+    sc.direction = float4(to_light, 1.0f);
 
     // split only the depth range on screen, quantised to quarter octaves so small changes don't resize the cascades
     const uint2 range = *(uint2*)p.range;
-    float lo = TAU_SUN_SPLIT_NEAR;
+    float lo = TAU_DIR_LIGHT_SPLIT_NEAR;
     float hi = p.max_dist;
     if (range.y != 0u)
     {
         const float range_near = p.near_z / asfloat(range.y);
         const float range_far = p.near_z / max(asfloat(range.x), 1e-12f);
-        lo = max(exp2(floor(log2(range_near) * 4.0f) / 4.0f), TAU_SUN_SPLIT_NEAR);
+        lo = max(exp2(floor(log2(range_near) * 4.0f) / 4.0f), TAU_DIR_LIGHT_SPLIT_NEAR);
         hi = clamp(exp2(ceil(log2(range_far) * 4.0f) / 4.0f), lo * 2.0f, p.max_dist);
         lo = min(lo, hi * 0.5f);
     }
     if (lo != sc.split_near || hi != sc.split_far) { all_render = true; }
     sc.split_near = lo;
     sc.split_far = hi;
-    float split[TAU_SUN_CASCADES + 1];
-    for (uint i = 0; i <= TAU_SUN_CASCADES; i++)
+    float split[TAU_DIR_LIGHT_CASCADES + 1];
+    for (uint i = 0; i <= TAU_DIR_LIGHT_CASCADES; i++)
     {
-        const float t = float(i) / float(TAU_SUN_CASCADES);
+        const float t = float(i) / float(TAU_DIR_LIGHT_CASCADES);
         split[i] = p.split_lambda * lo * pow(hi / lo, t) + (1.0f - p.split_lambda) * (lo + (hi - lo) * t);
     }
-    const float3 up = abs(sun_dir.y) > 0.99f ? float3(1.0f, 0.0f, 0.0f) : float3(0.0f, 1.0f, 0.0f);
-    // light-space axes: x, y across, -z along the sun
-    const float4x4 rot = look_at(0.0f, -sun_dir, up);
+    const float3 up = abs(to_light.y) > 0.99f ? float3(1.0f, 0.0f, 0.0f) : float3(0.0f, 1.0f, 0.0f);
+    // light-space axes: x, y across, -z along the directional light
+    const float4x4 rot = look_at(0.0f, -to_light, up);
     const float res = float(p.res);
 
     uint mask = 0u;
-    for (uint c = 0; c < TAU_SUN_CASCADES; c++)
+    for (uint c = 0; c < TAU_DIR_LIGHT_CASCADES; c++)
     {
-        SunCascade cas = sc.cascades[c];
+        DirLightCascade cas = sc.cascades[c];
         // the slice's bounding sphere: rotation invariant, the cascade's size never changes while turning
         float3 corner[8];
         float3 center = 0.0f;
-        // the slice across the sun: casters outside it can't shadow it
+        // the slice across the directional light: casters outside it can't shadow it
         float2 slice_lo = 1e30f;
         float2 slice_hi = -1e30f;
         for (uint k = 0; k < 8; k++)
@@ -149,7 +151,7 @@ void cs_sun_fit()
             slice_hi = max(slice_hi, l);
         }
         // the slice left what was drawn (a stale far cascade while turning): out of turn
-        const float pad = (TAU_SUN_SHADOW_MAX_RADIUS + 2.0f) * cas.info.x;
+        const float pad = (TAU_DIR_LIGHT_SHADOW_MAX_RADIUS + 2.0f) * cas.info.x;
         const bool escaped = cas.cast_rect.x + pad > slice_lo.x || cas.cast_rect.y + pad > slice_lo.y ||
                              cas.cast_rect.z - pad < slice_hi.x || cas.cast_rect.w - pad < slice_hi.y;
         if (!(all_render || escaped || p.frame % interval[c] == phase[c])) { continue; }
@@ -157,26 +159,26 @@ void cs_sun_fit()
         float r = 0.0f;
         for (uint k = 0; k < 8; k++) { r = max(r, length(corner[k] - center)); }
         r = ceil(r * 8.0f) / 8.0f;
-        // the centre snapped to whole texels across the sun: static edges stay put as the camera moves
+        // the centre snapped to whole texels across the directional light: static edges stay put as the camera moves
         const float texel = 2.0f * r / res;
         float3 cl = mul(rot, float4(center, 1.0f)).xyz;
         cl.x = floor(cl.x / texel) * texel;
         cl.y = floor(cl.y / texel) * texel;
         center = mul(transpose((float3x3)rot), cl);
-        // the eye above every caster (towards the sun), depth over the receivers in the sphere
+        // the eye above every caster (towards the directional light), depth over the receivers in the sphere
         float h = r;
         for (uint k = 0; k < 8; k++)
         {
             const float3 sk = float3((k & 1u) != 0u ? p.bounds_max.x : p.bounds_min.x,
                                      (k & 2u) != 0u ? p.bounds_max.y : p.bounds_min.y,
                                      (k & 4u) != 0u ? p.bounds_max.z : p.bounds_min.z);
-            h = max(h, dot(sk - center, sun_dir));
+            h = max(h, dot(sk - center, to_light));
         }
         h += 1.0f;
-        const float4x4 lv = look_at(center + sun_dir * h, center, up);
+        const float4x4 lv = look_at(center + to_light * h, center, up);
         const float4x4 vp = mul(ortho(-r, r, -r, r, 0.0f, h + r), lv);
         // the drawn rect in the cascade's light view: the map and the sphere stay, only what is drawn changes
-        const float margin = 0.1f * r + (TAU_SUN_SHADOW_MAX_RADIUS + 2.0f) * texel;
+        const float margin = 0.1f * r + (TAU_DIR_LIGHT_SHADOW_MAX_RADIUS + 2.0f) * texel;
         const float2 rlo = max(slice_lo - margin - cl.xy, -r);
         const float2 rhi = min(slice_hi + margin - cl.xy, r);
         const float4 cast_rect = float4(cl.xy + rlo, cl.xy + rhi);
@@ -196,7 +198,7 @@ void cs_sun_fit()
     }
     sc.update_mask = mask;
     sc.stale_mask = stale & ~mask & 0xFu;
-    for (uint c = 0; c < TAU_SUN_CASCADES; c++)
+    for (uint c = 0; c < TAU_DIR_LIGHT_CASCADES; c++)
     {
         sc.renders[c] = (mask >> c) & 1u;
     }
@@ -242,7 +244,7 @@ float4 shadow_position(VisParams* p, Instance* inst, MeshPart part, uint v)
 {
     float* positions = (float*)part.positions;
     const float3 position = float3(positions[v * 3], positions[v * 3 + 1], positions[v * 3 + 2]);
-    const float4x4 vp = ((SunCascades*)globals.sun_cascades).cascades[p.cascade].view_proj;
+    const float4x4 vp = ((DirLightCascades*)globals.dir_light_cascades).cascades[p.cascade].view_proj;
     return mul(vp, float4(mul(inst.world, float4(position, 1.0f)), 1.0f));
 }
 
@@ -326,7 +328,7 @@ void fs_shadow_masked<C : IMaterialClass>(ShadowMaskedVertex v, uint cluster: SV
     if (load_material<C>(row.data).alpha(v.uv, FixedLod(0.0f)) < row.alpha_cutoff) { discard; }
 }
 
-static const float3 CASCADE_TINT[TAU_SUN_CASCADES] = {float3(0.95f, 0.25f, 0.2f), float3(0.25f, 0.85f, 0.3f),
+static const float3 CASCADE_TINT[TAU_DIR_LIGHT_CASCADES] = {float3(0.95f, 0.25f, 0.2f), float3(0.25f, 0.85f, 0.3f),
                                                      float3(0.25f, 0.45f, 0.95f), float3(0.95f, 0.85f, 0.2f)};
 
 // TAU_DEBUG_VIEW_SHADOW_CASCADES: the cascade each pixel reads (grey: none, a ray), its texels as a checker, over the
@@ -350,13 +352,13 @@ void cs_cascade_view(uint3 tid: SV_DispatchThreadID)
         const float3 pos = globals.camera_pos.xyz + w.xyz / w.w;
         const float4 nrm = getStorageImage(p.normal)[tid.xy];
         const float3 ng = oct_decode(nrm.zw);
-        const float shade = 0.35f + 0.65f * saturate(dot(oct_decode(nrm.xy), globals.sun_dir.xyz));
+        const float shade = 0.35f + 0.65f * saturate(dot(oct_decode(nrm.xy), globals.dir_light_direction.xyz));
         float4 q;
-        const int ci = sun_cascade_at(pos, ng, 4.0f / float(globals.sun_shadow_res), q);
+        const int ci = dir_light_cascade_at(pos, ng, 4.0f / float(globals.dir_light_shadow_res), q);
         if (ci < 0) { c = 0.25f * shade; }
         else
         {
-            const int2 texel = int2(floor((q.xy * 0.5f + 0.5f) * float(globals.sun_shadow_res)));
+            const int2 texel = int2(floor((q.xy * 0.5f + 0.5f) * float(globals.dir_light_shadow_res)));
             const float checker = ((texel.x + texel.y) & 1) != 0 ? 1.0f : 0.8f;
             c = CASCADE_TINT[ci] * shade * checker;
         }

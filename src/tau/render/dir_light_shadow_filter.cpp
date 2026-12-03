@@ -1,8 +1,8 @@
-#include "sun_shadow_filter.h"
+#include "dir_light_shadow_filter.h"
 
+#include "tau/render/dir_light_shadows.h"
 #include "tau/render/history.h"
 #include "tau/render/settings.h"
-#include "tau/render/sun_shadows.h"
 #include "tau/render/visbuffer.h"
 #include "tau/rhi/frame_upload.h"
 #include "tau/rhi/gpu_structs.h"
@@ -13,11 +13,11 @@
 #include <cmath>
 #include <vector>
 
-namespace tau::renderer::sun_shadow_filter
+namespace tau::renderer::dir_light_shadow_filter
 {
     namespace
     {
-        constexpr const char* FILTER_PATH = "engine://assets/shaders/sun_shadow_filter.slang";
+        constexpr const char* FILTER_PATH = "engine://assets/shaders/dir_light_shadow_filter.slang";
 
         pipelines::pipeline_h g_vis;
         pipelines::pipeline_h g_temporal;
@@ -91,7 +91,7 @@ namespace tau::renderer::sun_shadow_filter
             const filter_pass_t& f = *static_cast<const filter_pass_t*>(data);
             const graph::graph_t& g = *rc.graph;
             const VkExtent2D extent = graph::extent(g, f.depth);
-            gpu::SunVisParams p = {
+            gpu::DirLightVisParams p = {
                 .depth = graph::sampled_id(g, f.depth),
                 .normal = graph::storage_id(g, f.normal),
                 .motion = storage_or_none(g, f.motion),
@@ -116,7 +116,7 @@ namespace tau::renderer::sun_shadow_filter
                 view_state_t& s = state_of(f.view_hash);
                 if (f.hist_in.valid() && graph::image(g, f.hist_in) == s.written && s.build + 1 == f.build)
                 {
-                    p.flags |= TAU_SUN_VIS_HISTORY;
+                    p.flags |= TAU_DIR_LIGHT_VIS_HISTORY;
                 }
                 s.written = graph::image(g, f.hist_out);
                 s.build = f.build;
@@ -135,7 +135,7 @@ namespace tau::renderer::sun_shadow_filter
             p.albedo = v.vis.valid() ? graph::storage_id(g, v.vis) : 0u;
             p.normal = graph::storage_id(g, v.normal);
             p.color = graph::storage_id(g, v.color);
-            p.view = TAU_DEBUG_VIEW_SUN_VISIBILITY;
+            p.view = TAU_DEBUG_VIEW_DIR_LIGHT_VISIBILITY;
             p.depth = graph::sampled_id(g, v.depth);
             p.vis = visbuffer::drawn_lod_vis(g, v.lod);
             p.clusters = visbuffer::drawn_lod_clusters(g, v.lod);
@@ -145,7 +145,7 @@ namespace tau::renderer::sun_shadow_filter
             vkCmdDispatch(rc.cmd, (extent.width + 7) / 8, (extent.height + 7) / 8, 1);
         }
 
-        // PCSS per pixel, the temporal history, the optional spatial pass: sets t.sun.vis
+        // PCSS per pixel, the temporal history, the optional spatial pass: sets t.dir_light.vis
         void add_filter(graph::graph_t& g, frame::targets_t& t, const frame::render_view_t& view,
                         const shadow_settings_t& s)
         {
@@ -154,7 +154,7 @@ namespace tau::renderer::sun_shadow_filter
             const VkExtent2D extent = graph::extent(g, t.scene_depth);
             const history::history_t h = {t.prev.valid, t.prev.cut, t.prev.parity};
             const history::pair_t hist =
-                history::persistent_pair(g, view.name_hash, "SunVisHistory", "PrevSunVisHistory",
+                history::persistent_pair(g, view.name_hash, "DirLightVisHistory", "PrevDirLightVisHistory",
                                          {.format = VK_FORMAT_R16G16_SFLOAT,
                                           .width = extent.width,
                                           .height = extent.height,
@@ -166,10 +166,11 @@ namespace tau::renderer::sun_shadow_filter
             f.normal = t.gbuffer.normal;
             f.motion = t.gbuffer.motion;
             f.raw = graph::create_image(
-                g, "SunVisRaw", {.format = VK_FORMAT_R16G16_SFLOAT, .width = extent.width, .height = extent.height});
+                g, "DirLightVisRaw",
+                {.format = VK_FORMAT_R16G16_SFLOAT, .width = extent.width, .height = extent.height});
             f.hist_out = hist.current;
-            f.minmax = t.sun.minmax;
-            f.flags = s.pcss_spatial ? TAU_SUN_VIS_WIDTH : 0u;
+            f.minmax = t.dir_light.minmax;
+            f.flags = s.pcss_spatial ? TAU_DIR_LIGHT_VIS_WIDTH : 0u;
             f.n_max = std::clamp(s.pcss_history / frame::history_dt(), 1.0f, 64.0f);
             f.proj_y = std::fabs(view.projection[1][1]);
             f.view_hash = view.name_hash;
@@ -183,15 +184,15 @@ namespace tau::renderer::sun_shadow_filter
             }
 
             f.kind = kind_e::VIS;
-            graph::pass_h pass = graph::add_pass(g, "SunVisibility", &record_filter, f);
+            graph::pass_h pass = graph::add_pass(g, "DirLightVisibility", &record_filter, f);
             graph::use(g, pass, t.scene_depth, access_e::SAMPLED);
             graph::use(g, pass, t.gbuffer.normal, access_e::STORAGE_READ);
             graph::use(g, pass, f.raw, access_e::STORAGE_WRITE);
-            sun_shadows::use(g, pass, t.sun);
+            dir_light_shadows::use(g, pass, t.dir_light);
             visbuffer::use_drawn_lod(g, pass, t);
 
             f.kind = kind_e::TEMPORAL;
-            pass = graph::add_pass(g, "SunVisTemporal", &record_filter, f);
+            pass = graph::add_pass(g, "DirLightVisTemporal", &record_filter, f);
             graph::use(g, pass, f.raw, access_e::STORAGE_READ);
             graph::use(g, pass, t.scene_depth, access_e::SAMPLED);
             graph::use(g, pass, t.gbuffer.normal, access_e::STORAGE_READ);
@@ -203,31 +204,31 @@ namespace tau::renderer::sun_shadow_filter
                 graph::use(g, pass, t.prev.normal, access_e::STORAGE_READ);
                 graph::use(g, pass, hist.previous, access_e::STORAGE_READ);
             }
-            t.sun.vis = hist.current;
+            t.dir_light.vis = hist.current;
 
             if (s.pcss_spatial)
             {
                 f.kind = kind_e::SPATIAL;
                 f.out = graph::create_image(
-                    g, "SunVisFiltered",
+                    g, "DirLightVisFiltered",
                     {.format = VK_FORMAT_R16_SFLOAT, .width = extent.width, .height = extent.height});
-                pass = graph::add_pass(g, "SunVisSpatial", &record_filter, f);
+                pass = graph::add_pass(g, "DirLightVisSpatial", &record_filter, f);
                 graph::use(g, pass, f.raw, access_e::STORAGE_READ);
                 graph::use(g, pass, hist.current, access_e::STORAGE_READ);
                 graph::use(g, pass, t.scene_depth, access_e::SAMPLED);
                 graph::use(g, pass, t.gbuffer.normal, access_e::STORAGE_READ);
                 graph::use(g, pass, f.out, access_e::STORAGE_WRITE);
-                t.sun.vis = f.out;
+                t.dir_light.vis = f.out;
             }
         }
     } // namespace
 
     void init()
     {
-        g_vis = pipelines::find(FILTER_PATH, "cs_sun_vis");
-        g_temporal = pipelines::find(FILTER_PATH, "cs_sun_temporal");
-        g_spatial = pipelines::find(FILTER_PATH, "cs_sun_spatial");
-        g_view = pipelines::find(FILTER_PATH, "cs_sun_vis_view");
+        g_vis = pipelines::find(FILTER_PATH, "cs_dir_light_vis");
+        g_temporal = pipelines::find(FILTER_PATH, "cs_dir_light_temporal");
+        g_spatial = pipelines::find(FILTER_PATH, "cs_dir_light_spatial");
+        g_view = pipelines::find(FILTER_PATH, "cs_dir_light_vis_view");
     }
 
     void shutdown()
@@ -242,26 +243,26 @@ namespace tau::renderer::sun_shadow_filter
     void build(graph::graph_t& g, frame::targets_t& t, const frame::render_view_t& view, frame::debug_view_e debug_view)
     {
         using graph::access_e;
-        t.sun.vis = {};
+        t.dir_light.vis = {};
         if (!t.gbuffer.normal.valid()) { return; }
         const shadow_settings_t& s = settings::get().shadows;
-        if (s.sun_filter == sun_filter_e::PCSS && t.sun.atlas.valid()) { add_filter(g, t, view, s); }
+        if (s.dir_light_filter == dir_light_filter_e::PCSS && t.dir_light.atlas.valid()) { add_filter(g, t, view, s); }
 
         // without the filter: the inline PCF or the ray, evaluated by the view itself
-        if (debug_view == frame::debug_view_e::SUN_VISIBILITY && t.scene_color.valid())
+        if (debug_view == frame::debug_view_e::DIR_LIGHT_VISIBILITY && t.scene_color.valid())
         {
             const graph::pass_h pass =
-                graph::add_pass(g, "SunVisView", &record_view,
-                                view_pass_t{t.sun.vis, t.gbuffer.normal, t.scene_depth, t.scene_color,
+                graph::add_pass(g, "DirLightVisView", &record_view,
+                                view_pass_t{t.dir_light.vis, t.gbuffer.normal, t.scene_depth, t.scene_color,
                                             visbuffer::drawn_lod(t), view.name_hash});
             graph::use(g, pass, t.scene_color, access_e::STORAGE_WRITE);
-            if (t.sun.vis.valid()) { graph::use(g, pass, t.sun.vis, access_e::STORAGE_READ); }
+            if (t.dir_light.vis.valid()) { graph::use(g, pass, t.dir_light.vis, access_e::STORAGE_READ); }
             graph::use(g, pass, t.gbuffer.normal, access_e::STORAGE_READ);
             graph::use(g, pass, t.scene_depth, access_e::SAMPLED);
-            sun_shadows::use(g, pass, t.sun);
+            dir_light_shadows::use(g, pass, t.dir_light);
             visbuffer::use_drawn_lod(g, pass, t);
         }
     }
 
-    bool is_view(frame::debug_view_e view) { return view == frame::debug_view_e::SUN_VISIBILITY; }
-} // namespace tau::renderer::sun_shadow_filter
+    bool is_view(frame::debug_view_e view) { return view == frame::debug_view_e::DIR_LIGHT_VISIBILITY; }
+} // namespace tau::renderer::dir_light_shadow_filter

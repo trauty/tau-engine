@@ -1,4 +1,4 @@
-#include "sun_shadows.h"
+#include "dir_light_shadows.h"
 
 #include "tau/render/geometry_cull.h"
 #include "tau/render/scene.h"
@@ -12,11 +12,11 @@
 #include <cmath>
 #include <cstddef>
 
-namespace tau::renderer::sun_shadows
+namespace tau::renderer::dir_light_shadows
 {
     namespace
     {
-        constexpr const char* SUN_PATH = "engine://assets/shaders/sun_shadows.slang";
+        constexpr const char* SHADOWS_PATH = "engine://assets/shaders/dir_light_shadows.slang";
         constexpr VkPipelineStageFlags2 RASTER_STAGES =
             VK_PIPELINE_STAGE_2_MESH_SHADER_BIT_EXT | VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT;
 
@@ -48,7 +48,7 @@ namespace tau::renderer::sun_shadows
 
         struct fit_pass_t
         {
-            gpu::SunFitParams params;
+            gpu::DirLightFitParams params;
             graph::buffer_h range;
             graph::buffer_h cascades;
             graph::image_h atlas;
@@ -111,12 +111,12 @@ namespace tau::renderer::sun_shadows
         {
             const fit_pass_t& f = *static_cast<const fit_pass_t*>(data);
             const graph::graph_t& g = *rc.graph;
-            gpu::SunFitParams p = f.params;
+            gpu::DirLightFitParams p = f.params;
             p.range = graph::address(g, f.range);
             p.cascades = graph::address(g, f.cascades);
             // a new buffer or atlas holds nothing fitted
             const VkImage atlas = graph::image(g, f.atlas);
-            if (p.cascades != g_last_cascades || atlas != g_last_atlas) { p.flags |= TAU_SUN_FIT_RESET; }
+            if (p.cascades != g_last_cascades || atlas != g_last_atlas) { p.flags |= TAU_DIR_LIGHT_FIT_RESET; }
             g_last_cascades = p.cascades;
             g_last_atlas = atlas;
             if (!pipelines::bind(rc.cmd, g_fit, frame::view_globals_offset(f.view_hash))) { return; }
@@ -144,7 +144,7 @@ namespace tau::renderer::sun_shadows
             const VkConditionalRenderingBeginInfoEXT cond = {
                 .sType = VK_STRUCTURE_TYPE_CONDITIONAL_RENDERING_BEGIN_INFO_EXT,
                 .buffer = graph::buffer(g, d.cascades),
-                .offset = offsetof(gpu::SunCascades, renders) + VkDeviceSize(d.cascade) * 4,
+                .offset = offsetof(gpu::DirLightCascades, renders) + VkDeviceSize(d.cascade) * 4,
             };
             vkCmdBeginConditionalRenderingEXT(rc.cmd, &cond);
             const VkClearAttachment clear = {VK_IMAGE_ASPECT_DEPTH_BIT, 0, {.depthStencil = {1.0f, 0}}};
@@ -188,15 +188,15 @@ namespace tau::renderer::sun_shadows
                 .cascades = graph::address(g, m.cascades),
                 .atlas = graph::sampled_id(g, m.atlas),
                 .atlas_res = atlas_res,
-                .levels = TAU_SUN_MINMAX_LEVELS,
+                .levels = TAU_DIR_LIGHT_MINMAX_LEVELS,
             };
-            for (u32_t l = 0; l < TAU_SUN_MINMAX_LEVELS; l++) { p.out[l] = graph::storage_id(g, m.minmax, l); }
+            for (u32_t l = 0; l < TAU_DIR_LIGHT_MINMAX_LEVELS; l++) { p.out[l] = graph::storage_id(g, m.minmax, l); }
             const VkImage image = graph::image(g, m.minmax);
             p.all = image != g_last_minmax ? 1u : 0u;
             g_last_minmax = image;
             if (!pipelines::bind(rc.cmd, g_minmax, frame::view_globals_offset(m.view_hash))) { return; }
             pipelines::push(rc.cmd, {upload_frame_data(&p, sizeof(p)), 0, 0, 0});
-            const u32_t tiles = atlas_res / TAU_SUN_MINMAX_TILE;
+            const u32_t tiles = atlas_res / TAU_SHADOW_MINMAX_TILE;
             vkCmdDispatch(rc.cmd, tiles, tiles, 1);
         }
 
@@ -215,25 +215,25 @@ namespace tau::renderer::sun_shadows
             vkCmdDispatch(rc.cmd, (extent.width + 7) / 8, (extent.height + 7) / 8, 1);
         }
 
-        gpu::SunFitParams fit_params(const render_scene_t& rs, const frame::render_view_t& view)
+        gpu::DirLightFitParams fit_params(const render_scene_t& rs, const frame::render_view_t& view)
         {
             const shadow_settings_t& s = settings::get().shadows;
-            gpu::SunFitParams p = {};
+            gpu::DirLightFitParams p = {};
             p.inv_view = inverse(view.view);
             // no casters: an empty box around nothing
             const bool empty = rs.bounds_min.x > rs.bounds_max.x;
             p.bounds_min = empty ? vec4(0.0f, 0.0f, 0.0f, 0.0f) : vec4(rs.bounds_min, 0.0f);
             p.bounds_max = empty ? vec4(0.0f, 0.0f, 0.0f, 0.0f) : vec4(rs.bounds_max, 0.0f);
-            p.sun_dir = vec4(rs.sun.direction, 0.0f);
+            p.direction = vec4(rs.dir_light.direction, 0.0f);
             p.tan_x = 1.0f / std::fabs(view.projection[0][0]);
             p.tan_y = 1.0f / std::fabs(view.projection[1][1]);
             p.near_z = view.projection[3][2];
             p.max_dist = std::max(rs.environment.shadow_distance * s.distance_scale, 1.0f);
-            p.res = s.sun_resolution;
+            p.res = s.dir_light_resolution;
             p.frame = static_cast<u32_t>(g_frame);
             if (&rs != g_casters_scene || rs.casters_version != g_casters_version)
             {
-                p.flags = TAU_SUN_FIT_CASTERS_CHANGED;
+                p.flags = TAU_DIR_LIGHT_FIT_CASTERS_CHANGED;
             }
             g_casters_scene = &rs;
             g_casters_version = rs.casters_version;
@@ -244,11 +244,11 @@ namespace tau::renderer::sun_shadows
 
     void init()
     {
-        g_reduce = pipelines::find(SUN_PATH, "cs_depth_reduce");
-        g_fit = pipelines::find(SUN_PATH, "cs_sun_fit");
-        g_opaque = pipelines::find(SUN_PATH, "ms_shadow");
-        g_masked = pipelines::find_classes(SUN_PATH, "fs_shadow_masked");
-        g_view = pipelines::find(SUN_PATH, "cs_cascade_view");
+        g_reduce = pipelines::find(SHADOWS_PATH, "cs_depth_reduce");
+        g_fit = pipelines::find(SHADOWS_PATH, "cs_dir_light_fit");
+        g_opaque = pipelines::find(SHADOWS_PATH, "ms_shadow");
+        g_masked = pipelines::find_classes(SHADOWS_PATH, "fs_shadow_masked");
+        g_view = pipelines::find(SHADOWS_PATH, "cs_cascade_view");
         g_minmax = pipelines::find("engine://assets/shaders/shadow_minmax.slang", "cs_shadow_minmax");
         g_reset = true;
     }
@@ -271,11 +271,11 @@ namespace tau::renderer::sun_shadows
                frame::debug_view_e debug_view, bool reset)
     {
         using graph::access_e;
-        t.sun = {};
+        t.dir_light = {};
         g_frame++;
         const graphics_settings_t& set = settings::get();
-        if (!scene || !scene->sun.valid || !scene->sun.shadows || !set.lighting.sun || !set.shadows.sun_maps ||
-            !t.scene_depth.valid())
+        if (!scene || !scene->dir_light.valid || !scene->dir_light.shadows || !set.lighting.dir_light ||
+            !set.shadows.dir_light_maps || !t.scene_depth.valid())
         {
             return;
         }
@@ -283,22 +283,23 @@ namespace tau::renderer::sun_shadows
         if (!geometry_cull::begin_cascades(g, *scene, view.name_hash, cv)) { return; }
 
         // whole min / max tiles per quadrant
-        const u32_t res = std::max(set.shadows.sun_resolution & ~(TAU_SUN_MINMAX_TILE - 1u), TAU_SUN_MINMAX_TILE);
+        const u32_t res =
+            std::max(set.shadows.dir_light_resolution & ~(TAU_SHADOW_MINMAX_TILE - 1u), TAU_SHADOW_MINMAX_TILE);
         // contents and layout kept across frames: unchanged cascades are not drawn again
-        t.sun.atlas = graph::persistent_image(
-            g, "SunCascadeAtlas",
+        t.dir_light.atlas = graph::persistent_image(
+            g, "DirLightCascadeAtlas",
             {.format = ctx.depth_format,
              .width = 2 * res,
              .height = 2 * res,
              .usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT});
-        t.sun.cascades = graph::persistent_buffer(g, "SunCascades", {sizeof(gpu::SunCascades)});
+        t.dir_light.cascades = graph::persistent_buffer(g, "DirLightCascades", {sizeof(gpu::DirLightCascades)});
 
         // the visible depth range
-        const graph::buffer_h range = graph::create_buffer(g, "SunDepthRange", {8});
-        graph::pass_h pass = graph::add_pass(g, "SunDepthRangeClear", &record_range_clear, range);
+        const graph::buffer_h range = graph::create_buffer(g, "DirLightDepthRange", {8});
+        graph::pass_h pass = graph::add_pass(g, "DirLightDepthRangeClear", &record_range_clear, range);
         graph::use(g, pass, range, access_e::TRANSFER_DST);
-        pass =
-            graph::add_pass(g, "SunDepthReduce", &record_reduce, reduce_pass_t{range, t.scene_depth, view.name_hash});
+        pass = graph::add_pass(g, "DirLightDepthReduce", &record_reduce,
+                               reduce_pass_t{range, t.scene_depth, view.name_hash});
         graph::use(g, pass, t.scene_depth, access_e::SAMPLED);
         graph::use(g, pass, range, access_e::STORAGE_READ_WRITE);
 
@@ -306,35 +307,35 @@ namespace tau::renderer::sun_shadows
         fit.params = fit_params(*scene, view);
         if (reset || g_reset || set.shadows.lod_error_texels != g_last_lod_texels)
         {
-            fit.params.flags |= TAU_SUN_FIT_RESET;
+            fit.params.flags |= TAU_DIR_LIGHT_FIT_RESET;
         }
         g_reset = false;
         g_last_lod_texels = set.shadows.lod_error_texels;
         fit.range = range;
-        fit.cascades = t.sun.cascades;
-        fit.atlas = t.sun.atlas;
+        fit.cascades = t.dir_light.cascades;
+        fit.atlas = t.dir_light.atlas;
         fit.view_hash = view.name_hash;
-        pass = graph::add_pass(g, "SunFit", &record_fit, fit);
+        pass = graph::add_pass(g, "DirLightFit", &record_fit, fit);
         graph::use(g, pass, range, access_e::STORAGE_READ);
-        graph::use(g, pass, t.sun.cascades, access_e::STORAGE_READ_WRITE);
+        graph::use(g, pass, t.dir_light.cascades, access_e::STORAGE_READ_WRITE);
 
-        for (u32_t c = 0; c < TAU_SUN_CASCADES; c++)
+        for (u32_t c = 0; c < TAU_DIR_LIGHT_CASCADES; c++)
         {
-            geometry_cull::cull_cascade(g, cv, c, t.sun.cascades);
+            geometry_cull::cull_cascade(g, cv, c, t.dir_light.cascades);
             draw_pass_t d;
             d.counters = cv.counters;
             d.clusters = cv.clusters;
-            d.cascades = t.sun.cascades;
+            d.cascades = t.dir_light.cascades;
             d.buckets = cv.buckets;
             std::copy(std::begin(cv.bucket_capacity), std::end(cv.bucket_capacity), d.capacity);
             d.mesh_groups_x = cv.mesh_groups_x;
             d.cascade = c;
             d.res = res;
             d.view_hash = view.name_hash;
-            pass = graph::add_pass(g, "SunCascadeDraw", &record_draw, d);
-            graph::use(g, pass, t.sun.atlas, access_e::DEPTH_WRITE, graph::load_e::LOAD);
-            graph::use(g, pass, t.sun.cascades, access_e::CONDITIONAL);
-            graph::use(g, pass, t.sun.cascades, access_e::STORAGE_READ, RASTER_STAGES);
+            pass = graph::add_pass(g, "DirLightCascadeDraw", &record_draw, d);
+            graph::use(g, pass, t.dir_light.atlas, access_e::DEPTH_WRITE, graph::load_e::LOAD);
+            graph::use(g, pass, t.dir_light.cascades, access_e::CONDITIONAL);
+            graph::use(g, pass, t.dir_light.cascades, access_e::STORAGE_READ, RASTER_STAGES);
             graph::use(g, pass, cv.counters, access_e::INDIRECT);
             graph::use(g, pass, cv.counters, access_e::STORAGE_READ, RASTER_STAGES);
             graph::use(g, pass, cv.clusters, access_e::STORAGE_READ, RASTER_STAGES);
@@ -344,55 +345,57 @@ namespace tau::renderer::sun_shadows
         }
 
         // PCSS's early-out; the quadrants that kept their casters keep their cells
-        if (set.shadows.sun_filter == sun_filter_e::PCSS)
+        if (set.shadows.dir_light_filter == dir_light_filter_e::PCSS)
         {
-            const u32_t cells = 2 * res / TAU_SUN_MINMAX_CELL;
-            t.sun.minmax = graph::persistent_image(g, "SunShadowMinMax",
-                                                   {.format = VK_FORMAT_R32G32_SFLOAT,
-                                                    .width = cells,
-                                                    .height = cells,
-                                                    .mips = TAU_SUN_MINMAX_LEVELS,
-                                                    .usage = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT});
-            pass = graph::add_pass(g, "SunShadowMinMax", &record_minmax,
-                                   minmax_pass_t{t.sun.atlas, t.sun.minmax, t.sun.cascades, view.name_hash});
-            graph::use(g, pass, t.sun.atlas, access_e::SAMPLED);
-            graph::use(g, pass, t.sun.cascades, access_e::STORAGE_READ);
-            graph::use(g, pass, t.sun.minmax, access_e::STORAGE_READ_WRITE);
+            const u32_t cells = 2 * res / TAU_DIR_LIGHT_MINMAX_CELL;
+            t.dir_light.minmax =
+                graph::persistent_image(g, "DirLightShadowMinMax",
+                                        {.format = VK_FORMAT_R32G32_SFLOAT,
+                                         .width = cells,
+                                         .height = cells,
+                                         .mips = TAU_DIR_LIGHT_MINMAX_LEVELS,
+                                         .usage = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT});
+            pass = graph::add_pass(
+                g, "DirLightShadowMinMax", &record_minmax,
+                minmax_pass_t{t.dir_light.atlas, t.dir_light.minmax, t.dir_light.cascades, view.name_hash});
+            graph::use(g, pass, t.dir_light.atlas, access_e::SAMPLED);
+            graph::use(g, pass, t.dir_light.cascades, access_e::STORAGE_READ);
+            graph::use(g, pass, t.dir_light.minmax, access_e::STORAGE_READ_WRITE);
         }
 
         if (debug_view == frame::debug_view_e::SHADOW_CASCADES && t.scene_color.valid())
         {
-            pass = graph::add_pass(g, "SunCascadeView", &record_view,
+            pass = graph::add_pass(g, "DirLightCascadeView", &record_view,
                                    view_pass_t{t.gbuffer.normal, t.scene_depth, t.scene_color, view.name_hash});
             graph::use(g, pass, t.scene_color, access_e::STORAGE_WRITE);
             graph::use(g, pass, t.gbuffer.normal, access_e::STORAGE_READ);
             graph::use(g, pass, t.scene_depth, access_e::SAMPLED);
-            use(g, pass, t.sun);
+            use(g, pass, t.dir_light);
         }
     }
 
     void fill_globals(const graph::graph_t& g, const frame::targets_t& t, gpu::GlobalData& globals)
     {
-        globals.sun_cascades = 0;
-        globals.sun_atlas = 0;
-        globals.sun_shadow_res = 0;
-        globals.sun_contact_len = 0.0f;
-        globals.sun_flags &= ~TAU_SUN_MAPS;
-        if (!t.sun.atlas.valid()) { return; }
-        globals.sun_cascades = graph::address(g, t.sun.cascades);
-        globals.sun_atlas = graph::sampled_id(g, t.sun.atlas);
-        globals.sun_shadow_res = graph::extent(g, t.sun.atlas).width / 2;
-        globals.sun_contact_len = settings::get().shadows.contact_length;
-        globals.sun_flags |= TAU_SUN_MAPS;
+        globals.dir_light_cascades = 0;
+        globals.dir_light_atlas = 0;
+        globals.dir_light_shadow_res = 0;
+        globals.dir_light_contact_len = 0.0f;
+        globals.dir_light_flags &= ~TAU_DIR_LIGHT_MAPS;
+        if (!t.dir_light.atlas.valid()) { return; }
+        globals.dir_light_cascades = graph::address(g, t.dir_light.cascades);
+        globals.dir_light_atlas = graph::sampled_id(g, t.dir_light.atlas);
+        globals.dir_light_shadow_res = graph::extent(g, t.dir_light.atlas).width / 2;
+        globals.dir_light_contact_len = settings::get().shadows.contact_length;
+        globals.dir_light_flags |= TAU_DIR_LIGHT_MAPS;
     }
 
-    void use(graph::graph_t& g, graph::pass_h pass, const frame::targets_t::sun_t& sun)
+    void use(graph::graph_t& g, graph::pass_h pass, const frame::targets_t::dir_light_t& dir_light)
     {
-        if (!sun.atlas.valid()) { return; }
-        graph::use(g, pass, sun.atlas, graph::access_e::SAMPLED);
-        graph::use(g, pass, sun.cascades, graph::access_e::STORAGE_READ);
-        if (sun.minmax.valid()) { graph::use(g, pass, sun.minmax, graph::access_e::SAMPLED); }
+        if (!dir_light.atlas.valid()) { return; }
+        graph::use(g, pass, dir_light.atlas, graph::access_e::SAMPLED);
+        graph::use(g, pass, dir_light.cascades, graph::access_e::STORAGE_READ);
+        if (dir_light.minmax.valid()) { graph::use(g, pass, dir_light.minmax, graph::access_e::SAMPLED); }
     }
 
     bool is_view(frame::debug_view_e view) { return view == frame::debug_view_e::SHADOW_CASCADES; }
-} // namespace tau::renderer::sun_shadows
+} // namespace tau::renderer::dir_light_shadows

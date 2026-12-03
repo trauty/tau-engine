@@ -13,6 +13,8 @@
 #include "tau/os.h"
 #include "tau/profiling.h"
 #include "tau/render/decals.h"
+#include "tau/render/dir_light_shadow_filter.h"
+#include "tau/render/dir_light_shadows.h"
 #include "tau/render/geometry.h"
 #include "tau/render/gi.h"
 #include "tau/render/gi_occlusion.h"
@@ -37,8 +39,6 @@
 #include "tau/render/settings.h"
 #include "tau/render/skinning.h"
 #include "tau/render/sky.h"
-#include "tau/render/sun_shadow_filter.h"
-#include "tau/render/sun_shadows.h"
 #include "tau/render/table.h"
 #include "tau/render/transparency.h"
 #include "tau/render/visbuffer.h"
@@ -417,8 +417,8 @@ namespace tau::renderer::frame
         visbuffer::init();
         lighting::init();
         light_grid::init();
-        sun_shadows::init();
-        sun_shadow_filter::init();
+        dir_light_shadows::init();
+        dir_light_shadow_filter::init();
         light_shadows::init();
         gi::init();
         gi_screen::init();
@@ -452,8 +452,8 @@ namespace tau::renderer::frame
         visbuffer::shutdown();
         lighting::shutdown();
         light_grid::shutdown();
-        sun_shadows::shutdown();
-        sun_shadow_filter::shutdown();
+        dir_light_shadows::shutdown();
+        dir_light_shadow_filter::shutdown();
         light_shadows::shutdown();
         gi::shutdown();
         gi_occlusion::shutdown();
@@ -543,7 +543,7 @@ namespace tau::renderer::frame
             graph::use(g, pass, t.scene_color, graph::access_e::COLOR_WRITE, graph::load_e::CLEAR);
         }
 
-        // exposure, sky and sun; zero without a scene
+        // exposure, sky and directional light; zero without a scene
         void fill_view_lighting(gpu::GlobalData& globals, const render_scene_t* rs, const exposure::values_t& ex)
         {
             globals.exposure = ex.exposure;
@@ -556,11 +556,11 @@ namespace tau::renderer::frame
             globals.blue_noise = noise::blue_noise();
             if (!rs) { return; }
             globals.sky_radiance = vec4(rs->environment.sky_radiance, 0.0f);
-            if (!rs->sun.valid || !settings::get().lighting.sun) { return; }
-            globals.sun_flags = TAU_SUN_VALID | (rs->sun.shadows ? TAU_SUN_SHADOWS : 0u);
-            globals.sun_dir = vec4(rs->sun.direction, 0.0f);
-            globals.sun_illuminance = vec4(rs->sun.color, 0.0f);
-            globals.sun_cos = rs->sun.cos_radius;
+            if (!rs->dir_light.valid || !settings::get().lighting.dir_light) { return; }
+            globals.dir_light_flags = TAU_DIR_LIGHT_VALID | (rs->dir_light.shadows ? TAU_DIR_LIGHT_SHADOWS : 0u);
+            globals.dir_light_direction = vec4(rs->dir_light.direction, 0.0f);
+            globals.dir_light_illuminance = vec4(rs->dir_light.color, 0.0f);
+            globals.dir_light_cos = rs->dir_light.cos_radius;
         }
 
         // nothing drew the depth: far everywhere
@@ -666,7 +666,7 @@ namespace tau::renderer::frame
             light_grid::build(g, t, rs, hv.position, in.post_view_hash);
             const bool drawn = visbuffer::build(g, t, rs, in.post_view_hash, debug_view);
             if (!drawn) { clear_depth(g, t); }
-            if (drawn && primary) { sun_shadows::build(g, t, rs, *primary, debug_view, !h.valid); }
+            if (drawn && primary) { dir_light_shadows::build(g, t, rs, *primary, debug_view, !h.valid); }
             light_shadows::build(g, t, rs, in.post_view_hash, debug_view);
             // the medium, and the froxels' source the GI's world passes read (last frame's)
             volumetrics::begin(g, t, rs, primary);
@@ -684,7 +684,7 @@ namespace tau::renderer::frame
                 g_producers[i].fn(g, t, reg);
             }
             // the G-buffer as the producers above left it
-            if (drawn && primary) { sun_shadow_filter::build(g, t, *primary, debug_view); }
+            if (drawn && primary) { dir_light_shadow_filter::build(g, t, *primary, debug_view); }
             if (drawn && primary && shaded && !traced)
             {
                 gi_screen::build(g, t, *primary, debug_view);
@@ -715,8 +715,8 @@ namespace tau::renderer::frame
             ray_view::build(g, t, rs, in.post_view_hash, debug_view);
             // raw values: no effects, exposure or tone mapping
             const bool raw = ray_view::is_ray_view(debug_view) || visbuffer::is_vis_view(debug_view) ||
-                             visbuffer::is_gbuffer_view(debug_view) || sun_shadows::is_view(debug_view) ||
-                             sun_shadow_filter::is_view(debug_view) || light_shadows::is_view(debug_view) ||
+                             visbuffer::is_gbuffer_view(debug_view) || dir_light_shadows::is_view(debug_view) ||
+                             dir_light_shadow_filter::is_view(debug_view) || light_shadows::is_view(debug_view) ||
                              gi::is_raw_view(debug_view) || gi_screen::is_raw_view(debug_view) ||
                              reflections::is_raw_view(debug_view) || volumetrics::is_raw_view(debug_view) ||
                              luminance_view;
@@ -735,7 +735,7 @@ namespace tau::renderer::frame
             // the cascades' addresses and slots exist once compiled
             for (u32_t view_idx = 0; view_idx < std::max<std::size_t>(frame_views.size(), 1); view_idx++)
             {
-                sun_shadows::fill_globals(g, t, *view_globals(view_idx));
+                dir_light_shadows::fill_globals(g, t, *view_globals(view_idx));
                 light_shadows::fill_globals(g, t, *view_globals(view_idx));
                 sky::fill_globals(g, t, *view_globals(view_idx));
                 gi::fill_globals(g, t, *view_globals(view_idx));

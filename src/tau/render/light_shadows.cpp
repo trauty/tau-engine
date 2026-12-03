@@ -1044,7 +1044,7 @@ namespace tau::renderer::light_shadows
             st.clears.clear();
             st.copies.clear();
             st.blocks.clear();
-            const u32_t per_tile = st.tile / TAU_SUN_MINMAX_TILE;
+            const u32_t per_tile = st.tile / TAU_SHADOW_MINMAX_TILE;
             const auto region = [&](const VkRect2D& r)
             {
                 const VkImageSubresourceLayers layers = {VK_IMAGE_ASPECT_DEPTH_BIT, 0, 0, 1};
@@ -1067,8 +1067,8 @@ namespace tau::renderer::light_shadows
                 if (w.static_casters()) { st.clears.push_back({r, 0, 1}); }
                 if (w.kind == work_e::STATIC || w.kind == work_e::COPY) { st.copies.push_back(region(r)); }
                 direct = direct || w.kind == work_e::DIRECT;
-                const u32_t bx = static_cast<u32_t>(r.offset.x) / TAU_SUN_MINMAX_TILE;
-                const u32_t by = static_cast<u32_t>(r.offset.y) / TAU_SUN_MINMAX_TILE;
+                const u32_t bx = static_cast<u32_t>(r.offset.x) / TAU_SHADOW_MINMAX_TILE;
+                const u32_t by = static_cast<u32_t>(r.offset.y) / TAU_SHADOW_MINMAX_TILE;
                 for (u32_t y = 0; y < per_tile; y++)
                 {
                     for (u32_t x = 0; x < per_tile; x++) { st.blocks.push_back((bx + x) | (by + y) << 16); }

@@ -25,12 +25,13 @@ bool roulette(uint bounce, inout float3 throughput, inout uint rng)
     return true;
 }
 
-// the sun seen along a direction in its disc from p (offset), times its illuminance; 0 below the geometric surface
-float3 sun_light(float3 p, float3 ng, float3 l)
+// the directional light seen along a direction in its disc from p (offset), times its illuminance; 0 below the
+// geometric surface
+float3 dir_light_seen(float3 p, float3 ng, float3 l)
 {
-    if ((globals.sun_flags & TAU_SUN_VALID) == 0u || dot(ng, l) <= 0.0f) { return 0.0f; }
+    if ((globals.dir_light_flags & TAU_DIR_LIGHT_VALID) == 0u || dot(ng, l) <= 0.0f) { return 0.0f; }
     if (!trace_visible(offset_ray_origin(p, ng), l, 1e5f, TAU_RAY_MASK_OPAQUE)) { return 0.0f; }
-    return globals.sun_illuminance.rgb;
+    return globals.dir_light_illuminance.rgb;
 }
 
 float3 trace_path(PathTraceParams p, uint2 pixel, uint2 size)
@@ -77,7 +78,8 @@ float3 trace_path(PathTraceParams p, uint2 pixel, uint2 size)
         // the shading normal bent towards the viewer where it faces away
         float3 ns = m.normal;
         if (dot(ns, v) < 1e-3f) { ns = normalize(ns + ng * (1e-3f - dot(ns, v))); }
-        const float3 sl = sample_cone(globals.sun_dir.xyz, globals.sun_cos, float2(rng_next(rng), rng_next(rng)));
+        const float3 sl =
+            sample_cone(globals.dir_light_direction.xyz, globals.dir_light_cos, float2(rng_next(rng), rng_next(rng)));
 
         if (!diffuse_only)
         {
@@ -85,10 +87,10 @@ float3 trace_path(PathTraceParams p, uint2 pixel, uint2 size)
             const float a = rough * rough;
             if (!primary_direct)
             {
-                const float3 sun = sun_light(s.position, ng, sl);
-                if (any(sun > 0.0f))
+                const float3 dir_light = dir_light_seen(s.position, ng, sl);
+                if (any(dir_light > 0.0f))
                 {
-                    radiance += throughput * eval_brdf_cos(ns, v, sl, m.albedo, rough, m.metallic) * sun;
+                    radiance += throughput * eval_brdf_cos(ns, v, sl, m.albedo, rough, m.metallic) * dir_light;
                 }
                 radiance += throughput * trace_local_lights(p.lights, s.position, ng, ns, v, m.albedo, rough,
                                                             m.metallic, float2(rng_next(rng), rng_next(rng)));
@@ -127,7 +129,7 @@ float3 trace_path(PathTraceParams p, uint2 pixel, uint2 size)
         if (!primary_direct)
         {
             const float nl = dot(ns, sl);
-            if (nl > 0.0f) { radiance += throughput * albedo / PI * nl * sun_light(s.position, ng, sl); }
+            if (nl > 0.0f) { radiance += throughput * albedo / PI * nl * dir_light_seen(s.position, ng, sl); }
             radiance += throughput * trace_local_lights(p.lights, s.position, ng, ns, v, albedo, -1.0f, 0.0f,
                                                         float2(rng_next(rng), rng_next(rng)));
         }

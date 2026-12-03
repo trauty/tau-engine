@@ -12,10 +12,10 @@ import tau_trace;
 #include "tau/rhi/shader_shared.h"
 
 // footprint: the ray's width at the hit (m); exposure: what the result is viewed at (a shaded class's exposure());
-// sun_ray: the sun's shadow from a ray, not the cascades that follow the camera (a probe capture doesn't change with
-// the view)
+// dir_light_ray: the directional light's shadow from a ray, not the cascades that follow the camera (a probe capture
+// doesn't change with the view)
 public float3 shade_reflection_hit(TraceHit hit, float3 dir, float footprint, LightRefs lights, uint shadowed_lights,
-                                   DecalRefs decals, float exposure, bool sun_ray = false)
+                                   DecalRefs decals, float exposure, bool dir_light_ray = false)
 {
     const SurfaceInput s = hit_surface(hit, dir, false);
     const FixedLod lod = FixedLod(clamp(log2(max(footprint * 512.0f, 1.0f)), 0.0f, 10.0f));
@@ -29,9 +29,9 @@ public float3 shade_reflection_hit(TraceHit hit, float3 dir, float footprint, Li
     }
     if (class_shaded(row.material_class))
     {
-        const HitLight<0> light = hit_light<0>(s, dir, lights, shadowed_lights, sun_ray, exposure);
+        const HitLight<0> light = hit_light<0>(s, dir, lights, shadowed_lights, dir_light_ray, exposure);
         return m.emission + any_shade(row.material_class, row.data, s, m, lod, light);
     }
     return reflection_hit_model(m.emission, s.position, s.geo_normal, s.normal, dir, m, lights, shadowed_lights,
-                                sun_ray);
+                                dir_light_ray);
 }

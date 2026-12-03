@@ -4,9 +4,10 @@
 //    (E(+a) + E(-a) gives L0, E(+a) - E(-a) the L1 component), and the medium's isotropic source function there (what
 //    the GI's rays through the fog read)
 // 2. cs_froxel_light: each froxel at a jittered point (a new offset every frame): the medium and the light it scatters
-//    towards the camera (the sun through its cascades and the medium, the grid's lights through their faces, the GI),
-//    each with the Henyey-Greenstein phase, plus emission; blended into last frame's value at the same world point, so
-//    the jitter converges without TAA. cs_froxel_light_near: a light beside the cell taken at taps along its depth
+//    towards the camera (the directional light through its cascades and the medium, the grid's lights through their
+//    faces, the GI), each with the Henyey-Greenstein phase, plus emission; blended into last frame's value at the same
+//    world point, so the jitter converges without TAA. cs_froxel_light_near: a light beside the cell taken at taps
+//    along its depth
 // 3. cs_froxel_integrate: front to back per column, energy-conserving (Hillaire 2015): texel k = (in-scattered
 //    radiance, transmittance) from the camera to slice boundary k + 1
 // radiances x the view's exposure
@@ -24,16 +25,17 @@ import tau_world_grid;
 
 static const float PI = 3.14159265358979f;
 
-// the sun's illuminance scattered in the medium at pos (raw), 0 off
-float3 sun_in_medium(FogData* f, FroxelParams p, float3 pos)
+// the directional light's illuminance scattered in the medium at pos (raw), 0 off
+float3 dir_light_in_medium(FogData* f, FroxelParams p, float3 pos)
 {
-    if ((p.flags & TAU_FROXEL_SUN) == 0u || (globals.sun_flags & TAU_SUN_VALID) == 0u || globals.sun_dir.y <= -0.1f)
+    if ((p.flags & TAU_FROXEL_DIR_LIGHT) == 0u || (globals.dir_light_flags & TAU_DIR_LIGHT_VALID) == 0u ||
+        globals.dir_light_direction.y <= -0.1f)
     {
         return 0.0f;
     }
-    const float vis = sun_visibility_volume(pos);
+    const float vis = dir_light_visibility_volume(pos);
     if (vis <= 0.0f) { return 0.0f; }
-    return globals.sun_illuminance.xyz * (vis * fog_sun_transmittance(pos) * f.sun_volumetric);
+    return globals.dir_light_illuminance.xyz * (vis * fog_dir_light_transmittance(pos) * f.dir_light_volumetric);
 }
 
 // the local lights' illuminance scattered in the medium at pos (raw) x the phase towards wo (wo 0: isotropic, 1 /
@@ -126,12 +128,13 @@ void cs_froxel_gi(uint3 tid: SV_DispatchThreadID)
     }
     for (uint ch = 0; ch < 3; ++ch) { getStorageImage3D(p.sh_out[ch])[tid] = sh[ch]; }
 
-    // the source function here: albedo x ((sun + local lights) / 4 pi + the GI's mean radiance) + emission / sigma_t
+    // the source function here: albedo x ((directional light + local lights) / 4 pi + the GI's mean radiance) +
+    // emission / sigma_t
     const FogMedium m = fog_medium(f, pos);
     float3 J = 0.0f;
     if (m.sigma_t > 1e-6f)
     {
-        float3 E = sun_in_medium(f, p, pos);
+        float3 E = dir_light_in_medium(f, p, pos);
         if ((p.flags & TAU_FROXEL_LOCAL) != 0u)
         {
             E += local_in_medium<false>(p.lights, pos, pos, pos, 1u, float3(0.0f), 0.0f);
@@ -173,7 +176,7 @@ void froxel_light<let NEAR : bool>(uint3 tid)
         // the light leaves towards the camera
         const float3 wo = normalize(globals.camera_pos.xyz - pos);
         // in-scattered radiance per unit sigma_s: raw from the lights, x exposure from the GI
-        float3 Ls = sun_in_medium(f, p, pos) * hg_phase(dot(-globals.sun_dir.xyz, wo), m.g);
+        float3 Ls = dir_light_in_medium(f, p, pos) * hg_phase(dot(-globals.dir_light_direction.xyz, wo), m.g);
         if ((p.flags & TAU_FROXEL_LOCAL) != 0u)
         {
             Ls += local_in_medium<NEAR>(p.lights, pos, seg_a, seg_b, p.near_taps, wo, m.g);
