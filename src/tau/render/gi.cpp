@@ -62,6 +62,8 @@ namespace tau::renderer::gi
         pipelines::pipeline_h g_overlay_rays;
         pipelines::pipeline_h g_overlay_volume_probes;
         pipelines::class_pipelines_h g_shade;
+        // a shaded class's: its shade()
+        pipelines::class_pipelines_h g_shade_shaded;
 
         // the cascades around the main view and their update schedule
         struct cascades_t
@@ -434,6 +436,10 @@ namespace tau::renderer::gi
             return k;
         }
 
+        // the class's cache kernel: its shade() for a shaded class
+        pipelines::pipeline_h shade_kernel(u32_t cls)
+        { return pipelines::variant(classes::shaded(cls) ? g_shade_shaded : g_shade, cls); }
+
         // a class with its own shade kernel gets its own bin
         u32_t class_bins()
         {
@@ -441,7 +447,7 @@ namespace tau::renderer::gi
             const u32_t count = std::min(classes::count(), TAU_MATERIAL_CLASS_MAX);
             for (u32_t cls = 0; cls < count; cls++)
             {
-                if (pipelines::get(pipelines::variant(g_shade, cls)) != VK_NULL_HANDLE) { bins |= 1u << cls; }
+                if (pipelines::get(shade_kernel(cls)) != VK_NULL_HANDLE) { bins |= 1u << cls; }
             }
             return bins;
         }
@@ -595,7 +601,7 @@ namespace tau::renderer::gi
                 {
                     const bool plain = bin == TAU_GI_PLAIN_BIN;
                     if (!plain && (p.class_bins >> bin & 1u) == 0) { continue; }
-                    const pipelines::pipeline_h h = plain ? g_shade_plain : pipelines::variant(g_shade, bin);
+                    const pipelines::pipeline_h h = plain ? g_shade_plain : shade_kernel(bin);
                     if (!pipelines::bind(rc.cmd, h, globals)) { continue; }
                     pipelines::push(rc.cmd, {0, 0, bin, 0});
                     vkCmdDispatchIndirect(rc.cmd, args, (TAU_GI_BIN_FIRST + bin * TAU_GI_BIN_WORDS) * 4);
@@ -750,6 +756,7 @@ namespace tau::renderer::gi
         g_args = pipelines::find(CACHE_PATH, "cs_gi_cache_args");
         g_bin = pipelines::find(CACHE_PATH, "cs_gi_cache_bin");
         g_shade = pipelines::find_classes(CACHE_PATH, "cs_gi_cache_shade");
+        g_shade_shaded = pipelines::find_classes(CACHE_PATH, "cs_gi_cache_shade_shaded");
         g_shade_plain = pipelines::find(CACHE_PATH, "cs_gi_cache_shade_plain");
         g_view = pipelines::find(CACHE_PATH, "cs_gi_cache_view");
         g_update = pipelines::find(PROBES_PATH, "cs_gi_probe_update");
@@ -772,6 +779,7 @@ namespace tau::renderer::gi
         g_args = {};
         g_bin = {};
         g_shade = {};
+        g_shade_shaded = {};
         g_shade_plain = {};
         g_view = {};
         g_update = {};

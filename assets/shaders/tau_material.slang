@@ -164,7 +164,8 @@ public interface ILightVisitor
     void light(LightSample s);
 }
 
-// the light at one surface, implemented by the engine per context (the screen now, ray hits with the GI)
+// the light at one surface, implemented by the engine per context: the screen, reflection and probe capture hits, the
+// GI's radiance cache (seen head-on there: s.view = the shading normal, the cell serves every direction)
 public interface ILightContext
 {
     // v.light() once per light reaching the surface: the sun, then the light grid's lights
@@ -181,8 +182,8 @@ public interface ILightContext
     float exposure();
 }
 
-// a class with its own look: shade() lights it everywhere the engine shades a surface (the screen, mirrors and the GI
-// later); the path tracer stays physical with surface()
+// a class with its own look: shade() lights it everywhere the engine shades a surface (the screen, mirrors, reflection
+// probes and the GI's bounce); the path tracer stays physical with surface()
 public interface IShadedClass : IMaterialClass
 {
     // outgoing radiance (nits) towards s.view, emission excluded (the engine adds it); m: surface()'s result after

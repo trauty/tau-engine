@@ -66,7 +66,8 @@ void cs_probe_capture(uint3 tid: SV_DispatchThreadID)
         }
         if (!cached)
         {
-            radiance = shade_reflection_hit(hit, dir, footprint, p.lights, p.shadowed_lights, p.decals, true);
+            radiance =
+                shade_reflection_hit(hit, dir, footprint, p.lights, p.shadowed_lights, p.decals, p.exposure, true);
         }
     }
     if (any(isnan(radiance)) || any(isinf(radiance))) { radiance = 0.0f; }

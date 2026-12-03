@@ -1,5 +1,5 @@
-// a flat colour: shown as it is at any exposure while the GI sees it as albedo, or emitted at given nits (it lights its
-// surroundings)
+// a flat colour: shown as it is at any exposure (on screen, in mirrors and probes, in its bounce light), or emitted at
+// given nits (it lights its surroundings)
 import tau_material;
 
 [MaterialClass]
@@ -13,8 +13,8 @@ public struct Unlit : IShadedClass
     uint tex_sampler;
 
     [Enum("Flat, Emits")]
-    [Tooltip("Flat: shows the colour at any exposure, bounces it as albedo. Emits: the colour is emission at the "
-             "given nits, albedo 0")]
+    [Tooltip("Flat: shows the colour at any exposure, in mirrors and its bounce light too. Emits: the colour is "
+             "emission at the given nits, albedo 0")]
     uint mode;
     float emission_nits = 1.0f;
 

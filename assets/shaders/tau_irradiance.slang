@@ -270,6 +270,20 @@ public float3 sample_irradiance_towards(GiData* gi, float3 pos, float3 n, float3
     return sample_world<0>(gi, pos, n, dir, 0.0f, v, 1e9f, true, unused);
 }
 
+// sample_irradiance_towards with the offset clipped as sample_irradiance_clipped (a ray hit's ambient towards dir)
+public float3 sample_irradiance_towards_clipped(GiData* gi, float3 pos, float3 n, float3 dir, float3 v, float bias_max)
+{
+    float3 unused;
+    return sample_world<0>(gi, pos, n, dir, 0.0f, v, bias_max, true, unused);
+}
+
+// sample_irradiance_bounce read towards dir (a cache cell's ambient for a shaded class)
+public float3 sample_irradiance_bounce_towards(GiData* gi, float3 pos, float3 n, float3 dir, float3 v)
+{
+    float3 unused;
+    return sample_world<0>(gi, pos, n, dir, 0.0f, v, 1e9f, false, unused);
+}
+
 // at a surface, and towards dir2 with the same weights (the specular ambient's light) into e_dir2
 public float3 sample_irradiance_pair(GiData* gi, float3 pos, float3 n, float3 dir2, float3 v, out float3 e_dir2)
 { return sample_world<1>(gi, pos, n, n, dir2, v, 1e9f, true, e_dir2); }

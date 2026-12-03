@@ -1,11 +1,12 @@
 // the radiance cache's shading (gi.h): the jobs the probe rays queued, binned by the hit's material class and shaded
-// once per class (each class's surface() through its own kernel); Lambert: emission + the sun + the local lights at
-// coarse visibility + the probes' irradiance (last frame's: multi-bounce). The debug views read the cache, the probes
-// and their atlas
+// once per class (each class's surface() through its own kernel); emission + the hit model (tau_hit_light.slang:
+// Lambert, the sun and the local lights at coarse visibility, the probes' irradiance: last frame's, multi-bounce), a
+// shaded class's shade() in its place. The debug views read the cache, the probes and their atlas
 import tau_classes;
 import tau_decals;
 import tau_gbuffer;
 import tau_globals;
+import tau_hit_light;
 import tau_irradiance;
 import tau_lighting;
 import tau_probes;
@@ -85,25 +86,20 @@ bool load_job(GiData* gi, uint bin, uint index, out CacheJob job)
     return true;
 }
 
-void shade_job(GiData* gi, CacheJob job, SurfaceInput s, MaterialSample m)
+// light-backed decal emission reaches the GI through its area light
+void job_decals(GiData* gi, CacheJob job, SurfaceInput s, inout MaterialSample m)
+{
+    if (gi.decals.count == 0u) { return; }
+    const Instance inst = getBufferAs<Instance>(globals.instances)[job.hit.instance];
+    const uint ctx = gi.decal_gi != 0u ? TAU_DECAL_CONTEXT_GI : 0u;
+    apply_decals(gi.decals, globals.camera_pos.xyz, s, float3(0.0f), float3(0.0f), decal_receive(inst) | ctx,
+                 FixedLod(job.lod), m);
+}
+
+// radiance x the world exposure into the job's entry
+void store_job(GiData* gi, CacheJob job, SurfaceInput s, float3 radiance)
 {
     const Instance inst = getBufferAs<Instance>(globals.instances)[job.hit.instance];
-    if (gi.decals.count != 0u)
-    {
-        // light-backed decal emission reaches the GI through its area light
-        const uint ctx = gi.decal_gi != 0u ? TAU_DECAL_CONTEXT_GI : 0u;
-        apply_decals(gi.decals, globals.camera_pos.xyz, s, float3(0.0f), float3(0.0f), decal_receive(inst) | ctx,
-                     FixedLod(job.lod), m);
-    }
-    const float3 albedo = m.albedo * (1.0f - m.metallic);
-    float3 radiance = m.emission;
-    radiance += eval_sun_coarse(s.position, s.geo_normal, s.normal, albedo);
-    radiance += eval_local_lights_lambert<1, 1>(gi.lights, s.position, s.geo_normal, s.normal, albedo, gi.shadowed_lights);
-    radiance *= gi_world_exposure(gi);
-    if ((gi.flags & TAU_GI_BOUNCE) != 0u)
-    {
-        radiance += albedo * sample_irradiance_bounce(gi, s.position, s.normal, -job.dir);
-    }
     if (any(isnan(radiance)) || any(isinf(radiance))) { radiance = 0.0f; }
 
     uint* entry = (uint*)gi.cache + job.slot * 4u;
@@ -118,6 +114,13 @@ void shade_job(GiData* gi, CacheJob job, SurfaceInput s, MaterialSample m)
     entry[1] = pack_rgb9e5(job.first ? radiance : lerp(prev, radiance, blend));
 }
 
+void shade_job(GiData* gi, CacheJob job, SurfaceInput s, MaterialSample m)
+{
+    job_decals(gi, job, s, m);
+    const float3 albedo = m.albedo * (1.0f - m.metallic);
+    store_job(gi, job, s, cache_hit_model(gi, m.emission, s.position, s.geo_normal, s.normal, job.dir, albedo));
+}
+
 // a class's jobs (bin pc.custom_data) through its surface()
 [shader("compute")]
 [numthreads(TAU_GI_CACHE_GROUP, 1, 1)]
@@ -129,6 +132,26 @@ void cs_gi_cache_shade<C : IMaterialClass>(uint3 tid: SV_DispatchThreadID)
     const SurfaceInput s = hit_surface(job.hit, job.dir, false);
     const MaterialSample m = load_material<C>(hit_row(job.hit.instance).data).surface(s, FixedLod(job.lod));
     shade_job(gi, job, s, m);
+}
+
+// a shaded class's jobs through its shade(), seen head-on (view = the shading normal): a cell's value serves rays
+// from every direction
+[shader("compute")]
+[numthreads(TAU_GI_CACHE_GROUP, 1, 1)]
+void cs_gi_cache_shade_shaded<C : IShadedClass>(uint3 tid: SV_DispatchThreadID)
+{
+    GiData* gi = gi_data();
+    CacheJob job;
+    if (!load_job(gi, pc.custom_data, tid.x, job)) { return; }
+    SurfaceInput s = hit_surface(job.hit, job.dir, false);
+    const FixedLod lod = FixedLod(job.lod);
+    const C material = load_material<C>(hit_row(job.hit.instance).data);
+    MaterialSample m = material.surface(s, lod);
+    job_decals(gi, job, s, m);
+    s.view = m.normal;
+    const float exposure = gi_world_exposure(gi);
+    const HitLight<1> light = hit_light<1>(s, job.dir, gi.lights, gi.shadowed_lights, false, exposure);
+    store_job(gi, job, s, (m.emission + material.shade(s, m, lod, light)) * exposure);
 }
 
 // the plain bin: classless rows, classes without a kernel

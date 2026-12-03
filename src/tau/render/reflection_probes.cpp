@@ -184,7 +184,7 @@ namespace tau::renderer::reflection_probes
         graph::buffer_h declare_sh(graph::graph_t& g, u32_t slot)
         { return graph::persistent_buffer(g, SH_NAME, {SH_BYTES}, slot_key(SH_NAME, slot)); }
 
-        // what the captures' hits see of the lighting: a change recaptures every probe
+        // what the captures' hits see of the lighting and the classes: a change recaptures every probe
         u64_t light_key(const render_scene_t& scene)
         {
             const lighting_settings_t& l = settings::get().lighting;
@@ -214,6 +214,9 @@ namespace tau::renderer::reflection_probes
             // the hits' ambient: the GI's probes or the sky
             const bool gi = gi::world_exposure() > 0.0f;
             mix(&gi, sizeof(gi));
+            // a rebuilt capture kernel (a class edit recooks it: the hits' shade())
+            const VkPipeline capture = pipelines::get(g_capture);
+            mix(&capture, sizeof(capture));
             return h;
         }
 

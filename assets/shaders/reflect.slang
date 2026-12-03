@@ -260,7 +260,8 @@ RayResult trace_reflection(ReflectParams p, float3 pos, float3 origin, float3 l,
                 return r;
             }
         }
-        r.radiance = shade_reflection_hit(hit, l, footprint, p.lights, p.shadowed_lights, p.decals) * globals.exposure;
+        r.radiance = shade_reflection_hit(hit, l, footprint, p.lights, p.shadowed_lights, p.decals, globals.exposure) *
+                     globals.exposure;
         r.src = TAU_REFL_SRC_SHADED;
     }
     return r;

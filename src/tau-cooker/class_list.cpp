@@ -183,6 +183,19 @@ namespace tau::cooker::classes
         text += "\npublic float any_alpha<L : ITexLookup>(uint cls, uint block, float2 uv, L tex)\n{\n" +
                 cases("alpha(uv, tex)", "1.0f") + "}\n";
 
+        text += "\npublic bool class_shaded(uint cls)\n{ return cls < 32u && ((MATERIAL_CLASS_SHADED >> cls) & 1u) != "
+                "0u; }\n";
+        text += "\n// a shaded class's shade(); any other class the engine's model\n";
+        text += "public float3 any_shade<L : ITexLookup, C : ILightContext>(uint cls, uint block, SurfaceInput s, "
+                "MaterialSample m, L tex, C light)\n{\n    switch (cls)\n    {\n";
+        for (std::size_t i = 0; i < classes.size(); i++)
+        {
+            if (!classes[i].shaded) { continue; }
+            text += "    case " + std::to_string(i) + ": return load_material<" + classes[i].name +
+                    ">(block).shade(s, m, tex, light);\n";
+        }
+        text += "    default: return light.standard(m);\n    }\n}\n";
+
         return write_if_changed(path, text);
     }
 
