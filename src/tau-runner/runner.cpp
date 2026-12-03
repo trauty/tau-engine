@@ -615,8 +615,8 @@ namespace tau::runner
             const renderer::transparency::stats_t ts = renderer::transparency::stats();
             if (ts.listed > 0)
             {
-                std::printf("transparent: %u instances, %u drawn (%u draws)%s\n", ts.listed, ts.drawn, ts.draws,
-                            ts.copied ? ", lit image copied" : "");
+                std::printf("transparent: %u instances, %u drawn, %u meshlets in %u draws%s\n", ts.listed, ts.drawn,
+                            ts.meshlets, ts.draws, ts.copied ? ", lit image copied" : "");
             }
 
             const renderer::path_trace::stats_t pt = renderer::path_trace::stats();

@@ -255,7 +255,21 @@ namespace tau
         {
             records[i] = part_record(asset, asset.parts[i], {asset.positions, asset.normals, asset.tangents});
         }
-        asset.first_part_slot = renderer::geometry::add_parts(records);
+        // level 0's meshlet spheres, kept on the CPU (the transparent pass sorts by them)
+        std::vector<vec4> spheres;
+        for (const mesh_part_t& part : asset.parts)
+        {
+            if (part.lod_count == 0) { continue; }
+            for (u32_t m = 0; m < part.lods[0].meshlet_count; m++)
+            {
+                mesh_meshlet_t meshlet;
+                const u32_t index = part.first_meshlet + part.lods[0].first_meshlet + m;
+                std::memcpy(&meshlet, bytes.data() + runs[4].file + std::size_t(index) * sizeof(mesh_meshlet_t),
+                            sizeof(meshlet));
+                spheres.push_back({meshlet.center.x, meshlet.center.y, meshlet.center.z, meshlet.radius});
+            }
+        }
+        asset.first_part_slot = renderer::geometry::add_parts(records, false, spheres);
         renderer::geometry::track_mesh(static_cast<i64>(total_size), 1);
         return asset;
     }

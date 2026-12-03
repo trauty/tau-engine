@@ -112,6 +112,8 @@
 #define TAU_MESHLET_MAX_VERTICES 64u
 #define TAU_MESHLET_MAX_TRIANGLES 124u
 #define TAU_MESHLET_TRIANGLE_BITS 7u
+// the transparent pass's draw entries (transparency.h): a level-0 meshlet, | this bit for its back faces
+#define TAU_TRANSPARENT_BACK 0x80000000u
 
 // geometry culling: a bucket per raster mode (pipelines::raster_mode_e) x (opaque, masked per class)
 #define TAU_CULL_KINDS 17u // 1 + TAU_MATERIAL_CLASS_MAX

@@ -39,17 +39,34 @@ namespace tau::renderer::transparency
         u32_t g_max_groups = 65535;
         stats_t g_stats;
 
-        struct draw_t
+        // a visible level-0 meshlet of a transparent instance
+        struct item_t
+        {
+            f32 dist2 = 0.0f;
+            u32_t slot = 0;
+            u32_t meshlet = 0;
+            u32_t instance = 0;
+        };
+        struct instance_t
+        {
+            pipelines::pipeline_h pipeline;
+            bool two_sided = false;
+        };
+        // consecutive entries of one instance and pipeline: a draw, a workgroup per entry
+        struct run_t
         {
             u32_t slot = 0;
-            u32_t groups = 0;
             pipelines::pipeline_h pipeline;
-            pipelines::raster_mode_e front = pipelines::raster_mode_e::CULL_CCW;
-            bool two_sided = false;
-            f32 dist2 = 0.0f;
+            u32_t first = 0;
+            u32_t count = 0;
         };
-        // this frame's, far to near; recorded in the same frame
-        std::vector<draw_t> g_draws;
+        // this frame's, recorded in the same frame: the entries far to near (a meshlet | TAU_TRANSPARENT_BACK for its
+        // back faces), their runs
+        std::vector<item_t> g_items;
+        std::vector<instance_t> g_instances;
+        std::vector<u32_t> g_entries;
+        std::vector<run_t> g_runs;
+        std::vector<vec4> g_spheres;
 
         struct pass_t
         {
@@ -73,26 +90,24 @@ namespace tau::renderer::transparency
                 .fog = p.fog ? 1u : 0u,
             };
             const VkDeviceAddress address = upload_frame_data(&params, sizeof(params));
+            const VkDeviceAddress entries = upload_frame_data(g_entries.data(), g_entries.size() * sizeof(u32_t));
             const u32_t globals = frame::view_globals_offset(p.view_hash);
             pipelines::pipeline_h bound;
-            for (const draw_t& d : g_draws)
+            for (const run_t& r : g_runs)
             {
-                if (!(d.pipeline == bound))
+                if (!(r.pipeline == bound))
                 {
-                    if (!pipelines::bind(rc.cmd, d.pipeline, globals)) { continue; }
-                    bound = d.pipeline;
+                    if (!pipelines::bind(rc.cmd, r.pipeline, globals)) { continue; }
+                    // the mesh shader culls the side an entry does not draw
+                    pipelines::set_raster(rc.cmd, pipelines::raster_mode_e::TWO_SIDED);
+                    bound = r.pipeline;
                 }
-                pipelines::push(rc.cmd, {address, 0, d.slot, 0});
-                if (d.two_sided)
+                for (u32_t at = 0; at < r.count; at += g_max_groups)
                 {
-                    // the far side first: the winding the front pass culls
-                    pipelines::set_raster(rc.cmd, d.front == pipelines::raster_mode_e::CULL_CCW
-                                                      ? pipelines::raster_mode_e::CULL_CW
-                                                      : pipelines::raster_mode_e::CULL_CCW);
-                    vkCmdDrawMeshTasksEXT(rc.cmd, d.groups, 1, 1);
+                    pipelines::push(rc.cmd,
+                                    {address, entries + VkDeviceAddress(r.first + at) * sizeof(u32_t), r.slot, 0});
+                    vkCmdDrawMeshTasksEXT(rc.cmd, std::min(r.count - at, g_max_groups), 1, 1);
                 }
-                pipelines::set_raster(rc.cmd, d.front);
-                vkCmdDrawMeshTasksEXT(rc.cmd, d.groups, 1, 1);
             }
         }
 
@@ -128,11 +143,18 @@ namespace tau::renderer::transparency
             return true;
         }
 
-        // the scene's transparent instances inside the view, far to near (ties by slot: the same order every run)
-        void collect(render_scene_t& scene, const frame::render_view_t& view)
+        // the visible level-0 meshlets of the scene's transparent instances, far to near by their spheres' centres
+        // (ties by slot and meshlet: the same order every run), each double-sided one's back faces before its front
+        // faces (reversed: near to far, front faces first), in runs of one instance and pipeline
+        void collect(render_scene_t& scene, const frame::render_view_t& view, bool reversed)
         {
             vec4 planes[6];
             frustum_planes(view.view_proj, planes);
+            for (vec4& p : planes)
+            {
+                const f32 inv = 1.0f / std::max(std::sqrt(p.x * p.x + p.y * p.y + p.z * p.z), 1e-20f);
+                p = {p.x * inv, p.y * inv, p.z * inv, p.w * inv};
+            }
             for (const u32_t slot : scene.transparent)
             {
                 gpu::Instance inst;
@@ -156,23 +178,62 @@ namespace tau::renderer::transparency
                     hi[r] = c + e;
                 }
                 if (!box_visible(planes, lo, hi)) { continue; }
+                const pipelines::pipeline_h pipeline = pipeline_of(row.material_class);
+                if (pipelines::get(pipeline) == VK_NULL_HANDLE) { continue; }
 
-                draw_t d;
-                d.slot = slot;
-                d.groups = std::min(part.level0_meshlets, g_max_groups);
-                d.pipeline = pipeline_of(row.material_class);
-                if (pipelines::get(d.pipeline) == VK_NULL_HANDLE) { continue; }
-                const f32 det = m[0].x * (m[1].y * m[2].z - m[1].z * m[2].y) -
-                                m[0].y * (m[1].x * m[2].z - m[1].z * m[2].x) +
-                                m[0].z * (m[1].x * m[2].y - m[1].y * m[2].x);
-                d.front = det < 0.0f ? pipelines::raster_mode_e::CULL_CW : pipelines::raster_mode_e::CULL_CCW;
-                d.two_sided = (row.flags & TAU_MATERIAL_DOUBLE_SIDED) != 0;
-                const vec3 to = (lo + hi) * 0.5f - view.position;
-                d.dist2 = dot(to, to);
-                g_draws.push_back(d);
+                // the spheres in world space (radius by the largest axis scale); none kept: the part's box
+                geometry::part_meshlet_spheres(inst.part, g_spheres);
+                f32 scale = 0.0f;
+                for (int c = 0; c < 3; c++)
+                {
+                    scale = std::max(scale, m[0][c] * m[0][c] + m[1][c] * m[1][c] + m[2][c] * m[2][c]);
+                }
+                scale = std::sqrt(scale);
+                const u32_t instance = static_cast<u32_t>(g_instances.size());
+                const std::size_t before = g_items.size();
+                for (u32_t i = 0; i < part.level0_meshlets; i++)
+                {
+                    const vec4 s =
+                        i < g_spheres.size() ? g_spheres[i] : vec4{center.x, center.y, center.z, length(half)};
+                    const vec3 c = {m[0].x * s.x + m[0].y * s.y + m[0].z * s.z + m[0].w,
+                                    m[1].x * s.x + m[1].y * s.y + m[1].z * s.z + m[1].w,
+                                    m[2].x * s.x + m[2].y * s.y + m[2].z * s.z + m[2].w};
+                    const f32 r = s.w * scale;
+                    bool inside = true;
+                    for (const vec4& p : planes) { inside = inside && p.x * c.x + p.y * c.y + p.z * c.z + p.w >= -r; }
+                    if (!inside) { continue; }
+                    const vec3 to = c - view.position;
+                    g_items.push_back({dot(to, to), slot, i, instance});
+                }
+                if (g_items.size() == before) { continue; }
+                g_instances.push_back({pipeline, (row.flags & TAU_MATERIAL_DOUBLE_SIDED) != 0});
             }
-            std::sort(g_draws.begin(), g_draws.end(), [](const draw_t& a, const draw_t& b)
-                      { return a.dist2 != b.dist2 ? a.dist2 > b.dist2 : a.slot < b.slot; });
+            std::sort(g_items.begin(), g_items.end(),
+                      [](const item_t& a, const item_t& b)
+                      {
+                          if (a.dist2 != b.dist2) { return a.dist2 > b.dist2; }
+                          return a.slot != b.slot ? a.slot < b.slot : a.meshlet < b.meshlet;
+                      });
+            if (reversed) { std::reverse(g_items.begin(), g_items.end()); }
+            for (const item_t& it : g_items)
+            {
+                const instance_t& in = g_instances[it.instance];
+                const u32_t sides = in.two_sided ? 2u : 1u;
+                if (g_runs.empty() || g_runs.back().slot != it.slot || !(g_runs.back().pipeline == in.pipeline))
+                {
+                    g_runs.push_back({it.slot, in.pipeline, static_cast<u32_t>(g_entries.size()), 0});
+                }
+                if (in.two_sided)
+                {
+                    g_entries.push_back(reversed ? it.meshlet : it.meshlet | TAU_TRANSPARENT_BACK);
+                    g_entries.push_back(reversed ? it.meshlet | TAU_TRANSPARENT_BACK : it.meshlet);
+                }
+                else
+                {
+                    g_entries.push_back(it.meshlet);
+                }
+                g_runs.back().count += sides;
+            }
         }
     } // namespace
 
@@ -192,7 +253,11 @@ namespace tau::renderer::transparency
         g_plain = {};
         g_class = {};
         g_shaded = {};
-        g_draws.clear();
+        g_items = {};
+        g_instances = {};
+        g_entries = {};
+        g_runs = {};
+        g_spheres = {};
         g_stats = {};
     }
 
@@ -201,13 +266,16 @@ namespace tau::renderer::transparency
     {
         using graph::access_e;
         g_stats = {};
-        g_draws.clear();
+        g_items.clear();
+        g_instances.clear();
+        g_entries.clear();
+        g_runs.clear();
         if (!scene || scene->transparent.empty() || !t.scene_color.valid() || !t.scene_depth.valid()) { return; }
         g_stats.listed = static_cast<u32_t>(scene->transparent.size());
         if (!settings::get().lighting.transparency) { return; }
         ZoneScoped;
-        collect(*scene, view);
-        if (g_draws.empty()) { return; }
+        collect(*scene, view, settings::get().lighting.transparency_reversed);
+        if (g_runs.empty()) { return; }
 
         // the lit image stays the reuse source
         if (!fogged)
@@ -243,8 +311,9 @@ namespace tau::renderer::transparency
         reflection_probes::use(g, pass, t);
         volumetrics::use(g, pass, t);
 
-        g_stats.drawn = static_cast<u32_t>(g_draws.size());
-        for (const draw_t& d : g_draws) { g_stats.draws += d.two_sided ? 2u : 1u; }
+        g_stats.drawn = static_cast<u32_t>(g_instances.size());
+        g_stats.meshlets = static_cast<u32_t>(g_items.size());
+        for (const run_t& r : g_runs) { g_stats.draws += (r.count + g_max_groups - 1) / g_max_groups; }
     }
 
     stats_t stats() { return g_stats; }

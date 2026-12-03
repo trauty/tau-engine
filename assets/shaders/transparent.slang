@@ -1,11 +1,12 @@
-// the transparent domain (transparency.h), forward over the fogged image: instances back to front, a double-sided
-// one's back faces before its front faces, depth-tested against the opaque surfaces, blended dst = colour + dst x
+// the transparent domain (transparency.h), forward over the fogged image: level-0 meshlets back to front, a
+// double-sided one's back faces before its front faces, depth-tested against the opaque surfaces, blended dst = colour + dst x
 // transmittance (dual source). Thin surfaces: of the covered share (alpha) the transmission x (1 - F) passes tinted by
 // the albedo (no refraction offset), the rest reflects and scatters with the albedo x (1 - transmission). Lit by the
 // directional light and the light grid's lights through the shadow maps (fixed taps, else rays), the GI from the
 // froxels' SH (the probes outside the grid), the reflection probes over the specular ambient at ao 1; fogged at its own
 // depth.
-//   ms_transparent: a workgroup per level-0 meshlet of the instance pc.custom_data
+//   ms_transparent: a workgroup per entry at pc.material_buffer (a level-0 meshlet of the instance pc.custom_data,
+//   | TAU_TRANSPARENT_BACK: its back faces, else its front faces; the other side culled here)
 //   fs_transparent<C>, fs_transparent_shaded<C> (shade() through TransparentLight), fs_transparent_plain (no class)
 import tau_classes;
 import tau_fog;
@@ -31,7 +32,10 @@ struct TransparentVertex
 { float4 position : SV_Position; };
 
 struct TransparentPrimitive
-{ uint id : SV_PrimitiveID; };
+{
+    uint id : SV_PrimitiveID;
+    bool cull : SV_CullPrimitive;
+};
 
 [RenderTargetsConfig]
 struct TransparentOut
@@ -45,6 +49,12 @@ struct TransparentOut
     float4 trans : SV_Target1;
 };
 
+float3 part_position(MeshPart part, uint v)
+{
+    float* p = (float*)part.positions;
+    return float3(p[v * 3], p[v * 3 + 1], p[v * 3 + 2]);
+}
+
 // per triangle its (absolute) meshlet << TAU_MESHLET_TRIANGLE_BITS | triangle: vis_surface's naming
 [shader("mesh")]
 [numthreads(64, 1, 1)]
@@ -54,21 +64,22 @@ void ms_transparent(uint lane: SV_GroupThreadID, uint3 gid: SV_GroupID, out vert
 {
     Instance* inst = (Instance*)globals.instances + pc.custom_data;
     const MeshPart part = getBufferAs<MeshPart>(globals.mesh_parts)[inst.part];
-    if (gid.x >= part.lods[0].meshlet_count)
+    const uint entry = ((uint*)pc.material_buffer)[gid.x];
+    const uint local = entry & ~TAU_TRANSPARENT_BACK;
+    const bool back = (entry & TAU_TRANSPARENT_BACK) != 0u;
+    if (local >= part.lods[0].meshlet_count)
     {
         SetMeshOutputCounts(0, 0);
         return;
     }
-    const uint meshlet = part.lods[0].first_meshlet + gid.x;
+    const uint meshlet = part.lods[0].first_meshlet + local;
     const Meshlet m = ((Meshlet*)part.meshlets)[meshlet];
     const uint vertex_count = meshlet_vertex_count(m);
     const uint triangle_count = meshlet_triangle_count(m);
     SetMeshOutputCounts(vertex_count, triangle_count);
     if (lane < vertex_count)
     {
-        const uint v = meshlet_vertex(part, m, lane);
-        float* positions = (float*)part.positions;
-        const float3 position = float3(positions[v * 3], positions[v * 3 + 1], positions[v * 3 + 2]);
+        const float3 position = part_position(part, meshlet_vertex(part, m, lane));
         TransparentVertex o;
         o.position = mul(globals.view_proj, float4(mul(inst.world, float4(position, 1.0f)), 1.0f));
         verts[lane] = o;
@@ -77,6 +88,13 @@ void ms_transparent(uint lane: SV_GroupThreadID, uint3 gid: SV_GroupID, out vert
     {
         tris[t] = meshlet_local_triangle(part, m, t);
         prims[t].id = meshlet << TAU_MESHLET_TRIANGLE_BITS | t;
+        // its side as vis_surface takes it: the winding's normal through the normal matrix, towards the camera
+        const uint3 tri = meshlet_triangle(part, m, t);
+        const float3 o0 = part_position(part, tri.x);
+        const float3 ng = mul(inst.normal, float4(cross(part_position(part, tri.y) - o0,
+                                                        part_position(part, tri.z) - o0), 0.0f));
+        const float3 w0 = mul(inst.world, float4(o0, 1.0f));
+        prims[t].cull = (dot(ng, globals.camera_pos.xyz - w0) >= 0.0f) == back;
     }
 }
 
@@ -94,6 +112,21 @@ float3 transparent_irradiance(float3 pos, float3 d, float3 v)
     if (globals.gi == 0) { return sky_irradiance_over_pi(d) * globals.ambient_scale; }
     GiData* gi = (GiData*)globals.gi;
     return sample_irradiance(gi, pos, d, v) / gi_world_exposure(gi);
+}
+
+// transparent_irradiance around n and around r, the froxels' SH fetched once for both
+void transparent_irradiance2(float3 pos, float3 v, float3 n, float3 r, out float3 en, out float3 er)
+{
+    float4 sr, sg, sb;
+    if (froxel_gi_sh(fog_data(), pos, sr, sg, sb))
+    {
+        const float e = max(globals.exposure, 1e-30f);
+        en = float3(sh_irradiance_over_pi(sr, n), sh_irradiance_over_pi(sg, n), sh_irradiance_over_pi(sb, n)) / e;
+        er = float3(sh_irradiance_over_pi(sr, r), sh_irradiance_over_pi(sg, r), sh_irradiance_over_pi(sb, r)) / e;
+        return;
+    }
+    en = transparent_irradiance(pos, n, v);
+    er = transparent_irradiance(pos, r, v);
 }
 
 // the light at a transparent surface; n: the shading normal on the viewer's side
@@ -147,10 +180,10 @@ float3 transparent_standard(TransparentLight c, MaterialSample m)
     radiance +=
         eval_local_lights<1>(c.lights, c.pos, c.ng, m.normal, c.v, alb, m.roughness, m.metallic, no_drawn_lod());
     if ((globals.flags & TAU_GLOBAL_NO_SURFACE_GI) != 0u) { return radiance; }
-    const float3 gi = c.diffuse_ambient(m.normal);
+    float3 gi, li;
+    transparent_irradiance2(c.pos, c.v, m.normal, reflect(-c.v, m.normal), gi, li);
     // eval_brdf_cos's diffuse (1 - F) over the ambient: about 1 - F0
     const float3 kd = alb * (1.0f - m.metallic) * (1.0f - lerp(float3(0.04f), m.albedo, m.metallic));
-    const float3 li = transparent_irradiance(c.pos, reflect(-c.v, m.normal), c.v);
     const float3 dir = specular_dominant_dir(m.normal, c.v, m.roughness);
     const float3 env = refl_probe_environment(li, 1.0f, c.pos, m.normal, dir, m.roughness, gi, globals.gi != 0u);
     return radiance + kd * gi + env * env_brdf(m.normal, c.v, m.albedo, m.roughness, m.metallic);

@@ -77,6 +77,8 @@ namespace tau::renderer::geometry
             // the BLAS side; the table has its own lock
             std::mutex mutex;
             table::table_t parts;
+            // per slot: its level-0 meshlet spheres (the transparent pass's sort)
+            std::vector<std::vector<vec4>> spheres;
 
             // per part slot; ray-query devices only
             std::vector<blas_t> blas;
@@ -568,6 +570,7 @@ namespace tau::renderer::geometry
         std::scoped_lock lock(g.mutex);
         for (u32_t slot = 0; slot < g.blas.size(); slot++) { destroy_blas(g.blas[slot], slot); }
         g.blas.clear();
+        g.spheres.clear();
         g.queue.clear();
         for (frame_queries_t& q : g.queries)
         {
@@ -585,7 +588,7 @@ namespace tau::renderer::geometry
         g.compacted_bytes = 0;
     }
 
-    u32_t add_parts(std::span<const gpu::MeshPart> parts, bool dynamic)
+    u32_t add_parts(std::span<const gpu::MeshPart> parts, bool dynamic, std::span<const vec4> spheres)
     {
         if (parts.empty()) { return NO_SLOT; }
 
@@ -595,8 +598,16 @@ namespace tau::renderer::geometry
 
         std::scoped_lock lock(g.mutex);
         if (g.blas.size() < first + count) { g.blas.resize(first + count); }
+        if (g.spheres.size() < first + count) { g.spheres.resize(first + count); }
+        std::size_t sphere = 0;
         for (u32_t i = 0; i < count; i++)
         {
+            const u32_t n = parts[i].lod_count > 0 ? parts[i].lods[0].meshlet_count : 0;
+            std::vector<vec4>& own = g.spheres[first + i];
+            own.clear();
+            if (sphere + n <= spheres.size()) { own.assign(spheres.begin() + sphere, spheres.begin() + sphere + n); }
+            sphere += n;
+
             blas_t& b = g.blas[first + i];
             b.generation++;
             b.triangles = blas_triangles(parts[i]);
@@ -627,6 +638,7 @@ namespace tau::renderer::geometry
             {
                 g.blas[slot].generation++;
             }
+            for (u32_t slot = first; slot < first + count && slot < g.spheres.size(); slot++) { g.spheres[slot] = {}; }
         }
         table::release(g.parts, first, count);
     }
@@ -674,6 +686,16 @@ namespace tau::renderer::geometry
 
     part_cull_t part_cull_locked(u32_t part_slot)
     { return part_slot < g.blas.size() ? g.blas[part_slot].cull : part_cull_t{}; }
+
+    void part_meshlet_spheres(u32_t part_slot, std::vector<vec4>& out)
+    {
+        std::scoped_lock lock(g.mutex);
+        if (part_slot < g.spheres.size()) { out = g.spheres[part_slot]; }
+        else
+        {
+            out.clear();
+        }
+    }
 
     u64_t blas_changed_since(u64_t cursor, std::vector<u32_t>& out, bool& complete)
     {

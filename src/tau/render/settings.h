@@ -68,6 +68,9 @@ namespace tau::renderer
         bool decal_lights = true;
         // debug: off skips the transparent domain
         bool transparency = true;
+        // debug: the transparent surfaces drawn near to far, each meshlet's front faces first (where the image changes,
+        // the blend order of its layers matters)
+        bool transparency_reversed = false;
 
         bool operator==(const lighting_settings_t&) const = default;
     };

@@ -4,11 +4,11 @@
 
 namespace tau::renderer { struct render_scene_t; }
 
-// the transparent domain (transparent.slang): the scene's transparent instances inside the main view, sorted far to
-// near by their boxes' centres, drawn at level 0 over the fogged image (or a copy of the lit image: the lit image stays
-// the next frame's screen reuse source, transparent surfaces never enter it), a double-sided instance's back faces
-// before its front faces, depth-tested against the opaque surfaces; nothing enters the depth, motion or the visibility
-// buffer
+// the transparent domain (transparent.slang): the level-0 meshlets of the scene's transparent instances inside the
+// main view, all instances' together sorted far to near by their bounding spheres' centres (merged meshes and nested
+// instances blend in order), each double-sided meshlet's back faces before its front faces, drawn over the fogged image
+// (or a copy of the lit image: the lit image stays the next frame's screen reuse source, transparent surfaces never
+// enter it), depth-tested against the opaque surfaces; nothing enters the depth, motion or the visibility buffer
 namespace tau::renderer::transparency
 {
     void init();
@@ -20,9 +20,11 @@ namespace tau::renderer::transparency
 
     struct stats_t
     {
-        // the scene's transparent instances, those drawn this frame (inside the view), their draws (two-sided: two)
+        // the scene's transparent instances, those drawn this frame (a meshlet inside the view), their meshlets drawn,
+        // the draws (runs of one instance and pipeline in the sorted order)
         u32_t listed = 0;
         u32_t drawn = 0;
+        u32_t meshlets = 0;
         u32_t draws = 0;
         // the lit image copied for them (no fog this frame)
         bool copied = false;

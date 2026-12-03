@@ -19,8 +19,10 @@ namespace tau::renderer::geometry
     void shutdown();
 
     // any thread: a contiguous slot range, the records reach the GPU with the next frame; dynamic: deformed
-    // vertices, the BLAS allows updates and is refit through refit_parts()
-    TAU_ENGINE_API u32_t add_parts(std::span<const gpu::MeshPart> parts, bool dynamic = false);
+    // vertices, the BLAS allows updates and is refit through refit_parts(); spheres: each part's level-0 meshlet
+    // bounding spheres (part space, w the radius) in part order, kept on the CPU for part_meshlet_spheres()
+    TAU_ENGINE_API u32_t add_parts(std::span<const gpu::MeshPart> parts, bool dynamic = false,
+                                   std::span<const vec4> spheres = {});
     // freed after the frames in flight
     TAU_ENGINE_API void remove_parts(u32_t first, u32_t count);
 
@@ -57,6 +59,8 @@ namespace tau::renderer::geometry
     part_cull_t part_cull_locked(u32_t part_slot);
     // any thread
     TAU_ENGINE_API part_cull_t part_cull(u32_t part_slot);
+    // any thread: the part's level-0 meshlet spheres as add_parts got them (out replaced; empty: none)
+    TAU_ENGINE_API void part_meshlet_spheres(u32_t part_slot, std::vector<vec4>& out);
 
     struct stats_t
     {

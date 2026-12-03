@@ -136,7 +136,17 @@ namespace tau::renderer::skinning
             records[i] = part_record(mesh, mesh.parts[i],
                                      {out.address, out.address + vertices * 24, out.address + out.tangents_at});
         }
-        out.first_slot = geometry::add_parts(records, true);
+        // the source's meshlet spheres (bind pose: the transparent pass's sort keys)
+        std::vector<vec4> spheres;
+        std::vector<vec4> part_spheres;
+        for (std::size_t i = 0; i < mesh.parts.size(); i++)
+        {
+            geometry::part_meshlet_spheres(mesh.first_part_slot + static_cast<u32_t>(i), part_spheres);
+            const u32_t n = mesh.parts[i].lod_count > 0 ? mesh.parts[i].lods[0].meshlet_count : 0;
+            part_spheres.resize(n, vec4{0.0f, 0.0f, 0.0f, 0.0f});
+            spheres.insert(spheres.end(), part_spheres.begin(), part_spheres.end());
+        }
+        out.first_slot = geometry::add_parts(records, true, spheres);
         out.part_count = static_cast<u32_t>(records.size());
 
         std::scoped_lock lock(g.mutex);
