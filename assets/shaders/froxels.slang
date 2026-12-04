@@ -40,10 +40,11 @@ float3 dir_light_in_medium(FogData* f, FroxelParams p, float3 pos)
 
 // the local lights' illuminance scattered in the medium at pos (raw) x the phase towards wo (wo 0: isotropic, 1 /
 // 4 pi left to the caller), each through its atlas face and the medium, x its volumetric multiplier; a light beside
-// the cell's depth seg_a -> seg_b (pos on it) taken over it at taps points (1: at pos alone). MEDIUM = 0: no light
-// reaches into the medium, its transmittance compiled out
+// the cell's depth seg_a -> seg_b (pos on it) taken over it at taps points (1: at pos alone); skip_pixel: without the
+// lights scattering per pixel (fog_lights.slang). MEDIUM = 0: no light reaches into the medium, its transmittance
+// compiled out
 float3 local_in_medium<let NEAR : bool, let MEDIUM : bool>(LightRefs r, float3 pos, float3 seg_a, float3 seg_b,
-                                                           uint taps, float3 wo, float g)
+                                                           uint taps, float3 wo, float g, bool skip_pixel)
 {
     if (r.count == 0u) { return 0.0f; }
     Light* lights = (Light*)r.lights;
@@ -65,6 +66,7 @@ float3 local_in_medium<let NEAR : bool, let MEDIUM : bool>(LightRefs r, float3 p
     {
         const uint id = brute ? k : world_grid_id(grid, cell, k);
         const Light light = lights[id];
+        if (skip_pixel && (light.flags & TAU_LIGHT_VOLUMETRIC_PIXEL) != 0u) { continue; }
         float3 l;
         float dist;
         float3 li;
@@ -149,7 +151,7 @@ void froxel_gi<let MEDIUM : bool>(uint3 tid)
         float3 E = dir_light_in_medium(f, p, pos);
         if ((p.flags & TAU_FROXEL_LOCAL) != 0u)
         {
-            E += local_in_medium<false, MEDIUM>(p.lights, pos, pos, pos, 1u, float3(0.0f), 0.0f);
+            E += local_in_medium<false, MEDIUM>(p.lights, pos, pos, pos, 1u, float3(0.0f), 0.0f, false);
         }
         const float3 mean = max(float3(sh[0].x, sh[1].x, sh[2].x) * SH_Y0, 0.0f);
         J = (m.sigma_s * (E * globals.exposure / (4.0f * PI) + mean) + m.emission * globals.exposure) / m.sigma_t;
@@ -197,9 +199,10 @@ void froxel_light<let NEAR : bool, let MEDIUM : bool>(uint3 tid)
         const float3 wo = normalize(globals.camera_pos.xyz - pos);
         // in-scattered radiance per unit sigma_s: raw from the lights, x exposure from the GI
         float3 Ls = dir_light_in_medium(f, p, pos) * hg_phase(dot(-globals.dir_light_direction.xyz, wo), m.g);
-        if ((p.flags & TAU_FROXEL_LOCAL) != 0u)
+        if ((p.flags & (TAU_FROXEL_LOCAL | TAU_FROXEL_SKIP_LOCAL)) == TAU_FROXEL_LOCAL)
         {
-            Ls += local_in_medium<NEAR, MEDIUM>(p.lights, pos, seg_a, seg_b, p.near_taps, wo, m.g);
+            Ls += local_in_medium<NEAR, MEDIUM>(p.lights, pos, seg_a, seg_b, p.near_taps, wo, m.g,
+                                                (p.flags & TAU_FROXEL_SKIP_OPTED) != 0u);
         }
         Ls *= globals.exposure;
         if ((p.flags & TAU_FROXEL_GI) != 0u)

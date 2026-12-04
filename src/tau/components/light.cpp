@@ -18,6 +18,7 @@ namespace tau::reflection
     {
         enumeration<light_type_e>(ctx, "Light Type");
         enumeration<light_shadows_e>(ctx, "Light Shadows");
+        enumeration<light_volumetric_e>(ctx, "Light Volumetric");
 
         component<light_t>(ctx, "Light")
             .field<&light_t::type>("Type")
@@ -36,6 +37,8 @@ namespace tau::reflection
             .field<&light_t::angular_diameter>("Angular Diameter")
             .visible_if<&is_dir_light>()
             .field<&light_t::shadows>("Shadows")
-            .field<&light_t::volumetric>("Volumetric");
+            .field<&light_t::volumetric>("Volumetric")
+            .field<&light_t::volumetric_mode>("Volumetric Mode")
+            .visible_if<&has_range>();
     }
 } // namespace tau::reflection

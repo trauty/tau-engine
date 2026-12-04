@@ -24,7 +24,10 @@ namespace tau::renderer::volumetrics
     {
         constexpr const char* FROXELS = "engine://assets/shaders/froxels.slang";
         constexpr const char* APPLY = "engine://assets/shaders/fog_apply.slang";
+        constexpr const char* LIGHTS = "engine://assets/shaders/fog_lights.slang";
         constexpr const char* HISTORY = "Froxels";
+        constexpr const char* LIGHTS_HISTORY = "FogLights";
+        constexpr const char* LIGHTS_DEPTH = "FogLightsDepth";
         constexpr const char* SOURCE = "FroxelSource";
         constexpr VkFormat FORMAT = VK_FORMAT_R16G16B16A16_SFLOAT;
         // the history's blend per frame at least: 50 frames
@@ -34,6 +37,7 @@ namespace tau::renderer::volumetrics
         pipelines::pipeline_h g_gi[2];
         pipelines::pipeline_h g_light[4];
         pipelines::pipeline_h g_integrate;
+        pipelines::pipeline_h g_lights;
         pipelines::pipeline_h g_apply;
 
         // this frame's, from begin
@@ -45,6 +49,8 @@ namespace tau::renderer::volumetrics
             std::vector<gpu::FogVolume> volumes;
             // per light slot, FogData.light_media
             std::vector<u32_t> light_media;
+            // the slots of the lights scattering per pixel (fog_lights.slang) in the main view
+            std::vector<u32_t> pixel_lights;
             bool lights_in_medium = false;
             u32_t view_hash = 0;
             VkExtent2D extent{};
@@ -68,6 +74,11 @@ namespace tau::renderer::volumetrics
             // the source holds that frame's
             bool source = false;
             u32_t history_frames = 0;
+            // the per-pixel lights' history pair (the same view): its texels, the frame that wrote it, 0: none
+            u32_t pixel_size[2] = {};
+            u64_t pixel_frame = 0;
+            u32_t pixel_scale = 2;
+            bool pixel = false;
         };
         state_t g_state;
         stats_t g_stats;
@@ -128,6 +139,25 @@ namespace tau::renderer::volumetrics
             return in_view;
         }
 
+        // the lights scattering per pixel (opted in, or all): scattering at all, their range touching the view's
+        // frustum and reaching into the medium (the height fog: everywhere, else a volume: light_media)
+        void pixel_lights(const render_scene_t& scene, const frame::render_view_t& view, bool height, bool all,
+                          std::vector<u32_t>& out)
+        {
+            out.clear();
+            table::table_t& lights = const_cast<table::table_t&>(scene.lights);
+            for (u32_t slot = 0; slot < lights.slots; slot++)
+            {
+                const gpu::Light& l = *static_cast<const gpu::Light*>(table::row(lights, 0, slot));
+                const gpu::LightShape& shape = *static_cast<const gpu::LightShape*>(table::row(lights, 1, slot));
+                if (!(l.range > 0.0f) || !(shape.volumetric > 0.0f)) { continue; }
+                if (!all && (l.flags & TAU_LIGHT_VOLUMETRIC_PIXEL) == 0) { continue; }
+                if (!height && (slot >= g_frame.light_media.size() || g_frame.light_media[slot] == 0)) { continue; }
+                if (!seen(&view, l.position, l.range)) { continue; }
+                out.push_back(slot);
+            }
+        }
+
         // the columns' cell count at 16:9 (160: 160 x 90) at any aspect, split by it; at most a cell per 4 px
         void grid_xy(u32_t columns, VkExtent2D extent, u32_t& x, u32_t& y)
         {
@@ -140,9 +170,19 @@ namespace tau::renderer::volumetrics
             y = axis(std::sqrt(cells / aspect), extent.height);
         }
 
+        void release_pixel(graph::graph_t& g)
+        {
+            if (!g_state.pixel) { return; }
+            history::release_pair(g, g_state.view_hash, LIGHTS_HISTORY);
+            history::release_pair(g, g_state.view_hash, LIGHTS_DEPTH);
+            g_state.pixel = false;
+            g_state.pixel_size[0] = g_state.pixel_size[1] = 0;
+        }
+
         void release(graph::graph_t& g)
         {
             if (g_state.view_hash == 0) { return; }
+            release_pixel(g);
             history::release_pair(g, g_state.view_hash, HISTORY);
             const u32_t key = view_key(g_state.view_hash, SOURCE);
             if (graph::persistent_alive(g, SOURCE, key)) { graph::release_persistent(g, SOURCE, key); }
@@ -203,6 +243,47 @@ namespace tau::renderer::volumetrics
             dispatch(rc, g_integrate, d, d.dims[0], d.dims[1], 1);
         }
 
+        struct lights_t
+        {
+            frame::targets_t::lights_t lights;
+            graph::image_h depth;
+            graph::image_h hist_in;
+            graph::image_h hist_depth_in;
+            graph::image_h out;
+            graph::image_h depth_out;
+            u32_t scale = 2;
+            u32_t samples = 8;
+            f32 blend = 1.0f;
+            u32_t size[2] = {};
+            u32_t view_hash = 0;
+        };
+
+        void record_lights(const graph::record_ctx_t& rc, const void* data)
+        {
+            const lights_t& d = *static_cast<const lights_t*>(data);
+            const graph::graph_t& g = *rc.graph;
+            const gpu::LightRefs refs = light_grid::refs(g, d.lights);
+            gpu::FogLightsParams p = {};
+            p.lights = refs.lights;
+            p.shapes = refs.shapes;
+            p.list =
+                upload_frame_buffer(g_frame.pixel_lights.data(), g_frame.pixel_lights.size() * sizeof(u32_t)).address;
+            p.count = static_cast<u32_t>(g_frame.pixel_lights.size());
+            p.depth = graph::sampled_id(g, d.depth);
+            p.hist_in = d.hist_in.valid() ? graph::sampled_id(g, d.hist_in) : 0u;
+            p.hist_depth_in = d.hist_in.valid() ? graph::sampled_id(g, d.hist_depth_in) : 0u;
+            p.out = graph::storage_id(g, d.out);
+            p.depth_out = graph::storage_id(g, d.depth_out);
+            p.scale = d.scale;
+            p.samples = d.samples;
+            p.blend = d.blend;
+            p.size = {d.size[0], d.size[1]};
+            if (!pipelines::bind(rc.cmd, g_lights, frame::view_globals_offset(d.view_hash))) { return; }
+            pipelines::push(rc.cmd, {upload_frame_data(&p, sizeof(p)), 0, 0, 0});
+            vkCmdDispatch(rc.cmd, (d.size[0] + TAU_FOG_LIGHTS_GROUP - 1) / TAU_FOG_LIGHTS_GROUP,
+                          (d.size[1] + TAU_FOG_LIGHTS_GROUP - 1) / TAU_FOG_LIGHTS_GROUP, 1);
+        }
+
         struct apply_t
         {
             graph::image_h in;
@@ -236,6 +317,7 @@ namespace tau::renderer::volumetrics
         g_light[2] = pipelines::find(FROXELS, "cs_froxel_light_medium");
         g_light[3] = pipelines::find(FROXELS, "cs_froxel_light_near_medium");
         g_integrate = pipelines::find(FROXELS, "cs_froxel_integrate");
+        g_lights = pipelines::find(LIGHTS, "cs_fog_lights");
         g_apply = pipelines::find(APPLY, "cs_fog_apply");
     }
 
@@ -244,6 +326,7 @@ namespace tau::renderer::volumetrics
         for (pipelines::pipeline_h& h : g_gi) { h = {}; }
         for (pipelines::pipeline_h& h : g_light) { h = {}; }
         g_integrate = {};
+        g_lights = {};
         g_apply = {};
         g_frame = {};
         g_state = {};
@@ -265,9 +348,10 @@ namespace tau::renderer::volumetrics
         const scene_environment_t& env = scene->environment;
         g_frame.medium = true;
         g_frame.volumes = scene->fog_volumes;
-        // the medium kernels where some light the view sees lit reaches into it (the height fog: everywhere)
+        // the medium kernels where some light the view sees lit reaches into it (the height fog: everywhere); the
+        // per-pixel lights clip their rays to the volumes they reach
         u32_t in_view = 0;
-        if (s.light_transmittance && !g_frame.volumes.empty())
+        if ((s.light_transmittance || s.per_pixel != volumetric_pixel_e::OFF) && !g_frame.volumes.empty())
         {
             in_view = light_media(*scene, view && view->extent.width > 0 ? view : nullptr, g_frame.light_media);
         }
@@ -323,6 +407,18 @@ namespace tau::renderer::volumetrics
         }
         g_frame.flags = (s.dir_light ? TAU_FROXEL_DIR_LIGHT : 0u) | (s.local_lights ? TAU_FROXEL_LOCAL : 0u) |
                         (s.gi ? TAU_FROXEL_GI : 0u);
+        // the lights scattering per pixel leave the froxels' light pass (their GI source keeps them)
+        if (s.per_pixel != volumetric_pixel_e::OFF && s.local_lights)
+        {
+            pixel_lights(*scene, *view, env.fog_density > 0.0f, s.per_pixel == volumetric_pixel_e::ALL,
+                         g_frame.pixel_lights);
+        }
+        if (g_frame.pixel_lights.empty()) { release_pixel(g); }
+        else
+        {
+            g_frame.flags |= s.per_pixel == volumetric_pixel_e::ALL ? TAU_FROXEL_SKIP_LOCAL : TAU_FROXEL_SKIP_OPTED;
+        }
+        g_stats.pixel_lights = static_cast<u32_t>(g_frame.pixel_lights.size());
         d.flags |= TAU_FOG_GRID | (consecutive && g_state.source ? TAU_FOG_SOURCE_PREV : 0u);
         d.dims = {x, y, z};
         d.near = TAU_FROXEL_NEAR;
@@ -424,6 +520,13 @@ namespace tau::renderer::volumetrics
                 d.integrated = graph::sampled_id(g, t.fog.integrated);
                 d.source = graph::sampled_id(g, t.fog.source);
                 for (u32_t c = 0; c < 3; c++) { d.gi_sh[c] = graph::sampled_id(g, t.fog.gi_sh[c]); }
+                if (t.fog.lights.valid())
+                {
+                    d.flags |= TAU_FOG_PIXEL_LIGHTS;
+                    d.lights_inscatter = graph::sampled_id(g, t.fog.lights);
+                    d.lights_depth = graph::sampled_id(g, t.fog.lights_depth);
+                    d.lights_scale = g_state.pixel_scale;
+                }
             }
             else
             {
@@ -440,6 +543,11 @@ namespace tau::renderer::volumetrics
         graph::use(g, pass, t.fog.integrated, graph::access_e::SAMPLED);
         graph::use(g, pass, t.fog.source, graph::access_e::SAMPLED);
         for (const graph::image_h im : t.fog.gi_sh) { graph::use(g, pass, im, graph::access_e::SAMPLED); }
+        if (t.fog.lights.valid())
+        {
+            graph::use(g, pass, t.fog.lights, graph::access_e::SAMPLED);
+            graph::use(g, pass, t.fog.lights_depth, graph::access_e::SAMPLED);
+        }
     }
 
     void use_source(graph::graph_t& g, graph::pass_h pass, const frame::targets_t& t)
@@ -452,6 +560,69 @@ namespace tau::renderer::volumetrics
 
     bool is_raw_view(frame::debug_view_e view) { return view == frame::debug_view_e::FOG_TRANSMITTANCE; }
 
+    namespace
+    {
+        // the per-pixel lights into t.fog.lights / lights_depth
+        void pixel(graph::graph_t& g, frame::targets_t& t, u32_t view_hash)
+        {
+            using graph::access_e;
+            const volumetric_settings_t& s = settings::get().volumetrics;
+            lights_t d;
+            d.scale = std::clamp(s.per_pixel_scale, 1u, 4u);
+            d.samples = std::clamp(s.per_pixel_samples, 1u, 64u);
+            const VkExtent2D de = graph::extent(g, t.scene_depth);
+            d.size[0] = (de.width + d.scale - 1) / d.scale;
+            d.size[1] = (de.height + d.scale - 1) / d.scale;
+            const u64_t now = frame::frame_number();
+            const bool consecutive = g_state.pixel && g_state.pixel_size[0] == d.size[0] &&
+                                     g_state.pixel_size[1] == d.size[1] && g_state.pixel_frame + 1 == now;
+            const history::history_t hh = {t.prev.valid, t.prev.cut, t.prev.parity};
+            const auto desc = [&](VkFormat format) -> graph::image_desc_t
+            {
+                return {.format = format,
+                        .width = d.size[0],
+                        .height = d.size[1],
+                        .usage = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT};
+            };
+            // the in-scatter, its mean depth and spread
+            const history::pair_t hist = history::persistent_pair(g, view_hash, LIGHTS_HISTORY, "PrevFogLights",
+                                                                  desc(VK_FORMAT_R16G16B16A16_SFLOAT), hh);
+            const history::pair_t hist_depth = history::persistent_pair(
+                g, view_hash, LIGHTS_DEPTH, "PrevFogLightsDepth", desc(VK_FORMAT_R16G16_SFLOAT), hh);
+            d.out = hist.current;
+            d.depth_out = hist_depth.current;
+            if (consecutive && t.prev.valid && s.history > 0.0f)
+            {
+                d.hist_in = hist.previous;
+                d.hist_depth_in = hist_depth.previous;
+                d.blend = std::clamp(frame::history_dt() / s.history, MIN_BLEND, 1.0f);
+            }
+            d.lights = t.lights;
+            d.depth = t.scene_depth;
+            d.view_hash = view_hash;
+            const graph::pass_h pass = graph::add_pass(g, "FogLights", &record_lights, d);
+            graph::use(g, pass, t.scene_depth, access_e::SAMPLED);
+            use(g, pass, t);
+            light_grid::use(g, pass, t.lights);
+            light_shadows::use(g, pass, t.local_shadows);
+            if (d.hist_in.valid())
+            {
+                graph::use(g, pass, d.hist_in, access_e::SAMPLED);
+                graph::use(g, pass, d.hist_depth_in, access_e::SAMPLED);
+            }
+            graph::use(g, pass, d.out, access_e::STORAGE_WRITE);
+            graph::use(g, pass, d.depth_out, access_e::STORAGE_WRITE);
+            t.fog.lights = d.out;
+            t.fog.lights_depth = d.depth_out;
+            g_state.pixel = true;
+            g_state.pixel_size[0] = d.size[0];
+            g_state.pixel_size[1] = d.size[1];
+            g_state.pixel_frame = now;
+            g_state.pixel_scale = d.scale;
+            g_stats.pixel_bytes = 2ull * d.size[0] * d.size[1] * (8 + 4);
+        }
+    } // namespace
+
     bool apply(graph::graph_t& g, frame::targets_t& t, u32_t view_hash, frame::debug_view_e view)
     {
         using graph::access_e;
@@ -460,6 +631,7 @@ namespace tau::renderer::volumetrics
             return false;
         }
         ZoneScoped;
+        if (!g_frame.pixel_lights.empty() && t.scene_depth.valid()) { pixel(g, t, view_hash); }
         const VkExtent2D extent = graph::extent(g, t.scene_color);
         const graph::image_h out =
             graph::create_image(g, "FogApplied",

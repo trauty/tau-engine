@@ -413,6 +413,7 @@ namespace tau::renderer::scene
             mix(&l.radius, sizeof(l.radius));
             mix(&l.shadows, sizeof(l.shadows));
             mix(&l.volumetric, sizeof(l.volumetric));
+            mix(&l.volumetric_mode, sizeof(l.volumetric_mode));
             mix(&world, sizeof(world));
             return h;
         }
@@ -435,6 +436,7 @@ namespace tau::renderer::scene
             out.shadow_tile = TAU_LIGHT_SHADOW_NONE;
             out.shadow_fade = 1.0f;
             if (l.shadows == light_shadows_e::OFF) { out.flags |= TAU_LIGHT_NO_SHADOW; }
+            if (l.volumetric_mode == light_volumetric_e::PER_PIXEL) { out.flags |= TAU_LIGHT_VOLUMETRIC_PIXEL; }
 
             f32 scale = l.intensity / (4.0f * PI);
             switch (l.type)

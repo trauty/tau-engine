@@ -13,7 +13,9 @@ namespace tau::renderer { struct render_scene_t; }
 // lights and the GI each frame at jittered points and blended over seconds, then integrated front to back and put over
 // the lit image in a target of its own (the lit image stays the next frame's screen reuse source). The directional
 // light and the local lights reaching a surface or a ray hit dim through the medium, the GI's rays through it are
-// attenuated and take its light. Off frees the grid: no fog then
+// attenuated and take its light. The lights set to scatter per pixel (volumetrics.per_pixel) leave the grid's light
+// pass: their in-scatter along each pixel's ray (fog_lights.slang, at 1 / per_pixel_scale resolution with its own
+// history) is added by fog apply and, in front of them, by the transparent surfaces. Off frees the grid: no fog then
 namespace tau::renderer::volumetrics
 {
     void init();
@@ -37,8 +39,8 @@ namespace tau::renderer::volumetrics
 
     bool is_view(frame::debug_view_e view);
     bool is_raw_view(frame::debug_view_e view);
-    // after the lighting: the fog over t.scene_color into a target of its own that the later passes read as
-    // t.scene_color (or its views); nothing without the grid (false)
+    // after the lighting: the per-pixel lights (t.fog.lights) and the fog over t.scene_color into a target of its own
+    // that the later passes read as t.scene_color (or its views); nothing without the grid (false)
     bool apply(graph::graph_t& g, frame::targets_t& t, u32_t view_hash, frame::debug_view_e view);
 
     struct stats_t
@@ -53,6 +55,9 @@ namespace tau::renderer::volumetrics
         bool lights_in_medium = false;
         // frames the grid's history has run in a row
         u32_t history_frames = 0;
+        // the lights scattering per pixel in the main view, their history pairs' bytes (0: freed)
+        u32_t pixel_lights = 0;
+        u64_t pixel_bytes = 0;
         // the grid's persistent bytes (history pair, source), 0: freed
         u64_t bytes = 0;
         f32 far = 0.0f;

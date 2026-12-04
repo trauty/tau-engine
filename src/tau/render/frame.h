@@ -272,6 +272,9 @@ namespace tau::renderer::frame
             // world passes read last frame's before the froxels write it)
             graph::image_h gi_sh[3];
             graph::image_h source;
+            // the per-pixel lights (fog_lights.slang) after volumetrics::apply wrote them, else invalid
+            graph::image_h lights;
+            graph::image_h lights_depth;
             bool grid = false;
         } fog;
         // invalid when headless

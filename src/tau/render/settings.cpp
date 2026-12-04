@@ -301,6 +301,7 @@ namespace tau::reflection
             .field<&probes_t::refit_max>("Max Refit");
 
         using volumetrics_t = renderer::volumetric_settings_t;
+        enumeration<renderer::volumetric_pixel_e>(ctx, "Volumetric Per Pixel");
         structure<volumetrics_t>(ctx, "Volumetrics")
             .field<&volumetrics_t::enabled>("Enabled")
             .field<&volumetrics_t::columns>("Columns")
@@ -314,7 +315,10 @@ namespace tau::reflection
             .field<&volumetrics_t::beyond>("Height Fog Beyond")
             .field<&volumetrics_t::light_transmittance>("Local Light Transmittance")
             .field<&volumetrics_t::smooth>("Smooth Lookup")
-            .field<&volumetrics_t::near_taps>("Near Light Taps");
+            .field<&volumetrics_t::near_taps>("Near Light Taps")
+            .field<&volumetrics_t::per_pixel>("Per-Pixel Lights")
+            .field<&volumetrics_t::per_pixel_samples>("Per-Pixel Samples")
+            .field<&volumetrics_t::per_pixel_scale>("Per-Pixel Scale");
 
         using path_trace_t = renderer::path_trace_settings_t;
         enumeration<renderer::path_trace_mode_e>(ctx, "Path Trace Mode");

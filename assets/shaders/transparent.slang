@@ -240,12 +240,13 @@ TransparentOut transparent_main<G : ITransparentShade>(TransparentVertex vtx, ui
     const float3 trans = (1.0f - alpha) + alpha * m.transmission * (1.0f - fresnel) * m.albedo;
     float3 color = alpha * radiance * globals.exposure;
     // the fog in front of the surface: the image behind was fogged to its own depth, so the in-scatter in front, which
-    // the blend dims by trans, is put back
+    // the blend dims by trans, is put back (the per-pixel lights' share before d too)
     if (params().fog != 0u)
     {
         const float d = mul(globals.view_proj, float4(vs.s.position, 1.0f)).w;
-        const float4 fog = fog_at(fog_data(), vtx.position.xy * globals.inv_render_size, d);
-        color = color * fog.a + fog.rgb * (1.0f - trans);
+        const float2 uv = vtx.position.xy * globals.inv_render_size;
+        const float4 fog = fog_at(fog_data(), uv, d);
+        color = color * fog.a + (fog.rgb + fog_pixel_lights_front(fog_data(), uv, d)) * (1.0f - trans);
     }
     TransparentOut o;
     o.color = float4(all(isfinite(color)) ? color : 0.0f, 0.0f);

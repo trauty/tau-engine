@@ -192,6 +192,17 @@ namespace tau::renderer
         f32 refit_max = 4.0f;
     };
 
+    // which local lights scatter per pixel (fog_lights.slang) instead of in the froxels
+    enum class volumetric_pixel_e : u8_t
+    {
+        // none: every light in the froxels
+        OFF,
+        // the lights whose volumetric mode says so
+        OPTED_IN,
+        // every light (gates, debugging)
+        ALL,
+    };
+
     // volumetric fog (volumetrics.h): froxels around the main view wherever the scene has fog (the environment's height
     // fog or a fog volume), lit by the directional light, the local lights and the GI, blended over seconds; off: no
     // fog drawn, its grid freed (the directional light still dims through the medium on surfaces)
@@ -223,6 +234,14 @@ namespace tau::renderer
         // a light beside a froxel taken at this many points along the cell's depth (a single jittered sample misses
         // the peak by the light: its halo flickers and averages ~30 % dark); 1: the jittered point alone
         u32_t near_taps = 8;
+        // the local lights scattering per pixel: the in-scatter along each pixel's ray through their cones and spheres,
+        // shadowed, blended over `history` seconds
+        volumetric_pixel_e per_pixel = volumetric_pixel_e::OPTED_IN;
+        // samples per light along each ray, every frame, at most (a ray passing through it: by the angle its segment
+        // spans seen from the light)
+        u32_t per_pixel_samples = 8;
+        // pixels per evaluated texel along each axis (2: half res, read through a depth-aware upsample), 1..4
+        u32_t per_pixel_scale = 2;
     };
 
     // the path tracer's estimator (path_trace.h)

@@ -608,10 +608,11 @@ namespace tau::runner
             if (vs.medium)
             {
                 std::printf("fog: %u volumes, grid %ux%ux%u to %.1f m, history %u frames, %.1f MB, %u lights reach "
-                            "a volume%s\n",
+                            "a volume%s, %u lights per pixel (%.1f MB)\n",
                             vs.volumes, vs.dims[0], vs.dims[1], vs.dims[2], vs.far, vs.history_frames,
                             static_cast<f64>(vs.bytes) / (1024.0 * 1024.0), vs.lights_in_volumes,
-                            vs.lights_in_medium ? " (the lights through the medium)" : "");
+                            vs.lights_in_medium ? " (the lights through the medium)" : "", vs.pixel_lights,
+                            static_cast<f64>(vs.pixel_bytes) / (1024.0 * 1024.0));
             }
 
             const renderer::transparency::stats_t ts = renderer::transparency::stats();

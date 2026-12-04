@@ -432,6 +432,8 @@
 #define TAU_FOG_SMOOTH 16u
 // the local lights dim through the medium on their way to the lit point (fog_light_transmittance)
 #define TAU_FOG_LIGHT_T 32u
+// the per-pixel lights' in-scatter (fog_lights.slang) holds this frame's: fog apply and the transparent surfaces add it
+#define TAU_FOG_PIXEL_LIGHTS 64u
 // a ray to the sky
 #define TAU_FOG_FAR 1e5f
 // local volumes' optical depth: midpoints along the chord through the shape; a local light's segment: fewer
@@ -441,6 +443,9 @@
 #define TAU_FROXEL_DIR_LIGHT 1u
 #define TAU_FROXEL_LOCAL 2u
 #define TAU_FROXEL_GI 4u
+// the light pass leaves the lights the per-pixel layer takes: those flagged TAU_LIGHT_VOLUMETRIC_PIXEL / every one
+#define TAU_FROXEL_SKIP_OPTED 8u
+#define TAU_FROXEL_SKIP_LOCAL 16u
 #define TAU_FROXEL_GROUP 8u
 // the GI's SH and the source function: this much coarser per axis
 #define TAU_FROXEL_GI_DIV 2u
@@ -448,6 +453,12 @@
 #define TAU_FROXEL_NEAR 0.5f
 // a ray's fog source: read at its midpoint, at most this far out
 #define TAU_FOG_SOURCE_MAX 15.0f
+// fog_lights.slang: the group, the equiangular distribution's distance to the light at least (metres; the falloff's
+// own floor)
+#define TAU_FOG_LIGHTS_GROUP 8u
+#define TAU_FOG_LIGHTS_MIN_DIST 0.1f
+// a texel whose block's surface lies within this share of a pixel's view depth: the same surface (upsample, history)
+#define TAU_FOG_LIGHTS_DEPTH_REL 0.1f
 
 // the visibility buffer's clear value
 #define TAU_VIS_NONE 0xFFFFFFFFu
@@ -557,6 +568,7 @@
 #define TAU_LIGHT_TUBE 0x800u
 #define TAU_LIGHT_AREA 0xC00u          // RECT | TUBE
 #define TAU_LIGHT_DIFFUSE_ONLY 0x1000u // an emissive decal's light: no highlight where traced reflections show the glow
+#define TAU_LIGHT_VOLUMETRIC_PIXEL 0x2000u // its scattering in fog per pixel (fog_lights.slang), not in the froxels
 #define TAU_LIGHT_SHADOW_NONE 0xFFFFFFFFu
 
 // MaterialRow.flags: the low two bits are the alpha mode (0 opaque, 1 mask, 2 blend)

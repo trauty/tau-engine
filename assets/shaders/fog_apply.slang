@@ -1,6 +1,7 @@
 // the volumetric fog over the lit image (volumetrics.h): colour x transmittance + in-scattered radiance at each pixel's
-// view depth (the sky at the grid's far end), the height fog beyond the grid behind it (tau_fog.slang fog_at); the
-// transparent surfaces are drawn over the result and fogged at their own depth (transparent.slang)
+// view depth (the sky at the grid's far end), the height fog beyond the grid behind it (tau_fog.slang fog_at), the
+// per-pixel lights' in-scatter (fog_lights.slang); the transparent surfaces are drawn over the result and fogged at
+// their own depth (transparent.slang)
 import tau_fog;
 import tau_globals;
 
@@ -22,7 +23,8 @@ void cs_fog_apply(uint3 tid: SV_DispatchThreadID)
         const float4 w4 = mul(globals.inv_view_proj_rel, float4(uv * 2.0f - 1.0f, depth, 1.0f));
         d = mul(globals.view_proj, float4(globals.camera_pos.xyz + w4.xyz / w4.w, 1.0f)).w;
     }
-    const float4 fog = fog_at(f, uv, d);
+    float4 fog = fog_at(f, uv, d);
+    fog.rgb += fog_pixel_lights(f, tid.xy, d);
     float4 o;
     if (p.view == TAU_DEBUG_VIEW_FOG_INSCATTER) { o = float4(fog.rgb, 1.0f); }
     else if (p.view == TAU_DEBUG_VIEW_FOG_TRANSMITTANCE) { o = float4(fog.aaa, 1.0f); }

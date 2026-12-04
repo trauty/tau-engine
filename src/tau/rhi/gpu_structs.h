@@ -678,6 +678,13 @@ namespace tau::gpu
         // uint per light slot: the volumes its range reaches (bit i < 31: volume i, bit 31: the volumes from 31 on); 0
         // without volumes
         uint64_t light_media;
+        // the per-pixel lights (flags & TAU_FOG_PIXEL_LIGHTS), sampled ids at 1 / lights_scale resolution: (in-scatter
+        // x exposure from the camera to the block's surface, its view depth, 0: the sky) and the in-scatter's mean view
+        // depth and spread along the ray (0, 0: none)
+        uint lights_inscatter;
+        uint lights_depth;
+        uint lights_scale;
+        uint _pad2;
     };
 
     // froxels.slang; storage ids unless noted
@@ -694,6 +701,25 @@ namespace tau::gpu
         // taps along a cell's depth for a light beside it (its cone, falloff and shadow change inside the cell); 1:
         // the jittered point alone
         uint near_taps;
+    };
+
+    // fog_lights.slang
+    struct FogLightsParams
+    {
+        uint64_t lights;    // Light per slot
+        uint64_t shapes;    // LightShape per slot
+        uint64_t list;      // uint: the slots of the lights it takes
+        uint count;         // listed
+        uint depth;         // sampled id: the scene depth
+        uint hist_in;       // sampled id of last frame's FogData.lights_inscatter, 0: none
+        uint hist_depth_in; // sampled id of last frame's FogData.lights_depth (with hist_in)
+        uint out;           // storage id: this frame's
+        uint depth_out;     // storage id: FogData.lights_depth
+        uint scale;         // pixels per texel along each axis
+        uint samples;       // per light and texel
+        float blend;        // into the history (rescaled to this frame's exposure): 1 replaces
+        uint2 size;         // texels
+        uint _pad;
     };
 
     // fog_apply.slang
@@ -1153,8 +1179,9 @@ namespace tau::gpu
     X(ReflProbeData, 48)                                                                                               \
     X(ReflProbeParams, 200)                                                                                            \
     X(FogVolume, 128)                                                                                                  \
-    X(FogData, 112)                                                                                                    \
+    X(FogData, 128)                                                                                                    \
     X(FroxelParams, 96)                                                                                                \
+    X(FogLightsParams, 72)                                                                                             \
     X(FogApplyParams, 16)
 
 #ifdef __cplusplus

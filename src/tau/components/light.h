@@ -20,6 +20,15 @@ namespace tau
         ON,
     };
 
+    // where a local light's scattering in fog is evaluated
+    enum class light_volumetric_e : u8_t
+    {
+        // the froxel grid: cheap, cells of 12-16 px far off (soft cone tips)
+        GRID,
+        // along each pixel's ray through its cone or sphere, shadowed: sharp at any distance, costs per covered pixel
+        PER_PIXEL,
+    };
+
     // one component for every light, so a type change is a field change; faces its -Z
     // physical units: the directional light in lux, every other light in lumens
     // (a spot's cone only masks: I = lumens / 4 pi)
@@ -43,5 +52,6 @@ namespace tau
         light_shadows_e shadows = light_shadows_e::ON;
         // scales its scattering in fog
         f32 volumetric = 1.0f;
+        light_volumetric_e volumetric_mode = light_volumetric_e::GRID;
     };
 } // namespace tau

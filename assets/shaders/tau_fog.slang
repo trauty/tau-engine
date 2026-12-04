@@ -484,6 +484,66 @@ public float4 froxel_fog(FogData* f, float2 uv, float d)
     return s < 1.0f ? lerp(float4(0.0f, 0.0f, 0.0f, 1.0f), v, s) : v;
 }
 
+// the grid's transmittance from the camera to view depth d at screen uv, one linear tap (the height fog beyond the
+// grid's far end left out); 1 without the grid
+public float froxel_transmittance(FogData* f, float2 uv, float d)
+{
+    if ((f.flags & TAU_FOG_GRID) == 0u) { return 1.0f; }
+    const float s = froxel_slice(f, d);
+    const float3 dim = float3(f.dims);
+    const float3 c = clamp(float3(uv, (s - 0.5f) / dim.z), 0.5f / dim, 1.0f - 0.5f / dim);
+    const float a = getTexture3D(f.integrated).SampleLevel(getSampler(SAMPLER_LINEAR_CLAMP), c, 0.0f).a;
+    return s < 1.0f ? lerp(1.0f, a, s) : a;
+}
+
+// the per-pixel lights' (fog_lights.slang) in-scatter x exposure in front of the surface at full-res pixel px, view
+// depth d (0: the sky): the 4 nearest texels bilinearly, those whose block's surface lies at d only (none: the texel of
+// its block); 0 without them
+public float3 fog_pixel_lights(FogData* f, uint2 px, float d)
+{
+    if (f == nullptr) { return 0.0f; }
+    if ((f.flags & TAU_FOG_PIXEL_LIGHTS) == 0u) { return 0.0f; }
+    Texture2D tex = getTexture(f.lights_inscatter);
+    const uint s = f.lights_scale;
+    const int2 last = int2((globals.render_size + s - 1u) / s) - 1;
+    const float2 q = (float2(px) + 0.5f) / float(s) - 0.5f;
+    const int2 q0 = int2(floor(q));
+    const float2 fr = q - float2(q0);
+    float3 sum = 0.0f;
+    float wsum = 0.0f;
+    for (uint i = 0; i < 4u; ++i)
+    {
+        const float w = ((i & 1u) != 0u ? fr.x : 1.0f - fr.x) * ((i >> 1u) != 0u ? fr.y : 1.0f - fr.y);
+        if (w <= 0.0f) { continue; }
+        const float4 v = tex.Load(int3(clamp(q0 + int2(int(i & 1u), int(i >> 1u)), 0, last), 0));
+        if (d > 0.0f ? abs(v.a - d) > TAU_FOG_LIGHTS_DEPTH_REL * d : v.a > 0.0f) { continue; }
+        sum += v.rgb * w;
+        wsum += w;
+    }
+    return wsum > 1e-3f ? sum / wsum : tex.Load(int3(clamp(int2(px / s), 0, last), 0)).rgb;
+}
+
+// the per-pixel lights' in-scatter in front of a transparent surface at screen uv, view depth d (the image behind it
+// holds all of it, which the surface's blend dims): the texel's x the share accumulated before d, linear over the
+// in-scatter's mean depth +- sqrt(3) x its spread (exact for an even chord; lights at several depths weighted by
+// theirs), its block's
+public float3 fog_pixel_lights_front(FogData* f, float2 uv, float d)
+{
+    if (f == nullptr) { return 0.0f; }
+    if ((f.flags & TAU_FOG_PIXEL_LIGHTS) == 0u) { return 0.0f; }
+    const uint s = f.lights_scale;
+    const uint2 size = (globals.render_size + s - 1u) / s;
+    const float2 px = uv * float2(globals.render_size);
+    const float2 m = getTexture(f.lights_depth).Load(int3(min(uint2(px) / s, size - 1u), 0)).rg;
+    if (m.x <= 0.0f) { return 0.0f; }
+    const float share = m.y > 0.0f ? saturate(0.5f + (d - m.x) / (3.4641016f * m.y)) : (d >= m.x ? 1.0f : 0.0f);
+    if (share <= 0.0f) { return 0.0f; }
+    return getTexture(f.lights_inscatter)
+               .SampleLevel(getSampler(SAMPLER_LINEAR_CLAMP), px / (float(s) * float2(size)), 0.0f)
+               .rgb *
+           share;
+}
+
 // the height fog behind the grid's far end along the pixel's ray, to view depth d (d <= 0: the sky): (in-scattered
 // radiance x exposure, transmittance) from the far end on, lit by the unshadowed directional light through the medium
 // and the sky's mean radiance; (0, 0, 0, 1) where nothing lies beyond
