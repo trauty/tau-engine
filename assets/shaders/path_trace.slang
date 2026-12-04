@@ -39,14 +39,6 @@ bool roulette(uint bounce, inout float3 throughput, inout uint rng)
     return true;
 }
 
-// past a thin surface on the ray's own line (straight on, no sideways step): the distance offset_ray_origin keeps from
-// the surface, taken along the ray (capped at grazing)
-float3 past_surface(float3 p, float3 ng, float3 d)
-{
-    const float h = length(offset_ray_origin(p, ng) - p);
-    return p + d * (h / max(abs(dot(d, ng)), 0.1f));
-}
-
 bool is_transparent(Instance inst)
 {
     return (getBufferAs<MaterialRow>(globals.material_rows)[inst.material].flags & TAU_MATERIAL_DOMAIN_MASK) ==
@@ -55,7 +47,7 @@ bool is_transparent(Instance inst)
 
 // the luminance of a transparent surface's reflectance towards d (Schlick), what its transmission loses; 0 in the
 // diffuse modes
-float glass_fresnel(MaterialSample m, float3 d, bool diffuse_only)
+float transparent_fresnel(MaterialSample m, float3 d, bool diffuse_only)
 {
     if (diffuse_only) { return 0.0f; }
     const float nv = saturate(abs(dot(m.normal, d)));
@@ -63,22 +55,26 @@ float glass_fresnel(MaterialSample m, float3 d, bool diffuse_only)
     return luminance(f0 + (1.0f - f0) * pow(1.0f - nv, 5.0f));
 }
 
-// the glass between o and o + d tmax: each layer's (1 - alpha) + alpha t (1 - F) albedo
-float3 glass_transmittance(float3 o, float3 d, float tmax, bool diffuse_only)
+// the shadow-casting transparent layers between o and o + d tmax, each one's (1 - alpha) + alpha t (1 - F) albedo
+// (at most STRAIGHT_MAX layers), one ray continued past each hit
+float3 transparent_shadow_transmittance(float3 o, float3 d, float tmax, bool diffuse_only)
 {
     float3 T = 1.0f;
-    for (uint i = 0u; i < STRAIGHT_MAX && tmax > 0.0f; ++i)
+    float tmin = 0.0f;
+    for (uint i = 0u; i < STRAIGHT_MAX && tmin < tmax; ++i)
     {
         TraceHit hit;
-        if (!trace_closest(o, d, tmax, TAU_RAY_MASK_TRANSPARENT, hit)) { break; }
-        const SurfaceInput s = hit_surface(hit, d, true);
-        const MaterialSample m = hit_material(hit.instance, s, FixedLod(0.0f));
-        const float alpha = saturate(m.alpha);
-        T *= (1.0f - alpha) + alpha * saturate(m.transmission) * (1.0f - glass_fresnel(m, d, diffuse_only)) * m.albedo;
-        if (all(T <= 0.0f)) { break; }
-        const float3 past = past_surface(s.position, s.geo_normal, d);
-        tmax -= dot(past - o, d);
-        o = past;
+        if (!trace_closest(o, d, tmax, TAU_RAY_MASK_TRANSPARENT, hit, tmin)) { break; }
+        if ((getBufferAs<Instance>(globals.instances)[hit.instance].flags & TAU_INSTANCE_NO_SHADOW) == 0u)
+        {
+            const SurfaceInput s = hit_surface(hit, d, true);
+            const MaterialSample m = hit_material(hit.instance, s, FixedLod(0.0f));
+            const float alpha = saturate(m.alpha);
+            const float3 through = saturate(m.transmission) * (1.0f - transparent_fresnel(m, d, diffuse_only)) * m.albedo;
+            T *= (1.0f - alpha) + alpha * through;
+            if (all(T <= 0.0f)) { break; }
+        }
+        tmin = past_hit(hit.t);
     }
     return T;
 }
@@ -90,7 +86,7 @@ float3 pt_shadow<let MEDIA : int>(PathTraceParams p, FogData* fog, float3 o, flo
 {
     if (!trace_visible(o, d, tmax, TAU_RAY_MASK_OPAQUE)) { return 0.0f; }
     float3 T = 1.0f;
-    if ((MEDIA & KERNEL_GLASS_SHADOWS) != 0) { T = glass_transmittance(o, d, tmax, diffuse_only); }
+    if ((MEDIA & KERNEL_GLASS_SHADOWS) != 0) { T = transparent_shadow_transmittance(o, d, tmax, diffuse_only); }
     if (MEDIA != 0 && fog != nullptr && any(T > 0.0f)) { T *= fog_transmittance(fog, o, d, tmax, rng); }
     return T;
 }
@@ -208,10 +204,12 @@ float3 trace_path<let MEDIA : int>(PathTraceParams p, uint2 pixel, uint2 size)
     float3 throughput = 1.0f;
     uint bounce = 0u;
     uint straight = 0u;
+    // the segment's start on the ray: past the thin surfaces it went straight through
+    float seg_min = 0.0f;
     while (bounce <= p.max_bounces)
     {
         TraceHit hit;
-        const bool found = trace_closest(origin, dir, 1e5f, mask, hit);
+        const bool found = trace_closest(origin, dir, 1e5f, mask, hit, seg_min);
         // indirect: no emission or light at the first event
         const bool primary_direct = bounce == 0u && indirect != 0u;
         Vertex x = { float3(0.0f), float3(0.0f), float3(0.0f), float3(0.0f), float3(0.0f), 0.0f, 0.0f, 0.0f, false };
@@ -220,7 +218,7 @@ float3 trace_path<let MEDIA : int>(PathTraceParams p, uint2 pixel, uint2 size)
         {
             // delta tracking up to the surface (or the far end towards the sky): a real collision scatters
             const float t_end = found ? hit.t : TAU_FOG_FAR;
-            float t = 0.0f;
+            float t = seg_min;
             bool ended = false;
             for (uint i = 0u; i < 512u; ++i)
             {
@@ -269,7 +267,7 @@ float3 trace_path<let MEDIA : int>(PathTraceParams p, uint2 pixel, uint2 size)
                 if (!through)
                 {
                     const float tr = saturate(m.transmission);
-                    const float p_t = tr * (1.0f - glass_fresnel(m, dir, diffuse_only));
+                    const float p_t = tr * (1.0f - transparent_fresnel(m, dir, diffuse_only));
                     if (rng_next(rng) < p_t)
                     {
                         throughput *= m.albedo;
@@ -284,7 +282,7 @@ float3 trace_path<let MEDIA : int>(PathTraceParams p, uint2 pixel, uint2 size)
                 if (through)
                 {
                     if (++straight > STRAIGHT_MAX) { break; }
-                    origin = past_surface(s.position, s.geo_normal, dir);
+                    seg_min = past_hit(hit.t);
                     continue;
                 }
             }
@@ -327,6 +325,7 @@ float3 trace_path<let MEDIA : int>(PathTraceParams p, uint2 pixel, uint2 size)
         if (MEDIA != 0 && x.medium)
         {
             origin = x.pos;
+            seg_min = 0.0f;
             dir = sample_hg(dir, x.g, float2(rng_next(rng), rng_next(rng)));
         }
         else if (!diffuse_only)
@@ -354,6 +353,7 @@ float3 trace_path<let MEDIA : int>(PathTraceParams p, uint2 pixel, uint2 size)
             if (dot(next, x.ng) <= 0.0f || dot(next, x.n) <= 0.0f || pdf <= 1e-6f) { break; }
             throughput *= eval_brdf_cos(x.n, x.v, next, x.albedo, x.roughness, x.metallic) / pdf;
             origin = offset_ray_origin(x.pos, x.ng);
+            seg_min = 0.0f;
             dir = next;
         }
         else
@@ -363,6 +363,7 @@ float3 trace_path<let MEDIA : int>(PathTraceParams p, uint2 pixel, uint2 size)
             // cos / pdf cancels Lambert's 1 / pi
             throughput *= x.albedo;
             origin = offset_ray_origin(x.pos, x.ng);
+            seg_min = 0.0f;
             dir = next;
         }
         if (!roulette(bounce, throughput, rng)) { break; }

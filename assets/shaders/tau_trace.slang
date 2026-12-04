@@ -16,7 +16,8 @@ public struct TraceHit
     public bool front_face;
 }
 
-public bool trace_closest(float3 origin, float3 dir, float tmax, uint mask, out TraceHit hit)
+// tmin: past an earlier hit on the same ray (past_hit)
+public bool trace_closest(float3 origin, float3 dir, float tmax, uint mask, out TraceHit hit, float tmin = 0.0f)
 {
     hit = { tmax, 0xFFFFFFFFu, 0u, float2(0.0f), true };
     if (globals.tlas == 0) { return false; }
@@ -24,7 +25,7 @@ public bool trace_closest(float3 origin, float3 dir, float tmax, uint mask, out 
     RayDesc ray;
     ray.Origin = origin;
     ray.Direction = dir;
-    ray.TMin = 0.0f;
+    ray.TMin = tmin;
     ray.TMax = tmax;
     RayQuery<RAY_FLAG_NONE> q;
     q.TraceRayInline(RaytracingAccelerationStructure(globals.tlas), RAY_FLAG_NONE, mask, ray);
@@ -46,6 +47,10 @@ public bool trace_closest(float3 origin, float3 dir, float tmax, uint mask, out 
     hit.front_face = q.CommittedTriangleFrontFace();
     return true;
 }
+
+// the ray's next tmin after a hit at t: the same triangle again lies at t exactly, the next surface anywhere beyond
+// (layers of thin glass however close)
+public float past_hit(float t) { return t + 1e-5f * t + 1e-5f; }
 
 // nothing blocks the ray before tmax: any hit ends it
 public bool trace_visible(float3 origin, float3 dir, float tmax, uint mask)
