@@ -215,6 +215,9 @@ namespace tau::renderer
         bool gi_rays = true;
         // the height fog past the grid's far end, analytically (unshadowed directional light, the sky's ambient)
         bool beyond = true;
+        // the local lights dim through the medium between them and what they light (surfaces, glass, the GI's and
+        // reflections' hits, the froxels), as the directional light does; off: they reach it undimmed
+        bool light_transmittance = true;
         // the grid read with a cubic B-spline across the screen (no cell edges near lights); off: one linear tap
         bool smooth = true;
         // a light beside a froxel taken at this many points along the cell's depth (a single jittered sample misses

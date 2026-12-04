@@ -30,9 +30,9 @@ namespace tau::renderer::volumetrics
         // the history's blend per frame at least: 50 frames
         constexpr f32 MIN_BLEND = 0.02f;
 
-        pipelines::pipeline_h g_gi;
-        pipelines::pipeline_h g_light;
-        pipelines::pipeline_h g_light_near;
+        // by the medium (the local lights through it); the light pass also by the near-light taps (1)
+        pipelines::pipeline_h g_gi[2];
+        pipelines::pipeline_h g_light[4];
         pipelines::pipeline_h g_integrate;
         pipelines::pipeline_h g_apply;
 
@@ -43,6 +43,9 @@ namespace tau::renderer::volumetrics
             bool grid = false;
             gpu::FogData data = {};
             std::vector<gpu::FogVolume> volumes;
+            // per light slot, FogData.light_media
+            std::vector<u32_t> light_media;
+            bool lights_in_medium = false;
             u32_t view_hash = 0;
             VkExtent2D extent{};
             // the history's: valid (last frame's at the same dims), its blend
@@ -83,6 +86,48 @@ namespace tau::renderer::volumetrics
 
         u32_t gi_dim(u32_t n) { return (n + TAU_FROXEL_GI_DIV - 1) / TAU_FROXEL_GI_DIV; }
 
+        // a sphere touching the view's frustum (left, right, bottom, top, near), no view: true
+        bool seen(const frame::render_view_t* view, vec3 c, f32 r)
+        {
+            if (!view) { return true; }
+            const mat4& m = view->view_proj;
+            const auto row = [&](int i) { return vec4{m[0][i], m[1][i], m[2][i], m[3][i]}; };
+            for (const vec4& p : {row(3) + row(0), row(3) - row(0), row(3) + row(1), row(3) - row(1), row(3) - row(2)})
+            {
+                if (dot(p.xyz(), c) + p.w < -r * length(p.xyz())) { return false; }
+            }
+            return true;
+        }
+
+        // each light slot's volumes: those whose bounds its range sphere reaches (every point it lights lies inside
+        // it, so the segment towards it crosses no other). Returns the lights among them the view can see lit: their
+        // sphere touches its frustum
+        u32_t light_media(const render_scene_t& scene, const frame::render_view_t* view, std::vector<u32_t>& out)
+        {
+            u32_t in_view = 0;
+            table::table_t& lights = const_cast<table::table_t&>(scene.lights);
+            out.assign(std::max(lights.slots, 1u), 0u);
+            for (u32_t slot = 0; slot < lights.slots; slot++)
+            {
+                const gpu::Light& l = *static_cast<const gpu::Light*>(table::row(lights, 0, slot));
+                if (!(l.range > 0.0f)) { continue; }
+                for (u32_t i = 0; i < scene.fog_volumes.size(); i++)
+                {
+                    const gpu::FogVolume& v = scene.fog_volumes[i];
+                    f32 d2 = 0.0f;
+                    for (u32_t a = 0; a < 3; a++)
+                    {
+                        const f32 p = (&l.position.x)[a];
+                        const f32 d = p - std::clamp(p, (&v.aabb_lo.x)[a], (&v.aabb_hi.x)[a]);
+                        d2 += d * d;
+                    }
+                    if (d2 <= l.range * l.range) { out[slot] |= 1u << std::min(i, 31u); }
+                }
+                if (out[slot] != 0 && seen(view, l.position, l.range)) { in_view++; }
+            }
+            return in_view;
+        }
+
         // the columns' cell count at 16:9 (160: 160 x 90) at any aspect, split by it; at most a cell per 4 px
         void grid_xy(u32_t columns, VkExtent2D extent, u32_t& x, u32_t& y)
         {
@@ -115,6 +160,7 @@ namespace tau::renderer::volumetrics
             f32 blend = 1.0f;
             u32_t flags = 0;
             u32_t near_taps = 1;
+            bool medium = false;
             u32_t dims[3] = {};
             u32_t view_hash = 0;
         };
@@ -142,13 +188,13 @@ namespace tau::renderer::volumetrics
         void record_gi(const graph::record_ctx_t& rc, const void* data)
         {
             const pass_t& d = *static_cast<const pass_t*>(data);
-            dispatch(rc, g_gi, d, gi_dim(d.dims[0]), gi_dim(d.dims[1]), gi_dim(d.dims[2]));
+            dispatch(rc, g_gi[d.medium ? 1 : 0], d, gi_dim(d.dims[0]), gi_dim(d.dims[1]), gi_dim(d.dims[2]));
         }
 
         void record_light(const graph::record_ctx_t& rc, const void* data)
         {
             const pass_t& d = *static_cast<const pass_t*>(data);
-            dispatch(rc, d.near_taps > 1 ? g_light_near : g_light, d, d.dims[0], d.dims[1], d.dims[2]);
+            dispatch(rc, g_light[(d.near_taps > 1 ? 1 : 0) | (d.medium ? 2 : 0)], d, d.dims[0], d.dims[1], d.dims[2]);
         }
 
         void record_integrate(const graph::record_ctx_t& rc, const void* data)
@@ -183,18 +229,20 @@ namespace tau::renderer::volumetrics
 
     void init()
     {
-        g_gi = pipelines::find(FROXELS, "cs_froxel_gi");
-        g_light = pipelines::find(FROXELS, "cs_froxel_light");
-        g_light_near = pipelines::find(FROXELS, "cs_froxel_light_near");
+        g_gi[0] = pipelines::find(FROXELS, "cs_froxel_gi");
+        g_gi[1] = pipelines::find(FROXELS, "cs_froxel_gi_medium");
+        g_light[0] = pipelines::find(FROXELS, "cs_froxel_light");
+        g_light[1] = pipelines::find(FROXELS, "cs_froxel_light_near");
+        g_light[2] = pipelines::find(FROXELS, "cs_froxel_light_medium");
+        g_light[3] = pipelines::find(FROXELS, "cs_froxel_light_near_medium");
         g_integrate = pipelines::find(FROXELS, "cs_froxel_integrate");
         g_apply = pipelines::find(APPLY, "cs_fog_apply");
     }
 
     void shutdown()
     {
-        g_gi = {};
-        g_light = {};
-        g_light_near = {};
+        for (pipelines::pipeline_h& h : g_gi) { h = {}; }
+        for (pipelines::pipeline_h& h : g_light) { h = {}; }
         g_integrate = {};
         g_apply = {};
         g_frame = {};
@@ -217,6 +265,16 @@ namespace tau::renderer::volumetrics
         const scene_environment_t& env = scene->environment;
         g_frame.medium = true;
         g_frame.volumes = scene->fog_volumes;
+        // the medium kernels where some light the view sees lit reaches into it (the height fog: everywhere)
+        u32_t in_view = 0;
+        if (s.light_transmittance && !g_frame.volumes.empty())
+        {
+            in_view = light_media(*scene, view && view->extent.width > 0 ? view : nullptr, g_frame.light_media);
+        }
+        g_stats.lights_in_volumes = static_cast<u32_t>(
+            std::count_if(g_frame.light_media.begin(), g_frame.light_media.end(), [](u32_t m) { return m != 0; }));
+        g_frame.lights_in_medium = s.light_transmittance && (env.fog_density > 0.0f || in_view > 0);
+        g_stats.lights_in_medium = g_frame.lights_in_medium;
         gpu::FogData& d = g_frame.data;
         d.albedo = env.fog_albedo;
         d.density = env.fog_density;
@@ -226,7 +284,8 @@ namespace tau::renderer::volumetrics
         d.anisotropy = env.fog_anisotropy;
         d.volume_count = static_cast<u32_t>(g_frame.volumes.size());
         d.dir_light_volumetric = scene->dir_light.volumetric;
-        d.flags = (s.gi_rays ? TAU_FOG_RAYS : 0u) | (s.beyond ? TAU_FOG_BEYOND : 0u) | (s.smooth ? TAU_FOG_SMOOTH : 0u);
+        d.flags = (s.gi_rays ? TAU_FOG_RAYS : 0u) | (s.beyond ? TAU_FOG_BEYOND : 0u) |
+                  (s.smooth ? TAU_FOG_SMOOTH : 0u) | (s.light_transmittance ? TAU_FOG_LIGHT_T : 0u);
         g_stats.medium = true;
         g_stats.volumes = d.volume_count;
         if (!view || view->extent.width == 0 || view->extent.height == 0)
@@ -314,6 +373,7 @@ namespace tau::renderer::volumetrics
         d.blend = g_frame.hist_in.valid() ? g_frame.blend : 1.0f;
         d.flags = g_frame.flags;
         d.near_taps = std::clamp(settings::get().volumetrics.near_taps, 1u, 32u);
+        d.medium = g_frame.lights_in_medium && t.lights.count > 0;
 
         // the medium's light: the GI's probes and the sky, the lights and their shadows
         const auto lighting = [&](graph::pass_h pass)
@@ -341,6 +401,8 @@ namespace tau::renderer::volumetrics
         g_state.source = true;
     }
 
+    bool lights_in_medium() { return g_frame.lights_in_medium; }
+
     void fill_globals(const graph::graph_t& g, const frame::targets_t& t, gpu::GlobalData& globals)
     {
         if (!g_frame.medium) { return; }
@@ -351,6 +413,11 @@ namespace tau::renderer::volumetrics
             {
                 d.volumes = upload_frame_buffer(g_frame.volumes.data(), g_frame.volumes.size() * sizeof(gpu::FogVolume))
                                 .address;
+            }
+            if (!g_frame.light_media.empty())
+            {
+                d.light_media =
+                    upload_frame_buffer(g_frame.light_media.data(), g_frame.light_media.size() * sizeof(u32_t)).address;
             }
             if (t.fog.grid && t.fog.integrated.valid())
             {

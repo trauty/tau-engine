@@ -7,7 +7,7 @@
 //    towards the camera (the directional light through its cascades and the medium, the grid's lights through their
 //    faces, the GI), each with the Henyey-Greenstein phase, plus emission; blended into last frame's value at the same
 //    world point, so the jitter converges without TAA. cs_froxel_light_near: a light beside the cell taken at taps
-//    along its depth
+//    along its depth; the _medium kernels: the local lights through the medium (some light reaches into it)
 // 3. cs_froxel_integrate: front to back per column, energy-conserving (Hillaire 2015): texel k = (in-scattered
 //    radiance, transmittance) from the camera to slice boundary k + 1
 // radiances x the view's exposure
@@ -39,10 +39,11 @@ float3 dir_light_in_medium(FogData* f, FroxelParams p, float3 pos)
 }
 
 // the local lights' illuminance scattered in the medium at pos (raw) x the phase towards wo (wo 0: isotropic, 1 /
-// 4 pi left to the caller), each through its atlas face, x its volumetric multiplier; a light beside the cell's depth
-// seg_a -> seg_b (pos on it) taken over it at taps points (1: at pos alone)
-float3 local_in_medium<let NEAR : bool>(LightRefs r, float3 pos, float3 seg_a, float3 seg_b, uint taps, float3 wo,
-                                        float g)
+// 4 pi left to the caller), each through its atlas face and the medium, x its volumetric multiplier; a light beside
+// the cell's depth seg_a -> seg_b (pos on it) taken over it at taps points (1: at pos alone). MEDIUM = 0: no light
+// reaches into the medium, its transmittance compiled out
+float3 local_in_medium<let NEAR : bool, let MEDIUM : bool>(LightRefs r, float3 pos, float3 seg_a, float3 seg_b,
+                                                           uint taps, float3 wo, float g)
 {
     if (r.count == 0u) { return 0.0f; }
     Light* lights = (Light*)r.lights;
@@ -52,6 +53,8 @@ float3 local_in_medium<let NEAR : bool>(LightRefs r, float3 pos, float3 seg_a, f
     const uint cell = brute ? ~0u : light_grid_cell(r, pos);
     const uint count = brute ? r.count : world_grid_count(grid, cell);
     const bool phase = any(wo != 0.0f);
+    LightMedium lm = no_light_medium();
+    if (MEDIUM) { lm = light_medium(); }
     // a light beside the cell's depth: its cone and falloff taken at taps along it from pos (one jittered point misses
     // the peak by the light: its tip flickered and averaged ~30 % dark); the shadow at pos
     const float len = length(seg_b - seg_a);
@@ -84,14 +87,23 @@ float3 local_in_medium<let NEAR : bool>(LightRefs r, float3 pos, float3 seg_a, f
         if (all(li <= 0.0f)) { continue; }
         const float w = (phase ? hg_phase(dot(-l, wo), g) : 1.0f) * shapes[id].volumetric;
         if (w <= 0.0f) { continue; }
-        sum += li * (w * local_light_visibility_volume(light, pos));
+        const float vis = local_light_visibility_volume(light, pos);
+        if (vis <= 0.0f) { continue; }
+        // the medium between the light and pos dims it too
+        sum += li * (w * vis * (MEDIUM ? light_medium_transmittance(lm, pos, light.position, id) : 1.0f));
     }
     return sum;
 }
 
 [shader("compute")]
 [numthreads(TAU_FROXEL_GROUP, TAU_FROXEL_GROUP, 1)]
-void cs_froxel_gi(uint3 tid: SV_DispatchThreadID)
+void cs_froxel_gi(uint3 tid: SV_DispatchThreadID) { froxel_gi<false>(tid); }
+
+[shader("compute")]
+[numthreads(TAU_FROXEL_GROUP, TAU_FROXEL_GROUP, 1)]
+void cs_froxel_gi_medium(uint3 tid: SV_DispatchThreadID) { froxel_gi<true>(tid); }
+
+void froxel_gi<let MEDIUM : bool>(uint3 tid)
 {
     const FroxelParams p = getBufferAs<FroxelParams>(pc.object_buffer)[0];
     FogData* f = fog_data();
@@ -137,7 +149,7 @@ void cs_froxel_gi(uint3 tid: SV_DispatchThreadID)
         float3 E = dir_light_in_medium(f, p, pos);
         if ((p.flags & TAU_FROXEL_LOCAL) != 0u)
         {
-            E += local_in_medium<false>(p.lights, pos, pos, pos, 1u, float3(0.0f), 0.0f);
+            E += local_in_medium<false, MEDIUM>(p.lights, pos, pos, pos, 1u, float3(0.0f), 0.0f);
         }
         const float3 mean = max(float3(sh[0].x, sh[1].x, sh[2].x) * SH_Y0, 0.0f);
         J = (m.sigma_s * (E * globals.exposure / (4.0f * PI) + mean) + m.emission * globals.exposure) / m.sigma_t;
@@ -147,13 +159,21 @@ void cs_froxel_gi(uint3 tid: SV_DispatchThreadID)
 
 [shader("compute")]
 [numthreads(TAU_FROXEL_GROUP, TAU_FROXEL_GROUP, 1)]
-void cs_froxel_light(uint3 tid: SV_DispatchThreadID) { froxel_light<false>(tid); }
+void cs_froxel_light(uint3 tid: SV_DispatchThreadID) { froxel_light<false, false>(tid); }
 
 [shader("compute")]
 [numthreads(TAU_FROXEL_GROUP, TAU_FROXEL_GROUP, 1)]
-void cs_froxel_light_near(uint3 tid: SV_DispatchThreadID) { froxel_light<true>(tid); }
+void cs_froxel_light_near(uint3 tid: SV_DispatchThreadID) { froxel_light<true, false>(tid); }
 
-void froxel_light<let NEAR : bool>(uint3 tid)
+[shader("compute")]
+[numthreads(TAU_FROXEL_GROUP, TAU_FROXEL_GROUP, 1)]
+void cs_froxel_light_medium(uint3 tid: SV_DispatchThreadID) { froxel_light<false, true>(tid); }
+
+[shader("compute")]
+[numthreads(TAU_FROXEL_GROUP, TAU_FROXEL_GROUP, 1)]
+void cs_froxel_light_near_medium(uint3 tid: SV_DispatchThreadID) { froxel_light<true, true>(tid); }
+
+void froxel_light<let NEAR : bool, let MEDIUM : bool>(uint3 tid)
 {
     const FroxelParams p = getBufferAs<FroxelParams>(pc.object_buffer)[0];
     FogData* f = fog_data();
@@ -179,7 +199,7 @@ void froxel_light<let NEAR : bool>(uint3 tid)
         float3 Ls = dir_light_in_medium(f, p, pos) * hg_phase(dot(-globals.dir_light_direction.xyz, wo), m.g);
         if ((p.flags & TAU_FROXEL_LOCAL) != 0u)
         {
-            Ls += local_in_medium<NEAR>(p.lights, pos, seg_a, seg_b, p.near_taps, wo, m.g);
+            Ls += local_in_medium<NEAR, MEDIUM>(p.lights, pos, seg_a, seg_b, p.near_taps, wo, m.g);
         }
         Ls *= globals.exposure;
         if ((p.flags & TAU_FROXEL_GI) != 0u)

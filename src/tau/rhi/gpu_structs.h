@@ -674,7 +674,10 @@ namespace tau::gpu
         uint integrated; // sampled ids (3D): (in-scatter x exposure, transmittance) to each slice's far boundary
         uint source;     // the isotropic source function x the exposure it was written at (FROXEL_GI_DIV coarser)
         uint gi_sh[3];   // radiance SH x exposure per channel (L0, L1 xyz), FROXEL_GI_DIV coarser
-        uint _pad[3];
+        uint _pad;
+        // uint per light slot: the volumes its range reaches (bit i < 31: volume i, bit 31: the volumes from 31 on); 0
+        // without volumes
+        uint64_t light_media;
     };
 
     // froxels.slang; storage ids unless noted

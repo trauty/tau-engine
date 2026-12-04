@@ -607,9 +607,11 @@ namespace tau::runner
             const renderer::volumetrics::stats_t vs = renderer::volumetrics::stats();
             if (vs.medium)
             {
-                std::printf("fog: %u volumes, grid %ux%ux%u to %.1f m, history %u frames, %.1f MB\n", vs.volumes,
-                            vs.dims[0], vs.dims[1], vs.dims[2], vs.far, vs.history_frames,
-                            static_cast<f64>(vs.bytes) / (1024.0 * 1024.0));
+                std::printf("fog: %u volumes, grid %ux%ux%u to %.1f m, history %u frames, %.1f MB, %u lights reach "
+                            "a volume%s\n",
+                            vs.volumes, vs.dims[0], vs.dims[1], vs.dims[2], vs.far, vs.history_frames,
+                            static_cast<f64>(vs.bytes) / (1024.0 * 1024.0), vs.lights_in_volumes,
+                            vs.lights_in_medium ? " (the lights through the medium)" : "");
             }
 
             const renderer::transparency::stats_t ts = renderer::transparency::stats();

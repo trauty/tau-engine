@@ -178,7 +178,7 @@ float3 transparent_standard(TransparentLight c, MaterialSample m)
     const float3 alb = m.albedo * (1.0f - m.transmission);
     float3 radiance = eval_dir_light(c.pos, c.ng, m.normal, c.v, alb, m.roughness, m.metallic, no_drawn_lod());
     radiance +=
-        eval_local_lights<1>(c.lights, c.pos, c.ng, m.normal, c.v, alb, m.roughness, m.metallic, no_drawn_lod());
+        eval_local_lights<1, 1>(c.lights, c.pos, c.ng, m.normal, c.v, alb, m.roughness, m.metallic, no_drawn_lod());
     if ((globals.flags & TAU_GLOBAL_NO_SURFACE_GI) != 0u) { return radiance; }
     float3 gi, li;
     transparent_irradiance2(c.pos, c.v, m.normal, reflect(-c.v, m.normal), gi, li);

@@ -12,8 +12,8 @@ namespace tau::renderer { struct render_scene_t; }
 // by the aspect, slices exponential to the environment's fog distance) is lit by the directional light, the local
 // lights and the GI each frame at jittered points and blended over seconds, then integrated front to back and put over
 // the lit image in a target of its own (the lit image stays the next frame's screen reuse source). The directional
-// light reaching a surface or a ray hit dims through the medium, the GI's rays through it are attenuated and take its
-// light. Off frees the grid: no fog then
+// light and the local lights reaching a surface or a ray hit dim through the medium, the GI's rays through it are
+// attenuated and take its light. Off frees the grid: no fog then
 namespace tau::renderer::volumetrics
 {
     void init();
@@ -24,6 +24,10 @@ namespace tau::renderer::volumetrics
     void begin(graph::graph_t& g, frame::targets_t& t, const render_scene_t* scene, const frame::render_view_t* view);
     // after the GI's world passes and the reflection probes, before the screen GI: the grid into t.fog
     void build(graph::graph_t& g, frame::targets_t& t);
+    // this frame, after begin: the lights take the medium's transmittance and some light the main view can see lit
+    // (its range touches the frustum) reaches into the medium (a volume, or height fog): the lighting and the froxels
+    // run their medium kernels
+    bool lights_in_medium();
     // after compile: GlobalData.fog of every view
     void fill_globals(const graph::graph_t& g, const frame::targets_t& t, gpu::GlobalData& globals);
     // a pass reading the grid after build (froxel_fog, froxel_gi_sh, froxel_ray)
@@ -44,6 +48,9 @@ namespace tau::renderer::volumetrics
         bool grid = false;
         u32_t dims[3] = {};
         u32_t volumes = 0;
+        // light slots whose range reaches a volume; the medium kernels run (lights_in_medium)
+        u32_t lights_in_volumes = 0;
+        bool lights_in_medium = false;
         // frames the grid's history has run in a row
         u32_t history_frames = 0;
         // the grid's persistent bytes (history pair, source), 0: freed

@@ -430,10 +430,13 @@
 #define TAU_FOG_SOURCE_PREV 8u
 // the grid read with a cubic B-spline across the screen; off: one linear tap
 #define TAU_FOG_SMOOTH 16u
+// the local lights dim through the medium on their way to the lit point (fog_light_transmittance)
+#define TAU_FOG_LIGHT_T 32u
 // a ray to the sky
 #define TAU_FOG_FAR 1e5f
-// local volumes' optical depth: midpoints along the chord through the shape
+// local volumes' optical depth: midpoints along the chord through the shape; a local light's segment: fewer
 #define TAU_FOG_CHORD_STEPS 8u
+#define TAU_FOG_LIGHT_CHORD_STEPS 2u
 // FroxelParams.flags: what scatters (off: the fog only absorbs it)
 #define TAU_FROXEL_DIR_LIGHT 1u
 #define TAU_FROXEL_LOCAL 2u

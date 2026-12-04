@@ -1,8 +1,8 @@
 // volumetric fog (volumetrics.h): the medium (the environment's height fog and the fog volumes; coefficients per metre,
 // emission as radiance per metre, raw) and the froxel grid's lookups. froxels.slang lights and integrates the grid,
-// fog_apply.slang puts it over the lit image; the directional light reaching a surface dims through the medium
-// (fog_dir_light_transmittance) and the GI's rays through it are attenuated and take its light (froxel_ray); the path
-// tracer tracks it unbiased (fog_majorant, fog_scatterer, sample_hg, fog_transmittance)
+// fog_apply.slang puts it over the lit image; the light reaching a surface dims through the medium
+// (fog_dir_light_transmittance, fog_light_transmittance) and the GI's rays through it are attenuated and take its
+// light (froxel_ray); the path tracer tracks it unbiased (fog_majorant, fog_scatterer, sample_hg, fog_transmittance)
 module tau_fog;
 
 import tau_globals;
@@ -181,28 +181,31 @@ public float fog_height_optical_depth(FogData* f, float3 p, float3 d)
     return (below + f.density * exp(-f.falloff * (h - f.base_height)) / f.falloff) / d.y;
 }
 
-// one volume's optical depth along o + t d, t in [t0, t1]: the chord through its shape in its local frame, the density
-// at TAU_FOG_CHORD_STEPS midpoints (edge fade and noise count); deterministic
-public float fog_volume_optical_depth(FogVolume v, float3 o, float3 d, float t0, float t1)
+// the chord of o + t d, t in [t0, t1], through a volume's shape: [en, ex], the ray in its local frame (ol + dl t);
+// false where it misses
+bool fog_volume_chord(FogVolume v, float3 o, float3 d, float t0, float t1, out float3 ol, out float3 dl, out float en,
+                      out float ex)
 {
+    ol = 0.0f;
+    dl = 0.0f;
+    en = 0.0f;
+    ex = 0.0f;
     // world bounds first: most volumes miss
     const float3 inv = 1.0f / select(abs(d) < 1e-8f, float3(1e-8f), d);
     const float3 ta = (v.aabb_lo - o) * inv;
     const float3 tb = (v.aabb_hi - o) * inv;
     const float3 lo = min(ta, tb);
     const float3 hi = max(ta, tb);
-    if (max(max(lo.x, lo.y), max(lo.z, t0)) > min(min(hi.x, hi.y), min(hi.z, t1))) { return 0.0f; }
-    const float3 ol = fog_local(v, o);
-    const float3 dl = float3(dot(v.world_to_local[0].xyz, d), dot(v.world_to_local[1].xyz, d),
-                             dot(v.world_to_local[2].xyz, d));
-    float en, ex;
+    if (max(max(lo.x, lo.y), max(lo.z, t0)) > min(min(hi.x, hi.y), min(hi.z, t1))) { return false; }
+    ol = fog_local(v, o);
+    dl = float3(dot(v.world_to_local[0].xyz, d), dot(v.world_to_local[1].xyz, d), dot(v.world_to_local[2].xyz, d));
     if (v.shape == TAU_FOG_SHAPE_ELLIPSOID)
     {
         const float a = dot(dl, dl);
         const float b = dot(ol, dl);
         const float c = dot(ol, ol) - 1.0f;
         const float disc = b * b - a * c;
-        if (a < 1e-12f || disc <= 0.0f) { return 0.0f; }
+        if (a < 1e-12f || disc <= 0.0f) { return false; }
         en = (-b - sqrt(disc)) / a;
         ex = (-b + sqrt(disc)) / a;
     }
@@ -218,7 +221,16 @@ public float fog_volume_optical_depth(FogVolume v, float3 o, float3 d, float t0,
     }
     en = max(en, t0);
     ex = min(ex, t1);
-    if (ex <= en) { return 0.0f; }
+    return ex > en;
+}
+
+// one volume's optical depth along o + t d, t in [t0, t1]: the chord through its shape in its local frame, the density
+// at TAU_FOG_CHORD_STEPS midpoints (edge fade and noise count); deterministic
+public float fog_volume_optical_depth(FogVolume v, float3 o, float3 d, float t0, float t1)
+{
+    float3 ol, dl;
+    float en, ex;
+    if (!fog_volume_chord(v, o, d, t0, t1, ol, dl, en, ex)) { return 0.0f; }
     const float dt = (ex - en) / float(TAU_FOG_CHORD_STEPS);
     float tau = 0.0f;
     for (uint k = 0; k < TAU_FOG_CHORD_STEPS; ++k)
@@ -226,6 +238,27 @@ public float fog_volume_optical_depth(FogVolume v, float3 o, float3 d, float t0,
         tau += fog_volume_density(v, o + d * (en + (float(k) + 0.5f) * dt));
     }
     return tau * dt;
+}
+
+// a local light's segment o + t d, t in [0, t1], through one volume: its chord at TAU_FOG_LIGHT_CHORD_STEPS midpoints
+// in the volume's frame, the edge fade counted, the noise at its mean (a few points along metres of segment would only
+// add noise)
+float fog_volume_light_depth(FogVolume v, float3 o, float3 d, float t1)
+{
+    float3 ol, dl;
+    float en, ex;
+    if (!fog_volume_chord(v, o, d, 0.0f, t1, ol, dl, en, ex)) { return 0.0f; }
+    const float dt = (ex - en) / float(TAU_FOG_LIGHT_CHORD_STEPS);
+    float fade = 0.0f;
+    for (uint k = 0; k < TAU_FOG_LIGHT_CHORD_STEPS; ++k)
+    {
+        const float3 q = ol + dl * (en + (float(k) + 0.5f) * dt);
+        const float r = v.shape == TAU_FOG_SHAPE_ELLIPSOID ? length(q) : max(abs(q.x), max(abs(q.y), abs(q.z)));
+        fade += v.edge > 0.0f ? saturate((1.0f - r) / v.edge) : 1.0f;
+    }
+    // value noise averages 0.5
+    const float noise = v.noise_freq > 0.0f ? 1.0f - 0.5f * v.noise_amount : 1.0f;
+    return v.density * noise * fade * dt;
 }
 
 // the directional light reaching p through the medium (surfaces, the GI's hits, the froxels): the height fog
@@ -274,6 +307,67 @@ public float fog_optical_depth(FogData* f, float3 o, float3 d, float t)
     for (uint i = 0; i < f.volume_count; ++i) { tau += fog_volume_optical_depth(fog_volume(f, i), o, d, 0.0f, t); }
     return tau;
 }
+
+// the medium as the local lights' loops read it, taken once per point (light_medium_transmittance per light)
+public struct LightMedium
+{
+    public uint64_t masks; // FogData.light_media, 0: no volumes
+    public float height;   // the height fog's density
+    public bool on;        // some light may reach into the medium
+};
+
+// none: the lights reach everything undimmed
+public LightMedium no_light_medium()
+{
+    LightMedium m;
+    m.masks = 0u;
+    m.height = 0.0f;
+    m.on = false;
+    return m;
+}
+
+public LightMedium light_medium()
+{
+    LightMedium m = no_light_medium();
+    FogData* f = fog_data();
+    if (f == nullptr) { return m; }
+    if ((f.flags & TAU_FOG_LIGHT_T) == 0u) { return m; }
+    m.masks = f.light_media;
+    m.height = f.density;
+    m.on = m.masks != 0u || m.height > 0.0f;
+    return m;
+}
+
+// the local light in slot reaching p from its centre light_pos through the medium (surfaces, glass, the GI's and
+// reflections' hits, the froxels): the height fog analytically, the volumes its range reaches by their chords
+// (fog_volume_light_depth); geometry is the shadow's job. 1 without fog
+public float light_medium_transmittance(LightMedium m, float3 p, float3 light_pos, uint slot)
+{
+    if (!m.on) { return 1.0f; }
+    uint mask = m.masks != 0u ? ((uint*)m.masks)[slot] : 0u;
+    if (mask == 0u && m.height <= 0.0f) { return 1.0f; }
+    FogData* f = fog_data();
+    const float3 to = light_pos - p;
+    const float dist = length(to);
+    if (dist <= 1e-4f) { return 1.0f; }
+    const float3 d = to / dist;
+    float tau = m.height > 0.0f ? fog_height_segment_depth(f, p, d, dist) : 0.0f;
+    while (mask != 0u)
+    {
+        const uint i = firstbitlow(mask);
+        mask &= mask - 1u;
+        // bit 31: every volume from 31 on
+        for (uint k = i; k < (i < 31u ? i + 1u : f.volume_count); ++k)
+        {
+            tau += fog_volume_light_depth(fog_volume(f, k), p, d, dist);
+        }
+    }
+    return tau > 0.0f ? exp(-tau) : 1.0f;
+}
+
+// light_medium_transmittance for a single light
+public float fog_light_transmittance(float3 p, float3 light_pos, uint slot)
+{ return light_medium_transmittance(light_medium(), p, light_pos, slot); }
 
 // the transmittance along o + s d, s in [0, t], unbiased: the height fog analytically, the volumes by ratio tracking
 // (Russian roulette on the estimate below 0.05)
