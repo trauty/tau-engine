@@ -1,19 +1,33 @@
+import tau_fog;
 import tau_globals;
 import tau_trace;
 import tau_classes;
 import tau_decals;
 import tau_lighting;
+import tau_ltc;
 import tau_sampling;
 import tau_sky;
+import tau_world_grid;
 
 #include "tau/rhi/shader_shared.h"
 
 // the reference path tracer, ground truth for the raster passes: primary rays traced too, every class through its
 // surface() (decals applied, mip 0, normal maps), physical lights (each traced, every opaque surface blocks), the sky
 // on a miss and nowhere else, no clamp. Full mode: one sample of a mixture of GGX visible normals and the cosine lobe;
-// direct: full's first hit only; the others Lambert only. One sample per pixel and dispatch, summed until the cap
+// direct: full's first event only; the others Lambert only. The fog by delta tracking (a real collision scatters by
+// the phase and counts as a bounce), every shadow ray through it by ratio tracking. Thin glass stochastically: uncovered
+// or transmitted the ray goes straight on (free of the bounce limit), else the opaque response; shadow rays through it
+// by its transmittance (TAU_PT_GLASS_SHADOWS). One sample per pixel and dispatch, summed until the cap.
+//   cs_path_trace: scenes without fog or glass, cs_path_trace_media: with them, cs_path_trace_glass_shadows: shadow rays
+//   through the glass too (a kernel of its own: a glass layer's material in the light loop costs registers everywhere)
+// MEDIA: TAU_PT_KERNEL_* bits
 
 static const float PI = 3.14159265358979f;
+// straight-on events (glass passed) per path
+static const uint STRAIGHT_MAX = 32u;
+// the kernels' MEDIA bits
+static const int KERNEL_MEDIA = 1;
+static const int KERNEL_GLASS_SHADOWS = 2;
 
 // Russian roulette from the second bounce; false: the path ends
 bool roulette(uint bounce, inout float3 throughput, inout uint rng)
@@ -25,16 +39,155 @@ bool roulette(uint bounce, inout float3 throughput, inout uint rng)
     return true;
 }
 
-// the directional light seen along a direction in its disc from p (offset), times its illuminance; 0 below the
-// geometric surface
-float3 dir_light_seen(float3 p, float3 ng, float3 l)
+// past a thin surface on the ray's own line (straight on, no sideways step): the distance offset_ray_origin keeps from
+// the surface, taken along the ray (capped at grazing)
+float3 past_surface(float3 p, float3 ng, float3 d)
 {
-    if ((globals.dir_light_flags & TAU_DIR_LIGHT_VALID) == 0u || dot(ng, l) <= 0.0f) { return 0.0f; }
-    if (!trace_visible(offset_ray_origin(p, ng), l, 1e5f, TAU_RAY_MASK_OPAQUE)) { return 0.0f; }
-    return globals.dir_light_illuminance.rgb;
+    const float h = length(offset_ray_origin(p, ng) - p);
+    return p + d * (h / max(abs(dot(d, ng)), 0.1f));
 }
 
-float3 trace_path(PathTraceParams p, uint2 pixel, uint2 size)
+bool is_transparent(Instance inst)
+{
+    return (getBufferAs<MaterialRow>(globals.material_rows)[inst.material].flags & TAU_MATERIAL_DOMAIN_MASK) ==
+           TAU_MATERIAL_DOMAIN_TRANSPARENT;
+}
+
+// the luminance of a transparent surface's reflectance towards d (Schlick), what its transmission loses; 0 in the
+// diffuse modes
+float glass_fresnel(MaterialSample m, float3 d, bool diffuse_only)
+{
+    if (diffuse_only) { return 0.0f; }
+    const float nv = saturate(abs(dot(m.normal, d)));
+    const float3 f0 = lerp(float3(0.04f), m.albedo, m.metallic);
+    return luminance(f0 + (1.0f - f0) * pow(1.0f - nv, 5.0f));
+}
+
+// the glass between o and o + d tmax: each layer's (1 - alpha) + alpha t (1 - F) albedo
+float3 glass_transmittance(float3 o, float3 d, float tmax, bool diffuse_only)
+{
+    float3 T = 1.0f;
+    for (uint i = 0u; i < STRAIGHT_MAX && tmax > 0.0f; ++i)
+    {
+        TraceHit hit;
+        if (!trace_closest(o, d, tmax, TAU_RAY_MASK_TRANSPARENT, hit)) { break; }
+        const SurfaceInput s = hit_surface(hit, d, true);
+        const MaterialSample m = hit_material(hit.instance, s, FixedLod(0.0f));
+        const float alpha = saturate(m.alpha);
+        T *= (1.0f - alpha) + alpha * saturate(m.transmission) * (1.0f - glass_fresnel(m, d, diffuse_only)) * m.albedo;
+        if (all(T <= 0.0f)) { break; }
+        const float3 past = past_surface(s.position, s.geo_normal, d);
+        tmax -= dot(past - o, d);
+        o = past;
+    }
+    return T;
+}
+
+// what arrives at o from along d within tmax: 0 behind an opaque surface, else through the glass in between
+// (KERNEL_GLASS_SHADOWS) and the fog
+float3 pt_shadow<let MEDIA : int>(PathTraceParams p, FogData* fog, float3 o, float3 d, float tmax, bool diffuse_only,
+                                  inout uint rng)
+{
+    if (!trace_visible(o, d, tmax, TAU_RAY_MASK_OPAQUE)) { return 0.0f; }
+    float3 T = 1.0f;
+    if ((MEDIA & KERNEL_GLASS_SHADOWS) != 0) { T = glass_transmittance(o, d, tmax, diffuse_only); }
+    if (MEDIA != 0 && fog != nullptr && any(T > 0.0f)) { T *= fog_transmittance(fog, o, d, tmax, rng); }
+    return T;
+}
+
+// where a path scatters: a surface by its BRDF (roughness < 0: Lambert) or a medium point by the Henyey-Greenstein
+// phase g around the propagation direction -v
+struct Vertex
+{
+    float3 pos;
+    // a surface's: the geometric normal and the shading normal, facing the viewer
+    float3 ng;
+    float3 n;
+    float3 v;
+    float3 albedo;
+    float roughness;
+    float metallic;
+    float g;
+    bool medium;
+};
+
+// the vertex's scattering of light arriving along l (x cos at a surface)
+float3 scatter(Vertex x, float3 l)
+{
+    if (x.medium) { return hg_phase(dot(-x.v, l), x.g); }
+    return eval_any_brdf_cos(x.n, x.v, l, x.albedo, x.roughness, x.metallic);
+}
+
+// the light the vertex scatters towards v, each light traced once through the glass and the fog (one shadow call for
+// all): the directional light along sl (in its disc), every grid light (a point / spot light shaded towards its centre
+// and traced into the cone its sphere covers, an area light at a uniform point on its shape; one pair of draws for
+// all, decorrelated per light); a medium point's x the lights' volumetric multipliers
+float3 vertex_light<let MEDIA : int>(PathTraceParams p, FogData* fog, Vertex x, float3 sl, bool diffuse_only,
+                                     inout uint rng)
+{
+    const float2 xi = float2(rng_next(rng), rng_next(rng));
+    const bool medium = MEDIA != 0 && x.medium;
+    const LightRefs r = p.lights;
+    Light* lights = (Light*)r.lights;
+    LightShape* shapes = (LightShape*)r.shapes;
+    uint* grid = (uint*)r.grid;
+    const bool brute = (r.flags & TAU_LIGHT_REFS_BRUTE_FORCE) != 0u;
+    const bool locals = r.count != 0u && (!medium || (p.flags & TAU_PT_FOG_LOCAL) != 0u);
+    const uint cell = brute || !locals ? ~0u : light_grid_cell(r, x.pos);
+    const uint listed = !locals ? 0u : brute ? r.count : world_grid_count(grid, cell);
+    // the point / spot lights first, the area lights listed last
+    const uint count = brute ? listed : listed - min(world_grid_extra(grid, cell), listed);
+    const bool dir_light = (globals.dir_light_flags & TAU_DIR_LIGHT_VALID) != 0u &&
+                           (medium ? (p.flags & TAU_PT_FOG_DIR_LIGHT) != 0u : dot(x.ng, sl) > 0.0f);
+    const float3 origin = medium ? x.pos : offset_ray_origin(x.pos, x.ng);
+
+    float3 sum = 0.0f;
+    // 0: the directional light, then light j = k - 1 of the cell
+    for (uint k = 0u; k <= listed; ++k)
+    {
+        float3 l;
+        float dist;
+        float3 c;
+        if (k == 0u)
+        {
+            if (!dir_light) { continue; }
+            l = sl;
+            dist = 1e5f;
+            c = globals.dir_light_illuminance.rgb * scatter(x, l);
+            if (medium) { c *= fog.dir_light_volumetric; }
+        }
+        else
+        {
+            const uint j = k - 1u;
+            const uint id = brute ? j : world_grid_id(grid, cell, j);
+            Light light = lights[id];
+            const float2 u = frac(xi + float2(float(j) * 0.618034f, float(j) * 0.754878f));
+            if (!(brute ? light_is_area(light) : j >= count))
+            {
+                light.radius = min(light.radius, 0.9f * ((float*)r.clearance)[id]);
+                const float3 li = local_light_incident(light, x.pos, l, dist);
+                if (all(li <= 0.0f) || (!medium && dot(x.ng, l) <= 0.0f)) { continue; }
+                c = li * scatter(x, l);
+                if (all(c <= 0.0f)) { continue; }
+                if (light.radius > 0.0f) { sample_sphere_light(origin, light.position, light.radius, u, l, dist); }
+            }
+            else
+            {
+                if ((r.flags & TAU_LIGHT_REFS_AREA) == 0u) { continue; }
+                const float3 w = area_light_sample(light, shapes[id], x.pos, u, l, dist);
+                if (all(w <= 0.0f) || (!medium && dot(x.ng, l) <= 0.0f)) { continue; }
+                c = w * scatter(x, l);
+            }
+            dist = max(dist - 0.01f, 0.0f);
+            if (medium) { c *= shapes[id].volumetric; }
+        }
+        if (all(c <= 0.0f)) { continue; }
+        sum += c * pt_shadow<MEDIA>(p, fog, origin, l, dist, diffuse_only, rng);
+    }
+    return sum;
+}
+
+float3 trace_path<let MEDIA : int>(PathTraceParams p, uint2 pixel, uint2 size)
 {
     uint rng = rng_seed(pixel, p.sample + p.seed * 0x9E3779B9u);
     const float2 jitter = float2(rng_next(rng), rng_next(rng));
@@ -47,107 +200,179 @@ float3 trace_path(PathTraceParams p, uint2 pixel, uint2 size)
     const bool direct_only = p.mode == TAU_PT_MODE_DIRECT;
     const bool diffuse_only = p.mode != TAU_PT_MODE_FULL && !direct_only;
     const uint indirect = p.mode == TAU_PT_MODE_INDIRECT ? 1u : p.mode == TAU_PT_MODE_IRRADIANCE ? 2u : 0u;
+    // null: no medium
+    FogData* fog = nullptr;
+    if (MEDIA != 0) { fog = fog_data(); }
+    const uint mask = MEDIA != 0 ? TAU_RAY_MASK_OPAQUE | TAU_RAY_MASK_TRANSPARENT : TAU_RAY_MASK_OPAQUE;
     float3 radiance = 0.0f;
     float3 throughput = 1.0f;
-    for (uint bounce = 0u; bounce <= p.max_bounces; ++bounce)
+    uint bounce = 0u;
+    uint straight = 0u;
+    while (bounce <= p.max_bounces)
     {
         TraceHit hit;
-        if (!trace_closest(origin, dir, 1e5f, TAU_RAY_MASK_OPAQUE, hit))
-        {
-            // irradiance: sky pixels have none
-            if (bounce > 0u || indirect != 2u) { radiance += throughput * sky_radiance(dir, 0.0f); }
-            break;
-        }
-        const SurfaceInput s = hit_surface(hit, dir, true);
-        MaterialSample m = hit_material(hit.instance, s, FixedLod(0.0f));
-        if (p.decals.count != 0u)
-        {
-            const Instance inst = getBufferAs<Instance>(globals.instances)[hit.instance];
-            // light-backed decal emission: seen directly, lit into the scene by its area light
-            const uint gi = bounce > 0u && p.decal_gi != 0u ? TAU_DECAL_CONTEXT_GI : 0u;
-            apply_decals(p.decals, globals.camera_pos.xyz, s, float3(0.0f), float3(0.0f), decal_receive(inst) | gi,
-                         FixedLod(0.0f), m);
-        }
-        // indirect: no emission or light at the first hit
+        const bool found = trace_closest(origin, dir, 1e5f, mask, hit);
+        // indirect: no emission or light at the first event
         const bool primary_direct = bounce == 0u && indirect != 0u;
-        if (!primary_direct) { radiance += throughput * m.emission; }
-        if (bounce == p.max_bounces) { break; }
+        Vertex x = { float3(0.0f), float3(0.0f), float3(0.0f), float3(0.0f), float3(0.0f), 0.0f, 0.0f, 0.0f, false };
 
-        const float3 v = -dir;
-        const float3 ng = s.geo_normal;
-        // the shading normal bent towards the viewer where it faces away
-        float3 ns = m.normal;
-        if (dot(ns, v) < 1e-3f) { ns = normalize(ns + ng * (1e-3f - dot(ns, v))); }
-        const float3 sl =
-            sample_cone(globals.dir_light_direction.xyz, globals.dir_light_cos, float2(rng_next(rng), rng_next(rng)));
-
-        if (!diffuse_only)
+        if (MEDIA != 0 && fog != nullptr)
         {
-            const float rough = max(m.roughness, 0.03f);
-            const float a = rough * rough;
-            if (!primary_direct)
+            // delta tracking up to the surface (or the far end towards the sky): a real collision scatters
+            const float t_end = found ? hit.t : TAU_FOG_FAR;
+            float t = 0.0f;
+            bool ended = false;
+            for (uint i = 0u; i < 512u; ++i)
             {
-                const float3 dir_light = dir_light_seen(s.position, ng, sl);
-                if (any(dir_light > 0.0f))
+                const float mu = fog_majorant(fog, origin, dir, t, t_end);
+                if (mu <= 1e-7f) { break; }
+                t -= log(1.0f - rng_next(rng)) / mu;
+                if (t >= t_end) { break; }
+                const float3 at = origin + dir * t;
+                const FogMedium m = fog_medium(fog, at);
+                const float u = rng_next(rng) * mu;
+                // a null collision
+                if (u >= m.sigma_t) { continue; }
+                if (!primary_direct) { radiance += throughput * m.emission / m.sigma_t; }
+                if (bounce == p.max_bounces)
                 {
-                    radiance += throughput * eval_brdf_cos(ns, v, sl, m.albedo, rough, m.metallic) * dir_light;
+                    ended = true;
+                    break;
                 }
-                radiance += throughput * trace_local_lights(p.lights, s.position, ng, ns, v, m.albedo, rough,
-                                                            m.metallic, float2(rng_next(rng), rng_next(rng)));
+                float3 albedo;
+                fog_scatterer(fog, at, u, albedo, x.g);
+                throughput *= albedo;
+                x.pos = at;
+                x.v = -dir;
+                x.medium = true;
+                break;
             }
-            if (direct_only) { break; }
+            if (ended) { break; }
+        }
 
-            // the lobe by the expected weights: Fresnel at F0 against the diffuse albedo
-            const float3 f0 = lerp(float3(0.04f), m.albedo, m.metallic);
-            const float ws = luminance(f0) + 0.1f * (1.0f - rough);
-            const float wd = luminance(m.albedo * (1.0f - m.metallic));
-            const float p_s = clamp(ws / max(ws + wd, 1e-4f), 0.1f, 0.9f);
-            float3 tb, bb;
-            make_basis(ns, tb, bb);
-            float3 next;
-            if (rng_next(rng) < p_s)
+        if (!x.medium)
+        {
+            if (!found)
             {
-                const float3 v_l = float3(dot(v, tb), dot(v, bb), dot(v, ns));
-                const float3 h_l = sample_ggx_vndf(v_l, a, float2(rng_next(rng), rng_next(rng)));
-                next = reflect(-v, tb * h_l.x + bb * h_l.y + ns * h_l.z);
+                // irradiance: sky pixels have none
+                if (bounce > 0u || indirect != 2u) { radiance += throughput * sky_radiance(dir, 0.0f); }
+                break;
+            }
+            const SurfaceInput s = hit_surface(hit, dir, true);
+            MaterialSample m = hit_material(hit.instance, s, FixedLod(0.0f));
+            const Instance inst = getBufferAs<Instance>(globals.instances)[hit.instance];
+            if (MEDIA != 0 && is_transparent(inst))
+            {
+                // thin: uncovered, or transmitted x (1 - F) tinted by the albedo, the ray goes straight on; else the
+                // opaque response with the albedo x (1 - transmission), over its probability. No decals (as the raster)
+                bool through = rng_next(rng) >= m.alpha;
+                if (!through)
+                {
+                    const float tr = saturate(m.transmission);
+                    const float p_t = tr * (1.0f - glass_fresnel(m, dir, diffuse_only));
+                    if (rng_next(rng) < p_t)
+                    {
+                        throughput *= m.albedo;
+                        through = true;
+                    }
+                    else
+                    {
+                        throughput /= 1.0f - p_t;
+                        m.albedo *= 1.0f - tr;
+                    }
+                }
+                if (through)
+                {
+                    if (++straight > STRAIGHT_MAX) { break; }
+                    origin = past_surface(s.position, s.geo_normal, dir);
+                    continue;
+                }
+            }
+            else if (p.decals.count != 0u)
+            {
+                // light-backed decal emission: seen directly, lit into the scene by its area light
+                const uint gi = bounce > 0u && p.decal_gi != 0u ? TAU_DECAL_CONTEXT_GI : 0u;
+                apply_decals(p.decals, globals.camera_pos.xyz, s, float3(0.0f), float3(0.0f),
+                             decal_receive(inst) | gi, FixedLod(0.0f), m);
+            }
+            if (!primary_direct) { radiance += throughput * m.emission; }
+            if (bounce == p.max_bounces) { break; }
+
+            x.pos = s.position;
+            x.ng = s.geo_normal;
+            x.v = -dir;
+            // the shading normal bent towards the viewer where it faces away
+            x.n = m.normal;
+            if (dot(x.n, x.v) < 1e-3f) { x.n = normalize(x.n + x.ng * (1e-3f - dot(x.n, x.v))); }
+            if (diffuse_only)
+            {
+                // irradiance: a white first surface gives E / pi
+                x.albedo = bounce == 0u && indirect == 2u ? float3(1.0f) : m.albedo * (1.0f - m.metallic);
+                x.roughness = -1.0f;
+                x.metallic = 0.0f;
             }
             else
             {
-                next = sample_cosine(ns, float2(rng_next(rng), rng_next(rng)));
+                x.albedo = m.albedo;
+                x.roughness = max(m.roughness, 0.03f);
+                x.metallic = m.metallic;
             }
-            const float pdf = p_s * pdf_ggx_vndf(ns, v, next, a) + (1.0f - p_s) * max(dot(ns, next), 0.0f) / PI;
-            if (dot(next, ng) <= 0.0f || dot(next, ns) <= 0.0f || pdf <= 1e-6f) { break; }
-            throughput *= eval_brdf_cos(ns, v, next, m.albedo, rough, m.metallic) / pdf;
-            if (!roulette(bounce, throughput, rng)) { break; }
-            origin = offset_ray_origin(s.position, ng);
-            dir = next;
-            continue;
         }
 
-        // irradiance: a white first surface gives E / pi
-        const float3 albedo = bounce == 0u && indirect == 2u ? float3(1.0f) : m.albedo * (1.0f - m.metallic);
-        if (!primary_direct)
+        const float3 sl =
+            sample_cone(globals.dir_light_direction.xyz, globals.dir_light_cos, float2(rng_next(rng), rng_next(rng)));
+        if (!primary_direct) { radiance += throughput * vertex_light<MEDIA>(p, fog, x, sl, diffuse_only, rng); }
+        if (direct_only) { break; }
+
+        if (MEDIA != 0 && x.medium)
         {
-            const float nl = dot(ns, sl);
-            if (nl > 0.0f) { radiance += throughput * albedo / PI * nl * dir_light_seen(s.position, ng, sl); }
-            radiance += throughput * trace_local_lights(p.lights, s.position, ng, ns, v, albedo, -1.0f, 0.0f,
-                                                        float2(rng_next(rng), rng_next(rng)));
+            origin = x.pos;
+            dir = sample_hg(dir, x.g, float2(rng_next(rng), rng_next(rng)));
         }
-        const float3 next = sample_cosine(ns, float2(rng_next(rng), rng_next(rng)));
-        if (dot(next, ng) <= 0.0f) { break; }
-        // cos / pdf cancels Lambert's 1 / pi
-        throughput *= albedo;
+        else if (!diffuse_only)
+        {
+            // the lobe by the expected weights: Fresnel at F0 against the diffuse albedo
+            const float a = x.roughness * x.roughness;
+            const float3 f0 = lerp(float3(0.04f), x.albedo, x.metallic);
+            const float ws = luminance(f0) + 0.1f * (1.0f - x.roughness);
+            const float wd = luminance(x.albedo * (1.0f - x.metallic));
+            const float p_s = clamp(ws / max(ws + wd, 1e-4f), 0.1f, 0.9f);
+            float3 tb, bb;
+            make_basis(x.n, tb, bb);
+            float3 next;
+            if (rng_next(rng) < p_s)
+            {
+                const float3 v_l = float3(dot(x.v, tb), dot(x.v, bb), dot(x.v, x.n));
+                const float3 h_l = sample_ggx_vndf(v_l, a, float2(rng_next(rng), rng_next(rng)));
+                next = reflect(-x.v, tb * h_l.x + bb * h_l.y + x.n * h_l.z);
+            }
+            else
+            {
+                next = sample_cosine(x.n, float2(rng_next(rng), rng_next(rng)));
+            }
+            const float pdf = p_s * pdf_ggx_vndf(x.n, x.v, next, a) + (1.0f - p_s) * max(dot(x.n, next), 0.0f) / PI;
+            if (dot(next, x.ng) <= 0.0f || dot(next, x.n) <= 0.0f || pdf <= 1e-6f) { break; }
+            throughput *= eval_brdf_cos(x.n, x.v, next, x.albedo, x.roughness, x.metallic) / pdf;
+            origin = offset_ray_origin(x.pos, x.ng);
+            dir = next;
+        }
+        else
+        {
+            const float3 next = sample_cosine(x.n, float2(rng_next(rng), rng_next(rng)));
+            if (dot(next, x.ng) <= 0.0f) { break; }
+            // cos / pdf cancels Lambert's 1 / pi
+            throughput *= x.albedo;
+            origin = offset_ray_origin(x.pos, x.ng);
+            dir = next;
+        }
         if (!roulette(bounce, throughput, rng)) { break; }
-        origin = offset_ray_origin(s.position, ng);
-        dir = next;
+        ++bounce;
     }
     if (any(isnan(radiance)) || any(isinf(radiance))) { radiance = 0.0f; }
     return radiance;
 }
 
-[shader("compute")]
-[numthreads(8, 8, 1)]
-void cs_path_trace(uint3 tid: SV_DispatchThreadID)
+void path_trace_main<let MEDIA : int>(uint3 tid)
 {
     const PathTraceParams p = getBufferAs<PathTraceParams>(pc.object_buffer)[0];
     RWTexture2D<float4> accum = getStorageImage(p.accum);
@@ -158,8 +383,23 @@ void cs_path_trace(uint3 tid: SV_DispatchThreadID)
     float4 acc = p.reset != 0u ? float4(0.0f) : accum[tid.xy];
     if (p.trace != 0u)
     {
-        acc += float4(trace_path(p, tid.xy, size), 1.0f);
+        acc += float4(trace_path<MEDIA>(p, tid.xy, size), 1.0f);
         accum[tid.xy] = acc;
     }
     getStorageImage(p.out)[tid.xy] = float4(acc.a > 0.0f ? acc.rgb / acc.a * globals.exposure : 0.0f, 1.0f);
 }
+
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void cs_path_trace(uint3 tid: SV_DispatchThreadID)
+{ path_trace_main<0>(tid); }
+
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void cs_path_trace_media(uint3 tid: SV_DispatchThreadID)
+{ path_trace_main<KERNEL_MEDIA>(tid); }
+
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void cs_path_trace_glass_shadows(uint3 tid: SV_DispatchThreadID)
+{ path_trace_main<KERNEL_MEDIA | KERNEL_GLASS_SHADOWS>(tid); }

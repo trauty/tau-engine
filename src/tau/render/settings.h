@@ -229,12 +229,12 @@ namespace tau::renderer
         FULL,
         // Lambert only, metals black
         DIFFUSE,
-        // DIFFUSE without emission or light at the first hit: the light that bounced at least once
+        // DIFFUSE without emission or light at the first event: the light that scattered at least once
         INDIRECT,
         // INDIRECT on a white first hit, sky pixels black: E / pi there
         IRRADIANCE,
-        // FULL's first hit only (emission, directional light, lights; the sky behind it): the raster's direct terms at
-        // ambient 0
+        // FULL's first event only (a surface's emission, directional light and lights, or a fog collision's; the sky
+        // behind it): the raster's direct terms at ambient 0, its fog without the GI scatter
         DIRECT,
     };
 
@@ -248,6 +248,9 @@ namespace tau::renderer
         // another seed: an independent image (noise estimates)
         u32_t seed = 0;
         path_trace_mode_e mode = path_trace_mode_e::FULL;
+        // shadow rays through glass take its transmission (exact for thin glass); off: they pass it, as the raster's
+        // shadows do
+        bool glass_shadows = true;
     };
 
     struct geometry_settings_t

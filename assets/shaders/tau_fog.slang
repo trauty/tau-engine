@@ -1,7 +1,8 @@
 // volumetric fog (volumetrics.h): the medium (the environment's height fog and the fog volumes; coefficients per metre,
 // emission as radiance per metre, raw) and the froxel grid's lookups. froxels.slang lights and integrates the grid,
 // fog_apply.slang puts it over the lit image; the directional light reaching a surface dims through the medium
-// (fog_dir_light_transmittance) and the GI's rays through it are attenuated and take its light (froxel_ray)
+// (fog_dir_light_transmittance) and the GI's rays through it are attenuated and take its light (froxel_ray); the path
+// tracer tracks it unbiased (fog_majorant, fog_scatterer, sample_hg, fog_transmittance)
 module tau_fog;
 
 import tau_globals;
@@ -87,11 +88,86 @@ public FogMedium fog_medium(FogData* f, float3 p)
     return m;
 }
 
+// the volumes' extinction at p (fog_medium's without the height fog)
+float fog_volumes_extinction(FogData* f, float3 p)
+{
+    float s = 0.0f;
+    for (uint i = 0; i < f.volume_count; ++i)
+    {
+        const FogVolume v = fog_volume(f, i);
+        if (any(p < v.aabb_lo) || any(p > v.aabb_hi)) { continue; }
+        s += fog_volume_density(v, p);
+    }
+    return s;
+}
+
+// the medium scattering at p in a collision whose draw x the majorant is u (< sigma_t at p): each medium by its share
+// of the extinction, its albedo and anisotropy (a mixture's phase is its media's lobes, not one lobe of their mean g)
+public void fog_scatterer(FogData* f, float3 p, float u, out float3 albedo, out float g)
+{
+    float acc = fog_height_density(f, p.y);
+    albedo = f.albedo;
+    g = f.anisotropy;
+    if (u < acc) { return; }
+    for (uint i = 0; i < f.volume_count; ++i)
+    {
+        const FogVolume v = fog_volume(f, i);
+        if (any(p < v.aabb_lo) || any(p > v.aabb_hi)) { continue; }
+        const float s = fog_volume_density(v, p);
+        if (s <= 0.0f) { continue; }
+        // the last one where rounding leaves u past the sum
+        albedo = v.albedo;
+        g = v.anisotropy;
+        acc += s;
+        if (u < acc) { return; }
+    }
+}
+
+// an upper bound of the volumes' extinction along o + t d, t in [t0, t1]: each crossed volume's full density (the edge
+// fade and the noise only lower it)
+float fog_volumes_majorant(FogData* f, float3 o, float3 d, float t0, float t1)
+{
+    const float3 inv = 1.0f / select(abs(d) < 1e-8f, float3(1e-8f), d);
+    float mu = 0.0f;
+    for (uint i = 0; i < f.volume_count; ++i)
+    {
+        const FogVolume v = fog_volume(f, i);
+        const float3 ta = (v.aabb_lo - o) * inv;
+        const float3 tb = (v.aabb_hi - o) * inv;
+        const float3 lo = min(ta, tb);
+        const float3 hi = max(ta, tb);
+        if (max(max(lo.x, lo.y), max(lo.z, t0)) <= min(min(hi.x, hi.y), min(hi.z, t1))) { mu += v.density; }
+    }
+    return mu;
+}
+
+// an upper bound of the extinction along o + t d, t in [t0, t1] (delta tracking's majorant): the height fog at the
+// segment's lowest point and the crossed volumes; taken again at every tentative collision, it shrinks as a ray climbs
+public float fog_majorant(FogData* f, float3 o, float3 d, float t0, float t1)
+{ return fog_height_density(f, min(o.y + d.y * t0, o.y + d.y * t1)) + fog_volumes_majorant(f, o, d, t0, t1); }
+
 // Henyey-Greenstein: scattering from propagation direction wi into wo, cos_t = dot(wi, wo)
 public float hg_phase(float cos_t, float g)
 {
     const float d = 1.0f + g * g - 2.0f * g * cos_t;
     return (1.0f - g * g) / (4.0f * PI * d * sqrt(max(d, 1e-8f)));
+}
+
+// a propagation direction after scattering from wi, distributed by hg_phase (its pdf)
+public float3 sample_hg(float3 wi, float g, float2 u)
+{
+    float c;
+    if (abs(g) < 1e-3f) { c = 1.0f - 2.0f * u.x; }
+    else
+    {
+        const float s = (1.0f - g * g) / (1.0f - g + 2.0f * g * u.x);
+        c = (1.0f + g * g - s * s) / (2.0f * g);
+    }
+    const float sn = sqrt(max(1.0f - c * c, 0.0f));
+    const float ph = 2.0f * PI * u.y;
+    float3 t, b;
+    make_basis(wi, t, b);
+    return normalize(t * (sn * cos(ph)) + b * (sn * sin(ph)) + wi * c);
 }
 
 // the height fog's optical depth from p towards the sky along d, analytic; infinite for rays that do not climb
@@ -197,6 +273,28 @@ public float fog_optical_depth(FogData* f, float3 o, float3 d, float t)
     float tau = fog_height_segment_depth(f, o, d, t);
     for (uint i = 0; i < f.volume_count; ++i) { tau += fog_volume_optical_depth(fog_volume(f, i), o, d, 0.0f, t); }
     return tau;
+}
+
+// the transmittance along o + s d, s in [0, t], unbiased: the height fog analytically, the volumes by ratio tracking
+// (Russian roulette on the estimate below 0.05)
+public float fog_transmittance(FogData* f, float3 o, float3 d, float t, inout uint rng)
+{
+    float T = exp(-fog_height_segment_depth(f, o, d, t));
+    float s = 0.0f;
+    for (uint i = 0; i < 256u && T > 0.0f; ++i)
+    {
+        const float mu = fog_volumes_majorant(f, o, d, s, t);
+        if (mu <= 1e-7f) { break; }
+        s -= log(1.0f - rng_next(rng)) / mu;
+        if (s >= t) { break; }
+        T *= 1.0f - fog_volumes_extinction(f, o + d * s) / mu;
+        if (T < 0.05f)
+        {
+            if (rng_next(rng) > T / 0.05f) { return 0.0f; }
+            T = 0.05f;
+        }
+    }
+    return T;
 }
 
 // the grid: view depth of slice boundary s (0 .. dims.z), exponential from near to far

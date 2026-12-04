@@ -1,5 +1,6 @@
 #include "path_trace.h"
 
+#include "tau/hash.h"
 #include "tau/profiling.h"
 #include "tau/render/geometry.h"
 #include "tau/render/light_grid.h"
@@ -26,6 +27,9 @@ namespace tau::renderer::path_trace
         constexpr u32_t GROUP_SIZE = 8;
 
         pipelines::pipeline_h g_pipeline;
+        // scenes with fog or glass: the kernel that traces them; with shadow rays through the glass
+        pipelines::pipeline_h g_media;
+        pipelines::pipeline_h g_glass_shadows;
 
         // what the sum was traced from: any difference starts it over
         struct key_t
@@ -45,12 +49,15 @@ namespace tau::renderer::path_trace
             u64_t tables = 0;
             u64_t heap = 0;
             u64_t casters = 0;
+            // the medium as path_trace.slang reads it: the environment's fog, the volumes, the switches
+            u64_t medium = 0;
             u32_t loads = 0;
             VkPipeline pipeline = VK_NULL_HANDLE;
             lighting_settings_t lighting;
             u32_t bounces = 0;
             u32_t seed = 0;
             path_trace_mode_e mode = path_trace_mode_e::FULL;
+            u32_t flags = 0;
 
             bool operator==(const key_t&) const = default;
         };
@@ -77,6 +84,8 @@ namespace tau::renderer::path_trace
             u32_t bounces = 0;
             u32_t mode = 0;
             u32_t decal_gi = 0;
+            u32_t flags = 0;
+            pipelines::pipeline_h pipeline;
         };
 
         void record(const graph::record_ctx_t& rc, const void* data)
@@ -95,12 +104,49 @@ namespace tau::renderer::path_trace
                 .max_bounces = p.bounces,
                 .mode = p.mode,
                 .decal_gi = p.decal_gi,
+                .flags = p.flags,
             };
-            if (!pipelines::bind(rc.cmd, g_pipeline, frame::view_globals_offset(p.view_hash))) { return; }
+            if (!pipelines::bind(rc.cmd, p.pipeline, frame::view_globals_offset(p.view_hash))) { return; }
             pipelines::push(rc.cmd, {upload_frame_buffer(&params, sizeof(params)).address, 0, 0, 0});
             const VkExtent2D extent = graph::extent(g, p.out);
             vkCmdDispatch(rc.cmd, (extent.width + GROUP_SIZE - 1) / GROUP_SIZE,
                           (extent.height + GROUP_SIZE - 1) / GROUP_SIZE, 1);
+        }
+
+        u64_t fnv(u64_t h, const void* data, size_t size)
+        {
+            const u8_t* b = static_cast<const u8_t*>(data);
+            for (size_t i = 0; i < size; i++) { h = (h ^ b[i]) * 1099511628211ull; }
+            return h;
+        }
+
+        // what volumetrics.cpp hands the shaders as the medium (FogData without the grid); 0: none
+        u64_t medium_hash(const render_scene_t& scene)
+        {
+            const volumetric_settings_t& set = settings::get().volumetrics;
+            const scene_environment_t& e = scene.environment;
+            if (!set.enabled || (e.fog_density <= 0.0f && scene.fog_volumes.empty())) { return 0; }
+            const f32 env[] = {e.fog_density,    e.fog_falloff,    e.fog_base_height,         e.fog_albedo.x,
+                               e.fog_albedo.y,   e.fog_albedo.z,   e.fog_anisotropy,          e.fog_emission.x,
+                               e.fog_emission.y, e.fog_emission.z, scene.dir_light.volumetric};
+            u64_t h = fnv(hash_string64("medium"), env, sizeof(env));
+            return fnv(h, scene.fog_volumes.data(), scene.fog_volumes.size() * sizeof(gpu::FogVolume));
+        }
+
+        u32_t make_flags(const render_scene_t& scene)
+        {
+            const graphics_settings_t& set = settings::get();
+            u32_t flags = 0;
+            if (set.pt.glass_shadows && !scene.transparent.empty()) { flags |= TAU_PT_GLASS_SHADOWS; }
+            if (set.volumetrics.dir_light) { flags |= TAU_PT_FOG_DIR_LIGHT; }
+            if (set.volumetrics.local_lights) { flags |= TAU_PT_FOG_LOCAL; }
+            return flags;
+        }
+
+        pipelines::pipeline_h kernel(const render_scene_t& scene, u64_t medium, u32_t flags)
+        {
+            if ((flags & TAU_PT_GLASS_SHADOWS) != 0) { return g_glass_shadows; }
+            return medium != 0 || !scene.transparent.empty() ? g_media : g_pipeline;
         }
 
         key_t make_key(const render_scene_t& scene, u32_t view_hash, VkExtent2D extent)
@@ -126,7 +172,9 @@ namespace tau::renderer::path_trace
             k.heap = material_heap::version();
             k.casters = scene.casters_version;
             k.loads = scene.loads;
-            k.pipeline = pipelines::get(g_pipeline);
+            k.medium = medium_hash(scene);
+            k.flags = make_flags(scene);
+            k.pipeline = pipelines::get(kernel(scene, k.medium, k.flags));
             k.lighting = set.lighting;
             k.bounces = set.pt.bounces;
             k.seed = set.pt.seed;
@@ -135,11 +183,18 @@ namespace tau::renderer::path_trace
         }
     } // namespace
 
-    void init() { g_pipeline = pipelines::find(SHADER_PATH, "cs_path_trace"); }
+    void init()
+    {
+        g_pipeline = pipelines::find(SHADER_PATH, "cs_path_trace");
+        g_media = pipelines::find(SHADER_PATH, "cs_path_trace_media");
+        g_glass_shadows = pipelines::find(SHADER_PATH, "cs_path_trace_glass_shadows");
+    }
 
     void shutdown()
     {
         g_pipeline = {};
+        g_media = {};
+        g_glass_shadows = {};
         g_state = {};
     }
 
@@ -179,6 +234,8 @@ namespace tau::renderer::path_trace
             .bounces = set.bounces,
             .mode = static_cast<u32_t>(set.mode),
             .decal_gi = settings::get().lighting.decal_lights ? 1u : 0u,
+            .flags = key.flags,
+            .pipeline = kernel(*scene, key.medium, key.flags),
         };
         if (trace) { g_state.samples++; }
 

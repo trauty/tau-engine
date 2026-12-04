@@ -321,7 +321,8 @@ namespace tau::reflection
             .field<&path_trace_t::bounces>("Bounces")
             .field<&path_trace_t::max_samples>("Max Samples")
             .field<&path_trace_t::seed>("Seed")
-            .field<&path_trace_t::mode>("Mode");
+            .field<&path_trace_t::mode>("Mode")
+            .field<&path_trace_t::glass_shadows>("Glass Shadows");
 
         data_type<renderer::graphics_settings_t>(ctx, "Graphics Settings")
             .partial()

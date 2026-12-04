@@ -355,7 +355,7 @@ namespace tau::gpu
         uint mode; // TAU_PT_MODE_*
         // bounces leave light-backed decal emission out (their area lights carry it)
         uint decal_gi;
-        uint _pad;
+        uint flags; // TAU_PT_*
     };
 
     // a probe cascade (tau_probes.slang)
@@ -983,7 +983,7 @@ namespace tau::gpu
         float4 bounds_min; // every instance's world box
         float4 bounds_max;
         float4 direction; // towards the light
-        float tan_x;                // the half angles' tangents
+        float tan_x;      // the half angles' tangents
         float tan_y;
         float near_z; // reverse infinite projection: view depth = near_z / depth
         float max_dist;

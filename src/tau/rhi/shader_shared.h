@@ -202,10 +202,15 @@
 // path_trace.slang's estimators (pt.mode); DIFFUSE, INDIRECT and IRRADIANCE are Lambert only, metals black
 #define TAU_PT_MODE_FULL 0u
 #define TAU_PT_MODE_DIFFUSE 1u
-#define TAU_PT_MODE_INDIRECT 2u   // no emission or light at the first hit: the light that bounced at least once
+#define TAU_PT_MODE_INDIRECT 2u   // no emission or light at the first event: the light that scattered at least once
 #define TAU_PT_MODE_IRRADIANCE 3u // INDIRECT on a white first hit, sky pixels black: E / pi there
-#define TAU_PT_MODE_DIRECT                                                                                             \
-    4u // FULL's first hit only (emission, directional light, lights), the sky where the camera ray misses
+// FULL's first event only (a surface's emission, directional light and lights, or a fog collision's), the sky where the
+// camera ray misses
+#define TAU_PT_MODE_DIRECT 4u
+// PathTraceParams.flags
+#define TAU_PT_GLASS_SHADOWS 1u // shadow rays through the glass in between (their own kernel; the scene has glass)
+#define TAU_PT_FOG_DIR_LIGHT 2u // the directional light scatters in the fog
+#define TAU_PT_FOG_LOCAL 4u     // the local lights scatter in the fog
 
 // the GI's world side (gi.h): TAU_GI_CASCADES cascades of TAU_GI_PROBE_DIM^3 probes at cell centres, cascade c's
 // spacing the base x 2^c, camera-centred and snapped; a probe with integer world coordinate w lives in slot w mod DIM
