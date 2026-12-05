@@ -124,8 +124,33 @@ namespace tau::renderer
             f32 fade = 0.0f;
         };
         std::vector<refl_probe_t> refl_probes;
-        // the fog volumes this frame (fog_volume_t), as the shaders read them
+        // the analytic fog volumes this frame (fog_volume_t), as the shaders read them
         std::vector<gpu::FogVolume> fog_volumes;
+        // the dense fog volumes this frame (fog_volume_t, mode DENSE): volumetrics.h bakes them by key
+        struct dense_volume_t
+        {
+            // the entity's guid (else its id with the top bit)
+            u64_t key = 0;
+            // as the shaders read it, the texture ids left to volumetrics.h
+            gpu::FogDenseVolume gpu = {};
+            // [-1, 1]^3 to world: the box
+            mat4 box_to_world;
+            u32_t dims[3] = {};
+            // the bake's inputs
+            u32_t shape = 0;
+            f32 edge = 0.0f;
+            f32 frequency = 0.0f;
+            f32 amount = 0.0f;
+            f32 coverage = 0.0f;
+            f32 detail = 0.0f;
+            f32 height_gradient = 0.0f;
+            u32_t octaves = 1;
+            vec3 wind = {};
+            f32 evolution = 0.0f;
+            // what the bake reads but the time: the box, the voxels, the noise's fields
+            u64_t hash = 0;
+        };
+        std::vector<dense_volume_t> dense_volumes;
         tlas::tlas_t tlas;
         // change log cursors of the BLAS and material rows the TLAS rows were derived against
         u64_t tlas_blas_cursor = ~0ull;

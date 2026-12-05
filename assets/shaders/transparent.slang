@@ -146,7 +146,7 @@ struct TransparentLight : ILightContext
             if (s.visibility > 0.0f && any(s.illuminance > 0.0f))
             {
                 s.visibility = dir_light_visibility(pos, ng, no_drawn_lod());
-                if (s.visibility > 0.0f) { s.visibility *= fog_dir_light_transmittance(pos); }
+                if (s.visibility > 0.0f) { s.visibility *= fog_dir_light_transmittance_dense(pos); }
             }
             visitor.light(s);
         }
@@ -245,7 +245,13 @@ TransparentOut transparent_main<G : ITransparentShade>(TransparentVertex vtx, ui
     {
         const float d = mul(globals.view_proj, float4(vs.s.position, 1.0f)).w;
         const float2 uv = vtx.position.xy * globals.inv_render_size;
-        const float4 fog = fog_at(fog_data(), uv, d);
+        float4 fog = fog_at(fog_data(), uv, d);
+        // the march's share in front of d (the dense volumes)
+        if ((fog_data().flags & TAU_FOG_DENSE_MARCH) != 0u)
+        {
+            const float4 dense = fog_dense_front(fog_data(), uv, d);
+            fog = float4(fog.rgb + dense.rgb, fog.a * dense.a);
+        }
         color = color * fog.a + (fog.rgb + fog_pixel_lights_front(fog_data(), uv, d)) * (1.0f - trans);
     }
     TransparentOut o;

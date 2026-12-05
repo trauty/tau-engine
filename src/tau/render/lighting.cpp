@@ -34,11 +34,13 @@ namespace tau::renderer::lighting
     {
         constexpr const char* DIRECT_PATH = "engine://assets/shaders/direct_light.slang";
 
-        // by kernel(): area lights x the medium
-        constexpr const char* KERNELS[4] = {"", "_area", "_medium", "_area_medium"};
-        pipelines::pipeline_h g_direct[4];
+        // by kernel(): area lights (1) x the medium (2) x dense volumes in the scene (4)
+        constexpr u32_t KERNEL_COUNT = 8;
+        constexpr const char* KERNELS[KERNEL_COUNT] = {"",       "_area",       "_medium",       "_area_medium",
+                                                       "_dense", "_area_dense", "_medium_dense", "_area_medium_dense"};
+        pipelines::pipeline_h g_direct[KERNEL_COUNT];
         // a shaded class's pixels through its shade()
-        pipelines::class_pipelines_h g_shade[4];
+        pipelines::class_pipelines_h g_shade[KERNEL_COUNT];
 
         struct lut_t
         {
@@ -224,7 +226,7 @@ namespace tau::renderer::lighting
 
     void init()
     {
-        for (u32_t k = 0; k < 4; k++)
+        for (u32_t k = 0; k < KERNEL_COUNT; k++)
         {
             g_direct[k] = pipelines::find(DIRECT_PATH, (std::string("cs_direct_light") + KERNELS[k]).c_str());
             g_shade[k] = pipelines::find_classes(DIRECT_PATH, (std::string("cs_direct_shade") + KERNELS[k]).c_str());
@@ -234,7 +236,7 @@ namespace tau::renderer::lighting
 
     void shutdown()
     {
-        for (u32_t k = 0; k < 4; k++)
+        for (u32_t k = 0; k < KERNEL_COUNT; k++)
         {
             g_direct[k] = {};
             g_shade[k] = {};
@@ -254,7 +256,7 @@ namespace tau::renderer::lighting
         if (!t.gbuffer.albedo.valid() || !t.scene_color.valid()) { return false; }
         const bool area = (t.lights.flags & TAU_LIGHT_REFS_AREA) != 0u && t.lights.count > 0;
         const bool medium = t.lights.count > 0 && volumetrics::lights_in_medium();
-        const u32_t kernel = (area ? 1u : 0u) | (medium ? 2u : 0u);
+        const u32_t kernel = (area ? 1u : 0u) | (medium ? 2u : 0u) | (volumetrics::dense_media() ? 4u : 0u);
         const bool shade = t.vis_tiles.tiles.valid() && t.vis.valid() && shade_ready(t.vis_tiles.plain_list, kernel);
         direct_pass_t data = {
             .gbuffer = t.gbuffer,
@@ -277,6 +279,7 @@ namespace tau::renderer::lighting
             light_grid::use(g, pass, t.lights);
             dir_light_shadows::use(g, pass, t.dir_light);
             light_shadows::use(g, pass, t.local_shadows);
+            volumetrics::use_media(g, pass);
             sky::use(g, pass, t.sky);
             gi::use(g, pass, t);
             gi_screen::use_lit(g, pass, t);

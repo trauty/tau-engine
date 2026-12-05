@@ -15,7 +15,11 @@ namespace tau::renderer { struct render_scene_t; }
 // light and the local lights reaching a surface or a ray hit dim through the medium, the GI's rays through it are
 // attenuated and take its light. The lights set to scatter per pixel (volumetrics.per_pixel) leave the grid's light
 // pass: their in-scatter along each pixel's ray (fog_lights.slang, at 1 / per_pixel_scale resolution with its own
-// history) is added by fog apply and, in front of them, by the transparent surfaces. Off frees the grid: no fog then
+// history) is added by fog apply and, in front of them, by the transparent surfaces. The dense volumes
+// (fog_dense.slang) are baked into density textures (again while animated) with their lights' transmittance in grids
+// of their own, read by everything the medium reaches; the main view marches them per pixel (at 1 / dense_scale with
+// its own history) over the grid, which leaves them to it (volumetrics.dense_per_pixel off: the grid takes them).
+// Off frees the grid: no fog then
 namespace tau::renderer::volumetrics
 {
     void init();
@@ -30,12 +34,19 @@ namespace tau::renderer::volumetrics
     // (its range touches the frustum) reaches into the medium (a volume, or height fog): the lighting and the froxels
     // run their medium kernels
     bool lights_in_medium();
+    // this frame, after begin: the medium holds dense volumes (the lighting's dense kernels)
+    bool dense_media();
     // after compile: GlobalData.fog of every view
     void fill_globals(const graph::graph_t& g, const frame::targets_t& t, gpu::GlobalData& globals);
     // a pass reading the grid after build (froxel_fog, froxel_gi_sh, froxel_ray)
     void use(graph::graph_t& g, graph::pass_h pass, const frame::targets_t& t);
     // a pass reading the source before build (the GI's world passes)
     void use_source(graph::graph_t& g, graph::pass_h pass, const frame::targets_t& t);
+    // a pass reading the medium (the dense volumes' textures and grids): every reader of the fog's density or the
+    // lights' transmittance through it; use and use_source include it
+    void use_media(graph::graph_t& g, graph::pass_h pass);
+    // bumped whenever a dense volume's density or grids change (the path tracer starts over)
+    u64_t media_version();
 
     bool is_view(frame::debug_view_e view);
     bool is_raw_view(frame::debug_view_e view);
@@ -61,6 +72,13 @@ namespace tau::renderer::volumetrics
         // the grid's persistent bytes (history pair, source), 0: freed
         u64_t bytes = 0;
         f32 far = 0.0f;
+        // the dense volumes, those baked / their grids built this frame, their textures' bytes; the march's history
+        // pair's bytes (0: freed)
+        u32_t dense = 0;
+        u32_t dense_baked = 0;
+        u32_t dense_grids = 0;
+        u64_t dense_bytes = 0;
+        u64_t march_bytes = 0;
     };
     // this frame's, as recorded
     TAU_ENGINE_API stats_t stats();

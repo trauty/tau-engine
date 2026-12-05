@@ -613,6 +613,12 @@ namespace tau::runner
                             static_cast<f64>(vs.bytes) / (1024.0 * 1024.0), vs.lights_in_volumes,
                             vs.lights_in_medium ? " (the lights through the medium)" : "", vs.pixel_lights,
                             static_cast<f64>(vs.pixel_bytes) / (1024.0 * 1024.0));
+                if (vs.dense > 0)
+                {
+                    std::printf("dense fog: %u volumes, %.1f MB, last frame %u baked / %u grids, march %.1f MB\n",
+                                vs.dense, static_cast<f64>(vs.dense_bytes) / (1024.0 * 1024.0), vs.dense_baked,
+                                vs.dense_grids, static_cast<f64>(vs.march_bytes) / (1024.0 * 1024.0));
+                }
             }
 
             const renderer::transparency::stats_t ts = renderer::transparency::stats();

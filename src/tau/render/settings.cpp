@@ -318,7 +318,12 @@ namespace tau::reflection
             .field<&volumetrics_t::near_taps>("Near Light Taps")
             .field<&volumetrics_t::per_pixel>("Per-Pixel Lights")
             .field<&volumetrics_t::per_pixel_samples>("Per-Pixel Samples")
-            .field<&volumetrics_t::per_pixel_scale>("Per-Pixel Scale");
+            .field<&volumetrics_t::per_pixel_scale>("Per-Pixel Scale")
+            .field<&volumetrics_t::dense_per_pixel>("Dense Per Pixel")
+            .field<&volumetrics_t::dense_scale>("Dense Scale")
+            .field<&volumetrics_t::dense_steps>("Dense Steps")
+            .field<&volumetrics_t::dense_light_grids>("Dense Light Grids")
+            .field<&volumetrics_t::dense_animate>("Dense Animate");
 
         using path_trace_t = renderer::path_trace_settings_t;
         enumeration<renderer::path_trace_mode_e>(ctx, "Path Trace Mode");

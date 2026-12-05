@@ -950,9 +950,60 @@ namespace tau::renderer::scene
 
         // the [-1, 1]^3 of the box (the unit cube scaled by the transform) to world, inverted into rows; world bounds
         // of the box (an ellipsoid's are inside them)
+        u64_t fnv(u64_t h, const void* data, size_t size)
+        {
+            const u8_t* b = static_cast<const u8_t*>(data);
+            for (size_t i = 0; i < size; i++) { h = (h ^ b[i]) * 1099511628211ull; }
+            return h;
+        }
+
+        // the dense volume's box: its voxels (voxel_size per axis, at most TAU_FOG_DENSE_MAX_VOXELS), its bake inputs
+        void derive_dense(render_scene_t::dense_volume_t& out, const fog_volume_t& v, const gpu::FogVolume& a,
+                          const mat4& box)
+        {
+            const f32 voxel = std::max(v.voxel_size, 0.01f);
+            f32 largest = 0.0f;
+            for (int k = 0; k < 3; k++)
+            {
+                const f32 len = 2.0f * length(box[k].xyz());
+                out.dims[k] = std::clamp(static_cast<u32_t>(std::ceil(len / voxel)), 2u, TAU_FOG_DENSE_MAX_VOXELS);
+                largest = std::max(largest, len / static_cast<f32>(out.dims[k]));
+            }
+            gpu::FogDenseVolume& d = out.gpu;
+            std::copy_n(a.world_to_local, 3, d.world_to_local);
+            d.albedo = a.albedo;
+            d.density = a.density;
+            d.emission = a.emission;
+            d.anisotropy = a.anisotropy;
+            d.aabb_lo = a.aabb_lo;
+            d.aabb_hi = a.aabb_hi;
+            d.dims = {out.dims[0], out.dims[1], out.dims[2]};
+            d.voxel = largest;
+            out.box_to_world = box;
+            out.shape = a.shape;
+            out.edge = a.edge;
+            out.frequency = a.noise_freq;
+            out.amount = a.noise_amount;
+            out.coverage = std::clamp(v.coverage, 0.0f, 1.0f);
+            out.detail = std::clamp(v.detail, 0.0f, 1.0f);
+            out.height_gradient = std::clamp(v.height_gradient, 0.0f, 1.0f);
+            out.octaves = std::clamp(v.octaves, 1u, 6u);
+            out.wind = v.wind;
+            out.evolution = v.evolution;
+            // the density too: the light's grids hold its extinction
+            const f32 fields[] = {out.edge,   out.frequency,       out.amount, out.coverage,
+                                  out.detail, out.height_gradient, a.density};
+            u64_t h = fnv(1469598103934665603ull, &box, sizeof(box));
+            h = fnv(h, out.dims, sizeof(out.dims));
+            h = fnv(h, fields, sizeof(fields));
+            h = fnv(h, &out.octaves, sizeof(out.octaves));
+            out.hash = fnv(h, &out.shape, sizeof(out.shape));
+        }
+
         void sync_fog_volumes(render_scene_t& s, ecs::registry_t& reg)
         {
             s.fog_volumes.clear();
+            s.dense_volumes.clear();
             for (auto [e, v, t] : reg.view<fog_volume_t, transform_t>().each())
             {
                 if (v.density <= 0.0f) { continue; }
@@ -979,7 +1030,16 @@ namespace tau::renderer::scene
                 out.shape = v.shape == fog_shape_e::ELLIPSOID ? TAU_FOG_SHAPE_ELLIPSOID : TAU_FOG_SHAPE_BOX;
                 out.noise_freq = std::max(v.noise_frequency, 0.0f);
                 out.noise_amount = std::clamp(v.noise_amount, 0.0f, 1.0f);
-                s.fog_volumes.push_back(out);
+                if (v.mode != fog_mode_e::DENSE)
+                {
+                    s.fog_volumes.push_back(out);
+                    continue;
+                }
+                if (s.dense_volumes.size() >= TAU_FOG_DENSE_MAX) { continue; }
+                render_scene_t::dense_volume_t& d = s.dense_volumes.emplace_back();
+                const u64_t guid = guid_system::of(reg, e);
+                d.key = guid != 0 ? guid : (u64_t(static_cast<u32_t>(e)) | (1ull << 63));
+                derive_dense(d, v, out, box);
             }
         }
 

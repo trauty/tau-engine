@@ -3,7 +3,9 @@
 // at equiangular samples (Kulla & Fajardo 2012: dense where the ray passes the light; their count by the angle the
 // segment spans seen from the light, up to FogLightsParams.samples at a half turn), each with the medium, the
 // light's falloff and cone, the phase, its atlas visibility and the medium between it and the light, x the view's
-// transmittance from the froxels. Jittered every frame and blended into its own history at the in-scatter's depth.
+// transmittance from the froxels (and through the dense volumes the march takes, along the ray). The march scatters
+// every light in the dense volumes: their scattering here only without it. Jittered every frame and blended into its
+// own history at the in-scatter's depth.
 // Beside it the in-scatter's mean view depth and its spread along the ray (from the samples, weighted by their
 // luminance; blended in a history of their own): the transparent surfaces take the share in front of them
 // (tau_fog.slang fog_pixel_lights_front)
@@ -86,12 +88,28 @@ bool clip_cone(float3 co, float3 d, float3 axis, float c2, inout float lo, inout
     return a < b;
 }
 
-// [lo, hi] narrowed to the hull of the volumes in mask the ray crosses (camera-relative ray o = 0); false: none
-bool clip_volumes(FogData* f, uint mask, float3 d, inout float lo, inout float hi)
+// [lo, hi] narrowed to the hull of the volumes in mask and the dense volumes in dense the ray crosses (camera-relative
+// ray o = 0); false: none
+bool clip_volumes(FogData* f, uint mask, uint dense, float3 d, inout float lo, inout float hi)
 {
     float a = hi;
     float b = lo;
     const float3 inv = 1.0f / d;
+    while (dense != 0u)
+    {
+        const uint i = firstbitlow(dense);
+        dense &= dense - 1u;
+        FogDenseVolume* v = fog_dense(f, i);
+        const float3 t0 = (v.aabb_lo - globals.camera_pos.xyz) * inv;
+        const float3 t1 = (v.aabb_hi - globals.camera_pos.xyz) * inv;
+        const float e = max(max(max(min(t0.x, t1.x), min(t0.y, t1.y)), min(t0.z, t1.z)), lo);
+        const float x = min(min(min(max(t0.x, t1.x), max(t0.y, t1.y)), max(t0.z, t1.z)), hi);
+        if (e < x)
+        {
+            a = min(a, e);
+            b = max(b, x);
+        }
+    }
     while (mask != 0u)
     {
         const uint i = firstbitlow(mask);
@@ -120,7 +138,15 @@ bool clip_volumes(FogData* f, uint mask, float3 d, inout float lo, inout float h
 
 [shader("compute")]
 [numthreads(TAU_FOG_LIGHTS_GROUP, TAU_FOG_LIGHTS_GROUP, 1)]
-void cs_fog_lights(uint3 tid: SV_DispatchThreadID, uint3 gtid: SV_GroupThreadID)
+void cs_fog_lights(uint3 tid: SV_DispatchThreadID, uint3 gtid: SV_GroupThreadID) { fog_lights<false>(tid, gtid); }
+
+// the scene holds dense volumes: the lights through their grids, the samples through them where the march takes them
+// (else their medium scatters here)
+[shader("compute")]
+[numthreads(TAU_FOG_LIGHTS_GROUP, TAU_FOG_LIGHTS_GROUP, 1)]
+void cs_fog_lights_dense(uint3 tid: SV_DispatchThreadID, uint3 gtid: SV_GroupThreadID) { fog_lights<true>(tid, gtid); }
+
+void fog_lights<let DENSE : bool>(uint3 tid, uint3 gtid)
 {
     const FogLightsParams p = params();
     FogData* f = fog_data();
@@ -164,6 +190,7 @@ void cs_fog_lights(uint3 tid: SV_DispatchThreadID, uint3 gtid: SV_GroupThreadID)
     uint* list = (uint*)p.list;
     const LightMedium lm = light_medium();
     const float jitter = screen_noise(tid.xy, NOISE_FOG_LIGHTS).x;
+    const bool march = DENSE && (f.flags & TAU_FOG_DENSE_MARCH) != 0u;
     float3 S = 0.0f;
     // the samples' luminance and its first two moments in t
     float3 mom = 0.0f;
@@ -191,7 +218,9 @@ void cs_fog_lights(uint3 tid: SV_DispatchThreadID, uint3 gtid: SV_GroupThreadID)
         if (f.density <= 0.0f)
         {
             const uint mask = f.light_media != 0u ? ((uint*)f.light_media)[slot] : 0u;
-            if (!clip_volumes(f, mask, d, lo, hi)) { continue; }
+            const bool grid_dense = f.light_dense != 0u && (f.flags & TAU_FOG_DENSE_GRID) != 0u;
+            const uint dense = grid_dense ? ((uint*)f.light_dense)[slot] : 0u;
+            if (!clip_volumes(f, mask, dense, d, lo, hi)) { continue; }
         }
         // equiangular over [lo, hi]: t = tc + h tan(theta), theta uniform; 1 / pdf = span h / cos^2(theta)
         const float h = max(sqrt(max(h2, 0.0f)), TAU_FOG_LIGHTS_MIN_DIST);
@@ -204,13 +233,25 @@ void cs_fog_lights(uint3 tid: SV_DispatchThreadID, uint3 gtid: SV_GroupThreadID)
         const float vol = shapes[slot].volumetric * inv_n;
         const float u0 = frac(jitter + float(i) * 0.6180340f);
         float3 s = 0.0f;
+        // the dense volumes the march takes (the grid's transmittance leaves them out) between the camera and each
+        // sample, in order along the ray: a chord to the first, a midpoint per step after
+        float tau_d = 0.0f;
+        float t_prev = 0.0f;
         for (uint k = 0u; k < n; ++k)
         {
             const float th = th_a + span * (float(k) + u0) * inv_n;
             const float ct = cos(th);
             const float t = tc + h * tan(th);
             const float3 pos = globals.camera_pos.xyz + d * t;
-            const FogMedium m = fog_medium(f, pos);
+            if (march)
+            {
+                tau_d = k == 0u ? fog_dense_depth(f, globals.camera_pos.xyz, d, t, TAU_FOG_CHORD_STEPS)
+                                : tau_d + fog_dense_extinction(f, globals.camera_pos.xyz + d * (0.5f * (t_prev + t))) *
+                                              (t - t_prev);
+                t_prev = t;
+            }
+            // the dense volumes the march takes (every light's scattering in them) left out
+            const FogMedium m = DENSE ? fog_medium_grid(f, pos) : fog_medium_analytic(f, pos);
             if (all(m.sigma_s <= 0.0f)) { continue; }
             float3 l;
             float dist;
@@ -218,8 +259,11 @@ void cs_fog_lights(uint3 tid: SV_DispatchThreadID, uint3 gtid: SV_GroupThreadID)
             if (all(li <= 0.0f)) { continue; }
             const float vis = local_light_visibility_volume(light, pos);
             if (vis <= 0.0f) { continue; }
-            const float w = hg_phase(dot(l, d), m.g) * vis * light_medium_transmittance(lm, pos, light.position, slot) *
-                            froxel_transmittance(f, uv, t / scale) * (span * h / (ct * ct));
+            const float lt = DENSE ? light_medium_transmittance_dense(lm, pos, light, slot)
+                                   : light_medium_transmittance(lm, pos, light.position, slot);
+            float w = hg_phase(dot(l, d), m.g) * vis * lt * froxel_transmittance(f, uv, t / scale) *
+                      (span * h / (ct * ct));
+            if (march) { w *= exp(-tau_d); }
             const float3 c = m.sigma_s * li * (w * vol);
             S += c;
             const float y = luminance(c);

@@ -13,6 +13,7 @@
 #include "tau/render/settings.h"
 #include "tau/render/sky.h"
 #include "tau/render/visbuffer.h"
+#include "tau/render/volumetrics.h"
 #include "tau/rhi/frame_upload.h"
 #include "tau/rhi/pipelines.h"
 #include "tau/rhi/shader_shared.h"
@@ -312,6 +313,7 @@ namespace tau::renderer::reflections
         light_grid::use(g, pass, t.lights);
         dir_light_shadows::use(g, pass, t.dir_light);
         light_shadows::use(g, pass, t.local_shadows);
+        volumetrics::use_media(g, pass);
         if (t.decals.count > 0) { decals::use(g, pass, t.decals); }
 
         pass = graph::add_pass(g, "ReflectResolve", &record_resolve, d);

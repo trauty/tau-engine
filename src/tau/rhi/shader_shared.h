@@ -434,11 +434,33 @@
 #define TAU_FOG_LIGHT_T 32u
 // the per-pixel lights' in-scatter (fog_lights.slang) holds this frame's: fog apply and the transparent surfaces add it
 #define TAU_FOG_PIXEL_LIGHTS 64u
+// the froxels' light pass takes the dense volumes (no march this frame)
+#define TAU_FOG_DENSE_GRID 128u
+// the march (fog_dense.slang) holds this frame's: fog apply, the transparent surfaces and the per-pixel lights take it
+#define TAU_FOG_DENSE_MARCH 256u
 // a ray to the sky
 #define TAU_FOG_FAR 1e5f
+// dense volumes: at most this many (the lights' masks are 32 bits), voxels per axis at most, a brick's voxels per
+// axis, local light grids per volume at most
+#define TAU_FOG_DENSE_MAX 32u
+#define TAU_FOG_DENSE_MAX_VOXELS 128u
+#define TAU_FOG_DENSE_BRICK 8u
+#define TAU_FOG_DENSE_LIGHT_GRIDS 4u
+// the lights' grids: voxels per texel along each axis (a coarser grid smooths the billows' optical depth across rays,
+// which darkens what lies behind them) and texels per axis at most; a local light's, the directional light's
+#define TAU_FOG_DENSE_LIGHT_DIV 2u
+#define TAU_FOG_DENSE_LIGHT_TEXELS 64u
+#define TAU_FOG_DENSE_DIR_DIV 1u
+#define TAU_FOG_DENSE_DIR_TEXELS 128u
+// fog_dense.slang: the bake's and grids' group (4^3), the march's (8 x 8)
+#define TAU_FOG_DENSE_BAKE_GROUP 4u
+#define TAU_FOG_DENSE_GROUP 8u
 // local volumes' optical depth: midpoints along the chord through the shape; a local light's segment: fewer
 #define TAU_FOG_CHORD_STEPS 8u
 #define TAU_FOG_LIGHT_CHORD_STEPS 2u
+// a local light's segment through dense volumes ends this share of its radius before its centre: the emitting sphere's
+// visible cap, on average (the mean height of a hemisphere over its disk)
+#define TAU_FOG_LIGHT_CAP 0.6666667f
 // FroxelParams.flags: what scatters (off: the fog only absorbs it)
 #define TAU_FROXEL_DIR_LIGHT 1u
 #define TAU_FROXEL_LOCAL 2u

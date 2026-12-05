@@ -2,7 +2,9 @@
 // emission as radiance per metre, raw) and the froxel grid's lookups. froxels.slang lights and integrates the grid,
 // fog_apply.slang puts it over the lit image; the light reaching a surface dims through the medium
 // (fog_dir_light_transmittance, fog_light_transmittance) and the GI's rays through it are attenuated and take its
-// light (froxel_ray); the path tracer tracks it unbiased (fog_majorant, fog_scatterer, sample_hg, fog_transmittance)
+// light (froxel_ray); the path tracer tracks it unbiased (fog_majorant, fog_scatterer, sample_hg, fog_transmittance).
+// Dense volumes (fog_dense.slang) read their density from a texture and their lights' transmittance from grids of
+// their own (one fetch where a segment enters the box); the march's result (fog_dense_at, fog_dense_front)
 module tau_fog;
 
 import tau_globals;
@@ -19,6 +21,9 @@ public FogData* fog_data() { return (FogData*)globals.fog; }
 
 public FogVolume fog_volume(FogData* f, uint i) { return ((FogVolume*)f.volumes)[i]; }
 
+// a pointer: each lookup loads only the fields it reads
+public FogDenseVolume* fog_dense(FogData* f, uint i) { return ((FogDenseVolume*)f.dense) + i; }
+
 public struct FogMedium
 {
     public float sigma_t;    // extinction
@@ -32,6 +37,130 @@ public float3 fog_local(FogVolume v, float3 p)
     return float3(dot(v.world_to_local[0].xyz, p) + v.world_to_local[0].w,
                   dot(v.world_to_local[1].xyz, p) + v.world_to_local[1].w,
                   dot(v.world_to_local[2].xyz, p) + v.world_to_local[2].w);
+}
+
+public float3 fog_dense_local(FogDenseVolume* v, float3 p)
+{
+    return float3(dot(v.world_to_local[0].xyz, p) + v.world_to_local[0].w,
+                  dot(v.world_to_local[1].xyz, p) + v.world_to_local[1].w,
+                  dot(v.world_to_local[2].xyz, p) + v.world_to_local[2].w);
+}
+
+float3 dense_local_dir(FogDenseVolume* v, float3 d)
+{ return float3(dot(v.world_to_local[0].xyz, d), dot(v.world_to_local[1].xyz, d), dot(v.world_to_local[2].xyz, d)); }
+
+// a dense volume's texture (density, a transmittance grid) at local q in [-1, 1]^3
+public float fog_dense_tex(uint tex, float3 q)
+{ return getTexture3D(tex).SampleLevel(getSampler(SAMPLER_LINEAR_CLAMP), q * 0.5f + 0.5f, 0.0f).r; }
+
+// a dense volume's extinction at p (0 outside)
+public float fog_dense_density(FogDenseVolume* v, float3 p)
+{
+    if (any(p < v.aabb_lo) || any(p > v.aabb_hi)) { return 0.0f; }
+    const float3 q = fog_dense_local(v, p);
+    if (any(abs(q) >= 1.0f)) { return 0.0f; }
+    return v.density * fog_dense_tex(v.density_tex, q);
+}
+
+// o + t d, t in [t0, t1], through a dense volume's box: [en, ex], the ray in its local frame (ol + dl t); false where
+// it misses
+public bool fog_dense_chord(FogDenseVolume* v, float3 o, float3 d, float t0, float t1, out float3 ol, out float3 dl,
+                            out float en, out float ex)
+{
+    ol = 0.0f;
+    dl = 0.0f;
+    en = 0.0f;
+    ex = 0.0f;
+    const float3 inv = 1.0f / select(abs(d) < 1e-8f, float3(1e-8f), d);
+    const float3 ta = (v.aabb_lo - o) * inv;
+    const float3 tb = (v.aabb_hi - o) * inv;
+    const float3 lo = min(ta, tb);
+    const float3 hi = max(ta, tb);
+    if (max(max(lo.x, lo.y), max(lo.z, t0)) > min(min(hi.x, hi.y), min(hi.z, t1))) { return false; }
+    ol = fog_dense_local(v, o);
+    dl = dense_local_dir(v, d);
+    const float3 il = 1.0f / select(abs(dl) < 1e-12f, float3(1e-12f), dl);
+    const float3 la = (-1.0f - ol) * il;
+    const float3 lb = (1.0f - ol) * il;
+    const float3 l0 = min(la, lb);
+    const float3 l1 = max(la, lb);
+    en = max(max(l0.x, max(l0.y, l0.z)), t0);
+    ex = min(min(l1.x, min(l1.y, l1.z)), t1);
+    return ex > en;
+}
+
+// a dense volume's optical depth along o + t d, t in [t0, t1]: its density at n midpoints of the chord
+float fog_dense_optical_depth(FogDenseVolume* v, float3 o, float3 d, float t0, float t1, uint n)
+{
+    float3 ol, dl;
+    float en, ex;
+    if (!fog_dense_chord(v, o, d, t0, t1, ol, dl, en, ex)) { return 0.0f; }
+    const float dt = (ex - en) / float(n);
+    float share = 0.0f;
+    for (uint k = 0; k < n; ++k)
+    {
+        share += fog_dense_tex(v.density_tex, clamp(ol + dl * (en + (float(k) + 0.5f) * dt), -1.0f, 1.0f));
+    }
+    return v.density * share * dt;
+}
+
+// the dense volumes' extinction at p
+public float fog_dense_extinction(FogData* f, float3 p)
+{
+    float s = 0.0f;
+    for (uint i = 0; i < f.dense_count; ++i) { s += fog_dense_density(fog_dense(f, i), p); }
+    return s;
+}
+
+// the dense volumes' optical depth along o + s d, s in [0, t]: each by its density at n midpoints of its chord
+public float fog_dense_depth(FogData* f, float3 o, float3 d, float t, uint n)
+{
+    float tau = 0.0f;
+    for (uint i = 0; i < f.dense_count; ++i) { tau += fog_dense_optical_depth(fog_dense(f, i), o, d, 0.0f, t, n); }
+    return tau;
+}
+
+// a light's grid's texels per axis: the voxels / div, at least 8 (the voxels where fewer), at most most
+// (volumetrics.cpp's alike)
+public uint3 fog_dense_grid_dims(FogDenseVolume* v, uint div, uint most)
+{ return clamp((v.dims + div - 1u) / div, min(v.dims, 8u), most); }
+
+// a transmittance grid at local q: its texels lie on a lattice from face to face (texel i at i / (n - 1)), so a point
+// on the box's surface reads its own value
+public float fog_dense_grid_at(uint tex, uint3 n, float3 q)
+{
+    const float3 f = float3(n - 1u) / float3(n);
+    return getTexture3D(tex).SampleLevel(getSampler(SAMPLER_LINEAR_CLAMP), (q * 0.5f + 0.5f) * f + 0.5f / float3(n),
+                                         0.0f).r;
+}
+
+// a local light's grid (mean extinction towards the light) at local q over a chord of length len: the 8 texels around q
+// each give exp(-mean x len), blended trilinearly (blending the means first darkens where the billows vary between
+// texels: the exponential of a mean lies below the mean of the exponentials)
+float fog_dense_grid_light(uint tex, uint3 n, float3 q, float len)
+{
+    Texture3D t = getTexture3D(tex);
+    const float3 c = (q * 0.5f + 0.5f) * float3(n - 1u);
+    const int3 i0 = clamp(int3(floor(c)), int3(0), int3(n) - 2);
+    const float3 f = saturate(c - float3(i0));
+    float T = 0.0f;
+    for (uint k = 0; k < 8u; ++k)
+    {
+        const int3 o = int3(int(k & 1u), int((k >> 1u) & 1u), int(k >> 2u));
+        const float3 w3 = select(o != 0, f, 1.0f - f);
+        T += w3.x * w3.y * w3.z * exp(-t.Load(int4(i0 + o, 0)).r * len);
+    }
+    return T;
+}
+
+// a transmittance grid of a dense volume (each texel's towards its light through the volume) where o + t d, t in
+// [0, t1], enters its box (o itself inside it); 1 where the segment misses it
+float fog_dense_grid(FogDenseVolume* v, uint tex, uint3 n, float3 o, float3 d, float t1)
+{
+    float3 ol, dl;
+    float en, ex;
+    if (!fog_dense_chord(v, o, d, 0.0f, t1, ol, dl, en, ex)) { return 1.0f; }
+    return fog_dense_grid_at(tex, n, clamp(ol + dl * en, -1.0f, 1.0f));
 }
 
 // value noise in [0, 1]: trilinear over a hashed lattice, smoothstep weights
@@ -65,7 +194,31 @@ public float fog_volume_density(FogVolume v, float3 p)
 public float fog_height_density(FogData* f, float h)
 { return f.density * exp(-f.falloff * max(h - f.base_height, 0.0f)); }
 
-public FogMedium fog_medium(FogData* f, float3 p)
+// the dense volumes' media at p added to m (gs: the extinction-weighted g's sum)
+void add_dense(FogData* f, float3 p, inout FogMedium m, inout float gs)
+{
+    for (uint i = 0; i < f.dense_count; ++i)
+    {
+        FogDenseVolume* v = fog_dense(f, i);
+        const float s = fog_dense_density(v, p);
+        if (s <= 0.0f) { continue; }
+        m.sigma_t += s;
+        m.sigma_s += s * v.albedo;
+        m.emission += v.emission * (s / v.density);
+        gs += s * v.anisotropy;
+    }
+}
+
+// the medium at p, the dense volumes too (the froxels' light pass: fog_medium_grid)
+public FogMedium fog_medium(FogData* f, float3 p) { return medium_at(f, p, true); }
+
+// the medium at p without the dense volumes (the kernels for scenes without them)
+public FogMedium fog_medium_analytic(FogData* f, float3 p) { return medium_at(f, p, false); }
+
+// the medium the froxels light for the camera: the dense volumes only while no march takes them
+public FogMedium fog_medium_grid(FogData* f, float3 p) { return medium_at(f, p, (f.flags & TAU_FOG_DENSE_GRID) != 0u); }
+
+FogMedium medium_at(FogData* f, float3 p, bool dense)
 {
     FogMedium m;
     const float sg = fog_height_density(f, p.y);
@@ -84,6 +237,7 @@ public FogMedium fog_medium(FogData* f, float3 p)
         m.emission += v.emission * (v.density > 0.0f ? s / v.density : 0.0f);
         gs += s * v.anisotropy;
     }
+    if (dense) { add_dense(f, p, m, gs); }
     m.g = m.sigma_t > 0.0f ? gs / m.sigma_t : 0.0f;
     return m;
 }
@@ -98,6 +252,7 @@ float fog_volumes_extinction(FogData* f, float3 p)
         if (any(p < v.aabb_lo) || any(p > v.aabb_hi)) { continue; }
         s += fog_volume_density(v, p);
     }
+    for (uint i = 0; i < f.dense_count; ++i) { s += fog_dense_density(fog_dense(f, i), p); }
     return s;
 }
 
@@ -121,6 +276,16 @@ public void fog_scatterer(FogData* f, float3 p, float u, out float3 albedo, out 
         acc += s;
         if (u < acc) { return; }
     }
+    for (uint i = 0; i < f.dense_count; ++i)
+    {
+        FogDenseVolume* v = fog_dense(f, i);
+        const float s = fog_dense_density(v, p);
+        if (s <= 0.0f) { continue; }
+        albedo = v.albedo;
+        g = v.anisotropy;
+        acc += s;
+        if (u < acc) { return; }
+    }
 }
 
 // an upper bound of the volumes' extinction along o + t d, t in [t0, t1]: each crossed volume's full density (the edge
@@ -132,6 +297,15 @@ float fog_volumes_majorant(FogData* f, float3 o, float3 d, float t0, float t1)
     for (uint i = 0; i < f.volume_count; ++i)
     {
         const FogVolume v = fog_volume(f, i);
+        const float3 ta = (v.aabb_lo - o) * inv;
+        const float3 tb = (v.aabb_hi - o) * inv;
+        const float3 lo = min(ta, tb);
+        const float3 hi = max(ta, tb);
+        if (max(max(lo.x, lo.y), max(lo.z, t0)) <= min(min(hi.x, hi.y), min(hi.z, t1))) { mu += v.density; }
+    }
+    for (uint i = 0; i < f.dense_count; ++i)
+    {
+        FogDenseVolume* v = fog_dense(f, i);
         const float3 ta = (v.aabb_lo - o) * inv;
         const float3 tb = (v.aabb_hi - o) * inv;
         const float3 lo = min(ta, tb);
@@ -276,6 +450,30 @@ public float fog_dir_light_transmittance(float3 p)
     return tau > 0.0f ? exp(-tau) : 1.0f;
 }
 
+// fog_dir_light_transmittance and the dense volumes by their grids (a chord until one is built): everything the
+// directional light reaches in a scene holding dense volumes (DirectLight's DENSE kernels, the hits, glass, the
+// froxels, the march)
+public float fog_dir_light_transmittance_dense(float3 p)
+{
+    const float T = fog_dir_light_transmittance(p);
+    FogData* f = fog_data();
+    if (f == nullptr) { return T; }
+    if (f.dense_count == 0u) { return T; }
+    const float3 l = globals.dir_light_direction.xyz;
+    float Td = 1.0f;
+    for (uint i = 0; i < f.dense_count; ++i)
+    {
+        FogDenseVolume* v = fog_dense(f, i);
+        if (v.dir_light_t != 0u)
+        {
+            const uint3 n = fog_dense_grid_dims(v, TAU_FOG_DENSE_DIR_DIV, TAU_FOG_DENSE_DIR_TEXELS);
+            Td *= fog_dense_grid(v, v.dir_light_t, n, p, l, TAU_FOG_FAR);
+        }
+        else { Td *= exp(-fog_dense_optical_depth(v, p, l, 0.0f, TAU_FOG_FAR, TAU_FOG_CHORD_STEPS)); }
+    }
+    return T * Td;
+}
+
 // the segment lies at or above the base throughout
 float height_segment(FogData* f, float y0, float dy, float t)
 {
@@ -305,6 +503,10 @@ public float fog_optical_depth(FogData* f, float3 o, float3 d, float t)
 {
     float tau = fog_height_segment_depth(f, o, d, t);
     for (uint i = 0; i < f.volume_count; ++i) { tau += fog_volume_optical_depth(fog_volume(f, i), o, d, 0.0f, t); }
+    for (uint i = 0; i < f.dense_count; ++i)
+    {
+        tau += fog_dense_optical_depth(fog_dense(f, i), o, d, 0.0f, t, TAU_FOG_CHORD_STEPS);
+    }
     return tau;
 }
 
@@ -365,9 +567,61 @@ public float light_medium_transmittance(LightMedium m, float3 p, float3 light_po
     return tau > 0.0f ? exp(-tau) : 1.0f;
 }
 
-// light_medium_transmittance for a single light
-public float fog_light_transmittance(float3 p, float3 light_pos, uint slot)
-{ return light_medium_transmittance(light_medium(), p, light_pos, slot); }
+// a local light's segment p -> light (unit d, length dist: up to its emitting sphere) through the dense volumes in mask: each by the light's grid
+// where the volume has one (the mean extinction where the segment enters the box over its chord: fog_dense_grid_light),
+// else its density at
+// TAU_FOG_LIGHT_CHORD_STEPS midpoints. Returns the transmittance
+float dense_light_transmittance(FogData* f, uint mask, float3 p, float3 d, float dist, uint slot)
+{
+    float T = 1.0f;
+    while (mask != 0u)
+    {
+        const uint i = firstbitlow(mask);
+        mask &= mask - 1u;
+        FogDenseVolume* v = fog_dense(f, i);
+        uint grid = 0u;
+        for (uint k = 0; k < TAU_FOG_DENSE_LIGHT_GRIDS; ++k)
+        {
+            if (v.light_slots[k] == slot) { grid = v.light_t[k]; }
+        }
+        if (grid != 0u)
+        {
+            float3 ol, dl;
+            float en, ex;
+            if (fog_dense_chord(v, p, d, 0.0f, dist, ol, dl, en, ex))
+            {
+                const uint3 n = fog_dense_grid_dims(v, TAU_FOG_DENSE_LIGHT_DIV, TAU_FOG_DENSE_LIGHT_TEXELS);
+                T *= fog_dense_grid_light(grid, n, clamp(ol + dl * en, -1.0f, 1.0f), ex - en);
+            }
+        }
+        else { T *= exp(-fog_dense_optical_depth(v, p, d, 0.0f, dist, TAU_FOG_LIGHT_CHORD_STEPS)); }
+    }
+    return T;
+}
+
+// light_medium_transmittance and the dense volumes the light's range reaches (by their grids) up to its emitting
+// sphere's visible cap, on average 2/3 of the radius in front of its centre (the medium inside the emitter does not dim
+// it; dense media make the radius count): the medium kernels with dense volumes (MEDIUM 2), the hits, glass, the
+// per-pixel lights and the march; 1 without fog
+public float light_medium_transmittance_dense(LightMedium m, float3 p, Light light, uint slot)
+{
+    const float3 light_pos = light.position;
+    const float T = light_medium_transmittance(m, p, light_pos, slot);
+    FogData* f = fog_data();
+    if (f == nullptr) { return T; }
+    if ((f.flags & TAU_FOG_LIGHT_T) == 0u || f.light_dense == 0u) { return T; }
+    const uint dense = ((uint*)f.light_dense)[slot];
+    if (dense == 0u) { return T; }
+    const float3 to = light_pos - p;
+    const float dist = length(to);
+    const float reach = dist - TAU_FOG_LIGHT_CAP * light.radius;
+    if (reach <= 1e-4f) { return T; }
+    return T * dense_light_transmittance(f, dense, p, to / dist, reach, slot);
+}
+
+// light_medium_transmittance_dense for a single light
+public float fog_light_transmittance(float3 p, Light light, uint slot)
+{ return light_medium_transmittance_dense(light_medium(), p, light, slot); }
 
 // the transmittance along o + s d, s in [0, t], unbiased: the height fog analytically, the volumes by ratio tracking
 // (Russian roulette on the estimate below 0.05)
@@ -494,6 +748,66 @@ public float froxel_transmittance(FogData* f, float2 uv, float d)
     const float3 c = clamp(float3(uv, (s - 0.5f) / dim.z), 0.5f / dim, 1.0f - 0.5f / dim);
     const float a = getTexture3D(f.integrated).SampleLevel(getSampler(SAMPLER_LINEAR_CLAMP), c, 0.0f).a;
     return s < 1.0f ? lerp(1.0f, a, s) : a;
+}
+
+// (in-scatter x exposure, transmittance) from the camera to view depth d at screen uv, one linear tap of the grid
+// (froxel_fog without the smooth lookup: the march's many reads); (0, 0, 0, 1) without the grid
+public float4 froxel_fog_tap(FogData* f, float2 uv, float d)
+{
+    if ((f.flags & TAU_FOG_GRID) == 0u) { return float4(0.0f, 0.0f, 0.0f, 1.0f); }
+    const float s = froxel_slice(f, d);
+    const float3 dim = float3(f.dims);
+    const float3 c = clamp(float3(uv, (s - 0.5f) / dim.z), 0.5f / dim, 1.0f - 0.5f / dim);
+    const float4 v = getTexture3D(f.integrated).SampleLevel(getSampler(SAMPLER_LINEAR_CLAMP), c, 0.0f);
+    return s < 1.0f ? lerp(float4(0.0f, 0.0f, 0.0f, 1.0f), v, s) : v;
+}
+
+// the march's (fog_dense.slang) (in-scatter x exposure less the grid's in-scatter it hides, the dense volumes'
+// transmittance) from the camera to the surface at full-res pixel px, view depth d (0: the sky): the 4 nearest texels
+// bilinearly, those whose block's surface lies at d only (none: the texel of its block); (0, 0, 0, 1) without it
+public float4 fog_dense_at(FogData* f, uint2 px, float d)
+{
+    if (f == nullptr) { return float4(0.0f, 0.0f, 0.0f, 1.0f); }
+    if ((f.flags & TAU_FOG_DENSE_MARCH) == 0u) { return float4(0.0f, 0.0f, 0.0f, 1.0f); }
+    Texture2D tex = getTexture(f.dense_scatter);
+    Texture2D dep = getTexture(f.dense_depth);
+    const uint s = f.dense_scale;
+    const int2 last = int2((globals.render_size + s - 1u) / s) - 1;
+    const float2 q = (float2(px) + 0.5f) / float(s) - 0.5f;
+    const int2 q0 = int2(floor(q));
+    const float2 fr = q - float2(q0);
+    float4 sum = 0.0f;
+    float wsum = 0.0f;
+    for (uint i = 0; i < 4u; ++i)
+    {
+        const float w = ((i & 1u) != 0u ? fr.x : 1.0f - fr.x) * ((i >> 1u) != 0u ? fr.y : 1.0f - fr.y);
+        if (w <= 0.0f) { continue; }
+        const int3 c = int3(clamp(q0 + int2(int(i & 1u), int(i >> 1u)), 0, last), 0);
+        const float g = dep.Load(c).r;
+        if (d > 0.0f ? abs(g - d) > TAU_FOG_LIGHTS_DEPTH_REL * d : g > 0.0f) { continue; }
+        sum += tex.Load(c) * w;
+        wsum += w;
+    }
+    return wsum > 1e-3f ? sum / wsum : tex.Load(int3(clamp(int2(px / s), 0, last), 0));
+}
+
+// the march's share in front of view depth d at screen uv (a transparent surface, a per-pixel light's sample): linear
+// over the dense extinction's mean view depth +- sqrt(3) x its spread; (in-scatter x exposure less what it hides x
+// the share, the transmittance ^ the share), (0, 0, 0, 1) without it
+public float4 fog_dense_front(FogData* f, float2 uv, float d)
+{
+    if (f == nullptr) { return float4(0.0f, 0.0f, 0.0f, 1.0f); }
+    if ((f.flags & TAU_FOG_DENSE_MARCH) == 0u) { return float4(0.0f, 0.0f, 0.0f, 1.0f); }
+    const uint s = f.dense_scale;
+    const uint2 size = (globals.render_size + s - 1u) / s;
+    const float2 px = uv * float2(globals.render_size);
+    const float2 m = getTexture(f.dense_depth).Load(int3(min(uint2(px) / s, size - 1u), 0)).gb;
+    if (m.x <= 0.0f) { return float4(0.0f, 0.0f, 0.0f, 1.0f); }
+    const float share = m.y > 0.0f ? saturate(0.5f + (d - m.x) / (3.4641016f * m.y)) : (d >= m.x ? 1.0f : 0.0f);
+    if (share <= 0.0f) { return float4(0.0f, 0.0f, 0.0f, 1.0f); }
+    const float4 v = getTexture(f.dense_scatter)
+                         .SampleLevel(getSampler(SAMPLER_LINEAR_CLAMP), px / (float(s) * float2(size)), 0.0f);
+    return float4(v.rgb * share, pow(max(v.a, 0.0f), share));
 }
 
 // the per-pixel lights' (fog_lights.slang) in-scatter x exposure in front of the surface at full-res pixel px, view

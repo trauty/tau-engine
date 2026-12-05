@@ -1,5 +1,6 @@
 // the froxels (volumetrics.h; Wronski 2014, Hillaire 2015): a view-aligned grid around the main view, exponential in
-// depth. The medium and the lookups are tau_fog.slang
+// depth. The medium and the lookups are tau_fog.slang. The _dense kernels: the scene holds dense volumes (the light
+// pass takes them only without the march, the lights reach through their grids)
 // 1. cs_froxel_gi: the GI as 2-band radiance SH on a FROXEL_GI_DIV coarser grid from the irradiance towards the six
 //    axes per cell, one walk over the probes (E(+a) + E(-a) gives L0, E(+a) - E(-a) the L1 component), and the
 //    medium's isotropic source function there (what the GI's rays through the fog read)
@@ -25,8 +26,8 @@ import tau_world_grid;
 
 static const float PI = 3.14159265358979f;
 
-// the directional light's illuminance scattered in the medium at pos (raw), 0 off
-float3 dir_light_in_medium(FogData* f, FroxelParams p, float3 pos)
+// the directional light's illuminance scattered in the medium at pos (raw), 0 off; DENSE: through the dense volumes too
+float3 dir_light_in_medium<let DENSE : bool>(FogData* f, FroxelParams p, float3 pos)
 {
     if ((p.flags & TAU_FROXEL_DIR_LIGHT) == 0u || (globals.dir_light_flags & TAU_DIR_LIGHT_VALID) == 0u ||
         globals.dir_light_direction.y <= -0.1f)
@@ -35,16 +36,17 @@ float3 dir_light_in_medium(FogData* f, FroxelParams p, float3 pos)
     }
     const float vis = dir_light_visibility_volume(pos);
     if (vis <= 0.0f) { return 0.0f; }
-    return globals.dir_light_illuminance.xyz * (vis * fog_dir_light_transmittance(pos) * f.dir_light_volumetric);
+    const float t = DENSE ? fog_dir_light_transmittance_dense(pos) : fog_dir_light_transmittance(pos);
+    return globals.dir_light_illuminance.xyz * (vis * t * f.dir_light_volumetric);
 }
 
 // the local lights' illuminance scattered in the medium at pos (raw) x the phase towards wo (wo 0: isotropic, 1 /
 // 4 pi left to the caller), each through its atlas face and the medium, x its volumetric multiplier; a light beside
 // the cell's depth seg_a -> seg_b (pos on it) taken over it at taps points (1: at pos alone); skip_pixel: without the
 // lights scattering per pixel (fog_lights.slang). MEDIUM = 0: no light reaches into the medium, its transmittance
-// compiled out
-float3 local_in_medium<let NEAR : bool, let MEDIUM : bool>(LightRefs r, float3 pos, float3 seg_a, float3 seg_b,
-                                                           uint taps, float3 wo, float g, bool skip_pixel)
+// compiled out, 2: the dense volumes too
+float3 local_in_medium<let NEAR : bool, let MEDIUM : int>(LightRefs r, float3 pos, float3 seg_a, float3 seg_b,
+                                                          uint taps, float3 wo, float g, bool skip_pixel)
 {
     if (r.count == 0u) { return 0.0f; }
     Light* lights = (Light*)r.lights;
@@ -55,7 +57,7 @@ float3 local_in_medium<let NEAR : bool, let MEDIUM : bool>(LightRefs r, float3 p
     const uint count = brute ? r.count : world_grid_count(grid, cell);
     const bool phase = any(wo != 0.0f);
     LightMedium lm = no_light_medium();
-    if (MEDIUM) { lm = light_medium(); }
+    if (MEDIUM != 0) { lm = light_medium(); }
     // a light beside the cell's depth: its cone and falloff taken at taps along it from pos (one jittered point misses
     // the peak by the light: its tip flickered and averaged ~30 % dark); the shadow at pos
     const float len = length(seg_b - seg_a);
@@ -92,20 +94,28 @@ float3 local_in_medium<let NEAR : bool, let MEDIUM : bool>(LightRefs r, float3 p
         const float vis = local_light_visibility_volume(light, pos);
         if (vis <= 0.0f) { continue; }
         // the medium between the light and pos dims it too
-        sum += li * (w * vis * (MEDIUM ? light_medium_transmittance(lm, pos, light.position, id) : 1.0f));
+        sum += li * (w * vis * (MEDIUM != 0 ? medium_t<MEDIUM>(lm, pos, light, id) : 1.0f));
     }
     return sum;
 }
 
 [shader("compute")]
 [numthreads(TAU_FROXEL_GROUP, TAU_FROXEL_GROUP, 1)]
-void cs_froxel_gi(uint3 tid: SV_DispatchThreadID) { froxel_gi<false>(tid); }
+void cs_froxel_gi(uint3 tid: SV_DispatchThreadID) { froxel_gi<0, false>(tid); }
 
 [shader("compute")]
 [numthreads(TAU_FROXEL_GROUP, TAU_FROXEL_GROUP, 1)]
-void cs_froxel_gi_medium(uint3 tid: SV_DispatchThreadID) { froxel_gi<true>(tid); }
+void cs_froxel_gi_medium(uint3 tid: SV_DispatchThreadID) { froxel_gi<1, false>(tid); }
 
-void froxel_gi<let MEDIUM : bool>(uint3 tid)
+[shader("compute")]
+[numthreads(TAU_FROXEL_GROUP, TAU_FROXEL_GROUP, 1)]
+void cs_froxel_gi_dense(uint3 tid: SV_DispatchThreadID) { froxel_gi<0, true>(tid); }
+
+[shader("compute")]
+[numthreads(TAU_FROXEL_GROUP, TAU_FROXEL_GROUP, 1)]
+void cs_froxel_gi_medium_dense(uint3 tid: SV_DispatchThreadID) { froxel_gi<2, true>(tid); }
+
+void froxel_gi<let MEDIUM : int, let DENSE : bool>(uint3 tid)
 {
     const FroxelParams p = getBufferAs<FroxelParams>(pc.object_buffer)[0];
     FogData* f = fog_data();
@@ -144,11 +154,11 @@ void froxel_gi<let MEDIUM : bool>(uint3 tid)
 
     // the source function here: albedo x ((directional light + local lights) / 4 pi + the GI's mean radiance) +
     // emission / sigma_t
-    const FogMedium m = fog_medium(f, pos);
+    const FogMedium m = DENSE ? fog_medium(f, pos) : fog_medium_analytic(f, pos);
     float3 J = 0.0f;
     if (m.sigma_t > 1e-6f)
     {
-        float3 E = dir_light_in_medium(f, p, pos);
+        float3 E = dir_light_in_medium<DENSE>(f, p, pos);
         if ((p.flags & TAU_FROXEL_LOCAL) != 0u)
         {
             E += local_in_medium<false, MEDIUM>(p.lights, pos, pos, pos, 1u, float3(0.0f), 0.0f, false);
@@ -161,21 +171,37 @@ void froxel_gi<let MEDIUM : bool>(uint3 tid)
 
 [shader("compute")]
 [numthreads(TAU_FROXEL_GROUP, TAU_FROXEL_GROUP, 1)]
-void cs_froxel_light(uint3 tid: SV_DispatchThreadID) { froxel_light<false, false>(tid); }
+void cs_froxel_light(uint3 tid: SV_DispatchThreadID) { froxel_light<false, 0, false>(tid); }
 
 [shader("compute")]
 [numthreads(TAU_FROXEL_GROUP, TAU_FROXEL_GROUP, 1)]
-void cs_froxel_light_near(uint3 tid: SV_DispatchThreadID) { froxel_light<true, false>(tid); }
+void cs_froxel_light_near(uint3 tid: SV_DispatchThreadID) { froxel_light<true, 0, false>(tid); }
 
 [shader("compute")]
 [numthreads(TAU_FROXEL_GROUP, TAU_FROXEL_GROUP, 1)]
-void cs_froxel_light_medium(uint3 tid: SV_DispatchThreadID) { froxel_light<false, true>(tid); }
+void cs_froxel_light_medium(uint3 tid: SV_DispatchThreadID) { froxel_light<false, 1, false>(tid); }
 
 [shader("compute")]
 [numthreads(TAU_FROXEL_GROUP, TAU_FROXEL_GROUP, 1)]
-void cs_froxel_light_near_medium(uint3 tid: SV_DispatchThreadID) { froxel_light<true, true>(tid); }
+void cs_froxel_light_near_medium(uint3 tid: SV_DispatchThreadID) { froxel_light<true, 1, false>(tid); }
 
-void froxel_light<let NEAR : bool, let MEDIUM : bool>(uint3 tid)
+[shader("compute")]
+[numthreads(TAU_FROXEL_GROUP, TAU_FROXEL_GROUP, 1)]
+void cs_froxel_light_dense(uint3 tid: SV_DispatchThreadID) { froxel_light<false, 0, true>(tid); }
+
+[shader("compute")]
+[numthreads(TAU_FROXEL_GROUP, TAU_FROXEL_GROUP, 1)]
+void cs_froxel_light_near_dense(uint3 tid: SV_DispatchThreadID) { froxel_light<true, 0, true>(tid); }
+
+[shader("compute")]
+[numthreads(TAU_FROXEL_GROUP, TAU_FROXEL_GROUP, 1)]
+void cs_froxel_light_medium_dense(uint3 tid: SV_DispatchThreadID) { froxel_light<false, 2, true>(tid); }
+
+[shader("compute")]
+[numthreads(TAU_FROXEL_GROUP, TAU_FROXEL_GROUP, 1)]
+void cs_froxel_light_near_medium_dense(uint3 tid: SV_DispatchThreadID) { froxel_light<true, 2, true>(tid); }
+
+void froxel_light<let NEAR : bool, let MEDIUM : int, let DENSE : bool>(uint3 tid)
 {
     const FroxelParams p = getBufferAs<FroxelParams>(pc.object_buffer)[0];
     FogData* f = fog_data();
@@ -191,14 +217,15 @@ void froxel_light<let NEAR : bool, let MEDIUM : bool>(uint3 tid)
     const float3 pos = froxel_world(uv, froxel_depth(f, float(tid.z) + j.z));
     const float3 seg_a = froxel_world(uv, froxel_depth(f, float(tid.z)));
     const float3 seg_b = froxel_world(uv, froxel_depth(f, float(tid.z) + 1.0f));
-    const FogMedium m = fog_medium(f, pos);
+    // the dense volumes only without the march
+    const FogMedium m = DENSE ? fog_medium_grid(f, pos) : fog_medium_analytic(f, pos);
     float3 L = 0.0f;
     if (m.sigma_t > 0.0f)
     {
         // the light leaves towards the camera
         const float3 wo = normalize(globals.camera_pos.xyz - pos);
         // in-scattered radiance per unit sigma_s: raw from the lights, x exposure from the GI
-        float3 Ls = dir_light_in_medium(f, p, pos) * hg_phase(dot(-globals.dir_light_direction.xyz, wo), m.g);
+        float3 Ls = dir_light_in_medium<DENSE>(f, p, pos) * hg_phase(dot(-globals.dir_light_direction.xyz, wo), m.g);
         if ((p.flags & (TAU_FROXEL_LOCAL | TAU_FROXEL_SKIP_LOCAL)) == TAU_FROXEL_LOCAL)
         {
             Ls += local_in_medium<NEAR, MEDIUM>(p.lights, pos, seg_a, seg_b, p.near_taps, wo, m.g,

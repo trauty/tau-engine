@@ -42,7 +42,7 @@ public float3 reflection_hit_model(float3 radiance, float3 pos, float3 ng, float
             (!shadows ||
              trace_visible(offset_ray_origin(pos, ng), globals.dir_light_direction.xyz, 1e5f, TAU_RAY_MASK_SHADOW)))
         {
-            radiance += dir_light * fog_dir_light_transmittance(pos);
+            radiance += dir_light * fog_dir_light_transmittance_dense(pos);
         }
     }
     radiance += eval_local_lights_lambert<1, 0>(lights, pos, ng, n, albedo, shadow_max);
@@ -103,7 +103,7 @@ public struct HitLight<let COARSE : int> : ILightContext
                       ? 1.0f
                       : 0.0f;
         }
-        return vis > 0.0f ? vis * fog_dir_light_transmittance(pos) : 0.0f;
+        return vis > 0.0f ? vis * fog_dir_light_transmittance_dense(pos) : 0.0f;
     }
 
     public void each_light<V : ILightVisitor>(inout V visitor)

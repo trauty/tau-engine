@@ -147,15 +147,22 @@ public float3 eval_dir_light_unshadowed(float3 ng, float3 n, float3 v, float3 al
     return eval_any_brdf_cos(n, v, l, albedo, roughness, metallic) * globals.dir_light_illuminance.rgb;
 }
 
-// the shadowed directional light through the fog; ng: the geometric normal (ray offset, terminator)
-public float3 eval_dir_light(float3 pos, float3 ng, float3 n, float3 v, float3 albedo, float roughness, float metallic,
-                       DrawnLod lod)
+// the shadowed directional light through the fog; ng: the geometric normal (ray offset, terminator); DENSE: through
+// the dense volumes too (eval_dir_light: always)
+public float3 eval_dir_light_in<let DENSE : bool>(float3 pos, float3 ng, float3 n, float3 v, float3 albedo,
+                                                  float roughness, float metallic, DrawnLod lod)
 {
     const float3 dir_light = eval_dir_light_unshadowed(ng, n, v, albedo, roughness, metallic);
     if (all(dir_light <= 0.0f)) { return 0.0f; }
     const float vis = dir_light_visibility(pos, ng, lod);
-    return vis > 0.0f ? dir_light * (vis * fog_dir_light_transmittance(pos)) : 0.0f;
+    return vis > 0.0f
+               ? dir_light * (vis * (DENSE ? fog_dir_light_transmittance_dense(pos) : fog_dir_light_transmittance(pos)))
+               : 0.0f;
 }
+
+public float3 eval_dir_light(float3 pos, float3 ng, float3 n, float3 v, float3 albedo, float roughness, float metallic,
+                             DrawnLod lod)
+{ return eval_dir_light_in<true>(pos, ng, n, v, albedo, roughness, metallic, lod); }
 
 public uint light_grid_cell(LightRefs r, float3 pos)
 { return world_grid_cell(pos, r.center, TAU_LIGHT_GRID_BASE_CELL, TAU_LIGHT_GRID_CELL_WORDS); }
@@ -221,10 +228,18 @@ float local_light_visibility(Light light, float3 pos, float3 ng, DrawnLod lod, f
                                                                                                            : 0.0f;
 }
 
+// a light's medium where it arrives: MEDIUM 1 the analytic one, 2 the dense volumes too
+public float medium_t<let MEDIUM : int>(LightMedium lm, float3 pos, Light light, uint id)
+{
+    return MEDIUM == 2 ? light_medium_transmittance_dense(lm, pos, light, id)
+                       : light_medium_transmittance(lm, pos, light.position, id);
+}
+
 // every local light the grid lists at pos, each tested (its atlas faces, else a ray), NO_SHADOW ones as they are.
 // shadow_fade < 1 (a light gaining or losing its faces; 0 without them in the atlas's mode) leaves that share untested:
 // it is scaled by the tested point/spot lights' contribution-weighted visibility. AREA = 0 compiles the area lights
-// out (no slot holds one), MEDIUM = 0 the medium between the lights and pos (no light reaches into one)
+// out (no slot holds one), MEDIUM = 0 the medium between the lights and pos (no light reaches into one), 2 the dense
+// volumes too
 public float3 eval_local_lights<let AREA : int, let MEDIUM : int>(LightRefs r, float3 pos, float3 ng, float3 n,
                                                                   float3 v, float3 albedo, float roughness,
                                                                   float metallic, DrawnLod lod)
@@ -256,7 +271,7 @@ public float3 eval_local_lights<let AREA : int, let MEDIUM : int>(LightRefs r, f
         if (all(c <= 0.0)) { continue; }
         if ((light.flags & TAU_LIGHT_NO_SHADOW) != 0)
         {
-            sum += MEDIUM != 0 ? c * light_medium_transmittance(lm, pos, light.position, id) : c;
+            sum += MEDIUM != 0 ? c * medium_t<MEDIUM>(lm, pos, light, id) : c;
             continue;
         }
         float fd = light.shadow_fade;
@@ -265,7 +280,7 @@ public float3 eval_local_lights<let AREA : int, let MEDIUM : int>(LightRefs r, f
         // through the medium where it arrives (tested and visible, or an untested share)
         if (MEDIUM != 0 && (vis * fd > 0.0 || fd < 1.0))
         {
-            c *= light_medium_transmittance(lm, pos, light.position, id);
+            c *= medium_t<MEDIUM>(lm, pos, light, id);
         }
         rest += c * (1.0 - fd);
         all_lum += lum;
@@ -304,7 +319,7 @@ float3 eval_area_lights<let COARSE : int, let MEDIUM : int>(LightRefs r, uint ce
         if (all(c <= 0.0)) { continue; }
         if ((light.flags & TAU_LIGHT_NO_SHADOW) != 0u)
         {
-            sum += MEDIUM != 0 ? c * light_medium_transmittance(lm, pos, light.position, id) : c;
+            sum += MEDIUM != 0 ? c * medium_t<MEDIUM>(lm, pos, light, id) : c;
             continue;
         }
         const float3 to = light.position - pos;
@@ -321,7 +336,7 @@ float3 eval_area_lights<let COARSE : int, let MEDIUM : int>(LightRefs r, uint ce
         const float arrives = vis * fd + (1.0 - fd) * ratio;
         // through the medium from its centre
         if (MEDIUM == 0) { sum += c * arrives; }
-        else if (arrives > 0.0) { sum += c * (arrives * light_medium_transmittance(lm, pos, light.position, id)); }
+        else if (arrives > 0.0) { sum += c * (arrives * medium_t<MEDIUM>(lm, pos, light, id)); }
     }
     return sum;
 }
@@ -346,7 +361,7 @@ public float3 eval_dir_light_coarse(float3 pos, float3 ng, float3 n, float3 albe
     const float3 dir_light = eval_dir_light_unshadowed(ng, n, ng, albedo, -1.0f, 0.0f);
     if (all(dir_light <= 0.0f)) { return 0.0f; }
     const float vis = dir_light_visibility_coarse(pos, ng);
-    return vis > 0.0f ? dir_light * (vis * fog_dir_light_transmittance(pos)) : 0.0f;
+    return vis > 0.0f ? dir_light * (vis * fog_dir_light_transmittance_dense(pos)) : 0.0f;
 }
 
 // visibility in the medium (the froxels, particles): one 2x2 comparison, no normal offset and no filter (a froxel and
@@ -464,14 +479,14 @@ public float3 eval_local_lights_lambert<let AREA : int, let COARSE : int>(LightR
             if (all(c <= 0.0f)) { continue; }
             if ((light.flags & TAU_LIGHT_NO_SHADOW) != 0u)
             {
-                sum += c * light_medium_transmittance(lm, pos, light.position, id);
+                sum += c * light_medium_transmittance_dense(lm, pos, light, id);
                 continue;
             }
             const float fd = light.shadow_fade;
             const float lum = luminance(c) * fd;
             const float vis = fd > 0.0f ? local_light_visibility_at<COARSE>(light, pos, ng, l, dist) : 1.0f;
             // through the medium where it arrives
-            if (vis * fd > 0.0f || fd < 1.0f) { c *= light_medium_transmittance(lm, pos, light.position, id); }
+            if (vis * fd > 0.0f || fd < 1.0f) { c *= light_medium_transmittance_dense(lm, pos, light, id); }
             rest += c * (1.0f - fd);
             all_lum += lum;
             vis_lum += lum * vis;
@@ -498,7 +513,7 @@ public float3 eval_local_lights_lambert<let AREA : int, let COARSE : int>(LightR
             float3 c = point_light_shade(light, pos, ng, n, v, albedo, -1.0f, 0.0f, l, dist);
             if (all(c <= 0.0f)) { continue; }
             // the untested rest takes every light through the medium
-            c *= light_medium_transmittance(lm, pos, light.position, id);
+            c *= light_medium_transmittance_dense(lm, pos, light, id);
             if ((light.flags & TAU_LIGHT_NO_SHADOW) != 0u)
             {
                 unshadowed += c;
@@ -526,7 +541,7 @@ public float3 eval_local_lights_lambert<let AREA : int, let COARSE : int>(LightR
             float3 l;
             float dist;
             const float3 c = point_light_shade(light, pos, ng, n, v, albedo, -1.0f, 0.0f, l, dist) *
-                             light_medium_transmittance(lm, pos, light.position, id);
+                             light_medium_transmittance_dense(lm, pos, light, id);
             const float fd = light.shadow_fade;
             const float vis = local_light_visibility_at<COARSE>(light, pos, ng, l, dist);
             tested += c * fd;
@@ -539,7 +554,7 @@ public float3 eval_local_lights_lambert<let AREA : int, let COARSE : int>(LightR
     }
     if (AREA != 0 && (r.flags & TAU_LIGHT_REFS_AREA) != 0u)
     {
-        result += eval_area_lights<COARSE, 1>(r, cell, brute, brute ? 0u : count, listed, pos, ng, n, v, albedo, -1.0f,
+        result += eval_area_lights<COARSE, 2>(r, cell, brute, brute ? 0u : count, listed, pos, ng, n, v, albedo, -1.0f,
                                            0.0f, no_drawn_lod(), ratio);
     }
     return result;
@@ -633,7 +648,7 @@ bool point_light_sample(LightRefs r, uint id, float3 pos, float3 ng, out Light l
     float3 l = 0.0;
     float dist = 0.0;
     float3 li = light_is_area(light) ? float3(0.0) : local_light_incident(light, pos, l, dist);
-    if (any(li > 0.0)) { li *= fog_light_transmittance(pos, light.position, id); }
+    if (any(li > 0.0)) { li *= fog_light_transmittance(pos, light, id); }
     s = light_sample(l, li, dist, light.radius,
                      (light.flags & TAU_LIGHT_SPOT) != 0u ? LIGHT_KIND_SPOT : LIGHT_KIND_POINT, false);
     if (dot(ng, l) <= 0.0) { s.visibility = 0.0; }
@@ -786,7 +801,7 @@ public void visit_local_lights<let AREA : int, let COARSE : int, V : ILightVisit
         float dist;
         bool below;
         if (!area_light_facing(light, shapes[id], pos, ng, l, dist, li, below)) { continue; }
-        li *= fog_light_transmittance(pos, light.position, id);
+        li *= fog_light_transmittance(pos, light, id);
         // the disc of the same area (spot_scale holds an area light's area)
         LightSample s = light_sample(l, li, dist, sqrt(light.spot_scale / 3.14159265), LIGHT_KIND_AREA,
                                      (light.flags & TAU_LIGHT_DIFFUSE_ONLY) != 0u);

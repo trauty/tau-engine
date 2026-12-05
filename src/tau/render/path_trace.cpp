@@ -9,6 +9,7 @@
 #include "tau/render/settings.h"
 #include "tau/render/sky.h"
 #include "tau/render/table.h"
+#include "tau/render/volumetrics.h"
 #include "tau/rhi/frame_upload.h"
 #include "tau/rhi/gpu_structs.h"
 #include "tau/rhi/material_heap.h"
@@ -125,12 +126,20 @@ namespace tau::renderer::path_trace
         {
             const volumetric_settings_t& set = settings::get().volumetrics;
             const scene_environment_t& e = scene.environment;
-            if (!set.enabled || (e.fog_density <= 0.0f && scene.fog_volumes.empty())) { return 0; }
+            if (!set.enabled || (e.fog_density <= 0.0f && scene.fog_volumes.empty() && scene.dense_volumes.empty()))
+            {
+                return 0;
+            }
             const f32 env[] = {e.fog_density,    e.fog_falloff,    e.fog_base_height,         e.fog_albedo.x,
                                e.fog_albedo.y,   e.fog_albedo.z,   e.fog_anisotropy,          e.fog_emission.x,
                                e.fog_emission.y, e.fog_emission.z, scene.dir_light.volumetric};
             u64_t h = fnv(hash_string64("medium"), env, sizeof(env));
-            return fnv(h, scene.fog_volumes.data(), scene.fog_volumes.size() * sizeof(gpu::FogVolume));
+            h = fnv(h, scene.fog_volumes.data(), scene.fog_volumes.size() * sizeof(gpu::FogVolume));
+            if (scene.dense_volumes.empty()) { return h; }
+            // the dense volumes as shaded, their textures and grids as baked
+            for (const render_scene_t::dense_volume_t& v : scene.dense_volumes) { h = fnv(h, &v.gpu, sizeof(v.gpu)); }
+            const u64_t version = volumetrics::media_version();
+            return fnv(h, &version, sizeof(version));
         }
 
         u32_t make_flags(const render_scene_t& scene)
@@ -247,6 +256,7 @@ namespace tau::renderer::path_trace
         graph::use(g, pass, materials::rows(g), graph::access_e::STORAGE_READ);
         light_grid::use(g, pass, t.lights);
         sky::use(g, pass, t.sky);
+        volumetrics::use_media(g, pass);
         if (t.decals.count > 0) { decals::use(g, pass, t.decals); }
 
         g_stats.valid = true;

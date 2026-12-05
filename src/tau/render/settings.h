@@ -242,6 +242,17 @@ namespace tau::renderer
         u32_t per_pixel_samples = 8;
         // pixels per evaluated texel along each axis (2: half res, read through a depth-aware upsample), 1..4
         u32_t per_pixel_scale = 2;
+        // the dense fog volumes ray-marched per pixel (fog_dense.slang); off: the froxels take them
+        bool dense_per_pixel = true;
+        // the march's pixels per texel along each axis (2: half res, read through a depth-aware upsample), 1..4
+        u32_t dense_scale = 2;
+        // steps along a pixel's ray through the dense volumes at most (fewer where the voxels are coarser)
+        u32_t dense_steps = 64;
+        // per dense volume, the local lights reaching it with a transmittance grid of their own (the others: a short
+        // chord through its density), 0..TAU_FOG_DENSE_LIGHT_GRIDS
+        u32_t dense_light_grids = 4;
+        // the dense volumes' wind and evolution run; off: their noise stays where it is (the path tracer's gates)
+        bool dense_animate = true;
     };
 
     // the path tracer's estimator (path_trace.h)

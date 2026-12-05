@@ -1102,6 +1102,7 @@ namespace tau::renderer::gi
             light_grid::use(g, shade, t.lights);
             dir_light_shadows::use(g, shade, t.dir_light);
             light_shadows::use(g, shade, t.local_shadows);
+            volumetrics::use_media(g, shade);
             if (t.decals.count > 0) { decals::use(g, shade, t.decals); }
 
             d.kind = kind_e::UPDATE;

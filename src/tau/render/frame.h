@@ -275,6 +275,9 @@ namespace tau::renderer::frame
             // the per-pixel lights (fog_lights.slang) after volumetrics::apply wrote them, else invalid
             graph::image_h lights;
             graph::image_h lights_depth;
+            // the dense volumes' march (fog_dense.slang) after volumetrics::apply wrote it, else invalid
+            graph::image_h dense_scatter;
+            graph::image_h dense_depth;
             bool grid = false;
         } fog;
         // invalid when headless

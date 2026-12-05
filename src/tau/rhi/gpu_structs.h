@@ -674,7 +674,7 @@ namespace tau::gpu
         uint integrated; // sampled ids (3D): (in-scatter x exposure, transmittance) to each slice's far boundary
         uint source;     // the isotropic source function x the exposure it was written at (FROXEL_GI_DIV coarser)
         uint gi_sh[3];   // radiance SH x exposure per channel (L0, L1 xyz), FROXEL_GI_DIV coarser
-        uint _pad;
+        uint dense_count;
         // uint per light slot: the volumes its range reaches (bit i < 31: volume i, bit 31: the volumes from 31 on); 0
         // without volumes
         uint64_t light_media;
@@ -684,7 +684,85 @@ namespace tau::gpu
         uint lights_inscatter;
         uint lights_depth;
         uint lights_scale;
-        uint _pad2;
+        // the march's (flags & TAU_FOG_DENSE_MARCH) pixels per texel
+        uint dense_scale;
+        // FogDenseVolume, dense_count of them (at most TAU_FOG_DENSE_MAX)
+        uint64_t dense;
+        // uint per light slot: the dense volumes its range reaches (bit i: dense volume i); 0 without dense volumes
+        uint64_t light_dense;
+        // the march (flags & TAU_FOG_DENSE_MARCH), sampled ids at 1 / dense_scale resolution: (the dense volumes'
+        // in-scatter x exposure less the grid's in-scatter they hide, their transmittance) from the camera to the
+        // block's surface, and (the block's view depth (0: the sky), the dense extinction's mean view depth and spread
+        // along the ray (0, 0: none), 0)
+        uint dense_scatter;
+        uint dense_depth;
+        uint _pad[2];
+    };
+
+    // a dense fog volume (fog_volume_t, mode DENSE; tau_fog.slang, fog_dense.slang): the density baked into a texture
+    // over its box, [-1, 1]^3 in its local frame (voxel centres at (i + 0.5) / dims); the light reaching into it
+    // through it in grids of its own
+    struct FogDenseVolume
+    {
+        float4 world_to_local[3]; // rows
+        float3 albedo;
+        float density;   // extinction per metre where the texture holds 1
+        float3 emission; // radiance per metre at density (raw)
+        float anisotropy;
+        float3 aabb_lo;   // world bounds
+        uint density_tex; // sampled id (3D): the share of density at the voxel centres
+        float3 aabb_hi;
+        uint bricks; // sampled id (3D): the largest share among each brick's voxels and their neighbours
+        uint3 dims;  // voxels
+        // sampled id (3D): each texel's transmittance towards the directional light through this volume, 0: none
+        uint dir_light_t;
+        // the local lights with a grid of their own (~0u: none) and its sampled id: each texel's mean extinction along
+        // the segment towards the light inside this volume (smooth up to a light inside it)
+        uint light_slots[4]; // TAU_FOG_DENSE_LIGHT_GRIDS
+        uint light_t[4];
+        float voxel; // the voxels' largest edge in metres
+        uint _pad[3];
+    };
+
+    // fog_dense.slang: the bake (density, bricks) and the light's transmittance grids
+    struct FogDenseBakeParams
+    {
+        float4 local_to_world[3]; // rows: [-1, 1]^3 to world
+        float3 wind_offset;       // the noise's offset in metres: wind x time
+        float frequency;          // cycles per metre, 0: no noise
+        float3 detail_offset;     // the fine noise's
+        float amount;
+        uint3 dims; // voxels
+        uint shape; // TAU_FOG_SHAPE_*
+        float edge;
+        float coverage;
+        float detail;
+        float height_gradient;
+        uint octaves;
+        uint out;         // storage id
+        uint density;     // sampled id: the density (bricks)
+        uint volume;      // grids: the volume's index in FogData.dense
+        float3 light_pos; // grids: the local light's position
+        uint light;       // grids: ~0u the directional light, else the local light's slot
+        uint3 out_dims;
+        float light_radius; // grids: the local light's emitting sphere (the segments end on it)
+    };
+
+    // fog_dense.slang's march; storage ids unless noted
+    struct FogDenseParams
+    {
+        LightRefs lights;
+        uint depth;         // sampled id: the scene depth
+        uint hist_in;       // sampled id of last frame's FogData.dense_scatter, 0: none
+        uint hist_depth_in; // sampled id of last frame's FogData.dense_depth (with hist_in)
+        uint out;           // this frame's FogData.dense_scatter
+        uint depth_out;     // this frame's FogData.dense_depth
+        uint scale;         // pixels per texel along each axis
+        uint steps;         // per ray at most
+        float blend;        // into the history (rescaled to this frame's exposure): 1 replaces
+        uint2 size;         // texels
+        uint flags;         // TAU_FROXEL_*: what scatters, the lights the per-pixel layer takes
+        uint _pad;
     };
 
     // froxels.slang; storage ids unless noted
@@ -1179,7 +1257,10 @@ namespace tau::gpu
     X(ReflProbeData, 48)                                                                                               \
     X(ReflProbeParams, 200)                                                                                            \
     X(FogVolume, 128)                                                                                                  \
-    X(FogData, 128)                                                                                                    \
+    X(FogData, 160)                                                                                                    \
+    X(FogDenseVolume, 176)                                                                                             \
+    X(FogDenseBakeParams, 160)                                                                                         \
+    X(FogDenseParams, 104)                                                                                             \
     X(FroxelParams, 96)                                                                                                \
     X(FogLightsParams, 72)                                                                                             \
     X(FogApplyParams, 16)
