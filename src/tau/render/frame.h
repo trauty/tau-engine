@@ -100,6 +100,10 @@ namespace tau::renderer::frame
     f32 history_dt();
     // > 0: the histories size their frame counts for this rate whatever the frame time (a measurement switch); 0: off
     TAU_ENGINE_API void set_history_rate(f32 hz);
+    // scales the HDR into the final pass, after the exposure (a measurement switch: a fixed display EV over the
+    // reference diffs' exposure); 1: off
+    TAU_ENGINE_API void set_display_gain(f32 gain);
+    f32 display_gain();
     // repeatable runs with other noise, once before the first frame: offsets the screen noise in time (not the gather's
     // pick) and mixes the seed into the GI's ray rotations; 0: the default sequence
     TAU_ENGINE_API void set_noise_seed(u32_t seed);

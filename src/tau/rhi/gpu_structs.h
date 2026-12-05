@@ -809,6 +809,34 @@ namespace tau::gpu
         uint view;      // 0: the fogged image, else the debug view's
     };
 
+    // final_pass.slang: the HDR graded, tonemapped and encoded into the display image
+    struct FinalPassParams
+    {
+        float3x4 white_balance; // linear sRGB adaptation, rows (w unused)
+        float4 lift;            // xyz, on the encoded signal
+        float4 inv_gamma;       // xyz: 1 / gamma
+        float4 gain;            // xyz
+        uint hdr;               // sampled id: the lit HDR, pre-exposed
+        uint display;           // storage id: RGB10A2, sRGB-encoded
+        uint flags;             // TAU_FINAL_*
+        uint tonemap;           // TAU_TONEMAP_*
+        float input_gain;       // frame::display_gain
+        float contrast;
+        float saturation;
+        float vignette;
+        float vignette_radius;
+        uint _pad[3];
+    };
+
+    // final_pass.slang's output pass: the display image into the final output
+    struct OutputPassParams
+    {
+        uint display; // sampled id
+        uint flags;   // TAU_OUTPUT_*
+        float grain;
+        uint _pad;
+    };
+
     // refl_probe.slang; storage ids unless noted
     struct ReflProbeParams
     {
@@ -1263,7 +1291,9 @@ namespace tau::gpu
     X(FogDenseParams, 104)                                                                                             \
     X(FroxelParams, 96)                                                                                                \
     X(FogLightsParams, 72)                                                                                             \
-    X(FogApplyParams, 16)
+    X(FogApplyParams, 16)                                                                                              \
+    X(FinalPassParams, 144)                                                                                            \
+    X(OutputPassParams, 16)
 
 #ifdef __cplusplus
     #define TAU_GPU_SIZE_CHECK(T, n)                                                                                   \

@@ -1,9 +1,9 @@
 #pragma once
 
 #include "tau/defines.h"
+#include "tau/math.h"
 
 // a view's image values: on the camera, in profile assets that volumes blend in
-// fields arrive with the parts that read them (grading and LUT: part 11)
 namespace tau
 {
     enum class exposure_mode_e : u8_t
@@ -15,8 +15,13 @@ namespace tau
     enum class tonemap_e : u8_t
     {
         OFF,
+        // the Narkowicz fit, per channel
         ACES,
         REINHARD,
+        // Blender's, hue-preserving towards white
+        AGX,
+        // Khronos PBR Neutral: base colours kept up to the highlights
+        PBR_NEUTRAL,
     };
 
     struct TAU_ENGINE_API view_profile_t
@@ -36,8 +41,17 @@ namespace tau
         f32 adapt_to_bright = 3.0f;
         f32 adapt_to_dark = 1.0f;
         tonemap_e tonemap = tonemap_e::ACES;
+        // before the tonemap, on the scene's light: the colour temperature that renders white (K), green (-) to
+        // magenta (+) on top
+        f32 white_balance = 6500.0f;
+        f32 tint = 0.0f;
+        // a power around middle grey (0.18)
         f32 contrast = 1.0f;
         f32 saturation = 1.0f;
+        // after the tonemap, on the encoded signal: gain x (x + lift x (1 - x)), then ^ (1 / gamma)
+        vec3 lift = {};
+        vec3 gamma = {1.0f, 1.0f, 1.0f};
+        vec3 gain = {1.0f, 1.0f, 1.0f};
         // 0: off
         f32 vignette = 0.0f;
         f32 vignette_radius = 0.75f;

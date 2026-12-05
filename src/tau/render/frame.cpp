@@ -111,6 +111,7 @@ namespace tau::renderer::frame
         u32_t g_noise_offset = 0;
         f32 g_dt_smooth = 0.0f;
         f32 g_history_rate = 0.0f;
+        f32 g_display_gain = 1.0f;
         VkBuffer g_globals_buffer = VK_NULL_HANDLE;
         VmaAllocation g_globals_alloc = VK_NULL_HANDLE;
         u8* g_globals_mapped = nullptr;
@@ -994,6 +995,10 @@ namespace tau::renderer::frame
     }
 
     void set_history_rate(f32 hz) { g_history_rate = std::max(hz, 0.0f); }
+
+    void set_display_gain(f32 gain) { g_display_gain = gain > 0.0f ? gain : 1.0f; }
+
+    f32 display_gain() { return g_display_gain; }
 
     void set_noise_seed(u32_t seed)
     {

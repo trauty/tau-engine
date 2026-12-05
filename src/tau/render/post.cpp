@@ -6,6 +6,7 @@
 #include "tau/ecs.h"
 #include "tau/hash.h"
 #include "tau/log.h"
+#include "tau/render/post/final_pass.h"
 #include "tau/render/post/profile_blend.h"
 #include "tau/render/scene.h"
 #include "tau/render/view_profile.h"
@@ -36,10 +37,6 @@ namespace tau::renderer::post
             i32_t priority;
         };
 
-        constexpr const char* FINAL_PASS_PATH = "engine://assets/materials/uberpost.mat";
-        constexpr u32_t FINAL_PASS_SLOT = 0xFFFFFFFFu;
-
-        asset_t<material_t> g_final_pass;
         // per view and slot, a base material with the volumes' overrides
         std::unordered_map<u64_t, std::unique_ptr<material_t>> g_resolved;
 
@@ -138,17 +135,6 @@ namespace tau::renderer::post
             return &resolved;
         }
 
-        // the profile's values into the final pass, until part 11's LUT bake
-        void apply_profile(material_t& final_pass, const view_profile_t& profile)
-        {
-            final_pass.set_if_present("tonemap_op"_h, static_cast<u32_t>(profile.tonemap));
-            final_pass.set_if_present("contrast"_h, profile.contrast);
-            final_pass.set_if_present("saturation"_h, profile.saturation);
-            final_pass.set_if_present("vignette_strength"_h, profile.vignette);
-            final_pass.set_if_present("vignette_radius"_h, profile.vignette_radius);
-            final_pass.set_if_present("grain_strength"_h, profile.grain);
-        }
-
         bool target_matches(const material_t* effect, VkFormat dst_format, u32_t slot)
         {
             shader_t* shader = assets::get(effect->shader);
@@ -186,7 +172,6 @@ namespace tau::renderer::post
             {
                 const u32_t input_id = graph::sampled_id(*rc.graph, f.input);
                 material->set_if_present("input_tex"_h, input_id);
-                material->set_if_present("scene_color_tex"_h, input_id);
             }
             if (f.depth.valid()) { material->set_if_present("depth_tex"_h, graph::sampled_id(*rc.graph, f.depth)); }
 
@@ -216,11 +201,11 @@ namespace tau::renderer::post
         }
     } // namespace
 
-    void init() { g_final_pass = assets::pin(assets::load<material_t>(FINAL_PASS_PATH)); }
+    void init() { final_pass::init(); }
 
     void shutdown()
     {
-        assets::unpin(g_final_pass);
+        final_pass::shutdown();
         g_resolved.clear();
     }
 
@@ -283,20 +268,6 @@ namespace tau::renderer::post
             }
         }
 
-        // an instance per view: the profile writes into it
-        material_t* final_mat = resolve_post_effect(g_final_pass, post_volumes, view_hash, FINAL_PASS_SLOT, true);
-        if (final_mat && final_mat->shader.is_valid())
-        {
-            apply_profile(*final_mat, profile);
-            if (raw)
-            {
-                final_mat->set_if_present("tonemap_op"_h, 0u);
-                final_mat->set_if_present("contrast"_h, 1.0f);
-                final_mat->set_if_present("saturation"_h, 1.0f);
-                final_mat->set_if_present("vignette_strength"_h, 0.0f);
-                final_mat->set_if_present("grain_strength"_h, 0.0f);
-            }
-            add_fullscreen(g, "UberPost", final_mat, chain_src, t.scene_depth, t.final_output, view_hash);
-        }
+        final_pass::build(g, chain_src, t.final_output, profile, view_hash, raw);
     }
 } // namespace tau::renderer::post

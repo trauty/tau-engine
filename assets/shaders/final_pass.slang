@@ -1,0 +1,124 @@
+// the image a view shows (final_pass.h): the pre-exposed HDR graded, tonemapped and sRGB-encoded into a 10-bit display
+// image (SMAA and the display effects read it), then the output pass quantises it into the sRGB final output with the
+// grain and a triangular dither
+import tau_color;
+import tau_globals;
+import tau_sampling;
+
+#include "tau/rhi/shader_shared.h"
+
+static const float MIDDLE_GREY = 0.18f;
+
+float3 tonemap(float3 c, uint op)
+{
+    switch (op)
+    {
+    case TAU_TONEMAP_ACES: return tonemap_aces(c);
+    case TAU_TONEMAP_REINHARD: return tonemap_reinhard(c);
+    case TAU_TONEMAP_AGX: return tonemap_agx(c);
+    case TAU_TONEMAP_PBR_NEUTRAL: return tonemap_pbr_neutral(c);
+    default: return saturate(c);
+    }
+}
+
+// the 10-bit code chosen here: the store's own conversion rounds a little low (up to ~0.06 of a step measured), the
+// code's centre survives it
+float3 to_10_bit(float3 e) { return floor(saturate(e) * 1023.0f + 0.5f) / 1023.0f; }
+
+// scene-referred: vignette, white balance, contrast, saturation; then the tonemap and the encode; display-referred:
+// lift / gamma / gain on the encoded signal
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void cs_final_pass(uint3 tid: SV_DispatchThreadID)
+{
+    const FinalPassParams p = getBufferAs<FinalPassParams>(pc.object_buffer)[0];
+    RWTexture2D<float4> display = getStorageImage(p.display);
+    uint2 size;
+    display.GetDimensions(size.x, size.y);
+    if (any(tid.xy >= size)) { return; }
+
+    float3 c = getTexture(p.hdr).Load(int3(tid.xy, 0)).rgb;
+    if ((p.flags & TAU_FINAL_RAW) != 0u)
+    {
+        display[tid.xy] = float4(to_10_bit(linear_to_srgb(c)), 1.0f);
+        return;
+    }
+
+    c = max(c * p.input_gain, 0.0f);
+    if ((p.flags & TAU_FINAL_VIGNETTE) != 0u)
+    {
+        const float2 centred = (float2(tid.xy) + 0.5f) / float2(size) - 0.5f;
+        const float d = length(centred) / max(p.vignette_radius, 1e-4f);
+        c *= 1.0f - saturate(d * d) * p.vignette;
+    }
+    if ((p.flags & TAU_FINAL_WHITE_BALANCE) != 0u) { c = max(mul(p.white_balance, float4(c, 0.0f)), 0.0f); }
+    if ((p.flags & TAU_FINAL_CONTRAST) != 0u) { c = MIDDLE_GREY * pow(c / MIDDLE_GREY, p.contrast); }
+    if ((p.flags & TAU_FINAL_SATURATION) != 0u) { c = max(lerp(float3(luma_709(c)), c, p.saturation), 0.0f); }
+
+    float3 e = linear_to_srgb(tonemap(c, p.tonemap));
+    if ((p.flags & TAU_FINAL_LGG) != 0u)
+    {
+        e = p.gain.xyz * (e + p.lift.xyz * (1.0f - e));
+        e = saturate(pow(max(e, 0.0f), p.inv_gamma.xyz));
+    }
+    display[tid.xy] = float4(to_10_bit(e), 1.0f);
+}
+
+struct OutputVertex
+{
+    float4 position : SV_Position;
+};
+
+[shader("vertex")]
+OutputVertex vs_output(uint vertex_id: SV_VertexID)
+{
+    OutputVertex o;
+    const float2 uv = float2((vertex_id << 1) & 2, vertex_id & 2);
+    o.position = float4(uv * 2.0f - 1.0f, 0.0f, 1.0f);
+    return o;
+}
+
+[RenderTargetsConfig]
+struct OutputOut
+{
+    [RenderTarget("Swapchain")]
+    float4 color : SV_Target0;
+};
+
+float grain_hash(float2 p)
+{
+    float3 p3 = frac(float3(p.xyx) * 0.1031f);
+    p3 += dot(p3, p3.yzx + 33.33f);
+    return frac((p3.x + p3.y) * p3.z);
+}
+
+// the target encodes what this writes: the encoded value goes out decoded
+[shader("fragment")]
+[Raster("vs_output", "Opaque", 0, 0, "None")]
+OutputOut fs_output(OutputVertex v)
+{
+    const OutputPassParams p = getBufferAs<OutputPassParams>(pc.object_buffer)[0];
+    Texture2D display = getTexture(p.display);
+    uint2 size;
+    display.GetDimensions(size.x, size.y);
+    const uint2 px = min(uint2(v.position.xy), size - 1u);
+    float3 c = display.Load(int3(px, 0)).rgb;
+
+    if ((p.flags & TAU_OUTPUT_GRAIN) != 0u)
+    {
+        c += (grain_hash((float2(px) + 0.5f) / float2(size) * 1024.0f + globals.time) - 0.5f) * p.grain;
+    }
+    // triangular, +-1 LSB, faded out at black so it does not lift it
+    if ((p.flags & TAU_OUTPUT_DITHER) != 0u)
+    {
+        uint s = rng_seed(px, globals.noise_frame + globals.noise_offset);
+        const float tr = rng_next(s) + rng_next(s) - 1.0f;
+        c += tr * (1.0f / 255.0f) * saturate(c * 255.0f);
+    }
+
+    // the byte chosen here: the target's sRGB encode rounds loosely (1-LSB flips in 15 % of pixels measured), the
+    // byte's centre survives it
+    OutputOut o;
+    o.color = float4(srgb_to_linear(floor(saturate(c) * 255.0f + 0.5f) / 255.0f), 1.0f);
+    return o;
+}

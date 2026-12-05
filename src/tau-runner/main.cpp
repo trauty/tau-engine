@@ -26,7 +26,7 @@ int main(int argc, char* argv[])
             "Usage: tau-runner <project> [--scene=PATH] [--camera=NAME] [--walk=CAMERA,SECONDS] [--size=WxH] "
             "[--frames=N] [--fps=HZ] [--stability=N [--warmup=N] [--noise-dump=FILE] [--noise-ref=FILE] [--turn-ref]] "
             "[--seed=N] [--auto-move=M_PER_S] [--auto-turn=RAD_PER_S] [--camera-fps=HZ] [--history-rate=HZ] "
-            "[--dump-hdr=PREFIX] [--dump-ldr=PREFIX] [--dump-rayhit=PREFIX] [--exposure-mult=X] "
+            "[--dump-hdr=PREFIX] [--dump-ldr=PREFIX] [--dump-rayhit=PREFIX] [--exposure-mult=X] [--display-gain=X] "
             "[--gbuffer-from=PREFIX] [--probe-query=X,Y,Z] [--irr-volume=CX,CY,CZ,SX,SY,SZ[,NX,NY,NZ]] "
             "[--refl-probe=CX,CY,CZ,SX,SY,SZ[,PX,PY,PZ]] "
             "[--view=shaded|distance|normal|instance|albedo|roughness|metallic|emission|shading_normal] "

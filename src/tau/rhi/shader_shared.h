@@ -559,6 +559,22 @@
 #define TAU_EXPOSURE_AUTO 1u     // adapt to the histogram, else the fixed value
 #define TAU_EXPOSURE_MEASURED 2u // the histogram ran this frame
 #define TAU_EXPOSURE_RESTART 4u  // the state holds nothing: start from start_ev100, snap to the target
+// FinalPassParams.tonemap: view_profile_t's tonemap_e
+#define TAU_TONEMAP_OFF 0u
+#define TAU_TONEMAP_ACES 1u
+#define TAU_TONEMAP_REINHARD 2u
+#define TAU_TONEMAP_AGX 3u
+#define TAU_TONEMAP_PBR_NEUTRAL 4u
+// FinalPassParams.flags: the grading steps away from neutral (a neutral grade is the tonemap alone)
+#define TAU_FINAL_RAW 1u // a debug view's values: clamped and encoded, nothing else
+#define TAU_FINAL_WHITE_BALANCE 2u
+#define TAU_FINAL_CONTRAST 4u
+#define TAU_FINAL_SATURATION 8u
+#define TAU_FINAL_LGG 16u
+#define TAU_FINAL_VIGNETTE 32u
+// OutputPassParams.flags
+#define TAU_OUTPUT_DITHER 1u
+#define TAU_OUTPUT_GRAIN 2u
 // the HDRI sky's prefiltered cube (sky.slang): face side, levels (roughness level / (mips - 1)), GGX samples (once per
 // HDRI: 32 with Krivanek's +1 level bias blurred a clipped sun by up to 29 %, 512 unbiased 1.3 %)
 #define TAU_SKY_SPECULAR_SIZE 128u

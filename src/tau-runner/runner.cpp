@@ -958,6 +958,10 @@ namespace tau::runner
             {
                 good = parse_number(value, out.exposure_mult) && out.exposure_mult > 0.0f;
             }
+            else if (key == "--display-gain")
+            {
+                good = parse_number(value, out.display_gain) && out.display_gain > 0.0f;
+            }
             else if (key == "--view")
             {
                 using renderer::frame::debug_view_e;
@@ -1130,6 +1134,7 @@ namespace tau::runner
         if (opts.frames > 0 || opts.stability.frames > 0) { time::set_frame_step(1.0 / opts.fps); }
         if (opts.seed != 0) { renderer::frame::set_noise_seed(opts.seed); }
         renderer::frame::set_history_rate(opts.history_rate);
+        renderer::frame::set_display_gain(opts.display_gain);
         if (opts.stability.frames > 0 && !noise::start(opts.stability)) { ok = false; }
         if (opts.timings) { tools::gpu_telemetry::start(renderer::device::identity()); }
         if (opts.capture_frame > 0 && !renderer::renderdoc::active())
