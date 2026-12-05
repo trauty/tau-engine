@@ -15,11 +15,12 @@ import tau_world_grid;
 // surface() (decals applied, mip 0, normal maps), physical lights (each traced, every opaque surface blocks), the sky
 // on a miss and nowhere else, no clamp. Full mode: one sample of a mixture of GGX visible normals and the cosine lobe;
 // direct: full's first event only; the others Lambert only. The fog by delta tracking (a real collision scatters by
-// the phase and counts as a bounce), every shadow ray through it by ratio tracking. Thin glass stochastically: uncovered
-// or transmitted the ray goes straight on (free of the bounce limit), else the opaque response; shadow rays through it
-// by its transmittance (TAU_PT_GLASS_SHADOWS). One sample per pixel and dispatch, summed until the cap.
-//   cs_path_trace: scenes without fog or glass, cs_path_trace_media: with them, cs_path_trace_glass_shadows: shadow rays
-//   through the glass too (a kernel of its own: a glass layer's material in the light loop costs registers everywhere)
+// the phase and counts as a bounce), every shadow ray through it by ratio tracking. Thin glass stochastically:
+// uncovered or transmitted the ray goes straight on (free of the bounce limit), else the opaque response; shadow rays
+// through it by its transmittance (TAU_PT_GLASS_SHADOWS). One sample per pixel and dispatch, summed until the cap.
+//   cs_path_trace: scenes without fog or glass, cs_path_trace_media: with them, cs_path_trace_glass_shadows: shadow
+//   rays through the glass too (a kernel of its own: a glass layer's material in the light loop costs registers
+//   everywhere)
 // MEDIA: TAU_PT_KERNEL_* bits
 
 static const float PI = 3.14159265358979f;
@@ -70,7 +71,8 @@ float3 transparent_shadow_transmittance(float3 o, float3 d, float tmax, bool dif
             const SurfaceInput s = hit_surface(hit, d, true);
             const MaterialSample m = hit_material(hit.instance, s, FixedLod(0.0f));
             const float alpha = saturate(m.alpha);
-            const float3 through = saturate(m.transmission) * (1.0f - transparent_fresnel(m, d, diffuse_only)) * m.albedo;
+            const float3 through =
+                saturate(m.transmission) * (1.0f - transparent_fresnel(m, d, diffuse_only)) * m.albedo;
             T *= (1.0f - alpha) + alpha * through;
             if (all(T <= 0.0f)) { break; }
         }

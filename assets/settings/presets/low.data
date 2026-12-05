@@ -85,6 +85,26 @@
                 "slices": {
                     "ty": 1,
                     "v": 48
+                },
+                "near_taps": {
+                    "ty": 1,
+                    "v": 4
+                },
+                "per_pixel_samples": {
+                    "ty": 1,
+                    "v": 4
+                },
+                "dense_scale": {
+                    "ty": 1,
+                    "v": 3
+                },
+                "dense_steps": {
+                    "ty": 1,
+                    "v": 32
+                },
+                "dense_light_grids": {
+                    "ty": 1,
+                    "v": 2
                 }
             }
         }

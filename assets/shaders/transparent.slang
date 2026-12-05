@@ -1,13 +1,15 @@
 // the transparent domain (transparency.h), forward over the fogged image: level-0 meshlets back to front, a
-// double-sided one's back faces before its front faces, depth-tested against the opaque surfaces, blended dst = colour + dst x
-// transmittance (dual source). Thin surfaces: of the covered share (alpha) the transmission x (1 - F) passes tinted by
-// the albedo (no refraction offset), the rest reflects and scatters with the albedo x (1 - transmission). Lit by the
-// directional light and the light grid's lights through the shadow maps (fixed taps, else rays), the GI from the
-// froxels' SH (the probes outside the grid), the reflection probes over the specular ambient at ao 1; fogged at its own
-// depth.
+// double-sided one's back faces before its front faces, depth-tested against the opaque surfaces, blended dst = colour
+// + dst x transmittance (dual source). Thin surfaces: of the covered share (alpha) the transmission x (1 - F) passes
+// tinted by the albedo (no refraction offset), the rest reflects and scatters with the albedo x (1 - transmission). Lit
+// by the directional light and the light grid's lights through the shadow maps (fixed taps, else rays), the GI from
+// the froxels' SH (the probes outside the grid), the reflection probes over the specular ambient at ao 1; fogged at
+// its own depth.
 //   ms_transparent: a workgroup per entry at pc.material_buffer (a level-0 meshlet of the instance pc.custom_data,
 //   | TAU_TRANSPARENT_BACK: its back faces, else its front faces; the other side culled here)
-//   fs_transparent<C>, fs_transparent_shaded<C> (shade() through TransparentLight), fs_transparent_plain (no class)
+//   fs_transparent<C>, fs_transparent_shaded<C> (shade() through TransparentLight), fs_transparent_plain (no class);
+//   each also _full: with the local lights through the medium, the dense volumes and the per-pixel lights' share, the
+//   plain ones where the view has none of them (any of the three costs the registers of all)
 import tau_classes;
 import tau_fog;
 import tau_gbuffer;
@@ -129,8 +131,8 @@ void transparent_irradiance2(float3 pos, float3 v, float3 n, float3 r, out float
     er = transparent_irradiance(pos, r, v);
 }
 
-// the light at a transparent surface; n: the shading normal on the viewer's side
-struct TransparentLight : ILightContext
+// the light at a transparent surface; n: the shading normal on the viewer's side; FULL: the _full kernels' terms
+struct TransparentLight<let FULL : int> : ILightContext
 {
     float3 pos;
     float3 ng;
@@ -146,7 +148,11 @@ struct TransparentLight : ILightContext
             if (s.visibility > 0.0f && any(s.illuminance > 0.0f))
             {
                 s.visibility = dir_light_visibility(pos, ng, no_drawn_lod());
-                if (s.visibility > 0.0f) { s.visibility *= fog_dir_light_transmittance_dense(pos); }
+                if (s.visibility > 0.0f)
+                {
+                    s.visibility *=
+                        FULL != 0 ? fog_dir_light_transmittance_dense(pos) : fog_dir_light_transmittance(pos);
+                }
             }
             visitor.light(s);
         }
@@ -165,7 +171,7 @@ struct TransparentLight : ILightContext
 
     float occlusion() { return 1.0f; }
 
-    float3 standard(MaterialSample m) { return transparent_standard(this, m); }
+    float3 standard(MaterialSample m) { return transparent_standard<FULL>(this, m); }
 
     float exposure() { return globals.exposure; }
 }
@@ -173,12 +179,14 @@ struct TransparentLight : ILightContext
 // the engine's model at a transparent surface (raw, no emission): the directional light and the grid's lights and the
 // GI on the scattering share albedo x (1 - transmission), the specular environment (the GI along the reflection, the
 // probes over it) x the environment BRDF
-float3 transparent_standard(TransparentLight c, MaterialSample m)
+float3 transparent_standard<let FULL : int>(TransparentLight<FULL> c, MaterialSample m)
 {
     const float3 alb = m.albedo * (1.0f - m.transmission);
-    float3 radiance = eval_dir_light(c.pos, c.ng, m.normal, c.v, alb, m.roughness, m.metallic, no_drawn_lod());
-    radiance +=
-        eval_local_lights<1, 1>(c.lights, c.pos, c.ng, m.normal, c.v, alb, m.roughness, m.metallic, no_drawn_lod());
+    float3 radiance =
+        FULL != 0 ? eval_dir_light_in<true>(c.pos, c.ng, m.normal, c.v, alb, m.roughness, m.metallic, no_drawn_lod())
+                  : eval_dir_light_in<false>(c.pos, c.ng, m.normal, c.v, alb, m.roughness, m.metallic, no_drawn_lod());
+    radiance += eval_local_lights<1, FULL>(c.lights, c.pos, c.ng, m.normal, c.v, alb, m.roughness, m.metallic,
+                                           no_drawn_lod());
     if ((globals.flags & TAU_GLOBAL_NO_SURFACE_GI) != 0u) { return radiance; }
     float3 gi, li;
     transparent_irradiance2(c.pos, c.v, m.normal, reflect(-c.v, m.normal), gi, li);
@@ -194,31 +202,31 @@ float3 transparent_standard(TransparentLight c, MaterialSample m)
 interface ITransparentShade
 {
     MaterialSample surface(uint block, SurfaceInput s, GradLod tex);
-    float3 radiance(uint block, SurfaceInput s, MaterialSample m, GradLod tex, TransparentLight light);
+    float3 radiance<L : ILightContext>(uint block, SurfaceInput s, MaterialSample m, GradLod tex, L light);
 }
 
 struct PlainTransparent : ITransparentShade
 {
     MaterialSample surface(uint block, SurfaceInput s, GradLod tex) { return material_sample(s); }
-    float3 radiance(uint block, SurfaceInput s, MaterialSample m, GradLod tex, TransparentLight light)
+    float3 radiance<L : ILightContext>(uint block, SurfaceInput s, MaterialSample m, GradLod tex, L light)
     { return light.standard(m); }
 }
 
 struct ClassTransparent<C : IMaterialClass> : ITransparentShade
 {
     MaterialSample surface(uint block, SurfaceInput s, GradLod tex) { return load_material<C>(block).surface(s, tex); }
-    float3 radiance(uint block, SurfaceInput s, MaterialSample m, GradLod tex, TransparentLight light)
+    float3 radiance<L : ILightContext>(uint block, SurfaceInput s, MaterialSample m, GradLod tex, L light)
     { return light.standard(m); }
 }
 
 struct ShadedTransparent<C : IShadedClass> : ITransparentShade
 {
     MaterialSample surface(uint block, SurfaceInput s, GradLod tex) { return load_material<C>(block).surface(s, tex); }
-    float3 radiance(uint block, SurfaceInput s, MaterialSample m, GradLod tex, TransparentLight light)
+    float3 radiance<L : ILightContext>(uint block, SurfaceInput s, MaterialSample m, GradLod tex, L light)
     { return load_material<C>(block).shade(s, m, tex, light); }
 }
 
-TransparentOut transparent_main<G : ITransparentShade>(TransparentVertex vtx, uint id)
+TransparentOut transparent_main<G : ITransparentShade, let FULL : int>(TransparentVertex vtx, uint id)
 {
     const int2 px = int2(vtx.position.xy);
     const VisSurface vs = vis_surface(uint2(pc.custom_data, id >> TAU_MESHLET_TRIANGLE_BITS), id, px);
@@ -230,7 +238,7 @@ TransparentOut transparent_main<G : ITransparentShade>(TransparentVertex vtx, ui
     if (nv0 < 1e-3f) { m.normal = normalize(m.normal + vs.s.geo_normal * (1e-3f - nv0)); }
     m.roughness = max(specular_aa_roughness(m.roughness, m.normal_len, vs.var_ss), ROUGHNESS_MIN);
     m.transmission = saturate(m.transmission);
-    const TransparentLight light = { vs.s.position, vs.s.geo_normal, m.normal, v, params().lights };
+    const TransparentLight<FULL> light = { vs.s.position, vs.s.geo_normal, m.normal, v, params().lights };
     const float3 radiance = shade.radiance(vs.block, vs.s, m, vs.tex, light) + m.emission;
 
     const float nv = saturate(dot(m.normal, v));
@@ -247,12 +255,13 @@ TransparentOut transparent_main<G : ITransparentShade>(TransparentVertex vtx, ui
         const float2 uv = vtx.position.xy * globals.inv_render_size;
         float4 fog = fog_at(fog_data(), uv, d);
         // the march's share in front of d (the dense volumes)
-        if ((fog_data().flags & TAU_FOG_DENSE_MARCH) != 0u)
+        if (FULL != 0 && (fog_data().flags & TAU_FOG_DENSE_MARCH) != 0u)
         {
             const float4 dense = fog_dense_front(fog_data(), uv, d);
             fog = float4(fog.rgb + dense.rgb, fog.a * dense.a);
         }
-        color = color * fog.a + (fog.rgb + fog_pixel_lights_front(fog_data(), uv, d)) * (1.0f - trans);
+        const float3 pixel = FULL != 0 ? fog_pixel_lights_front(fog_data(), uv, d) : 0.0f;
+        color = color * fog.a + (fog.rgb + pixel) * (1.0f - trans);
     }
     TransparentOut o;
     o.color = float4(all(isfinite(color)) ? color : 0.0f, 0.0f);
@@ -263,14 +272,29 @@ TransparentOut transparent_main<G : ITransparentShade>(TransparentVertex vtx, ui
 [shader("fragment")]
 [Raster("ms_transparent", "TransparentDual", 1, 0, "Dynamic")]
 TransparentOut fs_transparent_plain(TransparentVertex v, uint id: SV_PrimitiveID)
-{ return transparent_main<PlainTransparent>(v, id); }
+{ return transparent_main<PlainTransparent, 0>(v, id); }
 
 [shader("fragment")]
 [Raster("ms_transparent", "TransparentDual", 1, 0, "Dynamic")]
 TransparentOut fs_transparent<C : IMaterialClass>(TransparentVertex v, uint id: SV_PrimitiveID)
-{ return transparent_main<ClassTransparent<C>>(v, id); }
+{ return transparent_main<ClassTransparent<C>, 0>(v, id); }
 
 [shader("fragment")]
 [Raster("ms_transparent", "TransparentDual", 1, 0, "Dynamic")]
 TransparentOut fs_transparent_shaded<C : IShadedClass>(TransparentVertex v, uint id: SV_PrimitiveID)
-{ return transparent_main<ShadedTransparent<C>>(v, id); }
+{ return transparent_main<ShadedTransparent<C>, 0>(v, id); }
+
+[shader("fragment")]
+[Raster("ms_transparent", "TransparentDual", 1, 0, "Dynamic")]
+TransparentOut fs_transparent_plain_full(TransparentVertex v, uint id: SV_PrimitiveID)
+{ return transparent_main<PlainTransparent, 1>(v, id); }
+
+[shader("fragment")]
+[Raster("ms_transparent", "TransparentDual", 1, 0, "Dynamic")]
+TransparentOut fs_transparent_full<C : IMaterialClass>(TransparentVertex v, uint id: SV_PrimitiveID)
+{ return transparent_main<ClassTransparent<C>, 1>(v, id); }
+
+[shader("fragment")]
+[Raster("ms_transparent", "TransparentDual", 1, 0, "Dynamic")]
+TransparentOut fs_transparent_shaded_full<C : IShadedClass>(TransparentVertex v, uint id: SV_PrimitiveID)
+{ return transparent_main<ShadedTransparent<C>, 1>(v, id); }

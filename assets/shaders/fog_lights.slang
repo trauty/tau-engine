@@ -30,7 +30,8 @@ bool in_cone(float3 v, float3 axis, float c2)
 }
 
 // [lo, hi] of a ray narrowed to a cone (co + t d: the ray from the cone's apex; its unit axis; cos^2 of its half
-// angle, below 90 degrees): convex, so one interval, its ends among the quadratic's roots and the apex plane. False: none
+// angle, below 90 degrees): convex, so one interval, its ends among the quadratic's roots and the apex plane. False:
+// none
 bool clip_cone(float3 co, float3 d, float3 axis, float c2, inout float lo, inout float hi)
 {
     const float da = dot(d, axis);
@@ -322,7 +323,8 @@ void fog_lights<let DENSE : bool>(uint3 tid, uint3 gtid)
                     const float3 hc = clamp(hv.rgb * (globals.exposure / max(globals.prev_exposure, 1e-30f)), mn, mx);
                     o = lerp(hc, S, p.blend);
                     // the depth moments blended by the luminance each side brings
-                    const float2 hd = getTexture(p.hist_depth_in).SampleLevel(getSampler(SAMPLER_LINEAR_CLAMP), huv, 0.0f).rg;
+                    const float2 hd =
+                        getTexture(p.hist_depth_in).SampleLevel(getSampler(SAMPLER_LINEAR_CLAMP), huv, 0.0f).rg;
                     const float wh = (1.0f - p.blend) * luminance(hc) * float(hd.x > 0.0f);
                     const float wc = p.blend * luminance(S) * float(dm.x > 0.0f);
                     if (wh + wc > 0.0f && all(isfinite(hd))) { od = (hd * wh + dm * wc) / (wh + wc); }

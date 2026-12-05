@@ -567,10 +567,9 @@ public float light_medium_transmittance(LightMedium m, float3 p, float3 light_po
     return tau > 0.0f ? exp(-tau) : 1.0f;
 }
 
-// a local light's segment p -> light (unit d, length dist: up to its emitting sphere) through the dense volumes in mask: each by the light's grid
-// where the volume has one (the mean extinction where the segment enters the box over its chord: fog_dense_grid_light),
-// else its density at
-// TAU_FOG_LIGHT_CHORD_STEPS midpoints. Returns the transmittance
+// a local light's segment p -> light (unit d, length dist: up to its emitting sphere) through the dense volumes in
+// mask: each by the light's grid where the volume has one (the mean extinction where the segment enters the box over
+// its chord: fog_dense_grid_light), else its density at TAU_FOG_LIGHT_CHORD_STEPS midpoints. Returns the transmittance
 float dense_light_transmittance(FogData* f, uint mask, float3 p, float3 d, float dist, uint slot)
 {
     float T = 1.0f;
