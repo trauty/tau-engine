@@ -1,8 +1,8 @@
 // the froxels (volumetrics.h; Wronski 2014, Hillaire 2015): a view-aligned grid around the main view, exponential in
 // depth. The medium and the lookups are tau_fog.slang
-// 1. cs_froxel_gi: the GI as 2-band radiance SH on a FROXEL_GI_DIV coarser grid from six irradiance lookups per cell
-//    (E(+a) + E(-a) gives L0, E(+a) - E(-a) the L1 component), and the medium's isotropic source function there (what
-//    the GI's rays through the fog read)
+// 1. cs_froxel_gi: the GI as 2-band radiance SH on a FROXEL_GI_DIV coarser grid from the irradiance towards the six
+//    axes per cell, one walk over the probes (E(+a) + E(-a) gives L0, E(+a) - E(-a) the L1 component), and the
+//    medium's isotropic source function there (what the GI's rays through the fog read)
 // 2. cs_froxel_light: each froxel at a jittered point (a new offset every frame): the medium and the light it scatters
 //    towards the camera (the directional light through its cascades and the medium, the grid's lights through their
 //    faces, the GI), each with the Henyey-Greenstein phase, plus emission; blended into last frame's value at the same
@@ -119,13 +119,13 @@ void froxel_gi<let MEDIUM : bool>(uint3 tid)
         GiData* gi = gi_data();
         const float to_view = globals.exposure / gi_world_exposure(gi);
         const float3 vc = normalize(globals.camera_pos.xyz - pos);
+        // E / pi
+        float3 e_pos[3], e_neg[3];
+        sample_irradiance_axes(gi, pos, vc, e_pos, e_neg);
         for (uint a = 0; a < 3; ++a)
         {
-            float3 n = 0.0f;
-            n[a] = 1.0f;
-            // E / pi
-            const float3 ep = sample_irradiance_towards(gi, pos, 0.0f, n, vc) * to_view;
-            const float3 en = sample_irradiance_towards(gi, pos, 0.0f, -n, vc) * to_view;
+            const float3 ep = e_pos[a] * to_view;
+            const float3 en = e_neg[a] * to_view;
             for (uint ch = 0; ch < 3; ++ch)
             {
                 sh[ch].x += (ep[ch] + en[ch]) / (2.0f * SH_Y0) / 3.0f;
