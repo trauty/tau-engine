@@ -131,6 +131,8 @@
 #define TAU_CULL_CASCADE                                                                                               \
     16u // a directional light cascade's casters: its rect and texel size from the cascade buffer, one phase
 #define TAU_CULL_LIGHT_FACES 32u // light faces' casters: CullParams.pairs instead of the slots, one phase
+// the lists keep their input order (the main view's: draw order decides exact depth ties), see CullParams.order
+#define TAU_CULL_ORDERED 64u
 // a cluster batch: up to this many meshlets of one instance, a workgroup each
 #define TAU_CULL_BATCH 64u
 // a visible cluster: uint2(instance, meshlet | lod << 27 | phase << 30); the meshlet indexes the part's meshlet array
@@ -153,7 +155,14 @@
 #define TAU_CC_STAT_WORDS 7u
 #define TAU_CC_VISIBLE 24u // [phase][bucket]
 #define TAU_CC_DRAWS 128u  // [phase][bucket] x, y, z
-#define TAU_CC_WORDS 436u
+// TAU_CULL_ORDERED: the dispatches' workgroup tickets [TAU_CC_SITE_*], phase 1's waiting clusters per bucket (added
+// to phase 1's visible count by the last args step)
+#define TAU_CC_TICKETS 436u
+#define TAU_CC_SITE_INSTANCES 0u // [phase]
+#define TAU_CC_SITE_CLUSTERS 2u  // [phase]
+#define TAU_CC_SITE_WAITING 4u
+#define TAU_CC_WAITING 441u // [bucket]
+#define TAU_CC_WORDS 492u
 
 // the resolve's tile lists (u32 words): per list its tile count, its indirect args, then the lists
 // lists: per class + the classless one, then the same again for the tiles a decal touches

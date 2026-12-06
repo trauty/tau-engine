@@ -123,7 +123,7 @@ namespace tau::gpu
         float dir_light_cos;         // cos of the directional light's angular radius: its disc (PCSS penumbrae)
 
         // screen noise (tau_noise.slang)
-        uint noise_frame;  // follows the frames, restarts with measure::restart_noise
+        uint noise_frame;  // follows the frames, restarts with measure::start
         uint blue_noise;   // sampled id: TAU_BLUE_NOISE_SIZE^2, two independent channels
         uint noise_offset; // the seed's offset in time (measure's noise_seed), the noise only: picks follow the frame
 
@@ -946,6 +946,9 @@ namespace tau::gpu
     {
         uint offset;
         uint capacity;
+        // TAU_CULL_ORDERED: the bucket's counter in the order status (the buckets with a range), else ~0u
+        uint lane;
+        uint _pad;
     };
 
     // geometry_cull.slang's parameters, by address in PushConstants.object_buffer
@@ -984,7 +987,14 @@ namespace tau::gpu
         uint64_t pairs;
         uint64_t faces;  // LightFace
         uint64_t lights; // Light per slot
-        uint _pad_faces[2];
+        // TAU_CULL_ORDERED: the status words of the ordered appends (zero at the frame's start), a region per
+        // dispatch at these word offsets (this phase's instances and clusters, phase 1's waiting clusters), a
+        // workgroup's counters at ticket x lanes; lanes: the buckets with a range + the waiting clusters' list
+        uint64_t order;
+        uint order_instances;
+        uint order_clusters;
+        uint order_waiting;
+        uint order_lanes;
     };
 
     // up to TAU_HIZ_PASS_MIPS Hi-Z levels from the one above them (or the depth), one dispatch
@@ -1287,8 +1297,8 @@ namespace tau::gpu
     X(PathTraceParams, 128)                                                                                            \
     X(SkinParams, 80)                                                                                                  \
     X(CullRecord, 48)                                                                                                  \
-    X(CullBucket, 8)                                                                                                   \
-    X(CullParams, 400)                                                                                                 \
+    X(CullBucket, 16)                                                                                                  \
+    X(CullParams, 416)                                                                                                 \
     X(HizParams, 96)                                                                                                   \
     X(VisParams, 32)                                                                                                   \
     X(VisViewParams, 24)                                                                                               \

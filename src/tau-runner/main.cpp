@@ -27,7 +27,7 @@ int main(int argc, char* argv[])
             "[--frames=N] [--fps=HZ] [--stability=N [--warmup=N] [--noise-dump=FILE] [--noise-ref=FILE] [--turn-ref]] "
             "[--seed=N] [--auto-move=M_PER_S] [--auto-turn=RAD_PER_S] [--camera-fps=HZ] [--history-rate=HZ] "
             "[--dump-hdr=PREFIX] [--dump-ldr=PREFIX] [--dump-rayhit=PREFIX] [--exposure-mult=X] [--display-gain=X] "
-            "[--smaa-input=FILE] [--taa-accumulate] "
+            "[--smaa-input=FILE] [--taa-accumulate[=FRAMES]] "
             "[--gbuffer-from=PREFIX] [--probe-query=X,Y,Z] [--irr-volume=CX,CY,CZ,SX,SY,SZ[,NX,NY,NZ]] "
             "[--refl-probe=CX,CY,CZ,SX,SY,SZ[,PX,PY,PZ]] "
             "[--view=shaded|distance|normal|instance|albedo|roughness|metallic|emission|shading_normal] "

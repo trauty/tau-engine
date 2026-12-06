@@ -35,7 +35,7 @@ namespace tau::runner
         f32 auto_turn = 0.0f;
         f32 camera_fps = 60.0f;
         // --seed=N (noise_seed), --history-rate=HZ, --exposure-mult=X, --display-gain=X (the reference's display EV
-        // over the exposure), --taa-accumulate; smaa_input from --smaa-input
+        // over the exposure), --taa-accumulate[=FRAMES]; smaa_input from --smaa-input
         renderer::measure::switches_t measure;
         // --stability=N [--warmup=N] [--noise-dump=FILE] [--noise-ref=FILE] [--turn-ref]
         noise::config_t stability;

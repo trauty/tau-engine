@@ -748,9 +748,8 @@ namespace tau::runner
                 if (idle_frames < SETTLE_FRAMES) { return; }
 
                 phase = phase_e::RUNNING;
-                // the counted frames' noise does not depend on how long the load took
-                renderer::measure::restart_noise();
-                renderer::path_trace::restart();
+                // the counted frames' noise, jitter and accumulations do not depend on how long the load took
+                renderer::measure::start();
                 if (opts.memory_table) { print_memory_table(); }
                 stress::start(engine::get_active_world(), opts.stress);
                 add_volumes(engine::get_active_world());
@@ -1045,7 +1044,13 @@ namespace tau::runner
             else if (key == "--timings") { out.timings = true; }
             else if (key == "--animate-lights") { out.stress.animate_lights = true; }
             else if (key == "--memory-table") { out.memory_table = true; }
-            else if (key == "--taa-accumulate") { out.measure.taa_accumulate = true; }
+            else if (key == "--taa-accumulate")
+            {
+                // bare: the window starts with the counted frames
+                out.measure.taa_accumulate_from = 0;
+                good = eq == std::string_view::npos ||
+                       (parse_number(value, out.measure.taa_accumulate_from) && out.measure.taa_accumulate_from >= 0);
+            }
             else if (key == "--headless") { out.headless = true; }
             else if (key == "--validation") { out.validation = true; }
             else if (key == "--renderdoc") { out.renderdoc = true; }
@@ -1071,7 +1076,7 @@ namespace tau::runner
 
             const bool is_switch = key == "--timings" || key == "--memory-table" || key == "--headless" ||
                                    key == "--animate-lights" || key == "--validation" || key == "--renderdoc" ||
-                                   key == "--turn-ref" || key == "--taa-accumulate";
+                                   key == "--turn-ref" || (key == "--taa-accumulate" && eq == std::string_view::npos);
             if (!good || (eq == std::string_view::npos) != is_switch)
             {
                 TAU_LOG_ERROR("RUNNER", "Bad argument: {}", arg);

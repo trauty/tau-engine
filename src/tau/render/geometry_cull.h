@@ -25,6 +25,9 @@ namespace tau::renderer::geometry_cull
         graph::buffer_h clusters;
         graph::buffer_h lods;
         graph::image_h hiz;
+        // the main view's ordered appends (TAU_CULL_ORDERED): their status words
+        graph::buffer_h order;
+        u32_t order_words = 0;
         // the scene's tables the passes read
         graph::buffer_h instances;
         graph::buffer_h records;

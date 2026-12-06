@@ -21,14 +21,19 @@ namespace tau::renderer::measure
         // SMAA's edges and blend read this sampled image (RGBA8, the display image's size, encoded) instead of the
         // display image; BINDLESS_NULL_HANDLE: off
         u32_t smaa_input = BINDLESS_NULL_HANDLE;
-        // TAA: a start's first 64 frames weigh alike (1 / n), nothing is clipped, then the mean is held: a still view's
-        // jittered frames averaged, the limit of TAA's history
-        bool taa_accumulate = false;
+        // >= 0: TAA's history starts over this many frames after start(), its first 64 frames then weigh alike
+        // (1 / n), nothing is clipped, and the mean is held: a still view's jittered frames averaged, the limit of
+        // TAA's history (a window after the load and the GI's fade-in); -1: off
+        i32 taa_accumulate_from = -1;
     };
 
     TAU_ENGINE_API void set(const switches_t& switches);
     TAU_ENGINE_API const switches_t& get();
 
-    // the screen noise's frame counter (GlobalData.noise_frame) starts over: repeatable runs
-    TAU_ENGINE_API void restart_noise();
+    // a measurement starts: the screen noise and the jitter sequences (GlobalData.noise_frame) and the path tracer's
+    // samples start over, TAA's accumulate window counts from here; the counted frames do not depend on how long
+    // the load before took
+    TAU_ENGINE_API void start();
+    // frames rendered since start(), this frame's index while it builds
+    TAU_ENGINE_API u32_t frames_since_start();
 } // namespace tau::renderer::measure

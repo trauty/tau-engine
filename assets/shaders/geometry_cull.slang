@@ -8,6 +8,9 @@
 // it, so next frame's phase 0 may draw a few clusters they occlude)
 // one-phase modes: a directional light cascade's casters (TAU_CULL_CASCADE), the local shadow atlas's faces
 // (TAU_CULL_LIGHT_FACES: the face rides in the instance word's top bits of batches and clusters)
+// the main view's lists keep their input order (TAU_CULL_ORDERED): the prepass draws them in list order and an exact
+// depth tie goes to the later cluster, so atomic appends would pick another surface each run; the shadow modes
+// write depth only and append in any order
 import tau_cull;
 import tau_shadow;
 
@@ -22,15 +25,13 @@ void add_stat(CullParams* p, uint word, uint value)
     if (value > 0u) { InterlockedAdd(counters(p)[word], value); }
 }
 
-// the level's meshlets of one instance as batches of the phase's list
-void emit_batches(CullParams* p, uint instance, uint lod, uint meshlets)
+uint batch_count(uint meshlets) { return (meshlets + TAU_CULL_BATCH - 1u) / TAU_CULL_BATCH; }
+
+// the level's meshlets of one instance as batches of the phase's list, from base
+void write_batches(CullParams* p, uint base, uint instance, uint lod, uint meshlets)
 {
-    const uint n = (meshlets + TAU_CULL_BATCH - 1u) / TAU_CULL_BATCH;
-    if (n == 0u) { return; }
-    uint base;
-    InterlockedAdd(counters(p)[TAU_CC_BATCHES + p.phase], n, base);
     uint4* batches = (uint4*)p.batches + p.phase * p.batch_capacity;
-    for (uint b = 0; b < n; b++)
+    for (uint b = 0; b < batch_count(meshlets); b++)
     {
         if (base + b >= p.batch_capacity)
         {
@@ -40,6 +41,88 @@ void emit_batches(CullParams* p, uint instance, uint lod, uint meshlets)
         const uint first = b * TAU_CULL_BATCH;
         batches[base + b] = uint4(instance, lod, first, min(TAU_CULL_BATCH, meshlets - first));
     }
+}
+
+// appended wherever the counter is (the shadow modes)
+void emit_batches(CullParams* p, uint instance, uint lod, uint meshlets)
+{
+    const uint n = batch_count(meshlets);
+    if (n == 0u) { return; }
+    uint base;
+    InterlockedAdd(counters(p)[TAU_CC_BATCHES + p.phase], n, base);
+    write_batches(p, base, instance, lod, meshlets);
+}
+
+// ordered appends: a dispatch's workgroups take tickets in launch order and add their counts to the lists' running
+// totals in ticket order (decoupled look-back), whatever order they run in. A status word per (ticket, counter):
+// ORD_AGG | count once counted, ORD_INC | the total up to and with it once the groups before are in; a group waits
+// only on lower tickets, groups that already run
+static const uint ORD_AGG = 1u << 30u;
+static const uint ORD_INC = 2u << 30u;
+static const uint ORD_VALUE = ORD_AGG - 1u;
+
+groupshared uint gs_ticket;
+groupshared uint gs_count[GROUP];
+groupshared uint gs_base[GROUP];
+groupshared uint2 gs_scan[GROUP];
+
+uint take_ticket(CullParams* p, uint site, uint lane)
+{
+    if (lane == 0u)
+    {
+        uint t;
+        InterlockedAdd(counters(p)[TAU_CC_TICKETS + site], 1u, t);
+        gs_ticket = t;
+    }
+    GroupMemoryBarrierWithGroupSync();
+    return gs_ticket;
+}
+
+// every lane: v's exclusive prefix in lane order, the group's total
+uint2 group_prefix(uint2 v, uint lane, out uint2 total)
+{
+    gs_scan[lane] = v;
+    GroupMemoryBarrierWithGroupSync();
+    for (uint d = 1u; d < GROUP; d <<= 1u)
+    {
+        const uint2 add = lane >= d ? gs_scan[lane - d] : uint2(0u, 0u);
+        GroupMemoryBarrierWithGroupSync();
+        gs_scan[lane] += add;
+        GroupMemoryBarrierWithGroupSync();
+    }
+    total = gs_scan[GROUP - 1u];
+    const uint2 inclusive = gs_scan[lane];
+    GroupMemoryBarrierWithGroupSync();
+    return inclusive - v;
+}
+
+// every lane (a group-uniform call): gs_base[c] = counter c's counts of the tickets before this one, gs_count[c]
+// this group's; groups past the region (no work) publish nothing
+void ordered_bases(CullParams* p, uint region, uint groups, uint ticket, uint n, uint lane)
+{
+    if (ticket >= groups) { return; }
+    if (lane < n)
+    {
+        uint* status = (uint*)p.order + region;
+        const uint count = gs_count[lane];
+        uint old;
+        InterlockedExchange(status[ticket * n + lane], (ticket == 0u ? ORD_INC : ORD_AGG) | count, old);
+        uint prefix = 0u;
+        uint j = ticket;
+        while (j > 0u)
+        {
+            uint st;
+            InterlockedOr(status[(j - 1u) * n + lane], 0u, st);
+            // not counted yet: the group runs, wait
+            if (st == 0u) { continue; }
+            prefix += st & ORD_VALUE;
+            if ((st & ORD_INC) != 0u) { break; }
+            j--;
+        }
+        if (ticket != 0u) { InterlockedExchange(status[ticket * n + lane], ORD_INC | (prefix + count), old); }
+        gs_base[lane] = prefix;
+    }
+    GroupMemoryBarrierWithGroupSync();
 }
 
 // a face's side planes through the light (inward normals): sf x fwd -+ right, sf x fwd -+ up
@@ -90,58 +173,42 @@ void light_face_instance(CullParams* p, uint k)
     emit_batches(p, pair, level, part.lods[level].meshlet_count);
 }
 
-// phase 0: one thread per slot; phase 1: one per waiting instance; light faces: one per pair
-[shader("compute")]
-[numthreads(64, 1, 1)]
-void cs_cull_instances(uint3 tid: SV_DispatchThreadID, uint3 gid: SV_GroupID, uint lane: SV_GroupIndex)
+// the main view's step for one input (phase 0: a slot, phase 1: a waiting instance): its level and batches, or that
+// it waits for phase 1
+struct ViewInstance
 {
-    CullParams* p = cull_params();
+    uint slot;
+    uint lod;
+    uint meshlets;
+    bool waits;
+};
+
+ViewInstance view_instance(CullParams* p, uint k)
+{
+    ViewInstance r = {0u, 0u, 0u, false};
     uint* cc = counters(p);
-    if ((p.flags & TAU_CULL_LIGHT_FACES) != 0u)
-    {
-        light_face_instance(p, linear_group(gid, p.max_dispatch) * GROUP + lane);
-        return;
-    }
     uint i;
     if (p.phase == 0u)
     {
-        i = linear_group(gid, p.max_dispatch) * GROUP + lane;
-        if (i >= p.slot_count) { return; }
+        if (k >= p.slot_count) { return r; }
+        i = k;
     }
     else
     {
-        const uint k = linear_group(gid, p.max_dispatch) * GROUP + lane;
-        if (k >= min(cc[TAU_CC_OCCLUDED_INSTANCES], p.slot_count)) { return; }
+        if (k >= min(cc[TAU_CC_OCCLUDED_INSTANCES], p.slot_count)) { return r; }
         i = ((uint*)p.occluded_instances)[k];
     }
-
+    r.slot = i;
     const CullRecord rec = ((CullRecord*)p.cull)[i];
-    if (rec.bucket == TAU_CULL_BUCKET_NONE || rec.meshlets == 0u) { return; }
+    if (rec.bucket == TAU_CULL_BUCKET_NONE || rec.meshlets == 0u) { return r; }
     Instance* inst = (Instance*)globals.instances + i;
     MeshPart* part = (MeshPart*)globals.mesh_parts + inst.part;
     uint* lods = (uint*)p.lods;
 
-    if ((p.flags & TAU_CULL_CASCADE) != 0u)
-    {
-        // casters that can shadow the cascade's rect, at least 2 texels wide (the filter averages smaller ones away)
-        DirLightCascades* cascades = (DirLightCascades*)globals.dir_light_cascades;
-        if ((inst.flags & TAU_INSTANCE_NO_SHADOW) != 0u || ((cascades.update_mask >> p.cascade) & 1u) == 0u) { return; }
-        const DirLightCascade c = cascades.cascades[p.cascade];
-        const float texel = c.info.x;
-        const float3 e = rec.aabb_max - rec.aabb_min;
-        if (max(e.x, max(e.y, e.z)) < 2.0f * texel || !cascade_box_visible(c, rec.aabb_min, rec.aabb_max)) { return; }
-        const uint level = p.forced_lod >= 0       ? min(uint(p.forced_lod), max(part.lod_count, 1u) - 1u)
-                           : p.lod_texels > 0.0f ? lod_for_error(part, p.lod_texels * texel / max(rec.scale, 1e-6f))
-                                                 : 0u;
-        add_stat(p, TAU_CC_STAT_INSTANCES, 1u);
-        emit_batches(p, i, level, part.lods[level].meshlet_count);
-        return;
-    }
-
     uint lod;
     if (p.phase == 0u)
     {
-        if ((p.flags & TAU_CULL_FRUSTUM) != 0u && !box_in_frustum(p, rec.aabb_min, rec.aabb_max)) { return; }
+        if ((p.flags & TAU_CULL_FRUSTUM) != 0u && !box_in_frustum(p, rec.aabb_min, rec.aabb_max)) { return r; }
         const uint last = (p.flags & TAU_CULL_LOD_HISTORY) != 0u ? lods[i] : 0u;
         lod = select_lod(p, part, rec.aabb_min, rec.aabb_max, rec.scale, last);
         lods[i] = lod;
@@ -156,20 +223,79 @@ void cs_cull_instances(uint3 tid: SV_DispatchThreadID, uint3 gid: SV_GroupID, ui
             }
             if (!box_unoccluded(p, p.prev_view_proj, bmin, bmax))
             {
-                uint k;
-                InterlockedAdd(cc[TAU_CC_OCCLUDED_INSTANCES], 1u, k);
-                ((uint*)p.occluded_instances)[k] = i;
-                return;
+                r.waits = true;
+                return r;
             }
         }
     }
     else
     {
         lod = lods[i];
-        if (!box_unoccluded(p, p.view_proj, rec.aabb_min, rec.aabb_max)) { return; }
+        if (!box_unoccluded(p, p.view_proj, rec.aabb_min, rec.aabb_max)) { return r; }
     }
     add_stat(p, TAU_CC_STAT_INSTANCES + p.phase, 1u);
-    emit_batches(p, i, lod, part.lods[lod].meshlet_count);
+    r.lod = lod;
+    r.meshlets = part.lods[lod].meshlet_count;
+    return r;
+}
+
+// the main view: batches and waiting instances in input order
+void view_instances(CullParams* p, uint lane)
+{
+    const uint ticket = take_ticket(p, TAU_CC_SITE_INSTANCES + p.phase, lane);
+    const ViewInstance r = view_instance(p, ticket * GROUP + lane);
+    uint2 total;
+    const uint2 at = group_prefix(uint2(batch_count(r.meshlets), r.waits ? 1u : 0u), lane, total);
+    if (lane == 0u)
+    {
+        gs_count[0] = total.x;
+        gs_count[1] = total.y;
+        // the totals for the args (sums: any order)
+        add_stat(p, TAU_CC_BATCHES + p.phase, total.x);
+        add_stat(p, TAU_CC_OCCLUDED_INSTANCES, total.y);
+    }
+    GroupMemoryBarrierWithGroupSync();
+    ordered_bases(p, p.order_instances, (p.slot_count + GROUP - 1u) / GROUP, ticket, 2u, lane);
+    if (r.meshlets > 0u) { write_batches(p, gs_base[0] + at.x, r.slot, r.lod, r.meshlets); }
+    if (r.waits) { ((uint*)p.occluded_instances)[gs_base[1] + at.y] = r.slot; }
+}
+
+// phase 0: one thread per slot; phase 1: one per waiting instance; light faces: one per pair
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void cs_cull_instances(uint3 tid: SV_DispatchThreadID, uint3 gid: SV_GroupID, uint lane: SV_GroupIndex)
+{
+    CullParams* p = cull_params();
+    if ((p.flags & TAU_CULL_ORDERED) != 0u)
+    {
+        view_instances(p, lane);
+        return;
+    }
+    if ((p.flags & TAU_CULL_LIGHT_FACES) != 0u)
+    {
+        light_face_instance(p, linear_group(gid, p.max_dispatch) * GROUP + lane);
+        return;
+    }
+
+    // a directional light cascade's casters, one thread per slot: those that can shadow the cascade's rect, at least
+    // 2 texels wide (the filter averages smaller ones away)
+    const uint i = linear_group(gid, p.max_dispatch) * GROUP + lane;
+    if (i >= p.slot_count) { return; }
+    const CullRecord rec = ((CullRecord*)p.cull)[i];
+    if (rec.bucket == TAU_CULL_BUCKET_NONE || rec.meshlets == 0u) { return; }
+    Instance* inst = (Instance*)globals.instances + i;
+    MeshPart* part = (MeshPart*)globals.mesh_parts + inst.part;
+    DirLightCascades* cascades = (DirLightCascades*)globals.dir_light_cascades;
+    if ((inst.flags & TAU_INSTANCE_NO_SHADOW) != 0u || ((cascades.update_mask >> p.cascade) & 1u) == 0u) { return; }
+    const DirLightCascade c = cascades.cascades[p.cascade];
+    const float texel = c.info.x;
+    const float3 e = rec.aabb_max - rec.aabb_min;
+    if (max(e.x, max(e.y, e.z)) < 2.0f * texel || !cascade_box_visible(c, rec.aabb_min, rec.aabb_max)) { return; }
+    const uint level = p.forced_lod >= 0       ? min(uint(p.forced_lod), max(part.lod_count, 1u) - 1u)
+                       : p.lod_texels > 0.0f ? lod_for_error(part, p.lod_texels * texel / max(rec.scale, 1e-6f))
+                                             : 0u;
+    add_stat(p, TAU_CC_STAT_INSTANCES, 1u);
+    emit_batches(p, i, level, part.lods[level].meshlet_count);
 }
 
 groupshared uint gs_visible;
@@ -204,8 +330,11 @@ void cs_cull_clusters(uint3 gid: SV_GroupID, uint lane: SV_GroupIndex)
 {
     CullParams* p = cull_params();
     uint* cc = counters(p);
-    const uint group = linear_group(gid, p.max_dispatch);
-    if (group >= min(cc[TAU_CC_BATCHES + p.phase], p.batch_capacity)) { return; }
+    const bool ordered = (p.flags & TAU_CULL_ORDERED) != 0u;
+    const uint group = ordered ? take_ticket(p, TAU_CC_SITE_CLUSTERS + p.phase, lane) : linear_group(gid, p.max_dispatch);
+    // an ordered group past the list still counts (nothing) for the ones after it
+    const bool live = group < min(cc[TAU_CC_BATCHES + p.phase], p.batch_capacity);
+    if (!ordered && !live) { return; }
 
     if (lane == 0u)
     {
@@ -215,7 +344,7 @@ void cs_cull_clusters(uint3 gid: SV_GroupID, uint lane: SV_GroupIndex)
     }
     GroupMemoryBarrierWithGroupSync();
 
-    const uint4 batch = ((uint4*)p.batches)[p.phase * p.batch_capacity + group];
+    const uint4 batch = live ? ((uint4*)p.batches)[p.phase * p.batch_capacity + group] : uint4(0u, 0u, 0u, 0u);
     const bool faces = (p.flags & TAU_CULL_LIGHT_FACES) != 0u;
     const uint instance = faces ? batch.x & TAU_LIGHT_FACE_INSTANCE_MASK : batch.x;
     const uint lod = batch.y;
@@ -224,7 +353,7 @@ void cs_cull_clusters(uint3 gid: SV_GroupID, uint lane: SV_GroupIndex)
     MeshPart* part = (MeshPart*)globals.mesh_parts + inst.part;
 
     const uint meshlet = part.lods[lod].first_meshlet + batch.z + lane;
-    bool visible = lane < batch.w;
+    bool visible = live && lane < batch.w;
     bool occluded = false;
     uint triangles = 0u;
     if (visible)
@@ -273,22 +402,54 @@ void cs_cull_clusters(uint3 gid: SV_GroupID, uint lane: SV_GroupIndex)
 
     uint local = 0u;
     uint occluded_local = 0u;
-    if (visible)
+    if (ordered)
     {
-        InterlockedAdd(gs_visible, 1u, local);
-        InterlockedAdd(gs_triangles, triangles);
-    }
-    if (occluded) { InterlockedAdd(gs_occluded, 1u, occluded_local); }
-    GroupMemoryBarrierWithGroupSync();
-    if (lane == 0u)
-    {
-        if (gs_visible > 0u)
+        // a batch is one instance's: one bucket; its counter, the waiting list's after the buckets'
+        uint2 total;
+        const uint2 at = group_prefix(uint2(visible ? 1u : 0u, occluded ? 1u : 0u), lane, total);
+        local = at.x;
+        occluded_local = at.y;
+        if (visible) { InterlockedAdd(gs_triangles, triangles); }
+        const uint n = p.order_lanes;
+        const uint own = live ? ((CullBucket*)p.buckets)[rec.bucket].lane : ~0u;
+        if (lane < n) { gs_count[lane] = lane == own ? total.x : lane == n - 1u ? total.y : 0u; }
+        GroupMemoryBarrierWithGroupSync();
+        ordered_bases(p, p.order_clusters, p.batch_capacity, group, n, lane);
+        if (lane == 0u)
         {
-            InterlockedAdd(cc[TAU_CC_VISIBLE + p.phase * TAU_CULL_BUCKETS + rec.bucket], gs_visible, gs_visible_base);
-            add_stat(p, TAU_CC_STAT_CLUSTERS + p.phase, gs_visible);
-            add_stat(p, TAU_CC_STAT_TRIANGLES + p.phase, gs_triangles);
+            // no lane: a bucket clamped to no range (store_cluster counts the overflow)
+            gs_visible_base = own < n ? gs_base[own] : 0u;
+            gs_occluded_base = gs_base[n - 1u];
+            // the totals for the args (sums: any order)
+            if (total.x > 0u)
+            {
+                InterlockedAdd(cc[TAU_CC_VISIBLE + p.phase * TAU_CULL_BUCKETS + rec.bucket], total.x);
+                add_stat(p, TAU_CC_STAT_CLUSTERS + p.phase, total.x);
+                add_stat(p, TAU_CC_STAT_TRIANGLES + p.phase, gs_triangles);
+            }
+            add_stat(p, TAU_CC_OCCLUDED_CLUSTERS, total.y);
         }
-        if (gs_occluded > 0u) { InterlockedAdd(cc[TAU_CC_OCCLUDED_CLUSTERS], gs_occluded, gs_occluded_base); }
+    }
+    else
+    {
+        if (visible)
+        {
+            InterlockedAdd(gs_visible, 1u, local);
+            InterlockedAdd(gs_triangles, triangles);
+        }
+        if (occluded) { InterlockedAdd(gs_occluded, 1u, occluded_local); }
+        GroupMemoryBarrierWithGroupSync();
+        if (lane == 0u)
+        {
+            if (gs_visible > 0u)
+            {
+                InterlockedAdd(cc[TAU_CC_VISIBLE + p.phase * TAU_CULL_BUCKETS + rec.bucket], gs_visible,
+                               gs_visible_base);
+                add_stat(p, TAU_CC_STAT_CLUSTERS + p.phase, gs_visible);
+                add_stat(p, TAU_CC_STAT_TRIANGLES + p.phase, gs_triangles);
+            }
+            if (gs_occluded > 0u) { InterlockedAdd(cc[TAU_CC_OCCLUDED_CLUSTERS], gs_occluded, gs_occluded_base); }
+        }
     }
     GroupMemoryBarrierWithGroupSync();
 
@@ -308,30 +469,59 @@ void cs_cull_clusters(uint3 gid: SV_GroupID, uint lane: SV_GroupIndex)
     }
 }
 
-// phase 1: the clusters phase 0's Hi-Z rejected, against this frame's
+groupshared uint gs_bucket[GROUP];
+
+// phase 1: the clusters phase 0's Hi-Z rejected, against this frame's; after phase 1's batches in each bucket
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void cs_cull_occluded(uint3 gid: SV_GroupID, uint lane: SV_GroupIndex)
 {
     CullParams* p = cull_params();
     uint* cc = counters(p);
-    const uint k = linear_group(gid, p.max_dispatch) * GROUP + lane;
-    if (k >= min(cc[TAU_CC_OCCLUDED_CLUSTERS], p.cluster_capacity)) { return; }
+    const uint ticket = take_ticket(p, TAU_CC_SITE_WAITING, lane);
+    const uint k = ticket * GROUP + lane;
+    const uint n = p.order_lanes - 1u;
+    if (lane < n) { gs_count[lane] = 0u; }
 
-    const uint2 e = ((uint2*)p.occluded_clusters)[k];
-    const CullRecord rec = ((CullRecord*)p.cull)[e.x];
-    Instance* inst = (Instance*)globals.instances + e.x;
-    MeshPart* part = (MeshPart*)globals.mesh_parts + inst.part;
-    const Meshlet m = ((Meshlet*)part.meshlets)[e.y & TAU_VIS_MESHLET_MASK];
-    const float3 c = xform_point(inst.world, m.center);
-    const float r = m.radius * rec.scale;
-    if (!box_unoccluded(p, p.view_proj, c - r, c + r)) { return; }
-
-    uint index;
-    InterlockedAdd(cc[TAU_CC_VISIBLE + TAU_CULL_BUCKETS + rec.bucket], 1u, index);
-    add_stat(p, TAU_CC_STAT_CLUSTERS + 1u, 1u);
-    add_stat(p, TAU_CC_STAT_TRIANGLES + 1u, meshlet_triangle_count(m));
-    store_cluster(p, rec.bucket, index, uint2(e.x, e.y | 1u << TAU_VIS_PHASE_SHIFT));
+    uint bucket = TAU_CULL_BUCKET_NONE;
+    uint2 e = uint2(0u, 0u);
+    uint triangles = 0u;
+    if (k < min(cc[TAU_CC_OCCLUDED_CLUSTERS], p.cluster_capacity))
+    {
+        e = ((uint2*)p.occluded_clusters)[k];
+        const CullRecord rec = ((CullRecord*)p.cull)[e.x];
+        Instance* inst = (Instance*)globals.instances + e.x;
+        MeshPart* part = (MeshPart*)globals.mesh_parts + inst.part;
+        const Meshlet m = ((Meshlet*)part.meshlets)[e.y & TAU_VIS_MESHLET_MASK];
+        const float3 c = xform_point(inst.world, m.center);
+        const float r = m.radius * rec.scale;
+        if (box_unoccluded(p, p.view_proj, c - r, c + r))
+        {
+            bucket = rec.bucket;
+            triangles = meshlet_triangle_count(m);
+        }
+    }
+    gs_bucket[lane] = bucket;
+    GroupMemoryBarrierWithGroupSync();
+    // the lanes before in the same bucket (any order of the group's buckets, lane order within each)
+    uint local = 0u;
+    const uint own = bucket != TAU_CULL_BUCKET_NONE ? ((CullBucket*)p.buckets)[bucket].lane : ~0u;
+    if (bucket != TAU_CULL_BUCKET_NONE)
+    {
+        for (uint l = 0u; l < lane; l++) { local += gs_bucket[l] == bucket ? 1u : 0u; }
+        if (own < n) { InterlockedAdd(gs_count[own], 1u); }
+        // phase 1's totals for the args, phase 1's visible count is final (sums: any order)
+        InterlockedAdd(cc[TAU_CC_WAITING + bucket], 1u);
+        add_stat(p, TAU_CC_STAT_CLUSTERS + 1u, 1u);
+        add_stat(p, TAU_CC_STAT_TRIANGLES + 1u, triangles);
+    }
+    GroupMemoryBarrierWithGroupSync();
+    ordered_bases(p, p.order_waiting, (p.cluster_capacity + GROUP - 1u) / GROUP, ticket, n, lane);
+    if (bucket != TAU_CULL_BUCKET_NONE)
+    {
+        const uint before = cc[TAU_CC_VISIBLE + TAU_CULL_BUCKETS + bucket];
+        store_cluster(p, bucket, before + (own < n ? gs_base[own] : 0u) + local, uint2(e.x, e.y | 1u << TAU_VIS_PHASE_SHIFT));
+    }
 }
 
 void write_groups(uint* args, uint n, uint max_x)
@@ -372,6 +562,8 @@ void cs_cull_args(uint lane: SV_GroupIndex)
     if ((step == 1u || step == 3u) && lane < TAU_CULL_BUCKETS)
     {
         const uint phase = step == 1u ? 0u : 1u;
+        // phase 1's waiting clusters went after its batches' (the readers see one count)
+        if (step == 3u) { cc[TAU_CC_VISIBLE + TAU_CULL_BUCKETS + lane] += cc[TAU_CC_WAITING + lane]; }
         const CullBucket b = ((CullBucket*)p.buckets)[lane];
         const uint start = phase_start(p, lane, phase);
         const uint n = min(cc[TAU_CC_VISIBLE + phase * TAU_CULL_BUCKETS + lane], b.capacity - start);

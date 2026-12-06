@@ -10,10 +10,10 @@
 // image (TAA on the HDR: taa.h, SMAA on the display image: smaa.h)
 namespace tau::renderer::aa
 {
-    // the geometry's offset this frame in pixels, +y down (a sample sits at pixel + 0.5 - jitter): T2x alternates two
-    // positions by the frame's parity, TAA walks the R2 sequence over noise_index (the noise frame + the seed's
-    // offset: repeatable runs); zero in the other modes
-    vec2 jitter(aa_mode_e mode, u64_t frame_number, u32_t noise_index);
+    // the geometry's offset this frame in pixels, +y down (a sample sits at pixel + 0.5 - jitter), at index (the noise
+    // frame + the seed's offset: both restart with measure::start, repeatable runs): T2x alternates two positions by
+    // the index's parity, TAA walks the R2 sequence; zero in the other modes
+    vec2 jitter(aa_mode_e mode, u32_t index);
 
     // a view as its anti-aliasing reads it
     struct view_t

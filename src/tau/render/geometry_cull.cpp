@@ -73,6 +73,7 @@ namespace tau::renderer::geometry_cull
             graph::buffer_h records;
             graph::image_h hiz;
             graph::buffer_h lights;
+            graph::buffer_h order;
         };
 
         struct dispatch_t
@@ -152,6 +153,7 @@ namespace tau::renderer::geometry_cull
             p.lods = address(d.buffers.lods);
             p.hiz = d.buffers.hiz.valid() ? graph::sampled_id(g, d.buffers.hiz) : 0;
             p.lights = address(d.buffers.lights);
+            p.order = address(d.buffers.order);
             p.cascade = d.cascade;
 
             if (!pipelines::bind(rc.cmd, d.pipeline, frame::view_globals_offset(d.view_hash))) { return; }
@@ -174,10 +176,16 @@ namespace tau::renderer::geometry_cull
             if (d.predicate.valid()) { vkCmdEndConditionalRenderingEXT(rc.cmd); }
         }
 
+        struct clear_t
+        {
+            graph::buffer_h buffer;
+            u32_t words = 0;
+        };
+
         void record_clear(const graph::record_ctx_t& rc, const void* data)
         {
-            const graph::buffer_h counters = *static_cast<const graph::buffer_h*>(data);
-            vkCmdFillBuffer(rc.cmd, graph::buffer(*rc.graph, counters), 0, TAU_CC_WORDS * 4, 0);
+            const clear_t& c = *static_cast<const clear_t*>(data);
+            vkCmdFillBuffer(rc.cmd, graph::buffer(*rc.graph, c.buffer), 0, u64_t(c.words) * 4, 0);
         }
 
         void record_hiz(const graph::record_ctx_t& rc, const void* data)
@@ -248,8 +256,9 @@ namespace tau::renderer::geometry_cull
 
         buffers_t buffers_of(const view_t& v)
         {
-            return {v.counters, v.batches, v.occluded_instances, v.occluded_clusters, v.clusters, v.lods, v.records,
-                    v.hiz,      v.lights};
+            return {
+                v.counters, v.batches, v.occluded_instances, v.occluded_clusters, v.clusters, v.lods, v.records, v.hiz,
+                v.lights,   v.order};
         }
 
         graph::pass_h add_dispatch(graph::graph_t& g, const char* name, const view_t& v, pipelines::pipeline_h pipeline,
@@ -285,11 +294,13 @@ namespace tau::renderer::geometry_cull
 
         i32 dispatch_offset(u32_t which) { return static_cast<i32>((TAU_CC_DISPATCH + which * 3) * 4); }
 
-        // bucket ranges from meshlet totals (the scene's, a light-face layer's); the cluster array's size
+        // bucket ranges from meshlet totals (the scene's, a light-face layer's); the cluster array's size. lanes: the
+        // buckets with a range numbered for the ordered appends (else ~0u)
         u32_t bucket_ranges(const u32_t (&meshlets)[TAU_CULL_BUCKETS], gpu::CullBucket (&buckets)[TAU_CULL_BUCKETS],
-                            view_t& out)
+                            view_t& out, u32_t* lanes = nullptr)
         {
             u32_t total = 0;
+            if (lanes) { *lanes = 0; }
             for (u32_t b = 0; b < TAU_CULL_BUCKETS; b++)
             {
                 const u32_t want = meshlets[b];
@@ -300,18 +311,21 @@ namespace tau::renderer::geometry_cull
                                   MAX_CLUSTERS);
                     g_capacity_reported = true;
                 }
-                buckets[b] = {total, cap};
+                buckets[b] = {total, cap, lanes && cap > 0 ? (*lanes)++ : ~0u, 0};
                 out.bucket_capacity[b] = cap;
                 total += cap;
             }
             return total;
         }
 
-        void add_counters_clear(graph::graph_t& g, graph::buffer_h counters, const char* name)
+        void add_clear(graph::graph_t& g, graph::buffer_h buffer, u32_t words, const char* name)
         {
-            const graph::pass_h clear = graph::add_pass(g, name, &record_clear, counters);
-            graph::use(g, clear, counters, graph::access_e::TRANSFER_DST);
+            const graph::pass_h clear = graph::add_pass(g, name, &record_clear, clear_t{buffer, words});
+            graph::use(g, clear, buffer, graph::access_e::TRANSFER_DST);
         }
+
+        void add_counters_clear(graph::graph_t& g, graph::buffer_h counters, const char* name)
+        { add_clear(g, counters, TAU_CC_WORDS, name); }
     } // namespace
 
     void init()
@@ -370,7 +384,8 @@ namespace tau::renderer::geometry_cull
         if (!globals) { return false; }
 
         gpu::CullBucket buckets[TAU_CULL_BUCKETS];
-        const u32_t total = bucket_ranges(scene.cull_meshlets, buckets, out);
+        u32_t lanes = 0;
+        const u32_t total = bucket_ranges(scene.cull_meshlets, buckets, out, &lanes);
         const u32_t slots = scene.instances.slots;
         if (total == 0 || slots == 0 || extent.width == 0 || extent.height == 0) { return false; }
 
@@ -456,12 +471,26 @@ namespace tau::renderer::geometry_cull
         p.render_size = vec2(static_cast<f32>(extent.width), static_cast<f32>(extent.height));
         p.max_dispatch = g_max_dispatch;
         p.max_mesh_groups = g_max_mesh_groups;
-        p.flags = TAU_CULL_FRUSTUM | (settings.cone_culling ? TAU_CULL_CONES : 0u) |
+        p.flags = TAU_CULL_FRUSTUM | TAU_CULL_ORDERED | (settings.cone_culling ? TAU_CULL_CONES : 0u) |
                   (vs.lods_valid ? TAU_CULL_LOD_HISTORY : 0u);
+        // the ordered appends' status: a region per dispatch, a group's counters at ticket x lanes (the instance pass:
+        // batches and waiting instances, the clusters: the buckets with a range and the waiting clusters' list)
+        const u32_t instance_groups = (slots + GROUP - 1) / GROUP;
+        const u32_t order_lanes = lanes + 1;
+        const u32_t cluster_words = batch_capacity * order_lanes;
+        const u32_t order_instances[2] = {0, instance_groups * 2 + cluster_words};
+        const u32_t order_clusters[2] = {instance_groups * 2, order_instances[1] + instance_groups * 2};
+        const u32_t order_waiting = order_clusters[1] + cluster_words;
+        out.order_words = order_waiting + (total + GROUP - 1) / GROUP * lanes;
+        out.order = graph::create_buffer(g, "CullOrder", {u64_t(out.order_words) * 4});
+        p.order_lanes = order_lanes;
+        p.order_waiting = order_waiting;
         for (u32_t phase = 0; phase < 2; phase++)
         {
             vs.params[phase] = p;
             vs.params[phase].phase = phase;
+            vs.params[phase].order_instances = order_instances[phase];
+            vs.params[phase].order_clusters = order_clusters[phase];
             // phase 0 needs a Hi-Z from before; phase 1 tests against this frame's
             if (settings.occlusion && (phase == 1 || vs.hiz_valid)) { vs.params[phase].flags |= TAU_CULL_OCCLUSION; }
         }
@@ -469,6 +498,7 @@ namespace tau::renderer::geometry_cull
         vs.hiz_valid = true;
 
         add_counters_clear(g, out.counters, "CullClear");
+        add_clear(g, out.order, out.order_words, "CullOrderClear");
         return true;
     }
 
@@ -597,6 +627,7 @@ namespace tau::renderer::geometry_cull
             graph::pass_h pass =
                 add_dispatch(g, "CullInstances", v, g_instances, 0, 0, -1, (v.slots + GROUP - 1) / GROUP);
             use_tables(g, pass, v);
+            graph::use(g, pass, v.order, access_e::STORAGE_READ_WRITE);
             graph::use(g, pass, v.lods, access_e::STORAGE_READ_WRITE);
             graph::use(g, pass, v.batches, access_e::STORAGE_WRITE);
             graph::use(g, pass, v.occluded_instances, access_e::STORAGE_WRITE);
@@ -605,6 +636,7 @@ namespace tau::renderer::geometry_cull
 
             pass = add_dispatch(g, "CullClusters", v, g_clusters, 0, 0, dispatch_offset(TAU_CC_DISPATCH_CLUSTERS_0));
             use_tables(g, pass, v);
+            graph::use(g, pass, v.order, access_e::STORAGE_READ_WRITE);
             graph::use(g, pass, v.batches, access_e::STORAGE_READ);
             graph::use(g, pass, v.clusters, access_e::STORAGE_WRITE);
             graph::use(g, pass, v.occluded_clusters, access_e::STORAGE_WRITE);
@@ -616,6 +648,7 @@ namespace tau::renderer::geometry_cull
         graph::pass_h pass =
             add_dispatch(g, "CullInstances", v, g_instances, 1, 0, dispatch_offset(TAU_CC_DISPATCH_INSTANCES_1));
         use_tables(g, pass, v);
+        graph::use(g, pass, v.order, access_e::STORAGE_READ_WRITE);
         graph::use(g, pass, v.lods, access_e::STORAGE_READ);
         graph::use(g, pass, v.occluded_instances, access_e::STORAGE_READ);
         graph::use(g, pass, v.batches, access_e::STORAGE_READ_WRITE);
@@ -624,11 +657,13 @@ namespace tau::renderer::geometry_cull
 
         pass = add_dispatch(g, "CullClusters", v, g_clusters, 1, 0, dispatch_offset(TAU_CC_DISPATCH_CLUSTERS_1));
         use_tables(g, pass, v);
+        graph::use(g, pass, v.order, access_e::STORAGE_READ_WRITE);
         graph::use(g, pass, v.batches, access_e::STORAGE_READ);
         graph::use(g, pass, v.clusters, access_e::STORAGE_READ_WRITE);
 
         pass = add_dispatch(g, "CullWaiting", v, g_occluded, 1, 0, dispatch_offset(TAU_CC_DISPATCH_OCCLUDED));
         use_tables(g, pass, v);
+        graph::use(g, pass, v.order, access_e::STORAGE_READ_WRITE);
         graph::use(g, pass, v.occluded_clusters, access_e::STORAGE_READ);
         graph::use(g, pass, v.clusters, access_e::STORAGE_READ_WRITE);
 

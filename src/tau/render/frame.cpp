@@ -316,7 +316,7 @@ namespace tau::renderer::frame
             v.z_near = p.desc.z_near;
             v.camera_key = p.camera_key;
             v.aa_mode = view_aa_mode(p.name_hash);
-            v.jitter = aa::jitter(v.aa_mode, g_frame_number, g_noise_frame + noise_offset());
+            v.jitter = aa::jitter(v.aa_mode, g_noise_frame + noise_offset());
             const bool jittered = v.jitter.x != 0.0f || v.jitter.y != 0.0f;
             if (jittered && v.extent.width && v.extent.height)
             {
@@ -1129,5 +1129,11 @@ namespace tau::renderer::frame
 
 namespace tau::renderer::measure
 {
-    void restart_noise() { frame::g_noise_frame = 0; }
+    void start()
+    {
+        frame::g_noise_frame = 0;
+        path_trace::restart();
+    }
+
+    u32_t frames_since_start() { return frame::g_noise_frame; }
 } // namespace tau::renderer::measure
