@@ -15,12 +15,13 @@
 
 namespace tau::serialization
 {
-    // a field moved into a nested struct (fields grouped): its old flat key read into the group's field
+    // a field moved into a nested struct (fields grouped): its old flat key read into the group's field; group null:
+    // the field is gone, its saved value dropped without the unknown-field warning
     struct field_move_t
     {
         const char* from;
-        const char* group;
-        const char* to;
+        const char* group = nullptr;
+        const char* to = nullptr;
     };
     // once per type, from its reflection; scenes, prefabs and data assets saved before the move migrate as they load
     // or cook. Keys: the data type hash (data assets) and entt's type info hash (reflected values)

@@ -2,9 +2,7 @@
 
 #include "tau/asset.h"
 #include "tau/defines.h"
-#include "tau/rhi/bindless.h"
-#include "tau/rhi/renderer_constants.h"
-#include "tau/rhi/vulkan.h"
+#include "tau/rhi/static_image.h"
 
 #include <optional>
 #include <span>
@@ -21,12 +19,8 @@ namespace tau
 
         // texels per side
         u32_t size = 0;
-        VkImage image = VK_NULL_HANDLE;
-        VmaAllocation allocation = VK_NULL_HANDLE;
-        VkImageView view = VK_NULL_HANDLE;
-        renderer::bindless_h bindless;
-        // sampled id, read through getTexture3D
-        u32_t id = renderer::BINDLESS_NULL_HANDLE;
+        // read through getTexture3D(image.id())
+        renderer::static_image::image_t image;
     };
 
     template <>

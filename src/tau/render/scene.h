@@ -32,13 +32,12 @@ namespace tau::renderer
     struct scene_camera_t
     {
         bool valid = false;
-        mat4 view;
-        mat4 projection;
-        mat4 view_proj;
+        // the camera's pose and lens: the renderer builds its matrices (frame::view_desc_t)
         vec3 position;
+        vec3 forward;
+        vec3 up;
         f32 fov_deg = 45.0f;
         f32 near_plane = 0.1f;
-        f32 far_plane = 1000.0f;
         view_profile_t profile;
         std::vector<asset_t<material_t>> effects;
         // the camera entity's id + 1 (history: another camera is a cut)

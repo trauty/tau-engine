@@ -55,6 +55,9 @@ namespace tau::runner
         f32 exposure_mult = 0.0f;
         // --display-gain=X: frame::set_display_gain (the reference's display EV over the exposure)
         f32 display_gain = 1.0f;
+        // --smaa-input=FILE: SMAA reads this RGBA8 image (a --dump-ldr style file, the run's size) instead of the
+        // display image (smaa::set_input_override)
+        std::string smaa_input;
         // --probe-query=x,y,z (repeatable, 10 at most): the GI's irradiance there for 6 normals after the last frame
         // (--frames), luminance printed, pre-exposed (the HDR dump's units)
         std::vector<vec3> probe_query;
@@ -107,5 +110,7 @@ namespace tau::runner
     // before engine::run
     void start(const options_t& options);
 
+    // what start() made, before the engine shuts down
+    void stop();
     bool succeeded();
 } // namespace tau::runner

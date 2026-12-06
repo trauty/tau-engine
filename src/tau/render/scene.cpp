@@ -1050,9 +1050,16 @@ namespace tau::renderer::scene
             if (cam != ecs::NULL_ENTITY && reg.all_of<camera_t, transform_t>(cam))
             {
                 const camera_t& c = reg.get<camera_t>(cam);
-                s.camera = {
-                    true,      c.view,       c.projection, c.view_proj, transform_system::get_world_position(reg, cam),
-                    c.fov_deg, c.near_plane, c.far_plane,  c.profile,   c.effects};
+                const mat4 world = transform_system::world_matrix(reg, cam);
+                s.camera.valid = true;
+                // looks down its -Z
+                s.camera.position = translation_of(world);
+                s.camera.forward = -world[2].xyz();
+                s.camera.up = world[1].xyz();
+                s.camera.fov_deg = c.fov_deg;
+                s.camera.near_plane = c.near_plane;
+                s.camera.profile = c.profile;
+                s.camera.effects = c.effects;
                 s.camera.entity_key = u64_t(ecs::get_entity_id(cam)) + 1;
             }
 

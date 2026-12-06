@@ -542,6 +542,7 @@ namespace tau::serialization
         }
         // a flat leaf under a moved key (a struct under it is the new group already)
         std::vector<std::pair<const field_move_t*, scene_property_t>> taken;
+        bool dropped = false;
         std::erase_if(props,
                       [&](scene_property_t& p)
                       {
@@ -549,7 +550,11 @@ namespace tau::serialization
                           for (const field_move_t& m : moves)
                           {
                               if (p.prop_hash != hash_string(m.from)) { continue; }
-                              taken.emplace_back(&m, std::move(p));
+                              if (m.group == nullptr) { dropped = true; }
+                              else
+                              {
+                                  taken.emplace_back(&m, std::move(p));
+                              }
                               return true;
                           }
                           return false;
@@ -573,6 +578,6 @@ namespace tau::serialization
             }
             group->children.push_back(std::move(prop));
         }
-        return !taken.empty();
+        return dropped || !taken.empty();
     }
 } // namespace tau::serialization

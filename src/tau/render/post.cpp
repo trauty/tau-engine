@@ -8,6 +8,7 @@
 #include "tau/log.h"
 #include "tau/render/post/final_pass.h"
 #include "tau/render/post/profile_blend.h"
+#include "tau/render/post/smaa.h"
 #include "tau/render/scene.h"
 #include "tau/render/view_profile.h"
 #include "tau/rhi/context.h"
@@ -178,11 +179,16 @@ namespace tau::renderer::post
         }
     } // namespace
 
-    void init() { final_pass::init(); }
+    void init()
+    {
+        final_pass::init();
+        smaa::init();
+    }
 
     void shutdown()
     {
         final_pass::shutdown();
+        smaa::shutdown();
         g_resolved.clear();
     }
 
@@ -192,13 +198,14 @@ namespace tau::renderer::post
         return enabled && scene && scene->camera.valid ? scene->camera.profile : editor_profile;
     }
 
-    void build(graph::graph_t& g, const frame::targets_t& t, const render_scene_t* scene, u32_t view_hash,
-               const vec3& view_pos, const view_profile_t& profile, bool enabled, bool raw)
+    void build(graph::graph_t& g, const frame::targets_t& t, const view_t& view)
     {
-        const scene_camera_t* camera = enabled && scene && scene->camera.valid ? &scene->camera : nullptr;
+        const render_scene_t* scene = view.scene;
+        const u32_t view_hash = view.view_hash;
+        const scene_camera_t* camera = view.effects && scene && scene->camera.valid ? &scene->camera : nullptr;
 
         post_volumes.clear();
-        if (enabled && scene) { gather_post_volumes(*scene, view_pos, post_volumes); }
+        if (view.effects && scene) { gather_post_volumes(*scene, view.position, post_volumes); }
 
         // a handful of pointers: a flat scan
         bound_materials.clear();
@@ -216,7 +223,8 @@ namespace tau::renderer::post
             return mat;
         };
 
-        if (!t.scene_color.valid() || !t.final_output.valid()) { return; }
+        if (!t.scene_color.valid() || !t.final_output.valid() || !view.profile) { return; }
+        const view_profile_t& profile = *view.profile;
 
         // one chain per stage: the HDR before the final pass, the encoded display image after it; each effect in the
         // camera's order within its stage, a ping-pong pair only where a stage has effects
@@ -249,10 +257,16 @@ namespace tau::renderer::post
 
         const graph::image_h hdr =
             run_stage(shader_kind_e::HDR_EFFECT, t.scene_color, VK_FORMAT_R16G16B16A16_SFLOAT, "HdrEffect");
-        graph::image_h display = final_pass::build_final(g, hdr, profile, view_hash, raw);
-        // SMAA's slot (part 11.3)
+        graph::image_h display = final_pass::build_final(g, hdr, profile, view_hash, view.raw);
+        // the upscaler's slot later
+        display = smaa::build(g, {.mode = view.raw ? aa_mode_e::OFF : view.aa,
+                                  .view_hash = view_hash,
+                                  .display = display,
+                                  .motion = t.gbuffer.motion,
+                                  .jitter = view.jitter,
+                                  .history = view.history});
         display =
             run_stage(shader_kind_e::DISPLAY_EFFECT, display, VK_FORMAT_A2B10G10R10_UNORM_PACK32, "DisplayEffect");
-        final_pass::build_output(g, display, t.final_output, profile, view_hash, raw);
+        final_pass::build_output(g, display, t.final_output, profile, view_hash, view.raw);
     }
 } // namespace tau::renderer::post

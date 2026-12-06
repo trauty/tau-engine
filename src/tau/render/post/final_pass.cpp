@@ -143,8 +143,8 @@ namespace tau::renderer::final_pass
             {
                 const lut_t* lut = mix.amount[i] > 0.0f ? assets::get(mix.lut[i]) : nullptr;
                 // still loading: that share ungraded
-                if (!lut || lut->id == renderer::BINDLESS_NULL_HANDLE) { continue; }
-                out.lut[i] = lut->id;
+                if (!lut || !lut->image.valid()) { continue; }
+                out.lut[i] = lut->image.id();
                 out.lut_amount[i] = mix.amount[i];
                 out.lut_size[i] = static_cast<f32>(lut->size);
                 out.flags |= TAU_FINAL_LUT;

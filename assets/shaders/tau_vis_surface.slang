@@ -174,7 +174,10 @@ public VisSurface vis_surface(uint2 cluster, uint id, int2 px)
         prev_o = interp(b.l, load3(part.positions, pt.x), load3(part.positions, pt.y), load3(part.positions, pt.z));
     }
     const float4 prev_clip = mul(globals.prev_view_proj, float4(mul(o.inst.prev_world, float4(prev_o, 1.0f)), 1.0f));
-    o.motion =
-        (prev_clip.xy / prev_clip.w - ndc) * 0.5f - (globals.prev_jitter - globals.jitter) * globals.inv_render_size;
+    // against the same reconstructed point this frame, not the pixel centre: the barycentrics' error (large triangles
+    // reaching behind the camera) cancels, a still surface reads zero
+    const float4 cur_clip = mul(globals.view_proj, float4(mul(o.inst.world, float4(interp(b.l, o0, o1, o2), 1.0f)), 1.0f));
+    o.motion = (prev_clip.xy / prev_clip.w - cur_clip.xy / cur_clip.w) * 0.5f -
+               (globals.prev_jitter - globals.jitter) * globals.inv_render_size;
     return o;
 }

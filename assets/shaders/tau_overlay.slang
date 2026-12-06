@@ -20,8 +20,8 @@ public OverlayVertexOut overlayVertex(uint vertex_id, uint instance_id, uint bas
     OverlayLine line = getBufferAs<OverlayLine>(item.vertices)[vertex_id / 6];
     uint corner = vertex_id % 6;
 
-    float4 clip_a = mul(globals.view_proj, mul(item.model, float4(line.a.xyz, 1.0f)));
-    float4 clip_b = mul(globals.view_proj, mul(item.model, float4(line.b.xyz, 1.0f)));
+    float4 clip_a = unjittered(mul(globals.view_proj, mul(item.model, float4(line.a.xyz, 1.0f))));
+    float4 clip_b = unjittered(mul(globals.view_proj, mul(item.model, float4(line.b.xyz, 1.0f))));
 
     out.color = line.color * item.color;
     if (clip_a.w < NEAR_W && clip_b.w < NEAR_W)
@@ -73,7 +73,7 @@ public OverlayVertexOut overlayMeshletVertex(OverlayMeshlet o, uint local)
     float* positions = (float*)o.part.positions;
     const float3 position = float3(positions[v * 3], positions[v * 3 + 1], positions[v * 3 + 2]);
     OverlayVertexOut out;
-    out.position = mul(globals.view_proj, mul(o.item.model, float4(position, 1.0f)));
+    out.position = unjittered(mul(globals.view_proj, mul(o.item.model, float4(position, 1.0f))));
     out.color = o.item.color;
     return out;
 }

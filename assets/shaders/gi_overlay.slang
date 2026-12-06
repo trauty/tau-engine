@@ -34,7 +34,7 @@ float3 palette(uint i)
 // reverse z: a little towards the camera, dots on their surface pass the depth test
 float4 clip_of(float3 p)
 {
-    float4 clip = mul(globals.view_proj, float4(p, 1.0f));
+    float4 clip = unjittered(mul(globals.view_proj, float4(p, 1.0f)));
     clip.z *= 1.002f;
     return clip;
 }

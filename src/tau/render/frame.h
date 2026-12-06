@@ -33,19 +33,34 @@ namespace tau::renderer::frame
     // views without a debug view set: the lit image
     constexpr debug_view_e DEFAULT_DEBUG_VIEW = debug_view_e::OFF;
 
+    // a view to render: the camera's pose and lens; the renderer builds the matrices (camera_system::matrices) and
+    // adds the anti-aliasing's sub-pixel jitter
+    struct view_desc_t
+    {
+        vec3 position;
+        vec3 forward = {0.0f, 0.0f, -1.0f};
+        vec3 up = {0.0f, 1.0f, 0.0f};
+        // vertical, degrees
+        f32 fov_deg = 45.0f;
+        f32 z_near = 0.1f;
+        // {0, 0}: the render extent
+        VkExtent2D extent{};
+    };
+
+    // a view as this frame renders it
     struct render_view_t
     {
         u32_t name_hash = 0;
         mat4 view;
+        // with the jitter, as the GPU draws (GlobalData)
         mat4 projection;
         mat4 view_proj;
         vec3 position;
-        u32_t color_target_hash = 0;
-        u32_t depth_target_hash = 0;
         VkExtent2D extent{};
-
         f32 z_near = 0.0f;
-        f32 z_far = 0.0f;
+        // the geometry's offset this frame in pixels, +y down (a sample sits at pixel + 0.5 - jitter); zero without a
+        // jittering AA mode
+        vec2 jitter;
         // a scene camera entity's id + 1, 0 for a submitted view (history: another camera is a cut)
         u64_t camera_key = 0;
     };
@@ -77,10 +92,8 @@ namespace tau::renderer::frame
     // the output target's sampled id from the last frame
     TAU_ENGINE_API u32_t get_target_texture_id(u32_t name_hash);
 
-    TAU_ENGINE_API void submit_color_view(u32_t name_hash, const mat4& view, const mat4& projection,
-                                          const mat4& view_proj, const vec3& position, u32_t color_target_hash,
-                                          u32_t depth_target_hash, VkExtent2D extent, f32 z_near = 0.0f,
-                                          f32 z_far = 0.0f);
+    // "PrimaryView" replaces the scene's active camera
+    TAU_ENGINE_API void submit_view(u32_t name_hash, const view_desc_t& desc);
     TAU_ENGINE_API void set_view_debug_view(u32_t view_name_hash, debug_view_e debug_view);
     // the view's next frame keeps nothing of this one (a camera cut)
     TAU_ENGINE_API void cut_view(u32_t view_name_hash);

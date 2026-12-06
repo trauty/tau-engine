@@ -22,6 +22,7 @@
 #include "tau/render/light_shadows.h"
 #include "tau/render/path_trace.h"
 #include "tau/render/post/exposure.h"
+#include "tau/render/post/smaa.h"
 #include "tau/render/ray_view.h"
 #include "tau/render/reflection_probes.h"
 #include "tau/render/scene.h"
@@ -36,6 +37,7 @@
 #include "tau/rhi/renderdoc.h"
 #include "tau/rhi/renderer_constants.h"
 #include "tau/rhi/shader_shared.h"
+#include "tau/rhi/static_image.h"
 #include "tau/systems/guid.h"
 #include "tau/time.h"
 #include "tau/world.h"
@@ -906,6 +908,8 @@ namespace tau::runner
 
     bool parse(i32 argc, char** argv, i32 first, options_t& out)
     {
+        // measurements compare unjittered images: anti-aliasing only when a --set asks for it (later overrides win)
+        out.settings.overrides.push_back("aa.mode=OFF");
         for (i32 i = first; i < argc; i++)
         {
             if (renderer::settings::take_arg(argc, argv, i, out.settings)) { continue; }
@@ -951,6 +955,7 @@ namespace tau::runner
             else if (key == "--turn-ref") { out.stability.turn_ref = true; }
             else if (key == "--dump-hdr") { out.dump_hdr = value; }
             else if (key == "--dump-ldr") { out.dump_ldr = value; }
+            else if (key == "--smaa-input") { out.smaa_input = value; }
             else if (key == "--dump-rayhit") { out.dump_rayhit = value; }
             else if (key == "--dump-gbuffer") { out.dump_gbuffer = value; }
             else if (key == "--gbuffer-from") { out.gbuffer_from = value; }
@@ -1124,6 +1129,39 @@ namespace tau::runner
         return true;
     }
 
+    namespace
+    {
+        // the --smaa-input image: header (width, height, 4, VkFormat) then RGBA8 rows; kept for the run
+        renderer::static_image::image_t g_smaa_input;
+
+        bool load_smaa_input(const std::string& path)
+        {
+            renderer::static_image::image_t& image = g_smaa_input;
+            std::ifstream f(path, std::ios::binary);
+            u32_t header[4] = {};
+            if (!f || !f.read(reinterpret_cast<char*>(header), sizeof(header)) || header[2] != 4 ||
+                header[3] != VK_FORMAT_R8G8B8A8_UNORM)
+            {
+                TAU_LOG_ERROR("RUNNER", "--smaa-input: {} is not an RGBA8 dump", path);
+                return false;
+            }
+            std::vector<u8_t> texels(size_t(header[0]) * header[1] * 4);
+            if (!f.read(reinterpret_cast<char*>(texels.data()), static_cast<std::streamsize>(texels.size())))
+            {
+                TAU_LOG_ERROR("RUNNER", "--smaa-input: {} is short", path);
+                return false;
+            }
+            image = renderer::static_image::create(
+                {
+                    .name = "SMAA input", .format = VK_FORMAT_R8G8B8A8_UNORM, .extent = {header[0], header[1], 1}
+            },
+                texels);
+            if (!image.valid()) { return false; }
+            renderer::smaa::set_input_override(image.id());
+            return true;
+        }
+    } // namespace
+
     void start(const options_t& options)
     {
         opts = options;
@@ -1179,12 +1217,19 @@ namespace tau::runner
             }
         }
         if (opts.has_view) { renderer::frame::set_view_debug_view("PrimaryView"_h, opts.view); }
+        if (!opts.smaa_input.empty() && !load_smaa_input(opts.smaa_input)) { ok = false; }
         renderer::exposure::set_override(opts.exposure_mult);
         std::printf("runner: GPU %s%s\n", renderer::ctx.properties.deviceName,
                     renderer::ctx.caps.headless ? " (headless)" : "");
 
         engine::set_ui_callback(&before_frame);
         engine::set_post_render_callback(&after_frame);
+    }
+
+    void stop()
+    {
+        renderer::smaa::set_input_override(renderer::BINDLESS_NULL_HANDLE);
+        renderer::static_image::destroy(g_smaa_input);
     }
 
     bool succeeded() { return ok && phase == phase_e::DONE; }

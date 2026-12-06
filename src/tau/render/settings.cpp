@@ -217,6 +217,9 @@ namespace tau::reflection
     {
         structure<renderer::renderer_settings_t>(ctx, "Renderer").field<&renderer::renderer_settings_t::vsync>("VSync");
 
+        enumeration<renderer::aa_mode_e>(ctx, "AA Mode");
+        structure<renderer::aa_settings_t>(ctx, "Anti-Aliasing").field<&renderer::aa_settings_t::mode>("Mode");
+
         using shadows_t = renderer::shadow_settings_t;
         enumeration<renderer::dir_light_filter_e>(ctx, "Directional Light Filter");
         structure<shadows_t>(ctx, "Shadows")
@@ -337,6 +340,7 @@ namespace tau::reflection
         data_type<renderer::graphics_settings_t>(ctx, "Graphics Settings")
             .partial()
             .field<&renderer::graphics_settings_t::renderer>("Renderer")
+            .field<&renderer::graphics_settings_t::aa>("Anti-Aliasing")
             .field<&renderer::graphics_settings_t::shadows>("Shadows")
             .field<&renderer::graphics_settings_t::geometry>("Geometry")
             .field<&renderer::graphics_settings_t::lighting>("Lighting")

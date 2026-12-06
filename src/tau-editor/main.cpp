@@ -150,16 +150,19 @@ static void submit_editor_view(tau::editor_context_t& ctx, VkExtent2D extent)
 {
     const auto& ecam = ctx.editor_camera;
     const f32 aspect = extent.height ? (f32)extent.width / (f32)extent.height : 1.0f;
-    tau::mat4 view, proj, view_proj;
-    tau::camera_system::build_view_projection(ecam.position, tau::forward(ecam.rotation), tau::up(ecam.rotation),
-                                              ecam.fov_deg, aspect, ecam.near_plane, ecam.far_plane, view, proj,
-                                              view_proj);
-    ctx.view = view;
-    ctx.view_proj = view_proj;
+    const tau::vec3 forward = tau::forward(ecam.rotation);
+    const tau::vec3 up = tau::up(ecam.rotation);
+    const tau::camera_system::camera_matrices_t m =
+        tau::camera_system::matrices(ecam.position, forward, up, ecam.fov_deg, aspect, ecam.near_plane);
+    ctx.view = m.view;
+    ctx.view_proj = m.view_proj;
 
-    tau::renderer::frame::submit_color_view("PrimaryView"_h, view, proj, view_proj, ecam.position, "SceneColor"_h,
-                                            "SceneDepth"_h, tau::renderer::frame::render_extent(), ecam.near_plane,
-                                            ecam.far_plane);
+    tau::renderer::frame::submit_view("PrimaryView"_h, {.position = ecam.position,
+                                                        .forward = forward,
+                                                        .up = up,
+                                                        .fov_deg = ecam.fov_deg,
+                                                        .z_near = ecam.near_plane,
+                                                        .extent = tau::renderer::frame::render_extent()});
 }
 
 static void update_editor_ui(tau::editor_context_t& ctx)

@@ -298,10 +298,25 @@ namespace tau::renderer
         bool freeze = false;
     };
 
+    // the display image's anti-aliasing (render/post/smaa.h); the jittering modes offset every view's projection by
+    // a sub-pixel amount per frame (frame.h: GlobalData.jitter)
+    enum class aa_mode_e : u8_t
+    {
+        OFF,
+        // SMAA 1x: geometric edges, no history
+        SMAA,
+        // SMAA on two jittered frames, last frame's reprojected by the motion: sub-pixel detail as well
+        SMAA_T2X,
+    };
+
+    struct aa_settings_t
+    { aa_mode_e mode = aa_mode_e::SMAA_T2X; };
+
     // the --set path is <member>.<field>, e.g. shadows.split_lambda
     struct graphics_settings_t
     {
         renderer_settings_t renderer;
+        aa_settings_t aa;
         shadow_settings_t shadows;
         geometry_settings_t geometry;
         lighting_settings_t lighting;

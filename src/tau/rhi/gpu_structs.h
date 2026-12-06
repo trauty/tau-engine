@@ -848,6 +848,25 @@ namespace tau::gpu
         uint _pad;
     };
 
+    // smaa.slang / smaa_t2x.slang (render/post/smaa.h); sampled ids unless noted
+    struct SmaaParams
+    {
+        float4 rt_metrics; // 1 / width, 1 / height, width, height
+        float4 subsample;  // SMAA's subsample indices: T2x (1, 1, 1, 0) / (2, 2, 2, 0), 1x zero
+        uint color;        // the display image (sRGB-encoded RGB10A2)
+        uint edges;        // RG8 (the edges pass: storage)
+        uint weights;      // RGBA8 (the weights pass: storage)
+        uint area;         // AreaTex, RG8
+        uint search;       // SearchTex, R8
+        uint out;          // storage: RGB10A2, the blended image (T2x: kept for next frame)
+        uint motion;       // the G-buffer's uv offset to last frame
+        uint speed;        // T2x storage, R8: sqrt(5 |velocity|) beside out
+        uint prev;         // T2x: last frame's blended image; TAU_NULL_HANDLE: nothing to resolve with
+        uint prev_speed;   // T2x: last frame's speed
+        uint resolved;     // T2x storage: RGB10A2, out resolved with prev
+        uint _pad;
+    };
+
     // refl_probe.slang; storage ids unless noted
     struct ReflProbeParams
     {

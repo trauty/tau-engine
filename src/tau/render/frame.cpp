@@ -32,6 +32,7 @@
 #include "tau/render/post.h"
 #include "tau/render/post/exposure.h"
 #include "tau/render/post/profile_blend.h"
+#include "tau/render/post/smaa.h"
 #include "tau/render/ray_view.h"
 #include "tau/render/reflection_probes.h"
 #include "tau/render/reflections.h"
@@ -85,13 +86,25 @@ namespace tau::renderer::frame
         flat_map_t<u32_t> g_output_texture_ids;
 
         // render() swaps buffers with the submit side, a moved from vector keeps no capacity
-        std::vector<render_view_t> submitted_views;
+        struct pending_view_t
+        {
+            u32_t name_hash = 0;
+            view_desc_t desc;
+            u64_t camera_key = 0;
+        };
+        std::vector<pending_view_t> submitted_views;
+        std::vector<pending_view_t> pending_views;
         std::vector<render_view_t> frame_views;
         std::vector<output_target_t> submitted_outputs;
         std::vector<output_target_t> frame_outputs;
         flat_map_t<debug_view_e> view_debug_views;
-        // per view name: the view_proj its globals had last frame
-        flat_map_t<mat4> g_prev_view_proj;
+        // per view name: what its globals had last frame
+        struct prev_view_t
+        {
+            mat4 view_proj;
+            vec2 jitter;
+        };
+        flat_map_t<prev_view_t> g_prev_views;
         flat_map_t<bool> view_post_processing;
 
         VkExtent2D g_render_extent = {0, 0};
@@ -259,6 +272,61 @@ namespace tau::renderer::frame
         gpu::GlobalData* view_globals(u32_t view_index)
         { return reinterpret_cast<gpu::GlobalData*>(g_globals_mapped + view_globals_offset_at(view_index)); }
 
+        // raw values: no effects, exposure, tone mapping or anti-aliasing
+        bool raw_view(debug_view_e v)
+        {
+            return ray_view::is_ray_view(v) || visbuffer::is_vis_view(v) || visbuffer::is_gbuffer_view(v) ||
+                   dir_light_shadows::is_view(v) || dir_light_shadow_filter::is_view(v) || light_shadows::is_view(v) ||
+                   gi::is_raw_view(v) || gi_screen::is_raw_view(v) || reflections::is_raw_view(v) ||
+                   volumetrics::is_raw_view(v) || v == debug_view_e::LUMINANCE;
+        }
+
+        debug_view_e view_debug_view(u32_t name_hash)
+        {
+            const debug_view_e* set = view_debug_views.find(name_hash);
+            return set ? *set : DEFAULT_DEBUG_VIEW;
+        }
+
+        // only the post view is anti-aliased; raw and path-traced views show exact pixels
+        vec2 view_jitter(u32_t name_hash)
+        {
+            if (name_hash != "PrimaryView"_h || settings::get().aa.mode != aa_mode_e::SMAA_T2X) { return {}; }
+            const debug_view_e v = view_debug_view(name_hash);
+            if (v == debug_view_e::PATH_TRACED || raw_view(v)) { return {}; }
+            return smaa::t2x_jitter(g_frame_number);
+        }
+
+        render_view_t build_view(const pending_view_t& p)
+        {
+            render_view_t v;
+            v.name_hash = p.name_hash;
+            v.extent = p.desc.extent.width && p.desc.extent.height ? p.desc.extent : g_render_extent;
+            const f32 aspect =
+                v.extent.height ? static_cast<f32>(v.extent.width) / static_cast<f32>(v.extent.height) : 1.0f;
+            const camera_system::camera_matrices_t m = camera_system::matrices(
+                p.desc.position, p.desc.forward, p.desc.up, p.desc.fov_deg, aspect, p.desc.z_near);
+            v.view = m.view;
+            v.projection = m.projection;
+            v.position = p.desc.position;
+            v.z_near = p.desc.z_near;
+            v.camera_key = p.camera_key;
+            v.jitter = view_jitter(p.name_hash);
+            const bool jittered = v.jitter.x != 0.0f || v.jitter.y != 0.0f;
+            if (jittered && v.extent.width && v.extent.height)
+            {
+                // an NDC translation after the projection (any projection): clip.xy += 2 jitter / size x clip.w
+                const vec2 ndc = vec2(2.0f * v.jitter.x / static_cast<f32>(v.extent.width),
+                                      2.0f * v.jitter.y / static_cast<f32>(v.extent.height));
+                for (int c = 0; c < 4; c++)
+                {
+                    v.projection[c][0] += ndc.x * v.projection[c][3];
+                    v.projection[c][1] += ndc.y * v.projection[c][3];
+                }
+            }
+            v.view_proj = jittered ? v.projection * v.view : m.view_proj;
+            return v;
+        }
+
         void fill_view_camera(gpu::GlobalData& globals, const render_view_t& view)
         {
             gpu::GlobalData* slot = &globals;
@@ -268,10 +336,12 @@ namespace tau::renderer::frame
 
             const mat4 final_view_proj = g_pre_rotation * sub.view_proj;
             slot->view_proj = final_view_proj;
+            slot->jitter = sub.jitter;
             // last frame's, kept per view
-            mat4* prev = g_prev_view_proj.find(sub.name_hash);
-            slot->prev_view_proj = prev ? *prev : final_view_proj;
-            g_prev_view_proj[sub.name_hash] = final_view_proj;
+            const prev_view_t* prev = g_prev_views.find(sub.name_hash);
+            slot->prev_view_proj = prev ? prev->view_proj : final_view_proj;
+            slot->prev_jitter = prev ? prev->jitter : sub.jitter;
+            g_prev_views[sub.name_hash] = {final_view_proj, sub.jitter};
 
             // the rotation alone: the camera at the origin
             mat4 view_rot = sub.view;
@@ -714,16 +784,20 @@ namespace tau::renderer::frame
                 g_producers[i].fn(g, t, reg);
             }
             ray_view::build(g, t, rs, in.post_view_hash, debug_view);
-            // raw values: no effects, exposure or tone mapping
-            const bool raw = ray_view::is_ray_view(debug_view) || visbuffer::is_vis_view(debug_view) ||
-                             visbuffer::is_gbuffer_view(debug_view) || dir_light_shadows::is_view(debug_view) ||
-                             dir_light_shadow_filter::is_view(debug_view) || light_shadows::is_view(debug_view) ||
-                             gi::is_raw_view(debug_view) || gi_screen::is_raw_view(debug_view) ||
-                             reflections::is_raw_view(debug_view) || volumetrics::is_raw_view(debug_view) ||
-                             luminance_view;
+            const bool raw = raw_view(debug_view);
             // the lit HDR as post reads it; the screen GI's and the reflections' views keep the lit image's exposure
             exposure::build(g, t, (lit || sky_only) && !lit_view, luminance_view);
-            post::build(g, t, rs, in.post_view_hash, in.post_view_pos, profile, in.post_enabled && !raw, raw);
+            post::build(g, t,
+                        {.scene = rs,
+                         .view_hash = in.post_view_hash,
+                         .position = in.post_view_pos,
+                         .profile = &profile,
+                         .effects = in.post_enabled && !raw,
+                         .raw = raw,
+                         // the path tracer's image as it converged
+                         .aa = traced ? aa_mode_e::OFF : settings::get().aa.mode,
+                         .jitter = primary ? primary->jitter : vec2(),
+                         .history = h});
             for (; i < g_producers.size(); i++) { g_producers[i].fn(g, t, reg); }
 
             if (!graph::compile(g))
@@ -756,8 +830,8 @@ namespace tau::renderer::frame
     {
         ZoneScoped;
 
-        frame_views.clear();
-        frame_views.swap(submitted_views);
+        pending_views.clear();
+        pending_views.swap(submitted_views);
 
         frame_outputs.clear();
         frame_outputs.swap(submitted_outputs);
@@ -834,35 +908,26 @@ namespace tau::renderer::frame
 
         g_pre_rotation = swapchain::pre_rotation();
 
-        bool has_primary = false;
-        for (const render_view_t& v : frame_views)
-        {
-            if (v.name_hash == "PrimaryView"_h)
-            {
-                has_primary = true;
-                break;
-            }
-        }
+        const bool has_primary =
+            std::ranges::any_of(pending_views, [](const pending_view_t& p) { return p.name_hash == "PrimaryView"_h; });
         if (!has_primary)
         {
             const scene_camera_t* cam = world.render_scene ? &world.render_scene->camera : nullptr;
             if (cam && cam->valid)
             {
-                render_view_t v{};
-                v.name_hash = "PrimaryView"_h;
-                v.view = cam->view;
-                v.projection = cam->projection;
-                v.view_proj = cam->view_proj;
-                v.position = cam->position;
-                v.color_target_hash = "SceneColor"_h;
-                v.depth_target_hash = "SceneDepth"_h;
-                v.extent = g_render_extent;
-                v.z_near = cam->near_plane;
-                v.z_far = cam->far_plane;
-                v.camera_key = cam->entity_key;
-                frame_views.push_back(v);
+                pending_views.push_back({
+                    "PrimaryView"_h,
+                    {.position = cam->position,
+                      .forward = cam->forward,
+                      .up = cam->up,
+                      .fov_deg = cam->fov_deg,
+                      .z_near = cam->near_plane},
+                    cam->entity_key
+                });
             }
         }
+        frame_views.clear();
+        for (const pending_view_t& p : pending_views) { frame_views.push_back(build_view(p)); }
 
         if (frame_views.size() > MAX_VIEWS_PER_FRAME)
         {
@@ -967,23 +1032,7 @@ namespace tau::renderer::frame
     void set_view_post_processing(u32_t view_name_hash, bool enabled)
     { view_post_processing[view_name_hash] = enabled; }
 
-    void submit_color_view(u32_t name_hash, const mat4& view, const mat4& projection, const mat4& view_proj,
-                           const vec3& position, u32_t color_target_hash, u32_t depth_target_hash, VkExtent2D extent,
-                           f32 z_near, f32 z_far)
-    {
-        render_view_t v{};
-        v.name_hash = name_hash;
-        v.view = view;
-        v.projection = projection;
-        v.view_proj = view_proj;
-        v.position = position;
-        v.color_target_hash = color_target_hash;
-        v.depth_target_hash = depth_target_hash;
-        v.extent = extent;
-        v.z_near = (z_near > 0.0f) ? z_near : projection[3][2];
-        v.z_far = z_far;
-        submitted_views.push_back(v);
-    }
+    void submit_view(u32_t name_hash, const view_desc_t& desc) { submitted_views.push_back({name_hash, desc, 0}); }
 
     f32 frame_dt() { return g_dt_smooth > 0.0f ? g_dt_smooth : 1.0f / 60.0f; }
 

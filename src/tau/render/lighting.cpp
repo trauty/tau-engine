@@ -15,18 +15,15 @@
 #include "tau/render/sky.h"
 #include "tau/render/visbuffer.h"
 #include "tau/render/volumetrics.h"
-#include "tau/rhi/bindless.h"
 #include "tau/rhi/context.h"
-#include "tau/rhi/deletion.h"
-#include "tau/rhi/device.h"
 #include "tau/rhi/frame_upload.h"
 #include "tau/rhi/gpu_structs.h"
 #include "tau/rhi/pipelines.h"
-#include "tau/rhi/transfer.h"
+#include "tau/rhi/static_image.h"
 
 #include <bit>
-#include <cstring>
 #include <string>
+#include <vector>
 
 namespace tau::renderer::lighting
 {
@@ -42,14 +39,7 @@ namespace tau::renderer::lighting
         // a shaded class's pixels through its shade()
         pipelines::class_pipelines_h g_shade[KERNEL_COUNT];
 
-        struct lut_t
-        {
-            VkImage image = VK_NULL_HANDLE;
-            VmaAllocation allocation = VK_NULL_HANDLE;
-            VkImageView view = VK_NULL_HANDLE;
-            bindless_h bindless;
-        };
-        lut_t g_ltc;
+        static_image::image_t g_ltc;
 
         struct direct_pass_t
         {
@@ -164,63 +154,26 @@ namespace tau::renderer::lighting
         void create_ltc()
         {
             constexpr u32_t N = TAU_LTC_SIZE;
-            constexpr VkDeviceSize BYTES = VkDeviceSize(2) * N * N * 8;
-            const transfer::staging_t staging = transfer::stage(BYTES);
-            if (!staging.data)
-            {
-                TAU_LOG_ERROR("RENDERER", "No staging memory for the LTC table: area lights stay dark");
-                return;
-            }
             const auto half = [](f32 v) { return std::bit_cast<u16_t>(static_cast<_Float16>(v)); };
-            u16_t* texels = reinterpret_cast<u16_t*>(staging.data);
-            std::memset(texels, 0, BYTES);
+            std::vector<u16_t> texels(size_t(2) * N * N * 4, 0);
             for (u32_t y = 0; y < N; ++y)
             {
                 for (u32_t x = 0; x < N; ++x)
                 {
                     const u32_t i = y * N + x;
-                    u16_t* m = texels + (y * 2 * N + x) * 4;
+                    u16_t* m = texels.data() + (y * 2 * N + x) * 4;
                     u16_t* a = m + N * 4;
                     for (u32_t c = 0; c < 4; ++c) { m[c] = half(ltc_data::INV_MATRIX[i * 4 + c]); }
                     a[0] = half(ltc_data::AMPLITUDE[i * 2 + 0]);
                     a[1] = half(ltc_data::AMPLITUDE[i * 2 + 1]);
                 }
             }
-
-            const VkImageCreateInfo info = {
-                .sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
-                .imageType = VK_IMAGE_TYPE_2D,
-                .format = VK_FORMAT_R16G16B16A16_SFLOAT,
-                .extent = {2 * N, N, 1},
-                .mipLevels = 1,
-                .arrayLayers = 1,
-                .samples = VK_SAMPLE_COUNT_1_BIT,
-                .tiling = VK_IMAGE_TILING_OPTIMAL,
-                .usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT,
-                .sharingMode = VK_SHARING_MODE_EXCLUSIVE,
-                .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED,
-            };
-            const VmaAllocationCreateInfo alloc = {.usage = VMA_MEMORY_USAGE_AUTO};
-            VK_CHECK(vmaCreateImage(ctx.allocator, &info, &alloc, &g_ltc.image, &g_ltc.allocation, nullptr));
-            device::name_allocation(g_ltc.allocation, "LTC table");
-            device::name(g_ltc.image, VK_OBJECT_TYPE_IMAGE, "LTC table");
-            const VkImageSubresourceRange range = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
-            const VkImageViewCreateInfo view_info = {
-                .sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
-                .image = g_ltc.image,
-                .viewType = VK_IMAGE_VIEW_TYPE_2D,
-                .format = info.format,
-                .subresourceRange = range,
-            };
-            VK_CHECK(vkCreateImageView(ctx.device, &view_info, nullptr, &g_ltc.view));
-
-            const VkBufferImageCopy region = {
-                .bufferOffset = staging.offset,
-                .imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1},
-                .imageExtent = info.extent,
-            };
-            transfer::upload_image(staging, g_ltc.image, range, &region, 1);
-            g_ltc.bindless = bindless::add_sampled(g_ltc.view);
+            g_ltc = static_image::create(
+                {
+                    .name = "LTC table", .format = VK_FORMAT_R16G16B16A16_SFLOAT, .extent = {2 * N, N, 1}
+            },
+                {reinterpret_cast<const u8_t*>(texels.data()), texels.size() * sizeof(u16_t)});
+            if (!g_ltc.valid()) { TAU_LOG_ERROR("RENDERER", "No LTC table: area lights stay dark"); }
         }
     } // namespace
 
@@ -241,15 +194,10 @@ namespace tau::renderer::lighting
             g_direct[k] = {};
             g_shade[k] = {};
         }
-        if (g_ltc.image != VK_NULL_HANDLE)
-        {
-            deletion::retire(deletion::image(g_ltc.image, g_ltc.allocation, g_ltc.view));
-            bindless::remove(g_ltc.bindless);
-        }
-        g_ltc = {};
+        static_image::destroy(g_ltc);
     }
 
-    u32_t ltc_lut() { return g_ltc.bindless.index; }
+    u32_t ltc_lut() { return g_ltc.id(); }
 
     bool build(graph::graph_t& g, const frame::targets_t& t, u32_t view_hash)
     {
