@@ -4,6 +4,7 @@
 #include "tau-runner/stress.h"
 #include "tau/defines.h"
 #include "tau/render/frame.h"
+#include "tau/render/measure.h"
 #include "tau/render/settings.h"
 
 #include <string>
@@ -33,10 +34,9 @@ namespace tau::runner
         f32 auto_move = 0.0f;
         f32 auto_turn = 0.0f;
         f32 camera_fps = 60.0f;
-        // --seed: frame::set_noise_seed
-        u32_t seed = 0;
-        // --history-rate=HZ: frame::set_history_rate (the histories' frame counts pinned to this rate)
-        f32 history_rate = 0.0f;
+        // --seed=N (noise_seed), --history-rate=HZ, --exposure-mult=X, --display-gain=X (the reference's display EV
+        // over the exposure), --taa-accumulate; smaa_input from --smaa-input
+        renderer::measure::switches_t measure;
         // --stability=N [--warmup=N] [--noise-dump=FILE] [--noise-ref=FILE] [--turn-ref]
         noise::config_t stability;
         // PREFIX_hdr.bin: last SceneColor, RGBA16F, 16 B header
@@ -51,12 +51,8 @@ namespace tau::runner
         // PREFIX_albedo.bin ... PREFIX_depth.bin as --dump-gbuffer writes them (no motion): copied over the G-buffer
         // every frame before the lighting reads it
         std::string gbuffer_from;
-        // > 0: every view's exposure multiplier (the reference diffs' 1 / k)
-        f32 exposure_mult = 0.0f;
-        // --display-gain=X: frame::set_display_gain (the reference's display EV over the exposure)
-        f32 display_gain = 1.0f;
         // --smaa-input=FILE: SMAA reads this RGBA8 image (a --dump-ldr style file, the run's size) instead of the
-        // display image (smaa::set_input_override)
+        // display image (measure::switches_t::smaa_input)
         std::string smaa_input;
         // --probe-query=x,y,z (repeatable, 10 at most): the GI's irradiance there for 6 normals after the last frame
         // (--frames), luminance printed, pre-exposed (the HDR dump's units)

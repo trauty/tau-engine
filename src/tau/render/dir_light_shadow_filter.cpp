@@ -152,12 +152,11 @@ namespace tau::renderer::dir_light_shadow_filter
             using graph::access_e;
             g_build++;
             const VkExtent2D extent = graph::extent(g, t.scene_depth);
-            const history::pair_t hist =
-                history::persistent_pair(g, t.history, "DirLightVisHistory", "PrevDirLightVisHistory",
-                                         {.format = VK_FORMAT_R16G16_SFLOAT,
-                                          .width = extent.width,
-                                          .height = extent.height,
-                                          .usage = VK_IMAGE_USAGE_STORAGE_BIT});
+            const history::pair_t hist = history::persistent_pair(g, t.history, "DirLightVisHistory",
+                                                                  {.format = VK_FORMAT_R16G16_SFLOAT,
+                                                                   .width = extent.width,
+                                                                   .height = extent.height,
+                                                                   .usage = VK_IMAGE_USAGE_STORAGE_BIT});
 
             filter_pass_t f;
             f.depth = t.scene_depth;

@@ -317,10 +317,8 @@ namespace tau::renderer::gi_screen
 
     void release(graph::graph_t& g)
     {
-        gi_occlusion::release(g);
         const u32_t vh = g_alloc_view;
         if (vh == 0) { return; }
-        for (const char* name : {"GiScreen", "GiScreenSide", "GiGatherGuide"}) { history::release_pair(g, name); }
         for (const char* name : {"GiDenoisedSH", "GiDenoisedL1"})
         {
             if (graph::persistent_alive(g, name, view_key(vh, name)))
@@ -356,8 +354,8 @@ namespace tau::renderer::gi_screen
         o.lit_from_gather = debug_view == frame::debug_view_e::GI_GATHER;
         const gpu::GlobalData* globals = frame::find_view_globals(view.name_hash);
         const u32_t noise_frame = globals ? globals->noise_frame : 0u;
-        const history::pair_t guide = history::persistent_pair(g, t.history, "GiGatherGuide", "PrevGiGatherGuide",
-                                                               storage(VK_FORMAT_R32_UINT, w, h));
+        const history::pair_t guide =
+            history::persistent_pair(g, t.history, "GiGatherGuide", storage(VK_FORMAT_R32_UINT, w, h));
         o.sh = image("GiGatherSH", VK_FORMAT_R16G16B16A16_SFLOAT);
         o.l1 = image("GiGatherL1", VK_FORMAT_R16G16_SFLOAT);
         o.aux = image("GiGatherAux", VK_FORMAT_R32_UINT);
@@ -372,9 +370,9 @@ namespace tau::renderer::gi_screen
         history::pair_t side;
         if (!o.lit_from_gather)
         {
-            gi = history::persistent_pair(g, t.history, "GiScreen", "PrevGiScreen",
+            gi = history::persistent_pair(g, t.history, "GiScreen",
                                           storage(VK_FORMAT_R16G16B16A16_SFLOAT, extent.width, extent.height));
-            side = history::persistent_pair(g, t.history, "GiScreenSide", "PrevGiScreenSide",
+            side = history::persistent_pair(g, t.history, "GiScreenSide",
                                             storage(VK_FORMAT_R32_UINT, extent.width, extent.height));
             o.gi = gi.current;
             o.side = side.current;

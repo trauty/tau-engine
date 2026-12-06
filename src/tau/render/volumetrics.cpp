@@ -129,12 +129,9 @@ namespace tau::renderer::volumetrics
             // the source holds that frame's
             bool source = false;
             u32_t history_frames = 0;
-            // the per-pixel lights' history pair is allocated
+            // last frame's per-pixel lights' and march's scale
             u32_t pixel_scale = 2;
-            bool pixel = false;
-            // the march's history pair is allocated
             u32_t dense_scale = 2;
-            bool dense = false;
         };
         state_t g_state;
         stats_t g_stats;
@@ -268,14 +265,6 @@ namespace tau::renderer::volumetrics
             y = axis(std::sqrt(cells / aspect), extent.height);
         }
 
-        void release_pixel(graph::graph_t& g)
-        {
-            if (!g_state.pixel) { return; }
-            history::release_pair(g, LIGHTS_HISTORY);
-            history::release_pair(g, LIGHTS_DEPTH);
-            g_state.pixel = false;
-        }
-
         u32_t slot_key(const char* name, u32_t slot)
         {
             const u32_t key = hash_string(name) + slot * 7919u + 1u;
@@ -299,14 +288,6 @@ namespace tau::renderer::volumetrics
             g_dense[slot] = {};
         }
 
-        void release_march(graph::graph_t& g)
-        {
-            if (!g_state.dense) { return; }
-            history::release_pair(g, DENSE_HISTORY);
-            history::release_pair(g, DENSE_DEPTH);
-            g_state.dense = false;
-        }
-
         void release_dense(graph::graph_t& g)
         {
             for (u32_t i = 0; i < g_dense.size(); i++)
@@ -319,9 +300,6 @@ namespace tau::renderer::volumetrics
         void release(graph::graph_t& g)
         {
             if (g_state.view_hash == 0) { return; }
-            release_pixel(g);
-            release_march(g);
-            history::release_pair(g, HISTORY);
             const u32_t key = view_key(g_state.view_hash, SOURCE);
             if (graph::persistent_alive(g, SOURCE, key)) { graph::release_persistent(g, SOURCE, key); }
             g_state = {};
@@ -889,7 +867,7 @@ namespace tau::renderer::volumetrics
         const u64_t now = frame::frame_number();
         const bool consecutive = same && g_state.frame + 1 == now;
 
-        const history::pair_t hist = history::persistent_pair(g, t.history, HISTORY, "PrevFroxels", grid_desc(x, y, z));
+        const history::pair_t hist = history::persistent_pair(g, t.history, HISTORY, grid_desc(x, y, z));
         t.fog.lit = hist.current;
         t.fog.source = graph::persistent_image(g, SOURCE, grid_desc(gi_dim(x), gi_dim(y), gi_dim(z)),
                                                view_key(view->name_hash, SOURCE));
@@ -912,8 +890,7 @@ namespace tau::renderer::volumetrics
             pixel_lights(*scene, *view, env.fog_density > 0.0f, s.per_pixel == volumetric_pixel_e::ALL,
                          g_frame.pixel_lights);
         }
-        if (g_frame.pixel_lights.empty()) { release_pixel(g); }
-        else
+        if (!g_frame.pixel_lights.empty())
         {
             g_frame.flags |= s.per_pixel == volumetric_pixel_e::ALL ? TAU_FROXEL_SKIP_LOCAL : TAU_FROXEL_SKIP_OPTED;
         }
@@ -1180,9 +1157,8 @@ namespace tau::renderer::volumetrics
                                               .height = d.size[1],
                                               .usage = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT};
             // (in-scatter less what it hides, transmittance), (the block's depth, the extinction's mean and spread)
-            const history::pair_t hist = history::persistent_pair(g, t.history, DENSE_HISTORY, "PrevFogDense", desc);
-            const history::pair_t hist_depth =
-                history::persistent_pair(g, t.history, DENSE_DEPTH, "PrevFogDenseDepth", desc);
+            const history::pair_t hist = history::persistent_pair(g, t.history, DENSE_HISTORY, desc);
+            const history::pair_t hist_depth = history::persistent_pair(g, t.history, DENSE_DEPTH, desc);
             d.out = hist.current;
             d.depth_out = hist_depth.current;
             if (hist.valid && hist_depth.valid && s.history > 0.0f)
@@ -1209,7 +1185,6 @@ namespace tau::renderer::volumetrics
             graph::use(g, pass, d.depth_out, access_e::STORAGE_WRITE);
             t.fog.dense_scatter = d.out;
             t.fog.dense_depth = d.depth_out;
-            g_state.dense = true;
             g_state.dense_scale = d.scale;
             g_stats.march_bytes = 2ull * d.size[0] * d.size[1] * (8 + 8);
         }
@@ -1233,10 +1208,10 @@ namespace tau::renderer::volumetrics
                         .usage = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT};
             };
             // the in-scatter, its mean depth and spread
-            const history::pair_t hist = history::persistent_pair(g, t.history, LIGHTS_HISTORY, "PrevFogLights",
-                                                                  desc(VK_FORMAT_R16G16B16A16_SFLOAT));
-            const history::pair_t hist_depth = history::persistent_pair(
-                g, t.history, LIGHTS_DEPTH, "PrevFogLightsDepth", desc(VK_FORMAT_R16G16_SFLOAT));
+            const history::pair_t hist =
+                history::persistent_pair(g, t.history, LIGHTS_HISTORY, desc(VK_FORMAT_R16G16B16A16_SFLOAT));
+            const history::pair_t hist_depth =
+                history::persistent_pair(g, t.history, LIGHTS_DEPTH, desc(VK_FORMAT_R16G16_SFLOAT));
             d.out = hist.current;
             d.depth_out = hist_depth.current;
             if (hist.valid && hist_depth.valid && s.history > 0.0f)
@@ -1263,7 +1238,6 @@ namespace tau::renderer::volumetrics
             graph::use(g, pass, d.depth_out, access_e::STORAGE_WRITE);
             t.fog.lights = d.out;
             t.fog.lights_depth = d.depth_out;
-            g_state.pixel = true;
             g_state.pixel_scale = d.scale;
             g_stats.pixel_bytes = 2ull * d.size[0] * d.size[1] * (8 + 4);
         }
@@ -1281,10 +1255,6 @@ namespace tau::renderer::volumetrics
         if (settings::get().volumetrics.dense_per_pixel && g_frame.dense_in_view && t.scene_depth.valid())
         {
             march(g, t, view_hash);
-        }
-        else
-        {
-            release_march(g);
         }
         if (!g_frame.pixel_lights.empty() && t.scene_depth.valid()) { pixel(g, t, view_hash); }
         const VkExtent2D extent = graph::extent(g, t.scene_color);

@@ -691,7 +691,8 @@ namespace tau::renderer::gi
         void record_overlay(const graph::record_ctx_t& rc, const void* data)
         {
             const overlay_pass_t& p = *static_cast<const overlay_pass_t*>(data);
-            const u32_t globals = frame::view_globals_offset(p.view_hash);
+            u32_t globals = 0;
+            if (!frame::find_overlay_globals_offset(p.view_hash, globals)) { return; }
             if (p.probes && pipelines::bind(rc.cmd, g_overlay_probes, globals))
             {
                 pipelines::push(rc.cmd, {0, 0, p.cascade, 0});

@@ -15,10 +15,7 @@ namespace tau::renderer::smaa
     void shutdown();
 
     // the anti-aliased display image (RGB10A2, sRGB-encoded); the display image itself in the modes without SMAA
-    // (T2x's pair is freed then). T2x reads the view's motion, jitter (its subsample indices) and history
+    // (measure's smaa_input replaces what the edges and the blend read). T2x reads the view's motion, jitter (its
+    // subsample indices) and history
     graph::image_h build(graph::graph_t& g, graph::image_h display, const aa::view_t& view);
-
-    // a measurement switch: the edges and the blend read this sampled image (RGBA8, the display image's size, encoded)
-    // instead of the display image (the runner's --smaa-input); BINDLESS_NULL_HANDLE: off
-    TAU_ENGINE_API void set_input_override(u32_t sampled_id);
 } // namespace tau::renderer::smaa

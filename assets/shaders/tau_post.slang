@@ -5,6 +5,8 @@ module tau_post;
 
 __exported import tau_globals;
 
+#include "tau/rhi/shader_shared.h"
+
 public struct PostVertex
 {
     public float4 position : SV_Position;
@@ -42,6 +44,16 @@ public float post_depth(int2 px)
 {
     const int2 last = int2(post_size()) - 1;
     return getTexture(post_context().depth).Load(int3(clamp(px, int2(0), last), 0)).r;
+}
+
+// where the surface at a pixel was last frame: its uv + post_motion (jitter-free; the sky reprojected too); 0 without
+// a G-buffer (a debug view)
+public float2 post_motion(int2 px)
+{
+    const uint motion = post_context().motion;
+    if (motion == TAU_NULL_HANDLE) { return float2(0.0f); }
+    const int2 last = int2(post_size()) - 1;
+    return getTexture(motion).Load(int3(clamp(px, int2(0), last), 0)).xy;
 }
 
 // the effect's parameter struct as the material holds it (volumes' overrides blended in)

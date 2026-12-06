@@ -277,7 +277,7 @@ namespace tau::renderer::visbuffer
             gb.albedo = image("GBufferAlbedo", VK_FORMAT_R8G8B8A8_UNORM, true);
             // last frame's beside it
             const history::pair_t normal = history::persistent_pair(
-                g, t.history, "GBufferNormal", "PrevGBufferNormal",
+                g, t.history, "GBufferNormal",
                 {.format = VK_FORMAT_R16G16B16A16_SNORM,
                  .width = extent.width,
                  .height = extent.height,

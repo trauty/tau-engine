@@ -175,14 +175,6 @@ namespace tau::renderer::reflections
         g_stats = {};
     }
 
-    void release(graph::graph_t& g)
-    {
-        if (!g_stats.allocated) { return; }
-        history::release_pair(g, HISTORY);
-        g_stats.allocated = false;
-        g_stats.history_frames = 0;
-    }
-
     void build(graph::graph_t& g, frame::targets_t& t, const frame::render_view_t& view)
     {
         using graph::access_e;
@@ -192,7 +184,9 @@ namespace tau::renderer::reflections
         const reflection_settings_t& s = settings::get().reflections;
         if (!(s.rough_max > 0.0f))
         {
-            release(g);
+            // the pair goes with this frame (history::end_frame)
+            g_stats.allocated = false;
+            g_stats.history_frames = 0;
             return;
         }
         if (!t.gbuffer.normal.valid() || !t.vis.valid()) { return; }
@@ -212,7 +206,7 @@ namespace tau::renderer::reflections
                     .usage = VK_IMAGE_USAGE_STORAGE_BIT};
         };
         const history::pair_t hist =
-            history::persistent_pair(g, t.history, HISTORY, "PrevReflections", storage(extent.width, extent.height));
+            history::persistent_pair(g, t.history, HISTORY, storage(extent.width, extent.height));
         const bool valid = hist.valid;
         const bool temporal = s.history > 0.0f;
 

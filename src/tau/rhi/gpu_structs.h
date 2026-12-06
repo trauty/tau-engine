@@ -123,9 +123,9 @@ namespace tau::gpu
         float dir_light_cos;         // cos of the directional light's angular radius: its disc (PCSS penumbrae)
 
         // screen noise (tau_noise.slang)
-        uint noise_frame;  // follows the frames, restarts with frame::restart_noise
+        uint noise_frame;  // follows the frames, restarts with measure::restart_noise
         uint blue_noise;   // sampled id: TAU_BLUE_NOISE_SIZE^2, two independent channels
-        uint noise_offset; // the seed's offset in time (frame::set_noise_seed), the noise only: picks follow the frame
+        uint noise_offset; // the seed's offset in time (measure's noise_seed), the noise only: picks follow the frame
 
         // the local lights' shadow atlas (light_shadows.slang), read for a light whose shadow_tile is set
         uint light_shadow_atlas;   // sampled id, depth; 0: none
@@ -815,6 +815,8 @@ namespace tau::gpu
         uint input; // sampled id: the stage's image so far
         uint depth; // sampled id: the scene's depth
         uint2 size;
+        uint motion; // sampled id: the G-buffer's motion (last frame's uv = uv + motion), TAU_NULL_HANDLE without
+        uint _pad;
     };
 
     // final_pass.slang: the HDR graded, tonemapped and encoded into the display image
@@ -873,7 +875,7 @@ namespace tau::gpu
         uint prev_depth; // sampled: last frame's depth
         uint history;    // sampled: last frame's out; TAU_NULL_HANDLE: nothing to reproject
         uint out;        // storage: RGBA16F the resolved HDR, the sample count in a (next frame's history)
-        uint accumulate; // a measurement switch: every frame weighs 1 / n, no clip (aa_settings_t::taa_accumulate)
+        uint accumulate; // a measurement switch: every frame weighs 1 / n, no clip (measure.h)
         uint _pad;
     };
 
@@ -1334,7 +1336,7 @@ namespace tau::gpu
     X(FogApplyParams, 16)                                                                                              \
     X(FinalPassParams, 160)                                                                                            \
     X(OutputPassParams, 16)                                                                                            \
-    X(PostEffectInput, 16)
+    X(PostEffectInput, 24)
 
 #ifdef __cplusplus
     #define TAU_GPU_SIZE_CHECK(T, n)                                                                                   \

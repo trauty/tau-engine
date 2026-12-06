@@ -22,7 +22,6 @@
 #include "tau/render/light_shadows.h"
 #include "tau/render/path_trace.h"
 #include "tau/render/post/exposure.h"
-#include "tau/render/post/smaa.h"
 #include "tau/render/ray_view.h"
 #include "tau/render/reflection_probes.h"
 #include "tau/render/scene.h"
@@ -750,7 +749,7 @@ namespace tau::runner
 
                 phase = phase_e::RUNNING;
                 // the counted frames' noise does not depend on how long the load took
-                renderer::frame::restart_noise();
+                renderer::measure::restart_noise();
                 renderer::path_trace::restart();
                 if (opts.memory_table) { print_memory_table(); }
                 stress::start(engine::get_active_world(), opts.stress);
@@ -940,10 +939,10 @@ namespace tau::runner
             else if (key == "--camera-fps") { good = parse_number(value, out.camera_fps) && out.camera_fps >= 0.0f; }
             else if (key == "--auto-move") { good = parse_number(value, out.auto_move); }
             else if (key == "--auto-turn") { good = parse_number(value, out.auto_turn); }
-            else if (key == "--seed") { good = parse_number(value, out.seed); }
+            else if (key == "--seed") { good = parse_number(value, out.measure.noise_seed); }
             else if (key == "--history-rate")
             {
-                good = parse_number(value, out.history_rate) && out.history_rate > 0.0f;
+                good = parse_number(value, out.measure.history_rate) && out.measure.history_rate > 0.0f;
             }
             else if (key == "--stability")
             {
@@ -961,11 +960,11 @@ namespace tau::runner
             else if (key == "--gbuffer-from") { out.gbuffer_from = value; }
             else if (key == "--exposure-mult")
             {
-                good = parse_number(value, out.exposure_mult) && out.exposure_mult > 0.0f;
+                good = parse_number(value, out.measure.exposure_mult) && out.measure.exposure_mult > 0.0f;
             }
             else if (key == "--display-gain")
             {
-                good = parse_number(value, out.display_gain) && out.display_gain > 0.0f;
+                good = parse_number(value, out.measure.display_gain) && out.measure.display_gain > 0.0f;
             }
             else if (key == "--view")
             {
@@ -1046,6 +1045,7 @@ namespace tau::runner
             else if (key == "--timings") { out.timings = true; }
             else if (key == "--animate-lights") { out.stress.animate_lights = true; }
             else if (key == "--memory-table") { out.memory_table = true; }
+            else if (key == "--taa-accumulate") { out.measure.taa_accumulate = true; }
             else if (key == "--headless") { out.headless = true; }
             else if (key == "--validation") { out.validation = true; }
             else if (key == "--renderdoc") { out.renderdoc = true; }
@@ -1071,7 +1071,7 @@ namespace tau::runner
 
             const bool is_switch = key == "--timings" || key == "--memory-table" || key == "--headless" ||
                                    key == "--animate-lights" || key == "--validation" || key == "--renderdoc" ||
-                                   key == "--turn-ref";
+                                   key == "--turn-ref" || key == "--taa-accumulate";
             if (!good || (eq == std::string_view::npos) != is_switch)
             {
                 TAU_LOG_ERROR("RUNNER", "Bad argument: {}", arg);
@@ -1157,7 +1157,6 @@ namespace tau::runner
             },
                 texels);
             if (!image.valid()) { return false; }
-            renderer::smaa::set_input_override(image.id());
             return true;
         }
     } // namespace
@@ -1170,9 +1169,6 @@ namespace tau::runner
         volkLoadInstance(renderer::ctx.instance);
         volkLoadDevice(renderer::ctx.device);
         if (opts.frames > 0 || opts.stability.frames > 0) { time::set_frame_step(1.0 / opts.fps); }
-        if (opts.seed != 0) { renderer::frame::set_noise_seed(opts.seed); }
-        renderer::frame::set_history_rate(opts.history_rate);
-        renderer::frame::set_display_gain(opts.display_gain);
         if (opts.stability.frames > 0 && !noise::start(opts.stability)) { ok = false; }
         if (opts.timings) { tools::gpu_telemetry::start(renderer::device::identity()); }
         if (opts.capture_frame > 0 && !renderer::renderdoc::active())
@@ -1218,7 +1214,9 @@ namespace tau::runner
         }
         if (opts.has_view) { renderer::frame::set_view_debug_view("PrimaryView"_h, opts.view); }
         if (!opts.smaa_input.empty() && !load_smaa_input(opts.smaa_input)) { ok = false; }
-        renderer::exposure::set_override(opts.exposure_mult);
+        renderer::measure::switches_t measure = opts.measure;
+        measure.smaa_input = g_smaa_input.valid() ? g_smaa_input.id() : renderer::BINDLESS_NULL_HANDLE;
+        renderer::measure::set(measure);
         std::printf("runner: GPU %s%s\n", renderer::ctx.properties.deviceName,
                     renderer::ctx.caps.headless ? " (headless)" : "");
 
@@ -1228,7 +1226,7 @@ namespace tau::runner
 
     void stop()
     {
-        renderer::smaa::set_input_override(renderer::BINDLESS_NULL_HANDLE);
+        renderer::measure::set({});
         renderer::static_image::destroy(g_smaa_input);
     }
 

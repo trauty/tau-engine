@@ -34,7 +34,6 @@ namespace tau::renderer::history
         struct pair_state_t
         {
             u32_t base = 0;
-            u32_t view_hash = 0;
             const char* name = nullptr;
             u64_t last_frame = 0;
             graph::image_desc_t desc;
@@ -54,8 +53,7 @@ namespace tau::renderer::history
 
         // one key per (view, target, parity): the base name names the target, bit 0 is the parity, bit 1 keeps the
         // key from 0 (0: the name's hash)
-        u32_t pair_base(u32_t view_hash, const char* current_name)
-        { return (mix(view_hash, hash_string(current_name)) & ~3u) | 2u; }
+        u32_t pair_base(u32_t view_hash, const char* name) { return (mix(view_hash, hash_string(name)) & ~3u) | 2u; }
 
         state_t* find(u32_t view_hash)
         {
@@ -109,22 +107,16 @@ namespace tau::renderer::history
         if (state_t* s = find(view_hash)) { s->cut_requested = true; }
     }
 
-    pair_t persistent_pair(graph::graph_t& g, const history_t& h, const char* current_name, const char* previous_name,
-                           const graph::image_desc_t& desc)
+    pair_t persistent_pair(graph::graph_t& g, const history_t& h, const char* name, const graph::image_desc_t& desc)
     {
-        const u32_t base = pair_base(h.view_hash, current_name);
+        const u32_t base = pair_base(h.view_hash, name);
         pair_t out;
-        out.current = graph::persistent_image(g, current_name, desc, base | h.parity);
-        out.previous = graph::persistent_image(g, previous_name, desc, base | (h.parity ^ 1u));
+        out.current = graph::persistent_image(g, name, desc, base | h.parity);
+        out.previous = graph::persistent_image(g, name, desc, base | (h.parity ^ 1u));
         auto it = std::find_if(g_pairs.begin(), g_pairs.end(), [&](const pair_state_t& p) { return p.base == base; });
         if (it == g_pairs.end())
         {
-            g_pairs.push_back({.base = base,
-                               .view_hash = h.view_hash,
-                               .name = current_name,
-                               .last_frame = h.frame,
-                               .desc = desc,
-                               .valid = false});
+            g_pairs.push_back({.base = base, .name = name, .last_frame = h.frame, .desc = desc, .valid = false});
             it = g_pairs.end() - 1;
         }
         else if (it->last_frame != h.frame)
@@ -137,18 +129,17 @@ namespace tau::renderer::history
         return out;
     }
 
-    void release_pair(graph::graph_t& g, const char* current_name)
+    void end_frame(graph::graph_t& g, u64_t frame_number)
     {
-        const u32_t name_hash = hash_string(current_name);
         std::erase_if(g_pairs,
                       [&](const pair_state_t& p)
                       {
-                          if (hash_string(p.name) != name_hash) { return false; }
+                          if (p.last_frame == frame_number) { return false; }
                           for (u32_t parity = 0; parity < 2; parity++)
                           {
-                              if (graph::persistent_alive(g, current_name, p.base | parity))
+                              if (graph::persistent_alive(g, p.name, p.base | parity))
                               {
-                                  graph::release_persistent(g, current_name, p.base | parity);
+                                  graph::release_persistent(g, p.name, p.base | parity);
                               }
                           }
                           return true;
@@ -158,6 +149,5 @@ namespace tau::renderer::history
     void collect(u64_t frame_number)
     {
         std::erase_if(g_states, [&](const state_t& s) { return s.last_frame + FORGET_FRAMES < frame_number; });
-        std::erase_if(g_pairs, [&](const pair_state_t& p) { return p.last_frame + FORGET_FRAMES < frame_number; });
     }
 } // namespace tau::renderer::history

@@ -19,8 +19,6 @@ namespace tau::renderer::reflections
 
     // after the screen GI, before the lighting: t.reflections; nothing when off
     void build(graph::graph_t& g, frame::targets_t& t, const frame::render_view_t& view);
-    // the history freed now (reflections off); not in a frame that builds it
-    void release(graph::graph_t& g);
     // a lighting pass reading them
     void use_lit(graph::graph_t& g, graph::pass_h pass, const frame::targets_t& t);
     // after compile: the threshold in a view's globals (the lighting's blend, the decal lights' highlight fade)

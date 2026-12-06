@@ -22,6 +22,7 @@
 #include <cmath>
 #include <cstring>
 #include <memory>
+#include <string>
 #include <unordered_map>
 #include <vector>
 
@@ -135,11 +136,29 @@ namespace tau::renderer::post
             return &resolved;
         }
 
+        // a pass label per effect shader (its stage and module): the graph and the GPU timers keep the pointer past the
+        // shader's own lifetime (hot reload), so the labels live as long as the program
+        std::unordered_map<u64_t, std::string> g_labels;
+
+        const char* effect_label(shader_kind_e stage, const shader_t& shader)
+        {
+            const char* prefix = stage == shader_kind_e::DISPLAY_EFFECT ? "DisplayEffect " : "HdrEffect ";
+            const u64_t key = (static_cast<u64_t>(hash_string(shader.module.name)) << 1) |
+                              (stage == shader_kind_e::DISPLAY_EFFECT ? 1u : 0u);
+            auto it = g_labels.find(key);
+            if (it == g_labels.end())
+            {
+                it = g_labels.emplace(key, prefix + (shader.module.name.empty() ? "effect" : shader.module.name)).first;
+            }
+            return it->second.c_str();
+        }
+
         struct fullscreen_t
         {
             material_t* material;
             graph::image_h input;
             graph::image_h depth;
+            graph::image_h motion;
             u32_t view_hash;
         };
 
@@ -151,6 +170,7 @@ namespace tau::renderer::post
             gpu::PostEffectInput input = {};
             input.input = graph::sampled_id(*rc.graph, f.input);
             input.depth = f.depth.valid() ? graph::sampled_id(*rc.graph, f.depth) : renderer::BINDLESS_NULL_HANDLE;
+            input.motion = f.motion.valid() ? graph::sampled_id(*rc.graph, f.motion) : renderer::BINDLESS_NULL_HANDLE;
             const VkExtent2D size = graph::extent(*rc.graph, f.input);
             input.size = {size.width, size.height};
 
@@ -170,12 +190,13 @@ namespace tau::renderer::post
         }
 
         void add_fullscreen(graph::graph_t& g, const char* name, material_t* material, graph::image_h input,
-                            graph::image_h depth, graph::image_h output, u32_t view_hash)
+                            graph::image_h depth, graph::image_h motion, graph::image_h output, u32_t view_hash)
         {
             const graph::pass_h p =
-                graph::add_pass(g, name, &record_fullscreen, fullscreen_t{material, input, depth, view_hash});
+                graph::add_pass(g, name, &record_fullscreen, fullscreen_t{material, input, depth, motion, view_hash});
             graph::use(g, p, input, graph::access_e::SAMPLED);
             if (depth.valid() && depth.index != input.index) { graph::use(g, p, depth, graph::access_e::SAMPLED); }
+            if (motion.valid()) { graph::use(g, p, motion, graph::access_e::SAMPLED); }
             graph::use(g, p, output, graph::access_e::COLOR_WRITE, graph::load_e::CLEAR);
         }
     } // namespace
@@ -193,6 +214,7 @@ namespace tau::renderer::post
         smaa::shutdown();
         taa::shutdown();
         g_resolved.clear();
+        g_labels.clear();
     }
 
     const view_profile_t& base_profile(const render_scene_t* scene, bool enabled)
@@ -231,7 +253,7 @@ namespace tau::renderer::post
 
         // one chain per stage: the HDR before the final pass, the encoded display image after it; each effect in the
         // camera's order within its stage, a ping-pong pair only where a stage has effects
-        auto run_stage = [&](shader_kind_e stage, graph::image_h src, VkFormat format, const char* name)
+        auto run_stage = [&](shader_kind_e stage, graph::image_h src, VkFormat format)
         {
             if (!camera) { return src; }
             graph::image_h ping, pong;
@@ -252,20 +274,18 @@ namespace tau::renderer::post
                                                desc);
                 }
                 const graph::image_h dst = src.index == ping.index ? pong : ping;
-                add_fullscreen(g, name, effect, src, t.scene_depth, dst, view_hash);
+                add_fullscreen(g, effect_label(stage, *shader), effect, src, t.scene_depth, view.aa.motion, dst,
+                               view_hash);
                 src = dst;
             }
             return src;
         };
 
-        aa::view_t aa = view.aa;
-        if (view.raw) { aa.mode = aa_mode_e::OFF; }
-        const graph::image_h hdr = run_stage(shader_kind_e::HDR_EFFECT, taa::build(g, t.scene_color, aa),
-                                             VK_FORMAT_R16G16B16A16_SFLOAT, "HdrEffect");
+        const graph::image_h hdr =
+            run_stage(shader_kind_e::HDR_EFFECT, taa::build(g, t.scene_color, view.aa), VK_FORMAT_R16G16B16A16_SFLOAT);
         graph::image_h display = final_pass::build_final(g, hdr, profile, view_hash, view.raw);
-        display = smaa::build(g, display, aa);
-        display =
-            run_stage(shader_kind_e::DISPLAY_EFFECT, display, VK_FORMAT_A2B10G10R10_UNORM_PACK32, "DisplayEffect");
+        display = smaa::build(g, display, view.aa);
+        display = run_stage(shader_kind_e::DISPLAY_EFFECT, display, VK_FORMAT_A2B10G10R10_UNORM_PACK32);
         final_pass::build_output(g, display, t.final_output, profile, view_hash, view.raw);
     }
 } // namespace tau::renderer::post

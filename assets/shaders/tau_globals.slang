@@ -28,13 +28,6 @@ public RWTexture2DArray<uint> global_storage_images_array_uint[];
 [[vk::binding(0, 1)]]
 public ConstantBuffer<GlobalData> globals;
 
-// a clip position without this frame's jitter (GlobalData.jitter): overlays drawn after the anti-aliasing stay still
-public float4 unjittered(float4 clip)
-{
-    clip.xy -= 2.0f * globals.jitter * globals.inv_render_size * clip.w;
-    return clip;
-}
-
 // the jitter-free uv offset to last frame (the G-buffer's motion) of a point at these clip positions, last frame's
 // (prev_view_proj) and this frame's
 public float2 clip_motion(float4 prev_clip, float4 clip)

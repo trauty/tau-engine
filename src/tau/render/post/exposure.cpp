@@ -1,6 +1,7 @@
 #include "exposure.h"
 
 #include "tau/hash.h"
+#include "tau/render/measure.h"
 #include "tau/rhi/context.h"
 #include "tau/rhi/device.h"
 #include "tau/rhi/frame_upload.h"
@@ -89,7 +90,6 @@ namespace tau::renderer::exposure
         pipelines::pipeline_h g_adapt;
         pipelines::pipeline_h g_rescale;
         pipelines::pipeline_h g_luminance;
-        f32 g_override = 0.0f;
         view_t g_view;
         readback_t g_readback[MAX_FRAMES_IN_FLIGHT];
         stats_t g_stats;
@@ -104,7 +104,8 @@ namespace tau::renderer::exposure
         {
             const view_exposure_t& e = profile.exposure;
             gpu::ExposureParams p = {};
-            const bool is_auto = g_override <= 0.0f && e.mode == exposure_mode_e::AUTO;
+            const f32 pinned = measure::get().exposure_mult;
+            const bool is_auto = pinned <= 0.0f && e.mode == exposure_mode_e::AUTO;
             p.min_ev100 = std::min(e.min_ev100, e.max_ev100);
             p.max_ev100 = std::max(e.min_ev100, e.max_ev100);
             p.meter_low = std::clamp(e.meter_low * 0.01f, 0.0f, 1.0f);
@@ -113,10 +114,10 @@ namespace tau::renderer::exposure
             p.speed_dark = std::max(e.adapt_to_dark, 0.0f);
             p.compensation = e.compensation;
             p.dt = frame::frame_dt();
-            if (g_override > 0.0f)
+            if (pinned > 0.0f)
             {
-                p.fixed = g_override;
-                p.start_ev100 = -std::log2(1.2f * g_override);
+                p.fixed = pinned;
+                p.start_ev100 = -std::log2(1.2f * pinned);
             }
             else
             {
@@ -351,8 +352,6 @@ namespace tau::renderer::exposure
                                graph::PASS_SIDE_EFFECT);
         graph::use(g, pass, g_view.state, access_e::TRANSFER_SRC);
     }
-
-    void set_override(f32 multiplier) { g_override = multiplier; }
 
     const stats_t& stats() { return g_stats; }
 } // namespace tau::renderer::exposure

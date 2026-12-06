@@ -3,6 +3,7 @@
 #include "tau/asset.h"
 #include "tau/assets/lut.h"
 #include "tau/render/frame.h"
+#include "tau/render/measure.h"
 #include "tau/render/post/profile_blend.h"
 #include "tau/rhi/frame_upload.h"
 #include "tau/rhi/gpu_structs.h"
@@ -155,7 +156,7 @@ namespace tau::renderer::final_pass
         {
             gpu::FinalPassParams out = {};
             out.tonemap = static_cast<u32_t>(p.tonemap);
-            out.input_gain = frame::display_gain();
+            out.input_gain = measure::get().display_gain;
             if (raw)
             {
                 out.flags = TAU_FINAL_RAW;

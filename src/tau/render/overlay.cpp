@@ -83,7 +83,7 @@ namespace tau::renderer
                     bound_view = d.view_hash;
                     bound_mesh = d.mesh;
                     u32_t offset = 0;
-                    bound = frame::find_view_globals_offset(d.view_hash, offset) &&
+                    bound = frame::find_overlay_globals_offset(d.view_hash, offset) &&
                             pipelines::bind(cmd, d.mesh ? pair.mesh : pair.lines, offset);
                 }
                 if (!bound || d.count == 0) { continue; }

@@ -53,12 +53,12 @@ namespace tau::renderer::history
         // previous holds last frame's: the view's history is valid and the pair was declared last frame alike
         bool valid = false;
     };
-    // names must outlive the graph's frame (string literals); declared again in the same frame: the same pair
-    pair_t persistent_pair(graph::graph_t& g, const history_t& h, const char* current_name, const char* previous_name,
-                           const graph::image_desc_t& desc);
-    // the pair freed now in every view that declared it (persistent_pair's current name); not in a frame that
-    // declares it
-    void release_pair(graph::graph_t& g, const char* current_name);
+    // the name labels both images and must outlive the graph's frame (a string literal); declared again in the same
+    // frame: the same pair. A frame that does not declare it frees it (end_frame)
+    pair_t persistent_pair(graph::graph_t& g, const history_t& h, const char* name, const graph::image_desc_t& desc);
+    // once per frame, after every pass is declared: the pairs not declared this frame are freed (a feature turned
+    // off, another mode, a view not rendered); a later declaration starts empty
+    void end_frame(graph::graph_t& g, u64_t frame_number);
 
     // views that were never rendered lately are forgotten after this many frames
     void collect(u64_t frame_number);

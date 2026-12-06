@@ -25,6 +25,7 @@
 #include "tau/render/light_shadows.h"
 #include "tau/render/lighting.h"
 #include "tau/render/materials.h"
+#include "tau/render/measure.h"
 #include "tau/render/noise.h"
 #include "tau/render/outline.h"
 #include "tau/render/overlay.h"
@@ -123,14 +124,15 @@ namespace tau::renderer::frame
         // frames rendered, for the views' history
         u64_t g_frame_number = 0;
         u32_t g_noise_frame = 0;
-        u32_t g_noise_offset = 0;
+        // measure's seed: the screen noise offset in time
+        u32_t noise_offset() { return measure::get().noise_seed * 1031u; }
         f32 g_dt_smooth = 0.0f;
-        f32 g_history_rate = 0.0f;
-        f32 g_display_gain = 1.0f;
         VkBuffer g_globals_buffer = VK_NULL_HANDLE;
         VmaAllocation g_globals_alloc = VK_NULL_HANDLE;
         u8* g_globals_mapped = nullptr;
         flat_map_t<u32_t> g_view_offsets[MAX_FRAMES_IN_FLIGHT];
+        // jittered views' unjittered copies (find_overlay_globals_offset): slots after the views'
+        flat_map_t<u32_t> g_overlay_offsets[MAX_FRAMES_IN_FLIGHT];
         mat4 g_pre_rotation = {};
 
         fallbacks_t g_fallbacks;
@@ -290,12 +292,12 @@ namespace tau::renderer::frame
         }
 
         // only the post view is anti-aliased; raw and path-traced views show exact pixels
-        vec2 view_jitter(u32_t name_hash)
+        aa_mode_e view_aa_mode(u32_t name_hash)
         {
-            if (name_hash != "PrimaryView"_h) { return {}; }
+            if (name_hash != "PrimaryView"_h) { return aa_mode_e::OFF; }
             const debug_view_e v = view_debug_view(name_hash);
-            if (v == debug_view_e::PATH_TRACED || raw_view(v)) { return {}; }
-            return aa::jitter(settings::get().aa.mode, g_frame_number, g_noise_frame + g_noise_offset);
+            if (v == debug_view_e::PATH_TRACED || raw_view(v)) { return aa_mode_e::OFF; }
+            return settings::get().aa.mode;
         }
 
         render_view_t build_view(const pending_view_t& p)
@@ -309,10 +311,12 @@ namespace tau::renderer::frame
                 p.desc.position, p.desc.forward, p.desc.up, p.desc.fov_deg, aspect, p.desc.z_near);
             v.view = m.view;
             v.projection = m.projection;
+            v.unjittered_projection = m.projection;
             v.position = p.desc.position;
             v.z_near = p.desc.z_near;
             v.camera_key = p.camera_key;
-            v.jitter = view_jitter(p.name_hash);
+            v.aa_mode = view_aa_mode(p.name_hash);
+            v.jitter = aa::jitter(v.aa_mode, g_frame_number, g_noise_frame + noise_offset());
             const bool jittered = v.jitter.x != 0.0f || v.jitter.y != 0.0f;
             if (jittered && v.extent.width && v.extent.height)
             {
@@ -359,6 +363,20 @@ namespace tau::renderer::frame
 
             frustum_planes(sub.view_proj, slot->frustum_planes);
             slot->camera_pos = vec4(sub.position, 0.0f);
+        }
+
+        // a jittered view's globals as filled, the projection without the jitter
+        void fill_overlay_globals(gpu::GlobalData& dst, const gpu::GlobalData& src, const render_view_t& view)
+        {
+            dst = src;
+            const mat4 view_proj = view.unjittered_projection * view.view;
+            dst.projection = view.unjittered_projection;
+            dst.view_proj = g_pre_rotation * view_proj;
+            dst.jitter = vec2();
+            mat4 view_rot = view.view;
+            view_rot[3] = vec4(0.0f, 0.0f, 0.0f, 1.0f);
+            dst.inv_view_proj_rel = inverse(g_pre_rotation * view.unjittered_projection * view_rot);
+            frustum_planes(view_proj, dst.frustum_planes);
         }
     } // namespace
 
@@ -584,7 +602,7 @@ namespace tau::renderer::frame
         {
             t.history = h;
             const history::pair_t color = history::persistent_pair(
-                g, h, "SceneColor", "PrevSceneColor",
+                g, h, "SceneColor",
                 {.format = VK_FORMAT_R16G16B16A16_SFLOAT,
                  .width = extent.width,
                  .height = extent.height,
@@ -595,7 +613,7 @@ namespace tau::renderer::frame
             t.prev.color = color.previous;
             // reverse depth: far is 0
             const history::pair_t depth =
-                history::persistent_pair(g, h, "SceneDepth", "PrevSceneDepth",
+                history::persistent_pair(g, h, "SceneDepth",
                                          {.format = ctx.depth_format,
                                           .width = extent.width,
                                           .height = extent.height,
@@ -621,7 +639,7 @@ namespace tau::renderer::frame
             globals.flags = settings::get().gi.surface ? 0u : TAU_GLOBAL_NO_SURFACE_GI;
             globals.ltc_lut = lighting::ltc_lut();
             globals.noise_frame = g_noise_frame;
-            globals.noise_offset = g_noise_offset;
+            globals.noise_offset = noise_offset();
             globals.blue_noise = noise::blue_noise();
             if (!rs) { return; }
             globals.sky_radiance = vec4(rs->environment.sky_radiance, 0.0f);
@@ -794,7 +812,7 @@ namespace tau::renderer::frame
                             .effects = in.post_enabled && !raw,
                             .raw = raw,
                             .aa = {// the path tracer's image as it converged
-                                   .mode = traced ? aa_mode_e::OFF : settings::get().aa.mode,
+                                   .mode = primary ? primary->aa_mode : aa_mode_e::OFF,
                                    .jitter = primary ? primary->jitter : vec2(),
                                    .history = h,
                                    .motion = t.gbuffer.motion,
@@ -802,6 +820,8 @@ namespace tau::renderer::frame
                                    .prev_depth = t.prev.depth}
             });
             for (; i < g_producers.size(); i++) { g_producers[i].fn(g, t, reg); }
+            // the history pairs this frame left out (a feature off, another AA mode) are freed
+            history::end_frame(g, g_frame_number);
 
             if (!graph::compile(g))
             {
@@ -820,6 +840,14 @@ namespace tau::renderer::frame
                 reflections::fill_globals(t, *view_globals(view_idx));
                 reflection_probes::fill_globals(g, t, *view_globals(view_idx));
                 volumetrics::fill_globals(g, t, *view_globals(view_idx));
+            }
+            // the overlays' copies of the jittered views, once those are complete
+            for (u32_t view_idx = 0; view_idx < frame_views.size(); view_idx++)
+            {
+                const u32_t* overlay = g_overlay_offsets[ctx.cur_frame].find(frame_views[view_idx].name_hash);
+                if (overlay == nullptr) { continue; }
+                fill_overlay_globals(*reinterpret_cast<gpu::GlobalData*>(g_globals_mapped + *overlay),
+                                     *view_globals(view_idx), frame_views[view_idx]);
             }
 
             g_output_texture_ids.clear();
@@ -932,11 +960,25 @@ namespace tau::renderer::frame
         frame_views.clear();
         for (const pending_view_t& p : pending_views) { frame_views.push_back(build_view(p)); }
 
-        if (frame_views.size() > MAX_VIEWS_PER_FRAME)
+        // a jittered view takes a second slot (its overlays' unjittered globals)
+        u32_t slots = static_cast<u32_t>(frame_views.size());
+        for (const render_view_t& v : frame_views) { slots += v.jitter.x != 0.0f || v.jitter.y != 0.0f ? 1u : 0u; }
+        if (slots > MAX_VIEWS_PER_FRAME)
         {
-            TAU_LOG_FATAL("RENDERER", "Submitted {} views exceeds MAX_VIEWS_PER_FRAME ({})", frame_views.size(),
-                          MAX_VIEWS_PER_FRAME);
+            TAU_LOG_FATAL("RENDERER", "Submitted {} views need {} globals slots, MAX_VIEWS_PER_FRAME is {}",
+                          frame_views.size(), slots, MAX_VIEWS_PER_FRAME);
             abort();
+        }
+
+        flat_map_t<u32_t>& overlay_offsets = g_overlay_offsets[ctx.cur_frame];
+        overlay_offsets.clear();
+        u32_t overlay_slot = static_cast<u32_t>(frame_views.size());
+        for (const render_view_t& v : frame_views)
+        {
+            if (v.jitter.x != 0.0f || v.jitter.y != 0.0f)
+            {
+                overlay_offsets[v.name_hash] = view_globals_offset_at(overlay_slot++);
+            }
         }
 
         flat_map_t<u32_t>& offsets = g_view_offsets[ctx.cur_frame];
@@ -1043,24 +1085,11 @@ namespace tau::renderer::frame
     {
         // below 144 Hz the histories keep 144 Hz's frame counts: less noise for a slower response
         constexpr f32 FLOOR_HZ = 144.0f;
-        return g_history_rate > 0.0f ? 1.0f / g_history_rate : std::min(frame_dt(), 1.0f / FLOOR_HZ);
-    }
-
-    void set_history_rate(f32 hz) { g_history_rate = std::max(hz, 0.0f); }
-
-    void set_display_gain(f32 gain) { g_display_gain = gain > 0.0f ? gain : 1.0f; }
-
-    f32 display_gain() { return g_display_gain; }
-
-    void set_noise_seed(u32_t seed)
-    {
-        g_noise_offset = seed * 1031u;
-        gi::seed(seed);
+        const f32 rate = measure::get().history_rate;
+        return rate > 0.0f ? 1.0f / rate : std::min(frame_dt(), 1.0f / FLOOR_HZ);
     }
 
     u64_t frame_number() { return g_frame_number; }
-
-    void restart_noise() { g_noise_frame = 0; }
 
     const gpu::GlobalData* find_view_globals(u32_t view_name_hash)
     {
@@ -1072,6 +1101,14 @@ namespace tau::renderer::frame
     {
         const u32_t* offset = g_view_offsets[ctx.cur_frame].find(view_name_hash);
         if (offset == nullptr) { return false; }
+        out = *offset;
+        return true;
+    }
+
+    bool find_overlay_globals_offset(u32_t view_name_hash, u32_t& out)
+    {
+        const u32_t* offset = g_overlay_offsets[ctx.cur_frame].find(view_name_hash);
+        if (offset == nullptr) { return find_view_globals_offset(view_name_hash, out); }
         out = *offset;
         return true;
     }
@@ -1089,3 +1126,8 @@ namespace tau::renderer::frame
 
     const fallbacks_t& fallbacks() { return g_fallbacks; }
 } // namespace tau::renderer::frame
+
+namespace tau::renderer::measure
+{
+    void restart_noise() { frame::g_noise_frame = 0; }
+} // namespace tau::renderer::measure

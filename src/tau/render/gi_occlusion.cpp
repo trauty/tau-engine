@@ -110,21 +110,11 @@ namespace tau::renderer::gi_occlusion
         g_filter = {};
     }
 
-    void release(graph::graph_t& g)
-    {
-        history::release_pair(g, "GiOcclusionHistory");
-        history::release_pair(g, "GiOcclusionGuide");
-    }
-
     void build(graph::graph_t& g, frame::targets_t& t, const frame::render_view_t& view)
     {
         using graph::access_e;
         const gi_occlusion_e quality = settings::get().gi.occlusion;
-        if (quality == gi_occlusion_e::OFF)
-        {
-            release(g);
-            return;
-        }
+        if (quality == gi_occlusion_e::OFF) { return; }
         ZoneScoped;
 
         const bool very_high = quality == gi_occlusion_e::VERY_HIGH;
@@ -135,15 +125,14 @@ namespace tau::renderer::gi_occlusion
         const auto image = [&](const char* name, VkFormat format)
         { return graph::create_image(g, name, {.format = format, .width = w, .height = h}); };
 
-        const auto pair = [&](const char* current, const char* previous, VkFormat format)
+        const auto pair = [&](const char* name, VkFormat format)
         {
             return history::persistent_pair(
-                g, t.history, current, previous,
-                {.format = format, .width = w, .height = h, .usage = VK_IMAGE_USAGE_STORAGE_BIT});
+                g, t.history, name, {.format = format, .width = w, .height = h, .usage = VK_IMAGE_USAGE_STORAGE_BIT});
         };
-        const history::pair_t hist = pair("GiOcclusionHistory", "PrevGiOcclusionHistory", VK_FORMAT_R16G16_SFLOAT);
+        const history::pair_t hist = pair("GiOcclusionHistory", VK_FORMAT_R16G16_SFLOAT);
         // last frame's texels' surfaces: one word each, not two full-res loads
-        const history::pair_t guide = pair("GiOcclusionGuide", "PrevGiOcclusionGuide", VK_FORMAT_R32_UINT);
+        const history::pair_t guide = pair("GiOcclusionGuide", VK_FORMAT_R32_UINT);
         const bool valid = hist.valid && guide.valid;
         pass_t d = {
             .depth = t.scene_depth,

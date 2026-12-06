@@ -2,6 +2,7 @@
 
 #include "tau/log.h"
 #include "tau/render/frame.h"
+#include "tau/render/measure.h"
 #include "tau/rhi/frame_upload.h"
 #include "tau/rhi/gpu_structs.h"
 #include "tau/rhi/pipelines.h"
@@ -27,9 +28,6 @@ namespace tau::renderer::smaa
         pipelines::pipeline_h g_t2x;
         static_image::image_t g_area;
         static_image::image_t g_search;
-        // T2x's pair is allocated
-        bool g_t2x_allocated = false;
-        u32_t g_input_override = BINDLESS_NULL_HANDLE;
 
         struct pass_t
         {
@@ -50,7 +48,8 @@ namespace tau::renderer::smaa
             const pass_t& p = *static_cast<const pass_t*>(data);
             const graph::graph_t& g = *rc.graph;
             gpu::SmaaParams params = p.params;
-            params.color = g_input_override != BINDLESS_NULL_HANDLE ? g_input_override : sampled(g, p.color);
+            const u32_t input = measure::get().smaa_input;
+            params.color = input != BINDLESS_NULL_HANDLE ? input : sampled(g, p.color);
             // the pass that writes the edges or the weights holds them as storage
             params.edges = p.out.index == p.edges.index ? storage(g, p.edges) : sampled(g, p.edges);
             params.weights = p.out.index == p.weights.index ? storage(g, p.weights) : sampled(g, p.weights);
@@ -92,19 +91,11 @@ namespace tau::renderer::smaa
         g_t2x = {};
         static_image::destroy(g_area);
         static_image::destroy(g_search);
-        g_t2x_allocated = false;
     }
-
-    void set_input_override(u32_t sampled_id) { g_input_override = sampled_id; }
 
     graph::image_h build(graph::graph_t& g, graph::image_h display, const aa::view_t& view)
     {
         const bool t2x = view.mode == aa_mode_e::SMAA_T2X;
-        if (!t2x && g_t2x_allocated)
-        {
-            history::release_pair(g, FRAME_NAME);
-            g_t2x_allocated = false;
-        }
         const bool smaa = view.mode == aa_mode_e::SMAA || t2x;
         if (!smaa || !display.valid() || !g_area.valid() || !g_search.valid() || (t2x && !view.motion.valid()))
         {
@@ -164,12 +155,11 @@ namespace tau::renderer::smaa
         // this frame's blend beside last frame's: a pair per view, RGBA8 with the speed (sqrt(5 |velocity|),
         // SMAA's alpha) in alpha
         const history::pair_t frame =
-            history::persistent_pair(g, view.history, FRAME_NAME, "PrevSmaaFrame",
+            history::persistent_pair(g, view.history, FRAME_NAME,
                                      {.format = VK_FORMAT_R8G8B8A8_UNORM,
                                       .width = extent.width,
                                       .height = extent.height,
                                       .usage = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT});
-        g_t2x_allocated = true;
 
         // blended, kept, and resolved with last frame's in one pass
         const graph::image_h out = graph::create_image(g, "SmaaImage", desc(DISPLAY_FORMAT));

@@ -37,9 +37,6 @@ namespace tau::renderer::exposure
     // rescale; luminance: the debug view over the HDR
     void build(graph::graph_t& g, const frame::targets_t& t, bool measure, bool luminance);
 
-    // > 0: every view's multiplier, whatever its profile (the reference diffs' 1 / k); 0: off
-    TAU_ENGINE_API void set_override(f32 multiplier);
-
     struct stats_t
     {
         bool valid = false;

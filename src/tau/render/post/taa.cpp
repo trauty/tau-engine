@@ -2,7 +2,7 @@
 
 #include "tau/profiling.h"
 #include "tau/render/frame.h"
-#include "tau/render/settings.h"
+#include "tau/render/measure.h"
 #include "tau/rhi/frame_upload.h"
 #include "tau/rhi/gpu_structs.h"
 #include "tau/rhi/pipelines.h"
@@ -17,9 +17,6 @@ namespace tau::renderer::taa
         constexpr const char* HISTORY_NAME = "TaaColor";
 
         pipelines::pipeline_h g_resolve;
-        // the history pair is allocated
-        bool g_allocated = false;
-
         struct pass_t
         {
             u32_t view_hash = 0;
@@ -52,36 +49,26 @@ namespace tau::renderer::taa
 
     void init() { g_resolve = pipelines::find(SHADER_PATH, "cs_taa"); }
 
-    void shutdown()
-    {
-        g_resolve = {};
-        g_allocated = false;
-    }
+    void shutdown() { g_resolve = {}; }
 
     graph::image_h build(graph::graph_t& g, graph::image_h hdr, const aa::view_t& view)
     {
-        if (view.mode != aa_mode_e::TAA && g_allocated)
-        {
-            history::release_pair(g, HISTORY_NAME);
-            g_allocated = false;
-        }
         if (view.mode != aa_mode_e::TAA || !hdr.valid() || !view.motion.valid() || !view.depth.valid()) { return hdr; }
         ZoneScoped;
 
         const VkExtent2D extent = graph::extent(g, hdr);
         const history::pair_t hist =
-            history::persistent_pair(g, view.history, HISTORY_NAME, "PrevTaaColor",
+            history::persistent_pair(g, view.history, HISTORY_NAME,
                                      {.format = VK_FORMAT_R16G16B16A16_SFLOAT,
                                       .width = extent.width,
                                       .height = extent.height,
                                       .usage = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT});
-        g_allocated = true;
 
         // last frame's pair holds last frame's output: not after a cut, a resize or a frame without TAA
         const bool reproject = hist.valid && view.prev_depth.valid();
         const pass_t d = {
             .view_hash = view.history.view_hash,
-            .accumulate = settings::get().aa.taa_accumulate,
+            .accumulate = measure::get().taa_accumulate,
             .color = hdr,
             .depth = view.depth,
             .motion = view.motion,

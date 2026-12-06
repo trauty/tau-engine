@@ -6,6 +6,7 @@
 #include "tau/math.h"
 #include "tau/render/decals.h"
 #include "tau/render/history.h"
+#include "tau/render/settings.h"
 #include "tau/rhi/gpu_structs.h"
 #include "tau/rhi/graph.h"
 #include "tau/rhi/shader_shared.h"
@@ -56,9 +57,14 @@ namespace tau::renderer::frame
         // with the jitter, as the GPU draws (GlobalData)
         mat4 projection;
         mat4 view_proj;
+        // without it: what overlays drawn after the anti-aliasing project with (find_overlay_globals_offset)
+        mat4 unjittered_projection;
         vec3 position;
         VkExtent2D extent{};
         f32 z_near = 0.0f;
+        // the anti-aliasing the view gets: the setting's for the post view, OFF for the others, for debug views showing
+        // exact values and for the path tracer
+        aa_mode_e aa_mode = aa_mode_e::OFF;
         // the geometry's offset this frame in pixels, +y down (a sample sits at pixel + 0.5 - jitter); zero without a
         // jittering AA mode
         vec2 jitter;
@@ -102,6 +108,9 @@ namespace tau::renderer::frame
 
     // the view's globals in set 1 (dynamic offset); false: no such view this frame
     TAU_ENGINE_API bool find_view_globals_offset(u32_t view_name_hash, u32_t& out);
+    // the same without the jitter (projection, view_proj, the inverse; jitter 0): for overlays drawn after the
+    // anti-aliasing; a view without jitter: its globals
+    TAU_ENGINE_API bool find_overlay_globals_offset(u32_t view_name_hash, u32_t& out);
     // the view's globals as filled this frame (host copy); null: no such view
     TAU_ENGINE_API const gpu::GlobalData* find_view_globals(u32_t view_name_hash);
     // 0: the primary view; a missing view: the frame's first
@@ -110,21 +119,10 @@ namespace tau::renderer::frame
     // seconds, smoothed over ~20 frames
     f32 frame_dt();
     // what histories kept in seconds divide by: frame_dt(), at most 1/144 s (slower frame rates keep 144 Hz's frame
-    // counts), or 1 / set_history_rate's rate
+    // counts), or 1 / measure's history rate
     f32 history_dt();
-    // > 0: the histories size their frame counts for this rate whatever the frame time (a measurement switch); 0: off
-    TAU_ENGINE_API void set_history_rate(f32 hz);
-    // scales the HDR into the final pass, after the exposure (a measurement switch: a fixed display EV over the
-    // reference diffs' exposure); 1: off
-    TAU_ENGINE_API void set_display_gain(f32 gain);
-    f32 display_gain();
-    // repeatable runs with other noise, once before the first frame: offsets the screen noise in time (not the gather's
-    // pick) and mixes the seed into the GI's ray rotations; 0: the default sequence
-    TAU_ENGINE_API void set_noise_seed(u32_t seed);
     // frames rendered so far (this frame's number while recording)
     u64_t frame_number();
-    // the screen noise's frame counter (GlobalData.noise_frame) starts over: repeatable runs
-    TAU_ENGINE_API void restart_noise();
 
     // what a slot that was never bound gets, and what a failed load gets instead of nothing
     struct fallbacks_t
