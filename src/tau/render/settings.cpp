@@ -218,7 +218,9 @@ namespace tau::reflection
         structure<renderer::renderer_settings_t>(ctx, "Renderer").field<&renderer::renderer_settings_t::vsync>("VSync");
 
         enumeration<renderer::aa_mode_e>(ctx, "AA Mode");
-        structure<renderer::aa_settings_t>(ctx, "Anti-Aliasing").field<&renderer::aa_settings_t::mode>("Mode");
+        structure<renderer::aa_settings_t>(ctx, "Anti-Aliasing")
+            .field<&renderer::aa_settings_t::mode>("Mode")
+            .field<&renderer::aa_settings_t::taa_accumulate>("TAA Accumulate (measurement)");
 
         using shadows_t = renderer::shadow_settings_t;
         enumeration<renderer::dir_light_filter_e>(ctx, "Directional Light Filter");

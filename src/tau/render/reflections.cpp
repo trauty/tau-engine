@@ -34,17 +34,6 @@ namespace tau::renderer::reflections
         pipelines::pipeline_h g_temporal;
         pipelines::pipeline_h g_view;
 
-        // what last frame left: the main view's history at this size in frame `frame`
-        struct history_state_t
-        {
-            u32_t view_hash = 0;
-            VkExtent2D extent{};
-            u64_t frame = ~0ull;
-        };
-        history_state_t g_hist;
-        // the view whose history is allocated
-        u32_t g_alloc_view = 0;
-
         struct pass_t
         {
             graph::image_h depth;
@@ -182,18 +171,14 @@ namespace tau::renderer::reflections
         g_resolve = {};
         g_temporal = {};
         g_view = {};
-        g_hist = {};
-        g_alloc_view = 0;
         g_last = {};
         g_stats = {};
     }
 
     void release(graph::graph_t& g)
     {
-        if (g_alloc_view == 0) { return; }
-        history::release_pair(g, g_alloc_view, HISTORY);
-        g_alloc_view = 0;
-        g_hist = {};
+        if (!g_stats.allocated) { return; }
+        history::release_pair(g, HISTORY);
         g_stats.allocated = false;
         g_stats.history_frames = 0;
     }
@@ -219,9 +204,6 @@ namespace tau::renderer::reflections
                            : s.trace == reflection_trace_e::HYBRID ? TAU_REFL_MODE_HYBRID
                                                                    : TAU_REFL_MODE_RAYS;
         const VkExtent2D extent = graph::extent(g, t.scene_depth);
-        const u64_t now = frame::frame_number();
-        const bool valid = t.prev.valid && g_hist.frame + 1 == now && g_hist.view_hash == view.name_hash &&
-                           g_hist.extent.width == extent.width && g_hist.extent.height == extent.height;
         const auto storage = [](u32_t width, u32_t height) -> graph::image_desc_t
         {
             return {.format = VK_FORMAT_R16G16B16A16_SFLOAT,
@@ -229,10 +211,9 @@ namespace tau::renderer::reflections
                     .height = height,
                     .usage = VK_IMAGE_USAGE_STORAGE_BIT};
         };
-        const history::history_t hh = {t.prev.valid, t.prev.cut, t.prev.parity};
-        const history::pair_t hist = history::persistent_pair(g, view.name_hash, HISTORY, "PrevReflections",
-                                                              storage(extent.width, extent.height), hh);
-        g_alloc_view = view.name_hash;
+        const history::pair_t hist =
+            history::persistent_pair(g, t.history, HISTORY, "PrevReflections", storage(extent.width, extent.height));
+        const bool valid = hist.valid;
         const bool temporal = s.history > 0.0f;
 
         const u32_t rw = (extent.width + scale - 1) / scale;
@@ -243,7 +224,7 @@ namespace tau::renderer::reflections
             .material = t.gbuffer.material,
             .motion = t.gbuffer.motion,
             // a cut, a resize or the first frame: nothing to reuse
-            .prev_color = t.prev.valid ? t.prev.color : graph::image_h{},
+            .prev_color = t.history.valid ? t.prev.color : graph::image_h{},
             .prev_depth = valid && temporal ? t.prev.depth : graph::image_h{},
             .prev_normal = valid && temporal ? t.prev.normal : graph::image_h{},
             .lod = visbuffer::drawn_lod(t),
@@ -346,7 +327,6 @@ namespace tau::renderer::reflections
                    .hiz = d.hiz.valid(),
                    .history_frames = d.hist_in.valid() ? g_stats.history_frames + 1 : 0,
                    .allocated = true};
-        g_hist = {view.name_hash, extent, now};
     }
 
     stats_t stats() { return g_stats; }

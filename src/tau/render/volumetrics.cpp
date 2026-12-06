@@ -129,14 +129,10 @@ namespace tau::renderer::volumetrics
             // the source holds that frame's
             bool source = false;
             u32_t history_frames = 0;
-            // the per-pixel lights' history pair (the same view): its texels, the frame that wrote it, 0: none
-            u32_t pixel_size[2] = {};
-            u64_t pixel_frame = 0;
+            // the per-pixel lights' history pair is allocated
             u32_t pixel_scale = 2;
             bool pixel = false;
-            // the march's history pair (the same view): its texels, the frame that wrote it
-            u32_t dense_size[2] = {};
-            u64_t dense_frame = 0;
+            // the march's history pair is allocated
             u32_t dense_scale = 2;
             bool dense = false;
         };
@@ -275,10 +271,9 @@ namespace tau::renderer::volumetrics
         void release_pixel(graph::graph_t& g)
         {
             if (!g_state.pixel) { return; }
-            history::release_pair(g, g_state.view_hash, LIGHTS_HISTORY);
-            history::release_pair(g, g_state.view_hash, LIGHTS_DEPTH);
+            history::release_pair(g, LIGHTS_HISTORY);
+            history::release_pair(g, LIGHTS_DEPTH);
             g_state.pixel = false;
-            g_state.pixel_size[0] = g_state.pixel_size[1] = 0;
         }
 
         u32_t slot_key(const char* name, u32_t slot)
@@ -307,10 +302,9 @@ namespace tau::renderer::volumetrics
         void release_march(graph::graph_t& g)
         {
             if (!g_state.dense) { return; }
-            history::release_pair(g, g_state.view_hash, DENSE_HISTORY);
-            history::release_pair(g, g_state.view_hash, DENSE_DEPTH);
+            history::release_pair(g, DENSE_HISTORY);
+            history::release_pair(g, DENSE_DEPTH);
             g_state.dense = false;
-            g_state.dense_size[0] = g_state.dense_size[1] = 0;
         }
 
         void release_dense(graph::graph_t& g)
@@ -327,7 +321,7 @@ namespace tau::renderer::volumetrics
             if (g_state.view_hash == 0) { return; }
             release_pixel(g);
             release_march(g);
-            history::release_pair(g, g_state.view_hash, HISTORY);
+            history::release_pair(g, HISTORY);
             const u32_t key = view_key(g_state.view_hash, SOURCE);
             if (graph::persistent_alive(g, SOURCE, key)) { graph::release_persistent(g, SOURCE, key); }
             g_state = {};
@@ -895,9 +889,7 @@ namespace tau::renderer::volumetrics
         const u64_t now = frame::frame_number();
         const bool consecutive = same && g_state.frame + 1 == now;
 
-        const history::history_t hh = {t.prev.valid, t.prev.cut, t.prev.parity};
-        const history::pair_t hist =
-            history::persistent_pair(g, view->name_hash, HISTORY, "PrevFroxels", grid_desc(x, y, z), hh);
+        const history::pair_t hist = history::persistent_pair(g, t.history, HISTORY, "PrevFroxels", grid_desc(x, y, z));
         t.fog.lit = hist.current;
         t.fog.source = graph::persistent_image(g, SOURCE, grid_desc(gi_dim(x), gi_dim(y), gi_dim(z)),
                                                view_key(view->name_hash, SOURCE));
@@ -906,7 +898,7 @@ namespace tau::renderer::volumetrics
         g_frame.view_hash = view->name_hash;
         g_frame.extent = view->extent;
         // a cut, a load, a resize: the history and last frame's source start over
-        g_frame.hist_valid = consecutive && t.prev.valid;
+        g_frame.hist_valid = hist.valid;
         if (g_frame.hist_valid && s.history > 0.0f)
         {
             g_frame.hist_in = hist.previous;
@@ -1183,22 +1175,17 @@ namespace tau::renderer::volumetrics
             const VkExtent2D de = graph::extent(g, t.scene_depth);
             d.size[0] = (de.width + d.scale - 1) / d.scale;
             d.size[1] = (de.height + d.scale - 1) / d.scale;
-            const u64_t now = frame::frame_number();
-            const bool consecutive = g_state.dense && g_state.dense_size[0] == d.size[0] &&
-                                     g_state.dense_size[1] == d.size[1] && g_state.dense_frame + 1 == now;
-            const history::history_t hh = {t.prev.valid, t.prev.cut, t.prev.parity};
             const graph::image_desc_t desc = {.format = VK_FORMAT_R16G16B16A16_SFLOAT,
                                               .width = d.size[0],
                                               .height = d.size[1],
                                               .usage = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT};
             // (in-scatter less what it hides, transmittance), (the block's depth, the extinction's mean and spread)
-            const history::pair_t hist =
-                history::persistent_pair(g, view_hash, DENSE_HISTORY, "PrevFogDense", desc, hh);
+            const history::pair_t hist = history::persistent_pair(g, t.history, DENSE_HISTORY, "PrevFogDense", desc);
             const history::pair_t hist_depth =
-                history::persistent_pair(g, view_hash, DENSE_DEPTH, "PrevFogDenseDepth", desc, hh);
+                history::persistent_pair(g, t.history, DENSE_DEPTH, "PrevFogDenseDepth", desc);
             d.out = hist.current;
             d.depth_out = hist_depth.current;
-            if (consecutive && t.prev.valid && s.history > 0.0f)
+            if (hist.valid && hist_depth.valid && s.history > 0.0f)
             {
                 d.hist_in = hist.previous;
                 d.hist_depth_in = hist_depth.previous;
@@ -1223,9 +1210,6 @@ namespace tau::renderer::volumetrics
             t.fog.dense_scatter = d.out;
             t.fog.dense_depth = d.depth_out;
             g_state.dense = true;
-            g_state.dense_size[0] = d.size[0];
-            g_state.dense_size[1] = d.size[1];
-            g_state.dense_frame = now;
             g_state.dense_scale = d.scale;
             g_stats.march_bytes = 2ull * d.size[0] * d.size[1] * (8 + 8);
         }
@@ -1241,10 +1225,6 @@ namespace tau::renderer::volumetrics
             const VkExtent2D de = graph::extent(g, t.scene_depth);
             d.size[0] = (de.width + d.scale - 1) / d.scale;
             d.size[1] = (de.height + d.scale - 1) / d.scale;
-            const u64_t now = frame::frame_number();
-            const bool consecutive = g_state.pixel && g_state.pixel_size[0] == d.size[0] &&
-                                     g_state.pixel_size[1] == d.size[1] && g_state.pixel_frame + 1 == now;
-            const history::history_t hh = {t.prev.valid, t.prev.cut, t.prev.parity};
             const auto desc = [&](VkFormat format) -> graph::image_desc_t
             {
                 return {.format = format,
@@ -1253,13 +1233,13 @@ namespace tau::renderer::volumetrics
                         .usage = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT};
             };
             // the in-scatter, its mean depth and spread
-            const history::pair_t hist = history::persistent_pair(g, view_hash, LIGHTS_HISTORY, "PrevFogLights",
-                                                                  desc(VK_FORMAT_R16G16B16A16_SFLOAT), hh);
+            const history::pair_t hist = history::persistent_pair(g, t.history, LIGHTS_HISTORY, "PrevFogLights",
+                                                                  desc(VK_FORMAT_R16G16B16A16_SFLOAT));
             const history::pair_t hist_depth = history::persistent_pair(
-                g, view_hash, LIGHTS_DEPTH, "PrevFogLightsDepth", desc(VK_FORMAT_R16G16_SFLOAT), hh);
+                g, t.history, LIGHTS_DEPTH, "PrevFogLightsDepth", desc(VK_FORMAT_R16G16_SFLOAT));
             d.out = hist.current;
             d.depth_out = hist_depth.current;
-            if (consecutive && t.prev.valid && s.history > 0.0f)
+            if (hist.valid && hist_depth.valid && s.history > 0.0f)
             {
                 d.hist_in = hist.previous;
                 d.hist_depth_in = hist_depth.previous;
@@ -1284,9 +1264,6 @@ namespace tau::renderer::volumetrics
             t.fog.lights = d.out;
             t.fog.lights_depth = d.depth_out;
             g_state.pixel = true;
-            g_state.pixel_size[0] = d.size[0];
-            g_state.pixel_size[1] = d.size[1];
-            g_state.pixel_frame = now;
             g_state.pixel_scale = d.scale;
             g_stats.pixel_bytes = 2ull * d.size[0] * d.size[1] * (8 + 4);
         }

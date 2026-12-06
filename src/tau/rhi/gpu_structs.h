@@ -858,12 +858,22 @@ namespace tau::gpu
         uint weights;      // RGBA8 (the weights pass: storage)
         uint area;         // AreaTex, RG8
         uint search;       // SearchTex, R8
-        uint out;          // storage: RGB10A2, the blended image (T2x: kept for next frame)
-        uint motion;       // the G-buffer's uv offset to last frame
-        uint speed;        // T2x storage, R8: sqrt(5 |velocity|) beside out
-        uint prev;         // T2x: last frame's blended image; TAU_NULL_HANDLE: nothing to resolve with
-        uint prev_speed;   // T2x: last frame's speed
-        uint resolved;     // T2x storage: RGB10A2, out resolved with prev
+        uint out;      // storage: RGB10A2, the blended image (T2x: RGBA8 kept for next frame, sqrt(5 |velocity|) in a)
+        uint motion;   // the G-buffer's uv offset to last frame
+        uint prev;     // T2x: last frame's out; TAU_NULL_HANDLE: nothing to resolve with
+        uint resolved; // T2x storage: RGB10A2, out resolved with prev
+    };
+
+    // taa.slang
+    struct TaaParams
+    {
+        uint color;      // sampled: this frame's HDR (pre-exposed)
+        uint depth;      // sampled: reverse Z
+        uint motion;     // sampled: the G-buffer's uv offset to last frame (jitter-free)
+        uint prev_depth; // sampled: last frame's depth
+        uint history;    // sampled: last frame's out; TAU_NULL_HANDLE: nothing to reproject
+        uint out;        // storage: RGBA16F the resolved HDR, the sample count in a (next frame's history)
+        uint accumulate; // a measurement switch: every frame weighs 1 / n, no clip (aa_settings_t::taa_accumulate)
         uint _pad;
     };
 

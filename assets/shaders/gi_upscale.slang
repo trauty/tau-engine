@@ -129,8 +129,7 @@ void upscale_pixel<let FIXUP : int>(GiUpscaleParams p, int2 px)
         const float expect = pclip.z / pclip.w;
         const bool mover = gi_on_mover(pos, pclip, motion);
         const float tol = mover ? 0.1f : 0.03f;
-        // last frame's texels hold its jittered samples, the motion is jitter-free
-        const float2 pp = (uv + motion) * float2(globals.render_size) + (globals.prev_jitter - globals.jitter) - 0.5f;
+        const float2 pp = history_pixel(uv, motion);
         const int2 p0 = int2(floor(pp));
         const float2 fr = pp - float2(p0);
         Texture2D prev_depth = getTexture(p.prev_depth);

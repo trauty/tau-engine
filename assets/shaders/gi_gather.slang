@@ -59,8 +59,8 @@ void blend_history(GiGatherParams p, int2 px, float2 uv, float3 pos, float3 ng, 
     const float expect = pclip.z / pclip.w;
     const bool mover = gi_on_mover(pos, pclip, motion);
     const float tol = mover ? 0.1f : 0.03f;
-    // last frame's texels hold its jittered samples at its picks, the motion is jitter-free
-    const float2 pixel = prev_uv * float2(globals.render_size) + (globals.prev_jitter - globals.jitter) - 0.5f;
+    // last frame's texels hold its picks
+    const float2 pixel = history_pixel(uv, motion);
     const float2 pp = (pixel - float2(gather_pick(p.scale, p.prev_noise_frame))) / float(p.scale);
     const int2 p0 = int2(floor(pp));
     const float2 fr = pp - float2(p0);

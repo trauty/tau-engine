@@ -5,6 +5,7 @@
 #include "tau/ecs_fwd.h"
 #include "tau/math.h"
 #include "tau/render/decals.h"
+#include "tau/render/history.h"
 #include "tau/rhi/gpu_structs.h"
 #include "tau/rhi/graph.h"
 #include "tau/rhi/shader_shared.h"
@@ -166,17 +167,15 @@ namespace tau::renderer::frame
         } vis_tiles;
         // the decals binned around the view (visbuffer.h), count 0: none; for ray contexts beside the resolve
         decals::view_t decals;
-        // last frame's targets of the primary view (parity pairs); read them only when valid
+        // the primary view's history this frame (history::persistent_pair declares its pairs)
+        history::history_t history;
+        // last frame's targets of the primary view (parity pairs); read them only when history.valid
         struct prev_t
         {
             graph::image_h depth;
             graph::image_h normal;
             // the lit HDR at last frame's exposure (GlobalData.prev_exposure)
             graph::image_h color;
-            bool valid = false;
-            // a camera cut this frame
-            bool cut = false;
-            u32_t parity = 0;
         } prev;
         // tau_gbuffer.slang; the depth is scene_depth
         struct gbuffer_t

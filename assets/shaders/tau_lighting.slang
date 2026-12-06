@@ -131,7 +131,7 @@ public float dir_light_visibility(float3 pos, float3 ng, DrawnLod lod)
     if ((globals.dir_light_flags & TAU_DIR_LIGHT_MAPS) != 0u)
     {
         float vis;
-        if (dir_light_shadow_pcf(pos, ng, 0.0f, vis)) { return vis; }
+        if (dir_light_shadow_pcf(pos, ng, vis)) { return vis; }
     }
     return trace_visible(offset_ray_origin(pos, ng, lod), globals.dir_light_direction.xyz, 1e5f, TAU_RAY_MASK_SHADOW)
                ? 1.0f

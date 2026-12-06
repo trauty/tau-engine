@@ -152,14 +152,12 @@ namespace tau::renderer::dir_light_shadow_filter
             using graph::access_e;
             g_build++;
             const VkExtent2D extent = graph::extent(g, t.scene_depth);
-            const history::history_t h = {t.prev.valid, t.prev.cut, t.prev.parity};
             const history::pair_t hist =
-                history::persistent_pair(g, view.name_hash, "DirLightVisHistory", "PrevDirLightVisHistory",
+                history::persistent_pair(g, t.history, "DirLightVisHistory", "PrevDirLightVisHistory",
                                          {.format = VK_FORMAT_R16G16_SFLOAT,
                                           .width = extent.width,
                                           .height = extent.height,
-                                          .usage = VK_IMAGE_USAGE_STORAGE_BIT},
-                                         h);
+                                          .usage = VK_IMAGE_USAGE_STORAGE_BIT});
 
             filter_pass_t f;
             f.depth = t.scene_depth;
@@ -176,7 +174,7 @@ namespace tau::renderer::dir_light_shadow_filter
             f.view_hash = view.name_hash;
             f.build = g_build;
             f.lod = visbuffer::drawn_lod(t);
-            if (h.valid)
+            if (hist.valid)
             {
                 f.prev_depth = t.prev.depth;
                 f.prev_normal = t.prev.normal;
@@ -198,7 +196,7 @@ namespace tau::renderer::dir_light_shadow_filter
             graph::use(g, pass, t.gbuffer.normal, access_e::STORAGE_READ);
             graph::use(g, pass, t.gbuffer.motion, access_e::STORAGE_READ);
             graph::use(g, pass, hist.current, access_e::STORAGE_WRITE);
-            if (h.valid)
+            if (hist.valid)
             {
                 graph::use(g, pass, t.prev.depth, access_e::SAMPLED);
                 graph::use(g, pass, t.prev.normal, access_e::STORAGE_READ);

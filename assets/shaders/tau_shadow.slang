@@ -60,9 +60,9 @@ public int dir_light_cascade_at(float3 pos, float3 ng, float border, out float4 
     return -1;
 }
 
-// optimized PCF (Castano 2013): 5x5 texels in 9 bilinear taps, each one gather compared and weighted by hand;
-// jitter: a sub texel offset per pixel and frame, only where TAA integrates it
-public bool dir_light_shadow_pcf(float3 pos, float3 ng, float2 jitter, out float vis)
+// optimized PCF (Castano 2013): 5x5 texels in 9 bilinear taps, each one gather compared and weighted by hand; fixed
+// taps (nothing here leans on a temporal AA)
+public bool dir_light_shadow_pcf(float3 pos, float3 ng, out float vis)
 {
     vis = 1.0f;
     const float res = float(globals.dir_light_shadow_res);
@@ -77,7 +77,7 @@ public bool dir_light_shadow_pcf(float3 pos, float3 ng, float2 jitter, out float
     const float2 grad = receiver_plane_grad(sc.view_proj, ng, 5.0f * (0.5f * res * sc.info.x) / sc.info.y) * texel_ndc;
     // texel coordinates in the 2x2 atlas, the cascade's quadrant added
     const float atlas_res = 2.0f * res;
-    const float2 tc = (uv + float2(float(c & 1u), float(c >> 1u))) * res + jitter;
+    const float2 tc = (uv + float2(float(c & 1u), float(c >> 1u))) * res;
     float2 cb = floor(tc + 0.5f);
     const float2 s = tc + 0.5f - cb;
     cb -= 0.5f;

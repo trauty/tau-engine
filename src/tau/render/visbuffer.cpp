@@ -276,14 +276,12 @@ namespace tau::renderer::visbuffer
             };
             gb.albedo = image("GBufferAlbedo", VK_FORMAT_R8G8B8A8_UNORM, true);
             // last frame's beside it
-            const history::history_t h = {t.prev.valid, t.prev.cut, t.prev.parity};
             const history::pair_t normal = history::persistent_pair(
-                g, c.view_hash, "GBufferNormal", "PrevGBufferNormal",
+                g, t.history, "GBufferNormal", "PrevGBufferNormal",
                 {.format = VK_FORMAT_R16G16B16A16_SNORM,
                  .width = extent.width,
                  .height = extent.height,
-                 .usage = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT},
-                h);
+                 .usage = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT});
             gb.normal = normal.current;
             t.prev.normal = normal.previous;
             gb.material = image("GBufferMaterial", VK_FORMAT_R8G8_UNORM);
@@ -459,7 +457,7 @@ namespace tau::renderer::visbuffer
         if (!scene || !t.scene_depth.valid()) { return false; }
         const VkExtent2D extent = graph::extent(g, t.scene_depth);
         geometry_cull::view_t c;
-        if (!geometry_cull::begin(g, *scene, view_hash, extent, t.prev.cut, c)) { return false; }
+        if (!geometry_cull::begin(g, *scene, view_hash, extent, t.history.cut, c)) { return false; }
 
         VkClearValue none = {};
         none.color.uint32[0] = TAU_VIS_NONE;
@@ -495,7 +493,7 @@ namespace tau::renderer::visbuffer
             data.depth = t.scene_depth;
             data.prev_depth = t.prev.depth;
             data.prev_normal = t.prev.normal;
-            data.history = t.prev.valid && view == frame::debug_view_e::HISTORY_CHECK;
+            data.history = t.history.valid && view == frame::debug_view_e::HISTORY_CHECK;
             data.decals = dv;
             data.lights = t.lights;
             data.color = t.scene_color;

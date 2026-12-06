@@ -151,11 +151,8 @@ void cs_gi_occlusion_temporal(uint3 tid: SV_DispatchThreadID)
         const float2 motion = getStorageImage(p.motion)[px].xy;
         const float4 pclip = mul(globals.prev_view_proj, float4(pos, 1.0f));
         const float expect = pclip.z / pclip.w;
-        // texel q holds pixel q x scale (centre q x scale + 0.5): a still camera reads its own texel; last frame's
-        // texels hold its jittered depth, the motion is jitter-free
-        const float2 hp =
-            ((uv + motion) * float2(globals.render_size) + (globals.prev_jitter - globals.jitter) - 0.5f) /
-            float(p.scale);
+        // texel q holds pixel q x scale (centre q x scale + 0.5): a still camera reads its own texel
+        const float2 hp = history_pixel(uv, motion) / float(p.scale);
         const int2 h0 = int2(floor(hp));
         const float2 fr = hp - float2(h0);
         RWTexture2D<uint> prev_guide = getStorageImageUint(p.prev_guide);

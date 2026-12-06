@@ -20,16 +20,6 @@ namespace tau::renderer::gi_occlusion
         pipelines::pipeline_h g_temporal;
         pipelines::pipeline_h g_filter;
 
-        // what last frame left: the history of this view at this scale and size, written in frame `frame`
-        struct history_state_t
-        {
-            u32_t view_hash = 0;
-            u32_t scale = 0;
-            VkExtent2D extent{};
-            u64_t frame = ~0ull;
-        };
-        history_state_t g_hist;
-
         enum class step_e : u8_t
         {
             SEARCH,
@@ -118,15 +108,12 @@ namespace tau::renderer::gi_occlusion
         g_search = {};
         g_temporal = {};
         g_filter = {};
-        g_hist = {};
     }
 
     void release(graph::graph_t& g)
     {
-        if (g_hist.view_hash == 0) { return; }
-        history::release_pair(g, g_hist.view_hash, "GiOcclusionHistory");
-        history::release_pair(g, g_hist.view_hash, "GiOcclusionGuide");
-        g_hist = {};
+        history::release_pair(g, "GiOcclusionHistory");
+        history::release_pair(g, "GiOcclusionGuide");
     }
 
     void build(graph::graph_t& g, frame::targets_t& t, const frame::render_view_t& view)
@@ -145,23 +132,19 @@ namespace tau::renderer::gi_occlusion
         const VkExtent2D extent = graph::extent(g, t.scene_depth);
         const u32_t w = (extent.width + scale - 1) / scale;
         const u32_t h = (extent.height + scale - 1) / scale;
-        const u64_t now = frame::frame_number();
-        const bool valid = t.prev.valid && g_hist.frame + 1 == now && g_hist.view_hash == view.name_hash &&
-                           g_hist.scale == scale && g_hist.extent.width == extent.width &&
-                           g_hist.extent.height == extent.height;
         const auto image = [&](const char* name, VkFormat format)
         { return graph::create_image(g, name, {.format = format, .width = w, .height = h}); };
 
-        const history::history_t hh = {t.prev.valid, t.prev.cut, t.prev.parity};
         const auto pair = [&](const char* current, const char* previous, VkFormat format)
         {
             return history::persistent_pair(
-                g, view.name_hash, current, previous,
-                {.format = format, .width = w, .height = h, .usage = VK_IMAGE_USAGE_STORAGE_BIT}, hh);
+                g, t.history, current, previous,
+                {.format = format, .width = w, .height = h, .usage = VK_IMAGE_USAGE_STORAGE_BIT});
         };
         const history::pair_t hist = pair("GiOcclusionHistory", "PrevGiOcclusionHistory", VK_FORMAT_R16G16_SFLOAT);
         // last frame's texels' surfaces: one word each, not two full-res loads
         const history::pair_t guide = pair("GiOcclusionGuide", "PrevGiOcclusionGuide", VK_FORMAT_R32_UINT);
+        const bool valid = hist.valid && guide.valid;
         pass_t d = {
             .depth = t.scene_depth,
             .normal = t.gbuffer.normal,
@@ -216,6 +199,5 @@ namespace tau::renderer::gi_occlusion
         t.gi_screen.occlusion = d.out;
         t.gi_screen.occlusion_guide = d.guide;
         t.gi_screen.occlusion_scale = scale;
-        g_hist = {view.name_hash, scale, extent, now};
     }
 } // namespace tau::renderer::gi_occlusion

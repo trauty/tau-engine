@@ -201,8 +201,7 @@ bool ssr_radiance(ReflectParams p, int2 px, float3 hit_pos, out float3 radiance,
     const float2 uv = (float2(px) + 0.5f) * globals.inv_render_size;
     const float2 prev_uv = uv + getStorageImage(p.motion)[px].xy;
     const float4 pclip = mul(globals.prev_view_proj, float4(hit_pos, 1.0f));
-    const float2 cam_uv =
-        pclip.xy / pclip.w * 0.5f + 0.5f - (globals.prev_jitter - globals.jitter) * globals.inv_render_size;
+    const float2 cam_uv = history_uv(pclip);
     moving = pclip.w <= 1e-4f || any(abs(cam_uv - prev_uv) * float2(globals.render_size) > 0.5f);
     if (any(prev_uv <= 0.0f) || any(prev_uv >= 1.0f)) { return false; }
     const float4 c = getTexture(p.prev_color).Load(int3(int2(prev_uv * float2(globals.render_size)), 0));
@@ -480,13 +479,11 @@ void cs_reflect_temporal(uint3 tid: SV_DispatchThreadID)
     const float3 v = normalize(globals.camera_pos.xyz - pos);
     const float3 n = oct_decode(getStorageImage(p.normal)[px].xy);
     // the reflected point as the mirror shows it: behind the surface along the view ray. A moving surface follows its
-    // motion instead, and it or a moving object in the reflection keeps a few frames. Jitter-free: last frame's
-    // jittered texels at the same pixel supersample it, as TAA does (resampling at the jitter offset blurs a little
-    // each frame, a few pixels over the history: a chrome sphere looked rough)
-    const float2 jd = (globals.prev_jitter - globals.jitter) * globals.inv_render_size;
+    // motion instead, and it or a moving object in the reflection keeps a few frames. A still camera reads its own
+    // pixel (history_pixel: resampling at the jitter offset blurred a chrome sphere rough)
     const float4 sclip = mul(globals.prev_view_proj, float4(pos, 1.0f));
     // where the surface was had only the camera moved, and where it was
-    const float2 s_uv = sclip.xy / sclip.w * 0.5f + 0.5f - jd;
+    const float2 s_uv = history_uv(sclip);
     const float2 m_uv = uv + getStorageImage(p.motion)[px].xy;
     const bool surf_mv = sclip.w <= 1e-4f || any(abs(s_uv - m_uv) * float2(globals.render_size) > 0.5f);
     const bool hit_mv = (uint(getStorageImage(p.ray_a)[int2(tid.xy / p.scale)].a + 0.5f) & 1u) != 0u;
@@ -496,7 +493,7 @@ void cs_reflect_temporal(uint3 tid: SV_DispatchThreadID)
     float4 o = float4(cur.rgb, 1.0f);
     if (surf_mv || pclip.w > 1e-4f)
     {
-        const float2 pp = (surf_mv ? m_uv : pclip.xy / pclip.w * 0.5f + 0.5f - jd) * float2(globals.render_size) - 0.5f;
+        const float2 pp = (surf_mv ? m_uv : history_uv(pclip)) * float2(globals.render_size) - 0.5f;
         const int2 p0 = int2(floor(pp));
         const float2 fr = pp - float2(p0);
         float4 hs = 0.0f;

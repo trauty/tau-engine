@@ -12,6 +12,9 @@ namespace tau::renderer::history
 {
     struct history_t
     {
+        u32_t view_hash = 0;
+        // the frame this history was begun for
+        u64_t frame = 0;
         // last frame's targets may be read
         bool valid = false;
         // a camera cut this frame (explicit or detected); valid is false then
@@ -47,12 +50,15 @@ namespace tau::renderer::history
     {
         graph::image_h current;
         graph::image_h previous;
+        // previous holds last frame's: the view's history is valid and the pair was declared last frame alike
+        bool valid = false;
     };
-    // names must outlive the graph's frame (string literals)
-    pair_t persistent_pair(graph::graph_t& g, u32_t view_hash, const char* current_name, const char* previous_name,
-                           const graph::image_desc_t& desc, const history_t& h);
-    // both of a view's pair freed now (persistent_pair's current name); not in a frame that declares it
-    void release_pair(graph::graph_t& g, u32_t view_hash, const char* current_name);
+    // names must outlive the graph's frame (string literals); declared again in the same frame: the same pair
+    pair_t persistent_pair(graph::graph_t& g, const history_t& h, const char* current_name, const char* previous_name,
+                           const graph::image_desc_t& desc);
+    // the pair freed now in every view that declared it (persistent_pair's current name); not in a frame that
+    // declares it
+    void release_pair(graph::graph_t& g, const char* current_name);
 
     // views that were never rendered lately are forgotten after this many frames
     void collect(u64_t frame_number);

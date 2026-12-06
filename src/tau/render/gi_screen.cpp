@@ -32,14 +32,9 @@ namespace tau::renderer::gi_screen
         pipelines::pipeline_h g_fixup;
         pipelines::pipeline_h g_view;
 
-        // what last frame left for the main view's histories: the chain whole (gather history, denoise, upscale) in
-        // frame `frame` at this scale and size, its pick, the full-res history's frame-count cap
+        // what last frame left for the main view's histories: its pick, the full-res history's frame-count cap
         struct history_state_t
         {
-            u32_t view_hash = 0;
-            u32_t scale = 0;
-            VkExtent2D extent{};
-            u64_t frame = ~0ull;
             u32_t noise_frame = 0;
             f32 n_cap = 1.0f;
         };
@@ -325,7 +320,7 @@ namespace tau::renderer::gi_screen
         gi_occlusion::release(g);
         const u32_t vh = g_alloc_view;
         if (vh == 0) { return; }
-        for (const char* name : {"GiScreen", "GiScreenSide", "GiGatherGuide"}) { history::release_pair(g, vh, name); }
+        for (const char* name : {"GiScreen", "GiScreenSide", "GiGatherGuide"}) { history::release_pair(g, name); }
         for (const char* name : {"GiDenoisedSH", "GiDenoisedL1"})
         {
             if (graph::persistent_alive(g, name, view_key(vh, name)))
@@ -361,10 +356,31 @@ namespace tau::renderer::gi_screen
         o.lit_from_gather = debug_view == frame::debug_view_e::GI_GATHER;
         const gpu::GlobalData* globals = frame::find_view_globals(view.name_hash);
         const u32_t noise_frame = globals ? globals->noise_frame : 0u;
-        const u64_t now = frame::frame_number();
-        const bool valid = !o.lit_from_gather && t.prev.valid && g_hist.frame + 1 == now &&
-                           g_hist.view_hash == view.name_hash && g_hist.scale == scale &&
-                           g_hist.extent.width == extent.width && g_hist.extent.height == extent.height;
+        const history::pair_t guide = history::persistent_pair(g, t.history, "GiGatherGuide", "PrevGiGatherGuide",
+                                                               storage(VK_FORMAT_R32_UINT, w, h));
+        o.sh = image("GiGatherSH", VK_FORMAT_R16G16B16A16_SFLOAT);
+        o.l1 = image("GiGatherL1", VK_FORMAT_R16G16_SFLOAT);
+        o.aux = image("GiGatherAux", VK_FORMAT_R32_UINT);
+        o.guide = guide.current;
+        // last frame's denoise output is this frame's gather history (read before the denoise rewrites it)
+        o.denoised_sh = graph::persistent_image(g, "GiDenoisedSH", storage(VK_FORMAT_R16G16B16A16_SFLOAT, w, h),
+                                                view_key(view.name_hash, "GiDenoisedSH"));
+        o.denoised_l1 = graph::persistent_image(g, "GiDenoisedL1", storage(VK_FORMAT_R16G16_SFLOAT, w, h),
+                                                view_key(view.name_hash, "GiDenoisedL1"));
+        g_alloc_view = view.name_hash;
+        history::pair_t gi;
+        history::pair_t side;
+        if (!o.lit_from_gather)
+        {
+            gi = history::persistent_pair(g, t.history, "GiScreen", "PrevGiScreen",
+                                          storage(VK_FORMAT_R16G16B16A16_SFLOAT, extent.width, extent.height));
+            side = history::persistent_pair(g, t.history, "GiScreenSide", "PrevGiScreenSide",
+                                            storage(VK_FORMAT_R32_UINT, extent.width, extent.height));
+            o.gi = gi.current;
+            o.side = side.current;
+        }
+        // the chain whole last frame (the gather view declares no full-res pair: the chain starts over after it)
+        const bool valid = !o.lit_from_gather && guide.valid && gi.valid && side.valid;
         // the full-res history's cap: 1 as it starts over, 8 after a directional light or sky edit, one more per frame
         if (!valid) { g_hist.n_cap = 1.0f; }
         else
@@ -380,38 +396,13 @@ namespace tau::renderer::gi_screen
         const f32 gather_max = std::clamp(TAU_GI_GATHER_HISTORY_S / dt, 2.0f, 64.0f);
         const f32 gather_dyn = std::min(std::max(TAU_GI_HISTORY_DYN_S / dt, 2.0f), gather_max);
 
-        const history::history_t hh = {t.prev.valid, t.prev.cut, t.prev.parity};
-        const history::pair_t guide = history::persistent_pair(g, view.name_hash, "GiGatherGuide", "PrevGiGatherGuide",
-                                                               storage(VK_FORMAT_R32_UINT, w, h), hh);
-        o.sh = image("GiGatherSH", VK_FORMAT_R16G16B16A16_SFLOAT);
-        o.l1 = image("GiGatherL1", VK_FORMAT_R16G16_SFLOAT);
-        o.aux = image("GiGatherAux", VK_FORMAT_R32_UINT);
-        o.guide = guide.current;
-        // last frame's denoise output is this frame's gather history (read before the denoise rewrites it)
-        o.denoised_sh = graph::persistent_image(g, "GiDenoisedSH", storage(VK_FORMAT_R16G16B16A16_SFLOAT, w, h),
-                                                view_key(view.name_hash, "GiDenoisedSH"));
-        o.denoised_l1 = graph::persistent_image(g, "GiDenoisedL1", storage(VK_FORMAT_R16G16_SFLOAT, w, h),
-                                                view_key(view.name_hash, "GiDenoisedL1"));
-        g_alloc_view = view.name_hash;
-        history::pair_t gi;
-        history::pair_t side;
-        if (!o.lit_from_gather)
-        {
-            gi = history::persistent_pair(g, view.name_hash, "GiScreen", "PrevGiScreen",
-                                          storage(VK_FORMAT_R16G16B16A16_SFLOAT, extent.width, extent.height), hh);
-            side = history::persistent_pair(g, view.name_hash, "GiScreenSide", "PrevGiScreenSide",
-                                            storage(VK_FORMAT_R32_UINT, extent.width, extent.height), hh);
-            o.gi = gi.current;
-            o.side = side.current;
-        }
-
         gather_pass_t gp = {
             .depth = t.scene_depth,
             .normal = t.gbuffer.normal,
             .albedo = t.gbuffer.albedo,
             .motion = t.gbuffer.motion,
             // a cut, a resize or the first frame: nothing to reuse
-            .prev_color = t.prev.valid ? t.prev.color : graph::image_h{},
+            .prev_color = t.history.valid ? t.prev.color : graph::image_h{},
             .lod = visbuffer::drawn_lod(t),
             .out = o,
             .prev_sh = valid ? o.denoised_sh : graph::image_h{},
@@ -532,7 +523,6 @@ namespace tau::renderer::gi_screen
         graph::use(g, pass, up.fixup, access_e::INDIRECT);
         graph::use(g, pass, up.fixup, access_e::STORAGE_READ);
         gi::use(g, pass, t);
-        g_hist = {view.name_hash, scale, extent, now, noise_frame, g_hist.n_cap};
     }
 
     void use_lit(graph::graph_t& g, graph::pass_h pass, const frame::targets_t& t)

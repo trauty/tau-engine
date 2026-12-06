@@ -30,9 +30,11 @@
 #include "tau/render/overlay.h"
 #include "tau/render/path_trace.h"
 #include "tau/render/post.h"
+#include "tau/render/post/aa.h"
 #include "tau/render/post/exposure.h"
 #include "tau/render/post/profile_blend.h"
 #include "tau/render/post/smaa.h"
+#include "tau/render/post/taa.h"
 #include "tau/render/ray_view.h"
 #include "tau/render/reflection_probes.h"
 #include "tau/render/reflections.h"
@@ -290,10 +292,10 @@ namespace tau::renderer::frame
         // only the post view is anti-aliased; raw and path-traced views show exact pixels
         vec2 view_jitter(u32_t name_hash)
         {
-            if (name_hash != "PrimaryView"_h || settings::get().aa.mode != aa_mode_e::SMAA_T2X) { return {}; }
+            if (name_hash != "PrimaryView"_h) { return {}; }
             const debug_view_e v = view_debug_view(name_hash);
             if (v == debug_view_e::PATH_TRACED || raw_view(v)) { return {}; }
-            return smaa::t2x_jitter(g_frame_number);
+            return aa::jitter(settings::get().aa.mode, g_frame_number, g_noise_frame + g_noise_offset);
         }
 
         render_view_t build_view(const pending_view_t& p)
@@ -580,31 +582,27 @@ namespace tau::renderer::frame
         // the colour and depth with last frame's beside them; the depth comes from the visibility buffer
         void declare_scene(graph::graph_t& g, targets_t& t, VkExtent2D extent, const history::history_t& h)
         {
+            t.history = h;
             const history::pair_t color = history::persistent_pair(
-                g, t.primary_view_hash, "SceneColor", "PrevSceneColor",
+                g, h, "SceneColor", "PrevSceneColor",
                 {.format = VK_FORMAT_R16G16B16A16_SFLOAT,
                  .width = extent.width,
                  .height = extent.height,
                  .clear = {.color = {{0.18f, 0.18f, 0.18f, 1.0f}}},
                  .usage = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT |
-                          VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT},
-                h);
+                          VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT});
             t.scene_color = color.current;
             t.prev.color = color.previous;
             // reverse depth: far is 0
             const history::pair_t depth =
-                history::persistent_pair(g, t.primary_view_hash, "SceneDepth", "PrevSceneDepth",
+                history::persistent_pair(g, h, "SceneDepth", "PrevSceneDepth",
                                          {.format = ctx.depth_format,
                                           .width = extent.width,
                                           .height = extent.height,
                                           .usage = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT |
-                                                   VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT},
-                                         h);
+                                                   VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT});
             t.scene_depth = depth.current;
             t.prev.depth = depth.previous;
-            t.prev.valid = h.valid;
-            t.prev.cut = h.cut;
-            t.prev.parity = h.parity;
         }
 
         // a neutral grey under debug views, or where nothing is shaded
@@ -788,16 +786,21 @@ namespace tau::renderer::frame
             // the lit HDR as post reads it; the screen GI's and the reflections' views keep the lit image's exposure
             exposure::build(g, t, (lit || sky_only) && !lit_view, luminance_view);
             post::build(g, t,
-                        {.scene = rs,
-                         .view_hash = in.post_view_hash,
-                         .position = in.post_view_pos,
-                         .profile = &profile,
-                         .effects = in.post_enabled && !raw,
-                         .raw = raw,
-                         // the path tracer's image as it converged
-                         .aa = traced ? aa_mode_e::OFF : settings::get().aa.mode,
-                         .jitter = primary ? primary->jitter : vec2(),
-                         .history = h});
+                        {
+                            .scene = rs,
+                            .view_hash = in.post_view_hash,
+                            .position = in.post_view_pos,
+                            .profile = &profile,
+                            .effects = in.post_enabled && !raw,
+                            .raw = raw,
+                            .aa = {// the path tracer's image as it converged
+                                   .mode = traced ? aa_mode_e::OFF : settings::get().aa.mode,
+                                   .jitter = primary ? primary->jitter : vec2(),
+                                   .history = h,
+                                   .motion = t.gbuffer.motion,
+                                   .depth = t.scene_depth,
+                                   .prev_depth = t.prev.depth}
+            });
             for (; i < g_producers.size(); i++) { g_producers[i].fn(g, t, reg); }
 
             if (!graph::compile(g))

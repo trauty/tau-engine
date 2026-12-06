@@ -80,9 +80,7 @@ public GiSide gi_side_unpack(uint v)
 // quarter pixel; pclip: the position through last frame's view
 public bool gi_on_mover(float3 pos, float4 pclip, float2 motion)
 {
-    const float4 cclip = mul(globals.view_proj, float4(pos, 1.0f));
-    const float2 cam = (pclip.xy / pclip.w - cclip.xy / cclip.w) * 0.5f -
-                       (globals.prev_jitter - globals.jitter) * globals.inv_render_size;
+    const float2 cam = clip_motion(pclip, mul(globals.view_proj, float4(pos, 1.0f)));
     return length((motion - cam) * float2(globals.render_size)) > 0.25f;
 }
 

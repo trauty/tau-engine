@@ -9,6 +9,7 @@
 #include "tau/render/post/final_pass.h"
 #include "tau/render/post/profile_blend.h"
 #include "tau/render/post/smaa.h"
+#include "tau/render/post/taa.h"
 #include "tau/render/scene.h"
 #include "tau/render/view_profile.h"
 #include "tau/rhi/context.h"
@@ -183,12 +184,14 @@ namespace tau::renderer::post
     {
         final_pass::init();
         smaa::init();
+        taa::init();
     }
 
     void shutdown()
     {
         final_pass::shutdown();
         smaa::shutdown();
+        taa::shutdown();
         g_resolved.clear();
     }
 
@@ -255,16 +258,12 @@ namespace tau::renderer::post
             return src;
         };
 
-        const graph::image_h hdr =
-            run_stage(shader_kind_e::HDR_EFFECT, t.scene_color, VK_FORMAT_R16G16B16A16_SFLOAT, "HdrEffect");
+        aa::view_t aa = view.aa;
+        if (view.raw) { aa.mode = aa_mode_e::OFF; }
+        const graph::image_h hdr = run_stage(shader_kind_e::HDR_EFFECT, taa::build(g, t.scene_color, aa),
+                                             VK_FORMAT_R16G16B16A16_SFLOAT, "HdrEffect");
         graph::image_h display = final_pass::build_final(g, hdr, profile, view_hash, view.raw);
-        // the upscaler's slot later
-        display = smaa::build(g, {.mode = view.raw ? aa_mode_e::OFF : view.aa,
-                                  .view_hash = view_hash,
-                                  .display = display,
-                                  .motion = t.gbuffer.motion,
-                                  .jitter = view.jitter,
-                                  .history = view.history});
+        display = smaa::build(g, display, aa);
         display =
             run_stage(shader_kind_e::DISPLAY_EFFECT, display, VK_FORMAT_A2B10G10R10_UNORM_PACK32, "DisplayEffect");
         final_pass::build_output(g, display, t.final_output, profile, view_hash, view.raw);

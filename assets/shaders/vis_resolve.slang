@@ -1,6 +1,6 @@
 // the visibility buffer into the G-buffer (tau_gbuffer.slang)
 //   cs_vis_classify: per 8x8 tile the set of surface classes in it; the tile joins each class's list, the second set of
-//     lists when a decal's box holds one of its pixels. Pixels nothing covers get the clear values
+//     lists when a decal's box holds one of its pixels. Pixels nothing covers get the clear values and the sky's motion
 //   cs_vis_resolve<C> (and cs_vis_resolve_plain for surfaces without a class): a workgroup per tile of its list; each
 //     pixel of the class re-fetches its triangle, computes perspective-correct barycentrics and their screen
 //     derivatives analytically (tau_vis_surface.slang), runs the class's surface() with explicit uv gradients and
@@ -10,6 +10,7 @@ import tau_classes;
 import tau_vis_surface;
 import tau_gbuffer;
 import tau_decals;
+import tau_globals;
 
 #include "tau/rhi/shader_shared.h"
 
@@ -23,6 +24,14 @@ uint pixel_list(VisResolveParams* p, uint id, out uint2 cluster)
     cluster = vis_cluster(p.clusters, id);
     const uint cls = instance_class(cluster.x);
     return cls < p.plain_list ? cls : p.plain_list;
+}
+
+// the sky's: its direction at infinity through last frame's view (the camera's turn; a move does not shift it)
+float2 sky_motion(uint2 px)
+{
+    const float2 uv = (float2(px) + 0.5f) * globals.inv_render_size;
+    const float3 dir = mul(globals.inv_view_proj_rel, float4(uv * 2.0f - 1.0f, 0.0f, 1.0f)).xyz;
+    return clip_motion(mul(globals.prev_view_proj, float4(dir, 0.0f)), mul(globals.view_proj, float4(dir, 0.0f)));
 }
 
 groupshared uint gs_lists;
@@ -50,7 +59,7 @@ void cs_vis_classify(uint3 tid: SV_DispatchThreadID, uint3 gid: SV_GroupID, uint
             getStorageImage(p.normal)[tid.xy] = 0.0f;
             getStorageImage(p.material)[tid.xy] = 0.0f;
             getStorageImage(p.emissive)[tid.xy] = 0.0f;
-            getStorageImage(p.motion)[tid.xy] = 0.0f;
+            getStorageImage(p.motion)[tid.xy] = float4(sky_motion(tid.xy), 0.0f, 0.0f);
         }
         else
         {

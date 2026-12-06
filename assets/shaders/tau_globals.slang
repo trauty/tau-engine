@@ -35,6 +35,25 @@ public float4 unjittered(float4 clip)
     return clip;
 }
 
+// the jitter-free uv offset to last frame (the G-buffer's motion) of a point at these clip positions, last frame's
+// (prev_view_proj) and this frame's
+public float2 clip_motion(float4 prev_clip, float4 clip)
+{
+    return (prev_clip.xy / prev_clip.w - clip.xy / clip.w) * 0.5f -
+           (globals.prev_jitter - globals.jitter) * globals.inv_render_size;
+}
+
+// where a history finds a point at prev_clip last frame (prev_view_proj): as uv + motion of the pixel showing it now
+public float2 history_uv(float4 prev_clip)
+{
+    return prev_clip.xy / prev_clip.w * 0.5f + 0.5f - (globals.prev_jitter - globals.jitter) * globals.inv_render_size;
+}
+
+// where a history read finds the surface of the pixel at uv, in last frame's pixels (centres on integers): a history
+// texel holds what its pixel showed, so a still camera reads its own texel; resampling at the jitter's offset would
+// blur a history a little every frame (and bias it at edges)
+public float2 history_pixel(float2 uv, float2 motion) { return (uv + motion) * float2(globals.render_size) - 0.5f; }
+
 // sampler_type_e
 public static const uint SAMPLER_LINEAR_REPEAT = TAU_SAMPLER_LINEAR_REPEAT;
 public static const uint SAMPLER_LINEAR_CLAMP = TAU_SAMPLER_LINEAR_CLAMP;
