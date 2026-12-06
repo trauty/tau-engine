@@ -367,7 +367,7 @@ namespace tau::cooker::shader
         return name;
     }
 
-    // finds the struct carrying [MaterialClass], [DecalClass] or [PostEffect] by walking declarations
+    // finds the struct carrying [MaterialClass], [DecalClass], [HdrEffect] or [DisplayEffect] by walking declarations
     // Slang lists only used parameters, and a parameter struct reached via getMaterial<T>() is not one
     std::vector<shader_module_info_t> reflect_slang_layout(slang::ProgramLayout* layout,
                                                            slang::DeclReflection* module_decl, bool& out_valid)
@@ -397,10 +397,10 @@ namespace tau::cooker::shader
                     found = true;
                     info.kind = shader_kind_e::MATERIAL_CLASS;
                 }
-                else if (name == "PostEffect")
+                else if (name == "HdrEffect" || name == "DisplayEffect")
                 {
                     found = true;
-                    info.kind = shader_kind_e::POST_EFFECT;
+                    info.kind = name == "HdrEffect" ? shader_kind_e::HDR_EFFECT : shader_kind_e::DISPLAY_EFFECT;
                 }
                 else if (name == "DecalClass")
                 {
@@ -1045,6 +1045,23 @@ namespace tau::cooker::shader
             entries.push_back(std::move(e));
         }
 
+        // an effect's vertex entry: tau_post's fullscreen triangle
+        const bool effect = !res.shader_types.empty() && (res.shader_types[0].kind == shader_kind_e::HDR_EFFECT ||
+                                                          res.shader_types[0].kind == shader_kind_e::DISPLAY_EFFECT);
+        if (effect && !entries.empty())
+        {
+            slang::IModule* post = find_loaded_module_by_name(session, "tau_post");
+            entry_t e;
+            e.name = "post_vertex";
+            if (!post || SLANG_FAILED(post->findAndCheckEntryPoint("post_vertex", SLANG_STAGE_VERTEX,
+                                                                   e.entry.writeRef(), diag_blob.writeRef())))
+            {
+                TAU_LOG_ERROR("SHADER_COOKER", "'{}': an effect imports tau_post (its vertex entry)", file_path);
+                return res;
+            }
+            entries.push_back(std::move(e));
+        }
+
         if (res.is_class)
         {
             if (!entries.empty())
@@ -1062,7 +1079,7 @@ namespace tau::cooker::shader
             res.no_entry_point = res.shader_types.empty();
             if (!res.shader_types.empty())
             {
-                TAU_LOG_ERROR("SHADER_COOKER", "'{}': a [PostEffect] needs a vertex and a fragment entry", file_path);
+                TAU_LOG_ERROR("SHADER_COOKER", "'{}': an effect needs a fragment entry taking a PostVertex", file_path);
             }
             return res;
         }
@@ -1132,6 +1149,30 @@ namespace tau::cooker::shader
             if (!is_geometry(e) || !e.raster.present) { continue; }
             if (std::find(paired.begin(), paired.end(), &e) != paired.end()) { continue; }
             if (!b.raster(&e, nullptr)) { return res; }
+        }
+
+        // an effect's stage sets its target: the HDR chain's RGBA16F, the display chain's RGB10A2
+        if (!res.shader_types.empty() && (res.shader_types[0].kind == shader_kind_e::HDR_EFFECT ||
+                                          res.shader_types[0].kind == shader_kind_e::DISPLAY_EFFECT))
+        {
+            const bool display = res.shader_types[0].kind == shader_kind_e::DISPLAY_EFFECT;
+            const VkFormat format = display ? VK_FORMAT_A2B10G10R10_UNORM_PACK32 : VK_FORMAT_R16G16B16A16_SFLOAT;
+            for (kernel_t& k : res.kernels)
+            {
+                shader_kernel_header_t& h = k.header;
+                if (h.kind != kernel_kind_e::RASTER) { continue; }
+                if (h.color_count == 0) { h.color_count = 1; }
+                if (h.color_count != 1 || (h.color_formats[0] != static_cast<u32_t>(format) &&
+                                           h.color_formats[0] != static_cast<u32_t>(VK_FORMAT_UNDEFINED)))
+                {
+                    TAU_LOG_ERROR("SHADER_COOKER",
+                                  "'{}': a {} effect draws one target in its stage's format ({}); leave out "
+                                  "[RenderTarget] or name that one",
+                                  file_path, display ? "display" : "hdr", display ? "RGB10A2_UNORM" : "RGBA16_FLOAT");
+                    return res;
+                }
+                h.color_formats[0] = static_cast<u32_t>(format);
+            }
         }
 
         res.success = !res.kernels.empty();

@@ -20,9 +20,7 @@
 #include <cmath>
 #include <cstring>
 #include <memory>
-#include <mutex>
 #include <unordered_map>
-#include <unordered_set>
 #include <vector>
 
 namespace tau::renderer::post
@@ -135,26 +133,6 @@ namespace tau::renderer::post
             return &resolved;
         }
 
-        bool target_matches(const material_t* effect, VkFormat dst_format, u32_t slot)
-        {
-            shader_t* shader = assets::get(effect->shader);
-            if (!shader || shader->target_formats.empty()) { return true; }
-            if (shader->target_formats[0] == dst_format) { return true; }
-
-            static std::mutex warned_mutex;
-            static std::unordered_set<u32_t> warned;
-            {
-                std::scoped_lock lock(warned_mutex);
-                if (!warned.insert(slot).second) { return false; }
-            }
-
-            TAU_LOG_ERROR("RENDERER",
-                          "Post effect in slot {} renders to format {} but the chain runs at {}. A post effect has to "
-                          "declare [RenderTarget(\"RGBA16_FLOAT\")], skipping it.",
-                          slot, static_cast<i32>(shader->target_formats[0]), static_cast<i32>(dst_format));
-            return false;
-        }
-
         struct fullscreen_t
         {
             material_t* material;
@@ -168,12 +146,11 @@ namespace tau::renderer::post
             const fullscreen_t& f = *static_cast<const fullscreen_t*>(data);
             material_t* material = f.material;
 
-            if (f.input.valid())
-            {
-                const u32_t input_id = graph::sampled_id(*rc.graph, f.input);
-                material->set_if_present("input_tex"_h, input_id);
-            }
-            if (f.depth.valid()) { material->set_if_present("depth_tex"_h, graph::sampled_id(*rc.graph, f.depth)); }
+            gpu::PostEffectInput input = {};
+            input.input = graph::sampled_id(*rc.graph, f.input);
+            input.depth = f.depth.valid() ? graph::sampled_id(*rc.graph, f.depth) : renderer::BINDLESS_NULL_HANDLE;
+            const VkExtent2D size = graph::extent(*rc.graph, f.input);
+            input.size = {size.width, size.height};
 
             const shader_t* shader = assets::get(material->shader);
             // no such view this frame (no camera): the frame's first globals
@@ -185,8 +162,8 @@ namespace tau::renderer::post
             // this frame's values: the inputs and the profile change every frame
             pipelines::push(
                 rc.cmd,
-                {0, material->data.empty() ? 0 : upload_frame_data(material->data.data(), material->data.size()), 0,
-                 0});
+                {upload_frame_data(&input, sizeof(input)),
+                 material->data.empty() ? 0 : upload_frame_data(material->data.data(), material->data.size()), 0, 0});
             vkCmdDraw(rc.cmd, 3, 1, 0, 0);
         }
 
@@ -241,33 +218,41 @@ namespace tau::renderer::post
 
         if (!t.scene_color.valid() || !t.final_output.valid()) { return; }
 
-        graph::image_h chain_src = t.scene_color;
-        graph::image_h ping, pong;
-        const graph::image_desc_t chain_desc = {.format = VK_FORMAT_R16G16B16A16_SFLOAT,
-                                                .width = graph::extent(g, t.scene_color).width,
-                                                .height = graph::extent(g, t.scene_color).height,
-                                                .clear = {.color = {{0.01f, 0.01f, 0.01f, 1.0f}}}};
-
-        if (camera)
+        // one chain per stage: the HDR before the final pass, the encoded display image after it; each effect in the
+        // camera's order within its stage, a ping-pong pair only where a stage has effects
+        auto run_stage = [&](shader_kind_e stage, graph::image_h src, VkFormat format, const char* name)
         {
+            if (!camera) { return src; }
+            graph::image_h ping, pong;
+            const VkExtent2D extent = graph::extent(g, src);
+            const graph::image_desc_t desc = {.format = format, .width = extent.width, .height = extent.height};
             for (u32_t slot = 0; slot < static_cast<u32_t>(camera->effects.size()); slot++)
             {
+                const material_t* base = assets::get(camera->effects[slot]);
+                const shader_t* shader = base ? assets::get(base->shader) : nullptr;
+                if (!shader || shader->kind() != stage) { continue; }
                 material_t* effect = resolve_unique(camera->effects[slot], slot);
                 if (!effect || !effect->shader.is_valid()) { continue; }
-
                 if (!ping.valid())
                 {
-                    ping = graph::create_image(g, "PostPing", chain_desc);
-                    pong = graph::create_image(g, "PostPong", chain_desc);
+                    ping = graph::create_image(g, stage == shader_kind_e::DISPLAY_EFFECT ? "DisplayPing" : "PostPing",
+                                               desc);
+                    pong = graph::create_image(g, stage == shader_kind_e::DISPLAY_EFFECT ? "DisplayPong" : "PostPong",
+                                               desc);
                 }
-                const graph::image_h dst = chain_src.index == ping.index ? pong : ping;
-                if (!target_matches(effect, chain_desc.format, slot)) { continue; }
-
-                add_fullscreen(g, "PostEffect", effect, chain_src, t.scene_depth, dst, view_hash);
-                chain_src = dst;
+                const graph::image_h dst = src.index == ping.index ? pong : ping;
+                add_fullscreen(g, name, effect, src, t.scene_depth, dst, view_hash);
+                src = dst;
             }
-        }
+            return src;
+        };
 
-        final_pass::build(g, chain_src, t.final_output, profile, view_hash, raw);
+        const graph::image_h hdr =
+            run_stage(shader_kind_e::HDR_EFFECT, t.scene_color, VK_FORMAT_R16G16B16A16_SFLOAT, "HdrEffect");
+        graph::image_h display = final_pass::build_final(g, hdr, profile, view_hash, raw);
+        // SMAA's slot (part 11.3)
+        display =
+            run_stage(shader_kind_e::DISPLAY_EFFECT, display, VK_FORMAT_A2B10G10R10_UNORM_PACK32, "DisplayEffect");
+        final_pass::build_output(g, display, t.final_output, profile, view_hash, raw);
     }
 } // namespace tau::renderer::post

@@ -2,6 +2,7 @@
 #include "tau/assets/clip.h"
 #include "tau/assets/data.h"
 #include "tau/assets/import_settings.h"
+#include "tau/assets/lut.h"
 #include "tau/assets/material.h"
 #include "tau/assets/mesh.h"
 #include "tau/assets/model.h"
@@ -38,6 +39,7 @@ namespace tau::assets
             .import_type = hash_string(type_name<texture_import_t>()),
             .async = true,
         });
+        reg<lut_t>({.display_name = "LUT", .cooked_extension = ".ktx2", .source_extensions = {".cube"}, .async = true});
         reg<shader_t>({.display_name = "Shader", .cooked_extension = ".taushader", .source_extensions = {".slang"}});
         reg<scene_t>({.display_name = "Scene",
                       .cooked_extension = ".tauscene",

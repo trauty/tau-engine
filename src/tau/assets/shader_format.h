@@ -10,9 +10,10 @@ namespace tau
     enum class shader_kind_e : u32_t
     {
         PASS,           // kernels only, no parameter struct a material carries
-        POST_EFFECT,    // [PostEffect]: a fullscreen triangle in the post chain
+        HDR_EFFECT,     // [HdrEffect]: a fullscreen triangle on the HDR before the tonemap (tau_post.slang)
         MATERIAL_CLASS, // [MaterialClass]: no code of its own, imported by the passes that shade materials
         DECAL_CLASS,    // [DecalClass]: the parameters of decal materials, read by the decal code
+        DISPLAY_EFFECT, // [DisplayEffect]: a fullscreen triangle on the encoded image after the tonemap
     };
 
     enum class blend_mode_e : u32_t

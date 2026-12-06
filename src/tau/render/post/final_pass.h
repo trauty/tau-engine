@@ -12,7 +12,11 @@ namespace tau::renderer::final_pass
     void init();
     void shutdown();
 
+    // the display image (RGB10A2, sRGB-encoded) from the HDR: what SMAA and the display effects read;
     // raw: a debug view's values, clamped and encoded only
-    void build(graph::graph_t& g, graph::image_h hdr, graph::image_h output, const view_profile_t& profile,
-               u32_t view_hash, bool raw);
+    graph::image_h build_final(graph::graph_t& g, graph::image_h hdr, const view_profile_t& profile, u32_t view_hash,
+                               bool raw);
+    // the display image with the grain and the dither into the final output
+    void build_output(graph::graph_t& g, graph::image_h display, graph::image_h output, const view_profile_t& profile,
+                      u32_t view_hash, bool raw);
 } // namespace tau::renderer::final_pass

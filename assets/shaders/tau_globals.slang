@@ -102,9 +102,16 @@ public struct DecalClassAttribute
 {
 };
 
-// a post-effect material: its fields are the effect's parameters, drawn as a fullscreen triangle into the chain
+// post effects (tau_post.slang): the struct's fields are the effect's parameters; [HdrEffect] runs on the pre-exposed
+// HDR before the tonemap (RGBA16F), [DisplayEffect] on the sRGB-encoded image after the tonemap and the anti-aliasing
+// (RGB10A2: it reads and writes encoded values)
 [__AttributeUsage(_AttributeTargets.Struct)]
-public struct PostEffectAttribute
+public struct HdrEffectAttribute
+{
+};
+
+[__AttributeUsage(_AttributeTargets.Struct)]
+public struct DisplayEffectAttribute
 {
 };
 

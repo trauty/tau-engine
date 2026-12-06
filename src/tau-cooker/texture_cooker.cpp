@@ -480,7 +480,245 @@ namespace tau::cooker::texture
             ktxTexture_Destroy(ktxTexture(tex));
             return ok;
         }
+
+        // a 1D file resampled onto this many points per axis
+        constexpr u32_t LUT_FROM_1D = 33;
+
+        struct cube_t
+        {
+            u32_t size = 0;
+            bool is_3d = true;
+            f32 domain_min[3] = {0.0f, 0.0f, 0.0f};
+            f32 domain_max[3] = {1.0f, 1.0f, 1.0f};
+            // rgb triples, red fastest (3D)
+            std::vector<f32> rgb;
+        };
+
+        // the Adobe / Resolve .cube text: TITLE, LUT_3D_SIZE or LUT_1D_SIZE, DOMAIN_MIN / MAX, *_INPUT_RANGE, '#'
+        // comments, then the rows
+        bool parse_cube(std::span<const u8_t> bytes, const std::string& owner, cube_t& out)
+        {
+            const std::string text(bytes.begin(), bytes.end());
+            u32_t size_3d = 0, size_1d = 0, line_no = 0;
+            const auto fail = [&](const std::string& why)
+            {
+                if (line_no == 0) { TAU_LOG_ERROR("TEXTURE_COOKER", "{}: {}", owner, why); }
+                else
+                {
+                    TAU_LOG_ERROR("TEXTURE_COOKER", "{}:{}: {}", owner, line_no, why);
+                }
+                return false;
+            };
+            std::size_t at = 0;
+            while (at < text.size())
+            {
+                std::size_t end = text.find('\n', at);
+                if (end == std::string::npos) { end = text.size(); }
+                std::string line = text.substr(at, end - at);
+                at = end + 1;
+                line_no++;
+                if (const std::size_t hash = line.find('#'); hash != std::string::npos) { line.resize(hash); }
+
+                std::vector<std::string> words;
+                std::size_t w = 0;
+                while (w < line.size())
+                {
+                    while (w < line.size() && std::isspace(static_cast<unsigned char>(line[w]))) { w++; }
+                    const std::size_t start = w;
+                    while (w < line.size() && !std::isspace(static_cast<unsigned char>(line[w]))) { w++; }
+                    if (w > start) { words.push_back(line.substr(start, w - start)); }
+                }
+                if (words.empty() || words[0] == "TITLE") { continue; }
+
+                const auto number = [&](const std::string& s, f32& v)
+                {
+                    char* stop = nullptr;
+                    v = std::strtof(s.c_str(), &stop);
+                    return stop && *stop == '\0' && std::isfinite(v);
+                };
+                const auto count = [&](u32_t& v, u32_t lo, u32_t hi)
+                {
+                    char* stop = nullptr;
+                    const unsigned long n = words.size() == 2 ? std::strtoul(words[1].c_str(), &stop, 10) : 0;
+                    if (!stop || *stop != '\0' || n < lo || n > hi) { return false; }
+                    v = static_cast<u32_t>(n);
+                    return true;
+                };
+                const std::string& key = words[0];
+                if (key == "LUT_3D_SIZE")
+                {
+                    if (!count(size_3d, 2, 256)) { return fail("LUT_3D_SIZE takes 2-256"); }
+                }
+                else if (key == "LUT_1D_SIZE")
+                {
+                    if (!count(size_1d, 2, 65536)) { return fail("LUT_1D_SIZE takes 2-65536"); }
+                }
+                else if (key == "DOMAIN_MIN" || key == "DOMAIN_MAX")
+                {
+                    f32* d = key == "DOMAIN_MIN" ? out.domain_min : out.domain_max;
+                    if (words.size() != 4 || !number(words[1], d[0]) || !number(words[2], d[1]) ||
+                        !number(words[3], d[2]))
+                    {
+                        return fail(key + " takes three numbers");
+                    }
+                }
+                else if (key == "LUT_3D_INPUT_RANGE" || key == "LUT_1D_INPUT_RANGE")
+                {
+                    f32 lo = 0.0f, hi = 1.0f;
+                    if (words.size() != 3 || !number(words[1], lo) || !number(words[2], hi))
+                    {
+                        return fail(key + " takes two numbers");
+                    }
+                    for (int c = 0; c < 3; c++)
+                    {
+                        out.domain_min[c] = lo;
+                        out.domain_max[c] = hi;
+                    }
+                }
+                else
+                {
+                    f32 v[3];
+                    if (words.size() != 3 || !number(words[0], v[0]) || !number(words[1], v[1]) ||
+                        !number(words[2], v[2]))
+                    {
+                        if (std::isalpha(static_cast<unsigned char>(key[0])) && out.rgb.empty())
+                        {
+                            TAU_LOG_WARN("TEXTURE_COOKER", "{}:{}: '{}' skipped", owner, line_no, key);
+                            continue;
+                        }
+                        return fail("a row is three numbers");
+                    }
+                    out.rgb.insert(out.rgb.end(), v, v + 3);
+                }
+            }
+
+            line_no = 0;
+            if ((size_3d == 0) == (size_1d == 0)) { return fail("needs exactly one of LUT_3D_SIZE and LUT_1D_SIZE"); }
+            out.is_3d = size_3d != 0;
+            out.size = out.is_3d ? size_3d : size_1d;
+            const std::size_t rows = out.is_3d ? std::size_t(out.size) * out.size * out.size : out.size;
+            if (out.rgb.size() != rows * 3)
+            {
+                return fail(std::format("{} rows, the size needs {}", out.rgb.size() / 3, rows));
+            }
+            for (int c = 0; c < 3; c++)
+            {
+                if (!(out.domain_max[c] > out.domain_min[c])) { return fail("DOMAIN_MAX must exceed DOMAIN_MIN"); }
+            }
+            return true;
+        }
+
+        // the file's output at an input in [0, 1]^3: through its domain, interpolated (trilinear / per channel)
+        std::array<f32, 3> cube_at(const cube_t& c, const f32 in[3])
+        {
+            f32 u[3];
+            u32_t i0[3], i1[3];
+            f32 f[3];
+            for (int k = 0; k < 3; k++)
+            {
+                u[k] = std::clamp((in[k] - c.domain_min[k]) / (c.domain_max[k] - c.domain_min[k]), 0.0f, 1.0f);
+                const f32 x = u[k] * static_cast<f32>(c.size - 1);
+                i0[k] = std::min(static_cast<u32_t>(x), c.size - 2);
+                i1[k] = i0[k] + 1;
+                f[k] = x - static_cast<f32>(i0[k]);
+            }
+            std::array<f32, 3> out = {};
+            if (!c.is_3d)
+            {
+                for (int k = 0; k < 3; k++)
+                {
+                    out[k] = c.rgb[i0[k] * 3 + k] * (1.0f - f[k]) + c.rgb[i1[k] * 3 + k] * f[k];
+                }
+                return out;
+            }
+            const auto at = [&](u32_t r, u32_t g, u32_t b, int k)
+            { return c.rgb[(std::size_t(b) * c.size * c.size + std::size_t(g) * c.size + r) * 3 + k]; };
+            for (int k = 0; k < 3; k++)
+            {
+                f32 acc = 0.0f;
+                for (u32_t corner = 0; corner < 8; corner++)
+                {
+                    const u32_t r = corner & 1u ? i1[0] : i0[0];
+                    const u32_t g = corner & 2u ? i1[1] : i0[1];
+                    const u32_t b = corner & 4u ? i1[2] : i0[2];
+                    const f32 wr = corner & 1u ? f[0] : 1.0f - f[0];
+                    const f32 wg = corner & 2u ? f[1] : 1.0f - f[1];
+                    const f32 wb = corner & 4u ? f[2] : 1.0f - f[2];
+                    acc += wr * wg * wb * at(r, g, b, k);
+                }
+                out[k] = acc;
+            }
+            return out;
+        }
+
     } // namespace
+
+    // RGBA16F 3D over [0, 1]^3, red along x; a 3D file over [0, 1] copied, others resampled
+    bool cook_lut(const std::string& input_path, const std::string& output_path)
+    {
+        std::ifstream file(input_path, std::ios::binary);
+        const std::vector<u8_t> bytes((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+        const std::string& owner = input_path;
+        cube_t cube;
+        if (!parse_cube(bytes, owner, cube)) { return false; }
+        bool unit = true;
+        for (int k = 0; k < 3; k++) { unit = unit && cube.domain_min[k] == 0.0f && cube.domain_max[k] == 1.0f; }
+        const u32_t side = cube.is_3d ? cube.size : LUT_FROM_1D;
+
+        std::vector<u16_t> texels(std::size_t(side) * side * side * 4);
+        for (u32_t b = 0; b < side; b++)
+        {
+            for (u32_t g = 0; g < side; g++)
+            {
+                for (u32_t r = 0; r < side; r++)
+                {
+                    const std::size_t i = (std::size_t(b) * side * side + std::size_t(g) * side + r);
+                    std::array<f32, 3> v;
+                    if (cube.is_3d && unit) { v = {cube.rgb[i * 3], cube.rgb[i * 3 + 1], cube.rgb[i * 3 + 2]}; }
+                    else
+                    {
+                        const f32 scale = 1.0f / static_cast<f32>(side - 1);
+                        const f32 in[3] = {r * scale, g * scale, b * scale};
+                        v = cube_at(cube, in);
+                    }
+                    for (int k = 0; k < 3; k++) { texels[i * 4 + k] = to_half(v[k]); }
+                    texels[i * 4 + 3] = to_half(1.0f);
+                }
+            }
+        }
+
+        const ktxTextureCreateInfo create_info = {
+            .vkFormat = static_cast<u32_t>(VK_FORMAT_R16G16B16A16_SFLOAT),
+            .baseWidth = side,
+            .baseHeight = side,
+            .baseDepth = side,
+            .numDimensions = 3,
+            .numLevels = 1,
+            .numLayers = 1,
+            .numFaces = 1,
+            .isArray = KTX_FALSE,
+            .generateMipmaps = KTX_FALSE,
+        };
+        ktxTexture2* tex = nullptr;
+        if (ktxTexture2_Create(&create_info, KTX_TEXTURE_CREATE_ALLOC_STORAGE, &tex) != KTX_SUCCESS)
+        {
+            TAU_LOG_ERROR("TEXTURE_COOKER", "Failed to create ktx2 3D texture: {}", owner);
+            return false;
+        }
+        const std::size_t slice = std::size_t(side) * side * 4;
+        for (u32_t z = 0; z < side; z++)
+        {
+            ktxTexture_SetImageFromMemory(ktxTexture(tex), 0, 0, z,
+                                          reinterpret_cast<const ktx_uint8_t*>(texels.data() + z * slice),
+                                          slice * sizeof(u16_t));
+        }
+        TAU_LOG_INFO("TEXTURE_COOKER", "LUT {}: {} {}{} -> {}^3", owner, cube.is_3d ? "3D" : "1D", cube.size,
+                     unit ? "" : " (domain resampled)", side);
+
+        const bool ok = deflate(tex, owner) && save(tex, output_path, owner);
+        ktxTexture_Destroy(ktxTexture(tex));
+        return ok;
+    }
 
     void init_encoder() { basisu::basisu_encoder_init(false, false); }
 

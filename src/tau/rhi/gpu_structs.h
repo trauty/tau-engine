@@ -809,6 +809,14 @@ namespace tau::gpu
         uint view;      // 0: the fogged image, else the debug view's
     };
 
+    // tau_post.slang: what an effect reads, at PushConstants.object_buffer
+    struct PostEffectInput
+    {
+        uint input; // sampled id: the stage's image so far
+        uint depth; // sampled id: the scene's depth
+        uint2 size;
+    };
+
     // final_pass.slang: the HDR graded, tonemapped and encoded into the display image
     struct FinalPassParams
     {
@@ -825,7 +833,10 @@ namespace tau::gpu
         float saturation;
         float vignette;
         float vignette_radius;
-        uint _pad[3];
+        uint lut[2];         // sampled 3D ids: the crossfaded LUTs (profile_blend::lut_mix_t)
+        float lut_amount[2]; // 0: unused
+        float lut_size[2];   // texels per side
+        uint _pad;
     };
 
     // final_pass.slang's output pass: the display image into the final output
@@ -1292,8 +1303,9 @@ namespace tau::gpu
     X(FroxelParams, 96)                                                                                                \
     X(FogLightsParams, 72)                                                                                             \
     X(FogApplyParams, 16)                                                                                              \
-    X(FinalPassParams, 144)                                                                                            \
-    X(OutputPassParams, 16)
+    X(FinalPassParams, 160)                                                                                            \
+    X(OutputPassParams, 16)                                                                                            \
+    X(PostEffectInput, 16)
 
 #ifdef __cplusplus
     #define TAU_GPU_SIZE_CHECK(T, n)                                                                                   \

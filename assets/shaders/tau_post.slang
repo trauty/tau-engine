@@ -1,0 +1,48 @@
+// post effects ([HdrEffect] / [DisplayEffect], post.h): an effect is its parameter struct and one fragment entry taking
+// a PostVertex; the engine draws the fullscreen triangle (post_vertex, made each effect's vertex entry by the cooker)
+// and hands the effect its input through post_*()
+module tau_post;
+
+__exported import tau_globals;
+
+public struct PostVertex
+{
+    public float4 position : SV_Position;
+    // [0, 1] across the image, y down
+    public float2 uv : TEXCOORD0;
+};
+
+// no entry of this module (it cooks as a library): the cooker links it as each effect's vertex entry
+public PostVertex post_vertex(uint vertex_id: SV_VertexID)
+{
+    PostVertex o;
+    o.uv = float2((vertex_id << 1) & 2, vertex_id & 2);
+    o.position = float4(o.uv * 2.0f - 1.0f, 0.0f, 1.0f);
+    return o;
+}
+
+PostEffectInput post_context() { return getBufferAs<PostEffectInput>(pc.object_buffer)[0]; }
+
+// the stage's image so far: the pre-exposed HDR, or the sRGB-encoded display image
+public Texture2D post_input() { return getTexture(post_context().input); }
+
+public uint2 post_size() { return post_context().size; }
+
+// a texel of the input, clamped to the image
+public float4 post_load(int2 px)
+{
+    const int2 last = int2(post_size()) - 1;
+    return post_input().Load(int3(clamp(px, int2(0), last), 0));
+}
+
+public float4 post_sample(float2 uv) { return post_input().SampleLevel(getSampler(SAMPLER_LINEAR_CLAMP), uv, 0.0f); }
+
+// the scene's device depth at a pixel (reverse z: 0 is the far plane)
+public float post_depth(int2 px)
+{
+    const int2 last = int2(post_size()) - 1;
+    return getTexture(post_context().depth).Load(int3(clamp(px, int2(0), last), 0)).r;
+}
+
+// the effect's parameter struct as the material holds it (volumes' overrides blended in)
+public T post_params<T>() { return getMaterial<T>(0); }

@@ -160,6 +160,8 @@ namespace tau::cooker
 
         std::string texture_identity() { return "texture" + std::to_string(texture::COOK_VERSION); }
 
+        std::string lut_identity() { return "lut" + std::to_string(texture::LUT_COOK_VERSION); }
+
         // meshes, skeletons, clips, materials, the prefab and embedded textures
         std::string model_identity()
         {
@@ -196,6 +198,7 @@ namespace tau::cooker
             {"scene",    {.cook = &scene_asset, .identity = &scene_identity}                                       },
             {"prefab",   {.cook = &simple<&scene::cook_prefab>, .identity = &values_identity}                      },
             {"data",     {.cook = &simple<&cook_data>, .identity = &values_identity}                               },
+            {"lut",      {.cook = &simple<&texture::cook_lut>, .identity = &lut_identity}                          },
             {"texture",
              {.cook = &texture_asset, .prepare = &texture_prepare, .identity = &texture_identity, .parallel = true}},
         };

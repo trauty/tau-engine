@@ -3,6 +3,7 @@
 #include "tau/assets/value_io.h"
 #include "tau/log.h"
 #include "tau/os.h"
+#include "tau/serialization.h"
 #include "tau/serialization_detail.h"
 #include "tau/vfs.h"
 
@@ -142,6 +143,8 @@ namespace tau
         }
 
         apply_names(asset.fields, names);
+        // cooked before a regrouping of its type
+        serialization::migrate_fields(asset.type_hash, asset.fields);
         asset.field_set = data::field_set_of(asset.fields);
         load_refs(asset.fields, asset.refs);
         asset.version = g_version.fetch_add(1, std::memory_order_relaxed);
@@ -299,7 +302,8 @@ namespace tau::data
         }
 
         const std::string type_name = source["type"].get<std::string>();
-        const std::vector<scene_property_t> fields = parse_fields(source.value("fields", nlohmann::json::object()));
+        std::vector<scene_property_t> fields = parse_fields(source.value("fields", nlohmann::json::object()));
+        serialization::migrate_fields(hash_string(type_name), fields);
 
         // sorted, so a cook is byte for byte the same
         std::map<u32_t, std::string> names;

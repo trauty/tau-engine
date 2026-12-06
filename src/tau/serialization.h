@@ -2,9 +2,12 @@
 
 #include "tau/assets/scene.h"
 #include "tau/defines.h"
+#include "tau/hash.h"
+#include "tau/nameof.h"
 #include "tau/world.h"
 
 #include "json/json.hpp"
+#include <entt/core/type_info.hpp>
 #include <span>
 #include <string>
 #include <unordered_map>
@@ -12,6 +15,22 @@
 
 namespace tau::serialization
 {
+    // a field moved into a nested struct (fields grouped): its old flat key read into the group's field
+    struct field_move_t
+    {
+        const char* from;
+        const char* group;
+        const char* to;
+    };
+    // once per type, from its reflection; scenes, prefabs and data assets saved before the move migrate as they load
+    // or cook. Keys: the data type hash (data assets) and entt's type info hash (reflected values)
+    TAU_ENGINE_API void register_field_moves(u32_t data_hash, u32_t info_hash, std::span<const field_move_t> moves);
+    template <typename T>
+    void register_field_moves(std::span<const field_move_t> moves)
+    { register_field_moves(hash_string(type_name<T>()), entt::type_hash<T>::value(), moves); }
+    // the type's moved flat fields regrouped in place (either key); false: nothing moved
+    TAU_ENGINE_API bool migrate_fields(u32_t type_hash, std::vector<scene_property_t>& props);
+
     // assigns guids, instances become one entry each
     TAU_ENGINE_API nlohmann::json serialize_scene(tau::world_t& world);
     // returns created entities in scene order, instances expanded

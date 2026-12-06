@@ -572,6 +572,7 @@
 #define TAU_FINAL_SATURATION 8u
 #define TAU_FINAL_LGG 16u
 #define TAU_FINAL_VIGNETTE 32u
+#define TAU_FINAL_LUT 64u
 // OutputPassParams.flags
 #define TAU_OUTPUT_DITHER 1u
 #define TAU_OUTPUT_GRAIN 2u
@@ -627,6 +628,7 @@
     X(RGBA8_SRGB, VK_FORMAT_R8G8B8A8_SRGB)                                                                             \
     X(RGBA8_UNORM, VK_FORMAT_R8G8B8A8_UNORM)                                                                           \
     X(RGBA16_FLOAT, VK_FORMAT_R16G16B16A16_SFLOAT)                                                                     \
+    X(RGB10A2_UNORM, VK_FORMAT_A2B10G10R10_UNORM_PACK32)                                                               \
     X(RG16_FLOAT, VK_FORMAT_R16G16_SFLOAT)                                                                             \
     X(RG8_UNORM, VK_FORMAT_R8G8_UNORM)                                                                                 \
     X(R8_UNORM, VK_FORMAT_R8_UNORM)                                                                                    \

@@ -6,8 +6,12 @@
 #include "tau/serialization.h"
 #include "tau/serialization_detail.h"
 
+#include <algorithm>
 #include <cstring>
+#include <mutex>
+#include <span>
 #include <string>
+#include <unordered_map>
 #include <unordered_set>
 #include <utility>
 #include <vector>
@@ -472,6 +476,15 @@ namespace tau::serialization
                           const std::vector<scene_property_t>& props, const entity_refs_t& refs,
                           const std::string& owner, std::vector<std::string>* unknown)
         {
+            if (has_field_moves(static_cast<u32_t>(type.info().hash())))
+            {
+                std::vector<scene_property_t> moved = props;
+                if (migrate_fields(static_cast<u32_t>(type.info().hash()), moved))
+                {
+                    apply_fields(ctx, object, type, moved, refs, owner, unknown);
+                    return;
+                }
+            }
             for (const scene_property_t& prop : props)
             {
                 tau::reflection::data_t data = type.data(prop.prop_hash);
@@ -496,4 +509,70 @@ namespace tau::serialization
             }
         }
     } // namespace detail
+    namespace
+    {
+        std::mutex g_moves_mutex;
+        std::unordered_map<u32_t, std::vector<field_move_t>> g_moves;
+    } // namespace
+
+    namespace detail
+    {
+        bool has_field_moves(u32_t type_hash)
+        {
+            std::scoped_lock lock(g_moves_mutex);
+            return g_moves.contains(type_hash);
+        }
+    } // namespace detail
+
+    void register_field_moves(u32_t data_hash, u32_t info_hash, std::span<const field_move_t> moves)
+    {
+        std::scoped_lock lock(g_moves_mutex);
+        g_moves[data_hash].assign(moves.begin(), moves.end());
+        g_moves[info_hash].assign(moves.begin(), moves.end());
+    }
+
+    bool migrate_fields(u32_t type_hash, std::vector<scene_property_t>& props)
+    {
+        std::vector<field_move_t> moves;
+        {
+            std::scoped_lock lock(g_moves_mutex);
+            const auto it = g_moves.find(type_hash);
+            if (it == g_moves.end()) { return false; }
+            moves = it->second;
+        }
+        // a flat leaf under a moved key (a struct under it is the new group already)
+        std::vector<std::pair<const field_move_t*, scene_property_t>> taken;
+        std::erase_if(props,
+                      [&](scene_property_t& p)
+                      {
+                          if (p.type == scene_value_type_e::STRUCT) { return false; }
+                          for (const field_move_t& m : moves)
+                          {
+                              if (p.prop_hash != hash_string(m.from)) { continue; }
+                              taken.emplace_back(&m, std::move(p));
+                              return true;
+                          }
+                          return false;
+                      });
+        for (auto& [m, prop] : taken)
+        {
+            prop.prop_hash = hash_string(m->to);
+            prop.prop_name = m->to;
+            const u32_t group_hash = hash_string(m->group);
+            auto group =
+                std::ranges::find_if(props, [&](const scene_property_t& p)
+                                     { return p.prop_hash == group_hash && p.type == scene_value_type_e::STRUCT; });
+            if (group == props.end())
+            {
+                scene_property_t g;
+                g.prop_hash = group_hash;
+                g.prop_name = m->group;
+                g.type = scene_value_type_e::STRUCT;
+                props.push_back(std::move(g));
+                group = props.end() - 1;
+            }
+            group->children.push_back(std::move(prop));
+        }
+        return !taken.empty();
+    }
 } // namespace tau::serialization

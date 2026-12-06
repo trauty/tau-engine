@@ -26,10 +26,9 @@ float3 tonemap(float3 c, uint op)
 float3 to_10_bit(float3 e) { return floor(saturate(e) * 1023.0f + 0.5f) / 1023.0f; }
 
 // scene-referred: vignette, white balance, contrast, saturation; then the tonemap and the encode; display-referred:
-// lift / gamma / gain on the encoded signal
-[shader("compute")]
-[numthreads(8, 8, 1)]
-void cs_final_pass(uint3 tid: SV_DispatchThreadID)
+// lift / gamma / gain and the LUTs on the encoded signal
+// LUT: the kernel with the LUTs (a branch the plain kernel keeps out: its code shape cost 0.015 ms untaken)
+void final_pass<let LUT : bool>(uint3 tid)
 {
     const FinalPassParams p = getBufferAs<FinalPassParams>(pc.object_buffer)[0];
     RWTexture2D<float4> display = getStorageImage(p.display);
@@ -61,8 +60,31 @@ void cs_final_pass(uint3 tid: SV_DispatchThreadID)
         e = p.gain.xyz * (e + p.lift.xyz * (1.0f - e));
         e = saturate(pow(max(e, 0.0f), p.inv_gamma.xyz));
     }
+    // each LUT's texel centres span [0, 1]: its first and last centres at 0 and 1
+    if (LUT)
+    {
+        float3 graded = e;
+        [ForceUnroll]
+        for (uint i = 0u; i < 2u; i++)
+        {
+            if (p.lut_amount[i] <= 0.0f) { continue; }
+            const float n = p.lut_size[i];
+            const float3 uvw = e * ((n - 1.0f) / n) + 0.5f / n;
+            const float3 looked = getTexture3D(p.lut[i]).SampleLevel(getSampler(SAMPLER_LINEAR_CLAMP), uvw, 0.0f).rgb;
+            graded += p.lut_amount[i] * (looked - e);
+        }
+        e = saturate(graded);
+    }
     display[tid.xy] = float4(to_10_bit(e), 1.0f);
 }
+
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void cs_final_pass(uint3 tid: SV_DispatchThreadID) { final_pass<false>(tid); }
+
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void cs_final_pass_lut(uint3 tid: SV_DispatchThreadID) { final_pass<true>(tid); }
 
 struct OutputVertex
 {

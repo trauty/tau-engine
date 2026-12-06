@@ -1,6 +1,9 @@
 #include "final_pass.h"
 
+#include "tau/asset.h"
+#include "tau/assets/lut.h"
 #include "tau/render/frame.h"
+#include "tau/render/post/profile_blend.h"
 #include "tau/rhi/frame_upload.h"
 #include "tau/rhi/gpu_structs.h"
 #include "tau/rhi/pipelines.h"
@@ -41,6 +44,7 @@ namespace tau::renderer::final_pass
         };
 
         pipelines::pipeline_h g_final;
+        pipelines::pipeline_h g_final_lut;
         pipelines::pipeline_h g_output;
 
         using m3 = f64[3][3];
@@ -132,7 +136,22 @@ namespace tau::renderer::final_pass
             return out;
         }
 
-        gpu::FinalPassParams params_of(const view_profile_t& p, bool raw)
+        void set_luts(gpu::FinalPassParams& out, u32_t view_hash)
+        {
+            const profile_blend::lut_mix_t& mix = profile_blend::lut_mix(view_hash);
+            for (u32_t i = 0; i < 2; i++)
+            {
+                const lut_t* lut = mix.amount[i] > 0.0f ? assets::get(mix.lut[i]) : nullptr;
+                // still loading: that share ungraded
+                if (!lut || lut->id == renderer::BINDLESS_NULL_HANDLE) { continue; }
+                out.lut[i] = lut->id;
+                out.lut_amount[i] = mix.amount[i];
+                out.lut_size[i] = static_cast<f32>(lut->size);
+                out.flags |= TAU_FINAL_LUT;
+            }
+        }
+
+        gpu::FinalPassParams params_of(const view_profile_t& p, u32_t view_hash, bool raw)
         {
             gpu::FinalPassParams out = {};
             out.tonemap = static_cast<u32_t>(p.tonemap);
@@ -142,22 +161,24 @@ namespace tau::renderer::final_pass
                 out.flags = TAU_FINAL_RAW;
                 return out;
             }
-            const bool neutral_balance = p.white_balance == static_cast<f32>(NEUTRAL_KELVIN) && p.tint == 0.0f;
+            const view_grade_t& g = p.grade;
+            const bool neutral_balance = g.white_balance == static_cast<f32>(NEUTRAL_KELVIN) && g.tint == 0.0f;
             const bool neutral_lgg =
-                p.lift == vec3() && p.gamma == vec3(1.0f, 1.0f, 1.0f) && p.gain == vec3(1.0f, 1.0f, 1.0f);
+                g.lift == vec3() && g.gamma == vec3(1.0f, 1.0f, 1.0f) && g.gain == vec3(1.0f, 1.0f, 1.0f);
             out.flags = (neutral_balance ? 0u : TAU_FINAL_WHITE_BALANCE) |
-                        (p.contrast == 1.0f ? 0u : TAU_FINAL_CONTRAST) |
-                        (p.saturation == 1.0f ? 0u : TAU_FINAL_SATURATION) | (neutral_lgg ? 0u : TAU_FINAL_LGG) |
-                        (p.vignette > 0.0f ? TAU_FINAL_VIGNETTE : 0u);
-            if (!neutral_balance) { out.white_balance = white_balance(p.white_balance, p.tint); }
-            out.contrast = std::max(p.contrast, 1e-3f);
-            out.saturation = std::max(p.saturation, 0.0f);
-            out.lift = vec4(p.lift, 0.0f);
-            out.inv_gamma = vec4(1.0f / std::max(p.gamma.x, 1e-3f), 1.0f / std::max(p.gamma.y, 1e-3f),
-                                 1.0f / std::max(p.gamma.z, 1e-3f), 0.0f);
-            out.gain = vec4(p.gain, 0.0f);
-            out.vignette = p.vignette;
-            out.vignette_radius = p.vignette_radius;
+                        (g.contrast == 1.0f ? 0u : TAU_FINAL_CONTRAST) |
+                        (g.saturation == 1.0f ? 0u : TAU_FINAL_SATURATION) | (neutral_lgg ? 0u : TAU_FINAL_LGG) |
+                        (p.vignette.strength > 0.0f ? TAU_FINAL_VIGNETTE : 0u);
+            if (!neutral_balance) { out.white_balance = white_balance(g.white_balance, g.tint); }
+            out.contrast = std::max(g.contrast, 1e-3f);
+            out.saturation = std::max(g.saturation, 0.0f);
+            out.lift = vec4(g.lift, 0.0f);
+            out.inv_gamma = vec4(1.0f / std::max(g.gamma.x, 1e-3f), 1.0f / std::max(g.gamma.y, 1e-3f),
+                                 1.0f / std::max(g.gamma.z, 1e-3f), 0.0f);
+            out.gain = vec4(g.gain, 0.0f);
+            out.vignette = p.vignette.strength;
+            out.vignette_radius = p.vignette.radius;
+            set_luts(out, view_hash);
             return out;
         }
 
@@ -167,7 +188,8 @@ namespace tau::renderer::final_pass
             gpu::FinalPassParams p = f.params;
             p.hdr = graph::sampled_id(*rc.graph, f.hdr);
             p.display = graph::storage_id(*rc.graph, f.display);
-            if (!pipelines::bind(rc.cmd, g_final, frame::view_globals_offset(f.view_hash))) { return; }
+            const pipelines::pipeline_h pipeline = (p.flags & TAU_FINAL_LUT) != 0u ? g_final_lut : g_final;
+            if (!pipelines::bind(rc.cmd, pipeline, frame::view_globals_offset(f.view_hash))) { return; }
             pipelines::push(rc.cmd, {upload_frame_data(&p, sizeof(p)), 0, 0, 0});
             const VkExtent2D extent = graph::extent(*rc.graph, f.display);
             vkCmdDispatch(rc.cmd, (extent.width + 7) / 8, (extent.height + 7) / 8, 1);
@@ -187,32 +209,40 @@ namespace tau::renderer::final_pass
     void init()
     {
         g_final = pipelines::find(SHADER_PATH, "cs_final_pass");
+        g_final_lut = pipelines::find(SHADER_PATH, "cs_final_pass_lut");
         g_output = pipelines::find(SHADER_PATH, "fs_output");
     }
 
     void shutdown()
     {
         g_final = {};
+        g_final_lut = {};
         g_output = {};
     }
 
-    void build(graph::graph_t& g, graph::image_h hdr, graph::image_h output, const view_profile_t& profile,
-               u32_t view_hash, bool raw)
+    graph::image_h build_final(graph::graph_t& g, graph::image_h hdr, const view_profile_t& profile, u32_t view_hash,
+                               bool raw)
     {
-        if (!hdr.valid() || !output.valid()) { return; }
+        if (!hdr.valid()) { return {}; }
         const VkExtent2D extent = graph::extent(g, hdr);
         const graph::image_h display = graph::create_image(
             g, "DisplayImage", {.format = DISPLAY_FORMAT, .width = extent.width, .height = extent.height});
 
-        graph::pass_h pass =
-            graph::add_pass(g, "FinalPass", &record_final, final_t{hdr, display, params_of(profile, raw), view_hash});
+        const graph::pass_h pass = graph::add_pass(
+            g, "FinalPass", &record_final, final_t{hdr, display, params_of(profile, view_hash, raw), view_hash});
         graph::use(g, pass, hdr, graph::access_e::SAMPLED);
         graph::use(g, pass, display, graph::access_e::STORAGE_WRITE);
+        return display;
+    }
 
+    void build_output(graph::graph_t& g, graph::image_h display, graph::image_h output, const view_profile_t& profile,
+                      u32_t view_hash, bool raw)
+    {
+        if (!display.valid() || !output.valid()) { return; }
         gpu::OutputPassParams op = {};
         op.flags = raw ? 0u : TAU_OUTPUT_DITHER | (profile.grain > 0.0f ? TAU_OUTPUT_GRAIN : 0u);
         op.grain = profile.grain;
-        pass = graph::add_pass(g, "Output", &record_output, output_t{display, op, view_hash});
+        const graph::pass_h pass = graph::add_pass(g, "Output", &record_output, output_t{display, op, view_hash});
         graph::use(g, pass, display, graph::access_e::SAMPLED);
         graph::use(g, pass, output, graph::access_e::COLOR_WRITE, graph::load_e::DONT_CARE);
     }

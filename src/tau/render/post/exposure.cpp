@@ -102,15 +102,16 @@ namespace tau::renderer::exposure
 
         gpu::ExposureParams params_of(const view_profile_t& profile, bool restart)
         {
+            const view_exposure_t& e = profile.exposure;
             gpu::ExposureParams p = {};
-            const bool is_auto = g_override <= 0.0f && profile.exposure_mode == exposure_mode_e::AUTO;
-            p.min_ev100 = std::min(profile.auto_min_ev100, profile.auto_max_ev100);
-            p.max_ev100 = std::max(profile.auto_min_ev100, profile.auto_max_ev100);
-            p.meter_low = std::clamp(profile.meter_low * 0.01f, 0.0f, 1.0f);
-            p.meter_high = std::clamp(profile.meter_high * 0.01f, p.meter_low, 1.0f);
-            p.speed_bright = std::max(profile.adapt_to_bright, 0.0f);
-            p.speed_dark = std::max(profile.adapt_to_dark, 0.0f);
-            p.compensation = profile.compensation;
+            const bool is_auto = g_override <= 0.0f && e.mode == exposure_mode_e::AUTO;
+            p.min_ev100 = std::min(e.min_ev100, e.max_ev100);
+            p.max_ev100 = std::max(e.min_ev100, e.max_ev100);
+            p.meter_low = std::clamp(e.meter_low * 0.01f, 0.0f, 1.0f);
+            p.meter_high = std::clamp(e.meter_high * 0.01f, p.meter_low, 1.0f);
+            p.speed_bright = std::max(e.adapt_to_bright, 0.0f);
+            p.speed_dark = std::max(e.adapt_to_dark, 0.0f);
+            p.compensation = e.compensation;
             p.dt = frame::frame_dt();
             if (g_override > 0.0f)
             {
@@ -119,8 +120,8 @@ namespace tau::renderer::exposure
             }
             else
             {
-                p.start_ev100 = is_auto ? std::clamp(profile.ev100, p.min_ev100, p.max_ev100) : profile.ev100;
-                p.fixed = from_ev100(profile.ev100, profile.compensation);
+                p.start_ev100 = is_auto ? std::clamp(e.ev100, p.min_ev100, p.max_ev100) : e.ev100;
+                p.fixed = from_ev100(e.ev100, e.compensation);
             }
             p.flags = (is_auto ? TAU_EXPOSURE_AUTO : 0u) | (restart ? TAU_EXPOSURE_RESTART : 0u);
             return p;

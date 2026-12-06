@@ -56,4 +56,6 @@ namespace tau::serialization::detail
 
     nlohmann::json pod_to_json(pod_layout_t layout, const u8_t* bytes);
     bool pod_from_json(pod_layout_t layout, const nlohmann::json& value, u8_t* out);
+    // a registered regrouping for the type (serialization.h field_move_t)
+    bool has_field_moves(u32_t type_hash);
 } // namespace tau::serialization::detail
