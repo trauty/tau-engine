@@ -144,20 +144,11 @@ namespace tau::renderer::reflection_probes
         // measure::start: the next build starts over
         bool g_restart = false;
 
-        u32_t slot_key(const char* name, u32_t slot)
-        {
-            const u32_t key = hash_string(name) + slot + 1u;
-            return key != 0 ? key : 1u;
-        }
-
         void release_slot(graph::graph_t& g, u32_t slot)
         {
             for (const char* name : {CUBE_NAME, SH_NAME})
             {
-                if (graph::persistent_alive(g, name, slot_key(name, slot)))
-                {
-                    graph::release_persistent(g, name, slot_key(name, slot));
-                }
+                if (graph::persistent_alive(g, name, slot)) { graph::release_persistent(g, name, slot); }
             }
         }
 
@@ -181,11 +172,11 @@ namespace tau::renderer::reflection_probes
                  .cube = true,
                  .usage = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT,
                  .sampled_alias = true},
-                slot_key(CUBE_NAME, slot));
+                slot);
         }
 
         graph::buffer_h declare_sh(graph::graph_t& g, u32_t slot)
-        { return graph::persistent_buffer(g, SH_NAME, {SH_BYTES}, slot_key(SH_NAME, slot)); }
+        { return graph::persistent_buffer(g, SH_NAME, {SH_BYTES}, slot); }
 
         // what the captures' hits see of the lighting and the classes: a change recaptures every probe
         u64_t light_key(const render_scene_t& scene)
@@ -521,8 +512,7 @@ namespace tau::renderer::reflection_probes
         {
             slot_t& sl = slots[i];
             if (sl.key == 0 || !sl.ready) { continue; }
-            if (!graph::persistent_alive(g, CUBE_NAME, slot_key(CUBE_NAME, i)) ||
-                !graph::persistent_alive(g, SH_NAME, slot_key(SH_NAME, i)))
+            if (!graph::persistent_alive(g, CUBE_NAME, i) || !graph::persistent_alive(g, SH_NAME, i))
             {
                 sl.ready = false;
                 sl.state = state_e::NEW;

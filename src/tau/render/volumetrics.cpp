@@ -161,9 +161,6 @@ namespace tau::renderer::volumetrics
         f64 g_dense_time = 0.0;
         u64_t g_media_version = 1;
 
-        u32_t view_key(u32_t view_hash, const char* name)
-        { return ((hash_string(name) ^ view_hash * 0x9E3779B1u) & ~3u) | 1u; }
-
         graph::image_desc_t grid_desc(u32_t x, u32_t y, u32_t z)
         {
             return {.format = FORMAT,
@@ -265,18 +262,9 @@ namespace tau::renderer::volumetrics
             y = axis(std::sqrt(cells / aspect), extent.height);
         }
 
-        u32_t slot_key(const char* name, u32_t slot)
-        {
-            const u32_t key = hash_string(name) + slot * 7919u + 1u;
-            return key != 0 ? key : 1u;
-        }
-
         void release_slot_image(graph::graph_t& g, const char* name, u32_t slot)
         {
-            if (graph::persistent_alive(g, name, slot_key(name, slot)))
-            {
-                graph::release_persistent(g, name, slot_key(name, slot));
-            }
+            if (graph::persistent_alive(g, name, slot)) { graph::release_persistent(g, name, slot); }
         }
 
         void release_dense_slot(graph::graph_t& g, u32_t slot)
@@ -300,7 +288,7 @@ namespace tau::renderer::volumetrics
         void release(graph::graph_t& g)
         {
             if (g_state.view_hash == 0) { return; }
-            const u32_t key = view_key(g_state.view_hash, SOURCE);
+            const u32_t key = g_state.view_hash;
             if (graph::persistent_alive(g, SOURCE, key)) { graph::release_persistent(g, SOURCE, key); }
             g_state = {};
         }
@@ -557,15 +545,14 @@ namespace tau::renderer::volumetrics
                 }
 
                 const u32_t slot = slots[i];
-                const bool alive = graph::persistent_alive(g, DENSE_DENSITY, slot_key(DENSE_DENSITY, slot)) &&
-                                   graph::persistent_alive(g, DENSE_BRICKS, slot_key(DENSE_BRICKS, slot));
-                im.density = graph::persistent_image(g, DENSE_DENSITY, dense_desc(in.dims[0], in.dims[1], in.dims[2]),
-                                                     slot_key(DENSE_DENSITY, slot));
+                const bool alive =
+                    graph::persistent_alive(g, DENSE_DENSITY, slot) && graph::persistent_alive(g, DENSE_BRICKS, slot);
+                im.density =
+                    graph::persistent_image(g, DENSE_DENSITY, dense_desc(in.dims[0], in.dims[1], in.dims[2]), slot);
                 const u32_t bd[3] = {(in.dims[0] + TAU_FOG_DENSE_BRICK - 1) / TAU_FOG_DENSE_BRICK,
                                      (in.dims[1] + TAU_FOG_DENSE_BRICK - 1) / TAU_FOG_DENSE_BRICK,
                                      (in.dims[2] + TAU_FOG_DENSE_BRICK - 1) / TAU_FOG_DENSE_BRICK};
-                im.bricks = graph::persistent_image(g, DENSE_BRICKS, dense_desc(bd[0], bd[1], bd[2]),
-                                                    slot_key(DENSE_BRICKS, slot));
+                im.bricks = graph::persistent_image(g, DENSE_BRICKS, dense_desc(bd[0], bd[1], bd[2]), slot);
                 g_stats.dense_bytes +=
                     2ull * (u64_t(in.dims[0]) * in.dims[1] * in.dims[2] + u64_t(bd[0]) * bd[1] * bd[2]);
 
@@ -621,9 +608,8 @@ namespace tau::renderer::volumetrics
                     const u32_t gd[3] = {grid_dim(in.dims[0], TAU_FOG_DENSE_DIR_DIV, TAU_FOG_DENSE_DIR_TEXELS),
                                          grid_dim(in.dims[1], TAU_FOG_DENSE_DIR_DIV, TAU_FOG_DENSE_DIR_TEXELS),
                                          grid_dim(in.dims[2], TAU_FOG_DENSE_DIR_DIV, TAU_FOG_DENSE_DIR_TEXELS)};
-                    const bool grid_alive = graph::persistent_alive(g, DENSE_DIR_T, slot_key(DENSE_DIR_T, slot));
-                    im.dir_t = graph::persistent_image(g, DENSE_DIR_T, dense_desc(gd[0], gd[1], gd[2]),
-                                                       slot_key(DENSE_DIR_T, slot));
+                    const bool grid_alive = graph::persistent_alive(g, DENSE_DIR_T, slot);
+                    im.dir_t = graph::persistent_image(g, DENSE_DIR_T, dense_desc(gd[0], gd[1], gd[2]), slot);
                     g_stats.dense_bytes += 2ull * gd[0] * gd[1] * gd[2];
                     const vec3 dir = scene.dir_light.direction;
                     if (bake || !grid_alive || !st.dir_built || std::memcmp(&st.dir, &dir, sizeof(vec3)) != 0)
@@ -703,9 +689,8 @@ namespace tau::renderer::volumetrics
                                          grid_dim(in.dims[1], TAU_FOG_DENSE_LIGHT_DIV, TAU_FOG_DENSE_LIGHT_TEXELS),
                                          grid_dim(in.dims[2], TAU_FOG_DENSE_LIGHT_DIV, TAU_FOG_DENSE_LIGHT_TEXELS)};
                     const char* name = DENSE_LIGHT_T[k];
-                    const bool grid_alive = graph::persistent_alive(g, name, slot_key(name, slot));
-                    im.light_t[k] =
-                        graph::persistent_image(g, name, dense_desc(gd[0], gd[1], gd[2]), slot_key(name, slot));
+                    const bool grid_alive = graph::persistent_alive(g, name, slot);
+                    im.light_t[k] = graph::persistent_image(g, name, dense_desc(gd[0], gd[1], gd[2]), slot);
                     g_stats.dense_bytes += 2ull * gd[0] * gd[1] * gd[2];
                     // what the grid's segments depend on: the light's position and emitting sphere
                     const vec4 key = {light.position.x, light.position.y, light.position.z, light.radius};
@@ -871,8 +856,7 @@ namespace tau::renderer::volumetrics
 
         const history::pair_t hist = history::persistent_pair(g, t.history, HISTORY, grid_desc(x, y, z));
         t.fog.lit = hist.current;
-        t.fog.source = graph::persistent_image(g, SOURCE, grid_desc(gi_dim(x), gi_dim(y), gi_dim(z)),
-                                               view_key(view->name_hash, SOURCE));
+        t.fog.source = graph::persistent_image(g, SOURCE, grid_desc(gi_dim(x), gi_dim(y), gi_dim(z)), view->name_hash);
         t.fog.grid = true;
         g_frame.grid = true;
         g_frame.view_hash = view->name_hash;

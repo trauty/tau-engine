@@ -1012,19 +1012,20 @@ namespace tau::renderer::light_shadows
         if (!scene || !st.active || st.scene != scene) { return; }
 
         const u32_t res = st.res;
-        t.local_shadows.atlas =
-            graph::persistent_image(g, ATLAS_NAME,
-                                    {.format = VK_FORMAT_D16_UNORM,
-                                     .width = res,
-                                     .height = res,
-                                     .usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT |
-                                              VK_IMAGE_USAGE_TRANSFER_DST_BIT});
-        const graph::image_h statics = graph::persistent_image(
-            g, STATIC_NAME,
+        // the copies both ways: PROMOTE reads the atlas and writes the static atlas
+        constexpr VkImageUsageFlags copy_usage = VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+        t.local_shadows.atlas = graph::persistent_image(
+            g, ATLAS_NAME,
             {.format = VK_FORMAT_D16_UNORM,
              .width = res,
              .height = res,
-             .usage = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT});
+             .usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | copy_usage});
+        const graph::image_h statics =
+            graph::persistent_image(g, STATIC_NAME,
+                                    {.format = VK_FORMAT_D16_UNORM,
+                                     .width = res,
+                                     .height = res,
+                                     .usage = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | copy_usage});
         const u32_t cells = res / TAU_LIGHT_SHADOW_MINMAX_CELL;
         t.local_shadows.minmax =
             graph::persistent_image(g, MINMAX_NAME,

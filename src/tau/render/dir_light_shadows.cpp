@@ -292,13 +292,14 @@ namespace tau::renderer::dir_light_shadows
         // whole min / max tiles per quadrant
         const u32_t res =
             std::max(set.shadows.dir_light_resolution & ~(TAU_SHADOW_MINMAX_TILE - 1u), TAU_SHADOW_MINMAX_TILE);
-        // contents and layout kept across frames: unchanged cascades are not drawn again
-        t.dir_light.atlas = graph::persistent_image(
-            g, "DirLightCascadeAtlas",
-            {.format = ctx.depth_format,
-             .width = 2 * res,
-             .height = 2 * res,
-             .usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT});
+        // contents and layout kept across frames: unchanged cascades are not drawn again; transfer for readbacks
+        t.dir_light.atlas =
+            graph::persistent_image(g, "DirLightCascadeAtlas",
+                                    {.format = ctx.depth_format,
+                                     .width = 2 * res,
+                                     .height = 2 * res,
+                                     .usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT |
+                                              VK_IMAGE_USAGE_TRANSFER_SRC_BIT});
         t.dir_light.cascades = graph::persistent_buffer(g, "DirLightCascades", {sizeof(gpu::DirLightCascades)});
 
         // the visible depth range

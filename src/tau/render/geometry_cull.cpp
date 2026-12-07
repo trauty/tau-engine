@@ -461,8 +461,8 @@ namespace tau::renderer::geometry_cull
                                           {.format = VK_FORMAT_R32_SFLOAT,
                                            .width = hiz_extent.width,
                                            .height = hiz_extent.height,
-                                           .mips = out.hiz_mips},
-                                          hash_string(vs.hiz_name));
+                                           .mips = out.hiz_mips,
+                                           .usage = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT});
         out.instances = scene::instances(scene);
         out.records = scene::cull_records(scene);
         out.parts = geometry::parts(g);

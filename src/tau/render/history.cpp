@@ -30,24 +30,16 @@ namespace tau::renderer::history
 
         std::vector<state_t> g_states;
 
-        // a declared pair: when, and as what (a changed description starts it over)
+        // a declared pair: when
         struct pair_state_t
         {
             u32_t base = 0;
             const char* name = nullptr;
             u64_t last_frame = 0;
-            graph::image_desc_t desc;
             bool valid = false;
         };
 
         std::vector<pair_state_t> g_pairs;
-
-        bool same_desc(const graph::image_desc_t& a, const graph::image_desc_t& b)
-        {
-            return a.format == b.format && a.width == b.width && a.height == b.height &&
-                   a.extent_hash == b.extent_hash && a.scale == b.scale && a.depth == b.depth && a.mips == b.mips &&
-                   a.layers == b.layers && a.cube == b.cube && a.sampled_alias == b.sampled_alias;
-        }
 
         u32_t mix(u32_t a, u32_t b) { return a ^ (b + 0x9E3779B9u + (a << 6) + (a >> 2)); }
 
@@ -121,16 +113,16 @@ namespace tau::renderer::history
         auto it = std::find_if(g_pairs.begin(), g_pairs.end(), [&](const pair_state_t& p) { return p.base == base; });
         if (it == g_pairs.end())
         {
-            g_pairs.push_back({.base = base, .name = name, .last_frame = h.frame, .desc = desc, .valid = false});
+            g_pairs.push_back({.base = base, .name = name, .last_frame = h.frame, .valid = false});
             it = g_pairs.end() - 1;
         }
         else if (it->last_frame != h.frame)
         {
-            it->valid = h.valid && it->last_frame + 1 == h.frame && same_desc(it->desc, desc);
+            it->valid = h.valid && it->last_frame + 1 == h.frame;
             it->last_frame = h.frame;
-            it->desc = desc;
         }
-        out.valid = it->valid;
+        // last frame's image kept (not a changed desc, not freed)
+        out.valid = it->valid && !graph::restarted(g, out.previous);
         return out;
     }
 

@@ -12,6 +12,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstring>
 #include <string_view>
 
 #ifdef TAU_ENABLE_PROFILING
@@ -110,7 +111,6 @@ namespace tau::renderer::graph
         {
             u32_t hash = 0;
             VkDeviceSize size = 0;
-            VkBufferUsageFlags usage = 0;
             VkBuffer buffer = VK_NULL_HANDLE;
             VmaAllocation allocation = VK_NULL_HANDLE;
             VkDeviceAddress address = 0;
@@ -131,6 +131,20 @@ namespace tau::renderer::graph
         };
 
         u32_t hash_name(const char* name) { return hash_string(name ? std::string_view(name) : std::string_view{}); }
+
+        // the name's hash, an explicit key mixed in: two names never share an entry
+        u32_t persistent_key(const char* name, u32_t key)
+        {
+            const u32_t h = hash_name(name);
+            return key == 0 ? h : h ^ (key + 0x9E3779B9u + (h << 6) + (h >> 2));
+        }
+
+        // every usage a buffer access adds: a new access never recreates a persistent buffer
+        constexpr VkBufferUsageFlags PERSISTENT_BUFFER_USAGE =
+            VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT |
+            VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT |
+            VK_BUFFER_USAGE_CONDITIONAL_RENDERING_BIT_EXT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT |
+            VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
 
         bool is_depth(VkFormat f)
         {
@@ -464,6 +478,22 @@ namespace tau::renderer::graph
                    a.extent.height == b.extent.height && a.extent.depth == b.extent.depth &&
                    a.mipLevels == b.mipLevels && a.arrayLayers == b.arrayLayers && a.usage == b.usage &&
                    a.flags == b.flags;
+        }
+
+        // have serves want: the same image with at least want's usage
+        bool fits(const VkImageCreateInfo& have, const VkImageCreateInfo& want)
+        {
+            VkImageCreateInfo same = want;
+            same.usage = have.usage;
+            return same_info(have, same) && (have.usage & want.usage) == want.usage;
+        }
+
+        bool same_desc(const image_desc_t& a, const image_desc_t& b)
+        {
+            return a.format == b.format && a.width == b.width && a.height == b.height &&
+                   a.extent_hash == b.extent_hash && a.scale == b.scale && a.depth == b.depth && a.mips == b.mips &&
+                   a.layers == b.layers && a.cube == b.cube && a.usage == b.usage &&
+                   a.sampled_alias == b.sampled_alias && std::memcmp(&a.clear, &b.clear, sizeof(a.clear)) == 0;
         }
 
         void destroy_cached(cached_image_t& c)
@@ -828,26 +858,18 @@ namespace tau::renderer::graph
             return nullptr;
         }
 
-        // created or recreated on a changed desc / usage; contents restart then
+        // created, or recreated as its declaration found (img.restarted); contents restart then
         void realize_persistent(graph_t& g, graph_t::image_t& img, sync_t& sync)
         {
             VkImageCreateInfo info = create_info(img);
             persistent_image_t* p = find_persistent(*g.cache, img.persistent_hash);
-            if (p != nullptr && p->image != VK_NULL_HANDLE)
+            if (p != nullptr && p->image != VK_NULL_HANDLE && img.restarted)
             {
-                // the usage only grows: a frame with fewer accesses keeps the image (and what it holds)
-                VkImageCreateInfo wanted = info;
-                wanted.usage |= p->info.usage;
-                // p's image with this frame's usage added
+                // only more usage: every usage so far, a frame that declares less keeps it
                 VkImageCreateInfo grown = p->info;
-                grown.usage = wanted.usage;
-                if (same_info(p->info, wanted)) { info = p->info; }
-                else
-                {
-                    // a new access on the same image: recreated once with every usage so far
-                    if (same_info(grown, wanted)) { info = wanted; }
-                    retire(*p);
-                }
+                grown.usage |= info.usage;
+                if (fits(grown, info)) { info.usage = grown.usage; }
+                retire(*p);
             }
             if (p == nullptr)
             {
@@ -877,13 +899,8 @@ namespace tau::renderer::graph
         void realize_persistent(graph_t& g, graph_t::buffer_t& buf, sync_t& sync)
         {
             persistent_buffer_t* p = find_persistent_buffer(*g.cache, buf.persistent_hash);
-            // the usage only grows: a frame with fewer accesses keeps the buffer (and what it holds), a new access
-            // recreates it once with every usage so far
-            if (p != nullptr && p->buffer != VK_NULL_HANDLE)
-            {
-                buf.usage |= p->usage;
-                if (p->size != buf.desc.size || p->usage != buf.usage) { retire(*p); }
-            }
+            buf.usage = PERSISTENT_BUFFER_USAGE;
+            if (p != nullptr && p->buffer != VK_NULL_HANDLE && buf.restarted) { retire(*p); }
             if (p == nullptr)
             {
                 g.cache->persistent_buffers.push_back({});
@@ -893,7 +910,6 @@ namespace tau::renderer::graph
             {
                 p->hash = buf.persistent_hash;
                 p->size = buf.desc.size;
-                p->usage = buf.usage;
                 const VkBufferCreateInfo info = buffer_info(buf.desc.size, buf.usage);
                 const VmaAllocationCreateInfo alloc = {.usage = VMA_MEMORY_USAGE_GPU_ONLY};
                 VK_CHECK(vmaCreateBuffer(ctx.allocator, &info, &alloc, &p->buffer, &p->allocation, nullptr));
@@ -1066,9 +1082,24 @@ namespace tau::renderer::graph
 
     image_h persistent_image(graph_t& g, const char* name, const image_desc_t& desc, u32_t key)
     {
+        const u32_t hash = persistent_key(name, key);
+        for (u32_t i = 0; i < g.images.size(); i++)
+        {
+            const graph_t::image_t& img = g.images[i];
+            if (img.kind != PERSISTENT || img.persistent_hash != hash) { continue; }
+            if (!same_desc(img.desc, desc) || hash_name(img.name) != hash_name(name))
+            {
+                fail(g, "Persistent image declared twice in a frame as another image", nullptr, name);
+            }
+            return {i};
+        }
         const image_h h = create_image(g, name, desc);
-        g.images[h.index].kind = PERSISTENT;
-        g.images[h.index].persistent_hash = key != 0 ? key : hash_name(name);
+        graph_t::image_t& img = g.images[h.index];
+        img.kind = PERSISTENT;
+        img.persistent_hash = hash;
+        if (desc.extent_hash != 0) { fail(g, "Persistent image sized by an extent", nullptr, name); }
+        const persistent_image_t* p = find_persistent(*g.cache, hash);
+        img.restarted = p == nullptr || p->image == VK_NULL_HANDLE || !fits(p->info, create_info(img));
         return h;
     }
 
@@ -1098,7 +1129,7 @@ namespace tau::renderer::graph
 
     bool persistent_alive(const graph_t& g, const char* name, u32_t key)
     {
-        const u32_t hash = key != 0 ? key : hash_name(name);
+        const u32_t hash = persistent_key(name, key);
         for (const persistent_image_t& p : g.cache->persistent_images)
         {
             if (p.hash == hash && p.image != VK_NULL_HANDLE) { return true; }
@@ -1112,7 +1143,7 @@ namespace tau::renderer::graph
 
     void keep_persistent(graph_t& g, const char* name, u32_t key)
     {
-        const u32_t hash = key != 0 ? key : hash_name(name);
+        const u32_t hash = persistent_key(name, key);
         for (persistent_image_t& p : g.cache->persistent_images)
         {
             if (p.hash == hash) { p.last_used = g.cache->frame; }
@@ -1125,7 +1156,7 @@ namespace tau::renderer::graph
 
     void release_persistent(graph_t& g, const char* name, u32_t key)
     {
-        const u32_t hash = key != 0 ? key : hash_name(name);
+        const u32_t hash = persistent_key(name, key);
         std::erase_if(g.cache->persistent_images,
                       [&](persistent_image_t& p)
                       {
@@ -1144,11 +1175,29 @@ namespace tau::renderer::graph
 
     buffer_h persistent_buffer(graph_t& g, const char* name, const buffer_desc_t& desc, u32_t key)
     {
+        const u32_t hash = persistent_key(name, key);
+        for (u32_t i = 0; i < g.buffers.size(); i++)
+        {
+            const graph_t::buffer_t& buf = g.buffers[i];
+            if (buf.kind != PERSISTENT || buf.persistent_hash != hash) { continue; }
+            if (buf.desc.size != desc.size || hash_name(buf.name) != hash_name(name))
+            {
+                fail(g, "Persistent buffer declared twice in a frame as another buffer", nullptr, name);
+            }
+            return {i};
+        }
         const buffer_h h = create_buffer(g, name, desc);
-        g.buffers[h.index].kind = PERSISTENT;
-        g.buffers[h.index].persistent_hash = key != 0 ? key : hash_name(name);
+        graph_t::buffer_t& buf = g.buffers[h.index];
+        buf.kind = PERSISTENT;
+        buf.persistent_hash = hash;
+        const persistent_buffer_t* p = find_persistent_buffer(*g.cache, hash);
+        buf.restarted = p == nullptr || p->buffer == VK_NULL_HANDLE || p->size != desc.size;
         return h;
     }
+
+    bool restarted(const graph_t& g, image_h h) { return h.valid() && g.images[h.index].restarted; }
+
+    bool restarted(const graph_t& g, buffer_h h) { return h.valid() && g.buffers[h.index].restarted; }
 
     buffer_h import_buffer(graph_t& g, const char* name, VkBuffer buffer, VkDeviceSize size, VkDeviceAddress address)
     {
@@ -1217,6 +1266,15 @@ namespace tau::renderer::graph
                 return fail(g, "Use of an unknown resource", g.passes[u.pass].name, nullptr);
             }
             const access_info_t a = info_of(u.access, false, 0);
+            // a persistent image's usage is declared whole: a new one would recreate it empty
+            const graph_t::image_t* img = u.is_image ? &g.images[u.resource] : nullptr;
+            if (img != nullptr && img->kind == PERSISTENT && (a.image_usage & ~img->desc.usage) != 0)
+            {
+                TAU_LOG_ERROR("GRAPH", "Persistent image {} used beyond its declared usage (missing 0x{:x}) by pass {}",
+                              img->name, a.image_usage & ~img->desc.usage, g.passes[u.pass].name);
+                g.failed = true;
+                return false;
+            }
             if (a.attachment) { raster[u.pass] = true; }
         }
 

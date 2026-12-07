@@ -42,7 +42,8 @@ namespace tau::renderer::graph
         // 6 layers sampled as a cube; storage per level as 2D arrays
         bool cube = false;
         VkClearValue clear = {};
-        // beyond what this frame's accesses need: a persistent image read differently on later frames
+        // a transient image adds its accesses' usage; a persistent one's whole usage, every frame (a use beyond it
+        // fails compile: a new usage would recreate it empty)
         VkImageUsageFlags usage = 0;
         // the sampled id reads the image through its format's alias view, storage and attachments see the stored
         // format: an 8-bit UNORM format written as sRGB-encoded bytes (sRGB view), R32_UINT written as packed RGB9E5
@@ -124,6 +125,8 @@ namespace tau::renderer::graph
             image_desc_t desc;
             u32_t kind = 0;
             u32_t persistent_hash = 0;
+            // persistent: the cache holds no matching image, its contents start empty this frame
+            bool restarted = false;
             VkImage image = VK_NULL_HANDLE;
             VkImageView view = VK_NULL_HANDLE;
             u32_t sampled_id = NONE;
@@ -145,6 +148,7 @@ namespace tau::renderer::graph
             buffer_desc_t desc;
             u32_t kind = 0;
             u32_t persistent_hash = 0;
+            bool restarted = false;
             VkBuffer buffer = VK_NULL_HANDLE;
             VkDeviceAddress address = 0;
             VkBufferUsageFlags usage = 0;
@@ -203,8 +207,9 @@ namespace tau::renderer::graph
     TAU_ENGINE_API void set_extent(graph_t& g, u32_t hash, VkExtent2D extent);
 
     TAU_ENGINE_API image_h create_image(graph_t& g, const char* name, const image_desc_t& desc);
-    // kept across frames by name, contents and layout survive; a changed desc starts it over
-    // key 0: the name's hash
+    // kept across frames by name and key, contents and layout survive; a changed desc or more usage starts it over.
+    // key: tells apart the images of one name (a slot, a view), 0 for none. Declared again in the frame: the same
+    // handle (another desc fails compile). A fixed size (no extent_hash)
     TAU_ENGINE_API image_h persistent_image(graph_t& g, const char* name, const image_desc_t& desc, u32_t key = 0);
     // final_layout UNDEFINED: left as the last pass used it; set: reached even when no pass uses the image
     TAU_ENGINE_API image_h import_image(graph_t& g, const char* name, VkImage image, VkImageView view,
@@ -212,8 +217,12 @@ namespace tau::renderer::graph
                                         u32_t sampled_id = NONE);
 
     TAU_ENGINE_API buffer_h create_buffer(graph_t& g, const char* name, const buffer_desc_t& desc);
-    // key as persistent_image's
+    // key as persistent_image's; created with every buffer usage, so only a changed size starts it over
     TAU_ENGINE_API buffer_h persistent_buffer(graph_t& g, const char* name, const buffer_desc_t& desc, u32_t key = 0);
+    // a persistent image or buffer starts empty this frame (first declaration, freed, changed desc); known at
+    // declaration
+    TAU_ENGINE_API bool restarted(const graph_t& g, image_h h);
+    TAU_ENGINE_API bool restarted(const graph_t& g, buffer_h h);
     // the cache holds this persistent image or buffer from an earlier frame (unused ones are freed after a while:
     // false means a declaration starts empty); key as persistent_image's
     TAU_ENGINE_API bool persistent_alive(const graph_t& g, const char* name, u32_t key = 0);

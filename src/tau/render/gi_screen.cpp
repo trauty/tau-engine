@@ -43,10 +43,6 @@ namespace tau::renderer::gi_screen
         // the view whose persistents are allocated (the gather view keeps some without the whole chain)
         u32_t g_alloc_view = 0;
 
-        // a single persistent image per view, apart from the history pairs' keys (bit 1 set there)
-        u32_t view_key(u32_t view_hash, const char* name)
-        { return ((hash_string(name) ^ view_hash * 0x9E3779B1u) & ~3u) | 1u; }
-
         // the young blur: the main view's matrix last frame, the frames it has left
         struct young_t
         {
@@ -322,10 +318,7 @@ namespace tau::renderer::gi_screen
         if (vh == 0) { return; }
         for (const char* name : {"GiDenoisedSH", "GiDenoisedL1"})
         {
-            if (graph::persistent_alive(g, name, view_key(vh, name)))
-            {
-                graph::release_persistent(g, name, view_key(vh, name));
-            }
+            if (graph::persistent_alive(g, name, vh)) { graph::release_persistent(g, name, vh); }
         }
         g_alloc_view = 0;
         g_hist = {};
@@ -362,17 +355,19 @@ namespace tau::renderer::gi_screen
         o.aux = image("GiGatherAux", VK_FORMAT_R32_UINT);
         o.guide = guide.current;
         // last frame's denoise output is this frame's gather history (read before the denoise rewrites it)
-        o.denoised_sh = graph::persistent_image(g, "GiDenoisedSH", storage(VK_FORMAT_R16G16B16A16_SFLOAT, w, h),
-                                                view_key(view.name_hash, "GiDenoisedSH"));
-        o.denoised_l1 = graph::persistent_image(g, "GiDenoisedL1", storage(VK_FORMAT_R16G16_SFLOAT, w, h),
-                                                view_key(view.name_hash, "GiDenoisedL1"));
+        o.denoised_sh =
+            graph::persistent_image(g, "GiDenoisedSH", storage(VK_FORMAT_R16G16B16A16_SFLOAT, w, h), view.name_hash);
+        o.denoised_l1 =
+            graph::persistent_image(g, "GiDenoisedL1", storage(VK_FORMAT_R16G16_SFLOAT, w, h), view.name_hash);
         g_alloc_view = view.name_hash;
         history::pair_t gi;
         history::pair_t side;
         if (!o.lit_from_gather)
         {
-            gi = history::persistent_pair(g, t.history, "GiScreen",
-                                          storage(VK_FORMAT_R16G16B16A16_SFLOAT, extent.width, extent.height));
+            // copied by noise readbacks
+            graph::image_desc_t gi_desc = storage(VK_FORMAT_R16G16B16A16_SFLOAT, extent.width, extent.height);
+            gi_desc.usage |= VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
+            gi = history::persistent_pair(g, t.history, "GiScreen", gi_desc);
             side = history::persistent_pair(g, t.history, "GiScreenSide",
                                             storage(VK_FORMAT_R32_UINT, extent.width, extent.height));
             o.gi = gi.current;

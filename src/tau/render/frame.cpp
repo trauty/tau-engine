@@ -611,14 +611,14 @@ namespace tau::renderer::frame
                           VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT});
             t.scene_color = color.current;
             t.prev.color = color.previous;
-            // reverse depth: far is 0
-            const history::pair_t depth =
-                history::persistent_pair(g, h, "SceneDepth",
-                                         {.format = ctx.depth_format,
-                                          .width = extent.width,
-                                          .height = extent.height,
-                                          .usage = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT |
-                                                   VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT});
+            // reverse depth: far is 0; transfer both ways for G-buffer dumps and loads
+            const history::pair_t depth = history::persistent_pair(
+                g, h, "SceneDepth",
+                {.format = ctx.depth_format,
+                 .width = extent.width,
+                 .height = extent.height,
+                 .usage = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT |
+                          VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT});
             t.scene_depth = depth.current;
             t.prev.depth = depth.previous;
         }
@@ -731,12 +731,16 @@ namespace tau::renderer::frame
             }
             else
             {
-                t.final_output = graph::persistent_image(g, "OutputTarget",
-                                                         {.format = sc.format,
-                                                          .width = in.output_extent.width,
-                                                          .height = in.output_extent.height,
-                                                          .clear = grey},
-                                                         in.output_hash);
+                // drawn, overlays over it; sampled by the editor's viewport, copied by readbacks
+                t.final_output =
+                    graph::persistent_image(g, "OutputTarget",
+                                            {.format = sc.format,
+                                             .width = in.output_extent.width,
+                                             .height = in.output_extent.height,
+                                             .clear = grey,
+                                             .usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT |
+                                                      VK_IMAGE_USAGE_TRANSFER_SRC_BIT},
+                                            in.output_hash);
             }
 
             const debug_view_e* set_view = view_debug_views.find(in.post_view_hash);

@@ -231,9 +231,12 @@ namespace tau::renderer::path_trace
         pass_t data = {
             .lights = t.lights,
             .decals = t.decals,
-            .accum = graph::persistent_image(
-                g, ACCUM_NAME,
-                {.format = VK_FORMAT_R32G32B32A32_SFLOAT, .width = extent.width, .height = extent.height}, view_hash),
+            .accum = graph::persistent_image(g, ACCUM_NAME,
+                                             {.format = VK_FORMAT_R32G32B32A32_SFLOAT,
+                                              .width = extent.width,
+                                              .height = extent.height,
+                                              .usage = VK_IMAGE_USAGE_STORAGE_BIT},
+                                             view_hash),
             .out = t.scene_color,
             .view_hash = view_hash,
             .reset = reset ? 1u : 0u,

@@ -315,20 +315,11 @@ namespace tau::renderer::gi
             std::copy_n(all, TAU_GI_REGIONS, st.regions);
         }
 
-        u32_t volume_key(const char* name, u32_t slot)
-        {
-            const u32_t key = hash_string(name) + slot + 1u;
-            return key != 0 ? key : 1u;
-        }
-
         void release_volume(graph::graph_t& g, u32_t slot)
         {
             for (const char* name : {VOLUME_IRRADIANCE_NAME, VOLUME_VISIBILITY_NAME, VOLUME_STATE_NAME})
             {
-                if (graph::persistent_alive(g, name, volume_key(name, slot)))
-                {
-                    graph::release_persistent(g, name, volume_key(name, slot));
-                }
+                if (graph::persistent_alive(g, name, slot)) { graph::release_persistent(g, name, slot); }
             }
         }
 
@@ -884,7 +875,7 @@ namespace tau::renderer::gi
             live++;
             for (const char* name : {VOLUME_IRRADIANCE_NAME, VOLUME_VISIBILITY_NAME, VOLUME_STATE_NAME})
             {
-                if (!graph::persistent_alive(g, name, volume_key(name, i))) { v.clear = v.pending = true; }
+                if (!graph::persistent_alive(g, name, i)) { v.clear = v.pending = true; }
             }
         }
         const u32_t traced_slot = !s.freeze && live > 0 ? next_volume(g_state) : ~0u;
@@ -977,12 +968,11 @@ namespace tau::renderer::gi
             f.irradiance = graph::persistent_image(
                 g, VOLUME_IRRADIANCE_NAME,
                 {.format = VK_FORMAT_R32_UINT, .width = w, .height = h, .usage = atlas_usage, .sampled_alias = true},
-                volume_key(VOLUME_IRRADIANCE_NAME, i));
+                i);
             f.visibility = graph::persistent_image(
                 g, VOLUME_VISIBILITY_NAME,
-                {.format = VK_FORMAT_R16G16_SFLOAT, .width = w, .height = h, .usage = atlas_usage},
-                volume_key(VOLUME_VISIBILITY_NAME, i));
-            f.state = graph::persistent_buffer(g, VOLUME_STATE_NAME, {n * 4ull}, volume_key(VOLUME_STATE_NAME, i));
+                {.format = VK_FORMAT_R16G16_SFLOAT, .width = w, .height = h, .usage = atlas_usage}, i);
+            f.state = graph::persistent_buffer(g, VOLUME_STATE_NAME, {n * 4ull}, i);
             v.gpu.update_interval = live;
             if (i == traced_slot) { volume_traced = static_cast<u32_t>(volumes.size()); }
             volumes.push_back(f);

@@ -52,7 +52,7 @@ namespace tau::renderer::history
     {
         graph::image_h current;
         graph::image_h previous;
-        // previous holds last frame's: the view's history is valid and the pair was declared last frame alike
+        // previous holds last frame's: the view's history is valid, the pair was declared last frame and its image kept
         bool valid = false;
     };
     // the name labels both images and must outlive the graph's frame (a string literal); declared again in the same
