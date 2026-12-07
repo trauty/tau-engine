@@ -6,6 +6,7 @@
 #include "tau/render/decals.h"
 #include "tau/render/dir_light_shadows.h"
 #include "tau/render/geometry.h"
+#include "tau/render/hit_light.h"
 #include "tau/render/light_grid.h"
 #include "tau/render/light_shadows.h"
 #include "tau/render/materials.h"
@@ -126,8 +127,7 @@ namespace tau::renderer::gi
         {
             cascades_t c;
             // what the world data was built for: another scene or a load starts it over
-            const render_scene_t* scene = nullptr;
-            u32_t loads = 0;
+            u64_t generation = 0;
             bool active = false;
             // the world data ran before: a later start counts as a cut
             bool ran = false;
@@ -645,13 +645,6 @@ namespace tau::renderer::gi
             vkCmdDispatch(rc.cmd, (extent.width + 7) / 8, (extent.height + 7) / 8, 1);
         }
 
-        void use_tables(graph::graph_t& g, graph::pass_h pass, const render_scene_t& scene)
-        {
-            graph::use(g, pass, scene::instances(scene), graph::access_e::STORAGE_READ);
-            graph::use(g, pass, geometry::parts(g), graph::access_e::STORAGE_READ);
-            graph::use(g, pass, materials::rows(g), graph::access_e::STORAGE_READ);
-        }
-
         struct query_pass_t
         {
             u64_t points = 0;
@@ -819,15 +812,14 @@ namespace tau::renderer::gi
         // another scene, a load, the GI back on, its data freed meanwhile, or a measurement's start
         const bool restart = g_restart;
         g_restart = false;
-        const bool reset = restart || !g_state.active || scene != g_state.scene || scene->loads != g_state.loads ||
+        const bool reset = restart || !g_state.active || scene->generation != g_state.generation ||
                            !graph::persistent_alive(g, PROBE_STATE_NAME) || !graph::persistent_alive(g, CACHE_NAME) ||
                            !graph::persistent_alive(g, IRRADIANCE_NAME) || !graph::persistent_alive(g, VISIBILITY_NAME);
         // every start but the first fills the cascades at a cut's rate
         const bool cut_now = cut || (reset && g_state.ran);
         g_state.active = true;
         g_state.ran = true;
-        g_state.scene = scene;
-        g_state.loads = scene->loads;
+        g_state.generation = scene->generation;
         if (reset)
         {
             g_stats.resets++;
@@ -1080,7 +1072,7 @@ namespace tau::renderer::gi
                 graph::use(g, trace, h, access_e::STORAGE_WRITE);
             }
             if (traced_volume) { graph::use(g, trace, traced_volume->state, access_e::STORAGE_READ_WRITE); }
-            use_tables(g, trace, *scene);
+            frame::use_tables(g, trace, t);
 
             d.kind = kind_e::ARGS;
             graph::use(g, graph::add_pass(g, "GiCacheArgs", &record_dispatch, d), b.counters,
@@ -1102,14 +1094,7 @@ namespace tau::renderer::gi
             }
             graph::use(g, shade, b.cache, access_e::STORAGE_READ_WRITE);
             // the bounce: last frame's probes (updated below), the sky outside them
-            use(g, shade, t);
-            sky::use(g, shade, t.sky);
-            use_tables(g, shade, *scene);
-            light_grid::use(g, shade, t.lights);
-            dir_light_shadows::use(g, shade, t.dir_light);
-            light_shadows::use(g, shade, t.local_shadows);
-            volumetrics::use_media(g, shade);
-            if (t.decals.count > 0) { decals::use(g, shade, t.decals); }
+            hit_light::use(g, shade, t);
 
             d.kind = kind_e::UPDATE;
             const graph::pass_h update = graph::add_pass(g, "GiProbeUpdate", &record_dispatch, d);
@@ -1127,7 +1112,7 @@ namespace tau::renderer::gi
                 graph::use(g, update, traced_volume->irradiance, access_e::STORAGE_READ_WRITE);
                 graph::use(g, update, traced_volume->visibility, access_e::STORAGE_READ_WRITE);
             }
-            use_tables(g, update, *scene);
+            frame::use_tables(g, update, t);
             g_stats.traced_sets = c.trace_count;
         }
         g_state.frame++;
@@ -1208,6 +1193,8 @@ namespace tau::renderer::gi
 
     void use(graph::graph_t& g, graph::pass_h pass, const frame::targets_t& t)
     {
+        // the sky fallback: outside the cascades, while they fade in, the GI off
+        if (t.sky.sh.valid()) { graph::use(g, pass, t.sky.sh, graph::access_e::STORAGE_READ); }
         const frame::targets_t::gi_t& gi = t.gi;
         if (!gi.irradiance.valid()) { return; }
         graph::use(g, pass, gi.irradiance, graph::access_e::SAMPLED);

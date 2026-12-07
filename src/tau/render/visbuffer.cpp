@@ -21,9 +21,6 @@ namespace tau::renderer::visbuffer
         constexpr const char* PREPASS_PATH = "engine://assets/shaders/vis_prepass.slang";
         constexpr const char* VIEW_PATH = "engine://assets/shaders/vis_view.slang";
         constexpr const char* RESOLVE_PATH = "engine://assets/shaders/vis_resolve.slang";
-        constexpr VkPipelineStageFlags2 RASTER_STAGES =
-            VK_PIPELINE_STAGE_2_MESH_SHADER_BIT_EXT | VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT;
-
         pipelines::pipeline_h g_opaque;
         pipelines::class_pipelines_h g_masked;
         pipelines::pipeline_h g_view;
@@ -303,7 +300,7 @@ namespace tau::renderer::visbuffer
             // the tiles a decal touches: a second set of lists
             const u64_t lists = u64_t(r.plain_list + 1) * (dv.count != 0 ? 2 : 1);
             r.tiles = graph::create_buffer(g, "VisTiles", {(u64_t(TAU_VIS_TILES_HEADER) + lists * r.max_tiles) * 4});
-            t.vis_tiles = {r.tiles, c.instances, c.parts, c.materials, r.max_tiles, r.plain_list, dv.count != 0};
+            t.vis_tiles = {r.tiles, r.max_tiles, r.plain_list, dv.count != 0};
 
             const graph::buffer_h tiles = r.tiles;
             graph::pass_h pass = graph::add_pass(g, "VisTilesClear", &record_tiles_clear, tiles);
@@ -353,11 +350,11 @@ namespace tau::renderer::visbuffer
             graph::use(g, pass, t.vis, graph::access_e::COLOR_WRITE, load);
             graph::use(g, pass, t.scene_depth, graph::access_e::DEPTH_WRITE, load);
             graph::use(g, pass, c.counters, graph::access_e::INDIRECT);
-            graph::use(g, pass, c.counters, graph::access_e::STORAGE_READ, RASTER_STAGES);
-            graph::use(g, pass, c.clusters, graph::access_e::STORAGE_READ, RASTER_STAGES);
-            graph::use(g, pass, c.instances, graph::access_e::STORAGE_READ, RASTER_STAGES);
-            graph::use(g, pass, c.parts, graph::access_e::STORAGE_READ, RASTER_STAGES);
-            graph::use(g, pass, c.materials, graph::access_e::STORAGE_READ, RASTER_STAGES);
+            graph::use(g, pass, c.counters, graph::access_e::STORAGE_READ);
+            graph::use(g, pass, c.clusters, graph::access_e::STORAGE_READ);
+            graph::use(g, pass, c.instances, graph::access_e::STORAGE_READ);
+            graph::use(g, pass, c.parts, graph::access_e::STORAGE_READ);
+            graph::use(g, pass, c.materials, graph::access_e::STORAGE_READ);
         }
     } // namespace
 
@@ -416,10 +413,7 @@ namespace tau::renderer::visbuffer
         if (!t.vis.valid() || !t.vis_clusters.valid()) { return; }
         graph::use(g, pass, t.vis, graph::access_e::STORAGE_READ);
         graph::use(g, pass, t.vis_clusters, graph::access_e::STORAGE_READ);
-        for (const graph::buffer_h h : {t.vis_tiles.instances, t.vis_tiles.parts})
-        {
-            if (h.valid()) { graph::use(g, pass, h, graph::access_e::STORAGE_READ); }
-        }
+        frame::use_tables(g, pass, t);
     }
 
     drawn_lod_t drawn_lod(const frame::targets_t& t)
@@ -525,6 +519,8 @@ namespace tau::renderer::visbuffer
         const graph::pass_h pass = graph::add_pass(g, "VisPick", &record_pick, data);
         graph::use(g, pass, t.vis, graph::access_e::STORAGE_READ);
         graph::use(g, pass, t.vis_clusters, graph::access_e::STORAGE_READ);
+        // the ray past a transparent surface
+        frame::use_tables(g, pass, t);
         graph::use(g, pass, t.scene_depth, graph::access_e::SAMPLED);
         graph::use(g, pass, data.result, graph::access_e::STORAGE_WRITE);
         return data.result;

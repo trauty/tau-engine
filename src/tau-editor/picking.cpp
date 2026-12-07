@@ -25,7 +25,7 @@ namespace tau::editor::picking
             bool additive = false;
             // what the slot was valid in
             const world_t* world = nullptr;
-            u32_t loads = 0;
+            u64_t scene = 0;
         };
 
         struct request_t
@@ -63,7 +63,10 @@ namespace tau::editor::picking
             if (!ids.valid()) { return; }
             const request_t request = {
                 .ids = ids,
-                .pick = {.hover = hover, .additive = additive, .world = &world, .loads = world.render_scene->loads},
+                .pick = {.hover = hover,
+                         .additive = additive,
+                         .world = &world,
+                         .scene = world.render_scene->generation},
             };
             const renderer::graph::pass_h pass =
                 renderer::graph::add_pass(g, "EditorPick", &record_pick, request, renderer::graph::PASS_SIDE_EFFECT);
@@ -117,7 +120,7 @@ namespace tau::editor::picking
 
             // slots are reassigned by a load; a hot reload's world has other entities
             if (ctx.cur_mode != editor_mode_e::EDIT || pick.world != &world || !world.render_scene ||
-                world.render_scene->loads != pick.loads || bytes.size() < sizeof(u32_t))
+                world.render_scene->generation != pick.scene || bytes.size() < sizeof(u32_t))
             {
                 continue;
             }

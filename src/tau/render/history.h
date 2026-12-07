@@ -34,9 +34,8 @@ namespace tau::renderer::history
         vec3 forward;
         // what the view looks through: a scene camera entity + 1, 0 for a submitted view
         u64_t camera_key = 0;
-        // the scene the view shows and its load count
-        const void* scene = nullptr;
-        u32_t loads = 0;
+        // the scene the view shows (render_scene_t::generation), 0 for none
+        u64_t scene = 0;
     };
 
     // once per view and frame, before any pass reads its history

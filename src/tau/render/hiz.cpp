@@ -24,6 +24,13 @@ namespace tau::renderer::hiz
         return std::min(mips, max_mips);
     }
 
+    VkExtent2D image_extent(VkExtent2D extent, u32_t mips)
+    {
+        const u32_t step = 1u << (std::max(mips, 1u) - 1);
+        const auto pad = [step](u32_t size) { return (std::max((size + 1) / 2, 1u) + step - 1) / step * step; };
+        return {pad(extent.width), pad(extent.height)};
+    }
+
     void record(const graph::record_ctx_t& rc, graph::image_h depth, graph::image_h hiz, u32_t mips, VkExtent2D extent,
                 bool closest, u32_t view_hash)
     {

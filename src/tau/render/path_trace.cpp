@@ -2,9 +2,7 @@
 
 #include "tau/hash.h"
 #include "tau/profiling.h"
-#include "tau/render/geometry.h"
 #include "tau/render/light_grid.h"
-#include "tau/render/materials.h"
 #include "tau/render/scene.h"
 #include "tau/render/settings.h"
 #include "tau/render/sky.h"
@@ -52,7 +50,7 @@ namespace tau::renderer::path_trace
             u64_t casters = 0;
             // the medium as path_trace.slang reads it: the environment's fog, the volumes, the switches
             u64_t medium = 0;
-            u32_t loads = 0;
+            u64_t generation = 0;
             VkPipeline pipeline = VK_NULL_HANDLE;
             lighting_settings_t lighting;
             u32_t bounces = 0;
@@ -180,7 +178,7 @@ namespace tau::renderer::path_trace
             k.tables = table::changes();
             k.heap = material_heap::version();
             k.casters = scene.casters_version;
-            k.loads = scene.loads;
+            k.generation = scene.generation;
             k.medium = medium_hash(scene);
             k.flags = make_flags(scene);
             k.pipeline = pipelines::get(kernel(scene, k.medium, k.flags));
@@ -254,9 +252,7 @@ namespace tau::renderer::path_trace
         const graph::pass_h pass = graph::add_pass(g, "PathTrace", &record, data);
         graph::use(g, pass, data.accum, graph::access_e::STORAGE_READ_WRITE);
         graph::use(g, pass, t.scene_color, graph::access_e::STORAGE_WRITE);
-        graph::use(g, pass, scene::instances(*scene), graph::access_e::STORAGE_READ);
-        graph::use(g, pass, geometry::parts(g), graph::access_e::STORAGE_READ);
-        graph::use(g, pass, materials::rows(g), graph::access_e::STORAGE_READ);
+        frame::use_tables(g, pass, t);
         light_grid::use(g, pass, t.lights);
         sky::use(g, pass, t.sky);
         volumetrics::use_media(g, pass);

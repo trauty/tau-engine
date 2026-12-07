@@ -13,6 +13,8 @@
 #include <algorithm>
 #include <chrono>
 #include <cstring>
+#include <mutex>
+#include <string>
 #include <string_view>
 
 #ifdef TAU_ENABLE_PROFILING
@@ -39,9 +41,12 @@ namespace tau::renderer::graph
             VkImageLayout layout = VK_IMAGE_LAYOUT_UNDEFINED;
             VkPipelineStageFlags2 write_stages = 0;
             VkAccessFlags2 write_access = 0;
+            // reads since the last write or layout change
             VkPipelineStageFlags2 read_stages = 0;
-            // reads already ordered after the last write
+            // reads already ordered after the last write and layout change
             VkPipelineStageFlags2 synced_reads = 0;
+            // a read's layout change since the last write: done before these stages, a later reader chains through them
+            VkPipelineStageFlags2 layout_stages = 0;
         };
 
         // a storage view per level of a multi-level storage image: a storage view covers one level
@@ -55,7 +60,6 @@ namespace tau::renderer::graph
         {
             VkImageCreateInfo info = {};
             VkDeviceSize offset = 0;
-            u32_t heap_generation = 0;
             VkImage image = VK_NULL_HANDLE;
             VkImageView view = VK_NULL_HANDLE;
             bindless_h sampled;
@@ -70,7 +74,6 @@ namespace tau::renderer::graph
             VkDeviceSize size = 0;
             VkBufferUsageFlags usage = 0;
             VkDeviceSize offset = 0;
-            u32_t heap_generation = 0;
             VkBuffer buffer = VK_NULL_HANDLE;
             VkDeviceAddress address = 0;
             u32_t unused_frames = 0;
@@ -169,7 +172,8 @@ namespace tau::renderer::graph
         access_info_t info_of(access_e a, bool raster, VkPipelineStageFlags2 stages)
         {
             const VkPipelineStageFlags2 shader =
-                raster ? (VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT)
+                raster ? (VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_2_MESH_SHADER_BIT_EXT |
+                          VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT)
                        : VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
             const VkPipelineStageFlags2 tests =
                 VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT;
@@ -332,6 +336,8 @@ namespace tau::renderer::graph
         slot_t slots[MAX_FRAMES_IN_FLIGHT];
         std::vector<persistent_image_t> persistent_images;
         std::vector<persistent_buffer_t> persistent_buffers;
+        // the failures logged since the last frame that compiled
+        std::vector<u32_t> logged_failures;
         // begin() calls, for the persistent resources' age
         u64_t frame = 0;
         stats_t last_stats;
@@ -398,7 +404,8 @@ namespace tau::renderer::graph
 
         // the bindless slots of a new image: sampled over every level (through the alias view when mutable), storage
         // per level when it has several
-        void add_bindless(VkImage image, VkImageView view, const VkImageCreateInfo& info, const char* name,
+        // false: a bindless table is full (the ids it got stay, freed with the image)
+        bool add_bindless(VkImage image, VkImageView view, const VkImageCreateInfo& info, const char* name,
                           bindless_h& sampled, bindless_h& storage, mip_views_t& mips)
         {
             if ((info.usage & VK_IMAGE_USAGE_SAMPLED_BIT) && (info.flags & VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT))
@@ -423,11 +430,12 @@ namespace tau::renderer::graph
                 sampled = bindless::add_sampled(alias_view);
             }
             else if (info.usage & VK_IMAGE_USAGE_SAMPLED_BIT) { sampled = bindless::add_sampled(view); }
-            if ((info.usage & VK_IMAGE_USAGE_STORAGE_BIT) == 0) { return; }
+            bool complete = (info.usage & VK_IMAGE_USAGE_SAMPLED_BIT) == 0 || sampled.valid();
+            if ((info.usage & VK_IMAGE_USAGE_STORAGE_BIT) == 0) { return complete; }
             if (info.mipLevels <= 1 && (info.flags & VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT) == 0)
             {
                 storage = bindless::add_storage(view);
-                return;
+                return complete && storage.valid();
             }
             for (u32_t level = 0; level < info.mipLevels; level++)
             {
@@ -443,7 +451,9 @@ namespace tau::renderer::graph
                 device::name(mip_view, VK_OBJECT_TYPE_IMAGE_VIEW, name);
                 mips.views.push_back(mip_view);
                 mips.storage.push_back(bindless::add_storage(mip_view));
+                complete = complete && mips.storage.back().valid();
             }
+            return complete;
         }
 
         // deferred: the frames in flight may still read them
@@ -528,7 +538,6 @@ namespace tau::renderer::graph
             const VmaAllocationCreateInfo alloc = {.usage = VMA_MEMORY_USAGE_GPU_ONLY};
             if (vmaAllocateMemory(ctx.allocator, &req, &alloc, &h.allocation, nullptr) != VK_SUCCESS)
             {
-                TAU_LOG_ERROR("GRAPH", "Could not allocate a {} byte transient heap", size);
                 h.allocation = VK_NULL_HANDLE;
                 return false;
             }
@@ -579,26 +588,22 @@ namespace tau::renderer::graph
             return peak;
         }
 
-        // the occupant that last used this memory before `it` in the frame
+        // every earlier occupant of `it`'s memory in the frame: its first use waits for all of their last accesses
         template <typename R>
-        void link_aliases(std::vector<R>& resources, const std::vector<place_t>& items)
+        void link_aliases(std::vector<R>& resources, const std::vector<place_t>& items, std::vector<u32_t>& prevs)
         {
             for (const place_t& it : items)
             {
-                u32_t best = NONE;
-                u32_t best_last = 0;
+                R& r = resources[it.index];
+                r.first_alias_prev = static_cast<u32_t>(prevs.size());
                 for (const place_t& p : items)
                 {
                     if (p.index == it.index || p.last >= it.first) { continue; }
                     const bool overlap = it.offset < p.offset + p.size && p.offset < it.offset + it.size;
-                    if (overlap && (best == NONE || p.last > best_last))
-                    {
-                        best = p.index;
-                        best_last = p.last;
-                    }
+                    if (overlap) { prevs.push_back(p.index); }
                 }
-                resources[it.index].alias_prev = best;
-                resources[it.index].offset = it.offset;
+                r.alias_prev_count = static_cast<u32_t>(prevs.size()) - r.first_alias_prev;
+                r.offset = it.offset;
             }
         }
 
@@ -634,9 +639,18 @@ namespace tau::renderer::graph
             return vkGetBufferDeviceAddress(ctx.device, &info);
         }
 
-        bool fail(graph_t& g, const char* what, const char* pass, const char* resource)
+        // logged once per distinct message until a frame compiles again
+        bool fail(graph_t& g, std::string_view what, const char* pass, const char* resource)
         {
-            TAU_LOG_ERROR("GRAPH", "{}: pass {}, resource {}", what, pass ? pass : "?", resource ? resource : "?");
+            const std::string message =
+                fmt::format("{}: pass {}, resource {}", what, pass ? pass : "?", resource ? resource : "?");
+            std::vector<u32_t>& logged = g.cache->logged_failures;
+            const u32_t h = hash_string(message);
+            if (std::find(logged.begin(), logged.end(), h) == logged.end())
+            {
+                TAU_LOG_ERROR("GRAPH", "{}", message);
+                logged.push_back(h);
+            }
             g.failed = true;
             return false;
         }
@@ -692,35 +706,31 @@ namespace tau::renderer::graph
 
             if (image_bits == 0 || buffer_bits == 0)
             {
-                TAU_LOG_ERROR("GRAPH", "Transients have no common memory type");
-                g.failed = true;
-                return false;
+                return fail(g, "Transients have no common memory type", nullptr, nullptr);
             }
 
             const VkDeviceSize image_peak = place_all(image_items);
             const VkDeviceSize buffer_peak = place_all(buffer_items);
-            link_aliases(g.images, image_items);
-            link_aliases(g.buffers, buffer_items);
+            link_aliases(g.images, image_items, g.alias_prevs);
+            link_aliases(g.buffers, buffer_items, g.alias_prevs);
 
-            // a heap that grows takes its images along
+            // a heap allocated again takes what was bound to it along, also when the other one then fails
             const u32_t image_gen = slot.image_heap.generation;
-            const u32_t buffer_gen = slot.buffer_heap.generation;
-            if (!ensure_heap(slot.image_heap, image_peak, image_align, image_bits) ||
-                !ensure_heap(slot.buffer_heap, buffer_peak, buffer_align, buffer_bits))
-            {
-                g.failed = true;
-                return false;
-            }
+            const bool image_heap = ensure_heap(slot.image_heap, image_peak, image_align, image_bits);
             if (slot.image_heap.generation != image_gen)
             {
                 for (cached_image_t& c : slot.images) { destroy_cached(c); }
                 slot.images.clear();
             }
+            const u32_t buffer_gen = slot.buffer_heap.generation;
+            const bool buffer_heap =
+                image_heap && ensure_heap(slot.buffer_heap, buffer_peak, buffer_align, buffer_bits);
             if (slot.buffer_heap.generation != buffer_gen)
             {
                 for (cached_buffer_t& c : slot.buffers) { destroy_cached(c); }
                 slot.buffers.clear();
             }
+            if (!buffer_heap) { return fail(g, "Could not allocate a transient heap", nullptr, nullptr); }
             g.cache->stats.heap_bytes = slot.image_heap.size + slot.buffer_heap.size;
 
             for (const place_t& it : image_items)
@@ -742,12 +752,16 @@ namespace tau::renderer::graph
                     cached_image_t c;
                     c.info = info;
                     c.offset = img.offset;
-                    c.heap_generation = slot.image_heap.generation;
                     const format_list_t listed(info);
                     VK_CHECK(vmaCreateAliasingImage2(ctx.allocator, slot.image_heap.allocation, img.offset,
                                                      &listed.info, &c.image));
                     c.view = create_view(c.image, info, img.name);
-                    add_bindless(c.image, c.view, info, img.name, c.sampled, c.storage, c.mips);
+                    if (!add_bindless(c.image, c.view, info, img.name, c.sampled, c.storage, c.mips))
+                    {
+                        // never used by the GPU
+                        destroy_cached(c);
+                        return fail(g, "A bindless table is full", nullptr, img.name);
+                    }
                     slot.images.push_back(c);
                     found = &slot.images.back();
                     g.cache->stats.images_created++;
@@ -782,7 +796,6 @@ namespace tau::renderer::graph
                     c.size = buf.desc.size;
                     c.usage = buf.usage;
                     c.offset = buf.offset;
-                    c.heap_generation = slot.buffer_heap.generation;
                     const VkBufferCreateInfo info = buffer_info(buf.desc.size, buf.usage);
                     VK_CHECK(vmaCreateAliasingBuffer2(ctx.allocator, slot.buffer_heap.allocation, buf.offset, &info,
                                                       &c.buffer));
@@ -858,8 +871,9 @@ namespace tau::renderer::graph
             return nullptr;
         }
 
-        // created, or recreated as its declaration found (img.restarted); contents restart then
-        void realize_persistent(graph_t& g, graph_t::image_t& img, sync_t& sync)
+        // created, or recreated as its declaration found (img.restarted); contents restart then. False: a bindless
+        // table is full
+        bool realize_persistent(graph_t& g, graph_t::image_t& img, sync_t& sync)
         {
             VkImageCreateInfo info = create_info(img);
             persistent_image_t* p = find_persistent(*g.cache, img.persistent_hash);
@@ -885,8 +899,12 @@ namespace tau::renderer::graph
                 VK_CHECK(vmaCreateImage(ctx.allocator, &listed.info, &alloc, &p->image, &p->allocation, nullptr));
                 device::name_allocation(p->allocation, img.name);
                 p->view = create_view(p->image, info, img.name);
-                add_bindless(p->image, p->view, info, img.name, p->sampled, p->storage, p->mips);
                 p->sync = {};
+                if (!add_bindless(p->image, p->view, info, img.name, p->sampled, p->storage, p->mips))
+                {
+                    retire(*p);
+                    return false;
+                }
             }
             img.image = p->image;
             img.view = p->view;
@@ -894,6 +912,7 @@ namespace tau::renderer::graph
             bind_storage(g, img, p->storage, p->mips);
             sync = p->sync;
             p->last_used = g.cache->frame;
+            return true;
         }
 
         void realize_persistent(graph_t& g, graph_t::buffer_t& buf, sync_t& sync)
@@ -969,29 +988,32 @@ namespace tau::renderer::graph
             const bool layout_change = image && s.layout != a.layout;
             if (layout_change || a.write)
             {
-                src_stages = s.write_stages | s.read_stages;
+                src_stages = s.write_stages | s.read_stages | s.layout_stages;
                 src_access = s.write_access;
                 needed = layout_change || src_stages != 0;
-                s.write_stages = a.write ? a.stages : 0;
-                s.write_access =
-                    a.write
-                        ? (a.access & ~(VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT |
-                                        VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT))
-                        : 0;
                 s.read_stages = a.read || !a.write ? a.stages : 0;
                 s.synced_reads = s.read_stages;
-                if (!a.write)
+                if (a.write)
                 {
-                    // a layout change on a read: earlier writes become visible here
-                    s.write_stages = 0;
-                    s.write_access = 0;
+                    s.write_stages = a.stages;
+                    s.write_access =
+                        a.access & ~(VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT |
+                                     VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT);
+                    s.layout_stages = 0;
+                }
+                else
+                {
+                    // a read's layout change: the last write stays the source for readers in other stages, which
+                    // also wait for the change
+                    s.layout_stages = a.stages;
                 }
             }
             else
             {
-                if (s.write_stages != 0 && (a.stages & ~s.synced_reads) != 0)
+                const VkPipelineStageFlags2 after = s.write_stages | s.layout_stages;
+                if (after != 0 && (a.stages & ~s.synced_reads) != 0)
                 {
-                    src_stages = s.write_stages;
+                    src_stages = after;
                     src_access = s.write_access;
                     needed = true;
                     s.synced_reads |= a.stages;
@@ -1040,6 +1062,7 @@ namespace tau::renderer::graph
         g.extents.clear();
         g.images.clear();
         g.mip_storage_ids.clear();
+        g.alias_prevs.clear();
         g.buffers.clear();
         g.passes.clear();
         g.uses.clear();
@@ -1270,10 +1293,10 @@ namespace tau::renderer::graph
             const graph_t::image_t* img = u.is_image ? &g.images[u.resource] : nullptr;
             if (img != nullptr && img->kind == PERSISTENT && (a.image_usage & ~img->desc.usage) != 0)
             {
-                TAU_LOG_ERROR("GRAPH", "Persistent image {} used beyond its declared usage (missing 0x{:x}) by pass {}",
-                              img->name, a.image_usage & ~img->desc.usage, g.passes[u.pass].name);
-                g.failed = true;
-                return false;
+                return fail(g,
+                            fmt::format("Persistent image used beyond its declared usage (missing 0x{:x})",
+                                        a.image_usage & ~img->desc.usage),
+                            g.passes[u.pass].name, img->name);
             }
             if (a.attachment) { raster[u.pass] = true; }
         }
@@ -1364,12 +1387,26 @@ namespace tau::renderer::graph
         std::vector<sync_t> image_sync(g.images.size());
         std::vector<sync_t> buffer_sync(g.buffers.size());
         std::vector<bool> image_written(g.images.size(), false);
+        std::vector<bool> buffer_written(g.buffers.size(), false);
+        // a transient's first use: every earlier occupant of its memory is the source
+        const auto seed_aliases = [&g](sync_t& s, const std::vector<sync_t>& states, u32_t first, u32_t count)
+        {
+            for (u32_t k = first; k < first + count; k++)
+            {
+                const sync_t& prev = states[g.alias_prevs[k]];
+                s.write_stages |= prev.write_stages | prev.read_stages | prev.layout_stages;
+                s.write_access |= prev.write_access;
+            }
+        };
         for (u32_t i = 0; i < g.images.size(); i++)
         {
             graph_t::image_t& img = g.images[i];
             if (img.first == NONE) { continue; }
-            if (img.kind == PERSISTENT) { realize_persistent(g, img, image_sync[i]); }
-            else if (img.kind == IMPORTED) { image_sync[i] = imported_sync(img.initial_layout); }
+            if (img.kind == PERSISTENT && !realize_persistent(g, img, image_sync[i]))
+            {
+                return fail(g, "A bindless table is full", nullptr, img.name);
+            }
+            if (img.kind == IMPORTED) { image_sync[i] = imported_sync(img.initial_layout); }
         }
         for (u32_t i = 0; i < g.buffers.size(); i++)
         {
@@ -1394,8 +1431,13 @@ namespace tau::renderer::graph
             for (size_t k = u_begin; k < u_index; k++)
             {
                 const graph_t::use_t& u = g.uses[k];
-                const access_info_t a = info_of(u.access, raster[p], u.stages);
+                access_info_t a = info_of(u.access, raster[p], u.stages);
                 const bool reads = a.read || (a.attachment && u.load == load_e::LOAD);
+                // the load op reads the attachment
+                if (u.access == access_e::COLOR_WRITE && u.load == load_e::LOAD)
+                {
+                    a.access |= VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT;
+                }
 
                 if (u.is_image)
                 {
@@ -1417,12 +1459,9 @@ namespace tau::renderer::graph
                         }
                     }
 
-                    // first use after an alias: the previous occupant's last access is the source
-                    if (img.kind == TRANSIENT && img.first == p && img.alias_prev != NONE)
+                    if (img.kind == TRANSIENT && !image_written[u.resource])
                     {
-                        const sync_t& prev = image_sync[img.alias_prev];
-                        s.write_stages = prev.write_stages | prev.read_stages;
-                        s.write_access = prev.write_access;
+                        seed_aliases(s, image_sync, img.first_alias_prev, img.alias_prev_count);
                     }
 
                     VkPipelineStageFlags2 src_stages = 0;
@@ -1459,11 +1498,9 @@ namespace tau::renderer::graph
                     {
                         return fail(g, "Reads a transient buffer nothing wrote before", pass.name, buf.name);
                     }
-                    if (buf.kind == TRANSIENT && buf.first == p && buf.alias_prev != NONE)
+                    if (buf.kind == TRANSIENT && !buffer_written[u.resource])
                     {
-                        const sync_t& prev = buffer_sync[buf.alias_prev];
-                        s.write_stages = prev.write_stages | prev.read_stages;
-                        s.write_access = prev.write_access;
+                        seed_aliases(s, buffer_sync, buf.first_alias_prev, buf.alias_prev_count);
                     }
 
                     VkPipelineStageFlags2 src_stages = 0;
@@ -1476,6 +1513,7 @@ namespace tau::renderer::graph
                         merged.dstStageMask |= a.stages;
                         merged.dstAccessMask |= a.access;
                     }
+                    if (a.write) { buffer_written[u.resource] = true; }
                 }
             }
 
@@ -1504,7 +1542,7 @@ namespace tau::renderer::graph
             {
                 g.final_barriers.push_back({
                     .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2,
-                    .srcStageMask = s.write_stages | s.read_stages,
+                    .srcStageMask = s.write_stages | s.read_stages | s.layout_stages,
                     .srcAccessMask = s.write_access,
                     .dstStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
                     .dstAccessMask = VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT,
@@ -1531,6 +1569,7 @@ namespace tau::renderer::graph
             }
         }
 
+        g.cache->logged_failures.clear();
         g.cache->stats.compile_ms = ms_since(start);
         g.compiled = true;
         return true;
@@ -1663,18 +1702,64 @@ namespace tau::renderer::graph
     VkFormat format(const graph_t& g, image_h h)
     { return h.valid() ? g.images[h.index].desc.format : VK_FORMAT_UNDEFINED; }
 
-    u32_t sampled_id(const graph_t& g, image_h h) { return h.valid() ? g.images[h.index].sampled_id : NONE; }
-    u32_t storage_id(const graph_t& g, image_h h) { return h.valid() ? g.images[h.index].storage_id : NONE; }
+    namespace
+    {
+        bool is_realized(const graph_t::image_t& img) { return img.kind == IMPORTED || img.first != NONE; }
+        bool is_realized(const graph_t::buffer_t& buf) { return buf.kind == IMPORTED || buf.first != NONE; }
+
+        // an id or address of a resource no needed pass uses: a reader the graph does not know of
+        template <typename R>
+        void check_realized(const graph_t& g, const R& r)
+        {
+#ifndef NDEBUG
+            static std::mutex mutex;
+            static std::vector<u32_t> logged;
+            if (!g.compiled || is_realized(r)) { return; }
+            const u32_t h = hash_name(r.name);
+            std::scoped_lock lock(mutex);
+            if (std::find(logged.begin(), logged.end(), h) != logged.end()) { return; }
+            logged.push_back(h);
+            TAU_LOG_ERROR("GRAPH", "{} looked up, but no needed pass uses it this frame", r.name ? r.name : "?");
+#else
+            (void)g;
+            (void)r;
+#endif
+        }
+    } // namespace
+
+    u32_t sampled_id(const graph_t& g, image_h h)
+    {
+        if (!h.valid()) { return NONE; }
+        check_realized(g, g.images[h.index]);
+        return g.images[h.index].sampled_id;
+    }
+
+    u32_t storage_id(const graph_t& g, image_h h)
+    {
+        if (!h.valid()) { return NONE; }
+        check_realized(g, g.images[h.index]);
+        return g.images[h.index].storage_id;
+    }
 
     u32_t storage_id(const graph_t& g, image_h h, u32_t mip)
     {
         if (!h.valid()) { return NONE; }
         const graph_t::image_t& img = g.images[h.index];
+        check_realized(g, img);
         if (img.first_mip_storage == NONE) { return mip == 0 ? img.storage_id : NONE; }
         return mip < img.desc.mips ? g.mip_storage_ids[img.first_mip_storage + mip] : NONE;
     }
     VkBuffer buffer(const graph_t& g, buffer_h h) { return h.valid() ? g.buffers[h.index].buffer : VK_NULL_HANDLE; }
-    VkDeviceAddress address(const graph_t& g, buffer_h h) { return h.valid() ? g.buffers[h.index].address : 0; }
+
+    VkDeviceAddress address(const graph_t& g, buffer_h h)
+    {
+        if (!h.valid()) { return 0; }
+        check_realized(g, g.buffers[h.index]);
+        return g.buffers[h.index].address;
+    }
+
+    bool realized(const graph_t& g, image_h h) { return h.valid() && g.compiled && is_realized(g.images[h.index]); }
+    bool realized(const graph_t& g, buffer_h h) { return h.valid() && g.compiled && is_realized(g.buffers[h.index]); }
 
     stats_t stats(const graph_t& g) { return g.cache != nullptr ? g.cache->stats : stats_t{}; }
 } // namespace tau::renderer::graph

@@ -20,6 +20,8 @@ namespace tau::renderer::table
         constexpr u32_t SLOT_BITS = 24;
         constexpr u32_t SLOT_MASK = (1u << SLOT_BITS) - 1;
         std::array<table_t*, 256> g_tables = {};
+        // a destroyed table's id, until the releases queued before the destroy ran: not reused
+        std::array<bool, 256> g_retired = {};
         std::atomic<u64_t> g_changes{0};
 
         // locked
@@ -52,6 +54,9 @@ namespace tau::renderer::table
             free_range(*t, first, count);
             t->used -= count;
         }
+
+        // queued behind every release of the destroyed table (the queue is FIFO)
+        void free_id(u32_t id, u32_t) { g_retired[id] = false; }
 
         void create_buffer(table_t& t, column_t& c, u32_t slots)
         {
@@ -103,7 +108,7 @@ namespace tau::renderer::table
         std::scoped_lock lock(t.mutex);
         t.name = name;
         t.id = 0;
-        while (t.id < g_tables.size() && g_tables[t.id] != nullptr) { t.id++; }
+        while (t.id < g_tables.size() && (g_tables[t.id] != nullptr || g_retired[t.id])) { t.id++; }
         if (t.id == g_tables.size())
         {
             TAU_LOG_FATAL("TABLE", "More than {} frame tables", g_tables.size());
@@ -133,7 +138,12 @@ namespace tau::renderer::table
             if (c.buffer != VK_NULL_HANDLE) { deletion::retire(deletion::buffer(c.buffer, c.allocation)); }
         }
         t.columns.clear();
-        if (t.id < g_tables.size() && g_tables[t.id] == &t) { g_tables[t.id] = nullptr; }
+        if (t.id < g_tables.size() && g_tables[t.id] == &t)
+        {
+            g_tables[t.id] = nullptr;
+            g_retired[t.id] = true;
+            deletion::retire(deletion::callback(&free_id, t.id, 0));
+        }
         t.free.clear();
         t.dirty.clear();
         t.copies.clear();
@@ -153,6 +163,11 @@ namespace tau::renderer::table
             range_t& r = t.free[i];
             if (r.count < count) { continue; }
             const u32_t first = r.first;
+            if (first + count > t.slots)
+            {
+                TAU_LOG_FATAL("TABLE", "{}: free range {}+{} past its {} slots", t.name, first, count, t.slots);
+                abort();
+            }
             r.first += count;
             r.count -= count;
             if (r.count == 0) { t.free.erase(t.free.begin() + static_cast<std::ptrdiff_t>(i)); }

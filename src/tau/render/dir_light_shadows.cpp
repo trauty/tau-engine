@@ -17,9 +17,6 @@ namespace tau::renderer::dir_light_shadows
     namespace
     {
         constexpr const char* SHADOWS_PATH = "engine://assets/shaders/dir_light_shadows.slang";
-        constexpr VkPipelineStageFlags2 RASTER_STAGES =
-            VK_PIPELINE_STAGE_2_MESH_SHADER_BIT_EXT | VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT;
-
         pipelines::pipeline_h g_reduce;
         pipelines::pipeline_h g_fit;
         pipelines::pipeline_h g_opaque;
@@ -342,13 +339,13 @@ namespace tau::renderer::dir_light_shadows
             pass = graph::add_pass(g, "DirLightCascadeDraw", &record_draw, d);
             graph::use(g, pass, t.dir_light.atlas, access_e::DEPTH_WRITE, graph::load_e::LOAD);
             graph::use(g, pass, t.dir_light.cascades, access_e::CONDITIONAL);
-            graph::use(g, pass, t.dir_light.cascades, access_e::STORAGE_READ, RASTER_STAGES);
+            graph::use(g, pass, t.dir_light.cascades, access_e::STORAGE_READ);
             graph::use(g, pass, cv.counters, access_e::INDIRECT);
-            graph::use(g, pass, cv.counters, access_e::STORAGE_READ, RASTER_STAGES);
-            graph::use(g, pass, cv.clusters, access_e::STORAGE_READ, RASTER_STAGES);
-            graph::use(g, pass, cv.instances, access_e::STORAGE_READ, RASTER_STAGES);
-            graph::use(g, pass, cv.parts, access_e::STORAGE_READ, RASTER_STAGES);
-            graph::use(g, pass, cv.materials, access_e::STORAGE_READ, RASTER_STAGES);
+            graph::use(g, pass, cv.counters, access_e::STORAGE_READ);
+            graph::use(g, pass, cv.clusters, access_e::STORAGE_READ);
+            graph::use(g, pass, cv.instances, access_e::STORAGE_READ);
+            graph::use(g, pass, cv.parts, access_e::STORAGE_READ);
+            graph::use(g, pass, cv.materials, access_e::STORAGE_READ);
         }
 
         // PCSS's early-out; the quadrants that kept their casters keep their cells

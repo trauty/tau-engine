@@ -86,6 +86,8 @@ namespace tau::renderer::frame
         graph::graph_cache_t* g_cache = nullptr;
         graph::graph_t g_graph;
         bool g_failed_reported = false;
+        // the output before anything is drawn, and a frame that did not compile
+        constexpr VkClearValue OUTPUT_CLEAR = {.color = {{0.01f, 0.01f, 0.01f, 1.0f}}};
         flat_map_t<u32_t> g_output_texture_ids;
 
         // render() swaps buffers with the submit side, a moved from vector keeps no capacity
@@ -613,6 +615,54 @@ namespace tau::renderer::frame
             graph::use(g, pass, t.scene_depth, graph::access_e::DEPTH_WRITE, graph::load_e::CLEAR);
         }
 
+        // a frame that did not compile records only this: the swapchain image cleared and presentable (the submit
+        // still signals the frame's timeline)
+        void record_fallback(VkCommandBuffer cmd, const inputs_t& in)
+        {
+            if (in.swapchain == VK_NULL_HANDLE) { return; }
+            VkImageMemoryBarrier2 barrier = {
+                .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2,
+                .srcStageMask = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
+                .dstStageMask = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
+                .dstAccessMask = VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
+                .oldLayout = VK_IMAGE_LAYOUT_UNDEFINED,
+                .newLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+                .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+                .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+                .image = in.swapchain,
+                .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1},
+            };
+            const VkDependencyInfo dependency = {
+                .sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO,
+                .imageMemoryBarrierCount = 1,
+                .pImageMemoryBarriers = &barrier,
+            };
+            vkCmdPipelineBarrier2(cmd, &dependency);
+            const VkRenderingAttachmentInfo color = {
+                .sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO,
+                .imageView = in.swapchain_view,
+                .imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+                .loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR,
+                .storeOp = VK_ATTACHMENT_STORE_OP_STORE,
+                .clearValue = OUTPUT_CLEAR,
+            };
+            const VkRenderingInfo rendering = {
+                .sType = VK_STRUCTURE_TYPE_RENDERING_INFO,
+                .renderArea = {{0, 0}, swapchain::state().extent},
+                .layerCount = 1,
+                .colorAttachmentCount = 1,
+                .pColorAttachments = &color,
+            };
+            vkCmdBeginRendering(cmd, &rendering);
+            vkCmdEndRendering(cmd);
+            barrier.srcAccessMask = VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT;
+            barrier.dstStageMask = VK_PIPELINE_STAGE_2_NONE;
+            barrier.dstAccessMask = 0;
+            barrier.oldLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+            barrier.newLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
+            vkCmdPipelineBarrier2(cmd, &dependency);
+        }
+
         void record_graph(VkCommandBuffer cmd, world_t& world, const inputs_t& in)
         {
             graph::graph_t& g = g_graph;
@@ -643,9 +693,9 @@ namespace tau::renderer::frame
                 light_shadows::update(g, *world.render_scene, primary, frame_dt());
                 scene::build(*world.render_scene, g);
             }
+            t.tables = {rs ? scene::instances(*rs) : graph::buffer_h{}, geometry::parts(g), materials::rows(g)};
             sky::build(g, t, rs);
-            hv.scene = rs;
-            hv.loads = rs ? rs->loads : 0;
+            hv.scene = rs ? rs->generation : 0;
             const history::history_t h = history::begin(hv, g_frame_number);
             const view_profile_t& profile = profile_blend::resolve(
                 in.post_view_hash, post::base_profile(rs, in.post_enabled), rs, in.post_view_pos);
@@ -672,12 +722,11 @@ namespace tau::renderer::frame
 
             declare_scene(g, t, in.output_extent, h);
             const swapchain::swapchain_t& sc = swapchain::state();
-            const VkClearValue grey = {.color = {{0.01f, 0.01f, 0.01f, 1.0f}}};
             if (in.swapchain != VK_NULL_HANDLE)
             {
                 t.swapchain = graph::import_image(
                     g, "Swapchain", in.swapchain, in.swapchain_view,
-                    {.format = sc.format, .width = sc.extent.width, .height = sc.extent.height, .clear = grey},
+                    {.format = sc.format, .width = sc.extent.width, .height = sc.extent.height, .clear = OUTPUT_CLEAR},
                     VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
             }
             if (in.to_swapchain && t.swapchain.valid())
@@ -693,7 +742,7 @@ namespace tau::renderer::frame
                                             {.format = sc.format,
                                              .width = in.output_extent.width,
                                              .height = in.output_extent.height,
-                                             .clear = grey,
+                                             .clear = OUTPUT_CLEAR,
                                              .usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT |
                                                       VK_IMAGE_USAGE_TRANSFER_SRC_BIT},
                                             in.output_hash);
@@ -787,8 +836,10 @@ namespace tau::renderer::frame
             {
                 if (!g_failed_reported) { TAU_LOG_ERROR("RENDERER", "The frame graph did not compile, see above"); }
                 g_failed_reported = true;
+                record_fallback(cmd, in);
                 return;
             }
+            g_failed_reported = false;
 
             // the cascades' addresses and slots exist once compiled
             for (u32_t view_idx = 0; view_idx < std::max<std::size_t>(frame_views.size(), 1); view_idx++)
@@ -978,6 +1029,14 @@ namespace tau::renderer::frame
         image_acquired = false;
 
         if (g_rebuild) { resize_swapchain(); }
+    }
+
+    void use_tables(graph::graph_t& g, graph::pass_h pass, const targets_t& t)
+    {
+        for (const graph::buffer_h h : {t.tables.instances, t.tables.parts, t.tables.materials})
+        {
+            if (h.valid()) { graph::use(g, pass, h, graph::access_e::STORAGE_READ); }
+        }
     }
 
     void submit_output_target(u32_t target_hash, VkExtent2D extent)

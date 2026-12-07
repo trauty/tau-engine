@@ -3,6 +3,7 @@
 #include "tau/log.h"
 #include "tau/profiling.h"
 #include "tau/render/change_log.h"
+#include "tau/render/frame.h"
 #include "tau/render/table.h"
 #include "tau/rhi/context.h"
 #include "tau/rhi/deletion.h"
@@ -487,7 +488,7 @@ namespace tau::renderer::geometry
             memory_barrier(rc.cmd, BUILD, AS_WRITE | VK_ACCESS_2_SHADER_READ_BIT,
                            BUILD | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
                            AS_READ | AS_WRITE | VK_ACCESS_2_SHADER_WRITE_BIT);
-            if (g.build_count > 0 && pipelines::bind(rc.cmd, g.expand_pipeline, 0))
+            if (g.build_count > 0 && pipelines::bind(rc.cmd, g.expand_pipeline, frame::first_view_globals_offset()))
             {
                 for (u32_t k = 0; k < g.build_count; k++)
                 {

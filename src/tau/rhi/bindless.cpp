@@ -26,6 +26,8 @@ namespace tau::renderer::bindless
             // slot 0 never handed out: pass parameters use 0 for "none"
             u32_t next_unused = 1;
             u32_t in_use = 0;
+            // logged full, until an add succeeds again
+            bool full = false;
             std::vector<u32_t> free;
             std::vector<u32_t> generation;
         };
@@ -106,10 +108,15 @@ namespace tau::renderer::bindless
             else if (pool.next_unused < pool.capacity) { index = pool.next_unused++; }
             if (index == BINDLESS_NULL_HANDLE)
             {
-                TAU_LOG_ERROR("VULKAN", "Bindless {} table full ({})", kind == kind_e::SAMPLED ? "sampled" : "storage",
-                              pool.capacity);
+                if (!pool.full)
+                {
+                    TAU_LOG_ERROR("VULKAN", "Bindless {} table full ({})",
+                                  kind == kind_e::SAMPLED ? "sampled" : "storage", pool.capacity);
+                }
+                pool.full = true;
                 return {};
             }
+            pool.full = false;
             pool.in_use++;
 
             const bool storage = kind == kind_e::STORAGE;

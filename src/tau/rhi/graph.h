@@ -81,11 +81,6 @@ namespace tau::renderer::graph
         DONT_CARE,
     };
 
-    enum class queue_e : u8_t
-    {
-        GRAPHICS,
-    };
-
     enum pass_flags_e : u8_t
     {
         PASS_NONE = 0,
@@ -138,7 +133,8 @@ namespace tau::renderer::graph
             VkImageUsageFlags usage = 0;
             VkImageAspectFlags aspect = 0;
             u32_t first = NONE, last = NONE;
-            u32_t alias_prev = NONE;
+            // the earlier occupants of its memory this frame, in alias_prevs
+            u32_t first_alias_prev = 0, alias_prev_count = 0;
             VkDeviceSize offset = 0;
         };
 
@@ -153,7 +149,8 @@ namespace tau::renderer::graph
             VkDeviceAddress address = 0;
             VkBufferUsageFlags usage = 0;
             u32_t first = NONE, last = NONE;
-            u32_t alias_prev = NONE;
+            // the earlier occupants of its memory this frame, in alias_prevs
+            u32_t first_alias_prev = 0, alias_prev_count = 0;
             VkDeviceSize offset = 0;
         };
 
@@ -170,7 +167,6 @@ namespace tau::renderer::graph
         struct pass_t
         {
             const char* name = nullptr;
-            queue_e queue = queue_e::GRAPHICS;
             u8_t flags = PASS_NONE;
             record_fn_t record = nullptr;
             u32_t data_offset = NONE;
@@ -187,6 +183,8 @@ namespace tau::renderer::graph
         std::vector<use_t> uses;
         std::vector<u8_t> data;
         std::vector<u32_t> mip_storage_ids;
+        // indices into images or buffers, by the resource kind that points here
+        std::vector<u32_t> alias_prevs;
 
         std::vector<VkMemoryBarrier2> memory_barriers;
         std::vector<VkImageMemoryBarrier2> image_barriers;
@@ -269,6 +267,10 @@ namespace tau::renderer::graph
     TAU_ENGINE_API u32_t storage_id(const graph_t& g, image_h h, u32_t mip);
     TAU_ENGINE_API VkBuffer buffer(const graph_t& g, buffer_h h);
     TAU_ENGINE_API VkDeviceAddress address(const graph_t& g, buffer_h h);
+    // after compile: imported, or a needed pass uses it, so it exists this frame. The id or address of one that does
+    // not is invalid (Debug builds log a lookup once): a publisher checks before handing it to shaders
+    TAU_ENGINE_API bool realized(const graph_t& g, image_h h);
+    TAU_ENGINE_API bool realized(const graph_t& g, buffer_h h);
 
     struct stats_t
     {

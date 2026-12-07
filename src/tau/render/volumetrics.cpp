@@ -938,6 +938,7 @@ namespace tau::renderer::volumetrics
         // the medium's light: the GI's probes and the sky, the lights and their shadows
         const auto lighting = [&](graph::pass_h pass)
         {
+            frame::use_tables(g, pass, t);
             gi::use(g, pass, t);
             sky::use(g, pass, t.sky);
             light_grid::use(g, pass, t.lights);
@@ -1006,7 +1007,7 @@ namespace tau::renderer::volumetrics
                             .address;
                 }
                 // the march takes them, else the grid
-                if (t.fog.dense_scatter.valid())
+                if (graph::realized(g, t.fog.dense_scatter))
                 {
                     d.flags |= TAU_FOG_DENSE_MARCH;
                     d.dense_scatter = graph::sampled_id(g, t.fog.dense_scatter);
@@ -1020,10 +1021,12 @@ namespace tau::renderer::volumetrics
             }
             if (t.fog.grid && t.fog.integrated.valid())
             {
-                d.integrated = graph::sampled_id(g, t.fog.integrated);
-                d.source = graph::sampled_id(g, t.fog.source);
-                for (u32_t c = 0; c < 3; c++) { d.gi_sh[c] = graph::sampled_id(g, t.fog.gi_sh[c]); }
-                if (t.fog.lights.valid())
+                // a view that reads no grid culls its passes, the source can stay for the GI's rays: 0, none
+                const auto id = [&g](graph::image_h h) { return graph::realized(g, h) ? graph::sampled_id(g, h) : 0u; };
+                d.integrated = id(t.fog.integrated);
+                d.source = id(t.fog.source);
+                for (u32_t c = 0; c < 3; c++) { d.gi_sh[c] = id(t.fog.gi_sh[c]); }
+                if (graph::realized(g, t.fog.lights))
                 {
                     d.flags |= TAU_FOG_PIXEL_LIGHTS;
                     d.lights_inscatter = graph::sampled_id(g, t.fog.lights);
@@ -1056,23 +1059,37 @@ namespace tau::renderer::volumetrics
 
     u64_t media_version() { return g_media_version; }
 
-    void use(graph::graph_t& g, graph::pass_h pass, const frame::targets_t& t)
+    namespace
+    {
+        // the per-pixel lights and the dense march, once built (fog_pixel_lights, fog_dense_at)
+        void use_per_pixel(graph::graph_t& g, graph::pass_h pass, const frame::targets_t& t)
+        {
+            if (t.fog.lights.valid())
+            {
+                graph::use(g, pass, t.fog.lights, graph::access_e::SAMPLED);
+                graph::use(g, pass, t.fog.lights_depth, graph::access_e::SAMPLED);
+            }
+            if (t.fog.dense_scatter.valid())
+            {
+                graph::use(g, pass, t.fog.dense_scatter, graph::access_e::SAMPLED);
+                graph::use(g, pass, t.fog.dense_depth, graph::access_e::SAMPLED);
+            }
+        }
+    } // namespace
+
+    void use_grid(graph::graph_t& g, graph::pass_h pass, const frame::targets_t& t)
     {
         use_media(g, pass);
+        if (t.fog.grid && t.fog.integrated.valid()) { graph::use(g, pass, t.fog.integrated, graph::access_e::SAMPLED); }
+    }
+
+    void use(graph::graph_t& g, graph::pass_h pass, const frame::targets_t& t)
+    {
+        use_grid(g, pass, t);
         if (!t.fog.grid || !t.fog.integrated.valid()) { return; }
-        graph::use(g, pass, t.fog.integrated, graph::access_e::SAMPLED);
         graph::use(g, pass, t.fog.source, graph::access_e::SAMPLED);
         for (const graph::image_h im : t.fog.gi_sh) { graph::use(g, pass, im, graph::access_e::SAMPLED); }
-        if (t.fog.lights.valid())
-        {
-            graph::use(g, pass, t.fog.lights, graph::access_e::SAMPLED);
-            graph::use(g, pass, t.fog.lights_depth, graph::access_e::SAMPLED);
-        }
-        if (t.fog.dense_scatter.valid())
-        {
-            graph::use(g, pass, t.fog.dense_scatter, graph::access_e::SAMPLED);
-            graph::use(g, pass, t.fog.dense_depth, graph::access_e::SAMPLED);
-        }
+        use_per_pixel(g, pass, t);
     }
 
     void use_source(graph::graph_t& g, graph::pass_h pass, const frame::targets_t& t)
@@ -1160,6 +1177,7 @@ namespace tau::renderer::volumetrics
             const graph::pass_h pass = graph::add_pass(g, "FogDense", &record_march, d);
             graph::use(g, pass, t.scene_depth, access_e::SAMPLED);
             use(g, pass, t);
+            frame::use_tables(g, pass, t);
             light_grid::use(g, pass, t.lights);
             dir_light_shadows::use(g, pass, t.dir_light);
             light_shadows::use(g, pass, t.local_shadows);
@@ -1213,7 +1231,9 @@ namespace tau::renderer::volumetrics
             d.dense = !g_frame.dense.empty();
             const graph::pass_h pass = graph::add_pass(g, "FogLights", &record_lights, d);
             graph::use(g, pass, t.scene_depth, access_e::SAMPLED);
-            use(g, pass, t);
+            // the grid's transmittance; the dense part computed here from the medium, not read from the march
+            use_grid(g, pass, t);
+            frame::use_tables(g, pass, t);
             light_grid::use(g, pass, t.lights);
             light_shadows::use(g, pass, t.local_shadows);
             if (d.hist_in.valid())
@@ -1238,7 +1258,6 @@ namespace tau::renderer::volumetrics
             return false;
         }
         ZoneScoped;
-        // the march first: the per-pixel lights read its transmittance
         if (settings::get().volumetrics.dense_per_pixel && g_frame.dense_in_view && t.scene_depth.valid())
         {
             march(g, t, view_hash);
@@ -1263,7 +1282,8 @@ namespace tau::renderer::volumetrics
         graph::use(g, pass, t.scene_color, access_e::STORAGE_READ);
         graph::use(g, pass, t.scene_depth, access_e::SAMPLED);
         sky::use(g, pass, t.sky);
-        use(g, pass, t);
+        use_grid(g, pass, t);
+        use_per_pixel(g, pass, t);
         graph::use(g, pass, out, access_e::STORAGE_WRITE);
         t.scene_color = out;
         return true;

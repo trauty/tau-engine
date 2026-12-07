@@ -24,8 +24,6 @@ namespace tau::renderer::light_shadows
         constexpr const char* ATLAS_NAME = "LocalShadowAtlas";
         constexpr const char* STATIC_NAME = "LocalShadowStatic";
         constexpr const char* MINMAX_NAME = "LocalShadowMinMax";
-        constexpr VkPipelineStageFlags2 RASTER_STAGES =
-            VK_PIPELINE_STAGE_2_MESH_SHADER_BIT_EXT | VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT;
         constexpr u32_t NONE = TAU_LIGHT_SHADOW_NONE;
         constexpr u32_t GROUP_FACES = 6;
         // a light's shadow fades in / out over this (s)
@@ -132,8 +130,7 @@ namespace tau::renderer::light_shadows
         {
             bool active = false;
             // what the atlas holds
-            const render_scene_t* scene = nullptr;
-            u32_t loads = 0;
+            u64_t generation = 0;
             u32_t res = 0;
             u32_t tile = 0;
             u32_t tiles_x = 0;
@@ -300,8 +297,7 @@ namespace tau::renderer::light_shadows
         void reset(render_scene_t& s, u32_t res, u32_t tile)
         {
             state_t& st = g_state;
-            st.scene = &s;
-            st.loads = s.loads;
+            st.generation = s.generation;
             st.res = res;
             st.tile = tile;
             st.tiles_x = res / tile;
@@ -884,12 +880,12 @@ namespace tau::renderer::light_shadows
             graph::use(g, pass, target, access_e::DEPTH_WRITE, graph::load_e::LOAD);
             if (!any) { return; }
             graph::use(g, pass, cv.counters, access_e::INDIRECT);
-            graph::use(g, pass, cv.counters, access_e::STORAGE_READ, RASTER_STAGES);
-            graph::use(g, pass, cv.clusters, access_e::STORAGE_READ, RASTER_STAGES);
-            graph::use(g, pass, cv.instances, access_e::STORAGE_READ, RASTER_STAGES);
-            graph::use(g, pass, cv.parts, access_e::STORAGE_READ, RASTER_STAGES);
-            graph::use(g, pass, cv.materials, access_e::STORAGE_READ, RASTER_STAGES);
-            graph::use(g, pass, cv.lights, access_e::STORAGE_READ, RASTER_STAGES);
+            graph::use(g, pass, cv.counters, access_e::STORAGE_READ);
+            graph::use(g, pass, cv.clusters, access_e::STORAGE_READ);
+            graph::use(g, pass, cv.instances, access_e::STORAGE_READ);
+            graph::use(g, pass, cv.parts, access_e::STORAGE_READ);
+            graph::use(g, pass, cv.materials, access_e::STORAGE_READ);
+            graph::use(g, pass, cv.lights, access_e::STORAGE_READ);
         }
 
         // per tile, for the debug view
@@ -973,7 +969,7 @@ namespace tau::renderer::light_shadows
         // a face of 256, 128 or 64 texels, the atlas a multiple of it (settings::sanitize)
         const u32_t tile = set.shadows.local_tile;
         const u32_t res = set.shadows.local_resolution;
-        const bool rescan = g_restart || !st.active || st.scene != &s || st.loads != s.loads || st.res != res ||
+        const bool rescan = g_restart || !st.active || st.generation != s.generation || st.res != res ||
                             st.tile != tile || !graph::persistent_alive(g, ATLAS_NAME) ||
                             (st.static_used && !graph::persistent_alive(g, STATIC_NAME));
         g_restart = false;
@@ -1008,7 +1004,7 @@ namespace tau::renderer::light_shadows
         using graph::access_e;
         t.local_shadows = {};
         state_t& st = g_state;
-        if (!scene || !st.active || st.scene != scene) { return; }
+        if (!scene || !st.active || st.generation != scene->generation) { return; }
 
         const u32_t res = st.res;
         // the copies both ways: PROMOTE reads the atlas and writes the static atlas

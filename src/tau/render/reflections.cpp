@@ -2,18 +2,14 @@
 
 #include "tau/profiling.h"
 #include "tau/render/decals.h"
-#include "tau/render/dir_light_shadows.h"
-#include "tau/render/gi.h"
 #include "tau/render/gi_screen.h"
 #include "tau/render/history.h"
+#include "tau/render/hit_light.h"
 #include "tau/render/hiz.h"
 #include "tau/render/light_grid.h"
-#include "tau/render/light_shadows.h"
 #include "tau/render/reflection_probes.h"
 #include "tau/render/settings.h"
-#include "tau/render/sky.h"
 #include "tau/render/visbuffer.h"
-#include "tau/render/volumetrics.h"
 #include "tau/rhi/frame_upload.h"
 #include "tau/rhi/pipelines.h"
 #include "tau/rhi/shader_shared.h"
@@ -250,10 +246,11 @@ namespace tau::renderer::reflections
         if (mode != TAU_REFL_MODE_RAYS)
         {
             d.hiz_mips = hiz::mip_count(extent, TAU_REFL_HIZ_MIPS);
+            const VkExtent2D hiz_image = hiz::image_extent(extent, d.hiz_mips);
             d.hiz = graph::create_image(g, "ReflectHiZ",
                                         {.format = VK_FORMAT_R32_SFLOAT,
-                                         .width = std::max((extent.width + 1) / 2, 1u),
-                                         .height = std::max((extent.height + 1) / 2, 1u),
+                                         .width = hiz_image.width,
+                                         .height = hiz_image.height,
                                          .mips = d.hiz_mips});
             d.ambient = t.gi_screen;
             d.has_ambient = mode == TAU_REFL_MODE_SSR;
@@ -280,16 +277,7 @@ namespace tau::renderer::reflections
         graph::use(g, pass, d.ray_a, access_e::STORAGE_WRITE);
         graph::use(g, pass, d.ray_b, access_e::STORAGE_WRITE);
         visbuffer::use_drawn_lod(g, pass, t);
-        if (t.vis_tiles.materials.valid()) { graph::use(g, pass, t.vis_tiles.materials, access_e::STORAGE_READ); }
-        // the hits' light: the cache, the probes, the sky, the lights and their shadows, the decals
-        if (t.gi.cache.valid()) { graph::use(g, pass, t.gi.cache, access_e::STORAGE_READ); }
-        gi::use(g, pass, t);
-        sky::use(g, pass, t.sky);
-        light_grid::use(g, pass, t.lights);
-        dir_light_shadows::use(g, pass, t.dir_light);
-        light_shadows::use(g, pass, t.local_shadows);
-        volumetrics::use_media(g, pass);
-        if (t.decals.count > 0) { decals::use(g, pass, t.decals); }
+        hit_light::use(g, pass, t);
 
         pass = graph::add_pass(g, "ReflectResolve", &record_resolve, d);
         graph::use(g, pass, t.scene_depth, access_e::SAMPLED);

@@ -433,7 +433,7 @@ namespace tau::renderer::gi_screen
         graph::use(g, pass, t.gi.cache, access_e::STORAGE_READ);
         gi::use(g, pass, t);
         sky::use(g, pass, t.sky);
-        if (t.vis_tiles.materials.valid()) { graph::use(g, pass, t.vis_tiles.materials, access_e::STORAGE_READ); }
+        frame::use_tables(g, pass, t);
 
         // the denoise: along x into a temporary, along y into the denoised pair
         const graph::image_h tmp_sh = image("GiDenoiseTmpSH", VK_FORMAT_R16G16B16A16_SFLOAT);

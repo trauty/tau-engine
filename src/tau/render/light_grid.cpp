@@ -193,6 +193,7 @@ namespace tau::renderer::light_grid
                                              clearance_pass_t{t.lights.records, t.lights.clearance, slots, view_hash});
         graph::use(g, pass, t.lights.records, graph::access_e::STORAGE_READ);
         graph::use(g, pass, t.lights.clearance, graph::access_e::STORAGE_WRITE);
+        frame::use_tables(g, pass, t);
 
         const grid_pass_t data = {t.lights, counters, view_hash};
         pass = graph::add_pass(g, "LightGrid", &record_grid, data);

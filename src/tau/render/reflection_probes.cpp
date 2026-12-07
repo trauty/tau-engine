@@ -3,15 +3,13 @@
 #include "tau/hash.h"
 #include "tau/profiling.h"
 #include "tau/render/decals.h"
-#include "tau/render/dir_light_shadows.h"
 #include "tau/render/gi.h"
 #include "tau/render/gi_screen.h"
+#include "tau/render/hit_light.h"
 #include "tau/render/light_grid.h"
-#include "tau/render/light_shadows.h"
 #include "tau/render/scene.h"
 #include "tau/render/settings.h"
 #include "tau/render/sky.h"
-#include "tau/render/volumetrics.h"
 #include "tau/rhi/frame_upload.h"
 #include "tau/rhi/pipelines.h"
 #include "tau/rhi/shader_shared.h"
@@ -79,8 +77,7 @@ namespace tau::renderer::reflection_probes
             std::vector<slot_t> slots;
             capture_t capture;
             // what the slots were made for: another scene or a load starts them over
-            const render_scene_t* scene = nullptr;
-            u32_t loads = 0;
+            u64_t generation = 0;
             bool active = false;
             u64_t light_key = 0;
             // the load fade-in's frames left and its length
@@ -426,20 +423,6 @@ namespace tau::renderer::reflection_probes
             };
             dispatch(rc, g_view, p, d.view_hash, groups(extent.width), groups(extent.height), 1);
         }
-
-        // the hits' light (as the reflections' off-screen hits): the cache, the GI's probes, the sky, the lights and
-        // their shadows, the decals
-        void use_hit_light(graph::graph_t& g, graph::pass_h pass, const frame::targets_t& t)
-        {
-            if (t.gi.cache.valid()) { graph::use(g, pass, t.gi.cache, graph::access_e::STORAGE_READ); }
-            gi::use(g, pass, t);
-            sky::use(g, pass, t.sky);
-            light_grid::use(g, pass, t.lights);
-            dir_light_shadows::use(g, pass, t.dir_light);
-            light_shadows::use(g, pass, t.local_shadows);
-            volumetrics::use_media(g, pass);
-            if (t.decals.count > 0) { decals::use(g, pass, t.decals); }
-        }
     } // namespace
 
     void init()
@@ -490,13 +473,12 @@ namespace tau::renderer::reflection_probes
         ZoneScoped;
 
         // another scene, a load, probes back on or a measurement's start: everything starts over, inside a fade-in
-        if (g_restart || !g_state.active || scene != g_state.scene || scene->loads != g_state.loads)
+        if (g_restart || !g_state.active || scene->generation != g_state.generation)
         {
             g_restart = false;
             release_all(g);
             g_state.active = true;
-            g_state.scene = scene;
-            g_state.loads = scene->loads;
+            g_state.generation = scene->generation;
             g_state.light_key = light_key(*scene);
             g_state.fade_len = g_state.fade_in = settings::get().gi.boost_frames;
             g_state.frame = 0;
@@ -659,7 +641,7 @@ namespace tau::renderer::reflection_probes
             // nothing may read them this frame: never culled
             graph::pass_h pass = graph::add_pass(g, "ReflProbeCapture", &record_capture, d, graph::PASS_SIDE_EFFECT);
             graph::use(g, pass, stage, access_e::STORAGE_WRITE);
-            use_hit_light(g, pass, t);
+            hit_light::use(g, pass, t);
             if (!step.finish) { continue; }
             pass = graph::add_pass(g, "ReflProbeFilter", &record_filter, d, graph::PASS_SIDE_EFFECT);
             graph::use(g, pass, stage, access_e::STORAGE_READ_WRITE);

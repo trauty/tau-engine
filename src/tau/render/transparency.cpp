@@ -31,9 +31,6 @@ namespace tau::renderer::transparency
     {
         constexpr const char* SHADER_PATH = "engine://assets/shaders/transparent.slang";
         // the instance and part tables are read by the mesh shader and the surface rebuild
-        constexpr VkPipelineStageFlags2 MESH_STAGES =
-            VK_PIPELINE_STAGE_2_MESH_SHADER_BIT_EXT | VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT;
-
         // by kernel: plain, full (the local lights through the medium, dense volumes, per-pixel lights)
         constexpr u32_t KERNEL_COUNT = 2;
         constexpr const char* KERNELS[KERNEL_COUNT] = {"", "_full"};
@@ -313,9 +310,7 @@ namespace tau::renderer::transparency
         const graph::pass_h pass = graph::add_pass(g, "Transparency", &record, data);
         graph::use(g, pass, t.scene_color, access_e::COLOR_READ_WRITE);
         graph::use(g, pass, t.scene_depth, access_e::DEPTH_READ);
-        graph::use(g, pass, scene::instances(*scene), access_e::STORAGE_READ, MESH_STAGES);
-        graph::use(g, pass, geometry::parts(g), access_e::STORAGE_READ, MESH_STAGES);
-        graph::use(g, pass, materials::rows(g), access_e::STORAGE_READ, MESH_STAGES);
+        frame::use_tables(g, pass, t);
         light_grid::use(g, pass, t.lights);
         dir_light_shadows::use(g, pass, t.dir_light);
         light_shadows::use(g, pass, t.local_shadows);

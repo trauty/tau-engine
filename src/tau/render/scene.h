@@ -296,8 +296,9 @@ namespace tau::renderer
         scene_dir_light_t dir_light;
         scene_environment_t environment;
 
-        // loads since the scene was made: the GI resets on a change (Part 7)
-        u32_t loads = 0;
+        // process-wide, new when the scene is made and at every load: what per-scene state keys on (an address and
+        // a load count could repeat in the next world)
+        u64_t generation = 0;
         // the world simulates: moves make instances dynamic
         bool simulating = false;
         // the registry the signals are connected to

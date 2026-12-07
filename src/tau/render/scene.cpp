@@ -48,6 +48,8 @@ namespace tau::renderer::scene
         constexpr u32_t REMOVED_EXTRA_FRAMES = 1;
         // a released slot's moving frames run out before the slot comes back
         static_assert(MOVING_FRAMES <= MAX_FRAMES_IN_FLIGHT + REMOVED_EXTRA_FRAMES);
+        // the last render_scene_t::generation handed out
+        u64_t g_generation = 0;
         constexpr u32_t NO_INDEX = table::NO_SLOT;
 
         u32_t key_of(ecs::entity_t e) { return static_cast<u32_t>(entt::to_entity(e)); }
@@ -244,6 +246,7 @@ namespace tau::renderer::scene
         render_scene_t* create(world_t& world)
         {
             render_scene_t* s = new render_scene_t();
+            s->generation = ++g_generation;
             table::create(s->instances, "Instances",
                           {
                               {"Instances", sizeof(gpu::Instance)},
@@ -1329,7 +1332,7 @@ namespace tau::renderer::scene
         {
             // every slot reassigned in bulk
             clear(s);
-            s.loads++;
+            s.generation = ++g_generation;
             s.rescan = true;
         }
         if (s.rescan)

@@ -187,6 +187,8 @@ namespace tau::renderer::dir_light_shadow_filter
             graph::use(g, pass, f.raw, access_e::STORAGE_WRITE);
             dir_light_shadows::use(g, pass, t.dir_light);
             visbuffer::use_drawn_lod(g, pass, t);
+            // the shadow rays' alpha test
+            frame::use_tables(g, pass, t);
 
             f.kind = kind_e::TEMPORAL;
             pass = graph::add_pass(g, "DirLightVisTemporal", &record_filter, f);
@@ -258,6 +260,7 @@ namespace tau::renderer::dir_light_shadow_filter
             graph::use(g, pass, t.scene_depth, access_e::SAMPLED);
             dir_light_shadows::use(g, pass, t.dir_light);
             visbuffer::use_drawn_lod(g, pass, t);
+            frame::use_tables(g, pass, t);
         }
     }
 

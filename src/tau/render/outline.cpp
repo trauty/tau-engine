@@ -3,7 +3,6 @@
 #include "tau/hash.h"
 #include "tau/render/frame.h"
 #include "tau/render/geometry.h"
-#include "tau/render/materials.h"
 #include "tau/render/scene.h"
 #include "tau/render/table.h"
 #include "tau/rhi/context.h"
@@ -22,8 +21,6 @@ namespace tau::renderer::outline
     {
         constexpr const char* SHADER_PATH = "engine://assets/shaders/outline.slang";
         constexpr i32 FEATURE_ORDER_OUTLINE = FEATURE_ORDER_AFTER_POST + 5;
-        constexpr VkPipelineStageFlags2 MESH_STAGES =
-            VK_PIPELINE_STAGE_2_MESH_SHADER_BIT_EXT | VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT;
         // sRGB (255, 140, 25) and (90, 190, 255) as linear
         constexpr vec4 SELECTED_COLOR = {1.0f, 0.262f, 0.0097f, 1.0f};
         constexpr vec4 HIGHLIGHT_COLOR = {0.102f, 0.515f, 1.0f, 1.0f};
@@ -132,9 +129,7 @@ namespace tau::renderer::outline
 
             graph::pass_h pass = graph::add_pass(g, "OutlineMask", &record_mask, p);
             graph::use(g, pass, p.mask, graph::access_e::COLOR_WRITE, graph::load_e::CLEAR);
-            graph::use(g, pass, scene::instances(*scene), graph::access_e::STORAGE_READ, MESH_STAGES);
-            graph::use(g, pass, geometry::parts(g), graph::access_e::STORAGE_READ, MESH_STAGES);
-            graph::use(g, pass, materials::rows(g), graph::access_e::STORAGE_READ, MESH_STAGES);
+            frame::use_tables(g, pass, t);
             graph::use(g, pass, t.scene_depth, graph::access_e::SAMPLED);
 
             pass = graph::add_pass(g, "Outline", &record_composite, p);

@@ -40,8 +40,11 @@ namespace tau::renderer::volumetrics
     bool dense_media();
     // after compile: GlobalData.fog of every view
     void fill_globals(const graph::graph_t& g, const frame::targets_t& t, gpu::GlobalData& globals);
-    // a pass reading the grid after build (froxel_fog, froxel_gi_sh, froxel_ray)
+    // a pass reading the grid after build (froxel_fog, froxel_gi_sh, froxel_ray), and the per-pixel lights and the
+    // march once they ran
     void use(graph::graph_t& g, graph::pass_h pass, const frame::targets_t& t);
+    // a pass reading only the integrated grid (froxel_fog, froxel_transmittance) and the medium
+    void use_grid(graph::graph_t& g, graph::pass_h pass, const frame::targets_t& t);
     // a pass reading the source before build (the GI's world passes)
     void use_source(graph::graph_t& g, graph::pass_h pass, const frame::targets_t& t);
     // a pass reading the medium (the dense volumes' textures and grids): every reader of the fog's density or the

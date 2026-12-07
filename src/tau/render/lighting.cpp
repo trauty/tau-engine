@@ -224,6 +224,8 @@ namespace tau::renderer::lighting
         };
         const auto uses = [&](graph::pass_h pass)
         {
+            // the shadow rays' alpha test, the shaded classes' rows
+            frame::use_tables(g, pass, t);
             light_grid::use(g, pass, t.lights);
             dir_light_shadows::use(g, pass, t.dir_light);
             light_shadows::use(g, pass, t.local_shadows);
@@ -251,8 +253,6 @@ namespace tau::renderer::lighting
         uses(pass);
         graph::use(g, pass, t.vis_tiles.tiles, graph::access_e::INDIRECT);
         graph::use(g, pass, t.vis_tiles.tiles, graph::access_e::STORAGE_READ);
-        // the visibility buffer, its clusters, instances and parts: use_drawn_lod above
-        graph::use(g, pass, t.vis_tiles.materials, graph::access_e::STORAGE_READ);
         return true;
     }
 } // namespace tau::renderer::lighting

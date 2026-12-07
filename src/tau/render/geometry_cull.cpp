@@ -38,8 +38,7 @@ namespace tau::renderer::geometry_cull
             std::string lods_name;
             std::string hiz_name;
             // what the persistent resources hold
-            const render_scene_t* scene = nullptr;
-            u32_t loads = 0;
+            u64_t generation = 0;
             VkExtent2D hiz_extent{};
             bool hiz_valid = false;
             u32_t lod_slots = 0;
@@ -403,7 +402,7 @@ namespace tau::renderer::geometry_cull
         const geometry_settings_t& settings = settings::get().geometry;
 
         // what the persistent resources hold no longer applies
-        const bool same_scene = vs.scene == &scene && vs.loads == scene.loads;
+        const bool same_scene = vs.generation == scene.generation;
         const VkExtent2D hiz_extent = {std::max((extent.width + 1) / 2, 1u), std::max((extent.height + 1) / 2, 1u)};
         if (!same_scene || vs.hiz_extent.width != hiz_extent.width || vs.hiz_extent.height != hiz_extent.height ||
             !graph::persistent_alive(g, vs.hiz_name.c_str()))
@@ -414,8 +413,7 @@ namespace tau::renderer::geometry_cull
         {
             vs.lods_valid = false;
         }
-        vs.scene = &scene;
-        vs.loads = scene.loads;
+        vs.generation = scene.generation;
         vs.hiz_extent = hiz_extent;
         vs.lod_slots = slots;
 
@@ -457,10 +455,11 @@ namespace tau::renderer::geometry_cull
         out.occluded_clusters = graph::create_buffer(g, "CullWaitingClusters", {u64_t(total) * 8});
         out.clusters = graph::create_buffer(g, "VisClusters", {u64_t(total) * 8});
         out.lods = graph::persistent_buffer(g, vs.lods_name.c_str(), {u64_t(slots) * 4});
+        const VkExtent2D hiz_image = hiz::image_extent(extent, out.hiz_mips);
         out.hiz = graph::persistent_image(g, vs.hiz_name.c_str(),
                                           {.format = VK_FORMAT_R32_SFLOAT,
-                                           .width = hiz_extent.width,
-                                           .height = hiz_extent.height,
+                                           .width = hiz_image.width,
+                                           .height = hiz_image.height,
                                            .mips = out.hiz_mips,
                                            .usage = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT});
         out.instances = scene::instances(scene);

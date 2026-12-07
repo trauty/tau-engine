@@ -158,6 +158,8 @@ namespace tau::renderer
                 const graph::pass_h pass = graph::add_pass(g, "OverlayScene", &record_scene);
                 graph::use(g, pass, t.final_output, graph::access_e::COLOR_READ_WRITE);
                 graph::use(g, pass, t.scene_depth, graph::access_e::DEPTH_READ);
+                // the mesh items' parts
+                graph::use(g, pass, t.tables.parts, graph::access_e::STORAGE_READ);
             }
 
             if (!top_draws.empty())
@@ -170,6 +172,7 @@ namespace tau::renderer
                 const graph::pass_h pass = graph::add_pass(g, "OverlayTop", &record_top);
                 graph::use(g, pass, t.final_output, graph::access_e::COLOR_READ_WRITE);
                 graph::use(g, pass, depth, graph::access_e::DEPTH_WRITE, graph::load_e::CLEAR);
+                graph::use(g, pass, t.tables.parts, graph::access_e::STORAGE_READ);
             }
         }
     } // namespace

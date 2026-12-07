@@ -36,7 +36,8 @@ namespace tau::renderer::gi
                bool cut);
     // after compile: GlobalData.gi of every view
     void fill_globals(const graph::graph_t& g, const frame::targets_t& t, gpu::GlobalData& globals);
-    // a pass reading the irradiance (tau_irradiance.slang; its sky fallback: sky::use); nothing without GI this frame
+    // a pass reading the irradiance (tau_irradiance.slang), the SH of its sky fallback included (also without GI this
+    // frame)
     void use(graph::graph_t& g, graph::pass_h pass, const frame::targets_t& t);
     // this frame's world exposure (the world data holds radiance x it), 0 without GI this frame; after build
     f32 world_exposure();

@@ -4,6 +4,7 @@
 #include "tau/assets/mesh.h"
 #include "tau/log.h"
 #include "tau/profiling.h"
+#include "tau/render/frame.h"
 #include "tau/render/geometry.h"
 #include "tau/rhi/context.h"
 #include "tau/rhi/deletion.h"
@@ -77,7 +78,7 @@ namespace tau::renderer::skinning
                            VK_ACCESS_2_SHADER_READ_BIT | VK_ACCESS_2_ACCELERATION_STRUCTURE_READ_BIT_KHR,
                            VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_WRITE_BIT);
 
-            pipelines::bind(rc.cmd, g.pipeline, 0);
+            pipelines::bind(rc.cmd, g.pipeline, frame::first_view_globals_offset());
             for (std::size_t i = 0; i < g.params.size(); i++)
             {
                 pipelines::push(rc.cmd, {g.params[i], 0, 0, 0});

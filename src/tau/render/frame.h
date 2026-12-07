@@ -152,14 +152,10 @@ namespace tau::renderer::frame
         graph::image_h vis;
         // uint2 per visible cluster: instance, meshlet | lod << 27 | phase << 30
         graph::buffer_h vis_clusters;
-        // the resolve's per-class tile lists (TAU_VIS_TILES_*, VisResolveParams) and the scene tables a pass rebuilding
-        // a surface from the visibility buffer reads; tiles invalid: no resolve this view
+        // the resolve's per-class tile lists (TAU_VIS_TILES_*, VisResolveParams); tiles invalid: no resolve this view
         struct vis_tiles_t
         {
             graph::buffer_h tiles;
-            graph::buffer_h instances;
-            graph::buffer_h parts;
-            graph::buffer_h materials;
             u32_t max_tiles = 0;
             // the classless list = the class count
             u32_t plain_list = 0;
@@ -297,11 +293,22 @@ namespace tau::renderer::frame
             graph::image_h dense_depth;
             bool grid = false;
         } fog;
+        // the scene tables after their builds, instances invalid without a scene (use_tables)
+        struct tables_t
+        {
+            graph::buffer_h instances;
+            graph::buffer_h parts;
+            graph::buffer_h materials;
+        } tables;
         // invalid when headless
         graph::image_h swapchain;
         bool final_is_swapchain = false;
         u32_t primary_view_hash = 0;
     };
+
+    // a pass reading the scene tables (instances, mesh parts, material rows): every ray query (its alpha test,
+    // tau_trace.slang), a surface rebuilt from an instance. The TLAS orders its own build
+    TAU_ENGINE_API void use_tables(graph::graph_t& g, graph::pass_h pass, const targets_t& t);
 
     using producer_fn_t = void (*)(graph::graph_t& g, const targets_t& t, ecs::registry_t& reg);
 

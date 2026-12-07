@@ -1,7 +1,5 @@
 #include "ray_view.h"
 
-#include "tau/render/geometry.h"
-#include "tau/render/materials.h"
 #include "tau/render/scene.h"
 #include "tau/rhi/context.h"
 #include "tau/rhi/frame_upload.h"
@@ -82,8 +80,6 @@ namespace tau::renderer::ray_view
         graph::use(g, pass, t.scene_color, graph::access_e::STORAGE_WRITE);
         graph::use(g, pass, t.ray_hits, graph::access_e::STORAGE_WRITE);
         graph::use(g, pass, t.ray_instance, graph::access_e::STORAGE_WRITE);
-        graph::use(g, pass, scene::instances(*scene), graph::access_e::STORAGE_READ);
-        graph::use(g, pass, geometry::parts(g), graph::access_e::STORAGE_READ);
-        graph::use(g, pass, materials::rows(g), graph::access_e::STORAGE_READ);
+        frame::use_tables(g, pass, t);
     }
 } // namespace tau::renderer::ray_view

@@ -21,8 +21,7 @@ namespace tau::renderer::history
             vec3 position;
             vec3 forward;
             u64_t camera_key = 0;
-            const void* scene = nullptr;
-            u32_t loads = 0;
+            u64_t scene = 0;
             u64_t last_frame = 0;
             u32_t parity = 0;
             bool cut_requested = false;
@@ -74,7 +73,7 @@ namespace tau::renderer::history
         const bool jumped =
             !first && (length(in.position - s->position) > CUT_DISTANCE || in.camera_key != s->camera_key);
         const bool moved = jumped || (!first && dot(in.forward, s->forward) < CUT_COS);
-        const bool other_scene = !first && (s->scene != in.scene || s->loads != in.loads);
+        const bool other_scene = !first && s->scene != in.scene;
         h.cut = !first && (s->cut_requested || moved);
         h.valid = !first && !h.cut && s->last_frame + 1 == frame_number && s->extent.width == in.extent.width &&
                   s->extent.height == in.extent.height && !other_scene;
@@ -88,7 +87,6 @@ namespace tau::renderer::history
         s->forward = in.forward;
         s->camera_key = in.camera_key;
         s->scene = in.scene;
-        s->loads = in.loads;
         s->last_frame = frame_number;
         s->cut_requested = false;
         return h;
