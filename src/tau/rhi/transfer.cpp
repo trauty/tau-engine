@@ -3,10 +3,9 @@
 #include "tau/log.h"
 #include "tau/profiling.h"
 #include "tau/rhi/context.h"
-#include "tau/rhi/deletion.h"
 #include "tau/rhi/device.h"
 
-#include <atomic>
+#include <algorithm>
 #include <chrono>
 #include <condition_variable>
 #include <deque>
@@ -18,7 +17,7 @@ namespace tau::renderer::transfer
 {
     namespace
     {
-        // the pool and its command buffers are externally synchronised: held from begin() to submit()
+        // held from begin() to finish(): the pool and its command buffers are externally synchronised
         std::mutex g_mutex;
         VkCommandPool g_pool = VK_NULL_HANDLE;
         struct in_flight_t
@@ -28,11 +27,25 @@ namespace tau::renderer::transfer
         };
         std::vector<in_flight_t> g_in_flight;
         VkSemaphore g_timeline = VK_NULL_HANDLE;
-        std::atomic<u64_t> g_value = 0;
+        // the newest value submitted, under g_mutex
+        u64_t g_value = 0;
 
+        // a completed upload the graphics queue has not acquired yet; NONE: one family, only the wait
+        enum class acquire_e : u8_t
+        {
+            NONE,
+            IMAGE,
+            BUFFER,
+        };
+        struct acquire_t
+        {
+            u64_t value = 0;
+            acquire_e kind = acquire_e::NONE;
+            VkImageMemoryBarrier image = {};
+            VkBufferMemoryBarrier buffer = {};
+        };
         std::mutex g_acquire_mutex;
-        std::vector<VkImageMemoryBarrier> g_image_acquires;
-        std::vector<VkBufferMemoryBarrier> g_buffer_acquires;
+        std::vector<acquire_t> g_acquires;
 
         constexpr VkDeviceSize RING_SIZE = 256ull << 20;
         constexpr VkDeviceSize RING_ALIGN = 16;
@@ -60,9 +73,6 @@ namespace tau::renderer::transfer
             std::condition_variable changed;
         };
         ring_t g_ring;
-
-        // set from begin() to submit(): staging inside it would wait while holding the pool
-        thread_local bool t_recording = false;
 
         // locked
         void reclaim(u64_t done)
@@ -107,6 +117,105 @@ namespace tau::renderer::transfer
             };
             vkWaitSemaphores(ctx.device, &wait, 1'000'000);
         }
+
+        void wait_done(u64_t value)
+        {
+            const VkSemaphoreWaitInfo wait = {
+                .sType = VK_STRUCTURE_TYPE_SEMAPHORE_WAIT_INFO,
+                .semaphoreCount = 1,
+                .pSemaphores = &g_timeline,
+                .pValues = &value,
+            };
+            const VkResult res = vkWaitSemaphores(ctx.device, &wait, UINT64_MAX);
+            if (res != VK_SUCCESS)
+            {
+                TAU_LOG_FATAL("TRANSFER", "Waiting for upload {} failed: {}", value, static_cast<i32>(res));
+                abort();
+            }
+        }
+
+        // uploads are serialised from begin() to finish()
+        VkCommandBuffer begin()
+        {
+            const VkCommandBufferAllocateInfo alloc = {
+                .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO,
+                .commandPool = g_pool,
+                .level = VK_COMMAND_BUFFER_LEVEL_PRIMARY,
+                .commandBufferCount = 1,
+            };
+            g_mutex.lock();
+
+            // finished uploads give their command buffers back
+            const u64_t done = completed();
+            for (size_t i = 0; i < g_in_flight.size();)
+            {
+                if (g_in_flight[i].value > done)
+                {
+                    i++;
+                    continue;
+                }
+                vkFreeCommandBuffers(ctx.device, g_pool, 1, &g_in_flight[i].cmd);
+                g_in_flight[i] = g_in_flight.back();
+                g_in_flight.pop_back();
+            }
+
+            VkCommandBuffer cmd = VK_NULL_HANDLE;
+            VK_CHECK(vkAllocateCommandBuffers(ctx.device, &alloc, &cmd));
+            const VkCommandBufferBeginInfo begin_info = {
+                .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
+                .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT,
+            };
+            VK_CHECK(vkBeginCommandBuffer(cmd, &begin_info));
+            return cmd;
+        }
+
+        // submits, waits for the copy and frees the staging; then the graphics queue may acquire
+        void finish(VkCommandBuffer cmd, const staging_t& staging, const acquire_t& acquire)
+        {
+            VK_CHECK(vkEndCommandBuffer(cmd));
+
+            // signal values rise in submission order: value and submit under the lock begin() took
+            u64_t value = 0;
+            {
+                std::scoped_lock lock(std::adopt_lock, g_mutex);
+                value = ++g_value;
+                const VkTimelineSemaphoreSubmitInfo timeline_info = {
+                    .sType = VK_STRUCTURE_TYPE_TIMELINE_SEMAPHORE_SUBMIT_INFO,
+                    .signalSemaphoreValueCount = 1,
+                    .pSignalSemaphoreValues = &value,
+                };
+                const VkSubmitInfo submit_info = {
+                    .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO,
+                    .pNext = &timeline_info,
+                    .commandBufferCount = 1,
+                    .pCommandBuffers = &cmd,
+                    .signalSemaphoreCount = 1,
+                    .pSignalSemaphores = &g_timeline,
+                };
+                VK_CHECK(vkQueueSubmit(ctx.transfer_queue, 1, &submit_info, VK_NULL_HANDLE));
+                g_in_flight.push_back({cmd, value});
+            }
+
+            if (staging.buffer == g_ring.buffer)
+            {
+                {
+                    std::scoped_lock lock(g_ring.mutex);
+                    if (region_t* region = find_region(staging.id)) { region->value = value; }
+                }
+                g_ring.changed.notify_all();
+            }
+
+            wait_done(value);
+            if (staging.buffer != g_ring.buffer)
+            {
+                vmaDestroyBuffer(ctx.allocator, staging.buffer, staging.own_allocation);
+            }
+
+            acquire_t a = acquire;
+            a.value = value;
+            std::scoped_lock lock(g_acquire_mutex);
+            g_acquires.push_back(a);
+        }
     } // namespace
 
     void init()
@@ -134,6 +243,7 @@ namespace tau::renderer::transfer
         const VmaAllocationCreateInfo ring_alloc = {
             .flags = VMA_ALLOCATION_CREATE_MAPPED_BIT | VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT,
             .usage = VMA_MEMORY_USAGE_AUTO_PREFER_HOST,
+            .requiredFlags = VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
         };
         VmaAllocationInfo mapped;
         VK_CHECK(vmaCreateBuffer(ctx.allocator, &ring_info, &ring_alloc, &g_ring.buffer, &g_ring.allocation, &mapped));
@@ -151,6 +261,7 @@ namespace tau::renderer::transfer
         g_ring.data = nullptr;
         g_ring.regions.clear();
         g_in_flight.clear();
+        g_acquires.clear();
         vkDestroyCommandPool(ctx.device, g_pool, nullptr);
         vkDestroySemaphore(ctx.device, g_timeline, nullptr);
         g_pool = VK_NULL_HANDLE;
@@ -160,11 +271,6 @@ namespace tau::renderer::transfer
     staging_t stage(VkDeviceSize size)
     {
         ZoneScoped;
-
-        if (t_recording)
-        {
-            TAU_LOG_ERROR("TRANSFER", "stage() between begin() and submit() can wait forever, stage first");
-        }
 
         // larger than the ring: its own buffer, retired at submit
         if (size > RING_SIZE)
@@ -177,6 +283,7 @@ namespace tau::renderer::transfer
             const VmaAllocationCreateInfo alloc = {
                 .flags = VMA_ALLOCATION_CREATE_MAPPED_BIT | VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT,
                 .usage = VMA_MEMORY_USAGE_AUTO_PREFER_HOST,
+                .requiredFlags = VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
             };
             staging_t own;
             VmaAllocation allocation = VK_NULL_HANDLE;
@@ -235,101 +342,7 @@ namespace tau::renderer::transfer
         g_ring.changed.notify_all();
     }
 
-    VkCommandBuffer begin()
-    {
-        const VkCommandBufferAllocateInfo alloc = {
-            .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO,
-            .commandPool = g_pool,
-            .level = VK_COMMAND_BUFFER_LEVEL_PRIMARY,
-            .commandBufferCount = 1,
-        };
-        g_mutex.lock();
-
-        // finished uploads give their command buffers back
-        const u64_t done = completed();
-        for (size_t i = 0; i < g_in_flight.size();)
-        {
-            if (g_in_flight[i].value > done)
-            {
-                i++;
-                continue;
-            }
-            vkFreeCommandBuffers(ctx.device, g_pool, 1, &g_in_flight[i].cmd);
-            g_in_flight[i] = g_in_flight.back();
-            g_in_flight.pop_back();
-        }
-
-        VkCommandBuffer cmd = VK_NULL_HANDLE;
-        VK_CHECK(vkAllocateCommandBuffers(ctx.device, &alloc, &cmd));
-        const VkCommandBufferBeginInfo begin_info = {
-            .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
-            .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT,
-        };
-        VK_CHECK(vkBeginCommandBuffer(cmd, &begin_info));
-        t_recording = true;
-        return cmd;
-    }
-
-    u64_t submit(VkCommandBuffer cmd, const staging_t* staging)
-    {
-        VK_CHECK(vkEndCommandBuffer(cmd));
-
-        // signal values rise in submission order: value and submit under the lock begin() took
-        u64_t value = 0;
-        {
-            std::scoped_lock lock(std::adopt_lock, g_mutex);
-            value = g_value.load() + 1;
-            const VkTimelineSemaphoreSubmitInfo timeline_info = {
-                .sType = VK_STRUCTURE_TYPE_TIMELINE_SEMAPHORE_SUBMIT_INFO,
-                .signalSemaphoreValueCount = 1,
-                .pSignalSemaphoreValues = &value,
-            };
-            const VkSubmitInfo submit_info = {
-                .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO,
-                .pNext = &timeline_info,
-                .commandBufferCount = 1,
-                .pCommandBuffers = &cmd,
-                .signalSemaphoreCount = 1,
-                .pSignalSemaphores = &g_timeline,
-            };
-            VK_CHECK(vkQueueSubmit(ctx.transfer_queue, 1, &submit_info, VK_NULL_HANDLE));
-            g_value.store(value);
-            g_in_flight.push_back({cmd, value});
-        }
-        t_recording = false;
-
-        if (staging && staging->buffer != VK_NULL_HANDLE)
-        {
-            if (staging->buffer != g_ring.buffer)
-            {
-                deletion::retire(deletion::buffer(staging->buffer, staging->own_allocation),
-                                 deletion::clock_e::TRANSFER, value);
-            }
-            else
-            {
-                {
-                    std::scoped_lock lock(g_ring.mutex);
-                    if (region_t* region = find_region(staging->id)) { region->value = value; }
-                }
-                g_ring.changed.notify_all();
-            }
-        }
-        return value;
-    }
-
-    void acquire(const VkImageMemoryBarrier& barrier)
-    {
-        std::scoped_lock lock(g_acquire_mutex);
-        g_image_acquires.push_back(barrier);
-    }
-
-    void acquire(const VkBufferMemoryBarrier& barrier)
-    {
-        std::scoped_lock lock(g_acquire_mutex);
-        g_buffer_acquires.push_back(barrier);
-    }
-
-    u64_t upload_buffer(const staging_t& staging, VkBuffer buffer, VkDeviceSize size)
+    void upload_buffer(const staging_t& staging, VkBuffer buffer, VkDeviceSize size)
     {
         VkCommandBuffer cmd = begin();
         const VkBufferCopy region = {.srcOffset = staging.offset, .dstOffset = 0, .size = size};
@@ -339,7 +352,7 @@ namespace tau::renderer::transfer
         const u32_t graphics_family = ctx.queue_fam_indices.graphics_family.value();
         const bool same_family = transfer_family == graphics_family;
         const VkAccessFlags reads = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_ACCELERATION_STRUCTURE_READ_BIT_KHR;
-        // one family: a plain barrier; two: the release here, the acquire with the next frame
+        // one family: a plain barrier; two: the release here, the acquire at the next graphics submit
         VkBufferMemoryBarrier barrier = {
             .sType = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER,
             .srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,
@@ -352,18 +365,19 @@ namespace tau::renderer::transfer
         vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT,
                              same_family ? VK_PIPELINE_STAGE_ALL_COMMANDS_BIT : VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, 0,
                              0, nullptr, 1, &barrier, 0, nullptr);
-        const u64_t value = submit(cmd, &staging);
+        acquire_t acquire;
         if (!same_family)
         {
             barrier.srcAccessMask = 0;
             barrier.dstAccessMask = reads;
-            acquire(barrier);
+            acquire.kind = acquire_e::BUFFER;
+            acquire.buffer = barrier;
         }
-        return value;
+        finish(cmd, staging, acquire);
     }
 
-    u64_t upload_image(const staging_t& staging, VkImage image, const VkImageSubresourceRange& range,
-                       const VkBufferImageCopy* regions, u32_t count)
+    void upload_image(const staging_t& staging, VkImage image, const VkImageSubresourceRange& range,
+                      const VkBufferImageCopy* regions, u32_t count)
     {
         VkCommandBuffer cmd = begin();
         VkImageMemoryBarrier barrier = {
@@ -396,29 +410,42 @@ namespace tau::renderer::transfer
                                  ? (VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT)
                                  : VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,
                              0, 0, nullptr, 0, nullptr, 1, &barrier);
-        const u64_t value = submit(cmd, &staging);
+        acquire_t acquire;
         if (!same_family)
         {
             barrier.srcAccessMask = 0;
             barrier.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
-            acquire(barrier);
+            acquire.kind = acquire_e::IMAGE;
+            acquire.image = barrier;
         }
-        return value;
+        finish(cmd, staging, acquire);
     }
 
-    void flush_acquires(VkCommandBuffer cmd)
+    u64_t take_acquires(std::vector<VkImageMemoryBarrier>& images, std::vector<VkBufferMemoryBarrier>& buffers)
     {
+        images.clear();
+        buffers.clear();
+        // an upload pushes its acquire after its copy completed: anything a frame could see is at or below `done`
+        const u64_t done = completed();
+        u64_t wait = 0;
         std::scoped_lock lock(g_acquire_mutex);
-        if (g_image_acquires.empty() && g_buffer_acquires.empty()) { return; }
-        vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 0, nullptr,
-                             static_cast<u32_t>(g_buffer_acquires.size()), g_buffer_acquires.data(),
-                             static_cast<u32_t>(g_image_acquires.size()), g_image_acquires.data());
-        g_image_acquires.clear();
-        g_buffer_acquires.clear();
+        size_t kept = 0;
+        for (const acquire_t& a : g_acquires)
+        {
+            if (a.value > done)
+            {
+                g_acquires[kept++] = a;
+                continue;
+            }
+            wait = std::max(wait, a.value);
+            if (a.kind == acquire_e::IMAGE) { images.push_back(a.image); }
+            else if (a.kind == acquire_e::BUFFER) { buffers.push_back(a.buffer); }
+        }
+        g_acquires.resize(kept);
+        return wait;
     }
 
     VkSemaphore timeline() { return g_timeline; }
-    u64_t last_value() { return g_value.load(); }
 
     u64_t completed()
     {

@@ -47,8 +47,11 @@ namespace tau::renderer
             VkCommandBufferAllocateInfo cmd_buf_info = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
             cmd_buf_info.commandPool = slot.command_pool;
             cmd_buf_info.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
-            cmd_buf_info.commandBufferCount = 1;
-            VK_CHECK(vkAllocateCommandBuffers(ctx.device, &cmd_buf_info, &slot.cmd));
+            cmd_buf_info.commandBufferCount = 2;
+            VkCommandBuffer cmds[2];
+            VK_CHECK(vkAllocateCommandBuffers(ctx.device, &cmd_buf_info, cmds));
+            slot.cmd = cmds[0];
+            slot.prologue = cmds[1];
 
             VkSemaphoreCreateInfo sem_info = {VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
             VK_CHECK(vkCreateSemaphore(ctx.device, &sem_info, nullptr, &slot.acquire_semaphore));
@@ -58,7 +61,6 @@ namespace tau::renderer
 
         void shutdown_slot(frame_slot_t& slot)
         {
-            if (slot.cmd != VK_NULL_HANDLE) { vkFreeCommandBuffers(ctx.device, slot.command_pool, 1, &slot.cmd); }
             if (slot.command_pool != VK_NULL_HANDLE) { vkDestroyCommandPool(ctx.device, slot.command_pool, nullptr); }
             if (slot.acquire_semaphore != VK_NULL_HANDLE)
             {

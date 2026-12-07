@@ -244,24 +244,28 @@ namespace tau::renderer::device
                 {
                     c.families.transfer_family = i;
                 }
-                if (surface != VK_NULL_HANDLE)
-                {
-                    VkBool32 present = VK_FALSE;
-                    vkGetPhysicalDeviceSurfaceSupportKHR(physical, i, surface, &present);
-                    if (present && (!c.families.present_family || i == c.families.graphics_family))
-                    {
-                        c.families.present_family = i;
-                    }
-                }
             }
             if (!c.families.graphics_family)
             {
                 c.missing.push_back("a graphics queue");
                 return c;
             }
-            if (surface == VK_NULL_HANDLE) { c.families.present_family = c.families.graphics_family; }
-            if (!c.families.present_family) { c.missing.push_back("presentation to the window"); }
-            if (!c.families.transfer_family) { c.families.transfer_family = c.families.graphics_family; }
+            const u32_t graphics = c.families.graphics_family.value();
+            if (surface != VK_NULL_HANDLE)
+            {
+                // swapchain images stay with the graphics family: no ownership transfer before present
+                VkBool32 present = VK_FALSE;
+                vkGetPhysicalDeviceSurfaceSupportKHR(physical, graphics, surface, &present);
+                if (!present) { c.missing.push_back("presentation from the graphics queue"); }
+            }
+            // uploads never share the graphics queue: a transfer family, else compute, else a second graphics queue
+            if (!c.families.transfer_family) { c.families.transfer_family = c.families.compute_family; }
+            if (!c.families.transfer_family && families[graphics].queueCount > 1)
+            {
+                c.families.transfer_family = graphics;
+                c.families.transfer_index = 1;
+            }
+            if (!c.families.transfer_family) { c.missing.push_back("a second queue for uploads"); }
 
             if (c.props.apiVersion < VK_API_VERSION_1_3) { c.missing.push_back("Vulkan 1.3"); }
             // the directional light's atlas at its largest setting (settings::sanitize)
@@ -437,26 +441,21 @@ namespace tau::renderer::device
         ctx.queue_fam_indices = chosen.families;
         ctx.caps.position_fetch = chosen.position_fetch;
         ctx.caps.pipeline_properties = chosen.pipeline_properties;
-        ctx.caps.has_compute_family = chosen.families.compute_family.has_value();
-        ctx.caps.compute_family = chosen.families.compute_family.value_or(0);
-
-        std::vector<u32_t> unique_families = {chosen.families.graphics_family.value()};
-        for (const u32_t family : {chosen.families.present_family.value(), chosen.families.transfer_family.value()})
-        {
-            if (std::find(unique_families.begin(), unique_families.end(), family) == unique_families.end())
-            {
-                unique_families.push_back(family);
-            }
-        }
-        const f32 priority = 1.0f;
+        const u32_t graphics = chosen.families.graphics_family.value();
+        const u32_t transfer = chosen.families.transfer_family.value();
+        const u32_t transfer_index = chosen.families.transfer_index;
+        const f32 priorities[2] = {1.0f, 1.0f};
         std::vector<VkDeviceQueueCreateInfo> queue_infos;
-        for (const u32_t family : unique_families)
+        queue_infos.push_back({.sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO,
+                               .queueFamilyIndex = graphics,
+                               .queueCount = transfer == graphics ? 2u : 1u,
+                               .pQueuePriorities = priorities});
+        if (transfer != graphics)
         {
-            VkDeviceQueueCreateInfo info = {VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO};
-            info.queueFamilyIndex = family;
-            info.queueCount = 1;
-            info.pQueuePriorities = &priority;
-            queue_infos.push_back(info);
+            queue_infos.push_back({.sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO,
+                                   .queueFamilyIndex = transfer,
+                                   .queueCount = 1,
+                                   .pQueuePriorities = priorities});
         }
 
         std::vector<const char*> exts;
@@ -482,11 +481,10 @@ namespace tau::renderer::device
         volkLoadDevice(ctx.device);
         read_identity(ctx.physical_device);
 
-        vkGetDeviceQueue(ctx.device, chosen.families.graphics_family.value(), 0, &ctx.graphics_queue);
-        vkGetDeviceQueue(ctx.device, chosen.families.present_family.value(), 0, &ctx.present_queue);
-        vkGetDeviceQueue(ctx.device, chosen.families.transfer_family.value(), 0, &ctx.transfer_queue);
+        vkGetDeviceQueue(ctx.device, graphics, 0, &ctx.graphics_queue);
+        vkGetDeviceQueue(ctx.device, transfer, transfer_index, &ctx.transfer_queue);
         name(ctx.graphics_queue, VK_OBJECT_TYPE_QUEUE, "Graphics");
-        if (ctx.transfer_queue != ctx.graphics_queue) { name(ctx.transfer_queue, VK_OBJECT_TYPE_QUEUE, "Transfer"); }
+        name(ctx.transfer_queue, VK_OBJECT_TYPE_QUEUE, "Transfer");
 
         VmaAllocatorCreateInfo allocator_info = {};
         allocator_info.flags = VMA_ALLOCATOR_CREATE_BUFFER_DEVICE_ADDRESS_BIT;
@@ -503,10 +501,12 @@ namespace tau::renderer::device
             return false;
         }
 
-        TAU_LOG_INFO("VULKAN", "GPU: {} (ray query{}{}{}{})", ctx.properties.deviceName,
+        const char* uploads = transfer == graphics                                       ? "second graphics queue"
+                              : transfer == chosen.families.compute_family.value_or(~0u) ? "compute family"
+                                                                                         : "transfer family";
+        TAU_LOG_INFO("VULKAN", "GPU: {} (ray query{}{}{}, uploads on the {})", ctx.properties.deviceName,
                      chosen.position_fetch ? ", position fetch" : "", ctx.caps.headless ? ", headless" : "",
-                     ctx.caps.validation ? ", validation + sync" : "",
-                     ctx.caps.has_compute_family ? ", compute family found" : "");
+                     ctx.caps.validation ? ", validation + sync" : "", uploads);
         return true;
     }
 

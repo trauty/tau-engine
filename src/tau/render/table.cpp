@@ -180,7 +180,7 @@ namespace tau::renderer::table
     {
         if (first == NO_SLOT || count == 0) { return; }
         deletion::retire(deletion::callback(&release_now, (t.id << SLOT_BITS) | first, count),
-                         deletion::clock_e::RENDER, extra_frames > 0 ? ctx.timeline_value + 2 + extra_frames : 0);
+                         deletion::render_value() + extra_frames);
     }
 
     void release_immediately(table_t& t, u32_t first, u32_t count)

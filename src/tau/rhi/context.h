@@ -7,6 +7,7 @@
 #include "tau/rhi/renderer_constants.h"
 #include "tau/rhi/vulkan.h"
 
+#include <atomic>
 #include <cstdlib>
 #include <optional>
 #include <string>
@@ -30,10 +31,13 @@ namespace tau::renderer
 {
     struct queue_family_indices_t
     {
+        // also presents
         std::optional<u32_t> graphics_family;
+        // compute without graphics, kept for async compute
         std::optional<u32_t> compute_family;
+        // uploads: a transfer-only family, else the compute family, else the graphics family's second queue
         std::optional<u32_t> transfer_family;
-        std::optional<u32_t> present_family;
+        u32_t transfer_index = 0;
     };
 
     // one per frame in flight
@@ -43,6 +47,8 @@ namespace tau::renderer
         u64_t target_timeline_value = 0;
         VkCommandPool command_pool = VK_NULL_HANDLE;
         VkCommandBuffer cmd = VK_NULL_HANDLE;
+        // the upload acquires taken at submit (submit::graphics)
+        VkCommandBuffer prologue = VK_NULL_HANDLE;
         VkSemaphore acquire_semaphore = VK_NULL_HANDLE;
         // reset when the slot is reused
         linear_allocator_t allocator;
@@ -59,8 +65,9 @@ namespace tau::renderer
         VkDebugUtilsMessengerEXT debug_messenger = VK_NULL_HANDLE;
         VmaAllocator allocator = VK_NULL_HANDLE;
 
+        // main thread only: frame and editor window submits, presents
         VkQueue graphics_queue = VK_NULL_HANDLE;
-        VkQueue present_queue = VK_NULL_HANDLE;
+        // upload threads, behind transfer's lock
         VkQueue transfer_queue = VK_NULL_HANDLE;
 
         queue_family_indices_t queue_fam_indices;
@@ -73,7 +80,8 @@ namespace tau::renderer
         u32_t cur_frame = 0;
 
         VkSemaphore timeline_semaphore = VK_NULL_HANDLE;
-        u64_t timeline_value = 0;
+        // the newest value submitted; written by the main thread, read by any
+        std::atomic<u64_t> timeline_value = 0;
     };
 
     TAU_ENGINE_API extern context_t ctx;

@@ -12,6 +12,7 @@ namespace tau::renderer::swapchain
     namespace
     {
         swapchain_t g_sc;
+        VkColorSpaceKHR g_color_space = VK_COLOR_SPACE_SRGB_NONLINEAR_KHR;
         bool g_vsync = true;
 
         VkPresentModeKHR select_present_mode(VkPhysicalDevice physical_device, VkSurfaceKHR surface, bool want_vsync)
@@ -36,26 +37,35 @@ namespace tau::renderer::swapchain
             return VK_PRESENT_MODE_FIFO_KHR;
         }
 
-        VkSurfaceFormatKHR select_surface_format(VkPhysicalDevice physical_device, VkSurfaceKHR surface,
-                                                 std::vector<VkFormat> const& preferred_formats = {
-                                                     VK_FORMAT_R8G8B8A8_SRGB, VK_FORMAT_B8G8R8A8_SRGB,
-                                                     VK_FORMAT_A8B8G8R8_SRGB_PACK32})
+        // an 8-bit sRGB format: the output pass writes linear values for the target's encode
+        VkSurfaceFormatKHR select_surface_format()
         {
-            u32_t surface_format_count = 0;
-            vkGetPhysicalDeviceSurfaceFormatsKHR(physical_device, surface, &surface_format_count, nullptr);
-            std::vector<VkSurfaceFormatKHR> supported_surface_formats(surface_format_count);
-            vkGetPhysicalDeviceSurfaceFormatsKHR(physical_device, surface, &surface_format_count,
-                                                 supported_surface_formats.data());
+            u32_t count = 0;
+            vkGetPhysicalDeviceSurfaceFormatsKHR(ctx.physical_device, ctx.surface, &count, nullptr);
+            std::vector<VkSurfaceFormatKHR> formats(count);
+            vkGetPhysicalDeviceSurfaceFormatsKHR(ctx.physical_device, ctx.surface, &count, formats.data());
+            if (formats.empty()) { return {}; }
 
-            auto it = std::ranges::find_if(supported_surface_formats,
-                                           [&preferred_formats](VkSurfaceFormatKHR surface_format)
-                                           {
-                                               return std::ranges::any_of(preferred_formats,
-                                                                          [&surface_format](VkFormat format)
-                                                                          { return format == surface_format.format; });
-                                           });
+            for (const VkSurfaceFormatKHR& f : formats)
+            {
+                const bool srgb = f.format == VK_FORMAT_R8G8B8A8_SRGB || f.format == VK_FORMAT_B8G8R8A8_SRGB ||
+                                  f.format == VK_FORMAT_A8B8G8R8_SRGB_PACK32;
+                if (srgb && f.colorSpace == VK_COLOR_SPACE_SRGB_NONLINEAR_KHR) { return f; }
+            }
+            TAU_LOG_ERROR("VULKAN", "No 8-bit sRGB surface format, using format {}: the output is encoded twice",
+                          static_cast<i32>(formats[0].format));
+            return formats[0];
+        }
 
-            return it != supported_surface_formats.end() ? *it : supported_surface_formats[0];
+        // the format outlives swapchains: pipelines that target the swapchain are built for it once
+        bool supports(VkSurfaceFormatKHR format)
+        {
+            u32_t count = 0;
+            vkGetPhysicalDeviceSurfaceFormatsKHR(ctx.physical_device, ctx.surface, &count, nullptr);
+            std::vector<VkSurfaceFormatKHR> formats(count);
+            vkGetPhysicalDeviceSurfaceFormatsKHR(ctx.physical_device, ctx.surface, &count, formats.data());
+            return std::ranges::any_of(formats, [&](const VkSurfaceFormatKHR& f)
+                                       { return f.format == format.format && f.colorSpace == format.colorSpace; });
         }
 
         bool init_swapchain()
@@ -94,7 +104,6 @@ namespace tau::renderer::swapchain
 
             g_sc.logical_extent = logical_extent;
 
-            VkSurfaceFormatKHR surface_format = select_surface_format(ctx.physical_device, ctx.surface);
             const VkPresentModeKHR present_mode = select_present_mode(ctx.physical_device, ctx.surface, g_vsync);
 
             u32_t desired_swapchain_images = surface_caps.minImageCount + 1;
@@ -105,26 +114,25 @@ namespace tau::renderer::swapchain
 
             VkSwapchainKHR old_swapchain = g_sc.handle;
 
+            // opaque first: a pass writing alpha below 1 must not make the window translucent
             VkCompositeAlphaFlagBitsKHR composite = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR;
-            if (surface_caps.supportedCompositeAlpha & VK_COMPOSITE_ALPHA_INHERIT_BIT_KHR)
+            for (const VkCompositeAlphaFlagBitsKHR c :
+                 {VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR, VK_COMPOSITE_ALPHA_INHERIT_BIT_KHR,
+                  VK_COMPOSITE_ALPHA_PRE_MULTIPLIED_BIT_KHR, VK_COMPOSITE_ALPHA_POST_MULTIPLIED_BIT_KHR})
             {
-                composite = VK_COMPOSITE_ALPHA_INHERIT_BIT_KHR;
-            }
-            else if (surface_caps.supportedCompositeAlpha & VK_COMPOSITE_ALPHA_PRE_MULTIPLIED_BIT_KHR)
-            {
-                composite = VK_COMPOSITE_ALPHA_PRE_MULTIPLIED_BIT_KHR;
-            }
-            else if (surface_caps.supportedCompositeAlpha & VK_COMPOSITE_ALPHA_POST_MULTIPLIED_BIT_KHR)
-            {
-                composite = VK_COMPOSITE_ALPHA_POST_MULTIPLIED_BIT_KHR;
+                if (surface_caps.supportedCompositeAlpha & c)
+                {
+                    composite = c;
+                    break;
+                }
             }
 
             VkSwapchainCreateInfoKHR swapchain_info = {
                 .sType = VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR,
                 .surface = ctx.surface,
                 .minImageCount = desired_swapchain_images,
-                .imageFormat = surface_format.format,
-                .imageColorSpace = surface_format.colorSpace,
+                .imageFormat = g_sc.format,
+                .imageColorSpace = g_color_space,
                 .imageExtent = physical_extent,
                 .imageArrayLayers = 1,
                 .imageUsage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT,
@@ -148,7 +156,6 @@ namespace tau::renderer::swapchain
             }
 
             g_sc.extent = {physical_extent.width, physical_extent.height};
-            g_sc.format = surface_format.format;
 
             u32_t image_count;
             VK_CHECK(vkGetSwapchainImagesKHR(ctx.device, g_sc.handle, &image_count, nullptr));
@@ -157,18 +164,12 @@ namespace tau::renderer::swapchain
             g_sc.images = swapchain_images;
             for (VkImage image : g_sc.images) { device::name(image, VK_OBJECT_TYPE_IMAGE, "Swapchain"); }
 
-            if (!g_sc.release_semaphores.empty())
+            for (VkSemaphore sem : g_sc.release_semaphores)
             {
-                for (VkSemaphore sem : g_sc.release_semaphores)
-                {
-                    deletion::entry_t e = {.kind = deletion::kind_e::SEMAPHORE};
-                    e.handle.semaphore = sem;
-                    deletion::retire(e);
-                }
-
-                g_sc.release_semaphores.clear();
+                deletion::entry_t e = {.kind = deletion::kind_e::SEMAPHORE};
+                e.handle.semaphore = sem;
+                deletion::retire(e);
             }
-
             g_sc.release_semaphores.clear();
             g_sc.release_semaphores.resize(image_count);
 
@@ -210,6 +211,13 @@ namespace tau::renderer::swapchain
             g_sc.transform = VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR;
             return false;
         }
+        // before the extent: a minimised start still builds the swapchain pipelines for the right format
+        if (ctx.surface != VK_NULL_HANDLE)
+        {
+            const VkSurfaceFormatKHR format = select_surface_format();
+            g_sc.format = format.format;
+            g_color_space = format.colorSpace;
+        }
         return init_swapchain();
     }
 
@@ -239,16 +247,17 @@ namespace tau::renderer::swapchain
 
     void recreate_surface()
     {
-        vkDeviceWaitIdle(ctx.device);
+        // one live swapchain per window: the old one goes before the next resize() makes a new one, after its
+        // presents (the timeline does not cover them); the graphics queue is the main thread's, no device wait
+        vkQueueWaitIdle(ctx.graphics_queue);
 
-        if (g_sc.handle != VK_NULL_HANDLE)
-        {
-            for (VkImageView view : g_sc.views) { deletion::retire(deletion::view(view)); }
-            g_sc.views.clear();
-
-            vkDestroySwapchainKHR(ctx.device, g_sc.handle, nullptr);
-            g_sc.handle = VK_NULL_HANDLE;
-        }
+        for (VkImageView view : g_sc.views) { vkDestroyImageView(ctx.device, view, nullptr); }
+        for (VkSemaphore sem : g_sc.release_semaphores) { vkDestroySemaphore(ctx.device, sem, nullptr); }
+        if (g_sc.handle != VK_NULL_HANDLE) { vkDestroySwapchainKHR(ctx.device, g_sc.handle, nullptr); }
+        g_sc.views.clear();
+        g_sc.release_semaphores.clear();
+        g_sc.images.clear();
+        g_sc.handle = VK_NULL_HANDLE;
 
         if (ctx.surface != VK_NULL_HANDLE)
         {
@@ -259,6 +268,16 @@ namespace tau::renderer::swapchain
         if (!SDL_Vulkan_CreateSurface(tau::window::get_window(), ctx.instance, nullptr, &ctx.surface))
         {
             TAU_LOG_WARN("VULKAN", "Failed to recreate Vulkan surface on resume");
+            return;
+        }
+        // the pipelines keep the format they were built for
+        if (!supports({g_sc.format, g_color_space}))
+        {
+            TAU_LOG_ERROR("VULKAN", "The recreated surface lacks format {}: the swapchain pipelines do not match",
+                          static_cast<i32>(g_sc.format));
+            const VkSurfaceFormatKHR format = select_surface_format();
+            g_sc.format = format.format;
+            g_color_space = format.colorSpace;
         }
     }
 
@@ -278,7 +297,7 @@ namespace tau::renderer::swapchain
             .pSwapchains = &g_sc.handle,
             .pImageIndices = &index,
         };
-        return vkQueuePresentKHR(ctx.present_queue, &present_info);
+        return vkQueuePresentKHR(ctx.graphics_queue, &present_info);
     }
 
     const swapchain_t& state() { return g_sc; }

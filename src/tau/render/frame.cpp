@@ -55,8 +55,8 @@
 #include "tau/rhi/material_heap.h"
 #include "tau/rhi/renderdoc.h"
 #include "tau/rhi/renderer_constants.h"
+#include "tau/rhi/submit.h"
 #include "tau/rhi/swapchain.h"
-#include "tau/rhi/transfer.h"
 #include "tau/systems/camera.h"
 #include "tau/systems/transform.h"
 #include "tau/time.h"
@@ -115,9 +115,9 @@ namespace tau::renderer::frame
 
         bool image_acquired = false;
         u32_t acquired_index = 0;
-        bool pending_resize = false;
-        // resize waits until the held image is presented
-        bool deferred_resize = false;
+        // a window resize, vsync change or SUBOPTIMAL / OUT_OF_DATE: rebuilt once no image is held
+        bool g_rebuild = false;
+        bool g_acquire_failed_reported = false;
 
         // per view globals: MAX_VIEWS_PER_FRAME slots per frame in flight
         u32_t g_globals_stride = 0;
@@ -158,14 +158,20 @@ namespace tau::renderer::frame
         // the extents follow a new swapchain; an output target overrides them until the next one
         void resize_swapchain()
         {
+            g_rebuild = false;
             if (!swapchain::resize()) { return; }
             g_render_extent = swapchain::state().extent;
             g_logical_extent = swapchain::state().logical_extent;
         }
 
-        VkResult acquire(u32_t* image_index)
+        // false: no image this tick
+        bool acquire(u32_t* image_index)
         {
-            if (swapchain::state().handle == VK_NULL_HANDLE && !ctx.caps.headless) { return VK_ERROR_OUT_OF_DATE_KHR; }
+            if (swapchain::state().handle == VK_NULL_HANDLE && !ctx.caps.headless)
+            {
+                g_rebuild = true;
+                return false;
+            }
 
             frame_slot_t& slot = ctx.frames[ctx.cur_frame];
             wait_for_frame();
@@ -173,101 +179,54 @@ namespace tau::renderer::frame
             if (ctx.caps.headless) { *image_index = 0; }
             else
             {
+                // SUBOPTIMAL acquired the image: render and present it, rebuild after
                 const VkResult res = swapchain::acquire(slot.acquire_semaphore, image_index);
-                if (res == VK_ERROR_OUT_OF_DATE_KHR || res == VK_SUBOPTIMAL_KHR || res == VK_ERROR_SURFACE_LOST_KHR)
+                if (res == VK_SUBOPTIMAL_KHR) { g_rebuild = true; }
+                else if (res == VK_ERROR_OUT_OF_DATE_KHR)
                 {
-                    return res;
+                    g_rebuild = true;
+                    return false;
+                }
+                else if (res == VK_ERROR_SURFACE_LOST_KHR)
+                {
+                    swapchain::recreate_surface();
+                    return false;
+                }
+                else if (res != VK_SUCCESS)
+                {
+                    if (!g_acquire_failed_reported)
+                    {
+                        TAU_LOG_ERROR("RENDERER", "Swapchain acquire failed: {}", static_cast<i32>(res));
+                        g_acquire_failed_reported = true;
+                    }
+                    return false;
                 }
             }
 
             vkResetCommandPool(ctx.device, slot.command_pool, 0);
             slot.allocator.reset();
-            return VK_SUCCESS;
+            return true;
         }
 
-        // one submit carrying the swapchain acquire and the resource upload timeline, then present
-        // the timeline value signalled here is what the next frame's readback waits on
-        // headless: timelines only
-        void submit_headless(VkCommandBuffer cmd, frame_slot_t& frame_data)
-        {
-            const u64_t next_timeline_value = ++ctx.timeline_value;
-            const u64_t wait_value = transfer::last_value();
-            const VkSemaphore upload_timeline = transfer::timeline();
-
-            VkTimelineSemaphoreSubmitInfo timeline_sem_info = {
-                .sType = VK_STRUCTURE_TYPE_TIMELINE_SEMAPHORE_SUBMIT_INFO,
-                .waitSemaphoreValueCount = 1,
-                .pWaitSemaphoreValues = &wait_value,
-                .signalSemaphoreValueCount = 1,
-                .pSignalSemaphoreValues = &next_timeline_value,
-            };
-            const VkPipelineStageFlags wait_stage = VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT;
-            const VkSubmitInfo submit_info = {
-                .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO,
-                .pNext = &timeline_sem_info,
-                .waitSemaphoreCount = 1,
-                .pWaitSemaphores = &upload_timeline,
-                .pWaitDstStageMask = &wait_stage,
-                .commandBufferCount = 1,
-                .pCommandBuffers = &cmd,
-                .signalSemaphoreCount = 1,
-                .pSignalSemaphores = &ctx.timeline_semaphore,
-            };
-            vkQueueSubmit(ctx.graphics_queue, 1, &submit_info, VK_NULL_HANDLE);
-            frame_data.target_timeline_value = next_timeline_value;
-        }
-
+        // the signalled timeline value is what the slot's next wait_for_frame() waits on
         void submit_and_present(VkCommandBuffer cmd, frame_slot_t& frame_data, u32_t image_index)
         {
-            VkSemaphore wait_semaphores[] = {
-                frame_data.acquire_semaphore,
-                transfer::timeline(),
-            };
-
-            VkSemaphore signal_semaphores[] = {
-                swapchain::state().release_semaphores[image_index],
-                ctx.timeline_semaphore,
-            };
-
-            VkPipelineStageFlags wait_stages[] = {
-                VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
-                VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
-            };
-
-            u64_t wait_values[] = {0, transfer::last_value()};
-
-            u64_t next_timeline_value = ctx.timeline_value + 1;
-            ctx.timeline_value = next_timeline_value;
-            u64_t signal_values[] = {0, next_timeline_value};
-
-            VkTimelineSemaphoreSubmitInfo timeline_sem_info = {
-                .sType = VK_STRUCTURE_TYPE_TIMELINE_SEMAPHORE_SUBMIT_INFO,
-                .waitSemaphoreValueCount = 2,
-                .pWaitSemaphoreValues = wait_values,
-                .signalSemaphoreValueCount = 2,
-                .pSignalSemaphoreValues = signal_values,
-            };
-
-            VkSubmitInfo submit_info = {
-                .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO,
-                .pNext = &timeline_sem_info,
-                .waitSemaphoreCount = 2,
-                .pWaitSemaphores = wait_semaphores,
-                .pWaitDstStageMask = wait_stages,
-                .commandBufferCount = 1,
-                .pCommandBuffers = &cmd,
-                .signalSemaphoreCount = 2,
-                .pSignalSemaphores = signal_semaphores,
-            };
-
-            vkQueueSubmit(ctx.graphics_queue, 1, &submit_info, VK_NULL_HANDLE);
-
-            frame_data.target_timeline_value = next_timeline_value;
+            const u64_t value = ctx.timeline_value.load() + 1;
+            ctx.timeline_value.store(value, std::memory_order_release);
+            submit::graphics({
+                .cmd = cmd,
+                .prologue = frame_data.prologue,
+                .wait = ctx.caps.headless ? VK_NULL_HANDLE : frame_data.acquire_semaphore,
+                .wait_stage = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+                .signal = ctx.caps.headless ? VK_NULL_HANDLE : swapchain::state().release_semaphores[image_index],
+                .render_value = value,
+            });
+            frame_data.target_timeline_value = value;
+            if (ctx.caps.headless) { return; }
 
             const VkResult res = swapchain::present(image_index);
-
             if (res == VK_ERROR_SURFACE_LOST_KHR) { swapchain::recreate_surface(); }
-            else if (res == VK_SUBOPTIMAL_KHR || res == VK_ERROR_OUT_OF_DATE_KHR) { resize_swapchain(); }
+            else if (res == VK_SUBOPTIMAL_KHR || res == VK_ERROR_OUT_OF_DATE_KHR) { g_rebuild = true; }
         }
 
         u32_t view_globals_offset_at(u32_t view_index)
@@ -587,13 +546,10 @@ namespace tau::renderer::frame
     void begin()
     {
         if (image_acquired || (swapchain::state().handle == VK_NULL_HANDLE && !ctx.caps.headless)) { return; }
-
-        // suboptimal still gives an image, rebuild at present
-        const VkResult res = acquire(&acquired_index);
-        image_acquired = res == VK_SUCCESS || res == VK_SUBOPTIMAL_KHR;
+        image_acquired = acquire(&acquired_index);
     }
 
-    void on_window_resized() { pending_resize = true; }
+    void on_window_resized() { g_rebuild = true; }
 
     namespace
     {
@@ -881,46 +837,23 @@ namespace tau::renderer::frame
         if (vsync != swapchain::vsync() && !ctx.caps.headless)
         {
             swapchain::set_vsync(vsync);
-            pending_resize = true;
+            g_rebuild = true;
         }
-
-        if (pending_resize)
-        {
-            if (image_acquired) { deferred_resize = true; }
-            else
-            {
-                resize_swapchain();
-            }
-            pending_resize = false;
-        }
+        // a held image is presented first
+        if (g_rebuild && !image_acquired) { resize_swapchain(); }
 
         u64_t completed_frame = 0;
         vkGetSemaphoreCounterValue(ctx.device, ctx.timeline_semaphore, &completed_frame);
-        deletion::process(completed_frame, transfer::completed());
+        deletion::process(completed_frame);
         material_heap::begin_frame();
 
         save_pipeline_cache_when_settled();
 
         u32_t index = acquired_index;
-        if (!image_acquired)
+        if (!image_acquired && !acquire(&index))
         {
-            const VkResult res = acquire(&index);
-
-            if (res == VK_ERROR_SURFACE_LOST_KHR)
-            {
-                swapchain::recreate_surface();
-                return;
-            }
-            else if (res == VK_SUBOPTIMAL_KHR || res == VK_ERROR_OUT_OF_DATE_KHR)
-            {
-                resize_swapchain();
-                return;
-            }
-            else if (res != VK_SUCCESS)
-            {
-                vkQueueWaitIdle(ctx.present_queue);
-                return;
-            }
+            if (g_rebuild) { resize_swapchain(); }
+            return;
         }
 
         frame_slot_t& frame_data = ctx.frames[ctx.cur_frame];
@@ -938,8 +871,6 @@ namespace tau::renderer::frame
         TracyVkCollect(tracy_vk_ctx, cmd);
 #endif
         gpu_timers::begin_frame(cmd, ctx.cur_frame);
-
-        transfer::flush_acquires(cmd);
 
         g_pre_rotation = swapchain::pre_rotation();
 
@@ -1038,11 +969,7 @@ namespace tau::renderer::frame
 
         tau::active_arena = nullptr;
 
-        if (ctx.caps.headless) { submit_headless(cmd, frame_data); }
-        else
-        {
-            submit_and_present(cmd, frame_data, index);
-        }
+        submit_and_present(cmd, frame_data, index);
         renderdoc::frame_end();
 
         advance_frame();
@@ -1050,11 +977,7 @@ namespace tau::renderer::frame
         g_noise_frame++;
         image_acquired = false;
 
-        if (deferred_resize)
-        {
-            resize_swapchain();
-            deferred_resize = false;
-        }
+        if (g_rebuild) { resize_swapchain(); }
     }
 
     void submit_output_target(u32_t target_hash, VkExtent2D extent)

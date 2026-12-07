@@ -3,7 +3,10 @@
 #include "tau/defines.h"
 #include "tau/rhi/vulkan.h"
 
-// uploads on the transfer queue, on their own timeline; the graphics queue finishes ownership transfers
+#include <vector>
+
+// uploads on the transfer queue, on their own timeline: an upload has completed when upload_* returns
+// the graphics queue acquires what was uploaded at its next submit (submit::graphics)
 namespace tau::renderer::transfer
 {
     void init();
@@ -21,31 +24,24 @@ namespace tau::renderer::transfer
         VmaAllocation own_allocation = VK_NULL_HANDLE;
     };
 
-    // any thread, before begin(); waits while the ring is full
+    // any thread; waits while the ring is full
     TAU_ENGINE_API staging_t stage(VkDeviceSize size);
     // gives a region back unused (a failed upload)
     TAU_ENGINE_API void discard(const staging_t& staging);
 
-    // any thread; uploads are serialised from begin() to submit(), every begin() needs its submit()
-    TAU_ENGINE_API VkCommandBuffer begin();
-    // the timeline value the upload signals; the command buffer and the staging region are freed once it passed
-    TAU_ENGINE_API u64_t submit(VkCommandBuffer cmd, const staging_t* staging = nullptr);
+    // any thread: the staged bytes into a whole buffer, for shader and acceleration structure build reads; returns
+    // once the copy completed
+    TAU_ENGINE_API void upload_buffer(const staging_t& staging, VkBuffer buffer, VkDeviceSize size);
 
-    // any thread: the staged bytes into a whole buffer, handed to the graphics queue for shader and acceleration
-    // structure build reads; returns submit()'s value
-    TAU_ENGINE_API u64_t upload_buffer(const staging_t& staging, VkBuffer buffer, VkDeviceSize size);
+    // any thread: the staged texels into regions of an image, left in SHADER_READ_ONLY_OPTIMAL; returns once the
+    // copy completed
+    TAU_ENGINE_API void upload_image(const staging_t& staging, VkImage image, const VkImageSubresourceRange& range,
+                                     const VkBufferImageCopy* regions, u32_t count);
 
-    // any thread: the staged texels into regions of an image, left in SHADER_READ_ONLY_OPTIMAL for the graphics
-    // queue; returns submit()'s value
-    TAU_ENGINE_API u64_t upload_image(const staging_t& staging, VkImage image, const VkImageSubresourceRange& range,
-                                      const VkBufferImageCopy* regions, u32_t count);
-    // queue family ownership transfers the next frame acquires
-    TAU_ENGINE_API void acquire(const VkImageMemoryBarrier& barrier);
-    TAU_ENGINE_API void acquire(const VkBufferMemoryBarrier& barrier);
-    void flush_acquires(VkCommandBuffer cmd);
+    // main thread, at a graphics submit: the ownership acquires of completed uploads; returns the value the submit
+    // waits for (0: none)
+    u64_t take_acquires(std::vector<VkImageMemoryBarrier>& images, std::vector<VkBufferMemoryBarrier>& buffers);
 
     VkSemaphore timeline();
-    // the newest value submitted
-    u64_t last_value();
     u64_t completed();
 } // namespace tau::renderer::transfer

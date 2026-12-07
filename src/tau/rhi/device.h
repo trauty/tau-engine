@@ -30,9 +30,6 @@ namespace tau::renderer::device
         bool validation = false;
         // object names, command labels
         bool debug_utils = false;
-        // found, not created
-        bool has_compute_family = false;
-        u32_t compute_family = 0;
     };
 
     // which GPU this is, for tools outside the renderer (telemetry)

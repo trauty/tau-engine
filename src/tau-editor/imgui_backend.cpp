@@ -11,11 +11,11 @@
 #include "tau/render/frame.h"
 #include "tau/rhi/bindless.h"
 #include "tau/rhi/context.h"
-#include "tau/rhi/deletion.h"
 #include "tau/rhi/device.h"
 #include "tau/rhi/frame_upload.h"
 #include "tau/rhi/pipelines.h"
 #include "tau/rhi/renderer_constants.h"
+#include "tau/rhi/submit.h"
 #include "tau/rhi/swapchain.h"
 #include "tau/rhi/transfer.h"
 #include "tau/rhi/vulkan.h"
@@ -64,6 +64,8 @@ namespace tau::editor::imgui
     {
         VkCommandPool pool = VK_NULL_HANDLE;
         VkCommandBuffer cmd = VK_NULL_HANDLE;
+        // the upload acquires taken at submit
+        VkCommandBuffer prologue = VK_NULL_HANDLE;
         VkFence fence = VK_NULL_HANDLE;
         VkSemaphore image_available = VK_NULL_HANDLE;
 
@@ -98,8 +100,16 @@ namespace tau::editor::imgui
         u32_t frame_index = 0;
 
         u32_t acquired_image = 0;
+        // rendered this tick, presented by viewport_swap_buffers
+        bool acquired = false;
+        // resized, SUBOPTIMAL or OUT_OF_DATE: rebuilt before the next acquire
+        bool rebuild = false;
         bool valid = false;
     };
+
+    // the window's submits and presents (fences do not cover a present's semaphore wait); the graphics queue is the
+    // main thread's, uploads run on their own: no device wait
+    static void wait_presented() { vkQueueWaitIdle(renderer::ctx.graphics_queue); }
 
     static void grow_buffer(VkBuffer& buf, VmaAllocation& alloc, void*& mapped, size_t& cur_size, size_t needed,
                             VkBufferUsageFlags usage)
@@ -136,8 +146,12 @@ namespace tau::editor::imgui
         vd.swapchain = VK_NULL_HANDLE;
     }
 
+    // the old swapchain is destroyed here: its window outlives nothing queued
     static bool build_viewport_swapchain(viewport_data_t& vd)
     {
+        vd.rebuild = false;
+        if (vd.swapchain) { wait_presented(); }
+
         VkSurfaceCapabilitiesKHR caps;
         vkGetPhysicalDeviceSurfaceCapabilitiesKHR(renderer::ctx.physical_device, vd.surface, &caps);
 
@@ -273,9 +287,12 @@ namespace tau::editor::imgui
                 .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO,
                 .commandPool = frame.pool,
                 .level = VK_COMMAND_BUFFER_LEVEL_PRIMARY,
-                .commandBufferCount = 1,
+                .commandBufferCount = 2,
             };
-            VK_CHECK(vkAllocateCommandBuffers(renderer::ctx.device, &cmd_info, &frame.cmd));
+            VkCommandBuffer cmds[2];
+            VK_CHECK(vkAllocateCommandBuffers(renderer::ctx.device, &cmd_info, cmds));
+            frame.cmd = cmds[0];
+            frame.prologue = cmds[1];
 
             VkFenceCreateInfo fence_info = {.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO,
                                             .flags = VK_FENCE_CREATE_SIGNALED_BIT};
@@ -293,8 +310,8 @@ namespace tau::editor::imgui
         viewport_data_t* vd = (viewport_data_t*)viewport->RendererUserData;
         if (!vd) { return; }
 
-        vkDeviceWaitIdle(renderer::ctx.device);
-
+        // before the platform backend destroys the native window
+        wait_presented();
         destroy_viewport_swapchain(*vd);
 
         for (viewport_frame_t& frame : vd->frames)
@@ -325,16 +342,13 @@ namespace tau::editor::imgui
     static void viewport_set_window_size(ImGuiViewport* viewport, ImVec2)
     {
         viewport_data_t* vd = (viewport_data_t*)viewport->RendererUserData;
-        if (!vd) { return; }
-        vkDeviceWaitIdle(renderer::ctx.device);
-        build_viewport_swapchain(*vd);
+        if (vd) { vd->rebuild = true; }
     }
 
+    // always records: the acquired image is presented
     static void record_viewport_draw(viewport_frame_t& frame, viewport_data_t& vd, ImDrawData* draw_data,
                                      u32_t image_index)
     {
-        if (renderer::pipelines::get(ctx.pipeline) == VK_NULL_HANDLE) { return; }
-
         size_t vertex_size = draw_data->TotalVtxCount * sizeof(ImDrawVert);
         size_t index_size = draw_data->TotalIdxCount * sizeof(u32_t);
 
@@ -394,7 +408,8 @@ namespace tau::editor::imgui
             .image = vd.images[image_index],
             .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1},
         };
-        vkCmdPipelineBarrier(frame.cmd, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
+        // from the acquire semaphore's wait stage: the transition waits for the presentation engine's read
+        vkCmdPipelineBarrier(frame.cmd, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
                              VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, 0, 0, nullptr, 0, nullptr, 1, &to_color);
 
         VkClearValue clear = {.color = {{0.0f, 0.0f, 0.0f, 1.0f}}};
@@ -484,57 +499,55 @@ namespace tau::editor::imgui
     {
         viewport_data_t* vd = (viewport_data_t*)viewport->RendererUserData;
         if (!vd) { return; }
+        vd->acquired = false;
 
-        if (!vd->valid || vd->swapchain == VK_NULL_HANDLE)
+        // every early out before the acquire: an acquired image is always submitted and presented
+        ImDrawData* draw_data = viewport->DrawData;
+        if (!draw_data || draw_data->DisplaySize.x <= 0.0f || draw_data->DisplaySize.y <= 0.0f) { return; }
+        if (renderer::pipelines::get(ctx.pipeline) == VK_NULL_HANDLE) { return; }
+        if (!vd->valid || vd->swapchain == VK_NULL_HANDLE || vd->rebuild)
         {
-            vkDeviceWaitIdle(renderer::ctx.device);
             if (!build_viewport_swapchain(*vd)) { return; }
         }
 
-        ImDrawData* draw_data = viewport->DrawData;
-        if (!draw_data || draw_data->DisplaySize.x <= 0.0f || draw_data->DisplaySize.y <= 0.0f) { return; }
-
         viewport_frame_t& frame = vd->frames[vd->frame_index];
-
         vkWaitForFences(renderer::ctx.device, 1, &frame.fence, VK_TRUE, UINT64_MAX);
 
         u32_t image_index = 0;
-        VkResult res = vkAcquireNextImageKHR(renderer::ctx.device, vd->swapchain, UINT64_MAX, frame.image_available,
-                                             VK_NULL_HANDLE, &image_index);
-        if (res == VK_ERROR_OUT_OF_DATE_KHR || res == VK_SUBOPTIMAL_KHR)
+        const VkResult res = vkAcquireNextImageKHR(renderer::ctx.device, vd->swapchain, UINT64_MAX,
+                                                   frame.image_available, VK_NULL_HANDLE, &image_index);
+        // SUBOPTIMAL acquired the image: render and present it, rebuild after
+        if (res == VK_SUBOPTIMAL_KHR) { vd->rebuild = true; }
+        else if (res == VK_ERROR_OUT_OF_DATE_KHR)
         {
-            vkDeviceWaitIdle(renderer::ctx.device);
-            if (!build_viewport_swapchain(*vd)) { return; }
-            res = vkAcquireNextImageKHR(renderer::ctx.device, vd->swapchain, UINT64_MAX, frame.image_available,
-                                        VK_NULL_HANDLE, &image_index);
+            vd->rebuild = true;
+            return;
         }
-        if (res != VK_SUCCESS && res != VK_SUBOPTIMAL_KHR) { return; }
+        else if (res != VK_SUCCESS) { return; }
 
         vkResetFences(renderer::ctx.device, 1, &frame.fence);
         vkResetCommandPool(renderer::ctx.device, frame.pool, 0);
 
         record_viewport_draw(frame, *vd, draw_data, image_index);
 
-        VkPipelineStageFlags wait_stage = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
-        VkSubmitInfo submit = {
-            .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO,
-            .waitSemaphoreCount = 1,
-            .pWaitSemaphores = &frame.image_available,
-            .pWaitDstStageMask = &wait_stage,
-            .commandBufferCount = 1,
-            .pCommandBuffers = &frame.cmd,
-            .signalSemaphoreCount = 1,
-            .pSignalSemaphores = &vd->render_finished[image_index],
-        };
-        vkQueueSubmit(renderer::ctx.graphics_queue, 1, &submit, frame.fence);
+        renderer::submit::graphics({
+            .cmd = frame.cmd,
+            .prologue = frame.prologue,
+            .wait = frame.image_available,
+            .wait_stage = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+            .signal = vd->render_finished[image_index],
+            .fence = frame.fence,
+        });
 
         vd->acquired_image = image_index;
+        vd->acquired = true;
     }
 
     static void viewport_swap_buffers(ImGuiViewport* viewport, void*)
     {
         viewport_data_t* vd = (viewport_data_t*)viewport->RendererUserData;
-        if (!vd || !vd->valid || vd->swapchain == VK_NULL_HANDLE) { return; }
+        if (!vd || !vd->acquired) { return; }
+        vd->acquired = false;
 
         u32_t image_index = vd->acquired_image;
         VkPresentInfoKHR present = {
@@ -545,12 +558,8 @@ namespace tau::editor::imgui
             .pSwapchains = &vd->swapchain,
             .pImageIndices = &image_index,
         };
-        VkResult res = vkQueuePresentKHR(renderer::ctx.present_queue, &present);
-        if (res == VK_ERROR_OUT_OF_DATE_KHR || res == VK_SUBOPTIMAL_KHR)
-        {
-            vkDeviceWaitIdle(renderer::ctx.device);
-            build_viewport_swapchain(*vd);
-        }
+        const VkResult res = vkQueuePresentKHR(renderer::ctx.graphics_queue, &present);
+        if (res == VK_ERROR_OUT_OF_DATE_KHR || res == VK_SUBOPTIMAL_KHR) { vd->rebuild = true; }
 
         vd->frame_index = (vd->frame_index + 1) % renderer::MAX_FRAMES_IN_FLIGHT;
     }
@@ -749,23 +758,13 @@ namespace tau::editor::imgui
         io.Fonts->GetTexDataAsRGBA32(&pixels, &width, &height);
         VkDeviceSize image_size = width * height * 4;
 
-        VkBuffer staging_buf;
-        VmaAllocation staging_alloc;
-        VkBufferCreateInfo staging_info = {
-            .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
-            .size = image_size,
-            .usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
-        };
-        VmaAllocationCreateInfo alloc_info = {
-            .flags = VMA_ALLOCATION_CREATE_MAPPED_BIT | VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT,
-            .usage = VMA_MEMORY_USAGE_AUTO,
-        };
-        VmaAllocationInfo staging_alloc_info;
-
-        VK_CHECK(vmaCreateBuffer(renderer::ctx.allocator, &staging_info, &alloc_info, &staging_buf, &staging_alloc,
-                                 &staging_alloc_info));
-        renderer::device::name_allocation(staging_alloc, "imgui");
-        std::memcpy(staging_alloc_info.pMappedData, pixels, static_cast<size_t>(image_size));
+        const renderer::transfer::staging_t staging = renderer::transfer::stage(image_size);
+        if (!staging.data)
+        {
+            TAU_LOG_FATAL("IMGUI", "No staging memory for the font atlas");
+            abort();
+        }
+        std::memcpy(staging.data, pixels, static_cast<size_t>(image_size));
 
         VkImageCreateInfo image_info = {
             .sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
@@ -800,58 +799,18 @@ namespace tau::editor::imgui
 
         VK_CHECK(vkCreateImageView(renderer::ctx.device, &view_info, nullptr, &ctx.font_view));
 
-        VkCommandBuffer cmd = renderer::transfer::begin();
-
-        VkImageMemoryBarrier barrier_to_dst = {
-            .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
-            .srcAccessMask = 0,
-            .dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,
-            .oldLayout = VK_IMAGE_LAYOUT_UNDEFINED,
-            .newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-            .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
-            .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
-            .image = ctx.font_image,
-            .subresourceRange = view_info.subresourceRange,
-        };
-        vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0,
-                             nullptr, 1, &barrier_to_dst);
-
-        VkBufferImageCopy copy_region = {
-            .bufferOffset = 0,
+        const VkBufferImageCopy copy_region = {
+            .bufferOffset = staging.offset,
             .imageSubresource = {.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
                                  .mipLevel = 0,
                                  .baseArrayLayer = 0,
                                  .layerCount = 1},
             .imageExtent = image_info.extent,
         };
-        vkCmdCopyBufferToImage(cmd, staging_buf, ctx.font_image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &copy_region);
-
-        VkImageMemoryBarrier release_barrier = {
-            .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
-            .srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,
-            .dstAccessMask = 0,
-            .oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-            .newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-            .srcQueueFamilyIndex = tau::renderer::ctx.queue_fam_indices.transfer_family.value(),
-            .dstQueueFamilyIndex = tau::renderer::ctx.queue_fam_indices.graphics_family.value(),
-            .image = ctx.font_image,
-            .subresourceRange = view_info.subresourceRange,
-        };
-        vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, 0, 0, nullptr,
-                             0, nullptr, 1, &release_barrier);
-
-        u64_t signal_value = renderer::transfer::submit(cmd);
-
-        VkImageMemoryBarrier acquire_barrier = release_barrier;
-        acquire_barrier.srcAccessMask = 0;
-        acquire_barrier.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
-        renderer::transfer::acquire(acquire_barrier);
+        renderer::transfer::upload_image(staging, ctx.font_image, view_info.subresourceRange, &copy_region, 1);
 
         ctx.font_tex = renderer::bindless::add_sampled(ctx.font_view);
         io.Fonts->SetTexID((ImTextureID)(intptr_t)ctx.font_tex.index);
-
-        renderer::deletion::retire(renderer::deletion::buffer(staging_buf, staging_alloc),
-                                   renderer::deletion::clock_e::TRANSFER, signal_value);
 
         renderer::frame::register_producer("ImGui"_h, renderer::FEATURE_ORDER_UI, &build_ui);
     }

@@ -12,6 +12,7 @@ namespace tau::renderer::swapchain
     struct swapchain_t
     {
         VkSwapchainKHR handle = VK_NULL_HANDLE;
+        // chosen at init, also without a swapchain (minimised)
         VkFormat format = VK_FORMAT_UNDEFINED;
         // physical, rotated with the surface
         VkExtent2D extent = {0, 0};
@@ -32,10 +33,10 @@ namespace tau::renderer::swapchain
     void shutdown();
     // false: nothing created
     bool resize();
-    // after VK_ERROR_SURFACE_LOST_KHR; the next acquire reports out of date
+    // after VK_ERROR_SURFACE_LOST_KHR, waits for the graphics queue; the next acquire reports out of date
     void recreate_surface();
 
-    // OUT_OF_DATE without a swapchain
+    // SUBOPTIMAL: acquired (signal pending), present it, then resize; OUT_OF_DATE without a swapchain
     VkResult acquire(VkSemaphore signal, u32_t* index);
     // waits on the image's release semaphore
     VkResult present(u32_t index);
