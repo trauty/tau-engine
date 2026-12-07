@@ -8,7 +8,8 @@
 #include <vector>
 
 // graphics settings: struct defaults <- preset (a partial data asset) <- command line --set
-// every value is read when used, a module that built something from one compares at the frame boundary
+// every value is read when used, a module that built something from one compares at the frame boundary; resolve and
+// set clamp every field to its range (settings.cpp sanitize, logged): readers use the values as given
 namespace tau::renderer
 {
     struct renderer_settings_t
@@ -27,7 +28,7 @@ namespace tau::renderer
     {
         // the directional light's cascades; off: one ray towards the directional light
         bool dir_light_maps = true;
-        // a cascade's side in texels (the atlas is twice that)
+        // a cascade's side in texels (the atlas is twice that), 64..8192 in steps of 64
         u32_t dir_light_resolution = 2048;
         // multiplies the scene's base shadow distance
         f32 distance_scale = 1.0f;
@@ -44,11 +45,11 @@ namespace tau::renderer
         bool pcss_spatial = false;
         // the local lights' atlas (cube faces, a spot's one face); off: one ray per light and pixel
         bool local_maps = true;
-        // the atlas side in texels, a multiple of local_tile
+        // the atlas side in texels, 1024..8192, a multiple of local_tile
         u32_t local_resolution = 4096;
         // a face's side in texels: 256, 128 or 64; a light takes 6 faces (or a sixth of them, a spot)
         u32_t local_tile = 256;
-        // faces rendered per frame at most: the rest wait (a moving light's shadow lags)
+        // faces rendered per frame at most (0..256): the rest wait (a moving light's shadow lags)
         u32_t local_face_budget = 48;
         // debug: off gives every spot a whole group of 6 faces (one used)
         bool local_pack_spots = true;
@@ -104,13 +105,13 @@ namespace tau::renderer
         u32_t cascades = 6;
         // cascade updates per frame, 1..2: cascade 0 every other update, the others in turn
         u32_t cascades_per_frame = 1;
-        // radiance cache entries shaded per frame at most
+        // radiance cache entries shaded per frame at most, 1..65536
         u32_t cache_budget = 40000;
         // lights per cache shade with a shadow test (the brightest), the rest scaled by their visibility
         u32_t cache_shadowed_lights = 2;
         // debug: the cache shading adds the probes' irradiance (multi-bounce); off: direct light only
         bool cache_bounce = true;
-        // the screen side (gi_screen.h): a gather ray per scale^2 pixel block (2: half res, 4: quarter), 1..4
+        // the screen side (gi_screen.h): a gather ray per scale^2 pixel block (2: half res, 4: quarter), 1, 2 or 4
         u32_t gather_scale = 2;
         // the gather's denoise radius in gather texels, 1..24
         u32_t denoise_radius = 16;
@@ -156,7 +157,7 @@ namespace tau::renderer
         f32 rough_max = 0.3f;
         f32 fade = 0.2f;
         reflection_trace_e trace = reflection_trace_e::AUTO;
-        // a ray per scale^2 pixel block, 1..4
+        // a ray per scale^2 pixel block, 1, 2 or 4
         u32_t scale = 2;
         // SSR's surface thickness: x the depth at the hit, + 5 cm
         f32 ssr_thickness = 0.03f;
@@ -209,10 +210,10 @@ namespace tau::renderer
     struct volumetric_settings_t
     {
         bool enabled = true;
-        // the grid's columns at 16:9 (160: 160 x 90); any other aspect keeps that cell count per slice, split by
-        // the aspect (square 120 x 120, portrait 90 x 160), at most a cell per 4 px
+        // the grid's columns at 16:9 (160: 160 x 90), 16..512; any other aspect keeps that cell count per slice,
+        // split by the aspect (square 120 x 120, portrait 90 x 160), at most a cell per 4 px
         u32_t columns = 160;
-        // depth slices, exponential from 0.5 m to the scene's fog distance
+        // depth slices, exponential from 0.5 m to the scene's fog distance, 8..256
         u32_t slices = 128;
         // multiplies the scene's fog distance
         f32 distance_scale = 1.0f;
@@ -232,13 +233,13 @@ namespace tau::renderer
         // the grid read with a cubic B-spline across the screen (no cell edges near lights); off: one linear tap
         bool smooth = true;
         // a light beside a froxel taken at this many points along the cell's depth (a single jittered sample misses
-        // the peak by the light: its halo flickers and averages ~30 % dark); 1: the jittered point alone
+        // the peak by the light: its halo flickers and averages ~30 % dark), 1..32; 1: the jittered point alone
         u32_t near_taps = 8;
         // the local lights scattering per pixel: the in-scatter along each pixel's ray through their cones and spheres,
         // shadowed, blended over `history` seconds
         volumetric_pixel_e per_pixel = volumetric_pixel_e::OPTED_IN;
-        // samples per light along each ray, every frame, at most (a ray passing through it: by the angle its segment
-        // spans seen from the light)
+        // samples per light along each ray, every frame, at most, 1..64 (a ray passing through it: by the angle its
+        // segment spans seen from the light)
         u32_t per_pixel_samples = 8;
         // pixels per evaluated texel along each axis (2: half res, read through a depth-aware upsample), 1..4
         u32_t per_pixel_scale = 2;
@@ -246,7 +247,7 @@ namespace tau::renderer
         bool dense_per_pixel = true;
         // the march's pixels per texel along each axis (2: half res, read through a depth-aware upsample), 1..4
         u32_t dense_scale = 2;
-        // steps along a pixel's ray through the dense volumes at most (fewer where the voxels are coarser)
+        // steps along a pixel's ray through the dense volumes at most, 4..512 (fewer where the voxels are coarser)
         u32_t dense_steps = 64;
         // per dense volume, the local lights reaching it with a transmittance grid of their own (the others: a short
         // chord through its density), 0..TAU_FOG_DENSE_LIGHT_GRIDS

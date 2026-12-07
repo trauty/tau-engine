@@ -215,7 +215,7 @@ namespace tau::renderer::dir_light_shadows
             vkCmdDispatch(rc.cmd, (extent.width + 7) / 8, (extent.height + 7) / 8, 1);
         }
 
-        gpu::DirLightFitParams fit_params(const render_scene_t& rs, const frame::render_view_t& view)
+        gpu::DirLightFitParams fit_params(const render_scene_t& rs, const frame::render_view_t& view, u32_t res)
         {
             const shadow_settings_t& s = settings::get().shadows;
             gpu::DirLightFitParams p = {};
@@ -229,7 +229,7 @@ namespace tau::renderer::dir_light_shadows
             p.tan_y = 1.0f / std::fabs(view.projection[1][1]);
             p.near_z = view.projection[3][2];
             p.max_dist = std::max(rs.environment.shadow_distance * s.distance_scale, 1.0f);
-            p.res = s.dir_light_resolution;
+            p.res = res;
             p.frame = static_cast<u32_t>(g_frame);
             if (&rs != g_casters_scene || rs.casters_version != g_casters_version)
             {
@@ -289,9 +289,8 @@ namespace tau::renderer::dir_light_shadows
         geometry_cull::view_t cv;
         if (!geometry_cull::begin_cascades(g, *scene, view.name_hash, cv)) { return; }
 
-        // whole min / max tiles per quadrant
-        const u32_t res =
-            std::max(set.shadows.dir_light_resolution & ~(TAU_SHADOW_MINMAX_TILE - 1u), TAU_SHADOW_MINMAX_TILE);
+        // whole min / max tiles per quadrant (settings::sanitize)
+        const u32_t res = set.shadows.dir_light_resolution;
         // contents and layout kept across frames: unchanged cascades are not drawn again; transfer for readbacks
         t.dir_light.atlas =
             graph::persistent_image(g, "DirLightCascadeAtlas",
@@ -312,7 +311,7 @@ namespace tau::renderer::dir_light_shadows
         graph::use(g, pass, range, access_e::STORAGE_READ_WRITE);
 
         fit_pass_t fit;
-        fit.params = fit_params(*scene, view);
+        fit.params = fit_params(*scene, view, res);
         if (reset || g_reset || set.shadows.lod_error_texels != g_last_lod_texels)
         {
             fit.params.flags |= TAU_DIR_LIGHT_FIT_RESET;

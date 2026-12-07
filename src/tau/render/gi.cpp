@@ -210,7 +210,7 @@ namespace tau::renderer::gi
         bool update_cascades(cascades_t& c, const vec3& center, f32 base_spacing, const gi_settings_t& s, u32_t frame,
                              bool weighted0)
         {
-            const u32_t count = std::clamp(s.cascades, 1u, TAU_GI_CASCADES);
+            const u32_t count = s.cascades;
             const bool spacing_changed = base_spacing != c.spacing || count != c.count;
             c.spacing = base_spacing;
             for (u32_t i = 0; i < TAU_GI_CASCADES; i++)
@@ -231,14 +231,14 @@ namespace tau::renderer::gi
             c.trace_count = 0;
             c.count = count;
             if (s.freeze) { return spacing_changed; }
-            const u32_t per = std::clamp(s.cascades_per_frame, 1u, std::min(TAU_GI_TRACE_SETS, count));
+            const u32_t per = s.cascades_per_frame;
             const bool weighted = weighted0 && count > 1;
             for (u32_t i = 0; i < TAU_GI_CASCADES; i++)
             {
                 const u32_t steps = weighted ? (i == 0 ? 2u : 2u * (count - 1)) : count;
                 c.cascades[i].update_interval = std::max((steps + per - 1) / per, 1u);
             }
-            c.rays = std::clamp(s.probe_rays, 1u, TAU_GI_PROBE_MAX_RAYS);
+            c.rays = s.probe_rays;
             for (u32_t k = 0; k < per; k++)
             {
                 const u32_t n = c.schedule++;
@@ -978,7 +978,7 @@ namespace tau::renderer::gi
             volumes.push_back(f);
         }
 
-        const u32_t budget = std::clamp(s.cache_budget, 1u, TAU_GI_CACHE_MAX_BUDGET);
+        const u32_t budget = s.cache_budget;
         const u32_t volume_probes = volume_traced != ~0u ? volumes[volume_traced].probes : 0u;
         const u64_t traced = std::max(c.trace_count, 1u) * u64_t(TAU_GI_PROBES_PER_CASCADE) + volume_probes;
         b.hits = graph::create_buffer(g, "GiProbeHits", {traced * c.rays * 16});

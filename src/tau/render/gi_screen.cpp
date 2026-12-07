@@ -333,7 +333,7 @@ namespace tau::renderer::gi_screen
         ZoneScoped;
 
         const gi_settings_t& s = settings::get().gi;
-        const u32_t scale = s.level == gi_level_e::REDUCED ? 4u : std::clamp(s.gather_scale, 1u, 4u);
+        const u32_t scale = s.level == gi_level_e::REDUCED ? 4u : s.gather_scale;
         const VkExtent2D extent = graph::extent(g, t.scene_depth);
         const u32_t w = (extent.width + scale - 1) / scale;
         const u32_t h = (extent.height + scale - 1) / scale;
@@ -441,7 +441,7 @@ namespace tau::renderer::gi_screen
         denoise_pass_t dp = {
             .guide = o.guide,
             .aux = o.aux,
-            .radius = std::clamp(s.denoise_radius, 1u, TAU_GI_DENOISE_MAX_RADIUS),
+            .radius = s.denoise_radius,
             .young_radius = gp.young != 0 ? TAU_GI_YOUNG_RADIUS : 0u,
             .scale = scale,
             .z_near = std::fabs(view.projection[3][2]),

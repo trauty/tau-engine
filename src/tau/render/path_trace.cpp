@@ -226,7 +226,7 @@ namespace tau::renderer::path_trace
         }
 
         const path_trace_settings_t& set = settings::get().pt;
-        const u32_t max_samples = std::max(set.max_samples, 1u);
+        const u32_t max_samples = set.max_samples;
         const bool trace = g_state.samples < max_samples;
         pass_t data = {
             .lights = t.lights,

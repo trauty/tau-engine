@@ -557,8 +557,8 @@ namespace tau::renderer::reflection_probes
 
         // the faces: inside the fade-in enough that every probe is ready by its end, refreshes replacing and easing
         // back to their blend
-        u32_t budget = std::clamp(s.faces_per_frame, 1u, FACES);
-        f32 refresh = std::clamp(s.refresh_blend, 0.0f, 1.0f);
+        u32_t budget = s.faces_per_frame;
+        f32 refresh = s.refresh_blend;
         g_stats.fade_in = g_state.fade_in;
         if (g_state.fade_in > 0)
         {

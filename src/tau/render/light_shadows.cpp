@@ -544,7 +544,7 @@ namespace tau::renderer::light_shadows
             const table::table_t& lights = s.lights;
             const auto light = [&](u32_t slot) -> const gpu::Light&
             { return *static_cast<const gpu::Light*>(table::row(const_cast<table::table_t&>(lights), 0, slot)); };
-            const u32_t budget = std::min(settings::get().shadows.local_face_budget, TAU_LIGHT_SHADOW_MAX_FACES);
+            const u32_t budget = settings::get().shadows.local_face_budget;
             const u32_t n = static_cast<u32_t>(st.selected.size());
             const bool movers = !st.moving.empty();
             st.work.clear();
@@ -970,10 +970,9 @@ namespace tau::renderer::light_shadows
             return;
         }
 
-        // a face of 256, 128 or 64 texels, the atlas a multiple of it
-        const u32_t want_tile = set.shadows.local_tile;
-        const u32_t tile = want_tile >= 256 ? 256u : want_tile >= 128 ? 128u : 64u;
-        const u32_t res = std::max(std::clamp(set.shadows.local_resolution, 1024u, 8192u) / tile * tile, tile);
+        // a face of 256, 128 or 64 texels, the atlas a multiple of it (settings::sanitize)
+        const u32_t tile = set.shadows.local_tile;
+        const u32_t res = set.shadows.local_resolution;
         const bool rescan = g_restart || !st.active || st.scene != &s || st.loads != s.loads || st.res != res ||
                             st.tile != tile || !graph::persistent_alive(g, ATLAS_NAME) ||
                             (st.static_used && !graph::persistent_alive(g, STATIC_NAME));

@@ -6,9 +6,12 @@
 #include "tau/log.h"
 #include "tau/reflection.h"
 #include "tau/reflection_json.h"
+#include "tau/rhi/shader_shared.h"
 
 #include "json/json.hpp"
 #include <algorithm>
+#include <bit>
+#include <limits>
 
 namespace tau::renderer
 {
@@ -40,6 +43,8 @@ namespace tau::renderer::settings
         std::string g_preset;
         std::vector<std::string> g_overrides;
         bool g_clean = true;
+        // fields logged out of range, quiet until they are valid again
+        std::vector<std::string_view> g_reported;
 
         u32_t version_of(asset_handle_t handle)
         {
@@ -125,6 +130,97 @@ namespace tau::renderer::settings
             return data::decode(layer->type_hash, &value, layer->fields, assets::path_of(g_layer)) && ok;
         }
 
+        // NaN -> lo
+        template <typename T>
+        T clamped(T v, T lo, T hi = std::numeric_limits<T>::max())
+        { return !(v >= lo) ? lo : !(v <= hi) ? hi : v; }
+
+        template <typename T>
+        void fix(T& value, T valid, std::string_view path)
+        {
+            const auto at = std::ranges::find(g_reported, path);
+            if (value == valid)
+            {
+                if (at != g_reported.end()) { g_reported.erase(at); }
+                return;
+            }
+            if (at == g_reported.end())
+            {
+                TAU_LOG_WARN("SETTINGS", "{}: {} -> {}", path, value, valid);
+                g_reported.push_back(path);
+            }
+            value = valid;
+        }
+
+        // every field within what its readers take: they use the values as given
+        void sanitize(graphics_settings_t& s)
+        {
+            constexpr u32_t MINMAX = TAU_SHADOW_MINMAX_TILE;
+            constexpr f32 MIN_SCALE = 0.01f;
+
+            // 8192: the atlas (twice that) fits the minimum spec's 16384
+            shadow_settings_t& sh = s.shadows;
+            fix(sh.dir_light_resolution,
+                (clamped(sh.dir_light_resolution, MINMAX, 8192u) + MINMAX / 2) / MINMAX * MINMAX,
+                "shadows.dir_light_resolution");
+            fix(sh.distance_scale, clamped(sh.distance_scale, MIN_SCALE), "shadows.distance_scale");
+            fix(sh.split_lambda, clamped(sh.split_lambda, 0.0f, 1.0f), "shadows.split_lambda");
+            fix(sh.lod_error_texels, clamped(sh.lod_error_texels, 0.0f), "shadows.lod_error_texels");
+            fix(sh.contact_length, clamped(sh.contact_length, 0.0f), "shadows.contact_length");
+            fix(sh.pcss_history, clamped(sh.pcss_history, 0.0f), "shadows.pcss_history");
+            fix(sh.local_tile, sh.local_tile >= 256 ? 256u : sh.local_tile >= 128 ? 128u : 64u, "shadows.local_tile");
+            fix(sh.local_resolution, clamped(sh.local_resolution, 1024u, 8192u) / sh.local_tile * sh.local_tile,
+                "shadows.local_resolution");
+            fix(sh.local_face_budget, clamped(sh.local_face_budget, 0u, TAU_LIGHT_SHADOW_MAX_FACES),
+                "shadows.local_face_budget");
+
+            fix(s.geometry.lod_error_px, clamped(s.geometry.lod_error_px, 0.0f), "geometry.lod_error_px");
+            fix(s.geometry.forced_lod, clamped(s.geometry.forced_lod, -1), "geometry.forced_lod");
+            fix(s.lighting.ambient_scale, clamped(s.lighting.ambient_scale, 0.0f), "lighting.ambient_scale");
+
+            gi_settings_t& gi = s.gi;
+            fix(gi.spacing_scale, clamped(gi.spacing_scale, MIN_SCALE), "gi.spacing_scale");
+            fix(gi.probe_rays, clamped(gi.probe_rays, 1u, TAU_GI_PROBE_MAX_RAYS), "gi.probe_rays");
+            fix(gi.cascades, clamped(gi.cascades, 1u, TAU_GI_CASCADES), "gi.cascades");
+            fix(gi.cascades_per_frame, clamped(gi.cascades_per_frame, 1u, std::min(TAU_GI_TRACE_SETS, gi.cascades)),
+                "gi.cascades_per_frame");
+            fix(gi.cache_budget, clamped(gi.cache_budget, 1u, TAU_GI_CACHE_MAX_BUDGET), "gi.cache_budget");
+            // the gather's pick cycles through 2x2 and 4x4 blocks only
+            fix(gi.gather_scale, std::bit_ceil(clamped(gi.gather_scale, 1u, 4u)), "gi.gather_scale");
+            fix(gi.denoise_radius, clamped(gi.denoise_radius, 1u, TAU_GI_DENOISE_MAX_RADIUS), "gi.denoise_radius");
+            fix(gi.overlay_cascade, clamped(gi.overlay_cascade, -1, static_cast<i32>(TAU_GI_CASCADES) - 1),
+                "gi.overlay_cascade");
+
+            reflection_settings_t& r = s.reflections;
+            fix(r.rough_max, clamped(r.rough_max, 0.0f), "reflections.rough_max");
+            fix(r.fade, clamped(r.fade, 0.0f, 1.0f), "reflections.fade");
+            // the ray's pixel cycles through Bayer orders: power-of-two blocks only
+            fix(r.scale, std::bit_ceil(clamped(r.scale, 1u, 4u)), "reflections.scale");
+            fix(r.ssr_thickness, clamped(r.ssr_thickness, 0.0f), "reflections.ssr_thickness");
+            fix(r.history, clamped(r.history, 0.0f), "reflections.history");
+
+            reflection_probe_settings_t& p = s.probes;
+            fix(p.faces_per_frame, clamped(p.faces_per_frame, 1u, 6u), "probes.faces_per_frame");
+            fix(p.refresh_blend, clamped(p.refresh_blend, 0.0f, 1.0f), "probes.refresh_blend");
+            fix(p.rough_max, clamped(p.rough_max, 0.0f), "probes.rough_max");
+            fix(p.refit_max, clamped(p.refit_max, 0.0f), "probes.refit_max");
+
+            volumetric_settings_t& v = s.volumetrics;
+            fix(v.columns, clamped(v.columns, 16u, 512u), "volumetrics.columns");
+            fix(v.slices, clamped(v.slices, 8u, 256u), "volumetrics.slices");
+            fix(v.distance_scale, clamped(v.distance_scale, MIN_SCALE), "volumetrics.distance_scale");
+            fix(v.history, clamped(v.history, 0.0f), "volumetrics.history");
+            fix(v.near_taps, clamped(v.near_taps, 1u, 32u), "volumetrics.near_taps");
+            fix(v.per_pixel_samples, clamped(v.per_pixel_samples, 1u, 64u), "volumetrics.per_pixel_samples");
+            fix(v.per_pixel_scale, clamped(v.per_pixel_scale, 1u, 4u), "volumetrics.per_pixel_scale");
+            fix(v.dense_scale, clamped(v.dense_scale, 1u, 4u), "volumetrics.dense_scale");
+            fix(v.dense_steps, clamped(v.dense_steps, 4u, 512u), "volumetrics.dense_steps");
+            fix(v.dense_light_grids, clamped(v.dense_light_grids, 0u, TAU_FOG_DENSE_LIGHT_GRIDS),
+                "volumetrics.dense_light_grids");
+
+            fix(s.pt.max_samples, clamped(s.pt.max_samples, 1u), "pt.max_samples");
+        }
+
         bool resolve()
         {
             graphics_settings_t resolved;
@@ -144,6 +240,7 @@ namespace tau::renderer::settings
             }
 
             g_settings = value.cast<graphics_settings_t>();
+            sanitize(g_settings);
             g_clean = g_clean && ok;
             return ok;
         }
@@ -183,7 +280,11 @@ namespace tau::renderer::settings
 
     const graphics_settings_t& get() { return g_settings; }
 
-    void set(const graphics_settings_t& value) { g_settings = value; }
+    void set(const graphics_settings_t& value)
+    {
+        g_settings = value;
+        sanitize(g_settings);
+    }
 
     void refresh()
     {

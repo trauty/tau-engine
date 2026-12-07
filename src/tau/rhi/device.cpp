@@ -264,6 +264,8 @@ namespace tau::renderer::device
             if (!c.families.transfer_family) { c.families.transfer_family = c.families.graphics_family; }
 
             if (c.props.apiVersion < VK_API_VERSION_1_3) { c.missing.push_back("Vulkan 1.3"); }
+            // the directional light's atlas at its largest setting (settings::sanitize)
+            if (c.props.limits.maxImageDimension2D < 16384) { c.missing.push_back("16384 px images"); }
 
             u32_t ext_count = 0;
             vkEnumerateDeviceExtensionProperties(physical, nullptr, &ext_count, nullptr);

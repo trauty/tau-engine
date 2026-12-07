@@ -192,7 +192,7 @@ namespace tau::renderer::reflections
         if (!t.gbuffer.normal.valid() || !t.vis.valid()) { return; }
         ZoneScoped;
 
-        const u32_t scale = std::clamp(s.scale, 1u, 4u);
+        const u32_t scale = s.scale;
         // AUTO: rays (the minimum spec traces in hardware)
         const u32_t mode = s.trace == reflection_trace_e::SSR      ? TAU_REFL_MODE_SSR
                            : s.trace == reflection_trace_e::HYBRID ? TAU_REFL_MODE_HYBRID

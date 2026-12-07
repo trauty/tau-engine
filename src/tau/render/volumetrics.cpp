@@ -229,14 +229,14 @@ namespace tau::renderer::volumetrics
 
         // the lights scattering per pixel (opted in, or all): scattering at all, their range touching the view's
         // frustum and reaching into the medium (the height fog: everywhere, else a volume: light_media; a dense volume
-        // only while the march does not take them: light_dense)
+        // only while the march does not take them: light_dense); slots below the grid's count (0: local lights off)
         void pixel_lights(const render_scene_t& scene, const frame::render_view_t& view, bool height, bool all,
-                          std::vector<u32_t>& out)
+                          u32_t count, std::vector<u32_t>& out)
         {
             const bool dense = !settings::get().volumetrics.dense_per_pixel;
             out.clear();
             table::table_t& lights = const_cast<table::table_t&>(scene.lights);
-            for (u32_t slot = 0; slot < lights.slots; slot++)
+            for (u32_t slot = 0; slot < std::min(lights.slots, count); slot++)
             {
                 const gpu::Light& l = *static_cast<const gpu::Light*>(table::row(lights, 0, slot));
                 const gpu::LightShape& shape = *static_cast<const gpu::LightShape*>(table::row(lights, 1, slot));
@@ -253,7 +253,7 @@ namespace tau::renderer::volumetrics
         // the columns' cell count at 16:9 (160: 160 x 90) at any aspect, split by it; at most a cell per 4 px
         void grid_xy(u32_t columns, VkExtent2D extent, u32_t& x, u32_t& y)
         {
-            const f64 c = static_cast<f64>(std::clamp(columns, 16u, 512u));
+            const f64 c = static_cast<f64>(columns);
             const f64 cells = c * std::round(c * 9.0 / 16.0);
             const f64 aspect = static_cast<f64>(extent.width) / static_cast<f64>(extent.height);
             const auto axis = [](f64 v, u32_t pixels)
@@ -523,7 +523,7 @@ namespace tau::renderer::volumetrics
             }
 
             table::table_t& lights = const_cast<table::table_t&>(scene.lights);
-            const u32_t grids = std::min(s.dense_light_grids, TAU_FOG_DENSE_LIGHT_GRIDS);
+            const u32_t grids = s.dense_light_grids;
             const bool dir_light = scene.dir_light.valid;
             g_frame.dense.resize(n);
             g_frame.dense_images.assign(n, {});
@@ -847,7 +847,7 @@ namespace tau::renderer::volumetrics
         u32_t x = 0;
         u32_t y = 0;
         grid_xy(s.columns, view->extent, x, y);
-        const u32_t z = std::clamp(s.slices, 8u, 256u);
+        const u32_t z = s.slices;
         if (g_state.view_hash != 0 && g_state.view_hash != view->name_hash) { release(g); }
         const bool same = g_state.view_hash == view->name_hash && g_state.dims[0] == x && g_state.dims[1] == y &&
                           g_state.dims[2] == z;
@@ -873,7 +873,7 @@ namespace tau::renderer::volumetrics
         // the lights scattering per pixel leave the froxels' light pass (their GI source keeps them)
         if (s.per_pixel != volumetric_pixel_e::OFF && s.local_lights)
         {
-            pixel_lights(*scene, *view, env.fog_density > 0.0f, s.per_pixel == volumetric_pixel_e::ALL,
+            pixel_lights(*scene, *view, env.fog_density > 0.0f, s.per_pixel == volumetric_pixel_e::ALL, t.lights.count,
                          g_frame.pixel_lights);
         }
         if (!g_frame.pixel_lights.empty())
@@ -885,7 +885,7 @@ namespace tau::renderer::volumetrics
         d.flags |= TAU_FOG_GRID | (consecutive && g_state.source && g_frame.hist_valid ? TAU_FOG_SOURCE_PREV : 0u);
         d.dims = {x, y, z};
         d.near = TAU_FROXEL_NEAR;
-        d.far = std::max(env.fog_distance * std::max(s.distance_scale, 0.01f), 2.0f * TAU_FROXEL_NEAR);
+        d.far = std::max(env.fog_distance * s.distance_scale, 2.0f * TAU_FROXEL_NEAR);
 
         g_state.history_frames = g_frame.hist_in.valid() ? g_state.history_frames + 1 : 0;
         g_state.view_hash = view->name_hash;
@@ -931,7 +931,7 @@ namespace tau::renderer::volumetrics
         d.source = t.fog.source;
         d.blend = g_frame.hist_in.valid() ? g_frame.blend : 1.0f;
         d.flags = g_frame.flags;
-        d.near_taps = std::clamp(settings::get().volumetrics.near_taps, 1u, 32u);
+        d.near_taps = settings::get().volumetrics.near_taps;
         d.medium = g_frame.lights_in_medium && t.lights.count > 0;
         d.dense = !g_frame.dense.empty();
 
@@ -1132,8 +1132,8 @@ namespace tau::renderer::volumetrics
             using graph::access_e;
             const volumetric_settings_t& s = settings::get().volumetrics;
             march_t d;
-            d.scale = std::clamp(s.dense_scale, 1u, 4u);
-            d.steps = std::clamp(s.dense_steps, 4u, 512u);
+            d.scale = s.dense_scale;
+            d.steps = s.dense_steps;
             // every light: the per-pixel lights and the grid leave the dense volumes to it
             d.flags = g_frame.flags & ~(TAU_FROXEL_SKIP_OPTED | TAU_FROXEL_SKIP_LOCAL);
             const VkExtent2D de = graph::extent(g, t.scene_depth);
@@ -1182,8 +1182,8 @@ namespace tau::renderer::volumetrics
             using graph::access_e;
             const volumetric_settings_t& s = settings::get().volumetrics;
             lights_t d;
-            d.scale = std::clamp(s.per_pixel_scale, 1u, 4u);
-            d.samples = std::clamp(s.per_pixel_samples, 1u, 64u);
+            d.scale = s.per_pixel_scale;
+            d.samples = s.per_pixel_samples;
             const VkExtent2D de = graph::extent(g, t.scene_depth);
             d.size[0] = (de.width + d.scale - 1) / d.scale;
             d.size[1] = (de.height + d.scale - 1) / d.scale;
