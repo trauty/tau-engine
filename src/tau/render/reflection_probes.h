@@ -26,6 +26,8 @@ namespace tau::renderer::reflection_probes
     // after the GI's world passes, before the screen GI: this frame's captures and the grid around center (the light
     // grid's) into t.refl_probes. exposure: the main view's as the CPU last knew it (exposure::values_t.latest)
     void build(graph::graph_t& g, frame::targets_t& t, const render_scene_t* scene, const vec3& center, f32 exposure);
+    // the next build starts over as at a load (measure::start)
+    void restart();
     // after compile: GlobalData.refl_probes of every view
     void fill_globals(const graph::graph_t& g, const frame::targets_t& t, gpu::GlobalData& globals);
     // a pass reading them (tau_refl_probes.slang)

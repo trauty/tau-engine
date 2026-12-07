@@ -47,8 +47,9 @@ namespace tau::renderer::gi
     // points; invalid without GI this frame
     TAU_ENGINE_API graph::buffer_h query(graph::graph_t& g, const frame::targets_t& t, std::span<const vec3> points);
 
-    // measure::set (noise_seed): mixed into the ray rotations' generator
-    void seed(u32_t seed);
+    // the next build starts the world data over as at a load, its ray rotations from measure's seed and its schedule
+    // from the start (measure::start)
+    void restart();
 
     bool is_view(frame::debug_view_e view);
     // a view written as display colours (no exposure, no tone mapping)

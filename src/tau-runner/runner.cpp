@@ -748,7 +748,7 @@ namespace tau::runner
                 if (idle_frames < SETTLE_FRAMES) { return; }
 
                 phase = phase_e::RUNNING;
-                // the counted frames' noise, jitter and accumulations do not depend on how long the load took
+                // the counted frames do not depend on how long the load took
                 renderer::measure::start();
                 if (opts.memory_table) { print_memory_table(); }
                 stress::start(engine::get_active_world(), opts.stress);

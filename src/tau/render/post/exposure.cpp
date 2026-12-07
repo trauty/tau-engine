@@ -113,7 +113,8 @@ namespace tau::renderer::exposure
             p.speed_bright = std::max(e.adapt_to_bright, 0.0f);
             p.speed_dark = std::max(e.adapt_to_dark, 0.0f);
             p.compensation = e.compensation;
-            p.dt = frame::frame_dt();
+            // a pinned history rate pins the adaptation too
+            p.dt = measure::get().history_rate > 0.0f ? frame::history_dt() : frame::frame_dt();
             if (pinned > 0.0f)
             {
                 p.fixed = pinned;

@@ -141,6 +141,8 @@ namespace tau::renderer::reflection_probes
         state_t g_state;
         frame_t g_frame;
         stats_t g_stats;
+        // measure::start: the next build starts over
+        bool g_restart = false;
 
         u32_t slot_key(const char* name, u32_t slot)
         {
@@ -470,7 +472,10 @@ namespace tau::renderer::reflection_probes
         g_state = {};
         g_frame = {};
         g_stats = {};
+        g_restart = false;
     }
+
+    void restart() { g_restart = true; }
 
     void build(graph::graph_t& g, frame::targets_t& t, const render_scene_t* scene, const vec3& center, f32 exposure)
     {
@@ -493,9 +498,10 @@ namespace tau::renderer::reflection_probes
         if (scene::tlas_address(*scene) == 0) { return; }
         ZoneScoped;
 
-        // another scene, a load, or probes back on: everything starts over, inside a fade-in
-        if (!g_state.active || scene != g_state.scene || scene->loads != g_state.loads)
+        // another scene, a load, probes back on or a measurement's start: everything starts over, inside a fade-in
+        if (g_restart || !g_state.active || scene != g_state.scene || scene->loads != g_state.loads)
         {
+            g_restart = false;
             release_all(g);
             g_state.active = true;
             g_state.scene = scene;

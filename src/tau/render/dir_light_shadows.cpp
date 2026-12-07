@@ -267,6 +267,13 @@ namespace tau::renderer::dir_light_shadows
         g_casters_scene = nullptr;
     }
 
+    void restart()
+    {
+        g_reset = true;
+        g_casters_scene = nullptr;
+        g_frame = 0;
+    }
+
     void build(graph::graph_t& g, frame::targets_t& t, const render_scene_t* scene, const frame::render_view_t& view,
                frame::debug_view_e debug_view, bool reset)
     {

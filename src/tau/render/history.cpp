@@ -107,6 +107,11 @@ namespace tau::renderer::history
         if (state_t* s = find(view_hash)) { s->cut_requested = true; }
     }
 
+    void cut_all()
+    {
+        for (state_t& s : g_states) { s.cut_requested = true; }
+    }
+
     pair_t persistent_pair(graph::graph_t& g, const history_t& h, const char* name, const graph::image_desc_t& desc)
     {
         const u32_t base = pair_base(h.view_hash, name);

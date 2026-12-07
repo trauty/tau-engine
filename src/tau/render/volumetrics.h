@@ -30,6 +30,8 @@ namespace tau::renderer::volumetrics
     void begin(graph::graph_t& g, frame::targets_t& t, const render_scene_t* scene, const frame::render_view_t* view);
     // after the GI's world passes and the reflection probes, before the screen GI: the grid into t.fog
     void build(graph::graph_t& g, frame::targets_t& t);
+    // the dense media's animation time starts over (measure::start)
+    void restart();
     // this frame, after begin: the lights take the medium's transmittance and some light the main view can see lit
     // (its range touches the frustum) reaches into the medium (a volume, or height fog): the lighting and the froxels
     // run their medium kernels

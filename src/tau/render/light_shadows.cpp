@@ -164,6 +164,8 @@ namespace tau::renderer::light_shadows
             stats_t stats;
         };
         state_t g_state;
+        // measure::start: the next update resets
+        bool g_restart = false;
 
         pipelines::pipeline_h g_opaque;
         pipelines::class_pipelines_h g_masked;
@@ -935,7 +937,10 @@ namespace tau::renderer::light_shadows
         g_view = {};
         g_minmax = {};
         g_state = {};
+        g_restart = false;
     }
+
+    void restart() { g_restart = true; }
 
     void update(graph::graph_t& g, render_scene_t& s, const frame::render_view_t* view, f32 dt)
     {
@@ -969,9 +974,10 @@ namespace tau::renderer::light_shadows
         const u32_t want_tile = set.shadows.local_tile;
         const u32_t tile = want_tile >= 256 ? 256u : want_tile >= 128 ? 128u : 64u;
         const u32_t res = std::max(std::clamp(set.shadows.local_resolution, 1024u, 8192u) / tile * tile, tile);
-        const bool rescan = !st.active || st.scene != &s || st.loads != s.loads || st.res != res || st.tile != tile ||
-                            !graph::persistent_alive(g, ATLAS_NAME) ||
+        const bool rescan = g_restart || !st.active || st.scene != &s || st.loads != s.loads || st.res != res ||
+                            st.tile != tile || !graph::persistent_alive(g, ATLAS_NAME) ||
                             (st.static_used && !graph::persistent_alive(g, STATIC_NAME));
+        g_restart = false;
         if (rescan) { reset(s, res, tile); }
         st.active = true;
         if (st.lights.size() < s.lights.slots) { st.lights.resize(s.lights.slots); }

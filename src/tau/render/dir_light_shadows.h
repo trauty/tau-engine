@@ -18,6 +18,8 @@ namespace tau::renderer::dir_light_shadows
     // cascades. reset: a cut or a load, every cascade renders
     void build(graph::graph_t& g, frame::targets_t& t, const render_scene_t* scene, const frame::render_view_t& view,
                frame::debug_view_e debug_view, bool reset);
+    // the next build fits and renders every cascade, the stagger counts from 0 (measure::start)
+    void restart();
     // after compile, before execute: the cascade fields and TAU_DIR_LIGHT_MAPS
     void fill_globals(const graph::graph_t& g, const frame::targets_t& t, gpu::GlobalData& globals);
     // what reads the cascades (the lighting)

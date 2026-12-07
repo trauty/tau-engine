@@ -800,6 +800,8 @@ namespace tau::renderer::volumetrics
         g_dense_time = 0.0;
     }
 
+    void restart() { g_dense_time = 0.0; }
+
     void begin(graph::graph_t& g, frame::targets_t& t, const render_scene_t* scene, const frame::render_view_t* view)
     {
         t.fog = {};
@@ -895,7 +897,8 @@ namespace tau::renderer::volumetrics
             g_frame.flags |= s.per_pixel == volumetric_pixel_e::ALL ? TAU_FROXEL_SKIP_LOCAL : TAU_FROXEL_SKIP_OPTED;
         }
         g_stats.pixel_lights = static_cast<u32_t>(g_frame.pixel_lights.size());
-        d.flags |= TAU_FOG_GRID | (consecutive && g_state.source ? TAU_FOG_SOURCE_PREV : 0u);
+        // last frame's source only where its history holds (not after a cut or a load)
+        d.flags |= TAU_FOG_GRID | (consecutive && g_state.source && g_frame.hist_valid ? TAU_FOG_SOURCE_PREV : 0u);
         d.dims = {x, y, z};
         d.near = TAU_FROXEL_NEAR;
         d.far = std::max(env.fog_distance * std::max(s.distance_scale, 0.01f), 2.0f * TAU_FROXEL_NEAR);

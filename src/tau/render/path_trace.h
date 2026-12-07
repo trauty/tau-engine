@@ -20,8 +20,8 @@ namespace tau::renderer::path_trace
     bool build(graph::graph_t& g, const frame::targets_t& t, const render_scene_t* scene, u32_t view_hash,
                bool restart);
 
-    // the next sample starts every view's sum over (repeatable runs)
-    TAU_ENGINE_API void restart();
+    // the next sample starts every view's sum over (measure::start)
+    void restart();
 
     struct stats_t
     {

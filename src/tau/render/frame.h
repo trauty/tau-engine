@@ -123,6 +123,9 @@ namespace tau::renderer::frame
     f32 history_dt();
     // frames rendered so far (this frame's number while recording)
     u64_t frame_number();
+    // the screen noise and jitter sequence's frame (GlobalData.noise_frame), 0 again after restart_noise
+    u32_t noise_frame();
+    void restart_noise();
 
     // what a slot that was never bound gets, and what a failed load gets instead of nothing
     struct fallbacks_t

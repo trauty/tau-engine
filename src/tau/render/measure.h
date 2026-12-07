@@ -15,8 +15,8 @@ namespace tau::renderer::measure
         f32 display_gain = 1.0f;
         // > 0: the histories size their frame counts for this rate whatever the frame time
         f32 history_rate = 0.0f;
-        // repeatable runs with other noise, set once before the first frame: offsets the screen noise in time (not the
-        // gather's pick) and mixes the seed into the GI's ray rotations; 0: the default sequence
+        // repeatable runs with other noise: offsets the screen noise in time (not the gather's pick) and seeds the
+        // GI's ray rotations at start(); 0: the default sequence
         u32_t noise_seed = 0;
         // SMAA's edges and blend read this sampled image (RGBA8, the display image's size, encoded) instead of the
         // display image; BINDLESS_NULL_HANDLE: off
@@ -30,9 +30,11 @@ namespace tau::renderer::measure
     TAU_ENGINE_API void set(const switches_t& switches);
     TAU_ENGINE_API const switches_t& get();
 
-    // a measurement starts: the screen noise and the jitter sequences (GlobalData.noise_frame) and the path tracer's
-    // samples start over, TAA's accumulate window counts from here; the counted frames do not depend on how long
-    // the load before took
+    // a measurement starts, the counted frames do not depend on how long the load before took: the screen noise,
+    // the jitter and the path tracer's samples start over, every view is cut (its histories and exposure), and the
+    // world-side state takes its reset path at the next frame (the GI's data and ray sequence, reflection probes,
+    // local shadow atlas, directional cascade cache and stagger, the cull's Hi-Z, the dense fog's time). TAA's
+    // accumulate window counts from here
     TAU_ENGINE_API void start();
     // frames rendered since start(), this frame's index while it builds
     TAU_ENGINE_API u32_t frames_since_start();

@@ -44,6 +44,8 @@ namespace tau::renderer::history
 
     // the view's next frame starts over
     TAU_ENGINE_API void cut(u32_t view_hash);
+    // every known view's (measure::start)
+    void cut_all();
 
     // a target pair: this frame's (parity) and last frame's, persistent per view
     struct pair_t

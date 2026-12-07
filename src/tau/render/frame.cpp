@@ -1091,6 +1091,10 @@ namespace tau::renderer::frame
 
     u64_t frame_number() { return g_frame_number; }
 
+    u32_t noise_frame() { return g_noise_frame; }
+
+    void restart_noise() { g_noise_frame = 0; }
+
     const gpu::GlobalData* find_view_globals(u32_t view_name_hash)
     {
         const u32_t* offset = g_view_offsets[ctx.cur_frame].find(view_name_hash);
@@ -1126,14 +1130,3 @@ namespace tau::renderer::frame
 
     const fallbacks_t& fallbacks() { return g_fallbacks; }
 } // namespace tau::renderer::frame
-
-namespace tau::renderer::measure
-{
-    void start()
-    {
-        frame::g_noise_frame = 0;
-        path_trace::restart();
-    }
-
-    u32_t frames_since_start() { return frame::g_noise_frame; }
-} // namespace tau::renderer::measure

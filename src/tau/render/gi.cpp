@@ -9,6 +9,7 @@
 #include "tau/render/light_grid.h"
 #include "tau/render/light_shadows.h"
 #include "tau/render/materials.h"
+#include "tau/render/measure.h"
 #include "tau/render/scene.h"
 #include "tau/render/settings.h"
 #include "tau/render/sky.h"
@@ -178,6 +179,8 @@ namespace tau::renderer::gi
         state_t g_state;
         frame_t g_frame;
         stats_t g_stats;
+        // measure::start: the next build resets
+        bool g_restart = false;
 
         f32 rand01(u32_t& s)
         {
@@ -769,7 +772,7 @@ namespace tau::renderer::gi
         frame::register_producer("GiOverlay"_h, FEATURE_ORDER_OVERLAY, &build_overlay);
     }
 
-    void seed(u32_t seed) { g_state.c.rng ^= seed * 0x632BE5ABu; }
+    void restart() { g_restart = true; }
 
     void shutdown()
     {
@@ -792,6 +795,7 @@ namespace tau::renderer::gi
         g_state = {};
         g_frame = {};
         g_stats = {};
+        g_restart = false;
     }
 
     void build(graph::graph_t& g, frame::targets_t& t, const render_scene_t* scene, const vec3& center, f32 exposure,
@@ -821,8 +825,10 @@ namespace tau::renderer::gi
         }
         ZoneScoped;
 
-        // another scene, a load, the GI back on, or its data freed meanwhile
-        const bool reset = !g_state.active || scene != g_state.scene || scene->loads != g_state.loads ||
+        // another scene, a load, the GI back on, its data freed meanwhile, or a measurement's start
+        const bool restart = g_restart;
+        g_restart = false;
+        const bool reset = restart || !g_state.active || scene != g_state.scene || scene->loads != g_state.loads ||
                            !graph::persistent_alive(g, PROBE_STATE_NAME) || !graph::persistent_alive(g, CACHE_NAME) ||
                            !graph::persistent_alive(g, IRRADIANCE_NAME) || !graph::persistent_alive(g, VISIBILITY_NAME);
         // every start but the first fills the cascades at a cut's rate
@@ -835,6 +841,15 @@ namespace tau::renderer::gi
         {
             g_stats.resets++;
             g_state.region_count = 0;
+        }
+        if (restart)
+        {
+            g_state.c = {};
+            g_state.c.rng ^= measure::get().noise_seed * 0x632BE5ABu;
+            g_state.frame = 0;
+            g_state.volume_cursor = 0;
+            g_state.boost = 0;
+            g_state.boost_cut = false;
         }
         sync_volumes(g, g_state, *scene, reset);
 

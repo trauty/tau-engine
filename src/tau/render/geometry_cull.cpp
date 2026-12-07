@@ -372,6 +372,15 @@ namespace tau::renderer::geometry_cull
         g_instances = g_clusters = g_occluded = g_args = {};
     }
 
+    void restart()
+    {
+        for (view_state_t& vs : g_views)
+        {
+            vs.hiz_valid = false;
+            vs.lods_valid = false;
+        }
+    }
+
     bool begin(graph::graph_t& g, const render_scene_t& scene, u32_t view_hash, VkExtent2D extent, bool cut,
                view_t& out)
     {

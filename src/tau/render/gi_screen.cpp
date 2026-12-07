@@ -272,10 +272,11 @@ namespace tau::renderer::gi_screen
             vkCmdDispatch(rc.cmd, (extent.width + 7) / 8, (extent.height + 7) / 8, 1);
         }
 
-        // within TAU_GI_YOUNG_FRAMES of the view's matrix changing (any move or turn)
-        bool young(const frame::render_view_t& view)
+        // within TAU_GI_YOUNG_FRAMES of the view's matrix changing (any move or turn) or its history starting over
+        bool young(const frame::render_view_t& view, bool restart)
         {
-            if (g_young.view_hash != view.name_hash || std::memcmp(&g_young.view, &view.view, sizeof(mat4)) != 0)
+            if (restart || g_young.view_hash != view.name_hash ||
+                std::memcmp(&g_young.view, &view.view, sizeof(mat4)) != 0)
             {
                 g_young = {view.name_hash, view.view, TAU_GI_YOUNG_FRAMES};
             }
@@ -411,7 +412,7 @@ namespace tau::renderer::gi_screen
             .n_max = gather_max,
             .n_dyn = gather_dyn,
             .view_hash = view.name_hash,
-            .young = young(view) ? 1u : 0u,
+            .young = young(view, !t.history.valid) ? 1u : 0u,
         };
         g_hist.noise_frame = noise_frame;
         graph::pass_h pass = graph::add_pass(g, "GiGather", &record_gather, gp);

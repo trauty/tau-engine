@@ -50,6 +50,8 @@ namespace tau::renderer::geometry_cull
     // history starts over
     bool begin(graph::graph_t& g, const render_scene_t& scene, u32_t view_hash, VkExtent2D extent, bool cut,
                view_t& out);
+    // every view's next frame tests nothing against an earlier Hi-Z and starts its LOD history over (measure::start)
+    void restart();
     // phase 0: instances against last frame's Hi-Z, then their clusters; phase 1: what phase 0 held back, against
     // this frame's
     void cull(graph::graph_t& g, const view_t& v, u32_t phase);
