@@ -293,7 +293,7 @@ namespace tau::gpu
     struct LightGridParams
     {
         LightRefs lights;
-        uint64_t counters; // TAU_LIGHT_GRID_STAT_WORDS uint
+        uint64_t counters; // TAU_WORLD_GRID_STAT_WORDS uint
         uint64_t _pad;
     };
 
@@ -328,6 +328,14 @@ namespace tau::gpu
         uint64_t grid;   // TAU_DECAL_GRID_* cells
         uint count;
         uint _pad;
+    };
+
+    // decal_grid.slang's parameters
+    struct DecalGridParams
+    {
+        DecalRefs decals;
+        uint64_t counters; // TAU_WORLD_GRID_STAT_WORDS uint
+        uint64_t _pad;
     };
 
     // ray_view.slang's parameters, by address in PushConstants.object_buffer
@@ -507,8 +515,7 @@ namespace tau::gpu
         uint radius;
         uint young_radius; // 0: none
         uint scale;
-        float z_near; // reverse depth: linear depth = z_near / depth
-        uint _pad;
+        uint _pad[2];
     };
 
     // gi_gather.slang's cs_gi_screen_view: the nearest gather texel at each pixel; storage ids
@@ -901,6 +908,13 @@ namespace tau::gpu
         uint material;
         uint _pad;
         ScreenAmbientRefs ambient; // cs_refl_probe_view: the refit's diffuse ambient
+    };
+
+    // refl_probe.slang's cs_probe_grid
+    struct ReflProbeGridParams
+    {
+        uint64_t counters; // TAU_WORLD_GRID_STAT_WORDS uint
+        uint64_t _pad;
     };
 
     // blas_input.slang's parameters: one part's level-0 meshlets expanded into a BLAS's u32 index input, in meshlet

@@ -39,7 +39,7 @@ void cs_vis_view(uint3 tid: SV_DispatchThreadID)
         default:
         {
             const float d = getTexture(p.depth).Load(int3(tid.xy, 0)).r;
-            const float t = d > 0.0f ? globals.projection[2][3] / d : 1e30f;
+            const float t = d > 0.0f ? view_depth(d) : 1e30f;
             c = 1.0f - saturate(log2(max(abs(t), 0.25f) / 0.25f) / log2(1e3f));
             break;
         }
@@ -161,7 +161,8 @@ void cs_gbuffer_view(uint3 tid: SV_DispatchThreadID)
 groupshared uint gs_touched;
 
 // the decals (TAU_DEBUG_VIEW_VIS_DECALS) over the dimmed G-buffer normal: blue the tiles the resolve runs with decal
-// code, green / yellow / orange / red one, two, three, four or more decals covering the pixel
+// code, green / yellow / orange / red one, two, three, four or more decals covering the pixel, magenta a cell touched
+// by more decals than it lists
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void cs_vis_decal_view(uint3 tid: SV_DispatchThreadID, uint gi: SV_GroupIndex)
@@ -199,6 +200,7 @@ void cs_vis_decal_view(uint3 tid: SV_DispatchThreadID, uint gi: SV_GroupIndex)
                                      float3(0.95f, 0.1f, 0.05f) };
             c = lerp(c, heat[min(covering, 4u) - 1u], 0.6f);
         }
+        if (decals_overflow(p.decals, pos, globals.camera_pos.xyz)) { c = lerp(c, float3(0.9f, 0.1f, 0.9f), 0.7f); }
     }
     color[tid.xy] = float4(srgb_to_linear(c), 1.0f);
 }
@@ -223,8 +225,9 @@ void cs_vis_light_grid_view(uint3 tid: SV_DispatchThreadID)
         const float3 pos = globals.camera_pos.xyz + w.xyz / w.w;
         const float3 n = oct_decode(getStorageImage(p.normal)[tid.xy].xy) * 0.5f + 0.5f;
         c = dot(n, float3(0.3f, 0.5f, 0.2f)) * 0.35f;
-        const uint listed = light_grid_listed(p.lights, pos);
-        if (listed >= TAU_LIGHT_GRID_MAX_PER_CELL) { c = lerp(c, float3(0.9f, 0.1f, 0.9f), 0.7f); }
+        bool overflow;
+        const uint listed = light_grid_listed(p.lights, pos, overflow);
+        if (overflow) { c = lerp(c, float3(0.9f, 0.1f, 0.9f), 0.7f); }
         else if (listed > 0u)
         {
             const float t = saturate(float(listed - 1u) / float(TAU_LIGHT_GRID_MAX_PER_CELL / 2u));

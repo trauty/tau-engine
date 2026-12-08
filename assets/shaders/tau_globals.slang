@@ -47,6 +47,9 @@ public float2 history_uv(float4 prev_clip)
 // blur a history a little every frame (and bias it at edges)
 public float2 history_pixel(float2 uv, float2 motion) { return (uv + motion) * float2(globals.render_size) - 0.5f; }
 
+// the view depth (metres along the view axis) at reverse depth d > 0: the projection is infinite, d = near / depth
+public float view_depth(float d) { return globals.projection[2][3] / d; }
+
 // sampler_type_e
 public static const uint SAMPLER_LINEAR_REPEAT = TAU_SAMPLER_LINEAR_REPEAT;
 public static const uint SAMPLER_LINEAR_CLAMP = TAU_SAMPLER_LINEAR_CLAMP;

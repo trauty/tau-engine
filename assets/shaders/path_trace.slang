@@ -129,9 +129,10 @@ float3 vertex_light<let MEDIA : int>(PathTraceParams p, FogData* fog, Vertex x, 
     Light* lights = (Light*)r.lights;
     LightShape* shapes = (LightShape*)r.shapes;
     uint* grid = (uint*)r.grid;
-    const bool brute = (r.flags & TAU_LIGHT_REFS_BRUTE_FORCE) != 0u;
     const bool locals = r.count != 0u && (!medium || (p.flags & TAU_PT_FOG_LOCAL) != 0u);
-    const uint cell = brute || !locals ? ~0u : light_grid_cell(r, x.pos);
+    const uint cell = (r.flags & TAU_LIGHT_REFS_BRUTE_FORCE) != 0u || !locals ? ~0u : light_grid_cell(r, x.pos);
+    // every slot: brute force, or a cell that lists only its most important
+    const bool brute = (r.flags & TAU_LIGHT_REFS_BRUTE_FORCE) != 0u || world_grid_overflow(grid, cell);
     const uint listed = !locals ? 0u : brute ? r.count : world_grid_count(grid, cell);
     // the point / spot lights first, the area lights listed last
     const uint count = brute ? listed : listed - min(world_grid_extra(grid, cell), listed);

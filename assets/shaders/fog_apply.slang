@@ -18,12 +18,7 @@ void cs_fog_apply(uint3 tid: SV_DispatchThreadID)
     const float4 c = getStorageImage(p.in_color)[tid.xy];
     const float depth = getTexture(p.depth).Load(int3(tid.xy, 0)).r;
     const float2 uv = (float2(tid.xy) + 0.5f) * globals.inv_render_size;
-    float d = 0.0f;
-    if (depth > 0.0f)
-    {
-        const float4 w4 = mul(globals.inv_view_proj_rel, float4(uv * 2.0f - 1.0f, depth, 1.0f));
-        d = mul(globals.view_proj, float4(globals.camera_pos.xyz + w4.xyz / w4.w, 1.0f)).w;
-    }
+    const float d = depth > 0.0f ? view_depth(depth) : 0.0f;
     float4 fog;
     if (f != nullptr && (f.flags & TAU_FOG_DENSE_MARCH) != 0u)
     {

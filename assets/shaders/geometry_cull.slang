@@ -108,18 +108,28 @@ void ordered_bases(CullParams* p, uint region, uint groups, uint ticket, uint n,
         uint old;
         InterlockedExchange(status[ticket * n + lane], (ticket == 0u ? ORD_INC : ORD_AGG) | count, old);
         uint prefix = 0u;
+        uint waits = 0u;
         uint j = ticket;
         while (j > 0u)
         {
             uint st;
             InterlockedOr(status[(j - 1u) * n + lane], 0u, st);
             // not counted yet: the group runs, wait
-            if (st == 0u) { continue; }
+            if (st == 0u)
+            {
+                waits++;
+                continue;
+            }
             prefix += st & ORD_VALUE;
             if ((st & ORD_INC) != 0u) { break; }
             j--;
         }
         if (ticket != 0u) { InterlockedExchange(status[ticket * n + lane], ORD_INC | (prefix + count), old); }
+        if (waits > 0u)
+        {
+            InterlockedAdd(counters(p)[TAU_CC_STAT_WAITS], waits);
+            InterlockedMax(counters(p)[TAU_CC_STAT_WAIT_MAX], waits);
+        }
         gs_base[lane] = prefix;
     }
     GroupMemoryBarrierWithGroupSync();

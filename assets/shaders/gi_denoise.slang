@@ -46,7 +46,7 @@ void cs_gi_denoise(uint3 gid: SV_GroupID, uint3 gtid: SV_GroupThreadID)
             const uint2 px = min(uint2(gp) * p.scale + pick, globals.render_size - 1u);
             const float2 uv = (float2(px) + 0.5f) * globals.inv_render_size;
             const float4 w4 = mul(globals.inv_view_proj_rel, float4(uv * 2.0f - 1.0f, d, 1.0f));
-            pos = float4(w4.xyz / w4.w, p.z_near / d);
+            pos = float4(w4.xyz / w4.w, view_depth(d));
         }
         gs_pos[i] = pos;
         gs_normal[i] = half3(guide_normal(guide));

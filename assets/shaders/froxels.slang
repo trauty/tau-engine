@@ -16,6 +16,7 @@ import tau_fog;
 import tau_globals;
 import tau_irradiance;
 import tau_lighting;
+import tau_noise;
 import tau_probes;
 import tau_sampling;
 import tau_sh;
@@ -207,12 +208,10 @@ void froxel_light<let NEAR : bool, let MEDIUM : int, let DENSE : bool>(uint3 tid
     FogData* f = fog_data();
     if (any(tid >= f.dims)) { return; }
     const float3 dim = float3(f.dims);
-    // a fresh jitter every frame (R2 over the frame, offset per froxel), resolved by the history below
-    const float frame = float(globals.noise_frame + globals.noise_offset);
-    const float3 j = frac(float3(pcg_hash(tid.x + pcg_hash(tid.y + pcg_hash(tid.z))) & 0xFFFFu,
-                                 pcg_hash(tid.y * 7u + tid.z) & 0xFFFFu, pcg_hash(tid.z * 13u + tid.x) & 0xFFFFu) /
-                              65536.0f +
-                          float3(0.7548777f, 0.5698403f, 0.6180340f) * frame);
+    // a fresh jitter every frame (R3 over the frame, offset per froxel), resolved by the history below
+    const float3 j = frame_r3(uint3(pcg_hash(tid.x + pcg_hash(tid.y + pcg_hash(tid.z))), pcg_hash(tid.y * 7u + tid.z),
+                                    pcg_hash(tid.z * 13u + tid.x)),
+                              NOISE_FROXELS);
     const float2 uv = (float2(tid.xy) + j.xy) / dim.xy;
     const float3 pos = froxel_world(uv, froxel_depth(f, float(tid.z) + j.z));
     const float3 seg_a = froxel_world(uv, froxel_depth(f, float(tid.z)));

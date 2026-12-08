@@ -505,7 +505,8 @@ namespace tau
         for (vec4& c : proj.cols) { c.y = -c.y; }
     }
 
-    // left, right, bottom, top, near, far; xyz unit normals pointing inside, w the distance
+    // a zero-to-one projection's planes: left, right, bottom, top, z >= 0, z <= w (reverse z: far, near; forward:
+    // near, far); xyz unit normals pointing inside, w the distance; an infinite projection's far plane is all zero
     inline void frustum_planes(const mat4& view_proj, vec4 out[6])
     {
         const mat4 t = transpose(view_proj);
@@ -513,7 +514,7 @@ namespace tau
         out[1] = t[3] - t[0];
         out[2] = t[3] + t[1];
         out[3] = t[3] - t[1];
-        out[4] = t[3] + t[2];
+        out[4] = t[2];
         out[5] = t[3] - t[2];
         for (int i = 0; i < 6; i++)
         {

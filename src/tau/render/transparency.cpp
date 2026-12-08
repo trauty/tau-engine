@@ -152,11 +152,6 @@ namespace tau::renderer::transparency
         {
             vec4 planes[6];
             frustum_planes(view.view_proj, planes);
-            for (vec4& p : planes)
-            {
-                const f32 inv = 1.0f / std::max(std::sqrt(p.x * p.x + p.y * p.y + p.z * p.z), 1e-20f);
-                p = {p.x * inv, p.y * inv, p.z * inv, p.w * inv};
-            }
             for (const u32_t slot : scene.transparent)
             {
                 gpu::Instance inst;

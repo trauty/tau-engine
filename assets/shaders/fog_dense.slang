@@ -27,8 +27,6 @@ import tau_world_grid;
 
 #include "tau/rhi/shader_shared.h"
 
-static const uint NOISE_FOG_DENSE = 10;
-
 FogDenseBakeParams bake_params() { return getBufferAs<FogDenseBakeParams>(pc.object_buffer)[0]; }
 
 float3 to_world(FogDenseBakeParams p, float3 q)
@@ -296,13 +294,7 @@ void cs_dense_march(uint3 tid: SV_DispatchThreadID, uint3 gtid: SV_GroupThreadID
             }
         }
     }
-    float guide = 0.0f;
-    if (dev > 0.0f)
-    {
-        const float2 duv = (float2(dpx) + 0.5f) * globals.inv_render_size;
-        const float4 w4 = mul(globals.inv_view_proj_rel, float4(duv * 2.0f - 1.0f, dev, 1.0f));
-        guide = mul(globals.view_proj, float4(globals.camera_pos.xyz + w4.xyz / w4.w, 1.0f)).w;
-    }
+    const float guide = dev > 0.0f ? view_depth(dev) : 0.0f;
 
     // the ray through the block's centre: t = view depth x scale
     const float2 uv = min(float2(base) + 0.5f * float(p.scale), float2(globals.render_size) - 0.5f) *

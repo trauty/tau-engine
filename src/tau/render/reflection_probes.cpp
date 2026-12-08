@@ -10,6 +10,7 @@
 #include "tau/render/scene.h"
 #include "tau/render/settings.h"
 #include "tau/render/sky.h"
+#include "tau/render/world_grid.h"
 #include "tau/rhi/frame_upload.h"
 #include "tau/rhi/pipelines.h"
 #include "tau/rhi/shader_shared.h"
@@ -401,11 +402,20 @@ namespace tau::renderer::reflection_probes
             }
         }
 
+        struct grid_pass_t
+        {
+            graph::buffer_h counters;
+            u32_t view_hash = 0;
+        };
+
         void record_grid(const graph::record_ctx_t& rc, const void* data)
         {
-            const pass_t& d = *static_cast<const pass_t*>(data);
+            const grid_pass_t& d = *static_cast<const grid_pass_t*>(data);
+            const gpu::ReflProbeGridParams p = {.counters = graph::address(*rc.graph, d.counters)};
+            if (!pipelines::bind(rc.cmd, g_grid, frame::view_globals_offset(d.view_hash))) { return; }
+            pipelines::push(rc.cmd, {upload_frame_data(&p, sizeof(p)), 0, 0, 0});
             constexpr u32_t blocks = TAU_WORLD_GRID_DIM / TAU_WORLD_GRID_GROUP;
-            dispatch(rc, g_grid, {}, d.view_hash, blocks, blocks, blocks * TAU_WORLD_GRID_CASCADES);
+            vkCmdDispatch(rc.cmd, blocks, blocks, blocks * TAU_WORLD_GRID_CASCADES);
         }
 
         void record_view(const graph::record_ctx_t& rc, const void* data)
@@ -461,6 +471,7 @@ namespace tau::renderer::reflection_probes
         g_stats.ready = 0;
         g_stats.faces = 0;
         g_stats.finished = 0;
+        world_grid::skip_stats(world_grid::grid_e::REFL_PROBES);
         const reflection_probe_settings_t& s = settings::get().probes;
         if (!s.enabled || !scene)
         {
@@ -677,12 +688,13 @@ namespace tau::renderer::reflection_probes
             .refit_max = s.refit_max,
             .rough_max = s.rough_max,
             .ready = std::move(ready),
-            .grid = graph::create_buffer(g, "ReflProbeGrid",
-                                         {u64_t(TAU_WORLD_GRID_CASCADES) * TAU_WORLD_GRID_DIM * TAU_WORLD_GRID_DIM *
-                                          TAU_WORLD_GRID_DIM * TAU_REFL_PROBE_GRID_CELL_WORDS * 4}),
+            .grid = graph::create_buffer(g, "ReflProbeGrid", {world_grid::bytes(TAU_REFL_PROBE_GRID_CELL_WORDS)}),
         };
-        const graph::pass_h pass = graph::add_pass(g, "ReflProbeGrid", &record_grid, pass_t{.view_hash = view_hash});
+        const graph::buffer_h counters = world_grid::begin_stats(g, world_grid::grid_e::REFL_PROBES);
+        const graph::pass_h pass = graph::add_pass(g, "ReflProbeGrid", &record_grid, grid_pass_t{counters, view_hash});
         graph::use(g, pass, g_frame.grid, access_e::STORAGE_WRITE);
+        graph::use(g, pass, counters, access_e::STORAGE_READ_WRITE);
+        world_grid::end_stats(g, world_grid::grid_e::REFL_PROBES, counters);
         t.refl_probes = {.grid = g_frame.grid, .count = static_cast<u32_t>(g_frame.ready.size())};
     }
 

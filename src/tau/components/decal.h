@@ -27,7 +27,7 @@ namespace tau
         // fades towards the box's ends over 1 / end_fade of its half depth
         f32 end_fade = 4.0f;
         decal_receive_e receive = decal_receive_e::STATIC;
-        // higher on top, ties in scene order
+        // higher on top, ties in a fixed order (by guid: kept across edits and reloads)
         i32_t layer = 0;
         // an emissive decal (not attached to a mesh renderer) is also a rect area light on its box's +Z face
         bool emits_light = true;

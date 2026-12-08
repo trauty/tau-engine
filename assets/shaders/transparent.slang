@@ -251,7 +251,7 @@ TransparentOut transparent_main<G : ITransparentShade, let FULL : int>(Transpare
     // the blend dims by trans, is put back (the per-pixel lights' share before d too)
     if (params().fog != 0u)
     {
-        const float d = mul(globals.view_proj, float4(vs.s.position, 1.0f)).w;
+        const float d = view_depth(vtx.position.z);
         const float2 uv = vtx.position.xy * globals.inv_render_size;
         float4 fog = fog_at(fog_data(), uv, d);
         // the march's share in front of d (the dense volumes)

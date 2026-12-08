@@ -159,8 +159,10 @@
 #define TAU_CC_STAT_CLUSTERS 18u  // [phase]
 #define TAU_CC_STAT_TRIANGLES 20u // [phase]
 #define TAU_CC_STAT_OVERFLOW 22u  // a list was full: something was not drawn
-#define TAU_CC_STAT_WORDS 7u
-#define TAU_CC_VISIBLE 24u // [phase][bucket]
+// TAU_CULL_ORDERED's look-back: polls that found the group before not yet counted, the most in one look-back
+#define TAU_CC_STAT_WAITS 23u
+#define TAU_CC_STAT_WAIT_MAX 24u
+#define TAU_CC_VISIBLE 25u // [phase][bucket]
 #define TAU_CC_DRAWS 128u  // [phase][bucket] x, y, z
 // TAU_CULL_ORDERED: the dispatches' workgroup tickets [TAU_CC_SITE_*], phase 1's waiting clusters per bucket (added
 // to phase 1's visible count by the last args step)
@@ -182,25 +184,27 @@
 #define TAU_VIS_LISTS 34u         // 2 x (TAU_MATERIAL_CLASS_MAX classes + the classless list)
 
 // world grids (tau_world_grid.slang): camera-centred cascades of DIM^3 cells, cascade c's cells BASE_CELL x 2^c metres;
-// a cell is CELL_WORDS u32 words of u16s: the header (count | extra << 8), then up to MAX_PER_CELL ids ascending, the
-// first id in the header's high half
+// a cell is CELL_WORDS u32 words of u16s: the header (count | OVERFLOW | extra << 8), then up to MAX_PER_CELL ids (at
+// most 127), the first id in the header's high half
 #define TAU_WORLD_GRID_CASCADES 8u
 #define TAU_WORLD_GRID_DIM 16u
-#define TAU_WORLD_GRID_GROUP 4u    // cells per group axis in a build
-#define TAU_WORLD_GRID_CHUNK 4096u // items per groupshared bit pass of a build
+#define TAU_WORLD_GRID_GROUP 4u       // cells per group axis in a build
+#define TAU_WORLD_GRID_CHUNK 4096u    // the decal grid's items per groupshared bit pass
+#define TAU_WORLD_GRID_OVERFLOW 0x80u // header: more entries touch the cell than it lists
+// a build's stat words: cells touched by more than they list, the most entries touching one cell
+#define TAU_WORLD_GRID_STAT_OVERFLOW 0u
+#define TAU_WORLD_GRID_STAT_MAX 1u
+#define TAU_WORLD_GRID_STAT_WORDS 2u
 // decals (tau_decals.slang)
 #define TAU_DECAL_GRID_BASE_CELL 1.0f
 #define TAU_DECAL_GRID_CELL_WORDS 16u
 #define TAU_DECAL_GRID_MAX_PER_CELL 31u
-// point / spot lights (light_grid.slang); area lights (part 6.3) listed last, their count the header's extra
+// local lights (light_grid.slang): an overflowing cell lists its most important; area lights listed last, their count
+// the header's extra
 #define TAU_LIGHT_GRID_BASE_CELL 2.0f
 #define TAU_LIGHT_GRID_CELL_WORDS 32u
 #define TAU_LIGHT_GRID_MAX_PER_CELL 63u
 #define TAU_LIGHT_GRID_MAX_SLOTS 65535u // u16 ids
-// LightGridParams.counters: cells that had more lights than they list, the most lights in a cell before the cut
-#define TAU_LIGHT_GRID_STAT_OVERFLOW 0u
-#define TAU_LIGHT_GRID_STAT_MAX 1u
-#define TAU_LIGHT_GRID_STAT_WORDS 4u
 // LightRefs.flags
 #define TAU_LIGHT_REFS_BRUTE_FORCE 1u // every slot, no grid (checks the grid)
 #define TAU_LIGHT_REFS_AREA 2u        // some slot holds an area light: the grid lists them (after the others)
@@ -420,7 +424,7 @@
 
 // reflection probes (reflection_probes.h): a cube per probe, level 0 the capture, level m GGX-prefiltered at roughness
 // m / (MIPS - 1) from the staging capture's STAGE_MIPS chain with SAMPLES samples; the staging level SH_MIP projected
-// into the refit's SH. Binned on the light grid's cells (base 2 m), at most GRID_MAX_PER_CELL per cell, smallest box
+// into the refit's SH. Binned on a world grid (GRID_BASE_CELL), at most GRID_MAX_PER_CELL per cell, smallest box
 // first; the term fades out over ROUGH_FADE below the roughness cut
 #define TAU_REFL_PROBE_SIZE 128u
 #define TAU_REFL_PROBE_MIPS 6u
@@ -430,6 +434,7 @@
 #define TAU_REFL_PROBE_RAY_MAX 1000.0f
 #define TAU_REFL_PROBE_ROUGH_FADE 0.2f
 #define TAU_REFL_PROBE_GROUP 8u
+#define TAU_REFL_PROBE_GRID_BASE_CELL 2.0f
 #define TAU_REFL_PROBE_GRID_CELL_WORDS 5u
 #define TAU_REFL_PROBE_GRID_MAX_PER_CELL 8u
 // ReflProbeData.flags, 0: no probes

@@ -23,7 +23,6 @@ static const float DEPTH_TOL = 0.02f;
 // from its fourth on
 static const float SHARP_NEW = 0.75f;
 static const float SHARP = 2.29f;
-static const uint NOISE_TAA = 11;
 
 groupshared float3 gs_color[TILE * TILE];
 groupshared float gs_depth[TILE * TILE];

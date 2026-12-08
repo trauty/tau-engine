@@ -659,9 +659,8 @@ float3 near_point(float2 uv, out float w)
 {
     // reverse Z: 1 = the near plane
     const float4 p = mul(globals.inv_view_proj_rel, float4(uv * 2.0f - 1.0f, 1.0f, 1.0f));
-    const float3 rel = p.xyz / p.w;
-    w = mul(globals.view_proj, float4(globals.camera_pos.xyz + rel, 1.0f)).w;
-    return rel;
+    w = view_depth(1.0f);
+    return p.xyz / p.w;
 }
 
 // the world point at screen uv and view depth d

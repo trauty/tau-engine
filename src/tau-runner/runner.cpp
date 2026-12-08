@@ -27,6 +27,7 @@
 #include "tau/render/scene.h"
 #include "tau/render/transparency.h"
 #include "tau/render/volumetrics.h"
+#include "tau/render/world_grid.h"
 #include "tau/rhi/context.h"
 #include "tau/rhi/device.h"
 #include "tau/rhi/frame_upload.h"
@@ -566,16 +567,26 @@ namespace tau::runner
                             cull.instances[0], cull.instances[1], cull.clusters[0], cull.clusters[1], cull.triangles[0],
                             cull.triangles[1], cull.occluded_instances, cull.occluded_clusters, cull.capacity,
                             cull.overflow > 0 ? ", OVERFLOW" : "");
+                std::printf("culling look-back: %u waiting polls, at most %u in one (last frame); at most %u in one "
+                            "since start\n",
+                            cull.waits, cull.wait_max, cull.wait_max_run);
             }
             else
             {
                 std::printf("culling: no stats\n");
             }
-            const renderer::light_grid::stats_t lights = renderer::light_grid::stats();
-            if (lights.valid)
+            for (u32_t i = 0; i < static_cast<u32_t>(renderer::world_grid::grid_e::COUNT); i++)
             {
-                std::printf("light grid: %u slots, most in a cell %u, %u cells over %u\n", lights.slots,
-                            lights.most_in_cell, lights.overflow_cells, TAU_LIGHT_GRID_MAX_PER_CELL);
+                const auto grid = static_cast<renderer::world_grid::grid_e>(i);
+                const renderer::world_grid::stats_t gs = renderer::world_grid::stats(grid);
+                if (!gs.valid) { continue; }
+                std::printf("%s: most in a cell %u, %u cells over %u", renderer::world_grid::name(grid),
+                            gs.most_in_cell, gs.overflow_cells, renderer::world_grid::cap(grid));
+                if (grid == renderer::world_grid::grid_e::LIGHTS)
+                {
+                    std::printf(", %u slots", renderer::light_grid::slots());
+                }
+                std::printf("\n");
             }
             const renderer::light_shadows::stats_t ls = renderer::light_shadows::stats();
             if (ls.valid)

@@ -167,9 +167,13 @@ public float3 eval_dir_light(float3 pos, float3 ng, float3 n, float3 v, float3 a
 public uint light_grid_cell(LightRefs r, float3 pos)
 { return world_grid_cell(pos, r.center, TAU_LIGHT_GRID_BASE_CELL, TAU_LIGHT_GRID_CELL_WORDS); }
 
-// the lights the grid lists at pos (debug view)
-public uint light_grid_listed(LightRefs r, float3 pos)
-{ return r.count == 0u ? 0u : world_grid_count((uint*)r.grid, light_grid_cell(r, pos)); }
+// the lights the grid lists at pos, overflow: more touch its cell (debug view)
+public uint light_grid_listed(LightRefs r, float3 pos, out bool overflow)
+{
+    const uint cell = r.count == 0u ? ~0u : light_grid_cell(r, pos);
+    overflow = world_grid_overflow((uint*)r.grid, cell);
+    return world_grid_count((uint*)r.grid, cell);
+}
 
 // unshadowed radiance arriving from one point/spot light, l and dist returned for the shadow ray
 public float3 local_light_incident(Light light, float3 pos, out float3 l, out float dist)
@@ -500,7 +504,7 @@ public float3 eval_local_lights_lambert<let AREA : int, let COARSE : int>(LightR
         // pass 1: every light's unshadowed contribution summed, the brightest K testable ones kept (insertion into a
         // short sorted list); pass 2 re-evaluates those K with their test: N + K evaluations
         const uint k_max = min(shadow_max, TAU_GI_SHADOW_TOPK);
-        uint top[TAU_GI_SHADOW_TOPK];
+        uint top[TAU_GI_SHADOW_TOPK] = {};
         uint n_top = 0u;
         float3 total = 0.0f, unshadowed = 0.0f;
         for (uint k = 0; k < count; ++k)
@@ -558,58 +562,6 @@ public float3 eval_local_lights_lambert<let AREA : int, let COARSE : int>(LightR
                                            0.0f, no_drawn_lod(), ratio);
     }
     return result;
-}
-
-// the path tracer's local lights: every light the grid lists at pos traced to a point on it (a point / spot light's
-// sphere through the cone it subtends, an area light's quad uniformly), NO_SHADOW ones too, every opaque surface
-// blocking; xi turned per light
-public float3 trace_local_lights(LightRefs r, float3 pos, float3 ng, float3 n, float3 v, float3 albedo, float roughness,
-                                 float metallic, float2 xi)
-{
-    if (r.count == 0u) { return 0.0f; }
-    Light* lights = (Light*)r.lights;
-    LightShape* shapes = (LightShape*)r.shapes;
-    uint* grid = (uint*)r.grid;
-    const bool brute = (r.flags & TAU_LIGHT_REFS_BRUTE_FORCE) != 0u;
-    const uint cell = brute ? ~0u : light_grid_cell(r, pos);
-    const uint listed = brute ? r.count : world_grid_count(grid, cell);
-    const uint count = brute ? listed : listed - min(world_grid_extra(grid, cell), listed);
-    const float3 origin = offset_ray_origin(pos, ng);
-
-    float3 sum = 0.0f;
-    for (uint k = 0; k < count; ++k)
-    {
-        const uint id = brute ? k : world_grid_id(grid, cell, k);
-        Light light = lights[id];
-        if (brute && light_is_area(light)) { continue; }
-        light.radius = min(light.radius, 0.9f * ((float*)r.clearance)[id]);
-        float3 l;
-        float dist;
-        const float3 c = point_light_shade(light, pos, ng, n, v, albedo, roughness, metallic, l, dist);
-        if (all(c <= 0.0f)) { continue; }
-        if (light.radius > 0.0f)
-        {
-            sample_sphere_light(origin, light.position, light.radius,
-                                frac(xi + float2(float(k) * 0.618034f, float(k) * 0.754878f)), l, dist);
-        }
-        if (trace_visible(origin, l, max(dist - 0.01f, 0.0f), TAU_RAY_MASK_OPAQUE)) { sum += c; }
-    }
-    if ((r.flags & TAU_LIGHT_REFS_AREA) == 0u) { return sum; }
-
-    for (uint k = brute ? 0u : count; k < listed; ++k)
-    {
-        const uint id = brute ? k : world_grid_id(grid, cell, k);
-        const Light light = lights[id];
-        if (brute && !light_is_area(light)) { continue; }
-        float3 dir;
-        float dl;
-        const float3 w = area_light_sample(light, shapes[id], pos,
-                                           frac(xi + float2(float(k) * 0.618034f, float(k) * 0.754878f)), dir, dl);
-        if (all(w <= 0.0f) || dot(ng, dir) <= 0.0f) { continue; }
-        const float3 c = eval_any_brdf_cos(n, v, dir, albedo, roughness, metallic) * w;
-        if (any(c > 0.0f) && trace_visible(origin, dir, max(dl - 0.01f, 0.0f), TAU_RAY_MASK_OPAQUE)) { sum += c; }
-    }
-    return sum;
 }
 
 static const float3 LUMA = float3(0.2126, 0.7152, 0.0722);

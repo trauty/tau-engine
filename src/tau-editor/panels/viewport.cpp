@@ -25,6 +25,7 @@
 #include "tau/render/light_shadows.h"
 #include "tau/render/path_trace.h"
 #include "tau/render/post/exposure.h"
+#include "tau/render/world_grid.h"
 #include "tau/rhi/context.h"
 #include "tau/rhi/shader_shared.h"
 #include "tau/systems/guid.h"
@@ -160,12 +161,23 @@ namespace tau::editor::panels
                               s.triangles[0] / 1e6, s.triangles[1] / 1e6, s.occluded_instances, s.occluded_clusters,
                               s.overflow > 0 ? "  OVERFLOW" : "");
             }
-            const renderer::light_grid::stats_t l = renderer::light_grid::stats();
+            const renderer::world_grid::stats_t l = renderer::world_grid::stats(renderer::world_grid::grid_e::LIGHTS);
             if (l.valid)
             {
                 const std::size_t used = std::strlen(text);
-                std::snprintf(text + used, sizeof(text) - used, "\nlight slots %u  most in a cell %u%s", l.slots,
-                              l.most_in_cell, l.overflow_cells > 0 ? "  CELL OVERFLOW" : "");
+                std::snprintf(text + used, sizeof(text) - used, "\nlight slots %u  most in a cell %u%s",
+                              renderer::light_grid::slots(), l.most_in_cell,
+                              l.overflow_cells > 0 ? "  CELL OVERFLOW" : "");
+            }
+            for (const renderer::world_grid::grid_e grid :
+                 {renderer::world_grid::grid_e::DECALS, renderer::world_grid::grid_e::REFL_PROBES})
+            {
+                const renderer::world_grid::stats_t gs = renderer::world_grid::stats(grid);
+                if (!gs.valid || gs.overflow_cells == 0) { continue; }
+                const std::size_t used = std::strlen(text);
+                std::snprintf(text + used, sizeof(text) - used, "\n%s: %u cells over %u (most %u)",
+                              renderer::world_grid::name(grid), gs.overflow_cells, renderer::world_grid::cap(grid),
+                              gs.most_in_cell);
             }
             const renderer::light_shadows::stats_t ls = renderer::light_shadows::stats();
             if (ls.valid)

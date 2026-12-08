@@ -1038,7 +1038,18 @@ namespace tau::renderer::scene
                     s.fog_volumes.push_back(out);
                     continue;
                 }
-                if (s.dense_volumes.size() >= TAU_FOG_DENSE_MAX) { continue; }
+                if (s.dense_volumes.size() >= TAU_FOG_DENSE_MAX)
+                {
+                    static bool reported = false;
+                    if (!std::exchange(reported, true))
+                    {
+                        TAU_LOG_WARN("RENDERER",
+                                     "More than {} dense fog volumes: the rest are not drawn (the lights' "
+                                     "masks hold 32)",
+                                     TAU_FOG_DENSE_MAX);
+                    }
+                    continue;
+                }
                 render_scene_t::dense_volume_t& d = s.dense_volumes.emplace_back();
                 const u64_t guid = guid_system::of(reg, e);
                 d.key = guid != 0 ? guid : (u64_t(static_cast<u32_t>(e)) | (1ull << 63));

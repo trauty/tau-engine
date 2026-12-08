@@ -17,8 +17,6 @@ import tau_sampling;
 
 #include "tau/rhi/shader_shared.h"
 
-static const uint NOISE_FOG_LIGHTS = 9;
-
 groupshared float3 g_cur[TAU_FOG_LIGHTS_GROUP * TAU_FOG_LIGHTS_GROUP];
 
 FogLightsParams params() { return getBufferAs<FogLightsParams>(pc.object_buffer)[0]; }
@@ -171,13 +169,7 @@ void fog_lights<let DENSE : bool>(uint3 tid, uint3 gtid)
             }
         }
     }
-    float guide = 0.0f;
-    if (dev > 0.0f)
-    {
-        const float2 duv = (float2(dpx) + 0.5f) * globals.inv_render_size;
-        const float4 w4 = mul(globals.inv_view_proj_rel, float4(duv * 2.0f - 1.0f, dev, 1.0f));
-        guide = mul(globals.view_proj, float4(globals.camera_pos.xyz + w4.xyz / w4.w, 1.0f)).w;
-    }
+    const float guide = dev > 0.0f ? view_depth(dev) : 0.0f;
 
     // the ray through the block's centre, camera relative: t = view depth x scale
     const float2 uv = min(float2(base) + 0.5f * float(p.scale), float2(globals.render_size) - 0.5f) *

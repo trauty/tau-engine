@@ -1,5 +1,5 @@
 // camera centred cascaded world grids (shader_shared.h "world grids"): the cascades, a cell's lookup and its u16 list;
-// the decal grid and the light grid differ only in cell size and words per cell
+// the light, decal and reflection probe grids differ in cell size, words per cell, cap and what a full cell keeps
 module tau_world_grid;
 
 #include "tau/rhi/shader_shared.h"
@@ -30,9 +30,11 @@ public uint world_grid_cell(float3 pos, float3 center, float base_cell, uint cel
     return ~0u;
 }
 
-// the header word: count (bits 0-7), extra (8-15), the first id (16-31)
-public uint world_grid_count(uint* grid, uint cell) { return cell == ~0u ? 0u : grid[cell] & 0xFFu; }
+// the header word: count (bits 0-6), TAU_WORLD_GRID_OVERFLOW (7), extra (8-15), the first id (16-31)
+public uint world_grid_count(uint* grid, uint cell) { return cell == ~0u ? 0u : grid[cell] & 0x7Fu; }
 public uint world_grid_extra(uint* grid, uint cell) { return cell == ~0u ? 0u : (grid[cell] >> 8u) & 0xFFu; }
+public bool world_grid_overflow(uint* grid, uint cell)
+{ return cell != ~0u && (grid[cell] & TAU_WORLD_GRID_OVERFLOW) != 0u; }
 
 public uint world_grid_id(uint* grid, uint cell, uint k)
 {
@@ -69,37 +71,57 @@ public WorldGridCell world_grid_build_cell(uint3 gid, uint3 ltid, float3 center,
     return w;
 }
 
-// a cell's list as its build thread writes it, ids pushed ascending
+// a cell's list as its build thread writes it: every push counted, the first `cap` written in push order
 public struct WorldGridList
 {
     public uint n;
+    uint cap;
     uint first_id;
     uint pending;
 
-    public __init()
+    public __init(uint list_cap)
     {
         n = 0u;
+        cap = list_cap;
         first_id = 0u;
         pending = 0u;
     }
 
+    public uint listed() { return min(n, cap); }
+
     [mutating]
     public void push(uint* grid, uint base, uint id)
     {
-        // u16 slot 0 is the count
+        // u16 slot 0 is the header's count
         const uint slot = n + 1u;
+        n++;
+        if (slot > cap) { return; }
         if (slot == 1u) { first_id = id; }
         else if ((slot & 1u) == 0u) { pending = id; }
         else
         {
             grid[base + (slot >> 1u)] = pending | (id << 16u);
         }
-        n++;
     }
 
-    public void finish(uint* grid, uint base, uint extra)
+    // overflow: more entries touch the cell than the list holds
+    public void finish(uint* grid, uint base, uint extra, bool overflow)
     {
-        if (n >= 2u && (n & 1u) == 0u) { grid[base + (n >> 1u)] = pending; }
-        grid[base] = n | (extra << 8u) | (first_id << 16u);
+        const uint count = listed();
+        if (count >= 2u && (count & 1u) == 0u) { grid[base + (count >> 1u)] = pending; }
+        grid[base] = count | (overflow ? TAU_WORLD_GRID_OVERFLOW : 0u) | (extra << 8u) | (first_id << 16u);
     }
 };
+
+// a build thread's cell into the build's stat words (TAU_WORLD_GRID_STAT_*): touching, listed or not; every lane of
+// the wave calls it
+public void world_grid_stat(uint* counters, uint touching, uint cap)
+{
+    const uint overflowing = WaveActiveCountBits(touching > cap);
+    const uint most = WaveActiveMax(touching);
+    if (WaveIsFirstLane())
+    {
+        if (overflowing > 0u) { InterlockedAdd(counters[TAU_WORLD_GRID_STAT_OVERFLOW], overflowing); }
+        if (most > 0u) { InterlockedMax(counters[TAU_WORLD_GRID_STAT_MAX], most); }
+    }
+}

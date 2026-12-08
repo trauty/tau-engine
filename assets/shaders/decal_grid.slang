@@ -1,6 +1,7 @@
 // the decal grid (tau_decals.slang): a group per 4^3 block of cells. Coarse: each decal's world box against the
-// group's box into a groupshared bit array, TAU_WORLD_GRID_CHUNK decals at a time (in order, so the lists come out
-// ascending). Fine: each thread walks the set bits and keeps the decals whose oriented box touches its cell.
+// group's box into a groupshared bit array, TAU_WORLD_GRID_CHUNK decals at a time. Fine: each thread walks the set
+// bits from the top of the stack down (the last chunk, the highest id first) and lists the decals whose oriented box
+// touches its cell: a full cell keeps the top TAU_DECAL_GRID_MAX_PER_CELL, the reader blends them back to front
 import tau_decals;
 import tau_world_grid;
 
@@ -12,7 +13,7 @@ static const uint GROUP = TAU_WORLD_GRID_GROUP;
 static const uint GROUP_THREADS = GROUP * GROUP * GROUP;
 groupshared uint gs_bits[BIT_WORDS];
 
-DecalRefs refs() { return *(DecalRefs*)pc.object_buffer; }
+DecalGridParams params() { return *(DecalGridParams*)pc.object_buffer; }
 
 // the cell [lo, hi] against the decal's box ([0,1]^3 in decal space): the cell's centre and half extent carried into
 // decal space (the box of the transformed box: conservative)
@@ -32,15 +33,18 @@ bool cell_touches_decal(DecalRecord* d, float3 lo, float3 hi)
 [numthreads(TAU_WORLD_GRID_GROUP, TAU_WORLD_GRID_GROUP, TAU_WORLD_GRID_GROUP)]
 void cs_decal_grid(uint3 gid: SV_GroupID, uint3 ltid: SV_GroupThreadID, uint lindex: SV_GroupIndex)
 {
-    const DecalRefs r = refs();
+    const DecalGridParams p = params();
+    const DecalRefs r = p.decals;
     const WorldGridCell cell = world_grid_build_cell(gid, ltid, globals.camera_pos.xyz, TAU_DECAL_GRID_BASE_CELL,
                                                      TAU_DECAL_GRID_CELL_WORDS);
     float4* bounds = (float4*)r.bounds;
     uint* grid = (uint*)r.grid;
 
-    WorldGridList list = WorldGridList();
-    for (uint start = 0u; start < r.count; start += CHUNK)
+    WorldGridList list = WorldGridList(TAU_DECAL_GRID_MAX_PER_CELL);
+    const uint chunks = (r.count + CHUNK - 1u) / CHUNK;
+    for (uint c = chunks; c > 0u; c--)
     {
+        const uint start = (c - 1u) * CHUNK;
         const uint count = min(r.count - start, CHUNK);
         const uint words = (count + 31u) / 32u;
         for (uint w = lindex; w < words; w += GROUP_THREADS) { gs_bits[w] = 0u; }
@@ -57,14 +61,14 @@ void cs_decal_grid(uint3 gid: SV_GroupID, uint3 ltid: SV_GroupThreadID, uint lin
         }
         GroupMemoryBarrierWithGroupSync();
 
-        for (uint w = 0u; w < words; w++)
+        for (uint w = words; w > 0u; w--)
         {
-            uint mask = gs_bits[w];
-            while (mask != 0u && list.n < TAU_DECAL_GRID_MAX_PER_CELL)
+            uint mask = gs_bits[w - 1u];
+            while (mask != 0u)
             {
-                const uint bit = firstbitlow(mask);
-                mask &= mask - 1u;
-                const uint id = start + w * 32u + bit;
+                const uint bit = firstbithigh(mask);
+                mask &= ~(1u << bit);
+                const uint id = start + (w - 1u) * 32u + bit;
                 const float4 lo = bounds[2u * id];
                 const float4 hi = bounds[2u * id + 1u];
                 if (any(lo.xyz > cell.hi) || any(hi.xyz < cell.lo) ||
@@ -78,5 +82,6 @@ void cs_decal_grid(uint3 gid: SV_GroupID, uint3 ltid: SV_GroupThreadID, uint lin
         // the next chunk clears the bits
         GroupMemoryBarrierWithGroupSync();
     }
-    list.finish(grid, cell.base, 0u);
+    list.finish(grid, cell.base, 0u, list.n > TAU_DECAL_GRID_MAX_PER_CELL);
+    world_grid_stat((uint*)p.counters, list.n, TAU_DECAL_GRID_MAX_PER_CELL);
 }

@@ -14,6 +14,7 @@ uint decal_grid_cell(float3 pos, float3 camera)
 
 uint decal_grid_count(DecalRefs r, uint cell) { return world_grid_count((uint*)r.grid, cell); }
 
+// the cell's k-th decal, the top of the stack first (decal_grid.slang)
 uint decal_grid_id(DecalRefs r, uint cell, uint k) { return world_grid_id((uint*)r.grid, cell, k); }
 
 float3 to_decal(DecalRecord* d, float4 p)
@@ -56,6 +57,10 @@ public uint decals_covering(DecalRefs r, float3 pos, float3 camera)
     }
     return covering;
 }
+
+// more decals touch pos's cell than it lists (debug view)
+public bool decals_overflow(DecalRefs r, float3 pos, float3 camera)
+{ return r.count != 0u && world_grid_overflow((uint*)r.grid, decal_grid_cell(pos, camera)); }
 
 float4 decal_sample(uint tex, uint sampler, float2 uv, float2 dx, float2 dy)
 { return getTexture(tex).SampleGrad(getSampler(sampler), uv, dx, dy); }
@@ -122,8 +127,8 @@ public void apply_decals<L : ITexLookup>(DecalRefs r, float3 camera, SurfaceInpu
     const float4 p = float4(s.position, 1.0f);
     for (uint k = 0u; k < n; k++)
     {
-        // the box test reads only the matrix, the rest field by field where it is used
-        DecalRecord* d = (DecalRecord*)r.decals + decal_grid_id(r, cell, k);
+        // bottom to top; the box test reads only the matrix, the rest field by field where it is used
+        DecalRecord* d = (DecalRecord*)r.decals + decal_grid_id(r, cell, n - 1u - k);
         const float4 r0 = d.to_decal[0];
         const float4 r1 = d.to_decal[1];
         const float4 r2 = d.to_decal[2];

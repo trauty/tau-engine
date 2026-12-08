@@ -24,16 +24,6 @@ namespace tau::renderer::light_grid
     // a reader's pass
     void use(graph::graph_t& g, graph::pass_h pass, const frame::targets_t::lights_t& l);
 
-    struct stats_t
-    {
-        bool valid = false;
-        // slots the grid walked
-        u32_t slots = 0;
-        // cells that had more lights than they list (the rest dropped there)
-        u32_t overflow_cells = 0;
-        // the most lights touching one cell
-        u32_t most_in_cell = 0;
-    };
-    // from the newest completed frame
-    TAU_ENGINE_API stats_t stats();
+    // the slots the newest build walked (0: none); its cells' stats: world_grid::stats(LIGHTS)
+    TAU_ENGINE_API u32_t slots();
 } // namespace tau::renderer::light_grid

@@ -3,6 +3,7 @@
 // grain and a triangular dither
 import tau_color;
 import tau_globals;
+import tau_noise;
 import tau_sampling;
 
 #include "tau/rhi/shader_shared.h"
@@ -107,13 +108,6 @@ struct OutputOut
     float4 color : SV_Target0;
 };
 
-float grain_hash(float2 p)
-{
-    float3 p3 = frac(float3(p.xyx) * 0.1031f);
-    p3 += dot(p3, p3.yzx + 33.33f);
-    return frac((p3.x + p3.y) * p3.z);
-}
-
 // the target encodes what this writes: the encoded value goes out decoded
 [shader("fragment")]
 [Raster("vs_output", "Opaque", 0, 0, "None")]
@@ -128,7 +122,8 @@ OutputOut fs_output(OutputVertex v)
 
     if ((p.flags & TAU_OUTPUT_GRAIN) != 0u)
     {
-        c += (grain_hash((float2(px) + 0.5f) / float2(size) * 1024.0f + globals.time) - 0.5f) * p.grain;
+        uint g = rng_seed(px, noise_index(NOISE_GRAIN));
+        c += (rng_next(g) - 0.5f) * p.grain;
     }
     // triangular, +-1 LSB, faded out at black so it does not lift it
     if ((p.flags & TAU_OUTPUT_DITHER) != 0u)

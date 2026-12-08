@@ -47,6 +47,16 @@ float3 refl_probe_irradiance(ReflProbe p, float3 n)
     return float3(sh_irradiance_over_pi(sh[0], n), sh_irradiance_over_pi(sh[1], n), sh_irradiance_over_pi(sh[2], n));
 }
 
+// more probes touch pos's cell than it lists (debug view)
+public bool refl_probes_overflow(float3 pos)
+{
+    if (globals.refl_probes == 0) { return false; }
+    const ReflProbeData d = *(ReflProbeData*)globals.refl_probes;
+    if (d.count == 0u) { return false; }
+    const uint cell = world_grid_cell(pos, d.center, TAU_REFL_PROBE_GRID_BASE_CELL, TAU_REFL_PROBE_GRID_CELL_WORDS);
+    return world_grid_overflow((uint*)d.grid, cell);
+}
+
 // the blended probe radiance (raw) for a surface at pos (shading normal n) along dir at this roughness, and the share
 // the probes cover (0: none, the caller keeps its own; faded out over the top TAU_REFL_PROBE_ROUGH_FADE of the
 // roughness range). diffuse: the pixel's diffuse ambient (E / pi, raw), the refit's target; refit false: none
@@ -58,7 +68,7 @@ public float3 sample_reflection_probes(float3 pos, float3 n, float3 dir, float r
     const ReflProbeData d = *(ReflProbeData*)globals.refl_probes;
     if (d.count == 0u || (d.flags & TAU_REFL_PROBE_ON) == 0u || rough >= d.rough_max) { return 0.0f; }
     uint* grid = (uint*)d.grid;
-    const uint cell = world_grid_cell(pos, d.center, TAU_LIGHT_GRID_BASE_CELL, TAU_REFL_PROBE_GRID_CELL_WORDS);
+    const uint cell = world_grid_cell(pos, d.center, TAU_REFL_PROBE_GRID_BASE_CELL, TAU_REFL_PROBE_GRID_CELL_WORDS);
     const uint listed = world_grid_count(grid, cell);
     ReflProbe* probes = (ReflProbe*)d.probes;
     const float lod = saturate(rough) * float(TAU_REFL_PROBE_MIPS - 1u);

@@ -122,7 +122,6 @@ namespace tau::renderer::gi_screen
             u32_t radius = 0;
             u32_t young_radius = 0;
             u32_t scale = 0;
-            f32 z_near = 0.0f;
             u32_t view_hash = 0;
         };
 
@@ -141,7 +140,6 @@ namespace tau::renderer::gi_screen
                 .radius = d.radius,
                 .young_radius = d.young_radius,
                 .scale = d.scale,
-                .z_near = d.z_near,
             };
             if (!pipelines::bind(rc.cmd, g_denoise, frame::view_globals_offset(d.view_hash))) { return; }
             pipelines::push(rc.cmd, {upload_frame_data(&p, sizeof(p)), 0, 0, 0});
@@ -444,7 +442,6 @@ namespace tau::renderer::gi_screen
             .radius = s.denoise_radius,
             .young_radius = gp.young != 0 ? TAU_GI_YOUNG_RADIUS : 0u,
             .scale = scale,
-            .z_near = std::fabs(view.projection[3][2]),
             .view_hash = view.name_hash,
         };
         for (u32_t axis = 0; axis < 2; axis++)

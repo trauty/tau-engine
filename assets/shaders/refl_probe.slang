@@ -162,29 +162,31 @@ void cs_probe_prefilter(uint3 tid: SV_DispatchThreadID)
 }
 
 // a thread per cell, a group per TAU_WORLD_GRID_GROUP^3 block: the probes whose box and fade band touch the cell, in
-// blend order (the smallest box first), the first TAU_REFL_PROBE_GRID_MAX_PER_CELL
+// blend order (the smallest box first), the first TAU_REFL_PROBE_GRID_MAX_PER_CELL; the rest counted
 [shader("compute")]
 [numthreads(TAU_WORLD_GRID_GROUP, TAU_WORLD_GRID_GROUP, TAU_WORLD_GRID_GROUP)]
 void cs_probe_grid(uint3 gid: SV_GroupID, uint3 ltid: SV_GroupThreadID)
 {
+    const ReflProbeGridParams p = getBufferAs<ReflProbeGridParams>(pc.object_buffer)[0];
     const ReflProbeData d = *(ReflProbeData*)globals.refl_probes;
     const WorldGridCell cell =
-        world_grid_build_cell(gid, ltid, d.center, TAU_LIGHT_GRID_BASE_CELL, TAU_REFL_PROBE_GRID_CELL_WORDS);
+        world_grid_build_cell(gid, ltid, d.center, TAU_REFL_PROBE_GRID_BASE_CELL, TAU_REFL_PROBE_GRID_CELL_WORDS);
     uint* grid = (uint*)d.grid;
     ReflProbe* probes = (ReflProbe*)d.probes;
-    WorldGridList list = WorldGridList();
-    for (uint i = 0u; i < d.count && list.n < TAU_REFL_PROBE_GRID_MAX_PER_CELL; i++)
+    WorldGridList list = WorldGridList(TAU_REFL_PROBE_GRID_MAX_PER_CELL);
+    for (uint i = 0u; i < d.count; i++)
     {
         const float3 lo = probes[i].aabb_lo;
         const float3 hi = probes[i].aabb_hi;
         if (any(lo > cell.hi) || any(hi < cell.lo)) { continue; }
         list.push(grid, cell.base, i);
     }
-    list.finish(grid, cell.base, 0u);
+    list.finish(grid, cell.base, 0u, list.n > TAU_REFL_PROBE_GRID_MAX_PER_CELL);
+    world_grid_stat((uint*)p.counters, list.n, TAU_REFL_PROBE_GRID_MAX_PER_CELL);
 }
 
 // the probe term at the pixel's roughness along its mirror direction (refit, before the env BRDF), pre-exposed; a
-// magenta checker where no probe covers
+// magenta checker where no probe covers, red hatching where a cell lists fewer probes than touch it
 [shader("compute")]
 [numthreads(TAU_REFL_PROBE_GROUP, TAU_REFL_PROBE_GROUP, 1)]
 void cs_refl_probe_view(uint3 tid: SV_DispatchThreadID)
@@ -211,6 +213,8 @@ void cs_refl_probe_view(uint3 tid: SV_DispatchThreadID)
         const float3 l = sample_reflection_probes(pos, n, reflect(-v, n), rough, diffuse, globals.gi != 0, cover);
         c = cover > 0.0f ? l * globals.exposure : (((px.x >> 3u) ^ (px.y >> 3u)) & 1u) != 0u ? float3(0.5f, 0.0f, 0.5f)
                                                                                           : float3(0.0f);
+        // a cell touched by more probes than it lists: hatched red
+        if (refl_probes_overflow(pos) && ((px.x + px.y) & 8u) != 0u) { c = lerp(c, float3(1.0f, 0.05f, 0.05f), 0.6f); }
     }
     getStorageImage(p.out) [px] = float4(c, 1.0f);
 }

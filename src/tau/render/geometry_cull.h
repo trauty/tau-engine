@@ -99,6 +99,11 @@ namespace tau::renderer::geometry_cull
         u32_t occluded_instances = 0;
         u32_t occluded_clusters = 0;
         u32_t overflow = 0;
+        // the ordered appends' look-back: polls that waited for the group before, the most in one look-back; the
+        // most since start (a forward-progress check across vendors)
+        u32_t waits = 0;
+        u32_t wait_max = 0;
+        u32_t wait_max_run = 0;
         // the cluster array's size
         u32_t capacity = 0;
         bool frozen = false;

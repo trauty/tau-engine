@@ -14,6 +14,7 @@
 #include "tau/render/scene.h"
 #include "tau/render/settings.h"
 #include "tau/render/table.h"
+#include "tau/render/world_grid.h"
 #include "tau/rhi/frame_upload.h"
 #include "tau/rhi/pipelines.h"
 #include "tau/rhi/shader_shared.h"
@@ -34,15 +35,14 @@ namespace tau::renderer::decals
         constexpr const char* GRID_PATH = "engine://assets/shaders/decal_grid.slang";
         // the grid names decals by u16
         constexpr u32_t MAX_DECALS = 0xFFFF;
-        constexpr u64_t GRID_BYTES = u64_t(TAU_WORLD_GRID_CASCADES) * TAU_WORLD_GRID_DIM * TAU_WORLD_GRID_DIM *
-                                     TAU_WORLD_GRID_DIM * TAU_DECAL_GRID_CELL_WORDS * 4;
 
         pipelines::pipeline_h g_grid;
 
         struct entry_t
         {
             i32_t layer = 0;
-            u32_t order = 0;
+            // ties in a layer: the guid (an entity without one after every guid, by its id)
+            u64_t order = 0;
             gpu::DecalRecord record;
             vec4 lo;
             vec4 hi;
@@ -109,15 +109,19 @@ namespace tau::renderer::decals
         struct grid_pass_t
         {
             view_t view;
+            graph::buffer_h counters;
             u32_t view_hash = 0;
         };
 
         void record_grid(const graph::record_ctx_t& rc, const void* data)
         {
             const grid_pass_t& p = *static_cast<const grid_pass_t*>(data);
-            const gpu::DecalRefs r = refs(*rc.graph, p.view);
+            const gpu::DecalGridParams params = {
+                .decals = refs(*rc.graph, p.view),
+                .counters = graph::address(*rc.graph, p.counters),
+            };
             if (!pipelines::bind(rc.cmd, g_grid, frame::view_globals_offset(p.view_hash))) { return; }
-            pipelines::push(rc.cmd, {upload_frame_data(&r, sizeof(r)), 0, 0, 0});
+            pipelines::push(rc.cmd, {upload_frame_data(&params, sizeof(params)), 0, 0, 0});
             const u32_t blocks = TAU_WORLD_GRID_DIM / TAU_WORLD_GRID_GROUP;
             vkCmdDispatch(rc.cmd, blocks, blocks, blocks * TAU_WORLD_GRID_CASCADES);
         }
@@ -190,7 +194,8 @@ namespace tau::renderer::decals
             const mat4 world = transform_system::world_matrix(reg, e);
             if (!make_entry(d, world, entry)) { continue; }
             entry.layer = d.layer;
-            entry.order = static_cast<u32_t>(pool.index(e));
+            const u64_t guid = guid_system::of(reg, e);
+            entry.order = guid != 0 ? guid : (u64_t(static_cast<u32_t>(e)) | (1ull << 63));
 
             // a direct child of a mesh renderer paints only it (nothing until its slots exist)
             const ecs::entity_t parent = reg.get<transform_t>(e).get_parent();
@@ -208,8 +213,7 @@ namespace tau::renderer::decals
             {
                 if (make_light(d, *assets::get(d.material), world, entry.light))
                 {
-                    const u64_t guid = guid_system::of(reg, e);
-                    entry.light.key = guid != 0 ? guid : (u64_t(static_cast<u32_t>(e)) | (1ull << 63));
+                    entry.light.key = entry.order;
                     entry.record.flags |= TAU_DECAL_LIGHT;
                     entry.lit = true;
                 }
@@ -223,10 +227,10 @@ namespace tau::renderer::decals
             static bool warned = false;
             if (!std::exchange(warned, true))
             {
-                TAU_LOG_WARN("DECALS", "{} decals, the grid names at most {}: the rest are not drawn", g_entries.size(),
-                             MAX_DECALS);
+                TAU_LOG_WARN("DECALS", "{} decals, the grid names at most {}: the lowest layers are not drawn",
+                             g_entries.size(), MAX_DECALS);
             }
-            g_entries.resize(MAX_DECALS);
+            g_entries.erase(g_entries.begin(), g_entries.end() - MAX_DECALS);
         }
 
         // slots in draw order
@@ -307,18 +311,25 @@ namespace tau::renderer::decals
     view_t build(graph::graph_t& g, const render_scene_t& s, u32_t view_hash)
     {
         view_t v;
-        if (s.decal_count == 0 || s.decal_first == table::NO_SLOT) { return v; }
+        if (s.decal_count == 0 || s.decal_first == table::NO_SLOT)
+        {
+            world_grid::skip_stats(world_grid::grid_e::DECALS);
+            return v;
+        }
         v.records = scene::decal_records(s);
         v.bounds = scene::decal_bounds(s);
         v.first = s.decal_first;
         v.count = s.decal_count;
-        v.grid = graph::create_buffer(g, "DecalGrid", {GRID_BYTES});
+        v.grid = graph::create_buffer(g, "DecalGrid", {world_grid::bytes(TAU_DECAL_GRID_CELL_WORDS)});
 
-        const grid_pass_t data = {v, view_hash};
+        const graph::buffer_h counters = world_grid::begin_stats(g, world_grid::grid_e::DECALS);
+        const grid_pass_t data = {v, counters, view_hash};
         const graph::pass_h pass = graph::add_pass(g, "DecalGrid", &record_grid, data);
         graph::use(g, pass, v.records, graph::access_e::STORAGE_READ);
         graph::use(g, pass, v.bounds, graph::access_e::STORAGE_READ);
         graph::use(g, pass, v.grid, graph::access_e::STORAGE_WRITE);
+        graph::use(g, pass, counters, graph::access_e::STORAGE_READ_WRITE);
+        world_grid::end_stats(g, world_grid::grid_e::DECALS, counters);
         return v;
     }
 

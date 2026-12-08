@@ -47,6 +47,7 @@
 #include "tau/render/transparency.h"
 #include "tau/render/visbuffer.h"
 #include "tau/render/volumetrics.h"
+#include "tau/render/world_grid.h"
 #include "tau/rhi/bindless.h"
 #include "tau/rhi/context.h"
 #include "tau/rhi/deletion.h"
@@ -461,6 +462,7 @@ namespace tau::renderer::frame
         hiz::init();
         visbuffer::init();
         lighting::init();
+        world_grid::init();
         light_grid::init();
         dir_light_shadows::init();
         dir_light_shadow_filter::init();
@@ -497,6 +499,7 @@ namespace tau::renderer::frame
         visbuffer::shutdown();
         lighting::shutdown();
         light_grid::shutdown();
+        world_grid::shutdown();
         dir_light_shadows::shutdown();
         dir_light_shadow_filter::shutdown();
         light_shadows::shutdown();

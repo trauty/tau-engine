@@ -219,6 +219,9 @@ namespace tau::renderer::geometry_cull
             s.occluded_instances = w[TAU_CC_OCCLUDED_INSTANCES];
             s.occluded_clusters = w[TAU_CC_OCCLUDED_CLUSTERS];
             s.overflow = w[TAU_CC_STAT_OVERFLOW];
+            s.waits = w[TAU_CC_STAT_WAITS];
+            s.wait_max = w[TAU_CC_STAT_WAIT_MAX];
+            s.wait_max_run = std::max(g_stats.wait_max_run, s.wait_max);
             s.capacity = r.capacity;
             s.frozen = r.frozen;
             g_stats = s;
@@ -227,19 +230,6 @@ namespace tau::renderer::geometry_cull
                 TAU_LOG_ERROR("RENDERER", "Geometry culling: {} entries did not fit their list (not drawn)",
                               s.overflow);
                 g_overflow_reported = true;
-            }
-        }
-
-        // normalised, inside >= 0: left, right, bottom, top, near (reverse z: z <= w), far (z >= 0; none when
-        // the projection is infinite)
-        void planes(const mat4& m, gpu::float4 out[6])
-        {
-            const mat4 t = transpose(m);
-            const vec4 p[6] = {t[3] + t[0], t[3] - t[0], t[3] + t[1], t[3] - t[1], t[3] - t[2], t[2]};
-            for (int i = 0; i < 6; i++)
-            {
-                const f32 len = length(p[i].xyz());
-                out[i] = len > 0.0f ? p[i] * (1.0f / len) : vec4{};
             }
         }
 
@@ -420,7 +410,7 @@ namespace tau::renderer::geometry_cull
         gpu::CullParams p = {};
         p.view_proj = globals->view_proj;
         p.prev_view_proj = globals->prev_view_proj;
-        planes(to_mat4(globals->view_proj), p.frustum);
+        frustum_planes(to_mat4(globals->view_proj), p.frustum);
         const f32 focal = std::abs(globals->projection.rows[1][1]);
         const f32 lod_scale = settings.lod_error_px > 0.0f && focal > 0.0f
                                   ? settings.lod_error_px * 2.0f / (static_cast<f32>(extent.height) * focal)
