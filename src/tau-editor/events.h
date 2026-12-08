@@ -14,6 +14,8 @@ namespace tau::editor::events
     enum class event_e : u8_t
     {
         PROJECT_OPENED,
+        // a hot reload: the same scene in a fresh world, other entity ids
+        WORLD_REPLACED,
         PLAY_STARTING,
         PLAY_STOPPED,
         COUNT,

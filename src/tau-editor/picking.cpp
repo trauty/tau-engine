@@ -1,6 +1,7 @@
 #include "picking.h"
 
 #include "tau-editor/editor_context.h"
+#include "tau-editor/events.h"
 #include "tau/engine.h"
 #include "tau/hash.h"
 #include "tau/render/frame.h"
@@ -92,6 +93,9 @@ namespace tau::editor::picking
     {
         g_ctx = &ctx;
         renderer::frame::register_producer("EditorPicking"_h, renderer::FEATURE_ORDER_AFTER_POST, &build_pick);
+        // the hover holds an entity id of the old world
+        events::on(events::event_e::PROJECT_OPENED, [](world_t&, editor_context_t&) { clear_hover(); });
+        events::on(events::event_e::WORLD_REPLACED, [](world_t&, editor_context_t&) { clear_hover(); });
     }
 
     void request_hover(vec2 pixel)

@@ -196,7 +196,13 @@ namespace tau::engine
                 switch (event.type)
                 {
                 case SDL_EVENT_QUIT: is_running = false; break;
-                case SDL_EVENT_WINDOW_RESIZED: tau::renderer::frame::on_window_resized(); break;
+                case SDL_EVENT_WINDOW_RESIZED:
+                    // the editor's floating panels are windows of their own
+                    if (SDL_GetWindowFromEvent(&event) == tau::window::get_window())
+                    {
+                        tau::renderer::frame::on_window_resized();
+                    }
+                    break;
                 default: break;
                 }
 

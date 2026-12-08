@@ -1,7 +1,7 @@
 #pragma once
 
+#include "tau-editor/editor_camera.h"
 #include "tau-editor/selection.h"
-#include "tau-editor/systems/camera.h"
 #include "tau/ecs_fwd.h"
 #include "tau/math.h"
 #include "tau/render/frame.h"
@@ -54,6 +54,8 @@ namespace tau
         f32 snap_move = 0.5f;
         f32 snap_rotate_deg = 15.0f;
         f32 snap_scale = 0.1f;
+        // m/s, the scroll wheel scales it while flying
+        f32 fly_speed = 10.0f;
 
         bool click_pending = false;
         vec2 click_pos;

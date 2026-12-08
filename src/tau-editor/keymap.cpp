@@ -54,7 +54,7 @@ namespace tau::editor::keymap
 
     bool pressed(action_e action, bool repeat)
     {
-        if (g_capturing || ImGui::GetIO().WantTextInput) { return false; }
+        if (g_capturing || ImGui::GetIO().WantTextInput || ImGui::GetTopMostAndVisiblePopupModal()) { return false; }
 
         const binding_t& binding = get(action);
         return chord_pressed(binding.primary, repeat) || chord_pressed(binding.secondary, repeat);

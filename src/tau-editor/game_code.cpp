@@ -27,18 +27,7 @@ namespace tau::editor::game_code
     {
         namespace fs = std::filesystem;
 
-        struct loaded_t
-        {
-            game_library_t lib;
-            fs::path copy;
-        };
-
-        fs::path g_source_path;
-        fs::path g_trigger_path;
-        fs::file_time_type g_loaded_trigger_time;
-
-        game_library_t g_lib;
-        fs::path g_lib_copy;
+        library_t g_lib;
 
         // newest build (Recompile or open gate), and the Recompile's
         build_t g_build;
@@ -124,22 +113,21 @@ namespace tau::editor::game_code
             return true;
         }
 
-        // loads a copy, so the next build can overwrite the original while this one runs
-        bool open(loaded_t& out)
+        bool open_copy(const fs::path& source, const fs::path& trigger, library_t& out)
         {
+            out = {.source = source, .trigger = trigger};
             std::error_code trigger_ec;
-            g_loaded_trigger_time = fs::last_write_time(g_trigger_path, trigger_ec);
+            out.trigger_time = fs::last_write_time(trigger, trigger_ec);
 
             static int reload_counter = 0;
-            out.copy =
-                g_source_path.parent_path() / (g_source_path.stem().string() + "-loaded-" +
-                                               std::to_string(reload_counter++) + g_source_path.extension().string());
+            out.copy = source.parent_path() / (source.stem().string() + "-loaded-" + std::to_string(reload_counter++) +
+                                               source.extension().string());
 
             std::error_code ec;
-            fs::copy_file(g_source_path, out.copy, fs::copy_options::overwrite_existing, ec);
+            fs::copy_file(source, out.copy, fs::copy_options::overwrite_existing, ec);
             if (ec)
             {
-                TAU_LOG_WARN("EDITOR", "Could not copy game logic lib '{}': {}", g_source_path.string(), ec.message());
+                TAU_LOG_WARN("EDITOR", "Could not copy game logic lib '{}': {}", source.string(), ec.message());
                 return false;
             }
 
@@ -154,18 +142,18 @@ namespace tau::editor::game_code
         // its world destroyed and reflection reset before this
         void release()
         {
-            game_library::close(g_lib);
+            game_library::close(g_lib.lib);
             // Windows: a retired library's copy goes at the next load's sweep
             std::error_code ec;
-            fs::remove(g_lib_copy, ec);
-            g_lib = {};
+            fs::remove(g_lib.copy, ec);
+            g_lib.lib = {};
+            g_lib.copy.clear();
         }
 
         // the active world must be new: the library's types, then the scene, then its on load code
-        void start(editor_context_t& ctx, const loaded_t& lib, const nlohmann::json* scene)
+        void run(editor_context_t& ctx, const library_t& lib, const nlohmann::json* scene)
         {
-            g_lib = lib.lib;
-            g_lib_copy = lib.copy;
+            g_lib = lib;
 
             world_t& world = engine::get_active_world();
             reflection::register_types();
@@ -182,9 +170,11 @@ namespace tau::editor::game_code
         {
             TAU_LOG_INFO("EDITOR", "Build system signaled completion. Attempting hot reload...");
 
-            loaded_t lib;
-            if (!open(lib))
+            library_t lib;
+            if (!open_copy(g_lib.source, g_lib.trigger, lib))
             {
+                // not retried until the next build
+                g_lib.trigger_time = lib.trigger_time;
                 TAU_LOG_ERROR("EDITOR", "Kept the previous game code, the rebuilt library could not be loaded");
                 return;
             }
@@ -196,7 +186,8 @@ namespace tau::editor::game_code
             reflection::shutdown();
             release();
 
-            start(ctx, lib, &scene);
+            run(ctx, lib, &scene);
+            events::emit(events::event_e::WORLD_REPLACED, engine::get_active_world(), ctx);
 
             TAU_LOG_INFO("EDITOR", "Successfully hot-reloaded game lib");
         }
@@ -268,7 +259,7 @@ namespace tau::editor::game_code
     void unload(editor_context_t& ctx)
     {
         engine::reset_world();
-        if (g_lib.handle)
+        if (g_lib.lib.handle)
         {
             reflection::shutdown();
             release();
@@ -277,27 +268,28 @@ namespace tau::editor::game_code
         g_replay_after_reload = false;
     }
 
-    bool load(const project_t& project, editor_context_t& ctx)
+    bool open_library(const project_t& project, library_t& out)
     {
-        g_source_path = project.lib_path;
-        g_trigger_path = project.trigger_path;
-
+        // copies of earlier loads, not the running one; Windows keeps any still mapped
         std::error_code ec;
-        for (const auto& entry : fs::directory_iterator(g_source_path.parent_path(), ec))
+        for (const auto& entry : fs::directory_iterator(project.lib_path.parent_path(), ec))
         {
-            if (entry.path().string().find("-loaded-") != std::string::npos) { fs::remove(entry.path(), ec); }
+            const fs::path path = entry.path();
+            if (path.string().find("-loaded-") != std::string::npos && path != g_lib.copy) { fs::remove(path, ec); }
         }
 
-        loaded_t lib;
-        if (!open(lib))
+        if (!open_copy(project.lib_path, project.trigger_path, out))
         {
             TAU_LOG_ERROR("EDITOR", "Could not load the game lib (check the build output for errors)");
             return false;
         }
-
-        start(ctx, lib, nullptr);
-        TAU_LOG_INFO("EDITOR", "Successfully loaded game lib");
         return true;
+    }
+
+    void start(editor_context_t& ctx, const library_t& library)
+    {
+        run(ctx, library, nullptr);
+        TAU_LOG_INFO("EDITOR", "Successfully loaded game lib");
     }
 
     void update(editor_context_t& ctx)
@@ -312,9 +304,9 @@ namespace tau::editor::game_code
             last_check = now;
 
             std::error_code ec;
-            const fs::file_time_type trigger_time = fs::last_write_time(g_trigger_path, ec);
+            const fs::file_time_type trigger_time = fs::last_write_time(g_lib.trigger, ec);
 
-            if (!ec && trigger_time > g_loaded_trigger_time && !ctx.reload_pending)
+            if (!ec && trigger_time > g_lib.trigger_time && !ctx.reload_pending)
             {
                 ctx.reload_pending = true;
                 if (ctx.cur_mode != editor_mode_e::EDIT && !ctx.replay_on_reload)
@@ -324,7 +316,8 @@ namespace tau::editor::game_code
             }
         }
 
-        if (ctx.reload_pending && g_lib.handle)
+        // a handle drag holds entity ids of this world: the reload waits for its release
+        if (ctx.reload_pending && g_lib.lib.handle && !ctx.handle_dragging)
         {
             if (ctx.cur_mode == editor_mode_e::EDIT)
             {

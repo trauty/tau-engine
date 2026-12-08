@@ -1,5 +1,7 @@
 #pragma once
 
+#include "tau/game_library.h"
+
 #include <filesystem>
 #include <future>
 #include <memory>
@@ -32,8 +34,22 @@ namespace tau::editor::game_code
     // before engine shutdown
     void shutdown();
 
-    bool load(const project_t& project, editor_context_t& ctx);
+    // a loaded copy, so the next build can overwrite the original while this one runs
+    struct library_t
+    {
+        game_library_t lib;
+        std::filesystem::path copy;
+        std::filesystem::path source;
+        std::filesystem::path trigger;
+        std::filesystem::file_time_type trigger_time;
+    };
+
+    // beside the running one, as a hot reload does: false changes nothing
+    bool open_library(const project_t& project, library_t& out);
+    // the running library and its world
     void unload(editor_context_t& ctx);
+    // into the fresh world unload left
+    void start(editor_context_t& ctx, const library_t& library);
 
     void update(editor_context_t& ctx);
 } // namespace tau::editor::game_code

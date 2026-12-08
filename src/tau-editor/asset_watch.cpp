@@ -265,7 +265,10 @@ namespace tau::editor::asset_watch
             {
                 asset_cook::cook_report_t report;
                 std::string err;
-                if (!asset_cook::cook_project(err, cancel.get(), &report)) { note_error(err); }
+                if (!asset_cook::cook_project(asset_cook::project_file(), err, cancel.get(), &report))
+                {
+                    note_error(err);
+                }
                 take(report);
             }
             else if (!project_batch.empty())

@@ -9,7 +9,9 @@
 
 namespace tau::editor::asset_cook
 {
+    // the open project: what every cook but cook_project's goes into
     void set_project(const std::string& project_file);
+    const std::string& project_file();
 
     // written even when part of the batch failed
     struct cook_report_t
@@ -32,7 +34,7 @@ namespace tau::editor::asset_cook
     // empty if unknown
     std::filesystem::path engine_assets_dir();
 
-    // stale cooks, orphan sweep, guid map; runs on open
-    bool cook_project(std::string& out_err, tau::os::process_cancel_t* cancel = nullptr,
-                      cook_report_t* out_report = nullptr);
+    // stale cooks, orphan sweep, guid map; runs on open, before the project is set
+    bool cook_project(const std::string& project_file, std::string& out_err,
+                      tau::os::process_cancel_t* cancel = nullptr, cook_report_t* out_report = nullptr);
 } // namespace tau::editor::asset_cook

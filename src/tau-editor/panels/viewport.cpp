@@ -233,6 +233,10 @@ namespace tau::editor::panels
 
     void draw_viewport(world_t& world, editor_context_t& ctx)
     {
+        // a tab docked over the viewport hides it
+        ctx.is_viewport_hovered = false;
+        ctx.is_viewport_focused = false;
+
         ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2{0, 0});
         if (ImGui::Begin("Scene Viewport"))
         {

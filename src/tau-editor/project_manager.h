@@ -8,9 +8,10 @@ namespace tau::editor::project_manager
 {
     bool draw(tau::editor_context_t& ctx, std::string& out_project_file, bool* p_open);
 
-    // full window wait screen while a project builds and cooks, `line` names the step, the log shows the work
+    // wait screen while a project builds and cooks, `line` names the step, the log shows the work
+    // the whole window, or a modal over the open project
     // returns true the frame Cancel is pressed, `cancelling` greys the button out afterwards
-    bool draw_waiting(const char* activity, const std::string& line, bool cancelling);
+    bool draw_waiting(const char* activity, const std::string& line, bool cancelling, bool over_project);
 
     enum class answer_e
     {
@@ -19,8 +20,11 @@ namespace tau::editor::project_manager
         NO,
     };
 
-    // full window question in the same style, NONE until a button is pressed
-    answer_e draw_question(const char* activity, const std::string& question, const char* yes, const char* no);
+    // a question in the same style, NONE until a button is pressed
+    answer_e draw_question(const char* activity, const std::string& question, const char* yes, const char* no,
+                           bool over_project);
+    // the modal the two above leave open over the project
+    void close_gate_modal();
 
     void report_status(const std::string& message);
 

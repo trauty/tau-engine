@@ -40,7 +40,7 @@ namespace tau::editor::keymap
     void set(action_e action, ImGuiKeyChord primary, ImGuiKeyChord secondary);
     void reset_defaults();
 
-    // false while a text field has the keyboard or a binding is being captured
+    // false while a text field has the keyboard, a binding is being captured or a modal is open
     bool pressed(action_e action, bool repeat = false);
     void set_capturing(bool capturing);
     std::string label(action_e action);

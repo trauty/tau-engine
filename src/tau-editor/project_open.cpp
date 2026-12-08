@@ -11,6 +11,7 @@
 #include "tau-editor/scene_io.h"
 #include "tau/asset.h"
 #include "tau/assets/scene.h"
+#include "tau/assets/shader.h"
 #include "tau/engine.h"
 #include "tau/log.h"
 #include "tau/os.h"
@@ -22,6 +23,7 @@
 #include <chrono>
 #include <future>
 #include <string>
+#include <vector>
 
 namespace tau::editor::project_open
 {
@@ -29,16 +31,18 @@ namespace tau::editor::project_open
     {
         namespace fs = std::filesystem;
 
-        // build the library, cook the assets, then open, the first two off the UI thread
+        // build the library, cook the assets, warm the pipeline cache, then open, all but the open off the UI thread
+        // an open project stays open and drawn until the new one replaces it
         enum class gate_state_e
         {
-            PICKING,
+            IDLE,
             UPDATING,
             BUILDING,
             COOKING,
+            WARMING,
         };
 
-        gate_state_e g_gate = gate_state_e::PICKING;
+        gate_state_e g_gate = gate_state_e::IDLE;
         fs::path g_pending;
         std::string g_update_question;
 
@@ -47,6 +51,7 @@ namespace tau::editor::project_open
         std::string g_cook_error;
         os::process_cancel_t g_cook_cancel;
         std::future<bool> g_cook;
+        bool g_warm_cancelled = false;
 
         bool ready(const std::future<bool>& future)
         { return future.valid() && future.wait_for(std::chrono::seconds(0)) == std::future_status::ready; }
@@ -57,27 +62,42 @@ namespace tau::editor::project_open
             return project_t::load(project_file, project) && fs::exists(project.lib_path);
         }
 
+        // over an open project the manager reopens, where the status shows
+        void report_failure(editor_context_t& ctx, const std::string& status)
+        {
+            project_manager::report_status(status);
+            if (ctx.project_loaded) { ctx.show_project_manager = true; }
+        }
+
+        void finish(editor_context_t& ctx, const std::string& status, bool failed)
+        {
+            g_gate = gate_state_e::IDLE;
+            if (failed) { report_failure(ctx, status); }
+            else
+            {
+                project_manager::report_status(status);
+            }
+        }
+
         // before anything loads: cooked data may predate this engine (a format bump breaks materials until recooked)
         // a failure is reported and opening carries on, what still fails to load draws as the fallback
-        void start_cook(const fs::path& project_file, editor_context_t& ctx)
+        void start_cook(const fs::path& project_file)
         {
             g_pending = project_file;
             g_gate = gate_state_e::COOKING;
-            ctx.project_loaded = false;
 
+            // the open project's queued saves go into it first
             asset_watch::flush();
-            asset_cook::set_project(project_file.string());
             g_cook_cancel.reset();
-            g_cook =
-                std::async(std::launch::async, [] { return asset_cook::cook_project(g_cook_error, &g_cook_cancel); });
+            g_cook = std::async(std::launch::async, [file = project_file.string()]
+                                { return asset_cook::cook_project(file, g_cook_error, &g_cook_cancel); });
         }
 
         // always builds: an up to date project costs a moment, a library left from an older engine build crashes
-        void start_build(const fs::path& project_file, editor_context_t& ctx)
+        void start_build(const fs::path& project_file)
         {
             g_pending = project_file;
             g_gate = gate_state_e::BUILDING;
-            ctx.project_loaded = false;
             project_manager::report_status("Building " + project_file.filename().string() + "...");
             g_build = game_code::start_build(project_file);
         }
@@ -94,6 +114,7 @@ namespace tau::editor::project_open
             return rel.empty() ? fs::path{} : project.assets_dir / rel;
         }
 
+        // false leaves the open project as it was
         bool open(const fs::path& project_file, editor_context_t& ctx)
         {
             if (!fs::exists(project_file))
@@ -109,12 +130,16 @@ namespace tau::editor::project_open
                 return false;
             }
 
+            // the last step that can fail
+            game_code::library_t library;
+            if (!game_code::open_library(project, library)) { return false; }
+
             ctx.project_file = project_file.string();
+            // shaders and game code are edited outside the editor, watching is how it hears about them
+            // stopping the old watch waits for its cook, which reads the cook project
+            asset_watch::start(project.assets_dir, asset_cook::engine_assets_dir());
             // saving from the inspector reimports through the cooker, which needs to know the project
             asset_cook::set_project(ctx.project_file);
-
-            // shaders and game code are edited outside the editor, watching is how it hears about them
-            asset_watch::start(project.assets_dir, asset_cook::engine_assets_dir());
 
             // assets were brought up to date before this, see start_cook
 
@@ -138,7 +163,7 @@ namespace tau::editor::project_open
             events::emit(events::event_e::PROJECT_OPENED, engine::get_active_world(), ctx);
             assets::collect();
 
-            if (!game_code::load(project, ctx)) { return false; }
+            game_code::start(ctx, library);
 
             if (!project.startup_scene.empty())
             {
@@ -158,71 +183,56 @@ namespace tau::editor::project_open
             return true;
         }
 
-        void draw_building(editor_context_t& ctx)
+        void finish_build(editor_context_t& ctx)
         {
-            if (project_manager::draw_waiting("building project", "Building " + g_pending.filename().string() + " ...",
-                                              game_code::build_cancelled(g_build)))
-            {
-                game_code::cancel_build(g_build);
-            }
-
-            if (!game_code::build_finished(g_build)) { return; }
-
             const bool built = g_build.done.get();
-            g_gate = gate_state_e::PICKING;
-            if (game_code::build_cancelled(g_build)) { project_manager::report_status("Build cancelled"); }
-            else if (built) { start_cook(g_pending, ctx); }
+            if (game_code::build_cancelled(g_build)) { finish(ctx, "Build cancelled", false); }
+            else if (built) { start_cook(g_pending); }
             // the engine stamp check still refuses the previous library if it no longer fits
             else if (has_game_library(g_pending))
             {
                 TAU_LOG_WARN("EDITOR", "The build failed, opening with the previous game library");
-                start_cook(g_pending, ctx);
+                start_cook(g_pending);
             }
             else
             {
-                project_manager::report_status("Build failed, see console output");
+                finish(ctx, "Build failed, see console output", true);
             }
         }
 
-        void draw_updating(editor_context_t& ctx)
+        // the open builds its pipelines on the UI thread: from a warm cache that is a moment, cold it froze the editor
+        void start_warm(const fs::path& project_file)
         {
-            const auto answer =
-                project_manager::draw_question("updating project", g_update_question, "Update and open", "Cancel");
-            if (answer == project_manager::answer_e::YES)
+            g_gate = gate_state_e::WARMING;
+            g_warm_cancelled = false;
+
+            std::vector<fs::path> files;
+            project_t project;
+            const asset_type_t* shader_type = assets::type_by_id(get_type_id<shader_t>());
+            if (project_t::load(project_file, project) && shader_type)
             {
-                if (project_t::set_engine_version(g_pending, engine::version())) { start_build(g_pending, ctx); }
-                else
+                std::error_code ec;
+                for (fs::recursive_directory_iterator it(project.cooked_assets_dir / "game", ec), end; it != end;
+                     it.increment(ec))
                 {
-                    g_gate = gate_state_e::PICKING;
-                    project_manager::report_status("The project file could not be updated");
+                    if (it->is_regular_file(ec) && it->path().extension() == shader_type->cooked_extension)
+                    {
+                        files.push_back(it->path());
+                    }
                 }
             }
-            else if (answer == project_manager::answer_e::NO)
-            {
-                g_gate = gate_state_e::PICKING;
-                project_manager::report_status("Opening cancelled");
-            }
+            renderer::pipelines::warm_start(std::move(files));
         }
 
-        void draw_cooking(editor_context_t& ctx)
+        void finish_cook(editor_context_t& ctx)
         {
-            if (project_manager::draw_waiting(
-                    "cooking assets", "Bringing " + g_pending.filename().string() + "'s cooked assets up to date ...",
-                    g_cook_cancel.requested.load()))
-            {
-                g_cook_cancel.cancel();
-            }
-
-            if (!ready(g_cook)) { return; }
-
             const bool cooked = g_cook.get();
-            g_gate = gate_state_e::PICKING;
 
-            // a cancelled cook leaves the project closed, half cooked assets would only show fallbacks
+            // a cancelled cook opens nothing, half cooked assets would only show fallbacks
             if (g_cook_cancel.requested.load())
             {
                 TAU_LOG_WARN("EDITOR", "Cancelled cooking {}", g_pending.filename().string());
-                project_manager::report_status("Cooking cancelled");
+                finish(ctx, "Cooking cancelled", false);
                 return;
             }
 
@@ -230,11 +240,83 @@ namespace tau::editor::project_open
             {
                 TAU_LOG_ERROR("EDITOR", "Could not bring the project's cooked assets up to date: {}", g_cook_error);
             }
+            start_warm(g_pending);
+        }
 
-            if (open(g_pending, ctx)) { ctx.project_loaded = true; }
-            else
+        void finish_warm(editor_context_t& ctx)
+        {
+            if (g_warm_cancelled)
             {
-                project_manager::report_status("The project failed to open, see console output");
+                finish(ctx, "Opening cancelled", false);
+                return;
+            }
+
+            if (!open(g_pending, ctx))
+            {
+                finish(ctx, "The project failed to open, see console output", true);
+                return;
+            }
+            g_gate = gate_state_e::IDLE;
+            ctx.project_loaded = true;
+        }
+
+        void cancel()
+        {
+            switch (g_gate)
+            {
+            case gate_state_e::IDLE: break;
+            case gate_state_e::UPDATING: g_gate = gate_state_e::IDLE; break;
+            case gate_state_e::BUILDING: game_code::cancel_build(g_build); break;
+            case gate_state_e::COOKING: g_cook_cancel.cancel(); break;
+            case gate_state_e::WARMING:
+                g_warm_cancelled = true;
+                renderer::pipelines::warm_cancel();
+                break;
+            }
+        }
+
+        void draw_building(const editor_context_t& ctx)
+        {
+            if (project_manager::draw_waiting("building project", "Building " + g_pending.filename().string() + " ...",
+                                              game_code::build_cancelled(g_build), ctx.project_loaded))
+            {
+                game_code::cancel_build(g_build);
+            }
+        }
+
+        void draw_updating(editor_context_t& ctx)
+        {
+            const auto answer = project_manager::draw_question("updating project", g_update_question, "Update and open",
+                                                               "Cancel", ctx.project_loaded);
+            if (answer == project_manager::answer_e::YES)
+            {
+                if (project_t::set_engine_version(g_pending, engine::version())) { start_build(g_pending); }
+                else
+                {
+                    finish(ctx, "The project file could not be updated", true);
+                }
+            }
+            else if (answer == project_manager::answer_e::NO) { finish(ctx, "Opening cancelled", false); }
+        }
+
+        void draw_warming(const editor_context_t& ctx)
+        {
+            const renderer::pipelines::warm_progress_t p = renderer::pipelines::warm_progress();
+            const std::string line = "Preparing " + g_pending.filename().string() +
+                                     "'s pipelines: " + std::to_string(p.done) + " / " + std::to_string(p.total);
+            if (project_manager::draw_waiting("preparing pipelines", line, g_warm_cancelled, ctx.project_loaded))
+            {
+                cancel();
+            }
+        }
+
+        void draw_cooking(const editor_context_t& ctx)
+        {
+            if (project_manager::draw_waiting(
+                    "cooking assets", "Bringing " + g_pending.filename().string() + "'s cooked assets up to date ...",
+                    g_cook_cancel.requested.load(), ctx.project_loaded))
+            {
+                g_cook_cancel.cancel();
             }
         }
     } // namespace
@@ -244,6 +326,7 @@ namespace tau::editor::project_open
         commands::set(commands::command_e::OPEN_PROJECT,
                       {.label = "Open Project",
                        .discards = commands::discards_e::EVERYTHING,
+                       .enabled = [](const editor_context_t&) { return !busy(); },
                        .run = [](world_t&, editor_context_t& ctx, const commands::request_t& request)
                        { project_open::request(request.path, ctx); }});
     }
@@ -254,7 +337,7 @@ namespace tau::editor::project_open
         project_t project;
         if (!project_t::load(project_file, project))
         {
-            project_manager::report_status("The project file could not be read, see console output");
+            report_failure(ctx, "The project file could not be read, see console output");
             return;
         }
 
@@ -263,7 +346,7 @@ namespace tau::editor::project_open
             project.engine_version.empty() ? -1 : compare_major_minor(project.engine_version, engine_version);
         if (order == 0)
         {
-            start_build(project_file, ctx);
+            start_build(project_file);
             return;
         }
 
@@ -271,20 +354,31 @@ namespace tau::editor::project_open
         {
             TAU_LOG_ERROR("EDITOR", "{} is made for tau {}, this editor is tau {}", project_file.filename().string(),
                           project.engine_version, engine_version);
-            project_manager::report_status("The project needs a tau " + project.engine_version +
-                                           " editor, this one is " + engine_version);
+            report_failure(ctx, "The project needs a tau " + project.engine_version + " editor, this one is " +
+                                    engine_version);
             return;
         }
 
         g_pending = project_file;
         g_gate = gate_state_e::UPDATING;
-        ctx.project_loaded = false;
         g_update_question = project.engine_version.empty()
                                 ? project_file.filename().string() + " names no engine version. Make it a tau " +
                                       engine_version + " project?"
                                 : project_file.filename().string() + " is made for tau " + project.engine_version +
                                       ". Update it to tau " + engine_version +
                                       "? Its engine version changes in the project file.";
+    }
+
+    bool busy() { return g_gate != gate_state_e::IDLE; }
+
+    void update(editor_context_t& ctx)
+    {
+        // a quit with unsaved work asks over the open project, once the switch has stopped
+        if (ctx.project_loaded && commands::waiting()) { cancel(); }
+
+        if (g_gate == gate_state_e::BUILDING && game_code::build_finished(g_build)) { finish_build(ctx); }
+        if (g_gate == gate_state_e::COOKING && ready(g_cook)) { finish_cook(ctx); }
+        if (g_gate == gate_state_e::WARMING && !renderer::pipelines::warm_progress().running) { finish_warm(ctx); }
     }
 
     void draw_gate(editor_context_t& ctx)
@@ -294,8 +388,15 @@ namespace tau::editor::project_open
         case gate_state_e::BUILDING: draw_building(ctx); break;
         case gate_state_e::UPDATING: draw_updating(ctx); break;
         case gate_state_e::COOKING: draw_cooking(ctx); break;
-        case gate_state_e::PICKING:
+        case gate_state_e::WARMING: draw_warming(ctx); break;
+        case gate_state_e::IDLE:
         {
+            if (ctx.project_loaded)
+            {
+                project_manager::close_gate_modal();
+                break;
+            }
+
             std::string chosen;
             if (project_manager::draw(ctx, chosen, nullptr)) { request(chosen, ctx); }
             break;
@@ -319,5 +420,6 @@ namespace tau::editor::project_open
     {
         g_cook_cancel.cancel();
         if (g_cook.valid()) { g_cook.wait(); }
+        renderer::pipelines::warm_cancel(true);
     }
 } // namespace tau::editor::project_open

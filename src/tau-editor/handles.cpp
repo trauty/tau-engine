@@ -628,7 +628,7 @@ namespace tau::editor::handles
             return;
         }
 
-        const bool flying = tau::input::get_mouse_button(tau::input::mouse_button_e::Right);
+        const bool flying = editor_camera::flying();
         vec2 mouse;
         const bool in_viewport = viewport_input::mouse_pixel(ctx, mouse);
         viewport_input::ray_t ray;

@@ -6,6 +6,7 @@
 #include "tau-editor/asset_editors.h"
 #include "tau-editor/asset_files.h"
 #include "tau-editor/data_edit.h"
+#include "tau-editor/events.h"
 #include "tau-editor/history.h"
 #include "tau-editor/keymap.h"
 #include "tau-editor/panels/hierarchy.h"
@@ -816,6 +817,19 @@ namespace tau::editor::panels
             }
         }
     } // namespace
+
+    void init_asset_browser(editor_context_t&)
+    {
+        // thumbnails are keyed by vfs path: a same-named file of the next project would show the old image
+        events::on(events::event_e::PROJECT_OPENED,
+                   [](world_t&, editor_context_t&)
+                   {
+                       release_thumbs();
+                       const f32 tile = g.tile;
+                       g = {};
+                       g.tile = tile;
+                   });
+    }
 
     void draw_asset_browser(world_t& world, editor_context_t& ctx)
     {

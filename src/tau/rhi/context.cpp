@@ -1,5 +1,6 @@
 #include "context.h"
 
+#include "tau/engine.h"
 #include "tau/rhi/bindless.h"
 #include "tau/rhi/deletion.h"
 #include "tau/rhi/frame_upload.h"
@@ -72,14 +73,17 @@ namespace tau::renderer
 
     namespace
     {
-        constexpr const char* PIPELINE_CACHE_FILE = "user://pipeline_cache.bin";
+        // a debug cooker writes unoptimised shaders: no pipeline of one build is ever a hit for the other
+        constexpr const char* PIPELINE_CACHE_FILE =
+            engine::DEBUG_BUILD ? "user://pipeline_cache_debug.bin" : "user://pipeline_cache.bin";
 
         // only save once pipeline creation has gone quiet: a scene load creates dozens in a row
         constexpr std::chrono::seconds PIPELINE_CACHE_SETTLE{2};
 
         // nothing is evicted and every shader edit adds pipelines that will never be built again, so past this size
-        // the file is mostly stale and is dropped and rebuilt. the engine's own shaders come to about 250 KB
-        constexpr size_t PIPELINE_CACHE_MAX_BYTES = 32u * 1024u * 1024u;
+        // the file is mostly stale and is dropped and rebuilt
+        // one Release session of the editor with a project comes to ~26 MB: room for a few sessions of edits
+        constexpr size_t PIPELINE_CACHE_MAX_BYTES = 128u * 1024u * 1024u;
 
         struct pipeline_cache_stats_t
         {

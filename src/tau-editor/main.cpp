@@ -8,6 +8,7 @@
 #include "tau-editor/commands.h"
 #include "tau-editor/data_edit.h"
 #include "tau-editor/decal_gizmos.h"
+#include "tau-editor/editor_camera.h"
 #include "tau-editor/editor_context.h"
 #include "tau-editor/game_code.h"
 #include "tau-editor/graphics_settings.h"
@@ -34,7 +35,6 @@
 #include "tau-editor/project_settings.h"
 #include "tau-editor/scene_io.h"
 #include "tau-editor/settings.h"
-#include "tau-editor/systems/camera.h"
 #include "tau-editor/viewport_input.h"
 #include "tau-editor/volume_gizmos.h"
 #include "tau/asset.h"
@@ -64,7 +64,8 @@ static bool process_editor_event(const SDL_Event& event, tau::editor_context_t& 
     ImGuiIO& io = ImGui::GetIO();
 
     // window close asks when unsaved, signal quit does not
-    if (event.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED)
+    // a floating panel's close is imgui's
+    if (event.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED && SDL_GetWindowFromEvent(&event) == tau::window::get_window())
     {
         tau::editor::commands::push(tau::editor::commands::command_e::QUIT);
         return true;
@@ -167,6 +168,9 @@ static void submit_editor_view(tau::editor_context_t& ctx, VkExtent2D extent)
 
 static void update_editor_ui(tau::editor_context_t& ctx)
 {
+    // opening replaces the world: before anything holds it
+    tau::editor::project_open::update(ctx);
+
     if (!ctx.project_loaded)
     {
         tau::editor::commands::run_pending(tau::engine::get_active_world(), ctx);
@@ -183,7 +187,8 @@ static void update_editor_ui(tau::editor_context_t& ctx)
         return;
     }
 
-    tau::editor::game_code::update(ctx);
+    // the open project holds still while another one builds and cooks
+    if (!tau::editor::project_open::busy()) { tau::editor::game_code::update(ctx); }
 
     // after a reload, which replaces the world
     tau::world_t& world = tau::engine::get_active_world();
@@ -193,7 +198,7 @@ static void update_editor_ui(tau::editor_context_t& ctx)
 
     update_window_title(ctx);
 
-    tau::editor::asset_watch::tick();
+    if (!tau::editor::project_open::busy()) { tau::editor::asset_watch::tick(); }
 
     ImGui_ImplSDL3_NewFrame();
     ImGui::NewFrame();
@@ -216,7 +221,9 @@ static void update_editor_ui(tau::editor_context_t& ctx)
 
     tau::editor::project_settings::draw(world, ctx);
     tau::editor::graphics_settings::draw(world, ctx);
-    tau::editor::commands::draw_unsaved_prompt(ctx);
+    // one modal at a time: a waiting command cancels the switch, then asks
+    tau::editor::project_open::draw_gate(ctx);
+    if (!tau::editor::project_open::busy()) { tau::editor::commands::draw_unsaved_prompt(ctx); }
 
     tau::editor::handles::update(world, ctx);
     tau::editor::viewport_input::update(world, ctx);
@@ -236,7 +243,7 @@ static void update_editor_ui(tau::editor_context_t& ctx)
 
     if (ctx.cur_mode == tau::editor_mode_e::EDIT)
     {
-        tau::editor::camera_system::update(ctx.editor_camera, ctx.is_viewport_hovered);
+        tau::editor::editor_camera::update(ctx);
         submit_editor_view(ctx, tau::renderer::frame::logical_extent());
     }
 }
@@ -300,12 +307,14 @@ int main(i32 argc, char** argv)
     static tau::editor_context_t editor_ctx;
     tau::editor::handles::init(editor_ctx);
     tau::editor::picking::init(editor_ctx);
+    tau::editor::editor_camera::init(editor_ctx);
     tau::editor::history::init(editor_ctx);
     tau::editor::asset_editors::register_builtin(editor_ctx);
     tau::editor::material_edit::init(editor_ctx);
     tau::editor::data_edit::init(editor_ctx);
     tau::editor::import_edit::init(editor_ctx);
     tau::editor::asset_files::init(editor_ctx);
+    tau::editor::panels::init_asset_browser(editor_ctx);
     tau::editor::prefab_edit::init(editor_ctx);
     tau::editor::prefab_stage::init(editor_ctx);
     tau::editor::scene_io::init(editor_ctx);

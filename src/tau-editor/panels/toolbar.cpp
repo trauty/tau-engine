@@ -104,8 +104,6 @@ namespace tau::editor::panels
         }
 
         ImGui::SameLine();
-        ImGui::SetNextItemWidth(150.0f);
-
         ImGui::Checkbox("Post", &ctx.post_processing);
         if (ImGui::IsItemHovered())
         {
@@ -139,11 +137,18 @@ namespace tau::editor::panels
 
         ImGui::SameLine();
         ImGui::Checkbox("Reflection Probes", &ctx.show_refl_probes);
-        ImGui::Checkbox("Fog Volumes", &ctx.show_fog_volumes);
         if (ImGui::IsItemHovered())
         {
             ImGui::SetTooltip("Every reflection probe's box, where its fade ends and its capture point; the selected "
                               "ones show without it.");
+        }
+
+        ImGui::SameLine();
+        ImGui::Checkbox("Fog Volumes", &ctx.show_fog_volumes);
+        if (ImGui::IsItemHovered())
+        {
+            ImGui::SetTooltip("Every fog volume's shape and where its edge fade starts; the selected ones show without "
+                              "it.");
         }
 
         ImGui::SameLine();

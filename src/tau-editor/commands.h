@@ -90,4 +90,6 @@ namespace tau::editor::commands
 
     // modal for a command waiting on unsaved changes, after the panels
     void draw_unsaved_prompt(const editor_context_t& ctx);
+    // a command waits on that prompt
+    bool waiting();
 } // namespace tau::editor::commands

@@ -1,6 +1,7 @@
 #include "tau-editor/project_manager.h"
 
 #include "imgui/imgui.h"
+#include "imgui_internal.h"
 #include "tau-editor/editor_context.h"
 #include "tau-editor/panels/console.h"
 #include "tau/engine.h"
@@ -419,16 +420,31 @@ namespace tau::editor::project_manager
 
     namespace
     {
-        bool begin_full_window(const char* name, const char* activity)
+        // one id for every step, so the modal stays up from one to the next
+        constexpr const char* GATE_MODAL = "##project_gate";
+        constexpr ImGuiWindowFlags GATE_FLAGS = ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove |
+                                                ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoSavedSettings |
+                                                ImGuiWindowFlags_NoTitleBar;
+
+        bool begin_gate_window(const char* name, const char* activity, bool over_project)
         {
             const ImGuiViewport* vp = ImGui::GetMainViewport();
-            ImGui::SetNextWindowPos(vp->WorkPos);
-            ImGui::SetNextWindowSize(vp->WorkSize);
-            ImGui::SetNextWindowViewport(vp->ID);
-            const ImGuiWindowFlags flags = ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove |
-                                           ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoSavedSettings |
-                                           ImGuiWindowFlags_NoTitleBar;
-            if (!ImGui::Begin(name, nullptr, flags)) { return false; }
+            bool open = false;
+            if (over_project)
+            {
+                if (!ImGui::IsPopupOpen(GATE_MODAL)) { ImGui::OpenPopup(GATE_MODAL); }
+                ImGui::SetNextWindowPos(vp->GetCenter(), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
+                ImGui::SetNextWindowSize(ImVec2(vp->WorkSize.x * 0.6f, vp->WorkSize.y * 0.6f));
+                open = ImGui::BeginPopupModal(GATE_MODAL, nullptr, GATE_FLAGS);
+            }
+            else
+            {
+                ImGui::SetNextWindowPos(vp->WorkPos);
+                ImGui::SetNextWindowSize(vp->WorkSize);
+                ImGui::SetNextWindowViewport(vp->ID);
+                open = ImGui::Begin(name, nullptr, GATE_FLAGS);
+            }
+            if (!open) { return false; }
 
             ImGui::PushFont(nullptr, ImGui::GetStyle().FontSizeBase * 1.6f);
             ImGui::TextUnformatted("tau");
@@ -438,13 +454,20 @@ namespace tau::editor::project_manager
             ImGui::Spacing();
             return true;
         }
+
+        void end_gate_window(bool over_project, bool open)
+        {
+            if (!over_project) { ImGui::End(); }
+            else if (open) { ImGui::EndPopup(); }
+        }
     } // namespace
 
-    bool draw_waiting(const char* activity, const std::string& line, bool cancelling)
+    bool draw_waiting(const char* activity, const std::string& line, bool cancelling, bool over_project)
     {
         bool cancel = false;
 
-        if (begin_full_window("Building", activity))
+        const bool open = begin_gate_window("Building", activity, over_project);
+        if (open)
         {
             ImGui::TextUnformatted(line.c_str());
             ImGui::Spacing();
@@ -463,16 +486,18 @@ namespace tau::editor::project_manager
 
             panels::draw_log_view();
         }
-        ImGui::End();
+        end_gate_window(over_project, open);
 
         return cancel;
     }
 
-    answer_e draw_question(const char* activity, const std::string& question, const char* yes, const char* no)
+    answer_e draw_question(const char* activity, const std::string& question, const char* yes, const char* no,
+                           bool over_project)
     {
         answer_e answer = answer_e::NONE;
 
-        if (begin_full_window("Question", activity))
+        const bool open = begin_gate_window("Question", activity, over_project);
+        if (open)
         {
             ImGui::TextWrapped("%s", question.c_str());
             ImGui::Spacing();
@@ -486,9 +511,23 @@ namespace tau::editor::project_manager
 
             panels::draw_log_view();
         }
-        ImGui::End();
+        end_gate_window(over_project, open);
 
         return answer;
+    }
+
+    void close_gate_modal()
+    {
+        const ImGuiID id = ImGui::GetID(GATE_MODAL);
+        const ImGuiContext& g = *ImGui::GetCurrentContext();
+        for (int level = 0; level < g.OpenPopupStack.Size; level++)
+        {
+            if (g.OpenPopupStack[level].PopupId == id)
+            {
+                ImGui::ClosePopupToLevel(level, true);
+                return;
+            }
+        }
     }
 
     std::string user_dir()

@@ -17,9 +17,12 @@
 #include <array>
 #include <atomic>
 #include <chrono>
+#include <filesystem>
+#include <fstream>
 #include <memory>
 #include <mutex>
 #include <string>
+#include <thread>
 #include <unordered_map>
 #include <vector>
 
@@ -417,6 +420,66 @@ namespace tau::renderer::pipelines
             const std::string cooked = assets::cooked_path(get_type_id<shader_t>(), shader_path);
             return vfs::exists(cooked) && read_shader_file(cooked, out);
         }
+
+        // creates and drops pipelines on its own threads, the frame's job workers stay free
+        struct warm_t
+        {
+            std::thread thread;
+            std::atomic<u32_t> done = 0;
+            std::atomic<u32_t> total = 0;
+            std::atomic<bool> running = false;
+            std::atomic<bool> cancel = false;
+        };
+
+        warm_t g_warm;
+
+        void warm_run(std::vector<std::filesystem::path> files)
+        {
+            struct parsed_t
+            {
+                std::string path;
+                shader_file_t file;
+            };
+            std::vector<parsed_t> parsed;
+            parsed.reserve(files.size());
+            for (const std::filesystem::path& path : files)
+            {
+                std::ifstream in(path, std::ios::binary);
+                const std::vector<u8_t> bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+                parsed_t p = {.path = path.generic_string()};
+                if (!bytes.empty() && parse_shader_file(p.path, bytes, p.file)) { parsed.push_back(std::move(p)); }
+            }
+
+            std::vector<std::pair<const parsed_t*, const shader_kernel_t*>> kernels;
+            for (const parsed_t& p : parsed)
+            {
+                for (const shader_kernel_t& k : p.file.kernels) { kernels.emplace_back(&p, &k); }
+            }
+            g_warm.total = static_cast<u32_t>(kernels.size());
+
+            std::atomic<std::size_t> next = 0;
+            auto work = [&]()
+            {
+                for (std::size_t i = next++; i < kernels.size() && !g_warm.cancel; i = next++)
+                {
+                    const auto [file, kernel] = kernels[i];
+                    modules_t modules;
+                    modules.create(*kernel);
+                    const VkPipeline pipeline =
+                        create_pipeline(kernel->header, modules, display_name(file->path, kernel->header));
+                    if (pipeline != VK_NULL_HANDLE) { vkDestroyPipeline(ctx.device, pipeline, nullptr); }
+                    modules.destroy();
+                    g_warm.done++;
+                }
+            };
+
+            const u32_t workers = std::max(1u, std::thread::hardware_concurrency() / 2);
+            std::vector<std::thread> threads;
+            for (u32_t t = 1; t < workers && t < kernels.size(); t++) { threads.emplace_back(work); }
+            work();
+            for (std::thread& t : threads) { t.join(); }
+            g_warm.running = false;
+        }
     } // namespace
 
     void init()
@@ -608,6 +671,24 @@ namespace tau::renderer::pipelines
         }
     }
 
+    void warm_start(std::vector<std::filesystem::path> cooked_files)
+    {
+        warm_cancel(true);
+        g_warm.done = 0;
+        g_warm.total = 0;
+        g_warm.cancel = false;
+        g_warm.running = true;
+        g_warm.thread = std::thread(&warm_run, std::move(cooked_files));
+    }
+
+    warm_progress_t warm_progress() { return {g_warm.done, g_warm.total, g_warm.running}; }
+
+    void warm_cancel(bool wait)
+    {
+        g_warm.cancel = true;
+        if (wait && g_warm.thread.joinable()) { g_warm.thread.join(); }
+    }
+
     void freeze()
     {
         std::scoped_lock lock(g_mutex);
@@ -618,6 +699,7 @@ namespace tau::renderer::pipelines
 
     void shutdown()
     {
+        warm_cancel(true);
         std::scoped_lock lock(g_mutex);
         for (const slot_t& slot : g_slots)
         {

@@ -346,6 +346,29 @@ namespace tau::editor::imgui
     }
 
     // always records: the acquired image is presented
+    // u32 indices that already point at their vertex: the shader pulls by vertex id, which leaves out vertexOffset
+    // a list past 64k vertices splits into commands with their own VtxOffset
+    static void upload_geometry(const ImDrawData* draw_data, ImDrawVert* vtx_dst, u32_t* idx_dst)
+    {
+        u32_t list_base = 0;
+        for (i32 i = 0; i < draw_data->CmdListsCount; i++)
+        {
+            const ImDrawList* cmd_list = draw_data->CmdLists[i];
+            std::memcpy(vtx_dst, cmd_list->VtxBuffer.Data, cmd_list->VtxBuffer.Size * sizeof(ImDrawVert));
+            for (const ImDrawCmd& cmd : cmd_list->CmdBuffer)
+            {
+                const u32_t base = list_base + cmd.VtxOffset;
+                for (u32_t j = cmd.IdxOffset; j < cmd.IdxOffset + cmd.ElemCount; j++)
+                {
+                    idx_dst[j] = static_cast<u32_t>(cmd_list->IdxBuffer.Data[j]) + base;
+                }
+            }
+            vtx_dst += cmd_list->VtxBuffer.Size;
+            idx_dst += cmd_list->IdxBuffer.Size;
+            list_base += static_cast<u32_t>(cmd_list->VtxBuffer.Size);
+        }
+    }
+
     static void record_viewport_draw(viewport_frame_t& frame, viewport_data_t& vd, ImDrawData* draw_data,
                                      u32_t image_index)
     {
@@ -367,21 +390,8 @@ namespace tau::editor::imgui
             frame.material_addr = renderer::get_buffer_address(frame.material_buffer);
         }
 
-        ImDrawVert* vtx_dst = (ImDrawVert*)frame.vertex_mapped;
-        u32_t* idx_dst = (u32_t*)frame.index_mapped;
-        i32 global_vtx_offset = 0;
-        for (i32 i = 0; i < draw_data->CmdListsCount; i++)
-        {
-            const ImDrawList* cmd_list = draw_data->CmdLists[i];
-            std::memcpy(vtx_dst, cmd_list->VtxBuffer.Data, cmd_list->VtxBuffer.Size * sizeof(ImDrawVert));
-            for (i32 j = 0; j < cmd_list->IdxBuffer.Size; j++)
-            {
-                idx_dst[j] = (u32_t)(cmd_list->IdxBuffer.Data[j]) + global_vtx_offset;
-            }
-            vtx_dst += cmd_list->VtxBuffer.Size;
-            idx_dst += cmd_list->IdxBuffer.Size;
-            global_vtx_offset += cmd_list->VtxBuffer.Size;
-        }
+        upload_geometry(draw_data, static_cast<ImDrawVert*>(frame.vertex_mapped),
+                        static_cast<u32_t*>(frame.index_mapped));
 
         vec2 scale = {2.0f / draw_data->DisplaySize.x, 2.0f / draw_data->DisplaySize.y};
         vec2 translate = {-1.0f - draw_data->DisplayPos.x * scale.x, -1.0f - draw_data->DisplayPos.y * scale.y};
@@ -641,25 +651,8 @@ namespace tau::editor::imgui
                 ctx.index_buffer_size[cur_frame] = index_size + 5000;
             }
 
-            ImDrawVert* vtx_dst = (ImDrawVert*)ctx.vertex_mapped[cur_frame];
-            u32_t* idx_dst = (u32_t*)ctx.index_mapped[cur_frame];
-
-            i32 global_vtx_offset = 0;
-
-            for (i32 i = 0; i < draw_data->CmdListsCount; i++)
-            {
-                const ImDrawList* cmd_list = draw_data->CmdLists[i];
-                std::memcpy(vtx_dst, cmd_list->VtxBuffer.Data, cmd_list->VtxBuffer.Size * sizeof(ImDrawVert));
-
-                for (i32 j = 0; j < cmd_list->IdxBuffer.Size; j++)
-                {
-                    idx_dst[j] = (u32_t)(cmd_list->IdxBuffer.Data[j]) + global_vtx_offset;
-                }
-
-                vtx_dst += cmd_list->VtxBuffer.Size;
-                idx_dst += cmd_list->IdxBuffer.Size;
-                global_vtx_offset += cmd_list->VtxBuffer.Size;
-            }
+            upload_geometry(draw_data, static_cast<ImDrawVert*>(ctx.vertex_mapped[cur_frame]),
+                            static_cast<u32_t*>(ctx.index_mapped[cur_frame]));
 
             vec2 scale = {
                 2.0f / draw_data->DisplaySize.x,
@@ -749,6 +742,8 @@ namespace tau::editor::imgui
 
     void init()
     {
+        // see upload_geometry
+        ImGui::GetIO().BackendFlags |= ImGuiBackendFlags_RendererHasVtxOffset;
 
         ctx.pipeline = renderer::pipelines::find("engine://assets/shaders/imgui.slang", "fs_imgui");
 

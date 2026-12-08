@@ -4,9 +4,11 @@
 #include "tau/rhi/gpu_structs.h"
 #include "tau/rhi/vulkan.h"
 
+#include <filesystem>
 #include <span>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace tau { struct shader_file_t; }
 
@@ -69,6 +71,20 @@ namespace tau::renderer::pipelines
     TAU_ENGINE_API void push(VkCommandBuffer cmd, const gpu::PushConstants& pc);
     // cull mode and front face of a kernel with cull "Dynamic"
     TAU_ENGINE_API void set_raster(VkCommandBuffer cmd, raster_mode_e mode);
+
+    // a project about to open: its cooked shaders' pipelines created on background threads and dropped, so the build
+    // at its open finds them in the pipeline cache; nothing installed, the running frames are not touched
+    struct warm_progress_t
+    {
+        u32_t done = 0;
+        u32_t total = 0;
+        bool running = false;
+    };
+
+    TAU_ENGINE_API void warm_start(std::vector<std::filesystem::path> cooked_files);
+    TAU_ENGINE_API warm_progress_t warm_progress();
+    // stops after the pipelines in flight; `wait` joins
+    TAU_ENGINE_API void warm_cancel(bool wait = false);
 
     // later builds count as late
     TAU_ENGINE_API void freeze();

@@ -142,7 +142,7 @@ namespace tau::editor::viewport_input
         if (ctx.cur_mode != editor_mode_e::EDIT) { return; }
 
         ImGuiIO& io = ImGui::GetIO();
-        const bool flying = tau::input::get_mouse_button(tau::input::mouse_button_e::Right);
+        const bool flying = editor_camera::flying();
         const bool over_viewport = ctx.is_viewport_hovered || ctx.is_viewport_focused;
 
         if (over_viewport && !flying && !io.WantTextInput && !ctx.handle_dragging)

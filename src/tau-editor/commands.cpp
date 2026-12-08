@@ -169,6 +169,8 @@ namespace tau::editor::commands
         return clicked;
     }
 
+    bool waiting() { return g_parked.has_value(); }
+
     void draw_unsaved_prompt(const editor_context_t& ctx)
     {
         if (!g_parked) { return; }

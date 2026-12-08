@@ -267,6 +267,7 @@ namespace tau::editor::settings
             ctx.snap_move = snap.value("move", ctx.snap_move);
             ctx.snap_rotate_deg = snap.value("rotate_deg", ctx.snap_rotate_deg);
             ctx.snap_scale = snap.value("scale", ctx.snap_scale);
+            ctx.fly_speed = std::clamp(data.value("fly_speed", ctx.fly_speed), 0.1f, 1000.0f);
         }
         else
         {
@@ -290,13 +291,14 @@ namespace tau::editor::settings
         }
 
         const nlohmann::json data = {
-            {"keymap",   std::move(bindings)                            },
-            {"theme",    THEME_IDS[static_cast<std::size_t>(look.theme)]},
-            {"ui_scale", tidy(look.ui_scale)                            },
+            {"keymap",    std::move(bindings)                            },
+            {"theme",     THEME_IDS[static_cast<std::size_t>(look.theme)]},
+            {"ui_scale",  tidy(look.ui_scale)                            },
             {"snap",
              {{"move", tidy(ctx.snap_move)},
               {"rotate_deg", tidy(ctx.snap_rotate_deg)},
-              {"scale", tidy(ctx.snap_scale)}}                          },
+              {"scale", tidy(ctx.snap_scale)}}                           },
+            {"fly_speed", tidy(ctx.fly_speed)                            },
         };
 
         std::ofstream file(settings_path());

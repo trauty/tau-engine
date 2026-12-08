@@ -188,28 +188,30 @@ namespace tau::editor::asset_cook
 
     void set_project(const std::string& project_file) { g_project_file = project_file; }
 
+    const std::string& project_file() { return g_project_file; }
+
     bool cook_asset(const fs::path& source_file, std::string& out_err)
     {
         const fs::path one[] = {source_file};
         return cook_assets(one, out_err);
     }
 
-    static bool project_target(cook_target_t& out, std::string& out_err)
+    static bool project_target(const std::string& project_file, cook_target_t& out, std::string& out_err)
     {
-        if (g_project_file.empty())
+        if (project_file.empty())
         {
             out_err = "no project open";
             return false;
         }
 
         tau::project_t project;
-        if (!tau::project_t::load(g_project_file, project))
+        if (!tau::project_t::load(project_file, project))
         {
-            out_err = "cannot load project " + g_project_file;
+            out_err = "cannot load project " + project_file;
             return false;
         }
 
-        out = {project.assets_dir, project.cooked_assets_dir / "game", "game", g_project_file};
+        out = {project.assets_dir, project.cooked_assets_dir / "game", "game", project_file};
         return true;
     }
 
@@ -219,7 +221,7 @@ namespace tau::editor::asset_cook
         if (source_files.empty()) { return true; }
 
         cook_target_t target;
-        if (!project_target(target, out_err)) { return false; }
+        if (!project_target(g_project_file, target, out_err)) { return false; }
 
         return run_cooker(target, source_files, out_err, out_report, cancel);
     }
@@ -234,10 +236,11 @@ namespace tau::editor::asset_cook
         return run_cooker(target, source_files, out_err, out_report, cancel);
     }
 
-    bool cook_project(std::string& out_err, tau::os::process_cancel_t* cancel, cook_report_t* out_report)
+    bool cook_project(const std::string& project_file, std::string& out_err, tau::os::process_cancel_t* cancel,
+                      cook_report_t* out_report)
     {
         cook_target_t target;
-        if (!project_target(target, out_err)) { return false; }
+        if (!project_target(project_file, target, out_err)) { return false; }
 
         return run_cooker(target, {}, out_err, out_report, cancel);
     }
@@ -311,7 +314,9 @@ namespace tau::editor::asset_cook
             fs::remove(report_path, ec);
         }
 
-        if (run.started && !run.cancelled)
+        // a project being opened gets its map at the mount: merged now, it would re-point the open project's paths
+        const bool open_project = target.project_file.empty() || target.project_file == fs::path(g_project_file);
+        if (run.started && !run.cancelled && open_project)
         {
             std::ifstream map(target.output.parent_path() / "guid_map.json");
             const std::string text((std::istreambuf_iterator<char>(map)), std::istreambuf_iterator<char>());
