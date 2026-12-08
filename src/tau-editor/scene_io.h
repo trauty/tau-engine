@@ -1,5 +1,8 @@
 #pragma once
 
+#include "tau-editor/commands.h"
+
+#include <optional>
 #include <string>
 
 namespace tau
@@ -13,6 +16,8 @@ namespace tau::editor::scene_io
     void init(editor_context_t& ctx);
 
     bool save(world_t& world, editor_context_t& ctx, const std::string& path);
+    // the file dialog, then SAVE_SCENE_TO; then pushed after it unless cancelled
+    void save_as(const editor_context_t& ctx, std::optional<commands::request_t> then = std::nullopt);
     bool load(world_t& world, editor_context_t& ctx, const std::string& path);
     void clear(world_t& world, editor_context_t& ctx);
 

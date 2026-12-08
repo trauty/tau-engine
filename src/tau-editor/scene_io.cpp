@@ -27,6 +27,7 @@
 #include <fstream>
 #include <json/json.hpp>
 #include <map>
+#include <memory>
 #include <tuple>
 #include <utility>
 #include <vector>
@@ -37,18 +38,19 @@ namespace tau::editor::scene_io
     {
         constexpr SDL_DialogFileFilter SCENE_FILTER = {"Tau Scene", "scene"};
 
-        // past the unsaved prompt already, OPEN_SCENE asked before the dialog
         void SDLCALL open_scene_callback(void*, const char* const* filelist, int)
         {
-            if (filelist && filelist[0])
-            {
-                commands::push({.command = commands::command_e::LOAD_SCENE, .path = filelist[0], .confirmed = true});
-            }
+            if (filelist && filelist[0]) { commands::push(commands::command_e::LOAD_SCENE, filelist[0]); }
         }
 
-        void SDLCALL save_scene_callback(void*, const char* const* filelist, int)
+        // once per dialog, null list on error, empty on cancel
+        void SDLCALL save_scene_callback(void* then, const char* const* filelist, int)
         {
-            if (filelist && filelist[0]) { commands::push(commands::command_e::SAVE_SCENE_TO, filelist[0]); }
+            const std::unique_ptr<commands::request_t> follow_up(static_cast<commands::request_t*>(then));
+            if (!filelist || !filelist[0]) { return; }
+
+            commands::push(commands::command_e::SAVE_SCENE_TO, filelist[0]);
+            if (follow_up) { commands::push(std::move(*follow_up)); }
         }
 
         const char* dialog_dir(const editor_context_t& ctx)
@@ -81,7 +83,6 @@ namespace tau::editor::scene_io
                                              .run = [](world_t& world, editor_context_t& ctx,
                                                        const commands::request_t&) { clear(world, ctx); }});
         commands::set(command_e::OPEN_SCENE, {.label = "Open Scene...",
-                                              .discards = discards_e::SCENE,
                                               .enabled = &editing,
                                               .run = [](world_t&, editor_context_t& ctx, const commands::request_t&)
                                               {
@@ -103,17 +104,18 @@ namespace tau::editor::scene_io
         commands::set(command_e::SAVE_SCENE_AS,
                       {.label = "Save Scene As...",
                        .enabled = [](const editor_context_t& ctx) { return editing(ctx) && !prefab_stage::is_open(); },
-                       .run =
-                           [](world_t&, editor_context_t& ctx, const commands::request_t&)
-                       {
-                           SDL_ShowSaveFileDialog(save_scene_callback, nullptr, window::get_window(), &SCENE_FILTER, 1,
-                                                  dialog_dir(ctx));
-                       }});
+                       .run = [](world_t&, editor_context_t& ctx, const commands::request_t&) { save_as(ctx); }});
         commands::set(command_e::SAVE_SCENE_TO,
                       {.label = "Save Scene",
                        .enabled = [](const editor_context_t& ctx) { return editing(ctx) && !prefab_stage::is_open(); },
                        .run = [](world_t& world, editor_context_t& ctx, const commands::request_t& request)
                        { save(world, ctx, request.path); }});
+    }
+
+    void save_as(const editor_context_t& ctx, std::optional<commands::request_t> then)
+    {
+        commands::request_t* follow_up = then ? new commands::request_t(std::move(*then)) : nullptr;
+        SDL_ShowSaveFileDialog(save_scene_callback, follow_up, window::get_window(), &SCENE_FILTER, 1, dialog_dir(ctx));
     }
 
     void set_path(editor_context_t& ctx, const std::string& path)

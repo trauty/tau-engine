@@ -5,12 +5,14 @@
 #include "tau-editor/asset_files.h"
 #include "tau-editor/editor_context.h"
 #include "tau-editor/history.h"
+#include "tau-editor/import_edit.h"
 #include "tau-editor/widgets.h"
 #include "tau/asset.h"
 #include "tau/asset_sources.h"
 #include "tau/assets/material.h"
 #include "tau/assets/shader.h"
 #include "tau/assets/texture.h"
+#include "tau/guid.h"
 #include "tau/hash.h"
 #include "tau/log.h"
 #include "tau/rhi/context.h"
@@ -22,6 +24,7 @@
 #include <filesystem>
 #include <fstream>
 #include <json/json.hpp>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -525,6 +528,45 @@ namespace tau::editor::material_edit
         return out;
     }
 
+    namespace
+    {
+        bool extract(world_t& world, const std::string& vfs)
+        {
+            const std::optional<assets::sub_asset_path_t> part = assets::split_sub_asset(vfs);
+            if (!part) { return false; }
+
+            const std::string model_vfs(part->model);
+            const std::string model_rel = asset_files::rel_of(model_vfs);
+            if (model_rel.empty())
+            {
+                TAU_LOG_ERROR("ASSETS", "Cannot extract {}: its model is no project asset", vfs);
+                return false;
+            }
+
+            nlohmann::json data = to_json(assets::load<material_t>(vfs));
+            if (data.is_null())
+            {
+                TAU_LOG_ERROR("ASSETS", "Cannot extract {}: its shader is not loaded", vfs);
+                return false;
+            }
+
+            const std::string name = std::filesystem::path(std::string(part->name)).stem().string();
+            const std::string target =
+                asset_files::unique_path(std::filesystem::path(model_rel).parent_path().generic_string(), name, ".mat");
+
+            const asset_guid_t guid = guid::generate();
+            data["guid"] = guid::to_string(guid);
+
+            const u64_t entry = asset_files::reserve_entry();
+            const history::target_t files = {history::PROJECT_FILES, entry};
+            history::begin(world, "Extract " + name, {&files, 1});
+            const bool written = asset_files::write_new_file(entry, target, data.dump(4) + "\n");
+            history::end(world);
+
+            return written && import_edit::remap_material(world, model_vfs, name, asset_handle_t{guid});
+        }
+    } // namespace
+
     void init(editor_context_t&)
     {
         history::reg_editable(get_type_id<material_t>(), &capture, &apply, &write);
@@ -537,6 +579,7 @@ namespace tau::editor::material_edit
             .load_when_inspected = true,
             .draw_inspector = &draw_inspector,
             .draw_inline = &edit_properties,
+            .extract = &extract,
         });
     }
 } // namespace tau::editor::material_edit

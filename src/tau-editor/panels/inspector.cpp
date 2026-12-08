@@ -598,8 +598,7 @@ namespace tau::editor::panels
 
             import_edit::draw(world, path);
 
-            const bool sub_asset = assets::split_sub_asset(path).has_value();
-            if (sub_asset) { ImGui::TextDisabled("Read-only: part of its model"); }
+            const bool sub_asset = widgets::part_note(world, type->id, path);
             ImGui::BeginDisabled(sub_asset);
             if (editor && editor->draw_inspector) { editor->draw_inspector(world, ctx, path, inspected.handle); }
             ImGui::EndDisabled();

@@ -7,18 +7,14 @@
 #include "tau-editor/asset_files.h"
 #include "tau-editor/data_edit.h"
 #include "tau-editor/history.h"
-#include "tau-editor/import_edit.h"
 #include "tau-editor/keymap.h"
-#include "tau-editor/material_edit.h"
 #include "tau-editor/panels/hierarchy.h"
 #include "tau-editor/prefab_edit.h"
 #include "tau-editor/prefab_stage.h"
 #include "tau/asset.h"
-#include "tau/assets/material.h"
 #include "tau/assets/model.h"
 #include "tau/assets/texture.h"
 #include "tau/engine.h"
-#include "tau/guid.h"
 #include "tau/log.h"
 #include "tau/rhi/renderer_constants.h"
 #include "tau/systems/guid.h"
@@ -538,15 +534,17 @@ namespace tau::editor::panels
             ImGui::Separator();
 
             const bool can = editable(ctx) && !item.sub;
-            if (item.sub && item.type && item.type->id == get_type_id<material_t>())
+            const asset_editors::asset_editor_t* editor = item.type ? asset_editors::of(item.type->id) : nullptr;
+            if (item.sub && editor && editor->extract)
             {
-                if (ImGui::MenuItem("Extract Material", nullptr, false, editable(ctx)))
+                if (ImGui::MenuItem(("Extract " + std::string(item.type->display_name)).c_str(), nullptr, false,
+                                    editable(ctx)))
                 {
                     g.action = {action_kind_e::EXTRACT, item.rel};
                 }
                 if (ImGui::IsItemHovered())
                 {
-                    ImGui::SetTooltip("Writes an editable .mat beside the model and draws the model with it");
+                    ImGui::SetTooltip("Writes an editable copy beside the model and draws the model with it");
                 }
                 ImGui::Separator();
             }
@@ -732,38 +730,6 @@ namespace tau::editor::panels
             if (g.root == root_e::GAME && g.search[0] == '\0') { grid_drop_target(ctx); }
         }
 
-        // the read-only material as an editable .mat beside the model, then the model remapped to it
-        void extract_material(world_t& world, const std::string& rel)
-        {
-            const std::string vfs = vfs_of(g.root, rel);
-            const std::optional<assets::sub_asset_path_t> part = assets::split_sub_asset(vfs);
-            if (!part) { return; }
-
-            nlohmann::json data = material_edit::to_json(assets::load<material_t>(vfs));
-            if (data.is_null())
-            {
-                TAU_LOG_ERROR("ASSETS", "Cannot extract {}: its shader is not loaded", vfs);
-                return;
-            }
-
-            const std::string model_vfs(part->model);
-            const std::string name = fs::path(std::string(part->name)).stem().string();
-            const std::string model_rel = asset_files::rel_of(model_vfs);
-            const std::string target =
-                asset_files::unique_path(fs::path(model_rel).parent_path().generic_string(), name, ".mat");
-
-            const asset_guid_t guid = guid::generate();
-            data["guid"] = guid::to_string(guid);
-
-            const u64_t entry = asset_files::reserve_entry();
-            const history::target_t files = {history::PROJECT_FILES, entry};
-            history::begin(world, "Extract " + name, {&files, 1});
-            const bool written = asset_files::write_new_file(entry, target, data.dump(4) + "\n");
-            history::end(world);
-
-            if (written) { import_edit::remap_material(world, model_vfs, name, asset_handle_t{guid}); }
-        }
-
         void run_action(world_t& world, editor_context_t& ctx)
         {
             const action_t action = std::move(g.action);
@@ -821,7 +787,13 @@ namespace tau::editor::panels
                 asset_files::move(world, rels, action.rel);
                 break;
             }
-            case action_kind_e::EXTRACT: extract_material(world, action.rel); break;
+            case action_kind_e::EXTRACT:
+            {
+                const std::string vfs = vfs_of(g.root, action.rel);
+                const asset_editors::asset_editor_t* editor = asset_editors::of_path(vfs);
+                if (editor && editor->extract) { editor->extract(world, vfs); }
+                break;
+            }
             case action_kind_e::MAKE_PREFAB:
             {
                 const ecs::entity_t entity = guid_system::find(world.registry, action.entity);

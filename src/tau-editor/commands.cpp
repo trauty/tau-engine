@@ -40,45 +40,64 @@ namespace tau::editor::commands
             return false;
         }
 
-        void run_one(world_t& world, editor_context_t& ctx, const request_t& request)
+        void park(const request_t& request)
         {
-            if (request.command >= command_e::COUNT || !enabled(ctx, request.command)) { return; }
-            const command_t& def = def_of(request.command);
-            if (!def.run) { return; }
-
-            if (def.discards != discards_e::NOTHING && !request.confirmed)
-            {
-                prefab_stage::close(world, ctx);
-                if (has_unsaved(def.discards))
-                {
-                    g_parked = request;
-                    return;
-                }
-            }
-
-            def.run(world, ctx, request);
+            g_parked = request;
+            g_parked->answer = answer_e::NONE;
         }
 
-        // false when something stayed unsaved
-        bool save_unsaved(world_t& world, editor_context_t& ctx, discards_e discards)
+        // false when something stayed unsaved or waits on the Save As dialog
+        bool save_unsaved(world_t& world, editor_context_t& ctx, const request_t& request, discards_e discards)
         {
             bool ok = discards != discards_e::EVERYTHING || history::save_assets();
             if (history::is_dirty(history::OPEN_SCENE))
             {
                 if (ctx.current_scene_path.empty())
                 {
-                    push(command_e::SAVE_SCENE_AS);
+                    // re-checked after the dialog: asks again for whatever is left
+                    request_t then = request;
+                    then.answer = answer_e::NONE;
+                    scene_io::save_as(ctx, std::move(then));
                     return false;
                 }
                 ok = scene_io::save(world, ctx, ctx.current_scene_path) && ok;
             }
+
+            if (!ok) { park(request); }
             return ok;
+        }
+
+        void run_one(world_t& world, editor_context_t& ctx, const request_t& request)
+        {
+            if (request.command >= command_e::COUNT || !enabled(ctx, request.command)) { return; }
+            const command_t& def = def_of(request.command);
+            if (!def.run) { return; }
+
+            if (def.discards != discards_e::NOTHING)
+            {
+                if (request.answer == answer_e::NONE && has_unsaved(def.discards))
+                {
+                    park(request);
+                    return;
+                }
+
+                // saved or discarded is the Edit world; the stage's edits stay an unsaved prefab
+                if (ctx.cur_mode != editor_mode_e::EDIT && enabled(ctx, command_e::STOP))
+                {
+                    def_of(command_e::STOP).run(world, ctx, {});
+                }
+                prefab_stage::close(world, ctx);
+                if (request.answer == answer_e::SAVE && !save_unsaved(world, ctx, request, def.discards)) { return; }
+            }
+
+            def.run(world, ctx, request);
         }
 
         std::string doc_label(const editor_context_t& ctx, history::doc_t doc)
         {
             if (doc.kind == history::doc_kind_e::ASSET) { return history::asset_path(doc); }
             if (doc.kind == history::doc_kind_e::IMPORT) { return history::asset_path(doc) + " (import settings)"; }
+            if (doc.kind == history::doc_kind_e::STAGE) { return history::asset_path(doc) + " (open prefab)"; }
             return ctx.current_scene_path.empty() ? "Untitled scene"
                                                   : std::filesystem::path(ctx.current_scene_path).filename().string();
         }
@@ -150,7 +169,7 @@ namespace tau::editor::commands
         return clicked;
     }
 
-    void draw_unsaved_prompt(world_t& world, editor_context_t& ctx)
+    void draw_unsaved_prompt(const editor_context_t& ctx)
     {
         if (!g_parked) { return; }
 
@@ -170,8 +189,7 @@ namespace tau::editor::commands
         for (const history::doc_t doc : history::dirty_docs())
         {
             if (doc.kind == history::doc_kind_e::SCENE) { scene.push_back(doc_label(ctx, doc)); }
-            else if ((doc.kind == history::doc_kind_e::ASSET || doc.kind == history::doc_kind_e::IMPORT) &&
-                     discards == discards_e::EVERYTHING)
+            else if (doc.kind != history::doc_kind_e::FILES && discards == discards_e::EVERYTHING)
             {
                 const std::string path = history::asset_path(doc);
                 const std::optional<vfs::asset_path_parts_t> parts = vfs::split_asset_path(path);
@@ -191,30 +209,27 @@ namespace tau::editor::commands
         group("Scene", scene, nullptr);
         group("Project assets", project_assets, nullptr);
         group("Engine assets", engine_assets, "Saving writes into the engine's own assets folder.");
+        if (ctx.cur_mode != editor_mode_e::EDIT)
+        {
+            ImGui::Spacing();
+            ImGui::TextDisabled("Play stops first: the scene is saved as it was before Play.");
+        }
         ImGui::Spacing();
 
-        bool go_on = false;
+        // run at the next frame's start: the stage closes there, never mid UI frame
+        answer_e answer = answer_e::NONE;
         bool close = false;
-
-        if (ImGui::Button("Save"))
-        {
-            go_on = save_unsaved(world, ctx, discards);
-            close = true;
-        }
+        if (ImGui::Button("Save")) { answer = answer_e::SAVE; }
         ImGui::SameLine();
-        if (ImGui::Button("Don't Save"))
-        {
-            go_on = true;
-            close = true;
-        }
+        if (ImGui::Button("Don't Save")) { answer = answer_e::DISCARD; }
         ImGui::SameLine();
         if (ImGui::Button("Cancel") || ImGui::IsKeyPressed(ImGuiKey_Escape, false)) { close = true; }
 
-        if (close)
+        if (close || answer != answer_e::NONE)
         {
-            if (go_on)
+            if (answer != answer_e::NONE)
             {
-                g_parked->confirmed = true;
+                g_parked->answer = answer;
                 push(std::move(*g_parked));
             }
             g_parked.reset();

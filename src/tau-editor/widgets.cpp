@@ -2,6 +2,7 @@
 
 #include "imgui.h"
 #include "tau-editor/asset_editors.h"
+#include "tau-editor/asset_files.h"
 #include "tau-editor/history.h"
 #include "tau-editor/panels/asset_browser.h"
 #include "tau/asset.h"
@@ -26,6 +27,29 @@ namespace tau::editor::widgets
 
     bool asset_unsaved(asset_handle_t handle)
     { return handle.is_valid() && history::is_dirty({history::doc_kind_e::ASSET, handle.guid}); }
+
+    bool part_note(world_t& world, u64_t asset_type_hash, const std::string& path)
+    {
+        const std::optional<assets::sub_asset_path_t> part = assets::split_sub_asset(path);
+        if (!part) { return false; }
+
+        ImGui::TextDisabled("Read-only: part of its model");
+        const asset_editors::asset_editor_t* editor = asset_editors::of(asset_type_hash);
+        if (!editor || !editor->extract) { return true; }
+
+        // files change in Edit only
+        const bool can = !asset_files::rel_of(part->model).empty() && history::records({history::PROJECT_FILES, 0});
+        ImGui::SameLine();
+        ImGui::BeginDisabled(!can);
+        if (ImGui::SmallButton("Extract")) { editor->extract(world, path); }
+        ImGui::EndDisabled();
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+        {
+            ImGui::SetTooltip(can ? "Writes an editable copy beside the model and draws the model with it"
+                                  : "Writes an editable copy beside the model: in Edit, for a project model");
+        }
+        return true;
+    }
 
     namespace
     {
@@ -210,7 +234,10 @@ namespace tau::editor::widgets
             ImGui::Indent();
             if (ImGui::TreeNode("Properties"))
             {
+                const bool part = part_note(world, asset_type_hash, cur_path);
+                ImGui::BeginDisabled(part);
                 editor->draw_inline(world, handle);
+                ImGui::EndDisabled();
                 ImGui::TreePop();
             }
             ImGui::Unindent();

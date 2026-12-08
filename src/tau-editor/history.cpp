@@ -82,7 +82,7 @@ namespace tau::editor::history
         bool open_in_place = false;
         std::vector<pending_t> pending;
 
-        bool enabled() { return g_ctx && g_ctx->cur_mode == editor_mode_e::EDIT; }
+        bool editing() { return g_ctx && g_ctx->cur_mode == editor_mode_e::EDIT; }
 
         doc_entry_t* find_doc(doc_t doc)
         {
@@ -260,6 +260,10 @@ namespace tau::editor::history
 
     } // namespace
 
+    // Stop puts the world back, files change in Edit only
+    bool records(target_t target)
+    { return editing() || (g_ctx && (target.doc.kind == doc_kind_e::ASSET || target.doc.kind == doc_kind_e::IMPORT)); }
+
     target_t entity_target(u64_t guid) { return {g_entity_doc, guid}; }
 
     void set_entity_doc(doc_t doc) { g_entity_doc = doc; }
@@ -334,7 +338,7 @@ namespace tau::editor::history
 
     void begin(world_t& world, std::string_view label, std::span<const target_t> targets)
     {
-        if (!enabled()) { return; }
+        if (!editing() && (targets.empty() || !std::all_of(targets.begin(), targets.end(), &records))) { return; }
         if (open) { commit(world); }
 
         open = step_t{.label = std::string(label), .selection_before = g_ctx->selection};
@@ -363,7 +367,7 @@ namespace tau::editor::history
 
     void watch(world_t& world, target_t target)
     {
-        if (!enabled() || (open && contains(*open, target)) || !input_this_frame()) { return; }
+        if (!records(target) || (open && contains(*open, target)) || !input_this_frame()) { return; }
 
         std::vector<u8_t> state = capture(world, target);
         const auto it =
@@ -377,7 +381,7 @@ namespace tau::editor::history
 
     void edited(world_t&, target_t target, std::string_view label)
     {
-        if (!enabled() || (open && !open_in_place)) { return; }
+        if (!records(target) || (open && !open_in_place)) { return; }
 
         if (!open)
         {
@@ -400,19 +404,14 @@ namespace tau::editor::history
 
     void update(world_t& world, editor_context_t& ctx)
     {
-        if (!enabled())
-        {
-            open.reset();
-            open_in_place = false;
-            pending.clear();
-            return;
-        }
+        if (!g_ctx) { return; }
 
         const bool interacting = ImGui::IsAnyItemActive();
         if (open && open_in_place && !interacting) { commit(world); }
         if (!interacting) { pending.clear(); }
 
-        if (ImGui::GetIO().WantTextInput || open || ctx.handle_dragging) { return; }
+        // undo and redo in Edit only
+        if (!editing() || ImGui::GetIO().WantTextInput || open || ctx.handle_dragging) { return; }
 
         if (keymap::pressed(keymap::action_e::UNDO, true)) { undo(world, ctx); }
         else if (keymap::pressed(keymap::action_e::REDO, true)) { redo(world, ctx); }
@@ -456,7 +455,7 @@ namespace tau::editor::history
 
     void undo(world_t& world, editor_context_t& ctx)
     {
-        if (!enabled() || open || !can_undo()) { return; }
+        if (!editing() || open || !can_undo()) { return; }
 
         const step_t& step = steps[--cursor];
         apply(world, step.changes, true);
@@ -466,7 +465,7 @@ namespace tau::editor::history
 
     void redo(world_t& world, editor_context_t& ctx)
     {
-        if (!enabled() || open || !can_redo()) { return; }
+        if (!editing() || open || !can_redo()) { return; }
 
         const step_t& step = steps[cursor++];
         apply(world, step.changes, false);
@@ -523,7 +522,7 @@ namespace tau::editor::history
     std::string asset_path(doc_t doc)
     {
         const doc_entry_t* entry = find_doc(doc);
-        if (!entry || (doc.kind != doc_kind_e::ASSET && doc.kind != doc_kind_e::IMPORT)) { return {}; }
+        if (!entry || doc.kind == doc_kind_e::SCENE || doc.kind == doc_kind_e::FILES) { return {}; }
         return assets::path_of(asset_handle_t{doc.id});
     }
 

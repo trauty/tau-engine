@@ -216,7 +216,7 @@ static void update_editor_ui(tau::editor_context_t& ctx)
 
     tau::editor::project_settings::draw(world, ctx);
     tau::editor::graphics_settings::draw(world, ctx);
-    tau::editor::commands::draw_unsaved_prompt(world, ctx);
+    tau::editor::commands::draw_unsaved_prompt(ctx);
 
     tau::editor::handles::update(world, ctx);
     tau::editor::viewport_input::update(world, ctx);

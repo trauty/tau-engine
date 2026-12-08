@@ -19,7 +19,7 @@ namespace tau::editor::commands
         PLAY,
         STOP,
         NEW_SCENE,
-        // the file dialog, LOAD_SCENE with its answer
+        // the file dialog, LOAD_SCENE with its answer (asks then)
         OPEN_SCENE,
         LOAD_SCENE,
         // assets, then the open prefab or scene
@@ -46,12 +46,20 @@ namespace tau::editor::commands
         EVERYTHING,
     };
 
+    // the unsaved prompt's answer
+    enum class answer_e : u8_t
+    {
+        NONE,
+        SAVE,
+        DISCARD,
+    };
+
     struct request_t
     {
         command_e command = command_e::COUNT;
         std::string path;
         u64_t guid = 0;
-        bool confirmed = false;
+        answer_e answer = answer_e::NONE;
     };
 
     struct command_t
@@ -81,5 +89,5 @@ namespace tau::editor::commands
     bool button(const editor_context_t& ctx, command_e command, const char* label = nullptr, bool small = false);
 
     // modal for a command waiting on unsaved changes, after the panels
-    void draw_unsaved_prompt(world_t& world, editor_context_t& ctx);
+    void draw_unsaved_prompt(const editor_context_t& ctx);
 } // namespace tau::editor::commands

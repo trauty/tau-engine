@@ -78,6 +78,9 @@ namespace tau::editor::history
     void end(world_t& world);
     void cancel(world_t& world);
 
+    // Play records asset and import targets only
+    bool records(target_t target);
+
     // in place widgets: watch before drawing, report changes
     // step stays open while an item is active
     void watch(world_t& world, target_t target);
@@ -101,7 +104,7 @@ namespace tau::editor::history
     bool is_dirty(doc_t doc);
     bool any_dirty();
     std::vector<doc_t> dirty_docs();
-    // asset and import docs
+    // asset, import and stage docs
     std::string asset_path(doc_t doc);
     void mark_saved(doc_t doc);
     // disk differs with no step saying so: dirty until saved
