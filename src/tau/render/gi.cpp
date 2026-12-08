@@ -211,7 +211,7 @@ namespace tau::renderer::gi
         // snapped windows around center; the frame's sets to trace with a new rotation each: cascade 0 every other
         // update (weighted, else all in turn), the others in turn. True: every probe starts over (another spacing or
         // cascade count)
-        bool update_cascades(cascades_t& c, const vec3& center, f32 base_spacing, const gi_settings_t& s, u32_t frame,
+        bool update_cascades(cascades_t& c, const vec3& center, f32 base_spacing, const gi_settings_t& s,
                              bool weighted0)
         {
             const u32_t count = s.cascades;
@@ -251,7 +251,6 @@ namespace tau::renderer::gi
                 gpu::GiCascade& gc = c.cascades[cascade];
                 random_rotation(c.rng, gc.rotation);
                 gc.rays = c.rays;
-                gc.last_update = frame;
             }
             return spacing_changed;
         }
@@ -884,8 +883,7 @@ namespace tau::renderer::gi
         g_stats.world_ev = g_state.world_ev;
 
         cascades_t& c = g_state.c;
-        // the local volumes: their data lost meanwhile starts them over; one traced per frame (next_volume), its
-        // rotation drawn before the cascades'
+        // the local volumes: their data lost meanwhile starts them over; one traced per frame (next_volume)
         u32_t live = 0;
         for (u32_t i = 0; i < g_state.volumes.size(); i++)
         {
@@ -917,7 +915,7 @@ namespace tau::renderer::gi
         const f32 spacing = std::max(scene->environment.probe_spacing * s.spacing_scale, 0.01f);
         // the boost as it was: a cut's schedule starts the frame after it
         const bool weighted0 = !(g_state.boost > 0 && g_state.boost_cut);
-        const bool restarted = update_cascades(c, center, spacing, s, g_state.frame, weighted0);
+        const bool restarted = update_cascades(c, center, spacing, s, weighted0);
 
         // the boost: probes and cache entries follow at once, easing back to their hysteresis
         const light_key_t key = light_key(*scene);

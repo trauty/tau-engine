@@ -465,7 +465,6 @@ namespace tau::renderer::geometry_cull
         p.cluster_capacity = total;
         p.hiz_mips = out.hiz_mips;
         p.forced_lod = settings.forced_lod;
-        p.hiz_size = {hiz_extent.width, hiz_extent.height};
         p.render_size = vec2(static_cast<f32>(extent.width), static_cast<f32>(extent.height));
         p.max_dispatch = g_max_dispatch;
         p.max_mesh_groups = g_max_mesh_groups;

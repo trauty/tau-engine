@@ -167,9 +167,8 @@ namespace tau::runner
                 {0, 0},
                 captured_extent
             };
-            ticket =
-                renderer::record_readback(rc.cmd, renderer::graph::image(*rc.graph, color),
-                                          VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_ASPECT_COLOR_BIT, 8, rect);
+            ticket = renderer::record_readback(rc.cmd, renderer::graph::image(*rc.graph, color),
+                                               VK_IMAGE_ASPECT_COLOR_BIT, 8, rect);
         }
 
         void build_dump_pass(renderer::graph::graph_t& g, const renderer::frame::targets_t& t, ecs::registry_t&)
@@ -189,9 +188,8 @@ namespace tau::runner
                 {0, 0},
                 captured_extent
             };
-            ldr_ticket =
-                renderer::record_readback(rc.cmd, renderer::graph::image(*rc.graph, output),
-                                          VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_ASPECT_COLOR_BIT, 4, rect);
+            ldr_ticket = renderer::record_readback(rc.cmd, renderer::graph::image(*rc.graph, output),
+                                                   VK_IMAGE_ASPECT_COLOR_BIT, 4, rect);
         }
 
         struct query_pass_t
@@ -263,12 +261,10 @@ namespace tau::runner
                 {0, 0},
                 captured_extent
             };
-            rayhit_ticket =
-                renderer::record_readback(rc.cmd, renderer::graph::image(*rc.graph, images.hits),
-                                          VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_ASPECT_COLOR_BIT, 16, rect);
-            instance_ticket =
-                renderer::record_readback(rc.cmd, renderer::graph::image(*rc.graph, images.instance),
-                                          VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_ASPECT_COLOR_BIT, 4, rect);
+            rayhit_ticket = renderer::record_readback(rc.cmd, renderer::graph::image(*rc.graph, images.hits),
+                                                      VK_IMAGE_ASPECT_COLOR_BIT, 16, rect);
+            instance_ticket = renderer::record_readback(rc.cmd, renderer::graph::image(*rc.graph, images.instance),
+                                                        VK_IMAGE_ASPECT_COLOR_BIT, 4, rect);
         }
 
         void build_rayhit_pass(renderer::graph::graph_t& g, const renderer::frame::targets_t& t, ecs::registry_t&)
@@ -299,17 +295,16 @@ namespace tau::runner
             for (u32_t i = 0; i < 6; i++)
             {
                 gbuffer_dumps[i].ticket = renderer::record_readback(
-                    rc.cmd, renderer::graph::image(*rc.graph, gb.images[i]), VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                    rc.cmd, renderer::graph::image(*rc.graph, gb.images[i]),
                     i == 5 ? VK_IMAGE_ASPECT_DEPTH_BIT : VK_IMAGE_ASPECT_COLOR_BIT, gbuffer_dumps[i].texel_size, rect);
             }
             if (gb.dir_light_atlas.valid())
             {
-                dir_light_atlas_ticket =
-                    renderer::record_readback(rc.cmd, renderer::graph::image(*rc.graph, gb.dir_light_atlas),
-                                              VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_ASPECT_DEPTH_BIT, 4,
-                                              {
-                                                  {0, 0},
-                                                  dir_light_atlas_extent
+                dir_light_atlas_ticket = renderer::record_readback(
+                    rc.cmd, renderer::graph::image(*rc.graph, gb.dir_light_atlas), VK_IMAGE_ASPECT_DEPTH_BIT, 4,
+                    {
+                        {0, 0},
+                        dir_light_atlas_extent
                 });
             }
         }

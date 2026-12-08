@@ -48,9 +48,8 @@ namespace tau::editor::picking
                 {1, 1}
             };
             pick_t pick = r.pick;
-            pick.ticket =
-                renderer::record_readback(rc.cmd, renderer::graph::image(*rc.graph, r.ids),
-                                          VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_ASPECT_COLOR_BIT, 4, rect);
+            pick.ticket = renderer::record_readback(rc.cmd, renderer::graph::image(*rc.graph, r.ids),
+                                                    VK_IMAGE_ASPECT_COLOR_BIT, 4, rect);
             if (pick.ticket != renderer::READBACK_NONE) { g_picks.push_back(pick); }
         }
 

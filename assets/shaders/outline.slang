@@ -151,7 +151,7 @@ OutlineOut fs_outline(OutlineVertex v)
     // visible edges full, hidden ones dimmed; the highlight above the selection
     const uint strong = vis_or & ~vis_center;
     const uint dim = mask_or & ~mask_center;
-    OutlineOut o;
+    OutlineOut o = {};
     if ((strong & 2u) != 0u) { o.color = float4(p.highlight_color.rgb, 1.0f); }
     else if ((strong & 1u) != 0u) { o.color = float4(p.selected_color.rgb, 1.0f); }
     else if ((dim & 2u) != 0u) { o.color = float4(p.highlight_color.rgb, p.hidden_alpha); }

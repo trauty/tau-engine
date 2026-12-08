@@ -340,7 +340,6 @@ namespace tau::renderer::graph
         std::vector<u32_t> logged_failures;
         // begin() calls, for the persistent resources' age
         u64_t frame = 0;
-        stats_t last_stats;
         stats_t stats;
         void* tracy_ctx = nullptr;
     };
@@ -1074,7 +1073,6 @@ namespace tau::renderer::graph
         g.failed = false;
         cache->frame++;
         sweep_persistent(*cache);
-        cache->last_stats = cache->stats;
         cache->stats = {};
     }
 
@@ -1256,16 +1254,6 @@ namespace tau::renderer::graph
     { g.uses.push_back({pass.index, buffer.index, false, access, load_e::LOAD, stages}); }
 
     void set_area(graph_t& g, pass_h pass, VkRect2D area) { g.passes[pass.index].area = area; }
-
-    image_h find_image(const graph_t& g, const char* name)
-    {
-        const std::string_view wanted = name;
-        for (u32_t i = 0; i < g.images.size(); i++)
-        {
-            if (g.images[i].name != nullptr && wanted == g.images[i].name) { return {i}; }
-        }
-        return {};
-    }
 
     bool compile(graph_t& g)
     {
@@ -1760,6 +1748,30 @@ namespace tau::renderer::graph
 
     bool realized(const graph_t& g, image_h h) { return h.valid() && g.compiled && is_realized(g.images[h.index]); }
     bool realized(const graph_t& g, buffer_h h) { return h.valid() && g.compiled && is_realized(g.buffers[h.index]); }
+
+    void memory_barrier(VkCommandBuffer cmd, VkPipelineStageFlags2 src_stage, VkAccessFlags2 src_access,
+                        VkPipelineStageFlags2 dst_stage, VkAccessFlags2 dst_access)
+    {
+        const VkMemoryBarrier2 barrier = {
+            .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER_2,
+            .srcStageMask = src_stage,
+            .srcAccessMask = src_access,
+            .dstStageMask = dst_stage,
+            .dstAccessMask = dst_access,
+        };
+        const VkDependencyInfo dependency = {
+            .sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO,
+            .memoryBarrierCount = 1,
+            .pMemoryBarriers = &barrier,
+        };
+        vkCmdPipelineBarrier2(cmd, &dependency);
+    }
+
+    void compute_barrier(VkCommandBuffer cmd)
+    {
+        memory_barrier(cmd, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
+                       VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
+    }
 
     stats_t stats(const graph_t& g) { return g.cache != nullptr ? g.cache->stats : stats_t{}; }
 } // namespace tau::renderer::graph

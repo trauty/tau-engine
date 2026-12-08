@@ -81,10 +81,8 @@ void cs_vis_classify(uint3 tid: SV_DispatchThreadID, uint3 gid: SV_GroupID, uint
     GroupMemoryBarrierWithGroupSync();
     if (gi != 0u) { return; }
     uint* t = (uint*)p.tiles;
-    if (countbits(gs_lists) >= 2u) { InterlockedAdd(t[TAU_VIS_TILES_MIXED], 1u); }
     // the tiles a decal touches: the second set of lists
     const uint half = gs_decals != 0u ? p.plain_list + 1u : 0u;
-    if (gs_decals != 0u && gs_lists != 0u) { InterlockedAdd(t[TAU_VIS_TILES_DECAL], 1u); }
     for (uint m = gs_lists; m != 0u; m &= m - 1u)
     {
         const uint list = firstbitlow(m) + half;

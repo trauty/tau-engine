@@ -251,8 +251,6 @@ namespace tau::renderer::graph
     // default: the size of the first attachment
     TAU_ENGINE_API void set_area(graph_t& g, pass_h pass, VkRect2D area);
 
-    TAU_ENGINE_API image_h find_image(const graph_t& g, const char* name);
-
     // false: a declaration error, logged; nothing runs
     TAU_ENGINE_API bool compile(graph_t& g);
     TAU_ENGINE_API void execute(graph_t& g, VkCommandBuffer cmd);
@@ -271,6 +269,12 @@ namespace tau::renderer::graph
     // not is invalid (Debug builds log a lookup once): a publisher checks before handing it to shaders
     TAU_ENGINE_API bool realized(const graph_t& g, image_h h);
     TAU_ENGINE_API bool realized(const graph_t& g, buffer_h h);
+
+    // inside a pass, between its own dispatches: one memory barrier; the graph's barriers cover only pass boundaries
+    TAU_ENGINE_API void memory_barrier(VkCommandBuffer cmd, VkPipelineStageFlags2 src_stage, VkAccessFlags2 src_access,
+                                       VkPipelineStageFlags2 dst_stage, VkAccessFlags2 dst_access);
+    // compute storage writes before compute storage reads
+    TAU_ENGINE_API void compute_barrier(VkCommandBuffer cmd);
 
     struct stats_t
     {

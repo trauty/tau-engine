@@ -26,18 +26,4 @@ namespace tau::renderer::reflections
 
     // after the lighting: the view into a target of its own that the later passes read as t.scene_color
     void view(graph::graph_t& g, frame::targets_t& t, u32_t view_hash, frame::debug_view_e view);
-
-    struct stats_t
-    {
-        // built last frame: its trace (TAU_REFL_MODE_*), rays per scale^2 block, the closest-depth pyramid
-        bool active = false;
-        u32_t mode = 0;
-        u32_t scale = 0;
-        bool hiz = false;
-        // frames in a row that read the history (0: it started over)
-        u32_t history_frames = 0;
-        // the history pair is allocated
-        bool allocated = false;
-    };
-    TAU_ENGINE_API stats_t stats();
 } // namespace tau::renderer::reflections

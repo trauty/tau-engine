@@ -37,7 +37,6 @@ namespace tau::renderer::profile_blend
 
         std::vector<view_t> g_views;
         std::vector<input_t> g_inputs;
-        u64_t g_recomputes = 0;
 
         template <typename T>
         bool is_type(const reflection::type_t& type)
@@ -140,7 +139,6 @@ namespace tau::renderer::profile_blend
                    const std::vector<input_t>& inputs)
         {
             ZoneScopedN("profile_blend");
-            g_recomputes++;
             result = base;
             luts = {};
             luts.lut[0] = base.lut.asset;
@@ -219,6 +217,4 @@ namespace tau::renderer::profile_blend
     const lut_mix_t& lut_mix(u32_t view_hash) { return view_of(view_hash).luts; }
 
     void shutdown() { g_views.clear(); }
-
-    u64_t recomputes() { return g_recomputes; }
 } // namespace tau::renderer::profile_blend

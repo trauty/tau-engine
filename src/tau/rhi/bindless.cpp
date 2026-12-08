@@ -73,27 +73,6 @@ namespace tau::renderer::bindless
             return s;
         }
 
-        // white border = farthest depth: outside the map reads as lit
-        VkSampler make_shadow_sampler()
-        {
-            const VkSamplerCreateInfo info = {
-                .sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO,
-                .magFilter = VK_FILTER_LINEAR,
-                .minFilter = VK_FILTER_LINEAR,
-                .mipmapMode = VK_SAMPLER_MIPMAP_MODE_NEAREST,
-                .addressModeU = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_BORDER,
-                .addressModeV = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_BORDER,
-                .addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_BORDER,
-                .maxAnisotropy = 1.0f,
-                .compareEnable = VK_TRUE,
-                .compareOp = VK_COMPARE_OP_LESS_OR_EQUAL,
-                .borderColor = VK_BORDER_COLOR_FLOAT_OPAQUE_WHITE,
-            };
-            VkSampler s = VK_NULL_HANDLE;
-            VK_CHECK(vkCreateSampler(ctx.device, &info, nullptr, &s));
-            return s;
-        }
-
         bindless_h add(kind_e kind, VkImageView view)
         {
             std::scoped_lock lock(g_mutex);
@@ -246,7 +225,6 @@ namespace tau::renderer::bindless
             make_sampler(VK_FILTER_NEAREST, VK_SAMPLER_ADDRESS_MODE_REPEAT);
         g_samplers[static_cast<u32_t>(sampler_type_e::NEAREST_CLAMP)] =
             make_sampler(VK_FILTER_NEAREST, VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE);
-        g_samplers[static_cast<u32_t>(sampler_type_e::SHADOW_CMP)] = make_shadow_sampler();
 
         constexpr u32_t COUNT = static_cast<u32_t>(sampler_type_e::COUNT);
         VkDescriptorImageInfo sampler_infos[COUNT] = {};

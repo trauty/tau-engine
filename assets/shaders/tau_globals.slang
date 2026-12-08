@@ -6,8 +6,6 @@ __exported import tau_gpu;
 
 [[vk::binding(0, 0)]]
 public SamplerState global_samplers[];
-[[vk::binding(0, 0)]]
-public SamplerComparisonState global_cmp_samplers[];
 [[vk::binding(1, 0)]]
 public Texture2D global_textures[];
 [[vk::binding(1, 0)]]
@@ -55,7 +53,6 @@ public static const uint SAMPLER_LINEAR_REPEAT = TAU_SAMPLER_LINEAR_REPEAT;
 public static const uint SAMPLER_LINEAR_CLAMP = TAU_SAMPLER_LINEAR_CLAMP;
 public static const uint SAMPLER_NEAREST_REPEAT = TAU_SAMPLER_NEAREST_REPEAT;
 public static const uint SAMPLER_NEAREST_CLAMP = TAU_SAMPLER_NEAREST_CLAMP;
-public static const uint SAMPLER_SHADOW_CMP = TAU_SAMPLER_SHADOW_CMP;
 
 public Texture2D getTexture(uint id) { return global_textures[NonUniformResourceIndex(id)]; }
 public Texture3D getTexture3D(uint id) { return global_textures_3d[NonUniformResourceIndex(id)]; }
@@ -69,7 +66,6 @@ public RWTexture2DArray<float4> getStorageImageArray(uint id)
 public RWTexture2DArray<uint> getStorageImageArrayUint(uint id)
 { return global_storage_images_array_uint[NonUniformResourceIndex(id)]; }
 public SamplerState getSampler(uint id) { return global_samplers[NonUniformResourceIndex(id)]; }
-public SamplerComparisonState getCmpSampler(uint id) { return global_cmp_samplers[NonUniformResourceIndex(id)]; }
 
 public struct Buffer<T>
 {

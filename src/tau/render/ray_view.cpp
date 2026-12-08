@@ -1,7 +1,6 @@
 #include "ray_view.h"
 
 #include "tau/render/scene.h"
-#include "tau/rhi/context.h"
 #include "tau/rhi/frame_upload.h"
 #include "tau/rhi/gpu_structs.h"
 #include "tau/rhi/pipelines.h"

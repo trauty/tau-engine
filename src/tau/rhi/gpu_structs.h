@@ -373,8 +373,7 @@ namespace tau::gpu
         float4 rotation[3]; // rows: its last update's random rotation of the ray directions
         uint rays;
         uint update_interval; // frames between its updates
-        uint last_update;
-        uint _pad;
+        uint _pad[2];
     };
 
     // the GI's world side this frame (gi.h), by address in GlobalData.gi
@@ -988,7 +987,7 @@ namespace tau::gpu
         uint hiz;   // sampled id, every mip
         uint hiz_mips;
         int forced_lod; // < 0: by error
-        uint2 hiz_size; // mip 0
+        uint2 _pad0;
         float2 render_size;
         uint max_dispatch;    // compute groups per dimension
         uint max_mesh_groups; // mesh task groups per dimension
@@ -1018,7 +1017,7 @@ namespace tau::gpu
         uint2 src_size;
         uint count;   // levels written
         uint closest; // 1: the closest depth (max), 0: the farthest (min)
-        uint dst[6];  // storage ids, TAU_HIZ_PASS_MIPS
+        uint dst[6];  // storage ids, TAU_HIZ_PASS_MIPS used (6 keeps dst_size 8-byte aligned)
         uint2 dst_size[6];
     };
 

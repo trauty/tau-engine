@@ -319,9 +319,11 @@ namespace tau::renderer::volumetrics
             if (d.lights.count > 0) { p.lights = light_grid::refs(g, d.lights); }
             p.hist_in = d.hist_in.valid() ? graph::sampled_id(g, d.hist_in) : 0u;
             p.hist_out = graph::storage_id(g, d.lit);
-            p.integrated = graph::storage_id(g, d.integrated);
-            for (u32_t c = 0; c < 3; c++) { p.sh_out[c] = graph::storage_id(g, d.gi_sh[c]); }
-            p.source_out = graph::storage_id(g, d.source);
+            // the passes share these: one a view culls has no id
+            const auto id = [&g](graph::image_h h) { return graph::realized(g, h) ? graph::storage_id(g, h) : 0u; };
+            p.integrated = id(d.integrated);
+            for (u32_t c = 0; c < 3; c++) { p.sh_out[c] = id(d.gi_sh[c]); }
+            p.source_out = id(d.source);
             p.blend = d.blend;
             p.flags = d.flags;
             p.near_taps = d.near_taps;

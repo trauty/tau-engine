@@ -16,6 +16,8 @@
 
 namespace tau::renderer::visbuffer
 {
+    static_assert(TAU_VIS_TILES_HEADER == TAU_VIS_TILES_ARGS + 3 * TAU_VIS_LISTS, "the tile lists follow the args");
+
     namespace
     {
         constexpr const char* PREPASS_PATH = "engine://assets/shaders/vis_prepass.slang";

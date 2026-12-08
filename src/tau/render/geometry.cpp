@@ -460,24 +460,6 @@ namespace tau::renderer::geometry
             g.query_count = static_cast<u32_t>(queried);
         }
 
-        void memory_barrier(VkCommandBuffer cmd, VkPipelineStageFlags2 src_stage, VkAccessFlags2 src_access,
-                            VkPipelineStageFlags2 dst_stage, VkAccessFlags2 dst_access)
-        {
-            const VkMemoryBarrier2 barrier = {
-                .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER_2,
-                .srcStageMask = src_stage,
-                .srcAccessMask = src_access,
-                .dstStageMask = dst_stage,
-                .dstAccessMask = dst_access,
-            };
-            const VkDependencyInfo dependency = {
-                .sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO,
-                .memoryBarrierCount = 1,
-                .pMemoryBarriers = &barrier,
-            };
-            vkCmdPipelineBarrier2(cmd, &dependency);
-        }
-
         void record_blas(const graph::record_ctx_t& rc, const void*)
         {
             constexpr VkPipelineStageFlags2 BUILD = VK_PIPELINE_STAGE_2_ACCELERATION_STRUCTURE_BUILD_BIT_KHR;
@@ -485,9 +467,9 @@ namespace tau::renderer::geometry
             constexpr VkAccessFlags2 AS_WRITE = VK_ACCESS_2_ACCELERATION_STRUCTURE_WRITE_BIT_KHR;
 
             // earlier frames' builds (the compaction sources, the scratch, the index input) before this frame's
-            memory_barrier(rc.cmd, BUILD, AS_WRITE | VK_ACCESS_2_SHADER_READ_BIT,
-                           BUILD | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
-                           AS_READ | AS_WRITE | VK_ACCESS_2_SHADER_WRITE_BIT);
+            graph::memory_barrier(rc.cmd, BUILD, AS_WRITE | VK_ACCESS_2_SHADER_READ_BIT,
+                                  BUILD | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                                  AS_READ | AS_WRITE | VK_ACCESS_2_SHADER_WRITE_BIT);
             if (g.build_count > 0 && pipelines::bind(rc.cmd, g.expand_pipeline, frame::first_view_globals_offset()))
             {
                 for (u32_t k = 0; k < g.build_count; k++)
@@ -495,8 +477,8 @@ namespace tau::renderer::geometry
                     pipelines::push(rc.cmd, {g.expand_params[k], 0, 0, 0});
                     vkCmdDispatch(rc.cmd, g.expand_groups[k], 1, 1);
                 }
-                memory_barrier(rc.cmd, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_WRITE_BIT, BUILD,
-                               VK_ACCESS_2_SHADER_READ_BIT);
+                graph::memory_barrier(rc.cmd, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_WRITE_BIT,
+                                      BUILD, VK_ACCESS_2_SHADER_READ_BIT);
             }
             for (const VkCopyAccelerationStructureInfoKHR& c : g.compactions)
             {
@@ -511,13 +493,13 @@ namespace tau::renderer::geometry
             {
                 const frame_queries_t& q = g.queries[ctx.cur_frame];
                 vkCmdResetQueryPool(rc.cmd, q.pool, 0, g.query_count);
-                memory_barrier(rc.cmd, BUILD, AS_WRITE, BUILD, AS_READ);
+                graph::memory_barrier(rc.cmd, BUILD, AS_WRITE, BUILD, AS_READ);
                 vkCmdWriteAccelerationStructuresPropertiesKHR(rc.cmd, g.query_count, g.build_handles.data(),
                                                               VK_QUERY_TYPE_ACCELERATION_STRUCTURE_COMPACTED_SIZE_KHR,
                                                               q.pool, 0);
             }
             // the TLAS build and ray queries read them from here on
-            memory_barrier(rc.cmd, BUILD, AS_WRITE, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, AS_READ);
+            graph::memory_barrier(rc.cmd, BUILD, AS_WRITE, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, AS_READ);
         }
 
     } // namespace

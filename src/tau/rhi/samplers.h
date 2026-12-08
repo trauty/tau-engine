@@ -12,7 +12,6 @@ namespace tau
         LINEAR_CLAMP = TAU_SAMPLER_LINEAR_CLAMP,
         NEAREST_REPEAT = TAU_SAMPLER_NEAREST_REPEAT,
         NEAREST_CLAMP = TAU_SAMPLER_NEAREST_CLAMP,
-        SHADOW_CMP = TAU_SAMPLER_SHADOW_CMP, // depth comparison sampler, drives hardware pcf
         COUNT = TAU_SAMPLER_COUNT,
     };
 } // namespace tau

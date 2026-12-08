@@ -77,8 +77,8 @@ namespace tau::renderer::reflections
         {
             return {
                 .clusters = visbuffer::drawn_lod_clusters(g, d.lod),
-                .lights = d.lights.count > 0 ? light_grid::refs(g, d.lights) : gpu::LightRefs{},
-                .decals = d.decals.count > 0 ? decals::refs(g, d.decals) : gpu::DecalRefs{},
+                .lights = light_grid::refs(g, d.lights),
+                .decals = decals::refs(g, d.decals),
                 .depth = graph::sampled_id(g, d.depth),
                 .normal = graph::storage_id(g, d.normal),
                 .material = graph::storage_id(g, d.material),
@@ -148,7 +148,6 @@ namespace tau::renderer::reflections
 
         // the last build's passes, for the view
         pass_t g_last;
-        stats_t g_stats;
     } // namespace
 
     void init()
@@ -168,7 +167,6 @@ namespace tau::renderer::reflections
         g_temporal = {};
         g_view = {};
         g_last = {};
-        g_stats = {};
     }
 
     void build(graph::graph_t& g, frame::targets_t& t, const frame::render_view_t& view)
@@ -176,15 +174,9 @@ namespace tau::renderer::reflections
         using graph::access_e;
         t.reflections = {};
         g_last = {};
-        g_stats.active = false;
         const reflection_settings_t& s = settings::get().reflections;
-        if (!(s.rough_max > 0.0f))
-        {
-            // the pair goes with this frame (history::end_frame)
-            g_stats.allocated = false;
-            g_stats.history_frames = 0;
-            return;
-        }
+        // off: the pair goes with this frame (history::end_frame)
+        if (!(s.rough_max > 0.0f)) { return; }
         if (!t.gbuffer.normal.valid() || !t.vis.valid()) { return; }
         ZoneScoped;
 
@@ -303,15 +295,7 @@ namespace tau::renderer::reflections
 
         t.reflections = {.out = d.hist_out, .rough_max = s.rough_max, .fade = s.fade};
         g_last = d;
-        g_stats = {.active = true,
-                   .mode = mode,
-                   .scale = scale,
-                   .hiz = d.hiz.valid(),
-                   .history_frames = d.hist_in.valid() ? g_stats.history_frames + 1 : 0,
-                   .allocated = true};
     }
-
-    stats_t stats() { return g_stats; }
 
     void use_lit(graph::graph_t& g, graph::pass_h pass, const frame::targets_t& t)
     {

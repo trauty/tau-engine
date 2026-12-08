@@ -122,7 +122,5 @@ namespace tau::renderer
     // every pipeline creation reports here, so the cache knows there is something to save and the log can show the cost
     TAU_ENGINE_API void note_pipeline_created(f64 milliseconds);
 
-    void transition_image(VkCommandBuffer cmd, VkImage image, VkImageLayout old_layout, VkImageLayout new_layout,
-                          VkImageAspectFlags aspect_mask = VK_IMAGE_ASPECT_COLOR_BIT);
     TAU_ENGINE_API VkDeviceAddress get_buffer_address(VkBuffer buffer);
 } // namespace tau::renderer

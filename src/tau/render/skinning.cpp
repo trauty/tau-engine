@@ -50,33 +50,15 @@ namespace tau::renderer::skinning
 
         state_t g;
 
-        void memory_barrier(VkCommandBuffer cmd, VkPipelineStageFlags2 src_stage, VkAccessFlags2 src_access,
-                            VkPipelineStageFlags2 dst_stage, VkAccessFlags2 dst_access)
-        {
-            const VkMemoryBarrier2 barrier = {
-                .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER_2,
-                .srcStageMask = src_stage,
-                .srcAccessMask = src_access,
-                .dstStageMask = dst_stage,
-                .dstAccessMask = dst_access,
-            };
-            const VkDependencyInfo dependency = {
-                .sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO,
-                .memoryBarrierCount = 1,
-                .pMemoryBarriers = &barrier,
-            };
-            vkCmdPipelineBarrier2(cmd, &dependency);
-        }
-
         void record(const graph::record_ctx_t& rc, const void*)
         {
             if (pipelines::get(g.pipeline) == VK_NULL_HANDLE) { return; }
 
             constexpr VkPipelineStageFlags2 BUILD = VK_PIPELINE_STAGE_2_ACCELERATION_STRUCTURE_BUILD_BIT_KHR;
             // last frame's readers of the copies (vertex fetch, ray hits, refits) before the overwrite
-            memory_barrier(rc.cmd, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
-                           VK_ACCESS_2_SHADER_READ_BIT | VK_ACCESS_2_ACCELERATION_STRUCTURE_READ_BIT_KHR,
-                           VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_WRITE_BIT);
+            graph::memory_barrier(rc.cmd, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
+                                  VK_ACCESS_2_SHADER_READ_BIT | VK_ACCESS_2_ACCELERATION_STRUCTURE_READ_BIT_KHR,
+                                  VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_WRITE_BIT);
 
             pipelines::bind(rc.cmd, g.pipeline, frame::first_view_globals_offset());
             for (std::size_t i = 0; i < g.params.size(); i++)
@@ -86,8 +68,8 @@ namespace tau::renderer::skinning
             }
 
             // the new poses for the BLAS work (build input) and every later reader
-            memory_barrier(rc.cmd, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_WRITE_BIT,
-                           BUILD | VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, VK_ACCESS_2_SHADER_READ_BIT);
+            graph::memory_barrier(rc.cmd, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_WRITE_BIT,
+                                  BUILD | VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, VK_ACCESS_2_SHADER_READ_BIT);
         }
     } // namespace
 

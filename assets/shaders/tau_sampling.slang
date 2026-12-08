@@ -1,5 +1,5 @@
-// random numbers and direction sampling for traced estimators (the path tracer): PCG white noise, one stream per
-// pixel and sample
+// random numbers and direction sampling for traced estimators (the path tracer, the GI's rays): PCG white noise, one
+// stream per pixel and sample
 module tau_sampling;
 
 static const float PI = 3.14159265358979f;

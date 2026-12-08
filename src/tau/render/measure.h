@@ -3,13 +3,13 @@
 #include "tau/defines.h"
 #include "tau/rhi/renderer_constants.h"
 
-// switches for measurement runs (the runner, self-tests): each pins or bends one thing so a run compares against a
-// fixed reference or against its own repeats; all off by default, none of them a graphics setting
+// switches for measurement runs (the runner, self-tests): each pins or bends one thing so a run compares against its
+// own repeats or another build; all off by default, none of them a graphics setting
 namespace tau::renderer::measure
 {
     struct switches_t
     {
-        // > 0: every view's exposure multiplier, whatever its profile (the reference diffs' 1 / k)
+        // > 0: every view's exposure multiplier, whatever its profile (a pinned exposure)
         f32 exposure_mult = 0.0f;
         // scales the HDR into the final pass, after the exposure (a fixed display EV over a pinned exposure)
         f32 display_gain = 1.0f;

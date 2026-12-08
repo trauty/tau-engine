@@ -122,17 +122,13 @@ namespace tau::renderer
         }
     } // namespace
 
-    readback_ticket_t record_readback(VkCommandBuffer cmd, VkImage image, VkImageLayout layout,
-                                      VkImageAspectFlags aspect, u32_t texel_size, VkRect2D rect)
+    readback_ticket_t record_readback(VkCommandBuffer cmd, VkImage image, VkImageAspectFlags aspect, u32_t texel_size,
+                                      VkRect2D rect)
     {
         slot_t& slot = slots[ctx.cur_frame];
         const u64_t size = u64_t(rect.extent.width) * rect.extent.height * texel_size;
         u64_t offset = 0;
         if (!place(slot, size, offset)) { return READBACK_NONE; }
-
-        // graph v2 passes hand it over as a transfer source already
-        const bool transition = layout != VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
-        if (transition) { transition_image(cmd, image, layout, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, aspect); }
 
         const VkBufferImageCopy region = {
             .bufferOffset = offset,
@@ -141,8 +137,6 @@ namespace tau::renderer
             .imageExtent = {rect.extent.width, rect.extent.height, 1},
         };
         vkCmdCopyImageToBuffer(cmd, image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, slot.buffer, 1, &region);
-
-        if (transition) { transition_image(cmd, image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, layout, aspect); }
         return finish(cmd, slot, offset, size);
     }
 

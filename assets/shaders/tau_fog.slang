@@ -451,8 +451,8 @@ public float fog_dir_light_transmittance(float3 p)
 }
 
 // fog_dir_light_transmittance and the dense volumes by their grids (a chord until one is built): everything the
-// directional light reaches in a scene holding dense volumes (DirectLight's DENSE kernels, the hits, glass, the
-// froxels, the march)
+// directional light reaches in a scene holding dense volumes (DirectLight's DENSE kernels, the hits, transparent
+// surfaces, the froxels, the march)
 public float fog_dir_light_transmittance_dense(float3 p)
 {
     const float T = fog_dir_light_transmittance(p);
@@ -540,8 +540,8 @@ public LightMedium light_medium()
     return m;
 }
 
-// the local light in slot reaching p from its centre light_pos through the medium (surfaces, glass, the GI's and
-// reflections' hits, the froxels): the height fog analytically, the volumes its range reaches by their chords
+// the local light in slot reaching p from its centre light_pos through the medium (surfaces, transparent ones, the
+// GI's and reflections' hits, the froxels): the height fog analytically, the volumes its range reaches by their chords
 // (fog_volume_light_depth); geometry is the shadow's job. 1 without fog
 public float light_medium_transmittance(LightMedium m, float3 p, float3 light_pos, uint slot)
 {
@@ -600,8 +600,8 @@ float dense_light_transmittance(FogData* f, uint mask, float3 p, float3 d, float
 
 // light_medium_transmittance and the dense volumes the light's range reaches (by their grids) up to its emitting
 // sphere's visible cap, on average 2/3 of the radius in front of its centre (the medium inside the emitter does not dim
-// it; dense media make the radius count): the medium kernels with dense volumes (MEDIUM 2), the hits, glass, the
-// per-pixel lights and the march; 1 without fog
+// it; dense media make the radius count): the medium kernels with dense volumes (MEDIUM 2), the hits, transparent
+// surfaces, the per-pixel lights and the march; 1 without fog
 public float light_medium_transmittance_dense(LightMedium m, float3 p, Light light, uint slot)
 {
     const float3 light_pos = light.position;

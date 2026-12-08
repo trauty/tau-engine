@@ -55,22 +55,7 @@ namespace tau::renderer::hiz
             }
             pipelines::push(rc.cmd, {upload_frame_data(&params, sizeof(params)), 0, 0, 0});
             vkCmdDispatch(rc.cmd, (params.dst_size[0].x + 15) / 16, (params.dst_size[0].y + 15) / 16, 1);
-            if (first + TAU_HIZ_PASS_MIPS < mips)
-            {
-                const VkMemoryBarrier2 barrier = {
-                    .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER_2,
-                    .srcStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
-                    .srcAccessMask = VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
-                    .dstStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
-                    .dstAccessMask = VK_ACCESS_2_SHADER_STORAGE_READ_BIT,
-                };
-                const VkDependencyInfo dep = {
-                    .sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO,
-                    .memoryBarrierCount = 1,
-                    .pMemoryBarriers = &barrier,
-                };
-                vkCmdPipelineBarrier2(rc.cmd, &dep);
-            }
+            if (first + TAU_HIZ_PASS_MIPS < mips) { graph::compute_barrier(rc.cmd); }
         }
     }
 } // namespace tau::renderer::hiz

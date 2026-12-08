@@ -11,8 +11,7 @@
 #define TAU_SAMPLER_LINEAR_CLAMP 1
 #define TAU_SAMPLER_NEAREST_REPEAT 2
 #define TAU_SAMPLER_NEAREST_CLAMP 3
-#define TAU_SAMPLER_SHADOW_CMP 4
-#define TAU_SAMPLER_COUNT 5
+#define TAU_SAMPLER_COUNT 4
 
 // debug views: one list, three readers (the C++ enum, the editor's dropdown, the runner's --view)
 // label, key and the two property columns are only ever expanded by C++; values stay contiguous (the dropdown
@@ -178,9 +177,7 @@
 #define TAU_VIS_TILE 8u
 #define TAU_VIS_TILES_COUNT 0u    // [list]
 #define TAU_VIS_TILES_ARGS 34u    // [list] x, y, z
-#define TAU_VIS_TILES_MIXED 136u  // tiles holding two or more classes
-#define TAU_VIS_TILES_DECAL 137u  // tiles a decal touches
-#define TAU_VIS_TILES_HEADER 140u // [list][max_tiles] x | y << 16
+#define TAU_VIS_TILES_HEADER 136u // [list][max_tiles] x | y << 16
 #define TAU_VIS_LISTS 34u         // 2 x (TAU_MATERIAL_CLASS_MAX classes + the classless list)
 
 // world grids (tau_world_grid.slang): camera-centred cascades of DIM^3 cells, cascade c's cells BASE_CELL x 2^c metres;
@@ -276,11 +273,9 @@
 // grid steps. Each volume has its own state and atlas (VOLUME_TILES_X tiles across, the cascades' tile layout)
 #define TAU_GI_VOLUME_MIN_DIM 2u
 #define TAU_GI_VOLUME_MAX_DIM 24u
-#define TAU_GI_VOLUME_MAX_PROBES 13824u // MAX_DIM^3: a traced volume fits a cascade's hit records and job words
 #define TAU_GI_VOLUME_TILES_X 32u
 #define TAU_GI_VOLUME_BLEND_BAND 1.0f
 // the probe overlay (gi_settings_t.overlay): probe dots, ray hits, misses (of every RAY_STRIDE-th probe, hashed)
-#define TAU_GI_OVERLAY_PROBES 1u
 #define TAU_GI_OVERLAY_HITS 2u
 #define TAU_GI_OVERLAY_MISSES 4u
 #define TAU_GI_OVERLAY_RAY_STRIDE 16u

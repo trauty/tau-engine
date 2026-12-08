@@ -122,24 +122,6 @@ namespace tau::renderer::tlas
             t.built = false;
         }
 
-        void memory_barrier(VkCommandBuffer cmd, VkPipelineStageFlags2 src_stage, VkAccessFlags2 src_access,
-                            VkPipelineStageFlags2 dst_stage, VkAccessFlags2 dst_access)
-        {
-            const VkMemoryBarrier2 barrier = {
-                .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER_2,
-                .srcStageMask = src_stage,
-                .srcAccessMask = src_access,
-                .dstStageMask = dst_stage,
-                .dstAccessMask = dst_access,
-            };
-            const VkDependencyInfo dependency = {
-                .sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO,
-                .memoryBarrierCount = 1,
-                .pMemoryBarriers = &barrier,
-            };
-            vkCmdPipelineBarrier2(cmd, &dependency);
-        }
-
         void record(const graph::record_ctx_t& rc, const void* data)
         {
             const tlas_t& t = **static_cast<tlas_t* const*>(data);
@@ -148,9 +130,9 @@ namespace tau::renderer::tlas
             constexpr VkAccessFlags2 AS_WRITE = VK_ACCESS_2_ACCELERATION_STRUCTURE_WRITE_BIT_KHR;
 
             // the instance rows copied this frame, the last frame's queries and build (scratch, the refit source)
-            memory_barrier(rc.cmd, VK_PIPELINE_STAGE_2_COPY_BIT | VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT | BUILD,
-                           VK_ACCESS_2_TRANSFER_WRITE_BIT | AS_READ | AS_WRITE, BUILD,
-                           VK_ACCESS_2_SHADER_READ_BIT | AS_READ | AS_WRITE);
+            graph::memory_barrier(rc.cmd, VK_PIPELINE_STAGE_2_COPY_BIT | VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT | BUILD,
+                                  VK_ACCESS_2_TRANSFER_WRITE_BIT | AS_READ | AS_WRITE, BUILD,
+                                  VK_ACCESS_2_SHADER_READ_BIT | AS_READ | AS_WRITE);
 
             const bool refit = t.update == update_e::REFIT;
             const VkAccelerationStructureGeometryKHR geo = geometry(t.instances);
@@ -170,7 +152,7 @@ namespace tau::renderer::tlas
             const VkAccelerationStructureBuildRangeInfoKHR* ranges = &range;
             vkCmdBuildAccelerationStructuresKHR(rc.cmd, 1, &info, &ranges);
 
-            memory_barrier(rc.cmd, BUILD, AS_WRITE, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, AS_READ);
+            graph::memory_barrier(rc.cmd, BUILD, AS_WRITE, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, AS_READ);
         }
     } // namespace
 

@@ -32,7 +32,4 @@ namespace tau::renderer::profile_blend
 
     // 1 inside, falling to 0 over the blend distance outside; global: 1
     f32 influence(const scene_volume_t& volume, const vec3& point);
-
-    // blends computed so far, every view (each one a Tracy zone)
-    TAU_ENGINE_API u64_t recomputes();
 } // namespace tau::renderer::profile_blend

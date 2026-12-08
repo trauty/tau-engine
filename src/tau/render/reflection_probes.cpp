@@ -323,23 +323,6 @@ namespace tau::renderer::reflection_probes
             vkCmdDispatch(rc.cmd, x, y, z);
         }
 
-        void compute_barrier(VkCommandBuffer cmd)
-        {
-            const VkMemoryBarrier2 barrier = {
-                .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER_2,
-                .srcStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
-                .srcAccessMask = VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
-                .dstStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
-                .dstAccessMask = VK_ACCESS_2_SHADER_STORAGE_READ_BIT,
-            };
-            const VkDependencyInfo dep = {
-                .sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO,
-                .memoryBarrierCount = 1,
-                .pMemoryBarriers = &barrier,
-            };
-            vkCmdPipelineBarrier2(cmd, &dep);
-        }
-
         constexpr u32_t groups(u32_t size) { return (size + TAU_REFL_PROBE_GROUP - 1) / TAU_REFL_PROBE_GROUP; }
 
         void record_capture(const graph::record_ctx_t& rc, const void* data)
@@ -347,8 +330,8 @@ namespace tau::renderer::reflection_probes
             const pass_t& d = *static_cast<const pass_t*>(data);
             const graph::graph_t& g = *rc.graph;
             const gpu::ReflProbeParams p = {
-                .lights = d.lights.count > 0 ? light_grid::refs(g, d.lights) : gpu::LightRefs{},
-                .decals = d.decals.count > 0 ? decals::refs(g, d.decals) : gpu::DecalRefs{},
+                .lights = light_grid::refs(g, d.lights),
+                .decals = decals::refs(g, d.decals),
                 .capture_pos = d.capture,
                 .exposure = d.exposure,
                 .face = d.first_face,
@@ -372,7 +355,7 @@ namespace tau::renderer::reflection_probes
                 };
                 dispatch(rc, g_downsample, p, d.view_hash, groups(TAU_REFL_PROBE_SIZE >> mip),
                          groups(TAU_REFL_PROBE_SIZE >> mip), FACES);
-                compute_barrier(rc.cmd);
+                graph::compute_barrier(rc.cmd);
             }
             const gpu::ReflProbeParams p = {
                 .sh = graph::address(g, d.sh),
@@ -700,7 +683,8 @@ namespace tau::renderer::reflection_probes
 
     void fill_globals(const graph::graph_t& g, const frame::targets_t& t, gpu::GlobalData& globals)
     {
-        if (!g_frame.valid || t.refl_probes.count == 0) { return; }
+        // the grid's build reads the table; cubes and SH no needed pass samples (the path traced view): 0
+        if (!g_frame.valid || t.refl_probes.count == 0 || !graph::realized(g, g_frame.grid)) { return; }
         if (g_frame.address == 0)
         {
             std::vector<gpu::ReflProbe> records;
@@ -723,8 +707,8 @@ namespace tau::renderer::reflection_probes
                 probe_aabb(sl, lo, hi);
                 p.aabb_lo = lo;
                 p.aabb_hi = hi;
-                p.cube = graph::sampled_id(g, r.cube);
-                p.sh = graph::address(g, r.sh);
+                p.cube = graph::realized(g, r.cube) ? graph::sampled_id(g, r.cube) : 0u;
+                p.sh = graph::realized(g, r.sh) ? graph::address(g, r.sh) : 0u;
                 records.push_back(p);
             }
             gpu::ReflProbeData d = {

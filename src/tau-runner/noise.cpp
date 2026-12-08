@@ -161,14 +161,12 @@ namespace tau::runner::noise
                 {0, 0},
                 extent
             };
-            color_ticket =
-                renderer::record_readback(rc.cmd, renderer::graph::image(*rc.graph, p.color),
-                                          VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_ASPECT_COLOR_BIT, 8, rect);
+            color_ticket = renderer::record_readback(rc.cmd, renderer::graph::image(*rc.graph, p.color),
+                                                     VK_IMAGE_ASPECT_COLOR_BIT, 8, rect);
             if (p.gi.valid())
             {
-                gi_ticket =
-                    renderer::record_readback(rc.cmd, renderer::graph::image(*rc.graph, p.gi),
-                                              VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_ASPECT_COLOR_BIT, 8, rect);
+                gi_ticket = renderer::record_readback(rc.cmd, renderer::graph::image(*rc.graph, p.gi),
+                                                      VK_IMAGE_ASPECT_COLOR_BIT, 8, rect);
             }
         }
 
