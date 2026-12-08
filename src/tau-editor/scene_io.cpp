@@ -14,6 +14,7 @@
 #include "tau/components/light.h"
 #include "tau/entity.h"
 #include "tau/log.h"
+#include "tau/os.h"
 #include "tau/prefab.h"
 #include "tau/serialization.h"
 #include "tau/systems/transform.h"
@@ -51,7 +52,10 @@ namespace tau::editor::scene_io
             const std::unique_ptr<commands::request_t> follow_up(static_cast<commands::request_t*>(then));
             if (!filelist || !filelist[0]) { return; }
 
-            commands::push(commands::command_e::SAVE_SCENE_TO, filelist[0]);
+            // typed without it: not an asset, never cooked
+            std::string path = filelist[0];
+            if (std::filesystem::path(path).extension() != ".scene") { path += ".scene"; }
+            commands::push(commands::command_e::SAVE_SCENE_TO, path);
             if (follow_up) { commands::push(std::move(*follow_up)); }
         }
 
@@ -133,14 +137,7 @@ namespace tau::editor::scene_io
         // new path = new asset, existing path keeps its guid
         scene_json["guid"] = assets::guid_text(asset_sources::guid_for_writing(path));
 
-        std::ofstream file(path);
-        if (!file.is_open())
-        {
-            TAU_LOG_ERROR("EDITOR", "Cannot write the scene to {}", path);
-            return false;
-        }
-        file << scene_json.dump(4);
-        file.close();
+        if (!os::write_file_atomic(path, scene_json.dump(4))) { return false; }
 
         set_path(ctx, path);
         history::mark_saved(history::OPEN_SCENE);
@@ -161,12 +158,13 @@ namespace tau::editor::scene_io
             return false;
         }
 
-        const nlohmann::json scene_json = nlohmann::json::parse(file, nullptr, false);
+        nlohmann::json scene_json = nlohmann::json::parse(file, nullptr, false);
         if (scene_json.is_discarded())
         {
             TAU_LOG_ERROR("EDITOR", "Failed to parse scene file '{}'", path);
             return false;
         }
+        if (!serialization::check_entities(scene_json, path)) { return false; }
 
         world.announce(content_e::LOAD);
         serialization::clear_scene(world);
@@ -241,8 +239,11 @@ namespace tau::editor::scene_io
             }
 
             std::ifstream file(entry.path());
-            const nlohmann::json json = nlohmann::json::parse(file, nullptr, false);
-            if (json.is_discarded()) { continue; }
+            nlohmann::json json = nlohmann::json::parse(file, nullptr, false);
+            if (json.is_discarded() || !serialization::check_entities(json, entry.path().generic_string()))
+            {
+                continue;
+            }
 
             const scene_t scene = serialization::scene_from_json(prefab::expand(json, lookup));
             const std::string rel = entry.path().lexically_relative(root).generic_string();

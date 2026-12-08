@@ -12,6 +12,7 @@
 #include "tau/assets/data.h"
 #include "tau/guid.h"
 #include "tau/log.h"
+#include "tau/os.h"
 
 #include "json/json.hpp"
 #include <algorithm>
@@ -99,13 +100,7 @@ namespace tau::editor::data_edit
                 {"fields", held->fields                                                       },
             };
 
-            std::ofstream file(target);
-            if (!file.is_open())
-            {
-                TAU_LOG_ERROR("EDITOR", "Cannot open {}", target.string());
-                return false;
-            }
-            file << out.dump(4) << '\n';
+            if (!os::write_file_atomic(target, out.dump(4) + '\n')) { return false; }
             out_source = target;
             return true;
         }

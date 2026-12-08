@@ -4,6 +4,7 @@
 #include "tau/assets/texture.h"
 #include "tau/defines.h"
 #include "tau/log.h"
+#include "tau/os.h"
 #include "tau/rhi/vulkan.h"
 
 #include <algorithm>
@@ -11,6 +12,7 @@
 #include <bit>
 #include <cctype>
 #include <cmath>
+#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <format>
@@ -175,9 +177,15 @@ namespace tau::cooker::texture
 
         bool save(ktxTexture2* tex, const std::string& output_path, const std::string& owner)
         {
-            std::filesystem::create_directories(std::filesystem::path(output_path).parent_path());
-            const bool ok = ktxTexture_WriteToNamedFile(ktxTexture(tex), output_path.c_str()) == KTX_SUCCESS;
-            if (!ok) { TAU_LOG_ERROR("TEXTURE_COOKER", "Failed to save '{}' to '{}'", owner, output_path); }
+            ktx_uint8_t* bytes = nullptr;
+            ktx_size_t size = 0;
+            if (ktxTexture_WriteToMemory(ktxTexture(tex), &bytes, &size) != KTX_SUCCESS)
+            {
+                TAU_LOG_ERROR("TEXTURE_COOKER", "Failed to encode '{}' for '{}'", owner, output_path);
+                return false;
+            }
+            const bool ok = os::write_file_atomic(output_path, std::span<const u8_t>(bytes, size));
+            std::free(bytes);
             return ok;
         }
 

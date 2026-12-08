@@ -22,6 +22,7 @@
 #include "tau/hash.h"
 #include "tau/log.h"
 #include "tau/math.h"
+#include "tau/os.h"
 
 #include <algorithm>
 #include <fstream>
@@ -573,15 +574,6 @@ namespace tau::cooker::model
             return builder.build(stem, prefab_guid);
         }
 
-        bool write_file(const fs::path& path, const std::vector<u8_t>& bytes)
-        {
-            fs::create_directories(path.parent_path());
-            std::ofstream file(path, std::ios::binary | std::ios::trunc);
-            file.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
-            if (!file) { TAU_LOG_ERROR("MODEL_COOKER", "Could not write {}", path.generic_string()); }
-            return static_cast<bool>(file);
-        }
-
         fs::path cooked(const fs::path& dir, const std::string& name, u64_t type_id)
         {
             const asset_type_t* type = assets::type_by_id(type_id);
@@ -625,7 +617,7 @@ namespace tau::cooker::model
                 out.string(name);
                 out.string(joint_path);
             }
-            return write_file(path, out.data);
+            return os::write_file_atomic(path, out.data);
         }
 
         bool write_clip(const clip_desc_t& clip, const node_paths_t& paths, const fs::path& path)
@@ -655,7 +647,7 @@ namespace tau::cooker::model
                 out.array(channel.times);
                 out.array(channel.values);
             }
-            return write_file(path, out.data);
+            return os::write_file_atomic(path, out.data);
         }
 
         // glTF metallic-roughness into the pbr class; alpha mode and transmission give the domain
@@ -936,7 +928,7 @@ namespace tau::cooker::model
 
         {
             const fs::path out = cooked(dir, plan.prefab, get_type_id<prefab_t>());
-            if (write_file(out, nlohmann::json::to_cbor(build_prefab(desc, plan, guids, ctx, source))))
+            if (os::write_file_atomic(out, nlohmann::json::to_cbor(build_prefab(desc, plan, guids, ctx, source))))
             {
                 outputs.push_back(out);
             }
@@ -956,7 +948,7 @@ namespace tau::cooker::model
                                                     static_cast<u32_t>(output.name.size()), 0});
             manifest.string(output.name);
         }
-        if (ok && write_file(manifest_path, manifest.data)) { outputs.push_back(manifest_path); }
+        if (ok && os::write_file_atomic(manifest_path, manifest.data)) { outputs.push_back(manifest_path); }
         else
         {
             ok = false;

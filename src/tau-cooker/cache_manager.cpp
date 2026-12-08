@@ -3,6 +3,7 @@
 #include "tau/asset.h"
 #include "tau/asset_sources.h"
 #include "tau/log.h"
+#include "tau/os.h"
 
 #include <algorithm>
 #include <filesystem>
@@ -48,23 +49,60 @@ namespace tau::cooker
             for (std::size_t k = 0; k < j; k++) { root_b /= b[k]; }
             return {root_a.generic_string(), root_b.generic_string()};
         }
+
+        // every later read takes the shape as given
+        bool well_formed(const nlohmann::json& entry)
+        {
+            if (!entry.is_object()) { return false; }
+            for (const char* key : {"hash", "source", "guid"})
+            {
+                const auto it = entry.find(key);
+                if (it != entry.end() && !it->is_string()) { return false; }
+            }
+            for (const char* key : {"deps", "outputs"})
+            {
+                const auto it = entry.find(key);
+                if (it == entry.end()) { continue; }
+                if (!it->is_array()) { return false; }
+                for (const nlohmann::json& item : *it)
+                {
+                    if (!item.is_string()) { return false; }
+                }
+            }
+            const auto non_output = entry.find("non_output");
+            return non_output == entry.end() || non_output->is_boolean();
+        }
     } // namespace
 
     void asset_cache_t::load()
     {
-        if (std::filesystem::exists(path))
+        std::error_code ec;
+        if (!std::filesystem::exists(path, ec)) { return; }
+
+        // a broken cache costs recooks, never the run
+        std::ifstream in(path, std::ios::binary);
+        nlohmann::json parsed = nlohmann::json::parse(in, nullptr, false);
+        if (parsed.is_discarded() || !parsed.is_object())
         {
-            std::ifstream in(path);
-            if (in.is_open()) { in >> data; }
+            TAU_LOG_WARN("ASSET_COOKER", "{} is unreadable, everything cooks again", path);
+            return;
         }
+
+        std::size_t dropped = 0;
+        for (auto it = parsed.begin(); it != parsed.end();)
+        {
+            if (well_formed(*it)) { it++; }
+            else
+            {
+                it = parsed.erase(it);
+                dropped++;
+            }
+        }
+        if (dropped > 0) { TAU_LOG_WARN("ASSET_COOKER", "Dropped {} malformed entries of {}", dropped, path); }
+        data = std::move(parsed);
     }
 
-    void asset_cache_t::save()
-    {
-        std::filesystem::create_directories(std::filesystem::path(path).parent_path());
-        std::ofstream out(path);
-        out << data.dump(4);
-    }
+    bool asset_cache_t::save() { return os::write_file_atomic(path, data.dump(4)); }
 
     std::string asset_cache_t::combined_dep_hash(const std::vector<std::filesystem::path>& deps,
                                                  const std::string& identity, const std::string& settings,

@@ -3,6 +3,7 @@
 #include "tau/assets/bytes.h"
 #include "tau/assets/mesh_format.h"
 #include "tau/log.h"
+#include "tau/os.h"
 
 #include <algorithm>
 #include <cfloat>
@@ -715,14 +716,6 @@ namespace tau::cooker::mesh
         header.stream_count = stream_count;
         std::memcpy(out.data.data(), &header, sizeof(header));
 
-        std::filesystem::create_directories(std::filesystem::path(output_path).parent_path());
-        std::ofstream file(output_path, std::ios::binary | std::ios::trunc);
-        file.write(reinterpret_cast<const char*>(out.data.data()), static_cast<std::streamsize>(out.data.size()));
-        if (!file)
-        {
-            TAU_LOG_ERROR("MESH_COOKER", "Could not write {}", output_path);
-            return false;
-        }
-        return true;
+        return os::write_file_atomic(output_path, out.data);
     }
 } // namespace tau::cooker::mesh

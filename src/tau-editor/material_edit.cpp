@@ -15,6 +15,7 @@
 #include "tau/guid.h"
 #include "tau/hash.h"
 #include "tau/log.h"
+#include "tau/os.h"
 #include "tau/rhi/context.h"
 #include "tau/rhi/renderer_constants.h"
 
@@ -23,7 +24,6 @@
 #include <climits>
 #include <cmath>
 #include <filesystem>
-#include <fstream>
 #include <json/json.hpp>
 #include <optional>
 #include <string>
@@ -180,18 +180,7 @@ namespace tau::editor::material_edit
             }
             out["guid"] = assets::guid_text(asset_sources::guid_for_writing(target.string()));
 
-            std::error_code ec;
-            std::filesystem::create_directories(target.parent_path(), ec);
-
-            std::ofstream file(target);
-            if (!file.is_open())
-            {
-                TAU_LOG_ERROR("EDITOR", "Cannot open {}", target.string());
-                return false;
-            }
-
-            file << out.dump(4) << '\n';
-            file.close();
+            if (!os::write_file_atomic(target, out.dump(4) + '\n')) { return false; }
 
             TAU_LOG_INFO("EDITOR", "Material saved to {}", target.string());
             out_source = target;

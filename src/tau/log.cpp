@@ -167,8 +167,17 @@ namespace tau::log
             }
 
             // once per batch: pipes are block buffered (the cooker under the editor)
-            if (wrote_console) { std::cout.flush(); }
-            if (wrote_file && log_file.is_open()) { log_file.flush(); }
+            // a failed write (full disk) would leave a stream bad for good: the next batch tries again
+            if (wrote_console)
+            {
+                std::cout.flush();
+                std::cout.clear();
+            }
+            if (wrote_file && log_file.is_open())
+            {
+                log_file.flush();
+                log_file.clear();
+            }
         }
 
 #if TAU_PLATFORM_WIN

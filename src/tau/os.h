@@ -3,8 +3,10 @@
 #include "defines.h"
 
 #include <atomic>
+#include <filesystem>
 #include <functional>
 #include <mutex>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -76,4 +78,12 @@ namespace tau::os
                                                 process_cancel_t* cancel = nullptr);
 
     TAU_ENGINE_API u64_t process_id();
+
+    // temp file beside the target, renamed over it: a crash, kill or full disk keeps the old file
+    // makes missing parent folders; false: logged, the target untouched
+    TAU_ENGINE_API bool write_file_atomic(const std::filesystem::path& path, std::string_view bytes);
+    inline bool write_file_atomic(const std::filesystem::path& path, std::span<const u8_t> bytes)
+    { return write_file_atomic(path, std::string_view(reinterpret_cast<const char*>(bytes.data()), bytes.size())); }
+    // failed writes since the start: a tool fails its run on any
+    TAU_ENGINE_API u32_t failed_writes();
 } // namespace tau::os

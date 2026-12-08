@@ -318,8 +318,14 @@ namespace tau::serialization
 
         asset_guid_t ref_guid(const nlohmann::json& ref)
         {
-            const nlohmann::json guid = ref.value("g", nlohmann::json{});
-            return guid.is_string() ? tau::assets::parse_guid(guid.get<std::string>()) : 0;
+            const auto g = ref.is_object() ? ref.find("g") : ref.end();
+            return g != ref.end() && g->is_string() ? tau::assets::parse_guid(g->get<std::string>()) : 0;
+        }
+
+        std::string ref_path(const nlohmann::json& ref)
+        {
+            const auto p = ref.is_object() ? ref.find("p") : ref.end();
+            return p != ref.end() && p->is_string() ? p->get<std::string>() : std::string{};
         }
 
         nlohmann::json encode_fields(tau::reflection::ctx_t& ctx, tau::reflection::type_t type,
@@ -405,17 +411,19 @@ namespace tau::serialization
                 prop.str = v.get<std::string>();
                 return true;
             case scene_value_type_e::ASSET_REF:
+                if (!v.is_object()) { break; }
                 prop.asset_type = asset_type_id(v, prop_key);
-                prop.str = v.value("p", std::string{});
+                prop.str = ref_path(v);
                 prop.guid = ref_guid(v);
                 return true;
             case scene_value_type_e::ASSET_REF_LIST:
             {
+                const nlohmann::json entries = v.is_object() ? v.value("e", nlohmann::json::array()) : nlohmann::json{};
+                if (!entries.is_array()) { break; }
                 prop.asset_type = asset_type_id(v, prop_key);
-                const nlohmann::json entries = v.value("e", nlohmann::json::array());
                 for (const nlohmann::json& entry : entries)
                 {
-                    prop.strs.push_back(entry.value("p", std::string{}));
+                    prop.strs.push_back(ref_path(entry));
                     prop.guids.push_back(ref_guid(entry));
                 }
                 return true;
@@ -432,6 +440,7 @@ namespace tau::serialization
                 }
                 return true;
             case scene_value_type_e::STRUCT:
+                if (!v.is_object()) { break; }
                 for (const auto& [child_key, child_val] : v.items())
                 {
                     scene_property_t child;
@@ -442,16 +451,19 @@ namespace tau::serialization
                 }
                 return true;
             case scene_value_type_e::LIST:
+                if (!v.is_array()) { break; }
                 for (const nlohmann::json& element : v)
                 {
                     scene_property_t child;
                     if (parse_value(element, prop_key, child)) { prop.children.push_back(std::move(child)); }
                 }
                 return true;
-            default: break;
+            default:
+                TAU_LOG_WARN("SCENE", "Property '{}' has an unknown value type -- skipped", prop_key);
+                return false;
             }
 
-            TAU_LOG_WARN("SCENE", "Property '{}' has an unknown value type -- skipped", prop_key);
+            TAU_LOG_WARN("SCENE", "Property '{}' does not hold the value its type names -- skipped", prop_key);
             return false;
         }
 

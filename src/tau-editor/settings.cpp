@@ -6,6 +6,7 @@
 #include "tau-editor/keymap.h"
 #include "tau-editor/project_manager.h"
 #include "tau/log.h"
+#include "tau/os.h"
 
 #include <algorithm>
 #include <cfloat>
@@ -301,13 +302,7 @@ namespace tau::editor::settings
             {"fly_speed", tidy(ctx.fly_speed)                            },
         };
 
-        std::ofstream file(settings_path());
-        if (!file.is_open())
-        {
-            TAU_LOG_ERROR("EDITOR", "Cannot write {}", settings_path());
-            return;
-        }
-        file << data.dump(4) << '\n';
+        os::write_file_atomic(settings_path(), data.dump(4) + '\n');
     }
 
     void draw(editor_context_t& ctx)

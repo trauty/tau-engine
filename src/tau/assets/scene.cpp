@@ -4,10 +4,11 @@
 #include "tau/assets/value_io.h"
 #include "tau/hash.h"
 #include "tau/log.h"
+#include "tau/os.h"
 #include "tau/serialization.h"
 
 #include <SDL3/SDL_iostream.h>
-#include <fstream>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -93,14 +94,9 @@ namespace tau::serialization
 {
     using namespace value_io;
 
-    void write_scene_binary(const scene_t& scene, const std::string& output_path)
+    bool write_scene_binary(const scene_t& scene, const std::string& output_path)
     {
-        std::ofstream out(output_path, std::ios::binary);
-        if (!out.is_open())
-        {
-            TAU_LOG_ERROR("SCENE", "Failed to open output for scene: {}", output_path);
-            return;
-        }
+        std::ostringstream out(std::ios::binary);
 
         scene_header_t header;
         header.entity_count = static_cast<u32_t>(scene.entities.size());
@@ -118,6 +114,7 @@ namespace tau::serialization
                 for (const scene_property_t& prop : comp.properties) { write_property(out, prop); }
             }
         }
+        return os::write_file_atomic(output_path, out.view());
     }
 } // namespace tau::serialization
 
@@ -181,7 +178,7 @@ namespace tau::value_io
         return false;
     }
 
-    void write_property(std::ofstream& out, const scene_property_t& prop)
+    void write_property(std::ostream& out, const scene_property_t& prop)
     {
         write_pod(out, prop.prop_hash);
 

@@ -37,8 +37,13 @@ namespace tau::serialization
     // returns created entities in scene order, instances expanded
     TAU_ENGINE_API std::vector<ecs::entity_t> deserialize_scene(tau::world_t& world, const nlohmann::json& scene_data);
 
+    // a scene or prefab file as read: entities and members of the wrong JSON type dropped with a warning, so every
+    // later reader may take the shape for granted; false: not an object
+    TAU_ENGINE_API bool check_entities(nlohmann::json& doc, std::string_view source);
+
     TAU_ENGINE_API scene_t scene_from_json(const nlohmann::json& scene_data);
-    TAU_ENGINE_API void write_scene_binary(const scene_t& scene, const std::string& output_path);
+    // false: logged, the old file kept
+    TAU_ENGINE_API bool write_scene_binary(const scene_t& scene, const std::string& output_path);
     TAU_ENGINE_API std::vector<ecs::entity_t> instantiate_scene(tau::world_t& world, const scene_t& scene);
 
     TAU_ENGINE_API void clear_scene(tau::world_t& world);

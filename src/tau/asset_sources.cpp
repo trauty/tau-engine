@@ -2,6 +2,7 @@
 
 #include "tau/guid.h"
 #include "tau/log.h"
+#include "tau/os.h"
 
 #include "json/json.hpp"
 #include <filesystem>
@@ -64,7 +65,8 @@ namespace tau::asset_sources
 
             const asset_guid_t guid = guid::generate();
             meta["guid"] = guid::to_string(guid);
-            write_meta(source_path, meta);
+            // unsaved, the next run would mint another
+            if (!write_meta(source_path, meta)) { return 0; }
 
             TAU_LOG_INFO("ASSET", "Created {} for guid {}", meta_path(source_path), guid::to_string(guid));
             return guid;
@@ -104,13 +106,7 @@ namespace tau::asset_sources
                     return guid;
                 }
 
-                std::ofstream file(source_path, std::ios::binary | std::ios::trunc);
-                file << edited;
-                if (!file)
-                {
-                    TAU_LOG_ERROR("ASSET", "Could not write the guid into {}", source_path);
-                    return guid;
-                }
+                if (!os::write_file_atomic(source_path, edited)) { return 0; }
 
                 TAU_LOG_INFO("ASSET", "{} the guid of {}", moved ? "Moved in the .meta's" : "Wrote", source_path);
             }
@@ -134,17 +130,7 @@ namespace tau::asset_sources
     }
 
     bool write_meta(std::string_view source_path, const nlohmann::json& meta)
-    {
-        const std::string path = meta_path(source_path);
-        std::ofstream file(path, std::ios::trunc);
-        file << meta.dump(4) << '\n';
-        if (!file)
-        {
-            TAU_LOG_ERROR("ASSET", "Could not write {}", path);
-            return false;
-        }
-        return true;
-    }
+    { return os::write_file_atomic(meta_path(source_path), meta.dump(4) + '\n'); }
 
     asset_guid_t find_or_create_guid(const std::string& source_path)
     {
@@ -164,12 +150,9 @@ namespace tau::asset_sources
         return sidecar != 0 ? sidecar : guid::generate();
     }
 
-    void write_guid_map(const std::string& output_path, std::span<const std::pair<std::string, asset_guid_t>> entries,
+    bool write_guid_map(const std::string& output_path, std::span<const std::pair<std::string, asset_guid_t>> entries,
                         std::string_view replace_prefix)
     {
-        const std::filesystem::path out(output_path);
-        std::filesystem::create_directories(out.parent_path());
-
         nlohmann::json merged = nlohmann::json::object();
         if (nlohmann::json prev; read_json_object(output_path, prev)) { merged = std::move(prev); }
 
@@ -187,9 +170,8 @@ namespace tau::asset_sources
 
         for (const auto& [path, guid] : entries) { merged[path] = guid::to_string(guid); }
 
-        const std::string text = merged.dump(4);
-        std::ofstream file(output_path);
-        file << text;
+        if (!os::write_file_atomic(output_path, merged.dump(4))) { return false; }
         TAU_LOG_INFO("ASSET", "Wrote the guid map {} ({} entries)", output_path, merged.size());
+        return true;
     }
 } // namespace tau::asset_sources

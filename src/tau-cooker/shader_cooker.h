@@ -50,7 +50,8 @@ namespace tau::cooker::shader
                                                    const std::vector<std::string>& input_dirs,
                                                    const std::string& require_import = {},
                                                    const std::vector<std::string>& classes = {});
-    void write_taushader(const std::string& output_path, const slang_compilation_res_t& res);
+    // false: logged, the old file kept
+    bool write_taushader(const std::string& output_path, const slang_compilation_res_t& res);
 
     enum class cook_status_e
     {

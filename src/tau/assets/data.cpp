@@ -11,9 +11,10 @@
 #include "json/json.hpp"
 #include <algorithm>
 #include <atomic>
-#include <filesystem>
+#include <fstream>
 #include <map>
 #include <mutex>
+#include <sstream>
 #include <unordered_map>
 #include <unordered_set>
 
@@ -336,8 +337,7 @@ namespace tau::data
         std::map<u32_t, std::string> names;
         collect_names(fields, names);
 
-        std::filesystem::create_directories(std::filesystem::path(output_path).parent_path());
-        std::ofstream out(output_path, std::ios::binary);
+        std::ostringstream out(std::ios::binary);
         write_pod(out, DATA_MAGIC);
         write_pod(out, DATA_VERSION);
         write_pod(out, hash_string(type_name));
@@ -350,7 +350,7 @@ namespace tau::data
             write_pod(out, hash);
             write_str(out, name);
         }
-        return out.good();
+        return os::write_file_atomic(output_path, out.view());
     }
 
     std::vector<scene_property_t> parse_fields(const nlohmann::json& fields)

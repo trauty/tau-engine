@@ -1,6 +1,7 @@
 #include "context.h"
 
 #include "tau/engine.h"
+#include "tau/os.h"
 #include "tau/rhi/bindless.h"
 #include "tau/rhi/deletion.h"
 #include "tau/rhi/frame_upload.h"
@@ -178,21 +179,7 @@ namespace tau::renderer
             std::vector<char> data(size);
             if (vkGetPipelineCacheData(ctx.device, ctx.pipeline_cache, &size, data.data()) != VK_SUCCESS) { return; }
 
-            // written beside and then moved over the old one, so a crash mid write leaves the previous cache
-            std::error_code ec;
-            std::filesystem::create_directories(path.parent_path(), ec);
-            const std::filesystem::path temp = path.string() + ".tmp";
-            {
-                std::ofstream file(temp, std::ios::binary | std::ios::trunc);
-                file.write(data.data(), static_cast<std::streamsize>(size));
-                if (!file) { return; }
-            }
-            std::filesystem::rename(temp, path, ec);
-            if (ec)
-            {
-                TAU_LOG_WARN("VULKAN", "Could not save the pipeline cache: {}", ec.message());
-                return;
-            }
+            if (!os::write_file_atomic(path, std::string_view(data.data(), size))) { return; }
 
             std::scoped_lock lock(g_pipeline_stats.mutex);
             TAU_LOG_INFO("VULKAN", "Saved pipeline cache ({} KB); {} pipelines created this session in {:.0f} ms",

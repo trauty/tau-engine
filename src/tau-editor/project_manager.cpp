@@ -6,6 +6,7 @@
 #include "tau-editor/panels/console.h"
 #include "tau/engine.h"
 #include "tau/log.h"
+#include "tau/os.h"
 #include "tau/project.h"
 #include "tau/window.h"
 
@@ -60,8 +61,7 @@ namespace tau::editor::project_manager
             nlohmann::json j = nlohmann::json::array();
             for (const auto& p : g_recents) { j.push_back(p); }
 
-            std::ofstream out(file);
-            out << j.dump(4);
+            os::write_file_atomic(file, j.dump(4));
         }
 
         std::string template_dir()
@@ -117,12 +117,16 @@ namespace tau::editor::project_manager
                 return "";
             }
 
+            // listed first: the writes below add and rename files in the folders walked
+            std::vector<fs::path> files;
             for (auto it = fs::recursive_directory_iterator(out_dir, ec);
                  !ec && it != fs::recursive_directory_iterator(); it.increment(ec))
             {
-                if (!it->is_regular_file()) { continue; }
-                const fs::path f = it->path();
+                if (it->is_regular_file(ec)) { files.push_back(it->path()); }
+            }
 
+            for (const fs::path& f : files)
+            {
                 std::ifstream in(f, std::ios::binary);
                 std::string content((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
                 in.close();
@@ -143,10 +147,10 @@ namespace tau::editor::project_manager
                     }
                 }
 
-                if (changed)
+                if (changed && !os::write_file_atomic(f, content))
                 {
-                    std::ofstream out(f, std::ios::binary | std::ios::trunc);
-                    out << content;
+                    err = "Cannot write " + f.generic_string();
+                    return "";
                 }
             }
 

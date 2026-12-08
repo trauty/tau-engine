@@ -2,6 +2,7 @@
 
 #include "tau/asset.h"
 #include "tau/log.h"
+#include "tau/os.h"
 #include "tau/vfs.h"
 
 #include "json/json.hpp"
@@ -111,14 +112,7 @@ namespace tau
 
             edit(data);
 
-            std::ofstream out(project_file, std::ios::trunc);
-            if (!out.is_open())
-            {
-                TAU_LOG_ERROR("PROJECT", "Could not write project file: {}", project_file.string());
-                return false;
-            }
-            out << data.dump(4) << "\n";
-            return true;
+            return os::write_file_atomic(project_file, data.dump(4) + "\n");
         }
     } // namespace
 

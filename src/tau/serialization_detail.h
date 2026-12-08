@@ -36,7 +36,9 @@ namespace tau::serialization::detail
     bool is_numeric_key(const std::string& key);
     u32_t key_to_hash(const std::string& key);
     std::string describe_key(const std::string& name, u32_t hash);
+    // an asset ref's guid and path; 0 / empty when missing or not one
     asset_guid_t ref_guid(const nlohmann::json& ref);
+    std::string ref_path(const nlohmann::json& ref);
 
     std::unordered_map<u32_t, tau::reflection::type_t> component_types_by_pool(tau::world_t& world);
     // parents before children, siblings in order, entities without a transform last

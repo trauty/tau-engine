@@ -1,11 +1,19 @@
 #include "tau/os.h"
 
 #include "tau/defines.h"
+#include "tau/log.h"
 
 #include <algorithm>
 #include <array>
+#include <cerrno>
 #include <cstdint>
 #include <fmt/format.h>
+#include <fstream>
+#include <system_error>
+#if TAU_PLATFORM_WIN
+    #include <chrono>
+    #include <thread>
+#endif
 
 namespace tau::os
 {
@@ -44,6 +52,8 @@ namespace tau::os
         };
 
         void kill_group(void* group, bool whole_group);
+        // an existing file the user may write
+        bool writable(const std::filesystem::path& path);
     } // namespace
 
     void process_cancel_t::cancel()
@@ -72,6 +82,71 @@ namespace tau::os
     {
         std::scoped_lock lock(mutex);
         group = nullptr;
+    }
+
+    namespace { std::atomic<u32_t> g_failed_writes = 0; }
+
+    u32_t failed_writes() { return g_failed_writes.load(); }
+
+    bool write_file_atomic(const std::filesystem::path& path, std::string_view bytes)
+    {
+        namespace fs = std::filesystem;
+        static std::atomic<u32_t> counter = 0;
+
+        // through a link: the file behind it is replaced, not the link
+        std::error_code ec;
+        fs::path target = path;
+        if (fs::is_symlink(path, ec))
+        {
+            const fs::path resolved = fs::canonical(path, ec);
+            if (!ec) { target = resolved; }
+        }
+
+        // a rename would replace a read-only file the user protected
+        const bool existed = fs::exists(target, ec);
+        std::string reason = existed && !writable(target) ? "it is read-only" : "";
+        if (reason.empty() && target.has_parent_path()) { fs::create_directories(target.parent_path(), ec); }
+
+        // one temp per write: two writers of one file never share it
+        fs::path temp = target;
+        temp += fmt::format(".{}-{}.tmp", process_id(), counter++);
+
+        if (reason.empty())
+        {
+            errno = 0;
+            std::ofstream file(temp, std::ios::binary | std::ios::trunc);
+            if (file.is_open())
+            {
+                file.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+                file.close();
+            }
+            if (!file)
+            {
+                reason = errno != 0 ? std::error_code(errno, std::generic_category()).message() : "write failed";
+            }
+        }
+
+        if (reason.empty())
+        {
+            // the old file's mode carries over
+            if (existed) { fs::permissions(temp, fs::status(target, ec).permissions(), ec); }
+            fs::rename(temp, target, ec);
+#if TAU_PLATFORM_WIN
+            // a reader or a scanner holding the target refuses the replace for a moment
+            for (u32_t attempt = 0; ec && attempt < 5; attempt++)
+            {
+                std::this_thread::sleep_for(std::chrono::milliseconds(10));
+                fs::rename(temp, target, ec);
+            }
+#endif
+            if (ec) { reason = ec.message(); }
+        }
+        if (reason.empty()) { return true; }
+
+        fs::remove(temp, ec);
+        g_failed_writes++;
+        TAU_LOG_ERROR("FILE", "Could not write {}: {}", path.generic_string(), reason);
+        return false;
     }
 } // namespace tau::os
 
@@ -125,6 +200,12 @@ namespace tau::os
 
     namespace
     {
+        bool writable(const std::filesystem::path& path)
+        {
+            const DWORD attributes = GetFileAttributesW(path.c_str());
+            return attributes == INVALID_FILE_ATTRIBUTES || (attributes & FILE_ATTRIBUTE_READONLY) == 0;
+        }
+
         void kill_group(void* group, bool whole_group)
         {
             if (whole_group) { TerminateJobObject(static_cast<HANDLE>(group), 1); }
@@ -351,6 +432,8 @@ namespace tau::os
 
     namespace
     {
+        bool writable(const std::filesystem::path& path) { return access(path.c_str(), W_OK) == 0; }
+
         void kill_group(void* group, bool whole_group)
         {
             const pid_t pid = static_cast<pid_t>(reinterpret_cast<std::intptr_t>(group));

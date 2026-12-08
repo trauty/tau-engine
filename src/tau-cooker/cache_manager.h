@@ -71,7 +71,7 @@ namespace tau::cooker
         asset_cache_t(const std::string& path) : path(path) {}
 
         void load();
-        void save();
+        bool save();
 
         // uses the deps the previous cook recorded, else `deps`
         // a cook that finds more than predicted passes the real list to update_cache

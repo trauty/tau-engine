@@ -306,6 +306,118 @@ namespace tau::serialization
         return entity_json;
     }
 
+    namespace
+    {
+        using json = nlohmann::json;
+
+        bool is_id(const json& v) { return v.is_null() || v.is_string(); }
+        // or an index into the file's entities (hand written scenes)
+        bool is_link(const json& v) { return is_id(v) || v.is_number_integer(); }
+        bool is_object(const json& v) { return v.is_object(); }
+        bool is_id_list(const json& v) { return v.is_array() && std::all_of(v.begin(), v.end(), is_id); }
+
+        bool is_ref(const json& v)
+        {
+            if (!v.is_object()) { return false; }
+            const auto strings = [&v](const char* key) { return !v.contains(key) || v[key].is_string(); };
+            return strings("t") && strings("g") && strings("p");
+        }
+
+        bool is_part_tag(const json& v)
+        { return v.is_object() && is_id(v.value("instance", json{})) && is_id(v.value("source", json{})); }
+
+        bool is_parts(const json& v) { return v.is_object() && std::all_of(v.begin(), v.end(), is_id); }
+
+        bool is_overrides(const json& v)
+        {
+            const auto one = [](const json& o)
+            {
+                const json components = o.is_object() ? o.value("components", json::object()) : json{};
+                const json removed = o.is_object() ? o.value("removed", json::array()) : json{};
+                return components.is_object() && std::all_of(components.begin(), components.end(), is_object) &&
+                       removed.is_array() &&
+                       std::all_of(removed.begin(), removed.end(), [](const json& r) { return r.is_string(); });
+            };
+            return v.is_object() && std::all_of(v.begin(), v.end(), one);
+        }
+
+        struct member_rule_t
+        {
+            const char* key;
+            bool (*ok)(const json&);
+        };
+
+        constexpr member_rule_t MEMBER_RULES[] = {
+            {"id",          is_id       },
+            {"parent",      is_link     },
+            {"next",        is_link     },
+            {"components",  is_object   },
+            {"prefab",      is_ref      },
+            {"prefab_part", is_part_tag },
+            {"removed",     is_id_list  },
+            {"parts",       is_parts    },
+            {"overrides",   is_overrides},
+            {"unresolved",  is_object   },
+        };
+    } // namespace
+
+    bool check_entities(nlohmann::json& doc, std::string_view source)
+    {
+        if (!doc.is_object())
+        {
+            TAU_LOG_ERROR("SCENE", "{} is not a JSON object", source);
+            return false;
+        }
+
+        const auto entities = doc.find("entities");
+        if (entities == doc.end()) { return true; }
+        if (!entities->is_array())
+        {
+            TAU_LOG_WARN("SCENE", "{}: \"entities\" is not a list, read as none", source);
+            *entities = json::array();
+            return true;
+        }
+
+        std::size_t index = 0;
+        for (auto it = entities->begin(); it != entities->end(); index++)
+        {
+            if (!it->is_object())
+            {
+                TAU_LOG_WARN("SCENE", "{}: entity {} is not an object, dropped", source, index);
+                it = entities->erase(it);
+                continue;
+            }
+
+            for (const member_rule_t& rule : MEMBER_RULES)
+            {
+                const auto member = it->find(rule.key);
+                if (member == it->end() || rule.ok(*member)) { continue; }
+
+                TAU_LOG_WARN("SCENE", "{}: entity {} has a malformed \"{}\" ({}), dropped", source, index, rule.key,
+                             member->type_name());
+                it->erase(member);
+            }
+
+            // one bad component goes, not all of them
+            if (const auto components = it->find("components"); components != it->end())
+            {
+                for (auto c = components->begin(); c != components->end();)
+                {
+                    if (c->is_object())
+                    {
+                        c++;
+                        continue;
+                    }
+                    TAU_LOG_WARN("SCENE", "{}: entity {} has a malformed component \"{}\", dropped", source, index,
+                                 c.key());
+                    c = components->erase(c);
+                }
+            }
+            it++;
+        }
+        return true;
+    }
+
     scene_t scene_from_json(const nlohmann::json& scene_data)
     {
         scene_t scene;

@@ -5,6 +5,7 @@
 #include "tau/assets/shader_format.h"
 #include "tau/hash.h"
 #include "tau/log.h"
+#include "tau/os.h"
 #include "tau/rhi/gpu_structs.h"
 #include "tau/rhi/shader_shared.h"
 
@@ -20,6 +21,7 @@
 #include <optional>
 #include <slang-com-ptr.h>
 #include <slang.h>
+#include <sstream>
 #include <string>
 #include <system_error>
 #include <unordered_map>
@@ -1179,16 +1181,9 @@ namespace tau::cooker::shader
         return res;
     }
 
-    void write_taushader(const std::string& output_path, const slang_compilation_res_t& res)
+    bool write_taushader(const std::string& output_path, const slang_compilation_res_t& res)
     {
-        std::filesystem::create_directories(std::filesystem::path(output_path).parent_path());
-
-        std::ofstream out(output_path, std::ios::binary);
-        if (!out.is_open())
-        {
-            TAU_LOG_ERROR("SHADER_COOKER", "Failed to open output file: {}", output_path);
-            return;
-        }
+        std::ostringstream out(std::ios::binary);
 
         // headers go to disk byte for byte, padding included
         // zero each struct first so two cooks of one shader write identical files
@@ -1246,6 +1241,7 @@ namespace tau::cooker::shader
                 out.write(reinterpret_cast<const char*>(code->data()), static_cast<std::streamsize>(code->size() * 4));
             }
         }
+        return os::write_file_atomic(output_path, out.view());
     }
 
     cook_status_e cook_shader(const std::string& input_path, const std::string& output_path,
@@ -1296,7 +1292,6 @@ namespace tau::cooker::shader
             return cook_status_e::FAILED;
         }
 
-        write_taushader(output_path, res);
-        return cook_status_e::COOKED;
+        return write_taushader(output_path, res) ? cook_status_e::COOKED : cook_status_e::FAILED;
     }
 } // namespace tau::cooker::shader

@@ -19,6 +19,7 @@
 #include "tau/guid_json.h"
 #include "tau/hash.h"
 #include "tau/log.h"
+#include "tau/os.h"
 #include "tau/prefab.h"
 #include "tau/serialization.h"
 #include "tau/systems/guid.h"
@@ -27,7 +28,6 @@
 
 #include <algorithm>
 #include <filesystem>
-#include <fstream>
 #include <json/json.hpp>
 #include <utility>
 #include <vector>
@@ -343,13 +343,7 @@ namespace tau::editor::prefab_edit
         out_source = asset_files::source_for_writing(prefab.handle);
         if (out_source.empty()) { return false; }
 
-        std::ofstream file(out_source);
-        if (!file.is_open())
-        {
-            TAU_LOG_ERROR("PREFAB", "Cannot write {}", out_source.string());
-            return false;
-        }
-        file << data.dump(4) << '\n';
+        if (!os::write_file_atomic(out_source, data.dump(4) + '\n')) { return false; }
         TAU_LOG_INFO("PREFAB", "Prefab saved to {}", out_source.string());
         return true;
     }

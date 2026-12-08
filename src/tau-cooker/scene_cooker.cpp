@@ -3,6 +3,7 @@
 #include "tau/asset.h"
 #include "tau/assets/scene.h"
 #include "tau/log.h"
+#include "tau/os.h"
 #include "tau/prefab.h"
 #include "tau/serialization.h"
 
@@ -34,8 +35,8 @@ namespace tau::cooker::scene
     {
         TAU_LOG_INFO("SCENE_COOKER", "Cooking scene: {} -> {}", input_path, output_path);
 
-        const nlohmann::json scene_json = read_json(input_path, "scene");
-        if (scene_json.is_discarded()) { return false; }
+        nlohmann::json scene_json = read_json(input_path, "scene");
+        if (scene_json.is_discarded() || !tau::serialization::check_entities(scene_json, input_path)) { return false; }
 
         // nested prefabs read here too, so they land in deps
         std::unordered_map<std::string, nlohmann::json> prefabs;
@@ -49,9 +50,10 @@ namespace tau::cooker::scene
                 if (inserted)
                 {
                     it->second = prefab(vfs_path, deps);
-                    if (it->second.is_discarded())
+                    if (it->second.is_discarded() || !tau::serialization::check_entities(it->second, vfs_path))
                     {
                         TAU_LOG_ERROR("SCENE_COOKER", "Prefab {} is missing or not valid", vfs_path);
+                        it->second = nlohmann::json::value_t::discarded;
                     }
                 }
                 return it->second.is_object() ? &it->second : nullptr;
@@ -59,27 +61,21 @@ namespace tau::cooker::scene
 
         const tau::scene_t scene = tau::serialization::scene_from_json(tau::prefab::expand(scene_json, lookup));
 
-        std::filesystem::create_directories(std::filesystem::path(output_path).parent_path());
-        tau::serialization::write_scene_binary(scene, output_path);
-        return true;
+        return tau::serialization::write_scene_binary(scene, output_path);
     }
 
     bool cook_prefab(const std::string& input_path, const std::string& output_path)
     {
         TAU_LOG_INFO("SCENE_COOKER", "Cooking prefab: {} -> {}", input_path, output_path);
 
-        const nlohmann::json data = read_json(input_path, "prefab");
-        if (data.is_discarded()) { return false; }
-        if (!data.is_object() || !data.value("entities", nlohmann::json{}).is_array() || data["entities"].empty())
+        nlohmann::json data = read_json(input_path, "prefab");
+        if (data.is_discarded() || !tau::serialization::check_entities(data, input_path)) { return false; }
+        if (!data.value("entities", nlohmann::json{}).is_array() || data["entities"].empty())
         {
             TAU_LOG_ERROR("SCENE_COOKER", "A prefab needs an entities array with its root first: {}", input_path);
             return false;
         }
 
-        std::filesystem::create_directories(std::filesystem::path(output_path).parent_path());
-        const std::vector<std::uint8_t> bytes = nlohmann::json::to_cbor(data);
-        std::ofstream out(output_path, std::ios::binary);
-        out.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
-        return out.good();
+        return os::write_file_atomic(output_path, nlohmann::json::to_cbor(data));
     }
 } // namespace tau::cooker::scene

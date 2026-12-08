@@ -14,10 +14,12 @@
 #include "tau/guid.h"
 #include "tau/hash.h"
 #include "tau/log.h"
+#include "tau/os.h"
 #include "tau/serialization.h"
 #include "tau/vfs.h"
 #include "tau/world.h"
 
+#include <cctype>
 #include <fstream>
 #include <json/json.hpp>
 #include <optional>
@@ -100,6 +102,32 @@ namespace tau::editor::asset_files
             const u64_t entry = new_entry();
             entries[entry] = rel;
             return entry;
+        }
+
+        // a name every disk takes: no separators, no characters Windows refuses, no trailing dot or space
+        std::string sanitize_name(std::string_view name)
+        {
+            constexpr std::string_view REFUSED = "<>:\"/\\|?*";
+
+            std::string out;
+            for (const char c : name)
+            {
+                const bool refused = static_cast<unsigned char>(c) < 0x20 || REFUSED.find(c) != std::string_view::npos;
+                out += refused ? '_' : c;
+            }
+            while (!out.empty() && (out.back() == '.' || out.back() == ' ')) { out.pop_back(); }
+            if (out.empty()) { return "Unnamed"; }
+
+            // device names, with any extension
+            std::string upper = out.substr(0, out.find('.'));
+            for (char& c : upper) { c = static_cast<char>(std::toupper(static_cast<unsigned char>(c))); }
+            const bool numbered = upper.size() == 4 && (upper.starts_with("COM") || upper.starts_with("LPT")) &&
+                                  upper[3] >= '1' && upper[3] <= '9';
+            if (upper == "CON" || upper == "PRN" || upper == "AUX" || upper == "NUL" || numbered)
+            {
+                out.insert(upper.size(), "_");
+            }
+            return out;
         }
 
         std::string unique_name(const std::string& dir, const std::string& stem, const std::string& ext)
@@ -212,7 +240,9 @@ namespace tau::editor::asset_files
                 if (ec) { return; }
 
                 const std::string key = vfs_path(rel);
-                assets::set_location(key, asset_sources::find_or_create_guid(file.generic_string()));
+                const asset_guid_t file_guid = asset_sources::find_or_create_guid(file.generic_string());
+                if (file_guid == 0) { return; }
+                assets::set_location(key, file_guid);
                 asset_watch::ignore_own_write(file);
                 if (!type->guid_in_source)
                 {
@@ -395,17 +425,7 @@ namespace tau::editor::asset_files
     bool write_new_file(u64_t entry, const std::string& rel, const std::string& text)
     {
         const fs::path path = source_root() / rel;
-        std::error_code ec;
-        fs::create_directories(path.parent_path(), ec);
-        {
-            std::ofstream file(path);
-            if (!file.is_open())
-            {
-                TAU_LOG_ERROR("ASSET_FILES", "Cannot write {}", rel);
-                return false;
-            }
-            file << text;
-        }
+        if (!os::write_file_atomic(path, text)) { return false; }
 
         std::string err;
         if (!asset_cook::cook_asset(path, err)) { TAU_LOG_ERROR("ASSET_FILES", "Cannot cook {}: {}", rel, err); }
@@ -417,7 +437,7 @@ namespace tau::editor::asset_files
     }
 
     std::string unique_path(const std::string& dir, const std::string& stem, const std::string& ext)
-    { return unique_name(dir, stem, ext); }
+    { return unique_name(dir, sanitize_name(stem), ext); }
 
     void reset()
     {
@@ -524,10 +544,10 @@ namespace tau::editor::asset_files
 
     bool rename(world_t& world, const std::string& rel, const std::string& new_name)
     {
-        if (new_name.empty() || new_name == "." || new_name == ".." ||
-            new_name.find_first_of("/\\") != std::string::npos)
+        if (new_name.empty() || sanitize_name(new_name) != new_name)
         {
-            TAU_LOG_WARN("ASSET_FILES", "'{}' is not a usable name", new_name);
+            TAU_LOG_WARN("ASSET_FILES", "'{}' is not a usable name: no < > : \" / \\ | ? *, no trailing dot or space",
+                         new_name);
             return false;
         }
 
@@ -609,34 +629,43 @@ namespace tau::editor::asset_files
             const fs::path ext = fs::path(rel).extension();
             const std::string copy = unique_name(parent_of(rel), fs::path(rel).stem().string() + " Copy", ext.string());
 
+            // the copy gets a new guid
             std::error_code ec;
-            fs::copy_file(source_root() / rel, source_root() / copy, ec);
-            if (ec)
-            {
-                TAU_LOG_ERROR("ASSET_FILES", "Cannot copy {}: {}", rel, ec.message());
-                continue;
-            }
-
-            // copy gets a new guid
             const asset_type_t* type = assets::type_by_path(rel);
             if (type && type->guid_in_source)
             {
-                std::ifstream in(source_root() / copy);
+                std::ifstream in(source_root() / rel);
                 nlohmann::json data = nlohmann::json::parse(in, nullptr, false);
-                in.close();
-                if (data.is_object())
+                if (!data.is_object())
                 {
-                    data["guid"] = guid::to_string(guid::generate());
-                    std::ofstream(source_root() / copy) << data.dump(4) << "\n";
+                    TAU_LOG_ERROR("ASSET_FILES", "Cannot duplicate {}: it is not a JSON object", rel);
+                    continue;
+                }
+                data["guid"] = guid::to_string(guid::generate());
+                if (!os::write_file_atomic(source_root() / copy, data.dump(4) + "\n")) { continue; }
+            }
+            else
+            {
+                fs::copy_file(source_root() / rel, source_root() / copy, ec);
+                if (ec)
+                {
+                    TAU_LOG_ERROR("ASSET_FILES", "Cannot copy {}: {}", rel, ec.message());
+                    fs::remove(source_root() / copy, ec);
+                    continue;
                 }
             }
-            else if (type)
+
+            if (type && !type->guid_in_source)
             {
                 // import settings come along, a model's parts get guids of their own
                 nlohmann::json meta = asset_sources::read_meta(source_path(rel).string());
                 meta["guid"] = guid::to_string(guid::generate());
                 if (type->has_sub_assets) { meta["sub_assets"] = nlohmann::json::object(); }
-                asset_sources::write_meta(source_path(copy).string(), meta);
+                if (!asset_sources::write_meta(source_path(copy).string(), meta))
+                {
+                    fs::remove(source_root() / copy, ec);
+                    continue;
+                }
             }
 
             if (type && type->has_sub_assets)
@@ -649,7 +678,9 @@ namespace tau::editor::asset_files
             }
             else if (const fs::path cooked = cooked_of(rel, false); !cooked.empty())
             {
+                // missing: cooked by the next full cook
                 fs::copy_file(cooked, cooked_of(copy, false), ec);
+                if (ec) { TAU_LOG_WARN("ASSET_FILES", "Cannot copy the cooked {}: {}", rel, ec.message()); }
             }
 
             entries[copies[i]] = copy;

@@ -4,7 +4,7 @@
 #include "tau/defines.h"
 
 #include <SDL3/SDL_iostream.h>
-#include <fstream>
+#include <ostream>
 #include <string>
 
 // the binary form of scene_property_t, shared by scenes and data assets
@@ -23,15 +23,15 @@ namespace tau::value_io
     }
 
     template <typename T>
-    void write_pod(std::ofstream& out, const T& v)
+    void write_pod(std::ostream& out, const T& v)
     { out.write(reinterpret_cast<const char*>(&v), sizeof(T)); }
 
-    inline void write_str(std::ofstream& out, const std::string& s)
+    inline void write_str(std::ostream& out, const std::string& s)
     {
         write_pod(out, static_cast<u32_t>(s.size()));
         out.write(s.data(), static_cast<std::streamsize>(s.size()));
     }
 
     bool read_property(SDL_IOStream* stream, scene_property_t& prop, u32_t depth = 0);
-    void write_property(std::ofstream& out, const scene_property_t& prop);
+    void write_property(std::ostream& out, const scene_property_t& prop);
 } // namespace tau::value_io
