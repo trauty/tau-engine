@@ -1,7 +1,8 @@
 // the screen GI's denoise (gi_screen.h): a separable bilateral Gaussian over the gather's luma SH pair at gather
 // resolution, one axis per dispatch. Each 64-wide group loads its line and an apron of the largest radius into
-// groupshared (FP16), then filters; weights: Gaussian x depth x geometric normal, floored. Neighbours are not weighted
-// by their own hit distance: that ties the weight to the sample's value and biases corners dark
+// groupshared (FP16), then filters; weights: Gaussian x geometric normal, floored, x the tap's distance from the
+// centre's tangent plane over its depth (coplanar taps weigh the same at any distance and slant). Neighbours are not
+// weighted by their own hit distance: that ties the weight to the sample's value and biases corners dark
 import tau_gi_screen;
 import tau_globals;
 
@@ -10,7 +11,8 @@ import tau_globals;
 static const uint TILE = TAU_GI_DENOISE_GROUP + 2u * TAU_GI_DENOISE_MAX_RADIUS;
 groupshared half4 gs_sh[TILE];
 groupshared half2 gs_l1[TILE];
-groupshared float gs_depth[TILE];
+// the texel's pick, camera-relative | its linear depth (0: none, or past the screen's edge)
+groupshared float4 gs_pos[TILE];
 groupshared half3 gs_normal[TILE];
 
 int2 to_texel(uint axis, uint along, uint across) { return axis == 0u ? int2(along, across) : int2(across, along); }
@@ -26,6 +28,7 @@ void cs_gi_denoise(uint3 gid: SV_GroupID, uint3 gtid: SV_GroupThreadID)
     const int base = int(gid.x * TAU_GI_DENOISE_GROUP) - int(TAU_GI_DENOISE_MAX_RADIUS);
     int radius = int(min(p.radius, TAU_GI_DENOISE_MAX_RADIUS));
     const int young_r = int(min(p.young_radius, TAU_GI_DENOISE_MAX_RADIUS));
+    const uint2 pick = gather_pick(p.scale, globals.noise_frame);
 
     for (uint i = gtid.x; i < TILE; i += TAU_GI_DENOISE_GROUP)
     {
@@ -34,9 +37,18 @@ void cs_gi_denoise(uint3 gid: SV_GroupID, uint3 gtid: SV_GroupThreadID)
         gs_sh[i] = half4(getStorageImage(p.in_sh)[gp]);
         gs_l1[i] = half2(getStorageImage(p.in_l1)[gp].xy);
         const uint guide = getStorageImageUint(p.guide)[gp];
+        const float d = guide_depth(guide);
         // taps past the screen's edge are left out, not copies of the edge texel: a copy gave a just-revealed edge
         // texel up to half the kernel's weight, and a turn's leading edge is always at a border
-        gs_depth[i] = (base + int(i) < 0 || base + int(i) >= int(length)) ? 0.0f : guide_depth(guide);
+        float4 pos = 0.0f;
+        if (base + int(i) >= 0 && base + int(i) < int(length) && d > 0.0f)
+        {
+            const uint2 px = min(uint2(gp) * p.scale + pick, globals.render_size - 1u);
+            const float2 uv = (float2(px) + 0.5f) * globals.inv_render_size;
+            const float4 w4 = mul(globals.inv_view_proj_rel, float4(uv * 2.0f - 1.0f, d, 1.0f));
+            pos = float4(w4.xyz / w4.w, p.z_near / d);
+        }
+        gs_pos[i] = pos;
         gs_normal[i] = half3(guide_normal(guide));
     }
     GroupMemoryBarrierWithGroupSync();
@@ -45,8 +57,8 @@ void cs_gi_denoise(uint3 gid: SV_GroupID, uint3 gtid: SV_GroupThreadID)
     if (along >= length || across >= (p.axis == 0u ? gsize.y : gsize.x)) { return; }
     const int2 out_p = to_texel(p.axis, along, across);
     const uint ci = gtid.x + TAU_GI_DENOISE_MAX_RADIUS;
-    const float d0 = gs_depth[ci];
-    if (d0 <= 0.0f)
+    const float4 c0 = gs_pos[ci];
+    if (c0.w <= 0.0f)
     {
         getStorageImage(p.out_sh)[out_p] = 0.0f;
         getStorageImage(p.out_l1)[out_p] = 0.0f;
@@ -70,16 +82,16 @@ void cs_gi_denoise(uint3 gid: SV_GroupID, uint3 gtid: SV_GroupThreadID)
     float4 sum_sh = 0.0f;
     float2 sum_l1 = 0.0f;
     float wsum = 0.0f;
-    const float z0 = p.z_near / d0;
+    const float plane_k = TAU_GI_DENOISE_DEPTH_K / c0.w;
     for (int k = -radius; k <= radius; ++k)
     {
         const uint j = uint(int(ci) + k);
-        const float d = gs_depth[j];
-        if (d <= 0.0f) { continue; }
-        // 2^-(|dz| z0 depth_k)
-        const float wd = exp(-0.6931472f * abs(z0 - p.z_near / d) * z0 * TAU_GI_DENOISE_DEPTH_K);
+        const float4 pj = gs_pos[j];
+        if (pj.w <= 0.0f) { continue; }
+        const float wd = exp2(-abs(dot(n0, pj.xyz - c0.xyz)) * plane_k);
         const float wn = normal_test ? pow(saturate(dot(n0, float3(gs_normal[j]))), normal_exp) : 1.0f;
-        const float wt = max(exp(-0.5f * float(k * k) / (sigma * sigma)) * wd * wn, TAU_GI_DENOISE_FLOOR);
+        // the floor only for taps on the centre's plane
+        const float wt = max(exp(-0.5f * float(k * k) / (sigma * sigma)) * wn, TAU_GI_DENOISE_FLOOR) * wd;
         const float4 s0 = float4(gs_sh[j]);
         const float2 s1 = float2(gs_l1[j]);
         // FP16 overflow or a bad sample: skipped, not spread

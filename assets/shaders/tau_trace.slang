@@ -198,6 +198,11 @@ public MaterialRow hit_row(uint instance)
     return getBufferAs<MaterialRow>(globals.material_rows)[inst.material];
 }
 
+// the ray reached the surface from outside: a front face, or either face of a double-sided material (a back face
+// otherwise: the ray started inside geometry); the row is read for back faces only
+public bool hit_from_outside(TraceHit hit)
+{ return hit.front_face || (hit_row(hit.instance).flags & TAU_MATERIAL_DOUBLE_SIDED) != 0u; }
+
 // the hit's material, any class
 public MaterialSample hit_material<L : ITexLookup>(uint instance, SurfaceInput s, L tex)
 {

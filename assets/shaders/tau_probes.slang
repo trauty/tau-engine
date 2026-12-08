@@ -151,10 +151,11 @@ public float3 traced_ray_dir(GiData* gi, uint k, uint ray)
     return probe_ray_dir(gi.cascades[gi.trace_sets[k]], ray);
 }
 
-public uint4 pack_hit(TraceHit h, bool hit)
+// outside: hit_from_outside
+public uint4 pack_hit(TraceHit h, bool hit, bool outside)
 {
     if (!hit) { return uint4(0u, 0u, 0u, asuint(-1.0f)); }
-    const uint flags = h.front_face ? TAU_GI_HIT_FRONT_FACE : 0u;
+    const uint flags = h.front_face ? TAU_GI_HIT_FRONT_FACE : (outside ? TAU_GI_HIT_DOUBLE_SIDED : 0u);
     return uint4((h.instance & 0xFFFFFFu) | ((h.prim >> 24) << 24), (h.prim & 0xFFFFFFu) | (flags << 24),
                  packHalf2x16(h.bary), asuint(h.t));
 }
@@ -169,6 +170,9 @@ public bool unpack_hit(uint4 r, out TraceHit h)
     h.front_face = ((r.y >> 24) & TAU_GI_HIT_FRONT_FACE) != 0u;
     return h.t >= 0.0f;
 }
+
+// a hit record's hit_from_outside
+public bool record_outside(uint4 r) { return ((r.y >> 24) & (TAU_GI_HIT_FRONT_FACE | TAU_GI_HIT_DOUBLE_SIDED)) != 0u; }
 
 // a probe traced this frame: its index = its set k x TAU_GI_PROBES_PER_CASCADE + its slot
 public uint traced_set_of(uint probe) { return probe / TAU_GI_PROBES_PER_CASCADE; }

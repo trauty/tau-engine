@@ -2,7 +2,7 @@
 // 1. cs_probe_capture: a ray per texel of a cube face from the capture point into the staging cube's level 0 (x the
 //    capture's exposure): the radiance cache where the texel's footprint is wider than a cache cell, else the hit
 //    shaded with a directional light ray (tau_reflection_hit.slang: the capture doesn't follow the view); the sky for a
-//    miss, black for a back face (inside geometry)
+//    miss, black inside geometry (a back face, not double-sided)
 // 2. cs_probe_downsample: the staging cube's chain (2x2 box), the prefilter's source; cs_probe_sh: its level
 //    TAU_REFL_PROBE_SH_MIP as L1 SH of the radiance (raw), blended into the probe's: the refit's irradiance
 // 3. cs_probe_prefilter: the staging cube GGX-prefiltered (tau_cube.slang) into the probe's cube (RGB9E5), level m at
@@ -45,7 +45,7 @@ void cs_probe_capture(uint3 tid: SV_DispatchThreadID)
         // over the texel's angle at a face centre
         radiance = sky_radiance(dir, 2.0f / float(TAU_REFL_PROBE_SIZE));
     }
-    else if (hit.front_face)
+    else if (hit_from_outside(hit))
     {
         const float3 hit_pos = p.capture_pos + dir * hit.t;
         float3 hit_ng = hit_geo_normal(hit);

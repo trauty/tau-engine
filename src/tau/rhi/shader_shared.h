@@ -243,9 +243,11 @@
 // hit record (uint4): x instance | prim >> 24 << 24, y prim & 0xFFFFFF | flags << 24, z half2 barycentrics, w t (-1:
 // a miss)
 #define TAU_GI_HIT_FRONT_FACE 1u
-// GiData.probe_state (and a volume's state) per probe: updates since it was exposed (low 16 bits, 0: never traced),
-// BURIED (more than a quarter of its rays hit back faces: no weight, and no rays until its cascade scrolls it out or a
-// change region holds it)
+// a back face of a double-sided material: lit as its other side
+#define TAU_GI_HIT_DOUBLE_SIDED 2u
+// GiData.probe_state (and a volume's state) per probe: updates since it was exposed (low 16 bits, 0: never traced or
+// no valid ray yet), BURIED (inside geometry: more than a quarter of its rays on single-sided back faces, or three
+// quarters on any back face; no weight, and no rays until its cascade scrolls it out or a change region holds it)
 #define TAU_GI_PROBE_BURIED 0x80000000u
 // the probes' atlas: a TILE^2 tile per probe, OCT^2 octahedral texels and a 1-texel border mirroring the edges
 // (seamless bilinear), ATLAS_PROBES_X tiles across, cascade c from tile row c x ROWS_PER_CASCADE; irradiance E / pi x
@@ -339,12 +341,13 @@
 #define TAU_GI_SRC_NONE 4u
 #define TAU_GI_SRC_MOVING 8u // + a source: the ray saw a moving instance or a changed region
 #define TAU_GI_SRC_MASK 7u
-// the gather's denoise: a separable Gaussian (sigma SIGMA x the radius) x depth x geometric normal weight, floored;
-// for YOUNG_FRAMES after the view moves the radius grows towards YOUNG_RADIUS by age
+// the gather's denoise: a separable Gaussian (sigma SIGMA x the radius) x geometric normal weight, floored, x
+// 2^-(DEPTH_K x the tap's distance from the centre's tangent plane / its linear depth); for YOUNG_FRAMES after the
+// view moves the radius grows towards YOUNG_RADIUS by age
 #define TAU_GI_DENOISE_GROUP 64u
 #define TAU_GI_DENOISE_MAX_RADIUS 24u
 #define TAU_GI_DENOISE_SIGMA 0.75f
-#define TAU_GI_DENOISE_DEPTH_K 0.5f
+#define TAU_GI_DENOISE_DEPTH_K 40.0f
 #define TAU_GI_DENOISE_FLOOR 0.04f
 #define TAU_GI_DENOISE_NORMAL_CAP 5u
 #define TAU_GI_YOUNG_RADIUS 24u

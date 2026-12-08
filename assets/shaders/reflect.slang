@@ -2,7 +2,7 @@
 // 1. cs_reflect_trace, 1 / scale res: one GGX visible-normal ray per block, from a pixel that cycles through the block.
 //    Its radiance: last frame's lit image where the hit is the visible surface there; else the radiance cache where
 //    the ray's footprint is wider than a cache cell anyway; else the hit shaded (tau_reflection_hit.slang); the sky
-//    for a miss, black for a back face. The SSR variants march the ray through the closest-depth pyramid first and
+//    for a miss, black inside geometry. The SSR variants march the ray through the closest-depth pyramid first and
 //    take last frame's lit image at a hit; where the march finds nothing the SSR variant takes the specular ambient,
 //    the hybrid one traces the ray (each under a hit fading out towards the screen's edges).
 // 2. cs_reflect_resolve, full res: the rays around the pixel, each hit seen from it and weighted by how well it fits
@@ -233,7 +233,7 @@ RayResult trace_reflection(ReflectParams p, float3 pos, float3 origin, float3 l,
     }
     r.t = hit.t;
     // inside geometry
-    if (!hit.front_face)
+    if (!hit_from_outside(hit))
     {
         r.src = TAU_REFL_SRC_BACK;
         return r;

@@ -431,7 +431,7 @@ namespace tau::gpu
         uint vis_sampled;
         uint vis_storage;
         uint update_interval; // frames between its updates
-        uint _pad;
+        float follow;         // its update this frame follows a move at least this much (0..1, as a change region)
     };
 
     // gi_cache.slang's debug views; storage ids

@@ -118,8 +118,12 @@ namespace tau::renderer::gi
             u32_t dims[3] = {};
             // its state is cleared this frame
             bool clear = true;
-            // not traced since: goes before the round robin
+            // started or moved since its last trace: its age counts double in the pick
             bool pending = true;
+            // frames since its last trace
+            u32_t age = 0;
+            // its moves since its last trace in spacings, the data kept: that update follows as much
+            f32 moved = 0.0f;
             gpu::GiVolume gpu = {};
         };
 
@@ -142,7 +146,7 @@ namespace tau::renderer::gi
             region_t regions[TAU_GI_REGIONS];
             u32_t region_count = 0;
             std::vector<volume_slot_t> volumes;
-            // the round robin's last slot
+            // the last slot traced: ties go on after it
             u32_t volume_cursor = 0;
         };
 
@@ -344,8 +348,20 @@ namespace tau::renderer::gi
             r.spacing = std::max({length(to_world[0].xyz()), length(to_world[1].xyz()), length(to_world[2].xyz())});
         }
 
-        // the slots follow the scene's volumes by key: a new, moved or regridded one (and all on a reset) starts over;
-        // gone ones free their resources
+        // the largest move of a volume box's corners from one world matrix to the other
+        f32 corner_move(const mat4& a, const mat4& b)
+        {
+            f32 m = 0.0f;
+            for (u32_t c = 0; c < 8; c++)
+            {
+                const vec3 p = {(c & 1) ? 0.5f : -0.5f, (c & 2) ? 0.5f : -0.5f, (c & 4) ? 0.5f : -0.5f};
+                m = std::max(m, length(transform_point(a, p) - transform_point(b, p)));
+            }
+            return m;
+        }
+
+        // the slots follow the scene's volumes by key: a new or regridded one, one moved a spacing or more in a frame
+        // (and all on a reset) starts over, a smaller move keeps the data; gone ones free their resources
         void sync_volumes(graph::graph_t& g, state_t& st, const render_scene_t& scene, bool reset)
         {
             std::vector<u8_t> seen(st.volumes.size(), 0);
@@ -369,19 +385,27 @@ namespace tau::renderer::gi
                     slot = free;
                     st.volumes[slot] = {};
                     st.volumes[slot].key = in.key;
+                    // traced next, about
+                    st.volumes[slot].age = static_cast<u32_t>(scene.gi_volumes.size());
                 }
                 seen[slot] = 1;
                 volume_slot_t& v = st.volumes[slot];
-                const bool same =
-                    std::memcmp(&v.world, &in.world, sizeof(mat4)) == 0 && std::equal(v.dims, v.dims + 3, in.dims);
-                if (!same)
+                const bool regrid = !std::equal(v.dims, v.dims + 3, in.dims);
+                if (regrid || std::memcmp(&v.world, &in.world, sizeof(mat4)) != 0)
                 {
+                    const f32 move = regrid || v.clear ? 0.0f : corner_move(v.world, in.world);
+                    if (regrid || v.clear || move >= v.gpu.spacing) { v.clear = true; }
+                    else
+                    {
+                        v.moved += move / v.gpu.spacing;
+                    }
+                    v.pending = true;
                     v.world = in.world;
                     std::copy_n(in.dims, 3, v.dims);
                     derive_volume(v);
-                    v.clear = v.pending = true;
                 }
                 if (reset) { v.clear = v.pending = true; }
+                if (v.clear) { v.moved = 0.0f; }
             }
             for (u32_t i = 0; i < st.volumes.size(); i++)
             {
@@ -391,24 +415,26 @@ namespace tau::renderer::gi
             }
         }
 
-        // a pending volume first, else the next in turn
+        // the most overdue volume: frames since its trace, doubled for a pending one (none starves); ties in turn
         u32_t next_volume(state_t& st)
         {
             const u32_t n = static_cast<u32_t>(st.volumes.size());
-            for (u32_t i = 0; i < n; i++)
-            {
-                if (st.volumes[i].key != 0 && st.volumes[i].pending) { return i; }
-            }
+            u32_t best = ~0u;
+            u64_t best_score = 0;
             for (u32_t k = 1; k <= n; k++)
             {
                 const u32_t i = (st.volume_cursor + k) % n;
-                if (st.volumes[i].key != 0)
+                const volume_slot_t& v = st.volumes[i];
+                if (v.key == 0) { continue; }
+                const u64_t score = (static_cast<u64_t>(v.age) + 1) * (v.pending ? 2 : 1);
+                if (best == ~0u || score > best_score)
                 {
-                    st.volume_cursor = i;
-                    return i;
+                    best = i;
+                    best_score = score;
                 }
             }
-            return ~0u;
+            if (best != ~0u) { st.volume_cursor = best; }
+            return best;
         }
 
         light_key_t light_key(const render_scene_t& scene)
@@ -831,6 +857,7 @@ namespace tau::renderer::gi
             g_state.c.rng ^= measure::get().noise_seed * 0x632BE5ABu;
             g_state.frame = 0;
             g_state.volume_cursor = 0;
+            for (volume_slot_t& v : g_state.volumes) { v.age = 0; }
             g_state.boost = 0;
             g_state.boost_cut = false;
         }
@@ -857,8 +884,8 @@ namespace tau::renderer::gi
         g_stats.world_ev = g_state.world_ev;
 
         cascades_t& c = g_state.c;
-        // the local volumes: their data lost meanwhile starts them over; one traced per frame (a pending one first),
-        // its rotation drawn before the cascades'
+        // the local volumes: their data lost meanwhile starts them over; one traced per frame (next_volume), its
+        // rotation drawn before the cascades'
         u32_t live = 0;
         for (u32_t i = 0; i < g_state.volumes.size(); i++)
         {
@@ -871,10 +898,21 @@ namespace tau::renderer::gi
             }
         }
         const u32_t traced_slot = !s.freeze && live > 0 ? next_volume(g_state) : ~0u;
-        if (traced_slot != ~0u)
+        for (u32_t i = 0; i < g_state.volumes.size(); i++)
         {
-            g_state.volumes[traced_slot].pending = false;
-            random_rotation(c.rng, g_state.volumes[traced_slot].gpu.rotation);
+            volume_slot_t& v = g_state.volumes[i];
+            v.gpu.follow = 0.0f;
+            if (v.key == 0) { continue; }
+            if (i != traced_slot)
+            {
+                v.age = std::min(v.age + 1, 0xFFFFFFu);
+                continue;
+            }
+            v.gpu.follow = std::min(v.moved, 1.0f);
+            v.moved = 0.0f;
+            v.age = 0;
+            v.pending = false;
+            random_rotation(c.rng, v.gpu.rotation);
         }
         const f32 spacing = std::max(scene->environment.probe_spacing * s.spacing_scale, 0.01f);
         // the boost as it was: a cut's schedule starts the frame after it

@@ -107,8 +107,8 @@ public float drawn_lod_error(DrawnLod d)
 }
 
 // offset_ray_origin from level 0's surface (what the rays test) where the drawn level is simplified: a short ray back
-// through the drawn surface from past its error finds its front face on the pixel's instance; anything else (another
-// instance, a back face: the start lay inside level 0, nothing): from the drawn surface
+// through the drawn surface from past its error finds it from outside on the pixel's instance; anything else (another
+// instance, inside geometry: the start lay inside level 0, nothing): from the drawn surface
 public float3 offset_ray_origin(float3 p, float3 ng, DrawnLod d)
 {
     const float base = 2e-3f + 1e-4f * max(1.0f, max(abs(p.x), max(abs(p.y), abs(p.z))));
@@ -116,8 +116,8 @@ public float3 offset_ray_origin(float3 p, float3 ng, DrawnLod d)
     if (err <= base) { return p + ng * base; }
     const float3 o = p + ng * err;
     TraceHit hit;
-    if (trace_closest(o, -ng, 2.0f * err, 0xFFu, hit) && hit.front_face &&
-        hit.instance == ((uint2*)d.clusters)[d.id >> TAU_MESHLET_TRIANGLE_BITS].x)
+    if (trace_closest(o, -ng, 2.0f * err, 0xFFu, hit) &&
+        hit.instance == ((uint2*)d.clusters)[d.id >> TAU_MESHLET_TRIANGLE_BITS].x && hit_from_outside(hit))
     {
         return o - ng * (hit.t - base);
     }

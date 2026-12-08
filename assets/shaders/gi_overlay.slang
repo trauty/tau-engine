@@ -1,7 +1,7 @@
 // the probe overlay (gi_settings_t.overlay), screen-space quads on the output after post, depth-tested against the
 // scene: a dot per probe of the cascades in use and of the local volumes (dimmed until traced, grey when buried), and
 // for every RAY_STRIDE-th probe (hashed: a plain stride picks whole lattice planes) of the cascade traced last its
-// rays' hits (green: front face, red: back face) and misses (a line over 0.75 spacings)
+// rays' hits (green: from outside, red: inside geometry) and misses (a line over 0.75 spacings)
 import tau_globals;
 import tau_probes;
 import tau_sampling;
@@ -125,11 +125,13 @@ OverlayVertex vs_gi_overlay_rays(uint vertex_id: SV_VertexID)
     const GiCascade c = gi.cascades[gi.trace_sets[k]];
     const float3 origin = probe_slot_position(c, slot);
     const float3 dir = probe_ray_dir(c, ray);
+    const uint4 record = hit_records(gi)[(k * TAU_GI_PROBES_PER_CASCADE + slot) * rays + ray];
     TraceHit h;
-    const bool hit = unpack_hit(hit_records(gi)[(k * TAU_GI_PROBES_PER_CASCADE + slot) * rays + ray], h);
+    const bool hit = unpack_hit(record, h);
     if (hit && (pc.custom_data & TAU_GI_OVERLAY_HITS) != 0u)
     {
-        const float3 color = h.front_face ? float3(0.2f, 1.0f, 0.3f) : float3(1.0f, 0.15f, 0.1f);
+        // inside geometry red
+        const float3 color = record_outside(record) ? float3(0.2f, 1.0f, 0.3f) : float3(1.0f, 0.15f, 0.1f);
         return dot_vertex(origin + dir * h.t, 2.0f, color, vertex_id % 6u);
     }
     if (!hit && (pc.custom_data & TAU_GI_OVERLAY_MISSES) != 0u)

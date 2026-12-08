@@ -1,8 +1,8 @@
 // the screen GI's gather (gi_screen.h): one cosine ray per gather texel, from this frame's pick in its block. The hit's
 // radiance, in order: last frame's lit image where the hit is the visible surface there (up to SCREEN_MAX m), the
-// radiance cache (front faces, lookup only), the hit's material at a coarse texture level x the probes (a front face
-// the cache misses; back faces stay black); past RAY_MAX m the far field there, a miss that far field blended into the
-// sky. Projected into the luma SH pair and blended into last frame's denoised pair, pre-exposed. The views read the
+// radiance cache (hits from outside, lookup only), the hit's material at a coarse texture level x the probes (a hit
+// from outside the cache misses; inside geometry stays black); past RAY_MAX m the far field there, a miss that far
+// field blended into the sky. Projected into the luma SH pair and blended into last frame's denoised pair, pre-exposed. The views read the
 // raw gather's nearest texel at each pixel, or the full-res GI
 import tau_classes;
 import tau_fog;
@@ -171,24 +171,28 @@ void cs_gi_gather(uint3 tid: SV_DispatchThreadID)
         if (dot(hit_ng, dir) > 0.0f) { hit_ng = -hit_ng; }
         changed = (inst.flags & TAU_INSTANCE_MOVING) != 0u ||
                   (gi.region_count > 0u && region_weight(gi, hit_pos, 0.0f) > 0.0f);
-        float3 cached;
-        uint slot;
         if (p.prev_color != 0u && hit.t <= TAU_GI_GATHER_SCREEN_MAX && screen_lookup(p, hit_pos, hit_ng, radiance))
         {
             src = TAU_GI_SRC_SCREEN;
         }
-        else if (hit.front_face && cache_lookup(gi, hit_pos, hit_ng, cached, slot))
+        else if (hit_from_outside(hit))
         {
-            radiance = cached * to_view;
-            src = TAU_GI_SRC_CACHE;
-        }
-        else if (hit.front_face)
-        {
-            // a cache miss: the probes at the triangle's geometric normal, the albedo from a coarse level
-            const SurfaceInput s = hit_surface(hit, dir, false);
-            const MaterialSample m = hit_material(hit.instance, s, FixedLod(TAU_GI_GATHER_FALLBACK_LOD));
-            radiance = m.emission * globals.exposure +
-                       m.albedo * (1.0f - m.metallic) * sample_irradiance(gi, s.position, s.geo_normal, -dir) * to_view;
+            float3 cached;
+            uint slot;
+            if (cache_lookup(gi, hit_pos, hit_ng, cached, slot))
+            {
+                radiance = cached * to_view;
+                src = TAU_GI_SRC_CACHE;
+            }
+            else
+            {
+                // a cache miss: the probes at the triangle's geometric normal, the albedo from a coarse level
+                const SurfaceInput s = hit_surface(hit, dir, false);
+                const MaterialSample m = hit_material(hit.instance, s, FixedLod(TAU_GI_GATHER_FALLBACK_LOD));
+                radiance = m.emission * globals.exposure + m.albedo * (1.0f - m.metallic) *
+                                                               sample_irradiance(gi, s.position, s.geo_normal, -dir) *
+                                                               to_view;
+            }
         }
     }
     // through the fog between here and the hit: attenuated, its own light added (its source off the grid: the medium
@@ -213,7 +217,7 @@ void cs_gi_gather(uint3 tid: SV_DispatchThreadID)
 
 // GI only: the full-res GI x the directional occlusion's diffuse factor, GI gather: the raw gather's nearest texel,
 // both as E / pi on a white surface (pre-exposed, the sky where nothing is drawn); as display colours the gather's
-// source (sky blue, screen green, cache yellow, far field / fallback / back face red, nothing black) and the
+// source (sky blue, screen green, cache yellow, far field / fallback / inside geometry red, nothing black) and the
 // directional occlusion's visibility (white: open, also without it)
 [shader("compute")]
 [numthreads(8, 8, 1)]

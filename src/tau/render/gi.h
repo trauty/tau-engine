@@ -73,8 +73,8 @@ namespace tau::renderer::gi
         // live regions this frame, changes taken into regions since start
         u32_t regions = 0;
         u32_t region_changes = 0;
-        // local volumes this frame, the slot traced (~0u: none), volumes started over since start (new, moved,
-        // regridded, reset, data lost)
+        // local volumes this frame, the slot traced (~0u: none), volumes started over since start (new, moved a
+        // spacing or more in a frame, regridded, reset, data lost)
         u32_t volumes = 0;
         u32_t volume_traced = ~0u;
         u32_t volume_starts = 0;

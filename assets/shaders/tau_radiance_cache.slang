@@ -55,6 +55,14 @@ public uint cache_now(GiData* gi) { return gi.frame + 1u; }
 // the key's slot, inserted if needed; ~0u: the window holds other live entries only
 public uint cache_find_or_insert(GiData* gi, CacheKey k)
 {
+    // the key further along the window: a stale slot before it is not taken over (a second copy, its history lost)
+    for (uint i = 0; i < TAU_GI_CACHE_WINDOW; ++i)
+    {
+        const uint slot = (k.index + i) & (TAU_GI_CACHE_ENTRIES - 1u);
+        const uint checksum = *cache_word(gi, slot, 0u);
+        if (checksum == k.checksum) { return slot; }
+        if (checksum == 0u) { break; }
+    }
     const uint now = cache_now(gi);
     for (uint i = 0; i < TAU_GI_CACHE_WINDOW; ++i)
     {

@@ -42,11 +42,10 @@ void upscale_pixel<let FIXUP : int>(GiUpscaleParams p, int2 px)
     const float3 n = oct_decode(nrm.xy);
     const float3 ng = oct_decode(nrm.zw);
 
-    // the taps, in gather texels around where this frame's picks sit in their blocks
+    // the taps, in gather texels around the pixel: texel q holds this frame's pick q x scale + pick
     const int2 gsize = int2(gather_size(p.scale));
     const float scale = float(p.scale);
-    const float2 gc = (float2(px) + 0.5f) / scale - 0.5f -
-                      (float2(gather_pick(p.scale, globals.noise_frame)) - float(p.scale / 2u)) / scale;
+    const float2 gc = (float2(px) - float2(gather_pick(p.scale, globals.noise_frame))) / scale;
     const float ang = frac(float(globals.noise_frame % 64u) / 1.618f) * PI;
     const float2x2 rot = float2x2(cos(ang), -sin(ang), sin(ang), cos(ang));
     float4 sh = 0.0f;
