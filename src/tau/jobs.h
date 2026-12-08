@@ -115,9 +115,11 @@ namespace tau::jobs
 
     // helps with HIGH jobs only: a frame wait never starts a load
     TAU_ENGINE_API void wait(counter_t* counter);
+    // the same for at most `timeout_ms`, false if it did not reach 0
+    TAU_ENGINE_API bool wait(counter_t* counter, u32_t timeout_ms);
 
     // waits until no job is queued or running, helping with every queue, for at most `timeout_ms`, false if work
-    // remained unloading a game library waits on this, as its jobs run its code
+    // remained
     TAU_ENGINE_API bool wait_idle(u32_t timeout_ms);
     // queued or running
     TAU_ENGINE_API u32_t in_flight();

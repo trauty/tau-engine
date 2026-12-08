@@ -10,7 +10,8 @@
 
 namespace tau::vfs
 {
-    TAU_ENGINE_API void init();
+    // game_name names the per game user:// folder
+    TAU_ENGINE_API void init(std::string_view game_name);
     TAU_ENGINE_API void shutdown();
 
     // longest alias wins; a whole file path is an alias too (one file served from elsewhere)

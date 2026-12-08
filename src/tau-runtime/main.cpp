@@ -5,6 +5,7 @@
 #include "tau/log.h"
 #include "tau/project.h"
 #include "tau/reflection.h"
+#include "tau/render/classes.h"
 #include "tau/rhi/pipelines.h"
 #include "tau/serialization.h"
 #include "tau/world.h"
@@ -49,7 +50,13 @@ int main(int argc, char* argv[])
 
     // engine::init() already mounted the cooked tree beside the binary and loaded its guid map
     // a project keeps its own engine asset copy, its root supersedes that one, guid maps merge
-    if (have_project) { tau::project::mount(project, true); }
+    if (have_project)
+    {
+        tau::project::mount(project, true);
+        // the project's class passes
+        tau::renderer::classes::load();
+        tau::renderer::pipelines::build_all();
+    }
 
     tau::renderer::pipelines::freeze();
 

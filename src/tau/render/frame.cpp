@@ -10,6 +10,7 @@
 #include "tau/hash.h"
 #include "tau/log.h"
 #include "tau/memory/arena_function.h"
+#include "tau/modules.h"
 #include "tau/os.h"
 #include "tau/profiling.h"
 #include "tau/render/decals.h"
@@ -351,22 +352,21 @@ namespace tau::renderer::frame
                   { return a.order != b.order ? a.order < b.order : a.name_hash < b.name_hash; });
     }
 
-    u32_t remove_producers_of(void* module_base)
+    namespace
     {
-        const auto first =
-            std::remove_if(g_producers.begin(), g_producers.end(), [module_base](const producer_t& p)
-                           { return os::module_base_of(reinterpret_cast<const void*>(p.fn)) == module_base; });
-        const u32_t removed = static_cast<u32_t>(g_producers.end() - first);
-        g_producers.erase(first, g_producers.end());
-        return removed;
-    }
+        // producers whose code is in that module
+        u32_t remove_producers_of(void* module_base)
+        {
+            const auto first =
+                std::remove_if(g_producers.begin(), g_producers.end(), [module_base](const producer_t& p)
+                               { return os::module_base_of(reinterpret_cast<const void*>(p.fn)) == module_base; });
+            const u32_t removed = static_cast<u32_t>(g_producers.end() - first);
+            g_producers.erase(first, g_producers.end());
+            return removed;
+        }
 
-    u32_t count_producers_of(void* module_base)
-    {
-        return static_cast<u32_t>(
-            std::count_if(g_producers.begin(), g_producers.end(), [module_base](const producer_t& p)
-                          { return os::module_base_of(reinterpret_cast<const void*>(p.fn)) == module_base; }));
-    }
+        const modules::unload_hook_registrar_t g_unload({"render feature(s)", &remove_producers_of});
+    } // namespace
 
     void init()
     {

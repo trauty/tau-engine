@@ -2,6 +2,7 @@
 
 #include "tau/defines.h"
 #include "tau/log.h"
+#include "tau/modules.h"
 #include "tau/profiling.h"
 
 #include <algorithm>
@@ -27,6 +28,8 @@ namespace tau::jobs
     {
         job_function<64> task;
         counter_t* counter = nullptr;
+        // the game library its code lies in, see modules::wait_jobs
+        counter_t* module = nullptr;
     };
 
     struct slot_t
@@ -52,7 +55,7 @@ namespace tau::jobs
 
         bool has_work() const { return head.load(std::memory_order_acquire) != tail.load(std::memory_order_acquire); }
 
-        bool push(job_function<64> task, counter_t* counter)
+        bool push(const job_t& job)
         {
             u32_t pos = tail.load(std::memory_order_relaxed);
             while (true)
@@ -65,8 +68,7 @@ namespace tau::jobs
                 {
                     if (tail.compare_exchange_weak(pos, pos + 1, std::memory_order_relaxed))
                     {
-                        slot.job.task = task;
-                        slot.job.counter = counter;
+                        slot.job = job;
                         slot.sequence.store(pos + 1, std::memory_order_release);
                         return true;
                     }
@@ -94,8 +96,7 @@ namespace tau::jobs
                     {
                         out_job = slot.job;
 
-                        slot.job.task = job_function<64>{};
-                        slot.job.counter = nullptr;
+                        slot.job = {};
 
                         slot.sequence.store(pos + MAX_JOBS, std::memory_order_release);
                         return true;
@@ -132,6 +133,7 @@ namespace tau::jobs
         {
             if (job.task) { job.task(); }
             if (job.counter) { job.counter->fetch_sub(1, std::memory_order_release); }
+            if (job.module) { job.module->fetch_sub(1, std::memory_order_release); }
             jobs_in_flight.fetch_sub(1, std::memory_order_acq_rel);
         }
 
@@ -242,17 +244,22 @@ namespace tau::jobs
         {
             job_queue_t& queue = queue_of(prio);
 
+            // a job kicked by game code runs it: its library waits for it before it unloads
+            const job_t job{task, counter,
+                            modules::detail::job_counter_of(reinterpret_cast<const void*>(task.invoke_func))};
+            if (job.module) { job.module->fetch_add(1, std::memory_order_relaxed); }
+
             jobs_in_flight.fetch_add(1, std::memory_order_acq_rel);
             if (stopped.load(std::memory_order_acquire))
             {
-                run_job({task, counter});
+                run_job(job);
                 return;
             }
-            if (queue.push(task, counter)) { return; }
+            if (queue.push(job)) { return; }
 
             TAU_LOG_WARN("JOBS", "Job queue full ({} slots), running job on the submitting thread", MAX_JOBS);
 
-            run_job({task, counter});
+            run_job(job);
         }
 
         void wake_threads(priority_e prio, bool wake_all)
@@ -324,6 +331,25 @@ namespace tau::jobs
                 std::this_thread::yield();
             }
         }
+    }
+
+    bool wait(counter_t* counter, u32_t timeout_ms)
+    {
+        if (!counter) { return true; }
+
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeout_ms);
+        while (counter->load(std::memory_order_acquire) > 0)
+        {
+            if (std::chrono::steady_clock::now() >= deadline) { return false; }
+
+            job_t job;
+            if (high_priority_queue.pop(job)) { run_job(job); }
+            else
+            {
+                std::this_thread::yield();
+            }
+        }
+        return true;
     }
 
     bool wait_idle(u32_t timeout_ms)

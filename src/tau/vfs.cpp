@@ -2,7 +2,6 @@
 
 #include "SDL3/SDL_iostream.h"
 #include "SDL3/SDL_stdinc.h"
-#include "tau/engine.h"
 #include "tau/log.h"
 
 #include <SDL3/SDL_filesystem.h>
@@ -23,7 +22,7 @@ namespace tau::vfs
         std::string cooked_root_dir;
     } // namespace
 
-    void init()
+    void init(std::string_view game_name)
     {
         // a tool that keeps its own user data, like the editor, mounts user:// before init
         bool have_user = false;
@@ -33,7 +32,7 @@ namespace tau::vfs
         }
         if (!have_user)
         {
-            char* pref_path = SDL_GetPrefPath("tau-engine", tau::engine::get_game_name().c_str());
+            char* pref_path = SDL_GetPrefPath("tau-engine", std::string(game_name).c_str());
             if (pref_path)
             {
                 mount("user://", pref_path);

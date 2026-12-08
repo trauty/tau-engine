@@ -1,5 +1,6 @@
 #include "events.h"
 
+#include "tau/modules.h"
 #include "tau/os.h"
 
 #include <array>
@@ -21,14 +22,20 @@ namespace tau::editor::events
         for (const listener_fn_t listener : listeners) { listener(world, ctx); }
     }
 
-    void remove_from_module(const void* module)
+    namespace
     {
-        if (!module) { return; }
-
-        for (std::vector<listener_fn_t>& listeners : g_listeners)
+        u32_t remove_listeners_of(void* module_base)
         {
-            std::erase_if(listeners, [module](listener_fn_t listener)
-                          { return os::module_base_of(reinterpret_cast<const void*>(listener)) == module; });
+            u32_t removed = 0;
+            for (std::vector<listener_fn_t>& listeners : g_listeners)
+            {
+                removed += static_cast<u32_t>(std::erase_if(
+                    listeners, [module_base](listener_fn_t listener)
+                    { return os::module_base_of(reinterpret_cast<const void*>(listener)) == module_base; }));
+            }
+            return removed;
         }
-    }
+
+        const modules::unload_hook_registrar_t g_unload({"editor event listener(s)", &remove_listeners_of});
+    } // namespace
 } // namespace tau::editor::events

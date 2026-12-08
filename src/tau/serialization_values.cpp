@@ -3,6 +3,8 @@
 #include "tau/guid_json.h"
 #include "tau/hash.h"
 #include "tau/log.h"
+#include "tau/modules.h"
+#include "tau/os.h"
 #include "tau/serialization.h"
 #include "tau/serialization_detail.h"
 
@@ -511,8 +513,42 @@ namespace tau::serialization
     } // namespace detail
     namespace
     {
+        // copied: a game library's strings go with it
+        struct stored_move_t
+        {
+            u32_t from_hash = 0;
+            // empty: the field is gone
+            std::string group;
+            std::string to;
+        };
+
+        struct type_moves_t
+        {
+            // the game library that registered them, nullptr for the engine
+            void* module = nullptr;
+            // the data hash's entry of the two keys, counted at unload
+            bool primary = false;
+            std::vector<stored_move_t> moves;
+        };
+
         std::mutex g_moves_mutex;
-        std::unordered_map<u32_t, std::vector<field_move_t>> g_moves;
+        std::unordered_map<u32_t, type_moves_t> g_moves;
+
+        u32_t remove_moves_of(void* module_base)
+        {
+            std::scoped_lock lock(g_moves_mutex);
+            u32_t removed = 0;
+            std::erase_if(g_moves,
+                          [&](const auto& entry)
+                          {
+                              if (entry.second.module != module_base) { return false; }
+                              if (entry.second.primary) { removed += static_cast<u32_t>(entry.second.moves.size()); }
+                              return true;
+                          });
+            return removed;
+        }
+
+        const modules::unload_hook_registrar_t g_unload({"field move(s)", &remove_moves_of});
     } // namespace
 
     namespace detail
@@ -524,33 +560,41 @@ namespace tau::serialization
         }
     } // namespace detail
 
-    void register_field_moves(u32_t data_hash, u32_t info_hash, std::span<const field_move_t> moves)
+    // never inlined: the return address names the registering module
+    TAU_NOINLINE void register_field_moves(u32_t data_hash, u32_t info_hash, std::span<const field_move_t> moves)
     {
+        type_moves_t stored{modules::base_of(TAU_CALLER_ADDRESS()), true, {}};
+        for (const field_move_t& m : moves)
+        {
+            stored.moves.push_back({hash_string(m.from), m.group ? m.group : "", m.group && m.to ? m.to : ""});
+        }
+
         std::scoped_lock lock(g_moves_mutex);
-        g_moves[data_hash].assign(moves.begin(), moves.end());
-        g_moves[info_hash].assign(moves.begin(), moves.end());
+        g_moves[info_hash] = stored;
+        g_moves[info_hash].primary = false;
+        g_moves[data_hash] = std::move(stored);
     }
 
     bool migrate_fields(u32_t type_hash, std::vector<scene_property_t>& props)
     {
-        std::vector<field_move_t> moves;
+        std::vector<stored_move_t> moves;
         {
             std::scoped_lock lock(g_moves_mutex);
             const auto it = g_moves.find(type_hash);
             if (it == g_moves.end()) { return false; }
-            moves = it->second;
+            moves = it->second.moves;
         }
         // a flat leaf under a moved key (a struct under it is the new group already)
-        std::vector<std::pair<const field_move_t*, scene_property_t>> taken;
+        std::vector<std::pair<const stored_move_t*, scene_property_t>> taken;
         bool dropped = false;
         std::erase_if(props,
                       [&](scene_property_t& p)
                       {
                           if (p.type == scene_value_type_e::STRUCT) { return false; }
-                          for (const field_move_t& m : moves)
+                          for (const stored_move_t& m : moves)
                           {
-                              if (p.prop_hash != hash_string(m.from)) { continue; }
-                              if (m.group == nullptr) { dropped = true; }
+                              if (p.prop_hash != m.from_hash) { continue; }
+                              if (m.group.empty()) { dropped = true; }
                               else
                               {
                                   taken.emplace_back(&m, std::move(p));

@@ -3,6 +3,7 @@
 #include "SDL3/SDL_mouse.h"
 #include "tau/containers/flat_map.h"
 #include "tau/hash.h"
+#include "tau/modules.h"
 #include "tau/os.h"
 #include "tau/window.h"
 
@@ -207,32 +208,25 @@ namespace tau::input
         return listener_id_t;
     }
 
-    u32_t remove_listeners_of(void* module_base)
+    namespace
     {
-        u32_t removed = 0;
-        for (auto [action_id, action_listeners] : listeners)
+        // every listener remembers the module that registered it, a game library's go when it unloads
+        u32_t remove_listeners_of(void* module_base)
         {
-            const auto first = std::remove_if(action_listeners.begin(), action_listeners.end(),
-                                              [module_base](const action_listener_t& listener)
-                                              { return listener.owner == module_base; });
-            removed += static_cast<u32_t>(action_listeners.end() - first);
-            action_listeners.erase(first, action_listeners.end());
-        }
-        return removed;
-    }
-
-    u32_t count_listeners_of(void* module_base)
-    {
-        u32_t count = 0;
-        for (auto [action_id, action_listeners] : listeners)
-        {
-            for (const action_listener_t& listener : action_listeners)
+            u32_t removed = 0;
+            for (auto [action_id, action_listeners] : listeners)
             {
-                if (listener.owner == module_base) { count++; }
+                const auto first = std::remove_if(action_listeners.begin(), action_listeners.end(),
+                                                  [module_base](const action_listener_t& listener)
+                                                  { return listener.owner == module_base; });
+                removed += static_cast<u32_t>(action_listeners.end() - first);
+                action_listeners.erase(first, action_listeners.end());
             }
+            return removed;
         }
-        return count;
-    }
+
+        const modules::unload_hook_registrar_t g_unload({"input listener(s)", &remove_listeners_of});
+    } // namespace
 
     void remove_listener(listener_id_t id)
     {

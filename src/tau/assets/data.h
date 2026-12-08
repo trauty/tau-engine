@@ -121,8 +121,6 @@ namespace tau::data
 
     TAU_ENGINE_API std::vector<data_type_t> types();
     TAU_ENGINE_API std::optional<data_type_t> type_by_hash(u32_t hash);
-    // a game library's types and their decoded values, before it is freed
-    TAU_ENGINE_API u32_t remove_types_of(void* module_base);
 
     // leaf paths of a field list
     TAU_ENGINE_API std::vector<u32_t> field_set_of(const std::vector<scene_property_t>& fields);

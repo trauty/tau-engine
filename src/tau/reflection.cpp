@@ -7,6 +7,7 @@
 #include "tau/ecs_fwd.h"
 #include "tau/hash.h"
 #include "tau/math.h"
+#include "tau/modules.h"
 #include "tau/os.h"
 
 #include <array>
@@ -37,12 +38,18 @@ namespace tau::reflection
         for (register_func_t fn : registrations()) { fn(ctx); }
     }
 
-    u32_t remove_registrations_of(void* module_base)
+    namespace
     {
-        return static_cast<u32_t>(
-            std::erase_if(registrations(), [module_base](register_func_t fn)
-                          { return os::module_base_of(reinterpret_cast<const void*>(fn)) == module_base; }));
-    }
+        // the registrations a library's TAU_REFLECT blocks added
+        u32_t remove_registrations_of(void* module_base)
+        {
+            return static_cast<u32_t>(
+                std::erase_if(registrations(), [module_base](register_func_t fn)
+                              { return os::module_base_of(reinterpret_cast<const void*>(fn)) == module_base; }));
+        }
+
+        const modules::unload_hook_registrar_t g_unload({"type registration(s)", &remove_registrations_of});
+    } // namespace
 
     namespace
     {

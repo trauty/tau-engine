@@ -38,6 +38,14 @@ namespace tau::os
     // the same name for a library opened with load_lib
     TAU_ENGINE_API void* module_base_of_lib(lib_handle_t lib);
 
+    // the addresses a library opened with load_lib is mapped at, {0, 0} if unknown
+    struct address_range_t
+    {
+        uintptr_t begin = 0;
+        uintptr_t end = 0;
+    };
+    TAU_ENGINE_API address_range_t module_range_of_lib(lib_handle_t lib);
+
     struct process_result_t
     {
         bool started = false;

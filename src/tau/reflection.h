@@ -368,9 +368,6 @@ namespace tau::reflection
 
     TAU_ENGINE_API void run_registrations(ctx_t& ctx);
 
-    // drops the registrations a library's TAU_REFLECT blocks added
-    TAU_ENGINE_API u32_t remove_registrations_of(void* module_base);
-
     struct registrar_t
     {
         explicit registrar_t(register_func_t fn) { add_registration(fn); }

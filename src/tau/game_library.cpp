@@ -1,16 +1,12 @@
 #include "tau/game_library.h"
 
-#include "tau/assets/data.h"
 #include "tau/engine.h"
-#include "tau/game.h"
-#include "tau/input.h"
-#include "tau/jobs.h"
 #include "tau/log.h"
-#include "tau/reflection.h"
-#include "tau/render/frame.h"
+#include "tau/modules.h"
 #include "tau/rhi/context.h"
 
 #include <string_view>
+#include <vector>
 
 namespace tau::game_library
 {
@@ -20,13 +16,20 @@ namespace tau::game_library
         using stamp_fn = const char* (*)();
         using load_vulkan_fn = void (*)(VkInstance instance, VkDevice device);
 
-        void discard(game_library_t& lib)
+        // closed while their jobs still ran
+        std::vector<game_library_t> g_retired;
+
+        void free_now(game_library_t& lib)
         {
-            reflection::remove_registrations_of(lib.module);
-            game::remove_hooks_of(lib.module);
-            data::remove_types_of(lib.module);
+            modules::release(lib.module);
             os::free_lib(lib.handle);
             lib = {};
+        }
+
+        void discard(game_library_t& lib)
+        {
+            modules::remove_registrations(lib.module);
+            free_now(lib);
         }
     } // namespace
 
@@ -40,6 +43,13 @@ namespace tau::game_library
             return false;
         }
         out.module = os::module_base_of_lib(out.handle);
+
+        const os::address_range_t range = os::module_range_of_lib(out.handle);
+        if (!modules::track(out.module, range.begin, range.end))
+        {
+            TAU_LOG_WARN("ENGINE", "Too many game libraries loaded at once: unloading {} will not wait for its jobs",
+                         path);
+        }
 
         const auto stamp_of = reinterpret_cast<stamp_fn>(os::get_proc_address(out.handle, "tau_game_engine_stamp"));
         const char* stamp = stamp_of ? stamp_of() : nullptr;
@@ -69,27 +79,37 @@ namespace tau::game_library
     {
         if (!lib.handle) { return true; }
 
-        const u32_t listeners = input::remove_listeners_of(lib.module);
-        const u32_t features = renderer::frame::remove_producers_of(lib.module);
-        const u32_t hooks = game::remove_hooks_of(lib.module);
-        reflection::remove_registrations_of(lib.module);
-
-        if (!jobs::wait_idle(timeout_ms))
+        const std::string removed = modules::remove_registrations(lib.module);
+        if (!modules::wait_jobs(lib.module, timeout_ms))
         {
-            TAU_LOG_WARN("ENGINE", "Kept the game library loaded: jobs were still running after {} ms", timeout_ms);
+            TAU_LOG_WARN("ENGINE",
+                         "The game library's jobs still ran after {} ms, it unloads once they end (released {})",
+                         timeout_ms, removed.empty() ? "nothing" : removed);
+            g_retired.push_back(lib);
+            lib = {};
             return false;
         }
 
-        // its decoded values run its destructors
-        const u32_t data_types = data::remove_types_of(lib.module);
-
-        os::free_lib(lib.handle);
-        lib = {};
-
-        TAU_LOG_INFO("ENGINE",
-                     "Unloaded the game library (released {} input listener(s), {} render feature(s), {} hook(s), {} "
-                     "data type(s))",
-                     listeners, features, hooks, data_types);
+        free_now(lib);
+        TAU_LOG_INFO("ENGINE", "Unloaded the game library (released {})", removed.empty() ? "nothing" : removed);
         return true;
+    }
+
+    u32_t free_retired()
+    {
+        u32_t freed = 0;
+        for (auto it = g_retired.begin(); it != g_retired.end();)
+        {
+            if (modules::jobs_of(it->module) != 0)
+            {
+                ++it;
+                continue;
+            }
+            free_now(*it);
+            it = g_retired.erase(it);
+            freed++;
+            TAU_LOG_INFO("ENGINE", "Unloaded a retired game library, its jobs ended");
+        }
+        return freed;
     }
 } // namespace tau::game_library

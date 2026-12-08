@@ -242,6 +242,18 @@ namespace tau::serialization
         void unknown_fields(const tau::reflection::type_t& type, const std::vector<scene_property_t>& props,
                             const std::string& component, const std::string& prefix, std::vector<unknown_key_t>& out)
         {
+            // as apply_fields reads them: a moved or dropped field is no unknown one
+            const u32_t info_hash = static_cast<u32_t>(type.info().hash());
+            if (detail::has_field_moves(info_hash))
+            {
+                std::vector<scene_property_t> moved = props;
+                if (migrate_fields(info_hash, moved))
+                {
+                    unknown_fields(type, moved, component, prefix, out);
+                    return;
+                }
+            }
+
             for (const scene_property_t& prop : props)
             {
                 const std::string key = prefix + describe_key(prop.prop_name, prop.prop_hash);

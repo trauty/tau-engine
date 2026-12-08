@@ -139,14 +139,10 @@ namespace tau::input
 
     TAU_ENGINE_API void bind_button(const std::string& action_name, key_e key);
 
-    TAU_ENGINE_API listener_id_t on_action(const std::string& action_name, input_state_t state, input_callback_t callback);
+    TAU_ENGINE_API listener_id_t on_action(const std::string& action_name, input_state_t state,
+                                           input_callback_t callback);
 
     TAU_ENGINE_API void remove_listener(listener_id_t id);
-
-    // every listener remembers the module that registered it (see os::module_base_of)
-    // a game library's go when it unloads, the editor removes them first and TAU_ON_LOAD registers them again
-    TAU_ENGINE_API u32_t remove_listeners_of(void* module_base);
-    TAU_ENGINE_API u32_t count_listeners_of(void* module_base);
 
     TAU_ENGINE_API void unbind_button(const std::string& action_name, key_e key);
 

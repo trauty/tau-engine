@@ -20,7 +20,6 @@ namespace tau::game
 
     TAU_ENGINE_API void add_hook(hook_e when, hook_fn fn);
     TAU_ENGINE_API void run_hooks(hook_e when, tau::world_t& world);
-    TAU_ENGINE_API u32_t remove_hooks_of(void* module_base);
 
     struct hook_registrar_t
     {

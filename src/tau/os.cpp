@@ -2,7 +2,9 @@
 
 #include "tau/defines.h"
 
+#include <algorithm>
 #include <array>
+#include <cstdint>
 
 namespace tau::os
 {
@@ -108,6 +110,16 @@ namespace tau::os
     }
 
     void* module_base_of_lib(lib_handle_t lib) { return lib; }
+
+    address_range_t module_range_of_lib(lib_handle_t lib)
+    {
+        if (!lib) { return {}; }
+        const auto* base = static_cast<const u8_t*>(lib);
+        const auto* dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(base);
+        const auto* nt = reinterpret_cast<const IMAGE_NT_HEADERS*>(base + dos->e_lfanew);
+        const uintptr_t begin = reinterpret_cast<uintptr_t>(base);
+        return {begin, begin + nt->OptionalHeader.SizeOfImage};
+    }
 
     namespace
     {
@@ -299,6 +311,36 @@ namespace tau::os
         link_map* map = nullptr;
         if (dlinfo(lib, RTLD_DI_LINKMAP, &map) != 0 || map == nullptr) { return nullptr; }
         return reinterpret_cast<void*>(map->l_addr);
+    }
+
+    address_range_t module_range_of_lib(lib_handle_t lib)
+    {
+        link_map* map = nullptr;
+        if (dlinfo(lib, RTLD_DI_LINKMAP, &map) != 0 || map == nullptr) { return {}; }
+
+        struct search_t
+        {
+            ElfW(Addr) base;
+            address_range_t range{UINTPTR_MAX, 0};
+        } search{map->l_addr};
+
+        // the span of its loaded segments
+        dl_iterate_phdr(
+            [](dl_phdr_info* info, size_t, void* data)
+            {
+                search_t& s = *static_cast<search_t*>(data);
+                if (info->dlpi_addr != s.base) { return 0; }
+                for (ElfW(Half) i = 0; i < info->dlpi_phnum; i++)
+                {
+                    const ElfW(Phdr) & ph = info->dlpi_phdr[i];
+                    if (ph.p_type != PT_LOAD) { continue; }
+                    s.range.begin = std::min<uintptr_t>(s.range.begin, info->dlpi_addr + ph.p_vaddr);
+                    s.range.end = std::max<uintptr_t>(s.range.end, info->dlpi_addr + ph.p_vaddr + ph.p_memsz);
+                }
+                return 1;
+            },
+            &search);
+        return search.range.end != 0 ? search.range : address_range_t{};
     }
 
     namespace

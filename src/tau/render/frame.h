@@ -348,7 +348,4 @@ namespace tau::renderer::frame
     // order: below FEATURE_ORDER_LIGHTING between the G-buffer and the lighting, below FEATURE_ORDER_AFTER_POST before
     // post, the rest after; same name replaces
     TAU_ENGINE_API void register_producer(u32_t name_hash, i32 order, producer_fn_t fn);
-    // producers whose code is in that module (game library unload)
-    TAU_ENGINE_API u32_t remove_producers_of(void* module_base);
-    TAU_ENGINE_API u32_t count_producers_of(void* module_base);
 } // namespace tau::renderer::frame

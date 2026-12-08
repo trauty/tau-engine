@@ -4,6 +4,8 @@
 #include "tau/guid.h"
 #include "tau/jobs.h"
 #include "tau/log.h"
+#include "tau/modules.h"
+#include "tau/os.h"
 #include "tau/profiling.h"
 #include "tau/vfs.h"
 
@@ -54,6 +56,8 @@ namespace tau::assets
         std::unordered_map<asset_guid_t, std::string> g_path_by_guid;
         std::unordered_set<std::string> g_warned;
         std::vector<roots_fn_t> g_roots;
+        // pins a game library holds, released when it unloads
+        std::vector<std::pair<void*, asset_guid_t>> g_module_pins;
 
         asset_type_t g_types[MAX_TYPES];
         u32_t g_type_count = 0;
@@ -749,18 +753,25 @@ namespace tau::assets
         return {};
     }
 
-    asset_handle_t pin(asset_handle_t handle)
+    // never inlined: the return address names the pinning module
+    TAU_NOINLINE asset_handle_t pin(asset_handle_t handle)
     {
+        void* module = modules::base_of(TAU_CALLER_ADDRESS());
+
         std::scoped_lock lock(g_mutex);
         const u32_t index = index_of(handle);
         if (index == NO_SLOT) { return handle; }
 
-        slot_at(index)->pins++;
+        slot_t* slot = slot_at(index);
+        slot->pins++;
+        if (module != nullptr) { g_module_pins.emplace_back(module, slot->guid.load(std::memory_order_relaxed)); }
         return {handle.guid, index};
     }
 
-    void unpin(asset_handle_t handle)
+    TAU_NOINLINE void unpin(asset_handle_t handle)
     {
+        void* module = modules::base_of(TAU_CALLER_ADDRESS());
+
         std::scoped_lock lock(g_mutex);
         const u32_t index = index_of(handle);
         if (index == NO_SLOT) { return; }
@@ -772,7 +783,42 @@ namespace tau::assets
             return;
         }
         slot->pins--;
+
+        const auto record =
+            std::ranges::find(g_module_pins, std::pair{module, slot->guid.load(std::memory_order_relaxed)});
+        if (module != nullptr && record != g_module_pins.end()) { g_module_pins.erase(record); }
     }
+
+    namespace
+    {
+        u32_t release_pins_of(void* module_base)
+        {
+            std::scoped_lock lock(g_mutex);
+            u32_t released = 0;
+            std::erase_if(g_module_pins,
+                          [&](const std::pair<void*, asset_guid_t>& record)
+                          {
+                              if (record.first != module_base) { return false; }
+                              const auto it = g_by_guid.find(record.second);
+                              slot_t* slot = it != g_by_guid.end() ? slot_at(it->second) : nullptr;
+                              if (slot != nullptr && slot->pins > 0) { slot->pins--; }
+                              released++;
+                              return true;
+                          });
+            return released;
+        }
+
+        u32_t remove_roots_of(void* module_base)
+        {
+            std::scoped_lock lock(g_mutex);
+            return static_cast<u32_t>(
+                std::erase_if(g_roots, [module_base](roots_fn_t fn)
+                              { return os::module_base_of(reinterpret_cast<const void*>(fn)) == module_base; }));
+        }
+
+        const modules::unload_hook_registrar_t g_unload_pins({"asset pin(s)", &release_pins_of});
+        const modules::unload_hook_registrar_t g_unload_roots({"asset root function(s)", &remove_roots_of});
+    } // namespace
 
     void collect()
     {

@@ -23,6 +23,4 @@ namespace tau::editor::events
 
     void on(event_e event, listener_fn_t listener);
     void emit(event_e event, world_t& world, editor_context_t& ctx);
-
-    void remove_from_module(const void* module);
 } // namespace tau::editor::events

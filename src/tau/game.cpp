@@ -1,5 +1,6 @@
 #include "tau/game.h"
 
+#include "tau/modules.h"
 #include "tau/os.h"
 
 #include <vector>
@@ -34,10 +35,15 @@ namespace tau::game
         }
     }
 
-    u32_t remove_hooks_of(void* module_base)
+    namespace
     {
-        return static_cast<u32_t>(
-            std::erase_if(hooks(), [module_base](const hook_t& hook)
-                          { return os::module_base_of(reinterpret_cast<const void*>(hook.fn)) == module_base; }));
-    }
+        u32_t remove_hooks_of(void* module_base)
+        {
+            return static_cast<u32_t>(
+                std::erase_if(hooks(), [module_base](const hook_t& hook)
+                              { return os::module_base_of(reinterpret_cast<const void*>(hook.fn)) == module_base; }));
+        }
+
+        const modules::unload_hook_registrar_t g_unload({"hook(s)", &remove_hooks_of});
+    } // namespace
 } // namespace tau::game

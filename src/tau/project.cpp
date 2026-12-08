@@ -2,8 +2,6 @@
 
 #include "tau/asset.h"
 #include "tau/log.h"
-#include "tau/render/classes.h"
-#include "tau/rhi/pipelines.h"
 #include "tau/vfs.h"
 
 #include "json/json.hpp"
@@ -166,9 +164,6 @@ namespace tau
                 assets::remove_location(path);
             }
             assets::read_guid_map((cooked / "guid_map.json").generic_string());
-
-            renderer::classes::load();
-            renderer::pipelines::build_all();
         }
 
         std::string scene_path(std::string_view ref)

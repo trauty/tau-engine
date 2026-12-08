@@ -10,6 +10,7 @@
 #include "tau/game.h"
 #include "tau/game_library.h"
 #include "tau/log.h"
+#include "tau/modules.h"
 #include "tau/os.h"
 #include "tau/project.h"
 #include "tau/reflection.h"
@@ -45,7 +46,9 @@ namespace tau::editor::game_code
 
         game_library_t g_lib;
         fs::path g_lib_copy;
-        std::vector<game_library_t> g_retired;
+
+        // for the panels' unload hook
+        editor_context_t* g_ctx = nullptr;
 
         // the newest build (a Recompile's or the open gate's), and the Recompile's
         build_t g_build;
@@ -171,20 +174,19 @@ namespace tau::editor::game_code
             return true;
         }
 
-        // the world it ran in was destroyed and reflection reset before this
-        void release(editor_context_t& ctx)
+        u32_t remove_panels_of(void* module_base)
         {
-            std::erase_if(ctx.custom_panels, [](panel_draw_func panel)
-                          { return os::module_base_of(reinterpret_cast<const void*>(panel)) == g_lib.module; });
-            events::remove_from_module(g_lib.module);
+            if (g_ctx == nullptr) { return 0; }
+            return static_cast<u32_t>(
+                std::erase_if(g_ctx->custom_panels, [module_base](panel_draw_func panel)
+                              { return os::module_base_of(reinterpret_cast<const void*>(panel)) == module_base; }));
+        }
 
-            if (!game_library::close(g_lib))
-            {
-                g_retired.push_back(g_lib);
-                g_lib = {};
-                return;
-            }
-
+        // the world it ran in was destroyed and reflection reset before this
+        void release()
+        {
+            game_library::close(g_lib);
+            // Windows keeps a retired library's copy until the next load's sweep
             std::error_code ec;
             fs::remove(g_lib_copy, ec);
             g_lib = {};
@@ -229,7 +231,7 @@ namespace tau::editor::game_code
             // the fresh world takes the render scene over: slots kept, matched by guid
             engine::reset_world(true);
             reflection::shutdown();
-            release(ctx);
+            release();
 
             start(ctx, lib, &scene);
 
@@ -237,8 +239,11 @@ namespace tau::editor::game_code
         }
     } // namespace
 
-    void init(editor_context_t&)
+    void init(editor_context_t& ctx)
     {
+        g_ctx = &ctx;
+        modules::add_unload_hook({"editor panel(s)", &remove_panels_of});
+
         using commands::command_e;
         using commands::request_t;
 
@@ -306,7 +311,7 @@ namespace tau::editor::game_code
         if (g_lib.handle)
         {
             reflection::shutdown();
-            release(ctx);
+            release();
         }
         ctx.reload_pending = false;
         g_replay_after_reload = false;
@@ -337,6 +342,8 @@ namespace tau::editor::game_code
 
     void update(editor_context_t& ctx)
     {
+        game_library::free_retired();
+
         static std::chrono::steady_clock::time_point last_check = std::chrono::steady_clock::now();
         const std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now();
 

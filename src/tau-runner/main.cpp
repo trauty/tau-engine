@@ -7,6 +7,7 @@
 #include "tau/log.h"
 #include "tau/project.h"
 #include "tau/reflection.h"
+#include "tau/render/classes.h"
 #include "tau/render/geometry.h"
 #include "tau/rhi/pipelines.h"
 #include "tau/serialization.h"
@@ -52,6 +53,9 @@ int main(int argc, char* argv[])
         return -1;
     }
     tau::project::mount(project, true);
+    // the project's class passes
+    tau::renderer::classes::load();
+    tau::renderer::pipelines::build_all();
     tau::renderer::pipelines::freeze();
 
     tau::world_t& world = tau::engine::get_active_world();

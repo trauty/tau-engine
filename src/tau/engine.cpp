@@ -60,9 +60,8 @@ namespace tau::engine
 
     bool init(const engine_config_t& config)
     {
-        // before vfs::init, which names the per game user:// folder after it
         game_name = config.name;
-        tau::vfs::init();
+        tau::vfs::init(game_name);
 
         tau::log::init();
         tau::log::set_level(tau::log::level_e::LOG_DEBUG);

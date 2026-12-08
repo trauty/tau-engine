@@ -15,6 +15,8 @@
 #include "tau/log.h"
 #include "tau/os.h"
 #include "tau/project.h"
+#include "tau/render/classes.h"
+#include "tau/rhi/pipelines.h"
 #include "tau/vfs.h"
 
 #include <chrono>
@@ -120,6 +122,9 @@ namespace tau::editor::project_open
             // the project's engine asset copy only refreshes on a game build, the editor's own tree always matches
             project::mount(project, false);
             vfs::mount("src://", project.assets_dir.generic_string() + "/");
+            // the project's class passes
+            renderer::classes::load();
+            renderer::pipelines::build_all();
 
             // the previous project's world goes while its library is loaded
             game_code::unload(ctx);

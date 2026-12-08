@@ -2,6 +2,7 @@
 
 #include "tau/assets/value_io.h"
 #include "tau/log.h"
+#include "tau/modules.h"
 #include "tau/os.h"
 #include "tau/serialization.h"
 #include "tau/serialization_detail.h"
@@ -262,23 +263,49 @@ namespace tau::data
         return it != g_types.end() ? std::optional<data_type_t>{*it} : std::nullopt;
     }
 
-    u32_t remove_types_of(void* module_base)
+    namespace
     {
-        std::scoped_lock lock(g_mutex);
-        auto from_module = [module_base](void (*destroy)(void*))
-        { return destroy != nullptr && os::module_base_of(reinterpret_cast<const void*>(destroy)) == module_base; };
-
-        for (entry_t& entry : g_entries)
+        // values the closing module's code built, destroyed once its jobs (which may hold one) ended
+        struct detached_t
         {
-            if (from_module(entry.destroy))
+            void* module_base = nullptr;
+            void* value = nullptr;
+            void (*destroy)(void*) = nullptr;
+        };
+        std::vector<detached_t> g_detached;
+
+        bool from_module(void (*destroy)(void*), void* module_base)
+        { return destroy != nullptr && os::module_base_of(reinterpret_cast<const void*>(destroy)) == module_base; }
+
+        // get() builds the values again from the type registered next
+        u32_t remove_types_of(void* module_base)
+        {
+            std::scoped_lock lock(g_mutex);
+            for (entry_t& entry : g_entries)
             {
-                drop_value(entry);
+                if (!from_module(entry.destroy, module_base)) { continue; }
+                if (entry.value != nullptr) { g_detached.push_back({module_base, entry.value, entry.destroy}); }
+                entry.value = nullptr;
                 entry.destroy = nullptr;
             }
+            return static_cast<u32_t>(std::erase_if(g_types, [module_base](const data_type_t& type)
+                                                    { return from_module(type.destroy, module_base); }));
         }
-        return static_cast<u32_t>(
-            std::erase_if(g_types, [&](const data_type_t& type) { return from_module(type.destroy); }));
-    }
+
+        void release_values_of(void* module_base)
+        {
+            std::scoped_lock lock(g_mutex);
+            std::erase_if(g_detached,
+                          [module_base](const detached_t& d)
+                          {
+                              if (d.module_base != module_base) { return false; }
+                              d.destroy(d.value);
+                              return true;
+                          });
+        }
+
+        const modules::unload_hook_registrar_t g_unload({"data type(s)", &remove_types_of, &release_values_of});
+    } // namespace
 
     std::vector<u32_t> field_set_of(const std::vector<scene_property_t>& fields)
     {
