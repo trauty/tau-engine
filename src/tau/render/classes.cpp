@@ -48,7 +48,7 @@ namespace tau::renderer::classes
         // dir: "<ns>://assets/.classes"
         bool read_list(const std::string& dir, const std::string& file, list_t& out)
         {
-            const std::vector<u8_t> bytes = vfs::read_bytes(file);
+            const std::vector<u8_t> bytes = vfs::read_bytes(file).value_or(std::vector<u8_t>{});
             std::size_t at = 0;
             class_list_header_t header;
             if (!read(bytes, at, header) || header.magic != TAU_CLASS_LIST_MAGIC ||

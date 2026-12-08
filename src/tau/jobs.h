@@ -118,7 +118,7 @@ namespace tau::jobs
     // the same for at most `timeout_ms`, false if it did not reach 0
     TAU_ENGINE_API bool wait(counter_t* counter, u32_t timeout_ms);
 
-    // waits until no job is queued or running, helping with every queue, for at most `timeout_ms`, false if work
+    // waits until no job is queued or running, helping with HIGH jobs, for at most `timeout_ms`, false if work
     // remained
     TAU_ENGINE_API bool wait_idle(u32_t timeout_ms);
     // queued or running

@@ -127,9 +127,13 @@ namespace tau::assets
     asset_t<T> load_async(std::string_view path)
     { return asset_t<T>{detail::load(get_type_id<T>(), path, true)}; }
 
-    // a referenced asset the way its type loads: async types queue, the rest block; inside a loader the
-    // loading asset hears dep_changed() once an unloaded one finishes
+    // a referenced asset the way its type loads: async types queue, the rest block; inside a loader it never waits
+    // for a load running elsewhere (refs may form cycles), and the loading asset hears dep_changed() once an unloaded
+    // one finishes
     TAU_ENGINE_API asset_handle_t load_ref(u64_t type_id, std::string_view path);
+    // outside a loader: the asset whose payload `user` is (from get()) hears dep_changed() once `dep`, still loading,
+    // finishes; nothing when `dep` is not in flight
+    TAU_ENGINE_API void notify(asset_handle_t dep, const void* user);
 
     template <typename T>
     asset_t<T> load_ref(std::string_view path)
@@ -180,7 +184,8 @@ namespace tau::assets
     TAU_ENGINE_API void add_roots(roots_fn_t fn);
 
     // reruns the loader in place, dependents refresh or reload, handles stay valid
-    // failed asset retries, failed reload keeps the old one
+    // failed asset retries, failed reload keeps the old one; with loads in flight update() runs it once none is
+    // (true: queued); assets that failed with it as a dep retry
     TAU_ENGINE_API bool reload(std::string_view path);
     TAU_ENGINE_API bool reload(asset_handle_t handle);
 

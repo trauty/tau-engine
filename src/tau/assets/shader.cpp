@@ -47,13 +47,13 @@ namespace tau
 
     bool read_shader_file(const std::string& cooked_path, shader_file_t& out)
     {
-        const std::vector<u8_t> bytes = vfs::read_bytes(cooked_path);
-        if (bytes.empty())
+        const std::optional<std::vector<u8_t>> bytes = vfs::read_bytes(cooked_path);
+        if (!bytes)
         {
             TAU_LOG_ERROR("SHADER", "Shader not found: {}", cooked_path);
             return false;
         }
-        return parse_shader_file(cooked_path, bytes, out);
+        return parse_shader_file(cooked_path, *bytes, out);
     }
 
     bool parse_shader_file(const std::string& cooked_path, std::span<const u8_t> bytes, shader_file_t& out)

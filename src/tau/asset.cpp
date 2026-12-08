@@ -37,8 +37,10 @@ namespace tau::assets
             std::string path;
             u32_t pins = 0;
             bool marked = false;
-            // READ: the file, waiting for a loader; `charged` against the read-ahead
-            std::vector<u8_t> bytes;
+            // the path hash it was loaded under before set_location() gave it a guid: older handles still resolve
+            asset_guid_t alias = 0;
+            // READ: the file (nullopt: missing), waiting for a loader; `charged` against the read-ahead
+            std::optional<std::vector<u8_t>> bytes;
             u64_t charged = 0;
         };
 
@@ -73,6 +75,12 @@ namespace tau::assets
         // the reloads among them
         std::vector<asset_guid_t> g_reloaded;
         std::vector<std::pair<asset_guid_t, asset_guid_t>> g_dep_events;
+        // under g_mutex: dep guid -> assets that failed with it pinned, retried once it loads
+        std::unordered_map<asset_guid_t, std::vector<asset_guid_t>> g_retry;
+        // under g_mutex: failed assets whose dep loaded since the last update()
+        std::vector<asset_guid_t> g_retry_due;
+        // under g_mutex: reloads asked for while loads were in flight, run once none is
+        std::vector<asset_guid_t> g_deferred;
         // main thread
         std::vector<asset_handle_t> g_ready_frame;
         std::vector<asset_handle_t> g_reloaded_frame;
@@ -99,7 +107,7 @@ namespace tau::assets
             g_read_cv.notify_all();
         }
 
-        std::vector<u8_t> read_cooked(const asset_type_t* type, const std::string& path)
+        std::optional<std::vector<u8_t>> read_cooked(const asset_type_t* type, const std::string& path)
         {
             ZoneScopedN("asset read");
             ZoneText(path.data(), path.size());
@@ -234,15 +242,37 @@ namespace tau::assets
             return slot->path;
         }
 
-        // claimed (LOADING); `bytes` empty: read here
-        void run_loader(slot_t* slot, std::vector<u8_t> bytes)
+        // locked: `user` failed with these deps pinned, each retries it once it loads
+        void add_retries_locked(asset_guid_t user, const std::vector<asset_handle_t>& pinned)
+        {
+            for (const asset_handle_t& dep : pinned)
+            {
+                if (dep.guid == user) { continue; }
+
+                std::vector<asset_guid_t>& users = g_retry[dep.guid];
+                if (std::find(users.begin(), users.end(), user) == users.end()) { users.push_back(user); }
+            }
+        }
+
+        // locked: the failed users waiting for `dep`
+        std::vector<asset_guid_t> take_retries_locked(asset_guid_t dep)
+        {
+            const auto it = g_retry.find(dep);
+            if (it == g_retry.end()) { return {}; }
+
+            std::vector<asset_guid_t> users = std::move(it->second);
+            g_retry.erase(it);
+            return users;
+        }
+
+        // claimed (LOADING); `bytes`: the cooked file, nullopt when missing
+        void run_loader(slot_t* slot, const std::optional<std::vector<u8_t>>& bytes)
         {
             const std::string path = path_of_slot(slot);
-            if (bytes.empty()) { bytes = read_cooked(slot->type, path); }
 
             bool ok = false;
             load_scope_t scope;
-            if (bytes.empty()) { TAU_LOG_ERROR("ASSET", "{} not found: {}", path, cooked_path(slot->type->id, path)); }
+            if (!bytes) { TAU_LOG_ERROR("ASSET", "{} not found: {}", path, cooked_path(slot->type->id, path)); }
             else
             {
                 ZoneScopedN("asset load");
@@ -250,7 +280,7 @@ namespace tau::assets
 
                 scope.loading = slot->guid.load(std::memory_order_relaxed);
                 load_scope_t* outer = std::exchange(t_scope, &scope);
-                ok = slot->type->load(slot->data, path, bytes);
+                ok = slot->type->load(slot->data, path, *bytes);
                 t_scope = outer;
             }
 
@@ -263,7 +293,15 @@ namespace tau::assets
             {
                 std::scoped_lock lock(g_mutex);
                 const asset_guid_t guid = slot->guid.load(std::memory_order_relaxed);
-                if (ok) { g_finished.push_back(guid); }
+                if (ok)
+                {
+                    g_finished.push_back(guid);
+                    for (const asset_guid_t user : take_retries_locked(guid)) { g_retry_due.push_back(user); }
+                }
+                else
+                {
+                    add_retries_locked(guid, scope.pinned);
+                }
                 if (const auto it = g_waiters.find(guid); it != g_waiters.end())
                 {
                     if (ok)
@@ -288,7 +326,7 @@ namespace tau::assets
                 return false;
             }
 
-            slot->bytes = {};
+            slot->bytes.reset();
             release_read_ahead(std::exchange(slot->charged, 0));
             slot->state.notify_all();
             g_in_flight.fetch_sub(1, std::memory_order_release);
@@ -300,20 +338,28 @@ namespace tau::assets
         {
             if (!claim(slot, asset_state_e::READ, asset_state_e::LOADING)) { return false; }
 
-            std::vector<u8_t> bytes = std::move(slot->bytes);
+            const std::optional<std::vector<u8_t>> bytes = std::exchange(slot->bytes, std::nullopt);
             const u64_t charged = std::exchange(slot->charged, 0);
-            run_loader(slot, std::move(bytes));
+            run_loader(slot, bytes);
             release_read_ahead(charged);
             return true;
         }
 
         // the IO thread: waits for read-ahead room before claiming, so a blocking load can still take the slot
-        void read_stage(slot_t* slot)
+        void read_stage(slot_t* slot, asset_guid_t guid)
         {
+            std::string path;
+            const asset_type_t* type = nullptr;
+            {
+                // freed and reused since the kick: the new asset's own job reads it
+                std::scoped_lock lock(g_mutex);
+                if (slot->guid.load(std::memory_order_relaxed) != guid && slot->alias != guid) { return; }
+                path = slot->path;
+                type = slot->type;
+            }
             if (slot->state.load(std::memory_order_acquire) != asset_state_e::QUEUED) { return; }
 
-            const std::string path = path_of_slot(slot);
-            const u64_t size = vfs::file_size(cooked_path(slot->type->id, path));
+            const u64_t size = vfs::file_size(cooked_path(type->id, path));
             {
                 std::unique_lock lock(g_read_mutex);
                 g_read_cv.wait(lock,
@@ -331,7 +377,13 @@ namespace tau::assets
                 return;
             }
 
-            slot->bytes = read_cooked(slot->type, path);
+            // the slot may have been freed and reused while this waited: read what it holds now
+            {
+                std::scoped_lock lock(g_mutex);
+                path = slot->path;
+                type = slot->type;
+            }
+            slot->bytes = read_cooked(type, path);
             slot->charged = size;
             // seq_cst with the flag: stop_loading() sees READ, or this sees the flag
             slot->state.store(asset_state_e::READ, std::memory_order_seq_cst);
@@ -346,8 +398,8 @@ namespace tau::assets
             jobs::kick([slot]() { load_read(slot); }, nullptr, jobs::priority_e::LOW);
         }
 
-        // runs the load, or waits for whoever does; never for a job still queued
-        void finish(slot_t* slot)
+        // runs the load, or (`wait`) waits for whoever does; never for a job still queued
+        void finish(slot_t* slot, bool wait)
         {
             for (;;)
             {
@@ -356,7 +408,13 @@ namespace tau::assets
                 {
                     if (claim(slot, asset_state_e::QUEUED, asset_state_e::LOADING))
                     {
-                        run_loader(slot, {});
+                        // an IO stage parked on the read-ahead for this slot leaves now
+                        {
+                            std::scoped_lock lock(g_read_mutex);
+                        }
+                        g_read_cv.notify_all();
+
+                        run_loader(slot, read_cooked(slot->type, path_of_slot(slot)));
                         return;
                     }
                     continue;
@@ -366,7 +424,7 @@ namespace tau::assets
                     if (load_read(slot)) { return; }
                     continue;
                 }
-                if (state != asset_state_e::LOADING && state != asset_state_e::READING) { return; }
+                if (!wait || (state != asset_state_e::LOADING && state != asset_state_e::READING)) { return; }
 
                 slot->state.wait(state, std::memory_order_acquire);
             }
@@ -387,13 +445,19 @@ namespace tau::assets
                                    slot->state.load(std::memory_order_acquire) == asset_state_e::READY};
 
             g_by_guid.erase(slot->guid.load(std::memory_order_relaxed));
+            if (const auto it = g_by_guid.find(slot->alias);
+                slot->alias != 0 && it != g_by_guid.end() && it->second == index)
+            {
+                g_by_guid.erase(it);
+            }
+            slot->alias = 0;
             slot->guid.store(0, std::memory_order_release);
             slot->state.store(asset_state_e::NONE, std::memory_order_release);
             slot->type = nullptr;
             slot->data = nullptr;
             slot->path.clear();
             slot->pins = 0;
-            slot->bytes = {};
+            slot->bytes.reset();
             release_read_ahead(std::exchange(slot->charged, 0));
             g_free.push_back(index);
 
@@ -406,6 +470,9 @@ namespace tau::assets
             freed.type->destroy(freed.data);
         }
 
+        // a FAILED asset loads again
+        bool retry_slot(asset_guid_t guid, u32_t depth);
+
         bool reload_slot(asset_handle_t handle, u32_t depth)
         {
             // deeper means a cycle of assets using each other
@@ -414,6 +481,8 @@ namespace tau::assets
             slot_t* slot = nullptr;
             std::string path;
             asset_state_e before = asset_state_e::NONE;
+            bool queued = false;
+            bool newly_queued = false;
             {
                 std::scoped_lock lock(g_mutex);
                 const u32_t index = index_of(handle);
@@ -423,7 +492,18 @@ namespace tau::assets
                 before = slot->state.load(std::memory_order_acquire);
                 path = slot->path;
                 handle.slot = index;
+
+                // loaders on workers read their deps lock-free: no payload moves while one runs, update() reloads it
+                queued = depth == 0 && g_in_flight.load(std::memory_order_acquire) > 0;
+                if (queued)
+                {
+                    const asset_guid_t guid = slot->guid.load(std::memory_order_relaxed);
+                    newly_queued = std::find(g_deferred.begin(), g_deferred.end(), guid) == g_deferred.end();
+                    if (newly_queued) { g_deferred.push_back(guid); }
+                }
             }
+            if (newly_queued) { TAU_LOG_INFO("ASSET", "{} reloads once no load is in flight", path); }
+            if (queued) { return true; }
 
             if (in_flight_state(before))
             {
@@ -434,11 +514,11 @@ namespace tau::assets
             const asset_type_t* type = slot->type;
             void* fresh = type->create();
 
-            const std::vector<u8_t> bytes = read_cooked(type, path);
+            const std::optional<std::vector<u8_t>> bytes = read_cooked(type, path);
             load_scope_t scope;
             scope.loading = handle.guid;
             load_scope_t* outer = std::exchange(t_scope, &scope);
-            const bool ok = !bytes.empty() && type->load(fresh, path, bytes);
+            const bool ok = bytes && type->load(fresh, path, *bytes);
             t_scope = outer;
 
             if (!ok)
@@ -446,6 +526,11 @@ namespace tau::assets
                 TAU_LOG_ERROR("ASSET", "Failed to reload {}, {}", path,
                               before == asset_state_e::READY ? "kept what was loaded" : "it stays missing");
                 type->destroy(fresh);
+                if (before != asset_state_e::READY)
+                {
+                    std::scoped_lock lock(g_mutex);
+                    add_retries_locked(handle.guid, scope.pinned);
+                }
                 unpin_all(scope.pinned);
                 return false;
             }
@@ -455,11 +540,13 @@ namespace tau::assets
             type->destroy(fresh);
             slot->state.store(asset_state_e::READY, std::memory_order_release);
             unpin_all(scope.pinned);
+            std::vector<asset_guid_t> retries;
             {
                 // users of it (the render sync) see it like a finished load
                 std::scoped_lock lock(g_mutex);
                 g_finished.push_back(handle.guid);
                 g_reloaded.push_back(handle.guid);
+                retries = take_retries_locked(handle.guid);
             }
 
             TAU_LOG_INFO("ASSET", "Reloaded {}", path);
@@ -505,14 +592,44 @@ namespace tau::assets
             }
             if (refreshed > 0) { TAU_LOG_INFO("ASSET", "Refreshed {} asset(s) using {}", refreshed, path); }
 
+            // assets that failed while it was missing or broken
+            for (const asset_guid_t user : retries) { retry_slot(user, depth + 1); }
+
             return true;
         }
+
+        bool retry_slot(asset_guid_t guid, u32_t depth)
+        {
+            asset_handle_t handle;
+            {
+                std::scoped_lock lock(g_mutex);
+                const auto it = g_by_guid.find(guid);
+                if (it == g_by_guid.end() ||
+                    slot_at(it->second)->state.load(std::memory_order_acquire) != asset_state_e::FAILED)
+                {
+                    return false;
+                }
+                handle = {guid, it->second};
+            }
+            return reload_slot(handle, depth);
+        }
+
+        enum class load_mode_e
+        {
+            BLOCK,
+            ASYNC,
+            // runs it here when nobody has, never waits for a load another thread or an outer loader runs
+            NO_WAIT,
+        };
+
+        asset_handle_t load_slot(u64_t type_id, std::string_view path, load_mode_e mode);
     } // namespace
 
-    namespace detail
+    namespace
     {
-        asset_handle_t load(u64_t type_id, std::string_view path, bool async)
+        asset_handle_t load_slot(u64_t type_id, std::string_view path, load_mode_e mode)
         {
+            const bool async = mode == load_mode_e::ASYNC;
             const asset_type_t* type = type_by_id(type_id);
             if (!type)
             {
@@ -580,14 +697,21 @@ namespace tau::assets
             {
                 if (created)
                 {
-                    jobs::kick([slot]() { read_stage(slot); }, nullptr, jobs::priority_e::IO);
+                    const asset_guid_t guid = handle.guid;
+                    jobs::kick([slot, guid]() { read_stage(slot, guid); }, nullptr, jobs::priority_e::IO);
                 }
                 return handle;
             }
 
-            finish(slot);
+            finish(slot, mode == load_mode_e::BLOCK);
             return handle;
         }
+    } // namespace
+
+    namespace detail
+    {
+        asset_handle_t load(u64_t type_id, std::string_view path, bool async)
+        { return load_slot(type_id, path, async ? load_mode_e::ASYNC : load_mode_e::BLOCK); }
 
         void* get(u64_t type_id, asset_handle_t handle)
         {
@@ -609,27 +733,56 @@ namespace tau::assets
 
     asset_handle_t load(u64_t type_id, std::string_view path) { return detail::load(type_id, path, false); }
 
+    namespace
+    {
+        // locked: `user` hears dep_changed() once the in-flight `dep` finishes
+        void add_waiter_locked(asset_handle_t dep, asset_guid_t user)
+        {
+            const u32_t index = index_of(dep);
+            if (index == NO_SLOT || dep.guid == user ||
+                !in_flight_state(slot_at(index)->state.load(std::memory_order_acquire)))
+            {
+                return;
+            }
+
+            std::vector<asset_guid_t>& users = g_waiters[dep.guid];
+            if (std::find(users.begin(), users.end(), user) == users.end()) { users.push_back(user); }
+        }
+    } // namespace
+
     asset_handle_t load_ref(u64_t type_id, std::string_view path)
     {
         const asset_type_t* type = type_by_id(type_id);
-        if (!type || !type->async) { return detail::load(type_id, path, false); }
+        const bool in_loader = t_scope && t_scope->loading != 0;
+        if (!type || (!type->async && !in_loader)) { return detail::load(type_id, path, false); }
 
-        const asset_handle_t handle = detail::load(type_id, path, true);
-        if (!handle.is_valid() || !t_scope || t_scope->loading == 0) { return handle; }
+        // a blocking type in a loader: a ref cycle (data assets naming each other) would wait on itself
+        const asset_handle_t handle = load_slot(type_id, path, type->async ? load_mode_e::ASYNC : load_mode_e::NO_WAIT);
+        if (!handle.is_valid() || !in_loader) { return handle; }
 
         // the finishing load takes the same lock after its state: one of the two sees the other
         std::scoped_lock lock(g_mutex);
-        const u32_t index = index_of(handle);
-        if (index == NO_SLOT || !in_flight_state(slot_at(index)->state.load(std::memory_order_acquire)))
-        {
-            return handle;
-        }
-        std::vector<asset_guid_t>& users = g_waiters[handle.guid];
-        if (std::find(users.begin(), users.end(), t_scope->loading) == users.end())
-        {
-            users.push_back(t_scope->loading);
-        }
+        add_waiter_locked(handle, t_scope->loading);
         return handle;
+    }
+
+    void notify(asset_handle_t dep, const void* user)
+    {
+        // inside a loader load_ref() registered the loading asset
+        if (user == nullptr || !dep.is_valid() || (t_scope && t_scope->loading != 0)) { return; }
+
+        std::scoped_lock lock(g_mutex);
+        const u32_t index = index_of(dep);
+        if (index == NO_SLOT || !in_flight_state(slot_at(index)->state.load(std::memory_order_acquire))) { return; }
+
+        for (u32_t i = 0; i < g_slot_count; i++)
+        {
+            const slot_t* slot = slot_at(i);
+            if (slot->data != user) { continue; }
+
+            if (const asset_guid_t guid = slot->guid.load(std::memory_order_relaxed)) { add_waiter_locked(dep, guid); }
+            return;
+        }
     }
 
     void update()
@@ -645,10 +798,14 @@ namespace tau::assets
             asset_handle_t dep;
         };
         std::vector<tell_t> tell;
+        std::vector<asset_guid_t> retries;
+        std::vector<asset_guid_t> deferred;
         {
             std::scoped_lock lock(g_mutex);
             finished.swap(g_finished);
             events.swap(g_dep_events);
+            retries.swap(g_retry_due);
+            if (g_in_flight.load(std::memory_order_acquire) == 0) { deferred.swap(g_deferred); }
 
             g_ready_frame.clear();
             for (const asset_guid_t guid : finished)
@@ -692,6 +849,12 @@ namespace tau::assets
         {
             if (t.slot->type->dep_changed(t.slot->data, t.dep) == asset_dep_e::RELOAD) { reload_slot(t.user, 0); }
         }
+
+        for (const asset_guid_t guid : deferred)
+        {
+            if (const asset_handle_t handle = find(guid); handle.is_valid()) { reload_slot(handle, 0); }
+        }
+        for (const asset_guid_t guid : retries) { retry_slot(guid, 0); }
     }
 
     std::span<const asset_handle_t> ready_this_frame() { return g_ready_frame; }
@@ -949,6 +1112,9 @@ namespace tau::assets
         g_path_by_guid.clear();
         g_warned.clear();
         g_waiters.clear();
+        g_retry.clear();
+        g_retry_due.clear();
+        g_deferred.clear();
         g_finished.clear();
         g_reloaded.clear();
         g_reloaded_frame.clear();
@@ -1015,6 +1181,23 @@ namespace tau::assets
 
         std::scoped_lock lock(g_mutex);
         set_location_locked(std::string(path), guid);
+
+        // loaded under its path hash before it had a guid: the slot takes the guid, the hash stays its alias
+        const asset_guid_t hash = hash_string64(path);
+        if (const auto it = g_by_guid.find(hash); hash != guid && it != g_by_guid.end() && !g_by_guid.contains(guid))
+        {
+            slot_t* slot = slot_at(it->second);
+            if (slot->guid.load(std::memory_order_relaxed) == hash)
+            {
+                slot->alias = hash;
+                slot->guid.store(guid, std::memory_order_release);
+                g_by_guid.emplace(guid, it->second);
+
+                // a finishing load looks its waiters up by its guid
+                if (auto node = g_waiters.extract(hash)) { g_waiters[guid] = std::move(node.mapped()); }
+                if (auto node = g_retry.extract(hash)) { g_retry[guid] = std::move(node.mapped()); }
+            }
+        }
 
         // moved asset stays loaded, reload reads the new path
         if (const auto it = g_by_guid.find(guid); it != g_by_guid.end()) { slot_at(it->second)->path = path; }

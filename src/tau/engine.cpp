@@ -269,7 +269,7 @@ namespace tau::engine
 
         tau::vfs::shutdown();
 
-        return 0;
+        return true;
     }
 
     void exit() { is_running = false; }

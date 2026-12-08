@@ -20,8 +20,8 @@ namespace tau::input
         bool cur_key[(size_t)key_e::Count];
         bool prev_key[(size_t)key_e::Count];
 
-        bool cur_mouse[(size_t)key_e::Count];
-        bool prev_mouse[(size_t)key_e::Count];
+        bool cur_mouse[(size_t)mouse_button_e::Count];
+        bool prev_mouse[(size_t)mouse_button_e::Count];
 
         float raw_mouse_x = 0.0f;
         float raw_mouse_y = 0.0f;
@@ -154,19 +154,29 @@ namespace tau::input
         }
     } // namespace
 
-    bool get_key(key_e key) { return input_state.cur_key[(i32_t)key]; }
+    namespace
+    {
+        bool valid(key_e key) { return static_cast<size_t>(key) < static_cast<size_t>(key_e::Count); }
 
-    bool get_key_down(key_e key) { return input_state.cur_key[(i32_t)key] && !input_state.prev_key[(i32_t)key]; }
+        bool valid(mouse_button_e button)
+        { return static_cast<size_t>(button) < static_cast<size_t>(mouse_button_e::Count); }
+    } // namespace
 
-    bool get_key_up(key_e key) { return !input_state.cur_key[(i32_t)key] && input_state.prev_key[(i32_t)key]; }
+    bool get_key(key_e key) { return valid(key) && input_state.cur_key[(i32_t)key]; }
 
-    bool get_mouse_button(mouse_button_e button) { return input_state.cur_mouse[(i32_t)button]; }
+    bool get_key_down(key_e key)
+    { return valid(key) && input_state.cur_key[(i32_t)key] && !input_state.prev_key[(i32_t)key]; }
+
+    bool get_key_up(key_e key)
+    { return valid(key) && !input_state.cur_key[(i32_t)key] && input_state.prev_key[(i32_t)key]; }
+
+    bool get_mouse_button(mouse_button_e button) { return valid(button) && input_state.cur_mouse[(i32_t)button]; }
 
     bool get_mouse_button_down(mouse_button_e button)
-    { return input_state.cur_mouse[(i32_t)button] && !input_state.prev_mouse[(i32_t)button]; }
+    { return valid(button) && input_state.cur_mouse[(i32_t)button] && !input_state.prev_mouse[(i32_t)button]; }
 
     bool get_mouse_button_up(mouse_button_e button)
-    { return !input_state.cur_mouse[(i32_t)button] && input_state.prev_mouse[(i32_t)button]; }
+    { return valid(button) && !input_state.cur_mouse[(i32_t)button] && input_state.prev_mouse[(i32_t)button]; }
 
     void get_mouse_position(float* x, float* y)
     {
@@ -290,7 +300,7 @@ namespace tau::input
     {
         void init()
         {
-            std::memset(&input_state, 0, sizeof(input_state_t));
+            std::memset(&input_state, 0, sizeof(input_state));
             build_lookup_table();
             keybinds.resize((size_t)key_e::Count);
         }
@@ -361,7 +371,7 @@ namespace tau::input
 
                 break;
 
-            case SDL_EVENT_MOUSE_WHEEL: input_state.scroll_delta = event.wheel.y; break;
+            case SDL_EVENT_MOUSE_WHEEL: input_state.scroll_delta += event.wheel.y; break;
             }
         }
     } // namespace detail
