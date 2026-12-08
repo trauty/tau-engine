@@ -47,14 +47,16 @@ namespace tau::editor::game_code
         fs::path g_lib_copy;
         std::vector<game_library_t> g_retired;
 
-        os::process_cancel_t g_build_cancel;
-        std::future<bool> g_recompile;
+        // the newest build (a Recompile's or the open gate's), and the Recompile's
+        build_t g_build;
+        build_t g_recompile;
 
         // a rebuild stopped Play to reload, so Play starts again after it
         bool g_replay_after_reload = false;
 
         // runs xmake from the project's own directory
-        bool run_xmake(const std::string& project_dir, const std::vector<std::string>& args, const char* what)
+        bool run_xmake(const std::string& project_dir, const std::vector<std::string>& args, const char* what,
+                       os::process_cancel_t& cancel)
         {
             auto forward = [](std::string_view raw)
             {
@@ -70,7 +72,7 @@ namespace tau::editor::game_code
                 }
             };
 
-            const os::process_result_t run = os::run_process("xmake", args, project_dir, forward, &g_build_cancel);
+            const os::process_result_t run = os::run_process("xmake", args, project_dir, forward, &cancel);
             if (!run.started)
             {
                 TAU_LOG_ERROR("EDITOR", "Could not start xmake to {} the project -- is it on PATH?", what);
@@ -91,7 +93,7 @@ namespace tau::editor::game_code
             return true;
         }
 
-        bool build_project(const fs::path& project_file, const std::string& engine_dir)
+        bool build_project(const fs::path& project_file, const std::string& engine_dir, os::process_cancel_t& cancel)
         {
             project_t project;
             if (!project_t::load(project_file, project))
@@ -127,13 +129,14 @@ namespace tau::editor::game_code
 
             // records this editor's engine in the project, so terminal and IDE builds use it too
             TAU_LOG_INFO("EDITOR", "Configuring project in {}", proj);
-            if (!run_xmake(proj, {"f", "-P", ".", "-y", "-m", mode, "--tau_engine_dir=" + engine_dir}, "configure"))
+            if (!run_xmake(proj, {"f", "-P", ".", "-y", "-m", mode, "--tau_engine_dir=" + engine_dir}, "configure",
+                           cancel))
             {
                 return false;
             }
 
             TAU_LOG_INFO("EDITOR", "Building {}", target);
-            if (!run_xmake(proj, {"build", "-P", ".", target}, "build")) { return false; }
+            if (!run_xmake(proj, {"build", "-P", ".", target}, "build", cancel)) { return false; }
 
             TAU_LOG_INFO("EDITOR", "Project built successfully");
             return true;
@@ -232,9 +235,6 @@ namespace tau::editor::game_code
 
             TAU_LOG_INFO("EDITOR", "Successfully hot-reloaded game lib");
         }
-
-        bool ready(const std::future<bool>& future)
-        { return future.valid() && future.wait_for(std::chrono::seconds(0)) == std::future_status::ready; }
     } // namespace
 
     void init(editor_context_t&)
@@ -259,21 +259,46 @@ namespace tau::editor::game_code
                            [](world_t&, editor_context_t& ctx, const request_t&)
                        {
                            ctx.build_cancelling = true;
-                           cancel_build();
+                           cancel_build(g_recompile);
                        }});
     }
 
-    std::future<bool> start_build(const std::filesystem::path& project_file)
+    build_t start_build(const std::filesystem::path& project_file)
     {
-        g_build_cancel.reset();
+        // xmake runs in the project's folder, two at once would fight over it
+        if (g_build.done.valid() && !build_finished(g_build))
+        {
+            TAU_LOG_INFO("EDITOR", "Cancelling the running build first");
+            cancel_build(g_build);
+            g_build.done.wait();
+        }
+
+        const std::shared_ptr<os::process_cancel_t> cancel = std::make_shared<os::process_cancel_t>();
         const std::string engine_dir = project_manager::engine_dir();
-        return std::async(std::launch::async,
-                          [project_file, engine_dir] { return build_project(project_file, engine_dir); });
+        g_build = {std::async(std::launch::async, [project_file, engine_dir, cancel]
+                              { return build_project(project_file, engine_dir, *cancel); })
+                       .share(),
+                   cancel};
+        return g_build;
     }
 
-    void cancel_build() { g_build_cancel.cancel(); }
+    bool build_finished(const build_t& build)
+    { return build.done.valid() && build.done.wait_for(std::chrono::seconds(0)) == std::future_status::ready; }
 
-    bool build_cancelled() { return g_build_cancel.requested(); }
+    void cancel_build(const build_t& build)
+    {
+        if (build.cancel) { build.cancel->cancel(); }
+    }
+
+    bool build_cancelled(const build_t& build) { return build.cancel && build.cancel->requested(); }
+
+    void shutdown()
+    {
+        if (!g_build.done.valid() || build_finished(g_build)) { return; }
+
+        cancel_build(g_build);
+        g_build.done.wait();
+    }
 
     void unload(editor_context_t& ctx)
     {
@@ -352,11 +377,11 @@ namespace tau::editor::game_code
             }
         }
 
-        if (ctx.recompiling && ready(g_recompile))
+        if (ctx.recompiling && build_finished(g_recompile))
         {
-            const bool ok = g_recompile.get();
+            const bool ok = g_recompile.done.get();
             ctx.recompiling = false;
-            if (build_cancelled()) { TAU_LOG_WARN("EDITOR", "Recompile cancelled"); }
+            if (build_cancelled(g_recompile)) { TAU_LOG_WARN("EDITOR", "Recompile cancelled"); }
             else if (!ok) { TAU_LOG_ERROR("EDITOR", "Recompile failed, see console output"); }
             ctx.build_cancelling = false;
         }

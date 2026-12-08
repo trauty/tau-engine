@@ -120,6 +120,8 @@ namespace tau::jobs
         std::vector<std::thread> high_priority_workers;
         std::thread io_worker;
         std::atomic<bool> is_running{false};
+        // after shutdown(): no thread runs a queue, a kick runs on its caller
+        std::atomic<bool> stopped{false};
         // LOW jobs running now, capped so frame jobs always find free workers
         std::atomic<u32_t> low_running{0};
         u32_t low_cap = 1;
@@ -241,6 +243,11 @@ namespace tau::jobs
             job_queue_t& queue = queue_of(prio);
 
             jobs_in_flight.fetch_add(1, std::memory_order_acq_rel);
+            if (stopped.load(std::memory_order_acquire))
+            {
+                run_job({task, counter});
+                return;
+            }
             if (queue.push(task, counter)) { return; }
 
             TAU_LOG_WARN("JOBS", "Job queue full ({} slots), running job on the submitting thread", MAX_JOBS);
@@ -275,6 +282,7 @@ namespace tau::jobs
         if (is_running) { return; }
 
         is_running = true;
+        stopped = false;
 
         u32_t cores = std::thread::hardware_concurrency();
         u32_t num_high = std::max(1u, cores - 1);
@@ -288,6 +296,7 @@ namespace tau::jobs
     void shutdown()
     {
         is_running = false;
+        stopped = true;
 
         detail::wake_threads(priority_e::HIGH, true);
         detail::wake_threads(priority_e::IO, true);
@@ -334,6 +343,8 @@ namespace tau::jobs
         }
         return true;
     }
+
+    u32_t in_flight() { return jobs_in_flight.load(std::memory_order_acquire); }
 
     u32_t get_worker_count() { return static_cast<u32_t>(high_priority_workers.size()); }
 } // namespace tau::jobs

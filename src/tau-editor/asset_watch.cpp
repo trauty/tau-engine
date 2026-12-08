@@ -143,6 +143,8 @@ namespace tau::editor::asset_watch
             bool full_cook = false;
 
             std::future<cook_outcome_t> cook;
+            // the running batch's own: stop() cancels it
+            std::shared_ptr<tau::os::process_cancel_t> cook_cancel;
         };
 
         state_t g_state;
@@ -222,7 +224,8 @@ namespace tau::editor::asset_watch
         // then the project, given the engine files too so only assets that read them are recooked
         // full: the whole project instead of the named files (they are part of it)
         cook_outcome_t cook_batch(std::vector<fs::path> game_files, std::vector<fs::path> engine_files,
-                                  std::unordered_set<std::string> saved, bool full)
+                                  std::unordered_set<std::string> saved, bool full,
+                                  std::shared_ptr<tau::os::process_cancel_t> cancel)
         {
             cook_outcome_t outcome;
             outcome.saved = std::move(saved);
@@ -249,25 +252,27 @@ namespace tau::editor::asset_watch
             {
                 asset_cook::cook_report_t report;
                 std::string err;
-                if (!asset_cook::cook_engine_assets(engine_files, err, &report)) { note_error(err); }
+                if (!asset_cook::cook_engine_assets(engine_files, err, &report, cancel.get())) { note_error(err); }
                 take(report);
             }
 
             std::vector<fs::path> project_batch = std::move(game_files);
             project_batch.insert(project_batch.end(), engine_files.begin(), engine_files.end());
 
+            if (cancel->requested()) { return outcome; }
+
             if (full)
             {
                 asset_cook::cook_report_t report;
                 std::string err;
-                if (!asset_cook::cook_project(err, nullptr, &report)) { note_error(err); }
+                if (!asset_cook::cook_project(err, cancel.get(), &report)) { note_error(err); }
                 take(report);
             }
             else if (!project_batch.empty())
             {
                 asset_cook::cook_report_t report;
                 std::string err;
-                if (!asset_cook::cook_assets(project_batch, err, &report)) { note_error(err); }
+                if (!asset_cook::cook_assets(project_batch, err, &report, cancel.get())) { note_error(err); }
                 take(report);
             }
 
@@ -349,7 +354,19 @@ namespace tau::editor::asset_watch
 
     void stop()
     {
-        if (g_state.cook.valid()) { g_state.cook.wait(); }
+        // cancelled, not waited out: the next open's full cook redoes the project's files, the engine build the
+        // engine's
+        if (g_state.cook.valid() && g_state.cook.wait_for(std::chrono::seconds(0)) != std::future_status::ready)
+        {
+            g_state.cook_cancel->cancel();
+            g_state.cook.wait();
+            TAU_LOG_INFO("ASSET_WATCH", "Cancelled the running cook");
+        }
+        if (!g_state.saved.empty() || !g_state.edited.empty())
+        {
+            TAU_LOG_INFO("ASSET_WATCH", "{} saved or edited source(s) left for the next open's cook",
+                         g_state.saved.size() + g_state.edited.size());
+        }
 
         g_state = {};
     }
@@ -416,8 +433,9 @@ namespace tau::editor::asset_watch
             const bool full = std::exchange(g_state.full_cook, false);
             if (game_files.empty() && engine_files.empty() && !full) { return; }
 
+            g_state.cook_cancel = std::make_shared<tau::os::process_cancel_t>();
             g_state.cook = std::async(std::launch::async, &cook_batch, std::move(game_files), std::move(engine_files),
-                                      std::move(saved), full);
+                                      std::move(saved), full, g_state.cook_cancel);
             if (wait) { finish_cook(); }
         }
     } // namespace

@@ -38,6 +38,9 @@ namespace tau::engine
 
     TAU_ENGINE_API bool init(const engine_config_t& config);
     TAU_ENGINE_API void run();
+    // the start of shutdown: queued loads fail, running jobs finish, the job threads end (a later kick runs on its
+    // caller). shutdown() calls it; call it earlier while the world and game library jobs may use are still there
+    TAU_ENGINE_API void stop_jobs();
     TAU_ENGINE_API bool shutdown();
 
     TAU_ENGINE_API void exit();

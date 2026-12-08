@@ -106,6 +106,9 @@ int main(int argc, char* argv[])
 
     tau::engine::run();
 
+    // loads and jobs end while the world and the game library they may run are there
+    tau::engine::stop_jobs();
+
     // world and types run its code, so they go first
 #ifndef TAU_STATIC_LINK
     if (game_lib.handle)

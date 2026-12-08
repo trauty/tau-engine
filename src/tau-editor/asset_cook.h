@@ -24,13 +24,13 @@ namespace tau::editor::asset_cook
     bool cook_asset(const std::filesystem::path& source_file, std::string& out_err);
 
     // the same for a batch in one process, as the cost is almost all process start
-    // also cooks whatever was built from the named files
+    // also cooks whatever was built from the named files; `cancel` stops it from another thread
     bool cook_assets(std::span<const std::filesystem::path> source_files, std::string& out_err,
-                     cook_report_t* out_report = nullptr);
+                     cook_report_t* out_report = nullptr, tau::os::process_cancel_t* cancel = nullptr);
 
     // the same for the engine's own assets, into the tree this editor loads engine:// from
     bool cook_engine_assets(std::span<const std::filesystem::path> source_files, std::string& out_err,
-                            cook_report_t* out_report = nullptr);
+                            cook_report_t* out_report = nullptr, tau::os::process_cancel_t* cancel = nullptr);
 
     // where the engine's asset sources are, or empty if unknown
     std::filesystem::path engine_assets_dir();

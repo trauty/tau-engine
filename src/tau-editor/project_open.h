@@ -15,6 +15,6 @@ namespace tau::editor::project_open
     // the project manager window over an open project
     void draw_manager(editor_context_t& ctx);
 
-    // a running build or cook would hold up the exit
-    void cancel();
+    // cancels the open's cook and waits for it, before the engine shuts down (its build: game_code::shutdown)
+    void shutdown();
 } // namespace tau::editor::project_open

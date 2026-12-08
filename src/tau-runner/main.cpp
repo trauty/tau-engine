@@ -88,6 +88,9 @@ int main(int argc, char* argv[])
         tau::runner::stop();
     }
 
+    // loads and jobs end while the world and the game library they may run are there
+    tau::engine::stop_jobs();
+
     // world and types run its code, so they go first
     tau::engine::reset_world();
     tau::reflection::shutdown();

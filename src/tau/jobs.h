@@ -110,6 +110,7 @@ namespace tau::jobs
     }
 
     void init();
+    // joins the threads: a job still queued is dropped, never run; a later kick runs on its caller
     void shutdown();
 
     // helps with HIGH jobs only: a frame wait never starts a load
@@ -118,6 +119,8 @@ namespace tau::jobs
     // waits until no job is queued or running, helping with every queue, for at most `timeout_ms`, false if work
     // remained unloading a game library waits on this, as its jobs run its code
     TAU_ENGINE_API bool wait_idle(u32_t timeout_ms);
+    // queued or running
+    TAU_ENGINE_API u32_t in_flight();
 
     TAU_ENGINE_API u32_t get_worker_count();
 } // namespace tau::jobs

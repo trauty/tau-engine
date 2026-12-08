@@ -213,23 +213,25 @@ namespace tau::editor::asset_cook
         return true;
     }
 
-    bool cook_assets(std::span<const fs::path> source_files, std::string& out_err, cook_report_t* out_report)
+    bool cook_assets(std::span<const fs::path> source_files, std::string& out_err, cook_report_t* out_report,
+                     tau::os::process_cancel_t* cancel)
     {
         if (source_files.empty()) { return true; }
 
         cook_target_t target;
         if (!project_target(target, out_err)) { return false; }
 
-        return run_cooker(target, source_files, out_err, out_report);
+        return run_cooker(target, source_files, out_err, out_report, cancel);
     }
 
-    bool cook_engine_assets(std::span<const fs::path> source_files, std::string& out_err, cook_report_t* out_report)
+    bool cook_engine_assets(std::span<const fs::path> source_files, std::string& out_err, cook_report_t* out_report,
+                            tau::os::process_cancel_t* cancel)
     {
         if (source_files.empty()) { return true; }
 
         // the tree vfs::init mounted engine:// on, the one this editor draws from
         const cook_target_t target = {engine_assets_dir(), fs::path(tau::vfs::cooked_root()) / "engine", "engine", {}};
-        return run_cooker(target, source_files, out_err, out_report);
+        return run_cooker(target, source_files, out_err, out_report, cancel);
     }
 
     bool cook_project(std::string& out_err, tau::os::process_cancel_t* cancel, cook_report_t* out_report)

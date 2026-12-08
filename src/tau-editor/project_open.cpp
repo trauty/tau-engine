@@ -40,10 +40,11 @@ namespace tau::editor::project_open
         fs::path g_pending;
         std::string g_update_question;
 
-        std::future<bool> g_build;
-        std::future<bool> g_cook;
+        game_code::build_t g_build;
+        // before the cook's future: its thread writes them until the future is done
         std::string g_cook_error;
         os::process_cancel_t g_cook_cancel;
+        std::future<bool> g_cook;
 
         bool ready(const std::future<bool>& future)
         { return future.valid() && future.wait_for(std::chrono::seconds(0)) == std::future_status::ready; }
@@ -155,16 +156,16 @@ namespace tau::editor::project_open
         void draw_building(editor_context_t& ctx)
         {
             if (project_manager::draw_waiting("building project", "Building " + g_pending.filename().string() + " ...",
-                                              game_code::build_cancelled()))
+                                              game_code::build_cancelled(g_build)))
             {
-                game_code::cancel_build();
+                game_code::cancel_build(g_build);
             }
 
-            if (!ready(g_build)) { return; }
+            if (!game_code::build_finished(g_build)) { return; }
 
-            const bool built = g_build.get();
+            const bool built = g_build.done.get();
             g_gate = gate_state_e::PICKING;
-            if (game_code::build_cancelled()) { project_manager::report_status("Build cancelled"); }
+            if (game_code::build_cancelled(g_build)) { project_manager::report_status("Build cancelled"); }
             else if (built) { start_cook(g_pending, ctx); }
             // the engine stamp check still refuses the previous library if it no longer fits
             else if (has_game_library(g_pending))
@@ -309,9 +310,9 @@ namespace tau::editor::project_open
         }
     }
 
-    void cancel()
+    void shutdown()
     {
-        game_code::cancel_build();
         g_cook_cancel.cancel();
+        if (g_cook.valid()) { g_cook.wait(); }
     }
 } // namespace tau::editor::project_open

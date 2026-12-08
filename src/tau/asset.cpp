@@ -59,6 +59,8 @@ namespace tau::assets
         u32_t g_type_count = 0;
 
         std::atomic<u32_t> g_in_flight = 0;
+        // stop_loading(): no load starts anymore, async ones are refused
+        std::atomic<bool> g_stopping = false;
 
         // under g_mutex: dep guid -> assets whose loader saw it unloaded
         std::unordered_map<asset_guid_t, std::vector<asset_guid_t>> g_waiters;
@@ -273,6 +275,22 @@ namespace tau::assets
             unpin_all(scope.pinned);
         }
 
+        // stopping: a load no loader runs yet fails, its bytes and read-ahead go
+        bool fail_unstarted(slot_t* slot)
+        {
+            if (!claim(slot, asset_state_e::QUEUED, asset_state_e::FAILED) &&
+                !claim(slot, asset_state_e::READ, asset_state_e::FAILED))
+            {
+                return false;
+            }
+
+            slot->bytes = {};
+            release_read_ahead(std::exchange(slot->charged, 0));
+            slot->state.notify_all();
+            g_in_flight.fetch_sub(1, std::memory_order_release);
+            return true;
+        }
+
         // READ -> LOADING: the bytes the IO thread left
         bool load_read(slot_t* slot)
         {
@@ -311,8 +329,15 @@ namespace tau::assets
 
             slot->bytes = read_cooked(slot->type, path);
             slot->charged = size;
-            slot->state.store(asset_state_e::READ, std::memory_order_release);
+            // seq_cst with the flag: stop_loading() sees READ, or this sees the flag
+            slot->state.store(asset_state_e::READ, std::memory_order_seq_cst);
             slot->state.notify_all();
+
+            if (g_stopping.load(std::memory_order_seq_cst))
+            {
+                fail_unstarted(slot);
+                return;
+            }
 
             jobs::kick([slot]() { load_read(slot); }, nullptr, jobs::priority_e::LOW);
         }
@@ -519,18 +544,25 @@ namespace tau::assets
                         return {};
                     }
 
+                    // stopping: an async load would run after its slot is gone
+                    const bool refused = async && g_stopping.load(std::memory_order_acquire);
+
                     slot = slot_at(index);
                     slot->type = type;
                     slot->data = type->create();
                     slot->path = std::string(path);
                     slot->pins = 0;
-                    slot->state.store(asset_state_e::QUEUED, std::memory_order_relaxed);
+                    slot->state.store(refused ? asset_state_e::FAILED : asset_state_e::QUEUED,
+                                      std::memory_order_relaxed);
                     slot->guid.store(guid, std::memory_order_release);
 
                     g_by_guid.emplace(guid, index);
-                    g_in_flight.fetch_add(1, std::memory_order_relaxed);
                     handle = {guid, index};
-                    created = true;
+                    if (!refused)
+                    {
+                        g_in_flight.fetch_add(1, std::memory_order_relaxed);
+                        created = true;
+                    }
                 }
 
                 if (t_scope)
@@ -826,10 +858,31 @@ namespace tau::assets
 
     bool reload(asset_handle_t handle) { return reload_slot(handle, 0); }
 
+    void stop_loading()
+    {
+        g_stopping.store(true, std::memory_order_seq_cst);
+
+        u32_t failed = 0;
+        {
+            std::scoped_lock lock(g_mutex);
+            for (u32_t i = 0; i < g_slot_count; i++)
+            {
+                slot_t* slot = slot_at(i);
+                if (slot->guid.load(std::memory_order_relaxed) != 0 && fail_unstarted(slot)) { failed++; }
+            }
+        }
+
+        // an IO job waiting for read-ahead room sees its slot failed
+        {
+            std::scoped_lock lock(g_read_mutex);
+        }
+        g_read_cv.notify_all();
+
+        if (failed > 0) { TAU_LOG_INFO("ASSET", "Stopped {} queued load(s)", failed); }
+    }
+
     void shutdown()
     {
-        if (g_in_flight.load(std::memory_order_acquire) > 0) { jobs::wait_idle(5000); }
-
         std::vector<freed_t> freed;
         {
             std::scoped_lock lock(g_mutex);
@@ -855,6 +908,7 @@ namespace tau::assets
         g_reloaded_frame.clear();
         g_dep_events.clear();
         g_ready_frame.clear();
+        g_stopping = false;
     }
 
     void read_guid_map(const std::string& path)

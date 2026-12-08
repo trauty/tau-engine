@@ -34,6 +34,7 @@ namespace tau::editor::asset_watch
     // each root gets its own backend from `make_backend`
     void start(const std::filesystem::path& game_root, const std::filesystem::path& engine_root = {},
                backend_factory_t make_backend = &make_polling_backend);
+    // a running cook is cancelled and waited for, pending saves are left for the next open's full cook
     void stop();
 
     // call once per editor frame, polls at most every poll_interval, cooks off thread, reloads on the caller

@@ -237,10 +237,24 @@ namespace tau::engine
         }
     }
 
+    void stop_jobs()
+    {
+        tau::assets::stop_loading();
+
+        // what is left runs: a loader or a frame job, nothing bounds it
+        while (!tau::jobs::wait_idle(1000))
+        {
+            TAU_LOG_INFO("ENGINE", "Waiting for {} running job(s) to finish", tau::jobs::in_flight());
+        }
+        tau::jobs::shutdown();
+    }
+
     bool shutdown()
     {
         TAU_LOG_INFO("ENGINE", "Stopping engine.");
 
+        // before anything a job may use goes, and before the device wait (a loader submits uploads)
+        stop_jobs();
         vkDeviceWaitIdle(renderer::ctx.device);
 
         active_world.reset();
@@ -250,7 +264,6 @@ namespace tau::engine
         tau::assets::shutdown();
         tau::renderer::frame::shutdown();
         tau::renderer::shutdown_context();
-        tau::jobs::shutdown();
         tau::window::shutdown();
         tau::renderer::classes::shutdown();
         tau::log::shutdown();

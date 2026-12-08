@@ -360,9 +360,11 @@ int main(i32 argc, char** argv)
 
     tau::engine::run();
 
-    tau::editor::asset_watch::flush();
-
-    tau::editor::project_open::cancel();
+    // background work ends before what it uses: cooks, builds, then loads and jobs
+    tau::editor::asset_watch::stop();
+    tau::editor::project_open::shutdown();
+    tau::editor::game_code::shutdown();
+    tau::engine::stop_jobs();
 
     vkDeviceWaitIdle(tau::renderer::ctx.device);
 

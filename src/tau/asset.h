@@ -184,6 +184,9 @@ namespace tau::assets
     TAU_ENGINE_API bool reload(std::string_view path);
     TAU_ENGINE_API bool reload(asset_handle_t handle);
 
+    // the start of shutdown (engine::stop_jobs): queued loads fail, async loads are refused, running loaders finish
+    TAU_ENGINE_API void stop_loading();
+    // after the job threads ended
     TAU_ENGINE_API void shutdown();
 
     // guid map: guid -> path, from guid_map.json, editor keeps it current
