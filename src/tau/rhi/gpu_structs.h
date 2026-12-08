@@ -70,7 +70,6 @@ namespace tau::gpu
         // last frame's view_proj of the same view (this frame's on its first)
         float4x4 prev_view_proj;
         float4 camera_pos;
-        float4 frustum_planes[6];
         // camera relative: world position = camera_pos + mul(inv_view_proj_rel, clip) projected, precision kept
         // far from the world origin
         float4x4 inv_view_proj_rel;
@@ -83,7 +82,7 @@ namespace tau::gpu
         uint64_t material_heap; // parameter blocks, MaterialRow.data bytes in
 
         float time;
-        uint debug_view;
+        uint flags; // TAU_GLOBAL_*
         // subpixel offsets in pixels, zero without TAA
         float2 jitter;
         float2 prev_jitter;
@@ -111,8 +110,6 @@ namespace tau::gpu
         float sky_texel_angle; // radians across one of sky_cube's level-0 texels (a face centre's)
         float2 sky_rotation;   // cos, sin of its yaw about +Y
         uint64_t sky_sh;       // SkySH
-        uint flags;            // TAU_GLOBAL_*
-        uint _pad_flags;
 
         // the directional light cascades (dir_light_shadows.slang); dir_light_flags & TAU_DIR_LIGHT_MAPS says whether
         // they are used
@@ -137,6 +134,8 @@ namespace tau::gpu
         uint64_t gi;          // GiData, 0: no GI this frame
         uint64_t refl_probes; // ReflProbeData, 0: no probe ready this frame
         uint64_t fog;         // FogData, 0: no fog this frame
+        // to a multiple of 16 bytes (a uniform buffer)
+        uint _pad[2];
     };
 
     struct OverlayItem
@@ -1211,7 +1210,7 @@ namespace tau::gpu
     struct ExposureState
     {
         float next;   // the next frame shades with it
-        float used;   // what the lit HDR holds after this frame's passes
+        float used;   // what this frame's lit targets and histories hold: the next frame's prev_exposure
         float ev100;  // adapted, before the compensation
         float target; // metered, clamped into the auto range; ev100 without a measurement
         uint samples; // in the histogram this frame
@@ -1224,6 +1223,7 @@ namespace tau::gpu
     {
         uint64_t state; // ExposureState
         uint hdr;       // the lit HDR, pre-exposed: sampled id for the histogram, else storage id
+        uint out;       // the rescale's and the luminance view's storage id
         uint flags;     // TAU_EXPOSURE_*
         float fixed;    // not auto: the next frame's exposure
         float start_ev100;
@@ -1235,7 +1235,7 @@ namespace tau::gpu
         float speed_bright; // 1/s towards a brighter / darker scene
         float speed_dark;
         float dt;
-        uint _pad[2];
+        uint _pad;
     };
 
     // sky.slang: an HDRI's derived data
@@ -1278,7 +1278,7 @@ namespace tau::gpu
 
 #define TAU_GPU_STRUCT_SIZES(X)                                                                                        \
     X(PushConstants, 24)                                                                                               \
-    X(GlobalData, 704)                                                                                                 \
+    X(GlobalData, 608)                                                                                                 \
     X(OverlayItem, 112)                                                                                                \
     X(OverlayLine, 48)                                                                                                 \
     X(MeshLod, 16)                                                                                                     \

@@ -1240,15 +1240,15 @@ namespace tau::renderer::gi
         return data.out;
     }
 
-    bool is_view(frame::debug_view_e view)
+    namespace
     {
-        using e = frame::debug_view_e;
-        return view == e::GI_CACHE_CELLS || view == e::GI_CACHE_RADIANCE || view == e::GI_IRRADIANCE ||
-               view == e::GI_PROBE_IRRADIANCE || view == e::GI_PROBE_VISIBILITY || view == e::GI_VOLUMES;
-    }
-
-    bool is_raw_view(frame::debug_view_e view)
-    { return view == frame::debug_view_e::GI_CACHE_CELLS || view == frame::debug_view_e::GI_PROBE_VISIBILITY; }
+        bool is_view(frame::debug_view_e view)
+        {
+            using e = frame::debug_view_e;
+            return view == e::GI_CACHE_CELLS || view == e::GI_CACHE_RADIANCE || view == e::GI_IRRADIANCE ||
+                   view == e::GI_PROBE_IRRADIANCE || view == e::GI_PROBE_VISIBILITY || view == e::GI_VOLUMES;
+        }
+    } // namespace
 
     void view(graph::graph_t& g, const frame::targets_t& t, u32_t view_hash, frame::debug_view_e view)
     {

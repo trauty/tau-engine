@@ -14,55 +14,62 @@
 #define TAU_SAMPLER_SHADOW_CMP 4
 #define TAU_SAMPLER_COUNT 5
 
-// debug views: one list, three readers (the C++ enum, the editor's dropdown, the runner's --view); ray views skip post
-// label and key are only ever expanded by C++; values stay contiguous (the dropdown indexes by value)
+// debug views: one list, three readers (the C++ enum, the editor's dropdown, the runner's --view)
+// label, key and the two property columns are only ever expanded by C++; values stay contiguous (the dropdown
+// indexes by value), the defines below repeat them for the shaders (C++ checks they agree)
+// kind: what the frame draws
+//   SHADED  the lit image (the exposure meters it)
+//   LIT     the lighting runs (the next frame's screen reuse) and a module draws the view into its own target
+//   UNLIT   no lighting: the scene colour cleared and drawn over
+// output: HDR goes through exposure, tone mapping, anti-aliasing and effects; RAW shows display colours as written
 #define TAU_DEBUG_VIEW_LIST(X)                                                                                         \
-    X(OFF, 0, "Shaded", "shaded")                                                                                      \
-    X(RAY_DISTANCE, 1, "Ray distance", "distance")                                                                     \
-    X(RAY_NORMAL, 2, "Ray normal", "normal")                                                                           \
-    X(RAY_INSTANCE, 3, "Ray instance", "instance")                                                                     \
-    X(RAY_ALBEDO, 4, "Ray albedo", "albedo")                                                                           \
-    X(RAY_ROUGHNESS, 5, "Ray roughness", "roughness")                                                                  \
-    X(RAY_METALLIC, 6, "Ray metallic", "metallic")                                                                     \
-    X(RAY_EMISSION, 7, "Ray emission", "emission")                                                                     \
-    X(RAY_SHADING_NORMAL, 8, "Ray shading normal", "shading_normal")                                                   \
-    X(VIS_INSTANCE, 9, "Vis instance", "vis_instance")                                                                 \
-    X(VIS_MESHLET, 10, "Vis meshlet", "vis_meshlet")                                                                   \
-    X(VIS_TRIANGLE, 11, "Vis triangle", "vis_triangle")                                                                \
-    X(VIS_LOD, 12, "Vis LOD", "vis_lod")                                                                               \
-    X(VIS_DEPTH, 13, "Vis depth", "vis_depth")                                                                         \
-    X(VIS_PHASE, 14, "Vis phase", "vis_phase")                                                                         \
-    X(GBUFFER_ALBEDO, 15, "G-buffer albedo", "gb_albedo")                                                              \
-    X(GBUFFER_NORMAL, 16, "G-buffer normal", "gb_normal")                                                              \
-    X(GBUFFER_GEO_NORMAL, 17, "G-buffer geometric normal", "gb_geo_normal")                                            \
-    X(GBUFFER_ROUGHNESS, 18, "G-buffer roughness", "gb_roughness")                                                     \
-    X(GBUFFER_METALLIC, 19, "G-buffer metallic", "gb_metallic")                                                        \
-    X(GBUFFER_EMISSION, 20, "G-buffer emission", "gb_emission")                                                        \
-    X(GBUFFER_MOTION, 21, "G-buffer motion", "gb_motion")                                                              \
-    X(HISTORY_CHECK, 22, "History check", "history_check")                                                             \
-    X(VIS_DECALS, 23, "Vis decals", "vis_decals")                                                                      \
-    X(LIGHT_GRID, 24, "Light grid", "light_grid")                                                                      \
-    X(SHADOW_CASCADES, 25, "Shadow cascades", "shadow_cascades")                                                       \
-    X(DIR_LIGHT_VISIBILITY, 26, "Directional light visibility", "dir_light_visibility")                                \
-    X(LOCAL_SHADOWS, 27, "Local shadow atlas", "local_shadows")                                                        \
-    X(LUMINANCE, 28, "Luminance (EV100)", "luminance")                                                                 \
-    X(PATH_TRACED, 29, "Path traced", "pt")                                                                            \
-    X(GI_CACHE_CELLS, 30, "GI cache cells", "gi_cache_cells")                                                          \
-    X(GI_CACHE_RADIANCE, 31, "GI cache radiance", "gi_cache_radiance")                                                 \
-    X(GI_IRRADIANCE, 32, "GI irradiance", "gi_irradiance")                                                             \
-    X(GI_PROBE_IRRADIANCE, 33, "GI probe irradiance", "gi_probe_irradiance")                                           \
-    X(GI_PROBE_VISIBILITY, 34, "GI probe visibility", "gi_probe_visibility")                                           \
-    X(GI_VOLUMES, 35, "GI volumes", "gi_volumes")                                                                      \
-    X(GI_ONLY, 36, "GI only", "gi_only")                                                                               \
-    X(GI_GATHER, 37, "GI gather", "gi_gather")                                                                         \
-    X(GI_GATHER_SOURCE, 38, "GI gather source", "gi_gather_source")                                                    \
-    X(GI_OCCLUSION, 39, "GI occlusion", "gi_occlusion")                                                                \
-    X(REFLECTIONS, 40, "Reflections", "reflections")                                                                   \
-    X(REFLECTION_SOURCE, 41, "Reflection source", "reflection_source")                                                 \
-    X(REFLECTION_PROBES, 42, "Reflection probes", "reflection_probes")                                                 \
-    X(FOG_INSCATTER, 43, "Fog in-scatter", "fog_inscatter")                                                            \
-    X(FOG_TRANSMITTANCE, 44, "Fog transmittance", "fog_transmittance")
+    X(OFF, 0, "Shaded", "shaded", SHADED, HDR)                                                                         \
+    X(RAY_DISTANCE, 1, "Ray distance", "distance", UNLIT, RAW)                                                         \
+    X(RAY_NORMAL, 2, "Ray normal", "normal", UNLIT, RAW)                                                               \
+    X(RAY_INSTANCE, 3, "Ray instance", "instance", UNLIT, RAW)                                                         \
+    X(RAY_ALBEDO, 4, "Ray albedo", "albedo", UNLIT, RAW)                                                               \
+    X(RAY_ROUGHNESS, 5, "Ray roughness", "roughness", UNLIT, RAW)                                                      \
+    X(RAY_METALLIC, 6, "Ray metallic", "metallic", UNLIT, RAW)                                                         \
+    X(RAY_EMISSION, 7, "Ray emission", "emission", UNLIT, RAW)                                                         \
+    X(RAY_SHADING_NORMAL, 8, "Ray shading normal", "shading_normal", UNLIT, RAW)                                       \
+    X(VIS_INSTANCE, 9, "Vis instance", "vis_instance", UNLIT, RAW)                                                     \
+    X(VIS_MESHLET, 10, "Vis meshlet", "vis_meshlet", UNLIT, RAW)                                                       \
+    X(VIS_TRIANGLE, 11, "Vis triangle", "vis_triangle", UNLIT, RAW)                                                    \
+    X(VIS_LOD, 12, "Vis LOD", "vis_lod", UNLIT, RAW)                                                                   \
+    X(VIS_DEPTH, 13, "Vis depth", "vis_depth", UNLIT, RAW)                                                             \
+    X(VIS_PHASE, 14, "Vis phase", "vis_phase", UNLIT, RAW)                                                             \
+    X(GBUFFER_ALBEDO, 15, "G-buffer albedo", "gb_albedo", UNLIT, RAW)                                                  \
+    X(GBUFFER_NORMAL, 16, "G-buffer normal", "gb_normal", UNLIT, RAW)                                                  \
+    X(GBUFFER_GEO_NORMAL, 17, "G-buffer geometric normal", "gb_geo_normal", UNLIT, RAW)                                \
+    X(GBUFFER_ROUGHNESS, 18, "G-buffer roughness", "gb_roughness", UNLIT, RAW)                                         \
+    X(GBUFFER_METALLIC, 19, "G-buffer metallic", "gb_metallic", UNLIT, RAW)                                            \
+    X(GBUFFER_EMISSION, 20, "G-buffer emission", "gb_emission", UNLIT, RAW)                                            \
+    X(GBUFFER_MOTION, 21, "G-buffer motion", "gb_motion", UNLIT, RAW)                                                  \
+    X(HISTORY_CHECK, 22, "History check", "history_check", UNLIT, RAW)                                                 \
+    X(VIS_DECALS, 23, "Vis decals", "vis_decals", UNLIT, RAW)                                                          \
+    X(LIGHT_GRID, 24, "Light grid", "light_grid", UNLIT, RAW)                                                          \
+    X(SHADOW_CASCADES, 25, "Shadow cascades", "shadow_cascades", UNLIT, RAW)                                           \
+    X(DIR_LIGHT_VISIBILITY, 26, "Directional light visibility", "dir_light_visibility", UNLIT, RAW)                    \
+    X(LOCAL_SHADOWS, 27, "Local shadow atlas", "local_shadows", UNLIT, RAW)                                            \
+    X(LUMINANCE, 28, "Luminance (EV100)", "luminance", SHADED, RAW)                                                    \
+    X(PATH_TRACED, 29, "Path traced", "pt", SHADED, HDR)                                                               \
+    X(GI_CACHE_CELLS, 30, "GI cache cells", "gi_cache_cells", UNLIT, RAW)                                              \
+    X(GI_CACHE_RADIANCE, 31, "GI cache radiance", "gi_cache_radiance", UNLIT, HDR)                                     \
+    X(GI_IRRADIANCE, 32, "GI irradiance", "gi_irradiance", UNLIT, HDR)                                                 \
+    X(GI_PROBE_IRRADIANCE, 33, "GI probe irradiance", "gi_probe_irradiance", UNLIT, HDR)                               \
+    X(GI_PROBE_VISIBILITY, 34, "GI probe visibility", "gi_probe_visibility", UNLIT, RAW)                               \
+    X(GI_VOLUMES, 35, "GI volumes", "gi_volumes", UNLIT, HDR)                                                          \
+    X(GI_ONLY, 36, "GI only", "gi_only", LIT, HDR)                                                                     \
+    X(GI_GATHER, 37, "GI gather", "gi_gather", LIT, HDR)                                                               \
+    X(GI_GATHER_SOURCE, 38, "GI gather source", "gi_gather_source", LIT, RAW)                                          \
+    X(GI_OCCLUSION, 39, "GI occlusion", "gi_occlusion", LIT, RAW)                                                      \
+    X(REFLECTIONS, 40, "Reflections", "reflections", LIT, HDR)                                                         \
+    X(REFLECTION_SOURCE, 41, "Reflection source", "reflection_source", LIT, RAW)                                       \
+    X(REFLECTION_PROBES, 42, "Reflection probes", "reflection_probes", LIT, HDR)                                       \
+    X(FOG_INSCATTER, 43, "Fog in-scatter", "fog_inscatter", LIT, HDR)                                                  \
+    X(FOG_TRANSMITTANCE, 44, "Fog transmittance", "fog_transmittance", LIT, RAW)
 
+#define TAU_DEBUG_VIEW_OFF 0u
 #define TAU_DEBUG_VIEW_RAY_DISTANCE 1u
 #define TAU_DEBUG_VIEW_RAY_NORMAL 2u
 #define TAU_DEBUG_VIEW_RAY_INSTANCE 3u

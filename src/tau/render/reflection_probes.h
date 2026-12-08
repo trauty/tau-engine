@@ -33,8 +33,6 @@ namespace tau::renderer::reflection_probes
     // a pass reading them (tau_refl_probes.slang)
     void use(graph::graph_t& g, graph::pass_h pass, const frame::targets_t& t);
 
-    // the views keep the lighting
-    bool is_view(frame::debug_view_e view);
     // after the lighting: the probe term at the G-buffer into a target of its own that the later passes read as
     // t.scene_color
     void view(graph::graph_t& g, frame::targets_t& t, u32_t view_hash, frame::debug_view_e view);

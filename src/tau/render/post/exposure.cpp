@@ -14,6 +14,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstring>
+#include <utility>
 
 namespace tau::renderer::exposure
 {
@@ -47,11 +48,13 @@ namespace tau::renderer::exposure
             u32_t epoch = 0;
         };
 
-        // the main view's, from begin() to build()
+        // the main view's, from begin() to build() (to rescale() for a restart)
         struct view_t
         {
             bool valid = false;
             bool restart = false;
+            // a metered restart: rescale() brings the HDR after the anti-aliasing to the snapped exposure
+            bool rescale = false;
             u32_t view_hash = 0;
             graph::buffer_h state;
             gpu::ExposureParams params = {};
@@ -75,6 +78,7 @@ namespace tau::renderer::exposure
         {
             graph::buffer_h state;
             graph::image_h hdr;
+            graph::image_h out;
             gpu::ExposureParams params = {};
             u32_t view_hash = 0;
             kind_e kind = kind_e::ADAPT;
@@ -99,6 +103,9 @@ namespace tau::renderer::exposure
         u32_t g_latest_view = 0;
 
         u32_t state_key(u32_t view_hash) { return (view_hash ^ (hash_string(STATE_NAME) * 0x9E3779B1u)) | 1u; }
+
+        // 2^compensation / (1.2 x 2^EV100), the saturation based sensitivity
+        f32 from_ev100(f32 ev100, f32 compensation) { return std::exp2(compensation) / (1.2f * std::exp2(ev100)); }
 
         gpu::ExposureParams params_of(const view_profile_t& profile, bool restart)
         {
@@ -174,10 +181,8 @@ namespace tau::renderer::exposure
             const graph::graph_t& g = *rc.graph;
             gpu::ExposureParams p = c.params;
             p.state = graph::address(g, c.state);
-            // the histogram samples it, the others write it
-            p.hdr = !c.hdr.valid()                ? 0u
-                    : c.kind == kind_e::HISTOGRAM ? graph::sampled_id(g, c.hdr)
-                                                  : graph::storage_id(g, c.hdr);
+            p.hdr = c.hdr.valid() ? graph::sampled_id(g, c.hdr) : 0u;
+            p.out = c.out.valid() ? graph::storage_id(g, c.out) : 0u;
             pipelines::pipeline_h pipeline = g_adapt;
             switch (c.kind)
             {
@@ -227,8 +232,19 @@ namespace tau::renderer::exposure
             if (r.epoch == g_epoch) { g_latest = s.next; }
         }
 
-        compute_pass_t compute_pass(const graph::image_h hdr, kind_e kind)
-        { return {g_view.state, hdr, g_view.params, g_view.view_hash, kind}; }
+        compute_pass_t compute_pass(graph::image_h hdr, graph::image_h out, kind_e kind)
+        { return {g_view.state, hdr, out, g_view.params, g_view.view_hash, kind}; }
+
+        // hdr's size, written by a compute pass and sampled after
+        graph::image_h create_like(graph::graph_t& g, const char* name, graph::image_h hdr)
+        {
+            const VkExtent2D extent = graph::extent(g, hdr);
+            return graph::create_image(g, name,
+                                       {.format = VK_FORMAT_R16G16B16A16_SFLOAT,
+                                        .width = extent.width,
+                                        .height = extent.height,
+                                        .usage = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT});
+        }
     } // namespace
 
     void init()
@@ -273,8 +289,6 @@ namespace tau::renderer::exposure
         g_latest_view = 0;
     }
 
-    f32 from_ev100(f32 ev100, f32 compensation) { return std::exp2(compensation) / (1.2f * std::exp2(ev100)); }
-
     values_t begin(graph::graph_t& g, u32_t view_hash, const view_profile_t& profile, bool restart, VkBuffer globals,
                    std::span<const u32_t> offsets)
     {
@@ -311,7 +325,7 @@ namespace tau::renderer::exposure
         return {start, start, g_latest};
     }
 
-    void build(graph::graph_t& g, const frame::targets_t& t, bool measure, bool luminance)
+    void build(graph::graph_t& g, frame::targets_t& t, bool measure, bool luminance)
     {
         if (!g_view.valid) { return; }
         g_view.valid = false;
@@ -322,27 +336,23 @@ namespace tau::renderer::exposure
         {
             g_view.params.flags |= TAU_EXPOSURE_MEASURED;
             const graph::pass_h pass = graph::add_pass(g, "ExposureHistogram", &record_compute,
-                                                       compute_pass(t.scene_color, kind_e::HISTOGRAM));
+                                                       compute_pass(t.scene_color, {}, kind_e::HISTOGRAM));
             graph::use(g, pass, t.scene_color, access_e::SAMPLED);
             graph::use(g, pass, g_view.state, access_e::STORAGE_READ_WRITE);
         }
 
-        graph::pass_h pass = graph::add_pass(g, "ExposureAdapt", &record_compute, compute_pass({}, kind_e::ADAPT));
+        graph::pass_h pass = graph::add_pass(g, "ExposureAdapt", &record_compute, compute_pass({}, {}, kind_e::ADAPT));
         graph::use(g, pass, g_view.state, access_e::STORAGE_READ_WRITE);
-
-        if (measure && g_view.restart)
-        {
-            pass = graph::add_pass(g, "ExposureRescale", &record_compute, compute_pass(t.scene_color, kind_e::RESCALE));
-            graph::use(g, pass, t.scene_color, access_e::STORAGE_READ_WRITE);
-            graph::use(g, pass, g_view.state, access_e::STORAGE_READ);
-        }
+        g_view.rescale = measure && g_view.restart;
 
         if (luminance && t.scene_color.valid())
         {
+            const graph::image_h out = create_like(g, "ExposureLuminance", t.scene_color);
             pass = graph::add_pass(g, "ExposureLuminanceView", &record_compute,
-                                   compute_pass(t.scene_color, kind_e::LUMINANCE));
-            graph::use(g, pass, t.scene_color, access_e::STORAGE_READ_WRITE);
-            graph::use(g, pass, g_view.state, access_e::STORAGE_READ);
+                                   compute_pass(t.scene_color, out, kind_e::LUMINANCE));
+            graph::use(g, pass, t.scene_color, access_e::SAMPLED);
+            graph::use(g, pass, out, access_e::STORAGE_WRITE);
+            t.scene_color = out;
         }
 
         readback_t& r = g_readback[g.frame_slot];
@@ -352,6 +362,18 @@ namespace tau::renderer::exposure
         pass = graph::add_pass(g, "ExposureReadback", &record_readback, readback_pass_t{g_view.state, g.frame_slot},
                                graph::PASS_SIDE_EFFECT);
         graph::use(g, pass, g_view.state, access_e::TRANSFER_SRC);
+    }
+
+    graph::image_h rescale(graph::graph_t& g, graph::image_h hdr)
+    {
+        if (!std::exchange(g_view.rescale, false) || !hdr.valid()) { return hdr; }
+        const graph::image_h out = create_like(g, "ExposureRestart", hdr);
+        const graph::pass_h pass =
+            graph::add_pass(g, "ExposureRescale", &record_compute, compute_pass(hdr, out, kind_e::RESCALE));
+        graph::use(g, pass, hdr, graph::access_e::SAMPLED);
+        graph::use(g, pass, out, graph::access_e::STORAGE_WRITE);
+        graph::use(g, pass, g_view.state, graph::access_e::STORAGE_READ);
+        return out;
     }
 
     const stats_t& stats() { return g_stats; }

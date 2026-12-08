@@ -973,7 +973,7 @@ namespace tau::runner
                     std::string_view key;
                     debug_view_e view;
                 };
-#define TAU_DEBUG_VIEW_KEY(name, value, label, key) {key, debug_view_e::name},
+#define TAU_DEBUG_VIEW_KEY(name, value, label, key, kind, output) {key, debug_view_e::name},
                 static constexpr view_key_t VIEWS[] = {TAU_DEBUG_VIEW_LIST(TAU_DEBUG_VIEW_KEY)};
 #undef TAU_DEBUG_VIEW_KEY
                 good = false;

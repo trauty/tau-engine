@@ -24,5 +24,4 @@ namespace tau::renderer::dir_light_shadows
     void fill_globals(const graph::graph_t& g, const frame::targets_t& t, gpu::GlobalData& globals);
     // what reads the cascades (the lighting)
     void use(graph::graph_t& g, graph::pass_h pass, const frame::targets_t::dir_light_t& dir_light);
-    bool is_view(frame::debug_view_e view);
 } // namespace tau::renderer::dir_light_shadows

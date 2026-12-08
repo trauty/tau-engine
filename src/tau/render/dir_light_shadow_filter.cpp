@@ -263,6 +263,4 @@ namespace tau::renderer::dir_light_shadow_filter
             frame::use_tables(g, pass, t);
         }
     }
-
-    bool is_view(frame::debug_view_e view) { return view == frame::debug_view_e::DIR_LIGHT_VISIBILITY; }
 } // namespace tau::renderer::dir_light_shadow_filter

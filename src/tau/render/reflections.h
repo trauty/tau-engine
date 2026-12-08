@@ -24,10 +24,6 @@ namespace tau::renderer::reflections
     // after compile: the threshold in a view's globals (the lighting's blend, the decal lights' highlight fade)
     void fill_globals(const frame::targets_t& t, gpu::GlobalData& globals);
 
-    // the views keep the lighting: it is the next frame's screen reuse
-    bool is_view(frame::debug_view_e view);
-    // a view written as display colours (no exposure, no tone mapping)
-    bool is_raw_view(frame::debug_view_e view);
     // after the lighting: the view into a target of its own that the later passes read as t.scene_color
     void view(graph::graph_t& g, frame::targets_t& t, u32_t view_hash, frame::debug_view_e view);
 

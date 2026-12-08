@@ -1157,7 +1157,5 @@ namespace tau::renderer::light_shadows
         graph::use(g, pass, ls.minmax, graph::access_e::SAMPLED);
     }
 
-    bool is_view(frame::debug_view_e view) { return view == frame::debug_view_e::LOCAL_SHADOWS; }
-
     stats_t stats() { return g_state.stats; }
 } // namespace tau::renderer::light_shadows

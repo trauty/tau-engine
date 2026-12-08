@@ -740,7 +740,10 @@ namespace tau::renderer::reflection_probes
         }
     }
 
-    bool is_view(frame::debug_view_e view) { return view == frame::debug_view_e::REFLECTION_PROBES; }
+    namespace
+    {
+        bool is_view(frame::debug_view_e view) { return view == frame::debug_view_e::REFLECTION_PROBES; }
+    } // namespace
 
     void view(graph::graph_t& g, frame::targets_t& t, u32_t view_hash, frame::debug_view_e view)
     {

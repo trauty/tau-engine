@@ -680,11 +680,12 @@ public float froxel_ray_scale(float2 uv)
     return length(rel) / w;
 }
 
-// the grid's texel coordinate of a world point (FROXEL_GI_DIV coarser grids clamp alike), false outside the grid
-bool froxel_coord(FogData* f, float3 q, out float3 c)
+// the grid's texel coordinate of a world point (FROXEL_GI_DIV coarser grids clamp alike) through the view_proj it
+// was built with, false outside the grid
+bool froxel_coord(FogData* f, float4x4 view_proj, float3 q, out float3 c)
 {
     c = 0.0f;
-    const float4 clip = mul(globals.view_proj, float4(q, 1.0f));
+    const float4 clip = mul(view_proj, float4(q, 1.0f));
     if (clip.w <= 1e-4f) { return false; }
     c = float3(clip.xy / clip.w * 0.5f + 0.5f, froxel_slice(f, clip.w) / float(f.dims.z));
     return all(c >= 0.0f) && all(c <= 1.0f);
@@ -900,7 +901,7 @@ public bool froxel_gi_sh(FogData* f, float3 pos, out float4 r, out float4 g, out
     if (f == nullptr) { return false; }
     if ((f.flags & TAU_FOG_GRID) == 0u) { return false; }
     float3 c;
-    if (!froxel_coord(f, pos, c)) { return false; }
+    if (!froxel_coord(f, globals.view_proj, pos, c)) { return false; }
     const float3 dim = float3(froxel_gi_dims(f));
     c = clamp(c, 0.5f / dim, 1.0f - 0.5f / dim);
     const SamplerState s = getSampler(SAMPLER_LINEAR_CLAMP);
@@ -916,13 +917,15 @@ public float sh_phase_inscatter(float4 c, float3 wo, float g)
 { return max(SH_Y0 * c.x - g * SH_Y1 * dot(c.yzw, wo), 0.0f); }
 
 // the medium's isotropic source function at a world point x the exposure it was written at (this frame's after the
-// froxels, globals.prev_exposure before them: TAU_FOG_SOURCE_PREV), false outside the grid
+// froxels; before them last frame's, at globals.prev_exposure in last frame's grid: TAU_FOG_SOURCE_PREV), false
+// outside the grid
 public bool froxel_source(FogData* f, float3 q, out float3 J)
 {
     J = 0.0f;
     if ((f.flags & TAU_FOG_GRID) == 0u || f.source == 0u) { return false; }
+    const bool prev = (f.flags & TAU_FOG_SOURCE_PREV) != 0u;
     float3 c;
-    if (!froxel_coord(f, q, c)) { return false; }
+    if (!froxel_coord(f, prev ? globals.prev_view_proj : globals.view_proj, q, c)) { return false; }
     const float3 dim = float3(froxel_gi_dims(f));
     J = getTexture3D(f.source)
             .SampleLevel(getSampler(SAMPLER_LINEAR_CLAMP), clamp(c, 0.5f / dim, 1.0f - 0.5f / dim), 0.0f)

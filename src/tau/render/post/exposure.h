@@ -15,9 +15,6 @@ namespace tau::renderer::exposure
     void init();
     void shutdown();
 
-    // 2^compensation / (1.2 x 2^EV100), the saturation based sensitivity
-    TAU_ENGINE_API f32 from_ev100(f32 ev100, f32 compensation);
-
     struct values_t
     {
         f32 exposure = 1.0f;
@@ -33,9 +30,15 @@ namespace tau::renderer::exposure
     values_t begin(graph::graph_t& g, u32_t view_hash, const view_profile_t& profile, bool restart, VkBuffer globals,
                    std::span<const u32_t> offsets);
 
-    // after the lit HDR's last writer, before post: the histogram (auto, measure), the adaptation, a restart's
-    // rescale; luminance: the debug view over the HDR
-    void build(graph::graph_t& g, const frame::targets_t& t, bool measure, bool luminance);
+    // after the lit HDR's last writer, before post: the histogram (auto, measure) and the adaptation; luminance: the
+    // debug view into a target of its own that becomes t.scene_color (the lit image stays the next frame's screen
+    // reuse)
+    void build(graph::graph_t& g, frame::targets_t& t, bool measure, bool luminance);
+
+    // after the anti-aliasing: a metered restart's HDR at the snapped exposure, in a target of its own; every history
+    // (the anti-aliasing's too) keeps this frame's exposure, which the next frame's prev_exposure rescales from.
+    // Otherwise hdr itself
+    graph::image_h rescale(graph::graph_t& g, graph::image_h hdr);
 
     struct stats_t
     {

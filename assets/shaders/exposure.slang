@@ -1,5 +1,6 @@
 // auto exposure: a histogram of the lit HDR in absolute EV100 (the HDR divided by the exposure it holds), one group
-// that meters a band of it and adapts the view's EV, the in-place rescale of a restart's HDR, the luminance debug view
+// that meters a band of it and adapts the view's EV, a restart's rescale after the anti-aliasing, the luminance debug
+// view
 import tau_globals;
 
 #include "tau/rhi/shader_shared.h"
@@ -84,7 +85,6 @@ void cs_exposure_adapt(uint lane: SV_GroupIndex)
     }
 
     float next = p.fixed;
-    float used = globals.exposure;
     if ((p.flags & TAU_EXPOSURE_AUTO) != 0u)
     {
         if (restart) { ev = target; }
@@ -93,9 +93,8 @@ void cs_exposure_adapt(uint lane: SV_GroupIndex)
             const float speed = target > ev ? p.speed_bright : p.speed_dark;
             ev += (target - ev) * (1.0f - exp(-p.dt * speed));
         }
+        // a restart's snap: cs_exposure_rescale shows this frame at it, after the anti-aliasing
         next = exp2(p.compensation) / (1.2f * exp2(ev));
-        // cs_exposure_rescale brings this frame's HDR to it
-        if (restart && measured) { used = next; }
     }
     else
     {
@@ -104,25 +103,26 @@ void cs_exposure_adapt(uint lane: SV_GroupIndex)
     }
 
     s.next = next;
-    s.used = used;
+    // what every lit target and history of this frame holds: the next frame's prev_exposure
+    s.used = globals.exposure;
     s.ev100 = ev;
     s.target = target;
     s.samples = total;
 }
 
-// a restart: this frame's HDR at the snapped exposure, no frame at the start guess
+// a restart: this frame's anti-aliased HDR at the snapped exposure, no frame shown at the start guess
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void cs_exposure_rescale(uint3 tid: SV_DispatchThreadID)
 {
     const ExposureParams p = getBufferAs<ExposureParams>(pc.object_buffer)[0];
-    RWTexture2D<float4> hdr = getStorageImage(p.hdr);
+    RWTexture2D<float4> out = getStorageImage(p.out);
     uint2 size;
-    hdr.GetDimensions(size.x, size.y);
+    out.GetDimensions(size.x, size.y);
     if (any(tid.xy >= size)) { return; }
-    const float ratio = ((ExposureState*)p.state).used / globals.exposure;
-    const float4 c = hdr[tid.xy];
-    hdr[tid.xy] = float4(c.rgb * ratio, c.a);
+    const float ratio = ((ExposureState*)p.state).next / globals.exposure;
+    const float4 c = getTexture(p.hdr).Load(int3(tid.xy, 0));
+    out[tid.xy] = float4(c.rgb * ratio, c.a);
 }
 
 // TAU_DEBUG_VIEW_LUMINANCE: absolute luminance as colour bands of 4 EV from EV100 -8 to 20, a line at every EV
@@ -144,10 +144,10 @@ float3 ev_colour(float ev)
 void cs_exposure_luminance(uint3 tid: SV_DispatchThreadID)
 {
     const ExposureParams p = getBufferAs<ExposureParams>(pc.object_buffer)[0];
-    RWTexture2D<float4> hdr = getStorageImage(p.hdr);
+    RWTexture2D<float4> out = getStorageImage(p.out);
     uint2 size;
-    hdr.GetDimensions(size.x, size.y);
+    out.GetDimensions(size.x, size.y);
     if (any(tid.xy >= size)) { return; }
-    const float nits = luminance(hdr[tid.xy].rgb) / ((ExposureState*)p.state).used;
-    hdr[tid.xy] = float4(nits > 0.0f ? ev_colour(ev100_of(nits)) : 0.0f, 1.0f);
+    const float nits = luminance(getTexture(p.hdr).Load(int3(tid.xy, 0)).rgb) / globals.exposure;
+    out[tid.xy] = float4(nits > 0.0f ? ev_colour(ev100_of(nits)) : 0.0f, 1.0f);
 }

@@ -22,7 +22,7 @@ namespace tau
 // the frame: views, the frame loop, the per view globals, then the graph v2 part (post and every pass producer)
 namespace tau::renderer::frame
 {
-#define TAU_DEBUG_VIEW_ENUMERATOR(name, value, label, key) name = value,
+#define TAU_DEBUG_VIEW_ENUMERATOR(name, value, label, key, kind, output) name = value,
 
     // the same list drives the shader's constants and the editor's dropdown
     enum class debug_view_e : u32_t
@@ -34,6 +34,38 @@ namespace tau::renderer::frame
 
     // views without a debug view set: the lit image
     constexpr debug_view_e DEFAULT_DEBUG_VIEW = debug_view_e::OFF;
+
+    // what the frame draws for a debug view (shader_shared.h's list)
+    enum class debug_view_kind_e : u8_t
+    {
+        SHADED,
+        LIT,
+        UNLIT,
+    };
+
+    enum class debug_view_output_e : u8_t
+    {
+        HDR,
+        RAW,
+    };
+
+    struct debug_view_info_t
+    {
+        debug_view_kind_e kind;
+        debug_view_output_e output;
+    };
+
+#define TAU_DEBUG_VIEW_INFO(name, value, label, key, kind, output)                                                     \
+    debug_view_info_t{debug_view_kind_e::kind, debug_view_output_e::output},
+
+    inline constexpr debug_view_info_t DEBUG_VIEW_INFO[] = {TAU_DEBUG_VIEW_LIST(TAU_DEBUG_VIEW_INFO)};
+
+#undef TAU_DEBUG_VIEW_INFO
+
+    constexpr debug_view_info_t debug_view_info(debug_view_e v) { return DEBUG_VIEW_INFO[static_cast<u32_t>(v)]; }
+
+    // display colours: no exposure, tone mapping, anti-aliasing or effects
+    constexpr bool debug_view_raw(debug_view_e v) { return debug_view_info(v).output == debug_view_output_e::RAW; }
 
     // a view to render: the camera's pose and lens; the renderer builds the matrices (camera_system::matrices) and
     // adds the anti-aliasing's sub-pixel jitter
@@ -171,7 +203,8 @@ namespace tau::renderer::frame
         {
             graph::image_h depth;
             graph::image_h normal;
-            // the lit HDR at last frame's exposure (GlobalData.prev_exposure)
+            // the lit HDR at last frame's exposure (GlobalData.prev_exposure); none when last frame drew a debug view
+            // over it or the history is not valid
             graph::image_h color;
         } prev;
         // tau_gbuffer.slang; the depth is scene_depth
@@ -318,5 +351,4 @@ namespace tau::renderer::frame
     // producers whose code is in that module (game library unload)
     TAU_ENGINE_API u32_t remove_producers_of(void* module_base);
     TAU_ENGINE_API u32_t count_producers_of(void* module_base);
-
 } // namespace tau::renderer::frame

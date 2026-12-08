@@ -52,9 +52,6 @@ namespace tau::renderer::gi
     // from the start (measure::start)
     void restart();
 
-    bool is_view(frame::debug_view_e view);
-    // a view written as display colours (no exposure, no tone mapping)
-    bool is_raw_view(frame::debug_view_e view);
     // the cache's debug views at the G-buffer into t.scene_color
     void view(graph::graph_t& g, const frame::targets_t& t, u32_t view_hash, frame::debug_view_e view);
 

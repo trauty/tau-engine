@@ -396,7 +396,7 @@ namespace tau::renderer::gi_screen
             .albedo = t.gbuffer.albedo,
             .motion = t.gbuffer.motion,
             // a cut, a resize or the first frame: nothing to reuse
-            .prev_color = t.history.valid ? t.prev.color : graph::image_h{},
+            .prev_color = t.prev.color,
             .lod = visbuffer::drawn_lod(t),
             .out = o,
             .prev_sh = valid ? o.denoised_sh : graph::image_h{},
@@ -558,14 +558,14 @@ namespace tau::renderer::gi_screen
         return a;
     }
 
-    bool is_view(frame::debug_view_e view)
+    namespace
     {
-        using e = frame::debug_view_e;
-        return view == e::GI_ONLY || view == e::GI_GATHER || view == e::GI_GATHER_SOURCE || view == e::GI_OCCLUSION;
-    }
-
-    bool is_raw_view(frame::debug_view_e view)
-    { return view == frame::debug_view_e::GI_GATHER_SOURCE || view == frame::debug_view_e::GI_OCCLUSION; }
+        bool is_view(frame::debug_view_e view)
+        {
+            using e = frame::debug_view_e;
+            return view == e::GI_ONLY || view == e::GI_GATHER || view == e::GI_GATHER_SOURCE || view == e::GI_OCCLUSION;
+        }
+    } // namespace
 
     void view(graph::graph_t& g, frame::targets_t& t, u32_t view_hash, frame::debug_view_e view)
     {

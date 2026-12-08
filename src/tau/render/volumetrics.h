@@ -53,8 +53,6 @@ namespace tau::renderer::volumetrics
     // bumped whenever a dense volume's density or grids change (the path tracer starts over)
     u64_t media_version();
 
-    bool is_view(frame::debug_view_e view);
-    bool is_raw_view(frame::debug_view_e view);
     // after the lighting: the per-pixel lights (t.fog.lights) and the fog over t.scene_color into a target of its own
     // that the later passes read as t.scene_color (or its views); nothing without the grid (false)
     bool apply(graph::graph_t& g, frame::targets_t& t, u32_t view_hash, frame::debug_view_e view);

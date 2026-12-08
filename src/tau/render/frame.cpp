@@ -110,6 +110,9 @@ namespace tau::renderer::frame
             vec2 jitter;
         };
         flat_map_t<prev_view_t> g_prev_views;
+        // per view name: last frame's SceneColor held the lit image (a debug view draws over it)
+        flat_map_t<bool> g_scene_lit;
+        bool g_debug_view_ignored_reported = false;
         flat_map_t<bool> view_post_processing;
 
         VkExtent2D g_render_extent = {0, 0};
@@ -237,14 +240,10 @@ namespace tau::renderer::frame
         gpu::GlobalData* view_globals(u32_t view_index)
         { return reinterpret_cast<gpu::GlobalData*>(g_globals_mapped + view_globals_offset_at(view_index)); }
 
-        // raw values: no effects, exposure, tone mapping or anti-aliasing
-        bool raw_view(debug_view_e v)
-        {
-            return ray_view::is_ray_view(v) || visbuffer::is_vis_view(v) || visbuffer::is_gbuffer_view(v) ||
-                   dir_light_shadows::is_view(v) || dir_light_shadow_filter::is_view(v) || light_shadows::is_view(v) ||
-                   gi::is_raw_view(v) || gi_screen::is_raw_view(v) || reflections::is_raw_view(v) ||
-                   volumetrics::is_raw_view(v) || v == debug_view_e::LUMINANCE;
-        }
+#define TAU_DEBUG_VIEW_CHECK(name, value, label, key, kind, output)                                                    \
+    static_assert(TAU_DEBUG_VIEW_##name == value && value < std::size(DEBUG_VIEW_INFO));
+        TAU_DEBUG_VIEW_LIST(TAU_DEBUG_VIEW_CHECK)
+#undef TAU_DEBUG_VIEW_CHECK
 
         debug_view_e view_debug_view(u32_t name_hash)
         {
@@ -257,7 +256,7 @@ namespace tau::renderer::frame
         {
             if (name_hash != "PrimaryView"_h) { return aa_mode_e::OFF; }
             const debug_view_e v = view_debug_view(name_hash);
-            if (v == debug_view_e::PATH_TRACED || raw_view(v)) { return aa_mode_e::OFF; }
+            if (v == debug_view_e::PATH_TRACED || debug_view_raw(v)) { return aa_mode_e::OFF; }
             return settings::get().aa.mode;
         }
 
@@ -318,11 +317,6 @@ namespace tau::renderer::frame
             slot->render_size = {sub.extent.width, sub.extent.height};
             slot->inv_render_size = vec2(sub.extent.width ? 1.0f / static_cast<f32>(sub.extent.width) : 0.0f,
                                          sub.extent.height ? 1.0f / static_cast<f32>(sub.extent.height) : 0.0f);
-
-            const debug_view_e* debug_view = view_debug_views.find(sub.name_hash);
-            slot->debug_view = static_cast<u32_t>(debug_view ? *debug_view : DEFAULT_DEBUG_VIEW);
-
-            frustum_planes(sub.view_proj, slot->frustum_planes);
             slot->camera_pos = vec4(sub.position, 0.0f);
         }
 
@@ -337,7 +331,6 @@ namespace tau::renderer::frame
             mat4 view_rot = view.view;
             view_rot[3] = vec4(0.0f, 0.0f, 0.0f, 1.0f);
             dst.inv_view_proj_rel = inverse(g_pre_rotation * view.unjittered_projection * view_rot);
-            frustum_planes(view_proj, dst.frustum_planes);
         }
     } // namespace
 
@@ -555,7 +548,8 @@ namespace tau::renderer::frame
 
     namespace
     {
-        // the colour and depth with last frame's beside them; the depth comes from the visibility buffer
+        // the colour and depth with last frame's beside them; the depth comes from the visibility buffer; last frame's
+        // colour only where it held the lit image (screen reuse reads it as radiance)
         void declare_scene(graph::graph_t& g, targets_t& t, VkExtent2D extent, const history::history_t& h)
         {
             t.history = h;
@@ -568,7 +562,8 @@ namespace tau::renderer::frame
                  .usage = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT |
                           VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT});
             t.scene_color = color.current;
-            t.prev.color = color.previous;
+            const bool* lit = g_scene_lit.find(h.view_hash);
+            t.prev.color = color.valid && lit && *lit ? color.previous : graph::image_h{};
             // reverse depth: far is 0; transfer both ways for G-buffer dumps and loads
             const history::pair_t depth = history::persistent_pair(
                 g, h, "SceneDepth",
@@ -748,16 +743,27 @@ namespace tau::renderer::frame
                                             in.output_hash);
             }
 
-            const debug_view_e* set_view = view_debug_views.find(in.post_view_hash);
-            const debug_view_e debug_view = set_view ? *set_view : DEFAULT_DEBUG_VIEW;
+            const debug_view_e debug_view = view_debug_view(in.post_view_hash);
+            const debug_view_kind_e kind = debug_view_info(debug_view).kind;
             const bool luminance_view = debug_view == debug_view_e::LUMINANCE;
             // the path tracer in place of the lighting, the raster passes still drawn (depth, picking, outline)
             const bool traced = debug_view == debug_view_e::PATH_TRACED;
-            // the screen GI's and the reflections' views keep the lighting: it is the next frame's screen reuse
-            const bool lit_view = gi_screen::is_view(debug_view) || reflections::is_view(debug_view) ||
-                                  reflection_probes::is_view(debug_view) || volumetrics::is_view(debug_view);
-            const bool shaded = debug_view == debug_view_e::OFF || luminance_view || traced || lit_view;
+            // LIT views keep the lighting: it is the next frame's screen reuse
+            const bool shaded = kind != debug_view_kind_e::UNLIT;
             if (!shaded) { clear_color(g, t); }
+            if (!g_debug_view_ignored_reported)
+            {
+                for (const auto [name_hash, v] : view_debug_views)
+                {
+                    if (name_hash == in.post_view_hash || v == DEFAULT_DEBUG_VIEW) { continue; }
+                    TAU_LOG_WARN("RENDERER",
+                                 "A debug view is set on view {:#010x}, not the post view: only the post "
+                                 "view draws one",
+                                 name_hash);
+                    g_debug_view_ignored_reported = true;
+                    break;
+                }
+            }
             // around the main view (the post view until there are mutliple)
             light_grid::build(g, t, rs, hv.position, in.post_view_hash);
             const bool drawn = visbuffer::build(g, t, rs, in.post_view_hash, debug_view);
@@ -809,9 +815,9 @@ namespace tau::renderer::frame
                 g_producers[i].fn(g, t, reg);
             }
             ray_view::build(g, t, rs, in.post_view_hash, debug_view);
-            const bool raw = raw_view(debug_view);
-            // the lit HDR as post reads it; the screen GI's and the reflections' views keep the lit image's exposure
-            exposure::build(g, t, (lit || sky_only) && !lit_view, luminance_view);
+            const bool raw = debug_view_raw(debug_view);
+            // the lit HDR as post reads it; LIT views keep the lit image's exposure
+            exposure::build(g, t, (lit || sky_only) && kind == debug_view_kind_e::SHADED, luminance_view);
             post::build(g, t,
                         {
                             .scene = rs,
@@ -840,6 +846,7 @@ namespace tau::renderer::frame
                 return;
             }
             g_failed_reported = false;
+            g_scene_lit[in.post_view_hash] = lit || sky_only;
 
             // the cascades' addresses and slots exist once compiled
             for (u32_t view_idx = 0; view_idx < std::max<std::size_t>(frame_views.size(), 1); view_idx++)

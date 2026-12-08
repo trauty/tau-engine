@@ -29,10 +29,6 @@ namespace tau::renderer::gi_screen
     // at record time: what that pass reads, for tau_screen_ambient.slang (zeros without the screen GI: the volumes)
     gpu::ScreenAmbientRefs ambient_refs(const graph::graph_t& g, const frame::targets_t::gi_screen_t& s);
 
-    // the views keep the lighting: it is the next frame's screen reuse
-    bool is_view(frame::debug_view_e view);
-    // a view written as display colours (no exposure, no tone mapping)
-    bool is_raw_view(frame::debug_view_e view);
     // after the lighting: the view into a target of its own that the later passes read as t.scene_color; the lit HDR
     // stays in the history pair
     void view(graph::graph_t& g, frame::targets_t& t, u32_t view_hash, frame::debug_view_e view);

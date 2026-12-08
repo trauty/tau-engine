@@ -214,7 +214,7 @@ namespace tau::renderer::reflections
             .material = t.gbuffer.material,
             .motion = t.gbuffer.motion,
             // a cut, a resize or the first frame: nothing to reuse
-            .prev_color = t.history.valid ? t.prev.color : graph::image_h{},
+            .prev_color = t.prev.color,
             .prev_depth = valid && temporal ? t.prev.depth : graph::image_h{},
             .prev_normal = valid && temporal ? t.prev.normal : graph::image_h{},
             .lod = visbuffer::drawn_lod(t),
@@ -325,10 +325,11 @@ namespace tau::renderer::reflections
         globals.refl_fade = t.reflections.fade;
     }
 
-    bool is_view(frame::debug_view_e view)
-    { return view == frame::debug_view_e::REFLECTIONS || view == frame::debug_view_e::REFLECTION_SOURCE; }
-
-    bool is_raw_view(frame::debug_view_e view) { return view == frame::debug_view_e::REFLECTION_SOURCE; }
+    namespace
+    {
+        bool is_view(frame::debug_view_e view)
+        { return view == frame::debug_view_e::REFLECTIONS || view == frame::debug_view_e::REFLECTION_SOURCE; }
+    } // namespace
 
     void view(graph::graph_t& g, frame::targets_t& t, u32_t view_hash, frame::debug_view_e view)
     {

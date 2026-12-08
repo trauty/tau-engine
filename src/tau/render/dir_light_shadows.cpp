@@ -400,6 +400,4 @@ namespace tau::renderer::dir_light_shadows
         graph::use(g, pass, dir_light.cascades, graph::access_e::STORAGE_READ);
         if (dir_light.minmax.valid()) { graph::use(g, pass, dir_light.minmax, graph::access_e::SAMPLED); }
     }
-
-    bool is_view(frame::debug_view_e view) { return view == frame::debug_view_e::SHADOW_CASCADES; }
 } // namespace tau::renderer::dir_light_shadows

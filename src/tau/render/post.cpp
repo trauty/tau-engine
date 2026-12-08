@@ -6,6 +6,7 @@
 #include "tau/ecs.h"
 #include "tau/hash.h"
 #include "tau/log.h"
+#include "tau/render/post/exposure.h"
 #include "tau/render/post/final_pass.h"
 #include "tau/render/post/profile_blend.h"
 #include "tau/render/post/smaa.h"
@@ -281,8 +282,10 @@ namespace tau::renderer::post
             return src;
         };
 
-        const graph::image_h hdr =
-            run_stage(shader_kind_e::HDR_EFFECT, taa::build(g, t.scene_color, view.aa), VK_FORMAT_R16G16B16A16_SFLOAT);
+        graph::image_h aa = taa::build(g, t.scene_color, view.aa);
+        // a restart's exposure snap: every history before it (the anti-aliasing's too) keeps this frame's exposure
+        if (!view.raw) { aa = exposure::rescale(g, aa); }
+        const graph::image_h hdr = run_stage(shader_kind_e::HDR_EFFECT, aa, VK_FORMAT_R16G16B16A16_SFLOAT);
         graph::image_h display = final_pass::build_final(g, hdr, profile, view_hash, view.raw);
         display = smaa::build(g, display, view.aa);
         display = run_stage(shader_kind_e::DISPLAY_EFFECT, display, VK_FORMAT_A2B10G10R10_UNORM_PACK32);

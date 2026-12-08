@@ -31,7 +31,6 @@ namespace tau::renderer::light_shadows
     void fill_globals(const graph::graph_t& g, const frame::targets_t& t, gpu::GlobalData& globals);
     // what reads the atlas (the lighting)
     void use(graph::graph_t& g, graph::pass_h pass, const frame::targets_t::local_shadows_t& ls);
-    bool is_view(frame::debug_view_e view);
 
     struct stats_t
     {

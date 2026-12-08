@@ -14,5 +14,4 @@ namespace tau::renderer::dir_light_shadow_filter
     // after the producers that run before the lighting (the G-buffer as they left it): sets t.dir_light.vis
     void build(graph::graph_t& g, frame::targets_t& t, const frame::render_view_t& view,
                frame::debug_view_e debug_view);
-    bool is_view(frame::debug_view_e view);
 } // namespace tau::renderer::dir_light_shadow_filter

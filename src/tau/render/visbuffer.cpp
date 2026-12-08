@@ -394,19 +394,22 @@ namespace tau::renderer::visbuffer
         g_light_grid_view = {};
     }
 
-    bool is_vis_view(frame::debug_view_e view)
+    namespace
     {
-        switch (view)
+        bool is_vis_view(frame::debug_view_e view)
         {
-        case frame::debug_view_e::VIS_INSTANCE:
-        case frame::debug_view_e::VIS_MESHLET:
-        case frame::debug_view_e::VIS_TRIANGLE:
-        case frame::debug_view_e::VIS_LOD:
-        case frame::debug_view_e::VIS_DEPTH:
-        case frame::debug_view_e::VIS_PHASE: return true;
-        default: return false;
+            switch (view)
+            {
+            case frame::debug_view_e::VIS_INSTANCE:
+            case frame::debug_view_e::VIS_MESHLET:
+            case frame::debug_view_e::VIS_TRIANGLE:
+            case frame::debug_view_e::VIS_LOD:
+            case frame::debug_view_e::VIS_DEPTH:
+            case frame::debug_view_e::VIS_PHASE: return true;
+            default: return false;
+            }
         }
-    }
+    } // namespace
 
     void use_drawn_lod(graph::graph_t& g, graph::pass_h pass, const frame::targets_t& t)
     {
@@ -428,23 +431,26 @@ namespace tau::renderer::visbuffer
     u64_t drawn_lod_clusters(const graph::graph_t& g, const drawn_lod_t& d)
     { return d.clusters.valid() ? graph::address(g, d.clusters) : 0ull; }
 
-    bool is_gbuffer_view(frame::debug_view_e view)
+    namespace
     {
-        switch (view)
+        bool is_gbuffer_view(frame::debug_view_e view)
         {
-        case frame::debug_view_e::GBUFFER_ALBEDO:
-        case frame::debug_view_e::GBUFFER_NORMAL:
-        case frame::debug_view_e::GBUFFER_GEO_NORMAL:
-        case frame::debug_view_e::GBUFFER_ROUGHNESS:
-        case frame::debug_view_e::GBUFFER_METALLIC:
-        case frame::debug_view_e::GBUFFER_EMISSION:
-        case frame::debug_view_e::GBUFFER_MOTION:
-        case frame::debug_view_e::HISTORY_CHECK:
-        case frame::debug_view_e::VIS_DECALS:
-        case frame::debug_view_e::LIGHT_GRID: return true;
-        default: return false;
+            switch (view)
+            {
+            case frame::debug_view_e::GBUFFER_ALBEDO:
+            case frame::debug_view_e::GBUFFER_NORMAL:
+            case frame::debug_view_e::GBUFFER_GEO_NORMAL:
+            case frame::debug_view_e::GBUFFER_ROUGHNESS:
+            case frame::debug_view_e::GBUFFER_METALLIC:
+            case frame::debug_view_e::GBUFFER_EMISSION:
+            case frame::debug_view_e::GBUFFER_MOTION:
+            case frame::debug_view_e::HISTORY_CHECK:
+            case frame::debug_view_e::VIS_DECALS:
+            case frame::debug_view_e::LIGHT_GRID: return true;
+            default: return false;
+            }
         }
-    }
+    } // namespace
 
     bool build(graph::graph_t& g, frame::targets_t& t, const render_scene_t* scene, u32_t view_hash,
                frame::debug_view_e view)

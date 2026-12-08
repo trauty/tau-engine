@@ -1098,10 +1098,11 @@ namespace tau::renderer::volumetrics
         if (t.fog.source.valid()) { graph::use(g, pass, t.fog.source, graph::access_e::SAMPLED); }
     }
 
-    bool is_view(frame::debug_view_e view)
-    { return view == frame::debug_view_e::FOG_INSCATTER || view == frame::debug_view_e::FOG_TRANSMITTANCE; }
-
-    bool is_raw_view(frame::debug_view_e view) { return view == frame::debug_view_e::FOG_TRANSMITTANCE; }
+    namespace
+    {
+        bool is_view(frame::debug_view_e view)
+        { return view == frame::debug_view_e::FOG_INSCATTER || view == frame::debug_view_e::FOG_TRANSMITTANCE; }
+    } // namespace
 
     namespace
     {
