@@ -7,12 +7,14 @@
 #include "tau/modules.h"
 #include "tau/os.h"
 #include "tau/profiling.h"
+#include "tau/rhi/transfer.h"
 #include "tau/vfs.h"
 
 #include "json/json.hpp"
 #include <algorithm>
 #include <atomic>
 #include <cctype>
+#include <chrono>
 #include <condition_variable>
 #include <filesystem>
 #include <mutex>
@@ -42,6 +44,8 @@ namespace tau::assets
             // READ: the file (nullopt: missing), waiting for a loader; `charged` against the read-ahead
             std::optional<std::vector<u8_t>> bytes;
             u64_t charged = 0;
+            // UPLOADING: the transfer value its copy signals
+            u64_t upload = 0;
         };
 
         struct chunk_t
@@ -64,7 +68,9 @@ namespace tau::assets
         asset_type_t g_types[MAX_TYPES];
         u32_t g_type_count = 0;
 
+        // loads queued or running; UPLOADING ones count in g_uploading
         std::atomic<u32_t> g_in_flight = 0;
+        std::atomic<u32_t> g_uploading = 0;
         // stop_loading(): no load starts anymore, async ones are refused
         std::atomic<bool> g_stopping = false;
 
@@ -81,6 +87,8 @@ namespace tau::assets
         std::vector<asset_guid_t> g_retry_due;
         // under g_mutex: reloads asked for while loads were in flight, run once none is
         std::vector<asset_guid_t> g_deferred;
+        // under g_mutex: UPLOADING assets, published once their copy completed
+        std::vector<asset_guid_t> g_upload_pending;
         // main thread
         std::vector<asset_handle_t> g_ready_frame;
         std::vector<asset_handle_t> g_reloaded_frame;
@@ -94,7 +102,7 @@ namespace tau::assets
         bool in_flight_state(asset_state_e state)
         {
             return state == asset_state_e::QUEUED || state == asset_state_e::LOADING ||
-                   state == asset_state_e::READING || state == asset_state_e::READ;
+                   state == asset_state_e::READING || state == asset_state_e::READ || state == asset_state_e::UPLOADING;
         }
 
         void release_read_ahead(u64_t bytes)
@@ -120,6 +128,8 @@ namespace tau::assets
             std::vector<asset_handle_t> pinned;
             // the asset being loaded: dep_changed() target for unloaded refs
             asset_guid_t loading = 0;
+            // await_upload(): the newest copy it waits for
+            u64_t upload = 0;
         };
 
         thread_local load_scope_t* t_scope = nullptr;
@@ -265,6 +275,34 @@ namespace tau::assets
             return users;
         }
 
+        // the end of a load or a promotion: READY / FAILED, then finished, retries and waiters
+        void mark_done(slot_t* slot, bool ok, const std::vector<asset_handle_t>& pinned)
+        {
+            slot->state.store(ok ? asset_state_e::READY : asset_state_e::FAILED, std::memory_order_release);
+            slot->state.notify_all();
+
+            // after the state: a load_ref() that saw it unloaded registered before this
+            std::scoped_lock lock(g_mutex);
+            const asset_guid_t guid = slot->guid.load(std::memory_order_relaxed);
+            if (ok)
+            {
+                g_finished.push_back(guid);
+                for (const asset_guid_t user : take_retries_locked(guid)) { g_retry_due.push_back(user); }
+            }
+            else
+            {
+                add_retries_locked(guid, pinned);
+            }
+            if (const auto it = g_waiters.find(guid); it != g_waiters.end())
+            {
+                if (ok)
+                {
+                    for (const asset_guid_t user : it->second) { g_dep_events.push_back({guid, user}); }
+                }
+                g_waiters.erase(it);
+            }
+        }
+
         // claimed (LOADING); `bytes`: the cooked file, nullopt when missing
         void run_loader(slot_t* slot, const std::optional<std::vector<u8_t>>& bytes)
         {
@@ -286,35 +324,80 @@ namespace tau::assets
 
             if (!ok) { TAU_LOG_ERROR("ASSET", "Failed to load {}", path); }
 
-            slot->state.store(ok ? asset_state_e::READY : asset_state_e::FAILED, std::memory_order_release);
-            slot->state.notify_all();
-
-            // after the state: a load_ref() that saw it unloaded registered before this
+            // a copy still running: update() or a blocking load publishes it once it completed
+            const u64_t upload = ok ? scope.upload : 0;
+            if (upload > 0 && upload > renderer::transfer::completed())
             {
+                slot->upload = upload;
+                g_uploading.fetch_add(1, std::memory_order_relaxed);
+                slot->state.store(asset_state_e::UPLOADING, std::memory_order_release);
+                slot->state.notify_all();
+                // after the state: update() drops listed slots that are not UPLOADING
                 std::scoped_lock lock(g_mutex);
-                const asset_guid_t guid = slot->guid.load(std::memory_order_relaxed);
-                if (ok)
-                {
-                    g_finished.push_back(guid);
-                    for (const asset_guid_t user : take_retries_locked(guid)) { g_retry_due.push_back(user); }
-                }
-                else
-                {
-                    add_retries_locked(guid, scope.pinned);
-                }
-                if (const auto it = g_waiters.find(guid); it != g_waiters.end())
-                {
-                    if (ok)
-                    {
-                        for (const asset_guid_t user : it->second) { g_dep_events.push_back({guid, user}); }
-                    }
-                    g_waiters.erase(it);
-                }
+                g_upload_pending.push_back(slot->guid.load(std::memory_order_relaxed));
+            }
+            else
+            {
+                if (ok && slot->type->publish) { slot->type->publish(slot->data); }
+                mark_done(slot, ok, scope.pinned);
             }
             g_in_flight.fetch_sub(1, std::memory_order_release);
 
-            // after READY: collect() reaches the deps through it from now on
+            // after UPLOADING / READY: collect() reaches the deps through it from now on
             unpin_all(scope.pinned);
+        }
+
+        // UPLOADING whose copy completed: publish, READY; false when another thread took it
+        bool promote(slot_t* slot)
+        {
+            if (!claim(slot, asset_state_e::UPLOADING, asset_state_e::LOADING)) { return false; }
+
+            if (slot->type->publish) { slot->type->publish(slot->data); }
+            mark_done(slot, true, {});
+            g_uploading.fetch_sub(1, std::memory_order_release);
+            return true;
+        }
+
+        // locked: the newest copy an UPLOADING asset waits for (0: none)
+        u64_t newest_upload_locked()
+        {
+            u64_t newest = 0;
+            for (const asset_guid_t guid : g_upload_pending)
+            {
+                const u32_t index = index_of({guid, NO_SLOT});
+                const slot_t* slot = index != NO_SLOT ? slot_at(index) : nullptr;
+                if (slot && slot->state.load(std::memory_order_acquire) == asset_state_e::UPLOADING)
+                {
+                    newest = std::max(newest, slot->upload);
+                }
+            }
+            return newest;
+        }
+
+        // the UPLOADING assets whose copy completed publish
+        void promote_completed()
+        {
+            std::vector<slot_t*> done;
+            {
+                std::scoped_lock lock(g_mutex);
+                if (g_upload_pending.empty()) { return; }
+
+                const u64_t completed = renderer::transfer::completed();
+                std::erase_if(g_upload_pending,
+                              [&](asset_guid_t guid)
+                              {
+                                  const u32_t index = index_of({guid, NO_SLOT});
+                                  slot_t* slot = index != NO_SLOT ? slot_at(index) : nullptr;
+                                  if (!slot || slot->state.load(std::memory_order_acquire) != asset_state_e::UPLOADING)
+                                  {
+                                      return true;
+                                  }
+                                  if (slot->upload > completed) { return false; }
+                                  done.push_back(slot);
+                                  return true;
+                              });
+            }
+            for (slot_t* slot : done) { promote(slot); }
         }
 
         // stopping: a load no loader runs yet fails, its bytes and read-ahead go
@@ -398,7 +481,7 @@ namespace tau::assets
             jobs::kick([slot]() { load_read(slot); }, nullptr, jobs::priority_e::LOW);
         }
 
-        // runs the load, or (`wait`) waits for whoever does; never for a job still queued
+        // runs the load, or (`wait`) waits for whoever does and for its copy; never for a job still queued
         void finish(slot_t* slot, bool wait)
         {
             for (;;)
@@ -415,13 +498,21 @@ namespace tau::assets
                         g_read_cv.notify_all();
 
                         run_loader(slot, read_cooked(slot->type, path_of_slot(slot)));
-                        return;
+                        // `wait`: its copy too
+                        if (!wait) { return; }
                     }
                     continue;
                 }
                 if (state == asset_state_e::READ)
                 {
-                    if (load_read(slot)) { return; }
+                    if (load_read(slot) && !wait) { return; }
+                    continue;
+                }
+                if (state == asset_state_e::UPLOADING)
+                {
+                    if (!wait) { return; }
+                    renderer::transfer::wait(slot->upload);
+                    promote(slot);
                     continue;
                 }
                 if (!wait || (state != asset_state_e::LOADING && state != asset_state_e::READING)) { return; }
@@ -505,6 +596,12 @@ namespace tau::assets
             if (newly_queued) { TAU_LOG_INFO("ASSET", "{} reloads once no load is in flight", path); }
             if (queued) { return true; }
 
+            // a pending copy publishes first: the reload replaces a published payload
+            if (before == asset_state_e::UPLOADING)
+            {
+                finish(slot, true);
+                before = slot->state.load(std::memory_order_acquire);
+            }
             if (in_flight_state(before))
             {
                 TAU_LOG_WARN("ASSET", "{} is still loading, not reloaded", path);
@@ -535,9 +632,12 @@ namespace tau::assets
                 return false;
             }
 
+            // the old payload stays visible until the new one's copy completed
+            renderer::transfer::wait(scope.upload);
             if (before == asset_state_e::READY && type->unload) { type->unload(slot->data); }
             type->move(slot->data, fresh);
             type->destroy(fresh);
+            if (type->publish) { type->publish(slot->data); }
             slot->state.store(asset_state_e::READY, std::memory_order_release);
             unpin_all(scope.pinned);
             std::vector<asset_guid_t> retries;
@@ -560,8 +660,9 @@ namespace tau::assets
                 {
                     slot_t* user = slot_at(i);
                     const asset_guid_t guid = user->guid.load(std::memory_order_relaxed);
+                    const asset_state_e state = user->state.load(std::memory_order_acquire);
                     if (guid == 0 || user == slot || !user->type->deps || !user->type->dep_changed ||
-                        user->state.load(std::memory_order_acquire) != asset_state_e::READY)
+                        (state != asset_state_e::READY && state != asset_state_e::UPLOADING))
                     {
                         continue;
                     }
@@ -785,9 +886,22 @@ namespace tau::assets
         }
     }
 
+    void await_upload(u64_t value)
+    {
+        if (t_scope && t_scope->loading != 0)
+        {
+            t_scope->upload = std::max(t_scope->upload, value);
+            return;
+        }
+        renderer::transfer::wait(value);
+    }
+
     void update()
     {
         ZoneScoped;
+
+        // before the swaps below: this frame lists them as ready
+        promote_completed();
 
         std::vector<asset_guid_t> finished;
         std::vector<std::pair<asset_guid_t, asset_guid_t>> events;
@@ -862,12 +976,28 @@ namespace tau::assets
 
     bool wait_all(u32_t timeout_ms)
     {
-        const bool idle = jobs::wait_idle(timeout_ms) && in_flight() == 0;
-        update();
-        return idle;
+        using clock = std::chrono::steady_clock;
+        const clock::time_point end = clock::now() + std::chrono::milliseconds(timeout_ms);
+        for (;;)
+        {
+            const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(end - clock::now()).count();
+            const bool idle = jobs::wait_idle(static_cast<u32_t>(std::max<i64>(left, 0)));
+            u64_t newest = 0;
+            {
+                std::scoped_lock lock(g_mutex);
+                newest = newest_upload_locked();
+            }
+            // timeline values complete in order: the older copies with it
+            renderer::transfer::wait(newest);
+            // publishes; its reloads and retries may start loads
+            update();
+            if (in_flight() == 0) { return true; }
+            if (!idle || clock::now() >= end) { return false; }
+        }
     }
 
-    u32_t in_flight() { return g_in_flight.load(std::memory_order_acquire); }
+    u32_t in_flight()
+    { return g_in_flight.load(std::memory_order_acquire) + g_uploading.load(std::memory_order_acquire); }
 
     asset_state_e state(asset_handle_t handle)
     {
@@ -1029,7 +1159,8 @@ namespace tau::assets
                 const slot_t* slot = slot_at(work.back());
                 work.pop_back();
 
-                if (!slot->type->deps || slot->state.load(std::memory_order_acquire) != asset_state_e::READY)
+                const asset_state_e state = slot->state.load(std::memory_order_acquire);
+                if (!slot->type->deps || (state != asset_state_e::READY && state != asset_state_e::UPLOADING))
                 {
                     continue;
                 }
@@ -1092,6 +1223,17 @@ namespace tau::assets
 
     void shutdown()
     {
+        // the device is idle: pending copies completed, they publish so that unload follows publish
+        {
+            u64_t newest = 0;
+            {
+                std::scoped_lock lock(g_mutex);
+                newest = newest_upload_locked();
+            }
+            renderer::transfer::wait(newest);
+            promote_completed();
+        }
+
         std::vector<freed_t> freed;
         {
             std::scoped_lock lock(g_mutex);
@@ -1115,6 +1257,8 @@ namespace tau::assets
         g_retry.clear();
         g_retry_due.clear();
         g_deferred.clear();
+        g_upload_pending.clear();
+        g_uploading = 0;
         g_finished.clear();
         g_reloaded.clear();
         g_reloaded_frame.clear();

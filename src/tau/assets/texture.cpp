@@ -209,8 +209,9 @@ namespace tau
                                                .levelCount = k_tex->numLevels,
                                                .baseArrayLayer = 0,
                                                .layerCount = layers};
-        renderer::transfer::upload_image(staging, tex.image, range, copy_regions.data(),
-                                         static_cast<u32_t>(copy_regions.size()));
+        // READY once copied: nothing samples it before its acquire
+        assets::await_upload(renderer::transfer::upload_image(staging, tex.image, range, copy_regions.data(),
+                                                              static_cast<u32_t>(copy_regions.size())));
 
         for (u32_t face = 0; face < layers; face++)
         {

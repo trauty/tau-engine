@@ -5,8 +5,9 @@
 
 #include <vector>
 
-// uploads on the transfer queue, on their own timeline: an upload has completed when upload_* returns
-// the graphics queue acquires what was uploaded at its next submit (submit::graphics)
+// uploads on the transfer queue, on their own timeline: upload_* return the value their copy signals
+// the graphics queue acquires a completed upload at its next submit (submit::graphics): nothing may use the
+// destination before completed() reaches the value (asset loaders: assets::await_upload)
 namespace tau::renderer::transfer
 {
     void init();
@@ -30,18 +31,22 @@ namespace tau::renderer::transfer
     TAU_ENGINE_API void discard(const staging_t& staging);
 
     // any thread: the staged bytes into a whole buffer, for shader and acceleration structure build reads; returns
-    // once the copy completed
-    TAU_ENGINE_API void upload_buffer(const staging_t& staging, VkBuffer buffer, VkDeviceSize size);
+    // the copy's timeline value without waiting
+    [[nodiscard]] TAU_ENGINE_API u64_t upload_buffer(const staging_t& staging, VkBuffer buffer, VkDeviceSize size);
 
-    // any thread: the staged texels into regions of an image, left in SHADER_READ_ONLY_OPTIMAL; returns once the
-    // copy completed
-    TAU_ENGINE_API void upload_image(const staging_t& staging, VkImage image, const VkImageSubresourceRange& range,
-                                     const VkBufferImageCopy* regions, u32_t count);
+    // any thread: the staged texels into regions of an image, left in SHADER_READ_ONLY_OPTIMAL; returns the copy's
+    // timeline value without waiting
+    [[nodiscard]] TAU_ENGINE_API u64_t upload_image(const staging_t& staging, VkImage image,
+                                                    const VkImageSubresourceRange& range,
+                                                    const VkBufferImageCopy* regions, u32_t count);
+
+    // any thread: until the copy with this value completed
+    TAU_ENGINE_API void wait(u64_t value);
 
     // main thread, at a graphics submit: the ownership acquires of completed uploads; returns the value the submit
     // waits for (0: none)
     u64_t take_acquires(std::vector<VkImageMemoryBarrier>& images, std::vector<VkBufferMemoryBarrier>& buffers);
 
     VkSemaphore timeline();
-    u64_t completed();
+    TAU_ENGINE_API u64_t completed();
 } // namespace tau::renderer::transfer

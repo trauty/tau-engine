@@ -20,10 +20,13 @@ namespace tau::renderer::transfer
         // held from begin() to finish(): the pool and its command buffers are externally synchronised
         std::mutex g_mutex;
         VkCommandPool g_pool = VK_NULL_HANDLE;
+        // freed once the timeline passes the value, with a staging buffer larger than the ring
         struct in_flight_t
         {
             VkCommandBuffer cmd;
             u64_t value;
+            VkBuffer own_staging = VK_NULL_HANDLE;
+            VmaAllocation own_allocation = VK_NULL_HANDLE;
         };
         std::vector<in_flight_t> g_in_flight;
         VkSemaphore g_timeline = VK_NULL_HANDLE;
@@ -118,22 +121,6 @@ namespace tau::renderer::transfer
             vkWaitSemaphores(ctx.device, &wait, 1'000'000);
         }
 
-        void wait_done(u64_t value)
-        {
-            const VkSemaphoreWaitInfo wait = {
-                .sType = VK_STRUCTURE_TYPE_SEMAPHORE_WAIT_INFO,
-                .semaphoreCount = 1,
-                .pSemaphores = &g_timeline,
-                .pValues = &value,
-            };
-            const VkResult res = vkWaitSemaphores(ctx.device, &wait, UINT64_MAX);
-            if (res != VK_SUCCESS)
-            {
-                TAU_LOG_FATAL("TRANSFER", "Waiting for upload {} failed: {}", value, static_cast<i32>(res));
-                abort();
-            }
-        }
-
         // uploads are serialised from begin() to finish()
         VkCommandBuffer begin()
         {
@@ -155,6 +142,10 @@ namespace tau::renderer::transfer
                     continue;
                 }
                 vkFreeCommandBuffers(ctx.device, g_pool, 1, &g_in_flight[i].cmd);
+                if (g_in_flight[i].own_staging != VK_NULL_HANDLE)
+                {
+                    vmaDestroyBuffer(ctx.allocator, g_in_flight[i].own_staging, g_in_flight[i].own_allocation);
+                }
                 g_in_flight[i] = g_in_flight.back();
                 g_in_flight.pop_back();
             }
@@ -169,8 +160,8 @@ namespace tau::renderer::transfer
             return cmd;
         }
 
-        // submits, waits for the copy and frees the staging; then the graphics queue may acquire
-        void finish(VkCommandBuffer cmd, const staging_t& staging, const acquire_t& acquire)
+        // submits; the staging goes once the copy completed, the graphics queue acquires it from then on
+        u64_t finish(VkCommandBuffer cmd, const staging_t& staging, const acquire_t& acquire)
         {
             VK_CHECK(vkEndCommandBuffer(cmd));
 
@@ -193,7 +184,9 @@ namespace tau::renderer::transfer
                     .pSignalSemaphores = &g_timeline,
                 };
                 VK_CHECK(vkQueueSubmit(ctx.transfer_queue, 1, &submit_info, VK_NULL_HANDLE));
-                g_in_flight.push_back({cmd, value});
+                const bool own = staging.buffer != g_ring.buffer;
+                g_in_flight.push_back(
+                    {cmd, value, own ? staging.buffer : VK_NULL_HANDLE, own ? staging.own_allocation : VK_NULL_HANDLE});
             }
 
             if (staging.buffer == g_ring.buffer)
@@ -205,16 +198,13 @@ namespace tau::renderer::transfer
                 g_ring.changed.notify_all();
             }
 
-            wait_done(value);
-            if (staging.buffer != g_ring.buffer)
-            {
-                vmaDestroyBuffer(ctx.allocator, staging.buffer, staging.own_allocation);
-            }
-
             acquire_t a = acquire;
             a.value = value;
-            std::scoped_lock lock(g_acquire_mutex);
-            g_acquires.push_back(a);
+            {
+                std::scoped_lock lock(g_acquire_mutex);
+                g_acquires.push_back(a);
+            }
+            return value;
         }
     } // namespace
 
@@ -260,6 +250,11 @@ namespace tau::renderer::transfer
         g_ring.allocation = VK_NULL_HANDLE;
         g_ring.data = nullptr;
         g_ring.regions.clear();
+        // the device is idle
+        for (const in_flight_t& f : g_in_flight)
+        {
+            if (f.own_staging != VK_NULL_HANDLE) { vmaDestroyBuffer(ctx.allocator, f.own_staging, f.own_allocation); }
+        }
         g_in_flight.clear();
         g_acquires.clear();
         vkDestroyCommandPool(ctx.device, g_pool, nullptr);
@@ -272,7 +267,7 @@ namespace tau::renderer::transfer
     {
         ZoneScoped;
 
-        // larger than the ring: its own buffer, retired at submit
+        // larger than the ring: its own buffer, freed once its copy completed
         if (size > RING_SIZE)
         {
             const VkBufferCreateInfo info = {
@@ -342,7 +337,7 @@ namespace tau::renderer::transfer
         g_ring.changed.notify_all();
     }
 
-    void upload_buffer(const staging_t& staging, VkBuffer buffer, VkDeviceSize size)
+    u64_t upload_buffer(const staging_t& staging, VkBuffer buffer, VkDeviceSize size)
     {
         VkCommandBuffer cmd = begin();
         const VkBufferCopy region = {.srcOffset = staging.offset, .dstOffset = 0, .size = size};
@@ -373,11 +368,11 @@ namespace tau::renderer::transfer
             acquire.kind = acquire_e::BUFFER;
             acquire.buffer = barrier;
         }
-        finish(cmd, staging, acquire);
+        return finish(cmd, staging, acquire);
     }
 
-    void upload_image(const staging_t& staging, VkImage image, const VkImageSubresourceRange& range,
-                      const VkBufferImageCopy* regions, u32_t count)
+    u64_t upload_image(const staging_t& staging, VkImage image, const VkImageSubresourceRange& range,
+                       const VkBufferImageCopy* regions, u32_t count)
     {
         VkCommandBuffer cmd = begin();
         VkImageMemoryBarrier barrier = {
@@ -418,14 +413,15 @@ namespace tau::renderer::transfer
             acquire.kind = acquire_e::IMAGE;
             acquire.image = barrier;
         }
-        finish(cmd, staging, acquire);
+        return finish(cmd, staging, acquire);
     }
 
     u64_t take_acquires(std::vector<VkImageMemoryBarrier>& images, std::vector<VkBufferMemoryBarrier>& buffers)
     {
         images.clear();
         buffers.clear();
-        // an upload pushes its acquire after its copy completed: anything a frame could see is at or below `done`
+        // nothing reads an upload before completed() passed it (asset publication, wait()): whatever the recording
+        // saw is at or below `done`
         const u64_t done = completed();
         u64_t wait = 0;
         std::scoped_lock lock(g_acquire_mutex);
@@ -443,6 +439,24 @@ namespace tau::renderer::transfer
         }
         g_acquires.resize(kept);
         return wait;
+    }
+
+    void wait(u64_t value)
+    {
+        if (value == 0) { return; }
+
+        const VkSemaphoreWaitInfo wait = {
+            .sType = VK_STRUCTURE_TYPE_SEMAPHORE_WAIT_INFO,
+            .semaphoreCount = 1,
+            .pSemaphores = &g_timeline,
+            .pValues = &value,
+        };
+        const VkResult res = vkWaitSemaphores(ctx.device, &wait, UINT64_MAX);
+        if (res != VK_SUCCESS)
+        {
+            TAU_LOG_FATAL("TRANSFER", "Waiting for upload {} failed: {}", value, static_cast<i32>(res));
+            abort();
+        }
     }
 
     VkSemaphore timeline() { return g_timeline; }

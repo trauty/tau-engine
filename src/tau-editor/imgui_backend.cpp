@@ -807,7 +807,8 @@ namespace tau::editor::imgui
                                  .layerCount = 1},
             .imageExtent = image_info.extent,
         };
-        renderer::transfer::upload_image(staging, ctx.font_image, view_info.subresourceRange, &copy_region, 1);
+        renderer::transfer::wait(
+            renderer::transfer::upload_image(staging, ctx.font_image, view_info.subresourceRange, &copy_region, 1));
 
         ctx.font_tex = renderer::bindless::add_sampled(ctx.font_view);
         io.Fonts->SetTexID((ImTextureID)(intptr_t)ctx.font_tex.index);

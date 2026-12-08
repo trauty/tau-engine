@@ -26,6 +26,8 @@ namespace tau
         // in flight like LOADING, which state() reports for them: the IO thread reads the file, its bytes wait
         READING,
         READ,
+        // loaded, its upload still copying (await_upload); update() publishes it once the copy completed
+        UPLOADING,
     };
 
     struct asset_handle_t
@@ -69,6 +71,9 @@ namespace tau
     //   static asset_dep_e dep_changed(T& asset, asset_handle_t dep);        one of those reloaded in place, or
     //   finished
     //                                                                        loading after this one saw it unloaded
+    //   static void publish(T& asset);                                       its uploads completed, right before
+    //                                                                        READY (main thread, or the thread of
+    //                                                                        a blocking load); unload follows it
     template <typename T>
     struct asset_loader_t;
 
@@ -103,6 +108,7 @@ namespace tau
         void (*unload)(void* asset) = nullptr;
         void (*deps)(const void* asset, std::vector<asset_handle_t>& out) = nullptr;
         asset_dep_e (*dep_changed)(void* asset, asset_handle_t dep) = nullptr;
+        void (*publish)(void* asset) = nullptr;
         void (*reflect)(entt::meta_ctx& ctx) = nullptr;
     };
 } // namespace tau
@@ -139,6 +145,10 @@ namespace tau::assets
     asset_t<T> load_ref(std::string_view path)
     { return asset_t<T>{load_ref(get_type_id<T>(), path)}; }
 
+    // inside a loader: the asset turns READY only once the transfer timeline reaches `value` (its upload copied,
+    // transfer::upload_*); a blocking load() waits for it, async loads publish in update(); outside a loader it waits
+    TAU_ENGINE_API void await_upload(u64_t value);
+
     // null until loaded or on failure, valid until next collect/reload
     template <typename T>
     T* get(asset_t<T> asset)
@@ -147,16 +157,16 @@ namespace tau::assets
     TAU_ENGINE_API asset_handle_t load(u64_t type_id, std::string_view path);
 
     TAU_ENGINE_API asset_state_e state(asset_handle_t handle);
-    // loads started and not finished yet, sync and async
+    // loads started and not READY or FAILED yet, sync and async, copies pending included
     TAU_ENGINE_API u32_t in_flight();
 
-    // once per frame on the main thread: loaders that saw an unloaded dep hear it finished
+    // once per frame on the main thread: completed uploads publish, loaders that saw an unloaded dep hear it finished
     TAU_ENGINE_API void update();
     // handles that finished loading before the last update()
     TAU_ENGINE_API std::span<const asset_handle_t> ready_this_frame();
     // the reloads among them: what was loaded before and is new now
     TAU_ENGINE_API std::span<const asset_handle_t> reloaded_this_frame();
-    // helps until no load is in flight, then update(); false on timeout
+    // helps and waits for the copies until no load is in flight, with update() after each round; false on timeout
     TAU_ENGINE_API bool wait_all(u32_t timeout_ms);
     TAU_ENGINE_API u64_t type_of(asset_handle_t handle);
     // load path, else guid map path, else empty

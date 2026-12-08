@@ -14,6 +14,7 @@
 #include "tau/world.h"
 
 #include <SDL3/SDL_main.h>
+#include <chrono>
 
 // tau-runtime's sequence for a project with a game library, plus the runner's hooks
 int main(int argc, char* argv[])
@@ -72,10 +73,13 @@ int main(int argc, char* argv[])
 
     const std::string scene_path =
         tau::project::scene_path(options.scene.empty() ? project.startup_scene : options.scene);
+    const auto load_start = std::chrono::steady_clock::now();
     const tau::scene_t* scene = tau::assets::get(tau::assets::load<tau::scene_t>(scene_path));
     if (scene) { tau::serialization::instantiate_scene(world, *scene); }
     // captures and timings start from the complete scene
     if (!tau::assets::wait_all(600000)) { TAU_LOG_ERROR("RUNNER", "Loads still in flight after 10 minutes"); }
+    TAU_LOG_INFO("RUNNER", "Scene loaded in {:.1f} ms",
+                 std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - load_start).count());
     tau::assets::collect();
     tau::renderer::geometry::log_stats();
 

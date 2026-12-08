@@ -73,6 +73,11 @@ namespace tau::assets
             { return loader_t::dep_changed(*static_cast<T*>(asset), dep); };
         }
 
+        if constexpr (requires(T& asset) { loader_t::publish(asset); })
+        {
+            type.publish = [](void* asset) { loader_t::publish(*static_cast<T*>(asset)); };
+        }
+
         type.reflect = [](entt::meta_ctx& ctx)
         {
             reflection::factory<asset_t<T>>(ctx).template conv<asset_handle_t>();

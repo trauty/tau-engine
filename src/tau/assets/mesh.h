@@ -88,8 +88,10 @@ namespace tau
 
         bool deformable() const { return skin != 0 || morph_targets > 0; }
 
-        // its parts' slots in the mesh part table, contiguous
+        // its parts' slots in the mesh part table, contiguous; from publish on
         u32_t first_part_slot = ~0u;
+        // level 0's meshlet spheres from load to publish, which hands them to geometry
+        std::vector<vec4> meshlet_spheres;
     };
 
     // the part table record of a part; vertex streams from the given bases (the mesh's or a deformed copy's), meshlets
@@ -107,6 +109,8 @@ namespace tau
     struct TAU_ENGINE_API asset_loader_t<mesh_t>
     {
         static std::optional<mesh_t> load(const std::string& path, std::span<const u8_t> bytes);
+        // its parts and BLASes, once the buffer's copy completed
+        static void publish(mesh_t& mesh);
         static void unload(mesh_t& mesh);
         static void deps(const mesh_t& mesh, std::vector<asset_handle_t>& out);
     };

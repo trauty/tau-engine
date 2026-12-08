@@ -235,7 +235,7 @@ namespace tau
         renderer::device::name(asset.buffer, VK_OBJECT_TYPE_BUFFER, path.c_str());
         renderer::device::name_allocation(asset.allocation, "mesh buffers");
 
-        renderer::transfer::upload_buffer(staging, asset.buffer, total_size);
+        assets::await_upload(renderer::transfer::upload_buffer(staging, asset.buffer, total_size));
 
         const VkDeviceAddress base = renderer::get_buffer_address(asset.buffer);
         asset.positions = base + runs[0].at;
@@ -250,13 +250,8 @@ namespace tau
         asset.morphs = asset.morph_targets > 0 ? base + morphs_at : 0;
         asset.buffer_size = total_size;
 
-        std::vector<gpu::MeshPart> records(asset.parts.size());
-        for (std::size_t i = 0; i < asset.parts.size(); i++)
-        {
-            records[i] = part_record(asset, asset.parts[i], {asset.positions, asset.normals, asset.tangents});
-        }
         // level 0's meshlet spheres, kept on the CPU (the transparent pass sorts by them)
-        std::vector<vec4> spheres;
+        std::vector<vec4>& spheres = asset.meshlet_spheres;
         for (const mesh_part_t& part : asset.parts)
         {
             if (part.lod_count == 0) { continue; }
@@ -269,9 +264,20 @@ namespace tau
                 spheres.push_back({meshlet.center.x, meshlet.center.y, meshlet.center.z, meshlet.radius});
             }
         }
-        asset.first_part_slot = renderer::geometry::add_parts(records, false, spheres);
         renderer::geometry::track_mesh(static_cast<i64>(total_size), 1);
         return asset;
+    }
+
+    void asset_loader_t<mesh_t>::publish(mesh_t& mesh)
+    {
+        // after the copy: the frame that builds the BLASes acquires the buffer
+        std::vector<gpu::MeshPart> records(mesh.parts.size());
+        for (std::size_t i = 0; i < mesh.parts.size(); i++)
+        {
+            records[i] = part_record(mesh, mesh.parts[i], {mesh.positions, mesh.normals, mesh.tangents});
+        }
+        mesh.first_part_slot = renderer::geometry::add_parts(records, false, mesh.meshlet_spheres);
+        mesh.meshlet_spheres = {};
     }
 
     gpu::MeshPart part_record(const mesh_t& mesh, const mesh_part_t& part, const mesh_streams_t& streams)
