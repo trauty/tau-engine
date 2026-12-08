@@ -137,7 +137,7 @@ namespace tau::editor::project_open
             ctx.project_file = project_file.string();
             // shaders and game code are edited outside the editor, watching is how it hears about them
             // stopping the old watch waits for its cook, which reads the cook project
-            asset_watch::start(project.assets_dir, asset_cook::engine_assets_dir());
+            asset_watch::start(project.assets_dir, project_manager::engine_layout().assets);
             // saving from the inspector reimports through the cooker, which needs to know the project
             asset_cook::set_project(ctx.project_file);
 

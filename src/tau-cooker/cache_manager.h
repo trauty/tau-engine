@@ -65,7 +65,7 @@ namespace tau::cooker
 
     struct asset_cache_t
     {
-        nlohmann::json data;
+        nlohmann::json data = nlohmann::json::object();
         std::string path;
 
         asset_cache_t(const std::string& path) : path(path) {}

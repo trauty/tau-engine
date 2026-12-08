@@ -15,19 +15,11 @@ on_load(function(target)
 
         import("tau_project")
 
-        local version_file
-        for _, cand in ipairs({
-            path.join(engine_dir, "share", "tau", "VERSION"),
-            path.join(engine_dir, "VERSION")
-        }) do
-            if cand and os.isfile(cand) then
-                version_file = cand; break
-            end
-        end
+        local version_file = path.join(engine_dir, "VERSION")
 
         -- the same rule the editor applies on open: a project builds only with the engine version it is made for
         local proj = tau_project.load(os.projectdir())
-        if proj and proj.engine_version and version_file then
+        if proj and proj.engine_version and os.isfile(version_file) then
             local engine_version = io.readfile(version_file):trim()
             local engine_mm = engine_version:match("^(%d+%.%d+)") or engine_version
             if engine_mm ~= proj.engine_version then
@@ -73,7 +65,7 @@ on_load(function(target)
     end
 
     if target:is_plat("linux") and target:kind() == "binary" then
-        target:add("rpathdirs", "@loader_path", "@loader_path/../lib")
+        target:add("rpathdirs", "@loader_path")
     end
 end)
 

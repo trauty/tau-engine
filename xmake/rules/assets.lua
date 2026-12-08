@@ -12,6 +12,7 @@ on_buildcmd(function(target, batchcmds, opt)
     batchcmds:vrunv(cooker, { "-i", engine_assets, "-I", engine_include, "-o", engine_out, "-n", "engine" })
 
     local depfiles = os.files(path.join(engine_assets, "**"))
+    table.join2(depfiles, os.files(path.join(engine_include, "tau", "rhi", "*.h")))
     table.insert(depfiles, cooker)
     table.sort(depfiles)
 

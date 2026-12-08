@@ -1,5 +1,6 @@
 #pragma once
 
+#include <filesystem>
 #include <string>
 
 namespace tau { struct editor_context_t; }
@@ -28,7 +29,18 @@ namespace tau::editor::project_manager
 
     void report_status(const std::string& message);
 
-    std::string engine_dir();
+    // the engine folder this editor runs from, a checkout or an unpacked release: the one holding xmake/tau.lua, which
+    // every game build includes; empty paths outside one
+    struct engine_layout_t
+    {
+        std::filesystem::path root;
+        // engine asset sources, every cook's -I
+        std::filesystem::path assets;
+        // the root shaders include tau/rhi/shader_shared.h from
+        std::filesystem::path shader_include;
+        std::filesystem::path templates;
+    };
+    const engine_layout_t& engine_layout();
 
     // a .tauproject file, or a folder holding exactly one
     bool resolve_project_arg(const std::string& arg, std::string& out);

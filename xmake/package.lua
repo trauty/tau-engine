@@ -1,9 +1,8 @@
-task("tau-package")
-set_category("plugin")
-
-on_run(function()
+-- `tau package` in a game project: the standalone game (binary + cooked assets) into dist/<project>/
+-- a script for `xmake lua`, not a task: xmake reads a project's tasks before it knows its tau_engine_dir
+function main()
     import("core.project.config")
-    import("tau_project")
+    local tau_project = import("tau_project", {rootdir = path.join(os.scriptdir(), "modules")})
 
     config.load()
 
@@ -12,16 +11,16 @@ on_run(function()
     local mode = config.get("mode") or "release"
 
     if not config.get("standalone") then
-        raise("tau-package needs a standalone build.\n" ..
-            "run:  xmake f --standalone=y -m " .. mode .. "   &&   xmake")
+        raise("tau package needs a standalone build.\n" ..
+            "run:  tau build -m " .. mode .. " --standalone=y")
     end
 
     local proj = tau_project.load(os.projectdir())
+    -- tau.game names the binary after the project
     local name = (proj and proj.project_name) or "tau-game"
-    local game_name = config.get("game_name") or name
 
     local builddir = path.join(os.projectdir(), "build", plat, arch, mode)
-    local exe = path.join(builddir, game_name)
+    local exe = path.join(builddir, name)
     if plat == "windows" then exe = exe .. ".exe" end
     local assets = path.join(builddir, "assets")
 
@@ -42,10 +41,4 @@ on_run(function()
     cprint("  binary: %s", path.join(outdir, path.filename(exe)))
     cprint("  assets: %s/", path.join(outdir, "assets"))
     cprint("  ${dim}ship the whole %s/ folder${clear}", path.relative(outdir, os.projectdir()))
-end)
-
-set_menu {
-    usage       = "xmake tau-package",
-    description = "Bundle the standalone game (binary + cooked assets) into dist/<project>/.",
-    options     = {},
-}
+end

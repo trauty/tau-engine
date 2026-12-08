@@ -62,6 +62,6 @@ namespace tau::editor::asset_editors
     const asset_editor_t* of_path(std::string_view path);
     std::span<const asset_editor_t> all();
 
-    // texture, mesh, shader, scene; material and prefab register from their own modules
+    // texture, mesh, model, skeleton, clip, shader, scene; material, prefab and data register from their own modules
     void register_builtin(editor_context_t& ctx);
 } // namespace tau::editor::asset_editors

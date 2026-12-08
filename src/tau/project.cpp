@@ -49,7 +49,6 @@ namespace tau
 
         project_t p;
         p.project_name = data.value("project_name", "tau-game");
-        p.game_lib_name = data.value("game_lib_name", "tau-game-logic");
         p.startup_scene = data.value("startup_scene", "");
         if (const auto it = data.find("import_defaults"); it != data.end() && it->is_object())
         {
@@ -86,7 +85,7 @@ namespace tau
         p.assets_dir = p.project_dir / assets_dir;
         p.cooked_assets_dir = p.project_dir / cooked_assets_dir;
 
-        std::string lib_file = std::string(LIB_PREFIX) + p.game_lib_name + LIB_EXT;
+        std::string lib_file = std::string(LIB_PREFIX) + p.project_name + LIB_EXT;
         p.lib_path = p.bin_dir / lib_file;
         p.trigger_path = p.lib_path.string() + ".trigger";
 
@@ -122,6 +121,8 @@ namespace tau
                                [&](nlohmann::ordered_json& data)
                                {
                                    data["tauproject_version"] = std::to_string(TAU_PROJECT_VERSION);
+                                   // the library is named after project_name now
+                                   data.erase("game_lib_name");
                                    data["engine"] = nlohmann::ordered_json{
                                        {"version", major_minor(version)}
                                    };

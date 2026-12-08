@@ -72,6 +72,16 @@ namespace tau::cooker
                 status != shader::cook_status_e::FAILED, status == shader::cook_status_e::COOKED, std::move(deps), {}};
         }
 
+        // where a missing source would be: as a dep it hashes 0 until the file appears, which recooks the dependent
+        fs::path expected_source(const cook_env_t& env, const std::string& vfs_path)
+        {
+            const std::optional<vfs::asset_path_parts_t> parts = vfs::split_asset_path(vfs_path);
+            if (!parts) { return {}; }
+
+            const std::vector<std::string>& dirs = parts->ns == env.name_space ? env.input_dirs : env.include_dirs;
+            return dirs.empty() ? fs::path{} : fs::path(dirs.front()) / std::string(parts->rel);
+        }
+
         model::context_t model_context(const cook_env_t& env, const std::string& in)
         {
             return {&env.import_defaults, vfs_of(env, in), [&env](const fs::path& file) { return vfs_of(env, file); }};
@@ -84,10 +94,19 @@ namespace tau::cooker
             const auto prefab = [&env](const std::string& vfs_path,
                                        std::vector<fs::path>& prefab_deps) -> nlohmann::json
             {
+                const auto missing = [&](const std::string& source)
+                {
+                    if (fs::path expected = expected_source(env, source); !expected.empty())
+                    {
+                        prefab_deps.push_back(std::move(expected));
+                    }
+                    return nlohmann::json(nlohmann::json::value_t::discarded);
+                };
+
                 if (const std::optional<assets::sub_asset_path_t> sub = assets::split_sub_asset(vfs_path))
                 {
                     const fs::path model = resolve_source(env, std::string(sub->model));
-                    if (model.empty()) { return nlohmann::json::value_t::discarded; }
+                    if (model.empty()) { return missing(std::string(sub->model)); }
 
                     prefab_deps.push_back(model);
                     prefab_deps.emplace_back(asset_sources::meta_path(model.generic_string()));
@@ -97,7 +116,7 @@ namespace tau::cooker
                 }
 
                 const fs::path source = resolve_source(env, vfs_path);
-                if (source.empty()) { return nlohmann::json::value_t::discarded; }
+                if (source.empty()) { return missing(vfs_path); }
 
                 prefab_deps.push_back(source);
                 std::ifstream file(source);
@@ -132,7 +151,7 @@ namespace tau::cooker
         cook_result_t model_asset(const cook_env_t& env, const std::string& in, const std::string& out)
         {
             cook_result_t result{false, true, {fs::path(in)}, {}};
-            result.ok = model::cook(in, out, model_context(env, in), result.outputs);
+            result.ok = model::cook(in, out, model_context(env, in), result.outputs, result.deps);
             return result;
         }
 

@@ -64,28 +64,6 @@ namespace tau::editor::project_manager
             os::write_file_atomic(file, j.dump(4));
         }
 
-        std::string template_dir()
-        {
-            const char* base = SDL_GetBasePath();
-            if (!base) { return ""; }
-
-            std::string bp = base;
-            while (bp.size() > 1 && (bp.back() == '/' || bp.back() == '\\')) { bp.pop_back(); }
-            const fs::path start(bp);
-
-            const fs::path sdk_tpl = start.parent_path() / "share" / "tau" / "template";
-            if (fs::is_directory(sdk_tpl)) { return sdk_tpl.string(); }
-
-            for (fs::path p = start;; p = p.parent_path())
-            {
-                const fs::path cand = p / "template";
-                if (fs::exists(cand / "${NAME}.tauproject")) { return cand.string(); }
-                if (!p.has_parent_path() || p.parent_path() == p) { break; }
-            }
-
-            return "";
-        }
-
         bool valid_name(const std::string& name)
         {
             if (name.empty()) { return false; }
@@ -95,14 +73,14 @@ namespace tau::editor::project_manager
 
         std::string instantiate_template(const std::string& name, const fs::path& out_dir, std::string& err)
         {
-            const std::string tpl = template_dir();
-            if (tpl.empty())
+            const fs::path& tpl = engine_layout().templates;
+            std::error_code ec;
+            if (tpl.empty() || !fs::exists(tpl / "${NAME}.tauproject", ec))
             {
-                err = "Project template not found (run the editor from a tau-engine build tree or SDK install)";
+                err = "Project template not found (the editor runs outside its engine folder)";
                 return "";
             }
 
-            std::error_code ec;
             if (fs::exists(out_dir) && !fs::is_empty(out_dir, ec))
             {
                 err = "Target directory exists and is not empty: " + out_dir.string();
@@ -402,24 +380,28 @@ namespace tau::editor::project_manager
 
     void report_status(const std::string& message) { g_status = message; }
 
-    std::string engine_dir()
+    const engine_layout_t& engine_layout()
     {
-        const char* base = SDL_GetBasePath();
-        if (!base) { return ""; }
-
-        std::string bp = base;
-        while (bp.size() > 1 && (bp.back() == '/' || bp.back() == '\\')) { bp.pop_back(); }
-        const fs::path start(bp);
-
-        if (fs::is_directory(start.parent_path() / "share" / "tau" / "rules")) { return start.parent_path().string(); }
-
-        for (fs::path p = start;; p = p.parent_path())
+        static const engine_layout_t layout = []
         {
-            if (fs::exists(p / "xmake.lua") && fs::is_directory(p / "template")) { return p.string(); }
-            if (!p.has_parent_path() || p.parent_path() == p) { break; }
-        }
+            const char* base = SDL_GetBasePath();
+            if (!base) { return engine_layout_t{}; }
 
-        return "";
+            std::string bp = base;
+            while (bp.size() > 1 && (bp.back() == '/' || bp.back() == '\\')) { bp.pop_back(); }
+
+            for (fs::path p(bp);; p = p.parent_path())
+            {
+                std::error_code ec;
+                if (fs::is_regular_file(p / "xmake" / "tau.lua", ec))
+                {
+                    return engine_layout_t{p, p / "assets", p / "src", p / "template"};
+                }
+                if (!p.has_parent_path() || p.parent_path() == p) { break; }
+            }
+            return engine_layout_t{};
+        }();
+        return layout;
     }
 
     namespace
@@ -538,7 +520,7 @@ namespace tau::editor::project_manager
     {
         namespace fs = std::filesystem;
 
-        std::string root = engine_dir();
+        std::string root = engine_layout().root.string();
         if (root.empty())
         {
             const char* base = SDL_GetBasePath();

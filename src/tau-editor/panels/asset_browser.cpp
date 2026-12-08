@@ -2,7 +2,6 @@
 
 #include "imgui.h"
 #include "imgui_internal.h"
-#include "tau-editor/asset_cook.h"
 #include "tau-editor/asset_editors.h"
 #include "tau-editor/asset_files.h"
 #include "tau-editor/data_edit.h"
@@ -12,6 +11,7 @@
 #include "tau-editor/panels/hierarchy.h"
 #include "tau-editor/prefab_edit.h"
 #include "tau-editor/prefab_stage.h"
+#include "tau-editor/project_manager.h"
 #include "tau/asset.h"
 #include "tau/assets/model.h"
 #include "tau/assets/texture.h"
@@ -126,7 +126,7 @@ namespace tau::editor::panels
         constexpr f64 RELIST_SECONDS = 1.0;
 
         fs::path root_dir(const editor_context_t& ctx, root_e root)
-        { return root == root_e::GAME ? fs::path(ctx.project_assets_dir) : asset_cook::engine_assets_dir(); }
+        { return root == root_e::GAME ? fs::path(ctx.project_assets_dir) : project_manager::engine_layout().assets; }
 
         std::string vfs_of(root_e root, const std::string& rel)
         { return vfs::asset_path(root == root_e::GAME ? vfs::GAME_NS : vfs::ENGINE_NS, rel); }
@@ -271,9 +271,9 @@ namespace tau::editor::panels
             g.game_tree.name = "Assets";
             build_tree(root_dir(ctx, root_e::GAME), g.game_tree);
             g.engine_tree.name = "Engine";
-            if (!asset_cook::engine_assets_dir().empty())
+            if (!project_manager::engine_layout().assets.empty())
             {
-                build_tree(asset_cook::engine_assets_dir(), g.engine_tree);
+                build_tree(project_manager::engine_layout().assets, g.engine_tree);
             }
 
             g.listed_at = ImGui::GetTime();

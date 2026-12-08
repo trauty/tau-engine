@@ -5,7 +5,6 @@
     "engine": {
         "version": "${ENGINE_VERSION}"
     },
-    "game_lib_name": "${NAME}",
     "startup_scene": "scenes/main.scene",
     "paths": {
         "bin_dir": "bin",

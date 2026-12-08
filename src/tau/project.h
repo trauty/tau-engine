@@ -14,8 +14,8 @@ namespace tau
 
     struct project_t
     {
+        // also the game library's and the standalone binary's name (tau.game sets it)
         std::string project_name;
-        std::string game_lib_name;
 
         int project_version = 0;
 

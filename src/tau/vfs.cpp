@@ -49,17 +49,12 @@ namespace tau::vfs
             while (bp.size() > 1 && (bp.back() == '/' || bp.back() == '\\')) { bp.pop_back(); }
             const fs::path exe_dir = bp;
 
+            // the engine's build dir or a standalone game's: the cooked tree is beside the binary
             if (fs::exists(exe_dir / "assets" / "engine"))
             {
                 cooked_root_dir = (exe_dir / "assets").generic_string();
                 mount(asset_prefix(ENGINE_NS), (exe_dir / "assets" / "engine").generic_string() + "/");
                 mount(asset_prefix(GAME_NS), (exe_dir / "assets" / "game").generic_string() + "/");
-            }
-            else
-            {
-                const fs::path engine_assets = exe_dir.parent_path() / "share" / "tau" / "engine-assets";
-                cooked_root_dir = engine_assets.generic_string();
-                mount(asset_prefix(ENGINE_NS), (engine_assets / "engine").generic_string() + "/");
             }
         }
     }

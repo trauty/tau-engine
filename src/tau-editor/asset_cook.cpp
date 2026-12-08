@@ -36,20 +36,6 @@ namespace tau::editor::asset_cook
 #endif
         }
 
-        // shaders include tau/rhi/shader_shared.h, so the cooker needs the engine header root
-        fs::path shader_include_dir()
-        {
-            const std::string dir = project_manager::engine_dir();
-            if (dir.empty()) { return {}; }
-
-            const fs::path root(dir);
-
-            std::error_code ec;
-            if (fs::is_directory(root / "share" / "tau" / "rules", ec)) { return root / "include"; }
-
-            return root / "src";
-        }
-
         // keep the first error, the cooker's own summary line says nothing
         std::string first_error_line(const std::string& output)
         {
@@ -174,24 +160,8 @@ namespace tau::editor::asset_cook
         }
     } // namespace
 
-    bool run_cooker(const cook_target_t& target, std::span<const fs::path> source_files, std::string& out_err,
-                    cook_report_t* out_report, tau::os::process_cancel_t* cancel = nullptr);
-
-    fs::path engine_assets_dir()
-    {
-        const std::string dir = project_manager::engine_dir();
-        if (dir.empty()) { return {}; }
-
-        const fs::path root(dir);
-
-        std::error_code ec;
-        if (fs::is_directory(root / "share" / "tau" / "rules", ec))
-        {
-            return root / "share" / "tau" / "engine-assets-src";
-        }
-
-        return root / "assets";
-    }
+    static bool run_cooker(const cook_target_t& target, std::span<const fs::path> source_files, std::string& out_err,
+                           cook_report_t* out_report, tau::os::process_cancel_t* cancel = nullptr);
 
     void set_project(const std::string& project_file) { g_project_file = project_file; }
 
@@ -233,7 +203,8 @@ namespace tau::editor::asset_cook
         if (source_files.empty()) { return true; }
 
         // the tree vfs::init mounted engine:// on, the one this editor draws from
-        const cook_target_t target = {engine_assets_dir(), fs::path(tau::vfs::cooked_root()) / "engine", "engine", {}};
+        const cook_target_t target = {
+            project_manager::engine_layout().assets, fs::path(tau::vfs::cooked_root()) / "engine", "engine", {}};
         return run_cooker(target, source_files, out_err, out_report, cancel);
     }
 
@@ -247,8 +218,8 @@ namespace tau::editor::asset_cook
     }
 
     // no --file arguments means the whole tree
-    bool run_cooker(const cook_target_t& target, std::span<const fs::path> source_files, std::string& out_err,
-                    cook_report_t* out_report, tau::os::process_cancel_t* cancel)
+    static bool run_cooker(const cook_target_t& target, std::span<const fs::path> source_files, std::string& out_err,
+                           cook_report_t* out_report, tau::os::process_cancel_t* cancel)
     {
         std::error_code ec;
         if (target.input.empty() || !fs::is_directory(target.input, ec))
@@ -269,18 +240,17 @@ namespace tau::editor::asset_cook
         args.emplace_back("-i");
         args.emplace_back(target.input.generic_string());
 
-        const fs::path engine_assets = engine_assets_dir();
-        if (!engine_assets.empty() && fs::is_directory(engine_assets, ec) && engine_assets != target.input)
+        const project_manager::engine_layout_t& engine = project_manager::engine_layout();
+        if (!engine.assets.empty() && fs::is_directory(engine.assets, ec) && engine.assets != target.input)
         {
             args.emplace_back("-I");
-            args.emplace_back(engine_assets.generic_string());
+            args.emplace_back(engine.assets.generic_string());
         }
-
-        const fs::path shader_include = shader_include_dir();
-        if (!shader_include.empty() && fs::is_directory(shader_include, ec))
+        // shaders include tau/rhi/shader_shared.h, so the cooker needs the engine header root
+        if (!engine.shader_include.empty() && fs::is_directory(engine.shader_include, ec))
         {
             args.emplace_back("-I");
-            args.emplace_back(shader_include.generic_string());
+            args.emplace_back(engine.shader_include.generic_string());
         }
 
         args.emplace_back("-o");

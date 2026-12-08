@@ -771,12 +771,14 @@ namespace tau::cooker::model
     }
 
     bool cook(const std::string& source, const std::string& manifest_path, const context_t& ctx,
-              std::vector<fs::path>& outputs)
+              std::vector<fs::path>& outputs, std::vector<fs::path>& deps)
     {
         TAU_LOG_INFO("MODEL_COOKER", "Cooking model: {} -> {}", source, manifest_path);
 
         model_desc_t desc;
-        if (!gltf::read(source, read_e::FULL, desc)) { return false; }
+        const bool read = gltf::read(source, read_e::FULL, desc);
+        deps.insert(deps.end(), desc.buffers.begin(), desc.buffers.end());
+        if (!read) { return false; }
 
         const nlohmann::json meta = asset_sources::read_meta(source);
         const plan_t plan = plan_of(desc, settings_of(source, ctx, meta), source);

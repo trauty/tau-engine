@@ -1,8 +1,9 @@
 #!/bin/sh
 # works with the engine it belongs to, run it from a game project:
-#   tau configure [-m mode]   record this engine in the project
-#   tau build [-m mode]       configure, then build
+#   tau configure [options]   record this engine in the project; options go to `xmake f`, -m defaults to the editor's
+#   tau build [options]       configure, then build
 #   tau open [project]        open the project in this engine's editor
+#   tau package               a standalone build into dist/<project>/, ready to ship
 #   tau <anything else>       passed to xmake
 
 set -eu
@@ -15,7 +16,6 @@ while [ -h "$self" ]; do
         *)  self=$(dirname "$self")/$link ;;
     esac
 done
-# bin/ in a packaged engine, scripts/ in a checkout
 engine_dir=$(cd "$(dirname "$self")/.." && pwd)
 
 if ! command -v xmake >/dev/null 2>&1; then
@@ -23,46 +23,41 @@ if ! command -v xmake >/dev/null 2>&1; then
     exit 1
 fi
 
-# a packaged engine's editor, else the most recently built one in a checkout
+# the most recently built editor
 find_editor() {
-    if [ -x "$engine_dir/bin/tau-editor" ]; then
-        echo "$engine_dir/bin/tau-editor"
-        return
-    fi
     ls -t "$engine_dir"/build/*/*/*/tau-editor 2>/dev/null | head -n 1
 }
 
 # a project must be built in its editor's mode
 default_mode() {
     editor=$(find_editor)
-    case $editor in
-        "$engine_dir"/build/*) basename "$(dirname "$editor")" ;;
-        *) echo release ;;
-    esac
-}
-
-mode=""
-parse_mode() {
-    if [ "${1:-}" = "-m" ] && [ -n "${2:-}" ]; then
-        mode=$2
+    if [ -n "$editor" ]; then
+        basename "$(dirname "$editor")"
+    else
+        echo release
     fi
-    [ -n "$mode" ] || mode=$(default_mode)
 }
 
 configure() {
-    xmake f -P . -y -m "$mode" --tau_engine_dir="$engine_dir"
+    for arg in "$@"; do
+        case $arg in
+            -m|-m?*|--mode|--mode=*)
+                xmake f -P . -y --tau_engine_dir="$engine_dir" "$@"
+                return
+                ;;
+        esac
+    done
+    xmake f -P . -y -m "$(default_mode)" --tau_engine_dir="$engine_dir" "$@"
 }
 
 case "${1:-}" in
     configure)
         shift
-        parse_mode "$@"
-        configure
+        configure "$@"
         ;;
     build)
         shift
-        parse_mode "$@"
-        configure
+        configure "$@"
         exec xmake build -P .
         ;;
     open)
@@ -73,6 +68,9 @@ case "${1:-}" in
             exit 1
         fi
         exec "$editor" "${1:-.}"
+        ;;
+    package)
+        exec xmake lua -P . "$engine_dir/xmake/package.lua"
         ;;
     *)
         exec xmake "$@"

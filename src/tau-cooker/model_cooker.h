@@ -35,8 +35,9 @@ namespace tau::cooker::model
     nlohmann::json prepare_meta(const std::string& source, const context_t& ctx);
 
     // every sub-asset into <dir of manifest>/<source file name>/, then the manifest
+    // `deps` gains the files read besides the source (external buffers)
     bool cook(const std::string& source, const std::string& manifest_path, const context_t& ctx,
-              std::vector<std::filesystem::path>& outputs);
+              std::vector<std::filesystem::path>& outputs, std::vector<std::filesystem::path>& deps);
 
     // the read-only prefab sub-asset `name`, null when the model has none of that name
     nlohmann::json prefab_data(const std::string& source, const std::string& name, const context_t& ctx);

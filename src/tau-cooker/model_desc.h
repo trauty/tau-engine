@@ -155,6 +155,8 @@ namespace tau::cooker::model
         std::vector<image_desc_t> images;
         std::vector<skin_desc_t> skins;
         std::vector<clip_desc_t> clips;
+        // external buffer files the geometry is read from: cook deps
+        std::vector<std::string> buffers;
     };
 
     enum class read_e : u8_t

@@ -2,7 +2,7 @@ set_project("tau-engine")
 set_version("0.1.0")
 
 includes("xmake/rules/*.lua")
-includes("xmake/tasks/*.lua")
+includes("xmake/release.lua")
 add_moduledirs("xmake/modules")
 
 set_languages("cxx20")
@@ -34,7 +34,7 @@ target("tau-interface")
     add_sysincludedirs("include", {public = true})
     add_includedirs("src", {public = true})
 
-    add_defines("CGLM_FORCE_LEFT_HANDED", "VK_NO_PROTOTYPES", "CGLM_FORCE_DEPTH_ZERO_TO_ONE", {public = true})
+    add_defines("VK_NO_PROTOTYPES", {public = true})
 target_end()
 
 for _, variant in ipairs({"shared", "static"}) do
@@ -45,9 +45,10 @@ target(is_static and "tau-engine-static" or "tau-engine")
 
     if is_static then
         set_default(false)
-        set_optimize("fastest")
-        set_strip("all")
-        set_policy("build.optimization.lto", true)
+        -- built with lto, its archive holds bitcode: a standalone game links with lto too (game.lua)
+        if is_mode("release") then
+            set_policy("build.optimization.lto", true)
+        end
         add_defines("TAU_STATIC_LINK", {public = true})
     else
         if is_plat("linux") then
@@ -62,7 +63,7 @@ target(is_static and "tau-engine-static" or "tau-engine")
         add_rules("tau.reexports")
     end
     add_options("profiling", {public = true})
-    add_defines("TAU_ENGINE_EXPORT", "CGLM_FORCE_LEFT_HANDED")
+    add_defines("TAU_ENGINE_EXPORT")
     add_deps("tau-interface")
 
     add_sysincludedirs("lib/JoltPhysics")
@@ -110,46 +111,6 @@ target(is_static and "tau-engine-static" or "tau-engine")
     add_sysincludedirs("include", {public = true})
     add_sysincludedirs("include/imgui", {public = true})
     add_includedirs("src", {public = true})
-
-    if not is_static then
-        add_headerfiles("src/(tau/**.h)")
-        add_headerfiles("include/(**)")
-
-        add_installfiles("xmake/tau.lua", {prefixdir = "xmake"})
-        add_installfiles("xmake/rules/*.lua", {prefixdir = "xmake/rules"})
-        add_installfiles("xmake/modules/*.lua", {prefixdir = "xmake/modules"})
-        add_installfiles("xmake/tasks/*.lua", {prefixdir = "xmake/tasks"})
-        add_installfiles("template/(**)", {prefixdir = "share/tau/template"})
-        add_installfiles("VERSION", {prefixdir = "share/tau"})
-        add_installfiles("assets/(**)", {prefixdir = "share/tau/engine-assets-src"})
-        add_installfiles("lib/volk/volk.c", {prefixdir = "lib/volk"})
-
-        if is_plat("linux") then
-            add_installfiles("scripts/tau", {prefixdir = "bin"})
-        elseif is_plat("windows") then
-            add_installfiles("scripts/tau.cmd", {prefixdir = "bin"})
-        end
-
-        after_install(function (target)
-            import("tau_project")
-
-            if target:is_plat("linux") then
-                local launcher = path.join(target:installdir(), "bin", "tau")
-                if os.isfile(launcher) then os.vrunv("chmod", {"+x", launcher}) end
-            end
-
-            local proj = tau_project.load(os.projectdir())
-            local cooked = proj and proj.cooked_assets_dir or path.join(os.projectdir(), ".tau")
-            local dest = path.join(target:installdir(), "share", "tau", "engine-assets")
-
-            if os.isdir(path.join(cooked, "engine")) then
-                os.mkdir(dest)
-                os.cp(path.join(cooked, "engine"), dest)
-                os.trycp(path.join(cooked, "guid_map.json"), dest)
-                os.tryrm(path.join(dest, "engine", "cooker_cache.json"))
-            end
-        end)
-    end
 target_end()
 end
 
@@ -199,6 +160,8 @@ target_end()
 
 target("tau-cooker")
     set_kind("binary")
+    -- baseline x86-64 for the cooker's own code: under -march=x86-64-v3 float math contracts into fma and cooked
+    -- meshes round differently, so cooked bytes would follow the engine's -march
     add_rules("tau.common", {march = false})
     tau_warnings()
     add_deps("tau-engine")
@@ -230,12 +193,14 @@ target("tau-cooker")
     -- the Vulkan SDK's, of some other Slang version. The cooker refuses to run without it.
     local slang_runtime = path.join(slang_libdir, is_plat("windows") and "*.dll" or "libslang-*.so*")
 
+    -- only a changed library: a cooker running meanwhile has it mapped, rewriting it in place kills that cook
     after_build(function (target)
-        os.trycp(slang_runtime, target:targetdir())
-    end)
-
-    after_install(function (target)
-        os.trycp(slang_runtime, path.join(target:installdir(), "bin"))
+        for _, from in ipairs(os.files(slang_runtime)) do
+            local to = path.join(target:targetdir(), path.filename(from))
+            if not os.isfile(to) or os.mtime(from) > os.mtime(to) or os.filesize(from) ~= os.filesize(to) then
+                os.cp(from, to)
+            end
+        end
     end)
 target_end()
 

@@ -85,7 +85,6 @@ namespace tau::editor::game_code
                 return false;
             }
             const std::string proj = project.project_dir.string();
-            const std::string target = project.project_name;
 
 #ifndef TAU_EDITOR_MODE
     #define TAU_EDITOR_MODE "debug"
@@ -106,8 +105,9 @@ namespace tau::editor::game_code
                 return false;
             }
 
-            TAU_LOG_INFO("EDITOR", "Building {}", target);
-            if (!run_xmake(proj, {"build", "-P", ".", target}, "build", cancel)) { return false; }
+            // the whole project: tau.game names the library after the project, whatever the target is called
+            TAU_LOG_INFO("EDITOR", "Building {}", project.project_name);
+            if (!run_xmake(proj, {"build", "-P", "."}, "build", cancel)) { return false; }
 
             TAU_LOG_INFO("EDITOR", "Project built successfully");
             return true;
@@ -230,7 +230,7 @@ namespace tau::editor::game_code
         }
 
         const std::shared_ptr<os::process_cancel_t> cancel = std::make_shared<os::process_cancel_t>();
-        const std::string engine_dir = project_manager::engine_dir();
+        const std::string engine_dir = project_manager::engine_layout().root.string();
         g_build = {std::async(std::launch::async, [project_file, engine_dir, cancel]
                               { return build_project(project_file, engine_dir, *cancel); })
                        .share(),

@@ -215,6 +215,16 @@ namespace tau::editor::asset_watch
             return is_cookable(source) ? source : fs::path{};
         }
 
+        // sources, their metas, and any other file an asset may read (a glTF buffer, a shader include): the cooker
+        // finds what read it; not the editor's atomic-write temps or hidden files
+        bool is_watched(const fs::path& path)
+        {
+            if (path.extension() == ".meta") { return !source_of_meta(path).empty(); }
+
+            const std::string name = path.filename().string();
+            return !name.empty() && name.front() != '.' && path.extension() != ".tmp";
+        }
+
         void take_settled(std::vector<fs::path>& out)
         {
             const clock_t::time_point now = clock_t::now();
@@ -496,7 +506,7 @@ namespace tau::editor::asset_watch
 
             if (!changed.empty())
             {
-                TAU_LOG_INFO("ASSET_WATCH", "{} asset(s) changed on disk, reimporting", changed.size());
+                TAU_LOG_INFO("ASSET_WATCH", "{} file(s) changed on disk, reimporting", changed.size());
             }
             for (const fs::path& path : changed)
             {
@@ -631,7 +641,7 @@ namespace tau::editor::asset_watch
         // the backend only nominates, the stat decides, which keeps coalesced or duplicate events harmless
         for (const fs::path& candidate : g_candidates)
         {
-            if (!is_cookable(candidate) && source_of_meta(candidate).empty()) { continue; }
+            if (!is_watched(candidate)) { continue; }
 
             std::error_code ec;
             if (!fs::exists(candidate, ec))

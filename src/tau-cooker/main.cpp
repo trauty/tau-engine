@@ -209,10 +209,11 @@ namespace
                 return false;
             }
 
+            // a file of no asset type (a glTF buffer, a shader include) recooks what read it, like an include
             if (tau::assets::type_by_path(placed->rel_path) == nullptr)
             {
-                TAU_LOG_ERROR("ASSET_COOKER", "--file {} is not a cookable asset type", named);
-                return false;
+                run.changed_includes.emplace_back(named);
+                continue;
             }
 
             run.sources.push_back(*placed);

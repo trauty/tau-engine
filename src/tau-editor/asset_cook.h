@@ -34,9 +34,6 @@ namespace tau::editor::asset_cook
     bool cook_engine_assets(std::span<const std::filesystem::path> source_files, std::string& out_err,
                             cook_report_t* out_report = nullptr, tau::os::process_cancel_t* cancel = nullptr);
 
-    // empty if unknown
-    std::filesystem::path engine_assets_dir();
-
     // stale cooks, orphan sweep, guid map; runs on open, before the project is set
     bool cook_project(const std::string& project_file, std::string& out_err,
                       tau::os::process_cancel_t* cancel = nullptr, cook_report_t* out_report = nullptr);

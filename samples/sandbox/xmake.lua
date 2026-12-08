@@ -9,6 +9,13 @@ option("tau_engine_dir")
     set_description("The tau engine this project builds against")
 option_end()
 
+-- here, not in the engine's tau.lua: `xmake f` checks its options before it knows tau_engine_dir
+option("standalone")
+    set_default(false)
+    set_showmenu(true)
+    set_description("Build a static standalone game binary (no editor)")
+option_end()
+
 includes(path.join(get_config("tau_engine_dir") or path.join(os.scriptdir(), "..", ".."), "xmake", "tau.lua"))
 
 target("sandbox")

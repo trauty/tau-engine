@@ -170,16 +170,24 @@ namespace tau::cooker::gltf
             return {};
         }
 
+        // a file uri relative to the glTF, empty for none or an embedded data: uri
+        std::string file_of(const std::string& gltf_path, const char* uri)
+        {
+            const std::string_view view = uri ? uri : "";
+            if (view.empty() || view.starts_with("data:")) { return {}; }
+
+            std::string decoded(view);
+            decoded.resize(cgltf_decode_uri(decoded.data()));
+            return (std::filesystem::path(gltf_path).parent_path() / decoded).lexically_normal().generic_string();
+        }
+
         bool read_image(const reader_t& r, const cgltf_image& in, image_desc_t& out)
         {
             out.name = name_of(in.name);
-            const std::string_view uri = in.uri ? in.uri : "";
 
-            if (!uri.empty() && !uri.starts_with("data:"))
+            if (std::string file = file_of(r.path, in.uri); !file.empty())
             {
-                std::string decoded(uri);
-                decoded.resize(cgltf_decode_uri(decoded.data()));
-                out.path = (std::filesystem::path(r.path).parent_path() / decoded).lexically_normal().generic_string();
+                out.path = std::move(file);
                 return true;
             }
 
@@ -203,6 +211,7 @@ namespace tau::cooker::gltf
                 return true;
             }
 
+            const std::string_view uri = in.uri ? in.uri : "";
             const std::size_t comma = uri.find(',');
             if (comma == std::string_view::npos || uri.find(";base64") == std::string_view::npos) { return false; }
 
@@ -403,6 +412,14 @@ namespace tau::cooker::gltf
         {
             TAU_LOG_ERROR("GLTF", "Could not parse {}", path);
             return false;
+        }
+
+        for (cgltf_size i = 0; i < data->buffers_count; i++)
+        {
+            if (std::string file = file_of(path, data->buffers[i].uri); !file.empty())
+            {
+                out.buffers.push_back(std::move(file));
+            }
         }
 
         bool ok = true;

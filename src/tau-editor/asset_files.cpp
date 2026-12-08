@@ -1,12 +1,12 @@
 #include "asset_files.h"
 
-#include "tau-editor/asset_cook.h"
 #include "tau-editor/asset_editors.h"
 #include "tau-editor/asset_watch.h"
 #include "tau-editor/editor_context.h"
 #include "tau-editor/events.h"
 #include "tau-editor/history.h"
 #include "tau-editor/import_edit.h"
+#include "tau-editor/project_manager.h"
 #include "tau-editor/scene_io.h"
 #include "tau/asset.h"
 #include "tau/asset_sources.h"
@@ -544,7 +544,7 @@ namespace tau::editor::asset_files
         const std::optional<vfs::asset_path_parts_t> parts = vfs::split_asset_path(vfs_path);
         if (!parts) { return {}; }
         if (parts->ns == vfs::GAME_NS) { return source_path(std::string(parts->rel)); }
-        if (parts->ns == vfs::ENGINE_NS) { return asset_cook::engine_assets_dir() / parts->rel; }
+        if (parts->ns == vfs::ENGINE_NS) { return project_manager::engine_layout().assets / parts->rel; }
         return {};
     }
 

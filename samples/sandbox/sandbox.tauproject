@@ -5,7 +5,6 @@
     "engine": {
         "version": "0.1"
     },
-    "game_lib_name": "sandbox",
     "startup_scene": "scenes/sandbox.scene",
     "paths": {
         "bin_dir": "bin",

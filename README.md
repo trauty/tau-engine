@@ -58,8 +58,7 @@ xmake
 
 A project builds with the engine that configured it. Opening it in the editor
 configures it with that editor's engine. From a terminal, use the `tau` script of
-the engine you want (`scripts/tau` in a checkout, `bin/tau` in a packaged engine,
-`tau.cmd` on Windows):
+the engine you want (`scripts/tau`, `scripts\tau.cmd` on Windows):
 
 **Bash:**
 ```bash
@@ -74,8 +73,12 @@ xmake                     # -> bin\<game>.dll
 ```
 
 `tau build` configures and builds, `tau open` opens the project in that engine's
-editor, anything else goes to xmake. The mode defaults to the editor's, pick
-another with `-m`.
+editor, anything else goes to xmake. Options after `configure` or `build` go to
+`xmake f` (`tau build -m release --standalone=y`); the mode defaults to the
+editor's.
+
+The game library, the standalone binary and `tau package` are all named after the
+`.tauproject`'s `project_name`, whatever the xmake target is called.
 
 The `.tauproject` names the engine version the project is made for
 (`"engine": { "version": "0.1" }`), never a path. The editor opens projects of its
@@ -179,19 +182,20 @@ static void shoot(tau::world_t& world)
 ### Standalone (no editor)
 
 Links the static engine, your game code and the runtime entry point into one
-binary. Build the static engine once, then build the game with `--standalone=y`:
+binary. A release has the static engine built; in a checkout, build it once, then
+build the game with `--standalone=y`:
 
 ```bash
-# in the engine repo
+# in the engine folder
 xmake f -m release && xmake build tau-engine-static
 
 # in the game project
-xmake f --standalone=y -m release
-xmake                     # -> build/<plat>/<arch>/<mode>/{<game>, assets/}
+tau build -m release --standalone=y   # -> build/<plat>/<arch>/<mode>/{<game>, assets/}
 ```
 
-`--standalone` is a game-side option: it selects which engine to link, and is
-not accepted in the engine repo.
+`--standalone` is a game-side option, declared in the game's `xmake.lua` (xmake
+checks `xmake f` options before it knows the engine folder): it selects which
+engine to link, and is not accepted in the engine repo.
 
 ### Cooking assets
 
@@ -239,25 +243,22 @@ Bundle the self-contained standalone binary with its cooked assets into
 `dist/<project>/`, ready to hand to a player. Run from the game project:
 
 ```bash
-xmake f --standalone=y -m release   # static build
-xmake                               # builds + cooks
-xmake tau-package                   # -> dist/<project>/{<game>, assets/}
+tau build -m release --standalone=y   # static build + cook
+tau package                           # -> dist/<project>/{<game>, assets/}
 ```
 
-### Package the engine (engine + editor + cooker)
+### Release the engine
 
-A packaged engine is one self-contained folder with the same layout as a checkout,
-so put it anywhere. Its `bin/tau` configures projects with it, and its editor keeps
+An engine is always this folder, built: a release is the checkout with its release
+build, archived. Unpacked anywhere, it is a complete engine (editor, cooker,
+runtime, the shared and static engine, the cooked engine assets and the sources),
+used like a checkout: `scripts/tau build`, `scripts/tau open`. Its editor keeps
 its state (recent projects, layout, pipeline cache) in `user/` inside the folder.
 
-**Bash:**
 ```bash
 xmake f -m release
-xmake install -o /path/to/tau-$(cat VERSION)
+xmake tau-release         # -> dist/tau-<version>-<plat>-<arch>.tar.xz (.zip on Windows)
 ```
 
-**Powershell:**
-```powershell
-xmake f -m release
-xmake install -o "C:\path\to\tau-$(Get-Content VERSION)"
-```
+It takes the files git does not ignore plus `build/<plat>/<arch>/release`, without
+this machine's caches and logs.
