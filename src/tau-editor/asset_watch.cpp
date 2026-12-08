@@ -2,6 +2,7 @@
 
 #include "tau-editor/asset_cook.h"
 #include "tau-editor/asset_editors.h"
+#include "tau-editor/asset_files.h"
 #include "tau-editor/history.h"
 #include "tau-editor/prefab_edit.h"
 #include "tau-editor/prefab_stage.h"
@@ -11,6 +12,7 @@
 #include "tau/engine.h"
 #include "tau/hash.h"
 #include "tau/log.h"
+#include "tau/os.h"
 #include "tau/render/classes.h"
 #include "tau/rhi/context.h"
 #include "tau/rhi/pipelines.h"
@@ -125,6 +127,7 @@ namespace tau::editor::asset_watch
             std::vector<std::string> reload; // vfs names
             bool classes_changed = false;
             std::unordered_set<std::string> saved;
+            std::vector<std::pair<std::string, asset_guid_t>> locations;
             std::string error;
         };
 
@@ -147,9 +150,13 @@ namespace tau::editor::asset_watch
             // a shader is gone: it may have been a material class, a full cook rescans the list
             bool full_cook = false;
 
+            // the one cook of this editor: every create, save and outside edit goes through it
             std::future<cook_outcome_t> cook;
             // the running batch's own: stop() cancels it
             std::shared_ptr<tau::os::process_cancel_t> cook_cancel;
+            // its sources, normalised, and as vfs paths (the touched ones a move raced are cooked again)
+            std::vector<std::string> batch;
+            std::vector<std::string> batch_vfs;
         };
 
         state_t g_state;
@@ -267,6 +274,7 @@ namespace tau::editor::asset_watch
                     }
                 }
                 outcome.classes_changed |= report.classes_changed;
+                outcome.locations.insert(outcome.locations.end(), report.locations.begin(), report.locations.end());
             };
 
             if (!engine_files.empty())
@@ -301,6 +309,28 @@ namespace tau::editor::asset_watch
             }
 
             return outcome;
+        }
+
+        // a run's guids, on the main thread: an asset moved or deleted while it cooked keeps its new place
+        void merge_locations(const std::vector<std::pair<std::string, asset_guid_t>>& locations)
+        {
+            std::vector<std::pair<std::string, asset_guid_t>> kept;
+            kept.reserve(locations.size());
+            const std::string game = tau::vfs::asset_prefix(tau::vfs::GAME_NS);
+            for (const auto& [path, guid] : locations)
+            {
+                if (path.starts_with(game))
+                {
+                    const std::optional<tau::assets::sub_asset_path_t> part = tau::assets::split_sub_asset(path);
+                    std::error_code ec;
+                    if (!fs::exists(asset_files::source_of(part ? part->model : std::string_view(path)), ec))
+                    {
+                        continue;
+                    }
+                }
+                kept.emplace_back(path, guid);
+            }
+            tau::assets::merge_locations(kept);
         }
 
         void apply_reloads(const cook_outcome_t& outcome)
@@ -390,6 +420,7 @@ namespace tau::editor::asset_watch
             TAU_LOG_INFO("ASSET_WATCH", "{} saved or edited source(s) left for the next open's cook",
                          g_state.saved.size() + g_state.edited.size());
         }
+        asset_files::write_pending_map(true);
 
         g_state = {};
     }
@@ -422,9 +453,30 @@ namespace tau::editor::asset_watch
         {
             const cook_outcome_t outcome = g_state.cook.get();
             g_state.cook = {};
+            g_state.batch.clear();
 
             if (!outcome.error.empty()) { TAU_LOG_ERROR("ASSET_WATCH", "Could not cook: {}", outcome.error); }
+            merge_locations(outcome.locations);
             apply_reloads(outcome);
+
+            // the named ones too: a source moved before the cook read it failed there and is in no report
+            std::vector<std::string> touched = std::exchange(g_state.batch_vfs, {});
+            touched.insert(touched.end(), outcome.reload.begin(), outcome.reload.end());
+            asset_files::after_cook(touched);
+        }
+
+        // blocks the caller: cook_now, and saves while no project is watched
+        void cook_on_caller(std::vector<fs::path> files)
+        {
+            asset_files::write_pending_map(true);
+
+            asset_cook::cook_report_t report;
+            std::string err;
+            if (!asset_cook::cook_assets(files, err, &report))
+            {
+                TAU_LOG_ERROR("ASSET_WATCH", "Could not cook: {}", err);
+            }
+            merge_locations(report.locations);
         }
 
         void start_cook(std::vector<fs::path> changed, bool wait)
@@ -476,6 +528,18 @@ namespace tau::editor::asset_watch
             const bool full = std::exchange(g_state.full_cook, false);
             if (game_files.empty() && engine_files.empty() && !full) { return; }
 
+            for (const std::vector<fs::path>* files : {&game_files, &engine_files})
+            {
+                for (const fs::path& path : *files)
+                {
+                    g_state.batch.push_back(path.generic_string());
+                    if (const root_t* root = root_for(path))
+                    {
+                        g_state.batch_vfs.push_back(vfs_name_for(path, root->dir, root->vfs_prefix));
+                    }
+                }
+            }
+
             g_state.cook_cancel = std::make_shared<tau::os::process_cancel_t>();
             g_state.cook = std::async(std::launch::async, &cook_batch, std::move(game_files), std::move(engine_files),
                                       std::move(saved), std::move(reload_always), full, g_state.cook_cancel);
@@ -483,15 +547,20 @@ namespace tau::editor::asset_watch
         }
     } // namespace
 
-    bool is_cooking() { return g_state.cook.valid() || !g_state.saved.empty() || !g_state.edited.empty(); }
+    bool cooking() { return g_state.cook.valid(); }
+
+    bool pending(const fs::path& source)
+    {
+        const std::string key = normalise(source);
+        const auto has = [&](const auto& list) { return std::find(list.begin(), list.end(), key) != list.end(); };
+        return has(g_state.batch) || has(g_state.saved) || has(g_state.edited) || g_state.settling.contains(key);
+    }
 
     void cook_saved(std::span<const fs::path> sources)
     {
         if (!g_state.running)
         {
-            std::vector<fs::path> files(sources.begin(), sources.end());
-            std::string err;
-            if (!asset_cook::cook_assets(files, err)) { TAU_LOG_ERROR("ASSET_WATCH", "Could not cook: {}", err); }
+            cook_on_caller(std::vector<fs::path>(sources.begin(), sources.end()));
             return;
         }
 
@@ -510,9 +579,7 @@ namespace tau::editor::asset_watch
     {
         if (!g_state.running)
         {
-            std::vector<fs::path> files(sources.begin(), sources.end());
-            std::string err;
-            if (!asset_cook::cook_assets(files, err)) { TAU_LOG_ERROR("ASSET_WATCH", "Could not cook: {}", err); }
+            cook_on_caller(std::vector<fs::path>(sources.begin(), sources.end()));
             return;
         }
 
@@ -529,7 +596,19 @@ namespace tau::editor::asset_watch
     void flush()
     {
         if (g_state.cook.valid()) { finish_cook(); }
+        asset_files::write_pending_map(true);
         if (!g_state.saved.empty() || !g_state.edited.empty()) { start_cook({}, true); }
+    }
+
+    void cook_now(const fs::path& source)
+    {
+        // its process ends first, its reloads still come at the next tick
+        if (g_state.cook.valid()) { g_state.cook.wait(); }
+
+        const fs::path key = normalise(source);
+        std::erase(g_state.edited, key);
+        std::erase(g_state.saved, key);
+        cook_on_caller({key});
     }
 
     void tick()
@@ -573,6 +652,9 @@ namespace tau::editor::asset_watch
         }
 
         if (g_state.cook.valid()) { return; } // one cook at a time; the rest keeps settling
+
+        // the batch's cooker reads the map: the editor's moves go in first, after any outside cook
+        if (!asset_files::write_pending_map(false)) { return; }
 
         std::vector<fs::path> ready;
         take_settled(ready);

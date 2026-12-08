@@ -1289,16 +1289,34 @@ namespace tau::assets
             return;
         }
 
-        std::scoped_lock lock(g_mutex);
+        std::vector<std::pair<std::string, asset_guid_t>> entries;
+        entries.reserve(data.size());
         for (const auto& [path, value] : data.items())
         {
             const asset_guid_t guid = value.is_string() ? parse_guid(value.get<std::string>()) : 0;
+            if (guid != 0) { entries.emplace_back(path, guid); }
+        }
+        merge_locations(entries);
+    }
+
+    void merge_locations(std::span<const std::pair<std::string, asset_guid_t>> entries)
+    {
+        std::scoped_lock lock(g_mutex);
+        for (const auto& [path, guid] : entries)
+        {
             if (guid == 0) { continue; }
 
             set_location_locked(path, guid);
             // moved outside the editor: a reload reads the new path
             if (const auto it = g_by_guid.find(guid); it != g_by_guid.end()) { slot_at(it->second)->path = path; }
         }
+    }
+
+    std::string location_of(asset_guid_t guid)
+    {
+        std::scoped_lock lock(g_mutex);
+        const auto it = g_path_by_guid.find(guid);
+        return it != g_path_by_guid.end() ? it->second : std::string{};
     }
 
     asset_guid_t guid_of(std::string_view path)

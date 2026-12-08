@@ -36,8 +36,15 @@ namespace tau::editor::asset_files
     bool apply(world_t& world, u64_t entry, std::span<const u8_t> state);
 
     // inside a larger undo step: reserve before begin, write after
+    // cooked through the watcher's queue, drawn as the fallback until then
     u64_t reserve_entry();
     bool write_new_file(u64_t entry, const std::string& rel, const std::string& text);
+
+    // guid_map.json after moves and creates, by the watcher between its cooks under the cooker's lock
+    // false: another cooker holds it (wait = false only)
+    bool write_pending_map(bool wait);
+    // after the editor's cook: sources it cooked (vfs paths at its start) that a move raced are cooked again
+    void after_cook(std::span<const std::string> cooked);
     // dir/stem.ext, numbered when taken
     std::string unique_path(const std::string& dir, const std::string& stem, const std::string& ext);
 

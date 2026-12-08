@@ -56,6 +56,8 @@ namespace tau::cooker
     // what a type's output depends on besides its files and settings (format versions, libraries), for the cache key
     using identity_fn_t = std::string (*)();
 
+    using working_set_fn_t = u64_t (*)(const cook_env_t& env, const std::string& in);
+
     struct cooker_t
     {
         cook_fn_t cook = nullptr;
@@ -65,6 +67,8 @@ namespace tau::cooker
         identity_fn_t identity = nullptr;
         // cooks of this type read and write nothing another cook does: run side by side
         bool parallel = false;
+        // estimated peak bytes of one cook, bounds how many run side by side
+        working_set_fn_t working_set = nullptr;
     };
 
     cooker_t cooker_for(std::string_view type_key);

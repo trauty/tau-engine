@@ -41,13 +41,20 @@ namespace tau::editor::asset_watch
     // after the write; not reloaded (memory holds them), their dependents are
     void cook_saved(std::span<const std::filesystem::path> sources);
 
-    // .meta changed: cooked and reloaded
+    // .meta changed, or a new source: cooked and reloaded
     void cook_edited(std::span<const std::filesystem::path> sources);
 
+    // on the caller: the running cook's process, then everything queued; blocks the UI
     void flush();
+    // on the caller, for a new asset needed right away: waits for the running cook's process (its reloads come at the
+    // next tick), then cooks only this one; blocks the UI
+    void cook_now(const std::filesystem::path& source);
 
     // cooked, never reloaded
     void set_open_scene(const std::filesystem::path& path);
 
-    bool is_cooking();
+    // the editor's cook process is running (or done and not yet applied)
+    bool cooking();
+    // settling, queued or in the running cook: its cooked file may be missing or old
+    bool pending(const std::filesystem::path& source);
 } // namespace tau::editor::asset_watch

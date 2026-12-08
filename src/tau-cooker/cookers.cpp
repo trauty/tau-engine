@@ -126,6 +126,9 @@ namespace tau::cooker
         nlohmann::json texture_prepare(const cook_env_t& env, const std::string& in)
         { return texture::prepare_meta(in, env.import_defaults); }
 
+        u64_t texture_working_set(const cook_env_t& env, const std::string& in)
+        { return texture::working_set(in, settings_of<texture_t, texture_import_t>(env, in)); }
+
         cook_result_t model_asset(const cook_env_t& env, const std::string& in, const std::string& out)
         {
             cook_result_t result{false, true, {fs::path(in)}, {}};
@@ -187,20 +190,24 @@ namespace tau::cooker
         };
 
         constexpr entry_t COOKERS[] = {
-            {"shader",   {.cook = &shader_asset, .identity = &shader_identity}                                     },
+            {"shader",   {.cook = &shader_asset, .identity = &shader_identity}                      },
             {"model",
              {.cook = &model_asset,
               .prepare = &model_prepare,
               .list = &model_list,
               .other_settings = &model_other_settings,
-              .identity = &model_identity}                                                                         },
-            {"material", {.cook = &simple<&material::cook_material>, .identity = &material_identity}               },
-            {"scene",    {.cook = &scene_asset, .identity = &scene_identity}                                       },
-            {"prefab",   {.cook = &simple<&scene::cook_prefab>, .identity = &values_identity}                      },
-            {"data",     {.cook = &simple<&cook_data>, .identity = &values_identity}                               },
-            {"lut",      {.cook = &simple<&texture::cook_lut>, .identity = &lut_identity}                          },
+              .identity = &model_identity}                                                          },
+            {"material", {.cook = &simple<&material::cook_material>, .identity = &material_identity}},
+            {"scene",    {.cook = &scene_asset, .identity = &scene_identity}                        },
+            {"prefab",   {.cook = &simple<&scene::cook_prefab>, .identity = &values_identity}       },
+            {"data",     {.cook = &simple<&cook_data>, .identity = &values_identity}                },
+            {"lut",      {.cook = &simple<&texture::cook_lut>, .identity = &lut_identity}           },
             {"texture",
-             {.cook = &texture_asset, .prepare = &texture_prepare, .identity = &texture_identity, .parallel = true}},
+             {.cook = &texture_asset,
+              .prepare = &texture_prepare,
+              .identity = &texture_identity,
+              .parallel = true,
+              .working_set = &texture_working_set}                                                  },
         };
     } // namespace
 

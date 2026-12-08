@@ -134,6 +134,10 @@ namespace tau::asset_sources
 
     asset_guid_t find_or_create_guid(const std::string& source_path)
     {
+        // moved or deleted since it was named: a guid written now would leave a stray .meta
+        std::error_code ec;
+        if (!std::filesystem::exists(source_path, ec)) { return 0; }
+
         return keeps_guid_in_source(source_path) ? find_or_create_source_guid(source_path)
                                                  : find_or_create_meta_guid(source_path);
     }

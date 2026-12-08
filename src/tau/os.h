@@ -86,4 +86,23 @@ namespace tau::os
     { return write_file_atomic(path, std::string_view(reinterpret_cast<const char*>(bytes.data()), bytes.size())); }
     // failed writes since the start: a tool fails its run on any
     TAU_ENGINE_API u32_t failed_writes();
+
+    // exclusive, held until unlock or the process ends (a killed holder frees it), never inherited by children
+    // flock / LockFileEx: the lock xmake's io.openlock takes
+    struct file_lock_t
+    { intptr_t handle = -1; };
+
+    enum class lock_result_e
+    {
+        LOCKED,
+        BUSY,   // wait = false only
+        FAILED, // logged
+    };
+
+    // makes the file and its folders
+    TAU_ENGINE_API lock_result_e lock_file(const std::filesystem::path& path, bool wait, file_lock_t& out);
+    TAU_ENGINE_API void unlock_file(file_lock_t& lock);
+
+    // physical memory free for a new allocation without swapping, 0 if unknown
+    TAU_ENGINE_API u64_t available_memory();
 } // namespace tau::os

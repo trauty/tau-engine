@@ -1,9 +1,9 @@
 #include "prefab_edit.h"
 
 #include "imgui.h"
-#include "tau-editor/asset_cook.h"
 #include "tau-editor/asset_editors.h"
 #include "tau-editor/asset_files.h"
+#include "tau-editor/asset_watch.h"
 #include "tau-editor/commands.h"
 #include "tau-editor/editor_context.h"
 #include "tau-editor/events.h"
@@ -462,6 +462,8 @@ namespace tau::editor::prefab_edit
 
         if (asset_files::write_new_file(file_entry, rel, data.dump(4) + "\n"))
         {
+            // the instance needs it loaded now: past the running cook, the only wait on the UI
+            asset_watch::cook_now(asset_files::source_path(rel));
             const asset_t<prefab_t> handle = assets::load<prefab_t>(asset_files::vfs_path(rel));
             const u64_t instance = guid_system::of(reg, root);
             for (const ecs::entity_t entity : entities)

@@ -13,7 +13,6 @@
 #include <chrono>
 #include <filesystem>
 #include <fstream>
-#include <iterator>
 #include <string>
 #include <vector>
 
@@ -137,7 +136,7 @@ namespace tau::editor::asset_cook
             fs::path project_file;
         };
 
-        // unique per run, the watcher and an inspector save can cook concurrently
+        // unique per run: a game and an engine cook of one batch, or two editors
         fs::path new_report_path()
         {
             static std::atomic<u32_t> counter = 0;
@@ -164,6 +163,14 @@ namespace tau::editor::asset_cook
                 }
             }
             out.classes_changed = report.value("classes_changed", false);
+
+            const auto locations = report.find("locations");
+            if (locations == report.end() || !locations->is_object()) { return; }
+            for (const auto& [path, guid] : locations->items())
+            {
+                const asset_guid_t parsed = guid.is_string() ? tau::assets::parse_guid(guid.get<std::string>()) : 0;
+                if (parsed != 0) { out.locations.emplace_back(path, parsed); }
+            }
         }
     } // namespace
 
@@ -189,12 +196,6 @@ namespace tau::editor::asset_cook
     void set_project(const std::string& project_file) { g_project_file = project_file; }
 
     const std::string& project_file() { return g_project_file; }
-
-    bool cook_asset(const fs::path& source_file, std::string& out_err)
-    {
-        const fs::path one[] = {source_file};
-        return cook_assets(one, out_err);
-    }
 
     static bool project_target(const std::string& project_file, cook_target_t& out, std::string& out_err)
     {
@@ -312,15 +313,6 @@ namespace tau::editor::asset_cook
         {
             read_report(report_path, *out_report);
             fs::remove(report_path, ec);
-        }
-
-        // a project being opened gets its map at the mount: merged now, it would re-point the open project's paths
-        const bool open_project = target.project_file.empty() || target.project_file == fs::path(g_project_file);
-        if (run.started && !run.cancelled && open_project)
-        {
-            std::ifstream map(target.output.parent_path() / "guid_map.json");
-            const std::string text((std::istreambuf_iterator<char>(map)), std::istreambuf_iterator<char>());
-            if (!text.empty()) { tau::assets::merge_guid_map(text); }
         }
 
         if (!run.started)

@@ -3,6 +3,7 @@
 #include "imgui.h"
 #include "tau-editor/asset_editors.h"
 #include "tau-editor/asset_files.h"
+#include "tau-editor/asset_watch.h"
 #include "tau-editor/commands.h"
 #include "tau-editor/history.h"
 #include "tau-editor/import_edit.h"
@@ -543,6 +544,8 @@ namespace tau::editor::panels
         {
             std::string path;
             asset_handle_t handle;
+            // new, its first cook still queued: loaded once it lands
+            bool waiting = false;
         };
 
         inspected_t inspected;
@@ -560,14 +563,15 @@ namespace tau::editor::panels
             if (!type) { return; }
 
             const asset_editors::asset_editor_t* editor = asset_editors::of(type->id);
-            if (inspected.path != path)
+            const bool loads = editor && editor->load_when_inspected;
+            const bool waiting = loads && !assets::find(assets::guid_of(path)).is_valid() &&
+                                 asset_watch::pending(asset_files::source_of(path));
+            if (inspected.path != path || inspected.waiting != waiting)
             {
                 release_inspected();
                 inspected.path = path;
-                if (editor && editor->load_when_inspected)
-                {
-                    inspected.handle = assets::pin(assets::load(type->id, path));
-                }
+                inspected.waiting = waiting;
+                if (loads && !waiting) { inspected.handle = assets::pin(assets::load(type->id, path)); }
             }
 
             const history::doc_t doc = {history::doc_kind_e::ASSET, inspected.handle.guid};
@@ -597,6 +601,12 @@ namespace tau::editor::panels
             ImGui::Separator();
 
             import_edit::draw(world, path);
+
+            if (inspected.waiting)
+            {
+                ImGui::TextDisabled("Cooking ...");
+                return;
+            }
 
             const bool sub_asset = widgets::part_note(world, type->id, path);
             ImGui::BeginDisabled(sub_asset);

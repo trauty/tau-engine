@@ -764,6 +764,24 @@ namespace tau::cooker::texture
         return meta;
     }
 
+    u64_t working_set(const std::string& input_path, const texture_import_t& settings)
+    {
+        std::error_code ec;
+        const u64_t file_bytes = std::filesystem::file_size(input_path, ec);
+        if (ec) { return 0; }
+
+        if (to_lower(std::filesystem::path(input_path).extension().string()) == ".ktx2") { return file_bytes * 3; }
+
+        // measured peaks: ~30 B per pixel (decode, mips, Basis encoder), an HDRI ~70 (float equirect, cube faces)
+        i32 width = 0;
+        i32 height = 0;
+        i32 channels = 0;
+        if (!stbi_info(input_path.c_str(), &width, &height, &channels)) { return file_bytes * 8; }
+
+        const u64_t per_pixel = settings.kind == texture_kind_e::HDRI ? 72 : 32;
+        return file_bytes + static_cast<u64_t>(width) * static_cast<u64_t>(height) * per_pixel;
+    }
+
     bool cook_texture(const std::string& input_path, const std::string& output_path, const texture_import_t& settings,
                       u32_t threads)
     {

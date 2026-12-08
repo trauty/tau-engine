@@ -19,11 +19,14 @@
 #include "tau/vfs.h"
 #include "tau/world.h"
 
+#include <algorithm>
 #include <cctype>
 #include <fstream>
 #include <json/json.hpp>
 #include <optional>
 #include <unordered_map>
+#include <unordered_set>
+#include <utility>
 
 namespace fs = std::filesystem;
 
@@ -48,6 +51,13 @@ namespace tau::editor::asset_files
 
         // per deleted entry: assets whose unsaved edits the delete dropped, reloaded when it is undone
         std::unordered_map<u64_t, std::vector<asset_guid_t>> g_discarded;
+
+        // the registry's locations differ from guid_map.json: written by the watcher between cooks
+        bool g_map_dirty = false;
+        // moved while the editor's cook ran (old place, guid): that cook may write the old place after the move
+        std::vector<std::pair<std::string, asset_guid_t>> g_raced;
+        // deleted after such a race: its trashed output may be older than its cache entry, cooked again on restore
+        std::unordered_set<asset_guid_t> g_stale;
 
         fs::path source_root() { return fs::path(g_ctx->project_assets_dir); }
         fs::path cooked_root() { return fs::path(g_ctx->project_cooked_dir) / "game"; }
@@ -173,33 +183,48 @@ namespace tau::editor::asset_files
             return true;
         }
 
-        void write_guid_map()
+        fs::path cook_lock() { return fs::path(g_ctx->project_cooked_dir) / "cook.lock"; }
+
+        // a cooker outside the editor (xmake, a terminal) holds the tree
+        bool outside_cook_running()
         {
-            const fs::path map = fs::path(g_ctx->project_cooked_dir) / "guid_map.json";
-            asset_sources::write_guid_map(map.generic_string(), assets::locations(vfs::asset_prefix(vfs::GAME_NS)),
-                                          vfs::asset_prefix(vfs::GAME_NS));
+            os::file_lock_t lock;
+            const os::lock_result_e result = os::lock_file(cook_lock(), false, lock);
+            os::unlock_file(lock);
+            return result == os::lock_result_e::BUSY;
         }
 
-        std::vector<asset_guid_t> forget_assets(const std::string& rel)
+        // a file's cooked output, and a model's parts folder
+        void remove_outputs(const std::string& rel)
+        {
+            std::error_code ec;
+            if (const fs::path cooked = cooked_of(rel, false); !cooked.empty()) { fs::remove(cooked, ec); }
+
+            const asset_type_t* type = assets::type_by_path(rel);
+            if (type && type->has_sub_assets) { fs::remove_all(cooked_root() / rel, ec); }
+        }
+
+        // (path, guid) of each asset at or under rel
+        std::vector<std::pair<std::string, asset_guid_t>> forget_assets(const std::string& rel)
         {
             const std::string key = vfs_path(rel);
-            std::vector<asset_guid_t> forgotten;
+            std::vector<std::pair<std::string, asset_guid_t>> forgotten;
             for (const auto& [path, guid] : assets::locations(key))
             {
                 if (path == key || path.starts_with(key + "/"))
                 {
                     assets::remove_location(path);
-                    forgotten.push_back(guid);
+                    forgotten.emplace_back(path, guid);
                 }
             }
             return forgotten;
         }
 
         // a deleted asset's edits go with it, undoing the delete brings back the file as saved
-        void drop_docs(u64_t entry, const std::vector<asset_guid_t>& guids)
+        void drop_docs(u64_t entry, const std::vector<std::pair<std::string, asset_guid_t>>& forgotten)
         {
             std::vector<asset_guid_t>& discarded = g_discarded[entry];
-            for (const asset_guid_t guid : guids)
+            for (const auto& [path, guid] : forgotten)
             {
                 const history::doc_t doc = {history::doc_kind_e::ASSET, guid};
                 if (history::is_dirty(doc)) { discarded.push_back(guid); }
@@ -228,9 +253,11 @@ namespace tau::editor::asset_files
         }
 
         // back in the map (loaded ones follow), the watcher skips them and their .meta
-        void adopt_assets(const fs::path& at)
+        // one without its cooked file is queued for a cook; fresh: its cooked files are unknown, cooked again
+        void adopt_assets(const fs::path& at, bool fresh)
         {
-            auto adopt = [](const fs::path& file)
+            std::vector<fs::path> uncooked;
+            auto adopt = [&](const fs::path& file)
             {
                 const asset_type_t* type = assets::type_by_path(file.generic_string());
                 if (!type) { return; }
@@ -247,6 +274,12 @@ namespace tau::editor::asset_files
                 if (!type->guid_in_source)
                 {
                     asset_watch::ignore_own_write(asset_sources::meta_path(file.generic_string()));
+                }
+
+                if (g_stale.erase(file_guid) > 0 || fresh) { remove_outputs(rel); }
+                if (const fs::path cooked = cooked_of(rel, false); !cooked.empty() && !fs::exists(cooked, ec))
+                {
+                    uncooked.push_back(file);
                 }
 
                 // a model's parts follow it
@@ -266,15 +299,17 @@ namespace tau::editor::asset_files
             };
 
             std::error_code ec;
-            if (!fs::is_directory(at, ec))
+            if (!fs::is_directory(at, ec)) { adopt(at); }
+            else
             {
-                adopt(at);
-                return;
+                for (fs::recursive_directory_iterator it(at, ec), end; it != end; it.increment(ec))
+                {
+                    if (!ec && it->is_regular_file(ec)) { adopt(it->path()); }
+                }
             }
-            for (fs::recursive_directory_iterator it(at, ec), end; it != end; it.increment(ec))
-            {
-                if (!ec && it->is_regular_file(ec)) { adopt(it->path()); }
-            }
+
+            // drawn as the fallback until the cook lands
+            if (!uncooked.empty()) { asset_watch::cook_edited(uncooked); }
         }
 
         std::string open_scene_rel()
@@ -359,8 +394,14 @@ namespace tau::editor::asset_files
 
             if (!move_path(src_from, src_to)) { return false; }
 
-            const std::vector<asset_guid_t> forgotten = forget_assets(from);
+            const std::vector<std::pair<std::string, asset_guid_t>> forgotten = forget_assets(from);
             if (to.empty()) { drop_docs(entry, forgotten); }
+
+            // a running cook may write the old place after this: repaired when it ends (after_cook)
+            // one outside the editor gives no end to wait for: the moved assets are cooked again after it
+            const bool cooking = asset_watch::cooking();
+            if (cooking) { g_raced.insert(g_raced.end(), forgotten.begin(), forgotten.end()); }
+            const bool outside = !cooking && outside_cook_running();
             if (!is_dir)
             {
                 move_path(asset_sources::meta_path(src_from.string()), asset_sources::meta_path(src_to.string()));
@@ -376,10 +417,10 @@ namespace tau::editor::asset_files
             }
 
             entries[entry] = to;
-            if (!to.empty()) { adopt_assets(src_to); }
+            if (!to.empty()) { adopt_assets(src_to, outside); }
             if (from.empty()) { reload_discarded(world, entry); }
             follow(entry, from, to);
-            write_guid_map();
+            g_map_dirty = true;
             return true;
         }
 
@@ -427,13 +468,56 @@ namespace tau::editor::asset_files
         const fs::path path = source_root() / rel;
         if (!os::write_file_atomic(path, text)) { return false; }
 
-        std::string err;
-        if (!asset_cook::cook_asset(path, err)) { TAU_LOG_ERROR("ASSET_FILES", "Cannot cook {}: {}", rel, err); }
-
         entries[entry] = rel;
-        adopt_assets(path);
-        write_guid_map();
+        adopt_assets(path, false);
+        g_map_dirty = true;
         return true;
+    }
+
+    bool write_pending_map(bool wait)
+    {
+        if (!g_map_dirty || !g_ctx || g_ctx->project_cooked_dir.empty()) { return true; }
+
+        os::file_lock_t lock;
+        if (os::lock_file(cook_lock(), wait, lock) == os::lock_result_e::BUSY) { return false; }
+
+        // a lock that could not be made (logged) does not keep the moves out of the map
+        const std::string game = vfs::asset_prefix(vfs::GAME_NS);
+        const fs::path map = fs::path(g_ctx->project_cooked_dir) / "guid_map.json";
+        asset_sources::write_guid_map(map.generic_string(), assets::locations(game), game);
+        os::unlock_file(lock);
+        g_map_dirty = false;
+        return true;
+    }
+
+    void after_cook(std::span<const std::string> cooked)
+    {
+        std::vector<fs::path> again;
+        for (const auto& [old_path, guid] : std::exchange(g_raced, {}))
+        {
+            if (std::find(cooked.begin(), cooked.end(), old_path) == cooked.end()) { continue; }
+
+            // another asset took the old place: the cook may have written over its output
+            const std::string old_rel = rel_of(old_path);
+            if (const asset_guid_t occupant = assets::guid_of(old_path); occupant != 0 && occupant != guid)
+            {
+                remove_outputs(old_rel);
+                again.push_back(source_path(old_rel));
+            }
+
+            const std::string now = rel_of(assets::location_of(guid));
+            if (now.empty())
+            {
+                g_stale.insert(guid);
+                continue;
+            }
+
+            // the output the move carried predates the cook: its next cook takes the fresh one from the old place
+            // by guid, or (moved back, or the old place taken) cooks again
+            remove_outputs(now);
+            again.push_back(source_path(now));
+        }
+        if (!again.empty()) { asset_watch::cook_edited(again); }
     }
 
     std::string unique_path(const std::string& dir, const std::string& stem, const std::string& ext)
@@ -444,6 +528,9 @@ namespace tau::editor::asset_files
         entries.clear();
         g_orphan_scene.reset();
         g_discarded.clear();
+        g_map_dirty = false;
+        g_raced.clear();
+        g_stale.clear();
 
         std::error_code ec;
         if (g_ctx && !g_ctx->project_cooked_dir.empty()) { fs::remove_all(trash_root(), ec); }
@@ -668,26 +755,20 @@ namespace tau::editor::asset_files
                 }
             }
 
-            if (type && type->has_sub_assets)
+            // a model's parts get new guids, it cooks again; anything else takes a copy of the cooked file
+            // the adopt below queues a cook for what has none
+            const fs::path cooked = cooked_of(rel, false);
+            if (!(type && type->has_sub_assets) && !cooked.empty() && fs::exists(cooked, ec))
             {
-                std::string err;
-                if (!asset_cook::cook_asset(source_root() / copy, err))
-                {
-                    TAU_LOG_ERROR("ASSET_FILES", "Cannot cook {}: {}", copy, err);
-                }
-            }
-            else if (const fs::path cooked = cooked_of(rel, false); !cooked.empty())
-            {
-                // missing: cooked by the next full cook
                 fs::copy_file(cooked, cooked_of(copy, false), ec);
                 if (ec) { TAU_LOG_WARN("ASSET_FILES", "Cannot copy the cooked {}: {}", rel, ec.message()); }
             }
 
             entries[copies[i]] = copy;
-            adopt_assets(source_root() / copy);
+            adopt_assets(source_root() / copy, false);
             made.push_back(copy);
         }
-        write_guid_map();
+        g_map_dirty = true;
 
         history::end(world);
         return made;

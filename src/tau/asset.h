@@ -190,6 +190,10 @@ namespace tau::assets
 
     TAU_ENGINE_API void read_guid_map(const std::string& path);
     TAU_ENGINE_API void merge_guid_map(const std::string& json_text);
+    // as merge_guid_map, already parsed
+    TAU_ENGINE_API void merge_locations(std::span<const std::pair<std::string, asset_guid_t>> entries);
+    // the map's path for the guid, empty if it has none (never loaded, deleted)
+    TAU_ENGINE_API std::string location_of(asset_guid_t guid);
 
     TAU_ENGINE_API asset_guid_t guid_of(std::string_view path);
     // guid first, recorded path as fallback

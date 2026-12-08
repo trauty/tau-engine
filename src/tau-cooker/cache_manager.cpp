@@ -207,12 +207,43 @@ namespace tau::cooker
         return stale.size();
     }
 
+    void asset_cache_t::index_guids()
+    {
+        if (by_guid_built) { return; }
+
+        by_guid_built = true;
+        for (const auto& [key, entry] : data.items())
+        {
+            const std::string text = entry.is_object() && !entry.value("non_output", false)
+                                         ? entry.value("guid", std::string{})
+                                         : std::string{};
+            if (!text.empty()) { by_guid[text] = key; }
+        }
+    }
+
     void asset_cache_t::remember_source(const std::string& out_path, const std::string& source_path, u64_t guid)
     {
         if (!data.contains(out_path) || !data[out_path].is_object()) { return; }
 
         data[out_path]["source"] = source_path;
-        if (guid != 0) { data[out_path]["guid"] = assets::guid_text(guid); }
+        if (guid == 0) { return; }
+
+        const std::string text = assets::guid_text(guid);
+        data[out_path]["guid"] = text;
+
+        // one entry per guid: an older one whose source moved away was cooked by a run the move raced
+        index_guids();
+        std::string& known = by_guid[text];
+        if (!known.empty() && known != out_path && data.contains(known))
+        {
+            std::error_code ec;
+            const std::string old_source = data[known].is_object() ? data[known].value("source", std::string{}) : "";
+            if (!old_source.empty() && old_source != source_path && !std::filesystem::exists(old_source, ec))
+            {
+                data.erase(known);
+            }
+        }
+        known = out_path;
     }
 
     bool asset_cache_t::adopt_moved(const std::string& out_path, const std::string& source_path, u64_t guid)
@@ -220,17 +251,7 @@ namespace tau::cooker
         namespace fs = std::filesystem;
         if (guid == 0 || data.contains(out_path)) { return false; }
 
-        if (!by_guid_built)
-        {
-            by_guid_built = true;
-            for (const auto& [key, entry] : data.items())
-            {
-                const std::string text = entry.is_object() && !entry.value("non_output", false)
-                                             ? entry.value("guid", std::string{})
-                                             : std::string{};
-                if (!text.empty()) { by_guid[text] = key; }
-            }
-        }
+        index_guids();
 
         const std::string guid_text = assets::guid_text(guid);
         const auto found = by_guid.find(guid_text);

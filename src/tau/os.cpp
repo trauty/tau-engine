@@ -285,30 +285,50 @@ namespace tau::os
         // only the write end crosses into the child
         SetHandleInformation(read_end, HANDLE_FLAG_INHERIT, 0);
 
+        HANDLE null_in =
+            CreateFileA("NUL", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, &sec, OPEN_EXISTING, 0, nullptr);
+        if (null_in == INVALID_HANDLE_VALUE) { null_in = nullptr; }
+
+        // a child started by another thread meanwhile would inherit this pipe and hold it open past our child:
+        // each child inherits exactly its own handles
+        HANDLE inherited[2] = {write_end, null_in};
+        SIZE_T list_size = 0;
+        InitializeProcThreadAttributeList(nullptr, 1, 0, &list_size);
+        std::vector<u8_t> list_storage(list_size);
+        auto* list = reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(list_storage.data());
+        const bool listed = list_size > 0 && InitializeProcThreadAttributeList(list, 1, 0, &list_size);
+        const bool handles_listed =
+            listed && UpdateProcThreadAttribute(list, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, inherited,
+                                                (null_in != nullptr ? 2 : 1) * sizeof(HANDLE), nullptr, nullptr);
+
         // the command line's first token is argv[0] to the child, leave it out and every argument shifts
         std::string command_line;
         append_arg(command_line, exe);
         for (const std::string& arg : args) { append_arg(command_line, arg); }
 
-        STARTUPINFOA startup = {};
-        startup.cb = sizeof(startup);
-        startup.dwFlags = STARTF_USESTDHANDLES;
-        startup.hStdOutput = write_end;
-        startup.hStdError = write_end;
-        startup.hStdInput = GetStdHandle(STD_INPUT_HANDLE);
+        STARTUPINFOEXA startup = {};
+        startup.StartupInfo.cb = sizeof(startup);
+        startup.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
+        startup.StartupInfo.hStdOutput = write_end;
+        startup.StartupInfo.hStdError = write_end;
+        startup.StartupInfo.hStdInput = null_in;
+        startup.lpAttributeList = handles_listed ? list : nullptr;
 
         PROCESS_INFORMATION process = {};
 
         // a cancellable run starts its child suspended inside a job object
         // so the child and everything it starts can be ended together
         HANDLE job = cancel != nullptr ? CreateJobObjectA(nullptr, nullptr) : nullptr;
-        const DWORD flags = CREATE_NO_WINDOW | (job != nullptr ? CREATE_SUSPENDED : 0);
+        const DWORD flags = CREATE_NO_WINDOW | (job != nullptr ? CREATE_SUSPENDED : 0) |
+                            (handles_listed ? EXTENDED_STARTUPINFO_PRESENT : 0);
 
-        const BOOL ok =
-            CreateProcessA(bare_name ? nullptr : exe.c_str(), command_line.data(), nullptr, nullptr, TRUE, flags,
-                           nullptr, working_dir.empty() ? nullptr : working_dir.c_str(), &startup, &process);
+        const BOOL ok = CreateProcessA(bare_name ? nullptr : exe.c_str(), command_line.data(), nullptr, nullptr, TRUE,
+                                       flags, nullptr, working_dir.empty() ? nullptr : working_dir.c_str(),
+                                       &startup.StartupInfo, &process);
 
+        if (listed) { DeleteProcThreadAttributeList(list); }
         CloseHandle(write_end);
+        if (null_in != nullptr) { CloseHandle(null_in); }
 
         if (!ok)
         {
@@ -356,6 +376,57 @@ namespace tau::os
 
         return result;
     }
+
+    lock_result_e lock_file(const std::filesystem::path& path, bool wait, file_lock_t& out)
+    {
+        unlock_file(out);
+
+        std::error_code ec;
+        if (path.has_parent_path()) { std::filesystem::create_directories(path.parent_path(), ec); }
+
+        const HANDLE file = CreateFileW(path.c_str(), GENERIC_READ | GENERIC_WRITE,
+                                        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_ALWAYS,
+                                        FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (file == INVALID_HANDLE_VALUE)
+        {
+            TAU_LOG_ERROR("FILE", "Could not open the lock {}: error {}", path.generic_string(), GetLastError());
+            return lock_result_e::FAILED;
+        }
+
+        // the whole range: overlaps any other locker's range
+        OVERLAPPED overlapped = {};
+        const DWORD flags = LOCKFILE_EXCLUSIVE_LOCK | (wait ? 0 : LOCKFILE_FAIL_IMMEDIATELY);
+        if (!LockFileEx(file, flags, 0, MAXDWORD, MAXDWORD, &overlapped))
+        {
+            const DWORD error = GetLastError();
+            CloseHandle(file);
+            if (error == ERROR_LOCK_VIOLATION) { return lock_result_e::BUSY; }
+
+            TAU_LOG_ERROR("FILE", "Could not lock {}: error {}", path.generic_string(), error);
+            return lock_result_e::FAILED;
+        }
+
+        out.handle = reinterpret_cast<intptr_t>(file);
+        return lock_result_e::LOCKED;
+    }
+
+    void unlock_file(file_lock_t& lock)
+    {
+        if (lock.handle == -1) { return; }
+
+        const HANDLE file = reinterpret_cast<HANDLE>(lock.handle);
+        OVERLAPPED overlapped = {};
+        UnlockFileEx(file, 0, MAXDWORD, MAXDWORD, &overlapped);
+        CloseHandle(file);
+        lock.handle = -1;
+    }
+
+    u64_t available_memory()
+    {
+        MEMORYSTATUSEX status = {};
+        status.dwLength = sizeof(status);
+        return GlobalMemoryStatusEx(&status) ? status.ullAvailPhys : 0;
+    }
 } // namespace tau::os
 #elif TAU_PLATFORM_LINUX
     #include <cerrno>
@@ -365,6 +436,7 @@ namespace tau::os
     #include <dlfcn.h>
     #include <fcntl.h>
     #include <link.h>
+    #include <sys/file.h>
     #include <sys/wait.h>
     #include <unistd.h>
     #include <vector>
@@ -555,6 +627,85 @@ namespace tau::os
         }
 
         return result;
+    }
+
+    lock_result_e lock_file(const std::filesystem::path& path, bool wait, file_lock_t& out)
+    {
+        unlock_file(out);
+
+        std::error_code ec;
+        if (path.has_parent_path()) { std::filesystem::create_directories(path.parent_path(), ec); }
+
+        // CLOEXEC: a child forked meanwhile would keep the lock held after this process lets go
+        const int fd = open(path.c_str(), O_RDWR | O_CREAT | O_CLOEXEC, 0644);
+        if (fd < 0)
+        {
+            TAU_LOG_ERROR("FILE", "Could not open the lock {}: {}", path.generic_string(), std::strerror(errno));
+            return lock_result_e::FAILED;
+        }
+
+        int rc = 0;
+        do { rc = flock(fd, LOCK_EX | (wait ? 0 : LOCK_NB)); } while (rc != 0 && errno == EINTR);
+
+        if (rc != 0)
+        {
+            const int error = errno;
+            close(fd);
+            if (error == EWOULDBLOCK) { return lock_result_e::BUSY; }
+
+            TAU_LOG_ERROR("FILE", "Could not lock {}: {}", path.generic_string(), std::strerror(error));
+            return lock_result_e::FAILED;
+        }
+
+        out.handle = fd;
+        return lock_result_e::LOCKED;
+    }
+
+    void unlock_file(file_lock_t& lock)
+    {
+        if (lock.handle == -1) { return; }
+
+        const int fd = static_cast<int>(lock.handle);
+        flock(fd, LOCK_UN);
+        close(fd);
+        lock.handle = -1;
+    }
+
+    u64_t available_memory()
+    {
+        u64_t available = 0;
+        {
+            std::ifstream meminfo("/proc/meminfo");
+            std::string key;
+            u64_t kib = 0;
+            std::string unit;
+            while (meminfo >> key >> kib >> unit)
+            {
+                if (key == "MemAvailable:")
+                {
+                    available = kib * 1024;
+                    break;
+                }
+            }
+        }
+
+        // a cgroup v2 limit (systemd-run MemoryMax, a container) the machine-wide figure does not see
+        std::ifstream cgroup("/proc/self/cgroup");
+        std::string line;
+        while (std::getline(cgroup, line))
+        {
+            if (!line.starts_with("0::")) { continue; }
+
+            const std::string dir = "/sys/fs/cgroup" + line.substr(3);
+            u64_t limit = 0;
+            u64_t current = 0;
+            if (std::ifstream(dir + "/memory.max") >> limit && std::ifstream(dir + "/memory.current") >> current)
+            {
+                const u64_t room = limit > current ? limit - current : 0;
+                available = available == 0 ? room : std::min(available, room);
+            }
+        }
+        return available;
     }
 } // namespace tau::os
 #endif

@@ -16,6 +16,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -321,6 +322,14 @@ namespace
                           const std::string key = prefix + source.rel_path;
                           const std::string path = source.path.generic_string();
 
+                          // moved or deleted since the run was started (the editor cooks its new place after)
+                          std::error_code ec;
+                          if (!fs::exists(source.path, ec))
+                          {
+                              TAU_LOG_INFO("ASSET_COOKER", "{} is gone, not cooked", path);
+                              return true;
+                          }
+
                           // first: listing may hand the source's old guid to a sub-asset
                           const tau::asset_type_t* type = tau::assets::type_by_path(source.rel_path);
                           const tau::cooker::cooker_t cooker =
@@ -421,22 +430,62 @@ namespace
         if (!vfs_path.empty()) { run.reload.push_back(vfs_path); }
     }
 
-    // independent cooks side by side, each with one core for its own encoder
+    // half of what is free when the run starts, a job larger than that runs alone
+    u64_t parallel_budget()
+    {
+        constexpr u64_t MIN_BUDGET = 1ull << 30;
+        const u64_t available = tau::os::available_memory();
+        return available == 0 ? UINT64_MAX : std::max(available / 2, MIN_BUDGET);
+    }
+
+    // as many workers as the largest cook's estimate fits into the budget: any set of them fits
+    // fewer workers, more encoder threads each
+    u32_t memory_bound_workers(const cook_run_t& run, const std::vector<cook_job_t>& jobs)
+    {
+        u64_t largest = 0;
+        for (const cook_job_t& job : jobs)
+        {
+            if (!job.cooker.working_set) { continue; }
+            // a bad meta fails the cook itself, with its error
+            try
+            {
+                largest = std::max(largest, job.cooker.working_set(run.env, job.path));
+            }
+            catch (const std::exception&)
+            {
+            }
+        }
+        if (largest == 0) { return UINT32_MAX; }
+
+        const u64_t budget = parallel_budget();
+        const u64_t fit = std::max<u64_t>(1, budget / largest);
+        if (fit < jobs.size())
+        {
+            TAU_LOG_INFO("ASSET_COOKER", "{} cooks side by side: ~{} MB each, {} MB budget", fit, largest >> 20,
+                         budget >> 20);
+        }
+        return static_cast<u32_t>(std::min<u64_t>(fit, UINT32_MAX));
+    }
+
+    // independent cooks side by side, each with a share of the cores
     void cook_parallel(const cook_run_t& run, std::vector<cook_job_t>& jobs)
     {
         if (jobs.empty()) { return; }
 
         tau::cooker::texture::init_encoder();
-        tau::cooker::cook_env_t env = run.env;
         const u32_t cores = std::max(1u, std::thread::hardware_concurrency());
-        const u32_t workers = std::min<u32_t>(cores, static_cast<u32_t>(jobs.size()));
-        env.threads = std::max(1u, cores / workers);
+        const u32_t workers = std::min({cores, static_cast<u32_t>(jobs.size()), memory_bound_workers(run, jobs)});
 
         std::atomic<std::size_t> next{0};
         auto work = [&]()
         {
+            tau::cooker::cook_env_t env = run.env;
             for (std::size_t i = next++; i < jobs.size(); i = next++)
             {
+                // the last ones take the cores the finished workers leave
+                const u32_t sharing = std::min(workers, static_cast<u32_t>(jobs.size() - i));
+                env.threads = (cores + sharing - 1) / sharing;
+
                 cook_job_t& job = jobs[i];
                 if (!guarded(job.path, [&] { job.result = job.cooker.cook(env, job.path, job.out); }))
                 {
@@ -509,6 +558,15 @@ namespace
                 cache.remember_source(out, path, guid);
                 run.expected_outputs.insert(out);
                 for (const std::string& extra : cache.outputs_of(out)) { run.expected_outputs.insert(extra); }
+
+                // named because it changed: another process may have cooked it since, the caller reloads it anyway
+                if (!run.full())
+                {
+                    if (const std::string vfs = tau::cooker::vfs_of(run.env, path); !vfs.empty())
+                    {
+                        run.reload.push_back(vfs);
+                    }
+                }
                 continue;
             }
 
@@ -670,6 +728,11 @@ namespace
         report["reload"] = run.reload;
         report["classes_changed"] = run.classes_changed;
 
+        // the caller's registry takes this run's guids from here, not from rereading the whole map
+        nlohmann::json locations = nlohmann::json::object();
+        for (const auto& [path, guid] : run.guid_map) { locations[path] = tau::assets::guid_text(guid); }
+        report["locations"] = std::move(locations);
+
         tau::os::write_file_atomic(run.report_path, report.dump(4));
     }
 
@@ -706,6 +769,19 @@ int main(i32 argc, char** argv)
     }
 
     canonicalize_dirs(run);
+
+    // one cook per tree: the cache, the guid map and the outputs are read at the start and written at the end
+    // held until exit, a killed cooker frees it
+    tau::os::file_lock_t lock;
+    const fs::path lock_path = fs::path(run.root_dir) / "cook.lock";
+    tau::os::lock_result_e locked = tau::os::lock_file(lock_path, false, lock);
+    if (locked == tau::os::lock_result_e::BUSY)
+    {
+        TAU_LOG_INFO("ASSET_COOKER", "Waiting for another cook of {} to finish", run.root_dir);
+        locked = tau::os::lock_file(lock_path, true, lock);
+    }
+    if (locked != tau::os::lock_result_e::LOCKED) { return finish(1); }
+
     tau::log::to_file((fs::path(run.root_dir) / "logs" / "cooker.log").string());
 
     // a shared struct moving in C++ changes no shader source, so fingerprint it for the cache

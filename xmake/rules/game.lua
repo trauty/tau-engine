@@ -127,6 +127,12 @@ after_build(function(target)
     depend.on_changed(function()
         import("core.base.json")
 
+        -- the cooker's lock: an editor cook of this tree reads and writes the same map
+        -- released before the game cook below, which takes it itself
+        os.mkdir(proj.cooked_assets_dir)
+        local lock = io.openlock(path.join(proj.cooked_assets_dir, "cook.lock"))
+        lock:lock()
+
         os.tryrm(engine_out)
         os.mkdir(proj.cooked_assets_dir)
         os.cp(info.engine_cooked, proj.cooked_assets_dir)
@@ -147,6 +153,9 @@ after_build(function(target)
             end
         end
         json.savefile(guid_map, merged)
+
+        lock:unlock()
+        lock:close()
     end, {
         files = os.files(path.join(info.engine_cooked, "**")),
         dependfile = engine_depfile

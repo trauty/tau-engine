@@ -1,10 +1,12 @@
 #pragma once
 
+#include "tau/asset.h"
 #include "tau/os.h"
 
 #include <filesystem>
 #include <span>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace tau::editor::asset_cook
@@ -17,11 +19,12 @@ namespace tau::editor::asset_cook
     struct cook_report_t
     {
         // vfs paths, incl. engine passes cooked against the project's classes
+        // a named run also lists the named sources and dependents it found current
         std::vector<std::string> reload;
         bool classes_changed = false;
+        // the guids the run recorded; merged by the caller on the main thread, never by the cook
+        std::vector<std::pair<std::string, asset_guid_t>> locations;
     };
-
-    bool cook_asset(const std::filesystem::path& source_file, std::string& out_err);
 
     // one process; also cooks what was built from the named files
     bool cook_assets(std::span<const std::filesystem::path> source_files, std::string& out_err,

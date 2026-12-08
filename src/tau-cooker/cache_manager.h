@@ -99,7 +99,7 @@ namespace tau::cooker
         // sources whose last cook read any of `files`, via the reverse of the recorded deps
         // outputs cooked before sources were recorded are missed until the next full cook
         std::vector<std::string> sources_depending_on(const std::vector<std::filesystem::path>& files) const;
-        // guid: finds the entry again after a move
+        // guid: finds the entry again after a move; an older entry of the guid whose source is gone is dropped
         void remember_source(const std::string& out_path, const std::string& source_path, u64_t guid);
 
         // a source moved with its guid (editor, or outside with its .meta): the old entry follows it instead of a
@@ -111,9 +111,10 @@ namespace tau::cooker
         size_t retain_only(const std::unordered_set<std::string>& keys);
 
       private:
-        // guid text -> key, built at the first adopt_moved: only entries from earlier runs can have moved
+        // guid text -> key, built at first use
         std::unordered_map<std::string, std::string> by_guid;
         bool by_guid_built = false;
+        void index_guids();
 
         // read: each dep's hash; changed: set when a dep's hash differs from before's
         static std::string combined_dep_hash(const std::vector<std::filesystem::path>& deps,
