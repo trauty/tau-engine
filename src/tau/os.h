@@ -48,7 +48,7 @@ namespace tau::os
 
     struct process_result_t
     {
-        bool started = false;
+        bool started = false; // false: `output` says why when the OS told (Linux: the chdir / exec errno)
         i32 exit_code = -1;
         std::string output;     // stdout and stderr, in the order they were written
         bool cancelled = false; // stopped through a process_cancel_t rather than finishing
@@ -87,4 +87,6 @@ namespace tau::os
     TAU_ENGINE_API process_result_t run_process(const std::string& exe, const std::vector<std::string>& args,
                                                 const std::string& working_dir = {}, const output_line_fn& on_line = {},
                                                 process_cancel_t* cancel = nullptr);
+
+    TAU_ENGINE_API u64_t process_id();
 } // namespace tau::os

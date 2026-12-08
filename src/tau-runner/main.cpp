@@ -46,6 +46,7 @@ int main(int argc, char* argv[])
         .headless = options.headless,
         .renderdoc = options.renderdoc,
         .settings = options.settings,
+        .log_level = tau::log::level_e::LOG_DEBUG,
     };
     if (!tau::engine::init(engine_config)) { return -1; }
     if (!tau::renderer::settings::clean())

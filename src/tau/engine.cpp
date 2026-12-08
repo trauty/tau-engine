@@ -64,16 +64,26 @@ namespace tau::engine
         tau::vfs::init(game_name);
 
         tau::log::init();
-        tau::log::set_level(tau::log::level_e::LOG_DEBUG);
+        tau::log::set_level(config.log_level);
 
         // a release build has no console to print to, so without this a crash leaves nothing behind
         // named after the process, as the editor and a game can share a bin directory
+        // an installed game's bin directory can be read-only: then user://logs
+        std::string bin_log_path;
         if (const char* base = SDL_GetBasePath())
         {
-            const std::filesystem::path log_path = std::filesystem::path(base) / "logs" / (config.name + ".log");
-            if (!tau::log::to_file(log_path.string()))
+            bin_log_path = (std::filesystem::path(base) / "logs" / (config.name + ".log")).string();
+        }
+        if (bin_log_path.empty() || !tau::log::to_file(bin_log_path))
+        {
+            const std::string user_log_path = tau::vfs::resolve("user://logs/" + config.name + ".log");
+            if (user_log_path.empty() || !tau::log::to_file(user_log_path))
             {
-                TAU_LOG_WARN("ENGINE", "Could not open a log file at {}", log_path.string());
+                TAU_LOG_WARN("ENGINE", "Could not open a log file at {} or {}", bin_log_path, user_log_path);
+            }
+            else if (!bin_log_path.empty())
+            {
+                TAU_LOG_INFO("ENGINE", "{} is not writable, logging to {}", bin_log_path, user_log_path);
             }
         }
 
@@ -205,7 +215,7 @@ namespace tau::engine
                 default: break;
                 }
 
-                if (!handled_by_user && !is_suspended) { tau::input::detail::process(event); }
+                tau::input::detail::process(event, handled_by_user || is_suspended);
             }
 
             if (is_suspended)

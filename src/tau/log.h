@@ -31,6 +31,9 @@ namespace tau::log
     };
 
     TAU_ENGINE_API void set_level(level_e level);
+    TAU_ENGINE_API bool enabled(level_e level);
+    // trace, debug, info, warn, error, fatal; false for anything else
+    TAU_ENGINE_API bool parse_level(std::string_view name, level_e& out);
     TAU_ENGINE_API void set_max_file_size(size_t size);
 
     // a path with an extension names the file, anything else is a directory for a dated file
@@ -50,6 +53,7 @@ namespace tau::log
 
     TAU_ENGINE_API void init();
     TAU_ENGINE_API void shutdown();
+    // FATAL returns once every line queued before it is written and flushed (callers abort next)
     TAU_ENGINE_API void write(level_e level, const char* category, std::string_view msg);
 } // namespace tau::log
 
@@ -57,46 +61,19 @@ namespace tau::log
     #define TAU_LOG_LEVEL tau::log::level_e::LOG_DEBUG
 #endif
 
-#define TAU_LOG_TRACE(cat, fmtstr, ...)                                                                                \
-    if constexpr (tau::log::level_e::LOG_TRACE >= TAU_LOG_LEVEL)                                                       \
-    tau::log::write(tau::log::level_e::LOG_TRACE, cat, fmt::format(fmtstr __VA_OPT__(, ) __VA_ARGS__))
+// do-while: safe under an unbraced if / else. the runtime level is checked before the message is formatted
+#define TAU_LOG_AT(lvl, cat, fmtstr, ...)                                                                              \
+    do                                                                                                                 \
+    {                                                                                                                  \
+        if constexpr (lvl >= TAU_LOG_LEVEL)                                                                            \
+        {                                                                                                              \
+            if (tau::log::enabled(lvl)) { tau::log::write(lvl, cat, fmt::format(fmtstr __VA_OPT__(, ) __VA_ARGS__)); } \
+        }                                                                                                              \
+    } while (0)
 
-#define TAU_LOG_DEBUG(cat, fmtstr, ...)                                                                                \
-    if constexpr (tau::log::level_e::LOG_DEBUG >= TAU_LOG_LEVEL)                                                       \
-    tau::log::write(tau::log::level_e::LOG_DEBUG, cat, fmt::format(fmtstr __VA_OPT__(, ) __VA_ARGS__))
-
-#define TAU_LOG_INFO(cat, fmtstr, ...)                                                                                 \
-    if constexpr (tau::log::level_e::LOG_INFO >= TAU_LOG_LEVEL)                                                        \
-    tau::log::write(tau::log::level_e::LOG_INFO, cat, fmt::format(fmtstr __VA_OPT__(, ) __VA_ARGS__))
-
-#define TAU_LOG_WARN(cat, fmtstr, ...)                                                                                 \
-    if constexpr (tau::log::level_e::LOG_WARN >= TAU_LOG_LEVEL)                                                        \
-    tau::log::write(tau::log::level_e::LOG_WARN, cat, fmt::format(fmtstr __VA_OPT__(, ) __VA_ARGS__))
-
-#define TAU_LOG_ERROR(cat, fmtstr, ...)                                                                                \
-    if constexpr (tau::log::level_e::LOG_ERROR >= TAU_LOG_LEVEL)                                                       \
-    tau::log::write(tau::log::level_e::LOG_ERROR, cat, fmt::format(fmtstr __VA_OPT__(, ) __VA_ARGS__))
-
-#define TAU_LOG_FATAL(cat, fmtstr, ...)                                                                                \
-    if constexpr (tau::log::level_e::LOG_FATAL >= TAU_LOG_LEVEL)                                                       \
-    tau::log::write(tau::log::level_e::LOG_FATAL, cat, fmt::format(fmtstr __VA_OPT__(, ) __VA_ARGS__))
-
-/*TAU_LOG_DEBUG(
-                "CAMERA", "\n{} {} {} {}\n{} {} {} {}\n{} {} {} {}\n{} {} {} {}\n",
-                cached_world_matrix.m00,
-                cached_world_matrix.m01,
-                cached_world_matrix.m02,
-                cached_world_matrix.m03,
-                cached_world_matrix.m10,
-                cached_world_matrix.m11,
-                cached_world_matrix.m12,
-                cached_world_matrix.m13,
-                cached_world_matrix.m20,
-                cached_world_matrix.m21,
-                cached_world_matrix.m22,
-                cached_world_matrix.m23,
-                cached_world_matrix.m30,
-                cached_world_matrix.m31,
-                cached_world_matrix.m32,
-                cached_world_matrix.m33
-            );*/
+#define TAU_LOG_TRACE(cat, fmtstr, ...) TAU_LOG_AT(tau::log::level_e::LOG_TRACE, cat, fmtstr __VA_OPT__(, ) __VA_ARGS__)
+#define TAU_LOG_DEBUG(cat, fmtstr, ...) TAU_LOG_AT(tau::log::level_e::LOG_DEBUG, cat, fmtstr __VA_OPT__(, ) __VA_ARGS__)
+#define TAU_LOG_INFO(cat, fmtstr, ...) TAU_LOG_AT(tau::log::level_e::LOG_INFO, cat, fmtstr __VA_OPT__(, ) __VA_ARGS__)
+#define TAU_LOG_WARN(cat, fmtstr, ...) TAU_LOG_AT(tau::log::level_e::LOG_WARN, cat, fmtstr __VA_OPT__(, ) __VA_ARGS__)
+#define TAU_LOG_ERROR(cat, fmtstr, ...) TAU_LOG_AT(tau::log::level_e::LOG_ERROR, cat, fmtstr __VA_OPT__(, ) __VA_ARGS__)
+#define TAU_LOG_FATAL(cat, fmtstr, ...) TAU_LOG_AT(tau::log::level_e::LOG_FATAL, cat, fmtstr __VA_OPT__(, ) __VA_ARGS__)

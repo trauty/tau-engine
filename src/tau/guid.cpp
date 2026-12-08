@@ -1,15 +1,45 @@
 #include "tau/guid.h"
 
+#include "tau/os.h"
+
+#include <array>
 #include <charconv>
+#include <chrono>
 #include <mutex>
 #include <random>
 
 namespace tau::guid
 {
+    namespace
+    {
+        // random_device() gives 32 bits: one draw left every process on one of 2^32 sequences
+        // several draws plus clocks, pid and a stack address keep two processes apart even if it repeats itself
+        std::mt19937_64 seeded_rng()
+        {
+            std::random_device device;
+            std::array<u32_t, 16> words{};
+            for (size_t i = 0; i < 8; i++) { words[i] = device(); }
+
+            const u64_t steady = static_cast<u64_t>(std::chrono::steady_clock::now().time_since_epoch().count());
+            const u64_t system = static_cast<u64_t>(std::chrono::system_clock::now().time_since_epoch().count());
+            const u64_t pid = static_cast<u64_t>(os::process_id());
+            const u64_t stack = static_cast<u64_t>(reinterpret_cast<uintptr_t>(&device));
+            const u64_t mixed[] = {steady, system, pid, stack};
+            for (size_t i = 0; i < 4; i++)
+            {
+                words[8 + i * 2] = static_cast<u32_t>(mixed[i]);
+                words[8 + i * 2 + 1] = static_cast<u32_t>(mixed[i] >> 32);
+            }
+
+            std::seed_seq seq(words.begin(), words.end());
+            return std::mt19937_64(seq);
+        }
+    } // namespace
+
     u64_t generate()
     {
         static std::mutex mutex;
-        static std::mt19937_64 rng{std::random_device{}()};
+        static std::mt19937_64 rng = seeded_rng();
 
         std::scoped_lock lock(mutex);
         u64_t guid = 0;

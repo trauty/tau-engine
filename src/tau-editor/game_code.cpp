@@ -78,7 +78,8 @@ namespace tau::editor::game_code
             const os::process_result_t run = os::run_process("xmake", args, project_dir, forward, &cancel);
             if (!run.started)
             {
-                TAU_LOG_ERROR("EDITOR", "Could not start xmake to {} the project -- is it on PATH?", what);
+                TAU_LOG_ERROR("EDITOR", "Could not start xmake to {} the project -- is it on PATH? {}", what,
+                              run.output);
                 return false;
             }
 

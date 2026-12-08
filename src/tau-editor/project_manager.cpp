@@ -16,6 +16,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <mutex>
 #include <string>
 #include <system_error>
 #include <utility>
@@ -168,6 +169,8 @@ namespace tau::editor::project_manager
             return (home && *home) ? home : nullptr;
         }
 
+        // SDL may answer on its own dialog thread (it does on Windows)
+        std::mutex g_dialog_mutex;
         std::string g_dialog_pick;
         bool g_dialog_ready = false;
         bool g_dialog_open = false;
@@ -176,10 +179,11 @@ namespace tau::editor::project_manager
 
         void SDLCALL open_project_dialog_cb(void* /*userdata*/, const char* const* filelist, int /*filter*/)
         {
-            g_dialog_open = false;
-            g_dialog_ready = true;
+            const std::scoped_lock lock(g_dialog_mutex);
             g_dialog_pick.clear();
             if (filelist && filelist[0]) { g_dialog_pick = filelist[0]; }
+            g_dialog_open = false;
+            g_dialog_ready = true;
         }
     } // namespace
 
@@ -268,13 +272,23 @@ namespace tau::editor::project_manager
 
         std::string& status = g_status;
 
-        if (g_dialog_ready)
+        std::string dialog_pick;
+        bool dialog_ready = false;
+        bool dialog_open = false;
         {
-            g_dialog_ready = false;
-            if (!g_dialog_pick.empty())
+            const std::scoped_lock lock(g_dialog_mutex);
+            dialog_ready = std::exchange(g_dialog_ready, false);
+            if (dialog_ready) { dialog_pick = std::move(g_dialog_pick); }
+            g_dialog_pick.clear();
+            dialog_open = g_dialog_open;
+        }
+
+        if (dialog_ready)
+        {
+            if (!dialog_pick.empty())
             {
                 std::string resolved;
-                if (resolve_project_arg(g_dialog_pick, resolved))
+                if (resolve_project_arg(dialog_pick, resolved))
                 {
                     out_project_file = resolved;
                     open_now = true;
@@ -284,7 +298,6 @@ namespace tau::editor::project_manager
                     status = "Selected file is not a .tauproject";
                 }
             }
-            g_dialog_pick.clear();
         }
 
         if (ImGui::CollapsingHeader("New Project", ImGuiTreeNodeFlags_DefaultOpen))
@@ -322,14 +335,17 @@ namespace tau::editor::project_manager
 
         if (ImGui::CollapsingHeader("Open Project", ImGuiTreeNodeFlags_DefaultOpen))
         {
-            ImGui::BeginDisabled(g_dialog_open);
+            ImGui::BeginDisabled(dialog_open);
             if (ImGui::Button("Open Project..."))
             {
                 static const SDL_DialogFileFilter filters[] = {
                     {"tau project", "tauproject"},
                 };
-                g_dialog_open = true;
-                g_dialog_ready = false;
+                {
+                    const std::scoped_lock lock(g_dialog_mutex);
+                    g_dialog_open = true;
+                    g_dialog_ready = false;
+                }
                 SDL_ShowOpenFileDialog(open_project_dialog_cb, nullptr, tau::window::get_window(), filters, 1, nullptr,
                                        false);
             }

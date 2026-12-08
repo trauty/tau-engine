@@ -320,7 +320,7 @@ namespace tau::editor::asset_cook
 
         if (!run.started)
         {
-            out_err = "could not start " + cooker.string();
+            out_err = run.output.empty() ? "could not start " + cooker.string() : run.output;
             return false;
         }
 

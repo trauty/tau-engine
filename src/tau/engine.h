@@ -1,6 +1,6 @@
 #pragma once
-
 #include "defines.h"
+#include "tau/log.h"
 #include "tau/render/settings.h"
 #include "tau/world.h"
 
@@ -34,6 +34,8 @@ namespace tau::engine
         bool renderdoc = false;
         // --preset / --set from the command line
         renderer::settings::args_t settings;
+        // release games skip debug lines; tools (editor, runner) ask for debug
+        log::level_e log_level = DEBUG_BUILD ? log::level_e::LOG_DEBUG : log::level_e::LOG_INFO;
     };
 
     TAU_ENGINE_API bool init(const engine_config_t& config);

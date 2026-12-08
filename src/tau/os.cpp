@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <array>
 #include <cstdint>
+#include <fmt/format.h>
 
 namespace tau::os
 {
@@ -79,6 +80,8 @@ namespace tau::os
 // untested
 namespace tau::os
 {
+    u64_t process_id() { return GetCurrentProcessId(); }
+
     lib_handle_t load_lib(const char* path) { return (lib_handle_t)LoadLibraryA(path); }
 
     lib_handle_t find_loaded_lib(const char* name) { return (lib_handle_t)GetModuleHandleA(name); }
@@ -275,8 +278,10 @@ namespace tau::os
     }
 } // namespace tau::os
 #elif TAU_PLATFORM_LINUX
+    #include <cerrno>
     #include <csignal>
     #include <cstdint>
+    #include <cstring>
     #include <dlfcn.h>
     #include <fcntl.h>
     #include <link.h>
@@ -285,6 +290,8 @@ namespace tau::os
     #include <vector>
 namespace tau::os
 {
+    u64_t process_id() { return static_cast<u64_t>(getpid()); }
+
     lib_handle_t load_lib(const char* path) { return dlopen(path, RTLD_NOW); }
 
     lib_handle_t find_loaded_lib(const char* name) { return dlopen(name, RTLD_NOW | RTLD_NOLOAD); }
@@ -365,11 +372,29 @@ namespace tau::os
         int pipe_fds[2] = {-1, -1};
         if (pipe2(pipe_fds, O_CLOEXEC) != 0) { return result; }
 
+        // the child of a multithreaded process may only make async-signal-safe calls: no allocation after fork
+        std::vector<char*> argv;
+        argv.reserve(args.size() + 2);
+        argv.push_back(const_cast<char*>(exe.c_str()));
+        for (const std::string& arg : args) { argv.push_back(const_cast<char*>(arg.c_str())); }
+        argv.push_back(nullptr);
+
+        // the child writes {step, errno} here if chdir or exec fails; a successful exec closes it (close-on-exec)
+        int error_fds[2] = {-1, -1};
+        if (pipe2(error_fds, O_CLOEXEC) != 0)
+        {
+            close(pipe_fds[0]);
+            close(pipe_fds[1]);
+            return result;
+        }
+
         const pid_t pid = fork();
         if (pid < 0)
         {
             close(pipe_fds[0]);
             close(pipe_fds[1]);
+            close(error_fds[0]);
+            close(error_fds[1]);
             return result;
         }
 
@@ -379,23 +404,46 @@ namespace tau::os
             if (cancel != nullptr) { setpgid(0, 0); }
 
             close(pipe_fds[0]);
+            close(error_fds[0]);
             dup2(pipe_fds[1], STDOUT_FILENO);
             dup2(pipe_fds[1], STDERR_FILENO);
             close(pipe_fds[1]);
 
-            std::vector<char*> argv;
-            argv.push_back(const_cast<char*>(exe.c_str()));
-            for (const std::string& arg : args) { argv.push_back(const_cast<char*>(arg.c_str())); }
-            argv.push_back(nullptr);
-
-            if (!working_dir.empty() && chdir(working_dir.c_str()) != 0) { _exit(127); }
-
-            // execvp searches PATH for a bare name and takes a path as given, same as Windows
-            execvp(exe.c_str(), argv.data());
-            _exit(127); // only reached if exec failed
+            int failure[2] = {0, 0};
+            if (!working_dir.empty() && chdir(working_dir.c_str()) != 0) { failure[0] = 1; }
+            else
+            {
+                // execvp searches PATH for a bare name and takes a path as given, same as Windows
+                execvp(exe.c_str(), argv.data());
+                failure[0] = 2;
+            }
+            failure[1] = errno;
+            [[maybe_unused]] const ssize_t written = write(error_fds[1], failure, sizeof(failure));
+            _exit(127);
         }
 
         close(pipe_fds[1]);
+        close(error_fds[1]);
+
+        // 0 bytes: exec succeeded
+        int failure[2] = {0, 0};
+        ssize_t failure_bytes = 0;
+        do
+        {
+            failure_bytes = read(error_fds[0], failure, sizeof(failure));
+        } while (failure_bytes < 0 && errno == EINTR);
+        close(error_fds[0]);
+
+        if (failure_bytes == static_cast<ssize_t>(sizeof(failure)))
+        {
+            close(pipe_fds[0]);
+            int status = 0;
+            waitpid(pid, &status, 0);
+            result.output = fmt::format("{} failed for {}: {}", failure[0] == 1 ? "chdir" : "exec",
+                                        failure[0] == 1 ? working_dir : exe, std::strerror(failure[1]));
+            return result;
+        }
+
         result.started = true;
 
         if (cancel != nullptr)

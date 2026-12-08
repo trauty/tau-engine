@@ -10,8 +10,12 @@
 #include <SDL3/SDL_events.h>
 #include <SDL3/SDL_scancode.h>
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cstring>
+#include <span>
+#include <utility>
+#include <vector>
 
 namespace tau::input
 {
@@ -44,6 +48,7 @@ namespace tau::input
         input_state_t triggerState;
         input_callback_t callback;
         void* owner = nullptr; // module that registered it; its code is what the callback runs
+        bool removed = false;  // removed during a dispatch, erased after it
     };
 
     namespace
@@ -52,6 +57,12 @@ namespace tau::input
         std::vector<key_e> scancode_map;
         std::vector<std::vector<action_id_t>> keybinds;
         flat_map_t<std::vector<action_listener_t>> listeners;
+
+        // callbacks may add or remove listeners: while a dispatch runs, adds wait here and removals only flag
+        // so no listener vector the dispatch walks changes size; both apply when the outermost dispatch ends
+        u32_t dispatch_depth = 0;
+        std::vector<std::pair<action_id_t, action_listener_t>> deferred_adds;
+        bool deferred_removals = false;
 
         void build_lookup_table()
         {
@@ -126,23 +137,58 @@ namespace tau::input
             scancode_map[SDL_SCANCODE_F12] = key_e::F12;
         }
 
-        void dispatch_action(key_e key_t, input_state_t state)
+        void apply_deferred()
         {
-            if ((size_t)key_t >= keybinds.size()) { return; }
-
-            const std::vector<action_id_t>& actions = keybinds[(size_t)key_t];
-            for (action_id_t id : actions)
+            if (deferred_removals)
             {
-                const std::vector<action_listener_t>* iter = listeners.find(id);
-                if (iter != nullptr)
+                deferred_removals = false;
+                for (auto [action_id, action_listeners] : listeners)
                 {
-                    input_context_t ctx = {id, state, key_t};
-                    for (const action_listener_t& listener : *iter)
-                    {
-                        if (listener.triggerState == state) { listener.callback(ctx); }
-                    }
+                    std::erase_if(action_listeners, [](const action_listener_t& listener) { return listener.removed; });
                 }
             }
+
+            std::vector<std::pair<action_id_t, action_listener_t>> adds;
+            std::swap(adds, deferred_adds);
+            for (auto& [id, listener] : adds) { listeners[id].push_back(std::move(listener)); }
+        }
+
+        void dispatch_action(key_e key, input_state_t state)
+        {
+            if ((size_t)key >= keybinds.size() || keybinds[(size_t)key].empty()) { return; }
+
+            // a callback may bind / unbind this key: walk a copy of its action ids
+            constexpr size_t INLINE_IDS = 16;
+            const std::vector<action_id_t>& bound = keybinds[(size_t)key];
+            std::array<action_id_t, INLINE_IDS> inline_ids;
+            std::vector<action_id_t> heap_ids;
+            std::span<const action_id_t> ids;
+            if (bound.size() <= INLINE_IDS)
+            {
+                std::copy(bound.begin(), bound.end(), inline_ids.begin());
+                ids = {inline_ids.data(), bound.size()};
+            }
+            else
+            {
+                heap_ids = bound;
+                ids = heap_ids;
+            }
+
+            dispatch_depth++;
+            for (action_id_t id : ids)
+            {
+                const std::vector<action_listener_t>* action_listeners = listeners.find(id);
+                if (action_listeners == nullptr) { continue; }
+
+                const input_context_t ctx = {id, state, key};
+                const size_t count = action_listeners->size();
+                for (size_t i = 0; i < count; i++)
+                {
+                    const action_listener_t& listener = (*action_listeners)[i];
+                    if (!listener.removed && listener.triggerState == state) { listener.callback(ctx); }
+                }
+            }
+            if (--dispatch_depth == 0) { apply_deferred(); }
         }
 
         void processHoldEvents()
@@ -212,10 +258,15 @@ namespace tau::input
         action_id_t id = tau::hash_string(action_name.c_str());
 
         static std::atomic<u32_t> nextId{0};
-        listener_id_t listener_id_t = nextId.fetch_add(1, std::memory_order_relaxed);
+        const listener_id_t listener_id = nextId.fetch_add(1, std::memory_order_relaxed);
 
-        listeners[id].push_back({listener_id_t, state, callback, os::module_base_of(TAU_CALLER_ADDRESS())});
-        return listener_id_t;
+        action_listener_t listener{listener_id, state, std::move(callback), os::module_base_of(TAU_CALLER_ADDRESS())};
+        if (dispatch_depth > 0) { deferred_adds.emplace_back(id, std::move(listener)); }
+        else
+        {
+            listeners[id].push_back(std::move(listener));
+        }
+        return listener_id;
     }
 
     namespace
@@ -223,7 +274,8 @@ namespace tau::input
         // every listener remembers the module that registered it, a game library's go when it unloads
         u32_t remove_listeners_of(void* module_base)
         {
-            u32_t removed = 0;
+            u32_t removed = static_cast<u32_t>(std::erase_if(deferred_adds, [module_base](const auto& add)
+                                                             { return add.second.owner == module_base; }));
             for (auto [action_id, action_listeners] : listeners)
             {
                 const auto first = std::remove_if(action_listeners.begin(), action_listeners.end(),
@@ -240,6 +292,25 @@ namespace tau::input
 
     void remove_listener(listener_id_t id)
     {
+        if (dispatch_depth > 0)
+        {
+            if (std::erase_if(deferred_adds, [id](const auto& add) { return add.second.id == id; }) > 0) { return; }
+
+            for (auto [action_id, action_listeners] : listeners)
+            {
+                for (action_listener_t& listener : action_listeners)
+                {
+                    if (listener.id == id && !listener.removed)
+                    {
+                        listener.removed = true;
+                        deferred_removals = true;
+                        return;
+                    }
+                }
+            }
+            return;
+        }
+
         for (auto [action_id, action_listeners] : listeners)
         {
             auto iter = std::remove_if(action_listeners.begin(), action_listeners.end(),
@@ -317,12 +388,12 @@ namespace tau::input
             processHoldEvents();
         }
 
-        void process(const SDL_Event& event)
+        void process(const SDL_Event& event, bool filtered)
         {
             switch (event.type)
             {
             case SDL_EVENT_KEY_DOWN:
-                if (event.key.repeat == 0 && event.key.scancode < scancode_map.size())
+                if (!filtered && event.key.repeat == 0 && event.key.scancode < scancode_map.size())
                 {
                     key_e key_t = scancode_map[event.key.scancode];
                     if (key_t != key_e::Unknown)
@@ -336,8 +407,9 @@ namespace tau::input
             case SDL_EVENT_KEY_UP:
                 if (event.key.scancode < scancode_map.size())
                 {
+                    // only a key that is down: RELEASED pairs with its PRESSED
                     key_e key = scancode_map[event.key.scancode];
-                    if (key != key_e::Unknown)
+                    if (key != key_e::Unknown && input_state.cur_key[(i32_t)key])
                     {
                         input_state.cur_key[(i32_t)key] = false;
                         dispatch_action(key, input_state_t::RELEASED);
@@ -346,7 +418,7 @@ namespace tau::input
                 break;
 
             case SDL_EVENT_MOUSE_BUTTON_DOWN:
-                if (event.button.button > 0 && event.button.button <= 3)
+                if (!filtered && event.button.button > 0 && event.button.button <= 3)
                 {
                     input_state.cur_mouse[event.button.button - 1] = true;
                 }
@@ -360,6 +432,7 @@ namespace tau::input
                 break;
 
             case SDL_EVENT_MOUSE_MOTION:
+                if (filtered) { break; }
                 input_state.raw_mouse_x = event.motion.x;
                 input_state.raw_mouse_y = event.motion.y;
 
@@ -371,7 +444,9 @@ namespace tau::input
 
                 break;
 
-            case SDL_EVENT_MOUSE_WHEEL: input_state.scroll_delta += event.wheel.y; break;
+            case SDL_EVENT_MOUSE_WHEEL:
+                if (!filtered) { input_state.scroll_delta += event.wheel.y; }
+                break;
             }
         }
     } // namespace detail

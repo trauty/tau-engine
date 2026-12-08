@@ -36,17 +36,27 @@ int main(int argc, char* argv[])
     const char* fallback_name = "tau";
 #endif
     const char* window_name = have_project ? project.project_name.c_str() : fallback_name;
-    tau::renderer::settings::args_t settings_args;
+    tau::engine::engine_config_t config{.name = window_name};
     // a standalone game has no project argument
     for (i32 i = have_project ? 2 : 1; i < argc; i++)
     {
-        if (!tau::renderer::settings::take_arg(argc, argv, i, settings_args))
+        const std::string_view arg = argv[i];
+        constexpr std::string_view level_arg = "--log-level=";
+        if (arg.starts_with(level_arg))
+        {
+            if (!tau::log::parse_level(arg.substr(level_arg.size()), config.log_level))
+            {
+                TAU_LOG_WARN("ENGINE", "Unknown log level: {} (trace, debug, info, warn, error, fatal)", argv[i]);
+            }
+            continue;
+        }
+        if (!tau::renderer::settings::take_arg(argc, argv, i, config.settings))
         {
             TAU_LOG_WARN("ENGINE", "Unknown argument: {}", argv[i]);
         }
     }
 
-    if (!tau::engine::init({.name = window_name, .settings = settings_args})) { return -1; }
+    if (!tau::engine::init(config)) { return -1; }
 
     // engine::init() already mounted the cooked tree beside the binary and loaded its guid map
     // a project keeps its own engine asset copy, its root supersedes that one, guid maps merge

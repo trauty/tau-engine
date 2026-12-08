@@ -275,7 +275,11 @@ int main(i32 argc, char** argv)
     const std::string user_dir = tau::editor::project_manager::user_dir();
     tau::vfs::mount("user://", user_dir);
 
-    if (!tau::engine::init({.name = "tau-editor", .renderdoc = load_renderdoc})) { return -1; }
+    if (!tau::engine::init(
+            {.name = "tau-editor", .renderdoc = load_renderdoc, .log_level = tau::log::level_e::LOG_DEBUG}))
+    {
+        return -1;
+    }
 
     SDL_SetHint(SDL_HINT_QUIT_ON_LAST_WINDOW_CLOSE, "0");
 
