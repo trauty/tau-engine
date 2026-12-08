@@ -270,7 +270,7 @@ namespace tau
 
     void asset_loader_t<mesh_t>::publish(mesh_t& mesh)
     {
-        // after the copy: the frame that builds the BLASes acquires the buffer
+        // after the copy: the BLAS frame acquires the buffer
         std::vector<gpu::MeshPart> records(mesh.parts.size());
         for (std::size_t i = 0; i < mesh.parts.size(); i++)
         {

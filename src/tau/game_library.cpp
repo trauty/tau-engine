@@ -16,7 +16,7 @@ namespace tau::game_library
         using stamp_fn = const char* (*)();
         using load_vulkan_fn = void (*)(VkInstance instance, VkDevice device);
 
-        // closed while their jobs still ran
+        // closed with jobs still running
         std::vector<game_library_t> g_retired;
 
         void free_now(game_library_t& lib)

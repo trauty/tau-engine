@@ -39,17 +39,17 @@ namespace tau::log
 
         std::atomic<level_e> crt_level = level_e::LOG_INFO;
 
-        // the file and its rotation state: the worker writes, to_file opens, a FATAL without a worker writes
+        // file + rotation state: worker, to_file, FATAL without a worker
         std::mutex file_mutex;
         std::ofstream log_file;
         std::string base_log_path;
         u32_t crt_file_index = 0;
         size_t crt_file_size = 0;
-        std::atomic<size_t> max_file_size = 5 * 1024 * 1024;
-        // read without the file lock: whether a line also queues its file copy
+        constexpr size_t MAX_FILE_SIZE = 5 * 1024 * 1024;
+        // read without file_mutex
         std::atomic<bool> file_open = false;
 
-        // queued_seq counts lines queued, written_seq the ones the worker wrote and flushed (both under queue_mutex)
+        // queued_seq / written_seq under queue_mutex
         std::mutex queue_mutex;
         std::condition_variable queue_vc;
         std::condition_variable written_cv;
@@ -59,7 +59,6 @@ namespace tau::log
         bool is_running = false;
         std::thread worker;
 
-        // a FATAL waits this long for the worker, then returns anyway (it aborts next)
         constexpr std::chrono::seconds FATAL_FLUSH_WAIT{2};
 
         // the ring a UI reads. history_next_seq counts every line ever kept
@@ -99,15 +98,14 @@ namespace tau::log
         {
             if (log_file.is_open()) log_file.close();
 
-            // the file is appended to across runs: skip the ones already full, or each run (and every batch) would
-            // append to all of them on its way to the newest
+            // appended across runs: skip full files
             std::string path_to_open;
             while (true)
             {
                 path_to_open = crt_file_index == 0 ? base_log_path : rotated_log_path(crt_file_index);
                 std::error_code ec;
                 const uintmax_t size = std::filesystem::file_size(path_to_open, ec);
-                if (ec || size < max_file_size.load(std::memory_order_relaxed)) { break; }
+                if (ec || size < MAX_FILE_SIZE) { break; }
                 crt_file_index++;
             }
 
@@ -160,7 +158,7 @@ namespace tau::log
                 crt_file_size += msg.text.size() + 1;
                 wrote_file = true;
 
-                if (crt_file_size >= max_file_size.load(std::memory_order_relaxed))
+                if (crt_file_size >= MAX_FILE_SIZE)
                 {
                     log_file.flush();
                     crt_file_index++;
@@ -168,7 +166,7 @@ namespace tau::log
                 }
             }
 
-            // once per batch: a pipe (the cooker under the editor) is block buffered and readers see nothing until exit
+            // once per batch: pipes are block buffered (the cooker under the editor)
             if (wrote_console) { std::cout.flush(); }
             if (wrote_file && log_file.is_open()) { log_file.flush(); }
         }
@@ -207,9 +205,6 @@ namespace tau::log
         }
         return false;
     }
-
-    void set_max_file_size(size_t new_max_file_size)
-    { max_file_size.store(new_max_file_size, std::memory_order_relaxed); }
 
     std::string strip_ansi(std::string_view text)
     {
@@ -292,7 +287,7 @@ namespace tau::log
         log_file << fmt::format("---- session started {:%Y-%m-%d %H:%M:%S} ----", started) << std::endl;
         if (!log_file)
         {
-            // opened but not writable (a full disk, a read-only mount)
+            // opened but not writable: full disk, read-only mount
             log_file.close();
             file_open.store(false, std::memory_order_release);
             return false;
@@ -321,8 +316,8 @@ namespace tau::log
         const bool to_file = file_open.load(std::memory_order_acquire);
         log_msg_t file_msg{to_file ? format_line(level, category, msg, true) : std::string{}, false};
 
-        // a FATAL is followed by abort(): it goes behind the lines queued before it and returns once all are written
-        // without a worker (before init, after shutdown) the caller writes the queue itself
+        // FATAL: queued behind earlier lines, returns once all are written (abort follows)
+        // no worker (before init, after shutdown): the caller writes the queue
         std::unique_lock lock(queue_mutex);
         msg_queue.push(std::move(console_msg));
         if (to_file) { msg_queue.push(std::move(file_msg)); }

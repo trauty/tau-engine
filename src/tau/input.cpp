@@ -58,8 +58,7 @@ namespace tau::input
         std::vector<std::vector<action_id_t>> keybinds;
         flat_map_t<std::vector<action_listener_t>> listeners;
 
-        // callbacks may add or remove listeners: while a dispatch runs, adds wait here and removals only flag
-        // so no listener vector the dispatch walks changes size; both apply when the outermost dispatch ends
+        // during a dispatch adds wait here, removals only flag; applied after the outermost one
         u32_t dispatch_depth = 0;
         std::vector<std::pair<action_id_t, action_listener_t>> deferred_adds;
         bool deferred_removals = false;
@@ -157,7 +156,7 @@ namespace tau::input
         {
             if ((size_t)key >= keybinds.size() || keybinds[(size_t)key].empty()) { return; }
 
-            // a callback may bind / unbind this key: walk a copy of its action ids
+            // a callback may rebind this key: walk a copy
             constexpr size_t INLINE_IDS = 16;
             const std::vector<action_id_t>& bound = keybinds[(size_t)key];
             std::array<action_id_t, INLINE_IDS> inline_ids;
@@ -271,7 +270,7 @@ namespace tau::input
 
     namespace
     {
-        // every listener remembers the module that registered it, a game library's go when it unloads
+        // registering module: a game library's go at unload
         u32_t remove_listeners_of(void* module_base)
         {
             u32_t removed = static_cast<u32_t>(std::erase_if(deferred_adds, [module_base](const auto& add)
@@ -407,7 +406,7 @@ namespace tau::input
             case SDL_EVENT_KEY_UP:
                 if (event.key.scancode < scancode_map.size())
                 {
-                    // only a key that is down: RELEASED pairs with its PRESSED
+                    // only a key that is down: pairs with its PRESSED
                     key_e key = scancode_map[event.key.scancode];
                     if (key != key_e::Unknown && input_state.cur_key[(i32_t)key])
                     {

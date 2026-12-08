@@ -158,8 +158,7 @@ namespace tau::input
 
         void prepare_update();
 
-        // filtered: the editor or game UI took the event. presses are dropped, releases still apply
-        // (a key released over a text field would otherwise stay down)
+        // filtered: UI took it; presses dropped, releases still apply (no stuck keys)
         void process(const SDL_Event& event, bool filtered);
     } // namespace detail
 } // namespace tau::input

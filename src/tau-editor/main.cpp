@@ -214,7 +214,6 @@ static void update_editor_ui(tau::editor_context_t& ctx)
     tau::editor::panels::draw_console(world, ctx);
     tau::editor::panels::draw_asset_browser(world, ctx);
 
-    for (tau::panel_draw_func custom_panel : ctx.custom_panels) { custom_panel(world, ctx); }
     tau::editor::project_settings::draw(world, ctx);
     tau::editor::graphics_settings::draw(world, ctx);
     tau::editor::commands::draw_unsaved_prompt(world, ctx);
@@ -311,7 +310,7 @@ int main(i32 argc, char** argv)
     tau::editor::prefab_stage::init(editor_ctx);
     tau::editor::scene_io::init(editor_ctx);
     tau::editor::play_mode::init(editor_ctx);
-    tau::editor::game_code::init(editor_ctx);
+    tau::editor::game_code::init();
     tau::editor::project_open::init(editor_ctx);
     tau::editor::commands::set(
         tau::editor::commands::command_e::CAPTURE_GPU_FRAME,
@@ -364,7 +363,7 @@ int main(i32 argc, char** argv)
 
     tau::engine::run();
 
-    // background work ends before what it uses: cooks, builds, then loads and jobs
+    // background work before what it uses: cooks, builds, loads, jobs
     tau::editor::asset_watch::stop();
     tau::editor::project_open::shutdown();
     tau::editor::game_code::shutdown();

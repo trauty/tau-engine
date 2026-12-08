@@ -38,7 +38,3 @@ namespace tau::game
 #define TAU_ON_LOAD() TAU_GAME_HOOK(LOAD, __COUNTER__)
 #define TAU_ON_PLAY() TAU_GAME_HOOK(PLAY, __COUNTER__)
 #define TAU_ON_STOP() TAU_GAME_HOOK(STOP, __COUNTER__)
-
-#define TAU_GAME_ENTRY()                                                                                               \
-    static_assert(false, "TAU_GAME_ENTRY and the tau_game_* functions are gone: the engine registers the types, "      \
-                         "tau_game_init/shutdown become TAU_ON_PLAY/TAU_ON_STOP, tau_game_update an update system")

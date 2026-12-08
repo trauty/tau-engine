@@ -202,11 +202,4 @@ namespace tau::vfs
         SDL_IOStream* stream = SDL_IOFromFile(physical_path.c_str(), "rb");
         return stream;
     }
-
-    SDL_IOStream* open_write(const std::string& virtual_path)
-    {
-        std::string physical_path = resolve(virtual_path);
-        SDL_IOStream* stream = SDL_IOFromFile(physical_path.c_str(), "wb");
-        return stream;
-    }
 } // namespace tau::vfs

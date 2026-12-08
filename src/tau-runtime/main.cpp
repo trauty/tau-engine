@@ -123,7 +123,7 @@ int main(int argc, char* argv[])
 
     tau::engine::run();
 
-    // loads and jobs end while the world and the game library they may run are there
+    // while the world and game library jobs may use are alive
     tau::engine::stop_jobs();
 
     // world and types run its code, so they go first

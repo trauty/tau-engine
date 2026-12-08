@@ -92,7 +92,7 @@ namespace tau::renderer::static_image
             .imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1},
             .imageExtent = desc.extent,
         };
-        // engine images are used by the next frame
+        // used by the next frame
         transfer::wait(transfer::upload_image(staging, out.image, range, &region, 1));
         out.bindless = bindless::add_sampled(out.view);
         return out;

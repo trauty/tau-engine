@@ -23,10 +23,10 @@ namespace tau
         LOADING,
         READY,
         FAILED,
-        // in flight like LOADING, which state() reports for them: the IO thread reads the file, its bytes wait
+        // state() reports these as LOADING
         READING,
         READ,
-        // loaded, its upload still copying (await_upload); update() publishes it once the copy completed
+        // copy pending (await_upload)
         UPLOADING,
     };
 
@@ -61,34 +61,26 @@ namespace tau
         RELOAD,
     };
 
-    // specialized next to each asset type:
-    //   static std::optional<T> load(const std::string& path,                required, the cooked file's bytes
-    //                                std::span<const u8_t> bytes);
-    //   static void unload(T& asset);                                        GPU resources and the like
-    //   static void deps(const T& asset, std::vector<asset_handle_t>& out);  assets it uses, kept loaded with it,
-    //                                                                        runs under the table's lock: copy, call
-    //                                                                        nothing
-    //   static asset_dep_e dep_changed(T& asset, asset_handle_t dep);        one of those reloaded in place, or
-    //   finished
-    //                                                                        loading after this one saw it unloaded
-    //   static void publish(T& asset);                                       its uploads completed, right before
-    //                                                                        READY (main thread, or the thread of
-    //                                                                        a blocking load); unload follows it
+    // specialized next to each asset type, static:
+    //   load(path, bytes) -> std::optional<T>   required
+    //   unload(T&)
+    //   deps(const T&, out)                     under the table lock: copy only
+    //   dep_changed(T&, dep) -> asset_dep_e     dep reloaded in place, or loaded after this saw it unloaded
+    //   publish(T&)                             uploads done, before READY; main or blocking-load thread
     template <typename T>
     struct asset_loader_t;
 
     struct asset_type_t
     {
-        // name in files and tools, id is its hash
+        // id: its hash
         std::string_view key;
         std::string_view display_name;
 
         std::string_view cooked_extension;
-        // authored extensions, lowercase with dot
+        // lowercase with dot
         std::vector<std::string_view> source_extensions;
 
-        // engine JSON: guid in a "guid" field
-        // foreign formats: guid in a .meta beside them
+        // engine JSON; foreign formats keep it in a .meta
         bool guid_in_source = false;
 
         u32_t import_type = 0;
@@ -96,7 +88,7 @@ namespace tau
         bool has_sub_assets = false;
         std::string_view sub_extension;
 
-        // load_ref() queues it instead of blocking: an asset a renderer or system can do without for a while
+        // load_ref() queues instead of blocking
         bool async = false;
 
         u64_t id = 0;
@@ -113,8 +105,7 @@ namespace tau
     };
 } // namespace tau
 
-// assets live in one table, a handle finds them by guid
-// no refcounts: collect() frees what no world, pin or kept asset uses
+// no refcounts: collect() frees what no world, pin or kept asset reaches
 namespace tau::assets
 {
     namespace detail
@@ -133,23 +124,20 @@ namespace tau::assets
     asset_t<T> load_async(std::string_view path)
     { return asset_t<T>{detail::load(get_type_id<T>(), path, true)}; }
 
-    // a referenced asset the way its type loads: async types queue, the rest block; inside a loader it never waits
-    // for a load running elsewhere (refs may form cycles), and the loading asset hears dep_changed() once an unloaded
-    // one finishes
+    // async types queue, the rest block
+    // in a loader: never waits (refs may cycle), dep_changed() once it finishes
     TAU_ENGINE_API asset_handle_t load_ref(u64_t type_id, std::string_view path);
-    // outside a loader: the asset whose payload `user` is (from get()) hears dep_changed() once `dep`, still loading,
-    // finishes; nothing when `dep` is not in flight
+    // outside a loader: user's asset hears dep_changed() once the in-flight dep finishes
     TAU_ENGINE_API void notify(asset_handle_t dep, const void* user);
 
     template <typename T>
     asset_t<T> load_ref(std::string_view path)
     { return asset_t<T>{load_ref(get_type_id<T>(), path)}; }
 
-    // inside a loader: the asset turns READY only once the transfer timeline reaches `value` (its upload copied,
-    // transfer::upload_*); a blocking load() waits for it, async loads publish in update(); outside a loader it waits
+    // in a loader: READY once the transfer timeline reaches value; outside: waits
     TAU_ENGINE_API void await_upload(u64_t value);
 
-    // null until loaded or on failure, valid until next collect/reload
+    // null until loaded; valid until collect / reload
     template <typename T>
     T* get(asset_t<T> asset)
     { return static_cast<T*>(detail::get(get_type_id<T>(), asset.handle)); }
@@ -157,25 +145,23 @@ namespace tau::assets
     TAU_ENGINE_API asset_handle_t load(u64_t type_id, std::string_view path);
 
     TAU_ENGINE_API asset_state_e state(asset_handle_t handle);
-    // loads started and not READY or FAILED yet, sync and async, copies pending included
+    // incl. pending copies
     TAU_ENGINE_API u32_t in_flight();
 
-    // once per frame on the main thread: completed uploads publish, loaders that saw an unloaded dep hear it finished
+    // main thread, once per frame
     TAU_ENGINE_API void update();
-    // handles that finished loading before the last update()
     TAU_ENGINE_API std::span<const asset_handle_t> ready_this_frame();
-    // the reloads among them: what was loaded before and is new now
     TAU_ENGINE_API std::span<const asset_handle_t> reloaded_this_frame();
-    // helps and waits for the copies until no load is in flight, with update() after each round; false on timeout
+    // update() per round
     TAU_ENGINE_API bool wait_all(u32_t timeout_ms);
     TAU_ENGINE_API u64_t type_of(asset_handle_t handle);
-    // load path, else guid map path, else empty
+    // load path, else guid map path
     TAU_ENGINE_API std::string path_of(asset_handle_t handle);
 
     TAU_ENGINE_API asset_handle_t find(asset_guid_t guid);
     TAU_ENGINE_API asset_handle_t find(std::string_view path);
 
-    // survives collect(), for handles outside a world
+    // survives collect()
     TAU_ENGINE_API asset_handle_t pin(asset_handle_t handle);
     TAU_ENGINE_API void unpin(asset_handle_t handle);
 
@@ -186,37 +172,34 @@ namespace tau::assets
         return asset;
     }
 
-    // frees assets no pin or root reaches, in flight loads stay
-    // for wholesale reference changes (scene open, end of Play)
+    // in-flight loads stay
     TAU_ENGINE_API void collect();
 
     using roots_fn_t = void (*)(std::vector<asset_handle_t>& out);
     TAU_ENGINE_API void add_roots(roots_fn_t fn);
 
-    // reruns the loader in place, dependents refresh or reload, handles stay valid
-    // failed asset retries, failed reload keeps the old one; with loads in flight update() runs it once none is
-    // (true: queued); assets that failed with it as a dep retry
+    // in place, handles stay valid; a failed reload keeps the old one
+    // loads in flight: queued for update() (true)
     TAU_ENGINE_API bool reload(std::string_view path);
     TAU_ENGINE_API bool reload(asset_handle_t handle);
 
-    // the start of shutdown (engine::stop_jobs): queued loads fail, async loads are refused, running loaders finish
+    // engine::stop_jobs: queued loads fail, async ones refused
     TAU_ENGINE_API void stop_loading();
     // after the job threads ended
     TAU_ENGINE_API void shutdown();
 
-    // guid map: guid -> path, from guid_map.json, editor keeps it current
     TAU_ENGINE_API void read_guid_map(const std::string& path);
     TAU_ENGINE_API void merge_guid_map(const std::string& json_text);
 
     TAU_ENGINE_API asset_guid_t guid_of(std::string_view path);
-    // reference as stored: guid first, path as fallback
+    // guid first, recorded path as fallback
     TAU_ENGINE_API std::string resolve(asset_guid_t guid, std::string_view recorded_path);
-    // source moved/added/removed: map and loaded asset follow
+    // map and loaded asset follow
     TAU_ENGINE_API void set_location(std::string_view path, asset_guid_t guid);
     TAU_ENGINE_API void remove_location(std::string_view path);
     TAU_ENGINE_API std::vector<std::pair<std::string, asset_guid_t>> locations(std::string_view prefix = {});
 
-    // 16 hex digits, old UUID text maps to its old id
+    // 16 hex digits
     TAU_ENGINE_API asset_guid_t parse_guid(std::string_view text);
     TAU_ENGINE_API std::string guid_text(asset_guid_t guid);
 

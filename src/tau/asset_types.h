@@ -10,8 +10,8 @@
 #include <utility>
 #include <vector>
 
-// asset type: T declares type_key, asset_loader_t<T> loads, reg<T> registers
-// engine types only: cooker cannot cook game assets, unloading would leave dangling functions
+// T declares type_key, asset_loader_t<T> loads, reg<T> registers
+// engine types only: the cooker can't cook game types, an unload would leave dangling functions
 namespace tau::assets
 {
     TAU_ENGINE_API void add_type(const asset_type_t& type);

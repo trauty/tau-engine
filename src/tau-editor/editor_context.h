@@ -12,13 +12,10 @@
 
 namespace tau
 {
-    struct world_t;
-
     enum class editor_mode_e
     {
         EDIT,
         PLAY,
-        PAUSED,
     };
 
     enum class handle_mode_e
@@ -28,10 +25,6 @@ namespace tau
         ROTATE,
         SCALE,
     };
-
-    struct editor_context_t;
-
-    using panel_draw_func = void (*)(tau::world_t& world, editor_context_t& ctx);
 
     struct editor_context_t
     {
@@ -80,8 +73,6 @@ namespace tau
         // every reflection probe's box, not only the selected ones
         bool show_refl_probes = false;
         bool show_fog_volumes = false;
-
-        std::vector<panel_draw_func> custom_panels;
 
         std::string project_dir;
         std::string project_file;

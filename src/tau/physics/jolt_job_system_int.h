@@ -18,7 +18,7 @@ namespace tau
         static constexpr JPH::uint MAX_JOBS = 2048;
 
         jolt_job_system_integration_t();
-        // drains its own queued lambdas: they hold jobs that live in m_jobs
+        // drains its queued lambdas: they hold jobs in m_jobs
         ~jolt_job_system_integration_t() override;
 
         virtual int GetMaxConcurrency() const override;
@@ -31,7 +31,7 @@ namespace tau
 
       private:
         JPH::FixedSizeFreeList<JPH::JobSystem::Job> m_jobs;
-        // kicked lambdas not run yet; the barrier may have run their job already
+        // kicked, not run yet; the barrier may have run their job
         tau::jobs::counter_t m_queued;
     };
 } // namespace tau

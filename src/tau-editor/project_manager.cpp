@@ -169,7 +169,7 @@ namespace tau::editor::project_manager
             return (home && *home) ? home : nullptr;
         }
 
-        // SDL may answer on its own dialog thread (it does on Windows)
+        // SDL may answer on its dialog thread (Windows)
         std::mutex g_dialog_mutex;
         std::string g_dialog_pick;
         bool g_dialog_ready = false;

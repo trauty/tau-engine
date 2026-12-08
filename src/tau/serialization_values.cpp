@@ -524,9 +524,9 @@ namespace tau::serialization
 
         struct type_moves_t
         {
-            // the game library that registered them, nullptr for the engine
+            // registering game library, nullptr: engine
             void* module = nullptr;
-            // the data hash's entry of the two keys, counted at unload
+            // data hash entry, counted at unload
             bool primary = false;
             std::vector<stored_move_t> moves;
         };

@@ -6,18 +6,17 @@
 
 namespace tau::jobs { struct counter_t; }
 
-// code loaded at runtime (game libraries): what it registered and which jobs run it, so an unload leaves nothing
-// pointing into it
+// game libraries: what they registered and which jobs run their code, so an unload leaves nothing pointing in
 namespace tau::modules
 {
-    // one per subsystem that keeps code pointers or objects of a module
+    // one per subsystem holding a module's code pointers or objects
     struct unload_hook_t
     {
-        // for the unload log: "input listener(s)"
+        // log name: "input listener(s)"
         const char* what = "";
-        // drops the module's registrations, returns how many; its jobs may still run
+        // count removed; the module's jobs may still run
         u32_t (*remove)(void* module_base) = nullptr;
-        // frees what remove kept for those jobs: once none runs, before the module is unmapped
+        // once its jobs ended, before unmapping
         void (*release)(void* module_base) = nullptr;
     };
 
@@ -28,24 +27,18 @@ namespace tau::modules
         explicit unload_hook_registrar_t(const unload_hook_t& hook) { add_unload_hook(hook); }
     };
 
-    // the tracked module (an open game library) an address lies in, nullptr for the engine, the executable and
-    // anything untracked; lock-free, for per-call paths (kicks, pins)
+    // tracked game library, nullptr for engine / executable; lock-free
     TAU_ENGINE_API void* base_of(const void* address);
 
     // game_library's side
-    // from open until released; false if the table is full: its jobs are not counted then
+    // false when full: its jobs go uncounted
     bool track(void* base, uintptr_t begin, uintptr_t end);
-    // every hook's remove, "3 input listener(s), 1 hook(s)" for the log
+    // log line: "3 input listener(s), 1 hook(s)"
     std::string remove_registrations(void* base);
-    // until its jobs ended, helping with HIGH jobs only; false at the timeout
+    // helps with HIGH only
     bool wait_jobs(void* base, u32_t timeout_ms);
     u32_t jobs_of(void* base);
-    // every hook's release, then untracked
     void release(void* base);
 
-    namespace detail
-    {
-        // the job counter of the tracked module a job's code lies in, nullptr if none
-        jobs::counter_t* job_counter_of(const void* code);
-    } // namespace detail
+    namespace detail { jobs::counter_t* job_counter_of(const void* code); } // namespace detail
 } // namespace tau::modules

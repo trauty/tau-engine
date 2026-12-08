@@ -171,7 +171,7 @@ namespace tau::editor::prefab_stage
     {
         if (!g.open) { return; }
 
-        // also after a save undone to the opening state: the file holds the save
+        // also a save undone to the opening state: the file holds the save
         nlohmann::json data;
         if (history::doc_state(doc()) != g.base_state || !g.written.is_null())
         {
@@ -202,7 +202,7 @@ namespace tau::editor::prefab_stage
         const prefab_t* prefab = assets::get(handle);
         if (prefab && prefab->data != data) { prefab_edit::replace_data(world, handle, data, "Edit Prefab " + name); }
 
-        // the file holds the stage's save: dirty unless the final data is that save
+        // file holds the stage's save: dirty unless the data equals it
         if (written.is_null()) { return; }
         if (written == data) { history::mark_saved({history::doc_kind_e::ASSET, handle.guid()}); }
         else

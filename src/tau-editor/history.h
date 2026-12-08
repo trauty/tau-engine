@@ -26,7 +26,7 @@ namespace tau::editor::history
         FILES,
         // id: the open prefab's guid, keys: entity guids
         STAGE,
-        // id: a foreign sources guid, its .meta import settingsn the asset need not be loaded
+        // id: a foreign sources guid, its .meta import settings; the asset need not be loaded
         IMPORT,
     };
 
@@ -104,7 +104,7 @@ namespace tau::editor::history
     // asset and import docs
     std::string asset_path(doc_t doc);
     void mark_saved(doc_t doc);
-    // the source on disk differs from the asset with no step saying so: dirty until saved, kept loaded
+    // disk differs with no step saying so: dirty until saved
     void mark_unsaved(target_t target);
     // asset and import docs: sources first, then one cook per tree: project and engine
     bool save_assets();

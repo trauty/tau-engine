@@ -32,28 +32,22 @@ namespace tau::log
 
     TAU_ENGINE_API void set_level(level_e level);
     TAU_ENGINE_API bool enabled(level_e level);
-    // trace, debug, info, warn, error, fatal; false for anything else
+    // lowercase level names
     TAU_ENGINE_API bool parse_level(std::string_view name, level_e& out);
-    TAU_ENGINE_API void set_max_file_size(size_t size);
 
-    // a path with an extension names the file, anything else is a directory for a dated file
-    // rotates by size once max_file_size is passed
+    // with an extension: the file, else a directory for a dated file
     TAU_ENGINE_API bool to_file(const std::string& path);
 
-    // keeps the most recent lines in memory for a UI. off by default
-    // the editor enables it before anything else logs, so its console has the whole session
+    // in-memory ring for a UI, off by default
     TAU_ENGINE_API void set_history_capacity(size_t max_lines);
-
-    // appends everything logged since `cursor` and moves it forward
-    // a cursor older than the oldest held line resumes from that line
     TAU_ENGINE_API void read_history(u64_t& cursor, std::vector<entry_t>& out);
 
-    // strips escape sequences from child output (the cooker, xmake) before it is logged, and a trailing carriage return
+    // escape sequences + trailing CR, for child output
     TAU_ENGINE_API std::string strip_ansi(std::string_view text);
 
     TAU_ENGINE_API void init();
     TAU_ENGINE_API void shutdown();
-    // FATAL returns once every line queued before it is written and flushed (callers abort next)
+    // FATAL returns once every earlier line is written and flushed
     TAU_ENGINE_API void write(level_e level, const char* category, std::string_view msg);
 } // namespace tau::log
 
@@ -61,7 +55,7 @@ namespace tau::log
     #define TAU_LOG_LEVEL tau::log::level_e::LOG_DEBUG
 #endif
 
-// do-while: safe under an unbraced if / else. the runtime level is checked before the message is formatted
+// do-while: safe under an unbraced if / else; level checked before formatting
 #define TAU_LOG_AT(lvl, cat, fmtstr, ...)                                                                              \
     do                                                                                                                 \
     {                                                                                                                  \

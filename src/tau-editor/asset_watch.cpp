@@ -259,7 +259,7 @@ namespace tau::editor::asset_watch
             std::vector<fs::path> project_batch = std::move(game_files);
             project_batch.insert(project_batch.end(), engine_files.begin(), engine_files.end());
 
-            if (cancel->requested()) { return outcome; }
+            if (cancel->requested.load()) { return outcome; }
 
             if (full)
             {
@@ -354,8 +354,7 @@ namespace tau::editor::asset_watch
 
     void stop()
     {
-        // cancelled, not waited out: the next open's full cook redoes the project's files, the engine build the
-        // engine's
+        // cancelled: the next open's full cook redoes them
         if (g_state.cook.valid() && g_state.cook.wait_for(std::chrono::seconds(0)) != std::future_status::ready)
         {
             g_state.cook_cancel->cancel();

@@ -1,6 +1,5 @@
 #include "game_code.h"
 
-#include "imgui/imgui.h"
 #include "tau-editor/commands.h"
 #include "tau-editor/editor_context.h"
 #include "tau-editor/events.h"
@@ -10,7 +9,6 @@
 #include "tau/game.h"
 #include "tau/game_library.h"
 #include "tau/log.h"
-#include "tau/modules.h"
 #include "tau/os.h"
 #include "tau/project.h"
 #include "tau/reflection.h"
@@ -19,8 +17,6 @@
 
 #include "json/json.hpp"
 #include <chrono>
-#include <fstream>
-#include <iterator>
 #include <string>
 #include <system_error>
 #include <vector>
@@ -31,13 +27,10 @@ namespace tau::editor::game_code
     {
         namespace fs = std::filesystem;
 
-        using editor_init_fn_t = void (*)(world_t*, editor_context_t*, ImGuiContext*);
-
         struct loaded_t
         {
             game_library_t lib;
             fs::path copy;
-            editor_init_fn_t editor_init = nullptr;
         };
 
         fs::path g_source_path;
@@ -47,10 +40,7 @@ namespace tau::editor::game_code
         game_library_t g_lib;
         fs::path g_lib_copy;
 
-        // for the panels' unload hook
-        editor_context_t* g_ctx = nullptr;
-
-        // the newest build (a Recompile's or the open gate's), and the Recompile's
+        // newest build (Recompile or open gate), and the Recompile's
         build_t g_build;
         build_t g_recompile;
 
@@ -119,18 +109,6 @@ namespace tau::editor::game_code
                 return false;
             }
 
-            // xmake rejects an option the project does not declare
-            std::ifstream build_script(project.project_dir / "xmake.lua");
-            const std::string script((std::istreambuf_iterator<char>(build_script)), std::istreambuf_iterator<char>());
-            if (script.find("tau_engine_dir") == std::string::npos)
-            {
-                TAU_LOG_ERROR("EDITOR",
-                              "{} finds the engine the old way. Replace its engine lookup with the tau_engine_dir "
-                              "option from the engine's template/xmake.lua.",
-                              (project.project_dir / "xmake.lua").string());
-                return false;
-            }
-
             // records this editor's engine in the project, so terminal and IDE builds use it too
             TAU_LOG_INFO("EDITOR", "Configuring project in {}", proj);
             if (!run_xmake(proj, {"f", "-P", ".", "-y", "-m", mode, "--tau_engine_dir=" + engine_dir}, "configure",
@@ -170,24 +148,14 @@ namespace tau::editor::game_code
                 fs::remove(out.copy, ec);
                 return false;
             }
-
-            out.editor_init = (editor_init_fn_t)os::get_proc_address(out.lib.handle, "tau_editor_init");
             return true;
         }
 
-        u32_t remove_panels_of(void* module_base)
-        {
-            if (g_ctx == nullptr) { return 0; }
-            return static_cast<u32_t>(
-                std::erase_if(g_ctx->custom_panels, [module_base](panel_draw_func panel)
-                              { return os::module_base_of(reinterpret_cast<const void*>(panel)) == module_base; }));
-        }
-
-        // the world it ran in was destroyed and reflection reset before this
+        // its world destroyed and reflection reset before this
         void release()
         {
             game_library::close(g_lib);
-            // Windows keeps a retired library's copy until the next load's sweep
+            // Windows: a retired library's copy goes at the next load's sweep
             std::error_code ec;
             fs::remove(g_lib_copy, ec);
             g_lib = {};
@@ -207,12 +175,6 @@ namespace tau::editor::game_code
 
             game::run_hooks(game::hook_e::LOAD, world);
             scene_io::report_unknown_keys(world, ctx);
-
-            if (lib.editor_init)
-            {
-                ctx.custom_panels.clear();
-                lib.editor_init(&world, &ctx, ImGui::GetCurrentContext());
-            }
         }
 
         // in Edit only: a reload keeps what saving the scene keeps
@@ -240,11 +202,8 @@ namespace tau::editor::game_code
         }
     } // namespace
 
-    void init(editor_context_t& ctx)
+    void init()
     {
-        g_ctx = &ctx;
-        modules::add_unload_hook({"editor panel(s)", &remove_panels_of});
-
         using commands::command_e;
         using commands::request_t;
 
@@ -271,7 +230,7 @@ namespace tau::editor::game_code
 
     build_t start_build(const std::filesystem::path& project_file)
     {
-        // xmake runs in the project's folder, two at once would fight over it
+        // one xmake per project folder
         if (g_build.done.valid() && !build_finished(g_build))
         {
             TAU_LOG_INFO("EDITOR", "Cancelling the running build first");
@@ -296,7 +255,7 @@ namespace tau::editor::game_code
         if (build.cancel) { build.cancel->cancel(); }
     }
 
-    bool build_cancelled(const build_t& build) { return build.cancel && build.cancel->requested(); }
+    bool build_cancelled(const build_t& build) { return build.cancel && build.cancel->requested.load(); }
 
     void shutdown()
     {

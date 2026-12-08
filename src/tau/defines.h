@@ -36,12 +36,6 @@ static_assert(sizeof(i16_t) == 2, "STATIC ASSERT FAILED: i16_t not 2 byte wide")
 static_assert(sizeof(i32_t) == 4, "STATIC ASSERT FAILED: i32_t not 4 byte wide");
 static_assert(sizeof(i64_t) == 8, "STATIC ASSERT FAILED: i64_t not 8 byte wide");
 
-enum tau_result_e
-{
-    TAU_SUCCESS = 0,
-    TAU_FAILURE = -1
-};
-
 #if defined(WIN32) || defined(_WIN32) || defined(__WIN32__)
     #define TAU_PLATFORM_WIN 1
     #ifndef _WIN64
@@ -51,15 +45,8 @@ enum tau_result_e
 #elif defined(__linux__) || defined(__gnu_linux__)
     #define TAU_PLATFORM_LINUX 1
 
-#elif defined(__unix__)
-    #define TAU_PLATFORM_UNIX 1
-
-#elif defined(_POSIX_VERSION)
-    #define TAU_PLATFORM_POSIX 1
-
-#elif __APPLE__
-    #define TAU_PLATFORM_APPLE 1
-    #define TAU_PLATFORM_MACOS 1 // no ios support, macos support will be considered
+#else
+    #error "Only Windows and Linux are supported."
 #endif
 
 #if defined(TAU_STATIC_LINK)

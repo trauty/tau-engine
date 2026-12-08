@@ -24,7 +24,7 @@ namespace tau
     {
         UASTC,
         ETC1S,
-        // RGBA8 as decoded, for reference renders
+        // uncompressed RGBA8
         NONE,
     };
 

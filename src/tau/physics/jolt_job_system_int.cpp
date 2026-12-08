@@ -10,7 +10,7 @@ namespace tau
     jolt_job_system_integration_t::jolt_job_system_integration_t() : JPH::JobSystemWithBarrier(1024)
     { m_jobs.Init(MAX_JOBS, MAX_JOBS); }
 
-    // helps with HIGH, so it drains even while every worker is in a LOW job
+    // helps with HIGH: drains while every worker is in a LOW job
     jolt_job_system_integration_t::~jolt_job_system_integration_t() { tau::jobs::wait(&m_queued); }
 
     int jolt_job_system_integration_t::GetMaxConcurrency() const { return (int)tau::jobs::get_worker_count(); }

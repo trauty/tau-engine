@@ -157,7 +157,7 @@ namespace tau
         }
 
         textures[name_hash] = texture;
-        // still loading: dep_changed() binds it once done (before the refresh, which binds it when ready by then)
+        // still loading: dep_changed() binds it once done
         assets::notify(texture, this);
         refresh_texture(name_hash);
     }

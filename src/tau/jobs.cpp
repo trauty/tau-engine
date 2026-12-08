@@ -27,9 +27,9 @@ namespace tau::jobs
 
     struct job_t
     {
-        job_function<64> task;
+        job_function_t<64> task;
         counter_t* counter = nullptr;
-        // the game library its code lies in, see modules::wait_jobs
+        // its code's game library, modules::wait_jobs
         counter_t* module = nullptr;
     };
 
@@ -49,7 +49,7 @@ namespace tau::jobs
         std::mutex wake_mutex;
         std::condition_variable wake_cv;
 
-        // IO / LOW past the ring: grows, so a loader never runs IO or a decode on its submitter
+        // IO / LOW past the ring: a loader never runs on its submitter
         std::mutex overflow_mutex;
         std::deque<job_t> overflow;
         std::atomic<u32_t> overflow_size{0};
@@ -152,7 +152,7 @@ namespace tau::jobs
         std::vector<std::thread> high_priority_workers;
         std::thread io_worker;
         std::atomic<bool> is_running{false};
-        // after shutdown(): no thread runs a queue, a kick runs on its caller
+        // after shutdown(): kicks run on the caller
         std::atomic<bool> stopped{false};
         // LOW jobs running now, capped so frame jobs always find free workers
         std::atomic<u32_t> low_running{0};
@@ -163,8 +163,8 @@ namespace tau::jobs
         void run_job(const job_t& job)
         {
             if (job.task) { job.task(); }
-            if (job.counter) { job.counter->fetch_sub(1, std::memory_order_release); }
-            if (job.module) { job.module->fetch_sub(1, std::memory_order_release); }
+            if (job.counter) { job.counter->value.fetch_sub(1, std::memory_order_release); }
+            if (job.module) { job.module->value.fetch_sub(1, std::memory_order_release); }
             jobs_in_flight.fetch_sub(1, std::memory_order_acq_rel);
         }
 
@@ -175,7 +175,7 @@ namespace tau::jobs
         void park(job_queue_t& queue, bool also_low)
         {
             queue.sleepers.fetch_add(1, std::memory_order_seq_cst);
-            // pairs with wake_threads(): this sees the pushed job, or the pusher sees the sleeper
+            // pairs with wake_threads(): job or sleeper seen
             std::atomic_thread_fence(std::memory_order_seq_cst);
 
             {
@@ -273,14 +273,14 @@ namespace tau::jobs
 
     namespace detail
     {
-        void push_job(job_function<64> task, counter_t* counter, priority_e prio)
+        void push_job(job_function_t<64> task, counter_t* counter, priority_e prio)
         {
             job_queue_t& queue = queue_of(prio);
 
-            // a job kicked by game code runs it: its library waits for it before it unloads
+            // game code: its library waits for it before unloading
             const job_t job{task, counter,
                             modules::detail::job_counter_of(reinterpret_cast<const void*>(task.invoke_func))};
-            if (job.module) { job.module->fetch_add(1, std::memory_order_relaxed); }
+            if (job.module) { job.module->value.fetch_add(1, std::memory_order_relaxed); }
 
             jobs_in_flight.fetch_add(1, std::memory_order_acq_rel);
             if (stopped.load(std::memory_order_acquire))
@@ -288,7 +288,7 @@ namespace tau::jobs
                 run_job(job);
                 return;
             }
-            // once the overflow holds jobs, later ones queue behind them
+            // keeps order behind the overflow
             if (prio != priority_e::HIGH && queue.overflow_size.load(std::memory_order_acquire) != 0)
             {
                 queue.push_overflow(job);
@@ -311,7 +311,7 @@ namespace tau::jobs
             // LOW work is run by the frame workers, parked on the high queue
             job_queue_t& queue = prio == priority_e::IO ? io_queue : high_priority_queue;
 
-            // pairs with park(): the push before it is seen, or a sleeper is
+            // pairs with park()
             std::atomic_thread_fence(std::memory_order_seq_cst);
             if (queue.sleepers.load(std::memory_order_seq_cst) == 0 && is_running.load(std::memory_order_relaxed))
             {
@@ -337,7 +337,7 @@ namespace tau::jobs
         is_running = true;
         stopped = false;
 
-        // 0: unknown; at least 3 workers, so two always take frame work (small CPUs are oversubscribed)
+        // 0: unknown; min 3, two always free for frame work
         const u32_t cores = std::max(1u, std::thread::hardware_concurrency());
         const u32_t num_high = std::max(3u, cores - 1);
         low_cap = num_high - 2;
@@ -376,7 +376,7 @@ namespace tau::jobs
     {
         if (!counter) { return; }
 
-        while (counter->load(std::memory_order_acquire) > 0)
+        while (counter->value.load(std::memory_order_acquire) > 0)
         {
             job_t job;
             if (high_priority_queue.pop(job)) { run_job(job); }
@@ -392,7 +392,7 @@ namespace tau::jobs
         if (!counter) { return true; }
 
         const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeout_ms);
-        while (counter->load(std::memory_order_acquire) > 0)
+        while (counter->value.load(std::memory_order_acquire) > 0)
         {
             if (std::chrono::steady_clock::now() >= deadline) { return false; }
 
@@ -414,7 +414,7 @@ namespace tau::jobs
         {
             if (std::chrono::steady_clock::now() >= deadline) { return false; }
 
-            // HIGH only: a LOW decode or an IO read parked on the read-ahead would overrun the deadline
+            // HIGH only: a LOW decode or parked IO read would overrun the deadline
             job_t job;
             if (high_priority_queue.pop(job)) { run_job(job); }
             else

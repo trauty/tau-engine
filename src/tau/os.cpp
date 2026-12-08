@@ -15,7 +15,7 @@ namespace tau::os
         // a partial line waits for the next read, or for the end if it is the last
         struct line_feed_t
         {
-            const output_line_fn& on_line;
+            const output_line_fn_t& on_line;
             std::size_t handed_out = 0; // offset of the first byte not yet passed to on_line
 
             void feed(const std::string& output)
@@ -48,36 +48,35 @@ namespace tau::os
 
     void process_cancel_t::cancel()
     {
-        std::scoped_lock lock(m_mutex);
-        m_requested = true;
-        if (m_group != nullptr) { kill_group(m_group, m_whole_group); }
+        std::scoped_lock lock(mutex);
+        requested = true;
+        if (group != nullptr) { kill_group(group, whole_group); }
     }
 
     void process_cancel_t::reset()
     {
-        std::scoped_lock lock(m_mutex);
-        m_requested = false;
+        std::scoped_lock lock(mutex);
+        requested = false;
     }
 
-    void process_cancel_t::attach(void* group, bool whole_group)
+    void process_cancel_t::attach(void* child_group, bool child_whole_group)
     {
-        std::scoped_lock lock(m_mutex);
-        m_group = group;
-        m_whole_group = whole_group;
-        // cancelled before the child even existed: it never gets to run
-        if (m_requested) { kill_group(m_group, m_whole_group); }
+        std::scoped_lock lock(mutex);
+        group = child_group;
+        whole_group = child_whole_group;
+        // cancelled before the child existed
+        if (requested) { kill_group(group, whole_group); }
     }
 
     void process_cancel_t::detach()
     {
-        std::scoped_lock lock(m_mutex);
-        m_group = nullptr;
+        std::scoped_lock lock(mutex);
+        group = nullptr;
     }
 } // namespace tau::os
 
 #if TAU_PLATFORM_WIN
     #include <windows.h>
-// untested
 namespace tau::os
 {
     u64_t process_id() { return GetCurrentProcessId(); }
@@ -184,7 +183,7 @@ namespace tau::os
     } // namespace
 
     process_result_t run_process(const std::string& exe, const std::vector<std::string>& args,
-                                 const std::string& working_dir, const output_line_fn& on_line,
+                                 const std::string& working_dir, const output_line_fn_t& on_line,
                                  process_cancel_t* cancel)
     {
         process_result_t result;
@@ -267,7 +266,7 @@ namespace tau::os
         if (cancel != nullptr)
         {
             cancel->detach();
-            result.cancelled = cancel->requested();
+            result.cancelled = cancel->requested.load();
         }
         if (job != nullptr) { CloseHandle(job); }
 
@@ -360,7 +359,7 @@ namespace tau::os
     } // namespace
 
     process_result_t run_process(const std::string& exe, const std::vector<std::string>& args,
-                                 const std::string& working_dir, const output_line_fn& on_line,
+                                 const std::string& working_dir, const output_line_fn_t& on_line,
                                  process_cancel_t* cancel)
     {
         process_result_t result;
@@ -469,7 +468,7 @@ namespace tau::os
         if (cancel != nullptr)
         {
             cancel->detach();
-            result.cancelled = cancel->requested();
+            result.cancelled = cancel->requested.load();
         }
 
         return result;

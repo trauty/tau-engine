@@ -28,7 +28,6 @@
 #include <SDL3/SDL_init.h>
 #include <SDL3/SDL_video.h>
 #include <SDL3/SDL_vulkan.h>
-#include <SDL3/SDL_timer.h>
 #include <memory>
 #include <utility>
 #include <vector>
@@ -41,7 +40,6 @@ namespace tau::engine
         std::string game_name;
         std::unique_ptr<world_t> active_world;
         bool is_running = true;
-        bool is_suspended = false;
 
         event_callback_t user_event_cb;
         ui_callback_t user_ui_cb;
@@ -68,7 +66,7 @@ namespace tau::engine
 
         // a release build has no console to print to, so without this a crash leaves nothing behind
         // named after the process, as the editor and a game can share a bin directory
-        // an installed game's bin directory can be read-only: then user://logs
+        // read-only bin dir (installed game): user://logs
         std::string bin_log_path;
         if (const char* base = SDL_GetBasePath())
         {
@@ -178,19 +176,16 @@ namespace tau::engine
 
         while (is_running)
         {
-            if (!is_suspended)
-            {
-                tau::renderer::frame::begin();
+            tau::renderer::frame::begin();
 
-                tau::time::update();
-                f64 frame_time = tau::time::get_dt();
+            tau::time::update();
+            f64 frame_time = tau::time::get_dt();
 
-                if (frame_time >= 0.25) { frame_time = 0.25; }
+            if (frame_time >= 0.25) { frame_time = 0.25; }
 
-                accumulator += frame_time;
+            accumulator += frame_time;
 
-                tau::input::detail::prepare_update();
-            }
+            tau::input::detail::prepare_update();
 
             static SDL_Event event;
             while (SDL_PollEvent(&event))
@@ -202,26 +197,10 @@ namespace tau::engine
                 {
                 case SDL_EVENT_QUIT: is_running = false; break;
                 case SDL_EVENT_WINDOW_RESIZED: tau::renderer::frame::on_window_resized(); break;
-
-                case SDL_EVENT_WILL_ENTER_BACKGROUND:
-                case SDL_EVENT_DID_ENTER_BACKGROUND: is_suspended = true; break;
-
-                case SDL_EVENT_WILL_ENTER_FOREGROUND:
-                case SDL_EVENT_DID_ENTER_FOREGROUND:
-                    is_suspended = false;
-                    tau::time::update();
-                    break;
-
                 default: break;
                 }
 
-                tau::input::detail::process(event, handled_by_user || is_suspended);
-            }
-
-            if (is_suspended)
-            {
-                SDL_Delay(50);
-                continue;
+                tau::input::detail::process(event, handled_by_user);
             }
 
             // before game code: what finished loading is bound this frame
@@ -250,7 +229,7 @@ namespace tau::engine
     {
         tau::assets::stop_loading();
 
-        // what is left runs: a loader or a frame job, nothing bounds it
+        // running loaders / frame jobs finish, unbounded
         while (!tau::jobs::wait_idle(1000))
         {
             TAU_LOG_INFO("ENGINE", "Waiting for {} running job(s) to finish", tau::jobs::in_flight());
@@ -262,7 +241,7 @@ namespace tau::engine
     {
         TAU_LOG_INFO("ENGINE", "Stopping engine.");
 
-        // before anything a job may use goes, and before the device wait (a loader submits uploads)
+        // before what jobs use goes, and before the device wait (loaders submit uploads)
         stop_jobs();
         vkDeviceWaitIdle(renderer::ctx.device);
 

@@ -12,8 +12,8 @@ namespace tau::guid
 {
     namespace
     {
-        // random_device() gives 32 bits: one draw left every process on one of 2^32 sequences
-        // several draws plus clocks, pid and a stack address keep two processes apart even if it repeats itself
+        // random_device() is 32 bits: several draws + clocks, pid, stack address
+        // keep processes apart even if it repeats
         std::mt19937_64 seeded_rng()
         {
             std::random_device device;

@@ -48,7 +48,7 @@ namespace tau::prefab
             return p != ref.end() && p->is_string() ? p->get<std::string>() : std::string{};
         }
 
-        // asset ref = guid, path goes stale on rename; old guid spellings compared parsed
+        // asset ref = guid (paths go stale on rename); guid spellings compared parsed
         bool same_ref(const nlohmann::json& a, const nlohmann::json& b)
         {
             const asset_guid_t ga = ref_guid(a);
@@ -74,7 +74,7 @@ namespace tau::prefab
         // numbers exactly: saved floats round-trip bit for bit, so any difference is an edit
         bool same(const nlohmann::json& a, const nlohmann::json& b)
         {
-            // tagged values by their tag, never by shape: a game struct may have fields named t or g
+            // tagged values by tag, not shape: a game struct may have fields t / g
             if (is_tagged(a) && is_tagged(b))
             {
                 if (a.contains("n") && b.contains("n")) { return a["n"] == b["n"]; }
@@ -113,7 +113,7 @@ namespace tau::prefab
                    a["v"].is_object() && b["v"].is_object();
         }
 
-        // null when equal; structs keep only their changed fields, lists stay whole
+        // null when equal; structs keep changed fields, lists stay whole
         nlohmann::json diff_value(const nlohmann::json& ref, const nlohmann::json& value)
         {
             if (!both_structs(ref, value)) { return same(ref, value) ? nlohmann::json{} : value; }
@@ -137,7 +137,7 @@ namespace tau::prefab
             };
         }
 
-        // a partial struct merges field by field, old whole-struct overrides are partials with every field
+        // partial structs merge per field; whole-struct overrides are full partials
         void merge_value(nlohmann::json& target, const nlohmann::json& value)
         {
             if (!both_structs(target, value))

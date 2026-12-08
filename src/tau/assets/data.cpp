@@ -265,7 +265,7 @@ namespace tau::data
 
     namespace
     {
-        // values the closing module's code built, destroyed once its jobs (which may hold one) ended
+        // built by the closing module, freed once its jobs ended
         struct detached_t
         {
             void* module_base = nullptr;
@@ -277,7 +277,7 @@ namespace tau::data
         bool from_module(void (*destroy)(void*), void* module_base)
         { return destroy != nullptr && os::module_base_of(reinterpret_cast<const void*>(destroy)) == module_base; }
 
-        // get() builds the values again from the type registered next
+        // get() rebuilds from the next registered type
         u32_t remove_types_of(void* module_base)
         {
             std::scoped_lock lock(g_mutex);

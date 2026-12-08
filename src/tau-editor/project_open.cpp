@@ -43,7 +43,7 @@ namespace tau::editor::project_open
         std::string g_update_question;
 
         game_code::build_t g_build;
-        // before the cook's future: its thread writes them until the future is done
+        // before the cook's future: its thread writes them
         std::string g_cook_error;
         os::process_cancel_t g_cook_cancel;
         std::future<bool> g_cook;
@@ -208,7 +208,7 @@ namespace tau::editor::project_open
         {
             if (project_manager::draw_waiting(
                     "cooking assets", "Bringing " + g_pending.filename().string() + "'s cooked assets up to date ...",
-                    g_cook_cancel.requested()))
+                    g_cook_cancel.requested.load()))
             {
                 g_cook_cancel.cancel();
             }
@@ -219,7 +219,7 @@ namespace tau::editor::project_open
             g_gate = gate_state_e::PICKING;
 
             // a cancelled cook leaves the project closed, half cooked assets would only show fallbacks
-            if (g_cook_cancel.requested())
+            if (g_cook_cancel.requested.load())
             {
                 TAU_LOG_WARN("EDITOR", "Cancelled cooking {}", g_pending.filename().string());
                 project_manager::report_status("Cooking cancelled");

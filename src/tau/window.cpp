@@ -17,8 +17,6 @@ namespace tau::window
 
     void set_window_size(i32 width, i32 height) { SDL_SetWindowSize(window, width, height); }
 
-    void set_window_position(i32 pos_x, i32 pos_y) { SDL_SetWindowPosition(window, pos_x, pos_y); }
-
     void shutdown()
     {
         SDL_QuitSubSystem(SDL_INIT_VIDEO);

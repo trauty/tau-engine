@@ -20,7 +20,7 @@ namespace tau::renderer::transfer
         // held from begin() to finish(): the pool and its command buffers are externally synchronised
         std::mutex g_mutex;
         VkCommandPool g_pool = VK_NULL_HANDLE;
-        // freed once the timeline passes the value, with a staging buffer larger than the ring
+        // own staging buffers, freed once the timeline passes
         struct in_flight_t
         {
             VkCommandBuffer cmd;
@@ -160,7 +160,7 @@ namespace tau::renderer::transfer
             return cmd;
         }
 
-        // submits; the staging goes once the copy completed, the graphics queue acquires it from then on
+        // staging freed once copied; graphics acquires from then on
         u64_t finish(VkCommandBuffer cmd, const staging_t& staging, const acquire_t& acquire)
         {
             VK_CHECK(vkEndCommandBuffer(cmd));
@@ -267,7 +267,7 @@ namespace tau::renderer::transfer
     {
         ZoneScoped;
 
-        // larger than the ring: its own buffer, freed once its copy completed
+        // larger than the ring: own buffer
         if (size > RING_SIZE)
         {
             const VkBufferCreateInfo info = {
@@ -420,8 +420,7 @@ namespace tau::renderer::transfer
     {
         images.clear();
         buffers.clear();
-        // nothing reads an upload before completed() passed it (asset publication, wait()): whatever the recording
-        // saw is at or below `done`
+        // nothing reads an upload before completed() passes it: what the recording saw is <= done
         const u64_t done = completed();
         u64_t wait = 0;
         std::scoped_lock lock(g_acquire_mutex);

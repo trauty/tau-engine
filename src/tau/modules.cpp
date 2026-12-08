@@ -21,7 +21,7 @@ namespace tau::modules
             void* base = nullptr;
         };
 
-        // a range is published whole and never freed, so a lock-free reader never sees a torn or freed one
+        // ranges published whole, never freed: lock-free reads
         struct tracked_t
         {
             std::atomic<const range_t*> range{nullptr};
@@ -29,7 +29,7 @@ namespace tau::modules
         };
 
         std::array<tracked_t, MAX_TRACKED> g_tracked;
-        // entries ever used, the readers' scan length
+        // readers' scan length
         std::atomic<u32_t> g_used{0};
         // main thread only
         std::vector<std::unique_ptr<range_t>> g_ranges;
@@ -82,7 +82,7 @@ namespace tau::modules
             tracked_t& tracked = g_tracked[i];
             if (tracked.range.load(std::memory_order_relaxed) != nullptr) { continue; }
 
-            tracked.jobs.store(0, std::memory_order_relaxed);
+            tracked.jobs.value.store(0, std::memory_order_relaxed);
             g_ranges.push_back(std::make_unique<range_t>(range_t{begin, end, base}));
             tracked.range.store(g_ranges.back().get(), std::memory_order_release);
             if (i >= g_used.load(std::memory_order_relaxed)) { g_used.store(i + 1, std::memory_order_release); }
@@ -113,7 +113,8 @@ namespace tau::modules
     u32_t jobs_of(void* base)
     {
         const tracked_t* tracked = find(base);
-        return tracked != nullptr ? static_cast<u32_t>(std::max(tracked->jobs.load(std::memory_order_acquire), 0)) : 0;
+        return tracked != nullptr ? static_cast<u32_t>(std::max(tracked->jobs.value.load(std::memory_order_acquire), 0))
+                                  : 0;
     }
 
     void release(void* base)
