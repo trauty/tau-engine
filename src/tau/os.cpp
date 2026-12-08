@@ -3,6 +3,7 @@
 #include "tau/defines.h"
 #include "tau/log.h"
 
+#include <SDL3/SDL_filesystem.h>
 #include <algorithm>
 #include <array>
 #include <cerrno>
@@ -147,6 +148,16 @@ namespace tau::os
         g_failed_writes++;
         TAU_LOG_ERROR("FILE", "Could not write {}: {}", path.generic_string(), reason);
         return false;
+    }
+
+    std::filesystem::path executable_dir()
+    {
+        const char* base = SDL_GetBasePath();
+        if (!base) { return {}; }
+
+        std::string dir = base;
+        while (dir.size() > 1 && (dir.back() == '/' || dir.back() == '\\')) { dir.pop_back(); }
+        return dir;
     }
 } // namespace tau::os
 

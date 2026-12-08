@@ -52,6 +52,23 @@ namespace tau::asset_sources
             return text.substr(0, open + 1) + member + (empty_object ? nl : "") + text.substr(open + 1);
         }
 
+        // the text with the value of a "guid" member equal to `from` swapped for `to`; the caller checks it was
+        // the top level one. empty when there is none
+        std::string with_guid_replaced(const std::string& text, const std::string& from, const std::string& to)
+        {
+            constexpr std::string_view KEY = "\"guid\"";
+            for (std::size_t at = text.find(KEY); at != std::string::npos; at = text.find(KEY, at + KEY.size()))
+            {
+                std::size_t i = text.find_first_not_of(" \t\r\n", at + KEY.size());
+                if (i == std::string::npos || text[i] != ':') { continue; }
+                i = text.find_first_not_of(" \t\r\n", i + 1);
+                if (i == std::string::npos || text.compare(i, from.size() + 2, "\"" + from + "\"") != 0) { continue; }
+
+                return text.substr(0, i + 1) + to + text.substr(i + 1 + from.size());
+            }
+            return {};
+        }
+
         bool keeps_guid_in_source(const std::string& path)
         {
             const asset_type_t* type = assets::type_by_path(path);
@@ -152,6 +169,40 @@ namespace tau::asset_sources
 
         const asset_guid_t sidecar = guid_field(read_meta(source_path));
         return sidecar != 0 ? sidecar : guid::generate();
+    }
+
+    asset_guid_t renew_guid(const std::string& source_path)
+    {
+        const asset_guid_t fresh = guid::generate();
+        const std::string fresh_text = guid::to_string(fresh);
+
+        nlohmann::json doc;
+        if (keeps_guid_in_source(source_path) && read_json_object(source_path, doc) && guid_field(doc) != 0)
+        {
+            std::string text;
+            {
+                std::ifstream in(source_path, std::ios::binary);
+                text.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+            }
+
+            // verified: must parse to the same doc with only the top level guid changed
+            const std::string edited = with_guid_replaced(text, guid::to_string(guid_field(doc)), fresh_text);
+            const nlohmann::json check = nlohmann::json::parse(edited, nullptr, false);
+            doc["guid"] = fresh_text;
+            if (edited.empty() || check.is_discarded() || check != doc)
+            {
+                TAU_LOG_ERROR("ASSET", "Could not give {} a new guid without changing it, left as is", source_path);
+                return 0;
+            }
+            return os::write_file_atomic(source_path, edited) ? fresh : 0;
+        }
+
+        nlohmann::json meta = read_meta(source_path);
+        meta["guid"] = fresh_text;
+        // the parts' guids were the original's too
+        const asset_type_t* type = assets::type_by_path(source_path);
+        if (type && type->has_sub_assets) { meta["sub_assets"] = nlohmann::json::object(); }
+        return write_meta(source_path, meta) ? fresh : 0;
     }
 
     bool write_guid_map(const std::string& output_path, std::span<const std::pair<std::string, asset_guid_t>> entries,

@@ -36,7 +36,6 @@ namespace tau::cooker::classes
     // writes the module only when its text changed
     write_e write_module(const std::vector<class_t>& classes, const std::string& path);
 
-    // overrides: source paths of the engine passes cooked against the list
-    write_e write_list(const std::vector<class_t>& classes, std::vector<std::string> overrides,
-                       const std::string& path);
+    // overrides: shader guids of the engine passes cooked against the list
+    write_e write_list(const std::vector<class_t>& classes, std::vector<u64_t> overrides, const std::string& path);
 } // namespace tau::cooker::classes

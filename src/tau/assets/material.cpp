@@ -243,10 +243,9 @@ namespace tau
 
     std::optional<material_t> asset_loader_t<material_t>::load(const std::string& path, std::span<const u8_t> bytes)
     {
-        std::string cooked_path = assets::cooked_path(get_type_id<material_t>(), path);
         if (bytes.size() < sizeof(material_header_t))
         {
-            TAU_LOG_ERROR("MATERIAL", "Truncated material file: {}", cooked_path);
+            TAU_LOG_ERROR("MATERIAL", "Truncated material file: {}", path);
             return std::nullopt;
         }
 
@@ -255,14 +254,14 @@ namespace tau
         const material_header_t* header = &header_data;
         if (header->magic != TAU_MATERIAL_MAGIC)
         {
-            TAU_LOG_ERROR("MATERIAL", "Invalid material magic in: {}", cooked_path);
+            TAU_LOG_ERROR("MATERIAL", "Invalid material magic in: {}", path);
             return std::nullopt;
         }
 
         if (header->version != TAU_MATERIAL_VERSION)
         {
             TAU_LOG_ERROR("MATERIAL", "Unsupported material version {} (engine expects {}), recook: {}",
-                          header->version, TAU_MATERIAL_VERSION, cooked_path);
+                          header->version, TAU_MATERIAL_VERSION, path);
             return std::nullopt;
         }
 
@@ -270,7 +269,7 @@ namespace tau
 
         if (offset + header->shader_path_length > bytes.size())
         {
-            TAU_LOG_ERROR("MATERIAL", "Truncated shader path in: {}", cooked_path);
+            TAU_LOG_ERROR("MATERIAL", "Truncated shader path in: {}", path);
             return std::nullopt;
         }
         std::string shader_path(reinterpret_cast<const char*>(bytes.data() + offset), header->shader_path_length);
@@ -299,7 +298,7 @@ namespace tau
         {
             if (offset + sizeof(cooked_texture_bind_t) > bytes.size())
             {
-                TAU_LOG_ERROR("MATERIAL", "Truncated texture bind in: {}", cooked_path);
+                TAU_LOG_ERROR("MATERIAL", "Truncated texture bind in: {}", path);
                 return std::nullopt;
             }
             cooked_texture_bind_t bind;
@@ -309,7 +308,7 @@ namespace tau
 
             if (offset + tex_bind->path_length > bytes.size())
             {
-                TAU_LOG_ERROR("MATERIAL", "Truncated texture path in: {}", cooked_path);
+                TAU_LOG_ERROR("MATERIAL", "Truncated texture path in: {}", path);
                 return std::nullopt;
             }
             std::string tex_path(reinterpret_cast<const char*>(bytes.data() + offset), tex_bind->path_length);
@@ -328,7 +327,7 @@ namespace tau
         {
             if (offset + sizeof(cooked_sampler_bind_t) > bytes.size())
             {
-                TAU_LOG_ERROR("MATERIAL", "Truncated sampler bind in: {}", cooked_path);
+                TAU_LOG_ERROR("MATERIAL", "Truncated sampler bind in: {}", path);
                 return std::nullopt;
             }
             const cooked_sampler_bind_t* smp_bind =
@@ -343,7 +342,7 @@ namespace tau
         {
             if (offset + sizeof(cooked_property_t) > bytes.size())
             {
-                TAU_LOG_ERROR("MATERIAL", "Truncated property in: {}", cooked_path);
+                TAU_LOG_ERROR("MATERIAL", "Truncated property in: {}", path);
                 return std::nullopt;
             }
             const cooked_property_t* prop = reinterpret_cast<const cooked_property_t*>(bytes.data() + offset);
@@ -351,7 +350,7 @@ namespace tau
 
             if (offset + prop->data_size > bytes.size())
             {
-                TAU_LOG_ERROR("MATERIAL", "Truncated property data in: {}", cooked_path);
+                TAU_LOG_ERROR("MATERIAL", "Truncated property data in: {}", path);
                 return std::nullopt;
             }
             const u32_t value = scalar_for_member(mat, *prop, bytes.data() + offset);

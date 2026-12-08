@@ -47,13 +47,14 @@ on_run(function()
         end
     end
 
-    -- binaries, the shared and static engine, the cooked engine assets; not the caches, locks and logs of this machine
+    -- binaries, the shared and static engine, the cooked engine assets with their cache (its paths are relative to
+    -- the checkout, so an engine asset edit in the unpacked release finds its dependents); not locks and logs
     local builddir = path.join("build", plat, arch, "release")
     for _, file in ipairs(os.files(path.join(root, builddir, "**"))) do
         local rel = path.relative(file, root)
         local filename = path.filename(rel)
         local in_logs = rel:find("[/\\]logs[/\\]") ~= nil
-        if not in_logs and filename ~= "cooker_cache.json" and filename ~= "cook.lock" then
+        if not in_logs and filename ~= "cook.lock" then
             os.cp(file, path.join(stage, rel))
         end
     end

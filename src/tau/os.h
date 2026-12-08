@@ -105,4 +105,7 @@ namespace tau::os
 
     // physical memory free for a new allocation without swapping, 0 if unknown
     TAU_ENGINE_API u64_t available_memory();
+
+    // the running binary's folder, empty if unknown
+    TAU_ENGINE_API std::filesystem::path executable_dir();
 } // namespace tau::os

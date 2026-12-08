@@ -58,11 +58,11 @@ int main(int argc, char* argv[])
 
     if (!tau::engine::init(config)) { return -1; }
 
-    // engine::init() already mounted the cooked tree beside the binary and loaded its guid map
-    // a project keeps its own engine asset copy, its root supersedes that one, guid maps merge
+    // engine::init() already mounted the cooked trees beside the binary and read their guid maps
+    // a project adds its game tree; engine:// stays on the engine's own
     if (have_project)
     {
-        tau::project::mount(project, true);
+        tau::project::mount(project);
         // the project's class passes
         tau::renderer::classes::load();
         tau::renderer::pipelines::build_all();

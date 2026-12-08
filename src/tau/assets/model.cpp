@@ -8,13 +8,11 @@ namespace tau
 {
     std::optional<model_t> asset_loader_t<model_t>::load(const std::string& path, std::span<const u8_t> bytes)
     {
-        const std::string cooked_path = assets::cooked_path(get_type_id<model_t>(), path);
-
         byte_reader_t in{bytes};
         const model_header_t header = in.read<model_header_t>();
         if (!in.ok || header.magic != TAU_MODEL_MAGIC || header.version != TAU_MODEL_VERSION)
         {
-            TAU_LOG_ERROR("MODEL", "Missing, invalid or outdated model manifest, recook: {}", cooked_path);
+            TAU_LOG_ERROR("MODEL", "Missing, invalid or outdated model manifest, recook: {}", path);
             return std::nullopt;
         }
 
@@ -28,7 +26,7 @@ namespace tau
 
         if (!in.ok)
         {
-            TAU_LOG_ERROR("MODEL", "Truncated model manifest: {}", cooked_path);
+            TAU_LOG_ERROR("MODEL", "Truncated model manifest: {}", path);
             return std::nullopt;
         }
         return model;

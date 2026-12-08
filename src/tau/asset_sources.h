@@ -24,6 +24,9 @@ namespace tau::asset_sources
 
     TAU_ENGINE_API asset_guid_t guid_for_writing(const std::string& source_path);
 
+    // a copy that took its original's guid gets a new one (a model's parts too); 0: it could not be written
+    TAU_ENGINE_API asset_guid_t renew_guid(const std::string& source_path);
+
     // merges into the map file after dropping entries under replace_prefix
     TAU_ENGINE_API bool write_guid_map(const std::string& output_path,
                                        std::span<const std::pair<std::string, asset_guid_t>> entries,

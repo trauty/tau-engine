@@ -21,7 +21,7 @@
 
 namespace tau::cooker
 {
-    inline constexpr int COOKER_VERSION = 9;
+    inline constexpr int COOKER_VERSION = 10;
 
     // debug cooks keep debug info and skip optimisation, for RenderDoc
     // part of the cook identity along with the Slang version
@@ -63,12 +63,20 @@ namespace tau::cooker
     // a cook's inputs by content hash, as needs_cooking read them before it
     using file_hashes_t = std::unordered_map<std::string, u64_t>;
 
+    // a run's dir: paths under it are saved as "{token}/rest", so a cache survives its project or engine moving
+    struct cache_root_t
+    {
+        std::string token;
+        std::string dir;
+    };
+
     struct asset_cache_t
     {
+        // absolute paths in memory, root relative on disk
         nlohmann::json data = nlohmann::json::object();
         std::string path;
 
-        asset_cache_t(const std::string& path) : path(path) {}
+        asset_cache_t(const std::string& path, std::vector<cache_root_t> roots);
 
         void load();
         bool save();
@@ -99,22 +107,24 @@ namespace tau::cooker
         // sources whose last cook read any of `files`, via the reverse of the recorded deps
         // outputs cooked before sources were recorded are missed until the next full cook
         std::vector<std::string> sources_depending_on(const std::vector<std::filesystem::path>& files) const;
-        // guid: finds the entry again after a move; an older entry of the guid whose source is gone is dropped
-        void remember_source(const std::string& out_path, const std::string& source_path, u64_t guid);
+        void remember_source(const std::string& out_path, const std::string& source_path);
 
-        // a source moved with its guid (editor, or outside with its .meta): the old entry follows it instead of a
-        // recook, needs_cooking still decides; cooked files left at the old place move along
-        // false: no entry, the old source still exists (a copy), or its cooked files are gone
-        bool adopt_moved(const std::string& out_path, const std::string& source_path, u64_t guid);
+        // a source moved with its guid (editor, or outside with its .meta): its entry's deps follow it, so
+        // needs_cooking compares contents instead of recooking; nothing when the old source still exists
+        void follow_source(const std::string& out_path, const std::string& source_path);
 
         // drops entries not in `keys` and returns the count. only a full cook knows the live keys
         size_t retain_only(const std::unordered_set<std::string>& keys);
 
       private:
-        // guid text -> key, built at first use
-        std::unordered_map<std::string, std::string> by_guid;
-        bool by_guid_built = false;
-        void index_guids();
+        // longest dir first
+        std::vector<cache_root_t> roots;
+
+        std::string relative(const std::string& absolute) const;
+        std::string absolute(const std::string& relative) const;
+        // keys and every path in the entries, through `fn`
+        nlohmann::json mapped(const nlohmann::json& from,
+                              std::string (asset_cache_t::*fn)(const std::string&) const) const;
 
         // read: each dep's hash; changed: set when a dep's hash differs from before's
         static std::string combined_dep_hash(const std::vector<std::filesystem::path>& deps,

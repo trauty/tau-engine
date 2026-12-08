@@ -119,7 +119,8 @@ namespace tau::assets
         {
             ZoneScopedN("asset read");
             ZoneText(path.data(), path.size());
-            return vfs::read_bytes(cooked_path(type->id, path));
+            const std::string cooked = cooked_path(type->id, path);
+            return cooked.empty() ? std::nullopt : vfs::read_bytes(cooked);
         }
 
         // loader deps pinned until its asset is placed
@@ -310,7 +311,15 @@ namespace tau::assets
 
             bool ok = false;
             load_scope_t scope;
-            if (!bytes) { TAU_LOG_ERROR("ASSET", "{} not found: {}", path, cooked_path(slot->type->id, path)); }
+            if (!bytes)
+            {
+                const std::string cooked = cooked_path(slot->type->id, path);
+                if (cooked.empty()) { TAU_LOG_ERROR("ASSET", "{} has no guid in the map, cook the project", path); }
+                else
+                {
+                    TAU_LOG_ERROR("ASSET", "{} not found: {}", path, vfs::resolve(cooked));
+                }
+            }
             else
             {
                 ZoneScopedN("asset load");
@@ -1464,17 +1473,25 @@ namespace tau::assets
         return type && type->id == type_id;
     }
 
-    std::string cooked_path(u64_t type_id, std::string_view source_path)
+    std::string cooked_name(u64_t type_id, asset_guid_t guid)
     {
         const asset_type_t* type = type_by_id(type_id);
-        if (!type) { return std::string(source_path); }
+        if (!type || guid == 0) { return {}; }
+        return guid_text(guid) + std::string(type->cooked_extension);
+    }
 
-        const vfs::path_parts_t parts = vfs::split_protocol(source_path);
+    std::string cooked_path(u64_t type_id, std::string_view source_path)
+    {
+        const std::optional<vfs::asset_path_parts_t> parts = vfs::split_asset_path(source_path);
+        if (!parts) { return {}; }
 
-        std::filesystem::path cooked(parts.rest);
-        cooked.replace_extension(std::string(type->cooked_extension));
-
-        return std::string(parts.protocol) + cooked.generic_string();
+        asset_guid_t guid = 0;
+        {
+            std::scoped_lock lock(g_mutex);
+            guid = mapped_guid(source_path);
+        }
+        const std::string name = cooked_name(type_id, guid);
+        return name.empty() ? std::string{} : vfs::asset_path(parts->ns, name);
     }
 
     std::optional<sub_asset_path_t> split_sub_asset(std::string_view path)

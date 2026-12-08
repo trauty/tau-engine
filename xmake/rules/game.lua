@@ -120,53 +120,14 @@ after_build(function(target)
         end
     end
 
-    local engine_out = path.join(proj.cooked_assets_dir, "engine")
     local game_out = path.join(proj.cooked_assets_dir, "game")
-    local guid_map = path.join(proj.cooked_assets_dir, "guid_map.json")
 
     if not os.isdir(info.engine_cooked) then
         tau_engine.missing_artifact_error(info, "cooked engine assets at " .. info.engine_cooked, "assets")
     end
 
-    local engine_depfile = target:dependfile("tau.game.engine_assets")
-    force_if_missing(engine_depfile, engine_out, guid_map)
-
-    depend.on_changed(function()
-        import("core.base.json")
-
-        -- the cooker's lock: an editor cook of this tree reads and writes the same map
-        -- released before the game cook below, which takes it itself
-        os.mkdir(proj.cooked_assets_dir)
-        local lock = io.openlock(path.join(proj.cooked_assets_dir, "cook.lock"))
-        lock:lock()
-
-        os.tryrm(engine_out)
-        os.mkdir(proj.cooked_assets_dir)
-        os.cp(info.engine_cooked, proj.cooked_assets_dir)
-        os.tryrm(path.join(engine_out, "cooker_cache.json"))
-
-        -- engine entries only from the engine's map: a renamed engine asset leaves no stale path behind
-        local merged = {}
-        if os.isfile(guid_map) then
-            for key, value in pairs(json.loadfile(guid_map)) do
-                if not key:startswith("engine://") then
-                    merged[key] = value
-                end
-            end
-        end
-        if os.isfile(info.engine_guid_map) then
-            for key, value in pairs(json.loadfile(info.engine_guid_map)) do
-                merged[key] = value
-            end
-        end
-        json.savefile(guid_map, merged)
-
-        lock:unlock()
-        lock:close()
-    end, {
-        files = os.files(path.join(info.engine_cooked, "**")),
-        dependfile = engine_depfile
-    })
+    -- the runtimes read the engine's own tree; a project from an older engine kept a copy of it
+    os.tryrm(path.join(proj.cooked_assets_dir, "engine"))
 
     -- the engine sources too: passes that shade the game's classes cook from them into the game's tree
     local depfiles = os.files(path.join(proj.assets_dir, "**"))
@@ -186,14 +147,14 @@ after_build(function(target)
                                 "-o", game_out, "-n", "game", "--project", proj.file })
     end, { files = depfiles, values = { table.concat(depfiles, ";") }, dependfile = game_depfile })
 
+    -- the one place both trees are copied: a standalone game reads them beside its binary, each with its map
     if config.get("standalone") then
         local stage = path.join(target:targetdir(), "assets")
 
         os.tryrm(stage)
         os.mkdir(stage)
-        os.cp(engine_out, stage)
+        os.cp(info.engine_cooked, stage)
         os.cp(game_out, stage)
-        os.cp(guid_map, stage)
 
         for _, junk in ipairs(os.files(path.join(stage, "**", "cooker_cache.json"))) do
             os.rm(junk)

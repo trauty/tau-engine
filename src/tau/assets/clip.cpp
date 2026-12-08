@@ -8,13 +8,11 @@ namespace tau
 {
     std::optional<clip_t> asset_loader_t<clip_t>::load(const std::string& path, std::span<const u8_t> bytes)
     {
-        const std::string cooked_path = assets::cooked_path(get_type_id<clip_t>(), path);
-
         byte_reader_t in{bytes};
         const clip_header_t header = in.read<clip_header_t>();
         if (!in.ok || header.magic != TAU_CLIP_MAGIC || header.version != TAU_CLIP_VERSION)
         {
-            TAU_LOG_ERROR("CLIP", "Missing, invalid or outdated clip, recook: {}", cooked_path);
+            TAU_LOG_ERROR("CLIP", "Missing, invalid or outdated clip, recook: {}", path);
             return std::nullopt;
         }
 
@@ -35,7 +33,7 @@ namespace tau
 
         if (!in.ok)
         {
-            TAU_LOG_ERROR("CLIP", "Truncated clip: {}", cooked_path);
+            TAU_LOG_ERROR("CLIP", "Truncated clip: {}", path);
             return std::nullopt;
         }
         return clip;

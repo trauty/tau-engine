@@ -10,13 +10,11 @@ namespace tau
 {
     std::optional<skeleton_t> asset_loader_t<skeleton_t>::load(const std::string& path, std::span<const u8_t> bytes)
     {
-        const std::string cooked_path = assets::cooked_path(get_type_id<skeleton_t>(), path);
-
         byte_reader_t in{bytes};
         const skeleton_header_t header = in.read<skeleton_header_t>();
         if (!in.ok || header.magic != TAU_SKELETON_MAGIC || header.version != TAU_SKELETON_VERSION)
         {
-            TAU_LOG_ERROR("SKELETON", "Missing, invalid or outdated skeleton, recook: {}", cooked_path);
+            TAU_LOG_ERROR("SKELETON", "Missing, invalid or outdated skeleton, recook: {}", path);
             return std::nullopt;
         }
 
@@ -41,7 +39,7 @@ namespace tau
 
         if (!in.ok)
         {
-            TAU_LOG_ERROR("SKELETON", "Truncated skeleton: {}", cooked_path);
+            TAU_LOG_ERROR("SKELETON", "Truncated skeleton: {}", path);
             return std::nullopt;
         }
         return skeleton;

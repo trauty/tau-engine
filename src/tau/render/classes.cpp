@@ -70,10 +70,9 @@ namespace tau::renderer::classes
                 class_list_override_t entry;
                 if (!read(bytes, at, entry)) { return false; }
 
-                const std::string cooked = assets::cooked_path(get_type_id<shader_t>(), entry.path);
-                const std::optional<vfs::asset_path_parts_t> parts = vfs::split_asset_path(cooked);
-                if (!parts) { continue; }
-                out.mounts.emplace_back(cooked, vfs::resolve(dir + "/" + std::string(parts->rel)));
+                const std::string name = assets::cooked_name(get_type_id<shader_t>(), entry.guid);
+                if (name.empty()) { continue; }
+                out.mounts.emplace_back(vfs::asset_path(vfs::ENGINE_NS, name), vfs::resolve(dir + "/" + name));
             }
             return true;
         }

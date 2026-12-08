@@ -89,8 +89,16 @@ namespace tau::engine
 
         // guid map before any load
         tau::assets::register_engine_types();
-        const std::string& cooked_root = tau::vfs::cooked_root();
-        if (!cooked_root.empty()) { tau::assets::read_guid_map(cooked_root + "/guid_map.json"); }
+        // each cooked tree beside the binary has its own map; a game tree only in a standalone game
+        if (const std::string& cooked_root = tau::vfs::cooked_root(); !cooked_root.empty())
+        {
+            for (const std::string_view ns : {tau::vfs::ENGINE_NS, tau::vfs::GAME_NS})
+            {
+                const std::filesystem::path map = std::filesystem::path(cooked_root) / ns / tau::assets::GUID_MAP_FILE;
+                std::error_code ec;
+                if (std::filesystem::exists(map, ec)) { tau::assets::read_guid_map(map.generic_string()); }
+            }
+        }
         // before the pipelines: it mounts the class-dependent passes
         tau::renderer::classes::load();
 

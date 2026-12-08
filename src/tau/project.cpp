@@ -144,21 +144,17 @@ namespace tau
 
     namespace project
     {
-        void mount(const project_t& project, bool engine_assets)
+        void mount(const project_t& project)
         {
-            const std::filesystem::path& cooked = project.cooked_assets_dir;
-            if (engine_assets)
-            {
-                vfs::mount(vfs::asset_prefix(vfs::ENGINE_NS), (cooked / "engine").generic_string() + "/");
-            }
-            vfs::mount(vfs::asset_prefix(vfs::GAME_NS), (cooked / "game").generic_string() + "/");
+            const std::filesystem::path game = project.cooked_assets_dir / vfs::GAME_NS;
+            vfs::mount(vfs::asset_prefix(vfs::GAME_NS), game.generic_string() + "/");
 
             // stale game:// entries from another project
             for (const auto& [path, guid] : assets::locations(vfs::asset_prefix(vfs::GAME_NS)))
             {
                 assets::remove_location(path);
             }
-            assets::read_guid_map((cooked / "guid_map.json").generic_string());
+            assets::read_guid_map((game / assets::GUID_MAP_FILE).generic_string());
         }
 
         std::string scene_path(std::string_view ref)

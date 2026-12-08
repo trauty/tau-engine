@@ -10,7 +10,6 @@
 #include "tau-editor/project_manager.h"
 #include "tau-editor/scene_io.h"
 #include "tau/asset.h"
-#include "tau/assets/scene.h"
 #include "tau/assets/shader.h"
 #include "tau/engine.h"
 #include "tau/log.h"
@@ -102,15 +101,9 @@ namespace tau::editor::project_open
             g_build = game_code::start_build(project_file);
         }
 
-        // a startup scene named by its cooked file opens its source
         fs::path startup_scene_source(const project_t& project)
         {
-            fs::path rel = asset_files::rel_of(project::scene_path(project.startup_scene));
-            const asset_type_t* scene_type = assets::type_by_id(get_type_id<scene_t>());
-            if (scene_type && rel.extension() == scene_type->cooked_extension)
-            {
-                rel.replace_extension(std::string(scene_type->source_extensions.front()));
-            }
+            const std::string rel = asset_files::rel_of(project::scene_path(project.startup_scene));
             return rel.empty() ? fs::path{} : project.assets_dir / rel;
         }
 
@@ -144,8 +137,7 @@ namespace tau::editor::project_open
             // assets were brought up to date before this, see start_cook
 
             // engine:// stays on the editor's own cooked tree where vfs::init put it
-            // the project's engine asset copy only refreshes on a game build, the editor's own tree always matches
-            project::mount(project, false);
+            project::mount(project);
             vfs::mount("src://", project.assets_dir.generic_string() + "/");
             // the project's class passes
             renderer::classes::load();

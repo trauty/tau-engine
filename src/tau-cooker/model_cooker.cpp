@@ -574,13 +574,9 @@ namespace tau::cooker::model
             return builder.build(stem, prefab_guid);
         }
 
-        fs::path cooked(const fs::path& dir, const std::string& name, u64_t type_id)
-        {
-            const asset_type_t* type = assets::type_by_id(type_id);
-            fs::path out = dir / name;
-            out.replace_extension(std::string(type ? type->cooked_extension : ""));
-            return out;
-        }
+        // a part's file beside the manifest, named by its guid like every cooked file
+        fs::path cooked(const fs::path& dir, asset_guid_t guid, u64_t type_id)
+        { return dir / assets::cooked_name(type_id, guid); }
 
         bool write_skeleton(const model_desc_t& desc, const skin_desc_t& skin, const node_paths_t& paths,
                             const fs::path& path)
@@ -792,7 +788,7 @@ namespace tau::cooker::model
         };
         const auto sub_path = [&](const std::string& name) { return ctx.model_vfs + "/" + name; };
 
-        const fs::path dir = fs::path(manifest_path).parent_path() / fs::path(source).filename();
+        const fs::path dir = fs::path(manifest_path).parent_path();
         bool ok = true;
 
         static const nlohmann::json none = nlohmann::json::object();
@@ -815,7 +811,7 @@ namespace tau::cooker::model
                 settings.kind = kinds[i];
                 if (settings.kind != texture_kind_e::COLOR) { settings.srgb = false; }
 
-                const fs::path out = cooked(dir, plan.images[i], get_type_id<texture_t>());
+                const fs::path out = cooked(dir, guid_of_name(plan.images[i]), get_type_id<texture_t>());
                 if (texture::cook_texture_bytes(image.bytes, image.extension, out.generic_string(), settings,
                                                 source + "/" + plan.images[i]))
                 {
@@ -842,7 +838,7 @@ namespace tau::cooker::model
         for (std::size_t i = 0; i < desc.materials.size(); i++)
         {
             const material_desc_t& m = desc.materials[i];
-            const fs::path out = cooked(dir, plan.materials[i], get_type_id<material_t>());
+            const fs::path out = cooked(dir, guid_of_name(plan.materials[i]), get_type_id<material_t>());
             if (material::write_material(material_json(m, image_paths, image_guids, plan.settings.emission_scale),
                                          out.generic_string(), source + "/" + plan.materials[i]))
             {
@@ -893,7 +889,7 @@ namespace tau::cooker::model
 
             for (std::size_t i = 0; i < names.size() && i < parts.size(); i++)
             {
-                const fs::path out = cooked(dir, names[i], get_type_id<mesh_t>());
+                const fs::path out = cooked(dir, guid_of_name(names[i]), get_type_id<mesh_t>());
                 if (mesh::write_mesh(mesh, parts[i], plan.settings.generate_tangents, out.generic_string()))
                 {
                     outputs.push_back(out);
@@ -909,7 +905,7 @@ namespace tau::cooker::model
         const node_paths_t paths = node_paths(desc, plan.settings.face_forward);
         for (std::size_t i = 0; i < desc.skins.size(); i++)
         {
-            const fs::path out = cooked(dir, plan.skeletons[i], get_type_id<skeleton_t>());
+            const fs::path out = cooked(dir, guid_of_name(plan.skeletons[i]), get_type_id<skeleton_t>());
             if (write_skeleton(desc, desc.skins[i], paths, out)) { outputs.push_back(out); }
             else
             {
@@ -920,7 +916,7 @@ namespace tau::cooker::model
         for (std::size_t i = 0; i < desc.clips.size(); i++)
         {
             if (plan.clips[i].empty()) { continue; }
-            const fs::path out = cooked(dir, plan.clips[i], get_type_id<clip_t>());
+            const fs::path out = cooked(dir, guid_of_name(plan.clips[i]), get_type_id<clip_t>());
             if (write_clip(desc.clips[i], paths, out)) { outputs.push_back(out); }
             else
             {
@@ -929,7 +925,7 @@ namespace tau::cooker::model
         }
 
         {
-            const fs::path out = cooked(dir, plan.prefab, get_type_id<prefab_t>());
+            const fs::path out = cooked(dir, guid_of_name(plan.prefab), get_type_id<prefab_t>());
             if (os::write_file_atomic(out, nlohmann::json::to_cbor(build_prefab(desc, plan, guids, ctx, source))))
             {
                 outputs.push_back(out);

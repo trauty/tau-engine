@@ -3,6 +3,7 @@
 #include "SDL3/SDL_iostream.h"
 #include "SDL3/SDL_stdinc.h"
 #include "tau/log.h"
+#include "tau/os.h"
 
 #include <SDL3/SDL_filesystem.h>
 #include <filesystem>
@@ -40,22 +41,14 @@ namespace tau::vfs
             }
         }
 
-        const char* base_path = SDL_GetBasePath();
-        if (base_path)
+        // the engine's build dir or a standalone game's: the cooked trees are beside the binary
+        const std::filesystem::path assets = os::executable_dir() / "assets";
+        std::error_code ec;
+        if (std::filesystem::exists(assets / ENGINE_NS, ec))
         {
-            namespace fs = std::filesystem;
-
-            std::string bp = base_path;
-            while (bp.size() > 1 && (bp.back() == '/' || bp.back() == '\\')) { bp.pop_back(); }
-            const fs::path exe_dir = bp;
-
-            // the engine's build dir or a standalone game's: the cooked tree is beside the binary
-            if (fs::exists(exe_dir / "assets" / "engine"))
-            {
-                cooked_root_dir = (exe_dir / "assets").generic_string();
-                mount(asset_prefix(ENGINE_NS), (exe_dir / "assets" / "engine").generic_string() + "/");
-                mount(asset_prefix(GAME_NS), (exe_dir / "assets" / "game").generic_string() + "/");
-            }
+            cooked_root_dir = assets.generic_string();
+            mount(asset_prefix(ENGINE_NS), (assets / ENGINE_NS).generic_string() + "/");
+            mount(asset_prefix(GAME_NS), (assets / GAME_NS).generic_string() + "/");
         }
     }
 

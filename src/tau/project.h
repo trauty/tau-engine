@@ -43,8 +43,8 @@ namespace tau
 
     namespace project
     {
-        // game:// on project cooked assets + guid map, engine:// optional
-        TAU_ENGINE_API void mount(const project_t& project, bool engine_assets);
+        // game:// on the project's cooked tree and its guid map; engine:// stays on the engine's own tree
+        TAU_ENGINE_API void mount(const project_t& project);
         // scene name (guid or path under game://assets/) -> vfs path
         TAU_ENGINE_API std::string scene_path(std::string_view ref);
     } // namespace project

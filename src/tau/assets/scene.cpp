@@ -18,19 +18,17 @@ namespace tau
 
     std::optional<scene_t> asset_loader_t<scene_t>::load(const std::string& path, std::span<const u8_t> bytes)
     {
-        std::string cooked_path = tau::assets::cooked_path(tau::get_type_id<scene_t>(), path);
-
         SDL_IOStream* stream = SDL_IOFromConstMem(bytes.data(), bytes.size());
         if (!stream)
         {
-            TAU_LOG_ERROR("SCENE", "Scene not found: {}", cooked_path);
+            TAU_LOG_ERROR("SCENE", "Scene not found: {}", path);
             return std::nullopt;
         }
 
         scene_header_t header;
         if (!read_pod(stream, header) || header.magic != TAU_SCENE_MAGIC)
         {
-            TAU_LOG_ERROR("SCENE", "Invalid .tauscene file: {}", cooked_path);
+            TAU_LOG_ERROR("SCENE", "Invalid .tauscene file: {}", path);
             SDL_CloseIO(stream);
             return std::nullopt;
         }
@@ -38,7 +36,7 @@ namespace tau
         if (header.version != TAU_SCENE_VERSION)
         {
             TAU_LOG_ERROR("SCENE", "Unsupported .tauscene version {} (engine expects {}), recook: {}", header.version,
-                          TAU_SCENE_VERSION, cooked_path);
+                          TAU_SCENE_VERSION, path);
             SDL_CloseIO(stream);
             return std::nullopt;
         }
@@ -82,7 +80,7 @@ namespace tau
 
         if (!ok)
         {
-            TAU_LOG_ERROR("SCENE", "Truncated or corrupt .tauscene file: {}", cooked_path);
+            TAU_LOG_ERROR("SCENE", "Truncated or corrupt .tauscene file: {}", path);
             return std::nullopt;
         }
 

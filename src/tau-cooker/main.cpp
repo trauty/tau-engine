@@ -8,6 +8,7 @@
 #include "tau/asset_types.h"
 #include "tau/assets/class_list_format.h"
 #include "tau/assets/import_settings.h"
+#include "tau/assets/shader.h"
 #include "tau/log.h"
 #include "tau/os.h"
 #include "tau/project.h"
@@ -48,7 +49,7 @@ namespace
     {
         tau::cooker::cook_env_t env;
         std::string output_dir = ".tau";
-        // beside the output dir: guid_map.json and logs/
+        // beside the output dir: generated/, logs/ and the lock
         std::string root_dir;
         // cook exactly these sources instead of walking the input dirs
         // references resolve through the guid map a previous full cook left on disk
@@ -75,11 +76,12 @@ namespace
         std::vector<tau::cooker::classes::class_t> classes;
         std::string class_module;
         bool classes_changed = false;
-        // engine passes cooked against this run's classes, by source vfs path
-        std::vector<std::string> overrides;
+        // engine passes cooked against this run's classes, by their shader's guid
+        std::vector<tau::asset_guid_t> overrides;
 
         bool full() const { return single_files.empty(); }
         std::string vfs_prefix() const { return tau::vfs::asset_prefix(env.name_space); }
+        std::string map_file() const { return output_dir + "/" + std::string(tau::assets::GUID_MAP_FILE); }
     };
 
     // a throw while cooking one asset (a wrong JSON type in a hand edited file) fails that asset, not the run
@@ -282,13 +284,37 @@ namespace
                 run.any_failed = true;
             }
         }
+
+        // one order on every file system: of two sources sharing a guid, the same one keeps it
+        std::sort(run.sources.begin(), run.sources.end(),
+                  [](const source_t& a, const source_t& b) { return a.path < b.path; });
+    }
+
+    // a guid already held by another asset that still exists: this source is a copy made outside the editor
+    bool held_elsewhere(const cook_run_t& run, const std::string& key, tau::asset_guid_t guid)
+    {
+        const std::string owner = tau::assets::location_of(guid);
+        if (owner.empty() || owner == key) { return false; }
+        if (!owner.starts_with(run.vfs_prefix())) { return true; }
+
+        // its parts sit under the model's path
+        const std::optional<tau::assets::sub_asset_path_t> part = tau::assets::split_sub_asset(owner);
+        return !tau::cooker::resolve_source(run.env, std::string(part ? part->model : owner)).empty();
     }
 
     void assign_guids(cook_run_t& run)
     {
-        // engine assets a game references live under their own prefix, load what a previous cook recorded first
+        // engine assets a game references: the engine's own tree beside this cooker holds their map
+        if (run.env.name_space != tau::vfs::ENGINE_NS)
+        {
+            const fs::path engine_map =
+                tau::os::executable_dir() / "assets" / tau::vfs::ENGINE_NS / tau::assets::GUID_MAP_FILE;
+            tau::assets::read_guid_map(engine_map.generic_string());
+        }
+
+        // what a previous cook of this tree recorded
         nlohmann::json existing_map;
-        const std::string map_path = run.root_dir + "/guid_map.json";
+        const std::string map_path = run.map_file();
         if (fs::exists(map_path))
         {
             std::ifstream map_file(map_path);
@@ -317,43 +343,63 @@ namespace
 
         // a source without a saved guid is not cooked: its references would break on the next run
         const std::string prefix = run.vfs_prefix();
-        std::erase_if(run.sources,
-                      [&](const source_t& source)
-                      {
-                          const std::string key = prefix + source.rel_path;
-                          const std::string path = source.path.generic_string();
+        std::erase_if(
+            run.sources,
+            [&](const source_t& source)
+            {
+                const std::string key = prefix + source.rel_path;
+                const std::string path = source.path.generic_string();
 
-                          // moved or deleted since the run was started (the editor cooks its new place after)
-                          std::error_code ec;
-                          if (!fs::exists(source.path, ec))
-                          {
-                              TAU_LOG_INFO("ASSET_COOKER", "{} is gone, not cooked", path);
-                              return true;
-                          }
+                // moved or deleted since the run was started (the editor cooks its new place after)
+                std::error_code ec;
+                if (!fs::exists(source.path, ec))
+                {
+                    TAU_LOG_INFO("ASSET_COOKER", "{} is gone, not cooked", path);
+                    return true;
+                }
 
-                          // first: listing may hand the source's old guid to a sub-asset
-                          const tau::asset_type_t* type = tau::assets::type_by_path(source.rel_path);
-                          const tau::cooker::cooker_t cooker =
-                              type ? tau::cooker::cooker_for(type->key) : tau::cooker::cooker_t{};
-                          std::vector<std::pair<std::string, tau::asset_guid_t>> subs;
-                          if (cooker.list && !guarded(path, [&] { subs = cooker.list(run.env, path); }))
-                          {
-                              run.any_failed = true;
-                              return true;
-                          }
+                // first: listing may hand the source's old guid to a sub-asset
+                const tau::asset_type_t* type = tau::assets::type_by_path(source.rel_path);
+                const tau::cooker::cooker_t cooker =
+                    type ? tau::cooker::cooker_for(type->key) : tau::cooker::cooker_t{};
+                std::vector<std::pair<std::string, tau::asset_guid_t>> subs;
+                if (cooker.list && !guarded(path, [&] { subs = cooker.list(run.env, path); }))
+                {
+                    run.any_failed = true;
+                    return true;
+                }
 
-                          const tau::asset_guid_t guid = tau::asset_sources::find_or_create_guid(path);
-                          if (guid == 0)
-                          {
-                              TAU_LOG_ERROR("ASSET_COOKER", "{} has no guid saved, not cooked", path);
-                              run.any_failed = true;
-                              return true;
-                          }
+                tau::asset_guid_t guid = tau::asset_sources::find_or_create_guid(path);
+                if (guid == 0)
+                {
+                    TAU_LOG_ERROR("ASSET_COOKER", "{} has no guid saved, not cooked", path);
+                    run.any_failed = true;
+                    return true;
+                }
 
-                          for (const auto& [name, sub] : subs) { record(key + "/" + name, sub); }
-                          record(key, guid);
-                          return false;
-                      });
+                // both would cook into one file
+                if (held_elsewhere(run, key, guid))
+                {
+                    const std::string original = tau::assets::location_of(guid);
+                    guid = tau::asset_sources::renew_guid(path);
+                    if (guid == 0)
+                    {
+                        TAU_LOG_ERROR("ASSET_COOKER", "{} shares its guid with {}, not cooked", path, original);
+                        run.any_failed = true;
+                        return true;
+                    }
+                    TAU_LOG_WARN("ASSET_COOKER", "{} is a copy of {} with its guid, it got a new one", path, original);
+                    if (cooker.list && !guarded(path, [&] { subs = cooker.list(run.env, path); }))
+                    {
+                        run.any_failed = true;
+                        return true;
+                    }
+                }
+
+                for (const auto& [name, sub] : subs) { record(key + "/" + name, sub); }
+                record(key, guid);
+                return false;
+            });
     }
 
     // models first: they set the kind of the images they use before those guess it from the name
@@ -392,7 +438,6 @@ namespace
         tau::cooker::cooker_t cooker;
         tau::cooker::cook_result_t result;
         tau::cooker::file_hashes_t before;
-        tau::asset_guid_t guid = 0;
     };
 
     // a cook's result into the run and the cache, on the main thread
@@ -426,7 +471,7 @@ namespace
 
         run.expected_outputs.insert(job.out);
         cache.update_cache(job.out, result.deps, job.identity, job.path, job.settings, result.outputs, &job.before);
-        cache.remember_source(job.out, job.path, job.guid);
+        cache.remember_source(job.out, job.path);
         const std::string vfs_path = tau::cooker::vfs_of(run.env, job.path);
         if (!vfs_path.empty()) { run.reload.push_back(vfs_path); }
     }
@@ -504,7 +549,7 @@ namespace
     // pass two: cook, every reference resolves to a guid now
     void cook_all(cook_run_t& run, tau::cooker::asset_cache_t& cache)
     {
-        fs::create_directories(run.output_dir + "/shaders");
+        fs::create_directories(run.output_dir);
 
         const std::unordered_map<std::string, nlohmann::json> prepared = prepare_all(run);
         std::vector<cook_job_t> parallel;
@@ -527,9 +572,10 @@ namespace
                 continue;
             }
 
-            fs::path out_path = fs::path(run.output_dir) / source.rel_path;
-            out_path.replace_extension(std::string(type->cooked_extension));
-            const std::string out = out_path.generic_string();
+            const std::string name =
+                tau::assets::cooked_name(type->id, tau::assets::guid_of(run.vfs_prefix() + source.rel_path));
+            if (name.empty()) { continue; }
+            const std::string out = run.output_dir + "/" + name;
 
             const auto prepared_meta = prepared.find(path);
             const nlohmann::json meta = prepared_meta != prepared.end() ? prepared_meta->second
@@ -547,16 +593,15 @@ namespace
                 continue;
             }
 
-            // a moved source keeps its cook: its entry is found by guid
-            const tau::asset_guid_t guid = tau::assets::guid_of(run.vfs_prefix() + source.rel_path);
-            cache.adopt_moved(out, path, guid);
+            // a moved source keeps its cook
+            cache.follow_source(out, path);
 
             tau::cooker::file_hashes_t before;
             if (!cache.needs_cooking(out, {fs::path(path)}, identity, settings, &before))
             {
-                // entries from before sources (and guids) were recorded get them here
+                // entries from before sources were recorded get them here
                 // so dependents and moves are found without a recook
-                cache.remember_source(out, path, guid);
+                cache.remember_source(out, path);
                 run.expected_outputs.insert(out);
                 for (const std::string& extra : cache.outputs_of(out)) { run.expected_outputs.insert(extra); }
 
@@ -571,7 +616,7 @@ namespace
                 continue;
             }
 
-            cook_job_t job{path, out, settings, identity, type, cooker, {}, std::move(before), guid};
+            cook_job_t job{path, out, settings, identity, type, cooker, {}, std::move(before)};
             if (cooker.parallel)
             {
                 parallel.push_back(std::move(job));
@@ -608,9 +653,16 @@ namespace
                 const std::string source = it->path().generic_string();
                 const std::string rel = fs::relative(it->path(), dir, ec).generic_string();
                 const std::string vfs_path = tau::vfs::asset_path(tau::vfs::ENGINE_NS, rel);
-                const std::string out = fs::path(run.output_dir + "/" + std::string(tau::CLASS_LIST_DIR) + "/" + rel)
-                                            .replace_extension(".taushader")
-                                            .generic_string();
+                // named like the engine's own cook of the pass, which this one stands in for
+                const tau::asset_guid_t guid = tau::asset_sources::find_or_create_guid(source);
+                const std::string name = tau::assets::cooked_name(tau::get_type_id<tau::shader_t>(), guid);
+                if (name.empty())
+                {
+                    TAU_LOG_ERROR("ASSET_COOKER", "{} has no guid saved, its class pass is not cooked", source);
+                    run.any_failed = true;
+                    continue;
+                }
+                const std::string out = run.output_dir + "/" + std::string(tau::CLASS_LIST_DIR) + "/" + name;
 
                 if (cache.is_known_non_output(source, identity))
                 {
@@ -621,7 +673,7 @@ namespace
                 if (!cache.needs_cooking(out, {it->path()}, identity, {}, &before))
                 {
                     run.expected_outputs.insert(out);
-                    run.overrides.push_back(vfs_path);
+                    run.overrides.push_back(guid);
                     continue;
                 }
 
@@ -645,7 +697,7 @@ namespace
                     cache.forget(source);
                     cache.update_cache(out, deps, identity, source, {}, {}, &before);
                     run.expected_outputs.insert(out);
-                    run.overrides.push_back(vfs_path);
+                    run.overrides.push_back(guid);
                     run.reload.push_back(vfs_path);
                     break;
                 }
@@ -683,7 +735,7 @@ namespace
             if (!it->is_regular_file(ec)) { continue; }
 
             const std::string filename = it->path().filename().string();
-            if (filename == "cooker_cache.json" || filename == "guid_map.json") { continue; }
+            if (filename == "cooker_cache.json" || filename == tau::assets::GUID_MAP_FILE) { continue; }
             if (run.expected_outputs.contains(it->path().generic_string())) { continue; }
 
             orphans.push_back(it->path());
@@ -704,6 +756,19 @@ namespace
             if (ec) { TAU_LOG_WARN("ASSET_COOKER", "Could not remove {}: {}", orphan.generic_string(), ec.message()); }
         }
 
+        // folders nothing is cooked into any more (path-named trees before guid names), deepest first
+        std::vector<fs::path> dirs;
+        for (fs::recursive_directory_iterator walk(run.output_dir, ec), end; !ec && walk != end; walk.increment(ec))
+        {
+            if (walk->is_directory(ec)) { dirs.push_back(walk->path()); }
+        }
+        std::sort(dirs.begin(), dirs.end(),
+                  [](const fs::path& a, const fs::path& b) { return a.native().size() > b.native().size(); });
+        for (const fs::path& dir : dirs)
+        {
+            if (fs::is_empty(dir, ec) && !ec) { fs::remove(dir, ec); }
+        }
+
         // same for the cache: drop entries whose source is gone or that use a path spelling no longer produced
         run.live_cache_keys.insert(run.expected_outputs.begin(), run.expected_outputs.end());
         const size_t dropped = cache.retain_only(run.live_cache_keys);
@@ -716,7 +781,7 @@ namespace
 
         // the prefix retires entries whose source is gone, only a full walk knows that
         // a single file run merges its one entry and leaves the rest
-        return tau::asset_sources::write_guid_map(run.root_dir + "/guid_map.json", run.guid_map,
+        return tau::asset_sources::write_guid_map(run.map_file(), run.guid_map,
                                                   run.full() ? run.vfs_prefix() : std::string{});
     }
 
@@ -788,10 +853,33 @@ int main(i32 argc, char** argv)
     // a shared struct moving in C++ changes no shader source, so fingerprint it for the cache
     tau::cooker::set_layout_stamp(tau::cooker::shader::core_layout_stamp());
 
-    if (run.full()) { TAU_LOG_INFO("ASSET_COOKER", "Cooking assets..."); }
+    if (run.full())
+    {
+        TAU_LOG_INFO("ASSET_COOKER", "Cooking assets...");
+
+        // each tree holds its own map now: one beside the trees is from an older engine, nothing reads it
+        std::error_code ec;
+        if (fs::remove(fs::path(run.root_dir) / tau::assets::GUID_MAP_FILE, ec))
+        {
+            TAU_LOG_INFO("ASSET_COOKER", "Removed the old guid map beside the cooked trees");
+        }
+    }
     else if (!collect_named(run)) { return finish(1); }
 
-    tau::cooker::asset_cache_t cache(run.output_dir + "/cooker_cache.json");
+    // paths saved against the run's dirs: a moved project or engine keeps its cache
+    std::vector<tau::cooker::cache_root_t> roots = {
+        {"out", run.output_dir       },
+        {"gen", run.env.generated_dir},
+    };
+    for (std::size_t i = 0; i < run.env.input_dirs.size(); i++)
+    {
+        roots.push_back({"in" + std::to_string(i), run.env.input_dirs[i]});
+    }
+    for (std::size_t i = 0; i < run.env.include_dirs.size(); i++)
+    {
+        roots.push_back({"inc" + std::to_string(i), run.env.include_dirs[i]});
+    }
+    tau::cooker::asset_cache_t cache(run.output_dir + "/cooker_cache.json", std::move(roots));
     cache.load();
 
     if (!prepare_classes(run)) { return finish(1); }

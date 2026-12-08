@@ -54,7 +54,8 @@ int main(int argc, char* argv[])
         tau::engine::shutdown();
         return -1;
     }
-    tau::project::mount(project, true);
+    // engine:// stays on the engine's own tree, mounted by engine::init()
+    tau::project::mount(project);
     // the project's class passes
     tau::renderer::classes::load();
     tau::renderer::pipelines::build_all();

@@ -43,8 +43,6 @@ namespace tau::editor::asset_files
     // guid_map.json after moves and creates, by the watcher between its cooks under the cooker's lock
     // false: another cooker holds it (wait = false only)
     bool write_pending_map(bool wait);
-    // after the editor's cook: sources it cooked (vfs paths at its start) that a move raced are cooked again
-    void after_cook(std::span<const std::string> cooked);
     // dir/stem.ext, numbered when taken
     std::string unique_path(const std::string& dir, const std::string& stem, const std::string& ext);
 

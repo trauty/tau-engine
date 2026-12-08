@@ -188,6 +188,9 @@ namespace tau::assets
     // after the job threads ended
     TAU_ENGINE_API void shutdown();
 
+    // in each cooked tree (<tree>/guid_map.json): that tree's source paths and their guids
+    inline constexpr std::string_view GUID_MAP_FILE = "guid_map.json";
+
     TAU_ENGINE_API void read_guid_map(const std::string& path);
     TAU_ENGINE_API void merge_guid_map(const std::string& json_text);
     // as merge_guid_map, already parsed
@@ -216,6 +219,9 @@ namespace tau::assets
     template <typename T>
     bool path_is(std::string_view path)
     { return path_is(path, get_type_id<T>()); }
+    // a cooked file's name in its tree: <16 hex digits of the guid><cooked extension>
+    TAU_ENGINE_API std::string cooked_name(u64_t type_id, asset_guid_t guid);
+    // "<ns>://assets/<cooked_name>" through the guid map; empty without a guid or outside the asset namespaces
     TAU_ENGINE_API std::string cooked_path(u64_t type_id, std::string_view source_path);
 
     struct sub_asset_path_t

@@ -8,7 +8,7 @@ namespace tau
 {
     // the cooked material class list: classes in id order, then the engine passes cooked against it
     constexpr u32_t TAU_CLASS_LIST_MAGIC = 0x534c4354; // "TCLS"
-    constexpr u32_t TAU_CLASS_LIST_VERSION = 2;
+    constexpr u32_t TAU_CLASS_LIST_VERSION = 3;
     // class_list_class_t.flags: an IShadedClass
     constexpr u32_t CLASS_LIST_SHADED = 1;
 
@@ -36,7 +36,7 @@ namespace tau
         char path[256] = {};
     };
 
-    // an engine pass's source path; its cooked file sits in the list's folder at the pass's own relative path
+    // an engine pass's shader guid; its cooked file sits in the list's folder under its cooked name
     struct class_list_override_t
-    { char path[256] = {}; };
+    { u64_t guid = 0; };
 } // namespace tau

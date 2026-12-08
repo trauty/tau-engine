@@ -196,7 +196,7 @@ namespace tau::cooker::classes
         return write_if_changed(path, text);
     }
 
-    write_e write_list(const std::vector<class_t>& classes, std::vector<std::string> overrides, const std::string& path)
+    write_e write_list(const std::vector<class_t>& classes, std::vector<u64_t> overrides, const std::string& path)
     {
         std::sort(overrides.begin(), overrides.end());
 
@@ -214,10 +214,9 @@ namespace tau::cooker::classes
             copy_into(entry.path, c.vfs_path);
             bytes.append(reinterpret_cast<const char*>(&entry), sizeof(entry));
         }
-        for (const std::string& source : overrides)
+        for (const u64_t guid : overrides)
         {
-            class_list_override_t entry;
-            copy_into(entry.path, source);
+            const class_list_override_t entry{guid};
             bytes.append(reinterpret_cast<const char*>(&entry), sizeof(entry));
         }
 

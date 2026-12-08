@@ -24,21 +24,19 @@ namespace tau
 {
     std::optional<texture_t> asset_loader_t<texture_t>::load(const std::string& path, std::span<const u8_t> bytes)
     {
-        std::string cooked_path = tau::assets::cooked_path(tau::get_type_id<texture_t>(), path);
-
         // libktx decodes into its own memory, then one copy into the staging ring: zstd reads back what it wrote,
         // the ring is write-combined
         ktxTexture2* k_tex;
         if (ktxTexture_CreateFromMemory(bytes.data(), bytes.size(), KTX_TEXTURE_CREATE_NO_FLAGS,
                                         (ktxTexture**)&k_tex) != KTX_SUCCESS)
         {
-            TAU_LOG_ERROR("TEXTURE", "Invalid texture: {}", cooked_path);
+            TAU_LOG_ERROR("TEXTURE", "Invalid texture: {}", path);
             return std::nullopt;
         }
 
         if (ktxTexture_LoadImageData(ktxTexture(k_tex), nullptr, 0) != KTX_SUCCESS)
         {
-            TAU_LOG_ERROR("TEXTURE", "Failed to read the image data of: {}", cooked_path);
+            TAU_LOG_ERROR("TEXTURE", "Failed to read the image data of: {}", path);
             ktxTexture_Destroy(ktxTexture(k_tex));
             return std::nullopt;
         }
@@ -65,7 +63,7 @@ namespace tau
 
             if (ktxTexture2_TranscodeBasis(k_tex, target_format, 0) != KTX_SUCCESS)
             {
-                TAU_LOG_ERROR("TEXTURE", "Failed to transcode ktx texture: {}", cooked_path);
+                TAU_LOG_ERROR("TEXTURE", "Failed to transcode ktx texture: {}", path);
                 ktxTexture_Destroy(ktxTexture(k_tex));
                 return std::nullopt;
             }

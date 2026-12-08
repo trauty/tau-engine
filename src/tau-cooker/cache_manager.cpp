@@ -1,6 +1,5 @@
 #include "cache_manager.h"
 
-#include "tau/asset.h"
 #include "tau/asset_sources.h"
 #include "tau/log.h"
 #include "tau/os.h"
@@ -54,7 +53,7 @@ namespace tau::cooker
         bool well_formed(const nlohmann::json& entry)
         {
             if (!entry.is_object()) { return false; }
-            for (const char* key : {"hash", "source", "guid"})
+            for (const char* key : {"hash", "source"})
             {
                 const auto it = entry.find(key);
                 if (it != entry.end() && !it->is_string()) { return false; }
@@ -73,6 +72,65 @@ namespace tau::cooker
             return non_output == entry.end() || non_output->is_boolean();
         }
     } // namespace
+
+    asset_cache_t::asset_cache_t(const std::string& path, std::vector<cache_root_t> roots)
+        : path(path), roots(std::move(roots))
+    {
+        std::sort(this->roots.begin(), this->roots.end(),
+                  [](const cache_root_t& a, const cache_root_t& b) { return a.dir.size() > b.dir.size(); });
+    }
+
+    std::string asset_cache_t::relative(const std::string& absolute) const
+    {
+        for (const cache_root_t& root : roots)
+        {
+            if (root.dir.empty() || !absolute.starts_with(root.dir)) { continue; }
+            if (absolute.size() == root.dir.size()) { return "{" + root.token + "}"; }
+            if (absolute[root.dir.size()] == '/') { return "{" + root.token + "}" + absolute.substr(root.dir.size()); }
+        }
+        return absolute;
+    }
+
+    std::string asset_cache_t::absolute(const std::string& relative) const
+    {
+        if (!relative.starts_with('{')) { return relative; }
+
+        const std::size_t close = relative.find('}');
+        if (close == std::string::npos) { return relative; }
+
+        // a root this run does not have: the path stays unreadable, its entry cooks again
+        const std::string_view token = std::string_view(relative).substr(1, close - 1);
+        for (const cache_root_t& root : roots)
+        {
+            if (root.token == token) { return root.dir + relative.substr(close + 1); }
+        }
+        return relative;
+    }
+
+    nlohmann::json asset_cache_t::mapped(const nlohmann::json& from,
+                                         std::string (asset_cache_t::*fn)(const std::string&) const) const
+    {
+        nlohmann::json out = nlohmann::json::object();
+        for (const auto& [key, entry] : from.items())
+        {
+            nlohmann::json copy = entry;
+            if (const auto source = copy.find("source"); source != copy.end() && source->is_string())
+            {
+                *source = (this->*fn)(source->get<std::string>());
+            }
+            for (const char* list : {"deps", "outputs"})
+            {
+                const auto it = copy.find(list);
+                if (it == copy.end() || !it->is_array()) { continue; }
+                for (nlohmann::json& item : *it)
+                {
+                    if (item.is_string()) { item = (this->*fn)(item.get<std::string>()); }
+                }
+            }
+            out[(this->*fn)(key)] = std::move(copy);
+        }
+        return out;
+    }
 
     void asset_cache_t::load()
     {
@@ -99,10 +157,10 @@ namespace tau::cooker
             }
         }
         if (dropped > 0) { TAU_LOG_WARN("ASSET_COOKER", "Dropped {} malformed entries of {}", dropped, path); }
-        data = std::move(parsed);
+        data = mapped(parsed, &asset_cache_t::absolute);
     }
 
-    bool asset_cache_t::save() { return os::write_file_atomic(path, data.dump(4)); }
+    bool asset_cache_t::save() { return os::write_file_atomic(path, mapped(data, &asset_cache_t::relative).dump(4)); }
 
     std::string asset_cache_t::combined_dep_hash(const std::vector<std::filesystem::path>& deps,
                                                  const std::string& identity, const std::string& settings,
@@ -207,70 +265,24 @@ namespace tau::cooker
         return stale.size();
     }
 
-    void asset_cache_t::index_guids()
+    void asset_cache_t::remember_source(const std::string& out_path, const std::string& source_path)
     {
-        if (by_guid_built) { return; }
-
-        by_guid_built = true;
-        for (const auto& [key, entry] : data.items())
-        {
-            const std::string text = entry.is_object() && !entry.value("non_output", false)
-                                         ? entry.value("guid", std::string{})
-                                         : std::string{};
-            if (!text.empty()) { by_guid[text] = key; }
-        }
+        if (data.contains(out_path) && data[out_path].is_object()) { data[out_path]["source"] = source_path; }
     }
 
-    void asset_cache_t::remember_source(const std::string& out_path, const std::string& source_path, u64_t guid)
-    {
-        if (!data.contains(out_path) || !data[out_path].is_object()) { return; }
-
-        data[out_path]["source"] = source_path;
-        if (guid == 0) { return; }
-
-        const std::string text = assets::guid_text(guid);
-        data[out_path]["guid"] = text;
-
-        // one entry per guid: an older one whose source moved away was cooked by a run the move raced
-        index_guids();
-        std::string& known = by_guid[text];
-        if (!known.empty() && known != out_path && data.contains(known))
-        {
-            std::error_code ec;
-            const std::string old_source = data[known].is_object() ? data[known].value("source", std::string{}) : "";
-            if (!old_source.empty() && old_source != source_path && !std::filesystem::exists(old_source, ec))
-            {
-                data.erase(known);
-            }
-        }
-        known = out_path;
-    }
-
-    bool asset_cache_t::adopt_moved(const std::string& out_path, const std::string& source_path, u64_t guid)
+    void asset_cache_t::follow_source(const std::string& out_path, const std::string& source_path)
     {
         namespace fs = std::filesystem;
-        if (guid == 0 || data.contains(out_path)) { return false; }
+        const auto it = data.find(out_path);
+        if (it == data.end() || !it->is_object()) { return; }
 
-        index_guids();
-
-        const std::string guid_text = assets::guid_text(guid);
-        const auto found = by_guid.find(guid_text);
-        if (found == by_guid.end() || !data.contains(found->second)) { return false; }
-        const std::string old_key = found->second;
-
-        nlohmann::json entry = data[old_key];
-        const std::string old_source = entry.value("source", std::string{});
+        const std::string old_source = it->value("source", std::string{});
         std::error_code ec;
-        if (old_source.empty() || old_source == source_path || fs::exists(old_source, ec)) { return false; }
+        if (old_source.empty() || old_source == source_path || fs::exists(old_source, ec)) { return; }
 
         const moved_t sources = moved_roots(old_source, source_path);
-        const moved_t outs = moved_roots(old_key, out_path);
-        // a model's parts sit in a folder named like its source, beside its output
-        const moved_t parts = {(fs::path(old_key).parent_path() / fs::path(old_source).filename()).generic_string(),
-                               (fs::path(out_path).parent_path() / fs::path(source_path).filename()).generic_string()};
-
         nlohmann::json deps = nlohmann::json::array();
-        for (const nlohmann::json& dep : entry.value("deps", nlohmann::json::array()))
+        for (const nlohmann::json& dep : it->value("deps", nlohmann::json::array()))
         {
             if (!dep.is_string()) { continue; }
 
@@ -286,48 +298,9 @@ namespace tau::cooker
             }
         }
 
-        std::vector<std::pair<std::string, std::string>> outputs;
-        for (const std::string& output : outputs_of(old_key))
-        {
-            const std::string moved = parts.apply(output);
-            outputs.emplace_back(output, moved != output ? moved : outs.apply(output));
-        }
-
-        // the editor moved the cooked files with the source; outside it they are still at the old place
-        const bool cooked_moved = fs::exists(out_path, ec);
-        if (!cooked_moved && !fs::exists(old_key, ec)) { return false; }
-        for (const auto& [from, to] : outputs)
-        {
-            if (!fs::exists(cooked_moved ? to : from, ec)) { return false; }
-        }
-
-        if (!cooked_moved)
-        {
-            std::vector<std::pair<std::string, std::string>> files = outputs;
-            files.emplace_back(old_key, out_path);
-            for (const auto& [from, to] : files)
-            {
-                fs::create_directories(fs::path(to).parent_path(), ec);
-                fs::rename(from, to, ec);
-                if (ec)
-                {
-                    TAU_LOG_WARN("ASSET_COOKER", "Could not move {} to {}: {}", from, to, ec.message());
-                    return false;
-                }
-            }
-        }
-
-        nlohmann::json moved_outputs = nlohmann::json::array();
-        for (const auto& [from, to] : outputs) { moved_outputs.push_back(to); }
-        if (!moved_outputs.empty()) { entry["outputs"] = std::move(moved_outputs); }
-        entry["deps"] = std::move(deps);
-        entry["source"] = source_path;
-
-        data.erase(old_key);
-        data[out_path] = std::move(entry);
-        by_guid[guid_text] = out_path;
-        TAU_LOG_INFO("ASSET_COOKER", "{} moved to {}, its cook moves along", old_source, source_path);
-        return true;
+        (*it)["deps"] = std::move(deps);
+        (*it)["source"] = source_path;
+        TAU_LOG_INFO("ASSET_COOKER", "{} moved to {}, its cook follows", old_source, source_path);
     }
 
     std::vector<std::string> asset_cache_t::sources_depending_on(const std::vector<std::filesystem::path>& files) const

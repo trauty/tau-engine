@@ -108,11 +108,10 @@ namespace tau
     {
         using namespace value_io;
 
-        const std::string cooked = assets::cooked_path(get_type_id<data_asset_t>(), path);
         SDL_IOStream* stream = SDL_IOFromConstMem(bytes.data(), bytes.size());
         if (!stream)
         {
-            TAU_LOG_ERROR("DATA", "Data asset not found: {}", cooked);
+            TAU_LOG_ERROR("DATA", "Data asset not found: {}", path);
             return std::nullopt;
         }
 
@@ -140,7 +139,7 @@ namespace tau
 
         if (!ok)
         {
-            TAU_LOG_ERROR("DATA", "Invalid or old .taudata file, recook: {}", cooked);
+            TAU_LOG_ERROR("DATA", "Invalid or old .taudata file, recook: {}", path);
             return std::nullopt;
         }
 

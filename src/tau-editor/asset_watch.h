@@ -53,8 +53,6 @@ namespace tau::editor::asset_watch
     // cooked, never reloaded
     void set_open_scene(const std::filesystem::path& path);
 
-    // the editor's cook process is running (or done and not yet applied)
-    bool cooking();
     // settling, queued or in the running cook: its cooked file may be missing or old
     bool pending(const std::filesystem::path& source);
 } // namespace tau::editor::asset_watch

@@ -154,9 +154,8 @@ namespace tau::editor::asset_watch
             std::future<cook_outcome_t> cook;
             // the running batch's own: stop() cancels it
             std::shared_ptr<tau::os::process_cancel_t> cook_cancel;
-            // its sources, normalised, and as vfs paths (the touched ones a move raced are cooked again)
+            // its sources, normalised
             std::vector<std::string> batch;
-            std::vector<std::string> batch_vfs;
         };
 
         state_t g_state;
@@ -468,11 +467,6 @@ namespace tau::editor::asset_watch
             if (!outcome.error.empty()) { TAU_LOG_ERROR("ASSET_WATCH", "Could not cook: {}", outcome.error); }
             merge_locations(outcome.locations);
             apply_reloads(outcome);
-
-            // the named ones too: a source moved before the cook read it failed there and is in no report
-            std::vector<std::string> touched = std::exchange(g_state.batch_vfs, {});
-            touched.insert(touched.end(), outcome.reload.begin(), outcome.reload.end());
-            asset_files::after_cook(touched);
         }
 
         // blocks the caller: cook_now, and saves while no project is watched
@@ -540,14 +534,7 @@ namespace tau::editor::asset_watch
 
             for (const std::vector<fs::path>* files : {&game_files, &engine_files})
             {
-                for (const fs::path& path : *files)
-                {
-                    g_state.batch.push_back(path.generic_string());
-                    if (const root_t* root = root_for(path))
-                    {
-                        g_state.batch_vfs.push_back(vfs_name_for(path, root->dir, root->vfs_prefix));
-                    }
-                }
+                for (const fs::path& path : *files) { g_state.batch.push_back(path.generic_string()); }
             }
 
             g_state.cook_cancel = std::make_shared<tau::os::process_cancel_t>();
@@ -556,8 +543,6 @@ namespace tau::editor::asset_watch
             if (wait) { finish_cook(); }
         }
     } // namespace
-
-    bool cooking() { return g_state.cook.valid(); }
 
     bool pending(const fs::path& source)
     {

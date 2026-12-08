@@ -24,19 +24,17 @@ namespace tau
 
     std::optional<mesh_t> asset_loader_t<mesh_t>::load(const std::string& path, std::span<const u8_t> bytes)
     {
-        std::string cooked_path = tau::assets::cooked_path(tau::get_type_id<mesh_t>(), path);
-
         byte_reader_t in{bytes};
         const mesh_header_t header = in.read<mesh_header_t>();
         if (!in.ok || header.magic != TAU_MESH_MAGIC)
         {
-            TAU_LOG_ERROR("MESH", "Invalid .taumesh file: {}", cooked_path);
+            TAU_LOG_ERROR("MESH", "Invalid .taumesh file: {}", path);
             return std::nullopt;
         }
         if (header.version != TAU_MESH_VERSION)
         {
             TAU_LOG_ERROR("MESH", "Unsupported .taumesh version {} (engine expects {}), recook: {}", header.version,
-                          TAU_MESH_VERSION, cooked_path);
+                          TAU_MESH_VERSION, path);
             return std::nullopt;
         }
 
@@ -54,7 +52,7 @@ namespace tau
             const std::string material_path = in.string(record.material_path_length);
             if (!in.ok || record.first_part + record.part_count > header.part_count)
             {
-                TAU_LOG_ERROR("MESH", "Truncated submesh table in: {}", cooked_path);
+                TAU_LOG_ERROR("MESH", "Truncated submesh table in: {}", path);
                 return std::nullopt;
             }
 
@@ -86,7 +84,7 @@ namespace tau
             }
             if (!valid)
             {
-                TAU_LOG_ERROR("MESH", "Invalid part table in: {}", cooked_path);
+                TAU_LOG_ERROR("MESH", "Invalid part table in: {}", path);
                 return std::nullopt;
             }
 
@@ -135,7 +133,7 @@ namespace tau
         }
         if (in.at > bytes.size())
         {
-            TAU_LOG_ERROR("MESH", "Truncated vertex or meshlet data in: {}", cooked_path);
+            TAU_LOG_ERROR("MESH", "Truncated vertex or meshlet data in: {}", path);
             return std::nullopt;
         }
         if (vertices == 0) { return asset; }
@@ -187,7 +185,7 @@ namespace tau
         }
         if (!in.ok)
         {
-            TAU_LOG_ERROR("MESH", "Truncated stream table in: {}", cooked_path);
+            TAU_LOG_ERROR("MESH", "Truncated stream table in: {}", path);
             return std::nullopt;
         }
         asset.morph_targets = static_cast<u32_t>(morph_positions.size());
@@ -200,7 +198,7 @@ namespace tau
         const renderer::transfer::staging_t staging = renderer::transfer::stage(total_size);
         if (!staging.data)
         {
-            TAU_LOG_ERROR("MESH", "Failed to allocate staging memory for: {}", cooked_path);
+            TAU_LOG_ERROR("MESH", "Failed to allocate staging memory for: {}", path);
             return std::nullopt;
         }
         u8_t* const staged = static_cast<u8_t*>(staging.data);
@@ -228,7 +226,7 @@ namespace tau
         if (vmaCreateBuffer(renderer::ctx.allocator, &buffer_info, &alloc_info, &asset.buffer, &asset.allocation,
                             nullptr) != VK_SUCCESS)
         {
-            TAU_LOG_ERROR("MESH", "Failed to allocate GPU memory for: {}", cooked_path);
+            TAU_LOG_ERROR("MESH", "Failed to allocate GPU memory for: {}", path);
             renderer::transfer::discard(staging);
             return std::nullopt;
         }

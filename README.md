@@ -201,11 +201,13 @@ engine to link, and is not accepted in the engine repo.
 
 Assets cook as part of a normal build.
 
-The engine cooks its own assets into `build/<plat>/<arch>/<mode>/assets/engine`.
-A game project then keeps one cooked root of its own, `<project>/.tau/`, holding
-`engine/` (copied in from the engine build), `game/` (cooked from the project's
-`assets/`), and a single `guid_map.json` covering both. The editor, the runtime
-and a packaged build all read that one root.
+The engine cooks its own assets into `build/<plat>/<arch>/<mode>/assets/engine`, a
+game project its own into `<project>/.tau/game`. Each tree is flat: every cooked file
+is named by its asset's guid (`<guid>.<ext>`), and the tree's `guid_map.json` maps
+source paths to guids, so renaming or moving a source only changes the map. The
+editor, the runtime and the runner read the engine's tree beside their binary and
+the project's tree from the project; a standalone build copies both beside its
+binary.
 
 The two stay in separate vfs namespaces, `engine://assets/...` and
 `game://assets/...`, so the engine can address its own assets by absolute path

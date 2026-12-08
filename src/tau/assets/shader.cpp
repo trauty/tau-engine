@@ -114,10 +114,8 @@ namespace tau
 
     std::optional<shader_t> tau::asset_loader_t<shader_t>::load(const std::string& path, std::span<const u8_t> bytes)
     {
-        const std::string cooked_path = assets::cooked_path(get_type_id<shader_t>(), path);
-
         shader_file_t file;
-        if (!parse_shader_file(cooked_path, bytes, file)) { return std::nullopt; }
+        if (!parse_shader_file(path, bytes, file)) { return std::nullopt; }
 
         shader_t shader;
         shader.module = std::move(file.module);

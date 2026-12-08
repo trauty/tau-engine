@@ -18,7 +18,7 @@ namespace tau::vfs
     TAU_ENGINE_API void mount(const std::string& alias, const std::string& physical_path);
     TAU_ENGINE_API void unmount(const std::string& alias);
 
-    // parent of engine/ and game/, holds guid_map.json; empty if none
+    // beside the binary: parent of the engine/ and game/ trees (each holds its guid map); empty if none
     TAU_ENGINE_API const std::string& cooked_root();
 
     // "game://assets/x.png" -> {"game://", "assets/x.png"}; no protocol: {"", path}

@@ -32,7 +32,6 @@ function resolve(engine_dir)
     -- shaders #include "tau/rhi/shader_shared.h", the same path C++ uses
     info.shader_include = path.join(engine_dir, "src")
     info.engine_cooked = path.join(info.builddir, "assets", "engine")
-    info.engine_guid_map = path.join(info.builddir, "assets", "guid_map.json")
     info.version_file = path.join(engine_dir, "VERSION")
 
     info.cooker = path.join(info.builddir, exe("tau-cooker"))
