@@ -104,6 +104,8 @@ namespace tau::editor::history
     // asset and import docs
     std::string asset_path(doc_t doc);
     void mark_saved(doc_t doc);
+    // the source on disk differs from the asset with no step saying so: dirty until saved, kept loaded
+    void mark_unsaved(target_t target);
     // asset and import docs: sources first, then one cook per tree: project and engine
     bool save_assets();
     bool save_asset(doc_t doc);

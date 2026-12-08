@@ -2,16 +2,14 @@
 
 #include "tau/asset.h"
 #include "tau/assets/prefab.h"
+#include "tau/assets/scene_format.h"
 #include "tau/guid.h"
 #include "tau/guid_json.h"
-#include "tau/hash.h"
 #include "tau/log.h"
 #include "tau/serialization.h"
-#include "tau/systems/guid.h"
 #include "tau/world.h"
 
 #include <algorithm>
-#include <cmath>
 #include <memory>
 #include <unordered_map>
 #include <unordered_set>
@@ -28,24 +26,67 @@ namespace tau::prefab
             return (*prefab_data)["entities"];
         }
 
+        bool is_tagged(const nlohmann::json& value)
+        {
+            if (!value.is_object()) { return false; }
+            const auto ty = value.find("ty");
+            return ty != value.end() && ty->is_number_integer() && value.contains("v");
+        }
+
+        bool is_tagged_as(const nlohmann::json& value, scene_value_type_e type)
+        { return is_tagged(value) && value["ty"].get<i64_t>() == static_cast<i64_t>(type); }
+
+        asset_guid_t ref_guid(const nlohmann::json& ref)
+        {
+            const auto g = ref.is_object() ? ref.find("g") : ref.end();
+            return g != ref.end() && g->is_string() ? assets::parse_guid(g->get<std::string>()) : 0;
+        }
+
+        std::string ref_path(const nlohmann::json& ref)
+        {
+            const auto p = ref.is_object() ? ref.find("p") : ref.end();
+            return p != ref.end() && p->is_string() ? p->get<std::string>() : std::string{};
+        }
+
+        // asset ref = guid, path goes stale on rename; old guid spellings compared parsed
+        bool same_ref(const nlohmann::json& a, const nlohmann::json& b)
+        {
+            const asset_guid_t ga = ref_guid(a);
+            return ga != 0 ? ga == ref_guid(b) : ref_path(a) == ref_path(b);
+        }
+
+        bool same_ref_list(const nlohmann::json& a, const nlohmann::json& b)
+        {
+            if (!a.is_object() || !b.is_object() || a.value("t", nlohmann::json{}) != b.value("t", nlohmann::json{}))
+            {
+                return false;
+            }
+            const nlohmann::json ea = a.value("e", nlohmann::json::array());
+            const nlohmann::json eb = b.value("e", nlohmann::json::array());
+            if (!ea.is_array() || !eb.is_array() || ea.size() != eb.size()) { return false; }
+            for (std::size_t i = 0; i < ea.size(); i++)
+            {
+                if (!same_ref(ea[i], eb[i])) { return false; }
+            }
+            return true;
+        }
+
         // numbers exactly: saved floats round-trip bit for bit, so any difference is an edit
         bool same(const nlohmann::json& a, const nlohmann::json& b)
         {
-            if (a.is_object() && b.is_object() && a.contains("ty") && a.contains("v") && b.contains("ty") &&
-                b.contains("v") && (a.contains("n") || b.contains("n")))
+            // tagged values by their tag, never by shape: a game struct may have fields named t or g
+            if (is_tagged(a) && is_tagged(b))
             {
                 if (a.contains("n") && b.contains("n")) { return a["n"] == b["n"]; }
-                return a["ty"] == b["ty"] && same(a["v"], b["v"]);
+                if (a["ty"] != b["ty"]) { return false; }
+                switch (static_cast<scene_value_type_e>(a["ty"].get<i64_t>()))
+                {
+                case scene_value_type_e::ASSET_REF: return same_ref(a["v"], b["v"]);
+                case scene_value_type_e::ASSET_REF_LIST: return same_ref_list(a["v"], b["v"]);
+                default: return same(a["v"], b["v"]);
+                }
             }
             if (a.is_number() && b.is_number()) { return a.get<f64>() == b.get<f64>(); }
-            // asset ref = guid, path goes stale on rename
-            // old guid spellings compared parsed
-            if (a.is_object() && b.is_object() && a.contains("t") && a.contains("g") && b.contains("g"))
-            {
-                const asset_guid_t ga = assets::parse_guid(a.value("g", std::string{}));
-                return ga != 0 ? ga == assets::parse_guid(b.value("g", std::string{}))
-                               : a.value("p", "") == b.value("p", "");
-            }
             if (a.type() != b.type() || a.size() != b.size()) { return false; }
             if (a.is_array())
             {
@@ -66,6 +107,55 @@ namespace tau::prefab
             return a == b;
         }
 
+        bool both_structs(const nlohmann::json& a, const nlohmann::json& b)
+        {
+            return is_tagged_as(a, scene_value_type_e::STRUCT) && is_tagged_as(b, scene_value_type_e::STRUCT) &&
+                   a["v"].is_object() && b["v"].is_object();
+        }
+
+        // null when equal; structs keep only their changed fields, lists stay whole
+        nlohmann::json diff_value(const nlohmann::json& ref, const nlohmann::json& value)
+        {
+            if (!both_structs(ref, value)) { return same(ref, value) ? nlohmann::json{} : value; }
+
+            const nlohmann::json& ref_fields = ref["v"];
+            nlohmann::json changed = nlohmann::json::object();
+            for (const auto& [field, child] : value["v"].items())
+            {
+                if (!ref_fields.contains(field))
+                {
+                    changed[field] = child;
+                    continue;
+                }
+                nlohmann::json diff = diff_value(ref_fields[field], child);
+                if (!diff.is_null()) { changed[field] = std::move(diff); }
+            }
+            if (changed.empty()) { return {}; }
+            return {
+                {"ty", value["ty"]       },
+                {"v",  std::move(changed)}
+            };
+        }
+
+        // a partial struct merges field by field, old whole-struct overrides are partials with every field
+        void merge_value(nlohmann::json& target, const nlohmann::json& value)
+        {
+            if (!both_structs(target, value))
+            {
+                target = value;
+                return;
+            }
+            nlohmann::json& fields = target["v"];
+            for (const auto& [field, child] : value["v"].items())
+            {
+                if (fields.contains(field)) { merge_value(fields[field], child); }
+                else
+                {
+                    fields[field] = child;
+                }
+            }
+        }
+
         nlohmann::json diff_components(const nlohmann::json& reference, const nlohmann::json& components)
         {
             nlohmann::json changed = nlohmann::json::object();
@@ -76,10 +166,16 @@ namespace tau::prefab
                     changed[key] = fields;
                     continue;
                 }
+                const nlohmann::json& ref = reference[key];
                 for (const auto& [field, value] : fields.items())
                 {
-                    const nlohmann::json& ref = reference[key];
-                    if (!ref.contains(field) || !same(ref[field], value)) { changed[key][field] = value; }
+                    if (!ref.contains(field))
+                    {
+                        changed[key][field] = value;
+                        continue;
+                    }
+                    nlohmann::json diff = diff_value(ref[field], value);
+                    if (!diff.is_null()) { changed[key][field] = std::move(diff); }
                 }
             }
 
@@ -103,7 +199,15 @@ namespace tau::prefab
                 if (!components.contains(key)) { components[key] = fields; }
                 else
                 {
-                    for (const auto& [field, value] : fields.items()) { components[key][field] = value; }
+                    nlohmann::json& target = components[key];
+                    for (const auto& [field, value] : fields.items())
+                    {
+                        if (target.contains(field)) { merge_value(target[field], value); }
+                        else
+                        {
+                            target[field] = value;
+                        }
+                    }
                 }
             }
             for (const nlohmann::json& key : overrides.value("removed", nlohmann::json::array()))

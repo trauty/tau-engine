@@ -533,6 +533,13 @@ namespace tau::editor::history
         entry.saved = entry.current;
     }
 
+    void mark_unsaved(target_t target)
+    {
+        doc_entry_t& entry = doc_entry(target.doc);
+        entry.saved = next_serial++;
+        hold(entry);
+    }
+
     bool save_asset(doc_t doc) { return save_docs({&doc, 1}); }
 
     bool save_assets()

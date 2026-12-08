@@ -171,8 +171,9 @@ namespace tau::editor::prefab_stage
     {
         if (!g.open) { return; }
 
+        // also after a save undone to the opening state: the file holds the save
         nlohmann::json data;
-        if (history::doc_state(doc()) != g.base_state)
+        if (history::doc_state(doc()) != g.base_state || !g.written.is_null())
         {
             const ecs::entity_t stage_root = guid_system::find(world.registry, g.root);
             if (stage_root != ecs::NULL_ENTITY)
@@ -196,10 +197,17 @@ namespace tau::editor::prefab_stage
         const std::string name = std::filesystem::path(assets::path_of(handle)).stem().string();
         g = {};
 
-        if (!data.is_null())
+        if (data.is_null()) { return; }
+
+        const prefab_t* prefab = assets::get(handle);
+        if (prefab && prefab->data != data) { prefab_edit::replace_data(world, handle, data, "Edit Prefab " + name); }
+
+        // the file holds the stage's save: dirty unless the final data is that save
+        if (written.is_null()) { return; }
+        if (written == data) { history::mark_saved({history::doc_kind_e::ASSET, handle.guid()}); }
+        else
         {
-            prefab_edit::replace_data(world, handle, data, "Edit Prefab " + name);
-            if (written == data) { history::mark_saved({history::doc_kind_e::ASSET, handle.guid()}); }
+            history::mark_unsaved(history::asset_target(get_type_id<prefab_t>(), handle));
         }
     }
 
