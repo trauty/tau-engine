@@ -19,6 +19,7 @@
 #include <optional>
 #include <string>
 #include <unordered_map>
+#include <utility>
 
 namespace tau::editor::history
 {
@@ -81,6 +82,10 @@ namespace tau::editor::history
         std::optional<step_t> open;
         bool open_in_place = false;
         std::vector<pending_t> pending;
+
+        // undo / redo walk a step while file ops inside it drop docs: drops wait for the walk
+        bool g_walking = false;
+        std::vector<doc_t> g_walk_drops;
 
         bool editing() { return g_ctx && g_ctx->cur_mode == editor_mode_e::EDIT; }
 
@@ -453,24 +458,37 @@ namespace tau::editor::history
     { return can_undo() ? std::string_view(steps[cursor - 1].label) : std::string_view{}; }
     std::string_view redo_label() { return can_redo() ? std::string_view(steps[cursor].label) : std::string_view{}; }
 
+    namespace
+    {
+        void end_walk()
+        {
+            g_walking = false;
+            for (const doc_t doc : std::exchange(g_walk_drops, {})) { drop(doc); }
+        }
+    } // namespace
+
     void undo(world_t& world, editor_context_t& ctx)
     {
         if (!editing() || open || !can_undo()) { return; }
 
+        g_walking = true;
         const step_t& step = steps[--cursor];
         apply(world, step.changes, true);
         for (const change_t& c : step.changes) { set_state(c.target.doc, c.prev_state); }
         ctx.selection = step.selection_before;
+        end_walk();
     }
 
     void redo(world_t& world, editor_context_t& ctx)
     {
         if (!editing() || open || !can_redo()) { return; }
 
+        g_walking = true;
         const step_t& step = steps[cursor++];
         apply(world, step.changes, false);
         for (const change_t& c : step.changes) { set_state(c.target.doc, step.serial); }
         ctx.selection = step.selection_after;
+        end_walk();
     }
 
     std::size_t step_count() { return steps.size(); }
@@ -569,6 +587,12 @@ namespace tau::editor::history
 
     void drop(doc_t doc)
     {
+        if (g_walking)
+        {
+            g_walk_drops.push_back(doc);
+            return;
+        }
+
         std::size_t removed_before_cursor = 0;
         std::size_t removed_before_floor = 0;
         for (std::size_t i = 0; i < steps.size(); i++)

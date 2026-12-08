@@ -26,10 +26,10 @@ namespace tau::editor::import_edit
 {
     namespace
     {
+        // no path: a rename or move must not send the save to the old one
         struct entry_t
         {
             asset_guid_t guid = 0;
-            std::string vfs;
             nlohmann::json layer = nlohmann::json::object();
         };
 
@@ -47,7 +47,7 @@ namespace tau::editor::import_edit
             const std::filesystem::path source = asset_files::source_of(vfs);
             if (vfs.empty() || source.empty()) { return nullptr; }
 
-            entry_t entry{guid, vfs, nlohmann::json::object()};
+            entry_t entry{guid, nlohmann::json::object()};
             const nlohmann::json meta = asset_sources::read_meta(source.generic_string());
             if (const auto layer = meta.find(import_settings::META_KEY); layer != meta.end() && layer->is_object())
             {
@@ -77,14 +77,14 @@ namespace tau::editor::import_edit
         bool write(asset_handle_t handle, std::filesystem::path& out_source)
         {
             const entry_t* entry = entry_for(handle.guid);
-            if (!entry) { return false; }
+            const std::filesystem::path source =
+                entry ? asset_files::source_for_writing(handle) : std::filesystem::path{};
+            if (source.empty()) { return false; }
 
-            const std::filesystem::path source = asset_files::source_of(entry->vfs);
             nlohmann::json meta = asset_sources::read_meta(source.generic_string());
             meta[import_settings::META_KEY] = entry->layer;
-
-            asset_watch::ignore_own_write(asset_sources::meta_path(source.generic_string()));
             if (!asset_sources::write_meta(source.generic_string(), meta)) { return false; }
+            asset_watch::ignore_own_write(asset_sources::meta_path(source.generic_string()));
 
             out_source = source;
             return true;
@@ -232,9 +232,8 @@ namespace tau::editor::import_edit
         return history::save_asset(target.doc);
     }
 
-    void revert(const std::string& vfs)
+    void revert(asset_guid_t guid)
     {
-        const asset_guid_t guid = assets::guid_of(vfs);
         std::erase_if(g_entries, [guid](const entry_t& e) { return e.guid == guid; });
         history::drop({history::doc_kind_e::IMPORT, guid});
     }

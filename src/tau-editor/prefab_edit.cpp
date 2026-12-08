@@ -340,13 +340,8 @@ namespace tau::editor::prefab_edit
 
     bool write_data(asset_t<prefab_t> prefab, const nlohmann::json& data, std::filesystem::path& out_source)
     {
-        const std::string vfs = assets::path_of(prefab);
-        out_source = asset_files::source_of(vfs);
-        if (out_source.empty())
-        {
-            TAU_LOG_ERROR("PREFAB", "Cannot save {}", vfs);
-            return false;
-        }
+        out_source = asset_files::source_for_writing(prefab.handle);
+        if (out_source.empty()) { return false; }
 
         std::ofstream file(out_source);
         if (!file.is_open())

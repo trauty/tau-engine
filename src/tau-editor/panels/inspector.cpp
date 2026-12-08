@@ -587,7 +587,7 @@ namespace tau::editor::panels
                 if (ImGui::MenuItem("Revert", nullptr, false, unsaved && editing))
                 {
                     if (asset_unsaved) { history::revert_asset(doc); }
-                    if (import_unsaved) { import_edit::revert(path); }
+                    if (import_unsaved) { import_edit::revert(import_doc.id); }
                 }
                 ImGui::EndPopup();
             }

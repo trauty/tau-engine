@@ -1,5 +1,7 @@
 #include "cache_manager.h"
 
+#include "tau/asset.h"
+#include "tau/asset_sources.h"
 #include "tau/log.h"
 
 #include <algorithm>
@@ -9,6 +11,45 @@
 
 namespace tau::cooker
 {
+    namespace
+    {
+        // where a move took a path, as roots: the two paths less their common tail (a/b/x -> c/b/x: a -> c)
+        struct moved_t
+        {
+            std::string from;
+            std::string to;
+
+            std::string apply(const std::string& path) const
+            {
+                if (path == from) { return to; }
+                if (path.size() > from.size() && path.starts_with(from) && path[from.size()] == '/')
+                {
+                    return to + path.substr(from.size());
+                }
+                return path;
+            }
+        };
+
+        moved_t moved_roots(const std::filesystem::path& from, const std::filesystem::path& to)
+        {
+            const std::vector<std::filesystem::path> a(from.begin(), from.end());
+            const std::vector<std::filesystem::path> b(to.begin(), to.end());
+            std::size_t i = a.size();
+            std::size_t j = b.size();
+            while (i > 1 && j > 1 && a[i - 1] == b[j - 1])
+            {
+                i--;
+                j--;
+            }
+
+            std::filesystem::path root_a;
+            std::filesystem::path root_b;
+            for (std::size_t k = 0; k < i; k++) { root_a /= a[k]; }
+            for (std::size_t k = 0; k < j; k++) { root_b /= b[k]; }
+            return {root_a.generic_string(), root_b.generic_string()};
+        }
+    } // namespace
+
     void asset_cache_t::load()
     {
         if (std::filesystem::exists(path))
@@ -128,9 +169,106 @@ namespace tau::cooker
         return stale.size();
     }
 
-    void asset_cache_t::remember_source(const std::string& out_path, const std::string& source_path)
+    void asset_cache_t::remember_source(const std::string& out_path, const std::string& source_path, u64_t guid)
     {
-        if (data.contains(out_path) && data[out_path].is_object()) { data[out_path]["source"] = source_path; }
+        if (!data.contains(out_path) || !data[out_path].is_object()) { return; }
+
+        data[out_path]["source"] = source_path;
+        if (guid != 0) { data[out_path]["guid"] = assets::guid_text(guid); }
+    }
+
+    bool asset_cache_t::adopt_moved(const std::string& out_path, const std::string& source_path, u64_t guid)
+    {
+        namespace fs = std::filesystem;
+        if (guid == 0 || data.contains(out_path)) { return false; }
+
+        if (!by_guid_built)
+        {
+            by_guid_built = true;
+            for (const auto& [key, entry] : data.items())
+            {
+                const std::string text = entry.is_object() && !entry.value("non_output", false)
+                                             ? entry.value("guid", std::string{})
+                                             : std::string{};
+                if (!text.empty()) { by_guid[text] = key; }
+            }
+        }
+
+        const std::string guid_text = assets::guid_text(guid);
+        const auto found = by_guid.find(guid_text);
+        if (found == by_guid.end() || !data.contains(found->second)) { return false; }
+        const std::string old_key = found->second;
+
+        nlohmann::json entry = data[old_key];
+        const std::string old_source = entry.value("source", std::string{});
+        std::error_code ec;
+        if (old_source.empty() || old_source == source_path || fs::exists(old_source, ec)) { return false; }
+
+        const moved_t sources = moved_roots(old_source, source_path);
+        const moved_t outs = moved_roots(old_key, out_path);
+        // a model's parts sit in a folder named like its source, beside its output
+        const moved_t parts = {(fs::path(old_key).parent_path() / fs::path(old_source).filename()).generic_string(),
+                               (fs::path(out_path).parent_path() / fs::path(source_path).filename()).generic_string()};
+
+        nlohmann::json deps = nlohmann::json::array();
+        for (const nlohmann::json& dep : entry.value("deps", nlohmann::json::array()))
+        {
+            if (!dep.is_string()) { continue; }
+
+            // one still in place did not move with it, even under the moved folder's old name
+            const std::string dep_path = dep.get<std::string>();
+            if (dep_path == asset_sources::meta_path(old_source))
+            {
+                deps.push_back(asset_sources::meta_path(source_path));
+            }
+            else
+            {
+                deps.push_back(fs::exists(dep_path, ec) ? dep_path : sources.apply(dep_path));
+            }
+        }
+
+        std::vector<std::pair<std::string, std::string>> outputs;
+        for (const std::string& output : outputs_of(old_key))
+        {
+            const std::string moved = parts.apply(output);
+            outputs.emplace_back(output, moved != output ? moved : outs.apply(output));
+        }
+
+        // the editor moved the cooked files with the source; outside it they are still at the old place
+        const bool cooked_moved = fs::exists(out_path, ec);
+        if (!cooked_moved && !fs::exists(old_key, ec)) { return false; }
+        for (const auto& [from, to] : outputs)
+        {
+            if (!fs::exists(cooked_moved ? to : from, ec)) { return false; }
+        }
+
+        if (!cooked_moved)
+        {
+            std::vector<std::pair<std::string, std::string>> files = outputs;
+            files.emplace_back(old_key, out_path);
+            for (const auto& [from, to] : files)
+            {
+                fs::create_directories(fs::path(to).parent_path(), ec);
+                fs::rename(from, to, ec);
+                if (ec)
+                {
+                    TAU_LOG_WARN("ASSET_COOKER", "Could not move {} to {}: {}", from, to, ec.message());
+                    return false;
+                }
+            }
+        }
+
+        nlohmann::json moved_outputs = nlohmann::json::array();
+        for (const auto& [from, to] : outputs) { moved_outputs.push_back(to); }
+        if (!moved_outputs.empty()) { entry["outputs"] = std::move(moved_outputs); }
+        entry["deps"] = std::move(deps);
+        entry["source"] = source_path;
+
+        data.erase(old_key);
+        data[out_path] = std::move(entry);
+        by_guid[guid_text] = out_path;
+        TAU_LOG_INFO("ASSET_COOKER", "{} moved to {}, its cook moves along", old_source, source_path);
+        return true;
     }
 
     std::vector<std::string> asset_cache_t::sources_depending_on(const std::vector<std::filesystem::path>& files) const

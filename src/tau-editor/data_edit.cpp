@@ -90,12 +90,8 @@ namespace tau::editor::data_edit
         bool write(asset_handle_t handle, fs::path& out_source)
         {
             const held_t* held = held_of(handle);
-            const fs::path target = asset_files::source_of(assets::path_of(handle));
-            if (held == nullptr || target.empty())
-            {
-                TAU_LOG_ERROR("EDITOR", "Cannot map '{}' to a source file", assets::path_of(handle));
-                return false;
-            }
+            const fs::path target = held ? asset_files::source_for_writing(handle) : fs::path{};
+            if (target.empty()) { return false; }
 
             const nlohmann::json out = {
                 {"guid",   assets::guid_text(asset_sources::guid_for_writing(target.string()))},
@@ -347,8 +343,9 @@ namespace tau::editor::data_edit
         std::map<std::string, std::vector<std::string>> files_of;
 
         std::error_code ec;
-        for (const fs::directory_entry& entry : fs::recursive_directory_iterator(root, ec))
+        for (fs::recursive_directory_iterator it(root, ec), end; it != end; it.increment(ec))
         {
+            const fs::directory_entry& entry = *it;
             if (!entry.is_regular_file(ec) || entry.path().extension() != ".data") { continue; }
 
             const nlohmann::json source = read_source(entry.path());
@@ -374,6 +371,7 @@ namespace tau::editor::data_edit
                     .push_back(rel);
             }
         }
+        if (ec) { TAU_LOG_WARN("DATA", "Stopped checking data assets in {}: {}", root.generic_string(), ec.message()); }
 
         for (const auto& [what, files] : files_of)
         {

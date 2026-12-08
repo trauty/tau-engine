@@ -1,5 +1,6 @@
 #pragma once
 
+#include "tau/asset.h"
 #include "tau/defines.h"
 
 #include <filesystem>
@@ -28,6 +29,8 @@ namespace tau::editor::asset_files
     std::filesystem::path source_of(std::string_view vfs_path);
     // project-relative path of a game:// asset path, empty for anything else
     std::string rel_of(std::string_view vfs_path);
+    // where a save of this live asset goes, at save time; empty (logged) once it was deleted
+    std::filesystem::path source_for_writing(asset_handle_t handle);
 
     std::vector<u8_t> capture(u64_t entry);
     bool apply(world_t& world, u64_t entry, std::span<const u8_t> state);

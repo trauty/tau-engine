@@ -1293,7 +1293,11 @@ namespace tau::assets
         for (const auto& [path, value] : data.items())
         {
             const asset_guid_t guid = value.is_string() ? parse_guid(value.get<std::string>()) : 0;
-            if (guid != 0) { set_location_locked(path, guid); }
+            if (guid == 0) { continue; }
+
+            set_location_locked(path, guid);
+            // moved outside the editor: a reload reads the new path
+            if (const auto it = g_by_guid.find(guid); it != g_by_guid.end()) { slot_at(it->second)->path = path; }
         }
     }
 

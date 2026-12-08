@@ -340,6 +340,7 @@ namespace
         tau::cooker::cooker_t cooker;
         tau::cooker::cook_result_t result;
         tau::cooker::file_hashes_t before;
+        tau::asset_guid_t guid = 0;
     };
 
     // a cook's result into the run and the cache, on the main thread
@@ -373,6 +374,7 @@ namespace
 
         run.expected_outputs.insert(job.out);
         cache.update_cache(job.out, result.deps, job.identity, job.path, job.settings, result.outputs, &job.before);
+        cache.remember_source(job.out, job.path, job.guid);
         const std::string vfs_path = tau::cooker::vfs_of(run.env, job.path);
         if (!vfs_path.empty()) { run.reload.push_back(vfs_path); }
     }
@@ -441,17 +443,22 @@ namespace
                 tau::import_settings::fingerprint(type->id, run.env.import_defaults, meta, path) +
                 (cooker.other_settings ? cooker.other_settings(run.env) : std::string{});
 
+            // a moved source keeps its cook: its entry is found by guid
+            const tau::asset_guid_t guid = tau::assets::guid_of(run.vfs_prefix() + source.rel_path);
+            cache.adopt_moved(out, path, guid);
+
             tau::cooker::file_hashes_t before;
             if (!cache.needs_cooking(out, {fs::path(path)}, identity, settings, &before))
             {
-                // entries from before sources were recorded get them here, so dependents are found without a recook
-                cache.remember_source(out, path);
+                // entries from before sources (and guids) were recorded get them here
+                // so dependents and moves are found without a recook
+                cache.remember_source(out, path, guid);
                 run.expected_outputs.insert(out);
                 for (const std::string& extra : cache.outputs_of(out)) { run.expected_outputs.insert(extra); }
                 continue;
             }
 
-            cook_job_t job{path, out, settings, identity, type, cooker, {}, std::move(before)};
+            cook_job_t job{path, out, settings, identity, type, cooker, {}, std::move(before), guid};
             if (cooker.parallel)
             {
                 parallel.push_back(std::move(job));

@@ -99,12 +99,22 @@ namespace tau::cooker
         // sources whose last cook read any of `files`, via the reverse of the recorded deps
         // outputs cooked before sources were recorded are missed until the next full cook
         std::vector<std::string> sources_depending_on(const std::vector<std::filesystem::path>& files) const;
-        void remember_source(const std::string& out_path, const std::string& source_path);
+        // guid: finds the entry again after a move
+        void remember_source(const std::string& out_path, const std::string& source_path, u64_t guid);
+
+        // a source moved with its guid (editor, or outside with its .meta): the old entry follows it instead of a
+        // recook, needs_cooking still decides; cooked files left at the old place move along
+        // false: no entry, the old source still exists (a copy), or its cooked files are gone
+        bool adopt_moved(const std::string& out_path, const std::string& source_path, u64_t guid);
 
         // drops entries not in `keys` and returns the count. only a full cook knows the live keys
         size_t retain_only(const std::unordered_set<std::string>& keys);
 
       private:
+        // guid text -> key, built at the first adopt_moved: only entries from earlier runs can have moved
+        std::unordered_map<std::string, std::string> by_guid;
+        bool by_guid_built = false;
+
         // read: each dep's hash; changed: set when a dep's hash differs from before's
         static std::string combined_dep_hash(const std::vector<std::filesystem::path>& deps,
                                              const std::string& identity, const std::string& settings,

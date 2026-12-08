@@ -195,6 +195,7 @@ static void update_editor_ui(tau::editor_context_t& ctx)
 
     tau::editor::picking::update(world, ctx);
     tau::editor::commands::run_pending(world, ctx);
+    tau::editor::panels::update_asset_browser(world, ctx);
 
     update_window_title(ctx);
 

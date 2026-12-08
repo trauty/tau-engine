@@ -19,6 +19,7 @@
 #include "tau/rhi/renderer_constants.h"
 
 #include <algorithm>
+#include <charconv>
 #include <climits>
 #include <cmath>
 #include <filesystem>
@@ -33,12 +34,43 @@ namespace tau::editor::material_edit
     namespace
     {
         // float as double gains digits (0.9f -> 0.8999999761581421), churns diffs
-        f64 tidy(f32 value) { return std::round(static_cast<f64>(value) * 1e6) / 1e6; }
+        // the float's shortest exact text read as a double: 0.9f -> 0.9, 4e-7f stays 4e-07
+        f64 tidy(f32 value)
+        {
+            char text[32];
+            const std::to_chars_result printed = std::to_chars(text, text + sizeof(text), value);
+            f64 out = static_cast<f64>(value);
+            std::from_chars(text, printed.ptr, out);
+            return out;
+        }
 
         std::string named_texture(const material_t& mat, u32_t name_hash)
         {
             const asset_t<texture_t>* bound = mat.textures.find(name_hash);
             return bound && bound->is_valid() ? assets::path_of(*bound) : std::string{};
+        }
+
+        asset_guid_t named_texture_guid(const material_t& mat, u32_t name_hash)
+        {
+            const asset_t<texture_t>* bound = mat.textures.find(name_hash);
+            return bound && bound->is_valid() ? bound->handle.guid : 0;
+        }
+
+        // undo states: guid, path as fallback, so a rename or move in between still finds it
+        nlohmann::json ref_state(asset_handle_t handle)
+        { return {assets::guid_text(handle.guid), assets::path_of(handle)}; }
+
+        std::string ref_path(const nlohmann::json& ref)
+        {
+            if (!ref.is_array() || ref.size() != 2 || !ref[0].is_string() || !ref[1].is_string()) { return {}; }
+            return assets::resolve(assets::parse_guid(ref[0].get<std::string>()), ref[1].get<std::string>());
+        }
+
+        asset_guid_t ref_guid(const nlohmann::json& ref)
+        {
+            return ref.is_array() && ref.size() == 2 && ref[0].is_string()
+                       ? assets::parse_guid(ref[0].get<std::string>())
+                       : 0;
         }
 
         material_t* material_of(asset_handle_t handle) { return assets::get(asset_t<material_t>{handle}); }
@@ -60,8 +92,10 @@ namespace tau::editor::material_edit
                 const std::string key = std::to_string(name_hash);
                 if (member.edit == shader_member_edit_e::TEXTURE)
                 {
-                    const std::string path = named_texture(*mat, name_hash);
-                    if (!path.empty()) { textures[key] = path; }
+                    if (const asset_t<texture_t>* bound = mat->textures.find(name_hash); bound && bound->is_valid())
+                    {
+                        textures[key] = ref_state(bound->handle);
+                    }
                     continue;
                 }
 
@@ -71,7 +105,7 @@ namespace tau::editor::material_edit
             }
 
             const nlohmann::json state = {
-                {"shader",       assets::path_of(mat->shader)   },
+                {"shader",       ref_state(mat->shader.handle)  },
                 {"members",      std::move(members)             },
                 {"textures",     std::move(textures)            },
                 {"authored",     mat->authored_properties       },
@@ -91,10 +125,11 @@ namespace tau::editor::material_edit
             nlohmann::json state = nlohmann::json::from_cbor(bytes, true, false);
             if (state.is_discarded()) { return false; }
 
-            const std::string shader_path = state.value("shader", std::string{});
-            if (!shader_path.empty() && shader_path != assets::path_of(mat->shader))
+            const nlohmann::json& shader_ref = state["shader"];
+            if (ref_guid(shader_ref) != mat->shader.handle.guid)
             {
-                if (!mat->set_shader(assets::load<shader_t>(shader_path))) { return false; }
+                const std::string shader_path = ref_path(shader_ref);
+                if (shader_path.empty() || !mat->set_shader(assets::load<shader_t>(shader_path))) { return false; }
                 shader = assets::get(mat->shader);
             }
 
@@ -108,9 +143,10 @@ namespace tau::editor::material_edit
                 const std::string key = std::to_string(name_hash);
                 if (member.edit == shader_member_edit_e::TEXTURE)
                 {
-                    const std::string path = textures.value(key, std::string{});
-                    if (path == named_texture(*mat, name_hash)) { continue; }
+                    const nlohmann::json ref = textures.contains(key) ? textures[key] : nlohmann::json{};
+                    if (ref_guid(ref) == named_texture_guid(*mat, name_hash)) { continue; }
 
+                    const std::string path = ref_path(ref);
                     if (path.empty()) { mat->clear_texture(name_hash); }
                     else
                     {
@@ -133,13 +169,8 @@ namespace tau::editor::material_edit
 
         bool write(asset_handle_t handle, std::filesystem::path& out_source)
         {
-            const std::string virtual_path = assets::path_of(handle);
-            const std::filesystem::path target = asset_files::source_of(virtual_path);
-            if (target.empty())
-            {
-                TAU_LOG_ERROR("EDITOR", "Cannot map '{}' to a source file", virtual_path);
-                return false;
-            }
+            const std::filesystem::path target = asset_files::source_for_writing(handle);
+            if (target.empty()) { return false; }
 
             nlohmann::json out = to_json(handle);
             if (out.is_null())

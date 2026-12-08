@@ -1,10 +1,12 @@
 #include "asset_files.h"
 
 #include "tau-editor/asset_cook.h"
+#include "tau-editor/asset_editors.h"
 #include "tau-editor/asset_watch.h"
 #include "tau-editor/editor_context.h"
 #include "tau-editor/events.h"
 #include "tau-editor/history.h"
+#include "tau-editor/import_edit.h"
 #include "tau-editor/scene_io.h"
 #include "tau/asset.h"
 #include "tau/asset_sources.h"
@@ -32,6 +34,18 @@ namespace tau::editor::asset_files
 
         std::unordered_map<u64_t, std::string> entries;
         u64_t next_entry = 1;
+
+        // the open scene a delete left untitled: its file's entry and place inside it
+        struct orphan_scene_t
+        {
+            u64_t entry = 0;
+            std::string rel;
+            u64_t path_changes = 0;
+        };
+        std::optional<orphan_scene_t> g_orphan_scene;
+
+        // per deleted entry: assets whose unsaved edits the delete dropped, reloaded when it is undone
+        std::unordered_map<u64_t, std::vector<asset_guid_t>> g_discarded;
 
         fs::path source_root() { return fs::path(g_ctx->project_assets_dir); }
         fs::path cooked_root() { return fs::path(g_ctx->project_cooked_dir) / "game"; }
@@ -98,13 +112,30 @@ namespace tau::editor::asset_files
             return join(dir, name);
         }
 
+        // to and from one file: a case-only rename on a case-insensitive disk
+        bool same_file(const fs::path& from, const fs::path& to)
+        {
+            std::error_code ec;
+            return fs::exists(to, ec) && fs::equivalent(from, to, ec);
+        }
+
         bool move_path(const fs::path& from, const fs::path& to)
         {
             std::error_code ec;
             if (from.empty() || to.empty() || !fs::exists(from, ec)) { return true; }
 
             fs::create_directories(to.parent_path(), ec);
-            fs::rename(from, to, ec);
+            if (same_file(from, to))
+            {
+                fs::path temp = from;
+                temp += ".tau-rename";
+                fs::rename(from, temp, ec);
+                if (!ec) { fs::rename(temp, to, ec); }
+            }
+            else
+            {
+                fs::rename(from, to, ec);
+            }
             if (ec)
             {
                 TAU_LOG_ERROR("ASSET_FILES", "Cannot move {} to {}: {}", from.generic_string(), to.generic_string(),
@@ -121,21 +152,60 @@ namespace tau::editor::asset_files
                                           vfs::asset_prefix(vfs::GAME_NS));
         }
 
-        void forget_assets(const std::string& rel)
+        std::vector<asset_guid_t> forget_assets(const std::string& rel)
         {
             const std::string key = vfs_path(rel);
+            std::vector<asset_guid_t> forgotten;
             for (const auto& [path, guid] : assets::locations(key))
             {
-                if (path == key || path.starts_with(key + "/")) { assets::remove_location(path); }
+                if (path == key || path.starts_with(key + "/"))
+                {
+                    assets::remove_location(path);
+                    forgotten.push_back(guid);
+                }
+            }
+            return forgotten;
+        }
+
+        // a deleted asset's edits go with it, undoing the delete brings back the file as saved
+        void drop_docs(u64_t entry, const std::vector<asset_guid_t>& guids)
+        {
+            std::vector<asset_guid_t>& discarded = g_discarded[entry];
+            for (const asset_guid_t guid : guids)
+            {
+                const history::doc_t doc = {history::doc_kind_e::ASSET, guid};
+                if (history::is_dirty(doc)) { discarded.push_back(guid); }
+                history::drop(doc);
+                import_edit::revert(guid);
             }
         }
 
-        // back in the map, live ones reload, watcher skips them
+        // memory still holds the dropped edits
+        void reload_discarded(world_t& world, u64_t entry)
+        {
+            const auto it = g_discarded.find(entry);
+            if (it == g_discarded.end()) { return; }
+
+            for (const asset_guid_t guid : it->second)
+            {
+                const asset_handle_t handle = assets::find(guid);
+                if (!handle.is_valid()) { continue; }
+
+                const std::string vfs = assets::path_of(handle);
+                const asset_editors::asset_editor_t* editor = asset_editors::of_path(vfs);
+                const bool ok = editor && editor->reload ? editor->reload(world, vfs) : assets::reload(handle);
+                if (!ok) { TAU_LOG_WARN("ASSET_FILES", "{} came back but kept the edits it had", vfs); }
+            }
+            g_discarded.erase(it);
+        }
+
+        // back in the map (loaded ones follow), the watcher skips them and their .meta
         void adopt_assets(const fs::path& at)
         {
             auto adopt = [](const fs::path& file)
             {
-                if (!assets::type_by_path(file.generic_string())) { return; }
+                const asset_type_t* type = assets::type_by_path(file.generic_string());
+                if (!type) { return; }
 
                 std::error_code ec;
                 const std::string rel = fs::relative(file, source_root(), ec).generic_string();
@@ -144,9 +214,13 @@ namespace tau::editor::asset_files
                 const std::string key = vfs_path(rel);
                 assets::set_location(key, asset_sources::find_or_create_guid(file.generic_string()));
                 asset_watch::ignore_own_write(file);
+                if (!type->guid_in_source)
+                {
+                    asset_watch::ignore_own_write(asset_sources::meta_path(file.generic_string()));
+                }
 
                 // a model's parts follow it
-                if (assets::type_by_path(file.generic_string())->has_sub_assets)
+                if (type->has_sub_assets)
                 {
                     const nlohmann::json meta = asset_sources::read_meta(file.generic_string());
                     const auto subs = meta.find("sub_assets");
@@ -173,28 +247,62 @@ namespace tau::editor::asset_files
             }
         }
 
-        void follow(const std::string& from, const std::string& to)
+        std::string open_scene_rel()
         {
-            if (from.empty() || to.empty()) { return; }
+            if (g_ctx->current_scene_path.empty()) { return {}; }
 
-            auto rebase = [&](const std::string& rel) { return to + rel.substr(from.size()); };
+            std::error_code ec;
+            const std::string rel = fs::relative(g_ctx->current_scene_path, source_root(), ec).generic_string();
+            return ec ? std::string{} : rel;
+        }
 
-            if (!g_ctx->current_scene_path.empty())
+        // the open scene and the inspector follow a move
+        // a deleted open scene stays open untitled, undoing the delete gives it back its file
+        void follow(u64_t entry, const std::string& from, const std::string& to)
+        {
+            if (from.empty())
             {
-                std::error_code ec;
-                const std::string rel = fs::relative(g_ctx->current_scene_path, source_root(), ec).generic_string();
-                if (!ec && is_within(rel, from)) { scene_io::set_path(*g_ctx, source_path(rebase(rel)).string()); }
+                // unless another scene was opened or saved since
+                if (g_orphan_scene && g_orphan_scene->entry == entry)
+                {
+                    if (g_orphan_scene->path_changes == scene_io::path_changes())
+                    {
+                        scene_io::set_path(*g_ctx, source_path(to + g_orphan_scene->rel).string());
+                    }
+                    g_orphan_scene.reset();
+                }
+                return;
             }
 
+            const std::string scene_rel = open_scene_rel();
             const std::string inspected_key = vfs::asset_prefix(vfs::GAME_NS);
-            if (g_ctx->inspected_asset.starts_with(inspected_key))
+            const bool inspected_within = g_ctx->inspected_asset.starts_with(inspected_key) &&
+                                          is_within(g_ctx->inspected_asset.substr(inspected_key.size()), from);
+
+            if (to.empty())
             {
-                const std::string rel = g_ctx->inspected_asset.substr(inspected_key.size());
-                if (is_within(rel, from)) { g_ctx->inspected_asset = vfs_path(rebase(rel)); }
+                if (!scene_rel.empty() && is_within(scene_rel, from))
+                {
+                    scene_io::set_path(*g_ctx, {});
+                    g_orphan_scene = orphan_scene_t{entry, scene_rel.substr(from.size()), scene_io::path_changes()};
+                    TAU_LOG_INFO("ASSET_FILES", "The open scene was deleted, it stays open untitled");
+                }
+                if (inspected_within) { g_ctx->inspected_asset.clear(); }
+                return;
+            }
+
+            auto rebase = [&](const std::string& rel) { return to + rel.substr(from.size()); };
+            if (!scene_rel.empty() && is_within(scene_rel, from))
+            {
+                scene_io::set_path(*g_ctx, source_path(rebase(scene_rel)).string());
+            }
+            if (inspected_within)
+            {
+                g_ctx->inspected_asset = vfs_path(rebase(g_ctx->inspected_asset.substr(inspected_key.size())));
             }
         }
 
-        bool relocate(u64_t entry, const std::string& to)
+        bool relocate(world_t& world, u64_t entry, const std::string& to)
         {
             const std::string from = entries[entry];
             if (from == to) { return true; }
@@ -210,7 +318,7 @@ namespace tau::editor::asset_files
 
             const bool is_dir = fs::is_directory(src_from, ec);
             const fs::path src_to = to.empty() ? trash_of(entry) / "src" : source_root() / to;
-            if (!to.empty() && fs::exists(src_to, ec))
+            if (!to.empty() && fs::exists(src_to, ec) && !same_file(src_from, src_to))
             {
                 TAU_LOG_ERROR("ASSET_FILES", "{} already exists", to);
                 return false;
@@ -219,9 +327,10 @@ namespace tau::editor::asset_files
             const fs::path cooked_from = from.empty() ? trash_of(entry) / "cooked" : cooked_of(from, is_dir);
             const fs::path cooked_to = to.empty() ? trash_of(entry) / "cooked" : cooked_of(to, is_dir);
 
-            forget_assets(from);
-
             if (!move_path(src_from, src_to)) { return false; }
+
+            const std::vector<asset_guid_t> forgotten = forget_assets(from);
+            if (to.empty()) { drop_docs(entry, forgotten); }
             if (!is_dir)
             {
                 move_path(asset_sources::meta_path(src_from.string()), asset_sources::meta_path(src_to.string()));
@@ -238,7 +347,8 @@ namespace tau::editor::asset_files
 
             entries[entry] = to;
             if (!to.empty()) { adopt_assets(src_to); }
-            follow(from, to);
+            if (from.empty()) { reload_discarded(world, entry); }
+            follow(entry, from, to);
             write_guid_map();
             return true;
         }
@@ -252,7 +362,7 @@ namespace tau::editor::asset_files
 
             history::begin(world, label, targets);
             bool ok = true;
-            for (const auto& [entry, to] : moves) { ok = relocate(entry, to) && ok; }
+            for (const auto& [entry, to] : moves) { ok = relocate(world, entry, to) && ok; }
             history::end(world);
             return ok;
         }
@@ -312,6 +422,8 @@ namespace tau::editor::asset_files
     void reset()
     {
         entries.clear();
+        g_orphan_scene.reset();
+        g_discarded.clear();
 
         std::error_code ec;
         if (g_ctx && !g_ctx->project_cooked_dir.empty()) { fs::remove_all(trash_root(), ec); }
@@ -335,6 +447,23 @@ namespace tau::editor::asset_files
         return parts && parts->ns == vfs::GAME_NS ? std::string(parts->rel) : std::string{};
     }
 
+    fs::path source_for_writing(asset_handle_t handle)
+    {
+        const std::string vfs = assets::path_of(handle);
+
+        // a deleted asset keeps its load path but lost its place in the map; loaded by path hash: never had one
+        if (vfs.empty() || (assets::guid_of(vfs) != handle.guid && hash_string64(vfs) != handle.guid))
+        {
+            TAU_LOG_ERROR("ASSET_FILES", "{} was deleted, its edits are not saved",
+                          vfs.empty() ? assets::guid_text(handle.guid) : vfs);
+            return {};
+        }
+
+        const fs::path source = source_of(vfs);
+        if (source.empty()) { TAU_LOG_ERROR("ASSET_FILES", "Cannot map '{}' to a source file", vfs); }
+        return source;
+    }
+
     std::vector<u8_t> capture(u64_t entry)
     {
         const auto it = entries.find(entry);
@@ -342,10 +471,10 @@ namespace tau::editor::asset_files
         return {it->second.begin(), it->second.end()};
     }
 
-    bool apply(world_t&, u64_t entry, std::span<const u8_t> state)
+    bool apply(world_t& world, u64_t entry, std::span<const u8_t> state)
     {
         if (!entries.contains(entry)) { return false; }
-        return relocate(entry, std::string(state.begin(), state.end()));
+        return relocate(world, entry, std::string(state.begin(), state.end()));
     }
 
     std::string create_folder(world_t& world, const std::string& dir)
@@ -371,7 +500,6 @@ namespace tau::editor::asset_files
             {"guid",       guid::to_string(guid::generate())                                            },
             {"shader",     shader                                                                       },
             {"properties", {{"base_color", {1.0, 1.0, 1.0, 1.0}}, {"metallic", 0.0}, {"roughness", 0.5}}},
-            {"textures",   {{"albedo_tex", "engine://assets/textures/default_white.png"}}               },
         };
         if (const asset_guid_t shader_guid = assets::guid_of(shader))
         {

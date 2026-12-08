@@ -35,10 +35,10 @@ namespace tau::editor::asset_watch
     // per frame: cooks off thread, reloads on the caller
     void tick();
 
-    // else a material save cooks, sees its write, cooks again forever
+    // after the write: skipped while the file keeps the stamp written, a later write cooks
     void ignore_own_write(const std::filesystem::path& path);
 
-    // not reloaded (memory holds them), their dependents are
+    // after the write; not reloaded (memory holds them), their dependents are
     void cook_saved(std::span<const std::filesystem::path> sources);
 
     // .meta changed: cooked and reloaded

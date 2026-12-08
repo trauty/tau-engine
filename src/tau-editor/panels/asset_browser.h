@@ -10,4 +10,6 @@ namespace tau::editor::panels
 
     void init_asset_browser(editor_context_t& ctx);
     void draw_asset_browser(world_t& world, editor_context_t& ctx);
+    // frame start: the file action the last frame asked for (a stage close must not run mid UI frame)
+    void update_asset_browser(world_t& world, editor_context_t& ctx);
 } // namespace tau::editor::panels

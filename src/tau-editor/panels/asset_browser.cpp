@@ -137,6 +137,27 @@ namespace tau::editor::panels
         bool editable(const editor_context_t& ctx)
         { return g.root == root_e::GAME && ctx.cur_mode == editor_mode_e::EDIT && !ctx.project_assets_dir.empty(); }
 
+        // percent-encoded; a drive letter goes after a third slash (file:///C:/...)
+        std::string file_url(const fs::path& path)
+        {
+            const std::u8string utf8 = path.generic_u8string();
+            std::string url = "file://";
+            if (!utf8.starts_with(u8'/')) { url += '/'; }
+            for (const char8_t c : utf8)
+            {
+                const bool plain = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
+                                   std::strchr("-._~/:", static_cast<char>(c)) != nullptr;
+                if (plain && c != 0) { url += static_cast<char>(c); }
+                else
+                {
+                    char hex[4];
+                    std::snprintf(hex, sizeof(hex), "%%%02X", static_cast<unsigned>(c));
+                    url += hex;
+                }
+            }
+            return url;
+        }
+
         bool contains_ci(std::string_view haystack, std::string_view needle)
         {
             auto lower = [](unsigned char c) { return std::tolower(c); };
@@ -567,7 +588,7 @@ namespace tau::editor::panels
             {
                 const fs::path at = root_dir(ctx, g.root) / item.rel;
                 const fs::path dir = item.is_dir ? at : at.parent_path();
-                SDL_OpenURL(("file://" + dir.generic_string()).c_str());
+                SDL_OpenURL(file_url(dir).c_str());
             }
             ImGui::EndPopup();
         }
@@ -735,6 +756,7 @@ namespace tau::editor::panels
         {
             const action_t action = std::move(g.action);
             g.action = {};
+            if (ctx.cur_mode != editor_mode_e::EDIT) { return; }
 
             // a model's parts are no files: no rename, duplicate, delete or move
             const auto is_part = [](const std::string& rel)
@@ -771,12 +793,17 @@ namespace tau::editor::panels
                 break;
             }
             case action_kind_e::REMOVE:
-                for (const std::string& rel : g.selection)
+                if (prefab_stage::is_open())
                 {
-                    if (prefab_stage::is_open() && assets::find(vfs_of(g.root, rel)) == prefab_stage::prefab().handle)
-                    {
-                        prefab_stage::close(world, ctx);
-                    }
+                    // the open prefab or a folder holding it
+                    const std::string open = assets::path_of(prefab_stage::prefab().handle);
+                    const bool inside = std::any_of(g.selection.begin(), g.selection.end(),
+                                                    [&](const std::string& rel)
+                                                    {
+                                                        const std::string vfs = vfs_of(g.root, rel);
+                                                        return open == vfs || open.starts_with(vfs + "/");
+                                                    });
+                    if (inside) { prefab_stage::close(world, ctx); }
                 }
                 asset_files::remove(world, g.selection);
                 g.selection.clear();
@@ -891,10 +918,10 @@ namespace tau::editor::panels
                 if (keymap::pressed(keymap::action_e::DUPLICATE)) { g.action = {action_kind_e::DUPLICATE}; }
                 if (keymap::pressed(keymap::action_e::DELETE_SELECTION)) { g.action = {action_kind_e::REMOVE}; }
             }
-
-            run_action(world, ctx);
         }
 
         ImGui::End();
     }
+
+    void update_asset_browser(world_t& world, editor_context_t& ctx) { run_action(world, ctx); }
 } // namespace tau::editor::panels

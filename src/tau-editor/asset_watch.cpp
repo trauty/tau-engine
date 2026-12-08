@@ -20,6 +20,7 @@
 #include <chrono>
 #include <future>
 #include <memory>
+#include <optional>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -135,7 +136,11 @@ namespace tau::editor::asset_watch
             clock_t::time_point last_poll = clock_t::now();
 
             std::unordered_map<std::string, pending_t> settling;
-            std::unordered_set<std::string> self_written;
+            // what the editor wrote: a later outside write differs from it
+            std::unordered_map<std::string, stamp_t> self_written;
+            // written outside after the editor's write: the save's cook may have taken the outside content and
+            // skipped the reload, so this one reloads even when nothing is left to cook
+            std::unordered_set<std::string> reload_always;
             std::vector<fs::path> saved;
             std::vector<fs::path> edited;
             std::string open_scene; // as a vfs name
@@ -186,6 +191,14 @@ namespace tau::editor::asset_watch
 
         bool is_cookable(const fs::path& path) { return tau::assets::type_by_path(path.generic_string()) != nullptr; }
 
+        std::optional<stamp_t> stamp_of(const fs::path& path)
+        {
+            std::error_code ec;
+            const stamp_t stamp = {fs::last_write_time(path, ec).time_since_epoch().count(),
+                                   static_cast<u64_t>(fs::file_size(path, ec))};
+            return ec ? std::nullopt : std::optional<stamp_t>(stamp);
+        }
+
         fs::path source_of_meta(const fs::path& path)
         {
             if (path.extension() != ".meta") { return {}; }
@@ -207,12 +220,19 @@ namespace tau::editor::asset_watch
                     continue;
                 }
 
+                // the editor's own write, nothing changed after it
                 const auto own = g_state.self_written.find(it->first);
                 if (own != g_state.self_written.end())
                 {
+                    const bool same = own->second == it->second.stamp;
                     g_state.self_written.erase(own);
-                    it = g_state.settling.erase(it);
-                    continue;
+                    if (same)
+                    {
+                        it = g_state.settling.erase(it);
+                        continue;
+                    }
+                    const fs::path source = source_of_meta(it->first);
+                    g_state.reload_always.insert(source.empty() ? it->first : normalise(source));
                 }
 
                 out.emplace_back(it->first);
@@ -224,11 +244,12 @@ namespace tau::editor::asset_watch
         // then the project, given the engine files too so only assets that read them are recooked
         // full: the whole project instead of the named files (they are part of it)
         cook_outcome_t cook_batch(std::vector<fs::path> game_files, std::vector<fs::path> engine_files,
-                                  std::unordered_set<std::string> saved, bool full,
-                                  std::shared_ptr<tau::os::process_cancel_t> cancel)
+                                  std::unordered_set<std::string> saved, std::vector<std::string> reload_always,
+                                  bool full, std::shared_ptr<tau::os::process_cancel_t> cancel)
         {
             cook_outcome_t outcome;
             outcome.saved = std::move(saved);
+            outcome.reload = std::move(reload_always);
 
             auto note_error = [&](const std::string& err)
             {
@@ -373,7 +394,15 @@ namespace tau::editor::asset_watch
         g_state = {};
     }
 
-    void ignore_own_write(const fs::path& path) { g_state.self_written.insert(normalise(path)); }
+    void ignore_own_write(const fs::path& path)
+    {
+        const std::string key = normalise(path);
+        if (const std::optional<stamp_t> stamp = stamp_of(path)) { g_state.self_written[key] = *stamp; }
+        else
+        {
+            g_state.self_written.erase(key);
+        }
+    }
 
     void set_open_scene(const fs::path& path)
     {
@@ -425,10 +454,22 @@ namespace tau::editor::asset_watch
             for (const fs::path& path : g_state.edited) { add(path); }
             g_state.edited.clear();
 
+            std::vector<std::string> reload_always;
+            for (const std::string& path : g_state.reload_always)
+            {
+                const root_t* root = root_for(path);
+                if (root) { reload_always.push_back(vfs_name_for(path, root->dir, root->vfs_prefix)); }
+            }
+            g_state.reload_always.clear();
+
             for (const fs::path& path : g_state.saved)
             {
                 const root_t* root = root_for(path);
-                if (root && add(path)) { saved.insert(vfs_name_for(path, root->dir, root->vfs_prefix)); }
+                if (!root || !add(path)) { continue; }
+
+                const std::string name = vfs_name_for(path, root->dir, root->vfs_prefix);
+                const bool outside = std::find(reload_always.begin(), reload_always.end(), name) != reload_always.end();
+                if (!outside) { saved.insert(name); }
             }
             g_state.saved.clear();
 
@@ -437,7 +478,7 @@ namespace tau::editor::asset_watch
 
             g_state.cook_cancel = std::make_shared<tau::os::process_cancel_t>();
             g_state.cook = std::async(std::launch::async, &cook_batch, std::move(game_files), std::move(engine_files),
-                                      std::move(saved), full, g_state.cook_cancel);
+                                      std::move(saved), std::move(reload_always), full, g_state.cook_cancel);
             if (wait) { finish_cook(); }
         }
     } // namespace
@@ -457,7 +498,7 @@ namespace tau::editor::asset_watch
         for (const fs::path& source : sources)
         {
             const std::string key = normalise(source);
-            g_state.self_written.insert(key);
+            ignore_own_write(source);
             if (std::find(g_state.saved.begin(), g_state.saved.end(), fs::path(key)) == g_state.saved.end())
             {
                 g_state.saved.emplace_back(key);
@@ -520,14 +561,13 @@ namespace tau::editor::asset_watch
                 continue;
             }
 
-            const stamp_t stamp = {fs::last_write_time(candidate, ec).time_since_epoch().count(),
-                                   static_cast<u64_t>(fs::file_size(candidate, ec))};
-            if (ec) { continue; }
+            const std::optional<stamp_t> stamp = stamp_of(candidate);
+            if (!stamp) { continue; }
 
             pending_t& pending = g_state.settling[normalise(candidate)];
-            if (!(pending.stamp == stamp))
+            if (!(pending.stamp == *stamp))
             {
-                pending.stamp = stamp;
+                pending.stamp = *stamp;
                 pending.last_moved = now;
             }
         }

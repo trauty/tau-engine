@@ -38,6 +38,8 @@ namespace tau::editor::scene_io
     {
         constexpr SDL_DialogFileFilter SCENE_FILTER = {"Tau Scene", "scene"};
 
+        u64_t g_path_changes = 0;
+
         void SDLCALL open_scene_callback(void*, const char* const* filelist, int)
         {
             if (filelist && filelist[0]) { commands::push(commands::command_e::LOAD_SCENE, filelist[0]); }
@@ -120,6 +122,7 @@ namespace tau::editor::scene_io
 
     void set_path(editor_context_t& ctx, const std::string& path)
     {
+        g_path_changes++;
         ctx.current_scene_path = path;
         asset_watch::set_open_scene(path);
     }
@@ -207,6 +210,8 @@ namespace tau::editor::scene_io
                                                  angle_axis(radians(-50.0f), {1.0f, 0.0f, 0.0f}));
     }
 
+    u64_t path_changes() { return g_path_changes; }
+
     void report_unknown_keys(const world_t& world, const editor_context_t& ctx)
     {
         namespace fs = std::filesystem;
@@ -226,8 +231,9 @@ namespace tau::editor::scene_io
         std::map<std::tuple<std::string, std::string, std::string>, std::vector<std::string>> files_of;
 
         std::error_code ec;
-        for (const fs::directory_entry& entry : fs::recursive_directory_iterator(root, ec))
+        for (fs::recursive_directory_iterator it(root, ec), end; it != end; it.increment(ec))
         {
+            const fs::directory_entry& entry = *it;
             const std::string ext = entry.path().extension().string();
             if (!entry.is_regular_file(ec) || std::find(extensions.begin(), extensions.end(), ext) == extensions.end())
             {
@@ -245,6 +251,7 @@ namespace tau::editor::scene_io
                 files_of[{key.component, key.field, key.enum_value}].push_back(rel);
             }
         }
+        if (ec) { TAU_LOG_WARN("SCENE", "Stopped checking scenes in {}: {}", root.generic_string(), ec.message()); }
 
         for (const auto& [key, files] : files_of)
         {
