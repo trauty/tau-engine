@@ -350,22 +350,3 @@ void cs_gi_probe_update(uint3 gid: SV_GroupID, uint3 gtid: SV_GroupThreadID, uin
         vis_atlas[tile + uint2(t)] = float4(gs_vis[src], 0.0f, 0.0f);
     }
 }
-
-// gi::query: pc.object_buffer's (position, normal) float4 pairs -> pc.material_buffer's (irradiance E / pi
-// pre-exposed, the finest cascade holding the point + TAU_GI_QUERY_VOLUME_STEP x (the winning volume + 1)); the view
-// vector is the normal
-[shader("compute")]
-[numthreads(64, 1, 1)]
-void cs_gi_probe_query(uint3 tid: SV_DispatchThreadID)
-{
-    if (tid.x >= pc.custom_data) { return; }
-    GiData* gi = gi_data();
-    const float3 pos = ((float4*)pc.object_buffer)[tid.x * 2u].xyz;
-    const float3 n = ((float4*)pc.object_buffer)[tid.x * 2u + 1u].xyz;
-    const float3 e = sample_irradiance(gi, pos, n, n) / gi_world_exposure(gi) * globals.exposure;
-    float weight;
-    const uint volume = gi.volume_count > 0u ? winning_volume(gi, pos, weight) : ~0u;
-    const float w =
-        float(finest_cascade(gi, pos)) + (volume != ~0u ? float(volume + 1u) * TAU_GI_QUERY_VOLUME_STEP : 0.0f);
-    ((float4*)pc.material_buffer)[tid.x] = float4(e, w);
-}

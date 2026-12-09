@@ -6,7 +6,7 @@
 
 namespace tau::renderer { struct render_scene_t; }
 
-// the reference path tracer (path_trace.slang), the debug view PATH_TRACED in place of the lit image: one sample per
+// the ground-truth path tracer (path_trace.slang), the debug view PATH_TRACED in place of the lit image: one sample per
 // pixel and frame summed per view until settings' pt.max_samples, started over on any change to the view, the scene's
 // tables, materials, sky, directional light, fog, settings or the pipeline. The fog (volumetrics.h's medium) and the
 // transparent domain (thin glass) are traced too

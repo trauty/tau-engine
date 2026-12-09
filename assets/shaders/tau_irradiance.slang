@@ -371,15 +371,3 @@ public float3 sample_irradiance_far(GiData* gi, float3 pos, float3 dir)
     }
     return wsum > 0.0f ? sum / wsum : 0.0f;
 }
-
-// the finest cascade whose window holds pos, the cascade count outside all
-public uint finest_cascade(GiData* gi, float3 pos)
-{
-    uint c = 0;
-    for (; c < gi.cascade_count; ++c)
-    {
-        const float3 g = pos / gi.cascades[c].spacing - 0.5f - float3(gi.cascades[c].origin);
-        if (min(g.x, min(g.y, g.z)) >= 0.0f && max(g.x, max(g.y, g.z)) < float(TAU_GI_PROBE_DIM - 1)) { break; }
-    }
-    return c;
-}

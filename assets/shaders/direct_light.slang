@@ -24,13 +24,13 @@ static const float CONTACT_THICKNESS = 0.03f;
 
 // a short march towards the directional light through the depth buffer, for the contact the cascades' normal offset and
 // resolution lose; 0: occluded
-float contact_shadow(uint depth_id, float3 pos, float3 ng, float jitter)
+float contact_shadow(uint depth_id, float3 pos, float3 ng)
 {
     const float3 o = pos + ng * 0.02f;
     for (uint i = 0; i < CONTACT_STEPS; i++)
     {
         const float3 q = o + globals.dir_light_direction.xyz *
-                                 (globals.dir_light_contact_len * (float(i) + jitter) / float(CONTACT_STEPS));
+                                 (globals.dir_light_contact_len * float(i) / float(CONTACT_STEPS));
         const float4 clip = mul(globals.view_proj, float4(q, 1.0f));
         if (clip.w <= 1e-4f) { return 1.0f; }
         const float3 ndc = clip.xyz / clip.w;
@@ -88,7 +88,7 @@ float3 standard_radiance<let AREA : int, let MEDIUM : int, let DENSE : bool>(Dir
     const bool maps = (globals.dir_light_flags & TAU_DIR_LIGHT_MAPS) != 0u;
     if (maps && globals.dir_light_contact_len > 0.0f && any(radiance > 0.0f))
     {
-        radiance *= contact_shadow(p.depth, pos, ng, 0.0f);
+        radiance *= contact_shadow(p.depth, pos, ng);
     }
     radiance += eval_local_lights<AREA, MEDIUM>(p.lights, pos, ng, n, v, albedo, roughness, metallic, lod);
     // eval_brdf_cos's diffuse (1 - F) over the ambient: about 1 - F0
@@ -218,7 +218,7 @@ struct ScreenLight<let AREA : int, let MEDIUM : int, let DENSE : bool> : ILightC
                 const bool maps = (globals.dir_light_flags & TAU_DIR_LIGHT_MAPS) != 0u;
                 if (maps && globals.dir_light_contact_len > 0.0f && s.visibility > 0.0f)
                 {
-                    s.visibility *= contact_shadow(p.depth, pos, ng, 0.0f);
+                    s.visibility *= contact_shadow(p.depth, pos, ng);
                 }
                 if (s.visibility > 0.0f)
                 {

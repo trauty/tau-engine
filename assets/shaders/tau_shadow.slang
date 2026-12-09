@@ -292,9 +292,8 @@ float light_stored_depth(float z, float range)
     return (range - n * range / max(z, 1e-6f)) / (range - n);
 }
 
-// visibility of light at pos from its faces, false when it has none (the caller treats it as untested); noise.x
-// rotates the taps (fixed until TAA integrates them)
-public bool local_shadow_map(Light light, float3 pos, float3 ng, float2 noise, out float vis)
+// visibility of light at pos from its faces, false when it has none (the caller treats it as untested)
+public bool local_shadow_map(Light light, float3 pos, float3 ng, out float vis)
 {
     vis = 1.0f;
     if (light.shadow_tile == TAU_LIGHT_SHADOW_NONE || globals.light_shadow_atlas == 0u) { return false; }
@@ -334,8 +333,6 @@ public bool local_shadow_map(Light light, float3 pos, float3 ng, float2 noise, o
     const float k_c = (k_p < 0.0f ? -1.0f : 1.0f) * max(abs(k_p), 0.2f * length(d));
     const float n_s = TAU_LIGHT_SHADOW_NEAR;
     const float2 grad = (-n_s * light.range / (light.range - n_s)) * (ng_f.xy * s / k_c) * (2.0f / t);
-    const float a = noise.x * 6.2831853f;
-    const float2x2 rot = float2x2(cos(a), -sin(a), sin(a), cos(a));
     Texture2D atlas = getTexture(globals.light_shadow_atlas);
     SamplerState smp = getSampler(SAMPLER_LINEAR_CLAMP);
 
@@ -362,7 +359,7 @@ public bool local_shadow_map(Light light, float3 pos, float3 ng, float2 noise, o
     float bcnt = 0.0f;
     for (uint i = 0; i < 4; i++)
     {
-        const float2 o = mul(rot, POISSON16[i * 4u]) * 3.0f;
+        const float2 o = POISSON16[i * 4u] * 3.0f;
         const float4 dd = atlas.GatherRed(smp, base + o * texel_uv);
         const float4 blk = float4(dd < d_r + dot(grad, o));
         bsum += dot(dd, blk);
@@ -375,7 +372,7 @@ public bool local_shadow_map(Light light, float3 pos, float3 ng, float2 noise, o
     float lit = 0.0f;
     for (uint i = 0; i < 8; i++)
     {
-        const float2 o = mul(rot, POISSON16[i * 2u + 1u]) * radius;
+        const float2 o = POISSON16[i * 2u + 1u] * radius;
         const float4 dd = atlas.GatherRed(smp, base + o * texel_uv);
         lit += dot(float4(dd >= d_r + dot(grad, o)), 1.0f);
     }

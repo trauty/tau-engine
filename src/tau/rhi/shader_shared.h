@@ -279,9 +279,6 @@
 #define TAU_GI_OVERLAY_HITS 2u
 #define TAU_GI_OVERLAY_MISSES 4u
 #define TAU_GI_OVERLAY_RAY_STRIDE 16u
-// gi::query's points x normals at most; its w: the finest cascade + VOLUME_STEP x (the winning local volume + 1)
-#define TAU_GI_QUERY_MAX 64u
-#define TAU_GI_QUERY_VOLUME_STEP 64.0f
 // the world radiance cache: an open-addressing hash of uint4 {checksum, radiance RGB9E5 x the world exposure, frame
 // last touched, frame last shaded} (frames + 1, 0: never); a cell is BASE_CELL x 2^floor(log2(1 + distance to the
 // main view / LOD_DISTANCE)) metres, keyed by its level and the normal's octant

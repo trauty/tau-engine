@@ -46,8 +46,6 @@ namespace tau::renderer::device
             return VK_FALSE;
         }
 
-        gpu_identity_t g_identity;
-
         bool has_instance_ext(const char* name)
         {
             u32_t count = 0;
@@ -374,34 +372,6 @@ namespace tau::renderer::device
         }
     } // namespace
 
-    namespace
-    {
-        void read_identity(VkPhysicalDevice physical)
-        {
-            u32_t ext_count = 0;
-            vkEnumerateDeviceExtensionProperties(physical, nullptr, &ext_count, nullptr);
-            std::vector<VkExtensionProperties> exts(ext_count);
-            vkEnumerateDeviceExtensionProperties(physical, nullptr, &ext_count, exts.data());
-
-            VkPhysicalDevicePCIBusInfoPropertiesEXT pci = {
-                VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PCI_BUS_INFO_PROPERTIES_EXT};
-            VkPhysicalDeviceIDProperties id = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ID_PROPERTIES};
-            g_identity.has_pci = has_extension(exts, VK_EXT_PCI_BUS_INFO_EXTENSION_NAME);
-            if (g_identity.has_pci) { id.pNext = &pci; }
-
-            VkPhysicalDeviceProperties2 props = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, &id};
-            vkGetPhysicalDeviceProperties2(physical, &props);
-
-            g_identity.vendor_id = props.properties.vendorID;
-            g_identity.device_id = props.properties.deviceID;
-            std::memcpy(g_identity.uuid, id.deviceUUID, sizeof(g_identity.uuid));
-            g_identity.pci_domain = pci.pciDomain;
-            g_identity.pci_bus = pci.pciBus;
-            g_identity.pci_device = pci.pciDevice;
-            g_identity.pci_function = pci.pciFunction;
-        }
-    } // namespace
-
     bool create(const device_config_t& config, SDL_Window* window)
     {
         if (!create_instance(config)) { return false; }
@@ -479,7 +449,6 @@ namespace tau::renderer::device
             return false;
         }
         volkLoadDevice(ctx.device);
-        read_identity(ctx.physical_device);
 
         vkGetDeviceQueue(ctx.device, graphics, 0, &ctx.graphics_queue);
         vkGetDeviceQueue(ctx.device, transfer, transfer_index, &ctx.transfer_queue);
@@ -526,8 +495,6 @@ namespace tau::renderer::device
         ctx.debug_messenger = VK_NULL_HANDLE;
         ctx.instance = VK_NULL_HANDLE;
     }
-
-    const gpu_identity_t& identity() { return g_identity; }
 
     void set_name(VkObjectType type, u64_t handle, const char* name)
     {

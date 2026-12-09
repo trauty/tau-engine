@@ -32,16 +32,6 @@ namespace tau::renderer::device
         bool debug_utils = false;
     };
 
-    // which GPU this is, for tools outside the renderer (telemetry)
-    struct gpu_identity_t
-    {
-        u32_t vendor_id = 0;
-        u32_t device_id = 0;
-        u8_t uuid[16] = {};
-        bool has_pci = false;
-        u32_t pci_domain = 0, pci_bus = 0, pci_device = 0, pci_function = 0;
-    };
-
     // window null when headless
     bool create(const device_config_t& config, SDL_Window* window);
     void destroy();
@@ -63,7 +53,6 @@ namespace tau::renderer::device
     };
     // live allocations by group, largest first; walks VMA's detailed map, for reports only
     TAU_ENGINE_API std::vector<memory_row_t> memory_table();
-    TAU_ENGINE_API const gpu_identity_t& identity();
 
     // no-ops without VK_EXT_debug_utils
     TAU_ENGINE_API void set_name(VkObjectType type, u64_t handle, const char* name);

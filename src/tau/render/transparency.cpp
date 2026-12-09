@@ -147,8 +147,8 @@ namespace tau::renderer::transparency
 
         // the visible level-0 meshlets of the scene's transparent instances, far to near by their spheres' centres
         // (ties by slot and meshlet: the same order every run), each double-sided one's back faces before its front
-        // faces (reversed: near to far, front faces first), in runs of one instance and pipeline
-        void collect(render_scene_t& scene, const frame::render_view_t& view, bool reversed, u32_t kernel)
+        // faces, in runs of one instance and pipeline
+        void collect(render_scene_t& scene, const frame::render_view_t& view, u32_t kernel)
         {
             vec4 planes[6];
             frustum_planes(view.view_proj, planes);
@@ -211,7 +211,6 @@ namespace tau::renderer::transparency
                           if (a.dist2 != b.dist2) { return a.dist2 > b.dist2; }
                           return a.slot != b.slot ? a.slot < b.slot : a.meshlet < b.meshlet;
                       });
-            if (reversed) { std::reverse(g_items.begin(), g_items.end()); }
             for (const item_t& it : g_items)
             {
                 const instance_t& in = g_instances[it.instance];
@@ -222,8 +221,8 @@ namespace tau::renderer::transparency
                 }
                 if (in.two_sided)
                 {
-                    g_entries.push_back(reversed ? it.meshlet : it.meshlet | TAU_TRANSPARENT_BACK);
-                    g_entries.push_back(reversed ? it.meshlet | TAU_TRANSPARENT_BACK : it.meshlet);
+                    g_entries.push_back(it.meshlet | TAU_TRANSPARENT_BACK);
+                    g_entries.push_back(it.meshlet);
                 }
                 else
                 {
@@ -279,7 +278,7 @@ namespace tau::renderer::transparency
         ZoneScoped;
         const bool full = (t.lights.count > 0 && volumetrics::lights_in_medium()) || volumetrics::dense_media() ||
                           t.fog.lights.valid();
-        collect(*scene, view, settings::get().lighting.transparency_reversed, full ? 1u : 0u);
+        collect(*scene, view, full ? 1u : 0u);
         if (g_runs.empty()) { return; }
 
         // the lit image stays the reuse source

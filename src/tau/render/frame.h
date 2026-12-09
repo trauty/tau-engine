@@ -19,7 +19,7 @@ namespace tau
     struct world_t;
 } // namespace tau
 
-// the frame: views, the frame loop, the per view globals, then the graph v2 part (post and every pass producer)
+// the frame: views, the frame loop, the per view globals, then the graph part (post and every pass producer)
 namespace tau::renderer::frame
 {
 #define TAU_DEBUG_VIEW_ENUMERATOR(name, value, label, key, kind, output) name = value,
@@ -176,10 +176,6 @@ namespace tau::renderer::frame
         graph::image_h scene_color;
         graph::image_h scene_depth;
         graph::image_h final_output;
-        // a ray debug view's rays: RGBA32F t + geometric normal (t = -1 on a miss)
-        graph::image_h ray_hits;
-        // R32_UINT the hit's instance slot, ~0 on a miss (picking)
-        graph::image_h ray_instance;
         // R32_UINT visible cluster << 7 | triangle, TAU_VIS_NONE where nothing was drawn
         graph::image_h vis;
         // uint2 per visible cluster: instance, meshlet | lod << 27 | phase << 30

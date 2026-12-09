@@ -60,7 +60,6 @@ namespace tau::renderer::gi
         pipelines::pipeline_h g_shade_plain;
         pipelines::pipeline_h g_view;
         pipelines::pipeline_h g_update;
-        pipelines::pipeline_h g_query;
         pipelines::pipeline_h g_overlay_probes;
         pipelines::pipeline_h g_overlay_rays;
         pipelines::pipeline_h g_overlay_volume_probes;
@@ -670,22 +669,6 @@ namespace tau::renderer::gi
             vkCmdDispatch(rc.cmd, (extent.width + 7) / 8, (extent.height + 7) / 8, 1);
         }
 
-        struct query_pass_t
-        {
-            u64_t points = 0;
-            u32_t count = 0;
-            u32_t view_hash = 0;
-            graph::buffer_h out;
-        };
-
-        void record_query(const graph::record_ctx_t& rc, const void* data)
-        {
-            const query_pass_t& p = *static_cast<const query_pass_t*>(data);
-            if (!pipelines::bind(rc.cmd, g_query, frame::view_globals_offset(p.view_hash))) { return; }
-            pipelines::push(rc.cmd, {p.points, graph::address(*rc.graph, p.out), p.count, 0});
-            vkCmdDispatch(rc.cmd, (p.count + 63) / 64, 1, 1);
-        }
-
         struct overlay_pass_t
         {
             u32_t view_hash = 0;
@@ -774,7 +757,6 @@ namespace tau::renderer::gi
         g_shade_plain = pipelines::find(CACHE_PATH, "cs_gi_cache_shade_plain");
         g_view = pipelines::find(CACHE_PATH, "cs_gi_cache_view");
         g_update = pipelines::find(PROBES_PATH, "cs_gi_probe_update");
-        g_query = pipelines::find(PROBES_PATH, "cs_gi_probe_query");
         g_overlay_probes = pipelines::find(OVERLAY_PATH, "fs_gi_overlay_probes");
         g_overlay_rays = pipelines::find(OVERLAY_PATH, "fs_gi_overlay_rays");
         g_overlay_volume_probes = pipelines::find(OVERLAY_PATH, "fs_gi_overlay_volume_probes");
@@ -797,7 +779,6 @@ namespace tau::renderer::gi
         g_shade_plain = {};
         g_view = {};
         g_update = {};
-        g_query = {};
         g_overlay_probes = {};
         g_overlay_rays = {};
         g_overlay_volume_probes = {};
@@ -1242,38 +1223,6 @@ namespace tau::renderer::gi
             graph::use(g, pass, f.visibility, graph::access_e::SAMPLED);
             graph::use(g, pass, f.state, graph::access_e::STORAGE_READ);
         }
-    }
-
-    graph::buffer_h query(graph::graph_t& g, const frame::targets_t& t, std::span<const vec3> points)
-    {
-        if (!g_frame.valid || !t.gi.irradiance.valid() || points.empty()) { return {}; }
-        const u32_t count = static_cast<u32_t>(std::min<size_t>(points.size(), TAU_GI_QUERY_MAX / 6)) * 6;
-        constexpr vec3 NORMALS[6] = {
-            {1.0f,  0.0f,  0.0f },
-            {-1.0f, 0.0f,  0.0f },
-            {0.0f,  1.0f,  0.0f },
-            {0.0f,  -1.0f, 0.0f },
-            {0.0f,  0.0f,  1.0f },
-            {0.0f,  0.0f,  -1.0f}
-        };
-        std::vector<vec4> in;
-        in.reserve(count * 2);
-        for (u32_t i = 0; i < count; i++)
-        {
-            in.push_back(vec4(points[i / 6], 0.0f));
-            in.push_back(vec4(NORMALS[i % 6], 0.0f));
-        }
-        const query_pass_t data = {
-            .points = upload_frame_buffer(in.data(), in.size() * sizeof(vec4)).address,
-            .count = count,
-            .view_hash = t.primary_view_hash,
-            .out = graph::create_buffer(g, "GiQuery", {count * sizeof(vec4)}),
-        };
-        const graph::pass_h pass = graph::add_pass(g, "GiQuery", &record_query, data);
-        graph::use(g, pass, data.out, graph::access_e::STORAGE_WRITE);
-        use(g, pass, t);
-        sky::use(g, pass, t.sky);
-        return data.out;
     }
 
     namespace

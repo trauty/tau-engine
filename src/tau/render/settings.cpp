@@ -336,8 +336,7 @@ namespace tau::reflection
             .field<&shadows_t::local_maps>("Local Light Maps")
             .field<&shadows_t::local_resolution>("Local Resolution")
             .field<&shadows_t::local_tile>("Local Tile")
-            .field<&shadows_t::local_face_budget>("Local Face Budget")
-            .field<&shadows_t::local_pack_spots>("Pack Spot Lights");
+            .field<&shadows_t::local_face_budget>("Local Face Budget");
 
         using geometry_t = renderer::geometry_settings_t;
         structure<geometry_t>(ctx, "Geometry")
@@ -354,8 +353,7 @@ namespace tau::reflection
             .field<&lighting_t::local_lights>("Local Lights")
             .field<&lighting_t::brute_force_lights>("Brute Force Lights")
             .field<&lighting_t::decal_lights>("Decal Lights")
-            .field<&lighting_t::transparency>("Transparency")
-            .field<&lighting_t::transparency_reversed>("Transparency Reversed");
+            .field<&lighting_t::transparency>("Transparency");
 
         using gi_t = renderer::gi_settings_t;
         enumeration<renderer::gi_level_e>(ctx, "GI Level");

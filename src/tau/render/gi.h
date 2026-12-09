@@ -6,8 +6,6 @@
 #include "tau/rhi/gpu_structs.h"
 #include "tau/rhi/graph.h"
 
-#include <span>
-
 namespace tau::renderer { struct render_scene_t; }
 
 // the GI's world side (gi_probes.slang, gi_cache.slang): probe cascades around the main view, whose rays feed the
@@ -41,12 +39,6 @@ namespace tau::renderer::gi
     void use(graph::graph_t& g, graph::pass_h pass, const frame::targets_t& t);
     // this frame's world exposure (the world data holds radiance x it), 0 without GI this frame; after build
     f32 world_exposure();
-
-    // the irradiance (E / pi, pre-exposed: the HDR dump's units) at each point for 6 normals (+x -x +y -y +z -z),
-    // the view vector the normal, after this frame's update: a float4 (irradiance, the finest cascade holding the
-    // point + TAU_GI_QUERY_VOLUME_STEP x (the local volume reading it + 1)) each, at most TAU_GI_QUERY_MAX / 6
-    // points; invalid without GI this frame
-    TAU_ENGINE_API graph::buffer_h query(graph::graph_t& g, const frame::targets_t& t, std::span<const vec3> points);
 
     // the next build starts the world data over as at a load, its ray rotations from measure's seed and its schedule
     // from the start (measure::start)

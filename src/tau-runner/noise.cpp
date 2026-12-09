@@ -3,7 +3,7 @@
 #include "tau/hash.h"
 #include "tau/log.h"
 #include "tau/render/frame.h"
-#include "tau/render/gi_screen.h"
+#include "tau/render/measure.h"
 #include "tau/rhi/readback.h"
 #include "tau/rhi/renderer_constants.h"
 
@@ -459,7 +459,7 @@ namespace tau::runner::noise
             }
             else
             {
-                pending.push_back({this_frame, color_ticket, gi_ticket, renderer::gi_screen::history_n_max(), {}});
+                pending.push_back({this_frame, color_ticket, gi_ticket, renderer::measure::gi_history_frames(), {}});
             }
         }
         std::vector<u8_t> gi;

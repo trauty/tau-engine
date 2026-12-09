@@ -297,7 +297,7 @@ namespace tau::gpu
         uint64_t _pad;
     };
 
-    // a material asset's row (Part 4 extends it)
+    // a material asset's row
     struct MaterialRow
     {
         uint flags; // TAU_MATERIAL_DOMAIN_*
@@ -341,10 +341,8 @@ namespace tau::gpu
     // ray_view.slang's parameters, by address in PushConstants.object_buffer
     struct RayViewParams
     {
-        uint color;    // storage image the view draws into
-        uint hits;     // storage image: t, geometric normal facing the ray; t = -1 on a miss
-        uint instance; // storage image: the hit's instance slot, ~0 on a miss
-        uint view;     // TAU_DEBUG_VIEW_RAY_*
+        uint color; // storage image the view draws into
+        uint view;  // TAU_DEBUG_VIEW_RAY_*
     };
 
     // path_trace.slang's parameters; storage ids
@@ -835,7 +833,6 @@ namespace tau::gpu
         uint display;           // storage id: RGB10A2, sRGB-encoded
         uint flags;             // TAU_FINAL_*
         uint tonemap;           // TAU_TONEMAP_*
-        float input_gain;       // frame::display_gain
         float contrast;
         float saturation;
         float vignette;
@@ -843,7 +840,7 @@ namespace tau::gpu
         uint lut[2];         // sampled 3D ids: the crossfaded LUTs (profile_blend::lut_mix_t)
         float lut_amount[2]; // 0: unused
         float lut_size[2];   // texels per side
-        uint _pad;
+        uint _pad[2];
     };
 
     // final_pass.slang's output pass: the display image into the final output
@@ -1306,7 +1303,7 @@ namespace tau::gpu
     X(MaterialRow, 16)                                                                                                 \
     X(DecalRecord, 80)                                                                                                 \
     X(DecalRefs, 32)                                                                                                   \
-    X(RayViewParams, 16)                                                                                               \
+    X(RayViewParams, 8)                                                                                                \
     X(PathTraceParams, 128)                                                                                            \
     X(SkinParams, 80)                                                                                                  \
     X(CullRecord, 48)                                                                                                  \

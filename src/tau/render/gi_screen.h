@@ -33,6 +33,6 @@ namespace tau::renderer::gi_screen
     // stays in the history pair
     void view(graph::graph_t& g, frame::targets_t& t, u32_t view_hash, frame::debug_view_e view);
 
-    // the full-res history's frame count cap at the last build (t.gi_screen.gi's alpha stays below it)
-    TAU_ENGINE_API f32 history_n_max();
+    // the full-res history's frame count cap at the last build (t.gi_screen.gi's alpha stays below it; measure)
+    f32 history_n_max();
 } // namespace tau::renderer::gi_screen

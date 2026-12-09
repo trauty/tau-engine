@@ -5,8 +5,8 @@ import tau_classes;
 #include "tau/rhi/shader_shared.h"
 
 // one primary ray per pixel through the world's TLAS, independent of any raster pass
-// hits: t and the hit triangle's geometric normal facing the ray (t = -1 on a miss), what another engine casting
-// the same rays has to match; the views draw raw values for the LDR output
+// a hit: t and the hit triangle's geometric normal facing the ray (t = -1 on a miss); the views draw raw values for
+// the LDR output
 struct RayHit
 {
     float t;
@@ -58,8 +58,6 @@ void ray_view(uint3 tid: SV_DispatchThreadID)
     const float3 dir = normalize(w.xyz / w.w);
 
     const RayHit hit = trace_primary(origin, dir);
-    getStorageImage(p.hits) [tid.xy] = float4(hit.t, hit.normal);
-    getStorageImageUint(p.instance)[tid.xy] = hit.instance;
 
     float3 c = float3(0.0f);
     // colours are linear already, raw values get decoded so the output's sRGB encode stores them as they are

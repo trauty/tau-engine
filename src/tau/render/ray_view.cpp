@@ -18,8 +18,6 @@ namespace tau::renderer::ray_view
         struct pass_t
         {
             graph::image_h color;
-            graph::image_h hits;
-            graph::image_h instance;
             u32_t view_hash = 0;
             u32_t view = 0;
         };
@@ -29,8 +27,6 @@ namespace tau::renderer::ray_view
             const pass_t& p = *static_cast<const pass_t*>(data);
             const gpu::RayViewParams params = {
                 .color = graph::storage_id(*rc.graph, p.color),
-                .hits = graph::storage_id(*rc.graph, p.hits),
-                .instance = graph::storage_id(*rc.graph, p.instance),
                 .view = p.view,
             };
             if (!pipelines::bind(rc.cmd, g_pipeline, frame::view_globals_offset(p.view_hash))) { return; }
@@ -63,22 +59,14 @@ namespace tau::renderer::ray_view
         return false;
     }
 
-    void build(graph::graph_t& g, frame::targets_t& t, const render_scene_t* scene, u32_t view_hash,
+    void build(graph::graph_t& g, const frame::targets_t& t, const render_scene_t* scene, u32_t view_hash,
                frame::debug_view_e view)
     {
         if (!scene || scene::tlas_address(*scene) == 0 || !is_ray_view(view) || !t.scene_color.valid()) { return; }
 
-        const VkExtent2D extent = graph::extent(g, t.scene_color);
-        t.ray_hits = graph::create_image(
-            g, "RayHits", {.format = VK_FORMAT_R32G32B32A32_SFLOAT, .width = extent.width, .height = extent.height});
-        t.ray_instance = graph::create_image(
-            g, "RayInstance", {.format = VK_FORMAT_R32_UINT, .width = extent.width, .height = extent.height});
-
-        const pass_t data = {t.scene_color, t.ray_hits, t.ray_instance, view_hash, static_cast<u32_t>(view)};
+        const pass_t data = {t.scene_color, view_hash, static_cast<u32_t>(view)};
         const graph::pass_h pass = graph::add_pass(g, "RayView", &record, data);
         graph::use(g, pass, t.scene_color, graph::access_e::STORAGE_WRITE);
-        graph::use(g, pass, t.ray_hits, graph::access_e::STORAGE_WRITE);
-        graph::use(g, pass, t.ray_instance, graph::access_e::STORAGE_WRITE);
         frame::use_tables(g, pass, t);
     }
 } // namespace tau::renderer::ray_view

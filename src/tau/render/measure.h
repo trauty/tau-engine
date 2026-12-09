@@ -1,26 +1,21 @@
 #pragma once
 
 #include "tau/defines.h"
-#include "tau/rhi/renderer_constants.h"
 
-// switches for measurement runs (the runner, self-tests): each pins or bends one thing so a run compares against its
-// own repeats or another build; all off by default, none of them a graphics setting
+// measurement runs (the runner, self-tests): switches that pin or bend one thing so a run compares against its own
+// repeats or another build, and readouts that only measurements need; all off by default, none a graphics setting
 namespace tau::renderer::measure
 {
     struct switches_t
     {
-        // > 0: every view's exposure multiplier, whatever its profile (a pinned exposure)
+        // > 0: every view's exposure multiplier, whatever its profile (a pinned exposure: views whose metering
+        // differs, such as the raster and the path tracer, pre-expose alike)
         f32 exposure_mult = 0.0f;
-        // scales the HDR into the final pass, after the exposure (a fixed display EV over a pinned exposure)
-        f32 display_gain = 1.0f;
         // > 0: the histories size their frame counts for this rate whatever the frame time
         f32 history_rate = 0.0f;
         // repeatable runs with other noise: offsets the screen noise in time (not the gather's pick) and seeds the
         // GI's ray rotations at start(); 0: the default sequence
         u32_t noise_seed = 0;
-        // SMAA's edges and blend read this sampled image (RGBA8, the display image's size, encoded) instead of the
-        // display image; BINDLESS_NULL_HANDLE: off
-        u32_t smaa_input = BINDLESS_NULL_HANDLE;
         // >= 0: TAA's history starts over this many frames after start(), its first 64 frames then weigh alike
         // (1 / n), nothing is clipped, and the mean is held: a still view's jittered frames averaged, the limit of
         // TAA's history (a window after the load and the GI's fade-in); -1: off
@@ -38,4 +33,7 @@ namespace tau::renderer::measure
     TAU_ENGINE_API void start();
     // frames rendered since start(), this frame's index while it builds
     TAU_ENGINE_API u32_t frames_since_start();
+
+    // the screen GI history's frame cap this frame (0 before the GI ran)
+    TAU_ENGINE_API f32 gi_history_frames();
 } // namespace tau::renderer::measure

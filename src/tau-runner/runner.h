@@ -8,7 +8,6 @@
 #include "tau/render/settings.h"
 
 #include <string>
-#include <vector>
 
 namespace tau { struct world_t; }
 
@@ -34,8 +33,7 @@ namespace tau::runner
         f32 auto_move = 0.0f;
         f32 auto_turn = 0.0f;
         f32 camera_fps = 60.0f;
-        // --seed=N (noise_seed), --history-rate=HZ, --exposure-mult=X, --display-gain=X (the reference's display EV
-        // over the exposure), --taa-accumulate[=FRAMES]; smaa_input from --smaa-input
+        // --seed=N (noise_seed), --history-rate=HZ, --exposure-mult=X, --taa-accumulate[=FRAMES]
         renderer::measure::switches_t measure;
         // --stability=N [--warmup=N] [--noise-dump=FILE] [--noise-ref=FILE] [--turn-ref]
         noise::config_t stability;
@@ -43,39 +41,7 @@ namespace tau::runner
         std::string dump_hdr;
         // PREFIX_ldr.bin: the final output after every pass, 4 bytes per texel, 16 B header
         std::string dump_ldr;
-        // PREFIX_rayhit.bin: the ray view's float4 (t, geometric normal) per pixel, t = -1 on a miss, 16 B header;
-        // PREFIX_rayhit_masked.bin: a byte per pixel, 1 where the hit's material is alpha masked; needs a ray view
-        std::string dump_rayhit;
-        // PREFIX_albedo.bin ... PREFIX_depth.bin
-        std::string dump_gbuffer;
-        // PREFIX_albedo.bin ... PREFIX_depth.bin as --dump-gbuffer writes them (no motion): copied over the G-buffer
-        // every frame before the lighting reads it
-        std::string gbuffer_from;
-        // --smaa-input=FILE: SMAA reads this RGBA8 image (a --dump-ldr style file, the run's size) instead of the
-        // display image (measure::switches_t::smaa_input)
-        std::string smaa_input;
-        // --probe-query=x,y,z (repeatable, 10 at most): the GI's irradiance there for 6 normals after the last frame
-        // (--frames), luminance printed, pre-exposed (the HDR dump's units)
-        std::vector<vec3> probe_query;
-        // --irr-volume=CX,CY,CZ,SX,SY,SZ[,NX,NY,NZ] (repeatable): a local irradiance volume entity added once loaded,
-        // the box's centre and full size (axis-aligned), probes per axis (default 10)
-        struct volume_t
-        {
-            vec3 center;
-            vec3 size;
-            u32_t probes[3] = {10, 10, 10};
-        };
-        std::vector<volume_t> volumes;
-        // --refl-probe=CX,CY,CZ,SX,SY,SZ[,PX,PY,PZ] (repeatable): a reflection probe entity added once loaded, the
-        // box's centre and full size (axis-aligned), the capture point (default the centre)
-        struct refl_probe_t
-        {
-            vec3 center;
-            vec3 size;
-            vec3 capture;
-        };
-        std::vector<refl_probe_t> refl_probes;
-        // the primary view's debug view (shaded, distance, normal, instance); none: the frame's default
+        // the primary view's debug view (--view=KEY, the debug view list's keys); none: the frame's default
         bool has_view = false;
         renderer::frame::debug_view_e view = renderer::frame::DEFAULT_DEBUG_VIEW;
         bool timings = false;
@@ -93,13 +59,15 @@ namespace tau::runner
         bool renderdoc = false;
         // RenderDoc capture of this counted frame (1-based)
         u32_t capture_frame = 0;
-        // --churn=N, --movers=M[,AMPLITUDE]
+        // --churn=N, --movers=M[,AMPLITUDE], --animate-lights
         stress::config_t stress;
         // --preset, --set
         renderer::settings::args_t settings;
     };
 
     bool parse(i32 argc, char** argv, i32 first, options_t& out);
+    // the flags after <project>
+    std::string usage();
 
     bool select_camera(world_t& world, const std::string& name);
 

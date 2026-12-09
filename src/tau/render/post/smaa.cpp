@@ -2,7 +2,6 @@
 
 #include "tau/log.h"
 #include "tau/render/frame.h"
-#include "tau/render/measure.h"
 #include "tau/rhi/frame_upload.h"
 #include "tau/rhi/gpu_structs.h"
 #include "tau/rhi/pipelines.h"
@@ -48,8 +47,7 @@ namespace tau::renderer::smaa
             const pass_t& p = *static_cast<const pass_t*>(data);
             const graph::graph_t& g = *rc.graph;
             gpu::SmaaParams params = p.params;
-            const u32_t input = measure::get().smaa_input;
-            params.color = input != BINDLESS_NULL_HANDLE ? input : sampled(g, p.color);
+            params.color = sampled(g, p.color);
             // the pass that writes the edges or the weights holds them as storage
             params.edges = p.out.index == p.edges.index ? storage(g, p.edges) : sampled(g, p.edges);
             params.weights = p.out.index == p.weights.index ? storage(g, p.weights) : sampled(g, p.weights);

@@ -468,13 +468,12 @@ namespace tau::renderer::light_shadows
             st.stats.candidates = static_cast<u32_t>(st.order.size());
 
             // the best that fit: a cube light a group, a spot a sixth of one
-            const bool pack = settings::get().shadows.local_pack_spots;
             st.selected.clear();
             u32_t cubes = 0;
             u32_t spots = 0;
             for (const u32_t slot : st.order)
             {
-                const bool spot = pack && is_spot(light(slot));
+                const bool spot = is_spot(light(slot));
                 const u32_t c = cubes + (spot ? 0u : 1u);
                 const u32_t sp = spots + (spot ? 1u : 0u);
                 if (c + (sp + GROUP_FACES - 1) / GROUP_FACES > st.groups) { continue; }
@@ -495,7 +494,7 @@ namespace tau::renderer::light_shadows
                     light_state_t& ls = st.lights[slot];
                     const gpu::Light* l = slot < lights.slots ? &light(slot) : nullptr;
                     const bool gone = !l || l->range <= 0.0f || (l->flags & TAU_LIGHT_NO_SHADOW) != 0u ||
-                                      (pack && is_spot(*l)) != (gr.kind == group_e::SPOTS);
+                                      is_spot(*l) != (gr.kind == group_e::SPOTS);
                     if (!gone && !ls.selected && ls.fade > 0.0f)
                     {
                         ls.fade = std::max(ls.fade - step, 0.0f);
@@ -506,7 +505,7 @@ namespace tau::renderer::light_shadows
             }
             for (const u32_t slot : st.selected)
             {
-                if (st.lights[slot].group == NONE) { assign_group(slot, pack && is_spot(light(slot))); }
+                if (st.lights[slot].group == NONE) { assign_group(slot, is_spot(light(slot))); }
             }
 
             // a light that moved or changed shape renders its faces again

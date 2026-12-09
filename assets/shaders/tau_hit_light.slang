@@ -32,7 +32,7 @@ public float3 reflection_hit_model(float3 radiance, float3 pos, float3 ng, float
     const float3 albedo = m.albedo * (1.0f - m.metallic);
     if (!dir_light_ray)
     {
-        radiance += eval_dir_light(pos, ng, n, -dir, albedo, -1.0f, 0.0f, no_drawn_lod());
+        radiance += eval_dir_light_in<true>(pos, ng, n, -dir, albedo, -1.0f, 0.0f, no_drawn_lod());
     }
     else
     {

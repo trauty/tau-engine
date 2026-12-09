@@ -148,7 +148,7 @@ public float3 eval_dir_light_unshadowed(float3 ng, float3 n, float3 v, float3 al
 }
 
 // the shadowed directional light through the fog; ng: the geometric normal (ray offset, terminator); DENSE: through
-// the dense volumes too (eval_dir_light: always)
+// the dense volumes too
 public float3 eval_dir_light_in<let DENSE : bool>(float3 pos, float3 ng, float3 n, float3 v, float3 albedo,
                                                   float roughness, float metallic, DrawnLod lod)
 {
@@ -160,9 +160,6 @@ public float3 eval_dir_light_in<let DENSE : bool>(float3 pos, float3 ng, float3 
                : 0.0f;
 }
 
-public float3 eval_dir_light(float3 pos, float3 ng, float3 n, float3 v, float3 albedo, float roughness, float metallic,
-                             DrawnLod lod)
-{ return eval_dir_light_in<true>(pos, ng, n, v, albedo, roughness, metallic, lod); }
 
 public uint light_grid_cell(LightRefs r, float3 pos)
 { return world_grid_cell(pos, r.center, TAU_LIGHT_GRID_BASE_CELL, TAU_LIGHT_GRID_CELL_WORDS); }
@@ -226,8 +223,7 @@ float3 point_light_shade(Light light, float3 pos, float3 ng, float3 n, float3 v,
 float local_light_visibility(Light light, float3 pos, float3 ng, DrawnLod lod, float3 l, float dist)
 {
     float vis;
-    // fixed taps until TAA integrates rotated ones
-    if (local_shadow_map(light, pos, ng, 0.0f, vis)) { return vis; }
+    if (local_shadow_map(light, pos, ng, vis)) { return vis; }
     return trace_visible(offset_ray_origin(pos, ng, lod), l, max(dist - 0.01f, 0.0f), TAU_RAY_MASK_SHADOW) ? 1.0f
                                                                                                            : 0.0f;
 }

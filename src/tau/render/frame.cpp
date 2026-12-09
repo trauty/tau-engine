@@ -767,7 +767,7 @@ namespace tau::renderer::frame
                     break;
                 }
             }
-            // around the main view (the post view until there are mutliple)
+            // around the main view (the post view)
             light_grid::build(g, t, rs, hv.position, in.post_view_hash);
             const bool drawn = visbuffer::build(g, t, rs, in.post_view_hash, debug_view);
             if (!drawn) { clear_depth(g, t); }

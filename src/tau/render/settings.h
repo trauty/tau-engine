@@ -51,8 +51,6 @@ namespace tau::renderer
         u32_t local_tile = 256;
         // faces rendered per frame at most (0..256): the rest wait (a moving light's shadow lags)
         u32_t local_face_budget = 48;
-        // debug: off gives every spot a whole group of 6 faces (one used)
-        bool local_pack_spots = true;
     };
 
     struct lighting_settings_t
@@ -69,15 +67,12 @@ namespace tau::renderer
         bool decal_lights = true;
         // debug: off skips the transparent domain
         bool transparency = true;
-        // debug: the transparent surfaces drawn near to far, each meshlet's front faces first (where the image changes,
-        // the blend order of its layers matters)
-        bool transparency_reversed = false;
 
         bool operator==(const lighting_settings_t&) const = default;
     };
 
-    // the GI's level: off keeps no world data (readers fall back to the sky); reduced and full run the same world
-    // passes (the screen side differs from Part 8)
+    // the GI's level: off keeps no world data (readers fall back to the sky); reduced is full with the screen gather at
+    // quarter resolution (gather scale 4)
     enum class gi_level_e : u8_t
     {
         OFF,
@@ -200,7 +195,7 @@ namespace tau::renderer
         OFF,
         // the lights whose volumetric mode says so
         OPTED_IN,
-        // every light (gates, debugging)
+        // every light (debugging, the froxels against the per-pixel path)
         ALL,
     };
 
@@ -252,7 +247,8 @@ namespace tau::renderer
         // per dense volume, the local lights reaching it with a transmittance grid of their own (the others: a short
         // chord through its density), 0..TAU_FOG_DENSE_LIGHT_GRIDS
         u32_t dense_light_grids = 4;
-        // the dense volumes' wind and evolution run; off: their noise stays where it is (the path tracer's gates)
+        // the dense volumes' wind and evolution run; off: their noise stays where it is (a still image the path
+        // tracer can converge on)
         bool dense_animate = true;
     };
 
@@ -272,7 +268,7 @@ namespace tau::renderer
         DIRECT,
     };
 
-    // the reference path tracer (debug view "Path traced")
+    // the ground-truth path tracer (debug view "Path traced")
     struct path_trace_settings_t
     {
         // after the camera ray; Russian roulette from the second

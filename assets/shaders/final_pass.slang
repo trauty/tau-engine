@@ -44,7 +44,7 @@ void final_pass<let LUT : bool>(uint3 tid)
         return;
     }
 
-    c = max(c * p.input_gain, 0.0f);
+    c = max(c, 0.0f);
     if ((p.flags & TAU_FINAL_VIGNETTE) != 0u)
     {
         const float2 centred = (float2(tid.xy) + 0.5f) / float2(size) - 0.5f;
