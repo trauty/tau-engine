@@ -15,6 +15,8 @@ namespace tau::renderer::exposure
     void init();
     void shutdown();
 
+    // what the CPU writes into the view's globals: the profile's start, which the GPU's copy replaces with last frame's
+    // result unless the view restarts
     struct values_t
     {
         f32 exposure = 1.0f;
@@ -24,11 +26,12 @@ namespace tau::renderer::exposure
         f32 latest = 1.0f;
     };
 
-    // once per frame for the main view, before any pass reads the globals: what the CPU writes into them. A restart
-    // (or a state the graph freed) starts from the profile; otherwise a pass copies last frame's result over them in
-    // every view's globals (globals: the GlobalData buffer, offsets: this frame's views in it)
-    values_t begin(graph::graph_t& g, u32_t view_hash, const view_profile_t& profile, bool restart, VkBuffer globals,
-                   std::span<const u32_t> offsets);
+    // once per frame for each view, before any other pass of the view graph: what the CPU writes into its globals. A
+    // restart (or a state the graph freed) starts from the profile; otherwise a pass copies last frame's result over
+    // them (globals: the GlobalData buffer, offsets: the view's slot and its overlays' copy). main: the frame's main
+    // view, read back (stats, values_t.latest)
+    values_t begin(graph::graph_t& g, u32_t view_hash, bool main, const view_profile_t& profile, bool restart,
+                   VkBuffer globals, std::span<const u32_t> offsets);
 
     // after the lit HDR's last writer, before post: the histogram (auto, measure) and the adaptation; luminance: the
     // debug view into a target of its own that becomes v.scene_color (the lit image stays the next frame's screen
@@ -38,7 +41,7 @@ namespace tau::renderer::exposure
     // after the anti-aliasing: a metered restart's HDR at the snapped exposure, in a target of its own; every history
     // (the anti-aliasing's too) keeps this frame's exposure, which the next frame's prev_exposure rescales from.
     // Otherwise hdr itself
-    graph::image_h rescale(graph::graph_t& g, graph::image_h hdr);
+    graph::image_h rescale(graph::graph_t& g, u32_t view_hash, graph::image_h hdr);
 
     // after execute (also when the view graph did not run): a frame that left the state between frames restarts the
     // next one; a readback not made is not collected
@@ -60,6 +63,6 @@ namespace tau::renderer::exposure
         u32_t samples = 0;
         u32_t bins[256] = {};
     };
-    // the main view's, from the newest completed frame
+    // the frame's main view's, from the newest completed frame (other views are not read back)
     TAU_ENGINE_API const stats_t& stats();
 } // namespace tau::renderer::exposure

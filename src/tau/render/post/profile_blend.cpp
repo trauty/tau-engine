@@ -4,11 +4,11 @@
 #include "tau/assets/lut.h"
 #include "tau/profiling.h"
 #include "tau/reflection.h"
+#include "tau/render/history.h"
 #include "tau/render/scene.h"
 
 #include <algorithm>
 #include <cmath>
-#include <deque>
 #include <vector>
 
 namespace tau::renderer::profile_blend
@@ -28,7 +28,6 @@ namespace tau::renderer::profile_blend
 
         struct view_t
         {
-            u32_t view_hash = 0;
             view_profile_t base;
             std::vector<input_t> inputs;
             view_profile_t result;
@@ -36,8 +35,7 @@ namespace tau::renderer::profile_blend
             bool valid = false;
         };
 
-        // a deque: resolve's references hold while other views are added
-        std::deque<view_t> g_views;
+        history::view_map_t<view_t> g_views;
         std::vector<input_t> g_inputs;
 
         template <typename T>
@@ -161,14 +159,6 @@ namespace tau::renderer::profile_blend
             blend_luts(luts, result, base, inputs, meta);
         }
 
-        view_t& view_of(u32_t view_hash)
-        {
-            for (view_t& v : g_views)
-            {
-                if (v.view_hash == view_hash) { return v; }
-            }
-            return g_views.emplace_back(view_t{.view_hash = view_hash});
-        }
     } // namespace
 
     f32 influence(const scene_volume_t& volume, const vec3& point)
@@ -205,7 +195,7 @@ namespace tau::renderer::profile_blend
                              [](const input_t& a, const input_t& b) { return a.priority < b.priority; });
         }
 
-        view_t& v = view_of(view_hash);
+        view_t& v = g_views.get(view_hash);
         if (!v.valid || !(v.base == base) || v.inputs != g_inputs)
         {
             v.base = base;
@@ -216,7 +206,7 @@ namespace tau::renderer::profile_blend
         return v.result;
     }
 
-    const lut_mix_t& lut_mix(u32_t view_hash) { return view_of(view_hash).luts; }
+    const lut_mix_t& lut_mix(u32_t view_hash) { return g_views.get(view_hash).luts; }
 
     void shutdown() { g_views.clear(); }
 } // namespace tau::renderer::profile_blend

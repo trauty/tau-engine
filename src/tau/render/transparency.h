@@ -5,7 +5,7 @@
 namespace tau::renderer { struct render_scene_t; }
 
 // the transparent domain (transparent.slang): the level-0 meshlets of the scene's transparent instances inside the
-// main view, all instances' together sorted far to near by their bounding spheres' centres (merged meshes and nested
+// view, all instances' together sorted far to near by their bounding spheres' centres (merged meshes and nested
 // instances blend in order), each double-sided meshlet's back faces before its front faces, drawn over the fogged image
 // (or a copy of the lit image: the lit image stays the next frame's screen reuse source, transparent surfaces never
 // enter it), depth-tested against the opaque surfaces; nothing enters the depth, motion or the visibility buffer
@@ -29,6 +29,6 @@ namespace tau::renderer::transparency
         // the lit image copied for them (no fog this frame)
         bool copied = false;
     };
-    // this frame's, as recorded
-    TAU_ENGINE_API stats_t stats();
+    // the view's this frame, as recorded
+    TAU_ENGINE_API stats_t stats(u32_t view_hash = frame::MAIN_VIEW);
 } // namespace tau::renderer::transparency

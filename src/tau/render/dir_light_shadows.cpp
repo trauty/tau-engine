@@ -1,6 +1,7 @@
 #include "dir_light_shadows.h"
 
 #include "tau/render/geometry_cull.h"
+#include "tau/render/history.h"
 #include "tau/render/scene.h"
 #include "tau/render/settings.h"
 #include "tau/rhi/context.h"
@@ -11,6 +12,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <utility>
 
 namespace tau::renderer::dir_light_shadows
 {
@@ -24,19 +26,24 @@ namespace tau::renderer::dir_light_shadows
         pipelines::pipeline_h g_view;
         pipelines::pipeline_h g_minmax;
 
-        f32 g_last_lod_texels = -1.0f;
-        bool g_reset = true;
-        // the pyramid holds every quadrant as the atlas does: reduced in each frame the cascades rendered
-        bool g_minmax_current = false;
-        // this frame's passes, [g_first_pass, g_end_pass); the pyramid's among them
-        bool g_built = false;
-        bool g_minmax_built = false;
-        u32_t g_first_pass = 0;
-        u32_t g_end_pass = 0;
-        // the casters the cached quadrants hold; also catches changes in frames that built no cascades
-        const render_scene_t* g_casters_scene = nullptr;
-        u64_t g_casters_version = 0;
-        u64_t g_frame = 0;
+        // a view's cascades: what its atlas and pyramid hold
+        struct view_state_t
+        {
+            f32 last_lod_texels = -1.0f;
+            bool reset = true;
+            // the pyramid holds every quadrant as the atlas does: reduced in each frame the cascades rendered
+            bool minmax_current = false;
+            // this frame's passes, [first_pass, end_pass); the pyramid's among them
+            bool built = false;
+            bool minmax_built = false;
+            u32_t first_pass = 0;
+            u32_t end_pass = 0;
+            // the casters the cached quadrants hold; also catches changes in frames that built no cascades
+            const render_scene_t* casters_scene = nullptr;
+            u64_t casters_version = 0;
+            u64_t frame = 0;
+        };
+        history::view_map_t<view_state_t> g_views;
 
         struct reduce_pass_t
         {
@@ -209,7 +216,8 @@ namespace tau::renderer::dir_light_shadows
             vkCmdDispatch(rc.cmd, (extent.width + 7) / 8, (extent.height + 7) / 8, 1);
         }
 
-        gpu::DirLightFitParams fit_params(const render_scene_t& rs, const frame::render_view_t& view, u32_t res)
+        gpu::DirLightFitParams fit_params(view_state_t& vs, const render_scene_t& rs, const frame::render_view_t& view,
+                                          u32_t res)
         {
             const shadow_settings_t& s = settings::get().shadows;
             gpu::DirLightFitParams p = {};
@@ -224,13 +232,13 @@ namespace tau::renderer::dir_light_shadows
             p.near_z = view.projection[3][2];
             p.max_dist = std::max(rs.environment.shadow_distance * s.distance_scale, 1.0f);
             p.res = res;
-            p.frame = static_cast<u32_t>(g_frame);
-            if (&rs != g_casters_scene || rs.casters_version != g_casters_version)
+            p.frame = static_cast<u32_t>(vs.frame);
+            if (&rs != vs.casters_scene || rs.casters_version != vs.casters_version)
             {
                 p.flags = TAU_DIR_LIGHT_FIT_CASTERS_CHANGED;
             }
-            g_casters_scene = &rs;
-            g_casters_version = rs.casters_version;
+            vs.casters_scene = &rs;
+            vs.casters_version = rs.casters_version;
             p.split_lambda = s.split_lambda;
             return p;
         }
@@ -244,7 +252,6 @@ namespace tau::renderer::dir_light_shadows
         g_masked = pipelines::find_classes(SHADOWS_PATH, "fs_shadow_masked");
         g_view = pipelines::find(SHADOWS_PATH, "cs_cascade_view");
         g_minmax = pipelines::find("engine://assets/shaders/shadow_minmax.slang", "cs_shadow_minmax");
-        g_reset = true;
     }
 
     void shutdown()
@@ -255,27 +262,29 @@ namespace tau::renderer::dir_light_shadows
         g_masked = {};
         g_view = {};
         g_minmax = {};
-        g_minmax_current = false;
-        g_built = false;
-        g_casters_scene = nullptr;
+        g_views.clear();
     }
 
     void restart()
     {
-        g_reset = true;
-        g_casters_scene = nullptr;
-        g_frame = 0;
+        g_views.for_each(
+            [](view_state_t& vs)
+            {
+                vs.reset = true;
+                vs.casters_scene = nullptr;
+                vs.frame = 0;
+            });
     }
 
-    void build(graph::graph_t& g, const frame::world_targets_t&, frame::view_targets_t& t, const render_scene_t* scene,
-               bool reset)
+    void build(graph::graph_t& g, frame::view_targets_t& t, const render_scene_t* scene)
     {
         const frame::render_view_t& view = t.view;
         const frame::debug_view_e debug_view = t.debug_view;
         using graph::access_e;
         t.dir_light = {};
-        g_built = false;
-        g_frame++;
+        view_state_t& vs = g_views.get(view.name_hash);
+        vs.built = false;
+        vs.frame++;
         const graphics_settings_t& set = settings::get();
         if (!scene || !scene->dir_light.valid || !scene->dir_light.shadows || !set.lighting.dir_light ||
             !set.shadows.dir_light_maps || !t.scene_depth.valid())
@@ -283,7 +292,7 @@ namespace tau::renderer::dir_light_shadows
             return;
         }
         geometry_cull::view_t cv;
-        g_first_pass = graph::pass_count(g);
+        vs.first_pass = graph::pass_count(g);
         if (!geometry_cull::begin_cascades(g, *scene, view.name_hash, cv)) { return; }
 
         // whole min / max tiles per quadrant (settings::sanitize)
@@ -295,8 +304,10 @@ namespace tau::renderer::dir_light_shadows
                                      .width = 2 * res,
                                      .height = 2 * res,
                                      .usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT |
-                                              VK_IMAGE_USAGE_TRANSFER_SRC_BIT});
-        t.dir_light.cascades = graph::persistent_buffer(g, "DirLightCascades", {sizeof(gpu::DirLightCascades)});
+                                              VK_IMAGE_USAGE_TRANSFER_SRC_BIT},
+                                    view.name_hash);
+        t.dir_light.cascades =
+            graph::persistent_buffer(g, "DirLightCascades", {sizeof(gpu::DirLightCascades)}, view.name_hash);
 
         // the visible depth range
         const graph::buffer_h range = graph::create_buffer(g, "DirLightDepthRange", {8});
@@ -308,15 +319,15 @@ namespace tau::renderer::dir_light_shadows
         graph::use(g, pass, range, access_e::STORAGE_READ_WRITE);
 
         fit_pass_t fit;
-        fit.params = fit_params(*scene, view, res);
-        // a new buffer or atlas holds nothing fitted
-        if (reset || g_reset || set.shadows.lod_error_texels != g_last_lod_texels ||
+        fit.params = fit_params(vs, *scene, view, res);
+        // a cut or a load, or a new buffer or atlas that holds nothing fitted
+        if (!t.history.valid || vs.reset || set.shadows.lod_error_texels != vs.last_lod_texels ||
             graph::restarted(g, t.dir_light.atlas) || graph::restarted(g, t.dir_light.cascades))
         {
             fit.params.flags |= TAU_DIR_LIGHT_FIT_RESET;
         }
-        g_reset = false;
-        g_last_lod_texels = set.shadows.lod_error_texels;
+        vs.reset = false;
+        vs.last_lod_texels = set.shadows.lod_error_texels;
         fit.range = range;
         fit.cascades = t.dir_light.cascades;
         fit.atlas = t.dir_light.atlas;
@@ -352,8 +363,8 @@ namespace tau::renderer::dir_light_shadows
 
         // PCSS's early-out; the quadrants that kept their casters keep their cells (a new pyramid, or one left out
         // while the cascades rendered, reduces every quadrant)
-        g_minmax_built = set.shadows.dir_light_filter == dir_light_filter_e::PCSS;
-        if (!g_minmax_built) { g_minmax_current = false; }
+        vs.minmax_built = set.shadows.dir_light_filter == dir_light_filter_e::PCSS;
+        if (!vs.minmax_built) { vs.minmax_current = false; }
         else
         {
             const u32_t cells = 2 * res / TAU_DIR_LIGHT_MINMAX_CELL;
@@ -363,8 +374,9 @@ namespace tau::renderer::dir_light_shadows
                                          .width = cells,
                                          .height = cells,
                                          .mips = TAU_DIR_LIGHT_MINMAX_LEVELS,
-                                         .usage = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT});
-            const bool all = !g_minmax_current || graph::restarted(g, t.dir_light.minmax);
+                                         .usage = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT},
+                                        view.name_hash);
+            const bool all = !vs.minmax_current || graph::restarted(g, t.dir_light.minmax);
             pass = graph::add_pass(
                 g, "DirLightShadowMinMax", &record_minmax,
                 minmax_pass_t{t.dir_light.atlas, t.dir_light.minmax, t.dir_light.cascades, view.name_hash, all});
@@ -372,8 +384,8 @@ namespace tau::renderer::dir_light_shadows
             graph::use(g, pass, t.dir_light.cascades, access_e::STORAGE_READ);
             graph::use(g, pass, t.dir_light.minmax, access_e::STORAGE_READ_WRITE);
         }
-        g_built = true;
-        g_end_pass = graph::pass_count(g);
+        vs.built = true;
+        vs.end_pass = graph::pass_count(g);
 
         if (debug_view == frame::debug_view_e::SHADOW_CASCADES && t.scene_color.valid())
         {
@@ -388,16 +400,19 @@ namespace tau::renderer::dir_light_shadows
 
     void commit(const graph::graph_t& g)
     {
-        if (!g_built) { return; }
-        g_built = false;
-        // the fit (it consumed the casters' change) or a quadrant's draw did not run: every quadrant again
-        if (graph::failed(g, g_first_pass, g_end_pass))
-        {
-            g_reset = true;
-            g_minmax_current = false;
-            return;
-        }
-        if (g_minmax_built) { g_minmax_current = true; }
+        g_views.for_each(
+            [&g](view_state_t& vs)
+            {
+                if (!std::exchange(vs.built, false)) { return; }
+                // the fit (it consumed the casters' change) or a quadrant's draw did not run: every quadrant again
+                if (graph::failed(g, vs.first_pass, vs.end_pass))
+                {
+                    vs.reset = true;
+                    vs.minmax_current = false;
+                    return;
+                }
+                if (vs.minmax_built) { vs.minmax_current = true; }
+            });
     }
 
     void fill_globals(const graph::graph_t& g, const frame::view_targets_t& t, gpu::GlobalData& globals)

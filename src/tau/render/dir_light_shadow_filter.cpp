@@ -24,16 +24,6 @@ namespace tau::renderer::dir_light_shadow_filter
         pipelines::pipeline_h g_spatial;
         pipelines::pipeline_h g_view;
 
-        // per view: the history image written by its last build; another image or a skipped build has no history
-        struct view_state_t
-        {
-            u32_t view_hash = 0;
-            VkImage written = VK_NULL_HANDLE;
-            u64_t build = 0;
-        };
-        std::vector<view_state_t> g_views;
-        u64_t g_build = 0;
-
         enum class kind_e : u8_t
         {
             VIS,
@@ -60,7 +50,6 @@ namespace tau::renderer::dir_light_shadow_filter
             // |projection[1][1]|: the pixel footprint
             f32 proj_y = 1.0f;
             u32_t view_hash = 0;
-            u64_t build = 0;
             kind_e kind = kind_e::VIS;
         };
 
@@ -76,15 +65,6 @@ namespace tau::renderer::dir_light_shadow_filter
 
         u32_t storage_or_none(const graph::graph_t& g, graph::image_h h)
         { return h.valid() ? graph::storage_id(g, h) : 0u; }
-
-        view_state_t& state_of(u32_t view_hash)
-        {
-            for (view_state_t& s : g_views)
-            {
-                if (s.view_hash == view_hash) { return s; }
-            }
-            return g_views.emplace_back(view_state_t{.view_hash = view_hash});
-        }
 
         void record_filter(const graph::record_ctx_t& rc, const void* data)
         {
@@ -109,18 +89,7 @@ namespace tau::renderer::dir_light_shadow_filter
                 .clusters = visbuffer::drawn_lod_clusters(g, f.lod),
             };
             pipelines::pipeline_h pipeline = g_vis;
-            if (f.kind == kind_e::TEMPORAL)
-            {
-                pipeline = g_temporal;
-                // last frame's history only if this view's last build wrote it
-                view_state_t& s = state_of(f.view_hash);
-                if (f.hist_in.valid() && graph::image(g, f.hist_in) == s.written && s.build + 1 == f.build)
-                {
-                    p.flags |= TAU_DIR_LIGHT_VIS_HISTORY;
-                }
-                s.written = graph::image(g, f.hist_out);
-                s.build = f.build;
-            }
+            if (f.kind == kind_e::TEMPORAL) { pipeline = g_temporal; }
             else if (f.kind == kind_e::SPATIAL) { pipeline = g_spatial; }
             if (!pipelines::bind(rc, pipeline, frame::view_globals_offset(f.view_hash))) { return; }
             pipelines::push(rc.cmd, {upload_frame_data(&p, sizeof(p)), 0, 0, 0});
@@ -150,7 +119,6 @@ namespace tau::renderer::dir_light_shadow_filter
                         const frame::render_view_t& view, const shadow_settings_t& s)
         {
             using graph::access_e;
-            g_build++;
             const VkExtent2D extent = graph::extent(g, t.scene_depth);
             const history::pair_t hist = history::persistent_pair(g, t.history, "DirLightVisHistory",
                                                                   {.format = VK_FORMAT_R16G16_SFLOAT,
@@ -171,13 +139,13 @@ namespace tau::renderer::dir_light_shadow_filter
             f.n_max = std::clamp(s.pcss_history / frame::history_dt(), 1.0f, 64.0f);
             f.proj_y = std::fabs(view.projection[1][1]);
             f.view_hash = view.name_hash;
-            f.build = g_build;
             f.lod = visbuffer::drawn_lod(t);
             if (hist.valid)
             {
                 f.prev_depth = t.prev.depth;
                 f.prev_normal = t.prev.normal;
                 f.hist_in = hist.previous;
+                f.flags |= TAU_DIR_LIGHT_VIS_HISTORY;
             }
 
             f.kind = kind_e::VIS;
@@ -236,7 +204,6 @@ namespace tau::renderer::dir_light_shadow_filter
         g_temporal = {};
         g_spatial = {};
         g_view = {};
-        g_views.clear();
     }
 
     void build(graph::graph_t& g, const frame::world_targets_t& w, frame::view_targets_t& t)

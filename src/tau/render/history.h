@@ -4,6 +4,7 @@
 #include "tau/math.h"
 #include "tau/rhi/graph.h"
 
+#include <deque>
 #include <vector>
 
 // what a view's last frame left: whether its persistent targets still describe the same view, and the parity of the
@@ -64,6 +65,71 @@ namespace tau::renderer::history
     // after execute (also when the view graph did not run): a pair whose writer failed has no previous next frame
     void commit(const graph::graph_t& g);
 
-    // views that were never rendered lately are forgotten after this many frames
+    // views that were never rendered lately are forgotten after this many frames; view_map_t entries of views it does
+    // not know are dropped
     void collect(u64_t frame_number);
+    // a view begun and not forgotten
+    bool known(u32_t view_hash);
+
+    namespace detail
+    {
+        using prune_fn_t = void (*)(void* map);
+        void add_view_map(void* map, prune_fn_t prune);
+        void remove_view_map(void* map);
+    } // namespace detail
+
+    // a module's per-view state: an entry per view hash, made on first use, dropped at the frame's end once history
+    // does not know the view (collect). References stay valid until then (other views' entries added meanwhile)
+    template <typename T>
+    struct view_map_t
+    {
+        view_map_t() { detail::add_view_map(this, &prune); }
+        ~view_map_t() { detail::remove_view_map(this); }
+        view_map_t(const view_map_t&) = delete;
+        view_map_t& operator=(const view_map_t&) = delete;
+
+        T& get(u32_t view_hash)
+        {
+            if (T* t = find(view_hash)) { return *t; }
+            keys.push_back(view_hash);
+            return values.emplace_back();
+        }
+
+        T* find(u32_t view_hash)
+        {
+            for (size_t i = 0; i < keys.size(); i++)
+            {
+                if (keys[i] == view_hash) { return &values[i]; }
+            }
+            return nullptr;
+        }
+
+        template <typename F>
+        void for_each(F&& f)
+        {
+            for (T& t : values) { f(t); }
+        }
+
+        void clear()
+        {
+            keys.clear();
+            values.clear();
+        }
+
+      private:
+        static void prune(void* map)
+        {
+            view_map_t& m = *static_cast<view_map_t*>(map);
+            for (size_t i = m.keys.size(); i-- > 0;)
+            {
+                if (known(m.keys[i])) { continue; }
+                m.keys.erase(m.keys.begin() + static_cast<std::ptrdiff_t>(i));
+                m.values.erase(m.values.begin() + static_cast<std::ptrdiff_t>(i));
+            }
+        }
+
+        // scanned by view hash, values at the same index (a deque keeps them in place as views are added)
+        std::vector<u32_t> keys;
+        std::deque<T> values;
+    };
 } // namespace tau::renderer::history

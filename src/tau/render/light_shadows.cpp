@@ -879,7 +879,7 @@ namespace tau::renderer::light_shadows
             std::copy(std::begin(layer.meshlets), std::end(layer.meshlets), f.meshlets);
             f.batches = layer.batches;
             geometry_cull::view_t cv;
-            const bool any = geometry_cull::begin_faces(g, s, view_hash, hash_string(name), f, cv);
+            const bool any = geometry_cull::begin_faces(g, s, view_hash, f, cv);
             if (!any && !clear) { return; }
             if (any) { geometry_cull::cull_faces(g, cv); }
 
@@ -1084,18 +1084,18 @@ namespace tau::renderer::light_shadows
                 };
             };
             // the promoted tiles' regions first, then the static tiles copied over
-            for (const work_t& w : st.work)
+            for (const work_t& wk : st.work)
             {
-                if (w.kind == work_e::PROMOTE) { st.copies.push_back(region(tile_rect(w.tile))); }
+                if (wk.kind == work_e::PROMOTE) { st.copies.push_back(region(tile_rect(wk.tile))); }
             }
             const u32_t promotes = static_cast<u32_t>(st.copies.size());
             bool direct = false;
-            for (const work_t& w : st.work)
+            for (const work_t& wk : st.work)
             {
-                const VkRect2D r = tile_rect(w.tile);
-                if (w.static_casters()) { st.clears.push_back({r, 0, 1}); }
-                if (w.kind == work_e::STATIC || w.kind == work_e::COPY) { st.copies.push_back(region(r)); }
-                direct = direct || w.kind == work_e::DIRECT;
+                const VkRect2D r = tile_rect(wk.tile);
+                if (wk.static_casters()) { st.clears.push_back({r, 0, 1}); }
+                if (wk.kind == work_e::STATIC || wk.kind == work_e::COPY) { st.copies.push_back(region(r)); }
+                direct = direct || wk.kind == work_e::DIRECT;
                 const u32_t bx = static_cast<u32_t>(r.offset.x) / TAU_SHADOW_MINMAX_TILE;
                 const u32_t by = static_cast<u32_t>(r.offset.y) / TAU_SHADOW_MINMAX_TILE;
                 for (u32_t y = 0; y < per_tile; y++)

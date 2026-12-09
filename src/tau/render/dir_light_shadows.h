@@ -6,19 +6,18 @@
 
 namespace tau::renderer { struct render_scene_t; }
 
-// the directional light cascades (dir_light_shadows.slang): the visible depth range, the fit on the GPU, then per
-// cascade the geometry culling in cascade mode and its casters into a quadrant of one depth atlas; cascades whose
-// projection holds and whose casters did not change keep their quadrant
+// the directional light cascades (dir_light_shadows.slang), per view: the visible depth range, the fit on the GPU, then
+// per cascade the geometry culling in cascade mode and its casters into a quadrant of the view's depth atlas; cascades
+// whose projection holds and whose casters did not change keep their quadrant
 namespace tau::renderer::dir_light_shadows
 {
     void init();
     void shutdown();
 
     // after the visibility buffer, before the lighting; fills v.dir_light when the scene's directional light casts
-    // cascades. reset: a cut or a load, every cascade renders
-    void build(graph::graph_t& g, const frame::world_targets_t& w, frame::view_targets_t& v,
-               const render_scene_t* scene, bool reset);
-    // the next build fits and renders every cascade, the stagger counts from 0 (measure::start)
+    // cascades. A view without a valid history (a cut, a load) renders every cascade
+    void build(graph::graph_t& g, frame::view_targets_t& v, const render_scene_t* scene);
+    // every view's next build fits and renders every cascade, the stagger counts from 0 (measure::start)
     void restart();
     // after execute (also when the view graph did not run): cascades that did not render are fitted and drawn again
     void commit(const graph::graph_t& g);

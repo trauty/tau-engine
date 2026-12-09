@@ -1,6 +1,7 @@
 #pragma once
 
 #include "tau/defines.h"
+#include "tau/rhi/gpu_structs.h"
 #include "tau/rhi/graph.h"
 #include "tau/rhi/shader_shared.h"
 
@@ -16,8 +17,8 @@ namespace tau::renderer::geometry_cull
     struct view_t
     {
         u32_t view_hash = 0;
-        // its persistent state
-        u32_t state = 0;
+        // per phase, without the buffer addresses (resolved at record time)
+        gpu::CullParams params[2]{};
         graph::buffer_h counters;
         graph::buffer_h batches;
         graph::buffer_h occluded_instances;
@@ -74,9 +75,8 @@ namespace tau::renderer::geometry_cull
         u32_t meshlets[TAU_CULL_BUCKETS] = {};
         u64_t batches = 0;
     };
-    // one phase, no Hi-Z, no LOD history; state_hash names the layer's parameters; false: nothing to cull
-    bool begin_faces(graph::graph_t& g, const render_scene_t& scene, u32_t view_hash, u32_t state_hash,
-                     const faces_t& f, view_t& out);
+    // one phase, no Hi-Z, no LOD history; false: nothing to cull
+    bool begin_faces(graph::graph_t& g, const render_scene_t& scene, u32_t view_hash, const faces_t& f, view_t& out);
     // the pairs' levels and clusters into the lists
     void cull_faces(graph::graph_t& g, const view_t& v);
 
@@ -111,7 +111,7 @@ namespace tau::renderer::geometry_cull
         u32_t capacity = 0;
         bool frozen = false;
     };
-    // the main view's, from the newest completed frame
+    // MAIN_VIEW's, from the newest completed frame (other views are not read back)
     TAU_ENGINE_API stats_t stats();
     // compute workgroups per dispatch dimension (indirect arguments split above it)
     u32_t max_dispatch();

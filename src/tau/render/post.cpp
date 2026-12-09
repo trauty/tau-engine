@@ -281,7 +281,7 @@ namespace tau::renderer::post
 
         graph::image_h aa = taa::build(g, t.scene_color, view.aa);
         // a restart's exposure snap: every history before it (the anti-aliasing's too) keeps this frame's exposure
-        if (!view.raw) { aa = exposure::rescale(g, aa); }
+        if (!view.raw) { aa = exposure::rescale(g, view_hash, aa); }
         const graph::image_h hdr = run_stage(shader_kind_e::HDR_EFFECT, aa, VK_FORMAT_R16G16B16A16_SFLOAT);
         graph::image_h display = final_pass::build_final(g, hdr, profile, view_hash, view.raw);
         display = smaa::build(g, display, view.aa);

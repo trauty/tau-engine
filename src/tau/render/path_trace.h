@@ -31,9 +31,9 @@ namespace tau::renderer::path_trace
         // in the view's mean after the last frame
         u32_t samples = 0;
         u32_t max_samples = 0;
-        // the accumulation started over since start
+        // the view's accumulation started over since start
         u32_t resets = 0;
     };
-    // the last traced view's
-    TAU_ENGINE_API stats_t stats();
+    // the view's, after its last traced frame
+    TAU_ENGINE_API stats_t stats(u32_t view_hash = frame::MAIN_VIEW);
 } // namespace tau::renderer::path_trace

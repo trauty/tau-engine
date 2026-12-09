@@ -1,6 +1,7 @@
 #include "exposure.h"
 
 #include "tau/hash.h"
+#include "tau/render/history.h"
 #include "tau/render/measure.h"
 #include "tau/rhi/context.h"
 #include "tau/rhi/device.h"
@@ -48,24 +49,11 @@ namespace tau::renderer::exposure
             u32_t epoch = 0;
         };
 
-        // the main view's, from begin() to build() (to rescale() for a restart)
-        struct view_t
-        {
-            bool valid = false;
-            bool restart = false;
-            // a metered restart: rescale() brings the HDR after the anti-aliasing to the snapped exposure
-            bool rescale = false;
-            u32_t view_hash = 0;
-            graph::buffer_h state;
-            gpu::ExposureParams params = {};
-        };
-
-        // the main view's passes this frame, until commit
+        // a view's passes this frame, until commit
         struct commit_t
         {
             bool pending = false;
             bool restart = false;
-            u32_t view_hash = 0;
             u32_t slot = 0;
             graph::pass_h apply;
             graph::pass_h clear;
@@ -75,12 +63,30 @@ namespace tau::renderer::exposure
             graph::pass_h readback;
         };
 
+        // a view's: from begin() to build() (to rescale() for a restart), its passes until commit
+        struct view_t
+        {
+            u32_t view_hash = 0;
+            bool valid = false;
+            bool restart = false;
+            // the frame's main view: read back (stats, values_t.latest)
+            bool main = false;
+            // a metered restart: rescale() brings the HDR after the anti-aliasing to the snapped exposure
+            bool rescale = false;
+            graph::buffer_h state;
+            gpu::ExposureParams params = {};
+            commit_t commit;
+            // a frame left the state between frames: the next begin restarts
+            bool left = false;
+        };
+
+        // the view's globals and its overlays' copy
         struct copy_pass_t
         {
             graph::buffer_h state;
             VkBuffer globals = VK_NULL_HANDLE;
             u32_t count = 0;
-            u32_t offsets[MAX_VIEWS_PER_FRAME] = {};
+            u32_t offsets[2] = {};
         };
 
         struct clear_pass_t
@@ -109,10 +115,7 @@ namespace tau::renderer::exposure
         pipelines::pipeline_h g_adapt;
         pipelines::pipeline_h g_rescale;
         pipelines::pipeline_h g_luminance;
-        view_t g_view;
-        commit_t g_commit;
-        // a frame left the view's state between frames: its next begin restarts
-        u32_t g_restart_view = 0;
+        history::view_map_t<view_t> g_views;
         readback_t g_readback[MAX_FRAMES_IN_FLIGHT];
         stats_t g_stats;
         // values_t.latest; readbacks from before the main view's last restart or change are left out
@@ -154,11 +157,11 @@ namespace tau::renderer::exposure
             return p;
         }
 
-        // next and used into each view's exposure and prev_exposure, before any pass reads them
+        // next and used into the view's exposure and prev_exposure, before any pass reads them
         void record_copy(const graph::record_ctx_t& rc, const void* data)
         {
             const copy_pass_t& c = *static_cast<const copy_pass_t*>(data);
-            VkBufferCopy regions[MAX_VIEWS_PER_FRAME];
+            VkBufferCopy regions[2];
             for (u32_t i = 0; i < c.count; i++)
             {
                 regions[i] = {.srcOffset = offsetof(gpu::ExposureState, next),
@@ -250,8 +253,8 @@ namespace tau::renderer::exposure
             if (r.epoch == g_epoch) { g_latest = s.next; }
         }
 
-        compute_pass_t compute_pass(graph::image_h hdr, graph::image_h out, kind_e kind)
-        { return {g_view.state, hdr, out, g_view.params, g_view.view_hash, kind}; }
+        compute_pass_t compute_pass(const view_t& vs, graph::image_h hdr, graph::image_h out, kind_e kind)
+        { return {vs.state, hdr, out, vs.params, vs.view_hash, kind}; }
 
         // hdr's size, written by a compute pass and sampled after
         graph::image_h create_like(graph::graph_t& g, const char* name, graph::image_h hdr)
@@ -301,116 +304,124 @@ namespace tau::renderer::exposure
         g_adapt = {};
         g_rescale = {};
         g_luminance = {};
-        g_view = {};
-        g_commit = {};
-        g_restart_view = 0;
+        g_views.clear();
         g_stats = {};
         g_latest = 0.0f;
         g_latest_view = 0;
     }
 
-    values_t begin(graph::graph_t& g, u32_t view_hash, const view_profile_t& profile, bool restart, VkBuffer globals,
-                   std::span<const u32_t> offsets)
+    values_t begin(graph::graph_t& g, u32_t view_hash, bool main, const view_profile_t& profile, bool restart,
+                   VkBuffer globals, std::span<const u32_t> offsets)
     {
-        collect(g.frame_slot);
+        if (main) { collect(g.frame_slot); }
+        view_t& vs = g_views.get(view_hash);
         const u32_t key = state_key(view_hash);
         // freed while unused, or left between frames: nothing to continue from
-        restart = restart || !graph::persistent_alive(g, STATE_NAME, key) || g_restart_view == view_hash;
-        g_restart_view = 0;
-        g_commit = {.pending = true, .restart = restart, .view_hash = view_hash, .slot = g.frame_slot};
+        restart = restart || !graph::persistent_alive(g, STATE_NAME, key) || vs.left;
+        vs = {.view_hash = view_hash, .valid = true, .restart = restart, .main = main};
+        vs.commit = {.pending = true, .restart = restart, .slot = g.frame_slot};
+        vs.state = graph::persistent_buffer(g, STATE_NAME, {STATE_BYTES}, key);
+        vs.params = params_of(profile, restart);
 
-        g_view = {.valid = true, .restart = restart, .view_hash = view_hash};
-        g_view.state = graph::persistent_buffer(g, STATE_NAME, {STATE_BYTES}, key);
-        g_view.params = params_of(profile, restart);
-
-        const gpu::ExposureParams& p = g_view.params;
+        const gpu::ExposureParams& p = vs.params;
         const f32 start = (p.flags & TAU_EXPOSURE_AUTO) != 0u ? from_ev100(p.start_ev100, p.compensation) : p.fixed;
-        if (restart || view_hash != g_latest_view)
+        if (main)
         {
-            g_epoch++;
-            g_latest_view = view_hash;
+            if (restart || view_hash != g_latest_view)
+            {
+                g_epoch++;
+                g_latest_view = view_hash;
+            }
+            // another view without a restart keeps the last value until its own arrives
+            if (restart || !(g_latest > 0.0f)) { g_latest = start; }
         }
-        // another view without a restart keeps the last value until its own arrives
-        if (restart || !(g_latest > 0.0f)) { g_latest = start; }
         if (!restart && !offsets.empty())
         {
-            copy_pass_t copy = {.state = g_view.state, .globals = globals};
-            copy.count = static_cast<u32_t>(std::min<std::size_t>(offsets.size(), MAX_VIEWS_PER_FRAME));
+            copy_pass_t copy = {.state = vs.state, .globals = globals};
+            copy.count = static_cast<u32_t>(std::min<std::size_t>(offsets.size(), std::size(copy.offsets)));
             std::copy_n(offsets.begin(), copy.count, copy.offsets);
-            g_commit.apply = graph::add_pass(g, "ExposureApply", &record_copy, copy, graph::PASS_SIDE_EFFECT);
-            graph::use(g, g_commit.apply, g_view.state, graph::access_e::TRANSFER_SRC);
+            vs.commit.apply = graph::add_pass(g, "ExposureApply", &record_copy, copy, graph::PASS_SIDE_EFFECT);
+            graph::use(g, vs.commit.apply, vs.state, graph::access_e::TRANSFER_SRC);
         }
 
-        g_commit.clear = graph::add_pass(g, "ExposureClear", &record_clear, clear_pass_t{g_view.state, restart});
-        graph::use(g, g_commit.clear, g_view.state, graph::access_e::TRANSFER_DST);
-        return {start, start, g_latest};
+        vs.commit.clear = graph::add_pass(g, "ExposureClear", &record_clear, clear_pass_t{vs.state, restart});
+        graph::use(g, vs.commit.clear, vs.state, graph::access_e::TRANSFER_DST);
+        return {start, start, main ? g_latest : start};
     }
 
     void build(graph::graph_t& g, frame::view_targets_t& t, bool measure, bool luminance)
     {
-        if (!g_view.valid) { return; }
-        g_view.valid = false;
+        view_t* found = g_views.find(t.view.name_hash);
+        if (!found || !found->valid) { return; }
+        view_t& vs = *found;
+        vs.valid = false;
         using graph::access_e;
 
-        measure = measure && (g_view.params.flags & TAU_EXPOSURE_AUTO) != 0u && t.scene_color.valid();
+        measure = measure && (vs.params.flags & TAU_EXPOSURE_AUTO) != 0u && t.scene_color.valid();
         if (measure)
         {
-            g_view.params.flags |= TAU_EXPOSURE_MEASURED;
-            g_commit.histogram = graph::add_pass(g, "ExposureHistogram", &record_compute,
-                                                 compute_pass(t.scene_color, {}, kind_e::HISTOGRAM));
-            graph::use(g, g_commit.histogram, t.scene_color, access_e::SAMPLED);
-            graph::use(g, g_commit.histogram, g_view.state, access_e::STORAGE_READ_WRITE);
+            vs.params.flags |= TAU_EXPOSURE_MEASURED;
+            vs.commit.histogram = graph::add_pass(g, "ExposureHistogram", &record_compute,
+                                                  compute_pass(vs, t.scene_color, {}, kind_e::HISTOGRAM));
+            graph::use(g, vs.commit.histogram, t.scene_color, access_e::SAMPLED);
+            graph::use(g, vs.commit.histogram, vs.state, access_e::STORAGE_READ_WRITE);
         }
 
-        g_commit.adapt = graph::add_pass(g, "ExposureAdapt", &record_compute, compute_pass({}, {}, kind_e::ADAPT));
-        graph::use(g, g_commit.adapt, g_view.state, access_e::STORAGE_READ_WRITE);
+        vs.commit.adapt = graph::add_pass(g, "ExposureAdapt", &record_compute, compute_pass(vs, {}, {}, kind_e::ADAPT));
+        graph::use(g, vs.commit.adapt, vs.state, access_e::STORAGE_READ_WRITE);
         graph::pass_h pass;
-        g_view.rescale = measure && g_view.restart;
+        vs.rescale = measure && vs.restart;
 
         if (luminance && t.scene_color.valid())
         {
             const graph::image_h out = create_like(g, "ExposureLuminance", t.scene_color);
             pass = graph::add_pass(g, "ExposureLuminanceView", &record_compute,
-                                   compute_pass(t.scene_color, out, kind_e::LUMINANCE));
+                                   compute_pass(vs, t.scene_color, out, kind_e::LUMINANCE));
             graph::use(g, pass, t.scene_color, access_e::SAMPLED);
             graph::use(g, pass, out, access_e::STORAGE_WRITE);
             t.scene_color = out;
         }
 
+        if (!vs.main) { return; }
         readback_t& r = g_readback[g.frame_slot];
         r.pending = true;
-        r.params = g_view.params;
+        r.params = vs.params;
         r.epoch = g_epoch;
-        g_commit.readback = graph::add_pass(g, "ExposureReadback", &record_readback,
-                                            readback_pass_t{g_view.state, g.frame_slot}, graph::PASS_SIDE_EFFECT);
-        graph::use(g, g_commit.readback, g_view.state, access_e::TRANSFER_SRC);
+        vs.commit.readback = graph::add_pass(g, "ExposureReadback", &record_readback,
+                                             readback_pass_t{vs.state, g.frame_slot}, graph::PASS_SIDE_EFFECT);
+        graph::use(g, vs.commit.readback, vs.state, access_e::TRANSFER_SRC);
     }
 
-    graph::image_h rescale(graph::graph_t& g, graph::image_h hdr)
+    graph::image_h rescale(graph::graph_t& g, u32_t view_hash, graph::image_h hdr)
     {
-        if (!std::exchange(g_view.rescale, false) || !hdr.valid()) { return hdr; }
+        view_t* vs = g_views.find(view_hash);
+        if (!vs || !std::exchange(vs->rescale, false) || !hdr.valid()) { return hdr; }
         const graph::image_h out = create_like(g, "ExposureRestart", hdr);
-        g_commit.rescale =
-            graph::add_pass(g, "ExposureRescale", &record_compute, compute_pass(hdr, out, kind_e::RESCALE));
-        graph::use(g, g_commit.rescale, hdr, graph::access_e::SAMPLED);
-        graph::use(g, g_commit.rescale, out, graph::access_e::STORAGE_WRITE);
-        graph::use(g, g_commit.rescale, g_view.state, graph::access_e::STORAGE_READ);
+        vs->commit.rescale =
+            graph::add_pass(g, "ExposureRescale", &record_compute, compute_pass(*vs, hdr, out, kind_e::RESCALE));
+        graph::use(g, vs->commit.rescale, hdr, graph::access_e::SAMPLED);
+        graph::use(g, vs->commit.rescale, out, graph::access_e::STORAGE_WRITE);
+        graph::use(g, vs->commit.rescale, vs->state, graph::access_e::STORAGE_READ);
         return out;
     }
 
     void commit(const graph::graph_t& g)
     {
-        if (!g_commit.pending) { return; }
-        const commit_t c = std::exchange(g_commit, {});
-        if (graph::failed(g, c.readback)) { g_readback[c.slot].pending = false; }
-        // nothing ran: as if the frame had not been, a restart still to come; some ran and one failed: the state is
-        // left between frames
-        if (!g.executed ? c.restart
-                        : graph::failed(g, c.apply) || graph::failed(g, c.clear) || graph::failed(g, c.histogram) ||
-                              graph::failed(g, c.adapt) || graph::failed(g, c.rescale))
-        {
-            g_restart_view = c.view_hash;
-        }
+        g_views.for_each(
+            [&g](view_t& vs)
+            {
+                if (!vs.commit.pending) { return; }
+                const commit_t c = std::exchange(vs.commit, {});
+                vs.valid = false;
+                vs.rescale = false;
+                if (c.readback.valid() && graph::failed(g, c.readback)) { g_readback[c.slot].pending = false; }
+                // nothing ran: as if the frame had not been, a restart still to come; some ran and one failed: the
+                // state is left between frames
+                vs.left = !g.executed ? c.restart
+                                      : graph::failed(g, c.apply) || graph::failed(g, c.clear) ||
+                                            graph::failed(g, c.histogram) || graph::failed(g, c.adapt) ||
+                                            graph::failed(g, c.rescale);
+            });
     }
 
     const stats_t& stats() { return g_stats; }

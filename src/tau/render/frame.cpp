@@ -124,15 +124,16 @@ namespace tau::renderer::frame
         bool g_output_taken_reported = false;
         bool g_slots_reported = false;
         flat_map_t<debug_view_e> view_debug_views;
-        // per view name: what its globals had last frame
+        // what a view's last frame left: its globals' camera, whether its SceneColor held the lit image (a debug view
+        // draws over it)
         struct prev_view_t
         {
+            bool valid = false;
             mat4 view_proj;
             vec2 jitter;
+            bool scene_lit = false;
         };
-        flat_map_t<prev_view_t> g_prev_views;
-        // per view name: last frame's SceneColor held the lit image (a debug view draws over it)
-        flat_map_t<bool> g_scene_lit;
+        history::view_map_t<prev_view_t> g_prev_views;
         flat_map_t<bool> view_post_processing;
 
         VkExtent2D g_logical_extent = {0, 0};
@@ -311,10 +312,12 @@ namespace tau::renderer::frame
             globals.view_proj = final_view_proj;
             globals.jitter = view.jitter;
             // last frame's, kept per view
-            const prev_view_t* prev = g_prev_views.find(view.name_hash);
-            globals.prev_view_proj = prev ? prev->view_proj : final_view_proj;
-            globals.prev_jitter = prev ? prev->jitter : view.jitter;
-            g_prev_views[view.name_hash] = {final_view_proj, view.jitter};
+            prev_view_t& prev = g_prev_views.get(view.name_hash);
+            globals.prev_view_proj = prev.valid ? prev.view_proj : final_view_proj;
+            globals.prev_jitter = prev.valid ? prev.jitter : view.jitter;
+            prev.valid = true;
+            prev.view_proj = final_view_proj;
+            prev.jitter = view.jitter;
 
             // the rotation alone: the camera at the origin
             mat4 view_rot = view.view;
@@ -587,8 +590,8 @@ namespace tau::renderer::frame
                  .usage = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT |
                           VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT});
             v.scene_color = color.current;
-            const bool* lit = g_scene_lit.find(v.view.name_hash);
-            v.prev.color = color.valid && lit && *lit ? color.previous : graph::image_h{};
+            const prev_view_t* prev = g_prev_views.find(v.view.name_hash);
+            v.prev.color = color.valid && prev && prev->scene_lit ? color.previous : graph::image_h{};
             // reverse depth: far is 0; transfer both ways for G-buffer dumps and loads
             const history::pair_t depth = history::persistent_pair(
                 g, v.history, "SceneDepth",
@@ -762,6 +765,7 @@ namespace tau::renderer::frame
         {
             view_targets_t t;
             const view_profile_t* profile = nullptr;
+            exposure::values_t exposure;
             bool post_enabled = true;
             // set by its passes as they are added
             bool drawn = false;
@@ -789,7 +793,7 @@ namespace tau::renderer::frame
             if (debug_view_info(v.debug_view).kind == debug_view_kind_e::UNLIT) { clear_color(g, v); }
             f.drawn = visbuffer::build(g, w, v, rs);
             if (!f.drawn) { clear_depth(g, v); }
-            if (f.drawn) { dir_light_shadows::build(g, w, v, rs, !v.history.valid); }
+            if (f.drawn) { dir_light_shadows::build(g, v, rs); }
         }
 
         // the view's lighting (or its debug view), the post chain into its output, its producers
@@ -839,7 +843,7 @@ namespace tau::renderer::frame
             ray_view::build(g, w, v, rs);
             const bool raw = debug_view_raw(debug_view);
             // the lit HDR as post reads it; LIT views keep the lit image's exposure
-            if (v.main) { exposure::build(g, v, lit && kind == debug_view_kind_e::SHADED, luminance_view); }
+            exposure::build(g, v, lit && kind == debug_view_kind_e::SHADED, luminance_view);
             post::build(g, v,
                         {
                             .scene = rs,
@@ -885,9 +889,8 @@ namespace tau::renderer::frame
             world_targets_t w;
             w.main_view = main ? main->name_hash : MAIN_VIEW;
             w.tables = {rs ? scene::instances(*rs) : graph::buffer_h{}, geometry::parts(g), materials::rows(g)};
-            if (main) { sky::build(g, w, rs); }
 
-            // each view's history and post profile, before any pass reads them
+            // each view's history, post profile and exposure, before any pass reads them
             const u32_t view_count = static_cast<u32_t>(frame_views.size());
             g_view_frames.resize(view_count);
             for (u32_t i = 0; i < view_count; i++)
@@ -909,17 +912,14 @@ namespace tau::renderer::frame
                 f.post_enabled = post_flag == nullptr || *post_flag;
                 f.profile =
                     &profile_blend::resolve(view.name_hash, post::base_profile(rs, f.post_enabled), rs, view.position);
+                // its globals and its overlays' copy: the view graph's first passes write them
+                u32_t offsets[2] = {view_globals_offset_at(i), 0};
+                const u32_t* overlay = g_overlay_offsets[ctx.cur_frame].find(view.name_hash);
+                if (overlay) { offsets[1] = *overlay; }
+                f.exposure = exposure::begin(g, view.name_hash, f.t.main, *f.profile, f.t.history.restart,
+                                             g_globals_buffer, {offsets, overlay ? 2u : 1u});
             }
-
-            // the main view's exposure in every view's globals
-            exposure::values_t ex;
-            if (main)
-            {
-                u32_t globals_offsets[MAX_VIEWS_PER_FRAME];
-                for (u32_t i = 0; i < view_count; i++) { globals_offsets[i] = view_globals_offset_at(i); }
-                ex = exposure::begin(g, main->name_hash, *g_view_frames[0].profile, g_view_frames[0].t.history.restart,
-                                     g_globals_buffer, {globals_offsets, view_count});
-            }
+            if (main) { sky::build(g, w, rs); }
 
             // the addresses as built (a table may have grown), before the GPU reads any view's globals
             for (u32_t i = 0; i < std::max(view_count, 1u); i++)
@@ -930,7 +930,7 @@ namespace tau::renderer::frame
                 globals->mesh_parts = geometry::parts_address();
                 globals->material_rows = materials::rows_address();
                 globals->material_heap = material_heap::address();
-                fill_view_lighting(*globals, rs, ex);
+                fill_view_lighting(*globals, rs, i < view_count ? g_view_frames[i].exposure : exposure::values_t{});
             }
 
             for (view_frame_t& f : g_view_frames) { declare_scene(g, f.t); }
@@ -960,9 +960,9 @@ namespace tau::renderer::frame
                 light_shadows::build(g, w, rs);
                 // the medium, and the froxels' source the GI's world passes read (last frame's)
                 volumetrics::begin(g, w, m.t, rs);
-                gi::build(g, w, m.t, rs, ex.latest);
+                gi::build(g, w, m.t, rs, m.exposure.latest);
                 // their hits read the GI's world data
-                reflection_probes::build(g, w, m.t, rs, ex.latest);
+                reflection_probes::build(g, w, m.t, rs, m.exposure.latest);
                 // the froxels read the GI's world data; the screen GI's rays read them
                 volumetrics::build(g, w, m.t);
                 // no world data: no screen GI kept either
@@ -1014,7 +1014,7 @@ namespace tau::renderer::frame
             for (u32_t i = 0; i < view_count; i++)
             {
                 const view_frame_t& f = g_view_frames[i];
-                g_scene_lit[f.t.view.name_hash] = f.lit || f.sky_only;
+                g_prev_views.get(f.t.view.name_hash).scene_lit = f.lit || f.sky_only;
                 // the cascades' addresses and slots exist once compiled
                 gpu::GlobalData& globals = *view_globals(i);
                 dir_light_shadows::fill_globals(g, f.t, globals);

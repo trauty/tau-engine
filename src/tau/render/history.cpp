@@ -43,6 +43,19 @@ namespace tau::renderer::history
 
         std::vector<pair_state_t> g_pairs;
 
+        struct view_map_ref_t
+        {
+            void* map = nullptr;
+            detail::prune_fn_t prune = nullptr;
+        };
+
+        // made by the first view map's construction: outlives every map
+        std::vector<view_map_ref_t>& view_maps()
+        {
+            static std::vector<view_map_ref_t> maps;
+            return maps;
+        }
+
         u32_t mix(u32_t a, u32_t b) { return a ^ (b + 0x9E3779B9u + (a << 6) + (a >> 2)); }
 
         // one key per (view, target, parity): the base name names the target, bit 0 is the parity, bit 1 keeps the
@@ -158,5 +171,18 @@ namespace tau::renderer::history
     void collect(u64_t frame_number)
     {
         std::erase_if(g_states, [&](const state_t& s) { return s.last_frame + FORGET_FRAMES < frame_number; });
+        for (const view_map_ref_t& m : view_maps()) { m.prune(m.map); }
     }
+
+    bool known(u32_t view_hash) { return find(view_hash) != nullptr; }
+
+    namespace detail
+    {
+        void add_view_map(void* map, prune_fn_t prune) { view_maps().push_back({map, prune}); }
+
+        void remove_view_map(void* map)
+        {
+            std::erase_if(view_maps(), [map](const view_map_ref_t& m) { return m.map == map; });
+        }
+    } // namespace detail
 } // namespace tau::renderer::history

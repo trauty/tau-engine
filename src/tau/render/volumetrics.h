@@ -42,7 +42,8 @@ namespace tau::renderer::volumetrics
     bool lights_in_medium();
     // this frame, after begin: the medium holds dense volumes (the lighting's dense kernels)
     bool dense_media();
-    // after compile: GlobalData.fog of the view
+    // after compile: GlobalData.fog of the view (the grid's view: the froxels, its per-pixel lights and march; the
+    // others: the medium only, no fog over their image)
     void fill_globals(const graph::graph_t& g, const frame::view_targets_t& v, gpu::GlobalData& globals);
     // a pass reading the grid after build (froxel_fog, froxel_gi_sh, froxel_ray), and the per-pixel lights and the
     // march once they ran

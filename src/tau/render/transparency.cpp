@@ -5,6 +5,7 @@
 #include "tau/render/dir_light_shadows.h"
 #include "tau/render/geometry.h"
 #include "tau/render/gi.h"
+#include "tau/render/history.h"
 #include "tau/render/light_grid.h"
 #include "tau/render/light_shadows.h"
 #include "tau/render/materials.h"
@@ -38,7 +39,7 @@ namespace tau::renderer::transparency
         pipelines::class_pipelines_h g_class[KERNEL_COUNT];
         pipelines::class_pipelines_h g_shaded[KERNEL_COUNT];
         u32_t g_max_groups = 65535;
-        stats_t g_stats;
+        history::view_map_t<stats_t> g_stats;
 
         // a visible level-0 meshlet of a transparent instance
         struct item_t
@@ -61,17 +62,19 @@ namespace tau::renderer::transparency
             u32_t first = 0;
             u32_t count = 0;
         };
-        // this frame's, recorded in the same frame: the entries far to near (a meshlet | TAU_TRANSPARENT_BACK for its
-        // back faces), their runs
+        // a view's build: the entries far to near (a meshlet | TAU_TRANSPARENT_BACK for its back faces), their runs
+        // (the pass carries them)
         std::vector<item_t> g_items;
         std::vector<instance_t> g_instances;
         std::vector<u32_t> g_entries;
         std::vector<run_t> g_runs;
         std::vector<vec4> g_spheres;
 
+        // its runs after it (graph::pass_list)
         struct pass_t
         {
             frame::world_targets_t::lights_t lights;
+            VkDeviceAddress entries = 0;
             u32_t view_hash = 0;
             bool fog = false;
         };
@@ -91,10 +94,9 @@ namespace tau::renderer::transparency
                 .fog = p.fog ? 1u : 0u,
             };
             const VkDeviceAddress address = upload_frame_data(&params, sizeof(params));
-            const VkDeviceAddress entries = upload_frame_data(g_entries.data(), g_entries.size() * sizeof(u32_t));
             const u32_t globals = frame::view_globals_offset(p.view_hash);
             pipelines::pipeline_h bound;
-            for (const run_t& r : g_runs)
+            for (const run_t& r : graph::pass_list<pass_t, run_t>(data))
             {
                 if (!(r.pipeline == bound))
                 {
@@ -106,7 +108,7 @@ namespace tau::renderer::transparency
                 for (u32_t at = 0; at < r.count; at += g_max_groups)
                 {
                     pipelines::push(rc.cmd,
-                                    {address, entries + VkDeviceAddress(r.first + at) * sizeof(u32_t), r.slot, 0});
+                                    {address, p.entries + VkDeviceAddress(r.first + at) * sizeof(u32_t), r.slot, 0});
                     vkCmdDrawMeshTasksEXT(rc.cmd, std::min(r.count - at, g_max_groups), 1, 1);
                 }
             }
@@ -260,7 +262,7 @@ namespace tau::renderer::transparency
         g_entries = {};
         g_runs = {};
         g_spheres = {};
-        g_stats = {};
+        g_stats.clear();
     }
 
     void build(graph::graph_t& g, const frame::world_targets_t& w, frame::view_targets_t& t, render_scene_t* scene,
@@ -268,13 +270,14 @@ namespace tau::renderer::transparency
     {
         const frame::render_view_t& view = t.view;
         using graph::access_e;
-        g_stats = {};
+        stats_t& view_stats = g_stats.get(view.name_hash);
+        view_stats = {};
         g_items.clear();
         g_instances.clear();
         g_entries.clear();
         g_runs.clear();
         if (!scene || scene->transparent.empty() || !t.scene_color.valid() || !t.scene_depth.valid()) { return; }
-        g_stats.listed = static_cast<u32_t>(scene->transparent.size());
+        view_stats.listed = static_cast<u32_t>(scene->transparent.size());
         if (!settings::get().lighting.transparency) { return; }
         ZoneScoped;
         const bool full = (w.lights.count > 0 && volumetrics::lights_in_medium()) || volumetrics::dense_media() ||
@@ -298,11 +301,16 @@ namespace tau::renderer::transparency
             graph::use(g, pass, t.scene_color, access_e::TRANSFER_SRC);
             graph::use(g, pass, out, access_e::TRANSFER_DST, graph::load_e::DONT_CARE);
             t.scene_color = out;
-            g_stats.copied = true;
+            view_stats.copied = true;
         }
 
-        const pass_t data = {.lights = w.lights, .view_hash = t.view.name_hash, .fog = fogged};
-        const graph::pass_h pass = graph::add_pass(g, "Transparency", &record, data);
+        const pass_t data = {
+            .lights = w.lights,
+            .entries = upload_frame_data(g_entries.data(), g_entries.size() * sizeof(u32_t)),
+            .view_hash = t.view.name_hash,
+            .fog = fogged,
+        };
+        const graph::pass_h pass = graph::add_pass(g, "Transparency", &record, data, std::span<const run_t>(g_runs));
         graph::use(g, pass, t.scene_color, access_e::COLOR_READ_WRITE);
         graph::use(g, pass, t.scene_depth, access_e::DEPTH_READ);
         frame::use_tables(g, pass, w);
@@ -314,10 +322,14 @@ namespace tau::renderer::transparency
         reflection_probes::use(g, pass, w);
         volumetrics::use(g, pass, t);
 
-        g_stats.drawn = static_cast<u32_t>(g_instances.size());
-        g_stats.meshlets = static_cast<u32_t>(g_items.size());
-        for (const run_t& r : g_runs) { g_stats.draws += (r.count + g_max_groups - 1) / g_max_groups; }
+        view_stats.drawn = static_cast<u32_t>(g_instances.size());
+        view_stats.meshlets = static_cast<u32_t>(g_items.size());
+        for (const run_t& r : g_runs) { view_stats.draws += (r.count + g_max_groups - 1) / g_max_groups; }
     }
 
-    stats_t stats() { return g_stats; }
+    stats_t stats(u32_t view_hash)
+    {
+        const stats_t* s = g_stats.find(view_hash);
+        return s ? *s : stats_t{};
+    }
 } // namespace tau::renderer::transparency

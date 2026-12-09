@@ -2,6 +2,7 @@
 
 #include "tau/hash.h"
 #include "tau/profiling.h"
+#include "tau/render/history.h"
 #include "tau/render/light_grid.h"
 #include "tau/render/scene.h"
 #include "tau/render/settings.h"
@@ -61,15 +62,16 @@ namespace tau::renderer::path_trace
             bool operator==(const key_t&) const = default;
         };
 
+        // a view's sum
         struct state_t
         {
             key_t key;
             u32_t samples = 0;
             // this frame's trace, until commit
             graph::pass_h pass;
+            stats_t stats;
         };
-        state_t g_state;
-        stats_t g_stats;
+        history::view_map_t<state_t> g_views;
 
         struct pass_t
         {
@@ -204,10 +206,13 @@ namespace tau::renderer::path_trace
         g_pipeline = {};
         g_media = {};
         g_glass_shadows = {};
-        g_state = {};
+        g_views.clear();
     }
 
-    void restart() { g_state.samples = 0; }
+    void restart()
+    {
+        g_views.for_each([](state_t& st) { st.samples = 0; });
+    }
 
     bool build(graph::graph_t& g, const frame::world_targets_t& w, const frame::view_targets_t& t,
                const render_scene_t* scene)
@@ -219,18 +224,19 @@ namespace tau::renderer::path_trace
 
         const VkExtent2D extent = graph::extent(g, t.scene_color);
         const key_t key = make_key(*scene, view_hash, extent);
-        const bool reset = restart || !(key == g_state.key) || !graph::persistent_alive(g, ACCUM_NAME, view_hash) ||
-                           g_state.samples == 0;
+        state_t& st = g_views.get(view_hash);
+        const bool reset =
+            restart || !(key == st.key) || !graph::persistent_alive(g, ACCUM_NAME, view_hash) || st.samples == 0;
         if (reset)
         {
-            g_state.key = key;
-            g_state.samples = 0;
-            g_stats.resets++;
+            st.key = key;
+            st.samples = 0;
+            st.stats.resets++;
         }
 
         const path_trace_settings_t& set = settings::get().pt;
         const u32_t max_samples = set.max_samples;
-        const bool trace = g_state.samples < max_samples;
+        const bool trace = st.samples < max_samples;
         pass_t data = {
             .lights = w.lights,
             .decals = t.decals,
@@ -244,7 +250,7 @@ namespace tau::renderer::path_trace
             .view_hash = view_hash,
             .reset = reset ? 1u : 0u,
             .trace = trace ? 1u : 0u,
-            .sample = g_state.samples,
+            .sample = st.samples,
             .seed = set.seed,
             .bounces = set.bounces,
             .mode = static_cast<u32_t>(set.mode),
@@ -252,10 +258,10 @@ namespace tau::renderer::path_trace
             .flags = key.flags,
             .pipeline = kernel(*scene, key.medium, key.flags),
         };
-        if (trace) { g_state.samples++; }
+        if (trace) { st.samples++; }
 
         const graph::pass_h pass = graph::add_pass(g, "PathTrace", &record, data);
-        g_state.pass = trace ? pass : graph::pass_h{};
+        st.pass = trace ? pass : graph::pass_h{};
         graph::use(g, pass, data.accum, graph::access_e::STORAGE_READ_WRITE);
         graph::use(g, pass, t.scene_color, graph::access_e::STORAGE_WRITE);
         frame::use_tables(g, pass, w);
@@ -264,18 +270,26 @@ namespace tau::renderer::path_trace
         volumetrics::use_media(g, pass);
         if (t.decals.count > 0) { decals::use(g, pass, t.decals); }
 
-        g_stats.valid = true;
-        g_stats.samples = g_state.samples;
-        g_stats.max_samples = max_samples;
+        st.stats.valid = true;
+        st.stats.samples = st.samples;
+        st.stats.max_samples = max_samples;
         return true;
     }
 
     void commit(const graph::graph_t& g)
     {
-        // the same sample again: the sum as if the frame had not been
-        if (g_state.pass.valid() && graph::failed(g, g_state.pass) && g_state.samples > 0) { g_state.samples--; }
-        g_state.pass = {};
+        g_views.for_each(
+            [&g](state_t& st)
+            {
+                // the same sample again: the sum as if the frame had not been
+                if (st.pass.valid() && graph::failed(g, st.pass) && st.samples > 0) { st.samples--; }
+                st.pass = {};
+            });
     }
 
-    stats_t stats() { return g_stats; }
+    stats_t stats(u32_t view_hash)
+    {
+        const state_t* st = g_views.find(view_hash);
+        return st ? st->stats : stats_t{};
+    }
 } // namespace tau::renderer::path_trace

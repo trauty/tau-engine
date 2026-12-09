@@ -119,8 +119,11 @@ namespace tau::renderer::volumetrics
             graph::image_h hist_in;
             // the froxels' GI source as written this frame (build)
             graph::image_h source;
-            // the uploaded FogData, 0 until fill_globals
+            // data's lists uploaded (fill_globals' first view)
+            bool lists = false;
+            // the uploaded FogData of the grid's view and of the others (the medium only), 0 until fill_globals
             VkDeviceAddress address = 0;
+            VkDeviceAddress medium_address = 0;
         };
         frame_t g_frame;
 
@@ -371,6 +374,9 @@ namespace tau::renderer::volumetrics
             f32 blend = 1.0f;
             u32_t size[2] = {};
             u32_t view_hash = 0;
+            // the per-pixel lights' slots
+            VkDeviceAddress list = 0;
+            u32_t count = 0;
             // the scene holds dense volumes (fog_lights.slang's dense kernel)
             bool dense = false;
         };
@@ -383,9 +389,8 @@ namespace tau::renderer::volumetrics
             gpu::FogLightsParams p = {};
             p.lights = refs.lights;
             p.shapes = refs.shapes;
-            p.list =
-                upload_frame_buffer(g_frame.pixel_lights.data(), g_frame.pixel_lights.size() * sizeof(u32_t)).address;
-            p.count = static_cast<u32_t>(g_frame.pixel_lights.size());
+            p.list = d.list;
+            p.count = d.count;
             p.depth = graph::sampled_id(g, d.depth);
             p.hist_in = d.hist_in.valid() ? graph::sampled_id(g, d.hist_in) : 0u;
             p.hist_depth_in = d.hist_in.valid() ? graph::sampled_id(g, d.hist_depth_in) : 0u;
@@ -423,6 +428,7 @@ namespace tau::renderer::volumetrics
             pipelines::push(rc.cmd, {upload_frame_data(&p, sizeof(p)), 0, 0, 0});
             vkCmdDispatch(rc.cmd, (d.extent.width + 7) / 8, (d.extent.height + 7) / 8, 1);
         }
+        // its jobs after it (graph::pass_list)
         struct dense_pass_t
         {
             dense_job_e kind = dense_job_e::BAKE;
@@ -436,9 +442,8 @@ namespace tau::renderer::volumetrics
             const pipelines::pipeline_h pipeline =
                 d.kind == dense_job_e::BAKE ? g_bake : (d.kind == dense_job_e::BRICKS ? g_bricks : g_grid);
             if (!pipelines::bind(rc, pipeline, frame::view_globals_offset(d.view_hash))) { return; }
-            for (const dense_job_t& job : g_frame.dense_jobs)
+            for (const dense_job_t& job : graph::pass_list<dense_pass_t, dense_job_t>(data))
             {
-                if (job.kind != d.kind) { continue; }
                 gpu::FogDenseBakeParams p = job.params;
                 p.out = graph::storage_id(g, job.out);
                 p.density = job.in.valid() ? graph::sampled_id(g, job.in) : 0u;
@@ -733,14 +738,20 @@ namespace tau::renderer::volumetrics
             };
             static constexpr const char* NAMES[3] = {"FogDenseBake", "FogDenseBricks", "FogDenseGrids"};
             std::vector<u32_t> read;
+            std::vector<dense_job_t> jobs;
             for (u32_t k = 0; k < 3; k++)
             {
-                graph::pass_h pass = {};
-                read.clear();
+                jobs.clear();
                 for (const dense_job_t& job : g_frame.dense_jobs)
                 {
-                    if (job.kind != pass_data[k].kind) { continue; }
-                    if (pass.index == graph::NONE) { pass = graph::add_pass(g, NAMES[k], &record_dense, pass_data[k]); }
+                    if (job.kind == pass_data[k].kind) { jobs.push_back(job); }
+                }
+                if (jobs.empty()) { continue; }
+                const graph::pass_h pass =
+                    graph::add_pass(g, NAMES[k], &record_dense, pass_data[k], std::span<const dense_job_t>(jobs));
+                read.clear();
+                for (const dense_job_t& job : jobs)
+                {
                     graph::use(g, pass, job.out, access_e::STORAGE_WRITE);
                     // a volume's grids read its density once
                     if (job.in.valid() && std::find(read.begin(), read.end(), job.in.index) == read.end())
@@ -1000,17 +1011,19 @@ namespace tau::renderer::volumetrics
     void fill_globals(const graph::graph_t& g, const frame::view_targets_t& t, gpu::GlobalData& globals)
     {
         if (!g_frame.medium) { return; }
-        if (g_frame.address == 0)
+        gpu::FogData& base = g_frame.data;
+        if (!g_frame.lists)
         {
-            gpu::FogData d = g_frame.data;
+            g_frame.lists = true;
             if (!g_frame.volumes.empty())
             {
-                d.volumes = upload_frame_buffer(g_frame.volumes.data(), g_frame.volumes.size() * sizeof(gpu::FogVolume))
-                                .address;
+                base.volumes =
+                    upload_frame_buffer(g_frame.volumes.data(), g_frame.volumes.size() * sizeof(gpu::FogVolume))
+                        .address;
             }
             if (!g_frame.light_media.empty())
             {
-                d.light_media =
+                base.light_media =
                     upload_frame_buffer(g_frame.light_media.data(), g_frame.light_media.size() * sizeof(u32_t)).address;
             }
             if (!g_frame.dense.empty())
@@ -1028,29 +1041,46 @@ namespace tau::renderer::volumetrics
                         v.light_t[k] = im.light_t[k].valid() ? graph::sampled_id(g, im.light_t[k]) : 0u;
                     }
                 }
-                d.dense = upload_frame_buffer(g_frame.dense.data(), g_frame.dense.size() * sizeof(gpu::FogDenseVolume))
-                              .address;
+                base.dense =
+                    upload_frame_buffer(g_frame.dense.data(), g_frame.dense.size() * sizeof(gpu::FogDenseVolume))
+                        .address;
                 if (!g_frame.light_dense.empty())
                 {
-                    d.light_dense =
+                    base.light_dense =
                         upload_frame_buffer(g_frame.light_dense.data(), g_frame.light_dense.size() * sizeof(u32_t))
                             .address;
                 }
-                // the march takes them, else the grid
-                if (graph::realized(g, t.fog.dense_scatter))
-                {
-                    d.flags |= TAU_FOG_DENSE_MARCH;
-                    d.dense_scatter = graph::sampled_id(g, t.fog.dense_scatter);
-                    d.dense_depth = graph::sampled_id(g, t.fog.dense_depth);
-                    d.dense_scale = g_state.dense_scale;
-                }
-                else
-                {
-                    d.flags |= TAU_FOG_DENSE_GRID;
-                }
             }
-            if (t.fog.grid && t.fog.integrated.valid())
+        }
+
+        // the grid's view: its froxels, per-pixel lights and march; the others: the medium only
+        const bool grid = t.fog.grid && t.fog.integrated.valid();
+        VkDeviceAddress& address = grid ? g_frame.address : g_frame.medium_address;
+        if (address == 0)
+        {
+            gpu::FogData d = base;
+            if (!grid)
             {
+                d.flags &= ~(TAU_FOG_GRID | TAU_FOG_SOURCE_PREV);
+                if (!g_frame.dense.empty()) { d.flags |= TAU_FOG_DENSE_GRID; }
+            }
+            else
+            {
+                // the march takes the dense volumes, else the grid
+                if (!g_frame.dense.empty())
+                {
+                    if (graph::realized(g, t.fog.dense_scatter))
+                    {
+                        d.flags |= TAU_FOG_DENSE_MARCH;
+                        d.dense_scatter = graph::sampled_id(g, t.fog.dense_scatter);
+                        d.dense_depth = graph::sampled_id(g, t.fog.dense_depth);
+                        d.dense_scale = g_state.dense_scale;
+                    }
+                    else
+                    {
+                        d.flags |= TAU_FOG_DENSE_GRID;
+                    }
+                }
                 // a view that reads no grid culls its passes, the source can stay for the GI's rays: 0, none
                 const auto id = [&g](graph::image_h h) { return graph::realized(g, h) ? graph::sampled_id(g, h) : 0u; };
                 d.integrated = id(t.fog.integrated);
@@ -1064,13 +1094,9 @@ namespace tau::renderer::volumetrics
                     d.lights_scale = g_state.pixel_scale;
                 }
             }
-            else
-            {
-                d.flags &= ~(TAU_FOG_GRID | TAU_FOG_SOURCE_PREV);
-            }
-            g_frame.address = upload_frame_buffer(&d, sizeof(d)).address;
+            address = upload_frame_buffer(&d, sizeof(d)).address;
         }
-        globals.fog = g_frame.address;
+        globals.fog = address;
     }
 
     void use_media(graph::graph_t& g, graph::pass_h pass)
@@ -1259,6 +1285,9 @@ namespace tau::renderer::volumetrics
             d.lights = w.lights;
             d.depth = t.scene_depth;
             d.view_hash = view_hash;
+            d.list =
+                upload_frame_buffer(g_frame.pixel_lights.data(), g_frame.pixel_lights.size() * sizeof(u32_t)).address;
+            d.count = static_cast<u32_t>(g_frame.pixel_lights.size());
             d.dense = !g_frame.dense.empty();
             const graph::pass_h pass = graph::add_pass(g, "FogLights", &record_lights, d);
             graph::use(g, pass, t.scene_depth, access_e::SAMPLED);

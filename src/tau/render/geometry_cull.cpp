@@ -4,6 +4,7 @@
 #include "tau/log.h"
 #include "tau/render/frame.h"
 #include "tau/render/geometry.h"
+#include "tau/render/history.h"
 #include "tau/render/hiz.h"
 #include "tau/render/materials.h"
 #include "tau/render/scene.h"
@@ -18,7 +19,6 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
-#include <deque>
 #include <string>
 
 namespace tau::renderer::geometry_cull
@@ -46,8 +46,6 @@ namespace tau::renderer::geometry_cull
             // frozen culling: the camera of the first frozen frame, whose Hi-Z is built once more and then kept
             bool frozen = false;
             gpu::CullParams frozen_camera{};
-            // this frame's parameters without the buffer addresses (known at record time)
-            gpu::CullParams params[2]{};
             // this frame's LODs and Hi-Z, until commit
             graph::buffer_h lods_written;
             graph::image_h hiz_written;
@@ -80,10 +78,9 @@ namespace tau::renderer::geometry_cull
 
         struct dispatch_t
         {
+            gpu::CullParams params{};
             pipelines::pipeline_h pipeline;
             buffers_t buffers;
-            u32_t state = 0;
-            u32_t phase = 0;
             u32_t custom = 0;
             u32_t view_hash = 0;
             u32_t cascade = 0;
@@ -118,8 +115,7 @@ namespace tau::renderer::geometry_cull
         pipelines::pipeline_h g_args;
         u32_t g_max_dispatch = 65535;
         u32_t g_max_mesh_groups = 65535;
-        // stable addresses: passes name a state by index
-        std::deque<view_state_t> g_views;
+        history::view_map_t<view_state_t> g_views;
         readback_t g_readback[MAX_FRAMES_IN_FLIGHT];
         // this frame's copy into its readback, until commit
         graph::pass_h g_stats_pass;
@@ -127,19 +123,18 @@ namespace tau::renderer::geometry_cull
         bool g_overflow_reported = false;
         bool g_capacity_reported = false;
 
-        u32_t view_state(u32_t hash)
+        view_state_t& view_state(u32_t hash)
         {
-            for (u32_t i = 0; i < g_views.size(); i++)
+            view_state_t& v = g_views.get(hash);
+            if (v.lods_name.empty())
             {
-                if (g_views[i].hash == hash) { return i; }
+                v.hash = hash;
+                char suffix[16];
+                std::snprintf(suffix, sizeof(suffix), "%08x", hash);
+                v.lods_name = std::string("CullLods_") + suffix;
+                v.hiz_name = std::string("HiZ_") + suffix;
             }
-            view_state_t& v = g_views.emplace_back();
-            v.hash = hash;
-            char suffix[16];
-            std::snprintf(suffix, sizeof(suffix), "%08x", hash);
-            v.lods_name = std::string("CullLods_") + suffix;
-            v.hiz_name = std::string("HiZ_") + suffix;
-            return static_cast<u32_t>(g_views.size() - 1);
+            return v;
         }
 
         void record_dispatch(const graph::record_ctx_t& rc, const void* data)
@@ -147,7 +142,7 @@ namespace tau::renderer::geometry_cull
             const dispatch_t& d = *static_cast<const dispatch_t*>(data);
             const graph::graph_t& g = *rc.graph;
             const auto address = [&](graph::buffer_h h) { return h.valid() ? graph::address(g, h) : 0; };
-            gpu::CullParams p = g_views[d.state].params[d.phase];
+            gpu::CullParams p = d.params;
             p.cull = address(d.buffers.records);
             p.counters = address(d.buffers.counters);
             p.batches = address(d.buffers.batches);
@@ -263,10 +258,9 @@ namespace tau::renderer::geometry_cull
             d.cascade = cascade;
             d.predicate = predicate;
             d.predicate_offset = predicate_offset;
+            d.params = v.params[phase];
             d.pipeline = pipeline;
             d.buffers = buffers_of(v);
-            d.state = v.state;
-            d.phase = phase;
             d.custom = custom;
             d.view_hash = v.view_hash;
             d.indirect_offset = indirect_offset;
@@ -368,11 +362,12 @@ namespace tau::renderer::geometry_cull
 
     void restart()
     {
-        for (view_state_t& vs : g_views)
-        {
-            vs.hiz_valid = false;
-            vs.lods_valid = false;
-        }
+        g_views.for_each(
+            [](view_state_t& vs)
+            {
+                vs.hiz_valid = false;
+                vs.lods_valid = false;
+            });
     }
 
     bool begin(graph::graph_t& g, const render_scene_t& scene, u32_t view_hash, VkExtent2D extent, bool cut,
@@ -392,8 +387,7 @@ namespace tau::renderer::geometry_cull
         const u32_t slots = scene.instances.slots;
         if (total == 0 || slots == 0 || extent.width == 0 || extent.height == 0) { return false; }
 
-        out.state = view_state(view_hash);
-        view_state_t& vs = g_views[out.state];
+        view_state_t& vs = view_state(view_hash);
         const geometry_settings_t& settings = settings::get().geometry;
 
         // what the persistent resources hold no longer applies
@@ -491,12 +485,12 @@ namespace tau::renderer::geometry_cull
         p.order_waiting = order_waiting;
         for (u32_t phase = 0; phase < 2; phase++)
         {
-            vs.params[phase] = p;
-            vs.params[phase].phase = phase;
-            vs.params[phase].order_instances = order_instances[phase];
-            vs.params[phase].order_clusters = order_clusters[phase];
+            out.params[phase] = p;
+            out.params[phase].phase = phase;
+            out.params[phase].order_instances = order_instances[phase];
+            out.params[phase].order_clusters = order_clusters[phase];
             // phase 0 needs a Hi-Z from before; phase 1 tests against this frame's
-            if (settings.occlusion && (phase == 1 || vs.hiz_valid)) { vs.params[phase].flags |= TAU_CULL_OCCLUSION; }
+            if (settings.occlusion && (phase == 1 || vs.hiz_valid)) { out.params[phase].flags |= TAU_CULL_OCCLUSION; }
         }
         vs.lods_valid = true;
         vs.hiz_valid = true;
@@ -515,8 +509,6 @@ namespace tau::renderer::geometry_cull
         const u32_t slots = scene.instances.slots;
         if (total == 0 || slots == 0) { return false; }
 
-        out.state = view_state("DirLightCascades"_h);
-        view_state_t& vs = g_views[out.state];
         const u32_t batch_capacity = static_cast<u32_t>(std::min<u64_t>(scene.cull_batches, MAX_CLUSTERS));
         out.slots = slots;
         out.counters = graph::create_buffer(g, "CascadeCullCounters", {TAU_CC_WORDS * 4});
@@ -539,7 +531,7 @@ namespace tau::renderer::geometry_cull
         p.max_mesh_groups = g_max_mesh_groups;
         p.flags = TAU_CULL_CASCADE;
         p.lod_texels = settings::get().shadows.lod_error_texels;
-        vs.params[0] = p;
+        out.params[0] = p;
         return true;
     }
 
@@ -565,8 +557,7 @@ namespace tau::renderer::geometry_cull
         add_dispatch(g, "CascadeCullArgs", v, g_args, 0, 1, -1, 1, cascade);
     }
 
-    bool begin_faces(graph::graph_t& g, const render_scene_t& scene, u32_t view_hash, u32_t state_hash,
-                     const faces_t& f, view_t& out)
+    bool begin_faces(graph::graph_t& g, const render_scene_t& scene, u32_t view_hash, const faces_t& f, view_t& out)
     {
         out = {};
         out.view_hash = view_hash;
@@ -574,8 +565,6 @@ namespace tau::renderer::geometry_cull
         const u32_t total = bucket_ranges(f.meshlets, buckets, out);
         if (total == 0 || f.pair_count == 0) { return false; }
 
-        out.state = view_state(state_hash);
-        view_state_t& vs = g_views[out.state];
         const u32_t batch_capacity = static_cast<u32_t>(std::min<u64_t>(f.batches, MAX_CLUSTERS));
         out.slots = f.pair_count;
         out.counters = graph::create_buffer(g, "FaceCullCounters", {TAU_CC_WORDS * 4});
@@ -601,7 +590,7 @@ namespace tau::renderer::geometry_cull
         p.lod_texels = settings::get().shadows.lod_error_texels;
         p.pairs = f.pairs;
         p.faces = f.faces;
-        vs.params[0] = p;
+        out.params[0] = p;
         return true;
     }
 
@@ -698,13 +687,14 @@ namespace tau::renderer::geometry_cull
     void commit(const graph::graph_t& g)
     {
         // what did not run holds an older frame's: the next frame starts them over
-        for (view_state_t& vs : g_views)
-        {
-            if (vs.lods_written.valid() && graph::failed(g, vs.lods_written)) { vs.lods_valid = false; }
-            if (vs.hiz_written.valid() && graph::failed(g, vs.hiz_written)) { vs.hiz_valid = false; }
-            vs.lods_written = {};
-            vs.hiz_written = {};
-        }
+        g_views.for_each(
+            [&g](view_state_t& vs)
+            {
+                if (vs.lods_written.valid() && graph::failed(g, vs.lods_written)) { vs.lods_valid = false; }
+                if (vs.hiz_written.valid() && graph::failed(g, vs.hiz_written)) { vs.hiz_valid = false; }
+                vs.lods_written = {};
+                vs.hiz_written = {};
+            });
         if (g_stats_pass.valid() && graph::failed(g, g_stats_pass)) { g_readback[g.frame_slot].pending = false; }
         g_stats_pass = {};
     }

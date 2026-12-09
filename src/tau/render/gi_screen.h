@@ -6,13 +6,13 @@
 #include "tau/rhi/graph.h"
 
 // the GI's screen side (gi_gather.slang, gi_denoise.slang, gi_upscale.slang): one cosine ray per gather texel (a
-// scale^2 pixel block of the main view, the picked pixel rotating per frame), its radiance from last frame's lit image,
+// scale^2 pixel block of the view, the picked pixel rotating per frame), its radiance from last frame's lit image,
 // the world radiance cache, the hit's material x the probes or the far field (gi.h's world data), into a luma SH pair
 // blended into last frame's denoised pair; denoised by a separable bilateral filter at gather resolution; upscaled to
 // full resolution at the shading normal (with the specular ratio, a near-field obscurance) and blended into the
 // full-res history over seconds, the pixels without a matching gather texel from the probes. Pre-exposed histories.
-// The directional occlusion (gi_occlusion.h) runs within the chain. Runs for the main view while the world data is
-// there
+// The directional occlusion (gi_occlusion.h) runs within the chain. Runs in every view while the world data is there
+// (the world data stays around the main view)
 namespace tau::renderer::gi_screen
 {
     void init();
@@ -20,8 +20,8 @@ namespace tau::renderer::gi_screen
 
     // after the G-buffer and its producers, before the lighting: v.gi_screen; nothing without the world data (w.gi)
     void build(graph::graph_t& g, const frame::world_targets_t& w, frame::view_targets_t& v);
-    // the main view's denoised gather freed now (the GI off; its pairs go with the frame that leaves them out); not
-    // in a frame that builds it
+    // every view's denoised gather freed now (the GI off; its pairs go with the frame that leaves them out); not in a
+    // frame that builds it
     void release(graph::graph_t& g);
     // a lighting pass reading the screen GI (the raw gather under its view: v.gi_screen.lit_from_gather)
     void use_lit(graph::graph_t& g, graph::pass_h pass, const frame::view_targets_t& v);
@@ -32,6 +32,6 @@ namespace tau::renderer::gi_screen
     // lit HDR stays in the history pair
     void view(graph::graph_t& g, const frame::world_targets_t& w, frame::view_targets_t& v);
 
-    // the full-res history's frame count cap at the last build (v.gi_screen.gi's alpha stays below it; measure)
-    f32 history_n_max();
+    // the full-res history's frame count cap at the view's last build (v.gi_screen.gi's alpha stays below it; measure)
+    f32 history_n_max(u32_t view_hash = frame::MAIN_VIEW);
 } // namespace tau::renderer::gi_screen

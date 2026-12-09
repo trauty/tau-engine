@@ -4,6 +4,7 @@
 #include "tau/rhi/vulkan.h"
 
 #include <cstring>
+#include <span>
 #include <type_traits>
 #include <vector>
 
@@ -265,6 +266,47 @@ namespace tau::renderer::graph
     {
         static_assert(std::is_trivially_copyable_v<T>, "pass data is copied bytewise");
         return add_pass(g, name, record, &data, static_cast<u32_t>(sizeof(T)), flags);
+    }
+
+    namespace detail
+    {
+        // T, the list's length, the list
+        template <typename T, typename E>
+        constexpr size_t list_count_offset()
+        { return (sizeof(T) + alignof(u64_t) - 1) & ~(alignof(u64_t) - 1); }
+
+        template <typename T, typename E>
+        constexpr size_t list_offset()
+        {
+            static_assert(alignof(E) <= 16, "pass data is 16-byte aligned");
+            return (list_count_offset<T, E>() + sizeof(u64_t) + alignof(E) - 1) & ~(alignof(E) - 1);
+        }
+    } // namespace detail
+
+    // the data with a list after it, both copied: the record callback reads the list back with pass_list<T, E>
+    template <typename T, typename E>
+    pass_h add_pass(graph_t& g, const char* name, record_fn_t record, const T& data, std::span<const E> list,
+                    u8_t flags = PASS_NONE)
+    {
+        static_assert(std::is_trivially_copyable_v<T> && std::is_trivially_copyable_v<E>,
+                      "pass data is copied bytewise");
+        thread_local std::vector<u8_t> bytes;
+        const size_t at = detail::list_offset<T, E>();
+        bytes.assign(at + list.size_bytes(), 0);
+        std::memcpy(bytes.data(), &data, sizeof(T));
+        const u64_t count = list.size();
+        std::memcpy(bytes.data() + detail::list_count_offset<T, E>(), &count, sizeof(count));
+        if (!list.empty()) { std::memcpy(bytes.data() + at, list.data(), list.size_bytes()); }
+        return add_pass(g, name, record, bytes.data(), static_cast<u32_t>(bytes.size()), flags);
+    }
+
+    template <typename T, typename E>
+    std::span<const E> pass_list(const void* data)
+    {
+        const u8_t* bytes = static_cast<const u8_t*>(data);
+        u64_t count = 0;
+        std::memcpy(&count, bytes + detail::list_count_offset<T, E>(), sizeof(count));
+        return {reinterpret_cast<const E*>(bytes + detail::list_offset<T, E>()), static_cast<size_t>(count)};
     }
 
     // stages 0: derived from the access (and the pass kind)

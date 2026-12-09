@@ -32,25 +32,21 @@ namespace tau::renderer::gi_screen
         pipelines::pipeline_h g_fixup;
         pipelines::pipeline_h g_view;
 
-        // what last frame left for the main view's histories: its pick, the full-res history's frame-count cap
-        struct history_state_t
-        {
-            u32_t noise_frame = 0;
-            f32 n_cap = 1.0f;
-        };
-        history_state_t g_hist;
-        f32 g_n_max = 0.0f;
-        // the view whose persistents are allocated (the gather view keeps some without the whole chain)
-        u32_t g_alloc_view = 0;
-
-        // the young blur: the main view's matrix last frame, the frames it has left
-        struct young_t
+        // what a view's last frame left for its histories
+        struct view_state_t
         {
             u32_t view_hash = 0;
-            mat4 view = mat4::zero();
-            u32_t left = 0;
+            // its pick, the full-res history's frame-count cap and the cap's last value
+            u32_t noise_frame = 0;
+            f32 n_cap = 1.0f;
+            f32 n_max = 0.0f;
+            // its denoised pair is declared (the gather view keeps it without the whole chain)
+            bool allocated = false;
+            // the young blur: the view's matrix last frame, the frames it has left
+            mat4 young_view = mat4::zero();
+            u32_t young_left = 0;
         };
-        young_t g_young;
+        history::view_map_t<view_state_t> g_views;
 
         struct gather_pass_t
         {
@@ -267,15 +263,15 @@ namespace tau::renderer::gi_screen
         }
 
         // within TAU_GI_YOUNG_FRAMES of the view's matrix changing (any move or turn) or its history starting over
-        bool young(const frame::render_view_t& view, bool restart)
+        bool young(view_state_t& vs, const frame::render_view_t& view, bool restart)
         {
-            if (restart || g_young.view_hash != view.name_hash ||
-                std::memcmp(&g_young.view, &view.view, sizeof(mat4)) != 0)
+            if (restart || std::memcmp(&vs.young_view, &view.view, sizeof(mat4)) != 0)
             {
-                g_young = {view.name_hash, view.view, TAU_GI_YOUNG_FRAMES};
+                vs.young_view = view.view;
+                vs.young_left = TAU_GI_YOUNG_FRAMES;
             }
-            else if (g_young.left > 0) { g_young.left--; }
-            return g_young.left > 0;
+            else if (vs.young_left > 0) { vs.young_left--; }
+            return vs.young_left > 0;
         }
 
         void use_occlusion(graph::graph_t& g, graph::pass_h pass, const frame::view_targets_t& t)
@@ -302,25 +298,30 @@ namespace tau::renderer::gi_screen
         g_upscale = {};
         g_fixup = {};
         g_view = {};
-        g_young = {};
-        g_hist = {};
-        g_alloc_view = 0;
-        g_n_max = 0.0f;
+        g_views.clear();
     }
 
-    f32 history_n_max() { return g_n_max; }
+    f32 history_n_max(u32_t view_hash)
+    {
+        const view_state_t* vs = g_views.find(view_hash);
+        return vs ? vs->n_max : 0.0f;
+    }
 
     void release(graph::graph_t& g)
     {
-        const u32_t vh = g_alloc_view;
-        if (vh == 0) { return; }
-        for (const char* name : {"GiDenoisedSH", "GiDenoisedL1"})
-        {
-            if (graph::persistent_alive(g, name, vh)) { graph::release_persistent(g, name, vh); }
-        }
-        g_alloc_view = 0;
-        g_hist = {};
-        g_young = {};
+        g_views.for_each(
+            [&g](view_state_t& vs)
+            {
+                if (!vs.allocated) { return; }
+                for (const char* name : {"GiDenoisedSH", "GiDenoisedL1"})
+                {
+                    if (graph::persistent_alive(g, name, vs.view_hash))
+                    {
+                        graph::release_persistent(g, name, vs.view_hash);
+                    }
+                }
+                vs = {.view_hash = vs.view_hash};
+            });
     }
 
     void build(graph::graph_t& g, const frame::world_targets_t& world, frame::view_targets_t& t)
@@ -333,6 +334,8 @@ namespace tau::renderer::gi_screen
         ZoneScoped;
 
         const gi_settings_t& s = settings::get().gi;
+        view_state_t& vs = g_views.get(view.name_hash);
+        vs.view_hash = view.name_hash;
         const u32_t scale = s.level == gi_level_e::REDUCED ? 4u : s.gather_scale;
         const VkExtent2D extent = graph::extent(g, t.scene_depth);
         const u32_t w = (extent.width + scale - 1) / scale;
@@ -359,7 +362,7 @@ namespace tau::renderer::gi_screen
             graph::persistent_image(g, "GiDenoisedSH", storage(VK_FORMAT_R16G16B16A16_SFLOAT, w, h), view.name_hash);
         o.denoised_l1 =
             graph::persistent_image(g, "GiDenoisedL1", storage(VK_FORMAT_R16G16_SFLOAT, w, h), view.name_hash);
-        g_alloc_view = view.name_hash;
+        vs.allocated = true;
         history::pair_t gi;
         history::pair_t side;
         if (!o.lit_from_gather)
@@ -376,16 +379,16 @@ namespace tau::renderer::gi_screen
         // the chain whole last frame (the gather view declares no full-res pair: the chain starts over after it)
         const bool valid = !o.lit_from_gather && guide.valid && gi.valid && side.valid;
         // the full-res history's cap: 1 as it starts over, 8 after a directional light or sky edit, one more per frame
-        if (!valid) { g_hist.n_cap = 1.0f; }
+        if (!valid) { vs.n_cap = 1.0f; }
         else
         {
-            if (world.gi.light_edit) { g_hist.n_cap = 8.0f; }
-            g_hist.n_cap = std::min(g_hist.n_cap + 1.0f, 1e4f);
+            if (world.gi.light_edit) { vs.n_cap = 8.0f; }
+            vs.n_cap = std::min(vs.n_cap + 1.0f, 1e4f);
         }
         // the histories' seconds as frames at this frame rate
         const f32 dt = frame::history_dt();
-        const f32 n_max = std::min(std::clamp(TAU_GI_HISTORY_S / dt, 8.0f, 256.0f), g_hist.n_cap);
-        g_n_max = n_max;
+        const f32 n_max = std::min(std::clamp(TAU_GI_HISTORY_S / dt, 8.0f, 256.0f), vs.n_cap);
+        vs.n_max = n_max;
         const f32 n_dyn = std::min(std::max(TAU_GI_HISTORY_DYN_S / dt, 4.0f), n_max);
         const f32 gather_max = std::clamp(TAU_GI_GATHER_HISTORY_S / dt, 2.0f, 64.0f);
         const f32 gather_dyn = std::min(std::max(TAU_GI_HISTORY_DYN_S / dt, 2.0f), gather_max);
@@ -403,13 +406,13 @@ namespace tau::renderer::gi_screen
             .prev_l1 = valid ? o.denoised_l1 : graph::image_h{},
             .prev_guide = valid ? guide.previous : graph::image_h{},
             .prev_gi = valid ? gi.previous : graph::image_h{},
-            .prev_noise_frame = g_hist.noise_frame,
+            .prev_noise_frame = vs.noise_frame,
             .n_max = gather_max,
             .n_dyn = gather_dyn,
             .view_hash = view.name_hash,
-            .young = young(view, !t.history.valid) ? 1u : 0u,
+            .young = young(vs, view, !t.history.valid) ? 1u : 0u,
         };
-        g_hist.noise_frame = noise_frame;
+        vs.noise_frame = noise_frame;
         graph::pass_h pass = graph::add_pass(g, "GiGather", &record_gather, gp);
         graph::use(g, pass, t.scene_depth, access_e::SAMPLED);
         // the rays through the fog

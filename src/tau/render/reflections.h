@@ -11,7 +11,7 @@
 // marches it through this frame's closest-depth pyramid (hiz.h) instead and takes last frame's lit image at a hit,
 // the specular ambient where the screen doesn't know; hybrid traces the ray there. Resolved at full resolution by each
 // pixel's lobe over the rays around it and blended into a pre-exposed history over seconds through the reflected
-// point's reprojection. The lighting blends them over the specular ambient. The main view only; independent of the GI
+// point's reprojection. The lighting blends them over the specular ambient. Per view; independent of the GI
 namespace tau::renderer::reflections
 {
     void init();
