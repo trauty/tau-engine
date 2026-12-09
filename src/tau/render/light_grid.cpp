@@ -18,7 +18,7 @@ namespace tau::renderer::light_grid
 
         struct grid_pass_t
         {
-            frame::targets_t::lights_t lights;
+            frame::world_targets_t::lights_t lights;
             graph::buffer_h counters;
             u32_t view_hash = 0;
         };
@@ -76,9 +76,9 @@ namespace tau::renderer::light_grid
         g_slots = 0;
     }
 
-    void build(graph::graph_t& g, frame::targets_t& t, const render_scene_t* scene, const vec3& center, u32_t view_hash)
+    void build(graph::graph_t& g, frame::world_targets_t& w, const render_scene_t* scene, const vec3& center)
     {
-        t.lights = {};
+        w.lights = {};
         const lighting_settings_t& set = settings::get().lighting;
         u32_t slots = scene && set.local_lights ? scene::light_slots(*scene) : 0u;
         g_slots = slots;
@@ -98,33 +98,34 @@ namespace tau::renderer::light_grid
             g_slots = slots;
         }
 
-        t.lights.records = scene::lights(*scene);
-        t.lights.shapes = scene::light_shapes(*scene);
-        t.lights.grid = graph::create_buffer(g, "LightGrid", {world_grid::bytes(TAU_LIGHT_GRID_CELL_WORDS)});
-        t.lights.center = center;
-        t.lights.count = slots;
-        t.lights.flags = (set.brute_force_lights ? TAU_LIGHT_REFS_BRUTE_FORCE : 0u) |
+        w.lights.records = scene::lights(*scene);
+        w.lights.shapes = scene::light_shapes(*scene);
+        w.lights.grid = graph::create_buffer(g, "LightGrid", {world_grid::bytes(TAU_LIGHT_GRID_CELL_WORDS)});
+        w.lights.center = center;
+        w.lights.count = slots;
+        w.lights.flags = (set.brute_force_lights ? TAU_LIGHT_REFS_BRUTE_FORCE : 0u) |
                          (scene::area_lights(*scene) > 0 ? TAU_LIGHT_REFS_AREA : 0u);
 
         const graph::buffer_h counters = world_grid::begin_stats(g, world_grid::grid_e::LIGHTS);
 
         // each light's distance to the nearest geometry, this frame's TLAS
-        t.lights.clearance = graph::create_buffer(g, "LightClearance", {u64_t(slots) * 4});
-        graph::pass_h pass = graph::add_pass(g, "LightClearance", &record_clearance,
-                                             clearance_pass_t{t.lights.records, t.lights.clearance, slots, view_hash});
-        graph::use(g, pass, t.lights.records, graph::access_e::STORAGE_READ);
-        graph::use(g, pass, t.lights.clearance, graph::access_e::STORAGE_WRITE);
-        frame::use_tables(g, pass, t);
+        w.lights.clearance = graph::create_buffer(g, "LightClearance", {u64_t(slots) * 4});
+        graph::pass_h pass =
+            graph::add_pass(g, "LightClearance", &record_clearance,
+                            clearance_pass_t{w.lights.records, w.lights.clearance, slots, w.main_view});
+        graph::use(g, pass, w.lights.records, graph::access_e::STORAGE_READ);
+        graph::use(g, pass, w.lights.clearance, graph::access_e::STORAGE_WRITE);
+        frame::use_tables(g, pass, w);
 
-        const grid_pass_t data = {t.lights, counters, view_hash};
+        const grid_pass_t data = {w.lights, counters, w.main_view};
         pass = graph::add_pass(g, "LightGrid", &record_grid, data);
-        graph::use(g, pass, t.lights.records, graph::access_e::STORAGE_READ);
-        graph::use(g, pass, t.lights.grid, graph::access_e::STORAGE_WRITE);
+        graph::use(g, pass, w.lights.records, graph::access_e::STORAGE_READ);
+        graph::use(g, pass, w.lights.grid, graph::access_e::STORAGE_WRITE);
         graph::use(g, pass, counters, graph::access_e::STORAGE_READ_WRITE);
         world_grid::end_stats(g, world_grid::grid_e::LIGHTS, counters);
     }
 
-    gpu::LightRefs refs(const graph::graph_t& g, const frame::targets_t::lights_t& l)
+    gpu::LightRefs refs(const graph::graph_t& g, const frame::world_targets_t::lights_t& l)
     {
         gpu::LightRefs r = {};
         if (l.count == 0) { return r; }
@@ -138,7 +139,7 @@ namespace tau::renderer::light_grid
         return r;
     }
 
-    void use(graph::graph_t& g, graph::pass_h pass, const frame::targets_t::lights_t& l)
+    void use(graph::graph_t& g, graph::pass_h pass, const frame::world_targets_t::lights_t& l)
     {
         if (l.count == 0) { return; }
         graph::use(g, pass, l.records, graph::access_e::STORAGE_READ);

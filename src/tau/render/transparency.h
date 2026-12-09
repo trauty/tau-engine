@@ -14,8 +14,8 @@ namespace tau::renderer::transparency
     void init();
     void shutdown();
 
-    // after the fog apply (fogged: it ran, t.scene_color is its own target); t.scene_color becomes the composite
-    void build(graph::graph_t& g, frame::targets_t& t, render_scene_t* scene, const frame::render_view_t& view,
+    // after the fog apply (fogged: it ran, v.scene_color is its own target); v.scene_color becomes the composite
+    void build(graph::graph_t& g, const frame::world_targets_t& w, frame::view_targets_t& v, render_scene_t* scene,
                bool fogged);
 
     struct stats_t

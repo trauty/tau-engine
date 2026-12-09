@@ -152,11 +152,13 @@ namespace tau::runner
                                                VK_IMAGE_ASPECT_COLOR_BIT, 8, rect);
         }
 
-        void build_dump_pass(renderer::graph::graph_t& g, const renderer::frame::targets_t& t, ecs::registry_t&)
+        // the main view's
+        void build_dump_pass(renderer::graph::graph_t& g, const renderer::frame::world_targets_t&,
+                             const renderer::frame::view_targets_t& t, ecs::registry_t&)
         {
-            if (!capture_this_frame || opts.dump_hdr.empty() || !t.scene_color.valid()) { return; }
+            if (!t.main || !capture_this_frame || opts.dump_hdr.empty() || !t.scene_color.valid()) { return; }
 
-            captured_extent = renderer::frame::render_extent();
+            captured_extent = t.view.extent;
             const renderer::graph::pass_h pass = renderer::graph::add_pass(
                 g, "RunnerHdrDump", &record_dump, t.scene_color, renderer::graph::PASS_SIDE_EFFECT);
             renderer::graph::use(g, pass, t.scene_color, renderer::graph::access_e::TRANSFER_SRC);
@@ -173,10 +175,11 @@ namespace tau::runner
                                                    VK_IMAGE_ASPECT_COLOR_BIT, 4, rect);
         }
 
-        // after everything, the UI included
-        void build_ldr_pass(renderer::graph::graph_t& g, const renderer::frame::targets_t& t, ecs::registry_t&)
+        // the main view's output after everything
+        void build_ldr_pass(renderer::graph::graph_t& g, const renderer::frame::world_targets_t&,
+                            const renderer::frame::view_targets_t& t, ecs::registry_t&)
         {
-            if (!capture_this_frame || opts.dump_ldr.empty() || !t.final_output.valid()) { return; }
+            if (!t.main || !capture_this_frame || opts.dump_ldr.empty() || !t.final_output.valid()) { return; }
 
             captured_extent = renderer::graph::extent(g, t.final_output);
             ldr_format = renderer::graph::format(g, t.final_output);
@@ -206,7 +209,7 @@ namespace tau::runner
         {
             const std::vector<renderer::gpu_timers::result_t> results = renderer::gpu_timers::results();
             std::printf("timing: render %ux%u, means over %u frames after a %.0f s warm-up\n",
-                        renderer::frame::render_extent().width, renderer::frame::render_extent().height,
+                        renderer::frame::logical_extent().width, renderer::frame::logical_extent().height,
                         results.empty() ? 0u : results.front().frames, TIMING_WARMUP_SECONDS);
             for (const renderer::gpu_timers::result_t& r : results)
             {
@@ -287,7 +290,7 @@ namespace tau::runner
             }
             constexpr f64 MB = 1024.0 * 1024.0;
             std::printf("memory table (%ux%u render): %.1f MB in %u allocations\n",
-                        renderer::frame::render_extent().width, renderer::frame::render_extent().height,
+                        renderer::frame::logical_extent().width, renderer::frame::logical_extent().height,
                         static_cast<f64>(total) / MB, count);
             for (const renderer::device::memory_row_t& row : rows)
             {
@@ -875,7 +878,7 @@ namespace tau::runner
         {
             renderer::frame::register_producer("RunnerLdrDump"_h, renderer::FEATURE_ORDER_UI + 10, &build_ldr_pass);
         }
-        if (opts.has_view) { renderer::frame::set_view_debug_view("PrimaryView"_h, opts.view); }
+        if (opts.has_view) { renderer::frame::set_view_debug_view(renderer::frame::MAIN_VIEW, opts.view); }
         if (opts.shader_stats && !renderer::ctx.caps.shader_stats)
         {
             TAU_LOG_ERROR("RUNNER", "--shader-stats: the GPU has no VK_KHR_pipeline_executable_properties");

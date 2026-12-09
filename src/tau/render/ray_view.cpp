@@ -59,14 +59,16 @@ namespace tau::renderer::ray_view
         return false;
     }
 
-    void build(graph::graph_t& g, const frame::targets_t& t, const render_scene_t* scene, u32_t view_hash,
-               frame::debug_view_e view)
+    void build(graph::graph_t& g, const frame::world_targets_t& w, const frame::view_targets_t& t,
+               const render_scene_t* scene)
     {
+        const u32_t view_hash = t.view.name_hash;
+        const frame::debug_view_e view = t.debug_view;
         if (!scene || scene::tlas_address(*scene) == 0 || !is_ray_view(view) || !t.scene_color.valid()) { return; }
 
         const pass_t data = {t.scene_color, view_hash, static_cast<u32_t>(view)};
         const graph::pass_h pass = graph::add_pass(g, "RayView", &record, data);
         graph::use(g, pass, t.scene_color, graph::access_e::STORAGE_WRITE);
-        frame::use_tables(g, pass, t);
+        frame::use_tables(g, pass, w);
     }
 } // namespace tau::renderer::ray_view

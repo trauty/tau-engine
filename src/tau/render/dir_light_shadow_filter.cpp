@@ -146,8 +146,8 @@ namespace tau::renderer::dir_light_shadow_filter
         }
 
         // PCSS per pixel, the temporal history, the optional spatial pass: sets t.dir_light.vis
-        void add_filter(graph::graph_t& g, frame::targets_t& t, const frame::render_view_t& view,
-                        const shadow_settings_t& s)
+        void add_filter(graph::graph_t& g, const frame::world_targets_t& w, frame::view_targets_t& t,
+                        const frame::render_view_t& view, const shadow_settings_t& s)
         {
             using graph::access_e;
             g_build++;
@@ -186,9 +186,9 @@ namespace tau::renderer::dir_light_shadow_filter
             graph::use(g, pass, t.gbuffer.normal, access_e::STORAGE_READ);
             graph::use(g, pass, f.raw, access_e::STORAGE_WRITE);
             dir_light_shadows::use(g, pass, t.dir_light);
-            visbuffer::use_drawn_lod(g, pass, t);
+            visbuffer::use_drawn_lod(g, pass, w, t);
             // the shadow rays' alpha test
-            frame::use_tables(g, pass, t);
+            frame::use_tables(g, pass, w);
 
             f.kind = kind_e::TEMPORAL;
             pass = graph::add_pass(g, "DirLightVisTemporal", &record_filter, f);
@@ -239,13 +239,18 @@ namespace tau::renderer::dir_light_shadow_filter
         g_views.clear();
     }
 
-    void build(graph::graph_t& g, frame::targets_t& t, const frame::render_view_t& view, frame::debug_view_e debug_view)
+    void build(graph::graph_t& g, const frame::world_targets_t& w, frame::view_targets_t& t)
     {
+        const frame::render_view_t& view = t.view;
+        const frame::debug_view_e debug_view = t.debug_view;
         using graph::access_e;
         t.dir_light.vis = {};
         if (!t.gbuffer.normal.valid()) { return; }
         const shadow_settings_t& s = settings::get().shadows;
-        if (s.dir_light_filter == dir_light_filter_e::PCSS && t.dir_light.atlas.valid()) { add_filter(g, t, view, s); }
+        if (s.dir_light_filter == dir_light_filter_e::PCSS && t.dir_light.atlas.valid())
+        {
+            add_filter(g, w, t, view, s);
+        }
 
         // without the filter: the inline PCF or the ray, evaluated by the view itself
         if (debug_view == frame::debug_view_e::DIR_LIGHT_VISIBILITY && t.scene_color.valid())
@@ -259,8 +264,8 @@ namespace tau::renderer::dir_light_shadow_filter
             graph::use(g, pass, t.gbuffer.normal, access_e::STORAGE_READ);
             graph::use(g, pass, t.scene_depth, access_e::SAMPLED);
             dir_light_shadows::use(g, pass, t.dir_light);
-            visbuffer::use_drawn_lod(g, pass, t);
-            frame::use_tables(g, pass, t);
+            visbuffer::use_drawn_lod(g, pass, w, t);
+            frame::use_tables(g, pass, w);
         }
     }
 } // namespace tau::renderer::dir_light_shadow_filter

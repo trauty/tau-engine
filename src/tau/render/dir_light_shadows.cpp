@@ -267,9 +267,11 @@ namespace tau::renderer::dir_light_shadows
         g_frame = 0;
     }
 
-    void build(graph::graph_t& g, frame::targets_t& t, const render_scene_t* scene, const frame::render_view_t& view,
-               frame::debug_view_e debug_view, bool reset)
+    void build(graph::graph_t& g, const frame::world_targets_t&, frame::view_targets_t& t, const render_scene_t* scene,
+               bool reset)
     {
+        const frame::render_view_t& view = t.view;
+        const frame::debug_view_e debug_view = t.debug_view;
         using graph::access_e;
         t.dir_light = {};
         g_built = false;
@@ -398,7 +400,7 @@ namespace tau::renderer::dir_light_shadows
         if (g_minmax_built) { g_minmax_current = true; }
     }
 
-    void fill_globals(const graph::graph_t& g, const frame::targets_t& t, gpu::GlobalData& globals)
+    void fill_globals(const graph::graph_t& g, const frame::view_targets_t& t, gpu::GlobalData& globals)
     {
         globals.dir_light_cascades = 0;
         globals.dir_light_atlas = 0;
@@ -413,7 +415,7 @@ namespace tau::renderer::dir_light_shadows
         globals.dir_light_flags |= TAU_DIR_LIGHT_MAPS;
     }
 
-    void use(graph::graph_t& g, graph::pass_h pass, const frame::targets_t::dir_light_t& dir_light)
+    void use(graph::graph_t& g, graph::pass_h pass, const frame::view_targets_t::dir_light_t& dir_light)
     {
         if (!dir_light.atlas.valid()) { return; }
         graph::use(g, pass, dir_light.atlas, graph::access_e::SAMPLED);

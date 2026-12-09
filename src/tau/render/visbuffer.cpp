@@ -50,7 +50,7 @@ namespace tau::renderer::visbuffer
             graph::buffer_h clusters;
             graph::buffer_h tiles;
             graph::image_h vis;
-            frame::targets_t::gbuffer_t gbuffer;
+            frame::view_targets_t::gbuffer_t gbuffer;
             graph::image_h depth;
             decals::view_t decals;
             u32_t max_tiles = 0;
@@ -70,16 +70,17 @@ namespace tau::renderer::visbuffer
             graph::image_h depth;
             // the transparent instances drawn: a ray for them
             bool transparent = false;
+            u32_t view_hash = 0;
         };
 
         struct gbuffer_view_pass_t
         {
-            frame::targets_t::gbuffer_t gbuffer;
+            frame::view_targets_t::gbuffer_t gbuffer;
             graph::image_h depth;
             graph::image_h prev_depth;
             graph::image_h prev_normal;
             decals::view_t decals;
-            frame::targets_t::lights_t lights;
+            frame::world_targets_t::lights_t lights;
             bool history = false;
             graph::image_h color;
             u32_t view = 0;
@@ -221,7 +222,7 @@ namespace tau::renderer::visbuffer
                 .depth = graph::sampled_id(g, k.depth),
                 .transparent = k.transparent ? 1u : 0u,
             };
-            if (!pipelines::bind(rc, g_pick, frame::first_view_globals_offset())) { return; }
+            if (!pipelines::bind(rc, g_pick, frame::view_globals_offset(k.view_hash))) { return; }
             pipelines::push(rc.cmd, {upload_frame_data(&p, sizeof(p)), 0, 0, 0});
             vkCmdDispatch(rc.cmd, 1, 1, 1);
         }
@@ -254,7 +255,7 @@ namespace tau::renderer::visbuffer
             vkCmdDispatch(rc.cmd, (extent.width + 7) / 8, (extent.height + 7) / 8, 1);
         }
 
-        void use_gbuffer(graph::graph_t& g, graph::pass_h pass, const frame::targets_t::gbuffer_t& gb,
+        void use_gbuffer(graph::graph_t& g, graph::pass_h pass, const frame::view_targets_t::gbuffer_t& gb,
                          graph::access_e access)
         {
             for (const graph::image_h h : {gb.albedo, gb.normal, gb.material, gb.emissive, gb.motion})
@@ -264,10 +265,10 @@ namespace tau::renderer::visbuffer
         }
 
         // classify the tiles, then resolve each class's
-        void add_resolve(graph::graph_t& g, frame::targets_t& t, const geometry_cull::view_t& c,
+        void add_resolve(graph::graph_t& g, frame::view_targets_t& t, const geometry_cull::view_t& c,
                          const decals::view_t& dv, VkExtent2D extent)
         {
-            frame::targets_t::gbuffer_t& gb = t.gbuffer;
+            frame::view_targets_t::gbuffer_t& gb = t.gbuffer;
             const auto image = [&](const char* name, VkFormat format, bool srgb = false)
             {
                 return graph::create_image(
@@ -336,7 +337,7 @@ namespace tau::renderer::visbuffer
             use_gbuffer(g, pass, gb, graph::access_e::STORAGE_WRITE);
         }
 
-        void add_prepass(graph::graph_t& g, const frame::targets_t& t, const geometry_cull::view_t& c, u32_t phase)
+        void add_prepass(graph::graph_t& g, const frame::view_targets_t& t, const geometry_cull::view_t& c, u32_t phase)
         {
             prepass_t data;
             data.counters = c.counters;
@@ -413,15 +414,16 @@ namespace tau::renderer::visbuffer
         }
     } // namespace
 
-    void use_drawn_lod(graph::graph_t& g, graph::pass_h pass, const frame::targets_t& t)
+    void use_drawn_lod(graph::graph_t& g, graph::pass_h pass, const frame::world_targets_t& w,
+                       const frame::view_targets_t& t)
     {
         if (!t.vis.valid() || !t.vis_clusters.valid()) { return; }
         graph::use(g, pass, t.vis, graph::access_e::STORAGE_READ);
         graph::use(g, pass, t.vis_clusters, graph::access_e::STORAGE_READ);
-        frame::use_tables(g, pass, t);
+        frame::use_tables(g, pass, w);
     }
 
-    drawn_lod_t drawn_lod(const frame::targets_t& t)
+    drawn_lod_t drawn_lod(const frame::view_targets_t& t)
     {
         if (!t.vis.valid() || !t.vis_clusters.valid()) { return {}; }
         return {t.vis, t.vis_clusters};
@@ -454,9 +456,11 @@ namespace tau::renderer::visbuffer
         }
     } // namespace
 
-    bool build(graph::graph_t& g, frame::targets_t& t, const render_scene_t* scene, u32_t view_hash,
-               frame::debug_view_e view)
+    bool build(graph::graph_t& g, const frame::world_targets_t& w, frame::view_targets_t& t,
+               const render_scene_t* scene)
     {
+        const u32_t view_hash = t.view.name_hash;
+        const frame::debug_view_e view = t.debug_view;
         if (!scene || !t.scene_depth.valid()) { return false; }
         const VkExtent2D extent = graph::extent(g, t.scene_depth);
         geometry_cull::view_t c;
@@ -498,7 +502,7 @@ namespace tau::renderer::visbuffer
             data.prev_normal = t.prev.normal;
             data.history = t.history.valid && view == frame::debug_view_e::HISTORY_CHECK;
             data.decals = dv;
-            data.lights = t.lights;
+            data.lights = w.lights;
             data.color = t.scene_color;
             data.view = static_cast<u32_t>(view);
             data.view_hash = view_hash;
@@ -507,7 +511,7 @@ namespace tau::renderer::visbuffer
             use_gbuffer(g, pass, t.gbuffer, graph::access_e::STORAGE_READ);
             graph::use(g, pass, t.scene_depth, graph::access_e::SAMPLED);
             decals::use(g, pass, dv);
-            if (view == frame::debug_view_e::LIGHT_GRID) { light_grid::use(g, pass, t.lights); }
+            if (view == frame::debug_view_e::LIGHT_GRID) { light_grid::use(g, pass, w.lights); }
             if (data.history)
             {
                 graph::use(g, pass, t.prev.depth, graph::access_e::SAMPLED);
@@ -517,18 +521,20 @@ namespace tau::renderer::visbuffer
         return true;
     }
 
-    graph::image_h pick(graph::graph_t& g, const frame::targets_t& t, u32_t x, u32_t y)
+    graph::image_h pick(graph::graph_t& g, const frame::world_targets_t& w, const frame::view_targets_t& t, u32_t x,
+                        u32_t y)
     {
         if (!t.vis.valid() || !t.vis_clusters.valid() || !t.scene_depth.valid()) { return {}; }
         const VkExtent2D extent = graph::extent(g, t.vis);
         if (x >= extent.width || y >= extent.height) { return {}; }
-        pick_pass_t data = {t.vis_clusters, t.vis, {}, x, y, t.scene_depth, settings::get().lighting.transparency};
+        pick_pass_t data = {t.vis_clusters,  t.vis, {}, x, y, t.scene_depth, settings::get().lighting.transparency,
+                            t.view.name_hash};
         data.result = graph::create_image(g, "VisPick", {.format = VK_FORMAT_R32_UINT, .width = 1, .height = 1});
         const graph::pass_h pass = graph::add_pass(g, "VisPick", &record_pick, data);
         graph::use(g, pass, t.vis, graph::access_e::STORAGE_READ);
         graph::use(g, pass, t.vis_clusters, graph::access_e::STORAGE_READ);
         // the ray past a transparent surface
-        frame::use_tables(g, pass, t);
+        frame::use_tables(g, pass, w);
         graph::use(g, pass, t.scene_depth, graph::access_e::SAMPLED);
         graph::use(g, pass, data.result, graph::access_e::STORAGE_WRITE);
         return data.result;

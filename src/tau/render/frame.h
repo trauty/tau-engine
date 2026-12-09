@@ -3,6 +3,7 @@
 #include "tau/asset.h"
 #include "tau/defines.h"
 #include "tau/ecs_fwd.h"
+#include "tau/hash.h"
 #include "tau/math.h"
 #include "tau/render/decals.h"
 #include "tau/render/history.h"
@@ -10,6 +11,8 @@
 #include "tau/rhi/gpu_structs.h"
 #include "tau/rhi/graph.h"
 #include "tau/rhi/shader_shared.h"
+
+#include <span>
 
 namespace tau
 {
@@ -67,8 +70,13 @@ namespace tau::renderer::frame
     // display colours: no exposure, tone mapping, anti-aliasing or effects
     constexpr bool debug_view_raw(debug_view_e v) { return debug_view_info(v).output == debug_view_output_e::RAW; }
 
+    // the view that drives the camera-centred world data (the GI, the light grid, the probes, the local shadows'
+    // faces, the world exposure); the engine fills it from the scene's active camera unless it is submitted. A frame
+    // without it: its first view
+    constexpr u32_t MAIN_VIEW = "MainView"_h;
+
     // a view to render: the camera's pose and lens; the renderer builds the matrices (camera_system::matrices) and
-    // adds the anti-aliasing's sub-pixel jitter
+    // adds the anti-aliasing's sub-pixel jitter. Its size is its output's (submit_output_target)
     struct view_desc_t
     {
         vec3 position;
@@ -77,8 +85,6 @@ namespace tau::renderer::frame
         // vertical, degrees
         f32 fov_deg = 45.0f;
         f32 z_near = 0.1f;
-        // {0, 0}: the render extent
-        VkExtent2D extent{};
     };
 
     // a view as this frame renders it
@@ -94,7 +100,7 @@ namespace tau::renderer::frame
         vec3 position;
         VkExtent2D extent{};
         f32 z_near = 0.0f;
-        // the anti-aliasing the view gets: the setting's for the post view, OFF for the others, for debug views showing
+        // the anti-aliasing the view gets: the setting's for the main view, OFF for the others, for debug views showing
         // exact values and for the path tracer
         aa_mode_e aa_mode = aa_mode_e::OFF;
         // the geometry's offset this frame in pixels, +y down (a sample sits at pixel + 0.5 - jitter); zero without a
@@ -104,10 +110,12 @@ namespace tau::renderer::frame
         u64_t camera_key = 0;
     };
 
+    // an image a view is rendered into: the swapchain or a target sampled by id (get_target_texture_id)
     struct output_target_t
     {
         u32_t target_hash = 0;
         VkExtent2D extent{};
+        u32_t view_hash = MAIN_VIEW;
     };
 
     // after init_context
@@ -122,16 +130,16 @@ namespace tau::renderer::frame
     void render(world_t& world);
     void on_window_resized();
 
-    // the frame's output size; logical: as the window sees it
-    TAU_ENGINE_API VkExtent2D render_extent();
+    // the main view's output size as the window sees it (last submitted); the scene cameras' aspect
     TAU_ENGINE_API VkExtent2D logical_extent();
 
-    // views, submitted for the next render()
-    TAU_ENGINE_API void submit_output_target(u32_t target_hash, VkExtent2D extent);
+    // outputs, submitted for the next render(): each shows one view at its extent ({0, 0}: the swapchain's); none
+    // submitted: the swapchain (headless: 1280x720) shows the main view. A view no output shows is not rendered
+    TAU_ENGINE_API void submit_output_target(u32_t target_hash, VkExtent2D extent, u32_t view_hash = MAIN_VIEW);
     // the output target's sampled id from the last frame
     TAU_ENGINE_API u32_t get_target_texture_id(u32_t name_hash);
 
-    // "PrimaryView" replaces the scene's active camera
+    // MAIN_VIEW replaces the scene's active camera
     TAU_ENGINE_API void submit_view(u32_t name_hash, const view_desc_t& desc);
     TAU_ENGINE_API void set_view_debug_view(u32_t view_name_hash, debug_view_e debug_view);
     // the view's next frame keeps nothing of this one (a camera cut)
@@ -145,9 +153,8 @@ namespace tau::renderer::frame
     TAU_ENGINE_API bool find_overlay_globals_offset(u32_t view_name_hash, u32_t& out);
     // the view's globals as filled this frame (host copy); null: no such view
     TAU_ENGINE_API const gpu::GlobalData* find_view_globals(u32_t view_name_hash);
-    // 0: the primary view; a missing view: the frame's first
+    // 0: the main view (what passes outside the views bind); a missing view: the frame's first
     TAU_ENGINE_API u32_t view_globals_offset(u32_t view_name_hash);
-    TAU_ENGINE_API u32_t first_view_globals_offset();
     // seconds, smoothed over ~20 frames
     f32 frame_dt();
     // what histories kept in seconds divide by: frame_dt(), at most 1/144 s (slower frame rates keep 144 Hz's frame
@@ -170,48 +177,18 @@ namespace tau::renderer::frame
     };
     const fallbacks_t& fallbacks();
 
-    struct targets_t
+    // the frame's world data, around the main view: written by the world passes before the views read it
+    struct world_targets_t
     {
-        // the lit HDR (pre-exposed), or a debug view
-        graph::image_h scene_color;
-        graph::image_h scene_depth;
-        graph::image_h final_output;
-        // R32_UINT visible cluster << 7 | triangle, TAU_VIS_NONE where nothing was drawn
-        graph::image_h vis;
-        // uint2 per visible cluster: instance, meshlet | lod << 27 | phase << 30
-        graph::buffer_h vis_clusters;
-        // the resolve's per-class tile lists (TAU_VIS_TILES_*, VisResolveParams); tiles invalid: no resolve this view
-        struct vis_tiles_t
+        // the view whose globals the world passes bind
+        u32_t main_view = 0;
+        // the scene tables after their builds, instances invalid without a scene (use_tables)
+        struct tables_t
         {
-            graph::buffer_h tiles;
-            u32_t max_tiles = 0;
-            // the classless list = the class count
-            u32_t plain_list = 0;
-            // a second set of lists for the tiles a decal touches
-            bool decal_lists = false;
-        } vis_tiles;
-        // the decals binned around the view (visbuffer.h), count 0: none; for ray contexts beside the resolve
-        decals::view_t decals;
-        // the primary view's history this frame (history::persistent_pair declares its pairs)
-        history::history_t history;
-        // last frame's targets of the primary view (parity pairs); read them only when history.valid
-        struct prev_t
-        {
-            graph::image_h depth;
-            graph::image_h normal;
-            // the lit HDR at last frame's exposure (GlobalData.prev_exposure); none when last frame drew a debug view
-            // over it or the history is not valid
-            graph::image_h color;
-        } prev;
-        // tau_gbuffer.slang; the depth is scene_depth
-        struct gbuffer_t
-        {
-            graph::image_h albedo;
-            graph::image_h normal;
-            graph::image_h material;
-            graph::image_h emissive;
-            graph::image_h motion;
-        } gbuffer;
+            graph::buffer_h instances;
+            graph::buffer_h parts;
+            graph::buffer_h materials;
+        } tables;
         // the point/spot lights and their grid around the main view (light_grid.h), count 0: none
         struct lights_t
         {
@@ -224,16 +201,6 @@ namespace tau::renderer::frame
             u32_t count = 0;
             u32_t flags = 0;
         } lights;
-        // the directional light cascades (dir_light_shadows.h): invalid without them
-        struct dir_light_t
-        {
-            graph::image_h atlas;
-            graph::buffer_h cascades;
-            // PCSS: the atlas's min / max pyramid (TAU_DIR_LIGHT_MINMAX_LEVELS mips)
-            graph::image_h minmax;
-            // PCSS: the filtered visibility the lighting reads, x (dir_light_shadow_filter.h); invalid: the inline PCF
-            graph::image_h vis;
-        } dir_light;
         // the local lights' shadow atlas (light_shadows.h): invalid while no light reads it
         struct local_shadows_t
         {
@@ -266,6 +233,73 @@ namespace tau::renderer::frame
             // the directional light or the sky changed this frame
             bool light_edit = false;
         } gi;
+        // the reflection probes ready this frame (reflection_probes.h), binned around the main view; count 0: none
+        struct refl_probes_t
+        {
+            graph::buffer_h grid;
+            u32_t count = 0;
+        } refl_probes;
+    };
+
+    // one view's targets; the main view's are also the world passes' input (its cascades, decals and fog grid)
+    struct view_targets_t
+    {
+        render_view_t view;
+        debug_view_e debug_view = DEFAULT_DEBUG_VIEW;
+        // the main view (MAIN_VIEW, or the frame's first)
+        bool main = false;
+        // drawn, overlays over it: the swapchain or the output target
+        graph::image_h final_output;
+        bool final_is_swapchain = false;
+        // the lit HDR (pre-exposed), or a debug view
+        graph::image_h scene_color;
+        graph::image_h scene_depth;
+        // R32_UINT visible cluster << 7 | triangle, TAU_VIS_NONE where nothing was drawn
+        graph::image_h vis;
+        // uint2 per visible cluster: instance, meshlet | lod << 27 | phase << 30
+        graph::buffer_h vis_clusters;
+        // the resolve's per-class tile lists (TAU_VIS_TILES_*, VisResolveParams); tiles invalid: no resolve this view
+        struct vis_tiles_t
+        {
+            graph::buffer_h tiles;
+            u32_t max_tiles = 0;
+            // the classless list = the class count
+            u32_t plain_list = 0;
+            // a second set of lists for the tiles a decal touches
+            bool decal_lists = false;
+        } vis_tiles;
+        // the decals binned around the view (visbuffer.h), count 0: none; for ray contexts beside the resolve
+        decals::view_t decals;
+        // the view's history this frame (history::persistent_pair declares its pairs)
+        history::history_t history;
+        // the view's last frame's targets (parity pairs); read them only when history.valid
+        struct prev_t
+        {
+            graph::image_h depth;
+            graph::image_h normal;
+            // the lit HDR at last frame's exposure (GlobalData.prev_exposure); none when last frame drew a debug view
+            // over it or the history is not valid
+            graph::image_h color;
+        } prev;
+        // tau_gbuffer.slang; the depth is scene_depth
+        struct gbuffer_t
+        {
+            graph::image_h albedo;
+            graph::image_h normal;
+            graph::image_h material;
+            graph::image_h emissive;
+            graph::image_h motion;
+        } gbuffer;
+        // the directional light cascades (dir_light_shadows.h): invalid without them
+        struct dir_light_t
+        {
+            graph::image_h atlas;
+            graph::buffer_h cascades;
+            // PCSS: the atlas's min / max pyramid (TAU_DIR_LIGHT_MINMAX_LEVELS mips)
+            graph::image_h minmax;
+            // PCSS: the filtered visibility the lighting reads, x (dir_light_shadow_filter.h); invalid: the inline PCF
+            graph::image_h vis;
+        } dir_light;
         // the GI's screen side (gi_screen.h): at gather resolution the gather (luma SH pair, aux, guide) and its
         // denoised pair, at full resolution the GI (RGBA16F E / pi pre-exposed | frame count) and its side word (spec
         // ratio | near-field obscurance | moving share, gi_upscale.slang); invalid without it this frame
@@ -296,14 +330,8 @@ namespace tau::renderer::frame
             f32 rough_max = 0.0f;
             f32 fade = 0.0f;
         } reflections;
-        // the reflection probes ready this frame (reflection_probes.h), binned around the main view; count 0: none
-        struct refl_probes_t
-        {
-            graph::buffer_h grid;
-            u32_t count = 0;
-        } refl_probes;
-        // the volumetric fog around the main view (volumetrics.h); grid false: no froxels this frame (the medium may
-        // still dim the directional light and the GI's rays)
+        // the volumetric fog (volumetrics.h): the froxel grid is the main view's; grid false: no froxels in this view
+        // this frame (the medium may still dim the directional light and the GI's rays)
         struct fog_t
         {
             // RGBA16F 3D: (in-scatter x exposure, transmittance) to each slice's far boundary
@@ -322,26 +350,30 @@ namespace tau::renderer::frame
             graph::image_h dense_depth;
             bool grid = false;
         } fog;
-        // the scene tables after their builds, instances invalid without a scene (use_tables)
-        struct tables_t
-        {
-            graph::buffer_h instances;
-            graph::buffer_h parts;
-            graph::buffer_h materials;
-        } tables;
+    };
+
+    // what a frame producer sees once every view is recorded
+    struct frame_targets_t
+    {
         // invalid when headless
         graph::image_h swapchain;
-        bool final_is_swapchain = false;
-        u32_t primary_view_hash = 0;
+        // a view's output is the swapchain (drawn already)
+        bool swapchain_drawn = false;
+        // the output targets the views drew, sampled by the UI (get_target_texture_id)
+        std::span<const graph::image_h> outputs;
     };
 
     // a pass reading the scene tables (instances, mesh parts, material rows): every ray query (its alpha test,
     // tau_trace.slang), a surface rebuilt from an instance. The TLAS orders its own build
-    TAU_ENGINE_API void use_tables(graph::graph_t& g, graph::pass_h pass, const targets_t& t);
+    TAU_ENGINE_API void use_tables(graph::graph_t& g, graph::pass_h pass, const world_targets_t& w);
 
-    using producer_fn_t = void (*)(graph::graph_t& g, const targets_t& t, ecs::registry_t& reg);
-
-    // order: below FEATURE_ORDER_LIGHTING between the G-buffer and the lighting, below FEATURE_ORDER_AFTER_POST before
-    // post, the rest after; same name replaces
+    // in each view at its order: below FEATURE_ORDER_LIGHTING between the G-buffer and the lighting, below
+    // FEATURE_ORDER_AFTER_POST before post, the rest after; same name replaces
+    using producer_fn_t = void (*)(graph::graph_t& g, const world_targets_t& w, const view_targets_t& v,
+                                   ecs::registry_t& reg);
     TAU_ENGINE_API void register_producer(u32_t name_hash, i32 order, producer_fn_t fn);
+
+    // once a frame after every view, in order (the UI over the swapchain); same name replaces
+    using frame_producer_fn_t = void (*)(graph::graph_t& g, const frame_targets_t& f, ecs::registry_t& reg);
+    TAU_ENGINE_API void register_frame_producer(u32_t name_hash, i32 order, frame_producer_fn_t fn);
 } // namespace tau::renderer::frame

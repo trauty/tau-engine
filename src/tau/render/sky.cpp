@@ -118,11 +118,11 @@ namespace tau::renderer::sky
         g_stats = {};
     }
 
-    void build(graph::graph_t& g, frame::targets_t& t, const render_scene_t* rs)
+    void build(graph::graph_t& g, frame::world_targets_t& w, const render_scene_t* rs)
     {
         g_frame = {};
         g_derive_key = 0;
-        t.sky = {};
+        w.sky = {};
         g_stats.hdri = false;
         if (!rs || !rs->environment.sky_texture) { return; }
         const texture_t* tex = assets::get(rs->environment.sky_texture);
@@ -144,7 +144,7 @@ namespace tau::renderer::sky
         const bool alive = graph::persistent_alive(g, SPECULAR_NAME, key) && graph::persistent_alive(g, SH_NAME, key);
         // every usage up front (a new one recreates the image empty): storage on frames that only sample it, transfer
         // for captures and readbacks
-        t.sky.specular = graph::persistent_image(
+        w.sky.specular = graph::persistent_image(
             g, SPECULAR_NAME,
             {.format = VK_FORMAT_R16G16B16A16_SFLOAT,
              .width = TAU_SKY_SPECULAR_SIZE,
@@ -154,7 +154,7 @@ namespace tau::renderer::sky
              .cube = true,
              .usage = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT},
             key);
-        t.sky.sh = graph::persistent_buffer(g, SH_NAME, {sizeof(gpu::SkySH)}, key);
+        w.sky.sh = graph::persistent_buffer(g, SH_NAME, {sizeof(gpu::SkySH)}, key);
 
         VkImage& derived = g_derived[key];
         if (!alive || derived != tex->image)
@@ -162,19 +162,19 @@ namespace tau::renderer::sky
             // still building: the constant sky until both run
             if (pipelines::get(g_prefilter) == VK_NULL_HANDLE || pipelines::get(g_sh) == VK_NULL_HANDLE)
             {
-                t.sky = {};
+                w.sky = {};
                 return;
             }
             derived = tex->image;
             g_stats.derives++;
-            const derive_pass_t d = {t.sky.specular, t.sky.sh,           tex->cube_id, static_cast<u32_t>(tex->width),
-                                     tex->mips,      t.primary_view_hash};
+            const derive_pass_t d = {w.sky.specular, w.sky.sh,   tex->cube_id, static_cast<u32_t>(tex->width),
+                                     tex->mips,      w.main_view};
             // nothing may read them this frame (a debug view): never culled
             g_derive_key = key;
             g_derive_passes[0] = graph::add_pass(g, "SkyPrefilter", &record_prefilter, d, graph::PASS_SIDE_EFFECT);
-            graph::use(g, g_derive_passes[0], t.sky.specular, graph::access_e::STORAGE_WRITE, graph::load_e::DONT_CARE);
+            graph::use(g, g_derive_passes[0], w.sky.specular, graph::access_e::STORAGE_WRITE, graph::load_e::DONT_CARE);
             g_derive_passes[1] = graph::add_pass(g, "SkySH", &record_sh, d, graph::PASS_SIDE_EFFECT);
-            graph::use(g, g_derive_passes[1], t.sky.sh, graph::access_e::STORAGE_WRITE);
+            graph::use(g, g_derive_passes[1], w.sky.sh, graph::access_e::STORAGE_WRITE);
         }
 
         g_frame = {
@@ -198,32 +198,32 @@ namespace tau::renderer::sky
         g_derive_key = 0;
     }
 
-    void use(graph::graph_t& g, graph::pass_h pass, const frame::targets_t::sky_t& sky)
+    void use(graph::graph_t& g, graph::pass_h pass, const frame::world_targets_t::sky_t& sky)
     {
         if (!sky.specular.valid()) { return; }
         graph::use(g, pass, sky.specular, graph::access_e::SAMPLED);
         graph::use(g, pass, sky.sh, graph::access_e::STORAGE_READ);
     }
 
-    void background(graph::graph_t& g, const frame::targets_t& t)
+    void background(graph::graph_t& g, const frame::world_targets_t& w, const frame::view_targets_t& v)
     {
-        const graph::pass_h pass = graph::add_pass(g, "SkyBackground", &record_background,
-                                                   background_pass_t{t.scene_color, t.primary_view_hash});
-        graph::use(g, pass, t.scene_color, graph::access_e::STORAGE_WRITE, graph::load_e::DONT_CARE);
-        use(g, pass, t.sky);
+        const graph::pass_h pass =
+            graph::add_pass(g, "SkyBackground", &record_background, background_pass_t{v.scene_color, v.view.name_hash});
+        graph::use(g, pass, v.scene_color, graph::access_e::STORAGE_WRITE, graph::load_e::DONT_CARE);
+        use(g, pass, w.sky);
     }
 
-    void fill_globals(const graph::graph_t& g, const frame::targets_t& t, gpu::GlobalData& globals)
+    void fill_globals(const graph::graph_t& g, const frame::world_targets_t& w, gpu::GlobalData& globals)
     {
         globals.sky_cube = 0;
         globals.sky_specular = 0;
         globals.sky_sh = 0;
         globals.sky_rotation = {1.0f, 0.0f};
         globals.sky_texel_angle = 1.0f;
-        if (!g_frame.valid || !t.sky.specular.valid()) { return; }
+        if (!g_frame.valid || !w.sky.specular.valid()) { return; }
         globals.sky_cube = g_frame.cube_id;
-        globals.sky_specular = graph::sampled_id(g, t.sky.specular);
-        globals.sky_sh = graph::address(g, t.sky.sh);
+        globals.sky_specular = graph::sampled_id(g, w.sky.specular);
+        globals.sky_sh = graph::address(g, w.sky.sh);
         globals.sky_rotation = g_frame.rotation;
         // a face spans 2 at distance 1
         globals.sky_texel_angle = 2.0f / static_cast<f32>(g_frame.size);

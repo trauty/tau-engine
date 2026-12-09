@@ -148,9 +148,11 @@ static ImGuiID default_dock_layout()
     return dockspace_id;
 }
 
-// the editor camera is the primary view outside Play
+// the editor camera is the main view outside Play
 static void submit_editor_view(tau::editor_context_t& ctx, VkExtent2D extent)
 {
+    // no viewport size yet: the output's last
+    if (extent.width == 0 || extent.height == 0) { extent = tau::renderer::frame::logical_extent(); }
     const auto& ecam = ctx.editor_camera;
     const f32 aspect = extent.height ? (f32)extent.width / (f32)extent.height : 1.0f;
     const tau::vec3 forward = tau::forward(ecam.rotation);
@@ -160,12 +162,9 @@ static void submit_editor_view(tau::editor_context_t& ctx, VkExtent2D extent)
     ctx.view = m.view;
     ctx.view_proj = m.view_proj;
 
-    tau::renderer::frame::submit_view("PrimaryView"_h, {.position = ecam.position,
-                                                        .forward = forward,
-                                                        .up = up,
-                                                        .fov_deg = ecam.fov_deg,
-                                                        .z_near = ecam.near_plane,
-                                                        .extent = tau::renderer::frame::render_extent()});
+    tau::renderer::frame::submit_view(
+        tau::renderer::frame::MAIN_VIEW,
+        {.position = ecam.position, .forward = forward, .up = up, .fov_deg = ecam.fov_deg, .z_near = ecam.near_plane});
 }
 
 // XWayland reports zero-size monitors while every monitor is off, and ImGui asserts on them
@@ -210,7 +209,8 @@ static void update_editor_ui(tau::editor_context_t& ctx)
         ImGui::Render();
         tau::editor::imgui::submit(ImGui::GetDrawData());
 
-        const VkExtent2D extent = tau::renderer::frame::render_extent();
+        // {0, 0}: the swapchain's
+        const VkExtent2D extent = {ctx.viewport_width, ctx.viewport_height};
         tau::renderer::frame::submit_output_target("EditorViewport"_h, extent);
         submit_editor_view(ctx, extent);
         return;
@@ -265,15 +265,16 @@ static void update_editor_ui(tau::editor_context_t& ctx)
     ImGui::Render();
     tau::editor::imgui::submit(ImGui::GetDrawData());
 
-    tau::renderer::frame::submit_output_target("EditorViewport"_h, {ctx.viewport_width, ctx.viewport_height});
+    const VkExtent2D viewport = {ctx.viewport_width, ctx.viewport_height};
+    tau::renderer::frame::submit_output_target("EditorViewport"_h, viewport);
 
-    tau::renderer::frame::set_view_debug_view("PrimaryView"_h, ctx.debug_view);
-    tau::renderer::frame::set_view_post_processing("PrimaryView"_h, ctx.post_processing);
+    tau::renderer::frame::set_view_debug_view(tau::renderer::frame::MAIN_VIEW, ctx.debug_view);
+    tau::renderer::frame::set_view_post_processing(tau::renderer::frame::MAIN_VIEW, ctx.post_processing);
 
     if (ctx.cur_mode == tau::editor_mode_e::EDIT)
     {
         tau::editor::editor_camera::update(ctx);
-        submit_editor_view(ctx, tau::renderer::frame::logical_extent());
+        submit_editor_view(ctx, viewport);
     }
 }
 
@@ -361,25 +362,47 @@ int main(i32 argc, char** argv)
                                 .discards = tau::editor::commands::discards_e::EVERYTHING,
                                 .run = [](tau::world_t&, tau::editor_context_t&,
                                           const tau::editor::commands::request_t&) { tau::engine::exit(); }});
-    // after the transform update, before the overlay
-    tau::renderer::frame::register_producer(
-        "EditorColliders"_h, tau::renderer::FEATURE_ORDER_OVERLAY - 1,
-        [](tau::renderer::graph::graph_t&, const tau::renderer::frame::targets_t&, tau::ecs::registry_t& reg)
-        {
-            if (editor_ctx.show_colliders) { tau::physics::draw_colliders(reg, "PrimaryView"_h); }
-        });
-    tau::renderer::frame::register_producer(
-        "EditorLights"_h, tau::renderer::FEATURE_ORDER_OVERLAY - 1,
-        [](tau::renderer::graph::graph_t&, const tau::renderer::frame::targets_t&, tau::ecs::registry_t& reg)
-        { tau::editor::light_gizmos::draw(reg, editor_ctx, "PrimaryView"_h); });
-    tau::renderer::frame::register_producer(
-        "EditorDecals"_h, tau::renderer::FEATURE_ORDER_OVERLAY - 1,
-        [](tau::renderer::graph::graph_t&, const tau::renderer::frame::targets_t&, tau::ecs::registry_t& reg)
-        { tau::editor::decal_gizmos::draw(reg, editor_ctx, "PrimaryView"_h); });
-    tau::renderer::frame::register_producer(
-        "EditorGiVolumes"_h, tau::renderer::FEATURE_ORDER_OVERLAY - 1,
-        [](tau::renderer::graph::graph_t&, const tau::renderer::frame::targets_t&, tau::ecs::registry_t& reg)
-        { tau::editor::volume_gizmos::draw(reg, editor_ctx, "PrimaryView"_h); });
+    // after the transform update, before the overlay; the main view's
+    tau::renderer::frame::register_producer("EditorColliders"_h, tau::renderer::FEATURE_ORDER_OVERLAY - 1,
+                                            [](tau::renderer::graph::graph_t&,
+                                               const tau::renderer::frame::world_targets_t&,
+                                               const tau::renderer::frame::view_targets_t& v, tau::ecs::registry_t& reg)
+                                            {
+                                                if (v.main && editor_ctx.show_colliders)
+                                                {
+                                                    tau::physics::draw_colliders(reg, v.view.name_hash);
+                                                }
+                                            });
+    tau::renderer::frame::register_producer("EditorLights"_h, tau::renderer::FEATURE_ORDER_OVERLAY - 1,
+                                            [](tau::renderer::graph::graph_t&,
+                                               const tau::renderer::frame::world_targets_t&,
+                                               const tau::renderer::frame::view_targets_t& v, tau::ecs::registry_t& reg)
+                                            {
+                                                if (v.main)
+                                                {
+                                                    tau::editor::light_gizmos::draw(reg, editor_ctx, v.view.name_hash);
+                                                }
+                                            });
+    tau::renderer::frame::register_producer("EditorDecals"_h, tau::renderer::FEATURE_ORDER_OVERLAY - 1,
+                                            [](tau::renderer::graph::graph_t&,
+                                               const tau::renderer::frame::world_targets_t&,
+                                               const tau::renderer::frame::view_targets_t& v, tau::ecs::registry_t& reg)
+                                            {
+                                                if (v.main)
+                                                {
+                                                    tau::editor::decal_gizmos::draw(reg, editor_ctx, v.view.name_hash);
+                                                }
+                                            });
+    tau::renderer::frame::register_producer("EditorGiVolumes"_h, tau::renderer::FEATURE_ORDER_OVERLAY - 1,
+                                            [](tau::renderer::graph::graph_t&,
+                                               const tau::renderer::frame::world_targets_t&,
+                                               const tau::renderer::frame::view_targets_t& v, tau::ecs::registry_t& reg)
+                                            {
+                                                if (v.main)
+                                                {
+                                                    tau::editor::volume_gizmos::draw(reg, editor_ctx, v.view.name_hash);
+                                                }
+                                            });
     tau::editor::settings::load(editor_ctx);
 
     if (have_startup_project) { tau::editor::project_open::request(startup_project, editor_ctx); }

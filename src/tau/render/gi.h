@@ -27,18 +27,19 @@ namespace tau::renderer::gi
     void init();
     void shutdown();
 
-    // after the shadows, before the lighting: this frame's probe rays, cache shading and probe update around center
-    // (the main view's position) into t.gi; nothing with the GI off or without a scene. exposure: the main view's as
-    // the CPU last knew it (exposure::values_t.latest); cut: the main view cut this frame (history_t.cut)
-    void build(graph::graph_t& g, frame::targets_t& t, const render_scene_t* scene, const vec3& center, f32 exposure,
-               bool cut);
+    // after the shadows, before the lighting: this frame's probe rays, cache shading and probe update around the main
+    // view into w.gi (its hits read the main view's cascades and decals); nothing with the GI off or without a scene.
+    // exposure: the main view's as the CPU last knew it (exposure::values_t.latest)
+    void build(graph::graph_t& g, frame::world_targets_t& w, const frame::view_targets_t& main,
+               const render_scene_t* scene, f32 exposure);
     // after execute (also when the view graph did not run): world passes that did not run start the GI over
     void commit(const graph::graph_t& g);
-    // after compile: GlobalData.gi of every view
-    void fill_globals(const graph::graph_t& g, const frame::targets_t& t, gpu::GlobalData& globals);
+    // after compile: GlobalData.gi of every view (the main view's decals)
+    void fill_globals(const graph::graph_t& g, const frame::world_targets_t& w, const frame::view_targets_t& main,
+                      gpu::GlobalData& globals);
     // a pass reading the irradiance (tau_irradiance.slang), the SH of its sky fallback included (also without GI this
     // frame)
-    void use(graph::graph_t& g, graph::pass_h pass, const frame::targets_t& t);
+    void use(graph::graph_t& g, graph::pass_h pass, const frame::world_targets_t& w);
     // this frame's world exposure (the world data holds radiance x it), 0 without GI this frame; after build
     f32 world_exposure();
 
@@ -46,8 +47,8 @@ namespace tau::renderer::gi
     // from the start (measure::start)
     void restart();
 
-    // the cache's debug views at the G-buffer into t.scene_color
-    void view(graph::graph_t& g, const frame::targets_t& t, u32_t view_hash, frame::debug_view_e view);
+    // the cache's debug views at the view's G-buffer into v.scene_color
+    void view(graph::graph_t& g, const frame::world_targets_t& w, const frame::view_targets_t& v);
 
     struct stats_t
     {

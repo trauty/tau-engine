@@ -23,22 +23,24 @@ namespace tau::renderer::reflection_probes
     void init();
     void shutdown();
 
-    // after the GI's world passes, before the screen GI: this frame's captures and the grid around center (the light
-    // grid's) into t.refl_probes. exposure: the main view's as the CPU last knew it (exposure::values_t.latest)
-    void build(graph::graph_t& g, frame::targets_t& t, const render_scene_t* scene, const vec3& center, f32 exposure);
+    // after the GI's world passes, before the screen GI: this frame's captures (lit with the main view's cascades and
+    // decals) and the grid around the main view into w.refl_probes. exposure: the main view's as the CPU last knew it
+    // (exposure::values_t.latest)
+    void build(graph::graph_t& g, frame::world_targets_t& w, const frame::view_targets_t& main,
+               const render_scene_t* scene, f32 exposure);
     // the next build starts over as at a load (measure::start)
     void restart();
     // after execute (also when the view graph did not run): faces that did not capture are captured again, a probe
     // whose finish did not run is captured anew
     void commit(const graph::graph_t& g);
     // after compile: GlobalData.refl_probes of every view
-    void fill_globals(const graph::graph_t& g, const frame::targets_t& t, gpu::GlobalData& globals);
+    void fill_globals(const graph::graph_t& g, const frame::world_targets_t& w, gpu::GlobalData& globals);
     // a pass reading them (tau_refl_probes.slang)
-    void use(graph::graph_t& g, graph::pass_h pass, const frame::targets_t& t);
+    void use(graph::graph_t& g, graph::pass_h pass, const frame::world_targets_t& w);
 
-    // after the lighting: the probe term at the G-buffer into a target of its own that the later passes read as
-    // t.scene_color
-    void view(graph::graph_t& g, frame::targets_t& t, u32_t view_hash, frame::debug_view_e view);
+    // after the lighting: the probe term at the view's G-buffer into a target of its own that the later passes read
+    // as v.scene_color
+    void view(graph::graph_t& g, const frame::world_targets_t& w, frame::view_targets_t& v);
 
     struct stats_t
     {

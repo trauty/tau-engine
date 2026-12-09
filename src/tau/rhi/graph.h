@@ -17,12 +17,14 @@ namespace tau::renderer::graph
     {
         u32_t index = NONE;
         bool valid() const { return index != NONE; }
+        bool operator==(const image_h&) const = default;
     };
 
     struct buffer_h
     {
         u32_t index = NONE;
         bool valid() const { return index != NONE; }
+        bool operator==(const buffer_h&) const = default;
     };
 
     struct pass_h

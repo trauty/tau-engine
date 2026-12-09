@@ -62,8 +62,16 @@ namespace tau::renderer
         std::vector<gpu::OverlayItem> gpu_items;
         VkDeviceAddress items_address = 0;
 
-        std::vector<draw_t> scene_draws;
-        std::vector<draw_t> top_draws;
+        // a view's draws this frame, made from every pending item at the frame's first build
+        struct view_draws_t
+        {
+            u32_t view_hash = 0;
+            std::vector<draw_t> scene;
+            std::vector<draw_t> top;
+        };
+        std::vector<view_draws_t> g_draws;
+        u32_t g_draw_views = 0;
+        u64_t g_draws_frame = ~0ull;
 
         pipeline_pair_t scene_pipelines;
         pipeline_pair_t top_pipelines;
@@ -97,13 +105,30 @@ namespace tau::renderer
             }
         }
 
-        void record_scene(const graph::record_ctx_t& rc, const void*) { draw(rc.cmd, scene_pipelines, scene_draws); }
-        void record_top(const graph::record_ctx_t& rc, const void*) { draw(rc.cmd, top_pipelines, top_draws); }
+        // pass data: the index in g_draws
+        void record_scene(const graph::record_ctx_t& rc, const void* data)
+        { draw(rc.cmd, scene_pipelines, g_draws[*static_cast<const u32_t*>(data)].scene); }
+        void record_top(const graph::record_ctx_t& rc, const void* data)
+        { draw(rc.cmd, top_pipelines, g_draws[*static_cast<const u32_t*>(data)].top); }
 
-        void build(graph::graph_t& g, const frame::targets_t& t, ecs::registry_t&)
+        u32_t view_draws(u32_t view_hash)
         {
-            scene_draws.clear();
-            top_draws.clear();
+            for (u32_t i = 0; i < g_draw_views; i++)
+            {
+                if (g_draws[i].view_hash == view_hash) { return i; }
+            }
+            if (g_draw_views == g_draws.size()) { g_draws.emplace_back(); }
+            view_draws_t& d = g_draws[g_draw_views];
+            d.view_hash = view_hash;
+            d.scene.clear();
+            d.top.clear();
+            return g_draw_views++;
+        }
+
+        // every pending item into its view's draws; items of a view not rendered are dropped
+        void gather()
+        {
+            g_draw_views = 0;
             if (pending.empty()) { return; }
 
             const VkDeviceAddress lines_address =
@@ -116,15 +141,18 @@ namespace tau::renderer
 
             for (const pending_item_t& item : pending)
             {
+                const gpu::GlobalData* globals = frame::find_view_globals(item.view_hash);
+                if (!globals) { continue; }
                 gpu::OverlayItem gpu;
                 gpu.model = item.world;
                 gpu.color = item.color;
                 gpu.mode = static_cast<u32_t>(item.mode);
                 gpu.line_width = item.line_width;
-                gpu.viewport_size = {static_cast<f32>(frame::render_extent().width),
-                                     static_cast<f32>(frame::render_extent().height)};
+                gpu.viewport_size = {static_cast<f32>(globals->render_size.x),
+                                     static_cast<f32>(globals->render_size.y)};
 
-                std::vector<draw_t>& target = item.depth == overlay_depth_e::SCENE ? scene_draws : top_draws;
+                view_draws_t& d = g_draws[view_draws(item.view_hash)];
+                std::vector<draw_t>& target = item.depth == overlay_depth_e::SCENE ? d.scene : d.top;
                 if (item.mode == item_mode_e::MESH)
                 {
                     // a draw per part: its level-0 meshlets from the part table
@@ -150,29 +178,41 @@ namespace tau::renderer
             items_address = upload_frame_data(gpu_items.data(), gpu_items.size() * sizeof(gpu::OverlayItem));
             pending.clear();
             pending_lines.clear();
+        }
 
-            if (!t.final_output.valid()) { return; }
-
-            if (!scene_draws.empty() && t.scene_depth.valid())
+        void build(graph::graph_t& g, const frame::world_targets_t& w, const frame::view_targets_t& t, ecs::registry_t&)
+        {
+            if (g_draws_frame != frame::frame_number())
             {
-                const graph::pass_h pass = graph::add_pass(g, "OverlayScene", &record_scene);
+                g_draws_frame = frame::frame_number();
+                gather();
+            }
+            if (!t.final_output.valid()) { return; }
+            u32_t index = 0;
+            while (index < g_draw_views && g_draws[index].view_hash != t.view.name_hash) { index++; }
+            if (index == g_draw_views) { return; }
+            const view_draws_t& d = g_draws[index];
+
+            if (!d.scene.empty() && t.scene_depth.valid())
+            {
+                const graph::pass_h pass = graph::add_pass(g, "OverlayScene", &record_scene, index);
                 graph::use(g, pass, t.final_output, graph::access_e::COLOR_READ_WRITE);
                 graph::use(g, pass, t.scene_depth, graph::access_e::DEPTH_READ);
                 // the mesh items' parts
-                graph::use(g, pass, t.tables.parts, graph::access_e::STORAGE_READ);
+                graph::use(g, pass, w.tables.parts, graph::access_e::STORAGE_READ);
             }
 
-            if (!top_draws.empty())
+            if (!d.top.empty())
             {
                 const graph::image_h depth = graph::create_image(g, "OverlayDepth",
                                                                  {.format = ctx.depth_format,
-                                                                  .width = frame::render_extent().width,
-                                                                  .height = frame::render_extent().height,
+                                                                  .width = t.view.extent.width,
+                                                                  .height = t.view.extent.height,
                                                                   .clear = {.depthStencil = {0.0f, 0}}});
-                const graph::pass_h pass = graph::add_pass(g, "OverlayTop", &record_top);
+                const graph::pass_h pass = graph::add_pass(g, "OverlayTop", &record_top, index);
                 graph::use(g, pass, t.final_output, graph::access_e::COLOR_READ_WRITE);
                 graph::use(g, pass, depth, graph::access_e::DEPTH_WRITE, graph::load_e::CLEAR);
-                graph::use(g, pass, t.tables.parts, graph::access_e::STORAGE_READ);
+                graph::use(g, pass, w.tables.parts, graph::access_e::STORAGE_READ);
             }
         }
     } // namespace
@@ -224,8 +264,8 @@ namespace tau::renderer
             top_pipelines = {};
             pending.clear();
             pending_lines.clear();
-            scene_draws.clear();
-            top_draws.clear();
+            g_draws.clear();
+            g_draw_views = 0;
         }
     } // namespace overlay
 } // namespace tau::renderer

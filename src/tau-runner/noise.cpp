@@ -171,10 +171,12 @@ namespace tau::runner::noise
         }
 
         // the HDR before post (SceneColor, RGBA16F) and the GI history (count in alpha) on a measured frame
-        void build_read_pass(renderer::graph::graph_t& g, const renderer::frame::targets_t& t, ecs::registry_t&)
+        // the main view's
+        void build_read_pass(renderer::graph::graph_t& g, const renderer::frame::world_targets_t&,
+                             const renderer::frame::view_targets_t& t, ecs::registry_t&)
         {
-            if (!read_this_frame || !t.scene_color.valid()) { return; }
-            extent = renderer::frame::render_extent();
+            if (!t.main || !read_this_frame || !t.scene_color.valid()) { return; }
+            extent = t.view.extent;
             const bool measured = this_frame < cfg.warmup + cfg.frames;
             read_pass_t p = {t.scene_color, {}};
             if (measured && t.gi_screen.gi.valid())

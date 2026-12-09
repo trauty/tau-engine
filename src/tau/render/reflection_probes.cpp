@@ -117,7 +117,7 @@ namespace tau::renderer::reflection_probes
             graph::image_h stage;
             graph::image_h cube;
             graph::buffer_h sh;
-            frame::targets_t::lights_t lights;
+            frame::world_targets_t::lights_t lights;
             decals::view_t decals;
             vec3 capture;
             f32 exposure = 1.0f;
@@ -132,7 +132,7 @@ namespace tau::renderer::reflection_probes
             graph::image_h normal;
             graph::image_h material;
             graph::image_h out;
-            frame::targets_t::gi_screen_t ambient;
+            frame::view_targets_t::gi_screen_t ambient;
             u32_t view = 0;
         };
 
@@ -460,11 +460,13 @@ namespace tau::renderer::reflection_probes
 
     void restart() { g_restart = true; }
 
-    void build(graph::graph_t& g, frame::targets_t& t, const render_scene_t* scene, const vec3& center, f32 exposure)
+    void build(graph::graph_t& g, frame::world_targets_t& w, const frame::view_targets_t& main,
+               const render_scene_t* scene, f32 exposure)
     {
+        const vec3& center = main.view.position;
         using graph::access_e;
         g_frame = {};
-        t.refl_probes = {};
+        w.refl_probes = {};
         g_stats.active = false;
         g_stats.probes = 0;
         g_stats.ready = 0;
@@ -629,7 +631,7 @@ namespace tau::renderer::reflection_probes
                                              .usage = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT});
         }
 
-        const u32_t view_hash = t.primary_view_hash;
+        const u32_t view_hash = w.main_view;
         for (const step_t& step : steps)
         {
             const slot_t& sl = slots[step.slot];
@@ -637,8 +639,8 @@ namespace tau::renderer::reflection_probes
                 .stage = stage,
                 .cube = cubes[step.slot],
                 .sh = shs[step.slot],
-                .lights = t.lights,
-                .decals = t.decals,
+                .lights = w.lights,
+                .decals = main.decals,
                 .capture = sl.capture,
                 .exposure = step.exposure,
                 .blend = step.blend,
@@ -655,7 +657,7 @@ namespace tau::renderer::reflection_probes
             sp.finish = step.finish;
             sp.capture = graph::add_pass(g, "ReflProbeCapture", &record_capture, d, graph::PASS_SIDE_EFFECT);
             graph::use(g, sp.capture, stage, access_e::STORAGE_WRITE);
-            hit_light::use(g, sp.capture, t);
+            hit_light::use(g, sp.capture, w, main);
             if (!step.finish) { continue; }
             sp.filter = graph::add_pass(g, "ReflProbeFilter", &record_filter, d, graph::PASS_SIDE_EFFECT);
             graph::use(g, sp.filter, stage, access_e::STORAGE_READ_WRITE);
@@ -698,7 +700,7 @@ namespace tau::renderer::reflection_probes
         graph::use(g, pass, g_frame.grid, access_e::STORAGE_WRITE);
         graph::use(g, pass, counters, access_e::STORAGE_READ_WRITE);
         world_grid::end_stats(g, world_grid::grid_e::REFL_PROBES, counters);
-        t.refl_probes = {.grid = g_frame.grid, .count = static_cast<u32_t>(g_frame.ready.size())};
+        w.refl_probes = {.grid = g_frame.grid, .count = static_cast<u32_t>(g_frame.ready.size())};
     }
 
     void commit(const graph::graph_t& g)
@@ -727,10 +729,10 @@ namespace tau::renderer::reflection_probes
         g_steps.clear();
     }
 
-    void fill_globals(const graph::graph_t& g, const frame::targets_t& t, gpu::GlobalData& globals)
+    void fill_globals(const graph::graph_t& g, const frame::world_targets_t& w, gpu::GlobalData& globals)
     {
         // the grid's build reads the table; cubes and SH no needed pass samples (the path traced view): 0
-        if (!g_frame.valid || t.refl_probes.count == 0 || !graph::realized(g, g_frame.grid)) { return; }
+        if (!g_frame.valid || w.refl_probes.count == 0 || !graph::realized(g, g_frame.grid)) { return; }
         if (g_frame.address == 0)
         {
             std::vector<gpu::ReflProbe> records;
@@ -771,9 +773,9 @@ namespace tau::renderer::reflection_probes
         globals.refl_probes = g_frame.address;
     }
 
-    void use(graph::graph_t& g, graph::pass_h pass, const frame::targets_t& t)
+    void use(graph::graph_t& g, graph::pass_h pass, const frame::world_targets_t& w)
     {
-        if (!g_frame.valid || t.refl_probes.count == 0) { return; }
+        if (!g_frame.valid || w.refl_probes.count == 0) { return; }
         graph::use(g, pass, g_frame.grid, graph::access_e::STORAGE_READ);
         for (const ready_t& r : g_frame.ready)
         {
@@ -787,8 +789,10 @@ namespace tau::renderer::reflection_probes
         bool is_view(frame::debug_view_e view) { return view == frame::debug_view_e::REFLECTION_PROBES; }
     } // namespace
 
-    void view(graph::graph_t& g, frame::targets_t& t, u32_t view_hash, frame::debug_view_e view)
+    void view(graph::graph_t& g, const frame::world_targets_t& w, frame::view_targets_t& t)
     {
+        const u32_t view_hash = t.view.name_hash;
+        const frame::debug_view_e view = t.debug_view;
         using graph::access_e;
         if (!is_view(view) || !t.scene_color.valid()) { return; }
         const VkExtent2D extent = graph::extent(g, t.scene_color);
@@ -825,9 +829,9 @@ namespace tau::renderer::reflection_probes
         graph::use(g, pass, color, access_e::STORAGE_WRITE);
         // the refit's ambient
         gi_screen::use_lit(g, pass, t);
-        gi::use(g, pass, t);
-        sky::use(g, pass, t.sky);
-        use(g, pass, t);
+        gi::use(g, pass, w);
+        sky::use(g, pass, w.sky);
+        use(g, pass, w);
     }
 
     stats_t stats() { return g_stats; }

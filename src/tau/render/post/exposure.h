@@ -31,9 +31,9 @@ namespace tau::renderer::exposure
                    std::span<const u32_t> offsets);
 
     // after the lit HDR's last writer, before post: the histogram (auto, measure) and the adaptation; luminance: the
-    // debug view into a target of its own that becomes t.scene_color (the lit image stays the next frame's screen
+    // debug view into a target of its own that becomes v.scene_color (the lit image stays the next frame's screen
     // reuse)
-    void build(graph::graph_t& g, frame::targets_t& t, bool measure, bool luminance);
+    void build(graph::graph_t& g, frame::view_targets_t& v, bool measure, bool luminance);
 
     // after the anti-aliasing: a metered restart's HDR at the snapped exposure, in a target of its own; every history
     // (the anti-aliasing's too) keeps this frame's exposure, which the next frame's prev_exposure rescales from.

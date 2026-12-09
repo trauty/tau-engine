@@ -8,6 +8,6 @@
 namespace tau::renderer::hit_light
 {
     // the scene tables, the GI's cache and irradiance (its sky SH included), the sky, the lights, both shadow kinds,
-    // the medium and the view's decals
-    void use(graph::graph_t& g, graph::pass_h pass, const frame::targets_t& t);
+    // the medium, and v's cascades and decals (the world passes' v: the main view)
+    void use(graph::graph_t& g, graph::pass_h pass, const frame::world_targets_t& w, const frame::view_targets_t& v);
 } // namespace tau::renderer::hit_light

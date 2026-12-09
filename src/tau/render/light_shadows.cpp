@@ -1023,18 +1023,18 @@ namespace tau::renderer::light_shadows
         st.stats.moving = static_cast<u32_t>(st.moving.size());
     }
 
-    void build(graph::graph_t& g, frame::targets_t& t, const render_scene_t* scene, u32_t view_hash,
-               frame::debug_view_e debug_view)
+    void build(graph::graph_t& g, frame::world_targets_t& w, const render_scene_t* scene)
     {
+        const u32_t view_hash = w.main_view;
         using graph::access_e;
-        t.local_shadows = {};
+        w.local_shadows = {};
         state_t& st = g_state;
         if (!scene || !st.active || st.generation != scene->generation) { return; }
 
         const u32_t res = st.res;
         // the copies both ways: PROMOTE reads the atlas and writes the static atlas
         constexpr VkImageUsageFlags copy_usage = VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
-        t.local_shadows.atlas = graph::persistent_image(
+        w.local_shadows.atlas = graph::persistent_image(
             g, ATLAS_NAME,
             {.format = VK_FORMAT_D16_UNORM,
              .width = res,
@@ -1047,7 +1047,7 @@ namespace tau::renderer::light_shadows
                                      .height = res,
                                      .usage = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | copy_usage});
         const u32_t cells = res / TAU_LIGHT_SHADOW_MINMAX_CELL;
-        t.local_shadows.minmax =
+        w.local_shadows.minmax =
             graph::persistent_image(g, MINMAX_NAME,
                                     {.format = VK_FORMAT_R32G32_SFLOAT,
                                      .width = cells,
@@ -1110,8 +1110,8 @@ namespace tau::renderer::light_shadows
             if (promotes > 0)
             {
                 pass = graph::add_pass(g, "LocalShadowPromote", &record_copy,
-                                       copy_pass_t{t.local_shadows.atlas, statics, 0, promotes});
-                graph::use(g, pass, t.local_shadows.atlas, access_e::TRANSFER_SRC);
+                                       copy_pass_t{w.local_shadows.atlas, statics, 0, promotes});
+                graph::use(g, pass, w.local_shadows.atlas, access_e::TRANSFER_SRC);
                 graph::use(g, pass, statics, access_e::TRANSFER_DST);
             }
             if (!direct && !st.clears.empty())
@@ -1122,45 +1122,48 @@ namespace tau::renderer::light_shadows
             if (copies > 0)
             {
                 pass = graph::add_pass(g, "LocalShadowCopy", &record_copy,
-                                       copy_pass_t{statics, t.local_shadows.atlas, promotes, copies});
+                                       copy_pass_t{statics, w.local_shadows.atlas, promotes, copies});
                 graph::use(g, pass, statics, access_e::TRANSFER_SRC);
-                graph::use(g, pass, t.local_shadows.atlas, access_e::TRANSFER_DST);
+                graph::use(g, pass, w.local_shadows.atlas, access_e::TRANSFER_DST);
             }
             if (direct)
             {
-                draw_layer(g, *scene, st.statics, t.local_shadows.atlas, "LocalShadowStatic", view_hash, faces, true);
+                draw_layer(g, *scene, st.statics, w.local_shadows.atlas, "LocalShadowStatic", view_hash, faces, true);
             }
             if (!st.dynamics.pairs.empty())
             {
-                draw_layer(g, *scene, st.dynamics, t.local_shadows.atlas, "LocalShadowDynamic", view_hash, faces,
+                draw_layer(g, *scene, st.dynamics, w.local_shadows.atlas, "LocalShadowDynamic", view_hash, faces,
                            false);
             }
 
             minmax_pass_t m;
-            m.atlas = t.local_shadows.atlas;
-            m.minmax = t.local_shadows.minmax;
+            m.atlas = w.local_shadows.atlas;
+            m.minmax = w.local_shadows.minmax;
             m.blocks = upload_frame_data(st.blocks.data(), st.blocks.size() * 4);
             m.count = static_cast<u32_t>(st.blocks.size());
             m.view_hash = view_hash;
             pass = graph::add_pass(g, "LocalShadowMinMax", &record_minmax, m);
-            graph::use(g, pass, t.local_shadows.atlas, access_e::SAMPLED);
-            graph::use(g, pass, t.local_shadows.minmax, access_e::STORAGE_READ_WRITE);
+            graph::use(g, pass, w.local_shadows.atlas, access_e::SAMPLED);
+            graph::use(g, pass, w.local_shadows.minmax, access_e::STORAGE_READ_WRITE);
             st.end_pass = graph::pass_count(g);
         }
+    }
 
-        if (debug_view == frame::debug_view_e::LOCAL_SHADOWS && t.scene_color.valid())
-        {
-            const std::vector<u32_t> states = tile_states(*scene);
-            view_pass_t v;
-            v.color = t.scene_color;
-            v.atlas = t.local_shadows.atlas;
-            v.states = upload_frame_data(states.data(), states.size() * 4);
-            v.tiles = st.tiles_x;
-            v.view_hash = view_hash;
-            const graph::pass_h pass = graph::add_pass(g, "LocalShadowView", &record_view, v);
-            graph::use(g, pass, t.scene_color, access_e::STORAGE_WRITE);
-            graph::use(g, pass, t.local_shadows.atlas, access_e::SAMPLED);
-        }
+    void view(graph::graph_t& g, const frame::world_targets_t& w, const frame::view_targets_t& v,
+              const render_scene_t* scene)
+    {
+        if (v.debug_view != frame::debug_view_e::LOCAL_SHADOWS || !v.scene_color.valid()) { return; }
+        if (!scene || !w.local_shadows.atlas.valid()) { return; }
+        const std::vector<u32_t> states = tile_states(*scene);
+        view_pass_t p;
+        p.color = v.scene_color;
+        p.atlas = w.local_shadows.atlas;
+        p.states = upload_frame_data(states.data(), states.size() * 4);
+        p.tiles = g_state.tiles_x;
+        p.view_hash = v.view.name_hash;
+        const graph::pass_h pass = graph::add_pass(g, "LocalShadowView", &record_view, p);
+        graph::use(g, pass, v.scene_color, graph::access_e::STORAGE_WRITE);
+        graph::use(g, pass, w.local_shadows.atlas, graph::access_e::SAMPLED);
     }
 
     void commit(const graph::graph_t& g)
@@ -1188,22 +1191,22 @@ namespace tau::renderer::light_shadows
         st.work.clear();
     }
 
-    void fill_globals(const graph::graph_t& g, const frame::targets_t& t, gpu::GlobalData& globals)
+    void fill_globals(const graph::graph_t& g, const frame::world_targets_t& w, gpu::GlobalData& globals)
     {
         globals.light_shadow_atlas = 0;
         globals.light_shadow_tile = 0;
         globals.light_shadow_tiles_x = 0;
         globals.light_shadow_scale = 1.0f;
         globals.light_shadow_minmax = 0;
-        if (!t.local_shadows.atlas.valid()) { return; }
-        globals.light_shadow_atlas = graph::sampled_id(g, t.local_shadows.atlas);
+        if (!w.local_shadows.atlas.valid()) { return; }
+        globals.light_shadow_atlas = graph::sampled_id(g, w.local_shadows.atlas);
         globals.light_shadow_tile = g_state.tile;
         globals.light_shadow_tiles_x = g_state.tiles_x;
         globals.light_shadow_scale = g_state.scale;
-        globals.light_shadow_minmax = graph::sampled_id(g, t.local_shadows.minmax);
+        globals.light_shadow_minmax = graph::sampled_id(g, w.local_shadows.minmax);
     }
 
-    void use(graph::graph_t& g, graph::pass_h pass, const frame::targets_t::local_shadows_t& ls)
+    void use(graph::graph_t& g, graph::pass_h pass, const frame::world_targets_t::local_shadows_t& ls)
     {
         if (!ls.atlas.valid()) { return; }
         graph::use(g, pass, ls.atlas, graph::access_e::SAMPLED);

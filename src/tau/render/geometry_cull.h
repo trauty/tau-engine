@@ -82,7 +82,7 @@ namespace tau::renderer::geometry_cull
 
     // the Hi-Z from the depth as it is now (kept while frozen)
     void build_hiz(graph::graph_t& g, const view_t& v, graph::image_h depth);
-    // the primary view's counters for stats(), read back when this frame slot comes round again
+    // the main view's counters for stats(), read back when this frame slot comes round again
     void finish(graph::graph_t& g, const view_t& v);
     // after execute (also when the view graph did not run): a Hi-Z or LOD history not written is not read next frame,
     // a counter copy not made is not collected
@@ -111,7 +111,7 @@ namespace tau::renderer::geometry_cull
         u32_t capacity = 0;
         bool frozen = false;
     };
-    // the primary view's, from the newest completed frame
+    // the main view's, from the newest completed frame
     TAU_ENGINE_API stats_t stats();
     // compute workgroups per dispatch dimension (indirect arguments split above it)
     u32_t max_dispatch();

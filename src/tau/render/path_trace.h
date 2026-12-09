@@ -15,10 +15,10 @@ namespace tau::renderer::path_trace
     void init();
     void shutdown();
 
-    // the view's next sample, the mean x exposure into t.scene_color; restart: the view's history starts over; false:
-    // nothing written (no scene)
-    bool build(graph::graph_t& g, const frame::targets_t& t, const render_scene_t* scene, u32_t view_hash,
-               bool restart);
+    // the view's next sample, the mean x exposure into v.scene_color (its history's restart starts the sum over);
+    // false: nothing written (no scene)
+    bool build(graph::graph_t& g, const frame::world_targets_t& w, const frame::view_targets_t& v,
+               const render_scene_t* scene);
     // after execute (also when the view graph did not run): a sample that did not trace is traced again
     void commit(const graph::graph_t& g);
 

@@ -6,7 +6,7 @@
 
 namespace tau { struct world_t; }
 
-// the editor's selection outline on the primary view (outline.slang): visible edges from the visibility buffer, edges
+// the editor's selection outline on the main view (outline.slang): visible edges from the visibility buffer, edges
 // behind geometry dimmed
 namespace tau::renderer::outline
 {

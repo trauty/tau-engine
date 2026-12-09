@@ -68,6 +68,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <string_view>
 #include <vector>
 
@@ -86,7 +87,15 @@ namespace tau::renderer::frame
             producer_fn_t fn;
         };
 
+        struct frame_producer_t
+        {
+            u32_t name_hash;
+            i32 order;
+            frame_producer_fn_t fn;
+        };
+
         std::vector<producer_t> g_producers;
+        std::vector<frame_producer_t> g_frame_producers;
         graph::graph_cache_t* g_cache = nullptr;
         // the world's GPU updates (tables, skinning, acceleration structures), compiled and executed before the view
         // graph, so a view that fails leaves them done and the view reads them as committed
@@ -106,9 +115,14 @@ namespace tau::renderer::frame
         };
         std::vector<pending_view_t> submitted_views;
         std::vector<pending_view_t> pending_views;
+        // this frame's views, the main view first, and the output each is drawn into (same index)
         std::vector<render_view_t> frame_views;
+        std::vector<output_target_t> view_outputs;
         std::vector<output_target_t> submitted_outputs;
         std::vector<output_target_t> frame_outputs;
+        bool g_unshown_reported = false;
+        bool g_output_taken_reported = false;
+        bool g_slots_reported = false;
         flat_map_t<debug_view_e> view_debug_views;
         // per view name: what its globals had last frame
         struct prev_view_t
@@ -119,10 +133,8 @@ namespace tau::renderer::frame
         flat_map_t<prev_view_t> g_prev_views;
         // per view name: last frame's SceneColor held the lit image (a debug view draws over it)
         flat_map_t<bool> g_scene_lit;
-        bool g_debug_view_ignored_reported = false;
         flat_map_t<bool> view_post_processing;
 
-        VkExtent2D g_render_extent = {0, 0};
         VkExtent2D g_logical_extent = {0, 0};
 
         bool image_acquired = false;
@@ -149,31 +161,21 @@ namespace tau::renderer::frame
 
         fallbacks_t g_fallbacks;
 
+        // the acquired swapchain image; null when headless
         struct inputs_t
         {
-            // swapchain image, or the output target named by hash
             VkImage swapchain = VK_NULL_HANDLE;
             VkImageView swapchain_view = VK_NULL_HANDLE;
-            bool to_swapchain = false;
-            u32_t output_hash = 0;
-            VkExtent2D output_extent = {};
-
-            u32_t post_view_hash = 0;
-            vec3 post_view_pos = {};
-            bool post_enabled = true;
         };
 
 #ifdef TAU_ENABLE_PROFILING
         TracyVkCtx tracy_vk_ctx = nullptr;
 #endif
 
-        // the extents follow a new swapchain; an output target overrides them until the next one
         void resize_swapchain()
         {
             g_rebuild = false;
-            if (!swapchain::resize()) { return; }
-            g_render_extent = swapchain::state().extent;
-            g_logical_extent = swapchain::state().logical_extent;
+            swapchain::resize();
         }
 
         // false: no image this tick
@@ -242,7 +244,7 @@ namespace tau::renderer::frame
         }
 
         u32_t view_globals_offset_at(u32_t view_index)
-        { return first_view_globals_offset() + view_index * g_globals_stride; }
+        { return (ctx.cur_frame * MAX_VIEWS_PER_FRAME + view_index) * g_globals_stride; }
 
         gpu::GlobalData* view_globals(u32_t view_index)
         { return reinterpret_cast<gpu::GlobalData*>(g_globals_mapped + view_globals_offset_at(view_index)); }
@@ -258,20 +260,20 @@ namespace tau::renderer::frame
             return set ? *set : DEFAULT_DEBUG_VIEW;
         }
 
-        // only the post view is anti-aliased; raw and path-traced views show exact pixels
+        // only the main view is anti-aliased; raw and path-traced views show exact pixels
         aa_mode_e view_aa_mode(u32_t name_hash)
         {
-            if (name_hash != "PrimaryView"_h) { return aa_mode_e::OFF; }
+            if (name_hash != MAIN_VIEW) { return aa_mode_e::OFF; }
             const debug_view_e v = view_debug_view(name_hash);
             if (v == debug_view_e::PATH_TRACED || debug_view_raw(v)) { return aa_mode_e::OFF; }
             return settings::get().aa.mode;
         }
 
-        render_view_t build_view(const pending_view_t& p)
+        render_view_t build_view(const pending_view_t& p, VkExtent2D extent)
         {
             render_view_t v;
             v.name_hash = p.name_hash;
-            v.extent = p.desc.extent.width && p.desc.extent.height ? p.desc.extent : g_render_extent;
+            v.extent = extent;
             const f32 aspect =
                 v.extent.height ? static_cast<f32>(v.extent.width) / static_cast<f32>(v.extent.height) : 1.0f;
             const camera_system::camera_matrices_t m = camera_system::matrices(
@@ -302,29 +304,27 @@ namespace tau::renderer::frame
 
         void fill_view_camera(gpu::GlobalData& globals, const render_view_t& view)
         {
-            gpu::GlobalData* slot = &globals;
-            const render_view_t& sub = view;
-            slot->view = sub.view;
-            slot->projection = sub.projection;
+            globals.view = view.view;
+            globals.projection = view.projection;
 
-            const mat4 final_view_proj = g_pre_rotation * sub.view_proj;
-            slot->view_proj = final_view_proj;
-            slot->jitter = sub.jitter;
+            const mat4 final_view_proj = g_pre_rotation * view.view_proj;
+            globals.view_proj = final_view_proj;
+            globals.jitter = view.jitter;
             // last frame's, kept per view
-            const prev_view_t* prev = g_prev_views.find(sub.name_hash);
-            slot->prev_view_proj = prev ? prev->view_proj : final_view_proj;
-            slot->prev_jitter = prev ? prev->jitter : sub.jitter;
-            g_prev_views[sub.name_hash] = {final_view_proj, sub.jitter};
+            const prev_view_t* prev = g_prev_views.find(view.name_hash);
+            globals.prev_view_proj = prev ? prev->view_proj : final_view_proj;
+            globals.prev_jitter = prev ? prev->jitter : view.jitter;
+            g_prev_views[view.name_hash] = {final_view_proj, view.jitter};
 
             // the rotation alone: the camera at the origin
-            mat4 view_rot = sub.view;
+            mat4 view_rot = view.view;
             view_rot[3] = vec4(0.0f, 0.0f, 0.0f, 1.0f);
-            slot->inv_view_proj_rel = inverse(g_pre_rotation * sub.projection * view_rot);
+            globals.inv_view_proj_rel = inverse(g_pre_rotation * view.projection * view_rot);
 
-            slot->render_size = {sub.extent.width, sub.extent.height};
-            slot->inv_render_size = vec2(sub.extent.width ? 1.0f / static_cast<f32>(sub.extent.width) : 0.0f,
-                                         sub.extent.height ? 1.0f / static_cast<f32>(sub.extent.height) : 0.0f);
-            slot->camera_pos = vec4(sub.position, 0.0f);
+            globals.render_size = {view.extent.width, view.extent.height};
+            globals.inv_render_size = vec2(view.extent.width ? 1.0f / static_cast<f32>(view.extent.width) : 0.0f,
+                                           view.extent.height ? 1.0f / static_cast<f32>(view.extent.height) : 0.0f);
+            globals.camera_pos = vec4(view.position, 0.0f);
         }
 
         // a jittered view's globals as filled, the projection without the jitter
@@ -357,29 +357,46 @@ namespace tau::renderer::frame
                   { return a.order != b.order ? a.order < b.order : a.name_hash < b.name_hash; });
     }
 
+    void register_frame_producer(u32_t name_hash, i32 order, frame_producer_fn_t fn)
+    {
+        for (frame_producer_t& p : g_frame_producers)
+        {
+            if (p.name_hash == name_hash)
+            {
+                p.order = order;
+                p.fn = fn;
+                return;
+            }
+        }
+        g_frame_producers.push_back({name_hash, order, fn});
+        std::sort(g_frame_producers.begin(), g_frame_producers.end(),
+                  [](const frame_producer_t& a, const frame_producer_t& b)
+                  { return a.order != b.order ? a.order < b.order : a.name_hash < b.name_hash; });
+    }
+
     namespace
     {
         // producers whose code is in that module
-        u32_t remove_producers_of(void* module_base)
+        template <typename T>
+        u32_t remove_of(std::vector<T>& producers, void* module_base)
         {
             const auto first =
-                std::remove_if(g_producers.begin(), g_producers.end(), [module_base](const producer_t& p)
+                std::remove_if(producers.begin(), producers.end(), [module_base](const T& p)
                                { return os::module_base_of(reinterpret_cast<const void*>(p.fn)) == module_base; });
-            const u32_t removed = static_cast<u32_t>(g_producers.end() - first);
-            g_producers.erase(first, g_producers.end());
+            const u32_t removed = static_cast<u32_t>(producers.end() - first);
+            producers.erase(first, producers.end());
             return removed;
         }
+
+        u32_t remove_producers_of(void* module_base)
+        { return remove_of(g_producers, module_base) + remove_of(g_frame_producers, module_base); }
 
         const modules::unload_hook_registrar_t g_unload({"render feature(s)", &remove_producers_of});
     } // namespace
 
     void init()
     {
-        if (!ctx.caps.headless)
-        {
-            g_render_extent = swapchain::state().extent;
-            g_logical_extent = swapchain::state().logical_extent;
-        }
+        if (!ctx.caps.headless) { g_logical_extent = swapchain::state().logical_extent; }
 
         void* tracy = nullptr;
 #ifdef TAU_ENABLE_PROFILING
@@ -558,37 +575,51 @@ namespace tau::renderer::frame
     {
         // the colour and depth with last frame's beside them; the depth comes from the visibility buffer; last frame's
         // colour only where it held the lit image (screen reuse reads it as radiance)
-        void declare_scene(graph::graph_t& g, targets_t& t, VkExtent2D extent, const history::history_t& h)
+        void declare_scene(graph::graph_t& g, view_targets_t& v)
         {
-            t.history = h;
+            const VkExtent2D extent = v.view.extent;
             const history::pair_t color = history::persistent_pair(
-                g, h, "SceneColor",
+                g, v.history, "SceneColor",
                 {.format = VK_FORMAT_R16G16B16A16_SFLOAT,
                  .width = extent.width,
                  .height = extent.height,
                  .clear = {.color = {{0.18f, 0.18f, 0.18f, 1.0f}}},
                  .usage = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT |
                           VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT});
-            t.scene_color = color.current;
-            const bool* lit = g_scene_lit.find(h.view_hash);
-            t.prev.color = color.valid && lit && *lit ? color.previous : graph::image_h{};
+            v.scene_color = color.current;
+            const bool* lit = g_scene_lit.find(v.view.name_hash);
+            v.prev.color = color.valid && lit && *lit ? color.previous : graph::image_h{};
             // reverse depth: far is 0; transfer both ways for G-buffer dumps and loads
             const history::pair_t depth = history::persistent_pair(
-                g, h, "SceneDepth",
+                g, v.history, "SceneDepth",
                 {.format = ctx.depth_format,
                  .width = extent.width,
                  .height = extent.height,
                  .usage = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT |
                           VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT});
-            t.scene_depth = depth.current;
-            t.prev.depth = depth.previous;
+            v.scene_depth = depth.current;
+            v.prev.depth = depth.previous;
+        }
+
+        // drawn, overlays over it; an output target is sampled by the editor's viewport, copied by readbacks
+        graph::image_h declare_output(graph::graph_t& g, const output_target_t& out, graph::image_h swapchain)
+        {
+            if (out.target_hash == "Swapchain"_h && swapchain.valid()) { return swapchain; }
+            return graph::persistent_image(g, "OutputTarget",
+                                           {.format = swapchain::state().format,
+                                            .width = out.extent.width,
+                                            .height = out.extent.height,
+                                            .clear = OUTPUT_CLEAR,
+                                            .usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT |
+                                                     VK_IMAGE_USAGE_TRANSFER_SRC_BIT},
+                                           out.target_hash);
         }
 
         // a neutral grey under debug views, or where nothing is shaded
-        void clear_color(graph::graph_t& g, const targets_t& t)
+        void clear_color(graph::graph_t& g, const view_targets_t& v)
         {
             const graph::pass_h pass = graph::add_pass(g, "SceneClear", [](const graph::record_ctx_t&, const void*) {});
-            graph::use(g, pass, t.scene_color, graph::access_e::COLOR_WRITE, graph::load_e::CLEAR);
+            graph::use(g, pass, v.scene_color, graph::access_e::COLOR_WRITE, graph::load_e::CLEAR);
         }
 
         // exposure, sky and directional light; zero without a scene
@@ -612,10 +643,18 @@ namespace tau::renderer::frame
         }
 
         // nothing drew the depth: far everywhere
-        void clear_depth(graph::graph_t& g, const targets_t& t)
+        void clear_depth(graph::graph_t& g, const view_targets_t& v)
         {
             const graph::pass_h pass = graph::add_pass(g, "DepthClear", [](const graph::record_ctx_t&, const void*) {});
-            graph::use(g, pass, t.scene_depth, graph::access_e::DEPTH_WRITE, graph::load_e::CLEAR);
+            graph::use(g, pass, v.scene_depth, graph::access_e::DEPTH_WRITE, graph::load_e::CLEAR);
+        }
+
+        // an output whose view is not rendered this frame
+        void clear_output(graph::graph_t& g, graph::image_h output)
+        {
+            const graph::pass_h pass =
+                graph::add_pass(g, "OutputClear", [](const graph::record_ctx_t&, const void*) {});
+            graph::use(g, pass, output, graph::access_e::COLOR_WRITE, graph::load_e::CLEAR);
         }
 
         // a frame that did not compile records only this: the swapchain image cleared and presentable (the submit
@@ -673,7 +712,7 @@ namespace tau::renderer::frame
         }
 
         // false: it did not compile, the frame records only the fallback
-        bool record_world(VkCommandBuffer cmd, world_t& world, const render_view_t* primary)
+        bool record_world(VkCommandBuffer cmd, world_t& world, const render_view_t* main)
         {
             graph::graph_t& w = g_world_graph;
             graph::begin(w, g_cache, ctx.cur_frame);
@@ -687,7 +726,7 @@ namespace tau::renderer::frame
             {
                 scene::derive(*rs);
                 // publishes its lights' tiles into their rows
-                light_shadows::update(w, *rs, primary, frame_dt());
+                light_shadows::update(w, *rs, main, frame_dt());
                 scene::build(*rs, w);
             }
 
@@ -718,27 +757,115 @@ namespace tau::renderer::frame
             history::commit(g);
         }
 
+        // a view as the graph records it
+        struct view_frame_t
+        {
+            view_targets_t t;
+            const view_profile_t* profile = nullptr;
+            bool post_enabled = true;
+            // set by its passes as they are added
+            bool drawn = false;
+            bool lit = false;
+            bool sky_only = false;
+        };
+        std::vector<view_frame_t> g_view_frames;
+        // frame_outputs' images this frame (same index), the offscreen ones
+        std::vector<graph::image_h> g_output_images;
+        std::vector<graph::image_h> g_offscreen_outputs;
+
+        void run_producers(graph::graph_t& g, const world_targets_t& w, const view_targets_t& v, ecs::registry_t& reg,
+                           size_t& next, i32 below)
+        {
+            for (; next < g_producers.size() && g_producers[next].order < below; next++)
+            {
+                g_producers[next].fn(g, w, v, reg);
+            }
+        }
+
+        // the view's visibility buffer and, when it drew, its cascades
+        void record_geometry(graph::graph_t& g, const world_targets_t& w, view_frame_t& f, const render_scene_t* rs)
+        {
+            view_targets_t& v = f.t;
+            if (debug_view_info(v.debug_view).kind == debug_view_kind_e::UNLIT) { clear_color(g, v); }
+            f.drawn = visbuffer::build(g, w, v, rs);
+            if (!f.drawn) { clear_depth(g, v); }
+            if (f.drawn) { dir_light_shadows::build(g, w, v, rs, !v.history.valid); }
+        }
+
+        // the view's lighting (or its debug view), the post chain into its output, its producers
+        void record_shading(graph::graph_t& g, const world_targets_t& w, view_frame_t& f, world_t& world)
+        {
+            view_targets_t& v = f.t;
+            ecs::registry_t& reg = world.registry;
+            const render_scene_t* rs = world.render_scene;
+            const debug_view_e debug_view = v.debug_view;
+            const debug_view_kind_e kind = debug_view_info(debug_view).kind;
+            const bool luminance_view = debug_view == debug_view_e::LUMINANCE;
+            // the path tracer in place of the lighting, the raster passes still drawn (depth, picking, outline)
+            const bool traced = debug_view == debug_view_e::PATH_TRACED;
+            // LIT views keep the lighting: it is the next frame's screen reuse
+            const bool shaded = kind != debug_view_kind_e::UNLIT;
+            const bool drawn = f.drawn;
+
+            size_t next = 0;
+            run_producers(g, w, v, reg, next, FEATURE_ORDER_LIGHTING);
+            // the G-buffer as the producers above left it
+            if (drawn) { dir_light_shadow_filter::build(g, w, v); }
+            if (drawn && shaded && !traced)
+            {
+                gi_screen::build(g, w, v);
+                reflections::build(g, w, v);
+            }
+            f.lit = traced ? path_trace::build(g, w, v, rs) : shaded && drawn && lighting::build(g, w, v);
+            // nothing in front of the sky
+            f.sky_only = shaded && !traced && !drawn && rs != nullptr;
+            if (f.sky_only) { sky::background(g, w, v); }
+            else if (shaded && !f.lit) { clear_color(g, v); }
+            const bool lit = f.lit || f.sky_only;
+            // the lit image stays the next frame's screen reuse source: fog and transparency draw into other targets
+            const bool fogged = lit && !traced && volumetrics::apply(g, w, v);
+            if (lit && !traced && (debug_view == debug_view_e::OFF || luminance_view))
+            {
+                transparency::build(g, w, v, world.render_scene, fogged);
+            }
+            // where the producers (captures) see it, like the lit HDR
+            light_shadows::view(g, w, v, rs);
+            gi::view(g, w, v);
+            gi_screen::view(g, w, v);
+            reflections::view(g, v);
+            reflection_probes::view(g, w, v);
+
+            run_producers(g, w, v, reg, next, FEATURE_ORDER_AFTER_POST);
+            ray_view::build(g, w, v, rs);
+            const bool raw = debug_view_raw(debug_view);
+            // the lit HDR as post reads it; LIT views keep the lit image's exposure
+            if (v.main) { exposure::build(g, v, lit && kind == debug_view_kind_e::SHADED, luminance_view); }
+            post::build(g, v,
+                        {
+                            .scene = rs,
+                            .profile = f.profile,
+                            .effects = f.post_enabled && !raw,
+                            .raw = raw,
+                            .aa = {// the path tracer's image as it converged
+                                   .mode = v.view.aa_mode,
+                                   .jitter = v.view.jitter,
+                                   .history = v.history,
+                                   .motion = v.gbuffer.motion,
+                                   .depth = v.scene_depth,
+                                   .prev_depth = v.prev.depth}
+            });
+            run_producers(g, w, v, reg, next, std::numeric_limits<i32>::max());
+        }
+
         void record_graph(VkCommandBuffer cmd, world_t& world, const inputs_t& in)
         {
             cpu_timers::set(cpu_timers::stage_e::GRAPH_BUILD);
             graph::begin_frame(g_cache);
             ecs::registry_t& reg = world.registry;
             const render_scene_t* rs = world.render_scene;
+            const render_view_t* main = frame_views.empty() ? nullptr : &frame_views[0];
 
-            targets_t t;
-            t.primary_view_hash = in.post_view_hash;
-            history::view_input_t hv = {.view_hash = in.post_view_hash, .extent = in.output_extent};
-            const render_view_t* primary = nullptr;
-            for (const render_view_t& v : frame_views)
-            {
-                if (v.name_hash != in.post_view_hash) { continue; }
-                primary = &v;
-                hv.position = v.position;
-                hv.forward = -vec3(v.view[0][2], v.view[1][2], v.view[2][2]);
-                hv.camera_key = v.camera_key;
-            }
-
-            if (!record_world(cmd, world, primary))
+            if (!record_world(cmd, world, main))
             {
                 report_failure("world");
                 record_fallback(cmd, in);
@@ -754,26 +881,50 @@ namespace tau::renderer::frame
             // the world graph's tables as this graph's resources
             geometry::import(g);
             materials::import(g);
-            if (world.render_scene) { scene::import(*world.render_scene, g); }
-            t.tables = {rs ? scene::instances(*rs) : graph::buffer_h{}, geometry::parts(g), materials::rows(g)};
-            sky::build(g, t, rs);
-            hv.scene = rs ? rs->generation : 0;
-            const history::history_t h = history::begin(hv, g_frame_number);
-            const view_profile_t& profile = profile_blend::resolve(
-                in.post_view_hash, post::base_profile(rs, in.post_enabled), rs, in.post_view_pos);
-            const u32_t view_count = static_cast<u32_t>(std::max<std::size_t>(frame_views.size(), 1));
-            u32_t globals_offsets[MAX_VIEWS_PER_FRAME];
-            for (u32_t view_idx = 0; view_idx < view_count; view_idx++)
+            if (rs) { scene::import(*world.render_scene, g); }
+            world_targets_t w;
+            w.main_view = main ? main->name_hash : MAIN_VIEW;
+            w.tables = {rs ? scene::instances(*rs) : graph::buffer_h{}, geometry::parts(g), materials::rows(g)};
+            if (main) { sky::build(g, w, rs); }
+
+            // each view's history and post profile, before any pass reads them
+            const u32_t view_count = static_cast<u32_t>(frame_views.size());
+            g_view_frames.resize(view_count);
+            for (u32_t i = 0; i < view_count; i++)
             {
-                globals_offsets[view_idx] = view_globals_offset_at(view_idx);
+                const render_view_t& view = frame_views[i];
+                view_frame_t& f = g_view_frames[i];
+                f = {};
+                f.t.view = view;
+                f.t.debug_view = view_debug_view(view.name_hash);
+                f.t.main = i == 0;
+                f.t.history = history::begin({.view_hash = view.name_hash,
+                                              .extent = view.extent,
+                                              .position = view.position,
+                                              .forward = -vec3(view.view[0][2], view.view[1][2], view.view[2][2]),
+                                              .camera_key = view.camera_key,
+                                              .scene = rs ? rs->generation : 0},
+                                             g_frame_number);
+                const bool* post_flag = view_post_processing.find(view.name_hash);
+                f.post_enabled = post_flag == nullptr || *post_flag;
+                f.profile =
+                    &profile_blend::resolve(view.name_hash, post::base_profile(rs, f.post_enabled), rs, view.position);
             }
-            const exposure::values_t ex = exposure::begin(g, in.post_view_hash, profile, h.restart, g_globals_buffer,
-                                                          {globals_offsets, view_count});
+
+            // the main view's exposure in every view's globals
+            exposure::values_t ex;
+            if (main)
+            {
+                u32_t globals_offsets[MAX_VIEWS_PER_FRAME];
+                for (u32_t i = 0; i < view_count; i++) { globals_offsets[i] = view_globals_offset_at(i); }
+                ex = exposure::begin(g, main->name_hash, *g_view_frames[0].profile, g_view_frames[0].t.history.restart,
+                                     g_globals_buffer, {globals_offsets, view_count});
+            }
 
             // the addresses as built (a table may have grown), before the GPU reads any view's globals
-            for (u32_t view_idx = 0; view_idx < std::max<std::size_t>(frame_views.size(), 1); view_idx++)
+            for (u32_t i = 0; i < std::max(view_count, 1u); i++)
             {
-                gpu::GlobalData* globals = view_globals(view_idx);
+                gpu::GlobalData* globals = view_globals(i);
                 globals->tlas = rs ? scene::tlas_address(*rs) : 0;
                 globals->instances = rs ? table::address(rs->instances, 0) : 0;
                 globals->mesh_parts = geometry::parts_address();
@@ -782,126 +933,69 @@ namespace tau::renderer::frame
                 fill_view_lighting(*globals, rs, ex);
             }
 
-            declare_scene(g, t, in.output_extent, h);
+            for (view_frame_t& f : g_view_frames) { declare_scene(g, f.t); }
             const swapchain::swapchain_t& sc = swapchain::state();
+            graph::image_h swapchain_image;
             if (in.swapchain != VK_NULL_HANDLE)
             {
-                t.swapchain = graph::import_image(
+                swapchain_image = graph::import_image(
                     g, "Swapchain", in.swapchain, in.swapchain_view,
                     {.format = sc.format, .width = sc.extent.width, .height = sc.extent.height, .clear = OUTPUT_CLEAR},
                     VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
             }
-            if (in.to_swapchain && t.swapchain.valid())
+            for (u32_t i = 0; i < view_count; i++)
             {
-                t.final_output = t.swapchain;
-                t.final_is_swapchain = true;
-            }
-            else
-            {
-                // drawn, overlays over it; sampled by the editor's viewport, copied by readbacks
-                t.final_output =
-                    graph::persistent_image(g, "OutputTarget",
-                                            {.format = sc.format,
-                                             .width = in.output_extent.width,
-                                             .height = in.output_extent.height,
-                                             .clear = OUTPUT_CLEAR,
-                                             .usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT |
-                                                      VK_IMAGE_USAGE_TRANSFER_SRC_BIT},
-                                            in.output_hash);
+                view_targets_t& v = g_view_frames[i].t;
+                v.final_output = declare_output(g, view_outputs[i], swapchain_image);
+                v.final_is_swapchain = v.final_output == swapchain_image;
             }
 
-            const debug_view_e debug_view = view_debug_view(in.post_view_hash);
-            const debug_view_kind_e kind = debug_view_info(debug_view).kind;
-            const bool luminance_view = debug_view == debug_view_e::LUMINANCE;
-            // the path tracer in place of the lighting, the raster passes still drawn (depth, picking, outline)
-            const bool traced = debug_view == debug_view_e::PATH_TRACED;
-            // LIT views keep the lighting: it is the next frame's screen reuse
-            const bool shaded = kind != debug_view_kind_e::UNLIT;
-            if (!shaded) { clear_color(g, t); }
-            if (!g_debug_view_ignored_reported)
+            if (main)
             {
-                for (const auto [name_hash, v] : view_debug_views)
+                view_frame_t& m = g_view_frames[0];
+                // around the main view
+                light_grid::build(g, w, rs, main->position);
+                record_geometry(g, w, m, rs);
+                // the camera-centred world data, from the main view's cascades, decals and fog grid
+                light_shadows::build(g, w, rs);
+                // the medium, and the froxels' source the GI's world passes read (last frame's)
+                volumetrics::begin(g, w, m.t, rs);
+                gi::build(g, w, m.t, rs, ex.latest);
+                // their hits read the GI's world data
+                reflection_probes::build(g, w, m.t, rs, ex.latest);
+                // the froxels read the GI's world data; the screen GI's rays read them
+                volumetrics::build(g, w, m.t);
+                // no world data: no screen GI kept either
+                if (!w.gi.cache.valid()) { gi_screen::release(g); }
+                record_shading(g, w, m, world);
+            }
+            for (u32_t i = 1; i < view_count; i++)
+            {
+                record_geometry(g, w, g_view_frames[i], rs);
+                record_shading(g, w, g_view_frames[i], world);
+            }
+
+            // every output is drawn: the ones whose view is not rendered are cleared
+            g_output_images.clear();
+            g_offscreen_outputs.clear();
+            bool swapchain_drawn = false;
+            for (const output_target_t& out : frame_outputs)
+            {
+                const auto shown = std::ranges::find(view_outputs, out.target_hash, &output_target_t::target_hash);
+                const graph::image_h image = shown != view_outputs.end()
+                                                 ? g_view_frames[shown - view_outputs.begin()].t.final_output
+                                                 : declare_output(g, out, swapchain_image);
+                if (shown == view_outputs.end()) { clear_output(g, image); }
+                g_output_images.push_back(image);
+                if (image == swapchain_image) { swapchain_drawn = true; }
+                else
                 {
-                    if (name_hash == in.post_view_hash || v == DEFAULT_DEBUG_VIEW) { continue; }
-                    TAU_LOG_WARN("RENDERER",
-                                 "A debug view is set on view {:#010x}, not the post view: only the post "
-                                 "view draws one",
-                                 name_hash);
-                    g_debug_view_ignored_reported = true;
-                    break;
+                    g_offscreen_outputs.push_back(image);
                 }
             }
-            // around the main view (the post view)
-            light_grid::build(g, t, rs, hv.position, in.post_view_hash);
-            const bool drawn = visbuffer::build(g, t, rs, in.post_view_hash, debug_view);
-            if (!drawn) { clear_depth(g, t); }
-            if (drawn && primary) { dir_light_shadows::build(g, t, rs, *primary, debug_view, !h.valid); }
-            light_shadows::build(g, t, rs, in.post_view_hash, debug_view);
-            // the medium, and the froxels' source the GI's world passes read (last frame's)
-            volumetrics::begin(g, t, rs, primary);
-            // around the main view: its cascades, cells and shadows
-            gi::build(g, t, rs, hv.position, ex.latest, h.cut);
-            // their hits read the GI's world data
-            reflection_probes::build(g, t, rs, hv.position, ex.latest);
-            // the froxels read the GI's world data; the screen GI's rays read them
-            volumetrics::build(g, t);
-            // no world data: no screen GI kept either
-            if (!t.gi.cache.valid()) { gi_screen::release(g); }
-            size_t i = 0;
-            for (; i < g_producers.size() && g_producers[i].order < FEATURE_ORDER_LIGHTING; i++)
-            {
-                g_producers[i].fn(g, t, reg);
-            }
-            // the G-buffer as the producers above left it
-            if (drawn && primary) { dir_light_shadow_filter::build(g, t, *primary, debug_view); }
-            if (drawn && primary && shaded && !traced)
-            {
-                gi_screen::build(g, t, *primary, debug_view);
-                reflections::build(g, t, *primary);
-            }
-            const bool lit = traced ? path_trace::build(g, t, rs, in.post_view_hash, h.restart)
-                                    : shaded && drawn && lighting::build(g, t, in.post_view_hash);
-            // nothing in front of the sky
-            const bool sky_only = shaded && !traced && !drawn && rs != nullptr;
-            if (sky_only) { sky::background(g, t); }
-            else if (shaded && !lit) { clear_color(g, t); }
-            // the lit image stays the next frame's screen reuse source: fog and transparency draw into other targets
-            const bool fogged = (lit || sky_only) && !traced && volumetrics::apply(g, t, in.post_view_hash, debug_view);
-            if ((lit || sky_only) && !traced && (debug_view == debug_view_e::OFF || luminance_view) && primary)
-            {
-                transparency::build(g, t, world.render_scene, *primary, fogged);
-            }
-            // where the producers (captures) see it, like the lit HDR
-            gi::view(g, t, in.post_view_hash, debug_view);
-            gi_screen::view(g, t, in.post_view_hash, debug_view);
-            reflections::view(g, t, in.post_view_hash, debug_view);
-            reflection_probes::view(g, t, in.post_view_hash, debug_view);
-
-            for (; i < g_producers.size() && g_producers[i].order < FEATURE_ORDER_AFTER_POST; i++)
-            {
-                g_producers[i].fn(g, t, reg);
-            }
-            ray_view::build(g, t, rs, in.post_view_hash, debug_view);
-            const bool raw = debug_view_raw(debug_view);
-            // the lit HDR as post reads it; LIT views keep the lit image's exposure
-            exposure::build(g, t, (lit || sky_only) && kind == debug_view_kind_e::SHADED, luminance_view);
-            post::build(g, t,
-                        {
-                            .scene = rs,
-                            .view_hash = in.post_view_hash,
-                            .position = in.post_view_pos,
-                            .profile = &profile,
-                            .effects = in.post_enabled && !raw,
-                            .raw = raw,
-                            .aa = {// the path tracer's image as it converged
-                                   .mode = primary ? primary->aa_mode : aa_mode_e::OFF,
-                                   .jitter = primary ? primary->jitter : vec2(),
-                                   .history = h,
-                                   .motion = t.gbuffer.motion,
-                                   .depth = t.scene_depth,
-                                   .prev_depth = t.prev.depth}
-            });
-            for (; i < g_producers.size(); i++) { g_producers[i].fn(g, t, reg); }
+            const frame_targets_t ft = {
+                .swapchain = swapchain_image, .swapchain_drawn = swapchain_drawn, .outputs = g_offscreen_outputs};
+            for (const frame_producer_t& p : g_frame_producers) { p.fn(g, ft, reg); }
             // the history pairs this frame left out (a feature off, another AA mode) are freed
             history::end_frame(g, g_frame_number);
 
@@ -916,33 +1010,121 @@ namespace tau::renderer::frame
                 return;
             }
             g_failed_reported = false;
-            g_scene_lit[in.post_view_hash] = lit || sky_only;
 
-            // the cascades' addresses and slots exist once compiled
-            for (u32_t view_idx = 0; view_idx < std::max<std::size_t>(frame_views.size(), 1); view_idx++)
+            for (u32_t i = 0; i < view_count; i++)
             {
-                dir_light_shadows::fill_globals(g, t, *view_globals(view_idx));
-                light_shadows::fill_globals(g, t, *view_globals(view_idx));
-                sky::fill_globals(g, t, *view_globals(view_idx));
-                gi::fill_globals(g, t, *view_globals(view_idx));
-                reflections::fill_globals(t, *view_globals(view_idx));
-                reflection_probes::fill_globals(g, t, *view_globals(view_idx));
-                volumetrics::fill_globals(g, t, *view_globals(view_idx));
-            }
-            // the overlays' copies of the jittered views, once those are complete
-            for (u32_t view_idx = 0; view_idx < frame_views.size(); view_idx++)
-            {
-                const u32_t* overlay = g_overlay_offsets[ctx.cur_frame].find(frame_views[view_idx].name_hash);
-                if (overlay == nullptr) { continue; }
-                fill_overlay_globals(*reinterpret_cast<gpu::GlobalData*>(g_globals_mapped + *overlay),
-                                     *view_globals(view_idx), frame_views[view_idx]);
+                const view_frame_t& f = g_view_frames[i];
+                g_scene_lit[f.t.view.name_hash] = f.lit || f.sky_only;
+                // the cascades' addresses and slots exist once compiled
+                gpu::GlobalData& globals = *view_globals(i);
+                dir_light_shadows::fill_globals(g, f.t, globals);
+                light_shadows::fill_globals(g, w, globals);
+                sky::fill_globals(g, w, globals);
+                gi::fill_globals(g, w, g_view_frames[0].t, globals);
+                reflections::fill_globals(f.t, globals);
+                reflection_probes::fill_globals(g, w, globals);
+                volumetrics::fill_globals(g, f.t, globals);
+                // the overlays' copy of a jittered view, once it is complete
+                const u32_t* overlay = g_overlay_offsets[ctx.cur_frame].find(f.t.view.name_hash);
+                if (overlay != nullptr)
+                {
+                    fill_overlay_globals(*reinterpret_cast<gpu::GlobalData*>(g_globals_mapped + *overlay), globals,
+                                         frame_views[i]);
+                }
             }
 
             g_output_texture_ids.clear();
-            if (!t.final_is_swapchain) { g_output_texture_ids[in.output_hash] = graph::sampled_id(g, t.final_output); }
+            for (size_t i = 0; i < frame_outputs.size(); i++)
+            {
+                if (g_output_images[i] == swapchain_image) { continue; }
+                g_output_texture_ids[frame_outputs[i].target_hash] = graph::sampled_id(g, g_output_images[i]);
+            }
 
             graph::execute(g, cmd);
             commit_view(g);
+        }
+
+        // the submitted outputs or the default one, at their extents; an output naming a view or target another one
+        // has is dropped
+        void resolve_outputs()
+        {
+            if (frame_outputs.empty())
+            {
+                frame_outputs.push_back(ctx.caps.headless ? output_target_t{"HeadlessOutput"_h, {1280, 720}, MAIN_VIEW}
+                                                          : output_target_t{"Swapchain"_h, {}, MAIN_VIEW});
+            }
+            size_t kept = 0;
+            for (size_t i = 0; i < frame_outputs.size(); i++)
+            {
+                output_target_t o = frame_outputs[i];
+                if (o.target_hash == "Swapchain"_h || o.extent.width == 0 || o.extent.height == 0)
+                {
+                    o.extent = swapchain::state().extent;
+                }
+                if (o.extent.width == 0 || o.extent.height == 0) { continue; }
+                const bool taken =
+                    std::any_of(frame_outputs.begin(), frame_outputs.begin() + kept, [&o](const output_target_t& k)
+                                { return k.view_hash == o.view_hash || k.target_hash == o.target_hash; });
+                if (taken)
+                {
+                    if (!g_output_taken_reported)
+                    {
+                        TAU_LOG_ERROR("RENDERER", "Output {:#010x} names a view or target another output has: dropped",
+                                      o.target_hash);
+                        g_output_taken_reported = true;
+                    }
+                    continue;
+                }
+                frame_outputs[kept++] = o;
+            }
+            frame_outputs.resize(kept);
+        }
+
+        // the submitted views an output shows, at its extent, the main view first (MAIN_VIEW, else the first); views
+        // past the globals slots are dropped
+        void resolve_views()
+        {
+            frame_views.clear();
+            view_outputs.clear();
+            for (const pending_view_t& p : pending_views)
+            {
+                const auto out = std::ranges::find(frame_outputs, p.name_hash, &output_target_t::view_hash);
+                if (out == frame_outputs.end())
+                {
+                    if (!g_unshown_reported)
+                    {
+                        TAU_LOG_WARN("RENDERER", "View {:#010x} is shown by no output: not rendered", p.name_hash);
+                        g_unshown_reported = true;
+                    }
+                    continue;
+                }
+                if (std::ranges::find(frame_views, p.name_hash, &render_view_t::name_hash) != frame_views.end())
+                {
+                    continue;
+                }
+                const bool main = p.name_hash == MAIN_VIEW;
+                frame_views.insert(main ? frame_views.begin() : frame_views.end(), build_view(p, out->extent));
+                view_outputs.insert(main ? view_outputs.begin() : view_outputs.end(), *out);
+            }
+
+            // a jittered view takes a second slot (its overlays' unjittered globals)
+            u32_t slots = 0;
+            size_t kept = 0;
+            for (; kept < frame_views.size(); kept++)
+            {
+                const render_view_t& v = frame_views[kept];
+                const u32_t need = v.jitter.x != 0.0f || v.jitter.y != 0.0f ? 2u : 1u;
+                if (slots + need > MAX_VIEWS_PER_FRAME) { break; }
+                slots += need;
+            }
+            if (kept < frame_views.size() && !g_slots_reported)
+            {
+                TAU_LOG_ERROR("RENDERER", "{} views need more than MAX_VIEWS_PER_FRAME ({}) globals slots: {} dropped",
+                              frame_views.size(), MAX_VIEWS_PER_FRAME, frame_views.size() - kept);
+                g_slots_reported = true;
+            }
+            frame_views.resize(kept);
+            view_outputs.resize(kept);
         }
     } // namespace
 
@@ -1004,15 +1186,15 @@ namespace tau::renderer::frame
 
         g_pre_rotation = swapchain::pre_rotation();
 
-        const bool has_primary =
-            std::ranges::any_of(pending_views, [](const pending_view_t& p) { return p.name_hash == "PrimaryView"_h; });
-        if (!has_primary)
+        const bool has_main =
+            std::ranges::any_of(pending_views, [](const pending_view_t& p) { return p.name_hash == MAIN_VIEW; });
+        if (!has_main)
         {
             const scene_camera_t* cam = world.render_scene ? &world.render_scene->camera : nullptr;
             if (cam && cam->valid)
             {
                 pending_views.push_back({
-                    "PrimaryView"_h,
+                    MAIN_VIEW,
                     {.position = cam->position,
                       .forward = cam->forward,
                       .up = cam->up,
@@ -1022,17 +1204,13 @@ namespace tau::renderer::frame
                 });
             }
         }
-        frame_views.clear();
-        for (const pending_view_t& p : pending_views) { frame_views.push_back(build_view(p)); }
-
-        // a jittered view takes a second slot (its overlays' unjittered globals)
-        u32_t slots = static_cast<u32_t>(frame_views.size());
-        for (const render_view_t& v : frame_views) { slots += v.jitter.x != 0.0f || v.jitter.y != 0.0f ? 1u : 0u; }
-        if (slots > MAX_VIEWS_PER_FRAME)
+        resolve_outputs();
+        resolve_views();
+        // the scene cameras' aspect next frame
+        for (const output_target_t& out : frame_outputs)
         {
-            TAU_LOG_FATAL("RENDERER", "Submitted {} views need {} globals slots, MAX_VIEWS_PER_FRAME is {}",
-                          frame_views.size(), slots, MAX_VIEWS_PER_FRAME);
-            abort();
+            if (out.view_hash != MAIN_VIEW) { continue; }
+            g_logical_extent = out.target_hash == "Swapchain"_h ? swapchain::state().logical_extent : out.extent;
         }
 
         flat_map_t<u32_t>& overlay_offsets = g_overlay_offsets[ctx.cur_frame];
@@ -1048,6 +1226,8 @@ namespace tau::renderer::frame
 
         flat_map_t<u32_t>& offsets = g_view_offsets[ctx.cur_frame];
         offsets.clear();
+        // no view: the first slot zeroed (passes outside the views bind it)
+        if (frame_views.empty()) { *view_globals(0) = {}; }
         for (u32_t view_idx = 0; view_idx < frame_views.size(); view_idx++)
         {
             offsets[frame_views[view_idx].name_hash] = view_globals_offset_at(view_idx);
@@ -1060,38 +1240,12 @@ namespace tau::renderer::frame
 
         tau::active_arena = &frame_data.allocator;
 
-        // headless: offscreen target, size from the runner
-        const output_target_t default_output = ctx.caps.headless ? output_target_t{"HeadlessOutput"_h, {1280, 720}}
-                                                                 : output_target_t{"Swapchain"_h, swapchain::state().extent};
-        output_target_t final_output = frame_outputs.empty() ? default_output : frame_outputs[0];
-        bool output_to_swapchain = (final_output.target_hash == "Swapchain"_h);
-        if (output_to_swapchain || final_output.extent.width == 0 || final_output.extent.height == 0)
-        {
-            final_output.extent = swapchain::state().extent;
-        }
-        g_render_extent = final_output.extent;
-
         inputs_t inputs;
-        inputs.post_view_hash = "PrimaryView"_h;
-        for (const render_view_t& v : frame_views)
-        {
-            if (v.name_hash == "PrimaryView"_h)
-            {
-                inputs.post_view_pos = v.position;
-                break;
-            }
-        }
-        const bool* post_flag = view_post_processing.find(inputs.post_view_hash);
-        inputs.post_enabled = post_flag == nullptr || *post_flag;
-
         if (!ctx.caps.headless)
         {
             inputs.swapchain = swapchain::state().images[index];
             inputs.swapchain_view = swapchain::state().views[index];
         }
-        inputs.to_swapchain = output_to_swapchain;
-        inputs.output_hash = final_output.target_hash;
-        inputs.output_extent = g_render_extent;
         record_graph(cmd, world, inputs);
 
         cpu_timers::set(cpu_timers::stage_e::SUBMIT);
@@ -1111,23 +1265,16 @@ namespace tau::renderer::frame
         if (g_rebuild) { resize_swapchain(); }
     }
 
-    void use_tables(graph::graph_t& g, graph::pass_h pass, const targets_t& t)
+    void use_tables(graph::graph_t& g, graph::pass_h pass, const world_targets_t& w)
     {
-        for (const graph::buffer_h h : {t.tables.instances, t.tables.parts, t.tables.materials})
+        for (const graph::buffer_h h : {w.tables.instances, w.tables.parts, w.tables.materials})
         {
             if (h.valid()) { graph::use(g, pass, h, graph::access_e::STORAGE_READ); }
         }
     }
 
-    void submit_output_target(u32_t target_hash, VkExtent2D extent)
-    {
-        if (extent.width == 0 || extent.height == 0) { extent = swapchain::state().extent; }
-
-        g_render_extent = extent;
-        g_logical_extent = extent;
-
-        submitted_outputs.push_back({target_hash, extent});
-    }
+    void submit_output_target(u32_t target_hash, VkExtent2D extent, u32_t view_hash)
+    { submitted_outputs.push_back({target_hash, extent, view_hash}); }
 
     u32_t get_target_texture_id(u32_t name_hash)
     {
@@ -1185,13 +1332,10 @@ namespace tau::renderer::frame
 
     u32_t view_globals_offset(u32_t view_name_hash)
     {
-        const u32_t* offset = g_view_offsets[ctx.cur_frame].find(view_name_hash ? view_name_hash : "PrimaryView"_h);
-        return offset != nullptr ? *offset : first_view_globals_offset();
+        const u32_t* offset = g_view_offsets[ctx.cur_frame].find(view_name_hash ? view_name_hash : MAIN_VIEW);
+        return offset != nullptr ? *offset : view_globals_offset_at(0);
     }
 
-    u32_t first_view_globals_offset() { return ctx.cur_frame * MAX_VIEWS_PER_FRAME * g_globals_stride; }
-
-    VkExtent2D render_extent() { return g_render_extent; }
     VkExtent2D logical_extent() { return g_logical_extent; }
 
     const fallbacks_t& fallbacks() { return g_fallbacks; }

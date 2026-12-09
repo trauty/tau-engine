@@ -61,7 +61,7 @@ namespace tau::renderer::gi_screen
             // invalid: no screen reuse
             graph::image_h prev_color;
             visbuffer::drawn_lod_t lod;
-            frame::targets_t::gi_screen_t out;
+            frame::view_targets_t::gi_screen_t out;
             // invalid: no history
             graph::image_h prev_sh;
             graph::image_h prev_l1;
@@ -278,7 +278,7 @@ namespace tau::renderer::gi_screen
             return g_young.left > 0;
         }
 
-        void use_occlusion(graph::graph_t& g, graph::pass_h pass, const frame::targets_t& t)
+        void use_occlusion(graph::graph_t& g, graph::pass_h pass, const frame::view_targets_t& t)
         {
             if (!t.gi_screen.occlusion.valid()) { return; }
             graph::use(g, pass, t.gi_screen.occlusion, graph::access_e::STORAGE_READ);
@@ -323,11 +323,13 @@ namespace tau::renderer::gi_screen
         g_young = {};
     }
 
-    void build(graph::graph_t& g, frame::targets_t& t, const frame::render_view_t& view, frame::debug_view_e debug_view)
+    void build(graph::graph_t& g, const frame::world_targets_t& world, frame::view_targets_t& t)
     {
+        const frame::render_view_t& view = t.view;
+        const frame::debug_view_e debug_view = t.debug_view;
         using graph::access_e;
         t.gi_screen = {};
-        if (!t.gi.cache.valid() || !t.gbuffer.normal.valid() || !t.vis.valid()) { return; }
+        if (!world.gi.cache.valid() || !t.gbuffer.normal.valid() || !t.vis.valid()) { return; }
         ZoneScoped;
 
         const gi_settings_t& s = settings::get().gi;
@@ -340,7 +342,7 @@ namespace tau::renderer::gi_screen
         const auto storage = [](VkFormat format, u32_t width, u32_t height) -> graph::image_desc_t
         { return {.format = format, .width = width, .height = height, .usage = VK_IMAGE_USAGE_STORAGE_BIT}; };
 
-        frame::targets_t::gi_screen_t& o = t.gi_screen;
+        frame::view_targets_t::gi_screen_t& o = t.gi_screen;
         o.scale = scale;
         // its view: the raw gather, no history (the chain starts over after it)
         o.lit_from_gather = debug_view == frame::debug_view_e::GI_GATHER;
@@ -377,7 +379,7 @@ namespace tau::renderer::gi_screen
         if (!valid) { g_hist.n_cap = 1.0f; }
         else
         {
-            if (t.gi.light_edit) { g_hist.n_cap = 8.0f; }
+            if (world.gi.light_edit) { g_hist.n_cap = 8.0f; }
             g_hist.n_cap = std::min(g_hist.n_cap + 1.0f, 1e4f);
         }
         // the histories' seconds as frames at this frame rate
@@ -426,12 +428,12 @@ namespace tau::renderer::gi_screen
         {
             graph::use(g, pass, im, access_e::STORAGE_WRITE);
         }
-        visbuffer::use_drawn_lod(g, pass, t);
+        visbuffer::use_drawn_lod(g, pass, world, t);
         // the cache, the probes and the far field; the hits' tables
-        graph::use(g, pass, t.gi.cache, access_e::STORAGE_READ);
-        gi::use(g, pass, t);
-        sky::use(g, pass, t.sky);
-        frame::use_tables(g, pass, t);
+        graph::use(g, pass, world.gi.cache, access_e::STORAGE_READ);
+        gi::use(g, pass, world);
+        sky::use(g, pass, world.sky);
+        frame::use_tables(g, pass, world);
 
         // the denoise: along x into a temporary, along y into the denoised pair
         const graph::image_h tmp_sh = image("GiDenoiseTmpSH", VK_FORMAT_R16G16B16A16_SFLOAT);
@@ -508,17 +510,17 @@ namespace tau::renderer::gi_screen
         upscale_reads(pass);
         graph::use(g, pass, up.fixup, access_e::STORAGE_READ_WRITE);
         // reads no GI: fills the gap before the fixup's barrier
-        gi_occlusion::build(g, t, view);
+        gi_occlusion::build(g, t);
         pass = graph::add_pass(g, "GiUpscaleFixup", &record_fixup, up);
         upscale_reads(pass);
         graph::use(g, pass, up.fixup, access_e::INDIRECT);
         graph::use(g, pass, up.fixup, access_e::STORAGE_READ);
-        gi::use(g, pass, t);
+        gi::use(g, pass, world);
     }
 
-    void use_lit(graph::graph_t& g, graph::pass_h pass, const frame::targets_t& t)
+    void use_lit(graph::graph_t& g, graph::pass_h pass, const frame::view_targets_t& t)
     {
-        const frame::targets_t::gi_screen_t& o = t.gi_screen;
+        const frame::view_targets_t::gi_screen_t& o = t.gi_screen;
         if (o.lit_from_gather)
         {
             graph::use(g, pass, o.sh, graph::access_e::STORAGE_READ);
@@ -532,7 +534,7 @@ namespace tau::renderer::gi_screen
         }
     }
 
-    gpu::ScreenAmbientRefs ambient_refs(const graph::graph_t& g, const frame::targets_t::gi_screen_t& s)
+    gpu::ScreenAmbientRefs ambient_refs(const graph::graph_t& g, const frame::view_targets_t::gi_screen_t& s)
     {
         gpu::ScreenAmbientRefs a = {};
         if (s.lit_from_gather)
@@ -564,11 +566,13 @@ namespace tau::renderer::gi_screen
         }
     } // namespace
 
-    void view(graph::graph_t& g, frame::targets_t& t, u32_t view_hash, frame::debug_view_e view)
+    void view(graph::graph_t& g, const frame::world_targets_t& w, frame::view_targets_t& t)
     {
+        const u32_t view_hash = t.view.name_hash;
+        const frame::debug_view_e view = t.debug_view;
         using graph::access_e;
         if (!is_view(view) || !t.scene_color.valid()) { return; }
-        const frame::targets_t::gi_screen_t& o = t.gi_screen;
+        const frame::view_targets_t::gi_screen_t& o = t.gi_screen;
         const VkExtent2D extent = graph::extent(g, t.scene_color);
         const graph::image_h color =
             graph::create_image(g, "GiScreenView",
@@ -610,6 +614,6 @@ namespace tau::renderer::gi_screen
         }
         graph::use(g, pass, t.scene_depth, access_e::SAMPLED);
         graph::use(g, pass, color, access_e::STORAGE_WRITE);
-        sky::use(g, pass, t.sky);
+        sky::use(g, pass, w.sky);
     }
 } // namespace tau::renderer::gi_screen

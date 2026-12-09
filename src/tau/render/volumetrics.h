@@ -25,11 +25,12 @@ namespace tau::renderer::volumetrics
     void init();
     void shutdown();
 
-    // before the GI's world passes: this frame's medium and, with a main view, the grid's persistent source (the GI's
-    // world passes read last frame's)
-    void begin(graph::graph_t& g, frame::targets_t& t, const render_scene_t* scene, const frame::render_view_t* view);
-    // after the GI's world passes and the reflection probes, before the screen GI: the grid into t.fog
-    void build(graph::graph_t& g, frame::targets_t& t);
+    // before the GI's world passes: this frame's medium and the main view's grid's persistent source (the GI's world
+    // passes read last frame's)
+    void begin(graph::graph_t& g, const frame::world_targets_t& w, frame::view_targets_t& main,
+               const render_scene_t* scene);
+    // after the GI's world passes and the reflection probes, before the screen GI: the grid into main.fog
+    void build(graph::graph_t& g, const frame::world_targets_t& w, frame::view_targets_t& main);
     // after execute (also when the view graph did not run): dense bakes and grids that did not run are made again,
     // a source not written is not read as last frame's
     void commit(const graph::graph_t& g);
@@ -41,24 +42,24 @@ namespace tau::renderer::volumetrics
     bool lights_in_medium();
     // this frame, after begin: the medium holds dense volumes (the lighting's dense kernels)
     bool dense_media();
-    // after compile: GlobalData.fog of every view
-    void fill_globals(const graph::graph_t& g, const frame::targets_t& t, gpu::GlobalData& globals);
+    // after compile: GlobalData.fog of the view
+    void fill_globals(const graph::graph_t& g, const frame::view_targets_t& v, gpu::GlobalData& globals);
     // a pass reading the grid after build (froxel_fog, froxel_gi_sh, froxel_ray), and the per-pixel lights and the
     // march once they ran
-    void use(graph::graph_t& g, graph::pass_h pass, const frame::targets_t& t);
+    void use(graph::graph_t& g, graph::pass_h pass, const frame::view_targets_t& v);
     // a pass reading only the integrated grid (froxel_fog, froxel_transmittance) and the medium
-    void use_grid(graph::graph_t& g, graph::pass_h pass, const frame::targets_t& t);
-    // a pass reading the source before build (the GI's world passes)
-    void use_source(graph::graph_t& g, graph::pass_h pass, const frame::targets_t& t);
+    void use_grid(graph::graph_t& g, graph::pass_h pass, const frame::view_targets_t& v);
+    // a pass reading the main view's source before build (the GI's world passes)
+    void use_source(graph::graph_t& g, graph::pass_h pass, const frame::view_targets_t& main);
     // a pass reading the medium (the dense volumes' textures and grids): every reader of the fog's density or the
     // lights' transmittance through it; use and use_source include it
     void use_media(graph::graph_t& g, graph::pass_h pass);
     // bumped whenever a dense volume's density or grids change (the path tracer starts over)
     u64_t media_version();
 
-    // after the lighting: the per-pixel lights (t.fog.lights) and the fog over t.scene_color into a target of its own
-    // that the later passes read as t.scene_color (or its views); nothing without the grid (false)
-    bool apply(graph::graph_t& g, frame::targets_t& t, u32_t view_hash, frame::debug_view_e view);
+    // after the lighting: the per-pixel lights (v.fog.lights) and the fog over v.scene_color into a target of its own
+    // that the later passes read as v.scene_color (or its debug views); nothing without the view's grid (false)
+    bool apply(graph::graph_t& g, const frame::world_targets_t& w, frame::view_targets_t& v);
 
     struct stats_t
     {

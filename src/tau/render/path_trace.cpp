@@ -73,7 +73,7 @@ namespace tau::renderer::path_trace
 
         struct pass_t
         {
-            frame::targets_t::lights_t lights;
+            frame::world_targets_t::lights_t lights;
             decals::view_t decals;
             graph::image_h accum;
             graph::image_h out;
@@ -209,8 +209,11 @@ namespace tau::renderer::path_trace
 
     void restart() { g_state.samples = 0; }
 
-    bool build(graph::graph_t& g, const frame::targets_t& t, const render_scene_t* scene, u32_t view_hash, bool restart)
+    bool build(graph::graph_t& g, const frame::world_targets_t& w, const frame::view_targets_t& t,
+               const render_scene_t* scene)
     {
+        const u32_t view_hash = t.view.name_hash;
+        const bool restart = t.history.restart;
         if (!scene || !t.scene_color.valid()) { return false; }
         ZoneScoped;
 
@@ -229,7 +232,7 @@ namespace tau::renderer::path_trace
         const u32_t max_samples = set.max_samples;
         const bool trace = g_state.samples < max_samples;
         pass_t data = {
-            .lights = t.lights,
+            .lights = w.lights,
             .decals = t.decals,
             .accum = graph::persistent_image(g, ACCUM_NAME,
                                              {.format = VK_FORMAT_R32G32B32A32_SFLOAT,
@@ -255,9 +258,9 @@ namespace tau::renderer::path_trace
         g_state.pass = trace ? pass : graph::pass_h{};
         graph::use(g, pass, data.accum, graph::access_e::STORAGE_READ_WRITE);
         graph::use(g, pass, t.scene_color, graph::access_e::STORAGE_WRITE);
-        frame::use_tables(g, pass, t);
-        light_grid::use(g, pass, t.lights);
-        sky::use(g, pass, t.sky);
+        frame::use_tables(g, pass, w);
+        light_grid::use(g, pass, w.lights);
+        sky::use(g, pass, w.sky);
         volumetrics::use_media(g, pass);
         if (t.decals.count > 0) { decals::use(g, pass, t.decals); }
 

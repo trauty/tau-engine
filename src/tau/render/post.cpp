@@ -221,14 +221,14 @@ namespace tau::renderer::post
         return enabled && scene && scene->camera.valid ? scene->camera.profile : editor_profile;
     }
 
-    void build(graph::graph_t& g, const frame::targets_t& t, const view_t& view)
+    void build(graph::graph_t& g, const frame::view_targets_t& t, const view_t& view)
     {
         const render_scene_t* scene = view.scene;
-        const u32_t view_hash = view.view_hash;
+        const u32_t view_hash = t.view.name_hash;
         const scene_camera_t* camera = view.effects && scene && scene->camera.valid ? &scene->camera : nullptr;
 
         post_volumes.clear();
-        if (view.effects && scene) { gather_post_volumes(*scene, view.position, post_volumes); }
+        if (view.effects && scene) { gather_post_volumes(*scene, t.view.position, post_volumes); }
 
         // a handful of pointers: a flat scan
         bound_materials.clear();

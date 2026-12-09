@@ -300,7 +300,7 @@ namespace tau::renderer::volumetrics
 
         struct pass_t
         {
-            frame::targets_t::lights_t lights;
+            frame::world_targets_t::lights_t lights;
             graph::image_h hist_in;
             graph::image_h lit;
             graph::image_h integrated;
@@ -360,7 +360,7 @@ namespace tau::renderer::volumetrics
 
         struct lights_t
         {
-            frame::targets_t::lights_t lights;
+            frame::world_targets_t::lights_t lights;
             graph::image_h depth;
             graph::image_h hist_in;
             graph::image_h hist_depth_in;
@@ -795,8 +795,10 @@ namespace tau::renderer::volumetrics
 
     void restart() { g_dense_time = 0.0; }
 
-    void begin(graph::graph_t& g, frame::targets_t& t, const render_scene_t* scene, const frame::render_view_t* view)
+    void begin(graph::graph_t& g, const frame::world_targets_t& w, frame::view_targets_t& t,
+               const render_scene_t* scene)
     {
+        const frame::render_view_t* view = &t.view;
         t.fog = {};
         g_frame = {};
         g_stats = {};
@@ -881,7 +883,7 @@ namespace tau::renderer::volumetrics
         // the lights scattering per pixel leave the froxels' light pass (their GI source keeps them)
         if (s.per_pixel != volumetric_pixel_e::OFF && s.local_lights)
         {
-            pixel_lights(*scene, *view, env.fog_density > 0.0f, s.per_pixel == volumetric_pixel_e::ALL, t.lights.count,
+            pixel_lights(*scene, *view, env.fog_density > 0.0f, s.per_pixel == volumetric_pixel_e::ALL, w.lights.count,
                          g_frame.pixel_lights);
         }
         if (!g_frame.pixel_lights.empty())
@@ -914,7 +916,7 @@ namespace tau::renderer::volumetrics
         g_stats.far = d.far;
     }
 
-    void build(graph::graph_t& g, frame::targets_t& t)
+    void build(graph::graph_t& g, const frame::world_targets_t& w, frame::view_targets_t& t)
     {
         using graph::access_e;
         if (!t.fog.grid) { return; }
@@ -929,7 +931,7 @@ namespace tau::renderer::volumetrics
         }
 
         pass_t d;
-        d.lights = t.lights;
+        d.lights = w.lights;
         std::copy_n(dims, 3, d.dims);
         d.view_hash = g_frame.view_hash;
         d.hist_in = g_frame.hist_in;
@@ -940,18 +942,18 @@ namespace tau::renderer::volumetrics
         d.blend = g_frame.hist_in.valid() ? g_frame.blend : 1.0f;
         d.flags = g_frame.flags;
         d.near_taps = settings::get().volumetrics.near_taps;
-        d.medium = g_frame.lights_in_medium && t.lights.count > 0;
+        d.medium = g_frame.lights_in_medium && w.lights.count > 0;
         d.dense = !g_frame.dense.empty();
 
         // the medium's light: the GI's probes and the sky, the lights and their shadows
         const auto lighting = [&](graph::pass_h pass)
         {
-            frame::use_tables(g, pass, t);
-            gi::use(g, pass, t);
-            sky::use(g, pass, t.sky);
-            light_grid::use(g, pass, t.lights);
+            frame::use_tables(g, pass, w);
+            gi::use(g, pass, w);
+            sky::use(g, pass, w.sky);
+            light_grid::use(g, pass, w.lights);
             dir_light_shadows::use(g, pass, t.dir_light);
-            light_shadows::use(g, pass, t.local_shadows);
+            light_shadows::use(g, pass, w.local_shadows);
             use_media(g, pass);
         };
         graph::pass_h pass = graph::add_pass(g, "FroxelGI", &record_gi, d);
@@ -995,7 +997,7 @@ namespace tau::renderer::volumetrics
 
     bool dense_media() { return !g_frame.dense.empty(); }
 
-    void fill_globals(const graph::graph_t& g, const frame::targets_t& t, gpu::GlobalData& globals)
+    void fill_globals(const graph::graph_t& g, const frame::view_targets_t& t, gpu::GlobalData& globals)
     {
         if (!g_frame.medium) { return; }
         if (g_frame.address == 0)
@@ -1090,7 +1092,7 @@ namespace tau::renderer::volumetrics
     namespace
     {
         // the per-pixel lights and the dense march, once built (fog_pixel_lights, fog_dense_at)
-        void use_per_pixel(graph::graph_t& g, graph::pass_h pass, const frame::targets_t& t)
+        void use_per_pixel(graph::graph_t& g, graph::pass_h pass, const frame::view_targets_t& t)
         {
             if (t.fog.lights.valid())
             {
@@ -1105,13 +1107,13 @@ namespace tau::renderer::volumetrics
         }
     } // namespace
 
-    void use_grid(graph::graph_t& g, graph::pass_h pass, const frame::targets_t& t)
+    void use_grid(graph::graph_t& g, graph::pass_h pass, const frame::view_targets_t& t)
     {
         use_media(g, pass);
         if (t.fog.grid && t.fog.integrated.valid()) { graph::use(g, pass, t.fog.integrated, graph::access_e::SAMPLED); }
     }
 
-    void use(graph::graph_t& g, graph::pass_h pass, const frame::targets_t& t)
+    void use(graph::graph_t& g, graph::pass_h pass, const frame::view_targets_t& t)
     {
         use_grid(g, pass, t);
         if (!t.fog.grid || !t.fog.integrated.valid()) { return; }
@@ -1120,7 +1122,7 @@ namespace tau::renderer::volumetrics
         use_per_pixel(g, pass, t);
     }
 
-    void use_source(graph::graph_t& g, graph::pass_h pass, const frame::targets_t& t)
+    void use_source(graph::graph_t& g, graph::pass_h pass, const frame::view_targets_t& t)
     {
         use_media(g, pass);
         if (t.fog.source.valid()) { graph::use(g, pass, t.fog.source, graph::access_e::SAMPLED); }
@@ -1136,7 +1138,7 @@ namespace tau::renderer::volumetrics
     {
         struct march_t
         {
-            frame::targets_t::lights_t lights;
+            frame::world_targets_t::lights_t lights;
             graph::image_h depth;
             graph::image_h hist_in;
             graph::image_h hist_depth_in;
@@ -1173,7 +1175,7 @@ namespace tau::renderer::volumetrics
         }
 
         // the dense volumes' march into t.fog.dense_scatter / dense_depth
-        void march(graph::graph_t& g, frame::targets_t& t, u32_t view_hash)
+        void march(graph::graph_t& g, const frame::world_targets_t& w, frame::view_targets_t& t, u32_t view_hash)
         {
             using graph::access_e;
             const volumetric_settings_t& s = settings::get().volumetrics;
@@ -1200,16 +1202,16 @@ namespace tau::renderer::volumetrics
                 d.hist_depth_in = hist_depth.previous;
                 d.blend = std::clamp(frame::history_dt() / s.history, MIN_BLEND, 1.0f);
             }
-            d.lights = t.lights;
+            d.lights = w.lights;
             d.depth = t.scene_depth;
             d.view_hash = view_hash;
             const graph::pass_h pass = graph::add_pass(g, "FogDense", &record_march, d);
             graph::use(g, pass, t.scene_depth, access_e::SAMPLED);
             use(g, pass, t);
-            frame::use_tables(g, pass, t);
-            light_grid::use(g, pass, t.lights);
+            frame::use_tables(g, pass, w);
+            light_grid::use(g, pass, w.lights);
             dir_light_shadows::use(g, pass, t.dir_light);
-            light_shadows::use(g, pass, t.local_shadows);
+            light_shadows::use(g, pass, w.local_shadows);
             if (d.hist_in.valid())
             {
                 graph::use(g, pass, d.hist_in, access_e::SAMPLED);
@@ -1224,7 +1226,7 @@ namespace tau::renderer::volumetrics
         }
 
         // the per-pixel lights into t.fog.lights / lights_depth
-        void pixel(graph::graph_t& g, frame::targets_t& t, u32_t view_hash)
+        void pixel(graph::graph_t& g, const frame::world_targets_t& w, frame::view_targets_t& t, u32_t view_hash)
         {
             using graph::access_e;
             const volumetric_settings_t& s = settings::get().volumetrics;
@@ -1254,7 +1256,7 @@ namespace tau::renderer::volumetrics
                 d.hist_depth_in = hist_depth.previous;
                 d.blend = std::clamp(frame::history_dt() / s.history, MIN_BLEND, 1.0f);
             }
-            d.lights = t.lights;
+            d.lights = w.lights;
             d.depth = t.scene_depth;
             d.view_hash = view_hash;
             d.dense = !g_frame.dense.empty();
@@ -1262,9 +1264,9 @@ namespace tau::renderer::volumetrics
             graph::use(g, pass, t.scene_depth, access_e::SAMPLED);
             // the grid's transmittance; the dense part computed here from the medium, not read from the march
             use_grid(g, pass, t);
-            frame::use_tables(g, pass, t);
-            light_grid::use(g, pass, t.lights);
-            light_shadows::use(g, pass, t.local_shadows);
+            frame::use_tables(g, pass, w);
+            light_grid::use(g, pass, w.lights);
+            light_shadows::use(g, pass, w.local_shadows);
             if (d.hist_in.valid())
             {
                 graph::use(g, pass, d.hist_in, access_e::SAMPLED);
@@ -1279,8 +1281,10 @@ namespace tau::renderer::volumetrics
         }
     } // namespace
 
-    bool apply(graph::graph_t& g, frame::targets_t& t, u32_t view_hash, frame::debug_view_e view)
+    bool apply(graph::graph_t& g, const frame::world_targets_t& w, frame::view_targets_t& t)
     {
+        const u32_t view_hash = t.view.name_hash;
+        const frame::debug_view_e view = t.debug_view;
         using graph::access_e;
         if (!t.fog.grid || !t.fog.integrated.valid() || !t.scene_color.valid() || view_hash != g_frame.view_hash)
         {
@@ -1289,9 +1293,9 @@ namespace tau::renderer::volumetrics
         ZoneScoped;
         if (settings::get().volumetrics.dense_per_pixel && g_frame.dense_in_view && t.scene_depth.valid())
         {
-            march(g, t, view_hash);
+            march(g, w, t, view_hash);
         }
-        if (!g_frame.pixel_lights.empty() && t.scene_depth.valid()) { pixel(g, t, view_hash); }
+        if (!g_frame.pixel_lights.empty() && t.scene_depth.valid()) { pixel(g, w, t, view_hash); }
         const VkExtent2D extent = graph::extent(g, t.scene_color);
         const graph::image_h out =
             graph::create_image(g, "FogApplied",
@@ -1310,7 +1314,7 @@ namespace tau::renderer::volumetrics
         const graph::pass_h pass = graph::add_pass(g, "FogApply", &record_apply, d);
         graph::use(g, pass, t.scene_color, access_e::STORAGE_READ);
         graph::use(g, pass, t.scene_depth, access_e::SAMPLED);
-        sky::use(g, pass, t.sky);
+        sky::use(g, pass, w.sky);
         use_grid(g, pass, t);
         use_per_pixel(g, pass, t);
         graph::use(g, pass, out, access_e::STORAGE_WRITE);

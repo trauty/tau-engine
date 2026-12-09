@@ -24,9 +24,6 @@ namespace tau::renderer::post
     struct view_t
     {
         const render_scene_t* scene = nullptr;
-        u32_t view_hash = 0;
-        // where the volumes blend
-        vec3 position;
         // the view's blended profile (profile_blend::resolve); required
         const view_profile_t* profile = nullptr;
         // the scene camera's effects and the volumes' overrides; off: the editor's profile alone (base_profile)
@@ -37,6 +34,7 @@ namespace tau::renderer::post
         aa::view_t aa;
     };
 
-    // TAA -> HDR effects -> final pass -> SMAA -> display effects -> output pass, into t.final_output
-    void build(graph::graph_t& g, const frame::targets_t& t, const view_t& view);
+    // TAA -> HDR effects -> final pass -> SMAA -> display effects -> output pass, into v.final_output; the volumes
+    // blend at the view's position
+    void build(graph::graph_t& g, const frame::view_targets_t& v, const view_t& view);
 } // namespace tau::renderer::post

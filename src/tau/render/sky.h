@@ -15,16 +15,16 @@ namespace tau::renderer::sky
     void init();
     void shutdown();
 
-    // after the scene's build, before any lit pass: the HDRI's derived data into t.sky (invalid: the constant sky)
-    void build(graph::graph_t& g, frame::targets_t& t, const render_scene_t* rs);
+    // after the scene's build, before any lit pass: the HDRI's derived data into w.sky (invalid: the constant sky)
+    void build(graph::graph_t& g, frame::world_targets_t& w, const render_scene_t* rs);
     // after execute (also when the view graph did not run): a derive that did not run is derived again
     void commit(const graph::graph_t& g);
     // a pass that reads the sky through tau_sky.slang
-    void use(graph::graph_t& g, graph::pass_h pass, const frame::targets_t::sky_t& sky);
+    void use(graph::graph_t& g, graph::pass_h pass, const frame::world_targets_t::sky_t& sky);
     // a shaded view with nothing drawn: the sky into scene_color
-    void background(graph::graph_t& g, const frame::targets_t& t);
+    void background(graph::graph_t& g, const frame::world_targets_t& w, const frame::view_targets_t& v);
     // after compile: the sky's ids in a view's globals (sky_radiance is the frame's)
-    void fill_globals(const graph::graph_t& g, const frame::targets_t& t, gpu::GlobalData& globals);
+    void fill_globals(const graph::graph_t& g, const frame::world_targets_t& w, gpu::GlobalData& globals);
 
     struct stats_t
     {

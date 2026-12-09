@@ -41,7 +41,7 @@ namespace tau::runner
         std::string dump_hdr;
         // PREFIX_ldr.bin: the final output after every pass, 4 bytes per texel, 16 B header
         std::string dump_ldr;
-        // the primary view's debug view (--view=KEY, the debug view list's keys); none: the frame's default
+        // the main view's debug view (--view=KEY, the debug view list's keys); none: the frame's default
         bool has_view = false;
         renderer::frame::debug_view_e view = renderer::frame::DEFAULT_DEBUG_VIEW;
         // GPU passes, CPU stages and heap allocations per frame, after a warm-up

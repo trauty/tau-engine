@@ -346,7 +346,7 @@ namespace tau::renderer::exposure
         return {start, start, g_latest};
     }
 
-    void build(graph::graph_t& g, frame::targets_t& t, bool measure, bool luminance)
+    void build(graph::graph_t& g, frame::view_targets_t& t, bool measure, bool luminance)
     {
         if (!g_view.valid) { return; }
         g_view.valid = false;

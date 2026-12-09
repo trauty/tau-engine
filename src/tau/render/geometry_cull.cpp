@@ -378,7 +378,7 @@ namespace tau::renderer::geometry_cull
     bool begin(graph::graph_t& g, const render_scene_t& scene, u32_t view_hash, VkExtent2D extent, bool cut,
                view_t& out)
     {
-        if (view_hash == "PrimaryView"_h) { collect(g.frame_slot); }
+        if (view_hash == frame::MAIN_VIEW) { collect(g.frame_slot); }
 
         out = {};
         out.view_hash = view_hash;
@@ -684,7 +684,7 @@ namespace tau::renderer::geometry_cull
 
     void finish(graph::graph_t& g, const view_t& v)
     {
-        if (v.view_hash != "PrimaryView"_h) { return; }
+        if (v.view_hash != frame::MAIN_VIEW) { return; }
         readback_t& r = g_readback[g.frame_slot];
         r.pending = true;
         r.capacity = 0;

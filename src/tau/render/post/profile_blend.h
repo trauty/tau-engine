@@ -15,6 +15,7 @@ namespace tau::renderer
 // the fields a volume's profile asset sets. Recomputed when the view moved or the base, a volume or a profile changed
 namespace tau::renderer::profile_blend
 {
+    // the reference holds until shutdown (other views resolved meanwhile)
     const view_profile_t& resolve(u32_t view_hash, const view_profile_t& base, const render_scene_t* scene,
                                   const vec3& position);
 

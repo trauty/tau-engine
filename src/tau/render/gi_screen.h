@@ -18,21 +18,20 @@ namespace tau::renderer::gi_screen
     void init();
     void shutdown();
 
-    // after the G-buffer and its producers, before the lighting: t.gi_screen; nothing without the world data (t.gi)
-    void build(graph::graph_t& g, frame::targets_t& t, const frame::render_view_t& view,
-               frame::debug_view_e debug_view);
+    // after the G-buffer and its producers, before the lighting: v.gi_screen; nothing without the world data (w.gi)
+    void build(graph::graph_t& g, const frame::world_targets_t& w, frame::view_targets_t& v);
     // the main view's denoised gather freed now (the GI off; its pairs go with the frame that leaves them out); not
     // in a frame that builds it
     void release(graph::graph_t& g);
-    // a lighting pass reading the screen GI (the raw gather under its view: t.gi_screen.lit_from_gather)
-    void use_lit(graph::graph_t& g, graph::pass_h pass, const frame::targets_t& t);
+    // a lighting pass reading the screen GI (the raw gather under its view: v.gi_screen.lit_from_gather)
+    void use_lit(graph::graph_t& g, graph::pass_h pass, const frame::view_targets_t& v);
     // at record time: what that pass reads, for tau_screen_ambient.slang (zeros without the screen GI: the volumes)
-    gpu::ScreenAmbientRefs ambient_refs(const graph::graph_t& g, const frame::targets_t::gi_screen_t& s);
+    gpu::ScreenAmbientRefs ambient_refs(const graph::graph_t& g, const frame::view_targets_t::gi_screen_t& s);
 
-    // after the lighting: the view into a target of its own that the later passes read as t.scene_color; the lit HDR
-    // stays in the history pair
-    void view(graph::graph_t& g, frame::targets_t& t, u32_t view_hash, frame::debug_view_e view);
+    // after the lighting: the debug view into a target of its own that the later passes read as v.scene_color; the
+    // lit HDR stays in the history pair
+    void view(graph::graph_t& g, const frame::world_targets_t& w, frame::view_targets_t& v);
 
-    // the full-res history's frame count cap at the last build (t.gi_screen.gi's alpha stays below it; measure)
+    // the full-res history's frame count cap at the last build (v.gi_screen.gi's alpha stays below it; measure)
     f32 history_n_max();
 } // namespace tau::renderer::gi_screen

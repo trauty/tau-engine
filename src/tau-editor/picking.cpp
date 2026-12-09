@@ -54,12 +54,13 @@ namespace tau::editor::picking
             if (pick.ticket != renderer::READBACK_NONE) { g_picks.push_back(pick); }
         }
 
-        void add_request(renderer::graph::graph_t& g, const renderer::frame::targets_t& t, const world_t& world,
-                         vec2 pixel, bool hover, bool additive)
+        void add_request(renderer::graph::graph_t& g, const renderer::frame::world_targets_t& w,
+                         const renderer::frame::view_targets_t& t, const world_t& world, vec2 pixel, bool hover,
+                         bool additive)
         {
             if (pixel.x < 0.0f || pixel.y < 0.0f) { return; }
             const renderer::graph::image_h ids =
-                renderer::visbuffer::pick(g, t, static_cast<u32_t>(pixel.x), static_cast<u32_t>(pixel.y));
+                renderer::visbuffer::pick(g, w, t, static_cast<u32_t>(pixel.x), static_cast<u32_t>(pixel.y));
             if (!ids.valid()) { return; }
             const request_t request = {
                 .ids = ids,
@@ -73,10 +74,11 @@ namespace tau::editor::picking
             renderer::graph::use(g, pass, ids, renderer::graph::access_e::TRANSFER_SRC);
         }
 
-        // a pick the frame cannot answer (no visibility buffer, outside the image) is dropped
-        void build_pick(renderer::graph::graph_t& g, const renderer::frame::targets_t& t, ecs::registry_t&)
+        // in the main view; a pick the frame cannot answer (no visibility buffer, outside the image) is dropped
+        void build_pick(renderer::graph::graph_t& g, const renderer::frame::world_targets_t& w,
+                        const renderer::frame::view_targets_t& t, ecs::registry_t&)
         {
-            if (!g_ctx) { return; }
+            if (!g_ctx || !t.main) { return; }
             const bool click = g_ctx->click_pending;
             const bool hover = g_hover_requested;
             g_ctx->click_pending = false;
@@ -84,8 +86,8 @@ namespace tau::editor::picking
 
             const world_t& world = engine::get_active_world();
             if (g_ctx->cur_mode != editor_mode_e::EDIT || !world.render_scene) { return; }
-            if (click) { add_request(g, t, world, g_ctx->click_pos, false, g_ctx->click_additive); }
-            if (hover) { add_request(g, t, world, g_hover_pixel, true, false); }
+            if (click) { add_request(g, w, t, world, g_ctx->click_pos, false, g_ctx->click_additive); }
+            if (hover) { add_request(g, w, t, world, g_hover_pixel, true, false); }
         }
     } // namespace
 

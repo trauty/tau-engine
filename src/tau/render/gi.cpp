@@ -713,12 +713,13 @@ namespace tau::renderer::gi
         }
 
         // the probe overlay onto the main view's output, after post
-        void build_overlay(graph::graph_t& g, const frame::targets_t& t, ecs::registry_t&)
+        void build_overlay(graph::graph_t& g, const frame::world_targets_t& w, const frame::view_targets_t& t,
+                           ecs::registry_t&)
         {
             const gi_settings_t& s = settings::get().gi;
             if (!g_frame.valid || !t.final_output.valid() || !t.scene_depth.valid()) { return; }
             overlay_pass_t data = {
-                .view_hash = t.primary_view_hash,
+                .view_hash = t.view.name_hash,
                 .probes = s.overlay_probes,
                 .cascade = s.overlay_cascade < 0 ? 0u : static_cast<u32_t>(s.overlay_cascade) + 1u,
                 .rays = (s.overlay_hits ? TAU_GI_OVERLAY_HITS : 0u) | (s.overlay_misses ? TAU_GI_OVERLAY_MISSES : 0u),
@@ -738,12 +739,12 @@ namespace tau::renderer::gi
             const graph::pass_h pass = graph::add_pass(g, "GiOverlay", &record_overlay, data);
             graph::use(g, pass, t.final_output, graph::access_e::COLOR_READ_WRITE);
             graph::use(g, pass, t.scene_depth, graph::access_e::DEPTH_READ);
-            graph::use(g, pass, t.gi.probe_state, graph::access_e::STORAGE_READ);
+            graph::use(g, pass, w.gi.probe_state, graph::access_e::STORAGE_READ);
             for (u32_t v = 0; v < data.volume_count; v++)
             {
                 graph::use(g, pass, g_frame.volumes[v].state, graph::access_e::STORAGE_READ);
             }
-            if (data.rays != 0) { graph::use(g, pass, t.gi.hits, graph::access_e::STORAGE_READ); }
+            if (data.rays != 0) { graph::use(g, pass, w.gi.hits, graph::access_e::STORAGE_READ); }
         }
     } // namespace
 
@@ -792,9 +793,11 @@ namespace tau::renderer::gi
         g_restart = false;
     }
 
-    void build(graph::graph_t& g, frame::targets_t& t, const render_scene_t* scene, const vec3& center, f32 exposure,
-               bool cut)
+    void build(graph::graph_t& g, frame::world_targets_t& w, const frame::view_targets_t& main,
+               const render_scene_t* scene, f32 exposure)
     {
+        const vec3& center = main.view.position;
+        const bool cut = main.history.cut;
         g_frame = {};
         g_stats.active = false;
         g_stats.traced_sets = 0;
@@ -945,7 +948,7 @@ namespace tau::renderer::gi
         g_stats.regions = g_state.region_count;
 
         using graph::access_e;
-        frame::targets_t::gi_t& b = t.gi;
+        frame::world_targets_t::gi_t& b = w.gi;
         b.light_edit = light_edit;
         b.probe_state = graph::persistent_buffer(g, PROBE_STATE_NAME, {PROBES * 4ull});
         b.cache = graph::persistent_buffer(g, CACHE_NAME, {TAU_GI_CACHE_ENTRIES * 16ull});
@@ -973,18 +976,21 @@ namespace tau::renderer::gi
             volume_slot_t& v = g_state.volumes[i];
             if (v.key == 0) { continue; }
             const u32_t n = v.dims[0] * v.dims[1] * v.dims[2];
-            const u32_t w = std::min(n, TAU_GI_VOLUME_TILES_X) * TAU_GI_PROBE_TILE;
-            const u32_t h = (n + TAU_GI_VOLUME_TILES_X - 1) / TAU_GI_VOLUME_TILES_X * TAU_GI_PROBE_TILE;
-            atlas_w = std::max(atlas_w, w);
-            atlas_h = std::max(atlas_h, h);
+            const u32_t width = std::min(n, TAU_GI_VOLUME_TILES_X) * TAU_GI_PROBE_TILE;
+            const u32_t height = (n + TAU_GI_VOLUME_TILES_X - 1) / TAU_GI_VOLUME_TILES_X * TAU_GI_PROBE_TILE;
+            atlas_w = std::max(atlas_w, width);
+            atlas_h = std::max(atlas_h, height);
             volume_frame_t f = {.slot = i, .probes = n};
-            f.irradiance = graph::persistent_image(
-                g, VOLUME_IRRADIANCE_NAME,
-                {.format = VK_FORMAT_R32_UINT, .width = w, .height = h, .usage = atlas_usage, .sampled_alias = true},
-                i);
+            f.irradiance = graph::persistent_image(g, VOLUME_IRRADIANCE_NAME,
+                                                   {.format = VK_FORMAT_R32_UINT,
+                                                    .width = width,
+                                                    .height = height,
+                                                    .usage = atlas_usage,
+                                                    .sampled_alias = true},
+                                                   i);
             f.visibility = graph::persistent_image(
                 g, VOLUME_VISIBILITY_NAME,
-                {.format = VK_FORMAT_R16G16_SFLOAT, .width = w, .height = h, .usage = atlas_usage}, i);
+                {.format = VK_FORMAT_R16G16_SFLOAT, .width = width, .height = height, .usage = atlas_usage}, i);
             f.state = graph::persistent_buffer(g, VOLUME_STATE_NAME, {n * 4ull}, i);
             v.gpu.update_interval = live;
             if (i == traced_slot) { volume_traced = static_cast<u32_t>(volumes.size()); }
@@ -1015,7 +1021,7 @@ namespace tau::renderer::gi
             .volume_traced = volume_traced,
         };
 
-        const u32_t view_hash = t.primary_view_hash;
+        const u32_t view_hash = w.main_view;
         g_state.built = true;
         g_state.first_pass = graph::pass_count(g);
         if (reset)
@@ -1095,7 +1101,7 @@ namespace tau::renderer::gi
                 graph::use(g, trace, h, access_e::STORAGE_WRITE);
             }
             if (traced_volume) { graph::use(g, trace, traced_volume->state, access_e::STORAGE_READ_WRITE); }
-            frame::use_tables(g, trace, t);
+            frame::use_tables(g, trace, w);
 
             d.kind = kind_e::ARGS;
             graph::use(g, graph::add_pass(g, "GiCacheArgs", &record_dispatch, d), b.counters,
@@ -1117,13 +1123,13 @@ namespace tau::renderer::gi
             }
             graph::use(g, shade, b.cache, access_e::STORAGE_READ_WRITE);
             // the bounce: last frame's probes (updated below), the sky outside them
-            hit_light::use(g, shade, t);
+            hit_light::use(g, shade, w, main);
 
             d.kind = kind_e::UPDATE;
             const graph::pass_h update = graph::add_pass(g, "GiProbeUpdate", &record_dispatch, d);
             graph::use(g, update, b.probe_state, access_e::STORAGE_READ_WRITE);
             // the rays through the fog: last frame's source function
-            volumetrics::use_source(g, update, t);
+            volumetrics::use_source(g, update, main);
             for (const graph::buffer_h h : {b.hits, b.cache}) { graph::use(g, update, h, access_e::STORAGE_READ); }
             for (const graph::image_h h : {b.irradiance, b.visibility})
             {
@@ -1135,7 +1141,7 @@ namespace tau::renderer::gi
                 graph::use(g, update, traced_volume->irradiance, access_e::STORAGE_READ_WRITE);
                 graph::use(g, update, traced_volume->visibility, access_e::STORAGE_READ_WRITE);
             }
-            frame::use_tables(g, update, t);
+            frame::use_tables(g, update, w);
             g_stats.traced_sets = c.trace_count;
         }
         g_state.end_pass = graph::pass_count(g);
@@ -1150,13 +1156,14 @@ namespace tau::renderer::gi
         if (graph::failed(g, g_state.first_pass, g_state.end_pass)) { g_state.active = false; }
     }
 
-    void fill_globals(const graph::graph_t& g, const frame::targets_t& t, gpu::GlobalData& globals)
+    void fill_globals(const graph::graph_t& g, const frame::world_targets_t& w, const frame::view_targets_t& main,
+                      gpu::GlobalData& globals)
     {
-        if (!g_frame.valid || !t.gi.cache.valid()) { return; }
+        if (!g_frame.valid || !w.gi.cache.valid()) { return; }
         if (g_frame.address == 0)
         {
             const cascades_t& c = g_state.c;
-            const frame::targets_t::gi_t& b = t.gi;
+            const frame::world_targets_t::gi_t& b = w.gi;
             gpu::GiData d = {};
             std::copy_n(c.cascades, TAU_GI_CASCADES, d.cascades);
             std::copy_n(c.prev_origin, TAU_GI_CASCADES, d.prev_origin);
@@ -1168,8 +1175,8 @@ namespace tau::renderer::gi
             d.job_bin = graph::address(g, b.job_bin);
             d.job_order = graph::address(g, b.job_order);
             d.world_exposure = g_frame.world_exposure;
-            d.lights = light_grid::refs(g, t.lights);
-            d.decals = t.decals.count > 0 ? decals::refs(g, t.decals) : gpu::DecalRefs{};
+            d.lights = light_grid::refs(g, w.lights);
+            d.decals = main.decals.count > 0 ? decals::refs(g, main.decals) : gpu::DecalRefs{};
             d.center = g_frame.center;
             // the frame the passes ran in (build counted it already)
             d.frame = g_state.frame - 1;
@@ -1223,11 +1230,11 @@ namespace tau::renderer::gi
 
     f32 world_exposure() { return g_frame.valid ? g_frame.world_exposure : 0.0f; }
 
-    void use(graph::graph_t& g, graph::pass_h pass, const frame::targets_t& t)
+    void use(graph::graph_t& g, graph::pass_h pass, const frame::world_targets_t& w)
     {
         // the sky fallback: outside the cascades, while they fade in, the GI off
-        if (t.sky.sh.valid()) { graph::use(g, pass, t.sky.sh, graph::access_e::STORAGE_READ); }
-        const frame::targets_t::gi_t& gi = t.gi;
+        if (w.sky.sh.valid()) { graph::use(g, pass, w.sky.sh, graph::access_e::STORAGE_READ); }
+        const frame::world_targets_t::gi_t& gi = w.gi;
         if (!gi.irradiance.valid()) { return; }
         graph::use(g, pass, gi.irradiance, graph::access_e::SAMPLED);
         graph::use(g, pass, gi.visibility, graph::access_e::SAMPLED);
@@ -1250,19 +1257,21 @@ namespace tau::renderer::gi
         }
     } // namespace
 
-    void view(graph::graph_t& g, const frame::targets_t& t, u32_t view_hash, frame::debug_view_e view)
+    void view(graph::graph_t& g, const frame::world_targets_t& w, const frame::view_targets_t& t)
     {
+        const u32_t view_hash = t.view.name_hash;
+        const frame::debug_view_e view = t.debug_view;
         if (!is_view(view) || !t.scene_color.valid() || !t.gbuffer.normal.valid()) { return; }
         const view_pass_t data = {t.scene_color, t.gbuffer.normal, t.scene_depth, view_hash, static_cast<u32_t>(view)};
         const graph::pass_h pass = graph::add_pass(g, "GiView", &record_view, data);
         graph::use(g, pass, t.scene_color, graph::access_e::STORAGE_WRITE);
         graph::use(g, pass, t.gbuffer.normal, graph::access_e::STORAGE_READ);
         graph::use(g, pass, t.scene_depth, graph::access_e::SAMPLED);
-        if (t.gi.cache.valid())
+        if (w.gi.cache.valid())
         {
-            graph::use(g, pass, t.gi.cache, graph::access_e::STORAGE_READ);
-            use(g, pass, t);
-            sky::use(g, pass, t.sky);
+            graph::use(g, pass, w.gi.cache, graph::access_e::STORAGE_READ);
+            use(g, pass, w);
+            sky::use(g, pass, w.sky);
         }
     }
 

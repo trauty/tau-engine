@@ -17,13 +17,13 @@ namespace tau::renderer::reflections
     void init();
     void shutdown();
 
-    // after the screen GI, before the lighting: t.reflections; nothing when off
-    void build(graph::graph_t& g, frame::targets_t& t, const frame::render_view_t& view);
+    // after the screen GI, before the lighting: v.reflections; nothing when off
+    void build(graph::graph_t& g, const frame::world_targets_t& w, frame::view_targets_t& v);
     // a lighting pass reading them
-    void use_lit(graph::graph_t& g, graph::pass_h pass, const frame::targets_t& t);
-    // after compile: the threshold in a view's globals (the lighting's blend, the decal lights' highlight fade)
-    void fill_globals(const frame::targets_t& t, gpu::GlobalData& globals);
+    void use_lit(graph::graph_t& g, graph::pass_h pass, const frame::view_targets_t& v);
+    // after compile: the threshold in the view's globals (the lighting's blend, the decal lights' highlight fade)
+    void fill_globals(const frame::view_targets_t& v, gpu::GlobalData& globals);
 
-    // after the lighting: the view into a target of its own that the later passes read as t.scene_color
-    void view(graph::graph_t& g, frame::targets_t& t, u32_t view_hash, frame::debug_view_e view);
+    // after the lighting: the debug view into a target of its own that the later passes read as v.scene_color
+    void view(graph::graph_t& g, frame::view_targets_t& v);
 } // namespace tau::renderer::reflections

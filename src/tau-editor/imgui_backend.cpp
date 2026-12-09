@@ -440,7 +440,7 @@ namespace tau::editor::imgui
         };
         vkCmdBeginRendering(frame.cmd, &rendering_info);
 
-        renderer::pipelines::bind(frame.cmd, ctx.pipeline, renderer::frame::first_view_globals_offset());
+        renderer::pipelines::bind(frame.cmd, ctx.pipeline, renderer::frame::view_globals_offset(0));
 
         vkCmdBindIndexBuffer(frame.cmd, frame.index_buffer, 0, VK_INDEX_TYPE_UINT32);
 
@@ -669,7 +669,7 @@ namespace tau::editor::imgui
                 .vertex_buffer = renderer::get_buffer_address(ctx.vertex_buffer[cur_frame]),
             };
 
-            if (!renderer::pipelines::bind(cmd, ctx.pipeline, renderer::frame::first_view_globals_offset())) { return; }
+            if (!renderer::pipelines::bind(cmd, ctx.pipeline, renderer::frame::view_globals_offset(0))) { return; }
 
             vkCmdBindIndexBuffer(cmd, ctx.index_buffer[cur_frame], 0, VK_INDEX_TYPE_UINT32);
 
@@ -721,20 +721,23 @@ namespace tau::editor::imgui
             }
         }
 
-        // the game view is sampled by the UI, the swapchain cleared under it
-        void build_ui(renderer::graph::graph_t& g, const renderer::frame::targets_t& t, ecs::registry_t&)
+        // the views' output targets are sampled by the UI; the swapchain kept when a view drew it, else cleared
+        void build_ui(renderer::graph::graph_t& g, const renderer::frame::frame_targets_t& f, ecs::registry_t&)
         {
-            if (!t.swapchain.valid()) { return; }
+            if (!f.swapchain.valid()) { return; }
             const renderer::graph::pass_h pass = renderer::graph::add_pass(g, "ImGuiPass", &record_ui);
-            if (t.final_is_swapchain)
+            for (const renderer::graph::image_h output : f.outputs)
             {
-                renderer::graph::use(g, pass, t.swapchain, renderer::graph::access_e::COLOR_READ_WRITE);
+                renderer::graph::use(g, pass, output, renderer::graph::access_e::SAMPLED, renderer::graph::load_e::LOAD,
+                                     VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT);
+            }
+            if (f.swapchain_drawn)
+            {
+                renderer::graph::use(g, pass, f.swapchain, renderer::graph::access_e::COLOR_READ_WRITE);
             }
             else
             {
-                renderer::graph::use(g, pass, t.final_output, renderer::graph::access_e::SAMPLED,
-                                     renderer::graph::load_e::LOAD, VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT);
-                renderer::graph::use(g, pass, t.swapchain, renderer::graph::access_e::COLOR_WRITE,
+                renderer::graph::use(g, pass, f.swapchain, renderer::graph::access_e::COLOR_WRITE,
                                      renderer::graph::load_e::CLEAR);
             }
         }
@@ -808,7 +811,7 @@ namespace tau::editor::imgui
         ctx.font_tex = renderer::bindless::add_sampled(ctx.font_view);
         io.Fonts->SetTexID((ImTextureID)(intptr_t)ctx.font_tex.index);
 
-        renderer::frame::register_producer("ImGui"_h, renderer::FEATURE_ORDER_UI, &build_ui);
+        renderer::frame::register_frame_producer("ImGui"_h, renderer::FEATURE_ORDER_UI, &build_ui);
     }
 
     void shutdown()

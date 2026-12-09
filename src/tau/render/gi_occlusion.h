@@ -13,6 +13,6 @@ namespace tau::renderer::gi_occlusion
     void init();
     void shutdown();
 
-    // within the screen GI's chain (gi_screen::build): t.gi_screen.occlusion*
-    void build(graph::graph_t& g, frame::targets_t& t, const frame::render_view_t& view);
+    // within the screen GI's chain (gi_screen::build): v.gi_screen.occlusion*
+    void build(graph::graph_t& g, frame::view_targets_t& v);
 } // namespace tau::renderer::gi_occlusion

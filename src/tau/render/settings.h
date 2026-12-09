@@ -296,7 +296,7 @@ namespace tau::renderer
     };
 
     // the anti-aliasing (render/post/aa.h): SMAA on the display image, TAA on the HDR; the jittering modes offset the
-    // post view's projection by a sub-pixel amount per frame (aa::jitter, GlobalData.jitter)
+    // main view's projection by a sub-pixel amount per frame (aa::jitter, GlobalData.jitter)
     enum class aa_mode_e : u8_t
     {
         OFF,

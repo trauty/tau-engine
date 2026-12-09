@@ -24,16 +24,18 @@ namespace tau::renderer::light_shadows
     void update(graph::graph_t& g, render_scene_t& scene, const frame::render_view_t* view, f32 dt);
     // the next update starts the atlas over as at a load: tiles, fades, the round robin (measure::start)
     void restart();
-    // before the lighting: this frame's faces into the atlas, their min / max; fills t.local_shadows
-    void build(graph::graph_t& g, frame::targets_t& t, const render_scene_t* scene, u32_t view_hash,
-               frame::debug_view_e debug_view);
+    // before the lighting: this frame's faces into the atlas, their min / max; fills w.local_shadows
+    void build(graph::graph_t& g, frame::world_targets_t& w, const render_scene_t* scene);
+    // the view's LOCAL_SHADOWS debug view
+    void view(graph::graph_t& g, const frame::world_targets_t& w, const frame::view_targets_t& v,
+              const render_scene_t* scene);
     // after execute (also when the view graph did not run): faces whose passes did not run are picked again, their
     // tiles as before the frame
     void commit(const graph::graph_t& g);
     // after compile, before execute
-    void fill_globals(const graph::graph_t& g, const frame::targets_t& t, gpu::GlobalData& globals);
+    void fill_globals(const graph::graph_t& g, const frame::world_targets_t& w, gpu::GlobalData& globals);
     // what reads the atlas (the lighting)
-    void use(graph::graph_t& g, graph::pass_h pass, const frame::targets_t::local_shadows_t& ls);
+    void use(graph::graph_t& g, graph::pass_h pass, const frame::world_targets_t::local_shadows_t& ls);
 
     struct stats_t
     {

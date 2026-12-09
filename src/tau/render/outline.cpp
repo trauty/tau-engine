@@ -89,8 +89,10 @@ namespace tau::renderer::outline
             g_any_highlight = false;
         }
 
-        void build(graph::graph_t& g, const frame::targets_t& t, ecs::registry_t&)
+        // the main view's
+        void build(graph::graph_t& g, const frame::world_targets_t& w, const frame::view_targets_t& t, ecs::registry_t&)
         {
+            if (!t.main) { return; }
             render_scene_t* scene = g_scene;
             if (!scene || g_entries.empty() || !t.vis.valid() || !t.vis_clusters.valid() || !t.final_output.valid() ||
                 !t.scene_depth.valid())
@@ -104,7 +106,7 @@ namespace tau::renderer::outline
             const u32_t entries = static_cast<u32_t>(g_entries.size() / 2);
 
             pass_t p;
-            p.view_hash = t.primary_view_hash;
+            p.view_hash = t.view.name_hash;
             p.clusters = t.vis_clusters;
             p.vis = t.vis;
             p.depth = t.scene_depth;
@@ -129,7 +131,7 @@ namespace tau::renderer::outline
 
             graph::pass_h pass = graph::add_pass(g, "OutlineMask", &record_mask, p);
             graph::use(g, pass, p.mask, graph::access_e::COLOR_WRITE, graph::load_e::CLEAR);
-            frame::use_tables(g, pass, t);
+            frame::use_tables(g, pass, w);
             graph::use(g, pass, t.scene_depth, graph::access_e::SAMPLED);
 
             pass = graph::add_pass(g, "Outline", &record_composite, p);

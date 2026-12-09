@@ -71,7 +71,7 @@ namespace tau::renderer::transparency
 
         struct pass_t
         {
-            frame::targets_t::lights_t lights;
+            frame::world_targets_t::lights_t lights;
             u32_t view_hash = 0;
             bool fog = false;
         };
@@ -263,9 +263,10 @@ namespace tau::renderer::transparency
         g_stats = {};
     }
 
-    void build(graph::graph_t& g, frame::targets_t& t, render_scene_t* scene, const frame::render_view_t& view,
+    void build(graph::graph_t& g, const frame::world_targets_t& w, frame::view_targets_t& t, render_scene_t* scene,
                bool fogged)
     {
+        const frame::render_view_t& view = t.view;
         using graph::access_e;
         g_stats = {};
         g_items.clear();
@@ -276,7 +277,7 @@ namespace tau::renderer::transparency
         g_stats.listed = static_cast<u32_t>(scene->transparent.size());
         if (!settings::get().lighting.transparency) { return; }
         ZoneScoped;
-        const bool full = (t.lights.count > 0 && volumetrics::lights_in_medium()) || volumetrics::dense_media() ||
+        const bool full = (w.lights.count > 0 && volumetrics::lights_in_medium()) || volumetrics::dense_media() ||
                           t.fog.lights.valid();
         collect(*scene, view, full ? 1u : 0u);
         if (g_runs.empty()) { return; }
@@ -300,17 +301,17 @@ namespace tau::renderer::transparency
             g_stats.copied = true;
         }
 
-        const pass_t data = {.lights = t.lights, .view_hash = t.primary_view_hash, .fog = fogged};
+        const pass_t data = {.lights = w.lights, .view_hash = t.view.name_hash, .fog = fogged};
         const graph::pass_h pass = graph::add_pass(g, "Transparency", &record, data);
         graph::use(g, pass, t.scene_color, access_e::COLOR_READ_WRITE);
         graph::use(g, pass, t.scene_depth, access_e::DEPTH_READ);
-        frame::use_tables(g, pass, t);
-        light_grid::use(g, pass, t.lights);
+        frame::use_tables(g, pass, w);
+        light_grid::use(g, pass, w.lights);
         dir_light_shadows::use(g, pass, t.dir_light);
-        light_shadows::use(g, pass, t.local_shadows);
-        sky::use(g, pass, t.sky);
-        gi::use(g, pass, t);
-        reflection_probes::use(g, pass, t);
+        light_shadows::use(g, pass, w.local_shadows);
+        sky::use(g, pass, w.sky);
+        gi::use(g, pass, w);
+        reflection_probes::use(g, pass, w);
         volumetrics::use(g, pass, t);
 
         g_stats.drawn = static_cast<u32_t>(g_instances.size());

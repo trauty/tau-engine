@@ -110,8 +110,9 @@ namespace tau::renderer::gi_occlusion
         g_filter = {};
     }
 
-    void build(graph::graph_t& g, frame::targets_t& t, const frame::render_view_t& view)
+    void build(graph::graph_t& g, frame::view_targets_t& t)
     {
+        const frame::render_view_t& view = t.view;
         using graph::access_e;
         const gi_occlusion_e quality = settings::get().gi.occlusion;
         if (quality == gi_occlusion_e::OFF) { return; }

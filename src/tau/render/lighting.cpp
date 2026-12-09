@@ -43,9 +43,9 @@ namespace tau::renderer::lighting
 
         struct direct_pass_t
         {
-            frame::targets_t::gbuffer_t gbuffer;
-            frame::targets_t::lights_t lights;
-            frame::targets_t::vis_tiles_t tiles;
+            frame::view_targets_t::gbuffer_t gbuffer;
+            frame::world_targets_t::lights_t lights;
+            frame::view_targets_t::vis_tiles_t tiles;
             graph::image_h vis;
             graph::buffer_h clusters;
             graph::image_h dir_light_vis;
@@ -54,7 +54,7 @@ namespace tau::renderer::lighting
             // the ray shadows' drawn level
             visbuffer::drawn_lod_t lod;
             // the screen GI as the ambient's light (the raw gather under its view), invalid: the probes
-            frame::targets_t::gi_screen_t gather;
+            frame::view_targets_t::gi_screen_t gather;
             // invalid: none
             graph::image_h refl;
             u32_t view_hash = 0;
@@ -199,16 +199,17 @@ namespace tau::renderer::lighting
 
     u32_t ltc_lut() { return g_ltc.id(); }
 
-    bool build(graph::graph_t& g, const frame::targets_t& t, u32_t view_hash)
+    bool build(graph::graph_t& g, const frame::world_targets_t& w, const frame::view_targets_t& t)
     {
+        const u32_t view_hash = t.view.name_hash;
         if (!t.gbuffer.albedo.valid() || !t.scene_color.valid()) { return false; }
-        const bool area = (t.lights.flags & TAU_LIGHT_REFS_AREA) != 0u && t.lights.count > 0;
-        const bool medium = t.lights.count > 0 && volumetrics::lights_in_medium();
+        const bool area = (w.lights.flags & TAU_LIGHT_REFS_AREA) != 0u && w.lights.count > 0;
+        const bool medium = w.lights.count > 0 && volumetrics::lights_in_medium();
         const u32_t kernel = (area ? 1u : 0u) | (medium ? 2u : 0u) | (volumetrics::dense_media() ? 4u : 0u);
         const bool shade = t.vis_tiles.tiles.valid() && t.vis.valid() && shade_ready(t.vis_tiles.plain_list, kernel);
         direct_pass_t data = {
             .gbuffer = t.gbuffer,
-            .lights = t.lights,
+            .lights = w.lights,
             .tiles = t.vis_tiles,
             .vis = t.vis,
             .clusters = t.vis_clusters,
@@ -225,17 +226,17 @@ namespace tau::renderer::lighting
         const auto uses = [&](graph::pass_h pass)
         {
             // the shadow rays' alpha test, the shaded classes' rows
-            frame::use_tables(g, pass, t);
-            light_grid::use(g, pass, t.lights);
+            frame::use_tables(g, pass, w);
+            light_grid::use(g, pass, w.lights);
             dir_light_shadows::use(g, pass, t.dir_light);
-            light_shadows::use(g, pass, t.local_shadows);
+            light_shadows::use(g, pass, w.local_shadows);
             volumetrics::use_media(g, pass);
-            sky::use(g, pass, t.sky);
-            gi::use(g, pass, t);
+            sky::use(g, pass, w.sky);
+            gi::use(g, pass, w);
             gi_screen::use_lit(g, pass, t);
             reflections::use_lit(g, pass, t);
-            reflection_probes::use(g, pass, t);
-            visbuffer::use_drawn_lod(g, pass, t);
+            reflection_probes::use(g, pass, w);
+            visbuffer::use_drawn_lod(g, pass, w, t);
             if (t.dir_light.vis.valid()) { graph::use(g, pass, t.dir_light.vis, graph::access_e::STORAGE_READ); }
             for (const graph::image_h h : {t.gbuffer.normal, t.gbuffer.material, t.gbuffer.emissive})
             {

@@ -55,7 +55,7 @@ namespace tau::renderer::skinning
 
         void record(const graph::record_ctx_t& rc, const void*)
         {
-            if (!pipelines::bind(rc, g.pipeline, frame::first_view_globals_offset())) { return; }
+            if (!pipelines::bind(rc, g.pipeline, frame::view_globals_offset(0))) { return; }
 
             constexpr VkPipelineStageFlags2 BUILD = VK_PIPELINE_STAGE_2_ACCELERATION_STRUCTURE_BUILD_BIT_KHR;
             // last frame's readers of the copies (vertex fetch, ray hits, refits) before the overwrite

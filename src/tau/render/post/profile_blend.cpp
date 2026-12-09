@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <deque>
 #include <vector>
 
 namespace tau::renderer::profile_blend
@@ -35,7 +36,8 @@ namespace tau::renderer::profile_blend
             bool valid = false;
         };
 
-        std::vector<view_t> g_views;
+        // a deque: resolve's references hold while other views are added
+        std::deque<view_t> g_views;
         std::vector<input_t> g_inputs;
 
         template <typename T>

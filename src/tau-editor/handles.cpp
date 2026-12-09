@@ -30,7 +30,7 @@ namespace tau::editor::handles
     {
         using namespace handle_math;
 
-        constexpr u32_t VIEW = "PrimaryView"_h;
+        constexpr u32_t VIEW = renderer::frame::MAIN_VIEW;
 
         constexpr f32 HANDLE_PX = 110.0f;
         constexpr f32 HIT_PX = 8.0f;
@@ -583,10 +583,12 @@ namespace tau::editor::handles
             drag.reset();
         }
 
-        // drawn at render, after the transform update
-        void build_handles(renderer::graph::graph_t&, const renderer::frame::targets_t&, ecs::registry_t& reg)
+        // drawn at render, after the transform update, in the main view
+        void build_handles(renderer::graph::graph_t&, const renderer::frame::world_targets_t&,
+                           const renderer::frame::view_targets_t& v, ecs::registry_t& reg)
         {
-            if (!g_ctx || g_ctx->cur_mode != editor_mode_e::EDIT || g_ctx->handle_mode == handle_mode_e::NONE)
+            if (!v.main || !g_ctx || g_ctx->cur_mode != editor_mode_e::EDIT ||
+                g_ctx->handle_mode == handle_mode_e::NONE)
             {
                 return;
             }

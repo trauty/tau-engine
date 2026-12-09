@@ -506,10 +506,7 @@ namespace tau::renderer::geometry
                                   BUILD | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
                                   AS_READ | AS_WRITE | VK_ACCESS_2_SHADER_WRITE_BIT);
             // nothing recorded: commit undoes the frame's BLAS work
-            if (g.build_count > 0 && !pipelines::bind(rc, g.expand_pipeline, frame::first_view_globals_offset()))
-            {
-                return;
-            }
+            if (g.build_count > 0 && !pipelines::bind(rc, g.expand_pipeline, frame::view_globals_offset(0))) { return; }
             if (g.build_count > 0)
             {
                 for (u32_t k = 0; k < g.build_count; k++)

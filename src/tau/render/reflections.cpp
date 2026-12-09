@@ -44,10 +44,10 @@ namespace tau::renderer::reflections
             graph::image_h hiz;
             u32_t hiz_mips = 0;
             // SSR's fallback: the screen GI as the lighting reads it
-            frame::targets_t::gi_screen_t ambient;
+            frame::view_targets_t::gi_screen_t ambient;
             bool has_ambient = false;
             visbuffer::drawn_lod_t lod;
-            frame::targets_t::lights_t lights;
+            frame::world_targets_t::lights_t lights;
             decals::view_t decals;
             graph::image_h ray_a;
             graph::image_h ray_b;
@@ -169,8 +169,9 @@ namespace tau::renderer::reflections
         g_last = {};
     }
 
-    void build(graph::graph_t& g, frame::targets_t& t, const frame::render_view_t& view)
+    void build(graph::graph_t& g, const frame::world_targets_t& w, frame::view_targets_t& t)
     {
+        const frame::render_view_t& view = t.view;
         using graph::access_e;
         t.reflections = {};
         g_last = {};
@@ -210,7 +211,7 @@ namespace tau::renderer::reflections
             .prev_depth = valid && temporal ? t.prev.depth : graph::image_h{},
             .prev_normal = valid && temporal ? t.prev.normal : graph::image_h{},
             .lod = visbuffer::drawn_lod(t),
-            .lights = t.lights,
+            .lights = w.lights,
             .decals = t.decals,
             .ray_a = graph::create_image(g, "ReflectRayA",
                                          {.format = VK_FORMAT_R16G16B16A16_SFLOAT, .width = rw, .height = rh}),
@@ -264,12 +265,12 @@ namespace tau::renderer::reflections
         if (d.has_ambient)
         {
             gi_screen::use_lit(g, pass, t);
-            reflection_probes::use(g, pass, t);
+            reflection_probes::use(g, pass, w);
         }
         graph::use(g, pass, d.ray_a, access_e::STORAGE_WRITE);
         graph::use(g, pass, d.ray_b, access_e::STORAGE_WRITE);
-        visbuffer::use_drawn_lod(g, pass, t);
-        hit_light::use(g, pass, t);
+        visbuffer::use_drawn_lod(g, pass, w, t);
+        hit_light::use(g, pass, w, t);
 
         pass = graph::add_pass(g, "ReflectResolve", &record_resolve, d);
         graph::use(g, pass, t.scene_depth, access_e::SAMPLED);
@@ -297,12 +298,12 @@ namespace tau::renderer::reflections
         g_last = d;
     }
 
-    void use_lit(graph::graph_t& g, graph::pass_h pass, const frame::targets_t& t)
+    void use_lit(graph::graph_t& g, graph::pass_h pass, const frame::view_targets_t& t)
     {
         if (t.reflections.out.valid()) { graph::use(g, pass, t.reflections.out, graph::access_e::STORAGE_READ); }
     }
 
-    void fill_globals(const frame::targets_t& t, gpu::GlobalData& globals)
+    void fill_globals(const frame::view_targets_t& t, gpu::GlobalData& globals)
     {
         if (!t.reflections.out.valid()) { return; }
         globals.refl_rough_max = t.reflections.rough_max;
@@ -315,8 +316,10 @@ namespace tau::renderer::reflections
         { return view == frame::debug_view_e::REFLECTIONS || view == frame::debug_view_e::REFLECTION_SOURCE; }
     } // namespace
 
-    void view(graph::graph_t& g, frame::targets_t& t, u32_t view_hash, frame::debug_view_e view)
+    void view(graph::graph_t& g, frame::view_targets_t& t)
     {
+        const u32_t view_hash = t.view.name_hash;
+        const frame::debug_view_e view = t.debug_view;
         using graph::access_e;
         if (!is_view(view) || !t.scene_color.valid()) { return; }
         const VkExtent2D extent = graph::extent(g, t.scene_color);
