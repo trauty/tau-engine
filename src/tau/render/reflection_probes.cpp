@@ -318,7 +318,7 @@ namespace tau::renderer::reflection_probes
         void dispatch(const graph::record_ctx_t& rc, pipelines::pipeline_h pipeline, const gpu::ReflProbeParams& p,
                       u32_t view_hash, u32_t x, u32_t y, u32_t z)
         {
-            if (!pipelines::bind(rc.cmd, pipeline, frame::view_globals_offset(view_hash))) { return; }
+            if (!pipelines::bind(rc, pipeline, frame::view_globals_offset(view_hash))) { return; }
             pipelines::push(rc.cmd, {upload_frame_data(&p, sizeof(p)), 0, 0, 0});
             vkCmdDispatch(rc.cmd, x, y, z);
         }
@@ -395,7 +395,7 @@ namespace tau::renderer::reflection_probes
         {
             const grid_pass_t& d = *static_cast<const grid_pass_t*>(data);
             const gpu::ReflProbeGridParams p = {.counters = graph::address(*rc.graph, d.counters)};
-            if (!pipelines::bind(rc.cmd, g_grid, frame::view_globals_offset(d.view_hash))) { return; }
+            if (!pipelines::bind(rc, g_grid, frame::view_globals_offset(d.view_hash))) { return; }
             pipelines::push(rc.cmd, {upload_frame_data(&p, sizeof(p)), 0, 0, 0});
             constexpr u32_t blocks = TAU_WORLD_GRID_DIM / TAU_WORLD_GRID_GROUP;
             vkCmdDispatch(rc.cmd, blocks, blocks, blocks * TAU_WORLD_GRID_CASCADES);

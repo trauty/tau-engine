@@ -188,7 +188,7 @@ namespace tau::renderer::final_pass
             p.hdr = graph::sampled_id(*rc.graph, f.hdr);
             p.display = graph::storage_id(*rc.graph, f.display);
             const pipelines::pipeline_h pipeline = (p.flags & TAU_FINAL_LUT) != 0u ? g_final_lut : g_final;
-            if (!pipelines::bind(rc.cmd, pipeline, frame::view_globals_offset(f.view_hash))) { return; }
+            if (!pipelines::bind(rc, pipeline, frame::view_globals_offset(f.view_hash))) { return; }
             pipelines::push(rc.cmd, {upload_frame_data(&p, sizeof(p)), 0, 0, 0});
             const VkExtent2D extent = graph::extent(*rc.graph, f.display);
             vkCmdDispatch(rc.cmd, (extent.width + 7) / 8, (extent.height + 7) / 8, 1);
@@ -199,7 +199,7 @@ namespace tau::renderer::final_pass
             const output_t& o = *static_cast<const output_t*>(data);
             gpu::OutputPassParams p = o.params;
             p.display = graph::sampled_id(*rc.graph, o.display);
-            if (!pipelines::bind(rc.cmd, g_output, frame::view_globals_offset(o.view_hash))) { return; }
+            if (!pipelines::bind(rc, g_output, frame::view_globals_offset(o.view_hash))) { return; }
             pipelines::push(rc.cmd, {upload_frame_data(&p, sizeof(p)), 0, 0, 0});
             vkCmdDraw(rc.cmd, 3, 1, 0, 0);
         }

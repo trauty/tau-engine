@@ -64,8 +64,22 @@ namespace tau::renderer::table
 
         // this frame's work, read by the pass recording
         std::vector<copy_t> copies;
-        std::vector<VkBuffer> old_buffers;
         bool grew = false;
+
+        // staged by build, settled by commit: the rows uploading, the columns a growth replaced (retired once the
+        // copy ran, else back in place)
+        struct old_column_t
+        {
+            VkBuffer buffer = VK_NULL_HANDLE;
+            VmaAllocation allocation = VK_NULL_HANDLE;
+            VkDeviceAddress address = 0;
+        };
+        std::vector<u32_t> uploading;
+        std::vector<old_column_t> old_columns;
+        u32_t old_gpu_slots = 0;
+        bool uploading_changed = false;
+        bool staged = false;
+        graph::pass_h pass;
     };
 
     struct column_desc_t
@@ -95,8 +109,13 @@ namespace tau::renderer::table
     // derived_only: only state another system derives into the row changed, not in changes()
     TAU_ENGINE_API void mark_dirty(table_t& t, u32_t slot, bool derived_only = false);
 
-    // a producer calls it once a frame: grows, copies the changed rows, imports the columns
+    // once a frame in the world graph: grows, copies the changed rows, imports the columns
     void build(table_t& t, graph::graph_t& g);
+    // after the world graph executed: a copy that did not run is done again next frame (the rows still dirty, a
+    // growth undone)
+    void commit(table_t& t, const graph::graph_t& world);
+    // the columns into a later graph of the frame (their handles then name its resources)
+    void import(table_t& t, graph::graph_t& g);
     // builds of any table whose rows changed what they describe, since start: whatever was derived from table contents
     // compares it
     TAU_ENGINE_API u64_t changes();

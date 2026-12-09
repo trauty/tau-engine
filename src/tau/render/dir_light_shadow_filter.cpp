@@ -122,7 +122,7 @@ namespace tau::renderer::dir_light_shadow_filter
                 s.build = f.build;
             }
             else if (f.kind == kind_e::SPATIAL) { pipeline = g_spatial; }
-            if (!pipelines::bind(rc.cmd, pipeline, frame::view_globals_offset(f.view_hash))) { return; }
+            if (!pipelines::bind(rc, pipeline, frame::view_globals_offset(f.view_hash))) { return; }
             pipelines::push(rc.cmd, {upload_frame_data(&p, sizeof(p)), 0, 0, 0});
             vkCmdDispatch(rc.cmd, (extent.width + 7) / 8, (extent.height + 7) / 8, 1);
         }
@@ -139,7 +139,7 @@ namespace tau::renderer::dir_light_shadow_filter
             p.depth = graph::sampled_id(g, v.depth);
             p.vis = visbuffer::drawn_lod_vis(g, v.lod);
             p.clusters = visbuffer::drawn_lod_clusters(g, v.lod);
-            if (!pipelines::bind(rc.cmd, g_view, frame::view_globals_offset(v.view_hash))) { return; }
+            if (!pipelines::bind(rc, g_view, frame::view_globals_offset(v.view_hash))) { return; }
             pipelines::push(rc.cmd, {upload_frame_data(&p, sizeof(p)), 0, 0, 0});
             const VkExtent2D extent = graph::extent(g, v.color);
             vkCmdDispatch(rc.cmd, (extent.width + 7) / 8, (extent.height + 7) / 8, 1);

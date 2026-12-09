@@ -183,6 +183,10 @@ namespace tau::renderer::materials
         table::build(g_rows, g);
     }
 
+    void commit(const graph::graph_t& world) { table::commit(g_rows, world); }
+
+    void import(graph::graph_t& view) { table::import(g_rows, view); }
+
     VkDeviceAddress rows_address() { return table::address(g_rows, 0); }
 
     gpu::MaterialRow read(u32_t row)

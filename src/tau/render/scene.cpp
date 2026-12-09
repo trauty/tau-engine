@@ -1451,7 +1451,22 @@ namespace tau::renderer::scene
         table::build(s.instances, g);
         table::build(s.lights, g);
         table::build(s.decals, g);
-        tlas::build(s.tlas, g, table::address(s.instances, 1), slots);
+        tlas::build(s.tlas, g, table::address(s.instances, 1), slots, geometry::blas_pass());
+    }
+
+    void commit(render_scene_t& s, const graph::graph_t& world)
+    {
+        table::commit(s.instances, world);
+        table::commit(s.lights, world);
+        table::commit(s.decals, world);
+        tlas::commit(s.tlas, world);
+    }
+
+    void import(render_scene_t& s, graph::graph_t& view)
+    {
+        table::import(s.instances, view);
+        table::import(s.lights, view);
+        table::import(s.decals, view);
     }
 
     VkDeviceAddress tlas_address(const render_scene_t& s) { return s.tlas.built ? s.tlas.address : 0; }

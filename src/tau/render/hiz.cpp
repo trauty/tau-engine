@@ -34,7 +34,7 @@ namespace tau::renderer::hiz
     void record(const graph::record_ctx_t& rc, graph::image_h depth, graph::image_h hiz, u32_t mips, VkExtent2D extent,
                 bool closest, u32_t view_hash)
     {
-        if (!pipelines::bind(rc.cmd, g_reduce, frame::view_globals_offset(view_hash))) { return; }
+        if (!pipelines::bind(rc, g_reduce, frame::view_globals_offset(view_hash))) { return; }
         u32_t src_w = extent.width;
         u32_t src_h = extent.height;
         for (u32_t first = 0; first < mips; first += TAU_HIZ_PASS_MIPS)

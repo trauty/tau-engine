@@ -117,6 +117,26 @@ namespace tau::renderer::geometry
             std::vector<VkCopyAccelerationStructureInfoKHR> compactions;
             u32_t build_count = 0;
             u32_t query_count = 0;
+
+            // undone by commit when the pass did not run: the builds (back in the queue), refits, the compacted
+            // copies (their sources kept, done again with the same size) and the queries
+            graph::pass_h pass;
+            std::vector<queued_t> staged_builds;
+            std::vector<queued_t> staged_refits;
+            std::vector<queued_t> staged_queries;
+            struct staged_compaction_t
+            {
+                u32_t slot = 0;
+                blas_t source;
+                VkDeviceSize size = 0;
+            };
+            std::vector<staged_compaction_t> staged_compactions;
+            struct retry_t
+            {
+                queued_t e;
+                VkDeviceSize size = 0;
+            };
+            std::vector<retry_t> retry_compactions;
         };
 
         state_t g;
@@ -184,52 +204,55 @@ namespace tau::renderer::geometry
 
         VkDeviceSize align_up(VkDeviceSize v, VkDeviceSize a) { return (v + a - 1) / a * a; }
 
-        // the last builds of this frame slot: its fence has passed, so their compacted sizes are there
+        void compact(queued_t e, VkDeviceSize size)
+        {
+            if (e.slot >= g.blas.size()) { return; }
+            blas_t& b = g.blas[e.slot];
+            if (b.generation != e.generation || b.state != blas_state_e::BUILT) { return; }
+
+            blas_t compact;
+            compact.generation = b.generation;
+            compact.triangles = b.triangles;
+            compact.cull = b.cull;
+            if (size == 0 || size >= b.size || !create_as(size, compact))
+            {
+                // nothing to gain: the built one stays
+                g.built_bytes -= b.size;
+                g.compacted_bytes += b.size;
+                b.state = blas_state_e::COMPACTED;
+                return;
+            }
+            g.compactions.push_back({
+                .sType = VK_STRUCTURE_TYPE_COPY_ACCELERATION_STRUCTURE_INFO_KHR,
+                .src = b.as,
+                .dst = compact.as,
+                .mode = VK_COPY_ACCELERATION_STRUCTURE_MODE_COMPACT_KHR,
+            });
+            // read by this frame's copy: retired once it ran
+            g.staged_compactions.push_back({e.slot, b, size});
+            g.built_bytes -= b.size;
+            g.compacted_bytes += compact.size;
+            compact.state = blas_state_e::COMPACTED;
+            b = compact;
+            change_log::push(g.log, e.slot);
+        }
+
+        // the last builds of this frame slot (its fence has passed, so their compacted sizes are there), and the
+        // compactions a failed frame did not copy
         void collect_compactions()
         {
+            for (const auto& [e, size] : g.retry_compactions) { compact(e, size); }
+            g.retry_compactions.clear();
+
             frame_queries_t& q = g.queries[ctx.cur_frame];
             if (q.built.empty()) { return; }
 
             const u32_t n = static_cast<u32_t>(q.built.size());
             std::vector<VkDeviceSize> sizes(n);
             if (vkGetQueryPoolResults(ctx.device, q.pool, 0, n, n * sizeof(VkDeviceSize), sizes.data(),
-                                      sizeof(VkDeviceSize), VK_QUERY_RESULT_64_BIT) != VK_SUCCESS)
+                                      sizeof(VkDeviceSize), VK_QUERY_RESULT_64_BIT) == VK_SUCCESS)
             {
-                return;
-            }
-
-            for (u32_t i = 0; i < n; i++)
-            {
-                const queued_t e = q.built[i];
-                if (e.slot >= g.blas.size()) { continue; }
-                blas_t& b = g.blas[e.slot];
-                if (b.generation != e.generation || b.state != blas_state_e::BUILT) { continue; }
-
-                blas_t compact;
-                compact.generation = b.generation;
-                compact.triangles = b.triangles;
-                compact.cull = b.cull;
-                if (sizes[i] == 0 || sizes[i] >= b.size || !create_as(sizes[i], compact))
-                {
-                    // nothing to gain: the built one stays
-                    g.built_bytes -= b.size;
-                    g.compacted_bytes += b.size;
-                    b.state = blas_state_e::COMPACTED;
-                    continue;
-                }
-                g.compactions.push_back({
-                    .sType = VK_STRUCTURE_TYPE_COPY_ACCELERATION_STRUCTURE_INFO_KHR,
-                    .src = b.as,
-                    .dst = compact.as,
-                    .mode = VK_COPY_ACCELERATION_STRUCTURE_MODE_COMPACT_KHR,
-                });
-                // read by this frame's copy, gone after it
-                retire_blas(b);
-                g.built_bytes -= b.size;
-                g.compacted_bytes += compact.size;
-                compact.state = blas_state_e::COMPACTED;
-                b = compact;
-                change_log::push(g.log, e.slot);
+                for (u32_t i = 0; i < n; i++) { compact(q.built[i], sizes[i]); }
             }
             q.built.clear();
         }
@@ -265,9 +288,20 @@ namespace tau::renderer::geometry
         }
 
         // queued parts up to the budget and this frame's refits, built in one call; the static ones' compacted
-        // sizes into this slot's queries
-        void queue_builds()
+        // sizes into this slot's queries. Without the expansion pipeline (a broken shader) everything waits
+        void queue_builds(bool can_build)
         {
+            g.refits_this_frame = 0;
+            if (!can_build)
+            {
+                std::sort(g.refit_requests.begin(), g.refit_requests.end(), [](const queued_t& a, const queued_t& b)
+                          { return a.slot != b.slot ? a.slot < b.slot : a.generation < b.generation; });
+                g.refit_requests.erase(std::unique(g.refit_requests.begin(), g.refit_requests.end(),
+                                                   [](const queued_t& a, const queued_t& b)
+                                                   { return a.slot == b.slot && a.generation == b.generation; }),
+                                       g.refit_requests.end());
+                return;
+            }
             u64_t triangles = 0;
             std::vector<queued_t> taken;
             std::size_t i = 0;
@@ -350,6 +384,7 @@ namespace tau::renderer::geometry
                 VkDeviceSize scratch = 0;
                 if (refit)
                 {
+                    g.staged_refits.push_back(refits[k - built]);
                     b.refits = update ? b.refits + 1 : 0;
                     scratch = update ? b.update_scratch : b.build_scratch;
                 }
@@ -366,6 +401,7 @@ namespace tau::renderer::geometry
                         abort();
                     }
                     b.state = blas_state_e::BUILT;
+                    g.staged_builds.push_back(taken[k]);
                     b.refits = 0;
                     b.build_scratch = sizes.buildScratchSize;
                     b.update_scratch = sizes.updateScratchSize;
@@ -442,7 +478,6 @@ namespace tau::renderer::geometry
                 taken.end());
             const std::size_t queried = taken.size();
             frame_queries_t& q = g.queries[ctx.cur_frame];
-            q.built.clear();
             g.query_count = 0;
             if (queried == 0) { return; }
             if (q.capacity < queried)
@@ -456,7 +491,7 @@ namespace tau::renderer::geometry
                 };
                 VK_CHECK(vkCreateQueryPool(ctx.device, &info, nullptr, &q.pool));
             }
-            q.built = std::move(taken);
+            g.staged_queries = std::move(taken);
             g.query_count = static_cast<u32_t>(queried);
         }
 
@@ -470,7 +505,12 @@ namespace tau::renderer::geometry
             graph::memory_barrier(rc.cmd, BUILD, AS_WRITE | VK_ACCESS_2_SHADER_READ_BIT,
                                   BUILD | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
                                   AS_READ | AS_WRITE | VK_ACCESS_2_SHADER_WRITE_BIT);
-            if (g.build_count > 0 && pipelines::bind(rc.cmd, g.expand_pipeline, frame::first_view_globals_offset()))
+            // nothing recorded: commit undoes the frame's BLAS work
+            if (g.build_count > 0 && !pipelines::bind(rc, g.expand_pipeline, frame::first_view_globals_offset()))
+            {
+                return;
+            }
+            if (g.build_count > 0)
             {
                 for (u32_t k = 0; k < g.build_count; k++)
                 {
@@ -514,9 +554,11 @@ namespace tau::renderer::geometry
         g.compactions.clear();
         g.build_count = 0;
         g.query_count = 0;
+        g.pass = {};
 
         collect_compactions();
-        queue_builds();
+        // pipelines change only between frames: a build that cannot expand its indices is not taken
+        queue_builds(pipelines::get(g.expand_pipeline) != VK_NULL_HANDLE);
         // no builds or refits at all for a while: the index input goes
         if (g.build_count == 0 && ++g.input_idle_frames > INPUT_IDLE_FRAMES && g.input != VK_NULL_HANDLE)
         {
@@ -526,8 +568,66 @@ namespace tau::renderer::geometry
         }
         if (!g.compactions.empty() || g.build_count > 0)
         {
-            graph::add_pass(graph, "BlasBuild", &record_blas, nullptr, 0, graph::PASS_SIDE_EFFECT);
+            g.pass = graph::add_pass(graph, "BlasBuild", &record_blas, nullptr, 0, graph::PASS_SIDE_EFFECT);
         }
+    }
+
+    void commit(const graph::graph_t& world)
+    {
+        table::commit(g.parts, world);
+        std::scoped_lock lock(g.mutex);
+        if (!g.pass.valid() || !graph::failed(world, g.pass))
+        {
+            for (const auto& c : g.staged_compactions) { retire_blas(c.source); }
+            if (!g.staged_queries.empty()) { g.queries[ctx.cur_frame].built = std::move(g.staged_queries); }
+        }
+        else
+        {
+            // the compacted copies were never written: the sources again, compacted next frame
+            for (const auto& c : g.staged_compactions)
+            {
+                blas_t& b = g.blas[c.slot];
+                retire_blas(b);
+                g.compacted_bytes -= b.size;
+                g.built_bytes += c.source.size;
+                b = c.source;
+                change_log::push(g.log, c.slot);
+                g.retry_compactions.push_back({
+                    {c.slot, b.generation},
+                    c.size
+                });
+            }
+            // never built: queued again, first
+            for (const queued_t& e : g.staged_builds)
+            {
+                blas_t& b = g.blas[e.slot];
+                if (b.generation != e.generation || b.state != blas_state_e::BUILT) { continue; }
+                retire_blas(b);
+                g.built_bytes -= b.size;
+                b.as = VK_NULL_HANDLE;
+                b.buffer = VK_NULL_HANDLE;
+                b.allocation = VK_NULL_HANDLE;
+                b.address = 0;
+                b.size = 0;
+                b.state = blas_state_e::QUEUED;
+                change_log::push(g.log, e.slot);
+            }
+            g.queue.insert(g.queue.begin(), g.staged_builds.begin(), g.staged_builds.end());
+            g.refit_requests.insert(g.refit_requests.end(), g.staged_refits.begin(), g.staged_refits.end());
+        }
+        g.staged_compactions.clear();
+        g.staged_builds.clear();
+        g.staged_refits.clear();
+        g.staged_queries.clear();
+        g.pass = {};
+    }
+
+    void import(graph::graph_t& view) { table::import(g.parts, view); }
+
+    graph::pass_h blas_pass()
+    {
+        std::scoped_lock lock(g.mutex);
+        return g.pass;
     }
 
     void init()

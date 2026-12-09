@@ -137,6 +137,14 @@ namespace tau::renderer::table
         {
             if (c.buffer != VK_NULL_HANDLE) { deletion::retire(deletion::buffer(c.buffer, c.allocation)); }
         }
+        // a growth not committed yet
+        for (const table_t::old_column_t& old : t.old_columns)
+        {
+            deletion::retire(deletion::buffer(old.buffer, old.allocation));
+        }
+        t.old_columns.clear();
+        t.uploading.clear();
+        t.staged = false;
         t.columns.clear();
         if (t.id < g_tables.size() && g_tables[t.id] == &t)
         {
@@ -221,39 +229,38 @@ namespace tau::renderer::table
         ZoneScoped;
         std::scoped_lock lock(t.mutex);
         t.copies.clear();
-        t.old_buffers.clear();
+        t.old_columns.clear();
         t.grew = false;
+        t.pass = {};
 
         if (t.slots > t.gpu_slots)
         {
-            // bigger buffers, the old rows copied on this queue, the old buffers gone after the frames in flight
+            // bigger buffers, the old rows copied on this queue
             const u32_t slots = std::max(t.slots, t.gpu_slots + t.gpu_slots / 2);
             for (u32_t i = 0; i < t.columns.size(); i++)
             {
                 column_t& c = t.columns[i];
-                const VkBuffer old = c.buffer;
-                const VmaAllocation old_allocation = c.allocation;
+                t.old_columns.push_back({c.buffer, c.allocation, c.address});
                 create_buffer(t, c, slots);
                 t.copies.push_back({
-                    i, old, {0, 0, VkDeviceSize(t.gpu_slots) * c.stride}
+                    i, t.old_columns.back().buffer, {0, 0, VkDeviceSize(t.gpu_slots) * c.stride}
                 });
-                t.old_buffers.push_back(old);
-                deletion::retire(deletion::buffer(old, old_allocation));
             }
-            TAU_LOG_INFO("TABLE", "{} grew from {} to {} slots", t.name, t.gpu_slots, slots);
+            t.old_gpu_slots = t.gpu_slots;
             t.gpu_slots = slots;
             t.grew = true;
-            t.growths++;
         }
 
         // changed rows in runs, one copy per run and column from this frame's upload memory
-        std::sort(t.dirty.begin(), t.dirty.end());
-        t.dirty.erase(std::unique(t.dirty.begin(), t.dirty.end()), t.dirty.end());
-        for (std::size_t i = 0; i < t.dirty.size();)
+        t.uploading.clear();
+        std::swap(t.uploading, t.dirty);
+        std::sort(t.uploading.begin(), t.uploading.end());
+        t.uploading.erase(std::unique(t.uploading.begin(), t.uploading.end()), t.uploading.end());
+        for (std::size_t i = 0; i < t.uploading.size();)
         {
             std::size_t end = i + 1;
-            while (end < t.dirty.size() && t.dirty[end] == t.dirty[end - 1] + 1) { end++; }
-            const u32_t first = t.dirty[i];
+            while (end < t.uploading.size() && t.uploading[end] == t.uploading[end - 1] + 1) { end++; }
+            const u32_t first = t.uploading[i];
             const u32_t count = static_cast<u32_t>(end - i);
             for (u32_t ci = 0; ci < t.columns.size(); ci++)
             {
@@ -266,9 +273,9 @@ namespace tau::renderer::table
             }
             i = end;
         }
-        if (t.changed) { g_changes.fetch_add(1, std::memory_order_relaxed); }
+        t.uploading_changed = t.changed;
         t.changed = false;
-        t.dirty.clear();
+        t.staged = true;
 
         for (column_t& c : t.columns)
         {
@@ -278,18 +285,66 @@ namespace tau::renderer::table
         if (t.copies.empty()) { return; }
 
         table_t* const self = &t;
-        const graph::pass_h pass = graph::add_pass(g, t.name.c_str(), &record, self, graph::PASS_SIDE_EFFECT);
+        t.pass = graph::add_pass(g, t.name.c_str(), &record, self, graph::PASS_SIDE_EFFECT);
         for (u32_t ci = 0; ci < t.columns.size(); ci++)
         {
-            graph::use(g, pass, t.columns[ci].handle, graph::access_e::TRANSFER_DST);
+            graph::use(g, t.pass, t.columns[ci].handle, graph::access_e::TRANSFER_DST);
             if (t.grew)
             {
                 const column_t& c = t.columns[ci];
-                graph::use(g, pass,
-                           graph::import_buffer(g, c.old_name.c_str(), t.old_buffers[ci],
+                graph::use(g, t.pass,
+                           graph::import_buffer(g, c.old_name.c_str(), t.old_columns[ci].buffer,
                                                 VkDeviceSize(t.copies[ci].region.size)),
                            graph::access_e::TRANSFER_SRC);
             }
+        }
+    }
+
+    void commit(table_t& t, const graph::graph_t& world)
+    {
+        std::scoped_lock lock(t.mutex);
+        if (!t.staged) { return; }
+        t.staged = false;
+        if (!t.pass.valid() || !graph::failed(world, t.pass))
+        {
+            for (const table_t::old_column_t& old : t.old_columns)
+            {
+                deletion::retire(deletion::buffer(old.buffer, old.allocation));
+            }
+            if (t.grew)
+            {
+                TAU_LOG_INFO("TABLE", "{} grew from {} to {} slots", t.name, t.old_gpu_slots, t.gpu_slots);
+                t.growths++;
+            }
+            if (t.uploading_changed) { g_changes.fetch_add(1, std::memory_order_relaxed); }
+        }
+        else
+        {
+            // nothing read the new columns
+            for (u32_t ci = 0; ci < t.old_columns.size(); ci++)
+            {
+                column_t& c = t.columns[ci];
+                deletion::retire(deletion::buffer(c.buffer, c.allocation));
+                c.buffer = t.old_columns[ci].buffer;
+                c.allocation = t.old_columns[ci].allocation;
+                c.address = t.old_columns[ci].address;
+            }
+            if (t.grew) { t.gpu_slots = t.old_gpu_slots; }
+            t.dirty.insert(t.dirty.end(), t.uploading.begin(), t.uploading.end());
+            t.changed |= t.uploading_changed;
+        }
+        t.old_columns.clear();
+        t.uploading.clear();
+        t.grew = false;
+    }
+
+    void import(table_t& t, graph::graph_t& g)
+    {
+        std::scoped_lock lock(t.mutex);
+        for (column_t& c : t.columns)
+        {
+            c.handle =
+                graph::import_buffer(g, c.name.c_str(), c.buffer, VkDeviceSize(t.gpu_slots) * c.stride, c.address);
         }
     }
 

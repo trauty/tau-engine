@@ -25,8 +25,11 @@ namespace tau::renderer::materials
     // every live row's class again (the class list changed)
     void resolve_classes();
 
-    // blocks of the changed rows, then the table; before the instance table's build
+    // blocks of the changed rows, then the table; in the world graph before the instance table's build
     void build(graph::graph_t& g);
+    // after the world graph executed: the row table settles; then into the view graph
+    void commit(const graph::graph_t& world);
+    void import(graph::graph_t& view);
     // bit per class with a live material row, as of this frame's build
     u32_t class_mask();
     // this frame's table (MaterialRow per row)

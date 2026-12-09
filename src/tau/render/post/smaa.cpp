@@ -55,7 +55,7 @@ namespace tau::renderer::smaa
             params.motion = sampled(g, p.motion);
             params.prev = sampled(g, p.prev);
             params.resolved = storage(g, p.resolved);
-            if (!pipelines::bind(rc.cmd, p.pipeline, frame::view_globals_offset(p.view_hash))) { return; }
+            if (!pipelines::bind(rc, p.pipeline, frame::view_globals_offset(p.view_hash))) { return; }
             pipelines::push(rc.cmd, {upload_frame_data(&params, sizeof(params)), 0, 0, 0});
             const VkExtent2D extent = graph::extent(g, p.out);
             vkCmdDispatch(rc.cmd, (extent.width + 7) / 8, (extent.height + 7) / 8, 1);

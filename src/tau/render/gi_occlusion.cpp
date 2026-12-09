@@ -88,7 +88,7 @@ namespace tau::renderer::gi_occlusion
                 p.axis = 1;
                 break;
             }
-            if (!pipelines::bind(rc.cmd, pipeline, frame::view_globals_offset(d.view_hash))) { return; }
+            if (!pipelines::bind(rc, pipeline, frame::view_globals_offset(d.view_hash))) { return; }
             pipelines::push(rc.cmd, {upload_frame_data(&p, sizeof(p)), 0, 0, 0});
             const VkExtent2D extent = graph::extent(g, d.guide);
             vkCmdDispatch(rc.cmd, (extent.width + TAU_GI_DO_GROUP - 1) / TAU_GI_DO_GROUP,

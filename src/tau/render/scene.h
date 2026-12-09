@@ -330,8 +330,12 @@ namespace tau::renderer
 
         // the culling and TLAS rows of what changed (caster_changes); before build, the light shadows between them
         void derive(render_scene_t& scene);
-        // the frame builds the world's tables before its passes
+        // the world graph: the tables, then the TLAS
         void build(render_scene_t& scene, graph::graph_t& g);
+        // after the world graph executed: the tables and TLAS settle (work that did not run is redone)
+        void commit(render_scene_t& scene, const graph::graph_t& world);
+        // the tables into the view graph
+        void import(render_scene_t& scene, graph::graph_t& view);
         TAU_ENGINE_API graph::buffer_h instances(const render_scene_t& scene);
         TAU_ENGINE_API graph::buffer_h lights(const render_scene_t& scene);
         TAU_ENGINE_API graph::buffer_h light_shapes(const render_scene_t& scene);

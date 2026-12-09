@@ -105,7 +105,7 @@ namespace tau::renderer::path_trace
                 .decal_gi = p.decal_gi,
                 .flags = p.flags,
             };
-            if (!pipelines::bind(rc.cmd, p.pipeline, frame::view_globals_offset(p.view_hash))) { return; }
+            if (!pipelines::bind(rc, p.pipeline, frame::view_globals_offset(p.view_hash))) { return; }
             pipelines::push(rc.cmd, {upload_frame_buffer(&params, sizeof(params)).address, 0, 0, 0});
             const VkExtent2D extent = graph::extent(g, p.out);
             vkCmdDispatch(rc.cmd, (extent.width + GROUP_SIZE - 1) / GROUP_SIZE,

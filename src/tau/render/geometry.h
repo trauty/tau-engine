@@ -34,8 +34,14 @@ namespace tau::renderer::geometry
     // mesh buffers, for the memory report
     TAU_ENGINE_API void track_mesh(i64 bytes, i32 meshes);
 
-    // first in the frame: the part table, then the BLAS work
+    // in the world graph, after the skin pass: the part table, then the BLAS work
     void build(graph::graph_t& g);
+    // after the world graph executed: work whose pass did not run is undone and queued again
+    void commit(const graph::graph_t& world);
+    // the part table into the view graph
+    void import(graph::graph_t& view);
+    // this frame's BLAS work, invalid without any: the TLAS build waits for it
+    graph::pass_h blas_pass();
     // this frame's table (MeshPart per slot)
     TAU_ENGINE_API graph::buffer_h parts(const graph::graph_t& g);
     TAU_ENGINE_API VkDeviceAddress parts_address();

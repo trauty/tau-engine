@@ -105,7 +105,7 @@ namespace tau::renderer::lighting
             };
             fill_common(g, d, p);
             const u32_t globals = frame::view_globals_offset(d.view_hash);
-            if (!pipelines::bind(rc.cmd, g_direct[d.kernel], globals)) { return; }
+            if (!pipelines::bind(rc, g_direct[d.kernel], globals)) { return; }
             pipelines::push(rc.cmd, {upload_frame_data(&p, sizeof(p)), 0, 0, 0});
             const VkExtent2D extent = graph::extent(g, d.out);
             vkCmdDispatch(rc.cmd, (extent.width + 7) / 8, (extent.height + 7) / 8, 1);
@@ -139,7 +139,7 @@ namespace tau::renderer::lighting
             for (u32_t cls = 0; cls < d.tiles.plain_list; cls++)
             {
                 if (!shades(cls)) { continue; }
-                if (!pipelines::bind(rc.cmd, pipelines::variant(g_shade[d.kernel], cls), globals)) { continue; }
+                if (!pipelines::bind(rc, pipelines::variant(g_shade[d.kernel], cls), globals)) { continue; }
                 for (u32_t half = 0; half < (d.tiles.decal_lists ? 2u : 1u); half++)
                 {
                     p.list = cls;

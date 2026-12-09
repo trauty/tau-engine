@@ -59,7 +59,7 @@ namespace tau::renderer::sky
         {
             const derive_pass_t& d = *static_cast<const derive_pass_t*>(data);
             const graph::graph_t& g = *rc.graph;
-            if (!pipelines::bind(rc.cmd, g_prefilter, frame::view_globals_offset(d.view_hash))) { return; }
+            if (!pipelines::bind(rc, g_prefilter, frame::view_globals_offset(d.view_hash))) { return; }
             for (u32_t mip = 0; mip < TAU_SKY_SPECULAR_MIPS; mip++)
             {
                 const gpu::SkyParams p = {.source = d.source,
@@ -78,7 +78,7 @@ namespace tau::renderer::sky
         void record_sh(const graph::record_ctx_t& rc, const void* data)
         {
             const derive_pass_t& d = *static_cast<const derive_pass_t*>(data);
-            if (!pipelines::bind(rc.cmd, g_sh, frame::view_globals_offset(d.view_hash))) { return; }
+            if (!pipelines::bind(rc, g_sh, frame::view_globals_offset(d.view_hash))) { return; }
             const gpu::SkyParams p = {.sh = graph::address(*rc.graph, d.sh),
                                       .source = d.source,
                                       .source_size = d.source_size,
@@ -89,7 +89,7 @@ namespace tau::renderer::sky
         void record_background(const graph::record_ctx_t& rc, const void* data)
         {
             const background_pass_t& b = *static_cast<const background_pass_t*>(data);
-            if (!pipelines::bind(rc.cmd, g_background, frame::view_globals_offset(b.view_hash))) { return; }
+            if (!pipelines::bind(rc, g_background, frame::view_globals_offset(b.view_hash))) { return; }
             const gpu::SkyParams p = {.target = graph::storage_id(*rc.graph, b.target)};
             pipelines::push(rc.cmd, {upload_frame_data(&p, sizeof(p)), 0, 0, 0});
             const VkExtent2D e = graph::extent(*rc.graph, b.target);

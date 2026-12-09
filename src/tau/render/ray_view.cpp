@@ -29,7 +29,7 @@ namespace tau::renderer::ray_view
                 .color = graph::storage_id(*rc.graph, p.color),
                 .view = p.view,
             };
-            if (!pipelines::bind(rc.cmd, g_pipeline, frame::view_globals_offset(p.view_hash))) { return; }
+            if (!pipelines::bind(rc, g_pipeline, frame::view_globals_offset(p.view_hash))) { return; }
             pipelines::push(rc.cmd, {upload_frame_buffer(&params, sizeof(params)).address, 0, 0, 0});
 
             const VkExtent2D extent = graph::extent(*rc.graph, p.color);

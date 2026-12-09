@@ -9,6 +9,7 @@
 #include "tau/rhi/deletion.h"
 #include "tau/rhi/device.h"
 #include "tau/rhi/gpu_structs.h"
+#include "tau/rhi/graph.h"
 #include "tau/rhi/shader_shared.h"
 #include "tau/rhi/swapchain.h"
 #include "tau/vfs.h"
@@ -657,6 +658,13 @@ namespace tau::renderer::pipelines
         const VkDescriptorSet sets[] = {bindless::global_set(), bindless::frame_set()};
         vkCmdBindDescriptorSets(cmd, bind_point, g_layout, 0, 2, sets, 1, &view_offset);
         return true;
+    }
+
+    bool bind(const graph::record_ctx_t& rc, pipeline_h h, u32_t view_offset)
+    {
+        if (bind(rc.cmd, h, view_offset)) { return true; }
+        rc.failed = true;
+        return false;
     }
 
     void push(VkCommandBuffer cmd, const gpu::PushConstants& pc)

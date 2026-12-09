@@ -155,7 +155,7 @@ namespace tau::renderer::geometry_cull
             p.order = address(d.buffers.order);
             p.cascade = d.cascade;
 
-            if (!pipelines::bind(rc.cmd, d.pipeline, frame::view_globals_offset(d.view_hash))) { return; }
+            if (!pipelines::bind(rc, d.pipeline, frame::view_globals_offset(d.view_hash))) { return; }
             pipelines::push(rc.cmd, {upload_frame_data(&p, sizeof(p)), 0, d.custom, 0});
             if (d.predicate.valid())
             {

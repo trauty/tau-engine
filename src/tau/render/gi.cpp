@@ -562,17 +562,17 @@ namespace tau::renderer::gi
             {
                 // the atlas and the cache are disjoint: one pass
                 const gpu::PushConstants push = {0, 0, static_cast<u32_t>(p.shift), 0};
-                if (pipelines::bind(rc.cmd, g_rescale_atlas, globals))
+                if (pipelines::bind(rc, g_rescale_atlas, globals))
                 {
                     pipelines::push(rc.cmd, push);
                     vkCmdDispatch(rc.cmd, (TAU_GI_ATLAS_WIDTH + 7) / 8, (TAU_GI_ATLAS_HEIGHT + 7) / 8, 1);
                 }
-                if (pipelines::bind(rc.cmd, g_rescale_cache, globals))
+                if (pipelines::bind(rc, g_rescale_cache, globals))
                 {
                     pipelines::push(rc.cmd, push);
                     vkCmdDispatch(rc.cmd, TAU_GI_CACHE_ENTRIES / 64, 1, 1);
                 }
-                if (p.volume_count > 0 && pipelines::bind(rc.cmd, g_rescale_volume, globals))
+                if (p.volume_count > 0 && pipelines::bind(rc, g_rescale_volume, globals))
                 {
                     for (u32_t v = 0; v < p.volume_count; v++)
                     {
@@ -583,12 +583,12 @@ namespace tau::renderer::gi
                 break;
             }
             case kind_e::RESET:
-                if (!pipelines::bind(rc.cmd, g_reset, globals)) { return; }
+                if (!pipelines::bind(rc, g_reset, globals)) { return; }
                 vkCmdDispatch(rc.cmd, (PROBES + 63) / 64, 1, 1);
                 break;
             case kind_e::TRACE:
             {
-                if (!pipelines::bind(rc.cmd, g_trace, globals)) { return; }
+                if (!pipelines::bind(rc, g_trace, globals)) { return; }
                 const u32_t threads = TAU_GI_PROBES_PER_CASCADE * p.rays;
                 // each set writes its own probes' records and state
                 for (u32_t k = 0; k < p.trace_count; k++)
@@ -605,11 +605,11 @@ namespace tau::renderer::gi
                 break;
             }
             case kind_e::ARGS:
-                if (!pipelines::bind(rc.cmd, g_args, globals)) { return; }
+                if (!pipelines::bind(rc, g_args, globals)) { return; }
                 vkCmdDispatch(rc.cmd, 1, 1, 1);
                 break;
             case kind_e::BIN:
-                if (!pipelines::bind(rc.cmd, g_bin, globals)) { return; }
+                if (!pipelines::bind(rc, g_bin, globals)) { return; }
                 vkCmdDispatchIndirect(rc.cmd, graph::buffer(*rc.graph, p.counters), 4);
                 break;
             case kind_e::SHADE:
@@ -621,14 +621,14 @@ namespace tau::renderer::gi
                     const bool plain = bin == TAU_GI_PLAIN_BIN;
                     if (!plain && (p.class_bins >> bin & 1u) == 0) { continue; }
                     const pipelines::pipeline_h h = plain ? g_shade_plain : shade_kernel(bin);
-                    if (!pipelines::bind(rc.cmd, h, globals)) { continue; }
+                    if (!pipelines::bind(rc, h, globals)) { continue; }
                     pipelines::push(rc.cmd, {0, 0, bin, 0});
                     vkCmdDispatchIndirect(rc.cmd, args, (TAU_GI_BIN_FIRST + bin * TAU_GI_BIN_WORDS) * 4);
                 }
                 break;
             }
             case kind_e::UPDATE:
-                if (!pipelines::bind(rc.cmd, g_update, globals)) { return; }
+                if (!pipelines::bind(rc, g_update, globals)) { return; }
                 // the sets are distinct cascades and the volume: disjoint probes and tiles
                 for (u32_t k = 0; k < p.trace_count; k++)
                 {
@@ -663,7 +663,7 @@ namespace tau::renderer::gi
                 .depth = graph::sampled_id(g, p.depth),
                 .view = p.view,
             };
-            if (!pipelines::bind(rc.cmd, g_view, frame::view_globals_offset(p.view_hash))) { return; }
+            if (!pipelines::bind(rc, g_view, frame::view_globals_offset(p.view_hash))) { return; }
             pipelines::push(rc.cmd, {upload_frame_buffer(&params, sizeof(params)).address, 0, 0, 0});
             const VkExtent2D extent = graph::extent(g, p.color);
             vkCmdDispatch(rc.cmd, (extent.width + 7) / 8, (extent.height + 7) / 8, 1);
@@ -688,12 +688,12 @@ namespace tau::renderer::gi
             const overlay_pass_t& p = *static_cast<const overlay_pass_t*>(data);
             u32_t globals = 0;
             if (!frame::find_overlay_globals_offset(p.view_hash, globals)) { return; }
-            if (p.probes && pipelines::bind(rc.cmd, g_overlay_probes, globals))
+            if (p.probes && pipelines::bind(rc, g_overlay_probes, globals))
             {
                 pipelines::push(rc.cmd, {0, 0, p.cascade, 0});
                 vkCmdDraw(rc.cmd, PROBES * 6, 1, 0, 0);
             }
-            if (p.volume_count > 0 && pipelines::bind(rc.cmd, g_overlay_volume_probes, globals))
+            if (p.volume_count > 0 && pipelines::bind(rc, g_overlay_volume_probes, globals))
             {
                 for (u32_t v = 0; v < p.volume_count; v++)
                 {
@@ -701,7 +701,7 @@ namespace tau::renderer::gi
                     vkCmdDraw(rc.cmd, p.volume_probes * 6, 1, 0, 0);
                 }
             }
-            if (p.rays != 0 && pipelines::bind(rc.cmd, g_overlay_rays, globals))
+            if (p.rays != 0 && pipelines::bind(rc, g_overlay_rays, globals))
             {
                 pipelines::push(rc.cmd, {0, 0, p.rays, 0});
                 vkCmdDraw(rc.cmd, TAU_GI_PROBES_PER_CASCADE * p.ray_count * 6, 1, 0, 0);

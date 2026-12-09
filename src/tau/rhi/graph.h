@@ -26,7 +26,10 @@ namespace tau::renderer::graph
     };
 
     struct pass_h
-    { u32_t index = NONE; };
+    {
+        u32_t index = NONE;
+        bool valid() const { return index != NONE; }
+    };
 
     struct image_desc_t
     {
@@ -96,6 +99,8 @@ namespace tau::renderer::graph
         const graph_t* graph = nullptr;
         // attachment size for raster passes
         VkRect2D area = {};
+        // set by the callback (or pipelines::bind) when the pass's work was not recorded: graph::failed
+        mutable bool failed = false;
     };
 
     using record_fn_t = void (*)(const record_ctx_t& ctx, const void* data);
@@ -107,6 +112,8 @@ namespace tau::renderer::graph
     {
         graph_cache_t* cache = nullptr;
         u32_t frame_slot = 0;
+        // its transient heaps in the cache, found by the graph's address at begin
+        u32_t heaps = NONE;
 
         struct extent_t
         {
@@ -172,6 +179,7 @@ namespace tau::renderer::graph
             u32_t data_offset = NONE;
             VkRect2D area = {};
             bool needed = false;
+            bool failed = false;
             u32_t first_barrier = 0, barrier_count = 0;
             u32_t first_image_barrier = 0, image_barrier_count = 0;
         };
@@ -189,9 +197,14 @@ namespace tau::renderer::graph
         std::vector<VkMemoryBarrier2> memory_barriers;
         std::vector<VkImageMemoryBarrier2> image_barriers;
         std::vector<VkImageMemoryBarrier2> final_barriers;
+        // persistent resources this compile created: retired again when it fails, so they still start empty
+        std::vector<u32_t> created;
+        // the failures logged since this graph last compiled
+        std::vector<u32_t> logged_failures;
 
         bool compiled = false;
         bool failed = false;
+        bool executed = false;
     };
 
     TAU_ENGINE_API graph_cache_t* create_cache();
@@ -199,7 +212,11 @@ namespace tau::renderer::graph
     // Tracy GPU zone per pass (TracyVkCtx), null without profiling
     TAU_ENGINE_API void set_profiler(graph_cache_t* cache, void* tracy_vk_ctx);
 
-    // frame_slot: the frame in flight, transients of one slot alias only among themselves
+    // once a frame, before its graphs' begin: ages and frees unused persistent resources, resets the stats
+    TAU_ENGINE_API void begin_frame(graph_cache_t* cache);
+    // frame_slot: the frame in flight, transients of one slot alias only among themselves. The frame's graphs each
+    // have their own transient heaps; persistent resources and imported buffers are shared, their access state handed
+    // from graph to graph in compile order
     TAU_ENGINE_API void begin(graph_t& g, graph_cache_t* cache, u32_t frame_slot);
 
     TAU_ENGINE_API void set_extent(graph_t& g, u32_t hash, VkExtent2D extent);
@@ -229,6 +246,8 @@ namespace tau::renderer::graph
     // freed now (retired after the frames in flight), not after the unused frames; a later declaration starts empty.
     // Not in a frame that declares it; key as persistent_image's
     TAU_ENGINE_API void release_persistent(graph_t& g, const char* name, u32_t key = 0);
+    // its access state carries over from the graphs that used it before (this frame's and earlier ones): only graphs
+    // write it
     TAU_ENGINE_API buffer_h import_buffer(graph_t& g, const char* name, VkBuffer buffer, VkDeviceSize size,
                                           VkDeviceAddress address = 0);
 
@@ -254,6 +273,9 @@ namespace tau::renderer::graph
     // false: a declaration error, logged; nothing runs
     TAU_ENGINE_API bool compile(graph_t& g);
     TAU_ENGINE_API void execute(graph_t& g, VkCommandBuffer cmd);
+    // after execute: the pass's work did not happen (the graph did not compile, or its callback reported a failure); a
+    // culled pass did not fail, nothing needed it
+    TAU_ENGINE_API bool failed(const graph_t& g, pass_h pass);
 
     TAU_ENGINE_API VkImage image(const graph_t& g, image_h h);
     TAU_ENGINE_API VkImageView view(const graph_t& g, image_h h);

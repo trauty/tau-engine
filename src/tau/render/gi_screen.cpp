@@ -103,7 +103,7 @@ namespace tau::renderer::gi_screen
                 .n_max = d.n_max,
                 .n_dyn = d.n_dyn,
             };
-            if (!pipelines::bind(rc.cmd, g_gather, frame::view_globals_offset(d.view_hash))) { return; }
+            if (!pipelines::bind(rc, g_gather, frame::view_globals_offset(d.view_hash))) { return; }
             pipelines::push(rc.cmd, {upload_frame_data(&p, sizeof(p)), 0, 0, 0});
             const VkExtent2D extent = graph::extent(g, d.out.sh);
             vkCmdDispatch(rc.cmd, (extent.width + TAU_GI_GATHER_GROUP - 1) / TAU_GI_GATHER_GROUP,
@@ -141,7 +141,7 @@ namespace tau::renderer::gi_screen
                 .young_radius = d.young_radius,
                 .scale = d.scale,
             };
-            if (!pipelines::bind(rc.cmd, g_denoise, frame::view_globals_offset(d.view_hash))) { return; }
+            if (!pipelines::bind(rc, g_denoise, frame::view_globals_offset(d.view_hash))) { return; }
             pipelines::push(rc.cmd, {upload_frame_data(&p, sizeof(p)), 0, 0, 0});
             const VkExtent2D extent = graph::extent(g, d.out_sh);
             const u32_t along = d.axis == 0 ? extent.width : extent.height;
@@ -209,7 +209,7 @@ namespace tau::renderer::gi_screen
         {
             const upscale_pass_t& d = *static_cast<const upscale_pass_t*>(data);
             const gpu::GiUpscaleParams p = upscale_params(*rc.graph, d);
-            if (!pipelines::bind(rc.cmd, g_upscale, frame::view_globals_offset(d.view_hash))) { return; }
+            if (!pipelines::bind(rc, g_upscale, frame::view_globals_offset(d.view_hash))) { return; }
             pipelines::push(rc.cmd, {upload_frame_data(&p, sizeof(p)), 0, 0, 0});
             const VkExtent2D extent = graph::extent(*rc.graph, d.gi_out);
             vkCmdDispatch(rc.cmd, (extent.width + TAU_GI_UPSCALE_GROUP - 1) / TAU_GI_UPSCALE_GROUP,
@@ -220,7 +220,7 @@ namespace tau::renderer::gi_screen
         {
             const upscale_pass_t& d = *static_cast<const upscale_pass_t*>(data);
             const gpu::GiUpscaleParams p = upscale_params(*rc.graph, d);
-            if (!pipelines::bind(rc.cmd, g_fixup, frame::view_globals_offset(d.view_hash))) { return; }
+            if (!pipelines::bind(rc, g_fixup, frame::view_globals_offset(d.view_hash))) { return; }
             pipelines::push(rc.cmd, {upload_frame_data(&p, sizeof(p)), 0, 0, 0});
             vkCmdDispatchIndirect(rc.cmd, graph::buffer(*rc.graph, d.fixup), 0);
         }
@@ -260,7 +260,7 @@ namespace tau::renderer::gi_screen
                 .occlusion_guide = storage_or_none(g, d.occlusion_guide),
                 .occlusion_scale = d.occlusion_scale,
             };
-            if (!pipelines::bind(rc.cmd, g_view, frame::view_globals_offset(d.view_hash))) { return; }
+            if (!pipelines::bind(rc, g_view, frame::view_globals_offset(d.view_hash))) { return; }
             pipelines::push(rc.cmd, {upload_frame_data(&p, sizeof(p)), 0, 0, 0});
             const VkExtent2D extent = graph::extent(g, d.color);
             vkCmdDispatch(rc.cmd, (extent.width + 7) / 8, (extent.height + 7) / 8, 1);

@@ -35,7 +35,7 @@ namespace tau::renderer::light_grid
                 .lights = refs(*rc.graph, p.lights),
                 .counters = graph::address(*rc.graph, p.counters),
             };
-            if (!pipelines::bind(rc.cmd, g_grid, frame::view_globals_offset(p.view_hash))) { return; }
+            if (!pipelines::bind(rc, g_grid, frame::view_globals_offset(p.view_hash))) { return; }
             pipelines::push(rc.cmd, {upload_frame_data(&params, sizeof(params)), 0, 0, 0});
             const u32_t blocks = TAU_WORLD_GRID_DIM / TAU_WORLD_GRID_GROUP;
             vkCmdDispatch(rc.cmd, blocks, blocks, blocks * TAU_WORLD_GRID_CASCADES);
@@ -57,7 +57,7 @@ namespace tau::renderer::light_grid
                 .out = graph::address(*rc.graph, c.out),
                 .count = c.count,
             };
-            if (!pipelines::bind(rc.cmd, g_clearance, frame::view_globals_offset(c.view_hash))) { return; }
+            if (!pipelines::bind(rc, g_clearance, frame::view_globals_offset(c.view_hash))) { return; }
             pipelines::push(rc.cmd, {upload_frame_data(&params, sizeof(params)), 0, 0, 0});
             vkCmdDispatch(rc.cmd, c.count, 1, 1);
         }

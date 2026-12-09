@@ -191,7 +191,7 @@ namespace tau::renderer::exposure
             case kind_e::RESCALE: pipeline = g_rescale; break;
             case kind_e::LUMINANCE: pipeline = g_luminance; break;
             }
-            if (!pipelines::bind(rc.cmd, pipeline, frame::view_globals_offset(c.view_hash))) { return; }
+            if (!pipelines::bind(rc, pipeline, frame::view_globals_offset(c.view_hash))) { return; }
             pipelines::push(rc.cmd, {upload_frame_data(&p, sizeof(p)), 0, 0, 0});
             if (c.kind == kind_e::ADAPT)
             {

@@ -98,7 +98,7 @@ namespace tau::renderer::transparency
             {
                 if (!(r.pipeline == bound))
                 {
-                    if (!pipelines::bind(rc.cmd, r.pipeline, globals)) { continue; }
+                    if (!pipelines::bind(rc, r.pipeline, globals)) { continue; }
                     // the mesh shader culls the side an entry does not draw
                     pipelines::set_raster(rc.cmd, pipelines::raster_mode_e::TWO_SIDED);
                     bound = r.pipeline;

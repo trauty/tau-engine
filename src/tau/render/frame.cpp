@@ -87,6 +87,9 @@ namespace tau::renderer::frame
 
         std::vector<producer_t> g_producers;
         graph::graph_cache_t* g_cache = nullptr;
+        // the world's GPU updates (tables, skinning, acceleration structures), compiled and executed before the view
+        // graph, so a view that fails leaves them done and the view reads them as committed
+        graph::graph_t g_world_graph;
         graph::graph_t g_graph;
         bool g_failed_reported = false;
         // the output before anything is drawn, and a frame that did not compile
@@ -662,17 +665,47 @@ namespace tau::renderer::frame
             vkCmdPipelineBarrier2(cmd, &dependency);
         }
 
+        void report_failure(const char* which)
+        {
+            if (!g_failed_reported) { TAU_LOG_ERROR("RENDERER", "The {} graph did not compile, see above", which); }
+            g_failed_reported = true;
+        }
+
+        // false: it did not compile, the frame records only the fallback
+        bool record_world(VkCommandBuffer cmd, world_t& world, const render_view_t* primary)
+        {
+            graph::graph_t& w = g_world_graph;
+            graph::begin(w, g_cache, ctx.cur_frame);
+            // deformed copies (their BLASes refit after), parts (and BLAS work), materials, then the world's
+            // instances (TLAS rows name BLASes and material rows)
+            skinning::build(w);
+            geometry::build(w);
+            materials::build(w);
+            render_scene_t* rs = world.render_scene;
+            if (rs)
+            {
+                scene::derive(*rs);
+                // publishes its lights' tiles into their rows
+                light_shadows::update(w, *rs, primary, frame_dt());
+                scene::build(*rs, w);
+            }
+
+            cpu_timers::set(cpu_timers::stage_e::GRAPH_COMPILE);
+            const bool compiled = graph::compile(w);
+            cpu_timers::set(cpu_timers::stage_e::GRAPH_RECORD);
+            graph::execute(w, cmd);
+            skinning::commit(w);
+            geometry::commit(w);
+            materials::commit(w);
+            if (rs) { scene::commit(*rs, w); }
+            return compiled;
+        }
+
         void record_graph(VkCommandBuffer cmd, world_t& world, const inputs_t& in)
         {
             cpu_timers::set(cpu_timers::stage_e::GRAPH_BUILD);
-            graph::graph_t& g = g_graph;
-            graph::begin(g, g_cache, ctx.cur_frame);
+            graph::begin_frame(g_cache);
             ecs::registry_t& reg = world.registry;
-            // the tables before any pass reads them: deformed copies (their BLASes refit after), parts (and BLAS
-            // work), materials, then the world's instances (TLAS rows name BLASes and material rows)
-            skinning::build(g);
-            geometry::build(g);
-            materials::build(g);
             const render_scene_t* rs = world.render_scene;
 
             targets_t t;
@@ -687,12 +720,21 @@ namespace tau::renderer::frame
                 hv.forward = -vec3(v.view[0][2], v.view[1][2], v.view[2][2]);
                 hv.camera_key = v.camera_key;
             }
-            if (world.render_scene)
+
+            if (!record_world(cmd, world, primary))
             {
-                scene::derive(*world.render_scene);
-                light_shadows::update(g, *world.render_scene, primary, frame_dt());
-                scene::build(*world.render_scene, g);
+                report_failure("world");
+                record_fallback(cmd, in);
+                return;
             }
+
+            cpu_timers::set(cpu_timers::stage_e::GRAPH_BUILD);
+            graph::graph_t& g = g_graph;
+            graph::begin(g, g_cache, ctx.cur_frame);
+            // the world graph's tables as this graph's resources
+            geometry::import(g);
+            materials::import(g);
+            if (world.render_scene) { scene::import(*world.render_scene, g); }
             t.tables = {rs ? scene::instances(*rs) : graph::buffer_h{}, geometry::parts(g), materials::rows(g)};
             sky::build(g, t, rs);
             hv.scene = rs ? rs->generation : 0;
@@ -848,8 +890,7 @@ namespace tau::renderer::frame
             cpu_timers::set(cpu_timers::stage_e::GRAPH_RECORD);
             if (!compiled)
             {
-                if (!g_failed_reported) { TAU_LOG_ERROR("RENDERER", "The frame graph did not compile, see above"); }
-                g_failed_reported = true;
+                report_failure("view");
                 record_fallback(cmd, in);
                 return;
             }

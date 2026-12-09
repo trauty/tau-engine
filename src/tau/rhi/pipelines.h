@@ -12,6 +12,8 @@
 
 namespace tau { struct shader_file_t; }
 
+namespace tau::renderer::graph { struct record_ctx_t; }
+
 // every pipeline in a table of stable slots, built before the first frame
 // a rebuild swaps the slot's pipeline at a frame boundary and retires the old one
 namespace tau::renderer::pipelines
@@ -68,6 +70,8 @@ namespace tau::renderer::pipelines
 
     // pipeline + both descriptor sets, the frame set at `view_offset`; false: nothing to bind
     TAU_ENGINE_API bool bind(VkCommandBuffer cmd, pipeline_h h, u32_t view_offset);
+    // inside a graph pass: false also marks the pass failed (graph::failed)
+    TAU_ENGINE_API bool bind(const graph::record_ctx_t& rc, pipeline_h h, u32_t view_offset);
     TAU_ENGINE_API void push(VkCommandBuffer cmd, const gpu::PushConstants& pc);
     // cull mode and front face of a kernel with cull "Dynamic"
     TAU_ENGINE_API void set_raster(VkCommandBuffer cmd, raster_mode_e mode);

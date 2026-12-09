@@ -64,7 +64,7 @@ namespace tau::renderer::outline
         {
             const pass_t& p = *static_cast<const pass_t*>(data);
             const gpu::OutlineParams params = resolve(*rc.graph, p);
-            if (!pipelines::bind(rc.cmd, g_mask, frame::view_globals_offset(p.view_hash))) { return; }
+            if (!pipelines::bind(rc, g_mask, frame::view_globals_offset(p.view_hash))) { return; }
             pipelines::push(rc.cmd, {upload_frame_data(&params, sizeof(params)), 0, 0, 0});
             vkCmdDrawMeshTasksEXT(rc.cmd, params.groups_x, p.groups_y, 1);
         }
@@ -73,7 +73,7 @@ namespace tau::renderer::outline
         {
             const pass_t& p = *static_cast<const pass_t*>(data);
             const gpu::OutlineParams params = resolve(*rc.graph, p);
-            if (!pipelines::bind(rc.cmd, g_composite, frame::view_globals_offset(p.view_hash))) { return; }
+            if (!pipelines::bind(rc, g_composite, frame::view_globals_offset(p.view_hash))) { return; }
             pipelines::push(rc.cmd, {upload_frame_data(&params, sizeof(params)), 0, 0, 0});
             vkCmdDraw(rc.cmd, 3, 1, 0, 0);
         }

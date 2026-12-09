@@ -794,7 +794,7 @@ namespace tau::renderer::light_shadows
                 const pipelines::pipeline_h pipeline = kind == 0 ? g_opaque : pipelines::variant(g_masked, kind - 1);
                 if (!(pipeline == bound))
                 {
-                    if (!pipelines::bind(rc.cmd, pipeline, globals)) { continue; }
+                    if (!pipelines::bind(rc, pipeline, globals)) { continue; }
                     bound = pipeline;
                 }
                 pipelines::push(rc.cmd, {params_address, 0, b, 0});
@@ -823,7 +823,7 @@ namespace tau::renderer::light_shadows
                 .levels = 2,
             };
             p.out[0] = graph::storage_id(g, m.minmax);
-            if (!pipelines::bind(rc.cmd, g_minmax, frame::view_globals_offset(m.view_hash))) { return; }
+            if (!pipelines::bind(rc, g_minmax, frame::view_globals_offset(m.view_hash))) { return; }
             pipelines::push(rc.cmd, {upload_frame_data(&p, sizeof(p)), 0, 0, 0});
             vkCmdDispatch(rc.cmd, m.count, 1, 1);
         }
@@ -837,7 +837,7 @@ namespace tau::renderer::light_shadows
                 .color = graph::storage_id(g, v.color),
                 .tiles = v.tiles,
             };
-            if (!pipelines::bind(rc.cmd, g_view, frame::view_globals_offset(v.view_hash))) { return; }
+            if (!pipelines::bind(rc, g_view, frame::view_globals_offset(v.view_hash))) { return; }
             pipelines::push(rc.cmd, {upload_frame_data(&p, sizeof(p)), 0, 0, 0});
             const VkExtent2D extent = graph::extent(g, v.color);
             vkCmdDispatch(rc.cmd, (extent.width + 7) / 8, (extent.height + 7) / 8, 1);

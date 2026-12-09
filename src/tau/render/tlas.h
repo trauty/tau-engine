@@ -33,15 +33,22 @@ namespace tau::renderer::tlas
         bool structure_changed = true;
         bool moved = false;
 
-        // this frame's work, read by the pass
+        // this frame's work, read by the pass; skipped when the BLAS pass before it did not run
         update_e update = update_e::SKIP;
         VkDeviceAddress instances = 0;
+        graph::pass_h blas_pass;
+        graph::pass_h pass;
+        // before this frame's build: a build that did not run leaves it so
+        bool was_built = false;
 
         u64_t rebuilds = 0;
         u64_t refits = 0;
     };
 
-    // after the instance table's build: rebuild, refit or nothing; `count` instances at `instances`
-    void build(tlas_t& t, graph::graph_t& g, VkDeviceAddress instances, u32_t count);
+    // after the instance table's build: rebuild, refit or nothing; `count` instances at `instances`. blas_pass: this
+    // frame's BLAS work, if any
+    void build(tlas_t& t, graph::graph_t& g, VkDeviceAddress instances, u32_t count, graph::pass_h blas_pass);
+    // after the world graph executed: a build that did not run is redone next frame
+    void commit(tlas_t& t, const graph::graph_t& world);
     void destroy(tlas_t& t);
 } // namespace tau::renderer::tlas

@@ -14,6 +14,7 @@
 #include "tau/rhi/pipelines.h"
 #include "tau/rhi/shader_shared.h"
 
+#include <algorithm>
 #include <mutex>
 #include <vector>
 
@@ -42,6 +43,8 @@ namespace tau::renderer::skinning
             std::vector<job_t> jobs;
             std::vector<job_t> recording;
             std::vector<VkDeviceAddress> params;
+            // this frame's skin pass, invalid without one
+            graph::pass_h pass;
             u32_t copies = 0;
             u64_t bytes = 0;
             u32_t deformed = 0;
@@ -52,7 +55,7 @@ namespace tau::renderer::skinning
 
         void record(const graph::record_ctx_t& rc, const void*)
         {
-            if (pipelines::get(g.pipeline) == VK_NULL_HANDLE) { return; }
+            if (!pipelines::bind(rc, g.pipeline, frame::first_view_globals_offset())) { return; }
 
             constexpr VkPipelineStageFlags2 BUILD = VK_PIPELINE_STAGE_2_ACCELERATION_STRUCTURE_BUILD_BIT_KHR;
             // last frame's readers of the copies (vertex fetch, ray hits, refits) before the overwrite
@@ -60,7 +63,6 @@ namespace tau::renderer::skinning
                                   VK_ACCESS_2_SHADER_READ_BIT | VK_ACCESS_2_ACCELERATION_STRUCTURE_READ_BIT_KHR,
                                   VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_WRITE_BIT);
 
-            pipelines::bind(rc.cmd, g.pipeline, frame::first_view_globals_offset());
             for (std::size_t i = 0; i < g.params.size(); i++)
             {
                 pipelines::push(rc.cmd, {g.params[i], 0, 0, 0});
@@ -145,6 +147,8 @@ namespace tau::renderer::skinning
         deletion::retire(deletion::buffer(copy.buffer, copy.allocation));
         {
             std::scoped_lock lock(g.mutex);
+            // queued poses (a failed frame's too) never write it
+            std::erase_if(g.jobs, [&](const job_t& j) { return j.params.copy == copy.address; });
             g.copies--;
             g.bytes -= copy.tangents_at + VkDeviceSize(copy.vertex_count) * 16;
         }
@@ -197,9 +201,10 @@ namespace tau::renderer::skinning
     {
         ZoneScopedN("Skinning");
         std::scoped_lock lock(g.mutex);
-        g.recording = std::move(g.jobs);
-        g.jobs.clear();
+        g.recording.clear();
+        std::swap(g.recording, g.jobs);
         g.params.clear();
+        g.pass = {};
         g.deformed = static_cast<u32_t>(g.recording.size());
         g.vertices = 0;
         if (g.recording.empty()) { return; }
@@ -218,7 +223,28 @@ namespace tau::renderer::skinning
             g.vertices += job.params.vertex_count;
             geometry::refit_parts(job.first_slot, job.part_count);
         }
-        graph::add_pass(g_graph, "Skin", &record, nullptr, 0, graph::PASS_SIDE_EFFECT);
+        g.pass = graph::add_pass(g_graph, "Skin", &record, nullptr, 0, graph::PASS_SIDE_EFFECT);
+    }
+
+    void commit(const graph::graph_t& world)
+    {
+        std::scoped_lock lock(g.mutex);
+        if (g.pass.valid() && graph::failed(world, g.pass))
+        {
+            // queued again; a newer pose of the same copy replaces it and keeps its first-frame flag
+            for (job_t& old : g.recording)
+            {
+                const auto newer = std::find_if(g.jobs.begin(), g.jobs.end(),
+                                                [&](const job_t& j) { return j.params.copy == old.params.copy; });
+                if (newer != g.jobs.end()) { newer->params.flags |= old.params.flags & TAU_SKIN_FIRST; }
+                else
+                {
+                    g.jobs.push_back(std::move(old));
+                }
+            }
+        }
+        g.recording.clear();
+        g.pass = {};
     }
 
     stats_t stats()

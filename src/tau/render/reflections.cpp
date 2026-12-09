@@ -110,7 +110,7 @@ namespace tau::renderer::reflections
         void dispatch(const graph::record_ctx_t& rc, pipelines::pipeline_h pipeline, const pass_t& d, VkExtent2D extent)
         {
             const gpu::ReflectParams p = params(*rc.graph, d);
-            if (!pipelines::bind(rc.cmd, pipeline, frame::view_globals_offset(d.view_hash))) { return; }
+            if (!pipelines::bind(rc, pipeline, frame::view_globals_offset(d.view_hash))) { return; }
             pipelines::push(rc.cmd, {upload_frame_data(&p, sizeof(p)), 0, 0, 0});
             vkCmdDispatch(rc.cmd, (extent.width + TAU_REFL_GROUP - 1) / TAU_REFL_GROUP,
                           (extent.height + TAU_REFL_GROUP - 1) / TAU_REFL_GROUP, 1);

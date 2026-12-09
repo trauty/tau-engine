@@ -45,8 +45,10 @@ namespace tau::renderer::skinning
     // this frame's pose: mesh space joint matrices (empty: morph targets only), the morph weights
     void deform(copy_t& copy, const mesh_t& mesh, std::span<const mat4> palette, std::span<const f32> weights);
 
-    // first in the frame: the skin pass, then the refit requests for the BLAS work after it
+    // first in the world graph: the skin pass, then the refit requests for the BLAS work after it
     void build(graph::graph_t& g);
+    // after the world graph executed: a skin pass that did not run queues its jobs again
+    void commit(const graph::graph_t& world);
 
     struct stats_t
     {

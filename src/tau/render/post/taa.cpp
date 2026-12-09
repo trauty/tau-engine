@@ -40,7 +40,7 @@ namespace tau::renderer::taa
                 .out = graph::storage_id(g, p.out),
                 .accumulate = p.accumulate ? 1u : 0u,
             };
-            if (!pipelines::bind(rc.cmd, g_resolve, frame::view_globals_offset(p.view_hash))) { return; }
+            if (!pipelines::bind(rc, g_resolve, frame::view_globals_offset(p.view_hash))) { return; }
             pipelines::push(rc.cmd, {upload_frame_data(&params, sizeof(params)), 0, 0, 0});
             const VkExtent2D extent = graph::extent(g, p.out);
             vkCmdDispatch(rc.cmd, (extent.width + 7) / 8, (extent.height + 7) / 8, 1);

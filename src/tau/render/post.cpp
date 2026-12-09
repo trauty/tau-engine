@@ -177,10 +177,7 @@ namespace tau::renderer::post
 
             const shader_t* shader = assets::get(material->shader);
             // no such view this frame (no camera): the frame's first globals
-            if (!shader || !pipelines::bind(rc.cmd, shader->pipeline, frame::view_globals_offset(f.view_hash)))
-            {
-                return;
-            }
+            if (!shader || !pipelines::bind(rc, shader->pipeline, frame::view_globals_offset(f.view_hash))) { return; }
 
             // this frame's values: the inputs and the profile change every frame
             pipelines::push(

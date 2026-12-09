@@ -125,6 +125,12 @@ namespace tau::renderer::tlas
         void record(const graph::record_ctx_t& rc, const void* data)
         {
             const tlas_t& t = **static_cast<tlas_t* const*>(data);
+            // instances naming BLASes that were never built
+            if (t.blas_pass.valid() && graph::failed(*rc.graph, t.blas_pass))
+            {
+                rc.failed = true;
+                return;
+            }
             constexpr VkPipelineStageFlags2 BUILD = VK_PIPELINE_STAGE_2_ACCELERATION_STRUCTURE_BUILD_BIT_KHR;
             constexpr VkAccessFlags2 AS_READ = VK_ACCESS_2_ACCELERATION_STRUCTURE_READ_BIT_KHR;
             constexpr VkAccessFlags2 AS_WRITE = VK_ACCESS_2_ACCELERATION_STRUCTURE_WRITE_BIT_KHR;
@@ -156,9 +162,10 @@ namespace tau::renderer::tlas
         }
     } // namespace
 
-    void build(tlas_t& t, graph::graph_t& g, VkDeviceAddress instances, u32_t count)
+    void build(tlas_t& t, graph::graph_t& g, VkDeviceAddress instances, u32_t count, graph::pass_h blas_pass)
     {
         t.update = update_e::SKIP;
+        t.pass = {};
         ZoneScopedN("TLAS");
 
         if (count > t.capacity || t.as == VK_NULL_HANDLE)
@@ -179,6 +186,8 @@ namespace tau::renderer::tlas
 
         t.instances = instances;
         t.count = count;
+        t.blas_pass = blas_pass;
+        t.was_built = t.built;
         t.built = true;
         if (t.update == update_e::REBUILD)
         {
@@ -192,8 +201,18 @@ namespace tau::renderer::tlas
         }
 
         tlas_t* const self = &t;
-        graph::add_pass(g, t.update == update_e::REBUILD ? "TlasBuild" : "TlasRefit", &record, self,
-                        graph::PASS_SIDE_EFFECT);
+        t.pass = graph::add_pass(g, t.update == update_e::REBUILD ? "TlasBuild" : "TlasRefit", &record, self,
+                                 graph::PASS_SIDE_EFFECT);
+    }
+
+    void commit(tlas_t& t, const graph::graph_t& world)
+    {
+        if (t.pass.valid() && graph::failed(world, t.pass))
+        {
+            t.built = t.was_built;
+            t.structure_changed = true;
+        }
+        t.pass = {};
     }
 
     void destroy(tlas_t& t) { retire(t); }

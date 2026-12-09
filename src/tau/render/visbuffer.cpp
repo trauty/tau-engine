@@ -127,7 +127,7 @@ namespace tau::renderer::visbuffer
                 const pipelines::pipeline_h pipeline = kind == 0 ? g_opaque : pipelines::variant(g_masked, kind - 1);
                 if (!(pipeline == bound))
                 {
-                    if (!pipelines::bind(rc.cmd, pipeline, frame::view_globals_offset(p.view_hash))) { continue; }
+                    if (!pipelines::bind(rc, pipeline, frame::view_globals_offset(p.view_hash))) { continue; }
                     bound = pipeline;
                 }
                 pipelines::set_raster(rc.cmd, static_cast<pipelines::raster_mode_e>(b / TAU_CULL_KINDS));
@@ -147,7 +147,7 @@ namespace tau::renderer::visbuffer
                 .color = graph::storage_id(g, v.color),
                 .view = v.view,
             };
-            if (!pipelines::bind(rc.cmd, g_view, frame::view_globals_offset(v.view_hash))) { return; }
+            if (!pipelines::bind(rc, g_view, frame::view_globals_offset(v.view_hash))) { return; }
             pipelines::push(rc.cmd, {upload_frame_data(&params, sizeof(params)), 0, 0, 0});
             const VkExtent2D extent = graph::extent(g, v.color);
             vkCmdDispatch(rc.cmd, (extent.width + 7) / 8, (extent.height + 7) / 8, 1);
@@ -178,7 +178,7 @@ namespace tau::renderer::visbuffer
             if (r.step == resolve_step_e::CLASSIFY || r.step == resolve_step_e::ARGS)
             {
                 const bool classify = r.step == resolve_step_e::CLASSIFY;
-                if (!pipelines::bind(rc.cmd, classify ? g_classify : g_tile_args, globals)) { return; }
+                if (!pipelines::bind(rc, classify ? g_classify : g_tile_args, globals)) { return; }
                 pipelines::push(rc.cmd, {upload_frame_data(&p, sizeof(p)), 0, 0, 0});
                 vkCmdDispatch(rc.cmd, classify ? r.tiles_x : 1, classify ? r.tiles_y : 1, 1);
                 return;
@@ -194,7 +194,7 @@ namespace tau::renderer::visbuffer
                 const pipelines::pipeline_h pipeline =
                     list < r.plain_list ? pipelines::variant(with_decals ? g_resolve_decals : g_resolve, list)
                                         : (with_decals ? g_plain_decals : g_plain);
-                if (!pipelines::bind(rc.cmd, pipeline, globals)) { continue; }
+                if (!pipelines::bind(rc, pipeline, globals)) { continue; }
                 p.list = list;
                 p.tile_list = tile_list;
                 pipelines::push(rc.cmd, {upload_frame_data(&p, sizeof(p)), 0, 0, 0});
@@ -221,7 +221,7 @@ namespace tau::renderer::visbuffer
                 .depth = graph::sampled_id(g, k.depth),
                 .transparent = k.transparent ? 1u : 0u,
             };
-            if (!pipelines::bind(rc.cmd, g_pick, frame::first_view_globals_offset())) { return; }
+            if (!pipelines::bind(rc, g_pick, frame::first_view_globals_offset())) { return; }
             pipelines::push(rc.cmd, {upload_frame_data(&p, sizeof(p)), 0, 0, 0});
             vkCmdDispatch(rc.cmd, 1, 1, 1);
         }
@@ -248,7 +248,7 @@ namespace tau::renderer::visbuffer
             const pipelines::pipeline_h pipeline = v.view == TAU_DEBUG_VIEW_VIS_DECALS   ? g_decal_view
                                                    : v.view == TAU_DEBUG_VIEW_LIGHT_GRID ? g_light_grid_view
                                                                                          : g_gbuffer_view;
-            if (!pipelines::bind(rc.cmd, pipeline, frame::view_globals_offset(v.view_hash))) { return; }
+            if (!pipelines::bind(rc, pipeline, frame::view_globals_offset(v.view_hash))) { return; }
             pipelines::push(rc.cmd, {upload_frame_data(&p, sizeof(p)), 0, 0, 0});
             const VkExtent2D extent = graph::extent(g, v.color);
             vkCmdDispatch(rc.cmd, (extent.width + 7) / 8, (extent.height + 7) / 8, 1);

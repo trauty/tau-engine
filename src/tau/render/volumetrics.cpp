@@ -327,7 +327,7 @@ namespace tau::renderer::volumetrics
             p.blend = d.blend;
             p.flags = d.flags;
             p.near_taps = d.near_taps;
-            if (!pipelines::bind(rc.cmd, pipeline, frame::view_globals_offset(d.view_hash))) { return; }
+            if (!pipelines::bind(rc, pipeline, frame::view_globals_offset(d.view_hash))) { return; }
             pipelines::push(rc.cmd, {upload_frame_data(&p, sizeof(p)), 0, 0, 0});
             vkCmdDispatch(rc.cmd, (x + TAU_FROXEL_GROUP - 1) / TAU_FROXEL_GROUP,
                           (y + TAU_FROXEL_GROUP - 1) / TAU_FROXEL_GROUP, z);
@@ -390,10 +390,7 @@ namespace tau::renderer::volumetrics
             p.samples = d.samples;
             p.blend = d.blend;
             p.size = {d.size[0], d.size[1]};
-            if (!pipelines::bind(rc.cmd, g_lights[d.dense ? 1 : 0], frame::view_globals_offset(d.view_hash)))
-            {
-                return;
-            }
+            if (!pipelines::bind(rc, g_lights[d.dense ? 1 : 0], frame::view_globals_offset(d.view_hash))) { return; }
             pipelines::push(rc.cmd, {upload_frame_data(&p, sizeof(p)), 0, 0, 0});
             vkCmdDispatch(rc.cmd, (d.size[0] + TAU_FOG_LIGHTS_GROUP - 1) / TAU_FOG_LIGHTS_GROUP,
                           (d.size[1] + TAU_FOG_LIGHTS_GROUP - 1) / TAU_FOG_LIGHTS_GROUP, 1);
@@ -417,7 +414,7 @@ namespace tau::renderer::volumetrics
                                            .out_color = graph::storage_id(g, d.out),
                                            .depth = graph::sampled_id(g, d.depth),
                                            .view = d.view};
-            if (!pipelines::bind(rc.cmd, g_apply, frame::view_globals_offset(d.view_hash))) { return; }
+            if (!pipelines::bind(rc, g_apply, frame::view_globals_offset(d.view_hash))) { return; }
             pipelines::push(rc.cmd, {upload_frame_data(&p, sizeof(p)), 0, 0, 0});
             vkCmdDispatch(rc.cmd, (d.extent.width + 7) / 8, (d.extent.height + 7) / 8, 1);
         }
@@ -433,7 +430,7 @@ namespace tau::renderer::volumetrics
             const graph::graph_t& g = *rc.graph;
             const pipelines::pipeline_h pipeline =
                 d.kind == dense_job_e::BAKE ? g_bake : (d.kind == dense_job_e::BRICKS ? g_bricks : g_grid);
-            if (!pipelines::bind(rc.cmd, pipeline, frame::view_globals_offset(d.view_hash))) { return; }
+            if (!pipelines::bind(rc, pipeline, frame::view_globals_offset(d.view_hash))) { return; }
             for (const dense_job_t& job : g_frame.dense_jobs)
             {
                 if (job.kind != d.kind) { continue; }
@@ -1140,7 +1137,7 @@ namespace tau::renderer::volumetrics
             p.blend = d.blend;
             p.size = {d.size[0], d.size[1]};
             p.flags = d.flags;
-            if (!pipelines::bind(rc.cmd, g_march, frame::view_globals_offset(d.view_hash))) { return; }
+            if (!pipelines::bind(rc, g_march, frame::view_globals_offset(d.view_hash))) { return; }
             pipelines::push(rc.cmd, {upload_frame_data(&p, sizeof(p)), 0, 0, 0});
             vkCmdDispatch(rc.cmd, (d.size[0] + TAU_FOG_DENSE_GROUP - 1) / TAU_FOG_DENSE_GROUP,
                           (d.size[1] + TAU_FOG_DENSE_GROUP - 1) / TAU_FOG_DENSE_GROUP, 1);
