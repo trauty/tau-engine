@@ -11,7 +11,7 @@
 
 namespace tau { struct world_t; }
 
-// measurement runs: fixed size, frame count, HDR dump, pass timings
+// measurement runs: fixed size, frame count, HDR dump, pass and stage timings, shader statistics
 namespace tau::runner
 {
     struct options_t
@@ -44,7 +44,11 @@ namespace tau::runner
         // the primary view's debug view (--view=KEY, the debug view list's keys); none: the frame's default
         bool has_view = false;
         renderer::frame::debug_view_e view = renderer::frame::DEFAULT_DEBUG_VIEW;
+        // GPU passes, CPU stages and heap allocations per frame, after a warm-up
         bool timings = false;
+        // --shader-stats[=FILTER]: the compiler's statistics of every pipeline whose name holds FILTER, at the end
+        bool shader_stats = false;
+        std::string shader_stats_filter;
         // GPU allocations by group once the load settled
         bool memory_table = false;
         // wall seconds after loading

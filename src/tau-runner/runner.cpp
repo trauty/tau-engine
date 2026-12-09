@@ -1,10 +1,12 @@
 #include "runner.h"
 
+#include "tau-runner/alloc_count.h"
 #include "tau/asset.h"
 #include "tau/components/camera.h"
 #include "tau/components/skinning.h"
 #include "tau/components/tag.h"
 #include "tau/components/transform.h"
+#include "tau/cpu_timers.h"
 #include "tau/engine.h"
 #include "tau/hash.h"
 #include "tau/log.h"
@@ -14,6 +16,7 @@
 #include "tau/render/gi.h"
 #include "tau/render/light_grid.h"
 #include "tau/render/light_shadows.h"
+#include "tau/render/measure.h"
 #include "tau/render/path_trace.h"
 #include "tau/render/post/exposure.h"
 #include "tau/render/reflection_probes.h"
@@ -34,6 +37,7 @@
 #include <algorithm>
 #include <charconv>
 #include <cstdio>
+#include <format>
 #include <fstream>
 #include <string_view>
 #include <vector>
@@ -65,6 +69,17 @@ namespace tau::runner
         VkFormat ldr_format = VK_FORMAT_UNDEFINED;
         bool hdr_written = false;
         bool ldr_written = false;
+
+        // heap allocations per frame while the timers sum
+        struct alloc_sums_t
+        {
+            alloc_count::counts_t last;
+            alloc_count::counts_t sum;
+            alloc_count::counts_t max;
+            u32_t frames = 0;
+            bool on = false;
+        };
+        alloc_sums_t allocs;
 
         struct walk_t
         {
@@ -176,6 +191,61 @@ namespace tau::runner
             {
                 if (r.frames < total) { std::printf("timing frames: %-40s %u\n", r.name.c_str(), r.frames); }
             }
+
+            std::printf("cpu: main thread per frame over %u frames, mean and max\n", cpu_timers::frames());
+            for (const cpu_timers::result_t& r : cpu_timers::results())
+            {
+                std::printf("cpu: %-40s %.3f ms max %.3f ms\n", r.name, r.mean_ms, r.max_ms);
+            }
+
+            if (allocs.frames > 0)
+            {
+                const auto line = [](const char* name, u64_t sum, u64_t max)
+                {
+                    std::printf("alloc: %-40s %.1f max %llu\n", name, static_cast<f64>(sum) / allocs.frames,
+                                static_cast<unsigned long long>(max));
+                };
+                std::printf("alloc: operator new per frame over %u frames, mean and max\n", allocs.frames);
+                line("count", allocs.sum.all, allocs.max.all);
+                line("main_thread", allocs.sum.own, allocs.max.own);
+                line("bytes", allocs.sum.bytes, allocs.max.bytes);
+            }
+        }
+
+        // once per frame, at its end
+        void count_allocs()
+        {
+            const alloc_count::counts_t now = alloc_count::now();
+            const alloc_count::counts_t delta = {
+                .all = now.all - allocs.last.all,
+                .bytes = now.bytes - allocs.last.bytes,
+                .own = now.own - allocs.last.own,
+            };
+            allocs.last = now;
+            if (!allocs.on) { return; }
+            allocs.sum.all += delta.all;
+            allocs.sum.bytes += delta.bytes;
+            allocs.sum.own += delta.own;
+            allocs.max.all = std::max(allocs.max.all, delta.all);
+            allocs.max.bytes = std::max(allocs.max.bytes, delta.bytes);
+            allocs.max.own = std::max(allocs.max.own, delta.own);
+            allocs.frames++;
+        }
+
+        void print_shader_stats()
+        {
+            const std::vector<renderer::measure::shader_stats_t> rows =
+                renderer::measure::shader_stats(opts.shader_stats_filter);
+            std::printf("shader: %zu executables\n", rows.size());
+            for (const renderer::measure::shader_stats_t& row : rows)
+            {
+                std::string stats;
+                for (const renderer::measure::shader_stat_t& s : row.stats)
+                {
+                    stats += std::format("{}{}={}", stats.empty() ? "" : ", ", s.name, s.value);
+                }
+                std::printf("shader: %s | %s | %s\n", row.kernel.c_str(), row.executable.c_str(), stats.c_str());
+            }
         }
 
         void print_memory_table()
@@ -203,6 +273,7 @@ namespace tau::runner
         void finish()
         {
             if (opts.timings) { print_timings(); }
+            if (opts.shader_stats) { print_shader_stats(); }
             if (!stress::finish(engine::get_active_world())) { ok = false; }
             if (renderer::ctx.caps.validation)
             {
@@ -412,11 +483,14 @@ namespace tau::runner
             if (phase == phase_e::RUNNING && opts.timings && seconds_since(run_start_ns) >= TIMING_WARMUP_SECONDS)
             {
                 renderer::gpu_timers::accumulate(true);
+                cpu_timers::accumulate(true);
+                allocs.on = alloc_count::counting();
             }
         }
 
         void after_frame()
         {
+            if (opts.timings) { count_allocs(); }
             if (phase == phase_e::RUNNING && opts.stability.frames > 0)
             {
                 frame++;
@@ -616,6 +690,14 @@ namespace tau::runner
                  o.timings = true;
                  return true;
              }},
+            // bare: every pipeline
+            {"--shader-stats", value_e::OPTIONAL, "FILTER",
+             [](std::string_view v, options_t& o)
+             {
+                 o.shader_stats = true;
+                 o.shader_stats_filter = v;
+                 return true;
+             }},
             {"--memory-table", value_e::NONE, "",
              [](std::string_view, options_t& o)
              {
@@ -764,6 +846,11 @@ namespace tau::runner
             renderer::frame::register_producer("RunnerLdrDump"_h, renderer::FEATURE_ORDER_UI + 10, &build_ldr_pass);
         }
         if (opts.has_view) { renderer::frame::set_view_debug_view("PrimaryView"_h, opts.view); }
+        if (opts.shader_stats && !renderer::ctx.caps.shader_stats)
+        {
+            TAU_LOG_ERROR("RUNNER", "--shader-stats: the GPU has no VK_KHR_pipeline_executable_properties");
+            ok = false;
+        }
         renderer::measure::set(opts.measure);
         std::printf("runner: GPU %s%s\n", renderer::ctx.properties.deviceName,
                     renderer::ctx.caps.headless ? " (headless)" : "");

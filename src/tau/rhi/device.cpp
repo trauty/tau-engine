@@ -85,13 +85,11 @@ namespace tau::renderer::device
             VkPhysicalDeviceMeshShaderFeaturesEXT ms = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MESH_SHADER_FEATURES_EXT};
             VkPhysicalDeviceConditionalRenderingFeaturesEXT cr = {
                 VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_CONDITIONAL_RENDERING_FEATURES_EXT};
-            VkPhysicalDeviceRayTracingPositionFetchFeaturesKHR pf = {
-                VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_TRACING_POSITION_FETCH_FEATURES_KHR};
             VkPhysicalDevicePipelineExecutablePropertiesFeaturesKHR pe = {
                 VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PIPELINE_EXECUTABLE_PROPERTIES_FEATURES_KHR};
 
             // chained in place: don't move
-            void chain(bool rt, bool position_fetch, bool pipeline_properties)
+            void chain(bool rt, bool shader_stats)
             {
                 f10.pNext = &f11;
                 f11.pNext = &f12;
@@ -108,13 +106,7 @@ namespace tau::renderer::device
                     tail = &cr.pNext;
                     *tail = nullptr;
                 }
-                if (position_fetch)
-                {
-                    *tail = &pf;
-                    tail = &pf.pNext;
-                    *tail = nullptr;
-                }
-                if (pipeline_properties)
+                if (shader_stats)
                 {
                     *tail = &pe;
                     pe.pNext = nullptr;
@@ -132,7 +124,6 @@ namespace tau::renderer::device
     X(shaderStorageImageExtendedFormats)                                                                               \
     X(fragmentStoresAndAtomics)                                                                                        \
     X(depthClamp)                                                                                                      \
-    X(imageCubeArray)                                                                                                  \
     X(dualSrcBlend)                                                                                                    \
     X(shaderClipDistance)                                                                                              \
     X(shaderInt16)
@@ -149,18 +140,16 @@ namespace tau::renderer::device
     X(descriptorBindingSampledImageUpdateAfterBind)                                                                    \
     X(descriptorBindingStorageImageUpdateAfterBind)                                                                    \
     X(descriptorBindingStorageBufferUpdateAfterBind)                                                                   \
-    X(descriptorBindingUpdateUnusedWhilePending)                                                                       \
     X(descriptorBindingPartiallyBound)                                                                                 \
     X(descriptorBindingVariableDescriptorCount)                                                                        \
     X(runtimeDescriptorArray)                                                                                          \
     X(scalarBlockLayout)                                                                                               \
-    X(hostQueryReset)                                                                                                  \
     X(timelineSemaphore)                                                                                               \
     X(bufferDeviceAddress)
 // Slang lowers discard to demote
 #define TAU_FEATURES_13(X) X(synchronization2) X(dynamicRendering) X(maintenance4) X(shaderDemoteToHelperInvocation)
 
-        features_t wanted(bool position_fetch, bool pipeline_properties)
+        features_t wanted(bool shader_stats)
         {
             features_t f;
 #define TAU_SET(field) f.f10.features.field = VK_TRUE;
@@ -179,9 +168,8 @@ namespace tau::renderer::device
             f.rq.rayQuery = VK_TRUE;
             f.ms.meshShader = VK_TRUE;
             f.cr.conditionalRendering = VK_TRUE;
-            f.pf.rayTracingPositionFetch = position_fetch ? VK_TRUE : VK_FALSE;
-            f.pe.pipelineExecutableInfo = pipeline_properties ? VK_TRUE : VK_FALSE;
-            f.chain(true, position_fetch, pipeline_properties);
+            f.pe.pipelineExecutableInfo = shader_stats ? VK_TRUE : VK_FALSE;
+            f.chain(true, shader_stats);
             return f;
         }
 
@@ -214,8 +202,7 @@ namespace tau::renderer::device
             VkPhysicalDevice physical = VK_NULL_HANDLE;
             VkPhysicalDeviceProperties props = {};
             queue_family_indices_t families;
-            bool position_fetch = false;
-            bool pipeline_properties = false;
+            bool shader_stats = false;
             std::vector<std::string> missing;
         };
 
@@ -290,15 +277,13 @@ namespace tau::renderer::device
             }
 
             features_t have;
-            const bool pf_ext = has_extension(exts, VK_KHR_RAY_TRACING_POSITION_FETCH_EXTENSION_NAME);
             const bool pe_ext = has_extension(exts, VK_KHR_PIPELINE_EXECUTABLE_PROPERTIES_EXTENSION_NAME);
-            have.chain(rt_exts, rt_exts && pf_ext, pe_ext);
+            have.chain(rt_exts, pe_ext);
             vkGetPhysicalDeviceFeatures2(physical, &have.f10);
 
             missing_features(have, c.missing);
 
-            c.position_fetch = rt_exts && pf_ext && have.pf.rayTracingPositionFetch;
-            c.pipeline_properties = config.pipeline_properties && pe_ext && have.pe.pipelineExecutableInfo;
+            c.shader_stats = config.shader_stats && pe_ext && have.pe.pipelineExecutableInfo;
             return c;
         }
 
@@ -409,8 +394,7 @@ namespace tau::renderer::device
         ctx.physical_device = chosen.physical;
         ctx.properties = chosen.props;
         ctx.queue_fam_indices = chosen.families;
-        ctx.caps.position_fetch = chosen.position_fetch;
-        ctx.caps.pipeline_properties = chosen.pipeline_properties;
+        ctx.caps.shader_stats = chosen.shader_stats;
         const u32_t graphics = chosen.families.graphics_family.value();
         const u32_t transfer = chosen.families.transfer_family.value();
         const u32_t transfer_index = chosen.families.transfer_index;
@@ -431,10 +415,9 @@ namespace tau::renderer::device
         std::vector<const char*> exts;
         if (!ctx.caps.headless) { exts.push_back(VK_KHR_SWAPCHAIN_EXTENSION_NAME); }
         exts.insert(exts.end(), std::begin(RT_EXTENSIONS), std::end(RT_EXTENSIONS));
-        if (chosen.position_fetch) { exts.push_back(VK_KHR_RAY_TRACING_POSITION_FETCH_EXTENSION_NAME); }
-        if (chosen.pipeline_properties) { exts.push_back(VK_KHR_PIPELINE_EXECUTABLE_PROPERTIES_EXTENSION_NAME); }
+        if (chosen.shader_stats) { exts.push_back(VK_KHR_PIPELINE_EXECUTABLE_PROPERTIES_EXTENSION_NAME); }
 
-        features_t features = wanted(chosen.position_fetch, chosen.pipeline_properties);
+        features_t features = wanted(chosen.shader_stats);
 
         VkDeviceCreateInfo device_info = {VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO};
         device_info.pNext = &features.f10;
@@ -474,7 +457,7 @@ namespace tau::renderer::device
                               : transfer == chosen.families.compute_family.value_or(~0u) ? "compute family"
                                                                                          : "transfer family";
         TAU_LOG_INFO("VULKAN", "GPU: {} (ray query{}{}{}, uploads on the {})", ctx.properties.deviceName,
-                     chosen.position_fetch ? ", position fetch" : "", ctx.caps.headless ? ", headless" : "",
+                     chosen.shader_stats ? ", shader statistics" : "", ctx.caps.headless ? ", headless" : "",
                      ctx.caps.validation ? ", validation + sync" : "", uploads);
         return true;
     }

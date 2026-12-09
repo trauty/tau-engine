@@ -32,6 +32,8 @@ namespace tau::engine
         bool headless = false;
         // load librenderdoc (an injected one is always used)
         bool renderdoc = false;
+        // pipelines capture their compiler statistics, uncached (measurement runs), see measure::shader_stats
+        bool shader_stats = false;
         // --preset / --set from the command line
         renderer::settings::args_t settings;
         // release games: INFO; tools ask for debug

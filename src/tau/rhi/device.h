@@ -17,15 +17,15 @@ namespace tau::renderer::device
         bool validation = false;
         // no surface / swapchain
         bool headless = false;
-        // VK_KHR_pipeline_executable_properties
-        bool pipeline_properties = false;
+        // pipelines capture their compiler statistics (VK_KHR_pipeline_executable_properties)
+        bool shader_stats = false;
         std::vector<const char*> instance_exts;
     };
 
     struct device_caps_t
     {
-        bool position_fetch = false;
-        bool pipeline_properties = false;
+        // asked for and supported: pipelines are created with CAPTURE_STATISTICS
+        bool shader_stats = false;
         bool headless = false;
         bool validation = false;
         // object names, command labels

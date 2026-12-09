@@ -2,6 +2,7 @@
 
 #include "tau/asset.h"
 #include "tau/asset_types.h"
+#include "tau/cpu_timers.h"
 #include "tau/defines.h"
 #include "tau/input.h"
 #include "tau/jobs.h"
@@ -158,6 +159,7 @@ namespace tau::engine
             .app_name = game_name,
             .validation = config.validation,
             .headless = config.headless,
+            .shader_stats = config.shader_stats,
             .required_instance_exts = std::move(extensions),
             .vsync = tau::renderer::settings::get().renderer.vsync,
         };
@@ -182,10 +184,14 @@ namespace tau::engine
 
         tau::time::update();
 
+        using stage_e = tau::cpu_timers::stage_e;
         while (is_running)
         {
+            tau::cpu_timers::begin_frame();
+            tau::cpu_timers::set(stage_e::WAIT);
             tau::renderer::frame::begin();
 
+            tau::cpu_timers::set(stage_e::EVENTS);
             tau::time::update();
             f64 frame_time = tau::time::get_dt();
 
@@ -218,22 +224,29 @@ namespace tau::engine
             }
 
             // before game code: what finished loading is bound this frame
+            tau::cpu_timers::set(stage_e::ASSETS);
             tau::assets::update();
 
+            tau::cpu_timers::set(stage_e::FIXED);
             while (accumulator >= fixed_timestep)
             {
                 active_world->fixed_update();
                 accumulator -= fixed_timestep;
             }
 
+            tau::cpu_timers::set(stage_e::UI);
             if (user_ui_cb) { user_ui_cb(); }
 
+            // world and render time their own stages
+            tau::cpu_timers::set(stage_e::NONE);
             tau::time::fixed_alpha = accumulator / fixed_timestep;
             active_world->update();
 
             tau::renderer::frame::render(*active_world);
 
+            tau::cpu_timers::set(stage_e::POST_RENDER);
             if (user_post_render_cb) { user_post_render_cb(); }
+            tau::cpu_timers::set(stage_e::NONE);
 
             FrameMark;
         }

@@ -6,6 +6,7 @@
 #include "tau/components/camera.h"
 #include "tau/components/transform.h"
 #include "tau/containers/flat_map.h"
+#include "tau/cpu_timers.h"
 #include "tau/ecs.h"
 #include "tau/hash.h"
 #include "tau/log.h"
@@ -663,6 +664,7 @@ namespace tau::renderer::frame
 
         void record_graph(VkCommandBuffer cmd, world_t& world, const inputs_t& in)
         {
+            cpu_timers::set(cpu_timers::stage_e::GRAPH_BUILD);
             graph::graph_t& g = g_graph;
             graph::begin(g, g_cache, ctx.cur_frame);
             ecs::registry_t& reg = world.registry;
@@ -841,7 +843,10 @@ namespace tau::renderer::frame
             // the history pairs this frame left out (a feature off, another AA mode) are freed
             history::end_frame(g, g_frame_number);
 
-            if (!graph::compile(g))
+            cpu_timers::set(cpu_timers::stage_e::GRAPH_COMPILE);
+            const bool compiled = graph::compile(g);
+            cpu_timers::set(cpu_timers::stage_e::GRAPH_RECORD);
+            if (!compiled)
             {
                 if (!g_failed_reported) { TAU_LOG_ERROR("RENDERER", "The frame graph did not compile, see above"); }
                 g_failed_reported = true;
@@ -881,6 +886,7 @@ namespace tau::renderer::frame
     void render(world_t& world)
     {
         ZoneScoped;
+        const cpu_timers::scope_t stage(cpu_timers::stage_e::RENDER_PREP);
 
         pending_views.clear();
         pending_views.swap(submitted_views);
@@ -1025,6 +1031,7 @@ namespace tau::renderer::frame
         inputs.output_extent = g_render_extent;
         record_graph(cmd, world, inputs);
 
+        cpu_timers::set(cpu_timers::stage_e::SUBMIT);
         gpu_timers::end_frame(cmd);
         vkEndCommandBuffer(cmd);
 

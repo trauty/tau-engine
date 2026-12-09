@@ -102,7 +102,8 @@ namespace tau::renderer
         bool validation = false;
         // no surface / swapchain
         bool headless = false;
-        bool pipeline_properties = false;
+        // pipelines capture their compiler statistics, see measure::shader_stats
+        bool shader_stats = false;
         std::vector<const char*> required_instance_exts;
         bindless_limits_t bindless_limits = {};
         bool vsync = true;

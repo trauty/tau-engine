@@ -2,6 +2,10 @@
 
 #include "tau/defines.h"
 
+#include <string>
+#include <string_view>
+#include <vector>
+
 // measurement runs (the runner, self-tests): switches that pin or bend one thing so a run compares against its own
 // repeats or another build, and readouts that only measurements need; all off by default, none a graphics setting
 namespace tau::renderer::measure
@@ -36,4 +40,25 @@ namespace tau::renderer::measure
 
     // the screen GI history's frame cap this frame (0 before the GI ran)
     TAU_ENGINE_API f32 gi_history_frames();
+
+    struct shader_stat_t
+    {
+        // the driver's name: RADV "VGPRs", "Spilled SGPRs", ...; others their own
+        std::string name;
+        // integers, floats and booleans (0 / 1) alike
+        f64 value = 0.0;
+    };
+
+    struct shader_stats_t
+    {
+        // path:entry<class>
+        std::string kernel;
+        // the driver's name for one compiled stage of it
+        std::string executable;
+        std::vector<shader_stat_t> stats;
+    };
+
+    // the compiler's statistics of every built pipeline, per executable, sorted by kernel; filter: a part of the
+    // kernel's name (empty: all). Empty unless the engine started with engine_config_t::shader_stats
+    TAU_ENGINE_API std::vector<shader_stats_t> shader_stats(std::string_view filter);
 } // namespace tau::renderer::measure

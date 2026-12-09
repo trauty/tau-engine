@@ -1,6 +1,7 @@
 #include "world.h"
 
 #include "tau/asset.h"
+#include "tau/cpu_timers.h"
 #include "tau/ecs_fwd.h"
 #include "tau/game.h"
 #include "tau/physics/physics_internal.h"
@@ -73,6 +74,7 @@ namespace tau
     void world_t::update()
     {
         ZoneScoped;
+        const cpu_timers::scope_t stage(cpu_timers::stage_e::SYSTEMS);
         if (is_simulating)
         {
             tween::update(*this, static_cast<f32>(time::get_dt()));
@@ -82,10 +84,13 @@ namespace tau
             physics::detail::end_frame(*this);
         }
 
+        cpu_timers::set(cpu_timers::stage_e::TRANSFORMS);
         animation_system::before_transforms(registry);
         transform_system::update(registry);
         animation_system::after_transforms(registry);
         camera_system::update(registry);
+
+        cpu_timers::set(cpu_timers::stage_e::SCENE_SYNC);
         renderer::scene::sync(*this);
     }
 

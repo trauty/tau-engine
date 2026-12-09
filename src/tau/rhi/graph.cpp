@@ -11,7 +11,6 @@
 #include "tau/rhi/renderer_constants.h"
 
 #include <algorithm>
-#include <chrono>
 #include <cstring>
 #include <mutex>
 #include <string>
@@ -325,12 +324,9 @@ namespace tau::renderer::graph
             if (stages != 0) { i.stages = stages; }
             return i;
         }
-
-        // the graph cache owns everything that outlives a frame
-        f64 ms_since(std::chrono::steady_clock::time_point t)
-        { return std::chrono::duration<f64, std::milli>(std::chrono::steady_clock::now() - t).count(); }
     } // namespace
 
+    // the graph cache owns everything that outlives a frame
     struct graph_cache_t
     {
         slot_t slots[MAX_FRAMES_IN_FLIGHT];
@@ -1258,7 +1254,6 @@ namespace tau::renderer::graph
     bool compile(graph_t& g)
     {
         ZoneScopedN("graph compile");
-        const auto start = std::chrono::steady_clock::now();
         g.compiled = false;
         if (g.failed) { return false; }
 
@@ -1558,7 +1553,6 @@ namespace tau::renderer::graph
         }
 
         g.cache->logged_failures.clear();
-        g.cache->stats.compile_ms = ms_since(start);
         g.compiled = true;
         return true;
     }

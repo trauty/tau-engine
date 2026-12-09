@@ -34,6 +34,8 @@ namespace tau::renderer::pipelines
 
         struct slot_t
         {
+            // display_name()
+            std::string name;
             u64_t content_hash = 0;
             VkPipeline pipeline = VK_NULL_HANDLE;
             VkPipelineBindPoint bind_point = VK_PIPELINE_BIND_POINT_GRAPHICS;
@@ -165,18 +167,23 @@ namespace tau::renderer::pipelines
             VkPipeline pipeline = VK_NULL_HANDLE;
             VkResult result = VK_ERROR_UNKNOWN;
             const steady_t::time_point start = steady_t::now();
+            // statistics: compiled for real, the cache neither hit nor grown
+            const VkPipelineCreateFlags flags =
+                ctx.caps.shader_stats ? VK_PIPELINE_CREATE_CAPTURE_STATISTICS_BIT_KHR : VkPipelineCreateFlags{0};
+            const VkPipelineCache cache = ctx.caps.shader_stats ? VK_NULL_HANDLE : ctx.pipeline_cache;
 
             if (d.kind == kernel_kind_e::COMPUTE)
             {
                 const VkComputePipelineCreateInfo info = {
                     .sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO,
+                    .flags = flags,
                     .stage = {.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
                               .stage = VK_SHADER_STAGE_COMPUTE_BIT,
                               .module = m.comp,
                               .pName = d.comp_name},
                     .layout = g_layout,
                 };
-                result = vkCreateComputePipelines(ctx.device, ctx.pipeline_cache, 1, &info, nullptr, &pipeline);
+                result = vkCreateComputePipelines(ctx.device, cache, 1, &info, nullptr, &pipeline);
             }
             else
             {
@@ -274,6 +281,7 @@ namespace tau::renderer::pipelines
                 const VkGraphicsPipelineCreateInfo info = {
                     .sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO,
                     .pNext = &rendering,
+                    .flags = flags,
                     .stageCount = stage_count,
                     .pStages = stages,
                     // a mesh shader assembles its own primitives
@@ -287,7 +295,7 @@ namespace tau::renderer::pipelines
                     .pDynamicState = &dynamic,
                     .layout = g_layout,
                 };
-                result = vkCreateGraphicsPipelines(ctx.device, ctx.pipeline_cache, 1, &info, nullptr, &pipeline);
+                result = vkCreateGraphicsPipelines(ctx.device, cache, 1, &info, nullptr, &pipeline);
             }
 
             note_pipeline_created(ms_since(start));
@@ -302,7 +310,8 @@ namespace tau::renderer::pipelines
         }
 
         // g_mutex held; the slot's old pipeline retired
-        u32_t install(const std::string& key, const shader_kernel_t& kernel, VkPipeline pipeline)
+        u32_t install(const std::string& key, const std::string& name, const shader_kernel_t& kernel,
+                      VkPipeline pipeline)
         {
             const auto it = g_by_key.find(key);
             u32_t index = 0;
@@ -319,6 +328,7 @@ namespace tau::renderer::pipelines
 
             slot_t& slot = g_slots[index];
             if (slot.pipeline != VK_NULL_HANDLE) { deletion::retire(deletion::pipeline(slot.pipeline)); }
+            slot.name = name;
             slot.content_hash = kernel.content_hash;
             slot.pipeline = pipeline;
             slot.bind_point = kernel.header.kind == kernel_kind_e::COMPUTE ? VK_PIPELINE_BIND_POINT_COMPUTE
@@ -392,7 +402,7 @@ namespace tau::renderer::pipelines
                     continue;
                 }
                 const bool rebuilt = g_by_key.contains(p.key);
-                install(p.key, *p.kernel, p.pipeline);
+                install(p.key, p.name, *p.kernel, p.pipeline);
                 built++;
                 if (rebuilt) { TAU_LOG_INFO("PIPELINES", "Rebuilt the pipeline {}", p.name); }
             }
@@ -696,6 +706,17 @@ namespace tau::renderer::pipelines
     }
 
     u32_t late_count() { return g_late.load(std::memory_order_relaxed); }
+
+    std::vector<named_t> list()
+    {
+        std::scoped_lock lock(g_mutex);
+        std::vector<named_t> out;
+        for (const slot_t& slot : g_slots)
+        {
+            if (slot.pipeline != VK_NULL_HANDLE) { out.push_back({slot.name, slot.pipeline}); }
+        }
+        return out;
+    }
 
     void shutdown()
     {

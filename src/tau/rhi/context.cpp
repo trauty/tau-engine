@@ -213,7 +213,7 @@ namespace tau::renderer
             .app_name = config.app_name,
             .validation = config.validation,
             .headless = config.headless,
-            .pipeline_properties = config.pipeline_properties,
+            .shader_stats = config.shader_stats,
             .instance_exts = config.required_instance_exts,
         };
         if (!device::create(device_config, window)) { return false; }

@@ -286,7 +286,6 @@ namespace tau::renderer::graph
         VkDeviceSize transient_bytes = 0;
         VkDeviceSize heap_bytes = 0;
         u32_t images_created = 0;
-        f64 compile_ms = 0.0;
     };
     TAU_ENGINE_API stats_t stats(const graph_t& g);
 } // namespace tau::renderer::graph

@@ -89,4 +89,13 @@ namespace tau::renderer::pipelines
     // later builds count as late
     TAU_ENGINE_API void freeze();
     TAU_ENGINE_API u32_t late_count();
+
+    struct named_t
+    {
+        // path:entry<class>
+        std::string name;
+        VkPipeline pipeline = VK_NULL_HANDLE;
+    };
+    // every built pipeline (measure::shader_stats)
+    std::vector<named_t> list();
 } // namespace tau::renderer::pipelines

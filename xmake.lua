@@ -132,7 +132,8 @@ target("tau-runtime")
 
 target_end()
 
--- measurement runs over a project: fixed render size, frame count, HDR dump, GPU pass timings (a dev tool, never shipped)
+-- measurement runs over a project: fixed render size, frame count, HDR dump, GPU pass and CPU stage timings, shader
+-- statistics (a dev tool, never shipped)
 target("tau-runner")
     set_kind("binary")
     add_rules("tau.common")

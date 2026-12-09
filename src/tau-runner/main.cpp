@@ -32,6 +32,7 @@ int main(int argc, char* argv[])
         .validation = options.validation || tau::engine::DEBUG_BUILD,
         .headless = options.headless,
         .renderdoc = options.renderdoc,
+        .shader_stats = options.shader_stats,
         .settings = options.settings,
         .log_level = tau::log::level_e::LOG_DEBUG,
     };
