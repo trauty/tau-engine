@@ -30,6 +30,9 @@ namespace tau::renderer::volumetrics
     void begin(graph::graph_t& g, frame::targets_t& t, const render_scene_t* scene, const frame::render_view_t* view);
     // after the GI's world passes and the reflection probes, before the screen GI: the grid into t.fog
     void build(graph::graph_t& g, frame::targets_t& t);
+    // after execute (also when the view graph did not run): dense bakes and grids that did not run are made again,
+    // a source not written is not read as last frame's
+    void commit(const graph::graph_t& g);
     // the dense media's animation time starts over (measure::start)
     void restart();
     // this frame, after begin: the lights take the medium's transmittance and some light the main view can see lit

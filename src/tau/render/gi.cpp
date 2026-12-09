@@ -147,6 +147,10 @@ namespace tau::renderer::gi
             std::vector<volume_slot_t> volumes;
             // the last slot traced: ties go on after it
             u32_t volume_cursor = 0;
+            // this frame's passes, [first_pass, end_pass)
+            bool built = false;
+            u32_t first_pass = 0;
+            u32_t end_pass = 0;
         };
 
         // a live volume this frame, in GiData.volumes order
@@ -1012,6 +1016,8 @@ namespace tau::renderer::gi
         };
 
         const u32_t view_hash = t.primary_view_hash;
+        g_state.built = true;
+        g_state.first_pass = graph::pass_count(g);
         if (reset)
         {
             const graph::pass_h pass = graph::add_pass(
@@ -1132,7 +1138,16 @@ namespace tau::renderer::gi
             frame::use_tables(g, update, t);
             g_stats.traced_sets = c.trace_count;
         }
+        g_state.end_pass = graph::pass_count(g);
         g_state.frame++;
+    }
+
+    void commit(const graph::graph_t& g)
+    {
+        if (!g_state.built) { return; }
+        g_state.built = false;
+        // its world data no longer matches the state (a rescale, a clear, a scroll did not run): started over
+        if (graph::failed(g, g_state.first_pass, g_state.end_pass)) { g_state.active = false; }
     }
 
     void fill_globals(const graph::graph_t& g, const frame::targets_t& t, gpu::GlobalData& globals)

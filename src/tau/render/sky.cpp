@@ -50,6 +50,9 @@ namespace tau::renderer::sky
         pipelines::pipeline_h g_background;
         // the source image each persistent pair (by key) was derived from
         std::unordered_map<u32_t, VkImage> g_derived;
+        // this frame's derive: its key and passes
+        u32_t g_derive_key = 0;
+        graph::pass_h g_derive_passes[2];
         frame_sky_t g_frame;
         stats_t g_stats;
 
@@ -110,6 +113,7 @@ namespace tau::renderer::sky
         g_sh = {};
         g_background = {};
         g_derived.clear();
+        g_derive_key = 0;
         g_frame = {};
         g_stats = {};
     }
@@ -117,6 +121,7 @@ namespace tau::renderer::sky
     void build(graph::graph_t& g, frame::targets_t& t, const render_scene_t* rs)
     {
         g_frame = {};
+        g_derive_key = 0;
         t.sky = {};
         g_stats.hdri = false;
         if (!rs || !rs->environment.sky_texture) { return; }
@@ -165,10 +170,11 @@ namespace tau::renderer::sky
             const derive_pass_t d = {t.sky.specular, t.sky.sh,           tex->cube_id, static_cast<u32_t>(tex->width),
                                      tex->mips,      t.primary_view_hash};
             // nothing may read them this frame (a debug view): never culled
-            graph::pass_h pass = graph::add_pass(g, "SkyPrefilter", &record_prefilter, d, graph::PASS_SIDE_EFFECT);
-            graph::use(g, pass, t.sky.specular, graph::access_e::STORAGE_WRITE, graph::load_e::DONT_CARE);
-            pass = graph::add_pass(g, "SkySH", &record_sh, d, graph::PASS_SIDE_EFFECT);
-            graph::use(g, pass, t.sky.sh, graph::access_e::STORAGE_WRITE);
+            g_derive_key = key;
+            g_derive_passes[0] = graph::add_pass(g, "SkyPrefilter", &record_prefilter, d, graph::PASS_SIDE_EFFECT);
+            graph::use(g, g_derive_passes[0], t.sky.specular, graph::access_e::STORAGE_WRITE, graph::load_e::DONT_CARE);
+            g_derive_passes[1] = graph::add_pass(g, "SkySH", &record_sh, d, graph::PASS_SIDE_EFFECT);
+            graph::use(g, g_derive_passes[1], t.sky.sh, graph::access_e::STORAGE_WRITE);
         }
 
         g_frame = {
@@ -179,6 +185,17 @@ namespace tau::renderer::sky
         };
         g_stats.hdri = true;
         g_stats.source_size = g_frame.size;
+    }
+
+    void commit(const graph::graph_t& g)
+    {
+        if (g_derive_key == 0) { return; }
+        // derived again next frame
+        if (graph::failed(g, g_derive_passes[0]) || graph::failed(g, g_derive_passes[1]))
+        {
+            g_derived.erase(g_derive_key);
+        }
+        g_derive_key = 0;
     }
 
     void use(graph::graph_t& g, graph::pass_h pass, const frame::targets_t::sky_t& sky)

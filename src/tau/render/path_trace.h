@@ -19,6 +19,8 @@ namespace tau::renderer::path_trace
     // nothing written (no scene)
     bool build(graph::graph_t& g, const frame::targets_t& t, const render_scene_t* scene, u32_t view_hash,
                bool restart);
+    // after execute (also when the view graph did not run): a sample that did not trace is traced again
+    void commit(const graph::graph_t& g);
 
     // the next sample starts every view's sum over (measure::start)
     void restart();

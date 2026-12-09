@@ -51,7 +51,8 @@ namespace tau::renderer::history
     {
         graph::image_h current;
         graph::image_h previous;
-        // previous holds last frame's: the view's history is valid, the pair was declared last frame and its image kept
+        // previous holds last frame's: the view's history is valid, the pair was declared and written last frame and
+        // its image kept
         bool valid = false;
     };
     // the name labels both images and must outlive the graph's frame (a string literal); declared again in the same
@@ -60,6 +61,8 @@ namespace tau::renderer::history
     // once per frame, after every pass is declared: the pairs not declared this frame are freed (a feature turned
     // off, another mode, a view not rendered); a later declaration starts empty
     void end_frame(graph::graph_t& g, u64_t frame_number);
+    // after execute (also when the view graph did not run): a pair whose writer failed has no previous next frame
+    void commit(const graph::graph_t& g);
 
     // views that were never rendered lately are forgotten after this many frames
     void collect(u64_t frame_number);

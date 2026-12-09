@@ -27,6 +27,9 @@ namespace tau::renderer::light_shadows
     // before the lighting: this frame's faces into the atlas, their min / max; fills t.local_shadows
     void build(graph::graph_t& g, frame::targets_t& t, const render_scene_t* scene, u32_t view_hash,
                frame::debug_view_e debug_view);
+    // after execute (also when the view graph did not run): faces whose passes did not run are picked again, their
+    // tiles as before the frame
+    void commit(const graph::graph_t& g);
     // after compile, before execute
     void fill_globals(const graph::graph_t& g, const frame::targets_t& t, gpu::GlobalData& globals);
     // what reads the atlas (the lighting)

@@ -20,6 +20,8 @@ namespace tau::renderer::dir_light_shadows
                frame::debug_view_e debug_view, bool reset);
     // the next build fits and renders every cascade, the stagger counts from 0 (measure::start)
     void restart();
+    // after execute (also when the view graph did not run): cascades that did not render are fitted and drawn again
+    void commit(const graph::graph_t& g);
     // after compile, before execute: the cascade fields and TAU_DIR_LIGHT_MAPS
     void fill_globals(const graph::graph_t& g, const frame::targets_t& t, gpu::GlobalData& globals);
     // what reads the cascades (the lighting)

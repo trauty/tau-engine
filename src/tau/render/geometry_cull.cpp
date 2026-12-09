@@ -48,6 +48,9 @@ namespace tau::renderer::geometry_cull
             gpu::CullParams frozen_camera{};
             // this frame's parameters without the buffer addresses (known at record time)
             gpu::CullParams params[2]{};
+            // this frame's LODs and Hi-Z, until commit
+            graph::buffer_h lods_written;
+            graph::image_h hiz_written;
         };
 
         struct readback_t
@@ -118,6 +121,8 @@ namespace tau::renderer::geometry_cull
         // stable addresses: passes name a state by index
         std::deque<view_state_t> g_views;
         readback_t g_readback[MAX_FRAMES_IN_FLIGHT];
+        // this frame's copy into its readback, until commit
+        graph::pass_h g_stats_pass;
         stats_t g_stats;
         bool g_overflow_reported = false;
         bool g_capacity_reported = false;
@@ -452,6 +457,8 @@ namespace tau::renderer::geometry_cull
                                            .height = hiz_image.height,
                                            .mips = out.hiz_mips,
                                            .usage = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT});
+        vs.lods_written = out.lods;
+        vs.hiz_written = out.hiz;
         out.instances = scene::instances(scene);
         out.records = scene::cull_records(scene);
         out.parts = geometry::parts(g);
@@ -684,8 +691,22 @@ namespace tau::renderer::geometry_cull
         for (const u32_t c : v.bucket_capacity) { r.capacity += c; }
         r.frozen = v.frozen;
         const stats_pass_t data = {v.counters, g.frame_slot};
-        const graph::pass_h pass = graph::add_pass(g, "CullStats", &record_stats, data, graph::PASS_SIDE_EFFECT);
-        graph::use(g, pass, v.counters, graph::access_e::TRANSFER_SRC);
+        g_stats_pass = graph::add_pass(g, "CullStats", &record_stats, data, graph::PASS_SIDE_EFFECT);
+        graph::use(g, g_stats_pass, v.counters, graph::access_e::TRANSFER_SRC);
+    }
+
+    void commit(const graph::graph_t& g)
+    {
+        // what did not run holds an older frame's: the next frame starts them over
+        for (view_state_t& vs : g_views)
+        {
+            if (vs.lods_written.valid() && graph::failed(g, vs.lods_written)) { vs.lods_valid = false; }
+            if (vs.hiz_written.valid() && graph::failed(g, vs.hiz_written)) { vs.hiz_valid = false; }
+            vs.lods_written = {};
+            vs.hiz_written = {};
+        }
+        if (g_stats_pass.valid() && graph::failed(g, g_stats_pass)) { g_readback[g.frame_slot].pending = false; }
+        g_stats_pass = {};
     }
 
     stats_t stats() { return g_stats; }

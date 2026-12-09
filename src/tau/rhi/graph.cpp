@@ -1667,6 +1667,18 @@ namespace tau::renderer::graph
             gpu_timers::begin_pass(cmd, pass.name);
             device::begin_label(cmd, pass.name);
 
+            // what a failed pass left in a transient is garbage: its readers fail without running (their persistent
+            // outputs keep what they held)
+            bool tainted = false;
+            for (size_t k = u_begin; k < u_index && !tainted; k++)
+            {
+                const graph_t::use_t& u = g.uses[k];
+                const access_info_t a = info_of(u.access, false, 0);
+                if (!a.read && !(a.attachment && u.load == load_e::LOAD)) { continue; }
+                tainted = u.is_image ? g.images[u.resource].kind == TRANSIENT && g.images[u.resource].failed
+                                     : g.buffers[u.resource].kind == TRANSIENT && g.buffers[u.resource].failed;
+            }
+
             if (pass.barrier_count + pass.image_barrier_count > 0)
             {
                 const VkDependencyInfo dep = {
@@ -1721,7 +1733,7 @@ namespace tau::renderer::graph
             };
             if (pass.area.extent.width > 0) { rc.area = pass.area; }
 
-            const bool raster = color_count > 0 || has_depth;
+            const bool raster = !tainted && (color_count > 0 || has_depth);
             if (raster)
             {
                 const VkRenderingInfo info = {
@@ -1743,11 +1755,21 @@ namespace tau::renderer::graph
                 vkCmdSetScissor(cmd, 0, 1, &rc.area);
             }
 
-            if (pass.record != nullptr)
+            if (pass.record != nullptr && !tainted)
             {
                 const void* data = pass.data_offset != NONE ? g.data.data() + pass.data_offset : nullptr;
                 pass.record(rc, data);
-                pass.failed = rc.failed;
+            }
+            pass.failed = rc.failed || tainted;
+            for (size_t k = u_begin; k < u_index && pass.failed; k++)
+            {
+                const graph_t::use_t& u = g.uses[k];
+                if (!info_of(u.access, false, 0).write) { continue; }
+                if (u.is_image) { g.images[u.resource].failed = true; }
+                else
+                {
+                    g.buffers[u.resource].failed = true;
+                }
             }
 
             if (raster) { vkCmdEndRendering(cmd); }
@@ -1772,6 +1794,22 @@ namespace tau::renderer::graph
         if (pass.index >= g.passes.size()) { return false; }
         const graph_t::pass_t& p = g.passes[pass.index];
         return p.needed && p.failed;
+    }
+
+    bool failed(const graph_t& g, image_h h) { return !g.executed || (h.valid() && g.images[h.index].failed); }
+
+    bool failed(const graph_t& g, buffer_h h) { return !g.executed || (h.valid() && g.buffers[h.index].failed); }
+
+    u32_t pass_count(const graph_t& g) { return static_cast<u32_t>(g.passes.size()); }
+
+    bool failed(const graph_t& g, u32_t first_pass, u32_t end_pass)
+    {
+        if (!g.executed) { return true; }
+        for (u32_t p = first_pass; p < std::min(end_pass, pass_count(g)); p++)
+        {
+            if (g.passes[p].needed && g.passes[p].failed) { return true; }
+        }
+        return false;
     }
 
     VkImage image(const graph_t& g, image_h h) { return h.valid() ? g.images[h.index].image : VK_NULL_HANDLE; }

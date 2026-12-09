@@ -86,6 +86,9 @@ namespace tau::renderer::volumetrics
             gpu::FogDenseBakeParams params = {};
             graph::image_h out;
             graph::image_h in;
+            // its dense slot; a grid's light grid, ~0u: the directional light's
+            u32_t slot = 0;
+            u32_t grid = ~0u;
         };
         // this frame's, from begin
         struct frame_t
@@ -114,6 +117,8 @@ namespace tau::renderer::volumetrics
             f32 blend = 1.0f;
             u32_t flags = 0;
             graph::image_h hist_in;
+            // the froxels' GI source as written this frame (build)
+            graph::image_h source;
             // the uploaded FogData, 0 until fill_globals
             VkDeviceAddress address = 0;
         };
@@ -575,6 +580,7 @@ namespace tau::renderer::volumetrics
                 {
                     dense_job_t job;
                     job.kind = dense_job_e::BAKE;
+                    job.slot = slot;
                     job.params = base;
                     job.params.wind_offset = wind;
                     job.params.frequency = in.frequency;
@@ -615,6 +621,7 @@ namespace tau::renderer::volumetrics
                     {
                         dense_job_t job;
                         job.kind = dense_job_e::GRID;
+                        job.slot = slot;
                         job.params = base;
                         job.params.light = ~0u;
                         job.params.out_dims = {gd[0], gd[1], gd[2]};
@@ -697,6 +704,8 @@ namespace tau::renderer::volumetrics
                     {
                         dense_job_t job;
                         job.kind = dense_job_e::GRID;
+                        job.slot = slot;
+                        job.grid = k;
                         job.params = base;
                         job.params.light = lg.slot;
                         job.params.light_pos = light.position;
@@ -960,6 +969,26 @@ namespace tau::renderer::volumetrics
         graph::use(g, pass, t.fog.lit, access_e::STORAGE_READ);
         graph::use(g, pass, t.fog.integrated, access_e::STORAGE_WRITE);
         g_state.source = true;
+        g_frame.source = t.fog.source;
+    }
+
+    void commit(const graph::graph_t& g)
+    {
+        for (const dense_job_t& job : g_frame.dense_jobs)
+        {
+            if (!graph::failed(g, job.out)) { continue; }
+            // baked again next frame, its grids with it
+            dense_slot_t& st = g_dense[job.slot];
+            if (job.kind != dense_job_e::GRID) { st.hash = 0; }
+            else if (job.grid == ~0u) { st.dir_built = false; }
+            else
+            {
+                st.lights[job.grid].built = false;
+            }
+        }
+        g_frame.dense_jobs.clear();
+        if (g_frame.source.valid() && graph::failed(g, g_frame.source)) { g_state.source = false; }
+        g_frame.source = {};
     }
 
     bool lights_in_medium() { return g_frame.lights_in_medium; }

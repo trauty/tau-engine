@@ -18,6 +18,7 @@
 #include "tau/render/dir_light_shadow_filter.h"
 #include "tau/render/dir_light_shadows.h"
 #include "tau/render/geometry.h"
+#include "tau/render/geometry_cull.h"
 #include "tau/render/gi.h"
 #include "tau/render/gi_occlusion.h"
 #include "tau/render/gi_screen.h"
@@ -701,6 +702,22 @@ namespace tau::renderer::frame
             return compiled;
         }
 
+        // once a frame, after the view graph ran or in its place: what it did not run is redone (their state as before
+        // the frame, or started over)
+        void commit_view(const graph::graph_t& g)
+        {
+            light_shadows::commit(g);
+            dir_light_shadows::commit(g);
+            sky::commit(g);
+            geometry_cull::commit(g);
+            volumetrics::commit(g);
+            gi::commit(g);
+            reflection_probes::commit(g);
+            path_trace::commit(g);
+            exposure::commit(g);
+            history::commit(g);
+        }
+
         void record_graph(VkCommandBuffer cmd, world_t& world, const inputs_t& in)
         {
             cpu_timers::set(cpu_timers::stage_e::GRAPH_BUILD);
@@ -725,6 +742,9 @@ namespace tau::renderer::frame
             {
                 report_failure("world");
                 record_fallback(cmd, in);
+                // no view graph: the light shadow faces the world build picked are picked again
+                graph::begin(g_graph, g_cache, ctx.cur_frame);
+                commit_view(g_graph);
                 return;
             }
 
@@ -892,6 +912,7 @@ namespace tau::renderer::frame
             {
                 report_failure("view");
                 record_fallback(cmd, in);
+                commit_view(g);
                 return;
             }
             g_failed_reported = false;
@@ -921,6 +942,7 @@ namespace tau::renderer::frame
             if (!t.final_is_swapchain) { g_output_texture_ids[in.output_hash] = graph::sampled_id(g, t.final_output); }
 
             graph::execute(g, cmd);
+            commit_view(g);
         }
     } // namespace
 

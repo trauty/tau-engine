@@ -112,6 +112,18 @@ namespace tau::renderer::light_shadows
             bool static_casters() const { return kind == work_e::DIRECT || kind == work_e::STATIC; }
         };
 
+        // a light's faces as before this frame's schedule: restored when the frame's passes did not run
+        struct undo_t
+        {
+            u32_t slot = 0;
+            u8_t done = 0;
+            u8_t valid = 0;
+            u8_t statics = 0;
+            u8_t direct = 0;
+            f32 fade = 0.0f;
+            u16_t pending_age = 0;
+        };
+
         struct layer_t
         {
             std::vector<u32_t> pairs;
@@ -156,6 +168,12 @@ namespace tau::renderer::light_shadows
             std::vector<VkClearRect> clears;
             std::vector<VkImageCopy> copies;
             std::vector<u32_t> blocks;
+            std::vector<undo_t> undo;
+            u32_t cursor_before = 0;
+            // build added this frame's passes, [first_pass, end_pass)
+            bool built = false;
+            u32_t first_pass = 0;
+            u32_t end_pass = 0;
             bool instance_limit_reported = false;
 
             stats_t stats;
@@ -543,6 +561,7 @@ namespace tau::renderer::light_shadows
             const u32_t n = static_cast<u32_t>(st.selected.size());
             const bool movers = !st.moving.empty();
             st.work.clear();
+            st.cursor_before = st.cursor;
             const u32_t start = n > 0 ? st.cursor % n : 0;
             for (u32_t pass = 0; pass < 2; pass++)
             {
@@ -554,6 +573,10 @@ namespace tau::renderer::light_shadows
                     if (ls.group == NONE) { continue; }
                     const u8_t full = face_mask(light(slot));
                     u8_t todo = static_cast<u8_t>(full & (pass == 0 ? ~ls.valid : ~ls.done));
+                    if (todo != 0)
+                    {
+                        st.undo.push_back({slot, ls.done, ls.valid, ls.statics, ls.direct, ls.fade, ls.pending_age});
+                    }
                     for (u32_t face = 0; face < GROUP_FACES && st.work.size() < budget; face++)
                     {
                         const u8_t bit = static_cast<u8_t>(1u << face);
@@ -943,6 +966,8 @@ namespace tau::renderer::light_shadows
         state_t& st = g_state;
         st.work.clear();
         st.faces.clear();
+        st.undo.clear();
+        st.built = false;
         const graphics_settings_t& set = settings::get();
         bool active = set.shadows.local_maps && set.lighting.local_lights && view != nullptr;
         if (active)
@@ -970,6 +995,7 @@ namespace tau::renderer::light_shadows
         const u32_t res = set.shadows.local_resolution;
         const bool rescan = g_restart || !st.active || st.generation != s.generation || st.res != res ||
                             st.tile != tile || !graph::persistent_alive(g, ATLAS_NAME) ||
+                            !graph::persistent_alive(g, MINMAX_NAME) ||
                             (st.static_used && !graph::persistent_alive(g, STATIC_NAME));
         g_restart = false;
         if (rescan) { reset(s, res, tile); }
@@ -1032,6 +1058,8 @@ namespace tau::renderer::light_shadows
 
         if (!st.work.empty())
         {
+            st.built = true;
+            st.first_pass = graph::pass_count(g);
             const VkDeviceAddress faces = upload_frame_data(st.faces.data(), st.faces.size() * sizeof(gpu::LightFace));
             const auto tile_rect = [&](u32_t tile)
             {
@@ -1117,6 +1145,7 @@ namespace tau::renderer::light_shadows
             pass = graph::add_pass(g, "LocalShadowMinMax", &record_minmax, m);
             graph::use(g, pass, t.local_shadows.atlas, access_e::SAMPLED);
             graph::use(g, pass, t.local_shadows.minmax, access_e::STORAGE_READ_WRITE);
+            st.end_pass = graph::pass_count(g);
         }
 
         if (debug_view == frame::debug_view_e::LOCAL_SHADOWS && t.scene_color.valid())
@@ -1132,6 +1161,31 @@ namespace tau::renderer::light_shadows
             graph::use(g, pass, t.scene_color, access_e::STORAGE_WRITE);
             graph::use(g, pass, t.local_shadows.atlas, access_e::SAMPLED);
         }
+    }
+
+    void commit(const graph::graph_t& g)
+    {
+        state_t& st = g_state;
+        // nothing drawn (their tiles already held it), or drawn
+        if (st.work.empty() || (st.built && !graph::failed(g, st.first_pass, st.end_pass)))
+        {
+            st.undo.clear();
+            return;
+        }
+        // the same faces again next frame; the newest first, a light picked twice ends as before the frame
+        for (auto it = st.undo.rbegin(); it != st.undo.rend(); ++it)
+        {
+            light_state_t& ls = st.lights[it->slot];
+            ls.done = it->done;
+            ls.valid = it->valid;
+            ls.statics = it->statics;
+            ls.direct = it->direct;
+            ls.fade = it->fade;
+            ls.pending_age = static_cast<u16_t>(std::min<u32_t>(it->pending_age + 1u, 65535u));
+        }
+        st.cursor = st.cursor_before;
+        st.undo.clear();
+        st.work.clear();
     }
 
     void fill_globals(const graph::graph_t& g, const frame::targets_t& t, gpu::GlobalData& globals)

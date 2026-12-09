@@ -24,13 +24,15 @@ namespace tau::renderer::dir_light_shadows
         pipelines::pipeline_h g_view;
         pipelines::pipeline_h g_minmax;
 
-        // what the cascades were fitted against: another buffer or atlas starts over
-        VkDeviceAddress g_last_cascades = 0;
-        VkImage g_last_atlas = VK_NULL_HANDLE;
-        // the pyramid the quadrants were reduced into: another one holds nothing yet
-        VkImage g_last_minmax = VK_NULL_HANDLE;
         f32 g_last_lod_texels = -1.0f;
         bool g_reset = true;
+        // the pyramid holds every quadrant as the atlas does: reduced in each frame the cascades rendered
+        bool g_minmax_current = false;
+        // this frame's passes, [g_first_pass, g_end_pass); the pyramid's among them
+        bool g_built = false;
+        bool g_minmax_built = false;
+        u32_t g_first_pass = 0;
+        u32_t g_end_pass = 0;
         // the casters the cached quadrants hold; also catches changes in frames that built no cascades
         const render_scene_t* g_casters_scene = nullptr;
         u64_t g_casters_version = 0;
@@ -71,6 +73,8 @@ namespace tau::renderer::dir_light_shadows
             graph::image_h minmax;
             graph::buffer_h cascades;
             u32_t view_hash = 0;
+            // every quadrant, not only the rendered ones
+            bool all = false;
         };
 
         struct view_pass_t
@@ -111,11 +115,6 @@ namespace tau::renderer::dir_light_shadows
             gpu::DirLightFitParams p = f.params;
             p.range = graph::address(g, f.range);
             p.cascades = graph::address(g, f.cascades);
-            // a new buffer or atlas holds nothing fitted
-            const VkImage atlas = graph::image(g, f.atlas);
-            if (p.cascades != g_last_cascades || atlas != g_last_atlas) { p.flags |= TAU_DIR_LIGHT_FIT_RESET; }
-            g_last_cascades = p.cascades;
-            g_last_atlas = atlas;
             if (!pipelines::bind(rc, g_fit, frame::view_globals_offset(f.view_hash))) { return; }
             pipelines::push(rc.cmd, {upload_frame_data(&p, sizeof(p)), 0, 0, 0});
             vkCmdDispatch(rc.cmd, 1, 1, 1);
@@ -188,9 +187,7 @@ namespace tau::renderer::dir_light_shadows
                 .levels = TAU_DIR_LIGHT_MINMAX_LEVELS,
             };
             for (u32_t l = 0; l < TAU_DIR_LIGHT_MINMAX_LEVELS; l++) { p.out[l] = graph::storage_id(g, m.minmax, l); }
-            const VkImage image = graph::image(g, m.minmax);
-            p.all = image != g_last_minmax ? 1u : 0u;
-            g_last_minmax = image;
+            p.all = m.all ? 1u : 0u;
             if (!pipelines::bind(rc, g_minmax, frame::view_globals_offset(m.view_hash))) { return; }
             pipelines::push(rc.cmd, {upload_frame_data(&p, sizeof(p)), 0, 0, 0});
             const u32_t tiles = atlas_res / TAU_SHADOW_MINMAX_TILE;
@@ -258,9 +255,8 @@ namespace tau::renderer::dir_light_shadows
         g_masked = {};
         g_view = {};
         g_minmax = {};
-        g_last_cascades = 0;
-        g_last_atlas = VK_NULL_HANDLE;
-        g_last_minmax = VK_NULL_HANDLE;
+        g_minmax_current = false;
+        g_built = false;
         g_casters_scene = nullptr;
     }
 
@@ -276,6 +272,7 @@ namespace tau::renderer::dir_light_shadows
     {
         using graph::access_e;
         t.dir_light = {};
+        g_built = false;
         g_frame++;
         const graphics_settings_t& set = settings::get();
         if (!scene || !scene->dir_light.valid || !scene->dir_light.shadows || !set.lighting.dir_light ||
@@ -284,6 +281,7 @@ namespace tau::renderer::dir_light_shadows
             return;
         }
         geometry_cull::view_t cv;
+        g_first_pass = graph::pass_count(g);
         if (!geometry_cull::begin_cascades(g, *scene, view.name_hash, cv)) { return; }
 
         // whole min / max tiles per quadrant (settings::sanitize)
@@ -309,7 +307,9 @@ namespace tau::renderer::dir_light_shadows
 
         fit_pass_t fit;
         fit.params = fit_params(*scene, view, res);
-        if (reset || g_reset || set.shadows.lod_error_texels != g_last_lod_texels)
+        // a new buffer or atlas holds nothing fitted
+        if (reset || g_reset || set.shadows.lod_error_texels != g_last_lod_texels ||
+            graph::restarted(g, t.dir_light.atlas) || graph::restarted(g, t.dir_light.cascades))
         {
             fit.params.flags |= TAU_DIR_LIGHT_FIT_RESET;
         }
@@ -348,8 +348,11 @@ namespace tau::renderer::dir_light_shadows
             graph::use(g, pass, cv.materials, access_e::STORAGE_READ);
         }
 
-        // PCSS's early-out; the quadrants that kept their casters keep their cells
-        if (set.shadows.dir_light_filter == dir_light_filter_e::PCSS)
+        // PCSS's early-out; the quadrants that kept their casters keep their cells (a new pyramid, or one left out
+        // while the cascades rendered, reduces every quadrant)
+        g_minmax_built = set.shadows.dir_light_filter == dir_light_filter_e::PCSS;
+        if (!g_minmax_built) { g_minmax_current = false; }
+        else
         {
             const u32_t cells = 2 * res / TAU_DIR_LIGHT_MINMAX_CELL;
             t.dir_light.minmax =
@@ -359,13 +362,16 @@ namespace tau::renderer::dir_light_shadows
                                          .height = cells,
                                          .mips = TAU_DIR_LIGHT_MINMAX_LEVELS,
                                          .usage = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT});
+            const bool all = !g_minmax_current || graph::restarted(g, t.dir_light.minmax);
             pass = graph::add_pass(
                 g, "DirLightShadowMinMax", &record_minmax,
-                minmax_pass_t{t.dir_light.atlas, t.dir_light.minmax, t.dir_light.cascades, view.name_hash});
+                minmax_pass_t{t.dir_light.atlas, t.dir_light.minmax, t.dir_light.cascades, view.name_hash, all});
             graph::use(g, pass, t.dir_light.atlas, access_e::SAMPLED);
             graph::use(g, pass, t.dir_light.cascades, access_e::STORAGE_READ);
             graph::use(g, pass, t.dir_light.minmax, access_e::STORAGE_READ_WRITE);
         }
+        g_built = true;
+        g_end_pass = graph::pass_count(g);
 
         if (debug_view == frame::debug_view_e::SHADOW_CASCADES && t.scene_color.valid())
         {
@@ -376,6 +382,20 @@ namespace tau::renderer::dir_light_shadows
             graph::use(g, pass, t.scene_depth, access_e::SAMPLED);
             use(g, pass, t.dir_light);
         }
+    }
+
+    void commit(const graph::graph_t& g)
+    {
+        if (!g_built) { return; }
+        g_built = false;
+        // the fit (it consumed the casters' change) or a quadrant's draw did not run: every quadrant again
+        if (graph::failed(g, g_first_pass, g_end_pass))
+        {
+            g_reset = true;
+            g_minmax_current = false;
+            return;
+        }
+        if (g_minmax_built) { g_minmax_current = true; }
     }
 
     void fill_globals(const graph::graph_t& g, const frame::targets_t& t, gpu::GlobalData& globals)

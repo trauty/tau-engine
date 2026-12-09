@@ -65,6 +65,8 @@ namespace tau::renderer::path_trace
         {
             key_t key;
             u32_t samples = 0;
+            // this frame's trace, until commit
+            graph::pass_h pass;
         };
         state_t g_state;
         stats_t g_stats;
@@ -250,6 +252,7 @@ namespace tau::renderer::path_trace
         if (trace) { g_state.samples++; }
 
         const graph::pass_h pass = graph::add_pass(g, "PathTrace", &record, data);
+        g_state.pass = trace ? pass : graph::pass_h{};
         graph::use(g, pass, data.accum, graph::access_e::STORAGE_READ_WRITE);
         graph::use(g, pass, t.scene_color, graph::access_e::STORAGE_WRITE);
         frame::use_tables(g, pass, t);
@@ -262,6 +265,13 @@ namespace tau::renderer::path_trace
         g_stats.samples = g_state.samples;
         g_stats.max_samples = max_samples;
         return true;
+    }
+
+    void commit(const graph::graph_t& g)
+    {
+        // the same sample again: the sum as if the frame had not been
+        if (g_state.pass.valid() && graph::failed(g, g_state.pass) && g_state.samples > 0) { g_state.samples--; }
+        g_state.pass = {};
     }
 
     stats_t stats() { return g_stats; }

@@ -36,6 +36,9 @@ namespace tau::renderer::history
             const char* name = nullptr;
             u64_t last_frame = 0;
             bool valid = false;
+            // this frame's image until commit; its writers ran (else the next frame has no previous)
+            graph::image_h current;
+            bool written = true;
         };
 
         std::vector<pair_state_t> g_pairs;
@@ -116,9 +119,10 @@ namespace tau::renderer::history
         }
         else if (it->last_frame != h.frame)
         {
-            it->valid = h.valid && it->last_frame + 1 == h.frame;
+            it->valid = h.valid && it->last_frame + 1 == h.frame && it->written;
             it->last_frame = h.frame;
         }
+        it->current = out.current;
         // last frame's image kept (not a changed desc, not freed)
         out.valid = it->valid && !graph::restarted(g, out.previous);
         return out;
@@ -139,6 +143,16 @@ namespace tau::renderer::history
                           }
                           return true;
                       });
+    }
+
+    void commit(const graph::graph_t& g)
+    {
+        for (pair_state_t& p : g_pairs)
+        {
+            if (!p.current.valid()) { continue; }
+            p.written = !graph::failed(g, p.current);
+            p.current = {};
+        }
     }
 
     void collect(u64_t frame_number)

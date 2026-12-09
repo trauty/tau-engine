@@ -40,6 +40,10 @@ namespace tau::renderer::exposure
     // Otherwise hdr itself
     graph::image_h rescale(graph::graph_t& g, graph::image_h hdr);
 
+    // after execute (also when the view graph did not run): a frame that left the state between frames restarts the
+    // next one; a readback not made is not collected
+    void commit(const graph::graph_t& g);
+
     struct stats_t
     {
         bool valid = false;

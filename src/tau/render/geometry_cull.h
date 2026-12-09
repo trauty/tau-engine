@@ -84,6 +84,9 @@ namespace tau::renderer::geometry_cull
     void build_hiz(graph::graph_t& g, const view_t& v, graph::image_h depth);
     // the primary view's counters for stats(), read back when this frame slot comes round again
     void finish(graph::graph_t& g, const view_t& v);
+    // after execute (also when the view graph did not run): a Hi-Z or LOD history not written is not read next frame,
+    // a counter copy not made is not collected
+    void commit(const graph::graph_t& g);
 
     // a phase's bucket draw arguments (VkDrawMeshTasksIndirectCommandEXT) at this byte offset in the counters
     inline VkDeviceSize draw_args_offset(u32_t phase, u32_t bucket)

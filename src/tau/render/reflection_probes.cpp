@@ -136,8 +136,20 @@ namespace tau::renderer::reflection_probes
             u32_t view = 0;
         };
 
+        // this frame's capture steps and their passes, until commit
+        struct step_passes_t
+        {
+            u32_t slot = 0;
+            u32_t first_face = 0;
+            bool finish = false;
+            graph::pass_h capture;
+            graph::pass_h filter;
+            graph::pass_h prefilter;
+        };
+
         state_t g_state;
         frame_t g_frame;
+        std::vector<step_passes_t> g_steps;
         stats_t g_stats;
         // measure::start: the next build starts over
         bool g_restart = false;
@@ -206,9 +218,12 @@ namespace tau::renderer::reflection_probes
             // the hits' ambient: the GI's probes or the sky
             const bool gi = gi::world_exposure() > 0.0f;
             mix(&gi, sizeof(gi));
-            // a rebuilt capture kernel (a class edit recooks it: the hits' shade())
-            const VkPipeline capture = pipelines::get(g_capture);
-            mix(&capture, sizeof(capture));
+            // a rebuilt capture or filter kernel (a class edit recooks the capture: the hits' shade())
+            for (const pipelines::pipeline_h p : {g_capture, g_downsample, g_sh, g_prefilter})
+            {
+                const VkPipeline pipeline = pipelines::get(p);
+                mix(&pipeline, sizeof(pipeline));
+            }
             return h;
         }
 
@@ -438,6 +453,7 @@ namespace tau::renderer::reflection_probes
         g_view = {};
         g_state = {};
         g_frame = {};
+        g_steps.clear();
         g_stats = {};
         g_restart = false;
     }
@@ -633,16 +649,20 @@ namespace tau::renderer::reflection_probes
                 .view_hash = view_hash,
             };
             // nothing may read them this frame: never culled
-            graph::pass_h pass = graph::add_pass(g, "ReflProbeCapture", &record_capture, d, graph::PASS_SIDE_EFFECT);
-            graph::use(g, pass, stage, access_e::STORAGE_WRITE);
-            hit_light::use(g, pass, t);
+            step_passes_t& sp = g_steps.emplace_back();
+            sp.slot = step.slot;
+            sp.first_face = step.first_face;
+            sp.finish = step.finish;
+            sp.capture = graph::add_pass(g, "ReflProbeCapture", &record_capture, d, graph::PASS_SIDE_EFFECT);
+            graph::use(g, sp.capture, stage, access_e::STORAGE_WRITE);
+            hit_light::use(g, sp.capture, t);
             if (!step.finish) { continue; }
-            pass = graph::add_pass(g, "ReflProbeFilter", &record_filter, d, graph::PASS_SIDE_EFFECT);
-            graph::use(g, pass, stage, access_e::STORAGE_READ_WRITE);
-            graph::use(g, pass, d.sh, access_e::STORAGE_READ_WRITE);
-            pass = graph::add_pass(g, "ReflProbePrefilter", &record_prefilter, d, graph::PASS_SIDE_EFFECT);
-            graph::use(g, pass, stage, access_e::SAMPLED);
-            graph::use(g, pass, d.cube, access_e::STORAGE_READ_WRITE);
+            sp.filter = graph::add_pass(g, "ReflProbeFilter", &record_filter, d, graph::PASS_SIDE_EFFECT);
+            graph::use(g, sp.filter, stage, access_e::STORAGE_READ_WRITE);
+            graph::use(g, sp.filter, d.sh, access_e::STORAGE_READ_WRITE);
+            sp.prefilter = graph::add_pass(g, "ReflProbePrefilter", &record_prefilter, d, graph::PASS_SIDE_EFFECT);
+            graph::use(g, sp.prefilter, stage, access_e::SAMPLED);
+            graph::use(g, sp.prefilter, d.cube, access_e::STORAGE_READ_WRITE);
         }
 
         // the ready probes, the smallest box first, binned
@@ -679,6 +699,32 @@ namespace tau::renderer::reflection_probes
         graph::use(g, pass, counters, access_e::STORAGE_READ_WRITE);
         world_grid::end_stats(g, world_grid::grid_e::REFL_PROBES, counters);
         t.refl_probes = {.grid = g_frame.grid, .count = static_cast<u32_t>(g_frame.ready.size())};
+    }
+
+    void commit(const graph::graph_t& g)
+    {
+        for (const step_passes_t& sp : g_steps)
+        {
+            if (sp.slot >= g_state.slots.size()) { continue; }
+            slot_t& sl = g_state.slots[sp.slot];
+            capture_t& capture = g_state.capture;
+            if (!sp.finish)
+            {
+                // its faces again
+                if (graph::failed(g, sp.capture) && capture.slot == sp.slot)
+                {
+                    capture.next_face = std::min(capture.next_face, sp.first_face);
+                }
+                continue;
+            }
+            // a cube or SH maybe half written: captured anew, replacing
+            if (graph::failed(g, sp.capture) || graph::failed(g, sp.filter) || graph::failed(g, sp.prefilter))
+            {
+                sl.ready = false;
+                sl.state = state_e::NEW;
+            }
+        }
+        g_steps.clear();
     }
 
     void fill_globals(const graph::graph_t& g, const frame::targets_t& t, gpu::GlobalData& globals)

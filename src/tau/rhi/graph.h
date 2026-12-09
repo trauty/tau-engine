@@ -129,6 +129,8 @@ namespace tau::renderer::graph
             u32_t persistent_hash = 0;
             // persistent: the cache holds no matching image, its contents start empty this frame
             bool restarted = false;
+            // a failed pass wrote it this frame
+            bool failed = false;
             VkImage image = VK_NULL_HANDLE;
             VkImageView view = VK_NULL_HANDLE;
             u32_t sampled_id = NONE;
@@ -152,6 +154,7 @@ namespace tau::renderer::graph
             u32_t kind = 0;
             u32_t persistent_hash = 0;
             bool restarted = false;
+            bool failed = false;
             VkBuffer buffer = VK_NULL_HANDLE;
             VkDeviceAddress address = 0;
             VkBufferUsageFlags usage = 0;
@@ -273,9 +276,15 @@ namespace tau::renderer::graph
     // false: a declaration error, logged; nothing runs
     TAU_ENGINE_API bool compile(graph_t& g);
     TAU_ENGINE_API void execute(graph_t& g, VkCommandBuffer cmd);
-    // after execute: the pass's work did not happen (the graph did not compile, or its callback reported a failure); a
-    // culled pass did not fail, nothing needed it
+    // after execute: the pass's work did not happen (the graph did not compile, its callback reported a failure, or it
+    // was skipped: it reads a transient a failed pass wrote); a culled pass did not fail, nothing needed it
     TAU_ENGINE_API bool failed(const graph_t& g, pass_h pass);
+    // after execute: a pass that writes it failed, its contents are not this frame's
+    TAU_ENGINE_API bool failed(const graph_t& g, image_h h);
+    TAU_ENGINE_API bool failed(const graph_t& g, buffer_h h);
+    // a module's passes: pass_count before its first and after its last, failed when one of them did
+    TAU_ENGINE_API u32_t pass_count(const graph_t& g);
+    TAU_ENGINE_API bool failed(const graph_t& g, u32_t first_pass, u32_t end_pass);
 
     TAU_ENGINE_API VkImage image(const graph_t& g, image_h h);
     TAU_ENGINE_API VkImageView view(const graph_t& g, image_h h);

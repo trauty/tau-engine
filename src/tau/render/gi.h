@@ -32,6 +32,8 @@ namespace tau::renderer::gi
     // the CPU last knew it (exposure::values_t.latest); cut: the main view cut this frame (history_t.cut)
     void build(graph::graph_t& g, frame::targets_t& t, const render_scene_t* scene, const vec3& center, f32 exposure,
                bool cut);
+    // after execute (also when the view graph did not run): world passes that did not run start the GI over
+    void commit(const graph::graph_t& g);
     // after compile: GlobalData.gi of every view
     void fill_globals(const graph::graph_t& g, const frame::targets_t& t, gpu::GlobalData& globals);
     // a pass reading the irradiance (tau_irradiance.slang), the SH of its sky fallback included (also without GI this

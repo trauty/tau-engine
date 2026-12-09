@@ -17,6 +17,8 @@ namespace tau::renderer::sky
 
     // after the scene's build, before any lit pass: the HDRI's derived data into t.sky (invalid: the constant sky)
     void build(graph::graph_t& g, frame::targets_t& t, const render_scene_t* rs);
+    // after execute (also when the view graph did not run): a derive that did not run is derived again
+    void commit(const graph::graph_t& g);
     // a pass that reads the sky through tau_sky.slang
     void use(graph::graph_t& g, graph::pass_h pass, const frame::targets_t::sky_t& sky);
     // a shaded view with nothing drawn: the sky into scene_color
