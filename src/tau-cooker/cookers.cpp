@@ -1,5 +1,6 @@
 #include "cookers.h"
 
+#include "slang-tag-version.h"
 #include "tau-cooker/cache_manager.h"
 #include "tau-cooker/material_cooker.h"
 #include "tau-cooker/model_cooker.h"
@@ -7,14 +8,20 @@
 #include "tau-cooker/shader_cooker.h"
 #include "tau-cooker/texture_cooker.h"
 #include "tau/asset_sources.h"
+#include "tau/assets/animation_format.h"
 #include "tau/assets/data.h"
 #include "tau/assets/import_settings.h"
+#include "tau/assets/material_format.h"
+#include "tau/assets/mesh_format.h"
 #include "tau/assets/model_format.h"
+#include "tau/assets/scene_format.h"
+#include "tau/assets/shader_format.h"
 #include "tau/assets/texture.h"
 #include "tau/log.h"
 #include "tau/vfs.h"
 
 #include <fstream>
+#include <meshoptimizer.h>
 #include <optional>
 #include <utility>
 
@@ -176,8 +183,8 @@ namespace tau::cooker
 
         std::string shader_identity()
         {
-            return "shader" + std::to_string(TAU_SHADER_VERSION) + "." + std::to_string(g_layout_stamp) +
-                   (COOK_SHADER_DEBUG ? ".debug" : "") + ".slang-" + SLANG_TAG_VERSION;
+            return "shader" + std::to_string(TAU_SHADER_VERSION) + (COOK_SHADER_DEBUG ? ".debug" : "") + ".slang-" +
+                   SLANG_TAG_VERSION;
         }
 
         std::string texture_identity() { return "texture" + std::to_string(texture::COOK_VERSION); }

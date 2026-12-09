@@ -55,71 +55,58 @@ namespace tau::editor::asset_watch
             clock_t::time_point last_moved;
         };
 
-        struct polling_backend_t final : backend_t
-        {
-            fs::path root;
-            std::unordered_map<std::string, stamp_t> seen;
-            bool primed = false;
-
-            bool start(const fs::path& watch_root) override
-            {
-                root = watch_root;
-                seen.clear();
-                primed = false;
-
-                std::error_code ec;
-                return fs::is_directory(root, ec);
-            }
-
-            void collect(std::vector<fs::path>& out) override
-            {
-                std::error_code ec;
-                std::unordered_set<std::string> present;
-
-                for (fs::recursive_directory_iterator it(root, ec), end; it != end; it.increment(ec))
-                {
-                    if (ec || !it->is_regular_file(ec)) { continue; }
-
-                    const std::string key = it->path().generic_string();
-                    present.insert(key);
-
-                    const stamp_t stamp = {it->last_write_time(ec).time_since_epoch().count(),
-                                           static_cast<u64_t>(it->file_size(ec))};
-                    if (ec) { continue; }
-
-                    stamp_t& known = seen[key];
-                    if (known == stamp) { continue; }
-
-                    known = stamp;
-
-                    // the first walk defines unchanged, it is not a set of edits
-                    if (primed) { out.push_back(it->path()); }
-                }
-
-                for (auto it = seen.begin(); it != seen.end();)
-                {
-                    if (present.count(it->first) == 0)
-                    {
-                        out.emplace_back(it->first);
-                        it = seen.erase(it);
-                    }
-                    else
-                    {
-                        it++;
-                    }
-                }
-
-                primed = true;
-            }
-        };
-
         struct root_t
         {
             fs::path dir;
             std::string vfs_prefix;
             bool is_engine = false;
-            std::unique_ptr<backend_t> backend;
+            std::unordered_map<std::string, stamp_t> seen;
+            bool primed = false;
         };
+
+        // nominates paths whose mtime / size moved (the stat in tick decides) and lists the gone ones
+        // gone by the walk's exact names: a stat would find a case-only rename's old spelling on a case-insensitive
+        // disk
+        void collect_changes(root_t& root, std::vector<fs::path>& out, std::vector<fs::path>& gone)
+        {
+            std::error_code ec;
+            std::unordered_set<std::string> present;
+
+            for (fs::recursive_directory_iterator it(root.dir, ec), end; it != end; it.increment(ec))
+            {
+                if (ec || !it->is_regular_file(ec)) { continue; }
+
+                const std::string key = it->path().generic_string();
+                present.insert(key);
+
+                const stamp_t stamp = {it->last_write_time(ec).time_since_epoch().count(),
+                                       static_cast<u64_t>(it->file_size(ec))};
+                if (ec) { continue; }
+
+                stamp_t& known = root.seen[key];
+                if (known == stamp) { continue; }
+
+                known = stamp;
+
+                // the first walk defines unchanged, it is not a set of edits
+                if (root.primed) { out.push_back(it->path()); }
+            }
+
+            for (auto it = root.seen.begin(); it != root.seen.end();)
+            {
+                if (present.count(it->first) == 0)
+                {
+                    gone.emplace_back(it->first);
+                    it = root.seen.erase(it);
+                }
+                else
+                {
+                    it++;
+                }
+            }
+
+            root.primed = true;
+        }
 
         // reloads include a partly failed batch, whatever cooked is newer than what is loaded
         struct cook_outcome_t
@@ -161,6 +148,7 @@ namespace tau::editor::asset_watch
         state_t g_state;
 
         std::vector<fs::path> g_candidates;
+        std::vector<fs::path> g_gone;
 
         bool is_inside(const fs::path& path, const fs::path& dir)
         {
@@ -389,23 +377,21 @@ namespace tau::editor::asset_watch
         }
     } // namespace
 
-    std::unique_ptr<backend_t> make_polling_backend() { return std::make_unique<polling_backend_t>(); }
-
-    void start(const fs::path& game_root, const fs::path& engine_root, backend_factory_t make_backend)
+    void start(const fs::path& game_root, const fs::path& engine_root)
     {
         stop();
 
         auto add_root = [&](const fs::path& dir, const std::string& prefix, bool is_engine)
         {
-            root_t root{dir, prefix, is_engine, make_backend()};
-            if (!root.backend->start(dir))
+            std::error_code ec;
+            if (!fs::is_directory(dir, ec))
             {
                 TAU_LOG_WARN("ASSET_WATCH", "Not watching '{}': it is not a directory", dir.generic_string());
                 return;
             }
 
             TAU_LOG_INFO("ASSET_WATCH", "Watching {}", dir.generic_string());
-            g_state.roots.push_back(std::move(root));
+            g_state.roots.push_back(root_t{dir, prefix, is_engine});
         };
 
         add_root(game_root, tau::vfs::asset_prefix(tau::vfs::GAME_NS), false);
@@ -621,19 +607,21 @@ namespace tau::editor::asset_watch
         g_state.last_poll = now;
 
         g_candidates.clear();
-        for (root_t& root : g_state.roots) { root.backend->collect(g_candidates); }
+        g_gone.clear();
+        for (root_t& root : g_state.roots) { collect_changes(root, g_candidates, g_gone); }
 
-        // the backend only nominates, the stat decides, which keeps coalesced or duplicate events harmless
+        for (const fs::path& path : g_gone)
+        {
+            if (is_watched(path) && path.extension() == ".slang") { g_state.full_cook = true; }
+        }
+
+        // the walk only nominates, the stat decides, which keeps coalesced or duplicate events harmless
         for (const fs::path& candidate : g_candidates)
         {
             if (!is_watched(candidate)) { continue; }
 
             std::error_code ec;
-            if (!fs::exists(candidate, ec))
-            {
-                if (candidate.extension() == ".slang") { g_state.full_cook = true; }
-                continue;
-            }
+            if (!fs::exists(candidate, ec)) { continue; }
 
             const std::optional<stamp_t> stamp = stamp_of(candidate);
             if (!stamp) { continue; }

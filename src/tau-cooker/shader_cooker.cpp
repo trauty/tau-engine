@@ -9,7 +9,6 @@
 #include "tau/rhi/gpu_structs.h"
 #include "tau/rhi/shader_shared.h"
 
-#define XXH_INLINE_ALL
 #include <algorithm>
 #include <cctype>
 #include <cstddef>
@@ -26,7 +25,6 @@
 #include <system_error>
 #include <unordered_map>
 #include <vector>
-#include <xxhash.h>
 
 namespace tau::cooker::shader
 {
@@ -301,16 +299,6 @@ namespace tau::cooker::shader
         bool gpu_sizes_checked = false;
         bool gpu_sizes_ok = true;
     } // namespace
-
-    u64_t core_layout_stamp()
-    {
-        std::string described;
-        for (const gpu_size_t& entry : GPU_SIZES)
-        {
-            described += std::string(entry.name) + ":" + std::to_string(entry.size) + ";";
-        }
-        return XXH3_64bits(described.data(), described.size());
-    }
 
     // returns false on any mismatch. runs once per process, the verdict sticks for every later shader
     bool verify_core_layouts(slang::ProgramLayout* layout)

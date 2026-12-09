@@ -3,32 +3,14 @@
 #include "tau/defines.h"
 
 #include <filesystem>
-#include <memory>
 #include <span>
 #include <string>
 #include <vector>
 
 namespace tau::editor::asset_watch
 {
-    // answers only which paths may have changed
-    struct backend_t
-    {
-        virtual ~backend_t() = default;
-
-        virtual bool start(const std::filesystem::path& root) = 0;
-
-        // candidates only
-        virtual void collect(std::vector<std::filesystem::path>& out) = 0;
-    };
-
-    // mtime / size moved, or gone
-    std::unique_ptr<backend_t> make_polling_backend();
-
-    using backend_factory_t = std::unique_ptr<backend_t> (*)();
-
     // engine_root: engine asset sources; its edits also recook project assets built from them
-    void start(const std::filesystem::path& game_root, const std::filesystem::path& engine_root = {},
-               backend_factory_t make_backend = &make_polling_backend);
+    void start(const std::filesystem::path& game_root, const std::filesystem::path& engine_root = {});
     // cancels the running cook; pending saves wait for the next open's full cook
     void stop();
 

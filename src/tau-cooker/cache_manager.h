@@ -1,17 +1,10 @@
 #pragma once
 
-#include "slang-tag-version.h"
-#include "tau/assets/animation_format.h"
-#include "tau/assets/material_format.h"
-#include "tau/assets/mesh_format.h"
-#include "tau/assets/scene_format.h"
-#include "tau/assets/shader_format.h"
 #include "tau/defines.h"
 
 #include "json/json.hpp"
 #include <filesystem>
 #include <fstream>
-#include <meshoptimizer.h>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -30,11 +23,6 @@ namespace tau::cooker
 #else
     inline constexpr bool COOK_SHADER_DEBUG = false;
 #endif
-
-    // gpu_structs.h sizes in the shader key: a size change recooks shaders
-    inline u64_t g_layout_stamp = 0;
-
-    inline void set_layout_stamp(u64_t stamp) { g_layout_stamp = stamp; }
 
     inline u64_t hash_file(const std::filesystem::path& path)
     {

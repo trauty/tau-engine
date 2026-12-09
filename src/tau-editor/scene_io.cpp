@@ -197,7 +197,7 @@ namespace tau::editor::scene_io
     {
         entity::create(world, "Environment").add<environment_t>();
 
-        const entity_ref_t dir_light = entity::create(world, "Sun");
+        const entity_ref_t dir_light = entity::create(world, "Directional Light");
         light_t& light = dir_light.add<light_t>();
         light.type = light_type_e::DIRECTIONAL;
         light.color = {1.0f, 0.95f, 0.88f};

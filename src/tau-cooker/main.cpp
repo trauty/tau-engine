@@ -291,15 +291,49 @@ namespace
     }
 
     // a guid already held by another asset that still exists: this source is a copy made outside the editor
-    bool held_elsewhere(const cook_run_t& run, const std::string& key, tau::asset_guid_t guid)
+    enum class holder_e : u8_t
+    {
+        NONE,
+        OTHER,
+        // one file under two names: a case-only rename's old spelling on a case-insensitive disk, or a link
+        SAME_FILE,
+    };
+
+    // each component as its folder lists it: a case-insensitive disk opens any spelling
+    bool spelled_as_on_disk(const fs::path& path, const std::string& rel_path)
+    {
+        const fs::path rel(rel_path);
+        fs::path dir = path;
+        for (auto it = rel.begin(); it != rel.end(); it++) { dir = dir.parent_path(); }
+
+        for (const fs::path& part : rel)
+        {
+            bool listed = false;
+            std::error_code ec;
+            for (fs::directory_iterator it(dir, ec), end; !ec && it != end && !listed; it.increment(ec))
+            {
+                listed = it->path().filename().native() == part.native();
+            }
+            if (!listed) { return false; }
+            dir /= part;
+        }
+        return true;
+    }
+
+    // who else the map gives this guid to
+    holder_e holder_of(const cook_run_t& run, const std::string& key, tau::asset_guid_t guid, const fs::path& source)
     {
         const std::string owner = tau::assets::location_of(guid);
-        if (owner.empty() || owner == key) { return false; }
-        if (!owner.starts_with(run.vfs_prefix())) { return true; }
+        if (owner.empty() || owner == key) { return holder_e::NONE; }
+        if (!owner.starts_with(run.vfs_prefix())) { return holder_e::OTHER; }
 
         // its parts sit under the model's path
         const std::optional<tau::assets::sub_asset_path_t> part = tau::assets::split_sub_asset(owner);
-        return !tau::cooker::resolve_source(run.env, std::string(part ? part->model : owner)).empty();
+        const fs::path owner_source = tau::cooker::resolve_source(run.env, std::string(part ? part->model : owner));
+        if (owner_source.empty()) { return holder_e::NONE; }
+
+        std::error_code ec;
+        return fs::equivalent(owner_source, source, ec) ? holder_e::SAME_FILE : holder_e::OTHER;
     }
 
     void assign_guids(cook_run_t& run)
@@ -378,7 +412,15 @@ namespace
                 }
 
                 // both would cook into one file
-                if (held_elsewhere(run, key, guid))
+                // one file under two names: the spelling the disk lists cooks and takes the map entry
+                const holder_e holder = holder_of(run, key, guid, source.path);
+                if (holder == holder_e::SAME_FILE && !spelled_as_on_disk(source.path, source.rel_path))
+                {
+                    TAU_LOG_INFO("ASSET_COOKER", "{} is {} under another name, not cooked", path,
+                                 tau::assets::location_of(guid));
+                    return true;
+                }
+                if (holder == holder_e::OTHER)
                 {
                     const std::string original = tau::assets::location_of(guid);
                     guid = tau::asset_sources::renew_guid(path);
@@ -849,9 +891,6 @@ int main(i32 argc, char** argv)
     if (locked != tau::os::lock_result_e::LOCKED) { return finish(1); }
 
     tau::log::to_file((fs::path(run.root_dir) / "logs" / "cooker.log").string());
-
-    // a shared struct moving in C++ changes no shader source, so fingerprint it for the cache
-    tau::cooker::set_layout_stamp(tau::cooker::shader::core_layout_stamp());
 
     if (run.full())
     {

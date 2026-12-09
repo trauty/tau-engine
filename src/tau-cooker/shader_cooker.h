@@ -14,9 +14,6 @@ namespace tau::cooker::shader
     // false if Slang cannot run the way the cooker relies on, then no shader cooks
     bool init();
 
-    // fingerprints the shared struct sizes (gpu_structs.h) for the cook cache
-    u64_t core_layout_stamp();
-
     struct kernel_t
     {
         shader_kernel_header_t header;

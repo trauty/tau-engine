@@ -53,6 +53,8 @@
 
 #include <SDL3/SDL_events.h>
 #include <SDL3/SDL_hints.h>
+#include <SDL3/SDL_video.h>
+#include <algorithm>
 #include <filesystem>
 #include <string>
 
@@ -166,6 +168,34 @@ static void submit_editor_view(tau::editor_context_t& ctx, VkExtent2D extent)
                                                         .extent = tau::renderer::frame::render_extent()});
 }
 
+// XWayland reports zero-size monitors while every monitor is off, and ImGui asserts on them
+static void new_imgui_frame()
+{
+    ImGui_ImplSDL3_NewFrame();
+
+    ImVector<ImGuiPlatformMonitor>& monitors = ImGui::GetPlatformIO().Monitors;
+    for (int i = monitors.Size - 1; i >= 0; i--)
+    {
+        if (monitors[i].MainSize.x <= 0.0f || monitors[i].MainSize.y <= 0.0f) { monitors.erase(monitors.Data + i); }
+    }
+
+    // none left: one the main window's size
+    if (monitors.empty())
+    {
+        int x = 0, y = 0, w = 0, h = 0;
+        SDL_GetWindowPosition(tau::window::get_window(), &x, &y);
+        SDL_GetWindowSize(tau::window::get_window(), &w, &h);
+
+        ImGuiPlatformMonitor monitor;
+        monitor.MainPos = monitor.WorkPos = ImVec2(static_cast<float>(x), static_cast<float>(y));
+        monitor.MainSize = monitor.WorkSize =
+            ImVec2(static_cast<float>(std::max(w, 1)), static_cast<float>(std::max(h, 1)));
+        monitors.push_back(monitor);
+    }
+
+    ImGui::NewFrame();
+}
+
 static void update_editor_ui(tau::editor_context_t& ctx)
 {
     // opening replaces the world: before anything holds it
@@ -175,8 +205,7 @@ static void update_editor_ui(tau::editor_context_t& ctx)
     {
         tau::editor::commands::run_pending(tau::engine::get_active_world(), ctx);
 
-        ImGui_ImplSDL3_NewFrame();
-        ImGui::NewFrame();
+        new_imgui_frame();
         tau::editor::project_open::draw_gate(ctx);
         ImGui::Render();
         tau::editor::imgui::submit(ImGui::GetDrawData());
@@ -201,8 +230,7 @@ static void update_editor_ui(tau::editor_context_t& ctx)
 
     if (!tau::editor::project_open::busy()) { tau::editor::asset_watch::tick(); }
 
-    ImGui_ImplSDL3_NewFrame();
-    ImGui::NewFrame();
+    new_imgui_frame();
 
     static const ImGuiID dockspace_id = default_dock_layout();
     ImGui::DockSpaceOverViewport(dockspace_id, ImGui::GetMainViewport(), ImGuiDockNodeFlags_None);
