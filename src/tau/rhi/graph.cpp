@@ -2,7 +2,6 @@
 
 #include "tau/hash.h"
 #include "tau/log.h"
-#include "tau/profiling.h"
 #include "tau/rhi/bindless.h"
 #include "tau/rhi/context.h"
 #include "tau/rhi/deletion.h"
@@ -1253,7 +1252,6 @@ namespace tau::renderer::graph
 
     bool compile(graph_t& g)
     {
-        ZoneScopedN("graph compile");
         g.compiled = false;
         if (g.failed) { return false; }
 

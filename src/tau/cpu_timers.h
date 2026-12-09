@@ -6,6 +6,8 @@
 
 // main thread time per stage of the main loop, steady clock: always measured, summed only while accumulating
 // time counts to one stage at a time, the innermost: a nested scope pauses its caller's stage
+// profiling builds also open a Tracy zone per stage, nested like the scopes: a zone's time without the stage zones
+// inside it is its stage's row
 namespace tau::cpu_timers
 {
     enum class stage_e : u8_t
@@ -49,8 +51,8 @@ namespace tau::cpu_timers
 
     // the main loop's top: closes the last frame, no stage runs
     void begin_frame();
-    // switches the running stage, returns the one before (a scope's end restores it)
-    stage_e set(stage_e stage);
+    // switches the running stage at the current scope level
+    void set(stage_e stage);
 
     struct result_t
     {

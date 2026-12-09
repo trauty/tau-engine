@@ -907,8 +907,6 @@ namespace tau::assets
 
     void update()
     {
-        ZoneScoped;
-
         // before the swaps: listed as ready this frame
         promote_completed();
 

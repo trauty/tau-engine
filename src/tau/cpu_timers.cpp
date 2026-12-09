@@ -5,6 +5,10 @@
 #include <chrono>
 #include <iterator>
 
+#ifdef TAU_ENABLE_PROFILING
+    #include <tracy/TracyC.h>
+#endif
+
 namespace tau::cpu_timers
 {
     namespace
@@ -53,17 +57,77 @@ namespace tau::cpu_timers
             g_stage_start = now;
             return prev;
         }
+
+#ifdef TAU_ENABLE_PROFILING
+        // one zone per nesting level: set() replaces the innermost, a scope opens one inside it; a closed level holds
+        // an inactive context (its end is a no-op)
+        constexpr std::size_t MAX_DEPTH = 8;
+        constexpr auto ZONES = []
+        {
+            std::array<___tracy_source_location_data, STAGES> zones = {};
+            for (std::size_t i = 0; i < STAGES; i++) { zones[i] = {NAMES[i], "cpu_timers", __FILE__, __LINE__, 0}; }
+            return zones;
+        }();
+        std::array<TracyCZoneCtx, MAX_DEPTH> g_zones = {};
+        std::size_t g_depth = 0;
+
+        void zone_begin(stage_e stage)
+        {
+            if (stage == stage_e::NONE || g_depth >= MAX_DEPTH) { return; }
+            g_zones[g_depth] = ___tracy_emit_zone_begin(&ZONES[static_cast<std::size_t>(stage)], 1);
+        }
+
+        void zone_end()
+        {
+            if (g_depth >= MAX_DEPTH) { return; }
+            ___tracy_emit_zone_end(g_zones[g_depth]);
+            g_zones[g_depth] = {};
+        }
+
+        void zone_switch(stage_e stage)
+        {
+            zone_end();
+            zone_begin(stage);
+        }
+
+        void zone_push(stage_e stage)
+        {
+            g_depth++;
+            zone_begin(stage);
+        }
+
+        void zone_pop()
+        {
+            zone_end();
+            g_depth--;
+        }
+#else
+        void zone_switch(stage_e) {}
+        void zone_push(stage_e) {}
+        void zone_pop() {}
+#endif
     } // namespace
 
-    scope_t::scope_t(stage_e stage) : prev(set(stage)) {}
-    scope_t::~scope_t() { set(prev); }
+    scope_t::scope_t(stage_e stage) : prev(switch_to(stage, now_ns())) { zone_push(stage); }
 
-    stage_e set(stage_e stage) { return switch_to(stage, now_ns()); }
+    scope_t::~scope_t()
+    {
+        zone_pop();
+        switch_to(prev, now_ns());
+    }
+
+    void set(stage_e stage)
+    {
+        switch_to(stage, now_ns());
+        zone_switch(stage);
+    }
 
     void begin_frame()
     {
         const u64_t now = now_ns();
         switch_to(stage_e::NONE, now);
+        // the loop top runs outside every scope
+        zone_switch(stage_e::NONE);
         if (g_frame_start != 0 && g_accumulating)
         {
             const u64_t frame = now - g_frame_start;

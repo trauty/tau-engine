@@ -73,7 +73,6 @@ namespace tau
 
     void world_t::update()
     {
-        ZoneScoped;
         const cpu_timers::scope_t stage(cpu_timers::stage_e::SYSTEMS);
         if (is_simulating)
         {

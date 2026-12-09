@@ -54,6 +54,9 @@ xmake f -m releasedbg --profiling=y
 xmake
 ```
 
+The main loop's stages show as zones named like the runner's `--timings` CPU rows. Use a
+Tracy 0.13.1 viewer or `tracy-capture -o run.tracy` (the client's protocol version).
+
 ### Game project
 
 A project builds with the engine that configured it. Opening it in the editor
