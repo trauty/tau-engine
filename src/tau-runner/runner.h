@@ -49,7 +49,7 @@ namespace tau::runner
         // --shader-stats[=FILTER]: the compiler's statistics of every pipeline whose name holds FILTER, at the end
         bool shader_stats = false;
         std::string shader_stats_filter;
-        // GPU allocations by group once the load settled
+        // GPU allocations by group at the end of the run
         bool memory_table = false;
         // wall seconds after loading
         f64 quit_after = 0.0;

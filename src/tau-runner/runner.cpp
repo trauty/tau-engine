@@ -94,6 +94,33 @@ namespace tau::runner
         VkExtent2D captured_extent = {};
         bool ok = true;
 
+        // clip times when first seen, restored when the counted frames start: poses independent of the load's length
+        struct clip_start_t
+        {
+            ecs::entity_t entity;
+            f32 time;
+        };
+        std::vector<clip_start_t> clip_starts;
+
+        void note_clip_starts(world_t& world)
+        {
+            for (auto [e, player] : world.registry.view<clip_player_t>().each())
+            {
+                const bool seen = std::any_of(clip_starts.begin(), clip_starts.end(),
+                                              [e](const clip_start_t& c) { return c.entity == e; });
+                if (!seen) { clip_starts.push_back({e, player.time}); }
+            }
+        }
+
+        void restore_clip_starts(world_t& world)
+        {
+            for (const clip_start_t& c : clip_starts)
+            {
+                if (clip_player_t* player = world.registry.try_get<clip_player_t>(c.entity)) { player->time = c.time; }
+            }
+            clip_starts.clear();
+        }
+
         template <typename T>
         bool parse_number(std::string_view text, T& out)
         {
@@ -273,6 +300,8 @@ namespace tau::runner
         void finish()
         {
             if (opts.timings) { print_timings(); }
+            // the steady state: load-time buffers freed, lazily made ones (probe cubes) there
+            if (opts.memory_table) { print_memory_table(); }
             if (opts.shader_stats) { print_shader_stats(); }
             if (!stress::finish(engine::get_active_world())) { ok = false; }
             if (renderer::ctx.caps.validation)
@@ -445,6 +474,7 @@ namespace tau::runner
 
             if (phase == phase_e::LOADING)
             {
+                note_clip_starts(engine::get_active_world());
                 // the BLASes too: rays see a part only once it has one
                 idle_frames = assets::in_flight() == 0 && renderer::geometry::blas_queued() == 0 ? idle_frames + 1 : 0;
                 if (idle_frames < SETTLE_FRAMES) { return; }
@@ -452,7 +482,7 @@ namespace tau::runner
                 phase = phase_e::RUNNING;
                 // the counted frames do not depend on how long the load took
                 renderer::measure::start();
-                if (opts.memory_table) { print_memory_table(); }
+                restore_clip_starts(engine::get_active_world());
                 stress::start(engine::get_active_world(), opts.stress);
                 if (!opts.walk_to.empty() && !start_walk(engine::get_active_world()))
                 {
