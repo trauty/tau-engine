@@ -150,6 +150,15 @@ namespace tau
         return len > 0.0f ? v * (1.0f / len) : vec3{};
     }
 
+    struct ray_t
+    {
+        vec3 origin;
+        // unit length
+        vec3 direction = {0.0f, 0.0f, -1.0f};
+
+        constexpr vec3 at(f32 distance) const { return origin + direction * distance; }
+    };
+
     // --- vec4 ---
 
     constexpr vec4 operator+(vec4 a, vec4 b) { return {a.x + b.x, a.y + b.y, a.z + b.z, a.w + b.w}; }

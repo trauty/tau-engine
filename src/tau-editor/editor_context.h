@@ -43,7 +43,9 @@ namespace tau
 
         vec2 viewport_screen_pos;
         vec2 viewport_screen_size;
+        // the editor camera's
         mat4 view;
+        mat4 projection;
         mat4 view_proj;
 
         handle_mode_e handle_mode = handle_mode_e::MOVE;

@@ -43,7 +43,7 @@ namespace tau::editor::panels
 
         vec3 drop_point(const editor_context_t& ctx, vec2 pixel)
         {
-            const viewport_input::ray_t ray = viewport_input::ray_through(ctx, pixel);
+            const ray_t ray = viewport_input::ray_through(ctx, pixel);
             vec3 at = ray.origin + ray.direction * 5.0f;
 
             vec3 hit;
@@ -211,8 +211,10 @@ namespace tau::editor::panels
             ctx.viewport_screen_pos = {viewport_pos.x, viewport_pos.y};
             ctx.viewport_screen_size = {viewport_size.x, viewport_size.y};
 
-            tau::input::set_viewport_offset(viewport_pos.x, viewport_pos.y);
-            tau::input::set_viewport_size(viewport_size.x, viewport_size.y);
+            // mouse events count from the hosting window's corner, ImGui from the desktop's
+            const ImVec2 host = ImGui::GetWindowViewport()->Pos;
+            tau::input::detail::set_view_rect({viewport_pos.x - host.x, viewport_pos.y - host.y},
+                                              ctx.viewport_screen_size);
 
             u32_t tex_id = tau::renderer::frame::get_target_texture_id("EditorViewport"_h);
             if (tex_id != tau::renderer::BINDLESS_NULL_HANDLE)

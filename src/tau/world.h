@@ -60,7 +60,8 @@ namespace tau
         // the running stage's: in FIXED the step's, else the frame's
         const tick_t& tick() const { return in_fixed_step ? step_tick : frame_tick; }
 
-        // game time per wall clock time from the next frame; 0 pauses: no fixed steps, systems run with dt 0
+        // game time per wall clock time from the next frame; 0 pauses: no fixed steps, systems run with dt 0; every
+        // Play starts at 1
         void set_time_scale(f32 scale);
         f32 time_scale() const { return clock_scale; }
 

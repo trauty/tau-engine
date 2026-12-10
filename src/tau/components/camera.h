@@ -11,16 +11,14 @@ namespace tau
 {
     struct material_t;
 
-    struct TAU_ENGINE_API active_camera_tag
-    {
-    };
-
     // looks down its -Z, +Y up; the projection is reverse-Z with no far plane
     struct TAU_ENGINE_API camera_t
     {
         // vertical, degrees
         f32 fov_deg = 45.0f;
         f32 near_plane = 0.1f;
+        // the main view shows the camera with the highest priority (camera_system::active)
+        i32 priority = 0;
 
         view_profile_t profile;
         // single pass post effect materials, in order

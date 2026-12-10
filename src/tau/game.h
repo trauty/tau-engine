@@ -5,7 +5,8 @@
 
 #include <span>
 
-// a game: TAU_REFLECT types, TAU_SYSTEM systems, the hooks below
+// a game: TAU_REFLECT types, TAU_SYSTEM systems, TAU_ACTION input actions, the Play / Stop hooks below; what a library
+// registers is declared (TAU_RENDER_FEATURE, TAU_ASSET_ROOTS too), applied by the engine and removed at its unload
 namespace tau::game
 {
     // where a system runs in a frame; the engine's steps sit between the stages in a fixed order
@@ -45,9 +46,7 @@ namespace tau::game
 
     enum class hook_e : u8_t
     {
-        // after every load of game code (first + hot reload), scene loaded:
-        // register code pointers: input actions, render features, listeners
-        LOAD,
+        // the world starts simulating: game state, per-world setup (physics layers)
         PLAY,
         STOP,
     };
@@ -72,20 +71,17 @@ namespace tau::game
     TAU_ENGINE_API std::span<const system_t> systems(stage_e stage);
 } // namespace tau::game
 
-#define TAU_GAME_HOOK_CAT2(a, b) a##b
-#define TAU_GAME_HOOK_CAT(a, b) TAU_GAME_HOOK_CAT2(a, b)
 #define TAU_GAME_HOOK(when, id)                                                                                        \
-    static void TAU_GAME_HOOK_CAT(tau_game_hook_, id)(tau::world_t & world);                                           \
-    static const tau::game::hook_registrar_t TAU_GAME_HOOK_CAT(tau_game_hook_reg_, id)(                                \
-        tau::game::hook_e::when, &TAU_GAME_HOOK_CAT(tau_game_hook_, id));                                              \
-    static void TAU_GAME_HOOK_CAT(tau_game_hook_, id)([[maybe_unused]] tau::world_t & world)
+    static void TAU_CAT(tau_game_hook_, id)(tau::world_t & world);                                                     \
+    static const tau::game::hook_registrar_t TAU_CAT(tau_game_hook_reg_, id)(tau::game::hook_e::when,                  \
+                                                                             &TAU_CAT(tau_game_hook_, id));            \
+    static void TAU_CAT(tau_game_hook_, id)([[maybe_unused]] tau::world_t & world)
 
-#define TAU_ON_LOAD() TAU_GAME_HOOK(LOAD, __COUNTER__)
 #define TAU_ON_PLAY() TAU_GAME_HOOK(PLAY, __COUNTER__)
 #define TAU_ON_STOP() TAU_GAME_HOOK(STOP, __COUNTER__)
 
 // after `void fn(tau::world_t&, const tau::tick_t&)`: TAU_SYSTEM(follow, UPDATE), TAU_SYSTEM(rig, LATE, .after =
 // {&follow}) runs while the world simulates
 #define TAU_SYSTEM(fn, stage_name, ...)                                                                                \
-    static const tau::game::system_registrar_t TAU_GAME_HOOK_CAT(tau_system_reg_, __COUNTER__)(                        \
+    static const tau::game::system_registrar_t TAU_CAT(tau_system_reg_, __COUNTER__)(                                  \
         &fn, #fn, tau::game::system_desc_t{.stage = tau::game::stage_e::stage_name __VA_OPT__(, ) __VA_ARGS__})

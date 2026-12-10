@@ -20,6 +20,7 @@
 #include "tau/rhi/pipelines.h"
 #include "tau/rhi/readback.h"
 #include "tau/rhi/renderdoc.h"
+#include "tau/systems/camera.h"
 #include "tau/time.h"
 #include "tau/world.h"
 
@@ -326,13 +327,13 @@ namespace tau::runner
         {
             ecs::registry_t& reg = world.registry;
             const ecs::entity_t to = find_camera(world, opts.walk_to);
-            auto active = reg.view<active_camera_tag, transform_t>();
-            if (to == ecs::NULL_ENTITY || active.begin() == active.end())
+            const entity_ref_t active = camera_system::active(world);
+            if (to == ecs::NULL_ENTITY || !active)
             {
                 TAU_LOG_ERROR("RUNNER", "--walk: no camera tagged '{}', or no active camera", opts.walk_to);
                 return false;
             }
-            walk.camera = *active.begin();
+            walk.camera = active.id;
             const transform_t& a = reg.get<transform_t>(walk.camera);
             const transform_t& b = reg.get<transform_t>(to);
             walk.from_position = a.local_position;
@@ -360,9 +361,9 @@ namespace tau::runner
             {
                 return;
             }
-            auto active = world.registry.view<active_camera_tag, transform_t>();
-            if (active.begin() == active.end()) { return; }
-            transform_t& t = world.registry.get<transform_t>(*active.begin());
+            const entity_ref_t active = camera_system::active(world);
+            if (!active) { return; }
+            transform_t& t = active.get<transform_t>();
             const f32 dt =
                 std::min(opts.camera_fps > 0.0f ? 1.0f / opts.camera_fps : static_cast<f32>(time::get_dt()), 0.1f);
             t.local_position = t.local_position + forward(t.local_rotation) * (opts.auto_move * dt);
@@ -775,8 +776,13 @@ namespace tau::runner
             return false;
         }
 
-        world.registry.clear<active_camera_tag>();
-        world.registry.emplace<active_camera_tag>(found);
+        // above every other camera
+        i32 top = 0;
+        for (auto [entity, camera] : world.registry.view<camera_t>().each())
+        {
+            if (entity != found) { top = std::max(top, camera.priority); }
+        }
+        world.registry.get<camera_t>(found).priority = top + 1;
         return true;
     }
 

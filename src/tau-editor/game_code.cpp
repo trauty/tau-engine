@@ -6,7 +6,6 @@
 #include "tau-editor/project_manager.h"
 #include "tau-editor/scene_io.h"
 #include "tau/engine.h"
-#include "tau/game.h"
 #include "tau/game_library.h"
 #include "tau/log.h"
 #include "tau/os.h"
@@ -150,7 +149,7 @@ namespace tau::editor::game_code
             g_lib.copy.clear();
         }
 
-        // the active world must be new: the library's types, then the scene, then its on load code
+        // the active world must be new: the library's types, then the scene
         void run(editor_context_t& ctx, const library_t& lib, const nlohmann::json* scene)
         {
             g_lib = lib;
@@ -161,7 +160,6 @@ namespace tau::editor::game_code
 
             if (scene) { serialization::deserialize_scene(world, *scene); }
 
-            game::run_hooks(game::hook_e::LOAD, world);
             scene_io::report_unknown_keys(world, ctx);
         }
 

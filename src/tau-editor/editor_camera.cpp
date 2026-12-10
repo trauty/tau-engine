@@ -26,7 +26,7 @@ namespace tau::editor::editor_camera
         void set_flying(bool flying)
         {
             g_flying = flying;
-            input::set_mouse_relative_mode(flying);
+            input::set_relative_mouse(flying);
             ImGuiIO& io = ImGui::GetIO();
             if (flying) { io.ConfigFlags |= ImGuiConfigFlags_NoMouse; }
             else
@@ -59,15 +59,15 @@ namespace tau::editor::editor_camera
     {
         using input::mouse_button_e;
 
-        const bool held = input::get_mouse_button(mouse_button_e::Right);
-        if (!g_flying && held && ctx.is_viewport_hovered && input::get_mouse_button_down(mouse_button_e::Right))
+        const bool held = input::mouse_held(mouse_button_e::RIGHT);
+        if (!g_flying && held && ctx.is_viewport_hovered && input::mouse_pressed(mouse_button_e::RIGHT))
         {
             set_flying(true);
         }
         if (!held) { land(ctx); }
         if (!g_flying) { return; }
 
-        const f32 scroll = input::get_scroll_delta();
+        const f32 scroll = input::scroll_delta();
         if (scroll != 0.0f)
         {
             ctx.fly_speed = std::clamp(ctx.fly_speed * std::pow(SPEED_STEP, scroll), MIN_SPEED, MAX_SPEED);
@@ -79,14 +79,14 @@ namespace tau::editor::editor_camera
         const vec3 right = tau::right(cam.rotation);
 
         f32 step = ctx.fly_speed * time::get_dt();
-        if (input::get_key(input::key_e::LeftShift)) { step *= 2.0f; }
+        if (input::key_held(input::key_e::LEFT_SHIFT)) { step *= 2.0f; }
 
-        if (input::get_key(input::key_e::W)) { cam.position += forward * step; }
-        if (input::get_key(input::key_e::S)) { cam.position -= forward * step; }
-        if (input::get_key(input::key_e::D)) { cam.position += right * step; }
-        if (input::get_key(input::key_e::A)) { cam.position -= right * step; }
+        if (input::key_held(input::key_e::W)) { cam.position += forward * step; }
+        if (input::key_held(input::key_e::S)) { cam.position -= forward * step; }
+        if (input::key_held(input::key_e::D)) { cam.position += right * step; }
+        if (input::key_held(input::key_e::A)) { cam.position -= right * step; }
 
-        const vec2 mouse_delta = input::get_mouse_delta();
+        const vec2 mouse_delta = input::mouse_delta();
         if (mouse_delta.x != 0.0f || mouse_delta.y != 0.0f)
         {
             cam.yaw -= mouse_delta.x * MOUSE_SENSITIVITY;

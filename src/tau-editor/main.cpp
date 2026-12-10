@@ -75,9 +75,10 @@ static bool process_editor_event(const SDL_Event& event, tau::editor_context_t& 
 
     if (ctx.cur_mode == tau::editor_mode_e::EDIT) { return false; }
 
-    bool ignore_mouse =
-        io.WantCaptureMouse && (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN || event.type == SDL_EVENT_MOUSE_BUTTON_UP ||
-                                event.type == SDL_EVENT_MOUSE_MOTION || event.type == SDL_EVENT_MOUSE_WHEEL);
+    // the game view is an ImGui window too: over it the mouse is the game's (last frame's hover)
+    bool ignore_mouse = io.WantCaptureMouse && !ctx.is_viewport_hovered &&
+                        (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN || event.type == SDL_EVENT_MOUSE_BUTTON_UP ||
+                         event.type == SDL_EVENT_MOUSE_MOTION || event.type == SDL_EVENT_MOUSE_WHEEL);
 
     bool ignore_keyboard =
         io.WantCaptureKeyboard &&
@@ -160,6 +161,7 @@ static void submit_editor_view(tau::editor_context_t& ctx, VkExtent2D extent)
     const tau::camera_system::camera_matrices_t m =
         tau::camera_system::matrices(ecam.position, forward, up, ecam.fov_deg, aspect, ecam.near_plane);
     ctx.view = m.view;
+    ctx.projection = m.projection;
     ctx.view_proj = m.view_proj;
 
     tau::renderer::frame::submit_view(

@@ -13,12 +13,7 @@ namespace tau
 
 namespace tau::editor::viewport_input
 {
-    struct ray_t
-    {
-        vec3 origin;
-        vec3 direction;
-    };
-
+    // through a viewport pixel with the editor camera
     ray_t ray_through(const editor_context_t& ctx, vec2 pixel);
     bool mouse_pixel(const editor_context_t& ctx, vec2& out);
     bool to_pixel(const editor_context_t& ctx, vec3 world, vec2& out);

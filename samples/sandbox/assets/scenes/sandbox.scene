@@ -211,7 +211,6 @@
         },
         {
             "components": {
-                "active_camera_tag": {},
                 "camera_t": {
                     "aspect": {
                         "ty": 2,
@@ -278,6 +277,10 @@
                             "e": [],
                             "t": "material"
                         }
+                    },
+                    "priority": {
+                        "ty": 0,
+                        "v": 1
                     }
                 },
                 "tag_t": {

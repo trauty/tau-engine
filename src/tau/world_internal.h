@@ -16,6 +16,7 @@ namespace tau
         static renderer::render_scene_t* render_scene(const world_t& world) { return world.render_scene; }
         static content_e take_pending_content(world_t& world)
         { return std::exchange(world.pending_content, content_e::NONE); }
+        static bool in_fixed_step(const world_t& world) { return world.in_fixed_step; }
         static std::vector<ecs::entity_t>& doomed(world_t& world, bool keep_children)
         { return keep_children ? world.doomed_lifting : world.doomed; }
     };

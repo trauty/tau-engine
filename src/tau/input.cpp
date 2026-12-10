@@ -1,452 +1,675 @@
 #include "input.h"
 
-#include "SDL3/SDL_mouse.h"
-#include "tau/containers/flat_map.h"
-#include "tau/hash.h"
+#include "tau/log.h"
 #include "tau/modules.h"
 #include "tau/os.h"
+#include "tau/render/frame.h"
 #include "tau/window.h"
+#include "tau/world.h"
+#include "tau/world_internal.h"
 
+#include "json/json.hpp"
 #include <SDL3/SDL_events.h>
+#include <SDL3/SDL_keyboard.h>
+#include <SDL3/SDL_mouse.h>
 #include <SDL3/SDL_scancode.h>
 #include <algorithm>
 #include <array>
-#include <atomic>
-#include <cstring>
-#include <span>
-#include <utility>
-#include <vector>
+#include <charconv>
+#include <cmath>
 
 namespace tau::input
 {
-    struct input_frame_state_t
-    {
-        bool cur_key[(size_t)key_e::Count];
-        bool prev_key[(size_t)key_e::Count];
-
-        bool cur_mouse[(size_t)mouse_button_e::Count];
-        bool prev_mouse[(size_t)mouse_button_e::Count];
-
-        float raw_mouse_x = 0.0f;
-        float raw_mouse_y = 0.0f;
-
-        float mouse_x = 0.0f;
-        float mouse_y = 0.0f;
-        float delta_mouse_x = 0.0f;
-        float delta_mouse_y = 0.0f;
-        float scroll_delta = 0.0f;
-
-        float viewport_offset_x = 0.0f;
-        float viewport_offset_y = 0.0f;
-        float viewport_width = 0.0f;
-        float viewport_height = 0.0f;
-    };
-
-    struct action_listener_t
-    {
-        listener_id_t id;
-        input_state_t triggerState;
-        input_callback_t callback;
-        void* owner = nullptr; // module that registered it; its code is what the callback runs
-        bool removed = false;  // removed during a dispatch, erased after it
-    };
-
     namespace
     {
-        input_frame_state_t input_state;
-        std::vector<key_e> scancode_map;
-        std::vector<std::vector<action_id_t>> keybinds;
-        flat_map_t<std::vector<action_listener_t>> listeners;
+        constexpr u32_t KEY_COUNT = static_cast<u32_t>(key_e::COUNT);
+        constexpr u32_t MOUSE_COUNT = static_cast<u32_t>(mouse_button_e::COUNT);
+        constexpr u32_t BUTTON_COUNT = KEY_COUNT + MOUSE_COUNT;
 
-        // during a dispatch adds wait here, removals only flag; applied after the outermost one
-        u32_t dispatch_depth = 0;
-        std::vector<std::pair<action_id_t, action_listener_t>> deferred_adds;
-        bool deferred_removals = false;
-
-        void build_lookup_table()
+        // what happened in a span of events: presses and releases counted (saturating), motion summed
+        struct window_t
         {
-            scancode_map.resize(512, key_e::Unknown);
+            std::array<u8_t, BUTTON_COUNT> presses{};
+            std::array<u8_t, BUTTON_COUNT> releases{};
+            vec2 motion;
+            f32 scroll = 0.0f;
+            std::optional<binding_t> first;
+        };
 
-            scancode_map[SDL_SCANCODE_A] = key_e::A;
-            scancode_map[SDL_SCANCODE_B] = key_e::B;
-            scancode_map[SDL_SCANCODE_C] = key_e::C;
-            scancode_map[SDL_SCANCODE_D] = key_e::D;
-            scancode_map[SDL_SCANCODE_E] = key_e::E;
-            scancode_map[SDL_SCANCODE_F] = key_e::F;
-            scancode_map[SDL_SCANCODE_G] = key_e::G;
-            scancode_map[SDL_SCANCODE_H] = key_e::H;
-            scancode_map[SDL_SCANCODE_I] = key_e::I;
-            scancode_map[SDL_SCANCODE_J] = key_e::J;
-            scancode_map[SDL_SCANCODE_K] = key_e::K;
-            scancode_map[SDL_SCANCODE_L] = key_e::L;
-            scancode_map[SDL_SCANCODE_M] = key_e::M;
-            scancode_map[SDL_SCANCODE_N] = key_e::N;
-            scancode_map[SDL_SCANCODE_O] = key_e::O;
-            scancode_map[SDL_SCANCODE_P] = key_e::P;
-            scancode_map[SDL_SCANCODE_Q] = key_e::Q;
-            scancode_map[SDL_SCANCODE_R] = key_e::R;
-            scancode_map[SDL_SCANCODE_S] = key_e::S;
-            scancode_map[SDL_SCANCODE_T] = key_e::T;
-            scancode_map[SDL_SCANCODE_U] = key_e::U;
-            scancode_map[SDL_SCANCODE_V] = key_e::V;
-            scancode_map[SDL_SCANCODE_W] = key_e::W;
-            scancode_map[SDL_SCANCODE_X] = key_e::X;
-            scancode_map[SDL_SCANCODE_Y] = key_e::Y;
-            scancode_map[SDL_SCANCODE_Z] = key_e::Z;
+        struct state_t
+        {
+            std::array<bool, BUTTON_COUNT> held{};
+            // this frame's events
+            window_t frame;
+            // since the last fixed step
+            window_t step;
+            vec2 raw_mouse;
+            vec2 view_offset;
+            vec2 view_size;
+        };
 
-            scancode_map[SDL_SCANCODE_0] = key_e::Num0;
-            scancode_map[SDL_SCANCODE_1] = key_e::Num1;
-            scancode_map[SDL_SCANCODE_2] = key_e::Num2;
-            scancode_map[SDL_SCANCODE_3] = key_e::Num3;
-            scancode_map[SDL_SCANCODE_4] = key_e::Num4;
-            scancode_map[SDL_SCANCODE_5] = key_e::Num5;
-            scancode_map[SDL_SCANCODE_6] = key_e::Num6;
-            scancode_map[SDL_SCANCODE_7] = key_e::Num7;
-            scancode_map[SDL_SCANCODE_8] = key_e::Num8;
-            scancode_map[SDL_SCANCODE_9] = key_e::Num9;
+        state_t g_state;
+        std::array<key_e, SDL_SCANCODE_COUNT> g_key_of{};
+        std::array<SDL_Scancode, KEY_COUNT> g_scancode_of{};
 
-            scancode_map[SDL_SCANCODE_ESCAPE] = key_e::Escape;
-            scancode_map[SDL_SCANCODE_RETURN] = key_e::Enter;
-            scancode_map[SDL_SCANCODE_TAB] = key_e::Tab;
-            scancode_map[SDL_SCANCODE_BACKSPACE] = key_e::Backspace;
-            scancode_map[SDL_SCANCODE_SPACE] = key_e::Space;
-            scancode_map[SDL_SCANCODE_LSHIFT] = key_e::LeftShift;
-            scancode_map[SDL_SCANCODE_RSHIFT] = key_e::RightShift;
-            scancode_map[SDL_SCANCODE_LCTRL] = key_e::LeftCtrl;
-            scancode_map[SDL_SCANCODE_RCTRL] = key_e::RightCtrl;
-            scancode_map[SDL_SCANCODE_LALT] = key_e::LeftAlt;
-            scancode_map[SDL_SCANCODE_RALT] = key_e::RightAlt;
+        struct action_entry_t
+        {
+            u32_t id = 0;
+            std::string name;
+            action_kind_e kind = action_kind_e::BUTTON;
+            std::vector<binding_t> defaults;
+            // the override, else the defaults
+            std::vector<binding_t> bindings;
+            // the module holding the declaration
+            void* owner = nullptr;
+        };
 
-            scancode_map[SDL_SCANCODE_LEFT] = key_e::Left;
-            scancode_map[SDL_SCANCODE_RIGHT] = key_e::Right;
-            scancode_map[SDL_SCANCODE_UP] = key_e::Up;
-            scancode_map[SDL_SCANCODE_DOWN] = key_e::Down;
+        struct override_t
+        {
+            u32_t id = 0;
+            std::vector<binding_t> bindings;
+        };
 
-            scancode_map[SDL_SCANCODE_F1] = key_e::F1;
-            scancode_map[SDL_SCANCODE_F2] = key_e::F2;
-            scancode_map[SDL_SCANCODE_F3] = key_e::F3;
-            scancode_map[SDL_SCANCODE_F4] = key_e::F4;
-            scancode_map[SDL_SCANCODE_F5] = key_e::F5;
-            scancode_map[SDL_SCANCODE_F6] = key_e::F6;
-            scancode_map[SDL_SCANCODE_F7] = key_e::F7;
-            scancode_map[SDL_SCANCODE_F8] = key_e::F8;
-            scancode_map[SDL_SCANCODE_F9] = key_e::F9;
-            scancode_map[SDL_SCANCODE_F10] = key_e::F10;
-            scancode_map[SDL_SCANCODE_F11] = key_e::F11;
-            scancode_map[SDL_SCANCODE_F12] = key_e::F12;
+        struct actions_t
+        {
+            // by id
+            std::vector<action_entry_t> entries;
+            // by id; outlive their action's library (a hot reload keeps a rebinding)
+            std::vector<override_t> overrides;
+        };
+
+        // static registrars run before main: a function-local static
+        actions_t& registry()
+        {
+            static actions_t a;
+            return a;
         }
 
-        void apply_deferred()
+        template <typename T>
+        T* find_id(std::vector<T>& items, u32_t id)
         {
-            if (deferred_removals)
+            const auto it =
+                std::lower_bound(items.begin(), items.end(), id, [](const T& e, u32_t v) { return e.id < v; });
+            return it != items.end() && it->id == id ? &*it : nullptr;
+        }
+
+        const action_entry_t* find_action(action_t action) { return find_id(registry().entries, action.id); }
+
+        // the key names save_bindings writes, by key_e
+        constexpr const char* KEY_NAMES[] = {
+            "unknown",   "a",     "b",          "c",           "d",         "e",          "f",        "g",
+            "h",         "i",     "j",          "k",           "l",         "m",          "n",        "o",
+            "p",         "q",     "r",          "s",           "t",         "u",          "v",        "w",
+            "x",         "y",     "z",          "0",           "1",         "2",          "3",        "4",
+            "5",         "6",     "7",          "8",           "9",         "escape",     "enter",    "tab",
+            "backspace", "space", "left_shift", "right_shift", "left_ctrl", "right_ctrl", "left_alt", "right_alt",
+            "left",      "right", "up",         "down",        "f1",        "f2",         "f3",       "f4",
+            "f5",        "f6",    "f7",         "f8",          "f9",        "f10",        "f11",      "f12",
+        };
+        static_assert(std::size(KEY_NAMES) == KEY_COUNT);
+
+        constexpr const char* MOUSE_NAMES[] = {"left", "middle", "right", "x1", "x2"};
+        constexpr const char* MOUSE_LABELS[] = {"Left Mouse", "Middle Mouse", "Right Mouse", "Mouse 4", "Mouse 5"};
+        static_assert(std::size(MOUSE_NAMES) == MOUSE_COUNT && std::size(MOUSE_LABELS) == MOUSE_COUNT);
+
+        void build_scancode_tables()
+        {
+            g_key_of.fill(key_e::UNKNOWN);
+            auto map = [](SDL_Scancode sc, key_e key)
             {
-                deferred_removals = false;
-                for (auto [action_id, action_listeners] : listeners)
+                g_key_of[sc] = key;
+                g_scancode_of[static_cast<u32_t>(key)] = sc;
+            };
+
+            for (u32_t i = 0; i < 26; i++)
+            {
+                map(static_cast<SDL_Scancode>(SDL_SCANCODE_A + i),
+                    static_cast<key_e>(static_cast<u32_t>(key_e::A) + i));
+            }
+            // SDL: 1..9 then 0
+            map(SDL_SCANCODE_0, key_e::NUM_0);
+            for (u32_t i = 0; i < 9; i++)
+            {
+                map(static_cast<SDL_Scancode>(SDL_SCANCODE_1 + i),
+                    static_cast<key_e>(static_cast<u32_t>(key_e::NUM_1) + i));
+            }
+            for (u32_t i = 0; i < 12; i++)
+            {
+                map(static_cast<SDL_Scancode>(SDL_SCANCODE_F1 + i),
+                    static_cast<key_e>(static_cast<u32_t>(key_e::F1) + i));
+            }
+
+            map(SDL_SCANCODE_ESCAPE, key_e::ESCAPE);
+            map(SDL_SCANCODE_RETURN, key_e::ENTER);
+            map(SDL_SCANCODE_TAB, key_e::TAB);
+            map(SDL_SCANCODE_BACKSPACE, key_e::BACKSPACE);
+            map(SDL_SCANCODE_SPACE, key_e::SPACE);
+            map(SDL_SCANCODE_LSHIFT, key_e::LEFT_SHIFT);
+            map(SDL_SCANCODE_RSHIFT, key_e::RIGHT_SHIFT);
+            map(SDL_SCANCODE_LCTRL, key_e::LEFT_CTRL);
+            map(SDL_SCANCODE_RCTRL, key_e::RIGHT_CTRL);
+            map(SDL_SCANCODE_LALT, key_e::LEFT_ALT);
+            map(SDL_SCANCODE_RALT, key_e::RIGHT_ALT);
+            map(SDL_SCANCODE_LEFT, key_e::LEFT);
+            map(SDL_SCANCODE_RIGHT, key_e::RIGHT);
+            map(SDL_SCANCODE_UP, key_e::UP);
+            map(SDL_SCANCODE_DOWN, key_e::DOWN);
+        }
+
+        u32_t button_index(const binding_t& b) { return b.source == source_e::KEY ? b.code : KEY_COUNT + b.code; }
+
+        bool valid_button(const binding_t& b)
+        {
+            return (b.source == source_e::KEY && b.code > 0 && b.code < KEY_COUNT) ||
+                   (b.source == source_e::MOUSE_BUTTON && b.code < MOUSE_COUNT);
+        }
+
+        void count(u8_t& c)
+        {
+            if (c < 255) { c++; }
+        }
+
+        void on_press(u32_t index, const binding_t& binding)
+        {
+            g_state.held[index] = true;
+            for (window_t* w : {&g_state.frame, &g_state.step})
+            {
+                count(w->presses[index]);
+                if (!w->first) { w->first = binding; }
+            }
+        }
+
+        void on_release(u32_t index)
+        {
+            g_state.held[index] = false;
+            count(g_state.frame.releases[index]);
+            count(g_state.step.releases[index]);
+        }
+
+        // FIXED: since the last fixed step
+        const window_t& window_of(const world_t& world)
+        { return world_access_t::in_fixed_step(world) ? g_state.step : g_state.frame; }
+
+        f32 amount(const window_t& w, const binding_t& b)
+        {
+            switch (b.source)
+            {
+            case source_e::MOUSE_X: return w.motion.x;
+            case source_e::MOUSE_Y: return w.motion.y;
+            case source_e::SCROLL: return w.scroll;
+            default: return 0.0f;
+            }
+        }
+
+        // motion and scroll count as a tap when they move the binding's way
+        bool moved(const window_t& w, const binding_t& b)
+        {
+            const f32 a = amount(w, b);
+            return a * b.scale.x > 0.0f || a * b.scale.y > 0.0f;
+        }
+
+        // the keys' and buttons' part, the motion's part
+        void sum(const world_t& world, const action_entry_t& e, vec2& buttons, vec2& motion)
+        {
+            const window_t& w = window_of(world);
+            for (const binding_t& b : e.bindings)
+            {
+                if (b.is_button())
                 {
-                    std::erase_if(action_listeners, [](const action_listener_t& listener) { return listener.removed; });
+                    if (valid_button(b) && g_state.held[button_index(b)]) { buttons = buttons + b.scale; }
+                }
+                else
+                {
+                    motion = motion + b.scale * amount(w, b);
                 }
             }
-
-            std::vector<std::pair<action_id_t, action_listener_t>> adds;
-            std::swap(adds, deferred_adds);
-            for (auto& [id, listener] : adds) { listeners[id].push_back(std::move(listener)); }
         }
 
-        void dispatch_action(key_e key, input_state_t state)
+        const action_entry_t* polled(const world_t& world, action_t action)
+        { return world.simulating() ? find_action(action) : nullptr; }
+
+        std::vector<binding_t> used(std::span<const binding_t> bindings, const char* action_name)
         {
-            if ((size_t)key >= keybinds.size() || keybinds[(size_t)key].empty()) { return; }
-
-            // a callback may rebind this key: walk a copy
-            constexpr size_t INLINE_IDS = 16;
-            const std::vector<action_id_t>& bound = keybinds[(size_t)key];
-            std::array<action_id_t, INLINE_IDS> inline_ids;
-            std::vector<action_id_t> heap_ids;
-            std::span<const action_id_t> ids;
-            if (bound.size() <= INLINE_IDS)
+            std::vector<binding_t> out;
+            for (const binding_t& b : bindings)
             {
-                std::copy(bound.begin(), bound.end(), inline_ids.begin());
-                ids = {inline_ids.data(), bound.size()};
-            }
-            else
-            {
-                heap_ids = bound;
-                ids = heap_ids;
-            }
-
-            dispatch_depth++;
-            for (action_id_t id : ids)
-            {
-                const std::vector<action_listener_t>* action_listeners = listeners.find(id);
-                if (action_listeners == nullptr) { continue; }
-
-                const input_context_t ctx = {id, state, key};
-                const size_t count = action_listeners->size();
-                for (size_t i = 0; i < count; i++)
+                if (b.source == source_e::NONE) { continue; }
+                if (b.is_button() && !valid_button(b)) { continue; }
+                if (out.size() == MAX_BINDINGS)
                 {
-                    const action_listener_t& listener = (*action_listeners)[i];
-                    if (!listener.removed && listener.triggerState == state) { listener.callback(ctx); }
+                    TAU_LOG_WARN("INPUT", "Action '{}': more than {} bindings, the rest dropped", action_name,
+                                 MAX_BINDINGS);
+                    break;
                 }
+                out.push_back(b);
             }
-            if (--dispatch_depth == 0) { apply_deferred(); }
+            return out;
         }
 
-        void processHoldEvents()
+        // a game library's actions go with it; their overrides stay
+        u32_t remove_actions_of(void* module_base)
         {
-            for (size_t i = 0; i < (size_t)key_e::Count; i++)
-            {
-                if (input_state.cur_key[i]) { dispatch_action((key_e)i, input_state_t::HOLDING); }
-            }
+            return static_cast<u32_t>(std::erase_if(registry().entries, [module_base](const action_entry_t& e)
+                                                    { return e.owner == module_base; }));
+        }
+
+        const modules::unload_hook_registrar_t g_unload({"input action(s)", &remove_actions_of});
+
+        std::string format_f32(f32 v)
+        {
+            char buf[32];
+            const auto [end, ec] = std::to_chars(buf, buf + sizeof(buf), v);
+            return ec == std::errc() ? std::string(buf, end) : std::string("0");
+        }
+
+        bool parse_f32(std::string_view text, f32& out)
+        {
+            const auto [end, ec] = std::from_chars(text.data(), text.data() + text.size(), out);
+            return ec == std::errc() && end == text.data() + text.size();
         }
     } // namespace
 
-    namespace
+    action_t add_action(const action_desc_t& desc)
     {
-        bool valid(key_e key) { return static_cast<size_t>(key) < static_cast<size_t>(key_e::Count); }
+        const u32_t id = hash_string(desc.name);
+        actions_t& a = registry();
 
-        bool valid(mouse_button_e button)
-        { return static_cast<size_t>(button) < static_cast<size_t>(mouse_button_e::Count); }
-    } // namespace
+        action_entry_t entry;
+        entry.id = id;
+        entry.name = desc.name;
+        entry.kind = desc.kind;
+        entry.owner = os::module_base_of(&desc);
+        for (const binding_t& b : desc.bindings)
+        {
+            if (b.source != source_e::NONE && (!b.is_button() || valid_button(b))) { entry.defaults.push_back(b); }
+        }
+        const override_t* o = find_id(a.overrides, id);
+        entry.bindings = o ? o->bindings : entry.defaults;
 
-    bool get_key(key_e key) { return valid(key) && input_state.cur_key[(i32_t)key]; }
-
-    bool get_key_down(key_e key)
-    { return valid(key) && input_state.cur_key[(i32_t)key] && !input_state.prev_key[(i32_t)key]; }
-
-    bool get_key_up(key_e key)
-    { return valid(key) && !input_state.cur_key[(i32_t)key] && input_state.prev_key[(i32_t)key]; }
-
-    bool get_mouse_button(mouse_button_e button) { return valid(button) && input_state.cur_mouse[(i32_t)button]; }
-
-    bool get_mouse_button_down(mouse_button_e button)
-    { return valid(button) && input_state.cur_mouse[(i32_t)button] && !input_state.prev_mouse[(i32_t)button]; }
-
-    bool get_mouse_button_up(mouse_button_e button)
-    { return valid(button) && !input_state.cur_mouse[(i32_t)button] && input_state.prev_mouse[(i32_t)button]; }
-
-    void get_mouse_position(float* x, float* y)
-    {
-        *x = input_state.mouse_x;
-        *y = input_state.mouse_y;
-    }
-
-    float get_mouse_x() { return input_state.mouse_x; }
-
-    float get_mouse_y() { return input_state.mouse_y; }
-
-    vec2 get_mouse_delta() { return {input_state.delta_mouse_x, input_state.delta_mouse_y}; }
-
-    void set_mouse_relative_mode(bool is_relative)
-    { SDL_SetWindowRelativeMouseMode(tau::window::get_window(), is_relative); }
-
-    float get_scroll_delta() { return input_state.scroll_delta; }
-
-    void bind_button(const std::string& action_name, key_e key)
-    {
-        if ((size_t)key >= keybinds.size()) { return; }
-
-        action_id_t id = tau::hash_string(action_name.c_str());
-
-        std::vector<action_id_t>& bindings = keybinds[(size_t)key];
-        if (std::find(bindings.begin(), bindings.end(), id) == bindings.end()) { bindings.push_back(id); }
-    }
-
-    // never inlined: the return address must be the caller's
-    // or a listener registered inside an engine function is filed under that function's caller
-    TAU_NOINLINE listener_id_t on_action(const std::string& action_name, input_state_t state, input_callback_t callback)
-    {
-        action_id_t id = tau::hash_string(action_name.c_str());
-
-        static std::atomic<u32_t> nextId{0};
-        const listener_id_t listener_id = nextId.fetch_add(1, std::memory_order_relaxed);
-
-        action_listener_t listener{listener_id, state, std::move(callback), os::module_base_of(TAU_CALLER_ADDRESS())};
-        if (dispatch_depth > 0) { deferred_adds.emplace_back(id, std::move(listener)); }
+        if (action_entry_t* existing = find_id(a.entries, id)) { *existing = std::move(entry); }
         else
         {
-            listeners[id].push_back(std::move(listener));
+            const auto it = std::lower_bound(a.entries.begin(), a.entries.end(), id,
+                                             [](const action_entry_t& e, u32_t v) { return e.id < v; });
+            a.entries.insert(it, std::move(entry));
         }
-        return listener_id;
+        return {id};
     }
 
-    namespace
+    bool pressed(const world_t& world, action_t action)
     {
-        // registering module: a game library's go at unload
-        u32_t remove_listeners_of(void* module_base)
+        const action_entry_t* e = polled(world, action);
+        if (!e) { return false; }
+        const window_t& w = window_of(world);
+        for (const binding_t& b : e->bindings)
         {
-            u32_t removed = static_cast<u32_t>(std::erase_if(deferred_adds, [module_base](const auto& add)
-                                                             { return add.second.owner == module_base; }));
-            for (auto [action_id, action_listeners] : listeners)
-            {
-                const auto first = std::remove_if(action_listeners.begin(), action_listeners.end(),
-                                                  [module_base](const action_listener_t& listener)
-                                                  { return listener.owner == module_base; });
-                removed += static_cast<u32_t>(action_listeners.end() - first);
-                action_listeners.erase(first, action_listeners.end());
-            }
-            return removed;
+            if (b.is_button() ? w.presses[button_index(b)] > 0 : moved(w, b)) { return true; }
+        }
+        return false;
+    }
+
+    bool held(const world_t& world, action_t action)
+    {
+        const action_entry_t* e = polled(world, action);
+        if (!e) { return false; }
+        const window_t& w = window_of(world);
+        for (const binding_t& b : e->bindings)
+        {
+            if (b.is_button() ? g_state.held[button_index(b)] : moved(w, b)) { return true; }
+        }
+        return false;
+    }
+
+    bool released(const world_t& world, action_t action)
+    {
+        const action_entry_t* e = polled(world, action);
+        if (!e) { return false; }
+        const window_t& w = window_of(world);
+        for (const binding_t& b : e->bindings)
+        {
+            if (b.is_button() ? w.releases[button_index(b)] > 0 : moved(w, b)) { return true; }
+        }
+        return false;
+    }
+
+    f32 value(const world_t& world, action_t action)
+    {
+        const action_entry_t* e = polled(world, action);
+        if (!e) { return 0.0f; }
+        vec2 buttons, motion;
+        sum(world, *e, buttons, motion);
+        return std::clamp(buttons.x, -1.0f, 1.0f) + motion.x;
+    }
+
+    vec2 value_2d(const world_t& world, action_t action)
+    {
+        const action_entry_t* e = polled(world, action);
+        if (!e) { return {}; }
+        vec2 buttons, motion;
+        sum(world, *e, buttons, motion);
+        buttons = {std::clamp(buttons.x, -1.0f, 1.0f), std::clamp(buttons.y, -1.0f, 1.0f)};
+        const f32 len = std::sqrt(buttons.x * buttons.x + buttons.y * buttons.y);
+        if (len > 1.0f) { buttons = buttons * (1.0f / len); }
+        return buttons + motion;
+    }
+
+    std::vector<action_info_t> actions()
+    {
+        std::vector<action_info_t> out;
+        for (const action_entry_t& e : registry().entries)
+        {
+            out.push_back({{e.id}, e.name, e.kind, e.bindings, e.defaults});
+        }
+        std::sort(out.begin(), out.end(),
+                  [](const action_info_t& a, const action_info_t& b) { return a.name < b.name; });
+        return out;
+    }
+
+    std::optional<binding_t> first_pressed(const world_t& world)
+    {
+        if (!world.simulating()) { return std::nullopt; }
+        return window_of(world).first;
+    }
+
+    void set_bindings(action_t action, std::span<const binding_t> bindings)
+    {
+        actions_t& a = registry();
+        action_entry_t* e = find_id(a.entries, action.id);
+        if (!e) { return; }
+
+        e->bindings = used(bindings, e->name.c_str());
+        if (override_t* o = find_id(a.overrides, action.id)) { o->bindings = e->bindings; }
+        else
+        {
+            const auto it = std::lower_bound(a.overrides.begin(), a.overrides.end(), action.id,
+                                             [](const override_t& o, u32_t v) { return o.id < v; });
+            a.overrides.insert(it, {action.id, e->bindings});
+        }
+    }
+
+    void reset_bindings(action_t action)
+    {
+        actions_t& a = registry();
+        std::erase_if(a.overrides, [action](const override_t& o) { return o.id == action.id; });
+        if (action_entry_t* e = find_id(a.entries, action.id)) { e->bindings = e->defaults; }
+    }
+
+    std::string save_bindings()
+    {
+        actions_t& a = registry();
+        nlohmann::json out = nlohmann::json::object();
+        for (const override_t& o : a.overrides)
+        {
+            // a removed action's override has no name to save under
+            const action_entry_t* e = find_id(a.entries, o.id);
+            if (!e) { continue; }
+            nlohmann::json list = nlohmann::json::array();
+            for (const binding_t& b : o.bindings) { list.push_back(binding_name(b)); }
+            out[e->name] = std::move(list);
+        }
+        return out.dump(4);
+    }
+
+    bool load_bindings(std::string_view text)
+    {
+        const nlohmann::json in = nlohmann::json::parse(text.begin(), text.end(), nullptr, false);
+        if (in.is_discarded() || !in.is_object())
+        {
+            TAU_LOG_WARN("INPUT", "Bindings: not a JSON object, nothing loaded");
+            return false;
         }
 
-        const modules::unload_hook_registrar_t g_unload({"input listener(s)", &remove_listeners_of});
-    } // namespace
-
-    void remove_listener(listener_id_t id)
-    {
-        if (dispatch_depth > 0)
+        for (const auto& [name, list] : in.items())
         {
-            if (std::erase_if(deferred_adds, [id](const auto& add) { return add.second.id == id; }) > 0) { return; }
-
-            for (auto [action_id, action_listeners] : listeners)
+            const action_t action{hash_string(name)};
+            const action_entry_t* e = find_action(action);
+            if (!e || e->name != name)
             {
-                for (action_listener_t& listener : action_listeners)
+                TAU_LOG_WARN("INPUT", "Bindings: no action '{}', skipped", name);
+                continue;
+            }
+            if (!list.is_array())
+            {
+                TAU_LOG_WARN("INPUT", "Bindings: '{}' is not a list, skipped", name);
+                continue;
+            }
+
+            std::vector<binding_t> bindings;
+            for (const nlohmann::json& item : list)
+            {
+                const std::optional<binding_t> b =
+                    item.is_string() ? parse_binding(item.get<std::string>()) : std::nullopt;
+                if (b) { bindings.push_back(*b); }
+                else
                 {
-                    if (listener.id == id && !listener.removed)
-                    {
-                        listener.removed = true;
-                        deferred_removals = true;
-                        return;
-                    }
+                    TAU_LOG_WARN("INPUT", "Bindings: '{}' has an unknown binding {}, skipped", name, item.dump());
                 }
             }
-            return;
+            set_bindings(action, bindings);
+        }
+        return true;
+    }
+
+    std::string binding_name(const binding_t& binding)
+    {
+        std::string out;
+        switch (binding.source)
+        {
+        case source_e::KEY:
+            out = binding.code < KEY_COUNT ? std::string("key:") + KEY_NAMES[binding.code] : "none";
+            break;
+        case source_e::MOUSE_BUTTON:
+            out = binding.code < MOUSE_COUNT ? std::string("mouse:") + MOUSE_NAMES[binding.code] : "none";
+            break;
+        case source_e::MOUSE_X: out = "mouse_x"; break;
+        case source_e::MOUSE_Y: out = "mouse_y"; break;
+        case source_e::SCROLL: out = "scroll"; break;
+        case source_e::NONE: return "none";
+        }
+        if (binding.scale.x != 1.0f || binding.scale.y != 0.0f)
+        {
+            out += "*" + format_f32(binding.scale.x) + "," + format_f32(binding.scale.y);
+        }
+        return out;
+    }
+
+    std::optional<binding_t> parse_binding(std::string_view name)
+    {
+        vec2 scale = {1.0f, 0.0f};
+        if (const size_t star = name.find('*'); star != std::string_view::npos)
+        {
+            const std::string_view s = name.substr(star + 1);
+            const size_t comma = s.find(',');
+            if (comma == std::string_view::npos || !parse_f32(s.substr(0, comma), scale.x) ||
+                !parse_f32(s.substr(comma + 1), scale.y))
+            {
+                return std::nullopt;
+            }
+            name = name.substr(0, star);
         }
 
-        for (auto [action_id, action_listeners] : listeners)
+        if (name == "mouse_x") { return binding_t::mouse_x(scale); }
+        if (name == "mouse_y") { return binding_t::mouse_y(scale); }
+        if (name == "scroll") { return binding_t::scroll(scale); }
+        if (name.starts_with("key:"))
         {
-            auto iter = std::remove_if(action_listeners.begin(), action_listeners.end(),
-                                       [id](const action_listener_t& listener) { return listener.id == id; });
-
-            if (iter != action_listeners.end())
+            const std::string_view key = name.substr(4);
+            for (u32_t i = 1; i < KEY_COUNT; i++)
             {
-                action_listeners.erase(iter, action_listeners.end());
-                return;
+                if (key == KEY_NAMES[i]) { return binding_t(static_cast<key_e>(i), scale); }
             }
         }
-    }
-
-    void unbind_button(const std::string& action_name, key_e key)
-    {
-        if ((size_t)key >= keybinds.size()) { return; }
-
-        action_id_t id = tau::hash_string(action_name.c_str());
-        std::vector<action_id_t>& bindings = keybinds[(size_t)key];
-
-        bindings.erase(std::remove(bindings.begin(), bindings.end(), id), bindings.end());
-    }
-
-    void unbind_all_buttons(const std::string& action_name)
-    {
-        action_id_t id = tau::hash_string(action_name.c_str());
-
-        for (std::vector<action_id_t>& bindings : keybinds)
+        if (name.starts_with("mouse:"))
         {
-            bindings.erase(std::remove(bindings.begin(), bindings.end(), id), bindings.end());
+            const std::string_view button = name.substr(6);
+            for (u32_t i = 0; i < MOUSE_COUNT; i++)
+            {
+                if (button == MOUSE_NAMES[i]) { return binding_t(static_cast<mouse_button_e>(i), scale); }
+            }
         }
+        return std::nullopt;
     }
 
-    void set_viewport_offset(float x, float y)
+    std::string display_name(const binding_t& binding)
     {
-        input_state.viewport_offset_x = x;
-        input_state.viewport_offset_y = y;
-
-        input_state.mouse_x = input_state.raw_mouse_x - input_state.viewport_offset_x;
-        input_state.mouse_y = input_state.raw_mouse_y - input_state.viewport_offset_y;
+        switch (binding.source)
+        {
+        case source_e::KEY:
+        {
+            if (binding.code == 0 || binding.code >= KEY_COUNT) { return "None"; }
+            const SDL_Keycode keycode = SDL_GetKeyFromScancode(g_scancode_of[binding.code], SDL_KMOD_NONE, false);
+            const char* label = keycode != SDLK_UNKNOWN ? SDL_GetKeyName(keycode) : nullptr;
+            if (label && *label) { return label; }
+            return KEY_NAMES[binding.code];
+        }
+        case source_e::MOUSE_BUTTON: return binding.code < MOUSE_COUNT ? MOUSE_LABELS[binding.code] : "None";
+        case source_e::MOUSE_X: return "Mouse X";
+        case source_e::MOUSE_Y: return "Mouse Y";
+        case source_e::SCROLL: return "Scroll";
+        case source_e::NONE: break;
+        }
+        return "None";
     }
 
-    void set_viewport_size(float width, float height)
+    bool key_held(key_e key) { return static_cast<u32_t>(key) < KEY_COUNT && g_state.held[static_cast<u32_t>(key)]; }
+
+    bool key_pressed(key_e key)
+    { return static_cast<u32_t>(key) < KEY_COUNT && g_state.frame.presses[static_cast<u32_t>(key)] > 0; }
+
+    bool key_released(key_e key)
+    { return static_cast<u32_t>(key) < KEY_COUNT && g_state.frame.releases[static_cast<u32_t>(key)] > 0; }
+
+    bool mouse_held(mouse_button_e button)
+    { return static_cast<u32_t>(button) < MOUSE_COUNT && g_state.held[KEY_COUNT + static_cast<u32_t>(button)]; }
+
+    bool mouse_pressed(mouse_button_e button)
     {
-        input_state.viewport_width = width;
-        input_state.viewport_height = height;
+        return static_cast<u32_t>(button) < MOUSE_COUNT &&
+               g_state.frame.presses[KEY_COUNT + static_cast<u32_t>(button)] > 0;
     }
 
-    bool is_mouse_in_viewport()
+    bool mouse_released(mouse_button_e button)
     {
-        if (input_state.viewport_width == 0.0f || input_state.viewport_height == 0.0f) { return true; }
+        return static_cast<u32_t>(button) < MOUSE_COUNT &&
+               g_state.frame.releases[KEY_COUNT + static_cast<u32_t>(button)] > 0;
+    }
 
-        return input_state.mouse_x >= 0.0f && input_state.mouse_x <= input_state.viewport_width &&
-               input_state.mouse_y >= 0.0f && input_state.mouse_y <= input_state.viewport_height;
+    vec2 mouse_position() { return g_state.raw_mouse - g_state.view_offset; }
+
+    vec2 view_size()
+    {
+        if (g_state.view_size.x > 0.0f && g_state.view_size.y > 0.0f) { return g_state.view_size; }
+        if (SDL_Window* window = window::get_window())
+        {
+            int w = 0, h = 0;
+            SDL_GetWindowSize(window, &w, &h);
+            return {static_cast<f32>(w), static_cast<f32>(h)};
+        }
+        // headless: the output
+        const VkExtent2D extent = renderer::frame::logical_extent();
+        return {static_cast<f32>(extent.width), static_cast<f32>(extent.height)};
+    }
+
+    bool mouse_in_view()
+    {
+        const vec2 p = mouse_position();
+        const vec2 size = view_size();
+        return p.x >= 0.0f && p.y >= 0.0f && p.x < size.x && p.y < size.y;
+    }
+
+    vec2 mouse_delta() { return g_state.frame.motion; }
+
+    f32 scroll_delta() { return g_state.frame.scroll; }
+
+    void set_relative_mouse(bool relative)
+    {
+        if (SDL_Window* window = window::get_window()) { SDL_SetWindowRelativeMouseMode(window, relative); }
     }
 
     namespace detail
     {
         void init()
         {
-            std::memset(&input_state, 0, sizeof(input_state));
-            build_lookup_table();
-            keybinds.resize((size_t)key_e::Count);
+            g_state = {};
+            build_scancode_tables();
         }
 
-        void prepare_update()
-        {
-            std::memcpy(input_state.prev_key, input_state.cur_key, sizeof(input_state.cur_key));
-            std::memcpy(input_state.prev_mouse, input_state.cur_mouse, sizeof(input_state.cur_mouse));
-            input_state.scroll_delta = 0.0f;
-
-            input_state.delta_mouse_x = 0.0f;
-            input_state.delta_mouse_y = 0.0f;
-
-            processHoldEvents();
-        }
+        void prepare_update() { g_state.frame = {}; }
 
         void process(const SDL_Event& event, bool filtered)
         {
             switch (event.type)
             {
             case SDL_EVENT_KEY_DOWN:
-                if (!filtered && event.key.repeat == 0 && event.key.scancode < scancode_map.size())
+                if (!filtered && event.key.repeat == 0 && event.key.scancode < SDL_SCANCODE_COUNT)
                 {
-                    key_e key_t = scancode_map[event.key.scancode];
-                    if (key_t != key_e::Unknown)
-                    {
-                        input_state.cur_key[(i32_t)key_t] = true;
-                        dispatch_action(key_t, input_state_t::PRESSED);
-                    }
+                    const key_e key = g_key_of[event.key.scancode];
+                    const u32_t index = static_cast<u32_t>(key);
+                    if (key != key_e::UNKNOWN && !g_state.held[index]) { on_press(index, binding_t(key)); }
                 }
                 break;
 
             case SDL_EVENT_KEY_UP:
-                if (event.key.scancode < scancode_map.size())
+                if (event.key.scancode < SDL_SCANCODE_COUNT)
                 {
-                    // only a key that is down: pairs with its PRESSED
-                    key_e key = scancode_map[event.key.scancode];
-                    if (key != key_e::Unknown && input_state.cur_key[(i32_t)key])
-                    {
-                        input_state.cur_key[(i32_t)key] = false;
-                        dispatch_action(key, input_state_t::RELEASED);
-                    }
+                    // only a key that is down: pairs with its press
+                    const u32_t index = static_cast<u32_t>(g_key_of[event.key.scancode]);
+                    if (index != 0 && g_state.held[index]) { on_release(index); }
                 }
                 break;
 
             case SDL_EVENT_MOUSE_BUTTON_DOWN:
-                if (!filtered && event.button.button > 0 && event.button.button <= 3)
+                if (!filtered && event.button.button >= 1 && event.button.button <= MOUSE_COUNT)
                 {
-                    input_state.cur_mouse[event.button.button - 1] = true;
+                    const u32_t button = event.button.button - 1u;
+                    if (!g_state.held[KEY_COUNT + button])
+                    {
+                        on_press(KEY_COUNT + button, binding_t(static_cast<mouse_button_e>(button)));
+                    }
                 }
                 break;
 
             case SDL_EVENT_MOUSE_BUTTON_UP:
-                if (event.button.button > 0 && event.button.button <= 3)
+                if (event.button.button >= 1 && event.button.button <= MOUSE_COUNT)
                 {
-                    input_state.cur_mouse[event.button.button - 1] = false;
+                    const u32_t index = KEY_COUNT + event.button.button - 1u;
+                    if (g_state.held[index]) { on_release(index); }
                 }
                 break;
 
             case SDL_EVENT_MOUSE_MOTION:
+                // the position always (mouse_in_view over UI is false), the motion only for the game
+                g_state.raw_mouse = {event.motion.x, event.motion.y};
                 if (filtered) { break; }
-                input_state.raw_mouse_x = event.motion.x;
-                input_state.raw_mouse_y = event.motion.y;
-
-                input_state.mouse_x = input_state.raw_mouse_x - input_state.viewport_offset_x;
-                input_state.mouse_y = input_state.raw_mouse_y - input_state.viewport_offset_y;
-
-                input_state.delta_mouse_x += event.motion.xrel;
-                input_state.delta_mouse_y += event.motion.yrel;
-
+                for (window_t* w : {&g_state.frame, &g_state.step})
+                {
+                    w->motion = w->motion + vec2{event.motion.xrel, event.motion.yrel};
+                }
                 break;
 
             case SDL_EVENT_MOUSE_WHEEL:
-                if (!filtered) { input_state.scroll_delta += event.wheel.y; }
+                if (filtered || event.wheel.y == 0.0f) { break; }
+                for (window_t* w : {&g_state.frame, &g_state.step})
+                {
+                    w->scroll += event.wheel.y;
+                    if (!w->first) { w->first = binding_t::scroll({event.wheel.y > 0.0f ? 1.0f : -1.0f, 0.0f}); }
+                }
                 break;
             }
+        }
+
+        void end_step() { g_state.step = {}; }
+
+        void begin_play()
+        {
+            g_state.frame = {};
+            g_state.step = {};
+        }
+
+        void set_view_rect(vec2 offset, vec2 size)
+        {
+            g_state.view_offset = offset;
+            g_state.view_size = size;
         }
     } // namespace detail
 } // namespace tau::input

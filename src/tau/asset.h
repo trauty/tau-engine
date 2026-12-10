@@ -175,8 +175,16 @@ namespace tau::assets
     // in-flight loads stay
     TAU_ENGINE_API void collect();
 
+    // what collect() keeps besides the worlds' components (handles a game holds elsewhere); a game library's go at its
+    // unload
     using roots_fn_t = void (*)(std::vector<asset_handle_t>& out);
     TAU_ENGINE_API void add_roots(roots_fn_t fn);
+
+    // TAU_ASSET_ROOTS's registrar
+    struct roots_registrar_t
+    {
+        explicit roots_registrar_t(roots_fn_t fn) { add_roots(fn); }
+    };
 
     // in place, handles stay valid; a failed reload keeps the old one
     // loads in flight: queued for update() (true)
@@ -233,3 +241,6 @@ namespace tau::assets
     // <model>/<name>, nullopt for any other path
     TAU_ENGINE_API std::optional<sub_asset_path_t> split_sub_asset(std::string_view path);
 } // namespace tau::assets
+
+// after `void fn(std::vector<tau::assets::asset_handle_t>& out)`: TAU_ASSET_ROOTS(fn)
+#define TAU_ASSET_ROOTS(fn) static const tau::assets::roots_registrar_t TAU_CAT(tau_asset_roots_, __COUNTER__)(&fn)

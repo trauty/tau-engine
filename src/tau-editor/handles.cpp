@@ -196,7 +196,7 @@ namespace tau::editor::handles
             return true;
         }
 
-        part_e hit_test(const editor_context_t& ctx, const frame_t& frame, vec2 mouse, const viewport_input::ray_t& ray)
+        part_e hit_test(const editor_context_t& ctx, const frame_t& frame, vec2 mouse, const ray_t& ray)
         {
             part_e best = part_e::NONE;
             f32 best_dist = HIT_PX;
@@ -401,8 +401,8 @@ namespace tau::editor::handles
             return len > 1e-4f ? vec2{(b.x - a.x) / len, (b.y - a.y) / len} : vec2{1.0f, 0.0f};
         }
 
-        void begin_drag(world_t& world, editor_context_t& ctx, const frame_t& frame, part_e part,
-                        const viewport_input::ray_t& ray, vec2 mouse)
+        void begin_drag(world_t& world, editor_context_t& ctx, const frame_t& frame, part_e part, const ray_t& ray,
+                        vec2 mouse)
         {
             drag_t d;
             d.part = part;
@@ -486,7 +486,7 @@ namespace tau::editor::handles
             }
         }
 
-        void update_drag(world_t& world, const editor_context_t& ctx, const viewport_input::ray_t& ray, vec2 mouse)
+        void update_drag(world_t& world, const editor_context_t& ctx, const ray_t& ray, vec2 mouse)
         {
             const frame_t& frame = drag->frame;
             const bool snapping = ImGui::GetIO().KeyCtrl;
@@ -632,7 +632,7 @@ namespace tau::editor::handles
         const bool flying = editor_camera::flying();
         vec2 mouse;
         const bool in_viewport = viewport_input::mouse_pixel(ctx, mouse);
-        viewport_input::ray_t ray;
+        ray_t ray;
         const bool has_ray = in_viewport && viewport_input::mouse_ray(ctx, ray);
 
         if (drag)

@@ -433,4 +433,18 @@ namespace tau::renderer::frame
     // once a frame after every view, in order (the UI over the swapchain); same name replaces
     using frame_producer_fn_t = void (*)(graph::graph_t& g, const frame_targets_t& f, ecs::registry_t& reg);
     TAU_ENGINE_API void register_frame_producer(u32_t name_hash, i32 order, frame_producer_fn_t fn);
+
+    // TAU_RENDER_FEATURE's registrar: a view producer or a frame producer by the function's type
+    struct feature_registrar_t
+    {
+        feature_registrar_t(u32_t name_hash, i32 order, producer_fn_t fn) { register_producer(name_hash, order, fn); }
+        feature_registrar_t(u32_t name_hash, i32 order, frame_producer_fn_t fn)
+        { register_frame_producer(name_hash, order, fn); }
+    };
 } // namespace tau::renderer::frame
+
+// after the producer: TAU_RENDER_FEATURE(draw_outlines, tau::renderer::FEATURE_ORDER_OVERLAY); named after the function
+// (the same name replaces), a game library's go at its unload
+#define TAU_RENDER_FEATURE(fn, order)                                                                                  \
+    static const tau::renderer::frame::feature_registrar_t TAU_CAT(tau_render_feature_,                                \
+                                                                   __COUNTER__)(tau::hash_string(#fn), order, &fn)

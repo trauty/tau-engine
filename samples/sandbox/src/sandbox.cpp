@@ -28,12 +28,11 @@ TAU_REFLECT()
         .field<&bob_t::base_y>("Base Y");
 }
 
-namespace { bool g_paused = false; }
+// Space pauses the game clock: systems keep running with dt 0, so this one still sees the next press
+TAU_ACTION(pause, BUTTON, .bindings = {input::key_e::SPACE});
 
 static void update_bob(world_t& world, const tick_t& tick)
 {
-    if (g_paused) { return; }
-
     const f32 t = static_cast<f32>(tick.time);
 
     for (auto [entity, bob, transform] : world.registry.view<bob_t, transform_t>().each())
@@ -43,13 +42,8 @@ static void update_bob(world_t& world, const tick_t& tick)
 }
 TAU_SYSTEM(update_bob, UPDATE);
 
-// Space pauses bobbing; per load, TAU_ON_PLAY runs every Play
-// the engine drops a library's input listeners when a hot reload unloads it, and this registers the new code's.
-TAU_ON_LOAD()
+static void toggle_pause(world_t& world, const tick_t&)
 {
-    input::bind_button("pause_bob", input::key_e::Space);
-    input::on_action("pause_bob", input::input_state_t::PRESSED,
-                     [](const input::input_context_t&) { g_paused = !g_paused; });
+    if (input::pressed(world, pause)) { world.set_time_scale(world.time_scale() == 0.0f ? 1.0f : 0.0f); }
 }
-
-TAU_ON_PLAY() { g_paused = false; }
+TAU_SYSTEM(toggle_pause, UPDATE);

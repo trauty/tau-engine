@@ -51,12 +51,12 @@ namespace tau::physics
         f32 distance = 0.0f;
     };
 
-    // the nearest hit, a ray starting inside hits at 0
-    TAU_ENGINE_API std::optional<ray_hit_t> raycast(world_t& world, const vec3& origin, const vec3& direction,
-                                                    f32 max_distance, const query_filter_t& filter = {});
+    // the nearest hit, a ray starting inside hits at 0; camera_system::screen_ray makes one from the mouse
+    TAU_ENGINE_API std::optional<ray_hit_t> raycast(world_t& world, const ray_t& ray, f32 max_distance,
+                                                    const query_filter_t& filter = {});
     // the queries below refill out, which keeps its capacity across calls; raycast_all nearest hit first
-    TAU_ENGINE_API void raycast_all(world_t& world, const vec3& origin, const vec3& direction, f32 max_distance,
-                                    std::vector<ray_hit_t>& out, const query_filter_t& filter = {});
+    TAU_ENGINE_API void raycast_all(world_t& world, const ray_t& ray, f32 max_distance, std::vector<ray_hit_t>& out,
+                                    const query_filter_t& filter = {});
     TAU_ENGINE_API void overlap_sphere(world_t& world, const vec3& center, f32 radius, std::vector<entity_ref_t>& out,
                                        const query_filter_t& filter = {});
     TAU_ENGINE_API void overlap_box(world_t& world, const vec3& center, const vec3& half_extents, const quat& rotation,

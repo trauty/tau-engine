@@ -4,6 +4,7 @@
 #include "tau/cpu_timers.h"
 #include "tau/ecs_fwd.h"
 #include "tau/game.h"
+#include "tau/input.h"
 #include "tau/physics/physics_internal.h"
 #include "tau/profiling.h"
 #include "tau/reflection.h"
@@ -73,6 +74,9 @@ namespace tau
         step_tick = {};
         accumulator = 0.0;
         frames = 0;
+        // game state: a Play starts at normal speed
+        clock_scale = 1.0f;
+        input::detail::begin_play();
         game::run_hooks(game::hook_e::PLAY, *this);
     }
 
@@ -106,6 +110,8 @@ namespace tau
             physics::detail::begin_step(*this);
             run_stage(*this, game::stage_e::FIXED, step_tick);
             apply_destroys();
+            // the step's systems saw what happened since the last step
+            input::detail::end_step();
             physics::detail::step(*this, static_cast<f32>(FIXED_DT));
             in_fixed_step = false;
 

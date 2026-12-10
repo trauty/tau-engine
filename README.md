@@ -102,12 +102,15 @@ keeps exactly what saving the scene keeps:
 
 * **Reflect what should survive** with `TAU_REFLECT`. Data without it is lost
   on a reload, the same as on save and load.
-* **Register callbacks in `TAU_ON_LOAD()`.** Input actions, render features
-  and signal listeners point at your code, and `TAU_ON_LOAD()` runs after
-  every load, the first and every reload. `TAU_ON_PLAY()` and `TAU_ON_STOP()`
-  run when Play starts and stops, set up game state there.
+* **Declare what points at your code.** Systems (`TAU_SYSTEM`), input actions
+  (`TAU_ACTION`), render features (`TAU_RENDER_FEATURE`) and asset roots
+  (`TAU_ASSET_ROOTS`) belong to the library: a reload removes the old code's
+  and brings the new code's, with no registration call. `TAU_ON_PLAY()` and
+  `TAU_ON_STOP()` run when Play starts and stops; set up game state and
+  per-world settings such as physics layers there.
 
-A game is its reflected types, its systems and these hooks, nothing else. Per
+A game is its reflected types, its systems, its actions and these hooks,
+nothing else. Per
 frame logic goes in systems, declared with `TAU_SYSTEM` after the function;
 they belong to the library, so a reload brings the new code's without any
 registration call. Systems run only during Play, in one of three stages:
@@ -131,13 +134,57 @@ TAU_SYSTEM(update_player, UPDATE);
 static void follow_camera(tau::world_t& world, const tau::tick_t& tick) { /* ... */ }
 TAU_SYSTEM(follow_camera, LATE);
 
-TAU_ON_LOAD()
-{
-    tau::input::bind_button("jump", tau::input::key_e::Space);
-    tau::input::on_action("jump", tau::input::input_state_t::PRESSED, [](const auto&) { /* ... */ });
-}
-
 TAU_ON_PLAY() { score = 0; }
+```
+
+### Input
+
+Actions are declared once, with their default bindings, and polled in
+systems. Bindings are physical keys (W stays in place on any keyboard layout),
+mouse buttons, mouse motion and scroll; each adds its scale to the action's
+value, so WASD is four bindings of one `AXIS_2D` action.
+
+```cpp
+#include "tau/input.h"
+
+using tau::input::key_e;
+TAU_ACTION(jump, BUTTON, .bindings = {key_e::SPACE, tau::input::mouse_button_e::RIGHT});
+TAU_ACTION(move, AXIS_2D, .bindings = {{key_e::W, {0, 1}}, {key_e::S, {0, -1}}, {key_e::A, {-1, 0}}, {key_e::D, {1, 0}}});
+TAU_ACTION(look, AXIS_2D, .bindings = {tau::input::binding_t::mouse_x({0.002f, 0}), tau::input::binding_t::mouse_y({0, 0.002f})});
+
+static void move_player(tau::world_t& world, const tau::tick_t& tick)
+{
+    const tau::vec2 m = tau::input::value_2d(world, move); // length at most 1
+    if (tau::input::pressed(world, jump)) { /* ... */ }
+}
+TAU_SYSTEM(move_player, FIXED);
+```
+
+Polls answer only while the world simulates, never in Edit mode. In `FIXED`
+a press reaches exactly one fixed step, whether the frame ran none or two;
+the other stages see the frame's. A press and release within one frame count
+as both.
+
+Rebinding is yours to build; the engine gives the parts:
+`input::actions()` lists every action with its bindings and defaults,
+`first_pressed(world)` captures the next key, button or scroll notch,
+`set_bindings` / `reset_bindings` change them, `save_bindings()` /
+`load_bindings()` turn the changes into text you store where you like, and
+`display_name(binding)` labels a key in the player's keyboard layout.
+
+### Cameras
+
+The main view shows the camera with the highest `priority` (a tie warns and
+takes the lowest guid): a cutscene camera above the player's takes over while
+it exists. `camera_system::active(world)` names it, and
+`camera_system::screen_ray(world, input::mouse_position())` turns the mouse
+into a ray through the frame on screen, in the editor's Play viewport too:
+
+```cpp
+if (auto ray = tau::camera_system::screen_ray(world, tau::input::mouse_position()))
+{
+    if (auto hit = tau::physics::raycast(world, *ray, 100.0f)) { /* hit->entity is under the mouse */ }
+}
 ```
 
 `tau::entity_ref_t` (`tau/entity.h`) is the handle game code works with:
@@ -181,11 +228,11 @@ step, pushing what it hits. Jolt itself stays inside the engine.
 `tau/physics/physics.h` is the game's side of it:
 
 ```cpp
-TAU_ON_LOAD() { tau::physics::set_layers_collide(world, PLAYER, PICKUPS, false); }
+TAU_ON_PLAY() { tau::physics::set_layers_collide(world, PLAYER, PICKUPS, false); }
 
 static void shoot(tau::world_t& world, const tau::tick_t&)
 {
-    if (auto hit = tau::physics::raycast(world, eye, forward, 100.0f, {.ignore = player}))
+    if (auto hit = tau::physics::raycast(world, {eye, forward}, 100.0f, {.ignore = player}))
     {
         tau::physics::add_impulse(hit->entity, forward * 5.0f);
     }

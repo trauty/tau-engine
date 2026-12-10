@@ -74,3 +74,6 @@ static_assert(sizeof(i64_t) == 8, "STATIC ASSERT FAILED: i64_t not 8 byte wide")
 #ifndef WIN32_LEAN_AND_MEAN
     #define WIN32_LEAN_AND_MEAN
 #endif
+// token pasting after expansion: unique registrar names from __COUNTER__
+#define TAU_CAT_INNER(a, b) a##b
+#define TAU_CAT(a, b) TAU_CAT_INNER(a, b)

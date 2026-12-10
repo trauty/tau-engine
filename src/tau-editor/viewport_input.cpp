@@ -9,7 +9,7 @@
 #include "tau/components/renderer.h"
 #include "tau/components/transform.h"
 #include "tau/engine.h"
-#include "tau/input.h"
+#include "tau/systems/camera.h"
 #include "tau/systems/guid.h"
 #include "tau/systems/transform.h"
 #include "tau/world.h"
@@ -40,17 +40,7 @@ namespace tau::editor::viewport_input
     } // namespace
 
     ray_t ray_through(const editor_context_t& ctx, vec2 pixel)
-    {
-        const f32 ndc_x = pixel.x / ctx.viewport_screen_size.x * 2.0f - 1.0f;
-        const f32 ndc_y = pixel.y / ctx.viewport_screen_size.y * 2.0f - 1.0f;
-
-        // reverse z: the near plane is depth 1
-        const vec4 world = inverse(ctx.view_proj) * vec4{ndc_x, ndc_y, 1.0f, 1.0f};
-        const vec3 on_near = world.xyz() / world.w;
-        const vec3 eye = translation_of(inverse(ctx.view));
-
-        return {eye, normalize(on_near - eye)};
-    }
+    { return camera_system::screen_ray({ctx.view, ctx.projection, ctx.view_proj}, pixel, ctx.viewport_screen_size); }
 
     bool mouse_pixel(const editor_context_t& ctx, vec2& out)
     {
@@ -60,12 +50,10 @@ namespace tau::editor::viewport_input
 
     bool to_pixel(const editor_context_t& ctx, vec3 world, vec2& out)
     {
-        const vec4 clip = ctx.view_proj * vec4{world, 1.0f};
-        if (clip.w <= 1e-5f) { return false; }
-
-        out = {(clip.x / clip.w * 0.5f + 0.5f) * ctx.viewport_screen_size.x,
-               (clip.y / clip.w * 0.5f + 0.5f) * ctx.viewport_screen_size.y};
-        return true;
+        const std::optional<vec2> pixel =
+            camera_system::world_to_screen({ctx.view, ctx.projection, ctx.view_proj}, world, ctx.viewport_screen_size);
+        if (pixel) { out = *pixel; }
+        return pixel.has_value();
     }
 
     bool mouse_ray(const editor_context_t& ctx, ray_t& out)

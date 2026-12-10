@@ -2,7 +2,6 @@
 #include "tau/asset.h"
 #include "tau/assets/scene.h"
 #include "tau/engine.h"
-#include "tau/game.h"
 #include "tau/game_library.h"
 #include "tau/log.h"
 #include "tau/project.h"
@@ -76,7 +75,6 @@ int main(int argc, char* argv[])
 
     if (ready)
     {
-        tau::game::run_hooks(tau::game::hook_e::LOAD, world);
         world.begin_play();
 
         tau::runner::start(options);

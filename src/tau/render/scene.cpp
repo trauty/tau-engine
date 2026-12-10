@@ -1051,19 +1051,20 @@ namespace tau::renderer::scene
             }
         }
 
-        void sync_view_data(render_scene_t& s, ecs::registry_t& reg)
+        void sync_view_data(render_scene_t& s, world_t& world)
         {
+            ecs::registry_t& reg = world.registry;
             s.camera = {};
-            const ecs::entity_t cam = camera_system::get_active_camera(reg);
-            if (cam != ecs::NULL_ENTITY && reg.all_of<camera_t, transform_t>(cam))
+            const ecs::entity_t cam = camera_system::active(world).id;
+            if (cam != ecs::NULL_ENTITY)
             {
                 const camera_t& c = reg.get<camera_t>(cam);
-                const mat4 world = transform_system::shown_world_matrix(reg, cam);
+                const mat4 pose = transform_system::shown_world_matrix(reg, cam);
                 s.camera.valid = true;
                 // looks down its -Z
-                s.camera.position = translation_of(world);
-                s.camera.forward = -world[2].xyz();
-                s.camera.up = world[1].xyz();
+                s.camera.position = translation_of(pose);
+                s.camera.forward = -pose[2].xyz();
+                s.camera.up = pose[1].xyz();
                 s.camera.fov_deg = c.fov_deg;
                 s.camera.near_plane = c.near_plane;
                 s.camera.profile = c.profile;
@@ -1366,7 +1367,7 @@ namespace tau::renderer::scene
         sync_gi_volumes(s, reg);
         sync_refl_probes(s, reg);
         sync_fog_volumes(s, reg);
-        sync_view_data(s, reg);
+        sync_view_data(s, world);
     }
 
     void destroy(world_t& world)

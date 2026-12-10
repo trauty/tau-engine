@@ -763,14 +763,14 @@ namespace tau::physics
         return state->in_fixed_step ? state->step_contacts : state->frame_contacts;
     }
 
-    std::optional<ray_hit_t> raycast(world_t& world, const vec3& origin, const vec3& direction, f32 max_distance,
-                                     const query_filter_t& filter)
+    std::optional<ray_hit_t> raycast(world_t& world, const ray_t& query, f32 max_distance, const query_filter_t& filter)
     {
         const state_t* state = detail::state_of(world);
-        const f32 length = tau::length(direction);
+        const f32 length = tau::length(query.direction);
         if (!state || max_distance <= 0.0f || length <= 0.0f) { return std::nullopt; }
 
-        const JPH::RRayCast ray{detail::to_jolt(origin), detail::to_jolt(direction * (max_distance / length))};
+        const JPH::RRayCast ray{detail::to_jolt(query.origin),
+                                detail::to_jolt(query.direction * (max_distance / length))};
         JPH::RayCastResult result;
         const detail::query_layers_t layers(filter.layers);
         const detail::query_bodies_t bodies(world, filter);
@@ -780,15 +780,16 @@ namespace tau::physics
                                 max_distance);
     }
 
-    void raycast_all(world_t& world, const vec3& origin, const vec3& direction, f32 max_distance,
-                     std::vector<ray_hit_t>& out, const query_filter_t& filter)
+    void raycast_all(world_t& world, const ray_t& query, f32 max_distance, std::vector<ray_hit_t>& out,
+                     const query_filter_t& filter)
     {
         out.clear();
         const state_t* state = detail::state_of(world);
-        const f32 length = tau::length(direction);
+        const f32 length = tau::length(query.direction);
         if (!state || max_distance <= 0.0f || length <= 0.0f) { return; }
 
-        const JPH::RRayCast ray{detail::to_jolt(origin), detail::to_jolt(direction * (max_distance / length))};
+        const JPH::RRayCast ray{detail::to_jolt(query.origin),
+                                detail::to_jolt(query.direction * (max_distance / length))};
         JPH::AllHitCollisionCollector<JPH::CastRayCollector> collector;
         const detail::query_layers_t layers(filter.layers);
         const detail::query_bodies_t bodies(world, filter);
