@@ -8,6 +8,7 @@
 #include "tau/world.h"
 
 #include "json/json.hpp"
+#include <optional>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -40,7 +41,20 @@ namespace tau::serialization::detail
     asset_guid_t ref_guid(const nlohmann::json& ref);
     std::string ref_path(const nlohmann::json& ref);
 
-    std::unordered_map<u32_t, tau::reflection::type_t> component_types_by_pool(tau::world_t& world);
+    struct pool_type_t
+    {
+        tau::reflection::type_t type;
+        tau::enabled_system::state_e state = tau::enabled_system::state_e::ON;
+    };
+    // the reflected component types' pools by pool id: each type's own (ON) and its OFF / INACTIVE pools
+    std::unordered_map<u32_t, pool_type_t> component_types_by_pool(tau::world_t& world);
+
+    // a component's own flag, saved only while it is off: a key no field can have
+    inline constexpr const char* ENABLED_KEY = "$enabled";
+    inline constexpr u32_t ENABLED_HASH = tau::hash_string("$enabled");
+    nlohmann::json enabled_field(bool enabled);
+    // the flag read out of a component's properties, none without one; `rest` gets the others when there was one
+    std::optional<bool> take_enabled(const std::vector<scene_property_t>& props, std::vector<scene_property_t>& rest);
     // parents before children, siblings in order, entities without a transform last
     std::vector<tau::ecs::entity_t> hierarchy_order(tau::ecs::registry_t& reg);
 

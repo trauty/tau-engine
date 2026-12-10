@@ -125,7 +125,7 @@ namespace tau::serialization
     std::vector<tau::ecs::entity_t> find_referrers(tau::world_t& world, std::span<const tau::ecs::entity_t> targets)
     {
         const std::unordered_set<tau::ecs::entity_t> target_set(targets.begin(), targets.end());
-        const std::unordered_map<u32_t, tau::reflection::type_t> by_pool = component_types_by_pool(world);
+        const std::unordered_map<u32_t, pool_type_t> by_pool = component_types_by_pool(world);
 
         std::unordered_set<tau::ecs::entity_t> found;
         for (auto [pool_id, pool] : world.registry.storage())
@@ -133,7 +133,7 @@ namespace tau::serialization
             const auto type_it = by_pool.find(static_cast<u32_t>(pool_id));
             if (type_it == by_pool.end()) { continue; }
 
-            const tau::reflection::type_t type = type_it->second;
+            const tau::reflection::type_t type = type_it->second.type;
             const tau::reflection::func_t get_func = type.func("get"_h);
 
             for (tau::ecs::entity_t entity : pool)
@@ -208,14 +208,15 @@ namespace tau::serialization
 
     void collect_asset_refs(tau::world_t& world, std::vector<asset_handle_t>& out)
     {
-        const std::unordered_map<u32_t, tau::reflection::type_t> by_pool = component_types_by_pool(world);
+        // pools of components that are off too: their assets stay loaded for when they come back
+        const std::unordered_map<u32_t, pool_type_t> by_pool = component_types_by_pool(world);
 
         for (auto [pool_id, pool] : world.registry.storage())
         {
             const auto type_it = by_pool.find(static_cast<u32_t>(pool_id));
             if (type_it == by_pool.end()) { continue; }
 
-            const tau::reflection::type_t type = type_it->second;
+            const tau::reflection::type_t type = type_it->second.type;
             const tau::reflection::func_t get_func = type.func("get"_h);
 
             for (tau::ecs::entity_t entity : pool)
@@ -256,6 +257,8 @@ namespace tau::serialization
 
             for (const scene_property_t& prop : props)
             {
+                // a component's own flag, not a field
+                if (prefix.empty() && prop.prop_hash == detail::ENABLED_HASH) { continue; }
                 const std::string key = prefix + describe_key(prop.prop_name, prop.prop_hash);
                 const tau::reflection::data_t data = type.data(prop.prop_hash);
                 if (!data) { out.push_back({component, key}); }

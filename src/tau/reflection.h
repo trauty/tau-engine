@@ -12,6 +12,7 @@
 #include "tau/ecs.h"
 #include "tau/hash.h"
 #include "tau/nameof.h"
+#include "tau/systems/enabled.h"
 
 #include <array>
 #include <cstddef>
@@ -41,34 +42,39 @@ namespace tau::reflection
 
     using namespace entt::literals;
 
+    // the component whether it is on or off (enabled_system)
     template <typename T>
     any_t get_component(tau::ecs::registry_t& reg, tau::ecs::entity_t entity)
     {
-        if (reg.all_of<T>(entity))
+        if constexpr (std::is_empty_v<T>)
         {
-            if constexpr (std::is_empty_v<T>) { return any_t{std::in_place_type<T>}; }
-            else
+            if (enabled_system::contains<T>(reg, entity)) { return any_t{std::in_place_type<T>}; }
+        }
+        else
+        {
+            if (T* component = enabled_system::find<T>(reg, entity))
             {
-                return any_t{std::in_place_type<T&>, reg.get<T>(entity)};
+                return any_t{std::in_place_type<T&>, *component};
             }
         }
         return {};
     }
 
+    // a new one goes off when its entity is off in the hierarchy, one already there resets in place
     template <typename T>
     void add_component(tau::ecs::registry_t& reg, tau::ecs::entity_t entity)
     {
-        if constexpr (std::is_empty_v<T>) { reg.emplace_or_replace<T>(entity); }
+        if constexpr (std::is_empty_v<T>) { enabled_system::add<T>(reg, entity); }
         else
         {
-            T& component = reg.emplace_or_replace<T>(entity);
+            T& component = enabled_system::add<T>(reg, entity);
             if constexpr (requires { component.on_added(); }) { component.on_added(); }
         }
     }
 
     template <typename T>
     void remove_component(tau::ecs::registry_t& reg, tau::ecs::entity_t entity)
-    { reg.remove<T>(entity); }
+    { enabled_system::remove<T>(reg, entity); }
 
     enum class unit_e : u8_t
     {
@@ -80,6 +86,7 @@ namespace tau::reflection
     {
         NONE = 0,
         NOT_SAVED = 1 << 0,
+        // a field or component the inspector leaves out
         HIDDEN = 1 << 1,
     };
 
@@ -190,10 +197,10 @@ namespace tau::reflection
     class fields_t
     {
       public:
-        fields_t(ctx_t& ctx, const char* label) : m_factory(ctx)
+        fields_t(ctx_t& ctx, const char* label, prop_flags_e flags = prop_flags_e::NONE) : m_factory(ctx)
         {
             m_factory.type(tau::hash_string(tau::type_name<T>()), tau::type_label<T>.c_str())
-                .template custom<editor_prop_t>(label);
+                .template custom<editor_prop_t>(flagged(editor_prop_t{label}, flags));
         }
 
         template <auto MemberPtr>
@@ -273,11 +280,14 @@ namespace tau::reflection
     class component_t : public fields_t<T, component_t<T>>
     {
       public:
-        component_t(ctx_t& ctx, const char* label) : fields_t<T, component_t<T>>(ctx, label)
+        // HIDDEN: not listed in the inspector nor its Add Component menu
+        component_t(ctx_t& ctx, const char* label, prop_flags_e flags = prop_flags_e::NONE)
+            : fields_t<T, component_t<T>>(ctx, label, flags)
         {
             this->m_factory.template func<&get_component<T>>("get"_h)
                 .template func<&add_component<T>>("add"_h)
-                .template func<&remove_component<T>>("remove"_h);
+                .template func<&remove_component<T>>("remove"_h)
+                .template func<&enabled_system::ops_of<T>>("ops"_h);
         }
 
         template <auto Fn>
@@ -297,8 +307,15 @@ namespace tau::reflection
     };
 
     template <typename T>
-    component_t<T> component(ctx_t& ctx, const char* label)
-    { return component_t<T>{ctx, label}; }
+    component_t<T> component(ctx_t& ctx, const char* label, prop_flags_e flags = prop_flags_e::NONE)
+    { return component_t<T>{ctx, label, flags}; }
+
+    // a component type's on / off calls; empty for a type that is not a component
+    inline enabled_system::component_ops_t component_ops(const type_t& type)
+    {
+        const func_t fn = type.func("ops"_h);
+        return fn ? fn.invoke({}).cast<enabled_system::component_ops_t>() : enabled_system::component_ops_t{};
+    }
 
     template <typename T>
     structure_t<T> structure(ctx_t& ctx, const char* label)

@@ -198,6 +198,24 @@ components, the hierarchy, poses and destroy.
   running stage, and it stays valid until then. `destroy({.keep_children =
   true})` moves the children up in its place instead; `destroy_now()` destroys
   at once (not while a view holding it is iterated).
+* `set_enabled(false)` turns the entity off with everything below it, and
+  `set_enabled<T>(false)` turns off one component. A component that is off is
+  out of every view: systems skip it, a light or renderer leaves the frame, a
+  rigidbody loses its body, a camera drops out of the main view's choice, and
+  a collider that is off leaves its body colliding with nothing. Turning an
+  entity back on returns each component and each entity below it to its own
+  setting. Both take effect at the end of the running stage, like `destroy`;
+  the `_now` versions take effect at once. `enabled()`, `enabled_in_hierarchy()`
+  and `enabled<T>()` report the applied state.
+* `has / get / try_get / add / remove` also reach components that are off, and
+  values written to them are kept for when they come back on. Views and the
+  registry's own calls only see components that are on, so code that turns
+  things back on has to find them some other way (tau-game's `toggle` walks the
+  transforms). Only reflected components switch: a component without
+  `TAU_REFLECT` stays on, and its systems keep running for an entity that is
+  off. Tag and transform are always on. Scenes, prefab overrides, undo and Play
+  / Stop keep both settings.
+* To hide a renderer, turn it off: `set_enabled<tau::mesh_renderer_t>(false)`.
 
 Reflected fields can be numbers, bools, strings, `vec3_t`, enums, asset
 handles, entity references, structs registered with `reflection::structure`,

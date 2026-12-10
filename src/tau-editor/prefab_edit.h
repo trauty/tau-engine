@@ -40,7 +40,7 @@ namespace tau::editor::prefab_edit
     void replace_data(world_t& world, asset_t<prefab_t> prefab, nlohmann::json new_data, std::string_view label);
     bool write_data(asset_t<prefab_t> prefab, const nlohmann::json& data, std::filesystem::path& out_source);
 
-    // per component: fields differing from the prefab, "*" if the prefab lacks it
+    // per component: fields differing from the prefab, "*" if the prefab lacks it, "-" if the instance removed it
     using overrides_t = std::unordered_map<std::string, std::unordered_set<std::string>>;
     overrides_t overrides_of(world_t& world, ecs::entity_t entity);
 } // namespace tau::editor::prefab_edit

@@ -765,6 +765,10 @@ namespace tau::editor::prefab_edit
             if (!reference.contains(component)) { out[component].insert("*"); }
             for (const auto& [field, value] : fields.items()) { out[component].insert(field); }
         }
+        for (const nlohmann::json& component : diff.value("removed", nlohmann::json::array()))
+        {
+            if (component.is_string()) { out[component.get<std::string>()].insert("-"); }
+        }
         return out;
     }
 } // namespace tau::editor::prefab_edit

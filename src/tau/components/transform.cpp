@@ -1,5 +1,6 @@
 #include "tau/components/transform.h"
 
+#include "tau/components/enabled.h"
 #include "tau/components/reflect.h"
 #include "tau/components/tag.h"
 #include "tau/reflection.h"
@@ -17,6 +18,8 @@ namespace tau::reflection
     void reflect_transform(ctx_t& ctx)
     {
         component<tag_t>(ctx, "Tag").field<&tag_t::name>("Entity Name");
+        // the inspector's checkbox, not a component of its own there
+        component<disabled_t>(ctx, "Disabled", prop_flags_e::HIDDEN);
 
         component<transform_t>(ctx, "Transform")
             .field<&transform_t::local_position>("Position")

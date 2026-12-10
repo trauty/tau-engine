@@ -163,7 +163,7 @@ namespace tau::renderer::transparency
             for (const u32_t slot : scene.transparent)
             {
                 const gpu::Instance& inst = *instances.row<gpu::Instance>(0, slot);
-                if ((inst.flags & (TAU_INSTANCE_REMOVED | TAU_INSTANCE_HIDDEN)) != 0) { continue; }
+                if ((inst.flags & TAU_INSTANCE_REMOVED) != 0) { continue; }
                 const geometry::part_cull_t part = parts.cull(inst.part);
                 if (part.level0_meshlets == 0) { continue; }
                 const gpu::MaterialRow row = material_rows.row(inst.material);

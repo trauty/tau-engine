@@ -15,7 +15,6 @@ namespace tau
         // one per submesh, an empty slot draws the material the mesh brought
         std::vector<asset_t<material_t>> materials;
 
-        bool active = true;
         bool casts_shadow = true;
         // off: the GI's probe rays pass through it (it neither bounces light nor blocks it there), it still receives
         // the GI; for small or fast movers

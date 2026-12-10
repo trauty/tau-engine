@@ -17,6 +17,7 @@
 #include "tau/entity.h"
 #include "tau/guid.h"
 #include "tau/serialization.h"
+#include "tau/systems/enabled.h"
 #include "tau/systems/guid.h"
 #include "tau/systems/transform.h"
 
@@ -417,10 +418,17 @@ namespace tau::editor::panels
 
             const std::string name = display_name(world, entity);
             const bool part = world.registry.all_of<prefab_part_t>(entity);
-            if (part) { ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.45f, 0.72f, 1.0f, 1.0f)); }
+            const bool off = !enabled_system::enabled_in_hierarchy(world.registry, entity);
+            if (part || off)
+            {
+                ImVec4 color = part ? ImVec4(0.45f, 0.72f, 1.0f, 1.0f) : ImGui::GetStyleColorVec4(ImGuiCol_Text);
+                // turned off, or below one
+                if (off) { color.w *= 0.45f; }
+                ImGui::PushStyleColor(ImGuiCol_Text, color);
+            }
             const bool open = ImGui::TreeNodeEx(reinterpret_cast<void*>(static_cast<intptr_t>(guid)), flags, "%s",
                                                 renaming ? "" : name.c_str());
-            if (part) { ImGui::PopStyleColor(); }
+            if (part || off) { ImGui::PopStyleColor(); }
 
             if (ctx.scroll_to_selection && guid == ctx.selection.primary()) { ImGui::SetScrollHereY(0.5f); }
 

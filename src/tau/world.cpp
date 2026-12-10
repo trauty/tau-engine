@@ -12,6 +12,7 @@
 #include "tau/serialization.h"
 #include "tau/systems/animation.h"
 #include "tau/systems/camera.h"
+#include "tau/systems/enabled.h"
 #include "tau/systems/guid.h"
 #include "tau/systems/transform.h"
 #include "tau/tween.h"
@@ -45,6 +46,7 @@ namespace tau
     {
         transform_system::connect(registry);
         guid_system::connect(registry);
+        enabled_system::connect(registry);
 
         physics::detail::create(*this);
 
@@ -93,7 +95,7 @@ namespace tau
     void world_t::advance(f64 real_dt)
     {
         if (!is_simulating) { return; }
-        apply_destroys();
+        apply_pending();
 
         const f64 dt = std::min(real_dt, MAX_FRAME_DT) * static_cast<f64>(clock_scale);
         accumulator += dt;
@@ -109,7 +111,7 @@ namespace tau
             in_fixed_step = true;
             physics::detail::begin_step(*this);
             run_stage(*this, game::stage_e::FIXED, step_tick);
-            apply_destroys();
+            apply_pending();
             // the step's systems saw what happened since the last step
             input::detail::end_step();
             physics::detail::step(*this, static_cast<f32>(FIXED_DT));
@@ -140,12 +142,12 @@ namespace tau
         // Play began after this frame's advance (the editor's UI): a frame of its own, no time passed
         if (is_simulating && !frame_started) { start_frame(0.0, 0.0); }
         frame_started = false;
-        apply_destroys();
+        apply_pending();
         if (is_simulating)
         {
             tween::update(*this, frame_tick.dt);
             run_stage(*this, game::stage_e::UPDATE, frame_tick);
-            apply_destroys();
+            apply_pending();
             animation_system::play(registry, frame_tick.dt);
             physics::detail::interpolate(*this);
         }
@@ -159,7 +161,7 @@ namespace tau
         {
             cpu_timers::set(cpu_timers::stage_e::SYSTEMS);
             run_stage(*this, game::stage_e::LATE, frame_tick);
-            apply_destroys();
+            apply_pending();
             cpu_timers::set(cpu_timers::stage_e::TRANSFORMS);
             transform_system::update(registry, true);
         }
@@ -182,20 +184,26 @@ namespace tau
         doomed.clear();
         doomed_lifting.clear();
         transform_system::destroy_all(registry);
+        // the clear's destroy hooks queued what is gone
+        enabled_system::clear(registry);
     }
 
-    void world_t::apply_destroys()
+    void world_t::apply_pending()
     {
-        // a destroy hook may queue more
-        while (!doomed.empty() || !doomed_lifting.empty())
+        // a destroy hook may queue more; the destroys first, the on / off requests skip what they took
+        do
         {
-            for (const ecs::entity_t entity : doomed_lifting) { transform_system::lift_children(registry, entity); }
-            doomed.insert(doomed.end(), doomed_lifting.begin(), doomed_lifting.end());
-            doomed_lifting.clear();
+            while (!doomed.empty() || !doomed_lifting.empty())
+            {
+                for (const ecs::entity_t entity : doomed_lifting) { transform_system::lift_children(registry, entity); }
+                doomed.insert(doomed.end(), doomed_lifting.begin(), doomed_lifting.end());
+                doomed_lifting.clear();
 
-            applying.swap(doomed);
-            transform_system::destroy(registry, applying);
-            applying.clear();
-        }
+                applying.swap(doomed);
+                transform_system::destroy(registry, applying);
+                applying.clear();
+            }
+            enabled_system::apply(*this);
+        } while (!doomed.empty() || !doomed_lifting.empty());
     }
 } // namespace tau

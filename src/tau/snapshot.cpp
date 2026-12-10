@@ -436,14 +436,17 @@ namespace tau::snapshot
 
         for (const ecs::entity_t entity : entities) { put_entity(c, entity); }
 
-        for (auto [pool_id, type] : serialization::detail::component_types_by_pool(world))
+        // a section per pool: a type's components that are off have their own
+        for (auto [pool_id, pool_type] : serialization::detail::component_types_by_pool(world))
         {
             const auto* pool = reg.storage(pool_id);
             if (!pool || pool->empty()) { continue; }
+            const reflection::type_t& type = pool_type.type;
 
             c.w.put(static_cast<u32_t>(type.alias()));
             const std::size_t size_at = c.w.out.size();
             c.w.put(u32_t{0});
+            c.w.put(u8_t{pool_type.state == enabled_system::state_e::OFF});
             const std::size_t count_at = c.w.out.size();
             c.w.put(u32_t{0});
 
@@ -502,7 +505,10 @@ namespace tau::snapshot
             const reflection::func_t get_func = type ? type.func("get"_h) : reflection::func_t{};
             const reflection::func_t add_func = type ? type.func("add"_h) : reflection::func_t{};
             const reflection::func_t on_changed = type ? type.func("on_changed"_h) : reflection::func_t{};
+            const enabled_system::component_ops_t ops =
+                type ? reflection::component_ops(type) : enabled_system::component_ops_t{};
 
+            const bool off = s.r.get<u8_t>() != 0;
             const u32_t count = s.r.get<u32_t>();
             for (u32_t i = 0; i < count && get_func && s.r.ok; i++)
             {
@@ -519,6 +525,8 @@ namespace tau::snapshot
                     break;
                 }
                 if (on_changed) { on_changed.invoke({}, reflection::forward_as_meta(reg), entity); }
+                // after the fields: the move takes it out from under `instance`
+                if (off && ops.set_enabled) { ops.set_enabled(reg, entity, false); }
             }
 
             if (!get_func || !s.r.ok)
@@ -540,6 +548,8 @@ namespace tau::snapshot
             }
             transform_system::set_parent(reg, entities[i], parent);
         }
+        // entities below turned off ones: their components go off now
+        enabled_system::refresh(world);
 
         if (!complete) { TAU_LOG_ERROR("SNAPSHOT", "Snapshot restored incompletely"); }
         return complete;

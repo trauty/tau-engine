@@ -339,7 +339,6 @@ namespace tau::renderer::scene
             hot.mesh = mr.mesh.handle.guid;
             hot.materials = hash_materials(mr.materials);
             hot.material_count = static_cast<u32_t>(mr.materials.size());
-            hot.active = mr.active;
             hot.casts_shadow = mr.casts_shadow;
             hot.contributes_gi = mr.contributes_gi;
 
@@ -376,7 +375,6 @@ namespace tau::renderer::scene
             u32_t flags = TAU_INSTANCE_MOVING;
             if (has_copy) { flags |= TAU_INSTANCE_DEFORMED | TAU_INSTANCE_DYNAMIC; }
             if (r.dynamic) { flags |= TAU_INSTANCE_DYNAMIC; }
-            if (!mr.active) { flags |= TAU_INSTANCE_HIDDEN; }
             if (!mr.casts_shadow) { flags |= TAU_INSTANCE_NO_SHADOW; }
             if (!mr.contributes_gi) { flags |= TAU_INSTANCE_NO_GI; }
 
@@ -658,8 +656,8 @@ namespace tau::renderer::scene
                 render_scene_t::renderer_hot_t& hot = s.renderer_hot[i];
                 const mesh_renderer_t& mr = *component;
                 bool again = (hot.pending && any_ready) || mr.mesh.handle.guid != hot.mesh ||
-                             mr.materials.size() != hot.material_count || mr.active != hot.active ||
-                             mr.casts_shadow != hot.casts_shadow || mr.contributes_gi != hot.contributes_gi ||
+                             mr.materials.size() != hot.material_count || mr.casts_shadow != hot.casts_shadow ||
+                             mr.contributes_gi != hot.contributes_gi ||
                              (hot.material_count > 0 && hash_materials(mr.materials) != hot.materials);
                 if (!again && !reloaded.empty())
                 {
@@ -1082,13 +1080,13 @@ namespace tau::renderer::scene
             }
         }
 
-        // an instance row as the TLAS sees it; zero (inactive) when removed, hidden or without a BLAS yet
+        // an instance row as the TLAS sees it; zero (inactive) when removed or without a BLAS yet
         VkAccelerationStructureInstanceKHR tlas_row(const geometry::parts_lock_t& parts,
                                                     const materials::rows_lock_t& material_rows,
                                                     const gpu::Instance& inst, u32_t slot)
         {
             VkAccelerationStructureInstanceKHR out = {};
-            if ((inst.flags & (TAU_INSTANCE_REMOVED | TAU_INSTANCE_HIDDEN)) != 0) { return out; }
+            if ((inst.flags & TAU_INSTANCE_REMOVED) != 0) { return out; }
             const VkDeviceAddress blas = parts.blas_address(inst.part);
             if (blas == 0) { return out; }
             static_assert(sizeof(out.transform) == sizeof(inst.world));
@@ -1115,7 +1113,7 @@ namespace tau::renderer::scene
         {
             gpu::CullRecord out = {};
             out.bucket = TAU_CULL_BUCKET_NONE;
-            if ((inst.flags & (TAU_INSTANCE_REMOVED | TAU_INSTANCE_HIDDEN)) != 0) { return out; }
+            if ((inst.flags & TAU_INSTANCE_REMOVED) != 0) { return out; }
             const geometry::part_cull_t part = parts.cull(inst.part);
             if (part.meshlets == 0) { return out; }
             const gpu::MaterialRow row = material_rows.row(inst.material);
@@ -1160,7 +1158,7 @@ namespace tau::renderer::scene
         bool transparent_row(const geometry::parts_lock_t& parts, const materials::rows_lock_t& material_rows,
                              const gpu::Instance& inst)
         {
-            if ((inst.flags & (TAU_INSTANCE_REMOVED | TAU_INSTANCE_HIDDEN)) != 0) { return false; }
+            if ((inst.flags & TAU_INSTANCE_REMOVED) != 0) { return false; }
             if ((material_rows.flags(inst.material) & TAU_MATERIAL_DOMAIN_MASK) != TAU_MATERIAL_DOMAIN_TRANSPARENT)
             {
                 return false;

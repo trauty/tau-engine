@@ -16,6 +16,8 @@ namespace tau
     // the locals only, safe to copy; the hierarchy lives in transform_system (parent, first_child, set_parent)
     struct TAU_ENGINE_API transform_t
     {
+        static constexpr bool ALWAYS_ENABLED = true;
+
         vec3 local_position;
         quat local_rotation;
         vec3 local_scale = {1.0f, 1.0f, 1.0f};

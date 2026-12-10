@@ -164,7 +164,6 @@ namespace tau::renderer
             // a hash of the material handles
             u64_t materials = 0;
             u32_t material_count = 0;
-            bool active = true;
             bool casts_shadow = true;
             bool contributes_gi = true;
             // the mesh, or a part's material, was not loaded: tried again when something finished loading

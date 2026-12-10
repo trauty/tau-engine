@@ -4,6 +4,7 @@
 #include "tau/assets/mesh.h"
 #include "tau/components/reflect.h"
 #include "tau/reflection.h"
+#include "tau/serialization.h"
 
 namespace tau
 {
@@ -25,8 +26,11 @@ namespace tau::reflection
         component<mesh_renderer_t>(ctx, "Mesh Renderer")
             .field<&mesh_renderer_t::mesh>("Mesh")
             .field<&mesh_renderer_t::materials>("Materials")
-            .field<&mesh_renderer_t::active>("Active")
             .field<&mesh_renderer_t::casts_shadow>("Casts Shadow")
             .field<&mesh_renderer_t::contributes_gi>("Contributes GI");
+
+        // set_enabled<mesh_renderer_t> turns one off now: dropped from old scenes
+        static constexpr serialization::field_move_t GONE[] = {{"active"}};
+        serialization::register_field_moves<mesh_renderer_t>(GONE);
     }
 } // namespace tau::reflection

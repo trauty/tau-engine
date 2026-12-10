@@ -30,15 +30,42 @@ namespace tau::serialization
 
     namespace detail
     {
-        std::unordered_map<u32_t, tau::reflection::type_t> component_types_by_pool(tau::world_t& world)
+        std::unordered_map<u32_t, pool_type_t> component_types_by_pool(tau::world_t& world)
         {
-            std::unordered_map<u32_t, tau::reflection::type_t> by_pool;
+            using tau::enabled_system::state_e;
+            std::unordered_map<u32_t, pool_type_t> by_pool;
             for (auto [meta_id, type] : tau::reflection::resolve(*world.reflection_ctx))
             {
                 if (!type.func("get"_h)) { continue; } // not a component
-                by_pool.emplace(static_cast<u32_t>(type.info().hash()), type);
+                const u32_t hash = static_cast<u32_t>(type.info().hash());
+                for (const state_e state : {state_e::ON, state_e::OFF, state_e::INACTIVE})
+                {
+                    by_pool.emplace(tau::enabled_system::pool_id(hash, state), pool_type_t{type, state});
+                }
             }
             return by_pool;
+        }
+
+        nlohmann::json enabled_field(bool enabled)
+        {
+            return {
+                {"ty", static_cast<u8_t>(scene_value_type_e::BOOL)},
+                {"v",  enabled                                    }
+            };
+        }
+
+        std::optional<bool> take_enabled(const std::vector<scene_property_t>& props,
+                                         std::vector<scene_property_t>& rest)
+        {
+            const auto it = std::find_if(props.begin(), props.end(),
+                                         [](const scene_property_t& p) { return p.prop_hash == ENABLED_HASH; });
+            if (it == props.end()) { return std::nullopt; }
+            rest.clear();
+            for (const scene_property_t& p : props)
+            {
+                if (&p != &*it) { rest.push_back(p); }
+            }
+            return it->type != scene_value_type_e::BOOL || it->pod[0] != 0;
         }
     } // namespace detail
 
@@ -91,7 +118,7 @@ namespace tau::serialization
     {
         nlohmann::json encode_components(tau::world_t& world, tau::ecs::entity_t entity, const entity_refs_t& refs)
         {
-            const std::unordered_map<u32_t, tau::reflection::type_t> by_pool = component_types_by_pool(world);
+            const std::unordered_map<u32_t, pool_type_t> by_pool = component_types_by_pool(world);
             nlohmann::json components = nlohmann::json::object();
 
             for (auto [pool_id, pool] : world.registry.storage())
@@ -101,13 +128,18 @@ namespace tau::serialization
                 const auto type_it = by_pool.find(static_cast<u32_t>(pool_id));
                 if (type_it == by_pool.end()) { continue; }
 
-                const tau::reflection::type_t type = type_it->second;
+                const tau::reflection::type_t type = type_it->second.type;
                 tau::reflection::any_t instance =
                     type.func("get"_h).invoke({}, tau::reflection::forward_as_meta(world.registry), entity);
                 if (!instance) { continue; }
 
+                nlohmann::json fields = encode_fields(*world.reflection_ctx, type, instance, refs);
+                if (type_it->second.state == tau::enabled_system::state_e::OFF)
+                {
+                    fields[ENABLED_KEY] = enabled_field(false);
+                }
                 components[tau::reflection::meta_key(type.name(), static_cast<u32_t>(type.alias()))] =
-                    encode_fields(*world.reflection_ctx, type, instance, refs);
+                    std::move(fields);
             }
 
             return components;
@@ -140,7 +172,7 @@ namespace tau::serialization
         nlohmann::json scene_data;
         scene_data["entities"] = nlohmann::json::array();
 
-        const std::unordered_map<u32_t, tau::reflection::type_t> by_pool = component_types_by_pool(world);
+        const std::unordered_map<u32_t, pool_type_t> by_pool = component_types_by_pool(world);
 
         const std::vector<tau::ecs::entity_t> entities = hierarchy_order(world.registry);
         for (tau::ecs::entity_t entity : entities) { tau::guid_system::ensure(world.registry, entity); }
@@ -182,7 +214,8 @@ namespace tau::serialization
             const auto type_it = by_pool.find(static_cast<u32_t>(pool_id));
             if (type_it == by_pool.end()) { continue; }
 
-            const tau::reflection::type_t type = type_it->second;
+            const tau::reflection::type_t type = type_it->second.type;
+            const bool off = type_it->second.state == tau::enabled_system::state_e::OFF;
             const tau::reflection::func_t get_func = type.func("get"_h);
             const std::string type_key = tau::reflection::meta_key(type.name(), static_cast<u32_t>(type.alias()));
 
@@ -195,8 +228,9 @@ namespace tau::serialization
                     get_func.invoke({}, tau::reflection::forward_as_meta(world.registry), entity);
                 if (!instance) { continue; }
 
-                scene_data["entities"][slot_it->second]["components"][type_key] =
-                    encode_fields(*world.reflection_ctx, type, instance, refs);
+                nlohmann::json fields = encode_fields(*world.reflection_ctx, type, instance, refs);
+                if (off) { fields[ENABLED_KEY] = enabled_field(false); }
+                scene_data["entities"][slot_it->second]["components"][type_key] = std::move(fields);
             }
         }
 
@@ -488,8 +522,12 @@ namespace tau::serialization
                 }
                 if (!instance) { continue; }
 
+                std::vector<scene_property_t> rest;
+                const std::optional<bool> flag = take_enabled(comp.properties, rest);
+                const std::vector<scene_property_t>& props = flag ? rest : comp.properties;
+
                 std::vector<std::string> unknown;
-                apply_fields(*world.reflection_ctx, instance, type, comp.properties, refs,
+                apply_fields(*world.reflection_ctx, instance, type, props, refs,
                              describe_key(comp.type_name, comp.type_hash),
                              comp.source_json.empty() ? nullptr : &unknown);
                 if (!unknown.empty())
@@ -509,6 +547,13 @@ namespace tau::serialization
                 if (tau::reflection::func_t on_changed = type.func("on_changed"_h); on_changed)
                 {
                     on_changed.invoke({}, tau::reflection::forward_as_meta(world.registry), entity);
+                }
+
+                // after the fields: the move takes the component out from under `instance`; a load or an undo
+                // is outside any view
+                if (const auto ops = tau::reflection::component_ops(type); ops.set_enabled)
+                {
+                    ops.set_enabled(world.registry, entity, flag.value_or(true));
                 }
             }
 
@@ -627,6 +672,8 @@ namespace tau::serialization
             tau::transform_system::set_parent(world.registry, created[i], parent);
         }
 
+        // entities below turned off ones go off now, not at the next frame
+        tau::enabled_system::refresh(world);
         return created;
     }
 
@@ -652,7 +699,7 @@ namespace tau::serialization
         }
 
         const entity_refs_t refs{.reg = &reg, .by_file_id = &by_guid, .search_world = true};
-        const std::unordered_map<u32_t, tau::reflection::type_t> by_pool = component_types_by_pool(world);
+        const std::unordered_map<u32_t, pool_type_t> by_pool = component_types_by_pool(world);
 
         std::vector<tau::reflection::type_t> extra;
         for (const entity_state_t& s : states)
@@ -669,11 +716,11 @@ namespace tau::serialization
                 const auto type_it = by_pool.find(static_cast<u32_t>(pool_id));
                 if (type_it == by_pool.end() || !pool.contains(entity)) { continue; }
 
-                const u32_t type_hash = static_cast<u32_t>(type_it->second.alias());
+                const u32_t type_hash = static_cast<u32_t>(type_it->second.type.alias());
                 if (std::none_of(parsed.components.begin(), parsed.components.end(),
                                  [type_hash](const scene_component_t& c) { return c.type_hash == type_hash; }))
                 {
-                    extra.push_back(type_it->second);
+                    extra.push_back(type_it->second.type);
                 }
             }
             for (const tau::reflection::type_t& type : extra)
@@ -744,5 +791,6 @@ namespace tau::serialization
             if (!s.state) { doomed.push_back(tau::guid_system::find(reg, s.guid)); }
         }
         tau::transform_system::destroy(reg, doomed);
+        tau::enabled_system::refresh(world);
     }
 } // namespace tau::serialization

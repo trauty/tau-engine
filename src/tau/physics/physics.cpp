@@ -10,6 +10,7 @@
 #include "tau/physics/jolt_job_system_int.h"
 #include "tau/physics/physics_internal.h"
 #include "tau/render/overlay.h"
+#include "tau/systems/enabled.h"
 #include "tau/systems/transform.h"
 #include "tau/world.h"
 #include "tau/world_internal.h"
@@ -28,6 +29,7 @@
 #include <Jolt/Physics/Collision/RayCast.h>
 #include <Jolt/Physics/Collision/Shape/BoxShape.h>
 #include <Jolt/Physics/Collision/Shape/CapsuleShape.h>
+#include <Jolt/Physics/Collision/Shape/EmptyShape.h>
 #include <Jolt/Physics/Collision/Shape/RotatedTranslatedShape.h>
 #include <Jolt/Physics/Collision/Shape/SphereShape.h>
 #include <Jolt/Physics/PhysicsSystem.h>
@@ -322,6 +324,15 @@ namespace tau::physics::detail
 
         f32 max_abs(f32 a, f32 b) { return std::max(std::abs(a), std::abs(b)); }
 
+        // no collider on but one turned off: the body collides with nothing
+        bool collider_off(const ecs::registry_t& reg, ecs::entity_t entity)
+        {
+            using enabled_system::state_e;
+            return enabled_system::state_of<box_collider_t>(reg, entity) == state_e::OFF ||
+                   enabled_system::state_of<sphere_collider_t>(reg, entity) == state_e::OFF ||
+                   enabled_system::state_of<capsule_collider_t>(reg, entity) == state_e::OFF;
+        }
+
         // first of box, sphere, capsule
         u64_t shape_key(ecs::registry_t& reg, ecs::entity_t entity, const vec3& scale)
         {
@@ -338,7 +349,7 @@ namespace tau::physics::detail
             {
                 return mix(mix(mix(mix(key, u64_t{3}), capsule->radius), capsule->height), capsule->offset);
             }
-            return mix(key, u64_t{0});
+            return mix(key, u64_t{collider_off(reg, entity) ? 4u : 0u});
         }
 
         JPH::RefConst<JPH::Shape> build_shape(ecs::registry_t& reg, ecs::entity_t entity, const vec3& scale)
@@ -361,6 +372,10 @@ namespace tau::physics::detail
                 shape = half_cylinder > 0.0f ? JPH::RefConst<JPH::Shape>(new JPH::CapsuleShape(half_cylinder, radius))
                                              : JPH::RefConst<JPH::Shape>(new JPH::SphereShape(radius));
                 offset = capsule->offset * scale;
+            }
+            else if (!reg.all_of<box_collider_t>(entity) && collider_off(reg, entity))
+            {
+                shape = new JPH::EmptyShape();
             }
             else
             {
@@ -611,6 +626,15 @@ namespace tau::physics::detail
                                 rb.type == body_type_e::STATIC ? JPH::EActivation::DontActivate
                                                                : JPH::EActivation::Activate);
                 body.shape_key = shape;
+                // the new shape's own mass came with it: the rigidbody's again, its inertia scaled along
+                if (rb.type == body_type_e::DYNAMIC)
+                {
+                    const JPH::BodyLockWrite lock(state->system.GetBodyLockInterface(), body.id);
+                    if (lock.Succeeded())
+                    {
+                        lock.GetBody().GetMotionProperties()->ScaleToMass(std::max(rb.mass, 0.001f));
+                    }
+                }
             }
 
             body.previous = local_pose(transform);

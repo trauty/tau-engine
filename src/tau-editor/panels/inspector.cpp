@@ -16,12 +16,14 @@
 #include "tau/assets/scene.h"
 #include "tau/assets/shader.h"
 #include "tau/assets/texture.h"
+#include "tau/components/enabled.h"
 #include "tau/components/prefab.h"
 #include "tau/components/tag.h"
 #include "tau/components/transform.h"
 #include "tau/components/unresolved.h"
 #include "tau/ecs_fwd.h"
 #include "tau/engine.h"
+#include "tau/entity.h"
 #include "tau/hash.h"
 #include "tau/log.h"
 #include "tau/reflection.h"
@@ -735,17 +737,46 @@ namespace tau::editor::panels
                                        world.registry.get<prefab_part_t>(selected_entity).source);
                 }
 
+                // the entity's own flag (disabled_t, hidden below); below a turned off one it stays off either way
+                {
+                    const entity_ref_t entity{&world, selected_entity};
+                    bool on = entity.enabled();
+                    const tau::reflection::type_t flag = tau::reflection::resolve<disabled_t>(*world.reflection_ctx);
+                    if (overrides.contains(tau::reflection::meta_key(flag.name(), static_cast<u32_t>(flag.alias()))))
+                    {
+                        mark_override();
+                    }
+                    if (ImGui::Checkbox("Enabled", &on))
+                    {
+                        entity.set_enabled_now(on);
+                        history::edited(world, target, on ? "Enable Entity" : "Disable Entity");
+                    }
+                    if (on && !entity.enabled_in_hierarchy())
+                    {
+                        ImGui::SameLine();
+                        ImGui::TextDisabled("(off: an entity above it is turned off)");
+                    }
+                }
+
                 for (auto [id, type] : tau::reflection::resolve(*world.reflection_ctx))
                 {
                     if (tau::reflection::func_t get_func = type.func("get"_h); get_func)
                     {
+                        tau::reflection::editor_prop_t* type_prop = type.custom();
+                        if (type_prop && has_flag(type_prop->flags, tau::reflection::prop_flags_e::HIDDEN))
+                        {
+                            continue;
+                        }
+
                         tau::reflection::any_t instance =
                             get_func.invoke({}, tau::reflection::forward_as_meta(world.registry), selected_entity);
 
                         if (instance)
                         {
-                            tau::reflection::editor_prop_t* type_prop = type.custom();
                             const char* header_name = type_prop ? type_prop->name : "UnknownComponent";
+                            const enabled_system::component_ops_t ops = tau::reflection::component_ops(type);
+                            const enabled_system::state_e state =
+                                ops.state ? ops.state(world.registry, selected_entity) : enabled_system::state_e::ON;
 
                             ImGui::PushID(static_cast<i32>(id));
 
@@ -758,8 +789,31 @@ namespace tau::editor::panels
                             const std::string header =
                                 std::string(header_name) + (added ? "  (added)" : "") + "###" + header_name;
 
+                            // greyed while it does not run: off itself or under a turned off entity
+                            const bool running = state == enabled_system::state_e::ON;
+                            if (!running)
+                            {
+                                ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+                            }
                             bool header_open = ImGui::CollapsingHeader(
                                 header.c_str(), ImGuiTreeNodeFlags_DefaultOpen | ImGuiTreeNodeFlags_AllowOverlap);
+                            if (!running) { ImGui::PopStyleColor(); }
+
+                            if (ops.set_enabled && !ops.always_enabled)
+                            {
+                                ImGui::SameLine(ImGui::GetWindowWidth() - 30.0f - ImGui::GetFrameHeight() -
+                                                ImGui::GetStyle().ItemSpacing.x);
+                                bool on = state != enabled_system::state_e::OFF;
+                                if (ImGui::Checkbox("##enabled", &on))
+                                {
+                                    ops.set_enabled(world.registry, selected_entity, on);
+                                    history::edited(world, target,
+                                                    std::string(on ? "Enable " : "Disable ") + header_name);
+                                    // instance pointed into the pool it left
+                                    ImGui::PopID();
+                                    continue;
+                                }
+                            }
 
                             ImGui::SameLine(ImGui::GetWindowWidth() - 30.0f);
                             if (ImGui::Button("X"))
@@ -845,6 +899,11 @@ namespace tau::editor::panels
                     {
                         tau::reflection::func_t add_func = type.func("add"_h);
                         tau::reflection::func_t get_func = type.func("get"_h);
+                        const tau::reflection::editor_prop_t* hidden_prop = type.custom();
+                        if (hidden_prop && has_flag(hidden_prop->flags, tau::reflection::prop_flags_e::HIDDEN))
+                        {
+                            continue;
+                        }
 
                         if (add_func && get_func)
                         {

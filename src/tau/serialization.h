@@ -44,6 +44,8 @@ namespace tau::serialization
     TAU_ENGINE_API scene_t scene_from_json(const nlohmann::json& scene_data);
     // false: logged, the old file kept
     TAU_ENGINE_API bool write_scene_binary(const scene_t& scene, const std::string& output_path);
+    // the on / off states below turned off entities are applied at its end, at once: outside a stage only (a view
+    // over a component that moves breaks)
     TAU_ENGINE_API std::vector<ecs::entity_t> instantiate_scene(tau::world_t& world, const scene_t& scene);
 
     // one entity for undo: guid, parent, next sibling, components, refs as guids

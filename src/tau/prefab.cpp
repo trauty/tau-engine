@@ -168,6 +168,12 @@ namespace tau::prefab
                     nlohmann::json diff = diff_value(ref[field], value);
                     if (!diff.is_null()) { changed[key][field] = std::move(diff); }
                 }
+                // the flag is saved only while off: on here against off in the prefab says so
+                if (ref.contains(serialization::detail::ENABLED_KEY) &&
+                    !fields.contains(serialization::detail::ENABLED_KEY))
+                {
+                    changed[key][serialization::detail::ENABLED_KEY] = serialization::detail::enabled_field(true);
+                }
             }
 
             nlohmann::json removed = nlohmann::json::array();

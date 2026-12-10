@@ -7,6 +7,7 @@
 #include "tau/log.h"
 #include "tau/math.h"
 #include "tau/profiling.h"
+#include "tau/systems/enabled.h"
 
 #include <algorithm>
 #include <cmath>
@@ -213,6 +214,7 @@ namespace tau::transform_system
 
             mark_pending(reg, child);
             n->is_dirty = true;
+            enabled_system::mark(reg, child);
         }
 
         static void on_construct(ecs::registry_t& reg, ecs::entity_t entity)
@@ -258,6 +260,7 @@ namespace tau::transform_system
                 link(h, child, c, n.parent, entity);
                 c.is_dirty = true;
                 mark_pending(reg, child);
+                enabled_system::mark(reg, child);
                 child = next;
             }
         }
@@ -289,6 +292,8 @@ namespace tau::transform_system
             touch(h, n->parent);
             unlink(h, entity, *n);
             free_node(reg, *n);
+            // a removed transform: no parent to be off under any more
+            enabled_system::mark(reg, entity);
         }
 
         static void destroy(ecs::registry_t& reg, std::span<const ecs::entity_t> roots)

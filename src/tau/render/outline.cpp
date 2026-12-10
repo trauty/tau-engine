@@ -152,7 +152,7 @@ namespace tau::renderer::outline
                 if (slot >= total) { continue; }
                 bits[slot >> 5] |= 1u << (slot & 31u);
                 const gpu::Instance& inst = *instances.row<gpu::Instance>(0, slot);
-                if ((inst.flags & (TAU_INSTANCE_REMOVED | TAU_INSTANCE_HIDDEN)) != 0) { continue; }
+                if ((inst.flags & TAU_INSTANCE_REMOVED) != 0) { continue; }
                 const u32_t meshlets = parts.cull(inst.part).level0_meshlets;
                 for (u32_t m = 0; m < meshlets; m++)
                 {

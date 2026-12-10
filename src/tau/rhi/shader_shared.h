@@ -613,7 +613,6 @@
 #define TAU_INSTANCE_REMOVED 2u  // the slot holds no live instance: stored hits that name it are stale
 #define TAU_INSTANCE_DEFORMED 4u // skinned: the previous pose sits at vertex + prev_vertex_offset
 #define TAU_INSTANCE_DYNAMIC 8u  // moved while simulating, or skinned: takes dynamic decals only
-#define TAU_INSTANCE_HIDDEN 16u  // its mesh renderer is inactive
 #define TAU_INSTANCE_NO_SHADOW 32u
 #define TAU_INSTANCE_NO_GI 64u // probe rays pass through it (mesh_renderer_t.contributes_gi off)
 

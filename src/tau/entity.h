@@ -4,13 +4,16 @@
 #include "tau/components/transform.h"
 #include "tau/defines.h"
 #include "tau/guid.h"
+#include "tau/systems/enabled.h"
 #include "tau/systems/guid.h"
 #include "tau/systems/transform.h"
 #include "tau/world.h"
 
+#include <cassert>
 #include <span>
 #include <string>
 #include <string_view>
+#include <type_traits>
 #include <utility>
 
 namespace tau
@@ -32,6 +35,12 @@ namespace tau
         // at once: a view being iterated that holds one of them breaks
         TAU_ENGINE_API void destroy_now(world_t& world, std::span<const ecs::entity_t> entities,
                                         const destroy_desc_t& desc = {});
+
+        // the entities' own flags at the end of the running stage (outside a stage: when the next frame starts),
+        // after its destroys; off, their components and everything below them go off
+        TAU_ENGINE_API void set_enabled(world_t& world, std::span<const ecs::entity_t> entities, bool enabled);
+        // at once: a view being iterated over one of their components breaks
+        TAU_ENGINE_API void set_enabled_now(world_t& world, std::span<const ecs::entity_t> entities, bool enabled);
     } // namespace entity
 
     // the children in sibling order; the next one is read before a child is handed out, so destroy_now on it is fine
@@ -82,31 +91,81 @@ namespace tau
         explicit operator bool() const { return valid(); }
         bool operator==(const entity_ref_t& other) const { return world == other.world && id == other.id; }
 
+        // has / get / try_get / add / remove reach a component whether it is on or off: one that is off keeps its
+        // values and the writes to it for when it comes back. Views and the registry's own calls see only those on
         template <typename T>
         bool has() const
-        { return valid() && world->registry.all_of<T>(id); }
+        { return valid() && enabled_system::contains<T>(world->registry, id); }
 
         template <typename T>
         T& get() const
-        { return world->registry.get<T>(id); }
+        {
+            T* component = enabled_system::find<T>(world->registry, id);
+            assert(component && "entity_ref_t::get without the component");
+            return *component;
+        }
 
         template <typename T>
         T* try_get() const
-        { return valid() ? world->registry.try_get<T>(id) : nullptr; }
+        { return valid() ? enabled_system::find<T>(world->registry, id) : nullptr; }
 
-        // replaces one already there (a transform keeps its place in the hierarchy)
+        // replaces one already there in place, on or off (a transform keeps its place in the hierarchy); a new one
+        // is off while the entity is off in the hierarchy
         template <typename T, typename... Args>
-        T& add(Args&&... args) const
+        decltype(auto) add(Args&&... args) const
         {
-            T& component = world->registry.emplace_or_replace<T>(id, std::forward<Args>(args)...);
-            if constexpr (requires { component.on_added(); }) { component.on_added(); }
-            return component;
+            if constexpr (std::is_empty_v<T>) { enabled_system::add<T>(world->registry, id); }
+            else
+            {
+                T& component = enabled_system::add<T>(world->registry, id, std::forward<Args>(args)...);
+                if constexpr (requires { component.on_added(); }) { component.on_added(); }
+                return component;
+            }
         }
 
         template <typename T>
         void remove() const
         {
-            if (valid()) { world->registry.remove<T>(id); }
+            if (valid()) { enabled_system::remove<T>(world->registry, id); }
+        }
+
+        // its own flag, as applied; false when invalid
+        bool enabled() const { return valid() && enabled_system::enabled(world->registry, id); }
+        // it and every entity above it on, as applied
+        bool enabled_in_hierarchy() const
+        { return valid() && enabled_system::enabled_in_hierarchy(world->registry, id); }
+
+        // off, its components and everything below it go off (views skip them, a light or renderer leaves the
+        // frame, a rigidbody its body); on, each comes back to its own flag. Components without reflection stay on.
+        // At the end of the running stage (outside a stage: when the next frame starts), after its destroys
+        void set_enabled(bool enabled) const
+        {
+            if (world) { entity::set_enabled(*world, {&id, 1}, enabled); }
+        }
+        // at once: a view being iterated over one of its components breaks
+        void set_enabled_now(bool enabled) const
+        {
+            if (world) { entity::set_enabled_now(*world, {&id, 1}, enabled); }
+        }
+
+        // the component's own flag, as applied; false without one
+        template <typename T>
+        bool enabled() const
+        { return valid() && enabled_system::enabled<T>(world->registry, id); }
+
+        // one component on or off, at the end of the running stage like set_enabled; only reflected components
+        // switch, tag and transform never
+        template <typename T>
+        void set_enabled(bool enabled) const
+        {
+            if constexpr (enabled_system::always_enabled<T>) { set_enabled_now<T>(enabled); }
+            else if (world) { enabled_system::request(*world, {&id, 1}, enabled_system::type_hash<T>(), enabled); }
+        }
+        // at once: a view being iterated over T breaks
+        template <typename T>
+        void set_enabled_now(bool enabled) const
+        {
+            if (valid()) { enabled_system::set_enabled_now<T>(world->registry, id, enabled); }
         }
 
         // it and everything below it, at the end of the running stage (outside a stage: when the next frame

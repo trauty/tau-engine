@@ -17,10 +17,6 @@
                     }
                 },
                 "mesh_renderer_t": {
-                    "active": {
-                        "ty": 3,
-                        "v": true
-                    },
                     "casts_shadow": {
                         "ty": 3,
                         "v": true
@@ -84,10 +80,6 @@
         {
             "components": {
                 "mesh_renderer_t": {
-                    "active": {
-                        "ty": 3,
-                        "v": true
-                    },
                     "casts_shadow": {
                         "ty": 3,
                         "v": true
