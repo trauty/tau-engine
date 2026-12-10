@@ -63,7 +63,7 @@ namespace tau::runner
         bool renderdoc = false;
         // RenderDoc capture of this counted frame (1-based)
         u32_t capture_frame = 0;
-        // --churn=N, --movers=M[,AMPLITUDE], --animate-lights
+        // --churn=N, --movers=M[,AMPLITUDE], --animate-lights, --dir-light-turn=DEG_PER_S[,START_DEG[,SECONDS]]
         stress::config_t stress;
         // --preset, --set
         renderer::settings::args_t settings;

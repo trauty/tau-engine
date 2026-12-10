@@ -5,7 +5,8 @@
 namespace tau { struct world_t; }
 
 // scene changes under load: --churn (spawn / remove / re-material / runtime meshes and lights, memory sampled) and
-// --movers (renderers moved every frame), --animate-lights (every local light moved every frame)
+// --movers (renderers moved every frame), --animate-lights (every local light moved every frame), --dir-light-turn
+// (every directional light turned about +Y)
 namespace tau::runner::stress
 {
     struct config_t
@@ -15,6 +16,11 @@ namespace tau::runner::stress
         u32_t movers = 0;
         f32 mover_amplitude = 1.0f;
         bool animate_lights = false;
+        // degrees per second, the angle at the start (a rate 0 holds the light there), seconds it turns for (0: always)
+        bool turn_dir_lights = false;
+        f32 dir_light_turn = 0.0f;
+        f32 dir_light_start = 0.0f;
+        f32 dir_light_seconds = 0.0f;
     };
 
     // once the scene is loaded

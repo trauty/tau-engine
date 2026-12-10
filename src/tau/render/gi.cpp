@@ -122,11 +122,12 @@ namespace tau::renderer::gi
             u32_t frame = 0;
             // the world exposure is 2^world_ev
             i32 world_ev = 0;
-            // the boost's frames left; after a cut every cascade is updated as often meanwhile
-            u32_t boost = 0;
+            // the boost's frames left (a partial lighting change: a fraction of them); after a cut every cascade is
+            // updated as often meanwhile
+            f32 boost = 0.0f;
             bool boost_cut = false;
-            // the lighting inputs' version the world data last saw: a change boosts it everywhere
-            u64_t lighting = 0;
+            // the lighting inputs the world data last saw: a change boosts it everywhere, by its size
+            frame::lighting_inputs_t lighting;
             region_t regions[TAU_GI_REGIONS];
             u32_t region_count = 0;
             std::vector<volume_slot_t> volumes;
@@ -811,7 +812,7 @@ namespace tau::renderer::gi
             g_state.frame = 0;
             g_state.volume_cursor = 0;
             for (volume_slot_t& v : g_state.volumes) { v.age = 0; }
-            g_state.boost = 0;
+            g_state.boost = 0.0f;
             g_state.boost_cut = false;
         }
         sync_volumes(g, g_state, *scene, reset);
@@ -868,28 +869,36 @@ namespace tau::renderer::gi
         }
         const f32 spacing = std::max(scene->environment.probe_spacing * s.spacing_scale, 0.01f);
         // the boost as it was: a cut's schedule starts the frame after it
-        const bool weighted0 = !(g_state.boost > 0 && g_state.boost_cut);
+        const bool weighted0 = !(g_state.boost > 0.0f && g_state.boost_cut);
         const bool restarted = update_cascades(c, center, spacing, s, debug.gi.freeze, weighted0);
 
-        // the boost: probes and cache entries follow at once, easing back to their hysteresis
-        const bool light_edit = w.lighting->version != g_state.lighting;
-        g_state.lighting = w.lighting->version;
-        if (reset || restarted || light_edit || cut_now)
+        // the boost: probes and cache entries follow at once, easing back to their hysteresis; a smaller lighting
+        // change starts lower on the same ramp (a slow drift keeps them near their hysteresis)
+        const f32 light_change = frame::lighting_change(g_state.lighting, *w.lighting);
+        g_state.lighting = *w.lighting;
+        const f32 boost_frames = static_cast<f32>(s.boost_frames);
+        if (reset || restarted || light_change >= 1.0f || cut_now)
         {
-            g_state.boost = s.boost_frames;
+            g_state.boost = boost_frames;
             g_state.boost_cut = cut_now;
             if (s.boost_frames > 0) { g_stats.boosts++; }
         }
+        else if (light_change * boost_frames > g_state.boost)
+        {
+            g_state.boost = light_change * boost_frames;
+            g_state.boost_cut = false;
+            g_stats.eased++;
+        }
         f32 hysteresis = TAU_GI_PROBE_HYSTERESIS;
         f32 blend = TAU_GI_CACHE_BLEND;
-        if (g_state.boost > 0)
+        if (g_state.boost > 0.0f)
         {
-            const f32 bt = static_cast<f32>(g_state.boost) / static_cast<f32>(std::max(s.boost_frames, 1u));
+            const f32 bt = g_state.boost / std::max(boost_frames, 1.0f);
             hysteresis += (BOOST_HYSTERESIS - hysteresis) * bt;
             blend += (BOOST_BLEND - blend) * bt;
-            g_state.boost--;
+            g_state.boost = std::max(g_state.boost - 1.0f, 0.0f);
         }
-        g_stats.boost = g_state.boost;
+        g_stats.boost = static_cast<u32_t>(std::ceil(g_state.boost));
 
         // the regions: expired ones go, this frame's changes join (a settled mover only when it is not smaller than
         // the finest spacing); the cache frame this frame is frame + 1
@@ -914,7 +923,7 @@ namespace tau::renderer::gi
 
         using graph::access_e;
         frame::world_targets_t::gi_t& b = w.gi;
-        b.light_edit = light_edit;
+        b.light_change = light_change;
         b.probe_state = graph::persistent_buffer(g, PROBE_STATE_NAME, {PROBES * 4ull});
         b.cache = graph::persistent_buffer(g, CACHE_NAME, {TAU_GI_CACHE_ENTRIES * 16ull});
         // read and written every frame, or only read (no update): one usage
@@ -1246,7 +1255,8 @@ namespace tau::renderer::gi
     {
         const stats_t& s = g_stats;
         if (!s.active) { return; }
-        out.line("gi: world exposure 2^{}, {} steps, {} resets, {} boosts, {} region changes, {} volumes", s.world_ev,
-                 s.world_steps, s.resets, s.boosts, s.region_changes, s.volumes);
+        out.line(
+            "gi: world exposure 2^{}, {} steps, {} resets, {} boosts, {} region changes, {} volumes, {} eased frames",
+            s.world_ev, s.world_steps, s.resets, s.boosts, s.region_changes, s.volumes, s.eased);
     }
 } // namespace tau::renderer::gi

@@ -18,10 +18,11 @@ namespace tau::renderer { struct render_scene_t; }
 // The world data holds radiance x the world exposure, a power of two near the main view's exposure: taken at a start,
 // stepped (the data rescaled, exact) once the view's exposure is more than WORLD_EV_DEAD_ZONE EV away; readers
 // convert by their exposure / the world exposure.
-// A start, a load, a cut of the main view or a directional light / sky edit boosts it (gi_settings_t.boost_frames):
-// probes and cache entries follow at once, easing back to their hysteresis; until a point's cascades hold data it reads
-// the GI-off ambient (the fade-in). Local changes (the scene's gi_changes) become regions, at most TAU_GI_REGIONS boxes
-// merged, boosted the same way for as long. The data survives Play / Stop and hot reload; off frees it
+// A start, a load, a cut of the main view or a full lighting change (frame::lighting_change) boosts it
+// (gi_settings_t.boost_frames): probes and cache entries follow at once, easing back to their hysteresis; a smaller
+// change starts lower on the same ramp (a slow drift stays near the hysteresis); until a point's cascades hold data it
+// reads the GI-off ambient (the fade-in). Local changes (the scene's gi_changes) become regions, at most TAU_GI_REGIONS
+// boxes merged, boosted the same way for as long. The data survives Play / Stop and hot reload; off frees it
 namespace tau::renderer::gi
 {
     constexpr f32 WORLD_EV_DEAD_ZONE = 2.0f;
@@ -64,9 +65,10 @@ namespace tau::renderer::gi
         // the world exposure is 2^world_ev; its steps since start
         i32 world_ev = 0;
         u32_t world_steps = 0;
-        // boosts started since start, the frames the current one has left
+        // boosts started since start, the frames the current one has left, frames a partial lighting change eased
         u32_t boosts = 0;
         u32_t boost = 0;
+        u32_t eased = 0;
         // live regions this frame, changes taken into regions since start
         u32_t regions = 0;
         u32_t region_changes = 0;

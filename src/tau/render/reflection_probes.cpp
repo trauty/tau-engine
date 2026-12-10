@@ -44,7 +44,6 @@ namespace tau::renderer::reflection_probes
         enum class state_e : u8_t
         {
             CURRENT,
-            DIRTY,
             NEW,
         };
 
@@ -57,6 +56,8 @@ namespace tau::renderer::reflection_probes
             vec3 capture;
             f32 fade = 0.0f;
             state_e state = state_e::NEW;
+            // how much changed since its capture started, 1: a full change (captured again, replacing)
+            f32 drift = 0.0f;
             // its cube and SH hold a capture
             bool ready = false;
             // the exposure they hold radiance x
@@ -82,6 +83,7 @@ namespace tau::renderer::reflection_probes
             u64_t generation = 0;
             bool active = false;
             u64_t light_key = 0;
+            frame::lighting_inputs_t lighting;
             // the load fade-in's frames left and its length
             u32_t fade_in = 0;
             u32_t fade_len = 0;
@@ -189,13 +191,13 @@ namespace tau::renderer::reflection_probes
         graph::buffer_h declare_sh(graph::graph_t& g, u32_t slot)
         { return graph::persistent_buffer(g, SH_NAME, {SH_BYTES}, slot); }
 
-        // what the captures' hits see of the lighting and the classes: a change recaptures every probe
-        u64_t light_key(const frame::lighting_inputs_t& lighting)
+        // what the captures' hits see besides the lighting inputs, the ambient's source and the kernels: a change
+        // recaptures every probe
+        u64_t light_key()
         {
-            u64_t h = hash_bytes64(hash_string64("probe_light"), &lighting.version, sizeof(lighting.version));
             // the hits' ambient: the GI's probes or the sky
             const bool gi = gi::world_exposure() > 0.0f;
-            h = hash_bytes64(h, &gi, sizeof(gi));
+            u64_t h = hash_bytes64(hash_string64("probe_light"), &gi, sizeof(gi));
             // a rebuilt capture or filter kernel (a class edit recooks the capture: the hits' shade())
             for (const pipelines::pipeline_h p : {g_capture, g_downsample, g_sh, g_prefilter})
             {
@@ -278,21 +280,39 @@ namespace tau::renderer::reflection_probes
             return std::fabs(dot(a, cross(b, c)));
         }
 
-        // new before changed before (refresh) current, the stalest first
-        u32_t next_probe(bool refresh)
+        // the share of the capture's sphere a change's box (its bounding sphere) spans from the capture point, 1 from
+        // FULL_SHARE or inside it
+        f32 change_share(const vec3& capture, const render_scene_t::gi_change_t& c)
+        {
+            constexpr f32 FULL_SHARE = 0.05f;
+            const f32 r = 0.5f * length(c.hi - c.lo);
+            const f32 d = length(0.5f * (c.lo + c.hi) - capture);
+            if (d <= r) { return 1.0f; }
+            // the cap's solid angle / 4 pi, (1 - sqrt(1 - x)) / 2 without the cancellation
+            const f32 x = (r / d) * (r / d);
+            const f32 share = 0.5f * x / (1.0f + std::sqrt(1.0f - x));
+            return std::min(share / FULL_SHARE, 1.0f);
+        }
+
+        // new ones first, the stalest; then the most changed (a full change at most) plus its age in rotations over
+        // every probe (`period` frames), so one that keeps changing waits behind one a rotation late; without
+        // refreshes only fully changed ones
+        u32_t next_probe(bool refresh, u64_t now, f32 period)
         {
             u32_t best = ~0u;
+            f32 best_score = 0.0f;
             for (u32_t i = 0; i < g_state.slots.size(); i++)
             {
                 const slot_t& s = g_state.slots[i];
-                if (s.key == 0 || (s.state == state_e::CURRENT && !refresh)) { continue; }
-                if (best == ~0u)
+                if (s.key == 0 || (s.state == state_e::CURRENT && !refresh && s.drift < 1.0f)) { continue; }
+                const f32 age = static_cast<f32>(now - s.captured);
+                const f32 score = s.state == state_e::NEW ? age : std::min(s.drift, 1.0f) + age / period;
+                if (best == ~0u || s.state > g_state.slots[best].state ||
+                    (s.state == g_state.slots[best].state && score > best_score))
                 {
                     best = i;
-                    continue;
+                    best_score = score;
                 }
-                const slot_t& b = g_state.slots[best];
-                if (s.state > b.state || (s.state == b.state && s.captured < b.captured)) { best = i; }
             }
             return best;
         }
@@ -470,7 +490,8 @@ namespace tau::renderer::reflection_probes
             release_all(g);
             g_state.active = true;
             g_state.generation = scene->generation;
-            g_state.light_key = light_key(*w.lighting);
+            g_state.light_key = light_key();
+            g_state.lighting = *w.lighting;
             g_state.fade_len = g_state.fade_in = w.settings->graphics.gi.boost_frames;
             g_state.frame = 0;
             g_state.all_ready = ~0u;
@@ -493,27 +514,27 @@ namespace tau::renderer::reflection_probes
         }
         if (capture.slot != ~0u && !graph::persistent_alive(g, STAGE_NAME)) { capture.next_face = 0; }
 
-        // changes: a light, directional light, sky or ambient edit everywhere, the scene's boxes locally (a capture
-        // under way is already current: it captures again after)
-        const u64_t key = light_key(*w.lighting);
-        const bool light_edit = key != g_state.light_key;
+        // changes: the lighting by its size everywhere (the ambient's source or a kernel fully), the scene's boxes
+        // touching a probe's by the share of its capture they span (a capture under way is already current: it
+        // drifts again)
+        const u64_t key = light_key();
+        const f32 light_change =
+            key != g_state.light_key ? 1.0f : frame::lighting_change(g_state.lighting, *w.lighting);
         g_state.light_key = key;
+        g_state.lighting = *w.lighting;
         for (slot_t& sl : slots)
         {
             if (sl.key == 0 || sl.state != state_e::CURRENT) { continue; }
-            if (light_edit) { sl.state = state_e::DIRTY; }
-            else
+            sl.drift += light_change;
+            vec3 lo, hi;
+            probe_aabb(sl, lo, hi);
+            for (const render_scene_t::gi_change_t& c : scene->gi_changes)
             {
-                vec3 lo, hi;
-                probe_aabb(sl, lo, hi);
-                for (const render_scene_t::gi_change_t& c : scene->gi_changes)
+                if (sl.drift >= 1.0f) { break; }
+                if (c.lo.x <= hi.x && c.hi.x >= lo.x && c.lo.y <= hi.y && c.hi.y >= lo.y && c.lo.z <= hi.z &&
+                    c.hi.z >= lo.z)
                 {
-                    if (c.lo.x <= hi.x && c.hi.x >= lo.x && c.lo.y <= hi.y && c.hi.y >= lo.y && c.lo.z <= hi.z &&
-                        c.hi.z >= lo.z)
-                    {
-                        sl.state = state_e::DIRTY;
-                        break;
-                    }
+                    sl.drift += change_share(sl.capture, c);
                 }
             }
         }
@@ -547,20 +568,34 @@ namespace tau::renderer::reflection_probes
         }
 
         const u64_t now = frame::frame_number();
+        u32_t live = 0;
+        for (const slot_t& sl : slots)
+        {
+            if (sl.key == 0) { continue; }
+            live++;
+            if (sl.ready) { g_stats.oldest = std::max(g_stats.oldest, static_cast<u32_t>(now - sl.captured)); }
+        }
+        // the frames a rotation over every probe takes
+        const f32 period =
+            std::max(static_cast<f32>(FACES * live) / static_cast<f32>(std::max(s.faces_per_frame, 1u)), 1.0f);
         std::vector<step_t> steps;
         while (budget > 0)
         {
             if (capture.slot == ~0u)
             {
-                const u32_t pick = next_probe(refresh > 0.0f);
+                const u32_t pick = next_probe(refresh > 0.0f, now, period);
                 if (pick == ~0u) { break; }
                 slot_t& sl = slots[pick];
-                // a refresh blends into the last capture, a new or changed probe replaces it
+                // a refresh blends into the last capture by its change at least, a new or fully changed probe
+                // replaces it
+                const bool current = sl.ready && sl.state == state_e::CURRENT;
+                if (current && sl.drift >= 1.0f) { g_stats.changed++; }
                 capture = {.slot = pick,
                            .next_face = 0,
                            .exposure = capture_exposure,
-                           .blend = sl.ready && sl.state == state_e::CURRENT ? refresh : 1.0f};
+                           .blend = current ? std::max(refresh, std::min(sl.drift, 1.0f)) : 1.0f};
                 sl.state = state_e::CURRENT;
+                sl.drift = 0.0f;
             }
             slot_t& sl = slots[capture.slot];
             step_t step = {.slot = capture.slot,
@@ -588,12 +623,9 @@ namespace tau::renderer::reflection_probes
         // this frame's resources: every ready probe's, the staging cube while captures run
         std::vector<graph::image_h> cubes(slots.size());
         std::vector<graph::buffer_h> shs(slots.size());
-        u32_t live = 0;
         for (u32_t i = 0; i < slots.size(); i++)
         {
-            if (slots[i].key == 0) { continue; }
-            live++;
-            if (!slots[i].ready) { continue; }
+            if (slots[i].key == 0 || !slots[i].ready) { continue; }
             cubes[i] = declare_cube(g, i);
             shs[i] = declare_sh(g, i);
         }
@@ -819,7 +851,9 @@ namespace tau::renderer::reflection_probes
     {
         const stats_t& s = g_stats;
         if (!s.active || s.probes == 0) { return; }
-        out.line("reflection probes: {}, {} ready (all at frame {}), {} captures, {} faces last frame", s.probes,
-                 s.ready, s.all_ready == ~0u ? -1 : static_cast<i32>(s.all_ready), s.captures, s.faces);
+        out.line("reflection probes: {}, {} ready (all at frame {}), {} captures ({} changed), {} faces last frame, "
+                 "oldest {} frames",
+                 s.probes, s.ready, s.all_ready == ~0u ? -1 : static_cast<i32>(s.all_ready), s.captures, s.changed,
+                 s.faces, s.oldest);
     }
 } // namespace tau::renderer::reflection_probes

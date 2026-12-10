@@ -378,11 +378,13 @@ namespace tau::renderer::gi_screen
         }
         // the chain whole last frame (the gather view declares no full-res pair: the chain starts over after it)
         const bool valid = !o.lit_from_gather && guide.valid && gi.valid && side.valid;
-        // the full-res history's cap: 1 as it starts over, 8 after a directional light or sky edit, one more per frame
+        // the full-res history's cap: 1 as it starts over, 8 after a full lighting change (8 / the share after a
+        // smaller one), one more per frame
         if (!valid) { vs.n_cap = 1.0f; }
         else
         {
-            if (world.gi.light_edit) { vs.n_cap = 8.0f; }
+            if (world.gi.light_change >= 1.0f) { vs.n_cap = 8.0f; }
+            else if (world.gi.light_change > 0.0f) { vs.n_cap = std::min(vs.n_cap, 8.0f / world.gi.light_change); }
             vs.n_cap = std::min(vs.n_cap + 1.0f, 1e4f);
         }
         // the histories' seconds as frames at this frame rate

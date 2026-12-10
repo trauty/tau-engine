@@ -129,6 +129,8 @@ namespace tau::runner::stress
         f32 g_mover_clock = 0.0f;
         // --animate-lights: each local light around where it started
         std::vector<mover_t> g_light_movers;
+        // --dir-light-turn: each directional light's rotation at the start
+        std::vector<std::pair<ecs::entity_t, quat>> g_turned;
 
         u32_t rand_u32()
         {
@@ -437,6 +439,19 @@ namespace tau::runner::stress
             }
         }
 
+        void turn(world_t& world)
+        {
+            const f32 t =
+                g_config.dir_light_seconds > 0.0f ? std::min(g_mover_clock, g_config.dir_light_seconds) : g_mover_clock;
+            const f32 deg = g_config.dir_light_start + g_config.dir_light_turn * t;
+            const quat q = angle_axis(deg * (TWO_PI / 360.0f), vec3{0.0f, 1.0f, 0.0f});
+            for (const auto& [e, base] : g_turned)
+            {
+                if (!world.registry.valid(e) || !world.registry.all_of<transform_t>(e)) { continue; }
+                world.registry.get<transform_t>(e).local_rotation = q * base;
+            }
+        }
+
         void move(world_t& world, f32 dt)
         {
             g_mover_clock += dt;
@@ -455,6 +470,7 @@ namespace tau::runner::stress
                 world.registry.get<transform_t>(m.entity).local_position =
                     m.base + vec3{std::cos(t) * 1.5f, std::sin(t * 1.7f) * 0.5f, std::sin(t) * 1.5f};
             }
+            if (!g_turned.empty()) { turn(world); }
         }
     } // namespace
 
@@ -494,6 +510,16 @@ namespace tau::runner::stress
                 }
             }
             std::printf("animate lights: %zu lights\n", g_light_movers.size());
+        }
+        if (config.turn_dir_lights)
+        {
+            for (auto [e, l, t] : world.registry.view<light_t, transform_t>().each())
+            {
+                if (l.type == light_type_e::DIRECTIONAL) { g_turned.push_back({e, t.local_rotation}); }
+            }
+            turn(world);
+            std::printf("dir-light turn: %zu lights, %.3f deg/s from %.3f deg\n", g_turned.size(),
+                        g_config.dir_light_turn, g_config.dir_light_start);
         }
     }
 

@@ -210,6 +210,12 @@ namespace tau::renderer::frame
         bool operator==(const lighting_inputs_t&) const = default;
     };
 
+    // how far the lighting moved from a to b as a share of a full change, 0..1: 1 for a switch (a light or a feature
+    // on / off, the HDRI), a relative irradiance change of 5 % or a light turned 0.05 degrees (by its share of the
+    // light); 0 exactly for equal inputs. A module that keeps the inputs it last saw eases its history by it (the
+    // version: any change at all)
+    f32 lighting_change(const lighting_inputs_t& a, const lighting_inputs_t& b);
+
     // the frame's world data, around the main view: written by the world passes before the views read it
     struct world_targets_t
     {
@@ -266,8 +272,8 @@ namespace tau::renderer::frame
             graph::buffer_h jobs;
             graph::buffer_h job_bin;
             graph::buffer_h job_order;
-            // the directional light or the sky changed this frame
-            bool light_edit = false;
+            // how much the lighting changed this frame (lighting_change): the screen history eases by it
+            f32 light_change = 0.0f;
         } gi;
         // the reflection probes ready this frame (reflection_probes.h), binned around the main view; count 0: none
         struct refl_probes_t

@@ -95,9 +95,9 @@ namespace tau::renderer
         // the occlusion of the diffuse GI and the specular's; off: the gather's near-field obscurance occludes the
         // specular only
         gi_occlusion_e occlusion = gi_occlusion_e::HIGH;
-        // after a start or load, a cut of the main view, a directional light or sky edit (and in a changed region for
-        // as long): probes and cache entries follow at once, easing back to their hysteresis over this many
-        // frames; 0: never
+        // after a start or load, a cut of the main view, a full lighting change (and in a changed region for as long):
+        // probes and cache entries follow at once, easing back to their hysteresis over this many frames (a smaller
+        // lighting change: from lower down, fewer); 0: never
         u32_t boost_frames = 32;
     };
 

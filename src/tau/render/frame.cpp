@@ -388,6 +388,47 @@ namespace tau::renderer::frame
         }
     } // namespace
 
+    f32 lighting_change(const lighting_inputs_t& a, const lighting_inputs_t& b)
+    {
+        // a full change in a frame: this relative irradiance change, or the light turned this far (radians: shadows
+        // and the bounce light they shape move much faster than the irradiance)
+        constexpr f32 FULL_CHANGE = 0.05f;
+        constexpr f32 FULL_TURN = radians(0.05f);
+        if (a == b) { return 0.0f; }
+        if (a.dir_light != b.dir_light || a.dir_light_shadows != b.dir_light_shadows ||
+            a.sky_version != b.sky_version || a.local_lights != b.local_lights || a.decal_lights != b.decal_lights ||
+            a.light_grid_culling != b.light_grid_culling || a.shadowed_lights != b.shadowed_lights)
+        {
+            return 1.0f;
+        }
+        const auto lum = [](const vec3& c)
+        { return 0.2126f * std::fabs(c.x) + 0.7152f * std::fabs(c.y) + 0.0722f * std::fabs(c.z); };
+        // each light's share of the two frames' brighter lighting
+        const f32 dir = a.dir_light ? std::max(lum(a.dir_light_color), lum(b.dir_light_color)) : 0.0f;
+        const f32 sky = PI * std::max(lum(a.sky_radiance), lum(b.sky_radiance));
+        const f32 total = dir + sky;
+        f32 d = 0.0f;
+        if (total > 0.0f)
+        {
+            if (a.dir_light)
+            {
+                // atan2: exact for small angles (acos of a dot near 1 is not)
+                const f32 turn = std::atan2(length(cross(a.dir_light_direction, b.dir_light_direction)),
+                                            dot(a.dir_light_direction, b.dir_light_direction));
+                const f32 cone = std::fabs(std::acos(std::clamp(a.dir_light_cos, -1.0f, 1.0f)) -
+                                           std::acos(std::clamp(b.dir_light_cos, -1.0f, 1.0f)));
+                d = std::max({d, (turn + cone) / FULL_TURN * dir / total,
+                              lum(a.dir_light_color - b.dir_light_color) / total / FULL_CHANGE});
+            }
+            const f32 spin = std::fabs(std::remainder(a.sky_rotation - b.sky_rotation, 2.0f * PI));
+            d = std::max(
+                {d, spin / FULL_TURN * sky / total, PI * lum(a.sky_radiance - b.sky_radiance) / total / FULL_CHANGE});
+        }
+        const f32 ambient = std::max(std::fabs(a.ambient_scale), std::fabs(b.ambient_scale));
+        if (ambient > 0.0f) { d = std::max(d, std::fabs(a.ambient_scale - b.ambient_scale) / ambient / FULL_CHANGE); }
+        return std::min(d, 1.0f);
+    }
+
     void register_producer(u32_t name_hash, i32 order, producer_fn_t fn)
     {
         for (producer_t& p : g_producers)

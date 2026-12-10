@@ -666,6 +666,20 @@ namespace tau::runner
                  o.stress.animate_lights = true;
                  return true;
              }},
+            {"--dir-light-turn", value_e::REQUIRED, "DEG_PER_S[,START_DEG[,SECONDS]]",
+             [](std::string_view v, options_t& o)
+             {
+                 o.stress.turn_dir_lights = true;
+                 f32* const out[] = {&o.stress.dir_light_turn, &o.stress.dir_light_start, &o.stress.dir_light_seconds};
+                 for (f32* f : out)
+                 {
+                     const std::size_t comma = v.find(',');
+                     if (!parse_number(v.substr(0, comma), *f)) { return false; }
+                     if (comma == std::string_view::npos) { return true; }
+                     v.remove_prefix(comma + 1);
+                 }
+                 return false;
+             }},
             {"--headless", value_e::NONE, "",
              [](std::string_view, options_t& o)
              {
