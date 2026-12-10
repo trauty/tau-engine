@@ -36,6 +36,10 @@ namespace tau::transform_system
     TAU_ENGINE_API ecs::entity_t first_child(const ecs::registry_t& reg, ecs::entity_t entity);
     TAU_ENGINE_API ecs::entity_t next_sibling(const ecs::registry_t& reg, ecs::entity_t entity);
 
+    // changes with every link change at or below the entity (a child added, moved, reordered or removed), 0 without
+    // a transform: data derived from a subtree rebuilds when it differs
+    TAU_ENGINE_API u32_t subtree_version(const ecs::registry_t& reg, ecs::entity_t entity);
+
     // the entity and everything below it, leaves first; a plain reg.destroy (or removing the transform) moves the
     // children up to its parent instead, keeping their world pose
     TAU_ENGINE_API void destroy_subtree(ecs::registry_t& reg, ecs::entity_t entity);

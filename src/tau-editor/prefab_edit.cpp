@@ -84,6 +84,26 @@ namespace tau::editor::prefab_edit
             }
         }
 
+        // the subtree, then the transform-less parts of the instances in it (outside every subtree)
+        std::vector<ecs::entity_t> instance_entities(world_t& world, ecs::entity_t root)
+        {
+            std::vector<ecs::entity_t> out;
+            append_subtree(world, root, out);
+            for (size_t i = 0; i < out.size(); i++)
+            {
+                if (!world.registry.all_of<prefab_instance_t>(out[i])) { continue; }
+                for (const ecs::entity_t part : parts_of(world, guid_system::of(world.registry, out[i])))
+                {
+                    if (!world.registry.all_of<transform_t>(part) &&
+                        std::find(out.begin(), out.end(), part) == out.end())
+                    {
+                        out.push_back(part);
+                    }
+                }
+            }
+            return out;
+        }
+
         const nlohmann::json* raw_of(asset_handle_t handle)
         {
             const prefab_t* prefab = assets::get(asset_t<prefab_t>{handle});
@@ -430,8 +450,7 @@ namespace tau::editor::prefab_edit
         ecs::registry_t& reg = world.registry;
         if (!reg.valid(root)) { return {}; }
 
-        std::vector<ecs::entity_t> entities;
-        append_subtree(world, root, entities);
+        const std::vector<ecs::entity_t> entities = instance_entities(world, root);
 
         std::unordered_map<u64_t, u64_t> to_source;
         std::vector<u64_t> guids;
@@ -599,9 +618,7 @@ namespace tau::editor::prefab_edit
         }
 
         const u64_t instance_guid = guid_system::of(reg, root);
-
-        std::vector<ecs::entity_t> entities;
-        append_subtree(world, root, entities);
+        const std::vector<ecs::entity_t> entities = instance_entities(world, root);
 
         for (const ecs::entity_t entity : entities)
         {

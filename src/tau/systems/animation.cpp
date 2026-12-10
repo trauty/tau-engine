@@ -223,13 +223,21 @@ namespace tau::animation_system
             return complete;
         }
 
-        // the clip at t into its bound targets
-        void apply(ecs::registry_t& reg, const clip_player_t& player, const clip_t& clip, f32 t)
+        // the clip at t into its bound targets; false: a target lost its entity or component
+        bool apply(ecs::registry_t& reg, const clip_player_t& player, const clip_t& clip, f32 t)
         {
             f32 v[64];
+            bool complete = true;
             for (const clip_binding_t& b : player.bindings)
             {
-                if (!reg.valid(b.entity)) { continue; }
+                const bool present = b.kind == clip_binding_e::TRANSFORM
+                                         ? reg.valid(b.entity) && reg.all_of<transform_t>(b.entity)
+                                         : reg.valid(b.entity) && reg.all_of<skinned_mesh_t>(b.entity);
+                if (!present)
+                {
+                    complete = false;
+                    continue;
+                }
                 const clip_channel_t& channel = clip.channels[b.channel];
                 const u32_t n = width_of(channel);
                 if (n == 0 || n > 64) { continue; }
@@ -277,6 +285,7 @@ namespace tau::animation_system
                 case clip_binding_e::NONE: break;
                 }
             }
+            return complete;
         }
 
         vec3 vmin(vec3 a, vec3 b) { return {std::fmin(a.x, b.x), std::fmin(a.y, b.y), std::fmin(a.z, b.z)}; }
@@ -315,11 +324,14 @@ namespace tau::animation_system
             const clip_t* clip = assets::get(player.clip);
             if (!clip) { continue; }
 
-            // again for another clip, a reload, or what was not loaded the last time
-            if (!player.bound || player.bound_clip != player.clip.handle.guid || !reloaded.empty())
+            // again for another clip, a reload, a hierarchy change below, or what was missing the last time
+            const u32_t hierarchy = transform_system::subtree_version(reg, e);
+            if (!player.bound || player.bound_clip != player.clip.handle.guid || player.bound_hierarchy != hierarchy ||
+                !reloaded.empty())
             {
                 player.bound = bind(reg, e, player, *clip);
                 player.bound_clip = player.clip.handle.guid;
+                player.bound_hierarchy = hierarchy;
                 player.applied_time = -1.0f;
             }
 
@@ -339,7 +351,7 @@ namespace tau::animation_system
                 }
             }
             if (t == player.applied_time) { continue; }
-            apply(reg, player, *clip, t);
+            if (!apply(reg, player, *clip, t)) { player.bound = false; }
             player.applied_time = t;
         }
     }
@@ -350,7 +362,7 @@ namespace tau::animation_system
         fit_poses(reg);
 
         std::vector<mat4> joints;
-        for (auto [e, socket] : reg.view<socket_t>().each())
+        for (auto [e, socket, tr] : reg.view<socket_t, transform_t>().each())
         {
             const skinned_mesh_t* owner = reg.valid(socket.owner) ? reg.try_get<skinned_mesh_t>(socket.owner) : nullptr;
             const skeleton_t* sk = owner ? skeleton_of(*owner) : nullptr;
@@ -363,7 +375,6 @@ namespace tau::animation_system
             quat r;
             vec3 s;
             decompose(local, t, r, s);
-            const transform_t& tr = reg.get<transform_t>(e);
             if (std::memcmp(&tr.local_position, &t, sizeof(t)) != 0)
             {
                 transform_system::set_local_position(reg, e, t);

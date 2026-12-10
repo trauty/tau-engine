@@ -92,8 +92,11 @@ namespace tau::transform_system
         struct hierarchy_t
         {
             std::vector<node_t> nodes;
+            // per node, the version at the last link change at or below it; apart from the update's hot nodes
+            std::vector<u32_t> subtree_versions;
             ecs::entity_t first_root = ecs::NULL_ENTITY;
             ecs::entity_t last_root = ecs::NULL_ENTITY;
+            u32_t version = 0;
         };
 
         template <typename H>
@@ -121,6 +124,16 @@ namespace tau::transform_system
 
     struct internal_t
     {
+        // a link change at entity: it and its ancestors take a new version
+        static void touch(hierarchy_t& h, ecs::entity_t entity)
+        {
+            h.version++;
+            for (ecs::entity_t e = entity; e != ecs::NULL_ENTITY; e = node(h, e).parent)
+            {
+                h.subtree_versions[entt::to_entity(e)] = h.version;
+            }
+        }
+
         static void unlink(hierarchy_t& h, ecs::entity_t entity, node_t& n)
         {
             ecs::entity_t& first = n.parent != ecs::NULL_ENTITY ? node(h, n.parent).first_child : h.first_root;
@@ -184,8 +197,10 @@ namespace tau::transform_system
                 }
             }
 
+            touch(h, n->parent);
             unlink(h, child, *n);
             link(h, child, *n, parent, before);
+            touch(h, child);
 
             mark_pending(reg, child);
             n->is_dirty = true;
@@ -195,11 +210,16 @@ namespace tau::transform_system
         {
             hierarchy_t& h = reg.ctx().get<hierarchy_t>();
             const size_t index = entt::to_entity(entity);
-            if (index >= h.nodes.size()) { h.nodes.resize(std::max(index + 1, h.nodes.size() * 3 / 2)); }
+            if (index >= h.nodes.size())
+            {
+                h.nodes.resize(std::max(index + 1, h.nodes.size() * 3 / 2));
+                h.subtree_versions.resize(h.nodes.size());
+            }
 
             node_t& n = h.nodes[index];
             n = {};
             n.entity = entity;
+            h.subtree_versions[index] = 0;
             n.has_shown = reg.all_of<shown_pose_t>(entity);
 
             link(h, entity, n, ecs::NULL_ENTITY, ecs::NULL_ENTITY);
@@ -212,6 +232,7 @@ namespace tau::transform_system
             hierarchy_t& h = reg.ctx().get<hierarchy_t>();
             node_t* n = find_node(h, entity);
             if (!n) { return; }
+            touch(h, entity);
 
             if (n->first_child != ecs::NULL_ENTITY)
             {
@@ -635,6 +656,12 @@ namespace tau::transform_system
     {
         const table_t* table = reg.ctx().find<table_t>();
         return table ? std::span<const ecs::entity_t>(table->changed) : std::span<const ecs::entity_t>();
+    }
+
+    u32_t subtree_version(const ecs::registry_t& reg, ecs::entity_t entity)
+    {
+        const hierarchy_t* h = reg.ctx().find<hierarchy_t>();
+        return h && find_node(*h, entity) ? h->subtree_versions[entt::to_entity(entity)] : 0;
     }
 
     ecs::entity_t first_root(const ecs::registry_t& reg)

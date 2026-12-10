@@ -76,9 +76,11 @@ namespace tau
         bool loop = true;
         bool playing = true;
 
-        // runtime: channel targets resolved, again when the clip or the hierarchy below changes
+        // runtime: channel targets resolved, again when the clip or the hierarchy below changes or a target loses its
+        // component (not on a rename)
         std::vector<clip_binding_t> bindings;
         u64_t bound_clip = 0;
+        u32_t bound_hierarchy = 0;
         bool bound = false;
         // the time last written to the targets, a paused player writes only when it changes
         f32 applied_time = -1.0f;
