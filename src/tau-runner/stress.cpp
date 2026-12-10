@@ -149,7 +149,7 @@ namespace tau::runner::stress
 
         u32_t table_growths(const world_t& world)
         {
-            const renderer::render_scene_t* s = world.render_scene;
+            const renderer::render_scene_t* s = renderer::scene::of(world);
             return s ? s->instances.growths + s->lights.growths : 0;
         }
 
@@ -171,8 +171,8 @@ namespace tau::runner::stress
 
         bool resolved(const world_t& world, ecs::entity_t e)
         {
-            if (!world.render_scene) { return false; }
-            const renderer::scene::renderer_info_t r = renderer::scene::renderer_info(*world.render_scene, e);
+            if (!renderer::scene::of(world)) { return false; }
+            const renderer::scene::renderer_info_t r = renderer::scene::renderer_info(*renderer::scene::of(world), e);
             return r.found && r.count > 0 && !r.pending;
         }
 
@@ -272,7 +272,8 @@ namespace tau::runner::stress
             if (g_slot_check_guid != 0)
             {
                 const ecs::entity_t e = guid_system::find(reg, g_slot_check_guid);
-                const renderer::scene::renderer_info_t r = renderer::scene::renderer_info(*world.render_scene, e);
+                const renderer::scene::renderer_info_t r =
+                    renderer::scene::renderer_info(*renderer::scene::of(world), e);
                 g_slot_checks++;
                 if (!r.found || r.first != g_slot_check_first)
                 {
@@ -305,7 +306,7 @@ namespace tau::runner::stress
             assets::pin(g_removed.renderer.mesh.handle);
             for (const asset_t<material_t>& m : g_removed.renderer.materials) { assets::pin(m.handle); }
 
-            const renderer::scene::renderer_info_t r = renderer::scene::renderer_info(*world.render_scene, e);
+            const renderer::scene::renderer_info_t r = renderer::scene::renderer_info(*renderer::scene::of(world), e);
             const u32_t first = r.found ? r.first : ~0u;
             reg.destroy(e);
             g_removals++;
@@ -423,7 +424,7 @@ namespace tau::runner::stress
 
         void churn(world_t& world, f32 dt)
         {
-            if (g_config.churn == 0 || !world.render_scene) { return; }
+            if (g_config.churn == 0 || !renderer::scene::of(world)) { return; }
 
             g_owed += static_cast<f32>(g_config.churn) * dt;
             while (g_owed >= 1.0f && !g_sources.empty())

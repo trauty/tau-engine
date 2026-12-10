@@ -102,22 +102,39 @@ keeps exactly what saving the scene keeps:
 
 * **Reflect what should survive** with `TAU_REFLECT`. Data without it is lost
   on a reload, the same as on save and load.
-* **Register callbacks in `TAU_ON_LOAD()`.** Input actions, render features,
-  systems and signal listeners point at your code, and `TAU_ON_LOAD()` runs
-  after every load, the first and every reload. `TAU_ON_PLAY()` and
-  `TAU_ON_STOP()` run when Play starts and stops, set up game state there.
+* **Register callbacks in `TAU_ON_LOAD()`.** Input actions, render features
+  and signal listeners point at your code, and `TAU_ON_LOAD()` runs after
+  every load, the first and every reload. `TAU_ON_PLAY()` and `TAU_ON_STOP()`
+  run when Play starts and stops, set up game state there.
 
-A game is its reflected types and these hooks, nothing else. Per frame logic
-goes in systems, which only update during Play:
+A game is its reflected types, its systems and these hooks, nothing else. Per
+frame logic goes in systems, declared with `TAU_SYSTEM` after the function;
+they belong to the library, so a reload brings the new code's without any
+registration call. Systems run only during Play, in one of three stages:
+
+* `FIXED`: every fixed step (60 Hz), before the physics step.
+* `UPDATE`: every frame, before animation and the transform update.
+* `LATE`: every frame, after the transform update (camera rigs, attachments);
+  what it moves is shown the same frame.
+
+Within a stage they run in declaration order unless `.after` / `.before` say
+otherwise. The `tick_t` carries game time: `dt` is the frame's delta, clamped
+to 0.25 s and scaled by `world.set_time_scale()` (0 pauses), `real_dt` the
+wall clock's.
 
 ```cpp
 #include "tau/game.h"
+
+static void update_player(tau::world_t& world, const tau::tick_t& tick) { /* move by speed * tick.dt */ }
+TAU_SYSTEM(update_player, UPDATE);
+
+static void follow_camera(tau::world_t& world, const tau::tick_t& tick) { /* ... */ }
+TAU_SYSTEM(follow_camera, LATE);
 
 TAU_ON_LOAD()
 {
     tau::input::bind_button("jump", tau::input::key_e::Space);
     tau::input::on_action("jump", tau::input::input_state_t::PRESSED, [](const auto&) { /* ... */ });
-    world.register_update_system(&update_player);
 }
 
 TAU_ON_PLAY() { score = 0; }
@@ -152,13 +169,9 @@ step, pushing what it hits. Jolt itself stays inside the engine.
 `tau/physics/physics.h` is the game's side of it:
 
 ```cpp
-TAU_ON_LOAD()
-{
-    tau::physics::set_layers_collide(world, PLAYER, PICKUPS, false);
-    world.register_update_system(&shoot);
-}
+TAU_ON_LOAD() { tau::physics::set_layers_collide(world, PLAYER, PICKUPS, false); }
 
-static void shoot(tau::world_t& world)
+static void shoot(tau::world_t& world, const tau::tick_t&)
 {
     tau::physics::ray_hit_t hit;
     if (tau::physics::raycast(world, eye, forward, 100.0f, hit, {.ignore = player}))
@@ -171,6 +184,7 @@ static void shoot(tau::world_t& world)
         if (contact.phase == tau::physics::contact_phase_e::BEGIN) { /* contact.a hit contact.b */ }
     }
 }
+TAU_SYSTEM(shoot, UPDATE);
 ```
 
 * **Velocities, forces and impulses** apply to dynamic bodies, and those given

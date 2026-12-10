@@ -6,7 +6,6 @@
 #include "tau/game.h"
 #include "tau/input.h"
 #include "tau/reflection.h"
-#include "tau/time.h"
 #include "tau/world.h"
 
 #include <cmath>
@@ -31,17 +30,18 @@ TAU_REFLECT()
 
 namespace { bool g_paused = false; }
 
-static void update_bob(world_t& world)
+static void update_bob(world_t& world, const tick_t& tick)
 {
     if (g_paused) { return; }
 
-    const f32 t = static_cast<f32>(time::get_time());
+    const f32 t = static_cast<f32>(tick.time);
 
     for (auto [entity, bob, transform] : world.registry.view<bob_t, transform_t>().each())
     {
         transform.local_position.y = bob.base_y + bob.height * std::sin(t * bob.speed);
     }
 }
+TAU_SYSTEM(update_bob, UPDATE);
 
 // Space pauses bobbing; per load, TAU_ON_PLAY runs every Play
 // the engine drops a library's input listeners when a hot reload unloads it, and this registers the new code's.
@@ -50,8 +50,6 @@ TAU_ON_LOAD()
     input::bind_button("pause_bob", input::key_e::Space);
     input::on_action("pause_bob", input::input_state_t::PRESSED,
                      [](const input::input_context_t&) { g_paused = !g_paused; });
-
-    world.register_update_system(&update_bob);
 }
 
 TAU_ON_PLAY() { g_paused = false; }

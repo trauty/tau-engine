@@ -11,8 +11,8 @@
 #include "tau/physics/physics_internal.h"
 #include "tau/render/overlay.h"
 #include "tau/systems/transform.h"
-#include "tau/time.h"
 #include "tau/world.h"
+#include "tau/world_internal.h"
 
 #include <Jolt/Core/Factory.h>
 #include <Jolt/Core/IssueReporting.h>
@@ -219,7 +219,7 @@ namespace tau::physics::detail
             return static_cast<ecs::entity_t>(static_cast<u32_t>(data));
         }
 
-        state_t* state_of(const world_t& world) { return world.physics_state; }
+        state_t* state_of(const world_t& world) { return world_access_t::physics_state(world); }
 
         JPH::EMotionType motion_type(body_type_e type)
         {
@@ -541,27 +541,27 @@ namespace tau::physics::detail
 
     void create(world_t& world)
     {
-        if (world.physics_state) { return; }
+        if (world_access_t::physics_state(world)) { return; }
         acquire_jolt();
 
         state_t* state = new state_t();
         state->system.Init(65536, 0, 65536, 10240, state->bp_layers, state->object_vs_bp, state->layer_pairs);
         state->system.SetContactListener(&state->listener);
 
-        world.physics_state = state;
+        world_access_t::physics_state(world) = state;
         world.registry.ctx().emplace<state_t*>(state);
         world.registry.on_destroy<body_t>().connect<&on_body_destroyed>();
     }
 
     void destroy(world_t& world)
     {
-        state_t* state = world.physics_state;
+        state_t* state = world_access_t::physics_state(world);
         if (!state) { return; }
 
         stop(world);
         world.registry.on_destroy<body_t>().disconnect<&on_body_destroyed>();
         world.registry.ctx().erase<state_t*>();
-        world.physics_state = nullptr;
+        world_access_t::physics_state(world) = nullptr;
         delete state;
 
         release_jolt();
@@ -708,7 +708,7 @@ namespace tau::physics::detail
         if (!state_of(world)) { return; }
 
         ecs::registry_t& reg = world.registry;
-        const f32 alpha = static_cast<f32>(std::clamp(time::get_fixed_alpha(), 0.0, 1.0));
+        const f32 alpha = std::clamp(world.tick().fixed_alpha, 0.0f, 1.0f);
         std::vector<ecs::entity_t> snapped;
 
         for (auto [entity, rb, transform, body] : reg.view<rigidbody_t, transform_t, body_t>().each())
@@ -824,7 +824,7 @@ namespace tau::physics
         const body_t* body = detail::existing_body(world, entity);
         if (!body) { return {}; }
         if (body->id.IsInvalid()) { return body->set_linear ? body->linear_velocity : vec3{}; }
-        return detail::from_jolt(world.physics_state->system.GetBodyInterface().GetLinearVelocity(body->id));
+        return detail::from_jolt(detail::state_of(world)->system.GetBodyInterface().GetLinearVelocity(body->id));
     }
 
     void set_linear_velocity(world_t& world, ecs::entity_t entity, const vec3& velocity)
@@ -837,7 +837,7 @@ namespace tau::physics
             body->set_linear = true;
             return;
         }
-        world.physics_state->system.GetBodyInterface().SetLinearVelocity(body->id, detail::to_jolt(velocity));
+        detail::state_of(world)->system.GetBodyInterface().SetLinearVelocity(body->id, detail::to_jolt(velocity));
     }
 
     vec3 angular_velocity(const world_t& world, ecs::entity_t entity)
@@ -845,7 +845,7 @@ namespace tau::physics
         const body_t* body = detail::existing_body(world, entity);
         if (!body) { return {}; }
         if (body->id.IsInvalid()) { return body->set_angular ? body->angular_velocity : vec3{}; }
-        return detail::from_jolt(world.physics_state->system.GetBodyInterface().GetAngularVelocity(body->id));
+        return detail::from_jolt(detail::state_of(world)->system.GetBodyInterface().GetAngularVelocity(body->id));
     }
 
     void set_angular_velocity(world_t& world, ecs::entity_t entity, const vec3& velocity)
@@ -858,7 +858,7 @@ namespace tau::physics
             body->set_angular = true;
             return;
         }
-        world.physics_state->system.GetBodyInterface().SetAngularVelocity(body->id, detail::to_jolt(velocity));
+        detail::state_of(world)->system.GetBodyInterface().SetAngularVelocity(body->id, detail::to_jolt(velocity));
     }
 
     void add_force(world_t& world, ecs::entity_t entity, const vec3& force)
@@ -868,7 +868,7 @@ namespace tau::physics
         if (body->id.IsInvalid()) { body->force += force; }
         else
         {
-            world.physics_state->system.GetBodyInterface().AddForce(body->id, detail::to_jolt(force));
+            detail::state_of(world)->system.GetBodyInterface().AddForce(body->id, detail::to_jolt(force));
         }
     }
 
@@ -879,7 +879,7 @@ namespace tau::physics
         if (body->id.IsInvalid()) { body->torque += torque; }
         else
         {
-            world.physics_state->system.GetBodyInterface().AddTorque(body->id, detail::to_jolt(torque));
+            detail::state_of(world)->system.GetBodyInterface().AddTorque(body->id, detail::to_jolt(torque));
         }
     }
 
@@ -890,7 +890,7 @@ namespace tau::physics
         if (body->id.IsInvalid()) { body->impulse += impulse; }
         else
         {
-            world.physics_state->system.GetBodyInterface().AddImpulse(body->id, detail::to_jolt(impulse));
+            detail::state_of(world)->system.GetBodyInterface().AddImpulse(body->id, detail::to_jolt(impulse));
         }
     }
 
@@ -901,7 +901,7 @@ namespace tau::physics
         if (body->id.IsInvalid()) { body->angular_impulse += impulse; }
         else
         {
-            world.physics_state->system.GetBodyInterface().AddAngularImpulse(body->id, detail::to_jolt(impulse));
+            detail::state_of(world)->system.GetBodyInterface().AddAngularImpulse(body->id, detail::to_jolt(impulse));
         }
     }
 

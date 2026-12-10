@@ -1,16 +1,52 @@
 #pragma once
 
 #include "tau/defines.h"
+#include "tau/world.h"
 
-namespace tau { struct world_t; }
+#include <span>
 
-// a game: TAU_REFLECT types + hooks below
+// a game: TAU_REFLECT types, TAU_SYSTEM systems, the hooks below
 namespace tau::game
 {
+    // where a system runs in a frame; the engine's steps sit between the stages in a fixed order
+    enum class stage_e : u8_t
+    {
+        // every fixed step, before the physics step: forces, velocities, the last step's contacts
+        FIXED,
+        // every frame, after tweens, before clip players and the transform update
+        UPDATE,
+        // every frame, after the transform update: camera rigs, attachments, IK; a second update follows
+        LATE,
+        COUNT,
+    };
+
+    using system_fn = void (*)(tau::world_t& world, const tau::tick_t& tick);
+
+    constexpr u32_t MAX_SYSTEM_LINKS = 4;
+
+    // TAU_SYSTEM's options, in this order: TAU_SYSTEM(rig, LATE, .after = {&follow})
+    struct system_desc_t
+    {
+        stage_e stage = stage_e::UPDATE;
+        // systems of the same stage this one runs after / before; unconstrained ones keep registration order
+        system_fn after[MAX_SYSTEM_LINKS] = {};
+        system_fn before[MAX_SYSTEM_LINKS] = {};
+    };
+
+    // TAU_SYSTEM's registrar, or at run time (applies from the next stage); again for the same fn: ignored
+    // a game library's systems go at its unload
+    TAU_ENGINE_API void add_system(system_fn fn, const char* name, const system_desc_t& desc);
+    TAU_ENGINE_API void remove_system(system_fn fn);
+
+    struct system_registrar_t
+    {
+        system_registrar_t(system_fn fn, const char* name, const system_desc_t& desc) { add_system(fn, name, desc); }
+    };
+
     enum class hook_e : u8_t
     {
         // after every load of game code (first + hot reload), scene loaded:
-        // register code pointers: input actions, render features, systems, listeners
+        // register code pointers: input actions, render features, listeners
         LOAD,
         PLAY,
         STOP,
@@ -25,6 +61,15 @@ namespace tau::game
     {
         hook_registrar_t(hook_e when, hook_fn fn) { add_hook(when, fn); }
     };
+
+    struct system_t
+    {
+        system_fn fn = nullptr;
+        const char* name = "";
+    };
+
+    // a stage's systems in run order; valid until the next add / remove
+    TAU_ENGINE_API std::span<const system_t> systems(stage_e stage);
 } // namespace tau::game
 
 #define TAU_GAME_HOOK_CAT2(a, b) a##b
@@ -38,3 +83,9 @@ namespace tau::game
 #define TAU_ON_LOAD() TAU_GAME_HOOK(LOAD, __COUNTER__)
 #define TAU_ON_PLAY() TAU_GAME_HOOK(PLAY, __COUNTER__)
 #define TAU_ON_STOP() TAU_GAME_HOOK(STOP, __COUNTER__)
+
+// after `void fn(tau::world_t&, const tau::tick_t&)`: TAU_SYSTEM(follow, UPDATE), TAU_SYSTEM(rig, LATE, .after =
+// {&follow}) runs while the world simulates
+#define TAU_SYSTEM(fn, stage_name, ...)                                                                                \
+    static const tau::game::system_registrar_t TAU_GAME_HOOK_CAT(tau_system_reg_, __COUNTER__)(                        \
+        &fn, #fn, tau::game::system_desc_t{.stage = tau::game::stage_e::stage_name __VA_OPT__(, ) __VA_ARGS__})

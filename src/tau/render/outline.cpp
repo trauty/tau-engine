@@ -184,7 +184,7 @@ namespace tau::renderer::outline
     void submit(world_t& world, std::span<const u32_t> selected, std::span<const u32_t> highlighted)
     {
         clear_frame();
-        render_scene_t* scene = world.render_scene;
+        render_scene_t* scene = scene::of(world);
         if (!scene || (selected.empty() && highlighted.empty())) { return; }
         g_scene = scene;
         g_slot_count = scene->instances.slots;

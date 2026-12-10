@@ -4,7 +4,6 @@
 #include "tau/reflection_fwd.h"
 
 #include <string>
-#include <vector>
 
 namespace tau
 {
@@ -21,44 +20,77 @@ namespace tau
         REPLACED,
     };
 
-    struct world_t;
+    // a world's game clock as a system sees it
+    struct tick_t
+    {
+        // game seconds: the frame's wall clock delta, clamped to world_t::MAX_FRAME_DT, times the time scale;
+        // FIXED: the fixed step
+        f32 dt = 0.0f;
+        // the frame's wall clock delta, unscaled and unclamped
+        f32 real_dt = 0.0f;
+        // game seconds since Play; FIXED: at the step's start
+        f64 time = 0.0;
+        // where the shown poses are between the last fixed step and the next; FIXED: 0
+        f32 fixed_alpha = 0.0f;
+        // frames since Play, the first is 0
+        u64_t frame = 0;
+        // fixed steps since Play; FIXED: this step's index
+        u64_t step = 0;
+    };
 
-    using system_func_t = void (*)(world_t&);
+    struct world_access_t;
 
     struct TAU_ENGINE_API world_t
     {
+        // a frame counts for at most this much game time (a hitch, a load)
+        static constexpr f64 MAX_FRAME_DT = 0.25;
+        static constexpr f64 FIXED_DT = 1.0 / 60.0;
+
         std::string name;
         ecs::registry_t registry;
         reflection::ctx_t* reflection_ctx = nullptr;
-        physics::detail::state_t* physics_state = nullptr;
-        // made by the first render sync
-        renderer::render_scene_t* render_scene = nullptr;
-        content_e pending_content = content_e::NONE;
-
-        std::vector<system_func_t> init_systems;
-        std::vector<system_func_t> update_systems;
-        std::vector<system_func_t> fixed_update_systems;
-        std::vector<system_func_t> shutdown_systems;
-
-        bool is_simulating = false;
 
         world_t();
         world_t(const world_t&) = delete;
         world_t& operator=(const world_t&) = delete;
         ~world_t();
 
-        // run init/shutdown systems and TAU_ON_PLAY/TAU_ON_STOP, game systems and tweens in between
+        bool simulating() const { return is_simulating; }
+        // the running stage's: in FIXED the step's, else the frame's
+        const tick_t& tick() const { return in_fixed_step ? step_tick : frame_tick; }
+
+        // game time per wall clock time from the next frame; 0 pauses: no fixed steps, systems run with dt 0
+        void set_time_scale(f32 scale);
+        f32 time_scale() const { return clock_scale; }
+
+        // TAU_ON_PLAY / TAU_ON_STOP; game time starts at 0
         void begin_play();
         void end_play();
+        // a frame's start: the clock moves by real_dt, the fixed steps it covers run
+        void advance(f64 real_dt);
+        // UPDATE and LATE systems with the engine's steps between them, then the render scene sync
         void update();
-        void fixed_update();
         // a load wins over a replacement announced in the same frame
         void announce(content_e content);
 
-        // register from TAU_ON_LOAD, a reload builds a new world
-        void register_init_system(system_func_t system);
-        void register_update_system(system_func_t system);
-        void register_fixed_update_system(system_func_t system);
-        void register_shutdown_system(system_func_t system);
+      private:
+        friend struct world_access_t;
+
+        physics::detail::state_t* physics_state = nullptr;
+        // made by the first render sync
+        renderer::render_scene_t* render_scene = nullptr;
+        content_e pending_content = content_e::NONE;
+        bool is_simulating = false;
+
+        tick_t frame_tick;
+        tick_t step_tick;
+        f64 accumulator = 0.0;
+        u64_t frames = 0;
+        f32 clock_scale = 1.0f;
+        bool in_fixed_step = false;
+        // advance ran this frame
+        bool frame_started = false;
+
+        void start_frame(f64 dt, f64 real_dt);
     };
 } // namespace tau

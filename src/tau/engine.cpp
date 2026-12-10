@@ -178,10 +178,6 @@ namespace tau::engine
 
     void run()
     {
-        constexpr f64 fixed_timestep = 1.0 / 60.0; // this should be in a settings file later on
-        tau::time::fixed_dt = fixed_timestep;
-        f64 accumulator = 0.0;
-
         tau::time::update();
 
         using stage_e = tau::cpu_timers::stage_e;
@@ -193,11 +189,6 @@ namespace tau::engine
 
             tau::cpu_timers::set(stage_e::EVENTS);
             tau::time::update();
-            f64 frame_time = tau::time::get_dt();
-
-            if (frame_time >= 0.25) { frame_time = 0.25; }
-
-            accumulator += frame_time;
 
             tau::input::detail::prepare_update();
 
@@ -228,18 +219,13 @@ namespace tau::engine
             tau::assets::update();
 
             tau::cpu_timers::set(stage_e::FIXED);
-            while (accumulator >= fixed_timestep)
-            {
-                active_world->fixed_update();
-                accumulator -= fixed_timestep;
-            }
+            active_world->advance(tau::time::get_dt());
 
             tau::cpu_timers::set(stage_e::UI);
             if (user_ui_cb) { user_ui_cb(); }
 
             // world and render time their own stages
             tau::cpu_timers::set(stage_e::NONE);
-            tau::time::fixed_alpha = accumulator / fixed_timestep;
             active_world->update();
 
             tau::renderer::frame::render(*active_world);

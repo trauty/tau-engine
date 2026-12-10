@@ -13,7 +13,6 @@
 #include "tau/systems/camera.h"
 #include "tau/systems/guid.h"
 #include "tau/systems/transform.h"
-#include "tau/time.h"
 #include "tau/tween.h"
 
 #include <algorithm>
@@ -28,6 +27,16 @@ namespace tau
         void asset_roots(std::vector<asset_handle_t>& out)
         {
             for (world_t* world : g_live_worlds) { serialization::collect_asset_refs(*world, out); }
+        }
+
+        void run_stage(world_t& world, game::stage_e stage, const tick_t& tick)
+        {
+            for (const game::system_t& system : game::systems(stage))
+            {
+                // a zone per system name: Tracy's statistics keep them apart
+                ZoneTransientN(zone, system.name, true);
+                system.fn(world, tick);
+            }
         }
     } // namespace
 
@@ -55,37 +64,96 @@ namespace tau
         registry.ctx().clear();
     }
 
+    void world_t::set_time_scale(f32 scale) { clock_scale = std::max(scale, 0.0f); }
+
     void world_t::begin_play()
     {
         is_simulating = true;
-        for (system_func_t system : init_systems) { system(*this); }
+        frame_tick = {};
+        step_tick = {};
+        accumulator = 0.0;
+        frames = 0;
         game::run_hooks(game::hook_e::PLAY, *this);
     }
 
     void world_t::end_play()
     {
         game::run_hooks(game::hook_e::STOP, *this);
-        for (system_func_t system : shutdown_systems) { system(*this); }
         is_simulating = false;
+        frame_tick = {};
+        step_tick = {};
         physics::detail::stop(*this);
         tween::cancel_all(*this);
+    }
+
+    void world_t::advance(f64 real_dt)
+    {
+        if (!is_simulating) { return; }
+
+        const f64 dt = std::min(real_dt, MAX_FRAME_DT) * static_cast<f64>(clock_scale);
+        accumulator += dt;
+
+        // FIXED: the step's time from its index, repeatable
+        step_tick.dt = static_cast<f32>(FIXED_DT);
+        step_tick.real_dt = static_cast<f32>(real_dt);
+        step_tick.fixed_alpha = 0.0f;
+        while (accumulator >= FIXED_DT)
+        {
+            ZoneScopedN("Fixed step");
+            step_tick.time = static_cast<f64>(step_tick.step) * FIXED_DT;
+            in_fixed_step = true;
+            physics::detail::begin_step(*this);
+            run_stage(*this, game::stage_e::FIXED, step_tick);
+            physics::detail::step(*this, static_cast<f32>(FIXED_DT));
+            in_fixed_step = false;
+
+            step_tick.step++;
+            accumulator -= FIXED_DT;
+        }
+
+        start_frame(dt, real_dt);
+    }
+
+    void world_t::start_frame(f64 dt, f64 real_dt)
+    {
+        frame_tick.frame = frames++;
+        frame_tick.dt = static_cast<f32>(dt);
+        frame_tick.real_dt = static_cast<f32>(real_dt);
+        frame_tick.step = step_tick.step;
+        frame_tick.time = static_cast<f64>(step_tick.step) * FIXED_DT + accumulator;
+        frame_tick.fixed_alpha = static_cast<f32>(accumulator / FIXED_DT);
+        step_tick.frame = frame_tick.frame;
+        frame_started = true;
     }
 
     void world_t::update()
     {
         const cpu_timers::scope_t stage(cpu_timers::stage_e::SYSTEMS);
+        // Play began after this frame's advance (the editor's UI): a frame of its own, no time passed
+        if (is_simulating && !frame_started) { start_frame(0.0, 0.0); }
+        frame_started = false;
         if (is_simulating)
         {
-            tween::update(*this, static_cast<f32>(time::get_dt()));
-            for (system_func_t system : update_systems) { system(*this); }
-            animation_system::play(registry, static_cast<f32>(time::get_dt()));
+            tween::update(*this, frame_tick.dt);
+            run_stage(*this, game::stage_e::UPDATE, frame_tick);
+            animation_system::play(registry, frame_tick.dt);
             physics::detail::interpolate(*this);
-            physics::detail::end_frame(*this);
         }
 
         cpu_timers::set(cpu_timers::stage_e::TRANSFORMS);
         animation_system::before_transforms(registry);
         transform_system::update(registry);
+
+        // what LATE moved shows this frame: a second update, its changes added to the first's
+        if (is_simulating && !game::systems(game::stage_e::LATE).empty())
+        {
+            cpu_timers::set(cpu_timers::stage_e::SYSTEMS);
+            run_stage(*this, game::stage_e::LATE, frame_tick);
+            cpu_timers::set(cpu_timers::stage_e::TRANSFORMS);
+            transform_system::update(registry, true);
+        }
+        if (is_simulating) { physics::detail::end_frame(*this); }
+
         animation_system::after_transforms(registry);
         camera_system::update(registry);
 
@@ -97,19 +165,4 @@ namespace tau
     {
         if (content == content_e::LOAD || pending_content == content_e::NONE) { pending_content = content; }
     }
-
-    void world_t::fixed_update()
-    {
-        ZoneScoped;
-        if (!is_simulating) { return; }
-
-        physics::detail::begin_step(*this);
-        for (system_func_t system : fixed_update_systems) { system(*this); }
-        physics::detail::step(*this, static_cast<f32>(time::fixed_dt));
-    }
-
-    void world_t::register_init_system(system_func_t system) { init_systems.push_back(system); }
-    void world_t::register_update_system(system_func_t system) { update_systems.push_back(system); }
-    void world_t::register_fixed_update_system(system_func_t system) { fixed_update_systems.push_back(system); }
-    void world_t::register_shutdown_system(system_func_t system) { shutdown_systems.push_back(system); }
 } // namespace tau

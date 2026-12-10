@@ -27,7 +27,8 @@ namespace tau::editor::outline_feed
         {
             const mesh_renderer_t* mr = world.registry.try_get<mesh_renderer_t>(e);
             if (!mr) { return; }
-            const renderer::scene::renderer_info_t info = renderer::scene::renderer_info(*world.render_scene, e);
+            const renderer::scene::renderer_info_t info =
+                renderer::scene::renderer_info(*renderer::scene::of(world), e);
             if (!info.found || info.first == renderer::table::NO_SLOT) { return; }
             const mesh_t* mesh = submesh == ~0u ? nullptr : assets::get(mr->mesh);
             for (u32_t i = 0; i < info.count; i++)
@@ -42,7 +43,7 @@ namespace tau::editor::outline_feed
     {
         g_selected.clear();
         g_highlighted.clear();
-        if (!world.render_scene) { return; }
+        if (!renderer::scene::of(world)) { return; }
         ecs::registry_t& reg = world.registry;
 
         for (const u64_t guid : ctx.selection.guids)

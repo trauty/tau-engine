@@ -44,9 +44,11 @@ namespace tau::transform_system
     // children up to its parent instead, keeping their world pose
     TAU_ENGINE_API void destroy_subtree(ecs::registry_t& reg, ecs::entity_t entity);
 
-    // entities whose shown world matrix changed in the last update, valid until the next one
+    // entities whose shown world matrix changed in this frame's updates, valid until the next frame's first; one
+    // moved again in LATE's pass is listed twice
     TAU_ENGINE_API std::span<const ecs::entity_t> changed(const ecs::registry_t& reg);
 
     void connect(ecs::registry_t& reg);
-    void update(ecs::registry_t& reg);
+    // again: a second pass in the same frame, its changes added to the first's
+    void update(ecs::registry_t& reg, bool again = false);
 } // namespace tau::transform_system

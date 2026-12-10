@@ -316,6 +316,8 @@ namespace tau::renderer
         // hot reload: the scene leaves the old world and the fresh one takes it over, its entities matched by guid
         render_scene_t* detach(world_t& world);
         void attach(world_t& world, render_scene_t* scene);
+        // the world's, null before its first sync
+        TAU_ENGINE_API render_scene_t* of(const world_t& world);
 
         // the entity's next sync sets previous = current: no motion vectors for this jump
         TAU_ENGINE_API void teleport(world_t& world, ecs::entity_t entity);

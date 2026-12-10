@@ -819,7 +819,7 @@ namespace tau::renderer::frame
             skinning::build(w);
             geometry::build(w);
             materials::build(w);
-            render_scene_t* rs = world.render_scene;
+            render_scene_t* rs = scene::of(world);
             if (rs)
             {
                 scene::derive(*rs, world_settings());
@@ -896,7 +896,7 @@ namespace tau::renderer::frame
         {
             view_targets_t& v = f.t;
             ecs::registry_t& reg = world.registry;
-            const render_scene_t* rs = world.render_scene;
+            const render_scene_t* rs = scene::of(world);
             const debug_view_e debug_view = v.debug_view;
             const debug_view_kind_e kind = debug_view_info(debug_view).kind;
             const bool luminance_view = debug_view == debug_view_e::LUMINANCE;
@@ -925,7 +925,7 @@ namespace tau::renderer::frame
             const bool fogged = lit && !traced && volumetrics::apply(g, w, v);
             if (lit && !traced && (debug_view == debug_view_e::OFF || luminance_view))
             {
-                transparency::build(g, w, v, world.render_scene, fogged);
+                transparency::build(g, w, v, scene::of(world), fogged);
             }
             // where the producers (captures) see it, like the lit HDR
             light_shadows::view(g, w, v, rs);
@@ -961,7 +961,7 @@ namespace tau::renderer::frame
             cpu_timers::set(cpu_timers::stage_e::GRAPH_BUILD);
             graph::begin_frame(g_cache);
             ecs::registry_t& reg = world.registry;
-            const render_scene_t* rs = world.render_scene;
+            const render_scene_t* rs = scene::of(world);
             const render_view_t* main = frame_views.empty() ? nullptr : &frame_views[0];
             sky::resolve(rs);
             resolve_lighting(rs, world_settings());
@@ -982,7 +982,7 @@ namespace tau::renderer::frame
             // the world graph's tables as this graph's resources
             geometry::import(g);
             materials::import(g);
-            if (rs) { scene::import(*world.render_scene, g); }
+            if (rs) { scene::import(*scene::of(world), g); }
             world_targets_t w;
             w.main_view = main ? main->name_hash : MAIN_VIEW;
             w.settings = &world_settings();
@@ -1297,7 +1297,7 @@ namespace tau::renderer::frame
             std::ranges::any_of(pending_views, [](const pending_view_t& p) { return p.name_hash == MAIN_VIEW; });
         if (!has_main)
         {
-            const scene_camera_t* cam = world.render_scene ? &world.render_scene->camera : nullptr;
+            const scene_camera_t* cam = scene::of(world) ? &scene::of(world)->camera : nullptr;
             if (cam && cam->valid)
             {
                 pending_views.push_back({
@@ -1342,7 +1342,7 @@ namespace tau::renderer::frame
             gpu::GlobalData* globals = view_globals(view_idx);
             *globals = {};
             fill_view_camera(*globals, frame_views[view_idx]);
-            globals->time = static_cast<f32>(time::time);
+            globals->time = static_cast<f32>(time::get_time());
         }
 
         tau::active_arena = &frame_data.allocator;

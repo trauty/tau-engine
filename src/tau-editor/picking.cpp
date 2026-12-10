@@ -66,7 +66,7 @@ namespace tau::editor::picking
                 .pick = {.hover = hover,
                          .additive = additive,
                          .world = &world,
-                         .scene = world.render_scene->generation},
+                         .scene = renderer::scene::of(world)->generation},
             };
             const renderer::graph::pass_h pass =
                 renderer::graph::add_pass(g, "EditorPick", &record_pick, request, renderer::graph::PASS_SIDE_EFFECT);
@@ -84,7 +84,7 @@ namespace tau::editor::picking
             g_hover_requested = false;
 
             const world_t& world = engine::get_active_world();
-            if (g_ctx->cur_mode != editor_mode_e::EDIT || !world.render_scene) { return; }
+            if (g_ctx->cur_mode != editor_mode_e::EDIT || !renderer::scene::of(world)) { return; }
             if (click) { add_request(g, w, t, world, g_ctx->click_pos, false, g_ctx->click_additive); }
             if (hover) { add_request(g, w, t, world, g_hover_pixel, true, false); }
         }
@@ -123,8 +123,8 @@ namespace tau::editor::picking
             it = g_picks.erase(it);
 
             // slots are reassigned by a load; a hot reload's world has other entities
-            if (ctx.cur_mode != editor_mode_e::EDIT || pick.world != &world || !world.render_scene ||
-                world.render_scene->generation != pick.scene || bytes.size() < sizeof(u32_t))
+            if (ctx.cur_mode != editor_mode_e::EDIT || pick.world != &world || !renderer::scene::of(world) ||
+                renderer::scene::of(world)->generation != pick.scene || bytes.size() < sizeof(u32_t))
             {
                 continue;
             }

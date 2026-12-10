@@ -28,6 +28,7 @@
 #include "tau/systems/guid.h"
 #include "tau/systems/transform.h"
 #include "tau/world.h"
+#include "tau/world_internal.h"
 
 #include <algorithm>
 #include <cmath>
@@ -1328,13 +1329,13 @@ namespace tau::renderer::scene
     void sync(world_t& world)
     {
         ZoneScopedN("Render sync");
-        if (!world.render_scene) { world.render_scene = create(world); }
-        render_scene_t& s = *world.render_scene;
+        if (!of(world)) { world_access_t::render_scene(world) = create(world); }
+        render_scene_t& s = *of(world);
         ecs::registry_t& reg = world.registry;
         s.syncs++;
         s.gi_changes.clear();
 
-        const content_e content = std::exchange(world.pending_content, content_e::NONE);
+        const content_e content = world_access_t::take_pending_content(world);
         if (content == content_e::LOAD)
         {
             // every slot reassigned in bulk
@@ -1353,8 +1354,8 @@ namespace tau::renderer::scene
             s.rescan = false;
         }
 
-        const bool stopped = s.simulating && !world.is_simulating;
-        s.simulating = world.is_simulating;
+        const bool stopped = s.simulating && !world.simulating();
+        s.simulating = world.simulating();
 
         age_moving(s);
         sync_renderers(s, reg);
@@ -1370,7 +1371,7 @@ namespace tau::renderer::scene
 
     void destroy(world_t& world)
     {
-        render_scene_t* s = world.render_scene;
+        render_scene_t* s = of(world);
         if (!s) { return; }
         disconnect(*s);
         for (render_scene_t::renderer_t& r : s->renderers) { skinning::destroy(r.copy); }
@@ -1380,12 +1381,12 @@ namespace tau::renderer::scene
         table::destroy(s->decals);
         tlas::destroy(s->tlas);
         delete s;
-        world.render_scene = nullptr;
+        world_access_t::render_scene(world) = nullptr;
     }
 
     render_scene_t* detach(world_t& world)
     {
-        render_scene_t* s = std::exchange(world.render_scene, nullptr);
+        render_scene_t* s = std::exchange(world_access_t::render_scene(world), nullptr);
         if (!s) { return nullptr; }
         disconnect(*s);
         // the old world's entities: their guids wait for the new world's
@@ -1417,9 +1418,11 @@ namespace tau::renderer::scene
         return s;
     }
 
+    render_scene_t* of(const world_t& world) { return world_access_t::render_scene(world); }
+
     void attach(world_t& world, render_scene_t* scene)
     {
-        world.render_scene = scene;
+        world_access_t::render_scene(world) = scene;
         connect(*scene, world.registry);
         scene->rescan = true;
         world.announce(content_e::REPLACED);
@@ -1427,7 +1430,7 @@ namespace tau::renderer::scene
 
     void teleport(world_t& world, ecs::entity_t entity)
     {
-        if (world.render_scene) { world.render_scene->teleported.push_back(entity); }
+        if (render_scene_t* s = of(world)) { s->teleported.push_back(entity); }
     }
 
     void derive(render_scene_t& s, const view_settings_t& set)
@@ -1515,7 +1518,7 @@ namespace tau::renderer::scene
 
     owner_t instance_owner(const world_t& world, u32_t slot)
     {
-        const render_scene_t* s = world.render_scene;
+        const render_scene_t* s = of(world);
         if (!s || slot >= s->slot_owner.size()) { return {}; }
         const ecs::entity_t e = s->slot_owner[slot];
         const u32_t i = e == ecs::NULL_ENTITY ? NO_INDEX : find_index(*s, e);
@@ -1534,7 +1537,7 @@ namespace tau::renderer::scene
 
     stats_t stats(const world_t& world)
     {
-        const render_scene_t* s = world.render_scene;
+        const render_scene_t* s = of(world);
         if (!s) { return {}; }
         stats_t out;
         out.instances = s->instances.used;

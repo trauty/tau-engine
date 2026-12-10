@@ -517,11 +517,11 @@ namespace tau::transform_system
         }
 
         // a row is rebuilt when it or its parent changed, in hierarchy order
-        static void propagate(table_t& table)
+        static void propagate(table_t& table, bool again)
         {
             ZoneScoped;
 
-            table.changed.clear();
+            if (!again) { table.changed.clear(); }
             if (table.first_dirty == NO_ROW) { return; }
 
             const u32_t count = static_cast<u32_t>(table.entity.size());
@@ -539,7 +539,7 @@ namespace tau::transform_system
             table.first_dirty = NO_ROW;
         }
 
-        static void update(ecs::registry_t& reg)
+        static void update(ecs::registry_t& reg, bool again)
         {
             ZoneScoped;
 
@@ -558,7 +558,7 @@ namespace tau::transform_system
             }
 
             compare(reg, h, table);
-            propagate(table);
+            propagate(table, again);
         }
 
         static mat4 world_matrix(const ecs::registry_t& reg, ecs::entity_t entity)
@@ -719,5 +719,5 @@ namespace tau::transform_system
         reg.on_destroy<shown_pose_t>().connect<&internal_t::on_shown_destroy>();
     }
 
-    void update(ecs::registry_t& reg) { internal_t::update(reg); }
+    void update(ecs::registry_t& reg, bool again) { internal_t::update(reg, again); }
 } // namespace tau::transform_system
