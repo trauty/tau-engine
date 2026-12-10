@@ -43,8 +43,9 @@ namespace tau
 namespace tau::prefab
 {
     // a new instance of the prefab, at once and safe inside a stage: it only adds entities and their components (each
-    // straight into the pool its on / off state names). The prefab's data is decoded at its first spawn and kept until
-    // it or a prefab it holds reloads. Invalid when the prefab is not loaded; the world's thread only
+    // straight into the pool its on / off state names). The prefab's flat data is decoded at its first spawn and kept
+    // until the prefab changes (a reload, an edit in the editor). Invalid when the prefab is not loaded; the world's
+    // thread only
     TAU_ENGINE_API entity_ref_t spawn(world_t& world, asset_t<prefab_t> prefab, const spawn_desc_t& desc = {});
     // that decode ahead of the first spawn (behind a load screen); false: the prefab is not loaded
     TAU_ENGINE_API bool prepare(world_t& world, asset_t<prefab_t> prefab);

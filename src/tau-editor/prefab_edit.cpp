@@ -97,7 +97,7 @@ namespace tau::editor::prefab_edit
         const nlohmann::json* raw_of(asset_handle_t handle)
         {
             const prefab_t* prefab = assets::get(asset_t<prefab_t>{handle});
-            return prefab ? &prefab->data : nullptr;
+            return prefab && prefab->source.is_object() ? &prefab->source : nullptr;
         }
 
         // flat lookup with one prefab's raw data swapped, raw outlives the lookup
@@ -322,16 +322,13 @@ namespace tau::editor::prefab_edit
         std::vector<u8_t> capture(asset_handle_t handle)
         {
             const prefab_t* prefab = assets::get(asset_t<prefab_t>{handle});
-            return prefab ? nlohmann::json::to_cbor(prefab->data) : std::vector<u8_t>{};
+            return prefab ? nlohmann::json::to_cbor(prefab->source) : std::vector<u8_t>{};
         }
 
         bool apply_data(asset_handle_t handle, std::span<const u8_t> state)
         {
-            prefab_t* prefab = assets::get(asset_t<prefab_t>{handle});
-            if (!prefab) { return false; }
-
-            prefab->data = nlohmann::json::from_cbor(state, true, false);
-            return prefab->data.is_object();
+            nlohmann::json source = nlohmann::json::from_cbor(state, true, false);
+            return source.is_object() && prefab_data::set_source(asset_t<prefab_t>{handle}, std::move(source));
         }
 
         bool write(asset_handle_t handle, std::filesystem::path& out_source)
@@ -342,7 +339,7 @@ namespace tau::editor::prefab_edit
                 TAU_LOG_ERROR("PREFAB", "Cannot save {}, it is not loaded", assets::path_of(handle));
                 return false;
             }
-            return write_data(asset_t<prefab_t>{handle}, prefab->data, out_source);
+            return write_data(asset_t<prefab_t>{handle}, prefab->source, out_source);
         }
     } // namespace
 
@@ -385,13 +382,13 @@ namespace tau::editor::prefab_edit
 
         std::vector<u64_t> guids;
         const std::vector<resync_t> others =
-            resync_dependents(world, handle, prefab->data, new_data, ecs::NULL_ENTITY, guids);
+            resync_dependents(world, handle, prefab->source, new_data, ecs::NULL_ENTITY, guids);
 
         std::vector<history::target_t> targets = entity_targets(guids);
         targets.push_back(history::asset_target(get_type_id<prefab_t>(), handle));
         history::begin(world, label, targets);
 
-        prefab->data = std::move(new_data);
+        prefab_data::set_source(handle, std::move(new_data));
         for (const resync_t& other : others) { apply_states(world, other.states, other.old_parts); }
 
         history::end(world);
@@ -625,7 +622,7 @@ namespace tau::editor::prefab_edit
         const prefab_data::lookup_t lookup = prefab_data::asset_lookup();
         const nlohmann::json* old_flat = prefab_data::lookup_asset(lookup, handle);
         if (!old_flat) { return; }
-        const nlohmann::json old_data = prefab->data;
+        const nlohmann::json old_data = prefab->source;
 
         std::unordered_map<u64_t, u64_t> to_source;
         std::vector<u64_t> guids;
@@ -654,7 +651,7 @@ namespace tau::editor::prefab_edit
         targets.push_back(history::asset_target(get_type_id<prefab_t>(), handle));
         history::begin(world, "Apply to " + stem_of(handle), targets);
 
-        prefab->data = std::move(new_data);
+        prefab_data::set_source(handle, std::move(new_data));
         for (const ecs::entity_t entity : entities)
         {
             reg.emplace_or_replace<prefab_part_t>(
@@ -706,7 +703,7 @@ namespace tau::editor::prefab_edit
         const prefab_t* prefab = assets::get(handle);
         if (!prefab) { return assets::reload(vfs_path); }
 
-        const nlohmann::json old_data = prefab->data;
+        const nlohmann::json old_data = prefab->source;
         if (!assets::reload(handle)) { return false; }
 
         const nlohmann::json* new_data = raw_of(handle);

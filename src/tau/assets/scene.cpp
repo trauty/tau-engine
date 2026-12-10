@@ -8,6 +8,7 @@
 #include "tau/serialization.h"
 
 #include <SDL3/SDL_iostream.h>
+#include <algorithm>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -15,6 +16,58 @@
 namespace tau
 {
     using namespace value_io;
+
+    namespace
+    {
+        bool read_prefab_tags(SDL_IOStream* stream, scene_prefab_t& tags)
+        {
+            u8_t flags = 0;
+            if (!read_pod(stream, flags)) { return false; }
+            if ((flags & SCENE_PREFAB_PART) && (!read_pod(stream, tags.instance) || !read_pod(stream, tags.source)))
+            {
+                return false;
+            }
+            if (flags & SCENE_PREFAB_ROOT)
+            {
+                tags.root = true;
+                u32_t removed = 0;
+                if (!read_pod(stream, tags.guid) || !read_str(stream, tags.path) || !read_pod(stream, removed) ||
+                    removed > remaining(stream) / sizeof(u64_t))
+                {
+                    return false;
+                }
+                tags.removed.resize(removed);
+                if (removed > 0 &&
+                    SDL_ReadIO(stream, tags.removed.data(), removed * sizeof(u64_t)) != removed * sizeof(u64_t))
+                {
+                    return false;
+                }
+            }
+            return !(flags & SCENE_PREFAB_UNRESOLVED) || read_str(stream, tags.unresolved);
+        }
+
+        void write_prefab_tags(std::ostream& out, const scene_prefab_t& tags)
+        {
+            const bool unresolved = tags.root && !tags.unresolved.empty();
+            write_pod(out, static_cast<u8_t>((tags.instance != 0 ? SCENE_PREFAB_PART : 0) |
+                                             (tags.root ? SCENE_PREFAB_ROOT : 0) |
+                                             (unresolved ? SCENE_PREFAB_UNRESOLVED : 0)));
+            if (tags.instance != 0)
+            {
+                write_pod(out, tags.instance);
+                write_pod(out, tags.source);
+            }
+            if (tags.root)
+            {
+                write_pod(out, tags.guid);
+                write_str(out, tags.path);
+                write_pod(out, static_cast<u32_t>(tags.removed.size()));
+                out.write(reinterpret_cast<const char*>(tags.removed.data()),
+                          static_cast<std::streamsize>(tags.removed.size() * sizeof(u64_t)));
+            }
+            if (unresolved) { write_str(out, tags.unresolved); }
+        }
+    } // namespace
 
     std::optional<scene_t> asset_loader_t<scene_t>::load(const std::string& path, std::span<const u8_t> bytes)
     {
@@ -42,7 +95,8 @@ namespace tau
         }
 
         scene_t scene;
-        scene.entities.reserve(header.entity_count);
+        // an entity takes 21 bytes at least: a corrupt count sizes nothing
+        scene.entities.reserve(std::min<u64_t>(header.entity_count, remaining(stream) / 21));
 
         bool ok = true;
         for (u32_t e = 0; e < header.entity_count && ok; e++)
@@ -56,7 +110,7 @@ namespace tau
                 break;
             }
 
-            entity.components.reserve(component_count);
+            entity.components.reserve(std::min<u64_t>(component_count, remaining(stream) / 8));
             for (u32_t c = 0; c < component_count && ok; c++)
             {
                 scene_component_t& comp = entity.components.emplace_back();
@@ -68,12 +122,13 @@ namespace tau
                     break;
                 }
 
-                comp.properties.reserve(prop_count);
+                comp.properties.reserve(std::min<u64_t>(prop_count, remaining(stream) / 5));
                 for (u32_t p = 0; p < prop_count && ok; p++)
                 {
                     ok = read_property(stream, comp.properties.emplace_back(), 0);
                 }
             }
+            ok = ok && read_prefab_tags(stream, entity.prefab);
         }
 
         SDL_CloseIO(stream);
@@ -92,7 +147,7 @@ namespace tau::serialization
 {
     using namespace value_io;
 
-    bool write_scene_binary(const scene_t& scene, const std::string& output_path)
+    std::string encode_scene(const scene_t& scene)
     {
         std::ostringstream out(std::ios::binary);
 
@@ -111,9 +166,13 @@ namespace tau::serialization
                 write_pod(out, static_cast<u32_t>(comp.properties.size()));
                 for (const scene_property_t& prop : comp.properties) { write_property(out, prop); }
             }
+            write_prefab_tags(out, entity.prefab);
         }
-        return os::write_file_atomic(output_path, out.view());
+        return std::move(out).str();
     }
+
+    bool write_scene_binary(const scene_t& scene, const std::string& output_path)
+    { return os::write_file_atomic(output_path, encode_scene(scene)); }
 } // namespace tau::serialization
 
 namespace tau::value_io

@@ -14,6 +14,7 @@
 #include "tau/assets/material_format.h"
 #include "tau/assets/mesh_format.h"
 #include "tau/assets/model_format.h"
+#include "tau/assets/prefab_format.h"
 #include "tau/assets/scene_format.h"
 #include "tau/assets/shader_format.h"
 #include "tau/assets/texture.h"
@@ -94,12 +95,10 @@ namespace tau::cooker
             return {&env.import_defaults, vfs_of(env, in), [&env](const fs::path& file) { return vfs_of(env, file); }};
         }
 
-        cook_result_t scene_asset(const cook_env_t& env, const std::string& in, const std::string& out)
+        // prefab data by vfs path for flattening: model prefabs expanded from their model, the files read into deps
+        scene::prefab_fn_t prefab_reader(const cook_env_t& env)
         {
-            std::vector<fs::path> deps = {fs::path(in)};
-
-            const auto prefab = [&env](const std::string& vfs_path,
-                                       std::vector<fs::path>& prefab_deps) -> nlohmann::json
+            return [&env](const std::string& vfs_path, std::vector<fs::path>& prefab_deps) -> nlohmann::json
             {
                 const auto missing = [&](const std::string& source)
                 {
@@ -129,8 +128,19 @@ namespace tau::cooker
                 std::ifstream file(source);
                 return nlohmann::json::parse(file, nullptr, false);
             };
+        }
 
-            const bool ok = scene::cook_scene(in, out, prefab, deps);
+        cook_result_t scene_asset(const cook_env_t& env, const std::string& in, const std::string& out)
+        {
+            std::vector<fs::path> deps = {fs::path(in)};
+            const bool ok = scene::cook_scene(in, out, prefab_reader(env), deps);
+            return {ok, true, std::move(deps), {}};
+        }
+
+        cook_result_t prefab_asset(const cook_env_t& env, const std::string& in, const std::string& out)
+        {
+            std::vector<fs::path> deps = {fs::path(in)};
+            const bool ok = scene::cook_prefab(in, out, prefab_reader(env), deps);
             return {ok, true, std::move(deps), {}};
         }
 
@@ -197,8 +207,8 @@ namespace tau::cooker
             return "model" + std::to_string(TAU_MODEL_VERSION) + "." + std::to_string(model::COOK_VERSION) + ".mesh" +
                    std::to_string(TAU_MESH_VERSION) + ".skel" + std::to_string(TAU_SKELETON_VERSION) + ".clip" +
                    std::to_string(TAU_CLIP_VERSION) + ".mat" + std::to_string(TAU_MATERIAL_VERSION) + ".scene" +
-                   std::to_string(TAU_SCENE_VERSION) + ".meshopt-" + std::to_string(MESHOPTIMIZER_VERSION) + "." +
-                   texture_identity();
+                   std::to_string(TAU_SCENE_VERSION) + ".prefab" + std::to_string(TAU_PREFAB_VERSION) + ".meshopt-" +
+                   std::to_string(MESHOPTIMIZER_VERSION) + "." + texture_identity();
         }
 
         std::string material_identity() { return "material" + std::to_string(TAU_MATERIAL_VERSION); }
@@ -206,7 +216,10 @@ namespace tau::cooker
         // model prefabs are expanded from the model source
         std::string scene_identity() { return "scene" + std::to_string(TAU_SCENE_VERSION) + "." + model_identity(); }
 
-        // prefabs and data assets write the scene value format
+        // nested prefabs are expanded too, model prefabs among them
+        std::string prefab_identity() { return "prefab" + std::to_string(TAU_PREFAB_VERSION) + "." + scene_identity(); }
+
+        // data assets write the scene value format
         std::string values_identity() { return "values" + std::to_string(TAU_SCENE_VERSION); }
 
         struct entry_t
@@ -225,7 +238,7 @@ namespace tau::cooker
               .identity = &model_identity}                                                          },
             {"material", {.cook = &simple<&material::cook_material>, .identity = &material_identity}},
             {"scene",    {.cook = &scene_asset, .identity = &scene_identity}                        },
-            {"prefab",   {.cook = &simple<&scene::cook_prefab>, .identity = &values_identity}       },
+            {"prefab",   {.cook = &prefab_asset, .identity = &prefab_identity}                      },
             {"data",     {.cook = &simple<&cook_data>, .identity = &values_identity}                },
             {"lut",      {.cook = &simple<&texture::cook_lut>, .identity = &lut_identity}           },
             {"texture",

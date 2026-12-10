@@ -16,11 +16,26 @@ namespace tau
     {
         static constexpr std::string_view type_key = "prefab";
 
-        nlohmann::json data;
-        // its assets and the prefabs it holds: loaded with it, kept while it is
+        // a .tauscene image of its entities, nested prefabs expanded, no prefab tags: what a spawn decodes
+        std::vector<u8_t> flat;
+        // as saved, nested instances as entries: kept only while assets::keeps_sources() (the editor), else null
+        nlohmann::json source;
+        // its assets, and while sources are kept the prefabs it holds: loaded with it, kept while it is
         std::vector<asset_handle_t> refs;
-        // new on every load: what a spawn prepared holds while its prefabs keep theirs
+        // new on every load and prefab_data::set_source: what a spawn prepared holds while it keeps it
         u32_t generation = 0;
+
+        static u32_t next_generation();
+    };
+
+    // an asset a cooked prefab names: resolved by guid, the path recorded beside it
+    struct prefab_ref_t
+    {
+        u64_t type_id = 0;
+        asset_guid_t guid = 0;
+        std::string path;
+
+        auto operator<=>(const prefab_ref_t&) const = default;
     };
 
     template <>
@@ -30,3 +45,14 @@ namespace tau
         static void deps(const prefab_t& prefab, std::vector<asset_handle_t>& out);
     };
 } // namespace tau
+
+namespace tau::serialization
+{
+    // a .tauprefab file: assets its flat entities name, the prefabs its source holds (loaded only with sources), the
+    // flat entities' image, the source
+    TAU_ENGINE_API std::string encode_prefab(std::span<const prefab_ref_t> assets, std::span<const prefab_ref_t> nested,
+                                             std::string_view flat, const nlohmann::json& source);
+    // the refs loaded (nested only while sources are kept), sorted, each once
+    TAU_ENGINE_API std::vector<asset_handle_t> load_prefab_refs(std::span<const prefab_ref_t> assets,
+                                                                std::span<const prefab_ref_t> nested);
+} // namespace tau::serialization

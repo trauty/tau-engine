@@ -5,7 +5,7 @@
 namespace tau
 {
     constexpr u32_t TAU_SCENE_MAGIC = 0x4e435354; // "TSCN"
-    constexpr u32_t TAU_SCENE_VERSION = 6;
+    constexpr u32_t TAU_SCENE_VERSION = 7;
 
     enum class scene_value_type_e : u8_t
     {
@@ -89,6 +89,17 @@ namespace tau
     constexpr u32_t pod_size(pod_layout_t layout) { return scalar_size(layout.scalar) * layout.count; }
 
     // ENTITY values and parents are entity guids, 0 for none
+
+    // after an entity's components: a u8 of these, then per flag set
+    //   PART: u64 instance, u64 source
+    //   ROOT: u64 prefab guid, str path, u32 count + u64 removed sources
+    //   UNRESOLVED: str (the instance entry as saved, its prefab missing)
+    enum scene_prefab_flags_e : u8_t
+    {
+        SCENE_PREFAB_PART = 1,
+        SCENE_PREFAB_ROOT = 2,
+        SCENE_PREFAB_UNRESOLVED = 4,
+    };
 
     struct scene_header_t
     {

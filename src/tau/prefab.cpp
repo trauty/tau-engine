@@ -2,6 +2,7 @@
 
 #include "tau/asset.h"
 #include "tau/assets/prefab.h"
+#include "tau/assets/scene.h"
 #include "tau/components/prefab.h"
 #include "tau/components/transform.h"
 #include "tau/guid.h"
@@ -10,13 +11,13 @@
 #include "tau/modules.h"
 #include "tau/prefab_data.h"
 #include "tau/scene_internal.h"
-#include "tau/serialization.h"
 #include "tau/systems/guid.h"
 #include "tau/systems/transform.h"
 #include "tau/world.h"
 
 #include <algorithm>
 #include <memory>
+#include <optional>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -30,8 +31,8 @@ namespace tau::prefab
         struct cached_t
         {
             const reflection::ctx_t* ctx = nullptr;
-            // the prefab, then every prefab its flat data came from, with their generations when decoded
-            std::vector<std::pair<asset_t<prefab_t>, u32_t>> sources;
+            asset_t<prefab_t> prefab;
+            u32_t generation = 0;
             std::unique_ptr<instantiate::prepared_t> prepared;
         };
 
@@ -39,17 +40,6 @@ namespace tau::prefab
         std::unordered_set<asset_guid_t> g_warned;
         std::vector<u64_t> g_guids;
         std::vector<ecs::entity_t> g_created;
-
-        bool current(const cached_t& cached, const reflection::ctx_t* ctx)
-        {
-            if (cached.ctx != ctx) { return false; }
-            for (const auto& [handle, generation] : cached.sources)
-            {
-                const prefab_t* prefab = assets::get(handle);
-                if (!prefab || prefab->generation != generation) { return false; }
-            }
-            return true;
-        }
 
         // the values hold a game library's types: gone before its code is
         u32_t drop_all(void*)
@@ -66,33 +56,21 @@ namespace tau::prefab
             const prefab_t* data = assets::get(prefab);
             if (!data) { return nullptr; }
 
-            if (const auto it = g_cache.find(prefab.guid());
-                it != g_cache.end() && current(it->second, world.reflection_ctx))
+            if (const auto it = g_cache.find(prefab.guid()); it != g_cache.end() &&
+                                                             it->second.ctx == world.reflection_ctx &&
+                                                             it->second.generation == data->generation)
             {
                 return it->second.prepared.get();
             }
-            std::erase_if(g_cache, [](const auto& entry) { return !assets::get(entry.second.sources.front().first); });
-
-            cached_t cached;
-            cached.ctx = world.reflection_ctx;
-            cached.sources.emplace_back(prefab, data->generation);
-            const prefab_data::lookup_t lookup = prefab_data::flattening(
-                [&cached](asset_guid_t guid, const std::string& path) -> const nlohmann::json*
-                {
-                    const std::string ref = assets::resolve(guid, path);
-                    if (ref.empty()) { return nullptr; }
-                    const asset_t<prefab_t> handle = assets::load<prefab_t>(ref);
-                    const prefab_t* loaded = assets::get(handle);
-                    if (!loaded) { return nullptr; }
-                    cached.sources.emplace_back(handle, loaded->generation);
-                    return &loaded->data;
-                });
+            std::erase_if(g_cache, [](const auto& entry) { return !assets::get(entry.second.prefab); });
 
             const std::string name = assets::path_of(prefab);
-            const nlohmann::json* flat = prefab_data::lookup_asset(lookup, prefab);
+            const std::optional<scene_t> flat = asset_loader_t<scene_t>::load(name, data->flat);
             if (!flat) { return nullptr; }
-            cached.prepared = std::make_unique<instantiate::prepared_t>(
-                instantiate::prepare(*world.reflection_ctx, serialization::scene_from_json(*flat), name));
+
+            cached_t cached{
+                world.reflection_ctx, prefab, data->generation,
+                std::make_unique<instantiate::prepared_t>(instantiate::prepare(*world.reflection_ctx, *flat, name))};
             if (cached.prepared->entities.empty())
             {
                 if (g_warned.insert(prefab.guid()).second) { TAU_LOG_WARN("PREFAB", "{} holds no entities", name); }

@@ -309,6 +309,9 @@ int main(i32 argc, char** argv)
         }
     }
 
+    // the prefab operations read prefab sources
+    tau::assets::set_keep_sources(true);
+
     // the editor keeps its state in its own engine folder
     const std::string user_dir = tau::editor::project_manager::user_dir();
     tau::vfs::mount("user://", user_dir);

@@ -23,6 +23,7 @@
 #include "tau/log.h"
 #include "tau/math.h"
 #include "tau/os.h"
+#include "tau/prefab_data.h"
 
 #include <algorithm>
 #include <fstream>
@@ -926,7 +927,12 @@ namespace tau::cooker::model
 
         {
             const fs::path out = cooked(dir, guid_of_name(plan.prefab), get_type_id<prefab_t>());
-            if (os::write_file_atomic(out, nlohmann::json::to_cbor(build_prefab(desc, plan, guids, ctx, source))))
+            const nlohmann::json data = build_prefab(desc, plan, guids, ctx, source);
+            // nothing nested in a model's prefab
+            const tau::prefab_data::built_t built = tau::prefab_data::build(
+                data, [](asset_guid_t, const std::string&) -> const nlohmann::json* { return nullptr; });
+            if (os::write_file_atomic(out,
+                                      tau::serialization::encode_prefab(built.assets, built.nested, built.flat, data)))
             {
                 outputs.push_back(out);
             }

@@ -127,7 +127,7 @@ namespace tau::editor::prefab_stage
 
         const asset_t<prefab_t> handle = assets::load<prefab_t>(vfs_path);
         const prefab_t* prefab = assets::get(handle);
-        if (!prefab || !prefab->data.contains("entities") || prefab->data["entities"].empty())
+        if (!prefab || !prefab->source.contains("entities") || prefab->source["entities"].empty())
         {
             TAU_LOG_ERROR("PREFAB", "Cannot open {}, it did not load or holds no entities", vfs_path);
             return false;
@@ -148,7 +148,7 @@ namespace tau::editor::prefab_stage
 
         g.open = true;
         g.prefab = handle;
-        g.base = prefab->data;
+        g.base = prefab->source;
         g.written = nullptr;
         load_entities(world, g.base);
 
@@ -200,7 +200,7 @@ namespace tau::editor::prefab_stage
         if (data.is_null()) { return; }
 
         const prefab_t* prefab = assets::get(handle);
-        if (prefab && prefab->data != data) { prefab_edit::replace_data(world, handle, data, "Edit Prefab " + name); }
+        if (prefab && prefab->source != data) { prefab_edit::replace_data(world, handle, data, "Edit Prefab " + name); }
 
         // file holds the stage's save: dirty unless the data equals it
         if (written.is_null()) { return; }
@@ -242,14 +242,14 @@ namespace tau::editor::prefab_stage
         history::drop({history::doc_kind_e::ASSET, g.prefab.guid()});
 
         const prefab_t* prefab = assets::get(g.prefab);
-        if (!prefab || !prefab->data.contains("entities") || prefab->data["entities"].empty())
+        if (!prefab || !prefab->source.contains("entities") || prefab->source["entities"].empty())
         {
             TAU_LOG_ERROR("PREFAB", "{} holds no entities anymore, closing it", vfs_path);
             close(world, ctx);
             return true;
         }
 
-        g.base = prefab->data;
+        g.base = prefab->source;
         g.written = nullptr;
         load_entities(world, g.base);
         history::drop(doc());

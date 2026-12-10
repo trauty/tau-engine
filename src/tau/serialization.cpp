@@ -180,11 +180,13 @@ namespace tau::serialization
         for (tau::ecs::entity_t entity : entities) { tau::guid_system::ensure(world.registry, entity); }
 
         const tau::prefab_data::lookup_t lookup = tau::prefab_data::asset_lookup();
+        // without the prefabs' sources (a game) instances stay plain entities
+        const bool collapse = tau::assets::keeps_sources();
         std::unordered_map<tau::ecs::entity_t, std::size_t> slots;
         for (tau::ecs::entity_t entity : entities)
         {
             // instance = one entry at its root
-            if (const prefab_part_t* part = world.registry.try_get<prefab_part_t>(entity))
+            if (const prefab_part_t* part = collapse ? world.registry.try_get<prefab_part_t>(entity) : nullptr)
             {
                 const tau::ecs::entity_t root = tau::guid_system::find(world.registry, part->instance);
                 if (root != tau::ecs::NULL_ENTITY && world.registry.all_of<prefab_instance_t>(root))

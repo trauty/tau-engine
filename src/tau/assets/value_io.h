@@ -14,10 +14,18 @@ namespace tau::value_io
     bool read_pod(SDL_IOStream* stream, T& out)
     { return SDL_ReadIO(stream, &out, sizeof(T)) == sizeof(T); }
 
+    // bytes left: caps a count read from the file before it sizes anything
+    inline u64_t remaining(SDL_IOStream* stream)
+    {
+        const i64_t size = SDL_GetIOSize(stream);
+        const i64_t at = SDL_TellIO(stream);
+        return size > at && at >= 0 ? static_cast<u64_t>(size - at) : 0;
+    }
+
     inline bool read_str(SDL_IOStream* stream, std::string& out)
     {
         u32_t len = 0;
-        if (!read_pod(stream, len)) { return false; }
+        if (!read_pod(stream, len) || len > remaining(stream)) { return false; }
         out.resize(len);
         return len == 0 || SDL_ReadIO(stream, out.data(), len) == len;
     }

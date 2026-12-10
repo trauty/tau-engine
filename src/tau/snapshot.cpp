@@ -7,7 +7,6 @@
 #include "tau/components/transform.h"
 #include "tau/components/unresolved.h"
 #include "tau/log.h"
-#include "tau/prefab_data.h"
 #include "tau/profiling.h"
 #include "tau/reflection.h"
 #include "tau/reflection_visit.h"
@@ -253,14 +252,6 @@ namespace tau::snapshot
                 c.w.put(static_cast<u32_t>(instance->removed.size()));
                 c.w.put_bytes(instance->removed.data(), instance->removed.size() * sizeof(u64_t));
                 c.w.put_str(instance->unresolved);
-
-                // flattening reads the nested ones, a collect during Play must not free them
-                if (const prefab_t* prefab = assets::get(instance->prefab))
-                {
-                    std::vector<asset_handle_t> nested;
-                    prefab_data::collect_nested(prefab->data, nested);
-                    for (const asset_handle_t handle : nested) { asset_slot(c, handle); }
-                }
             }
             if (unresolved)
             {

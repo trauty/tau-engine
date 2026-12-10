@@ -160,6 +160,12 @@ namespace tau::assets
 
     TAU_ENGINE_API asset_handle_t find(asset_guid_t guid);
     TAU_ENGINE_API asset_handle_t find(std::string_view path);
+    // the loaded ones of a type (ready or uploading)
+    TAU_ENGINE_API std::vector<asset_handle_t> loaded(u64_t type_id);
+
+    // loaders keep what only an editor reads (a prefab's source); set before the first load
+    TAU_ENGINE_API void set_keep_sources(bool keep);
+    TAU_ENGINE_API bool keeps_sources();
 
     // survives collect()
     TAU_ENGINE_API asset_handle_t pin(asset_handle_t handle);

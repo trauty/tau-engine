@@ -1,6 +1,7 @@
 #include "scene_cooker.h"
 
 #include "tau/asset.h"
+#include "tau/assets/prefab.h"
 #include "tau/assets/scene.h"
 #include "tau/log.h"
 #include "tau/os.h"
@@ -28,6 +29,30 @@ namespace tau::cooker::scene
             if (data.is_discarded()) { TAU_LOG_ERROR("SCENE_COOKER", "{} is not valid JSON: {}", what, path); }
             return data;
         }
+
+        // flat prefab data read through prefab (each once), a prefab missing or not valid logged
+        tau::prefab_data::lookup_t prefab_lookup(const prefab_fn_t& prefab, std::vector<std::filesystem::path>& deps,
+                                                 std::unordered_map<std::string, nlohmann::json>& prefabs)
+        {
+            return tau::prefab_data::flattening(
+                [&](asset_guid_t guid, const std::string& path) -> const nlohmann::json*
+                {
+                    const std::string vfs_path = tau::assets::resolve(guid, path);
+                    if (vfs_path.empty()) { return nullptr; }
+
+                    auto [it, inserted] = prefabs.try_emplace(vfs_path);
+                    if (inserted)
+                    {
+                        it->second = prefab(vfs_path, deps);
+                        if (it->second.is_discarded() || !tau::serialization::check_entities(it->second, vfs_path))
+                        {
+                            TAU_LOG_ERROR("SCENE_COOKER", "Prefab {} is missing or not valid", vfs_path);
+                            it->second = nlohmann::json::value_t::discarded;
+                        }
+                    }
+                    return it->second.is_object() ? &it->second : nullptr;
+                });
+        }
     } // namespace
 
     bool cook_scene(const std::string& input_path, const std::string& output_path, const prefab_fn_t& prefab,
@@ -40,31 +65,14 @@ namespace tau::cooker::scene
 
         // nested prefabs read here too, so they land in deps
         std::unordered_map<std::string, nlohmann::json> prefabs;
-        const tau::prefab_data::lookup_t lookup = tau::prefab_data::flattening(
-            [&](asset_guid_t guid, const std::string& path) -> const nlohmann::json*
-            {
-                const std::string vfs_path = tau::assets::resolve(guid, path);
-                if (vfs_path.empty()) { return nullptr; }
-
-                auto [it, inserted] = prefabs.try_emplace(vfs_path);
-                if (inserted)
-                {
-                    it->second = prefab(vfs_path, deps);
-                    if (it->second.is_discarded() || !tau::serialization::check_entities(it->second, vfs_path))
-                    {
-                        TAU_LOG_ERROR("SCENE_COOKER", "Prefab {} is missing or not valid", vfs_path);
-                        it->second = nlohmann::json::value_t::discarded;
-                    }
-                }
-                return it->second.is_object() ? &it->second : nullptr;
-            });
-
+        const tau::prefab_data::lookup_t lookup = prefab_lookup(prefab, deps, prefabs);
         const tau::scene_t scene = tau::serialization::scene_from_json(tau::prefab_data::expand(scene_json, lookup));
 
         return tau::serialization::write_scene_binary(scene, output_path);
     }
 
-    bool cook_prefab(const std::string& input_path, const std::string& output_path)
+    bool cook_prefab(const std::string& input_path, const std::string& output_path, const prefab_fn_t& prefab,
+                     std::vector<std::filesystem::path>& deps)
     {
         TAU_LOG_INFO("SCENE_COOKER", "Cooking prefab: {} -> {}", input_path, output_path);
 
@@ -76,6 +84,9 @@ namespace tau::cooker::scene
             return false;
         }
 
-        return os::write_file_atomic(output_path, nlohmann::json::to_cbor(data));
+        std::unordered_map<std::string, nlohmann::json> prefabs;
+        const tau::prefab_data::built_t built = tau::prefab_data::build(data, prefab_lookup(prefab, deps, prefabs));
+        return os::write_file_atomic(output_path,
+                                     tau::serialization::encode_prefab(built.assets, built.nested, built.flat, data));
     }
 } // namespace tau::cooker::scene

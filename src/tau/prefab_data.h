@@ -1,6 +1,7 @@
 #pragma once
 
 #include "tau/asset.h"
+#include "tau/assets/prefab.h"
 #include "tau/defines.h"
 
 #include "json/json.hpp"
@@ -8,8 +9,6 @@
 #include <span>
 #include <string>
 #include <vector>
-
-namespace tau { struct prefab_t; }
 
 // scene stores an instance as one entry at its root:
 // the prefab, which guid each prefab entity has here, and the fields that differ from the prefab
@@ -26,7 +25,7 @@ namespace tau::prefab_data
     // a part's guid from its instance's and its prefab entity's: an entry without a stored one, every spawned part
     TAU_ENGINE_API u64_t part_id(u64_t instance, u64_t source);
 
-    // loaded prefab assets, raw
+    // loaded prefab assets' sources (kept only while assets::keeps_sources())
     TAU_ENGINE_API const nlohmann::json* asset_raw(asset_guid_t guid, const std::string& path);
     // flat data from raw, memoized per returned lookup, a prefab holding itself counts as missing
     TAU_ENGINE_API lookup_t flattening(raw_lookup_t raw);
@@ -35,8 +34,21 @@ namespace tau::prefab_data
 
     // raw prefab data holds target somewhere down its nested instances
     TAU_ENGINE_API bool holds(const nlohmann::json& prefab_data, const nlohmann::json* target, const raw_lookup_t& raw);
-    // loaded nested prefabs, any depth
-    TAU_ENGINE_API void collect_nested(const nlohmann::json& prefab_data, std::vector<asset_handle_t>& out);
+
+    // what a cooked prefab holds, from its source: the flat entities' image (no prefab tags: a spawn tags every part
+    // with its own instance), the assets they name, the prefabs the source holds (nested instances, not deeper)
+    struct built_t
+    {
+        std::string flat;
+        std::vector<prefab_ref_t> assets;
+        std::vector<prefab_ref_t> nested;
+    };
+    TAU_ENGINE_API built_t build(const nlohmann::json& source, const lookup_t& lookup);
+
+    // the editor's change of a loaded prefab in memory: its source set, its flat data and refs rebuilt from the
+    // sources, the same for every loaded prefab holding it; each gets a new generation (spawns prepare again).
+    // Needs assets::keeps_sources(); false: not loaded
+    TAU_ENGINE_API bool set_source(asset_t<prefab_t> prefab, nlohmann::json source);
 
     TAU_ENGINE_API bool is_instance_entry(const nlohmann::json& entity);
 

@@ -2,6 +2,7 @@
 
 #include "tau/asset.h"
 #include "tau/assets/prefab.h"
+#include "tau/assets/scene.h"
 #include "tau/assets/scene_format.h"
 #include "tau/guid.h"
 #include "tau/guid_json.h"
@@ -313,6 +314,23 @@ namespace tau::prefab_data
             return false;
         }
 
+        void collect_refs(const scene_property_t& prop, std::vector<prefab_ref_t>& out)
+        {
+            if (prop.type == scene_value_type_e::ASSET_REF && (prop.guid != 0 || !prop.str.empty()))
+            {
+                out.push_back({prop.asset_type, prop.guid, prop.str});
+            }
+            if (prop.type == scene_value_type_e::ASSET_REF_LIST)
+            {
+                for (std::size_t i = 0; i < prop.strs.size(); i++)
+                {
+                    const asset_guid_t guid = i < prop.guids.size() ? prop.guids[i] : 0;
+                    if (guid != 0 || !prop.strs[i].empty()) { out.push_back({prop.asset_type, guid, prop.strs[i]}); }
+                }
+            }
+            for (const scene_property_t& child : prop.children) { collect_refs(child, out); }
+        }
+
         bool is_root_state(const nlohmann::json& state)
         {
             if (!state.contains("prefab")) { return false; }
@@ -336,7 +354,7 @@ namespace tau::prefab_data
         if (ref.empty()) { return nullptr; }
 
         const prefab_t* prefab = assets::get(assets::load<prefab_t>(ref));
-        return prefab ? &prefab->data : nullptr;
+        return prefab && prefab->source.is_object() ? &prefab->source : nullptr;
     }
 
     lookup_t flattening(raw_lookup_t raw)
@@ -357,22 +375,59 @@ namespace tau::prefab_data
         return target && holds_in(prefab_data, target, raw, seen);
     }
 
-    void collect_nested(const nlohmann::json& prefab_data, std::vector<asset_handle_t>& out)
+    built_t build(const nlohmann::json& source, const lookup_t& lookup)
     {
-        // loaded ones only, nothing loads here
-        std::unordered_map<const nlohmann::json*, asset_handle_t> handles;
-        const raw_lookup_t loaded = [&](asset_guid_t guid, const std::string& path) -> const nlohmann::json*
-        {
-            const std::string ref = assets::resolve(guid, path);
-            const asset_handle_t handle = ref.empty() ? asset_handle_t{} : assets::find(ref);
-            const prefab_t* prefab = handle ? assets::get(asset_t<prefab_t>{handle}) : nullptr;
-            if (prefab) { handles.emplace(&prefab->data, handle); }
-            return prefab ? &prefab->data : nullptr;
-        };
+        scene_t scene = serialization::scene_from_json(expand(source, lookup));
 
-        std::unordered_set<const nlohmann::json*> seen;
-        holds_in(prefab_data, nullptr, loaded, seen);
-        for (const nlohmann::json* data : seen) { out.push_back(handles.at(data)); }
+        built_t out;
+        for (scene_entity_t& entity : scene.entities)
+        {
+            for (const scene_component_t& component : entity.components)
+            {
+                for (const scene_property_t& prop : component.properties) { collect_refs(prop, out.assets); }
+            }
+            if (entity.prefab.root && (entity.prefab.guid != 0 || !entity.prefab.path.empty()))
+            {
+                out.nested.push_back({get_type_id<prefab_t>(), entity.prefab.guid, entity.prefab.path});
+            }
+            entity.prefab = {};
+        }
+        for (std::vector<prefab_ref_t>* refs : {&out.assets, &out.nested})
+        {
+            std::sort(refs->begin(), refs->end());
+            refs->erase(std::unique(refs->begin(), refs->end()), refs->end());
+        }
+        out.flat = serialization::encode_scene(scene);
+        return out;
+    }
+
+    bool set_source(asset_t<prefab_t> handle, nlohmann::json source)
+    {
+        prefab_t* changed = assets::get(handle);
+        if (!changed) { return false; }
+        changed->source = std::move(source);
+
+        std::vector<asset_t<prefab_t>> stale = {handle};
+        for (const asset_handle_t other : assets::loaded(get_type_id<prefab_t>()))
+        {
+            const prefab_t* prefab = assets::get(asset_t<prefab_t>{other});
+            if (other != handle.handle && prefab && prefab->source.is_object() &&
+                holds(prefab->source, &changed->source, &asset_raw))
+            {
+                stale.push_back(asset_t<prefab_t>{other});
+            }
+        }
+
+        const lookup_t lookup = asset_lookup();
+        for (const asset_t<prefab_t> rebuilt : stale)
+        {
+            prefab_t* prefab = assets::get(rebuilt);
+            const built_t built = build(prefab->source, lookup);
+            prefab->flat.assign(built.flat.begin(), built.flat.end());
+            prefab->refs = serialization::load_prefab_refs(built.assets, built.nested);
+            prefab->generation = prefab_t::next_generation();
+        }
+        return true;
     }
 
     nlohmann::json tags_of(const nlohmann::json& state, u64_t instance)

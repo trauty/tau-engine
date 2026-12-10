@@ -1,9 +1,7 @@
 #include "tau/asset.h"
-#include "tau/assets/prefab.h"
 #include "tau/assets/scene_format.h"
 #include "tau/components/prefab.h"
 #include "tau/guid_json.h"
-#include "tau/prefab_data.h"
 #include "tau/reflection_visit.h"
 #include "tau/serialization.h"
 #include "tau/serialization_detail.h"
@@ -197,10 +195,6 @@ namespace tau::serialization
         {
             if (!instance.prefab.is_valid()) { continue; }
             out.push_back(instance.prefab);
-            if (const prefab_t* prefab = tau::assets::get(instance.prefab))
-            {
-                tau::prefab_data::collect_nested(prefab->data, out);
-            }
         }
     }
 

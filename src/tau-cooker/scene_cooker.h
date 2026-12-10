@@ -16,5 +16,7 @@ namespace tau::cooker::scene
     bool cook_scene(const std::string& input_path, const std::string& output_path, const prefab_fn_t& prefab,
                     std::vector<std::filesystem::path>& deps);
 
-    bool cook_prefab(const std::string& input_path, const std::string& output_path);
+    // the flat entities (nested prefabs expanded, read the same way and into deps), their refs and the source
+    bool cook_prefab(const std::string& input_path, const std::string& output_path, const prefab_fn_t& prefab,
+                     std::vector<std::filesystem::path>& deps);
 } // namespace tau::cooker::scene

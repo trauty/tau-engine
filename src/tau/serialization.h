@@ -42,6 +42,8 @@ namespace tau::serialization
     TAU_ENGINE_API bool check_entities(nlohmann::json& doc, std::string_view source);
 
     TAU_ENGINE_API scene_t scene_from_json(const nlohmann::json& scene_data);
+    // a .tauscene image (asset_loader_t<scene_t>::load reads it back)
+    TAU_ENGINE_API std::string encode_scene(const scene_t& scene);
     // false: logged, the old file kept
     TAU_ENGINE_API bool write_scene_binary(const scene_t& scene, const std::string& output_path);
     // at once, in the active scene (the editor, tools; a game loads through scene::load): only adds, safe inside a

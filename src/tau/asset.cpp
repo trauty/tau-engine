@@ -61,6 +61,7 @@ namespace tau::assets
         std::unordered_map<std::string, asset_guid_t> g_guid_by_path;
         std::unordered_map<asset_guid_t, std::string> g_path_by_guid;
         std::unordered_set<std::string> g_warned;
+        std::atomic<bool> g_keep_sources{false};
         std::vector<roots_fn_t> g_roots;
         // game library pins, released at unload
         std::vector<std::pair<void*, asset_guid_t>> g_module_pins;
@@ -1015,6 +1016,28 @@ namespace tau::assets
         const asset_state_e state = slot_at(index)->state.load(std::memory_order_acquire);
         return in_flight_state(state) ? (state == asset_state_e::QUEUED ? state : asset_state_e::LOADING) : state;
     }
+
+    std::vector<asset_handle_t> loaded(u64_t type_id)
+    {
+        std::vector<asset_handle_t> out;
+        std::scoped_lock lock(g_mutex);
+        for (u32_t i = 0; i < g_slot_count; i++)
+        {
+            const slot_t* slot = slot_at(i);
+            const asset_guid_t guid = slot->guid.load(std::memory_order_relaxed);
+            const asset_state_e state = slot->state.load(std::memory_order_acquire);
+            if (guid != 0 && slot->type && slot->type->id == type_id &&
+                (state == asset_state_e::READY || state == asset_state_e::UPLOADING))
+            {
+                out.push_back(asset_handle_t{guid, i});
+            }
+        }
+        return out;
+    }
+
+    void set_keep_sources(bool keep) { g_keep_sources.store(keep, std::memory_order_relaxed); }
+
+    bool keeps_sources() { return g_keep_sources.load(std::memory_order_relaxed); }
 
     u64_t type_of(asset_handle_t handle)
     {
