@@ -384,7 +384,7 @@ namespace tau::data
         if (!meta || value == nullptr) { return nlohmann::json::object(); }
 
         reflection::any_t object = meta.from_void(value);
-        return serialization::detail::encode_fields(ctx, meta, object, {});
+        return serialization::detail::encode_fields(meta, object, {});
     }
 
     namespace

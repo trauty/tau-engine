@@ -4,10 +4,12 @@
 #include "tau/components/prefab.h"
 #include "tau/guid_json.h"
 #include "tau/prefab.h"
+#include "tau/reflection_visit.h"
 #include "tau/serialization.h"
 #include "tau/serialization_detail.h"
 
 #include <algorithm>
+#include <span>
 #include <tuple>
 #include <unordered_set>
 #include <vector>
@@ -85,41 +87,21 @@ namespace tau::serialization
 
     namespace
     {
-        bool refers_to(tau::world_t& world, tau::reflection::type_t type, tau::reflection::any_t& value,
-                       const std::unordered_set<tau::ecs::entity_t>& targets)
+        // a field naming one of the targets, NOT_SAVED ones too
+        struct referrer_search_t
         {
-            tau::reflection::ctx_t& ctx = *world.reflection_ctx;
+            static constexpr bool ALL_FIELDS = true;
 
-            if (type == tau::reflection::resolve<tau::ecs::entity_t>(ctx))
-            {
-                return targets.contains(value.cast<tau::ecs::entity_t>());
-            }
-            if (type.is_enum() || tau::reflection::pod_tag(type) || type == tau::reflection::resolve<std::string>(ctx))
-            {
-                return false;
-            }
+            const std::unordered_set<tau::ecs::entity_t>& targets;
+            bool found = false;
 
-            if (type.is_sequence_container())
+            bool entity(tau::ecs::entity_t entity)
             {
-                auto list = value.as_sequence_container();
-                const tau::reflection::type_t element_type = list.value_type();
-                for (tau::reflection::any_t element : list)
-                {
-                    if (refers_to(world, element_type, element, targets)) { return true; }
-                }
-                return false;
+                found = found || targets.contains(entity);
+                return true;
             }
-
-            for (auto [data_id, data] : type.data())
-            {
-                const auto* prop = static_cast<tau::reflection::editor_prop_t*>(data.custom());
-                if (prop && prop->asset_type_hash != 0) { continue; }
-
-                tau::reflection::any_t field = data.get(value);
-                if (refers_to(world, data.type(), field, targets)) { return true; }
-            }
-            return false;
-        }
+            bool done() const { return found; }
+        };
     } // namespace
 
     std::vector<tau::ecs::entity_t> find_referrers(tau::world_t& world, std::span<const tau::ecs::entity_t> targets)
@@ -135,6 +117,7 @@ namespace tau::serialization
 
             const tau::reflection::type_t type = type_it->second.type;
             const tau::reflection::func_t get_func = type.func("get"_h);
+            const std::vector<tau::reflection::field_t> fields = tau::reflection::fields_for<referrer_search_t>(type);
 
             for (tau::ecs::entity_t entity : pool)
             {
@@ -142,7 +125,10 @@ namespace tau::serialization
 
                 tau::reflection::any_t instance =
                     get_func.invoke({}, tau::reflection::forward_as_meta(world.registry), entity);
-                if (instance && refers_to(world, type, instance, target_set)) { found.insert(entity); }
+                if (!instance) { continue; }
+                referrer_search_t search{target_set};
+                tau::reflection::visit_fields(type, fields, instance, search);
+                if (search.found) { found.insert(entity); }
             }
         }
 
@@ -161,49 +147,28 @@ namespace tau::serialization
 
     namespace
     {
-        void collect_value(tau::reflection::type_t type, tau::reflection::any_t& value,
-                           std::vector<asset_handle_t>& out);
-
-        void collect_fields(tau::reflection::type_t type, tau::reflection::any_t& instance,
-                            std::vector<asset_handle_t>& out)
+        // the assets a component holds, NOT_SAVED fields too: what it was given at run time stays loaded
+        struct asset_collector_t
         {
-            for (auto [data_id, data] : type.data())
+            static constexpr bool ALL_FIELDS = true;
+
+            std::vector<asset_handle_t>& out;
+
+            bool asset(const tau::reflection::editor_prop_t&, asset_handle_t handle)
             {
-                tau::reflection::any_t field = data.get(instance);
-
-                const auto* prop = static_cast<const tau::reflection::editor_prop_t*>(data.custom());
-                if (prop && prop->asset_type_hash != 0 && prop->is_list)
-                {
-                    for (const asset_handle_t& handle : tau::reflection::assets_of(field))
-                    {
-                        if (handle.is_valid()) { out.push_back(handle); }
-                    }
-                    continue;
-                }
-                if (prop && prop->asset_type_hash != 0)
-                {
-                    if (const asset_handle_t handle = tau::reflection::asset_of(field); handle.is_valid())
-                    {
-                        out.push_back(handle);
-                    }
-                    continue;
-                }
-
-                collect_value(data.type(), field, out);
+                if (handle.is_valid()) { out.push_back(handle); }
+                return true;
             }
-        }
 
-        void collect_value(tau::reflection::type_t type, tau::reflection::any_t& value,
-                           std::vector<asset_handle_t>& out)
-        {
-            if (type.is_sequence_container())
+            bool asset_list(const tau::reflection::editor_prop_t&, std::span<const asset_handle_t> handles)
             {
-                auto list = value.as_sequence_container();
-                const tau::reflection::type_t element_type = list.value_type();
-                for (tau::reflection::any_t element : list) { collect_value(element_type, element, out); }
+                for (const asset_handle_t handle : handles)
+                {
+                    if (handle.is_valid()) { out.push_back(handle); }
+                }
+                return true;
             }
-            else if (!type.is_enum() && type.data().begin() != type.data().end()) { collect_fields(type, value, out); }
-        }
+        };
     } // namespace
 
     void collect_asset_refs(tau::world_t& world, std::vector<asset_handle_t>& out)
@@ -218,12 +183,15 @@ namespace tau::serialization
 
             const tau::reflection::type_t type = type_it->second.type;
             const tau::reflection::func_t get_func = type.func("get"_h);
+            const std::vector<tau::reflection::field_t> fields = tau::reflection::fields_for<asset_collector_t>(type);
 
             for (tau::ecs::entity_t entity : pool)
             {
                 tau::reflection::any_t instance =
                     get_func.invoke({}, tau::reflection::forward_as_meta(world.registry), entity);
-                if (instance) { collect_fields(type, instance, out); }
+                if (!instance) { continue; }
+                asset_collector_t collector{out};
+                tau::reflection::visit_fields(type, fields, instance, collector);
             }
         }
 

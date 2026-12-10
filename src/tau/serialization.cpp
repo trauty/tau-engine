@@ -17,6 +17,7 @@
 
 #include "json/json.hpp"
 #include <algorithm>
+#include <span>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -133,7 +134,7 @@ namespace tau::serialization
                     type.func("get"_h).invoke({}, tau::reflection::forward_as_meta(world.registry), entity);
                 if (!instance) { continue; }
 
-                nlohmann::json fields = encode_fields(*world.reflection_ctx, type, instance, refs);
+                nlohmann::json fields = encode_fields(type, instance, refs);
                 if (type_it->second.state == tau::enabled_system::state_e::OFF)
                 {
                     fields[ENABLED_KEY] = enabled_field(false);
@@ -218,6 +219,7 @@ namespace tau::serialization
             const bool off = type_it->second.state == tau::enabled_system::state_e::OFF;
             const tau::reflection::func_t get_func = type.func("get"_h);
             const std::string type_key = tau::reflection::meta_key(type.name(), static_cast<u32_t>(type.alias()));
+            const std::vector<tau::reflection::field_t> type_fields = tau::reflection::fields_of(type, false);
 
             for (tau::ecs::entity_t entity : pool)
             {
@@ -228,7 +230,7 @@ namespace tau::serialization
                     get_func.invoke({}, tau::reflection::forward_as_meta(world.registry), entity);
                 if (!instance) { continue; }
 
-                nlohmann::json fields = encode_fields(*world.reflection_ctx, type, instance, refs);
+                nlohmann::json fields = encode_fields(type, type_fields, instance, refs);
                 if (off) { fields[ENABLED_KEY] = enabled_field(false); }
                 scene_data["entities"][slot_it->second]["components"][type_key] = std::move(fields);
             }
@@ -478,8 +480,21 @@ namespace tau::serialization
 
     namespace
     {
+        // each component type's saved fields, classified once per load
+        struct field_cache_t
+        {
+            std::unordered_map<entt::id_type, std::vector<tau::reflection::field_t>> by_type;
+
+            std::span<const tau::reflection::field_t> of(const tau::reflection::type_t& type)
+            {
+                auto [it, added] = by_type.try_emplace(type.info().hash());
+                if (added) { it->second = tau::reflection::fields_of(type, false); }
+                return it->second;
+            }
+        };
+
         void apply_scene_entity(tau::world_t& world, tau::ecs::entity_t entity, const scene_entity_t& scene_entity,
-                                const entity_refs_t& refs)
+                                const entity_refs_t& refs, field_cache_t& field_cache)
         {
             nlohmann::json unresolved = nlohmann::json::object();
             nlohmann::json unknown_fields = nlohmann::json::object();
@@ -527,7 +542,7 @@ namespace tau::serialization
                 const std::vector<scene_property_t>& props = flag ? rest : comp.properties;
 
                 std::vector<std::string> unknown;
-                apply_fields(*world.reflection_ctx, instance, type, props, refs,
+                apply_fields(*world.reflection_ctx, instance, type, field_cache.of(type), props, refs,
                              describe_key(comp.type_name, comp.type_hash),
                              comp.source_json.empty() ? nullptr : &unknown);
                 if (!unknown.empty())
@@ -650,9 +665,10 @@ namespace tau::serialization
         }
 
         const entity_refs_t refs{.reg = &world.registry, .by_file_id = &by_file_id};
+        field_cache_t field_cache;
         for (std::size_t i = 0; i < scene.entities.size(); i++)
         {
-            apply_scene_entity(world, created[i], scene.entities[i], refs);
+            apply_scene_entity(world, created[i], scene.entities[i], refs, field_cache);
             apply_prefab_tags(world, created[i], scene.entities[i]);
         }
 
@@ -702,6 +718,7 @@ namespace tau::serialization
         const std::unordered_map<u32_t, pool_type_t> by_pool = component_types_by_pool(world);
 
         std::vector<tau::reflection::type_t> extra;
+        field_cache_t field_cache;
         for (const entity_state_t& s : states)
         {
             if (!s.state) { continue; }
@@ -731,7 +748,7 @@ namespace tau::serialization
                 }
             }
 
-            apply_scene_entity(world, entity, parsed, refs);
+            apply_scene_entity(world, entity, parsed, refs, field_cache);
             apply_prefab_tags(world, entity, parsed);
         }
 

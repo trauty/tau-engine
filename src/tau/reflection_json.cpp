@@ -3,10 +3,12 @@
 #include "tau/asset.h"
 #include "tau/assets/scene_format.h"
 #include "tau/hash.h"
+#include "tau/reflection_visit.h"
 #include "tau/serialization_detail.h"
 
 #include <cctype>
 #include <cmath>
+#include <span>
 #include <string_view>
 #include <utility>
 
@@ -16,14 +18,7 @@ namespace tau::reflection_json
     {
         using reflection::any_t;
         using reflection::type_t;
-
-        bool is_string(const type_t& type) { return type.info().hash() == entt::type_hash<std::string>::value(); }
-
-        bool is_struct(const type_t& type)
-        {
-            return !type.is_enum() && !reflection::pod_tag(type) && !is_string(type) &&
-                   type.data().begin() != type.data().end();
-        }
+        using reflection::value_kind_e;
 
         bool same_name(std::string_view a, std::string_view b)
         {
@@ -46,9 +41,6 @@ namespace tau::reflection_json
                 for (nlohmann::json& element : value) { tidy_floats(element); }
             }
         }
-
-        const reflection::editor_prop_t* prop_of(const reflection::data_t& data)
-        { return static_cast<const reflection::editor_prop_t*>(data.custom()); }
 
         nlohmann::json asset_json(asset_handle_t handle)
         {
@@ -73,166 +65,203 @@ namespace tau::reflection_json
             return true;
         }
 
-        nlohmann::json encode(const any_t& value, const reflection::editor_prop_t* prop)
-        {
-            if (prop && prop->asset_type_hash != 0)
-            {
-                if (!prop->is_list) { return asset_json(reflection::asset_of(value)); }
-
-                nlohmann::json refs = nlohmann::json::array();
-                for (const asset_handle_t handle : reflection::assets_of(value)) { refs.push_back(asset_json(handle)); }
-                return refs;
-            }
-
-            const type_t type = value.type();
-
-            if (const std::optional<scene_value_type_e> tag = reflection::pod_tag(type))
-            {
-                const u8_t* bytes = static_cast<const u8_t*>(reflection::value_data(value));
-                if (!bytes) { return nullptr; }
-
-                const pod_layout_t layout = pod_layout(*tag);
-                nlohmann::json out = serialization::detail::pod_to_json(layout, bytes);
-                if (layout.scalar == scalar_e::F32) { tidy_floats(out); }
-                return out;
-            }
-            if (is_string(type)) { return value.cast<std::string>(); }
-
-            if (type.is_enum())
-            {
-                const any_t as_int = value.allow_cast<i32>();
-                if (!as_int) { return nullptr; }
-
-                const i32 number = as_int.cast<i32>();
-                for (auto [id, data] : type.data())
-                {
-                    const any_t constant = data.get({});
-                    const any_t constant_int = constant.allow_cast<i32>();
-                    if (constant_int && constant_int.cast<i32>() == number) { return std::string(data.name()); }
-                }
-                return number;
-            }
-
-            if (type.is_sequence_container())
-            {
-                any_t copy = value;
-                nlohmann::json out = nlohmann::json::array();
-                for (any_t element : copy.as_sequence_container()) { out.push_back(encode(element, nullptr)); }
-                return out;
-            }
-
-            if (is_struct(type))
-            {
-                nlohmann::json out = nlohmann::json::object();
-                for (auto [id, data] : type.data())
-                {
-                    const reflection::editor_prop_t* field_prop = prop_of(data);
-                    if (field_prop && has_flag(field_prop->flags, reflection::prop_flags_e::NOT_SAVED)) { continue; }
-                    out[std::string(data.name())] = encode(data.get(value), field_prop);
-                }
-                return out;
-            }
-
-            return nullptr;
-        }
-
         void reject(std::vector<std::string>* rejected, const std::string& path, const nlohmann::json* value = nullptr)
         {
             if (rejected) { rejected->push_back(value ? path + ": " + value->dump() : path); }
         }
 
-        bool decode(any_t& target, const nlohmann::json& json, const reflection::editor_prop_t* prop,
-                    std::vector<std::string>* rejected, const std::string& path)
+        // values out as plain JSON: enums by name, asset refs as {"g", "p"}, floats tidied; what it cannot write is
+        // null (a list keeps the slot). A settings file lives in no world: an entity is null
+        struct plain_writer_t
         {
-            if (prop && prop->asset_type_hash != 0)
-            {
-                if (!prop->is_list)
-                {
-                    asset_handle_t handle;
-                    if (!asset_from_json(json, handle)) { return false; }
-                    target = any_t{std::in_place_type<asset_handle_t>, handle};
-                    return true;
-                }
+            std::vector<nlohmann::json> stack;
+            std::vector<std::string> keys;
 
-                if (!json.is_array()) { return false; }
-                std::vector<asset_handle_t> handles;
-                for (const nlohmann::json& element : json)
-                {
-                    if (!asset_from_json(element, handles.emplace_back())) { return false; }
-                }
-                target = any_t{std::in_place_type<std::vector<asset_handle_t>>, std::move(handles)};
+            bool push(nlohmann::json value)
+            {
+                stack.push_back(std::move(value));
                 return true;
             }
 
-            const type_t type = target.type();
-
-            if (const std::optional<scene_value_type_e> tag = reflection::pod_tag(type))
+            bool pod(scene_value_type_e tag, const void* bytes)
             {
-                void* bytes = reflection::mutable_value_data(target);
-                return bytes && serialization::detail::pod_from_json(pod_layout(*tag), json, static_cast<u8_t*>(bytes));
+                const pod_layout_t layout = pod_layout(tag);
+                nlohmann::json out = serialization::detail::pod_to_json(layout, static_cast<const u8_t*>(bytes));
+                if (layout.scalar == scalar_e::F32) { tidy_floats(out); }
+                return push(std::move(out));
             }
-            if (is_string(type))
+
+            bool string(const std::string& value) { return push(value); }
+            bool entity(ecs::entity_t) { return push(nullptr); }
+
+            bool enumeration(const type_t& type, i32 number)
             {
-                if (!json.is_string()) { return false; }
-                target = any_t{std::in_place_type<std::string>, json.get<std::string>()};
+                for (auto [id, data] : type.data())
+                {
+                    const any_t constant = data.get({});
+                    const any_t constant_int = constant.allow_cast<i32>();
+                    if (constant_int && constant_int.cast<i32>() == number) { return push(std::string(data.name())); }
+                }
+                return push(number);
+            }
+
+            bool asset(const reflection::editor_prop_t&, asset_handle_t handle) { return push(asset_json(handle)); }
+
+            bool asset_list(const reflection::editor_prop_t&, std::span<const asset_handle_t> handles)
+            {
+                nlohmann::json refs = nlohmann::json::array();
+                for (const asset_handle_t handle : handles) { refs.push_back(asset_json(handle)); }
+                return push(std::move(refs));
+            }
+
+            bool unsupported(const type_t&) { return push(nullptr); }
+
+            bool begin_list(const type_t&, std::size_t) { return push(nlohmann::json::array()); }
+
+            void end_element()
+            {
+                nlohmann::json element = std::move(stack.back());
+                stack.pop_back();
+                stack.back().push_back(std::move(element));
+            }
+
+            void end_list(bool ok)
+            {
+                if (!ok) { stack.pop_back(); }
+            }
+
+            void begin_fields(const type_t&) { stack.push_back(nlohmann::json::object()); }
+
+            bool begin_field(const reflection::field_t& field)
+            {
+                keys.emplace_back(field.data.name());
                 return true;
             }
-            if (type.is_enum())
+
+            void end_field(const reflection::field_t&, bool ok)
             {
-                if (!json.is_string()) { return false; }
+                nlohmann::json value = nullptr;
+                if (ok)
+                {
+                    value = std::move(stack.back());
+                    stack.pop_back();
+                }
+                stack.back()[keys.back()] = std::move(value);
+                keys.pop_back();
+            }
+        };
+
+        nlohmann::json encode(const any_t& value, const reflection::editor_prop_t* prop)
+        {
+            any_t view = value.as_ref();
+            plain_writer_t writer;
+            const type_t type = view.type();
+            if (!reflection::visit_value(type, prop, reflection::classify(type, prop), view, writer))
+            {
+                return nullptr;
+            }
+            return std::move(writer.stack.back());
+        }
+
+        // plain JSON in, asked for the target's kind; what does not fit lands in `rejected` as its path
+        struct json_source_t
+        {
+            const nlohmann::json* json = nullptr;
+            std::string path;
+            std::vector<std::string>* rejected = nullptr;
+
+            json_source_t at(const nlohmann::json& child, std::string child_path) const
+            { return {&child, std::move(child_path), rejected}; }
+
+            bool pod(scene_value_type_e tag, void* out) const
+            { return serialization::detail::pod_from_json(pod_layout(tag), *json, static_cast<u8_t*>(out)); }
+
+            bool string(std::string& out) const
+            {
+                if (!json->is_string()) { return false; }
+                out = json->get<std::string>();
+                return true;
+            }
+
+            // only null: a settings file names no entity
+            bool entity(ecs::entity_t& out) const
+            {
+                if (!json->is_null()) { return false; }
+                out = ecs::NULL_ENTITY;
+                return true;
+            }
+
+            // by name, any case
+            any_t enumeration(const type_t& type) const
+            {
+                if (!json->is_string()) { return {}; }
                 for (auto [id, enumerator] : type.data())
                 {
-                    if (!same_name(enumerator.name(), json.get_ref<const std::string&>())) { continue; }
-                    target = enumerator.get({});
-                    return true;
-                }
-                return false;
-            }
-            if (type.is_sequence_container())
-            {
-                if (!json.is_array()) { return false; }
-
-                auto list = target.as_sequence_container();
-                const type_t element_type = list.value_type();
-                list.clear();
-                for (std::size_t i = 0; i < json.size(); i++)
-                {
-                    any_t element = element_type.construct();
-                    const std::string element_path = path + "[" + std::to_string(i) + "]";
-                    if (!element || !decode(element, json[i], nullptr, rejected, element_path))
+                    if (same_name(enumerator.name(), json->get_ref<const std::string&>()))
                     {
-                        reject(rejected, element_path, &json[i]);
-                        continue;
+                        return enumerator.get({});
                     }
-                    list.insert(list.end(), element);
+                }
+                return {};
+            }
+
+            bool asset(const reflection::editor_prop_t&, asset_handle_t& out) const
+            { return asset_from_json(*json, out); }
+
+            bool asset_list(const reflection::editor_prop_t&, std::vector<asset_handle_t>& out) const
+            {
+                if (!json->is_array()) { return false; }
+                for (const nlohmann::json& element : *json)
+                {
+                    if (!asset_from_json(element, out.emplace_back())) { return false; }
                 }
                 return true;
             }
-            if (is_struct(type))
+
+            bool begin_list() const { return json->is_array(); }
+
+            template <typename F>
+            bool elements(F&& each) const
             {
-                if (!json.is_object()) { return false; }
-
-                for (const auto& [key, field_json] : json.items())
+                for (std::size_t i = 0; i < json->size(); i++)
                 {
-                    const std::string field_path = path.empty() ? key : path + "." + key;
-
-                    const reflection::data_t data = type.data(hash_string(key));
-                    if (!data)
-                    {
-                        reject(rejected, field_path);
-                        continue;
-                    }
-
-                    any_t field = data.get(target);
-                    if (!decode(field, field_json, prop_of(data), rejected, field_path) || !data.set(target, field))
-                    {
-                        reject(rejected, field_path, &field_json);
-                    }
+                    json_source_t element = at((*json)[i], path + "[" + std::to_string(i) + "]");
+                    if (!each(element)) { return false; }
                 }
                 return true;
             }
-            return false;
-        }
+
+            bool element_misfit(json_source_t& element) const
+            {
+                reject(rejected, element.path, element.json);
+                return true;
+            }
+
+            bool begin_struct() const { return json->is_object(); }
+
+            template <typename F>
+            bool fields(const type_t&, F&& each) const
+            {
+                for (const auto& [key, value] : json->items())
+                {
+                    json_source_t field = at(value, path.empty() ? key : path + "." + key);
+                    if (!each(hash_string(key), field)) { return false; }
+                }
+                return true;
+            }
+
+            bool missing_field(json_source_t& field) const
+            {
+                reject(rejected, field.path);
+                return true;
+            }
+
+            bool not_taken(const reflection::field_t&, json_source_t& field) const
+            {
+                reject(rejected, field.path, field.json);
+                return true;
+            }
+        };
     } // namespace
 
     nlohmann::json to_json(const reflection::any_t& value) { return encode(value, nullptr); }
@@ -242,19 +271,18 @@ namespace tau::reflection_json
         nlohmann::json out = nlohmann::json::object();
 
         const reflection::type_t type = value.type();
-        if (!is_struct(type) || base.type() != type) { return out; }
+        if (reflection::kind_of(type, nullptr) != value_kind_e::STRUCT || base.type() != type) { return out; }
 
         for (auto [id, data] : type.data())
         {
+            const reflection::editor_prop_t* prop = reflection::prop_of(data);
+            if (!reflection::is_saved(prop)) { continue; }
+
             const reflection::any_t mine = data.get(value);
             const reflection::any_t theirs = data.get(base);
-            const reflection::editor_prop_t* prop = prop_of(data);
-            if (prop && has_flag(prop->flags, reflection::prop_flags_e::NOT_SAVED)) { continue; }
-
-            const bool nested = (!prop || prop->asset_type_hash == 0) && is_struct(data.type());
 
             nlohmann::json changed;
-            if (nested)
+            if (reflection::kind_of(data.type(), prop) == value_kind_e::STRUCT)
             {
                 changed = diff(mine, theirs);
                 if (changed.empty()) { continue; }
@@ -271,11 +299,12 @@ namespace tau::reflection_json
 
     void apply(reflection::any_t& value, const nlohmann::json& object, std::vector<std::string>* rejected)
     {
-        if (!object.is_object() || !is_struct(value.type()))
+        if (!object.is_object() || reflection::kind_of(value.type(), nullptr) != value_kind_e::STRUCT)
         {
             reject(rejected, "(root)", &object);
             return;
         }
-        decode(value, object, nullptr, rejected, {});
+        json_source_t source{&object, {}, rejected};
+        reflection::read_fields(value.context(), value.type(), value, source);
     }
 } // namespace tau::reflection_json

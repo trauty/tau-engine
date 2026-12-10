@@ -4,11 +4,13 @@
 #include "tau/defines.h"
 #include "tau/ecs.h"
 #include "tau/reflection.h"
+#include "tau/reflection_visit.h"
 #include "tau/systems/guid.h"
 #include "tau/world.h"
 
 #include "json/json.hpp"
 #include <optional>
+#include <span>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -58,15 +60,21 @@ namespace tau::serialization::detail
     // parents before children, siblings in order, entities without a transform last
     std::vector<tau::ecs::entity_t> hierarchy_order(tau::ecs::registry_t& reg);
 
-    nlohmann::json encode_fields(tau::reflection::ctx_t& ctx, tau::reflection::type_t type,
+    nlohmann::json encode_fields(tau::reflection::type_t type, tau::reflection::any_t& instance,
+                                 const entity_refs_t& refs);
+    // over the type's saved fields, classified once (reflection::fields_of)
+    nlohmann::json encode_fields(tau::reflection::type_t type, std::span<const tau::reflection::field_t> fields,
                                  tau::reflection::any_t& instance, const entity_refs_t& refs);
 
     bool parse_value(const nlohmann::json& val, const std::string& prop_key, scene_property_t& prop);
     void adopt_index_refs(std::vector<scene_property_t>& props, bool generated_ids);
 
-    void apply_fields(tau::reflection::ctx_t& ctx, tau::reflection::any_t& object, tau::reflection::type_t type,
+    void apply_fields(const tau::reflection::ctx_t& ctx, tau::reflection::any_t& object, tau::reflection::type_t type,
                       const std::vector<scene_property_t>& props, const entity_refs_t& refs, const std::string& owner,
                       std::vector<std::string>* unknown = nullptr);
+    void apply_fields(const tau::reflection::ctx_t& ctx, tau::reflection::any_t& object, tau::reflection::type_t type,
+                      std::span<const tau::reflection::field_t> fields, const std::vector<scene_property_t>& props,
+                      const entity_refs_t& refs, const std::string& owner, std::vector<std::string>* unknown);
 
     bool first_warning(const std::string& key);
 

@@ -5,6 +5,7 @@
 #include "tau/log.h"
 #include "tau/modules.h"
 #include "tau/os.h"
+#include "tau/reflection_visit.h"
 #include "tau/serialization.h"
 #include "tau/serialization_detail.h"
 
@@ -101,6 +102,8 @@ namespace tau::serialization
 
     namespace
     {
+        using tau::reflection::value_kind_e;
+
         nlohmann::json tagged(scene_value_type_e type, nlohmann::json value)
         {
             return {
@@ -121,14 +124,14 @@ namespace tau::serialization
         }
 
         template <typename T>
-        tau::reflection::any_t scalar_any(tau::reflection::ctx_t& ctx, const u8_t* at)
+        tau::reflection::any_t scalar_any(const tau::reflection::ctx_t& ctx, const u8_t* at)
         {
             T value;
             std::memcpy(&value, at, sizeof(T));
             return tau::reflection::any_t{ctx, value};
         }
 
-        tau::reflection::any_t scalar_any(tau::reflection::ctx_t& ctx, scalar_e scalar, const u8_t* at)
+        tau::reflection::any_t scalar_any(const tau::reflection::ctx_t& ctx, scalar_e scalar, const u8_t* at)
         {
             switch (scalar)
             {
@@ -142,6 +145,55 @@ namespace tau::serialization
             case scalar_e::F64: return scalar_any<f64>(ctx, at);
             }
             return {};
+        }
+
+        template <typename T, typename From>
+        void store_cast(From value, void* out)
+        {
+            const T cast = static_cast<T>(value);
+            std::memcpy(out, &cast, sizeof(T));
+        }
+
+        template <typename From>
+        bool store_as(From value, scalar_e to, void* out)
+        {
+            switch (to)
+            {
+            case scalar_e::NONE: return false;
+            case scalar_e::BOOL: store_cast<u8_t>(value != From{} ? 1 : 0, out); return true;
+            case scalar_e::I32: store_cast<i32_t>(value, out); return true;
+            case scalar_e::U32: store_cast<u32_t>(value, out); return true;
+            case scalar_e::I64: store_cast<i64_t>(value, out); return true;
+            case scalar_e::U64: store_cast<u64_t>(value, out); return true;
+            case scalar_e::F32: store_cast<f32>(value, out); return true;
+            case scalar_e::F64: store_cast<f64>(value, out); return true;
+            }
+            return false;
+        }
+
+        template <typename T>
+        T load_scalar(const u8_t* at)
+        {
+            T value;
+            std::memcpy(&value, at, sizeof(T));
+            return value;
+        }
+
+        // a saved scalar into a field of another scalar type, cast as a meta conversion would
+        bool convert_scalar(scalar_e from, const u8_t* at, scalar_e to, void* out)
+        {
+            switch (from)
+            {
+            case scalar_e::NONE: return false;
+            case scalar_e::BOOL: return store_as<u8_t>(*at != 0 ? 1 : 0, to, out);
+            case scalar_e::I32: return store_as(load_scalar<i32_t>(at), to, out);
+            case scalar_e::U32: return store_as(load_scalar<u32_t>(at), to, out);
+            case scalar_e::I64: return store_as(load_scalar<i64_t>(at), to, out);
+            case scalar_e::U64: return store_as(load_scalar<u64_t>(at), to, out);
+            case scalar_e::F32: return store_as(load_scalar<f32>(at), to, out);
+            case scalar_e::F64: return store_as(load_scalar<f64>(at), to, out);
+            }
+            return false;
         }
 
         std::string asset_type_key(u64_t type_id)
@@ -162,147 +214,266 @@ namespace tau::serialization
             return type->id;
         }
 
-        nlohmann::json encode_value(tau::reflection::ctx_t& ctx, tau::reflection::type_t type,
-                                    tau::reflection::any_t& value, const entity_refs_t& refs, const std::string& field)
+        // reflected values out as tagged JSON ({"ty": kind, "v": value}); each value encoded pushes one entry
+        struct tagged_writer_t
         {
-            if (const std::optional<scene_value_type_e> tag = tau::reflection::pod_tag(type))
+            const entity_refs_t* refs = nullptr;
+            std::vector<nlohmann::json> stack;
+            // the innermost field
+            std::vector<const tau::reflection::field_t*> fields;
+
+            bool pod(scene_value_type_e tag, const void* bytes)
             {
-                const u8_t* bytes = static_cast<const u8_t*>(tau::reflection::value_data(value));
-                if (!bytes) { return {}; }
-                return tagged(*tag, pod_to_json(pod_layout(*tag), bytes));
-            }
-            if (type == tau::reflection::resolve<std::string>(ctx))
-            {
-                return tagged(scene_value_type_e::STRING, value.cast<std::string>());
-            }
-            if (type == tau::reflection::resolve<tau::ecs::entity_t>(ctx))
-            {
-                return tagged(scene_value_type_e::ENTITY, guid::to_json(refs.encode(value.cast<tau::ecs::entity_t>())));
+                stack.push_back(tagged(tag, pod_to_json(pod_layout(tag), static_cast<const u8_t*>(bytes))));
+                return true;
             }
 
-            if (type.is_enum())
+            bool string(const std::string& value)
             {
-                const tau::reflection::any_t as_int = std::as_const(value).allow_cast<i32>();
-                if (as_int)
+                stack.push_back(tagged(scene_value_type_e::STRING, value));
+                return true;
+            }
+
+            bool entity(tau::ecs::entity_t entity)
+            {
+                stack.push_back(tagged(scene_value_type_e::ENTITY, guid::to_json(refs->encode(entity))));
+                return true;
+            }
+
+            bool enumeration(const tau::reflection::type_t& type, i32 value)
+            {
+                nlohmann::json out = tagged(scene_value_type_e::I32, value);
+                if (const std::string_view name = enumerator_name(type, value); !name.empty()) { out["n"] = name; }
+                stack.push_back(std::move(out));
+                return true;
+            }
+
+            bool asset(const tau::reflection::editor_prop_t& prop, asset_handle_t handle)
+            {
+                nlohmann::json ref = asset_ref(handle);
+                ref["t"] = asset_type_key(prop.asset_type_hash);
+                stack.push_back(tagged(scene_value_type_e::ASSET_REF, std::move(ref)));
+                return true;
+            }
+
+            bool asset_list(const tau::reflection::editor_prop_t& prop, std::span<const asset_handle_t> handles)
+            {
+                nlohmann::json entries = nlohmann::json::array();
+                for (const asset_handle_t& handle : handles) { entries.push_back(asset_ref(handle)); }
+                stack.push_back(tagged(scene_value_type_e::ASSET_REF_LIST,
+                                       {
+                                           {"t", asset_type_key(prop.asset_type_hash)},
+                                           {"e", std::move(entries)                  }
+                }));
+                return true;
+            }
+
+            bool unsupported(const tau::reflection::type_t& type)
+            {
+                TAU_LOG_WARN("SCENE", "Field '{}' has unsupported type '{}' -- not saved",
+                             fields.empty() ? std::string("?") : fields.back()->key(),
+                             type.name().empty() ? std::string_view{"?"} : type.name());
+                return false;
+            }
+
+            bool begin_list(const tau::reflection::type_t&, std::size_t)
+            {
+                stack.push_back(nlohmann::json::array());
+                return true;
+            }
+
+            void end_element()
+            {
+                nlohmann::json element = std::move(stack.back());
+                stack.pop_back();
+                stack.back().push_back(std::move(element));
+            }
+
+            void end_list(bool ok)
+            {
+                nlohmann::json elements = std::move(stack.back());
+                stack.pop_back();
+                if (ok) { stack.push_back(tagged(scene_value_type_e::LIST, std::move(elements))); }
+            }
+
+            void begin_fields(const tau::reflection::type_t&) { stack.push_back(nlohmann::json::object()); }
+
+            void end_struct()
+            {
+                nlohmann::json members = std::move(stack.back());
+                stack.pop_back();
+                stack.push_back(tagged(scene_value_type_e::STRUCT, std::move(members)));
+            }
+
+            bool begin_field(const tau::reflection::field_t& field)
+            {
+                fields.push_back(&field);
+                return true;
+            }
+
+            void end_field(const tau::reflection::field_t& field, bool ok)
+            {
+                if (ok)
                 {
-                    nlohmann::json out = tagged(scene_value_type_e::I32, as_int.cast<i32>());
-                    if (const std::string_view name = enumerator_name(type, as_int.cast<i32>()); !name.empty())
-                    {
-                        out["n"] = name;
-                    }
-                    return out;
+                    nlohmann::json value = std::move(stack.back());
+                    stack.pop_back();
+                    stack.back().emplace(field.key(), std::move(value));
                 }
+                fields.pop_back();
             }
-            else if (type.is_sequence_container())
-            {
-                auto list = value.as_sequence_container();
-                const tau::reflection::type_t element_type = list.value_type();
+        };
 
-                nlohmann::json elements = nlohmann::json::array();
-                for (tau::reflection::any_t element : list)
-                {
-                    nlohmann::json encoded = encode_value(ctx, element_type, element, refs, field);
-                    if (encoded.is_null()) { return {}; }
-                    elements.push_back(std::move(encoded));
-                }
-                return tagged(scene_value_type_e::LIST, std::move(elements));
-            }
-            else if (type.data().begin() != type.data().end())
-            {
-                return tagged(scene_value_type_e::STRUCT, encode_fields(ctx, type, value, refs));
-            }
-
-            TAU_LOG_WARN("SCENE", "Field '{}' has unsupported type '{}' -- not saved", field,
-                         type.name().empty() ? std::string_view{"?"} : type.name());
-            return {};
-        }
-
-        // built on `current` so fields missing from the file keep their value, empty when nothing applies
-        tau::reflection::any_t decode_value(tau::reflection::ctx_t& ctx, const scene_property_t& prop,
-                                            tau::reflection::type_t type, tau::reflection::any_t current,
-                                            const entity_refs_t& refs, const std::string& owner)
+        // scene properties in (a JSON scene parsed, a cooked one read); a cursor on one value, or on a component's
+        // fields
+        struct prop_source_t
         {
-            if (prop.enum_name != 0 && type.is_enum())
+            const tau::reflection::ctx_t* ctx = nullptr;
+            const entity_refs_t* refs = nullptr;
+            const std::string* owner = nullptr;
+            const scene_property_t* value = nullptr;
+            // a component's fields; null: the value's children
+            const std::vector<scene_property_t>* top = nullptr;
+            // the component's unknown fields, kept as saved; null below it
+            std::vector<std::string>* unknown = nullptr;
+
+            prop_source_t at(const scene_property_t& child) const
+            { return {ctx, refs, owner, &child, nullptr, nullptr}; }
+
+            bool pod(scene_value_type_e tag, void* out) const
             {
-                if (const tau::reflection::data_t enumerator = type.data(prop.enum_name)) { return enumerator.get({}); }
-                if (type.data().begin() != type.data().end() &&
-                    first_warning(owner + ".enum." + std::to_string(prop.enum_name)))
+                if (value->type == tag)
                 {
-                    TAU_LOG_WARN("SCENE", "Saved enum value '{}' on '{}' matches no enumerator, loaded by its number",
-                                 describe_key(prop.str, prop.enum_name), owner);
+                    std::memcpy(out, value->pod.data(), pod_size(pod_layout(tag)));
+                    return true;
                 }
+                const pod_layout_t from = pod_layout(value->type);
+                const pod_layout_t to = pod_layout(tag);
+                return from.count == 1 && to.count == 1 &&
+                       convert_scalar(from.scalar, value->pod.data(), to.scalar, out);
             }
 
-            if (const pod_layout_t layout = pod_layout(prop.type); layout.count > 0)
+            bool string(std::string& out) const
             {
-                if (tau::reflection::pod_tag(type) == prop.type)
+                if (value->type != scene_value_type_e::STRING) { return false; }
+                out = value->str;
+                return true;
+            }
+
+            bool entity(tau::ecs::entity_t& out) const
+            {
+                if (value->type != scene_value_type_e::ENTITY) { return false; }
+                out = refs->decode(value->ref);
+                return true;
+            }
+
+            // by name, else by number (converted on set)
+            tau::reflection::any_t enumeration(const tau::reflection::type_t& type) const
+            {
+                if (value->enum_name != 0)
                 {
-                    if (!current) { current = type.construct(); }
-                    void* target = current ? tau::reflection::mutable_value_data(current) : nullptr;
-                    if (!target) { return {}; }
-                    std::memcpy(target, prop.pod.data(), pod_size(layout));
-                    return current;
-                }
-                // other scalars and enums: converted on set
-                return layout.count == 1 ? scalar_any(ctx, layout.scalar, prop.pod.data()) : tau::reflection::any_t{};
-            }
-
-            switch (prop.type)
-            {
-            case scene_value_type_e::STRING: return tau::reflection::any_t{ctx, prop.str};
-            case scene_value_type_e::ENTITY: return tau::reflection::any_t{ctx, refs.decode(prop.ref)};
-            case scene_value_type_e::ASSET_REF:
-            {
-                const std::string ref = tau::assets::resolve(prop.guid, prop.str);
-                if (ref.empty()) { return tau::reflection::any_t{ctx, asset_handle_t{}}; }
-                return tau::reflection::any_t{ctx, tau::assets::load_ref(prop.asset_type, ref)};
-            }
-            case scene_value_type_e::ASSET_REF_LIST:
-            {
-                std::vector<asset_handle_t> list;
-                list.reserve(prop.strs.size());
-                for (std::size_t i = 0; i < prop.strs.size(); i++)
-                {
-                    const std::string ref =
-                        tau::assets::resolve(i < prop.guids.size() ? prop.guids[i] : asset_guid_t{0}, prop.strs[i]);
-                    list.push_back(ref.empty() ? asset_handle_t{} : tau::assets::load_ref(prop.asset_type, ref));
-                }
-                return tau::reflection::any_t{ctx, std::move(list)};
-            }
-            case scene_value_type_e::STRUCT:
-            {
-                if (!current) { current = type.construct(); }
-                if (!current) { return {}; }
-
-                apply_fields(ctx, current, type, prop.children, refs, owner);
-                return current;
-            }
-            case scene_value_type_e::LIST:
-            {
-                if (!current) { current = type.construct(); }
-                if (!current || !type.is_sequence_container()) { return {}; }
-
-                auto list = current.as_sequence_container();
-                const tau::reflection::type_t element_type = list.value_type();
-
-                list.clear();
-                for (const scene_property_t& child : prop.children)
-                {
-                    tau::reflection::any_t element = decode_value(ctx, child, element_type, {}, refs, owner);
-                    if (!element || !element.allow_cast(element_type))
+                    if (const tau::reflection::data_t enumerator = type.data(value->enum_name))
                     {
-                        TAU_LOG_WARN("SCENE", "List element on '{}' does not fit the list, dropped", owner);
-                        continue;
+                        return enumerator.get({});
                     }
-                    list.insert(list.end(), element);
+                    if (type.data().begin() != type.data().end() &&
+                        first_warning(*owner + ".enum." + std::to_string(value->enum_name)))
+                    {
+                        TAU_LOG_WARN("SCENE",
+                                     "Saved enum value '{}' on '{}' matches no enumerator, loaded by its number",
+                                     describe_key(value->str, value->enum_name), *owner);
+                    }
                 }
-                return current;
-            }
-            default: break;
+                const pod_layout_t layout = pod_layout(value->type);
+                return layout.count == 1 ? scalar_any(*ctx, layout.scalar, value->pod.data())
+                                         : tau::reflection::any_t{};
             }
 
-            return {};
-        }
+            bool asset(const tau::reflection::editor_prop_t&, asset_handle_t& out) const
+            {
+                if (value->type != scene_value_type_e::ASSET_REF) { return false; }
+                const std::string ref = tau::assets::resolve(value->guid, value->str);
+                out = ref.empty() ? asset_handle_t{} : tau::assets::load_ref(value->asset_type, ref);
+                return true;
+            }
+
+            bool asset_list(const tau::reflection::editor_prop_t&, std::vector<asset_handle_t>& out) const
+            {
+                if (value->type != scene_value_type_e::ASSET_REF_LIST) { return false; }
+                out.reserve(value->strs.size());
+                for (std::size_t i = 0; i < value->strs.size(); i++)
+                {
+                    const std::string ref = tau::assets::resolve(
+                        i < value->guids.size() ? value->guids[i] : asset_guid_t{0}, value->strs[i]);
+                    out.push_back(ref.empty() ? asset_handle_t{} : tau::assets::load_ref(value->asset_type, ref));
+                }
+                return true;
+            }
+
+            bool begin_list() const { return value->type == scene_value_type_e::LIST; }
+
+            template <typename F>
+            bool elements(F&& each) const
+            {
+                for (const scene_property_t& child : value->children)
+                {
+                    prop_source_t element = at(child);
+                    if (!each(element)) { return false; }
+                }
+                return true;
+            }
+
+            bool element_misfit(prop_source_t&) const
+            {
+                TAU_LOG_WARN("SCENE", "List element on '{}' does not fit the list, dropped", *owner);
+                return true;
+            }
+
+            bool begin_struct() const { return value->type == scene_value_type_e::STRUCT; }
+
+            // fields moved into groups since the save read from their new place
+            template <typename F>
+            bool fields(const tau::reflection::type_t& type, F&& each) const
+            {
+                const std::vector<scene_property_t>& props = top ? *top : value->children;
+                const u32_t info_hash = static_cast<u32_t>(type.info().hash());
+                if (has_field_moves(info_hash))
+                {
+                    std::vector<scene_property_t> moved = props;
+                    if (migrate_fields(info_hash, moved)) { return each_of(moved, each); }
+                }
+                return each_of(props, each);
+            }
+
+            template <typename F>
+            bool each_of(const std::vector<scene_property_t>& props, F&& each) const
+            {
+                for (const scene_property_t& prop : props)
+                {
+                    prop_source_t field = at(prop);
+                    if (!each(prop.prop_hash, field)) { return false; }
+                }
+                return true;
+            }
+
+            bool missing_field(prop_source_t& field) const
+            {
+                const std::string key = describe_key(field.value->prop_name, field.value->prop_hash);
+                if (unknown) { unknown->push_back(key); }
+                if (first_warning(*owner + "." + key))
+                {
+                    TAU_LOG_WARN("SCENE", "Unknown field '{}' on '{}', {}. Renamed? stable_id{{\"{}\"}} loads it", key,
+                                 *owner, unknown ? "kept as saved" : "value dropped", key);
+                }
+                return true;
+            }
+
+            bool not_taken(const tau::reflection::field_t&, prop_source_t& field) const
+            {
+                TAU_LOG_WARN("SCENE", "Field '{}' on '{}' does not take the saved value, value dropped",
+                             describe_key(field.value->prop_name, field.value->prop_hash), *owner);
+                return true;
+            }
+        };
     } // namespace
 
     namespace detail
@@ -328,48 +499,35 @@ namespace tau::serialization
             return p != ref.end() && p->is_string() ? p->get<std::string>() : std::string{};
         }
 
-        nlohmann::json encode_fields(tau::reflection::ctx_t& ctx, tau::reflection::type_t type,
+        // one writer per thread: its stacks keep their memory from component to component
+        tagged_writer_t& scratch_writer(const entity_refs_t& refs)
+        {
+            thread_local tagged_writer_t writer;
+            writer.refs = &refs;
+            return writer;
+        }
+
+        nlohmann::json take_result(tagged_writer_t& writer)
+        {
+            nlohmann::json out = std::move(writer.stack.back());
+            writer.stack.clear();
+            return out;
+        }
+
+        nlohmann::json encode_fields(tau::reflection::type_t type, tau::reflection::any_t& instance,
+                                     const entity_refs_t& refs)
+        {
+            tagged_writer_t& writer = scratch_writer(refs);
+            tau::reflection::visit_fields(type, instance, writer);
+            return take_result(writer);
+        }
+
+        nlohmann::json encode_fields(tau::reflection::type_t type, std::span<const tau::reflection::field_t> fields,
                                      tau::reflection::any_t& instance, const entity_refs_t& refs)
         {
-            nlohmann::json fields = nlohmann::json::object();
-
-            for (auto [data_id, data] : type.data())
-            {
-                tau::reflection::editor_prop_t* prop = static_cast<tau::reflection::editor_prop_t*>(data.custom());
-                if (prop && has_flag(prop->flags, tau::reflection::prop_flags_e::NOT_SAVED)) { continue; }
-
-                tau::reflection::any_t field_value = data.get(instance);
-                const std::string prop_key = tau::reflection::meta_key(data.name(), data_id);
-                if (prop && prop->asset_type_hash != 0 && prop->is_list)
-                {
-                    nlohmann::json entries = nlohmann::json::array();
-                    for (const asset_handle_t& handle : tau::reflection::assets_of(field_value))
-                    {
-                        entries.push_back(asset_ref(handle));
-                    }
-
-                    fields[prop_key] =
-                        tagged(scene_value_type_e::ASSET_REF_LIST,
-                               {
-                                   {"t", asset_type_key(prop->asset_type_hash)},
-                                   {"e", std::move(entries)                   }
-                    });
-                    continue;
-                }
-
-                if (prop && prop->asset_type_hash != 0)
-                {
-                    nlohmann::json ref = asset_ref(tau::reflection::asset_of(field_value));
-                    ref["t"] = asset_type_key(prop->asset_type_hash);
-                    fields[prop_key] = tagged(scene_value_type_e::ASSET_REF, std::move(ref));
-                    continue;
-                }
-
-                nlohmann::json encoded = encode_value(ctx, data.type(), field_value, refs, prop_key);
-                if (!encoded.is_null()) { fields[prop_key] = std::move(encoded); }
-            }
-
-            return fields;
+            tagged_writer_t& writer = scratch_writer(refs);
+            tau::reflection::visit_fields(type, fields, instance, writer);
+            return take_result(writer);
         }
 
         bool parse_value(const nlohmann::json& val, const std::string& prop_key, scene_property_t& prop)
@@ -486,41 +644,21 @@ namespace tau::serialization
             return warned.insert(key).second;
         }
 
-        void apply_fields(tau::reflection::ctx_t& ctx, tau::reflection::any_t& object, tau::reflection::type_t type,
+        void apply_fields(const tau::reflection::ctx_t& ctx, tau::reflection::any_t& object,
+                          tau::reflection::type_t type, const std::vector<scene_property_t>& props,
+                          const entity_refs_t& refs, const std::string& owner, std::vector<std::string>* unknown)
+        {
+            prop_source_t source{&ctx, &refs, &owner, nullptr, &props, unknown};
+            tau::reflection::read_fields(ctx, type, object, source);
+        }
+
+        void apply_fields(const tau::reflection::ctx_t& ctx, tau::reflection::any_t& object,
+                          tau::reflection::type_t type, std::span<const tau::reflection::field_t> fields,
                           const std::vector<scene_property_t>& props, const entity_refs_t& refs,
                           const std::string& owner, std::vector<std::string>* unknown)
         {
-            if (has_field_moves(static_cast<u32_t>(type.info().hash())))
-            {
-                std::vector<scene_property_t> moved = props;
-                if (migrate_fields(static_cast<u32_t>(type.info().hash()), moved))
-                {
-                    apply_fields(ctx, object, type, moved, refs, owner, unknown);
-                    return;
-                }
-            }
-            for (const scene_property_t& prop : props)
-            {
-                tau::reflection::data_t data = type.data(prop.prop_hash);
-                if (!data)
-                {
-                    const std::string key = describe_key(prop.prop_name, prop.prop_hash);
-                    if (unknown) { unknown->push_back(key); }
-                    if (first_warning(owner + "." + key))
-                    {
-                        TAU_LOG_WARN("SCENE", "Unknown field '{}' on '{}', {}. Renamed? stable_id{{\"{}\"}} loads it",
-                                     key, owner, unknown ? "kept as saved" : "value dropped", key);
-                    }
-                    continue;
-                }
-
-                tau::reflection::any_t value = decode_value(ctx, prop, data.type(), data.get(object), refs, owner);
-                if (value && !data.set(object, value))
-                {
-                    TAU_LOG_WARN("SCENE", "Field '{}' on '{}' does not take the saved value, value dropped",
-                                 describe_key(prop.prop_name, prop.prop_hash), owner);
-                }
-            }
+            prop_source_t source{&ctx, &refs, &owner, nullptr, &props, unknown};
+            tau::reflection::read_fields(ctx, type, fields, object, source);
         }
     } // namespace detail
     namespace

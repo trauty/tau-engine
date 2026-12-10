@@ -10,14 +10,17 @@
 #include "tau/prefab.h"
 #include "tau/profiling.h"
 #include "tau/reflection.h"
+#include "tau/reflection_visit.h"
 #include "tau/serialization_detail.h"
 #include "tau/systems/guid.h"
 #include "tau/systems/transform.h"
 #include "tau/world.h"
 
 #include <cstring>
+#include <span>
 #include <string>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 // layout: entity records (guid, parent index, prefab tags, unresolved data), then one section per component type
@@ -105,7 +108,6 @@ namespace tau::snapshot
 
         struct capture_t
         {
-            reflection::ctx_t& ctx;
             const ecs::registry_t& reg;
             writer_t w;
             // entity index -> snapshot index
@@ -113,8 +115,6 @@ namespace tau::snapshot
             const std::vector<ecs::entity_t>& entities;
             std::unordered_map<asset_guid_t, u32_t> asset_slots;
             std::vector<asset_handle_t>& assets;
-            reflection::type_t string_type;
-            reflection::type_t entity_type;
         };
 
         u32_t entity_slot(const capture_t& c, ecs::entity_t entity)
@@ -133,102 +133,101 @@ namespace tau::snapshot
             return it->second;
         }
 
-        bool put_fields(capture_t& c, reflection::type_t type, reflection::any_t& instance);
-
-        // false: unsupported, nothing usable written
-        bool put_value(capture_t& c, reflection::type_t type, reflection::any_t& value)
+        // values out as bytes: a kind byte, then the value; a struct's fields are a count, then an id and a value each
+        struct stream_writer_t
         {
-            if (const std::optional<scene_value_type_e> tag = reflection::pod_tag(type))
-            {
-                const void* bytes = reflection::value_data(value);
-                if (!bytes) { return false; }
-                c.w.put(static_cast<u8_t>(*tag));
-                c.w.put_bytes(bytes, pod_size(pod_layout(*tag)));
-                return true;
-            }
-            if (type == c.string_type)
-            {
-                c.w.put(static_cast<u8_t>(scene_value_type_e::STRING));
-                c.w.put_str(value.cast<const std::string&>());
-                return true;
-            }
-            if (type == c.entity_type)
-            {
-                c.w.put(static_cast<u8_t>(scene_value_type_e::ENTITY));
-                c.w.put(entity_slot(c, value.cast<ecs::entity_t>()));
-                return true;
-            }
-            if (type.is_enum())
-            {
-                const reflection::any_t as_int = std::as_const(value).allow_cast<i32>();
-                if (!as_int) { return false; }
-                c.w.put(static_cast<u8_t>(scene_value_type_e::ENUM));
-                c.w.put(as_int.cast<i32>());
-                return true;
-            }
-            if (type.is_sequence_container())
-            {
-                auto list = value.as_sequence_container();
-                const reflection::type_t element_type = list.value_type();
+            capture_t& c;
+            // each open struct's count: where it sits, how many so far
+            std::vector<std::pair<std::size_t, u32_t>> counts;
+            std::vector<std::size_t> field_starts;
 
-                c.w.put(static_cast<u8_t>(scene_value_type_e::LIST));
-                c.w.put(static_cast<u32_t>(list.size()));
-                for (reflection::any_t element : list)
+            void kind(scene_value_type_e kind) { c.w.put(static_cast<u8_t>(kind)); }
+
+            bool pod(scene_value_type_e tag, const void* bytes)
+            {
+                kind(tag);
+                c.w.put_bytes(bytes, pod_size(pod_layout(tag)));
+                return true;
+            }
+
+            bool string(const std::string& value)
+            {
+                kind(scene_value_type_e::STRING);
+                c.w.put_str(value);
+                return true;
+            }
+
+            bool entity(ecs::entity_t entity)
+            {
+                kind(scene_value_type_e::ENTITY);
+                c.w.put(entity_slot(c, entity));
+                return true;
+            }
+
+            bool enumeration(const reflection::type_t&, i32 value)
+            {
+                kind(scene_value_type_e::ENUM);
+                c.w.put(value);
+                return true;
+            }
+
+            bool asset(const reflection::editor_prop_t&, asset_handle_t handle)
+            {
+                kind(scene_value_type_e::ASSET_REF);
+                c.w.put(asset_slot(c, handle));
+                return true;
+            }
+
+            bool asset_list(const reflection::editor_prop_t&, std::span<const asset_handle_t> handles)
+            {
+                kind(scene_value_type_e::ASSET_REF_LIST);
+                c.w.put(static_cast<u32_t>(handles.size()));
+                for (const asset_handle_t handle : handles) { c.w.put(asset_slot(c, handle)); }
+                return true;
+            }
+
+            bool begin_list(const reflection::type_t&, std::size_t count)
+            {
+                kind(scene_value_type_e::LIST);
+                c.w.put(static_cast<u32_t>(count));
+                return true;
+            }
+
+            void begin_struct(const reflection::type_t&) { kind(scene_value_type_e::STRUCT); }
+
+            void begin_fields(const reflection::type_t&)
+            {
+                counts.emplace_back(c.w.out.size(), 0);
+                c.w.put(u32_t{0});
+            }
+
+            void end_fields()
+            {
+                c.w.patch(counts.back().first, counts.back().second);
+                counts.pop_back();
+            }
+
+            bool begin_field(const reflection::field_t& field)
+            {
+                field_starts.push_back(c.w.out.size());
+                c.w.put(field.id);
+                return true;
+            }
+
+            void end_field(const reflection::field_t& field, bool ok)
+            {
+                const std::size_t start = field_starts.back();
+                field_starts.pop_back();
+                if (ok)
                 {
-                    if (!put_value(c, element_type, element)) { return false; }
+                    counts.back().second++;
+                    return;
                 }
-                return true;
+                TAU_LOG_WARN("SNAPSHOT", "Field '{}' has unsupported type '{}' -- not kept", field.key(),
+                             field.data.type().name().empty() ? std::string_view{"?"} : field.data.type().name());
+                c.w.out.resize(start);
             }
-            if (type.data().begin() != type.data().end())
-            {
-                c.w.put(static_cast<u8_t>(scene_value_type_e::STRUCT));
-                return put_fields(c, type, value);
-            }
-            return false;
-        }
-
-        // the rules of saving: NOT_SAVED skipped, asset fields by their editor prop
-        bool put_fields(capture_t& c, reflection::type_t type, reflection::any_t& instance)
-        {
-            const std::size_t count_at = c.w.out.size();
-            c.w.put(u32_t{0});
-
-            u32_t count = 0;
-            for (auto [data_id, data] : type.data())
-            {
-                const reflection::editor_prop_t* prop = static_cast<reflection::editor_prop_t*>(data.custom());
-                if (prop && has_flag(prop->flags, reflection::prop_flags_e::NOT_SAVED)) { continue; }
-
-                const std::size_t field_at = c.w.out.size();
-                c.w.put(static_cast<u32_t>(data_id));
-
-                reflection::any_t value = data.get(instance);
-                if (prop && prop->asset_type_hash != 0 && prop->is_list)
-                {
-                    const std::vector<asset_handle_t> handles = reflection::assets_of(value);
-                    c.w.put(static_cast<u8_t>(scene_value_type_e::ASSET_REF_LIST));
-                    c.w.put(static_cast<u32_t>(handles.size()));
-                    for (const asset_handle_t handle : handles) { c.w.put(asset_slot(c, handle)); }
-                }
-                else if (prop && prop->asset_type_hash != 0)
-                {
-                    c.w.put(static_cast<u8_t>(scene_value_type_e::ASSET_REF));
-                    c.w.put(asset_slot(c, reflection::asset_of(value)));
-                }
-                else if (!put_value(c, data.type(), value))
-                {
-                    TAU_LOG_WARN("SNAPSHOT", "Field '{}' has unsupported type '{}' -- not kept",
-                                 reflection::meta_key(data.name(), data_id),
-                                 data.type().name().empty() ? std::string_view{"?"} : data.type().name());
-                    c.w.out.resize(field_at);
-                    continue;
-                }
-                count++;
-            }
-
-            c.w.patch(count_at, count);
-            return true;
-        }
+        };
 
         void put_entity(capture_t& c, ecs::entity_t entity)
         {
@@ -284,90 +283,109 @@ namespace tau::snapshot
         ecs::entity_t entity_at(const restore_t& s, u32_t slot)
         { return slot < s.entities.size() ? s.entities[slot] : ecs::NULL_ENTITY; }
 
-        bool get_fields(restore_t& s, reflection::any_t& object, reflection::type_t type);
-
-        // built on `current` like a load, empty when the value does not fit
-        reflection::any_t get_value(restore_t& s, reflection::type_t type, reflection::any_t current)
+        // values in from bytes, asked for the field's kind: a value of another kind means the types changed under
+        // the snapshot, the section stops
+        struct stream_source_t
         {
-            const scene_value_type_e kind = static_cast<scene_value_type_e>(s.r.get<u8_t>());
-            if (const pod_layout_t layout = pod_layout(kind); layout.count > 0)
+            restore_t& s;
+            u32_t count = 0;
+
+            bool take(scene_value_type_e kind)
             {
-                const u8_t* bytes = s.r.get_bytes(pod_size(layout));
-                if (!bytes) { return {}; }
-                if (!current) { current = type.construct(); }
-                void* target = current ? reflection::mutable_value_data(current) : nullptr;
-                if (!target) { return {}; }
-                std::memcpy(target, bytes, pod_size(layout));
-                return current;
+                if (!s.r.ok || s.r.at >= s.r.end || *s.r.at != static_cast<u8_t>(kind))
+                {
+                    s.r.ok = false;
+                    return false;
+                }
+                s.r.at++;
+                return true;
             }
 
-            switch (kind)
+            bool pod(scene_value_type_e tag, void* out)
             {
-            case scene_value_type_e::ENUM: return reflection::any_t{s.ctx, s.r.get<i32>()};
-            case scene_value_type_e::STRING: return reflection::any_t{s.ctx, s.r.get_str()};
-            case scene_value_type_e::ENTITY: return reflection::any_t{s.ctx, entity_at(s, s.r.get<u32_t>())};
-            case scene_value_type_e::STRUCT:
-                if (!current) { current = type.construct(); }
-                if (!current || !get_fields(s, current, type)) { return {}; }
-                return current;
-            case scene_value_type_e::LIST:
-            {
-                const u32_t count = s.r.get<u32_t>();
-                if (!current) { current = type.construct(); }
-                if (!current || !type.is_sequence_container()) { return {}; }
-
-                auto list = current.as_sequence_container();
-                const reflection::type_t element_type = list.value_type();
-                list.clear();
-                for (u32_t i = 0; i < count && s.r.ok; i++)
-                {
-                    reflection::any_t element = get_value(s, element_type, {});
-                    if (!element || !element.allow_cast(element_type)) { return {}; }
-                    list.insert(list.end(), element);
-                }
-                return current;
-            }
-            default: break;
+                const u8_t* bytes = take(tag) ? s.r.get_bytes(pod_size(pod_layout(tag))) : nullptr;
+                if (!bytes) { return false; }
+                std::memcpy(out, bytes, pod_size(pod_layout(tag)));
+                return true;
             }
 
-            s.r.ok = false;
-            return {};
-        }
-
-        bool get_fields(restore_t& s, reflection::any_t& object, reflection::type_t type)
-        {
-            const u32_t count = s.r.get<u32_t>();
-            for (u32_t i = 0; i < count && s.r.ok; i++)
+            bool string(std::string& out)
             {
-                const u32_t id = s.r.get<u32_t>();
-                const reflection::data_t data = type.data(id);
-                if (!data) { return false; }
-
-                if (!s.r.ok || s.r.at >= s.r.end) { return false; }
-
-                reflection::any_t value;
-                const scene_value_type_e kind = static_cast<scene_value_type_e>(*s.r.at);
-                if (kind == scene_value_type_e::ASSET_REF)
-                {
-                    s.r.get<u8_t>();
-                    value = reflection::any_t{s.ctx, asset_at(s, s.r.get<u32_t>())};
-                }
-                else if (kind == scene_value_type_e::ASSET_REF_LIST)
-                {
-                    s.r.get<u8_t>();
-                    std::vector<asset_handle_t> handles(s.r.get<u32_t>());
-                    for (asset_handle_t& handle : handles) { handle = asset_at(s, s.r.get<u32_t>()); }
-                    value = reflection::any_t{s.ctx, std::move(handles)};
-                }
-                else
-                {
-                    value = get_value(s, data.type(), data.get(object));
-                }
-
-                if (!s.r.ok || !value || !data.set(object, value)) { return false; }
+                if (!take(scene_value_type_e::STRING)) { return false; }
+                out = s.r.get_str();
+                return s.r.ok;
             }
-            return s.r.ok;
-        }
+
+            bool entity(ecs::entity_t& out)
+            {
+                if (!take(scene_value_type_e::ENTITY)) { return false; }
+                out = entity_at(s, s.r.get<u32_t>());
+                return s.r.ok;
+            }
+
+            reflection::any_t enumeration(const reflection::type_t&)
+            {
+                if (!take(scene_value_type_e::ENUM)) { return {}; }
+                const i32 value = s.r.get<i32>();
+                return s.r.ok ? reflection::any_t{s.ctx, value} : reflection::any_t{};
+            }
+
+            bool asset(const reflection::editor_prop_t&, asset_handle_t& out)
+            {
+                if (!take(scene_value_type_e::ASSET_REF)) { return false; }
+                out = asset_at(s, s.r.get<u32_t>());
+                return s.r.ok;
+            }
+
+            bool asset_list(const reflection::editor_prop_t&, std::vector<asset_handle_t>& out)
+            {
+                if (!take(scene_value_type_e::ASSET_REF_LIST)) { return false; }
+                out.resize(s.r.get<u32_t>());
+                for (asset_handle_t& handle : out) { handle = asset_at(s, s.r.get<u32_t>()); }
+                return s.r.ok;
+            }
+
+            bool begin_list()
+            {
+                if (!take(scene_value_type_e::LIST)) { return false; }
+                count = s.r.get<u32_t>();
+                return s.r.ok;
+            }
+
+            template <typename F>
+            bool elements(F&& each)
+            {
+                const u32_t n = count;
+                for (u32_t i = 0; i < n && s.r.ok; i++)
+                {
+                    if (!each(*this)) { return false; }
+                }
+                return s.r.ok;
+            }
+
+            bool begin_struct() { return take(scene_value_type_e::STRUCT); }
+
+            template <typename F>
+            bool fields(const reflection::type_t&, F&& each)
+            {
+                const u32_t n = s.r.get<u32_t>();
+                for (u32_t i = 0; i < n && s.r.ok; i++)
+                {
+                    const u32_t id = s.r.get<u32_t>();
+                    if (!s.r.ok || !each(id, *this)) { return false; }
+                }
+                return s.r.ok;
+            }
+
+            bool fail()
+            {
+                s.r.ok = false;
+                return false;
+            }
+            bool element_misfit(stream_source_t&) { return fail(); }
+            bool missing_field(stream_source_t&) { return fail(); }
+            bool not_taken(const reflection::field_t&, stream_source_t&) { return fail(); }
+        };
 
         void get_entity(restore_t& s, ecs::registry_t& reg, ecs::entity_t entity, u32_t& parent)
         {
@@ -415,15 +433,12 @@ namespace tau::snapshot
         snapshot.entity_count = static_cast<u32_t>(entities.size());
 
         capture_t c{
-            .ctx = *world.reflection_ctx,
             .reg = reg,
             .w = {snapshot.bytes},
             .slot_by_index = {},
             .entities = entities,
             .asset_slots = {},
             .assets = snapshot.assets,
-            .string_type = reflection::resolve<std::string>(*world.reflection_ctx),
-            .entity_type = reflection::resolve<ecs::entity_t>(*world.reflection_ctx),
         };
 
         for (u32_t slot = 0; slot < entities.size(); slot++)
@@ -437,6 +452,7 @@ namespace tau::snapshot
         for (const ecs::entity_t entity : entities) { put_entity(c, entity); }
 
         // a section per pool: a type's components that are off have their own
+        stream_writer_t writer{c, {}, {}};
         for (auto [pool_id, pool_type] : serialization::detail::component_types_by_pool(world))
         {
             const auto* pool = reg.storage(pool_id);
@@ -453,6 +469,7 @@ namespace tau::snapshot
             // snapshot order, not the pool's: restoring adds transforms in it, and new roots append
             u32_t count = 0;
             const reflection::func_t get_func = type.func("get"_h);
+            const std::vector<reflection::field_t> fields = reflection::fields_for<stream_writer_t>(type);
             for (u32_t slot = 0; slot < entities.size(); slot++)
             {
                 const ecs::entity_t entity = entities[slot];
@@ -461,7 +478,7 @@ namespace tau::snapshot
                 if (!instance) { continue; }
 
                 c.w.put(slot);
-                put_fields(c, type, instance);
+                reflection::visit_fields(type, fields, instance, writer);
                 count++;
             }
 
@@ -508,6 +525,8 @@ namespace tau::snapshot
             const enabled_system::component_ops_t ops =
                 type ? reflection::component_ops(type) : enabled_system::component_ops_t{};
 
+            const std::vector<reflection::field_t> fields =
+                type ? reflection::fields_of(type, false) : std::vector<reflection::field_t>{};
             const bool off = s.r.get<u8_t>() != 0;
             const u32_t count = s.r.get<u32_t>();
             for (u32_t i = 0; i < count && get_func && s.r.ok; i++)
@@ -519,7 +538,8 @@ namespace tau::snapshot
                     add_func.invoke({}, reflection::forward_as_meta(reg), entity);
                     instance = get_func.invoke({}, reflection::forward_as_meta(reg), entity);
                 }
-                if (!instance || !get_fields(s, instance, type))
+                stream_source_t source{s};
+                if (!instance || !reflection::read_fields(s.ctx, type, fields, instance, source) || !s.r.ok)
                 {
                     s.r.ok = false;
                     break;
