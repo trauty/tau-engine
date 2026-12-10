@@ -197,8 +197,7 @@ namespace tau::editor::panels
 
             history::begin(world, count_label("Delete", world, roots), targets);
 
-            // children first, nothing is moved up
-            for (auto it = doomed.rbegin(); it != doomed.rend(); ++it) { world.registry.destroy(*it); }
+            entity::destroy_now(world, roots);
             ctx.selection.clear();
 
             history::end(world);

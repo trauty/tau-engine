@@ -30,7 +30,7 @@ namespace tau::camera_system
         for (const ecs::entity_t entity : view)
         {
             camera_t& cam = view.get<camera_t>(entity);
-            const mat4 world = transform_system::world_matrix(reg, entity);
+            const mat4 world = transform_system::shown_world_matrix(reg, entity);
             cam.aspect = aspect;
             // looks down its -Z
             const camera_matrices_t m =

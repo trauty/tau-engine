@@ -6,6 +6,7 @@
 #include "tau/components/light.h"
 #include "tau/components/renderer.h"
 #include "tau/components/transform.h"
+#include "tau/entity.h"
 #include "tau/render/scene.h"
 #include "tau/rhi/device.h"
 #include "tau/systems/guid.h"
@@ -185,8 +186,8 @@ namespace tau::runner::stress
                 const mesh_t* mesh = assets::get(mr.mesh);
                 if (!mesh) { continue; }
 
-                const vec3 scale = transform_system::get_world_scale(reg, e);
-                const vec3 c = transform_point(transform_system::world_matrix(reg, e), mesh->local_center);
+                const vec3 scale = transform_system::shown_world_scale(reg, e);
+                const vec3 c = transform_point(transform_system::shown_world_matrix(reg, e), mesh->local_center);
                 g_lo = any ? vec3{std::min(g_lo.x, c.x), std::min(g_lo.y, c.y), std::min(g_lo.z, c.z)} : c;
                 g_hi = any ? vec3{std::max(g_hi.x, c.x), std::max(g_hi.y, c.y), std::max(g_hi.z, c.z)} : c;
                 any = true;
@@ -229,7 +230,7 @@ namespace tau::runner::stress
             ecs::registry_t& reg = world.registry;
             if (g_live.size() >= g_config.churn)
             {
-                if (reg.valid(g_live.front())) { reg.destroy(g_live.front()); }
+                entity::destroy(world, {&g_live.front(), 1});
                 g_live.pop_front();
             }
 
@@ -308,7 +309,8 @@ namespace tau::runner::stress
 
             const renderer::scene::renderer_info_t r = renderer::scene::renderer_info(*renderer::scene::of(world), e);
             const u32_t first = r.found ? r.first : ~0u;
-            reg.destroy(e);
+            // at once: the guid may come back in this frame
+            entity::destroy_now(world, {&e, 1});
             g_removals++;
 
             // every other one comes back in the same frame: the guid takes its slots back
@@ -372,10 +374,7 @@ namespace tau::runner::stress
                                              [&](ecs::entity_t e) { return resolved(world, e); });
                 }
                 if (g_clock - m.born <= CYCLE_LIFETIME) { continue; }
-                for (const ecs::entity_t e : m.entities)
-                {
-                    if (reg.valid(e)) { reg.destroy(e); }
-                }
+                entity::destroy(world, m.entities);
                 if (!m.resolved)
                 {
                     g_meshes_unresolved++;
@@ -393,7 +392,7 @@ namespace tau::runner::stress
                 const f32 age = g_clock - l.born;
                 if (age > CYCLE_LIFETIME)
                 {
-                    if (reg.valid(l.entity)) { reg.destroy(l.entity); }
+                    entity::destroy(world, {&l.entity, 1});
                     l = {};
                 }
                 else if (age > CYCLE_LIFETIME * 0.5f && !l.moved)

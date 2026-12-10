@@ -140,6 +140,18 @@ TAU_ON_LOAD()
 TAU_ON_PLAY() { score = 0; }
 ```
 
+`tau::entity_ref_t` (`tau/entity.h`) is the handle game code works with:
+components, the hierarchy, poses and destroy.
+
+* `world_position()`, `world_rotation()` and their setters are the true pose,
+  composed from the locals when read, so a system sees what earlier systems
+  moved this frame. `shown_world_position()` is what the frame draws (a body
+  interpolated between two steps), for visuals such as a camera rig in `LATE`.
+* `destroy()` takes the entity and everything below it at the end of the
+  running stage, and it stays valid until then. `destroy({.keep_children =
+  true})` moves the children up in its place instead; `destroy_now()` destroys
+  at once (not while a view holding it is iterated).
+
 Reflected fields can be numbers, bools, strings, `vec3_t`, enums, asset
 handles, entity references, structs registered with `reflection::structure`,
 and `std::vector`s of any of these. Scenes store entity references by entity
@@ -173,10 +185,9 @@ TAU_ON_LOAD() { tau::physics::set_layers_collide(world, PLAYER, PICKUPS, false);
 
 static void shoot(tau::world_t& world, const tau::tick_t&)
 {
-    tau::physics::ray_hit_t hit;
-    if (tau::physics::raycast(world, eye, forward, 100.0f, hit, {.ignore = player}))
+    if (auto hit = tau::physics::raycast(world, eye, forward, 100.0f, {.ignore = player}))
     {
-        tau::physics::add_impulse(world, hit.entity, forward * 5.0f);
+        tau::physics::add_impulse(hit->entity, forward * 5.0f);
     }
 
     for (const tau::physics::contact_t& contact : tau::physics::contacts(world))
@@ -193,7 +204,7 @@ TAU_SYSTEM(shoot, UPDATE);
   previous step's, an update system those of all steps this frame.
 * **Queries** (`raycast`, `raycast_all`, `overlap_sphere`, `overlap_box`) skip
   sensors unless the filter asks for them, and see bodies only, so nothing
-  before Play.
+  before Play. The list queries refill a vector you keep.
 * The toolbar's **Colliders** toggle outlines every collider, in Edit and Play.
 
 ### Standalone (no editor)

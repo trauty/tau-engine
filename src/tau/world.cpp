@@ -60,7 +60,7 @@ namespace tau
         physics::detail::destroy(*this);
         renderer::scene::destroy(*this);
 
-        registry.clear();
+        clear();
         registry.ctx().clear();
     }
 
@@ -89,6 +89,7 @@ namespace tau
     void world_t::advance(f64 real_dt)
     {
         if (!is_simulating) { return; }
+        apply_destroys();
 
         const f64 dt = std::min(real_dt, MAX_FRAME_DT) * static_cast<f64>(clock_scale);
         accumulator += dt;
@@ -104,6 +105,7 @@ namespace tau
             in_fixed_step = true;
             physics::detail::begin_step(*this);
             run_stage(*this, game::stage_e::FIXED, step_tick);
+            apply_destroys();
             physics::detail::step(*this, static_cast<f32>(FIXED_DT));
             in_fixed_step = false;
 
@@ -132,10 +134,12 @@ namespace tau
         // Play began after this frame's advance (the editor's UI): a frame of its own, no time passed
         if (is_simulating && !frame_started) { start_frame(0.0, 0.0); }
         frame_started = false;
+        apply_destroys();
         if (is_simulating)
         {
             tween::update(*this, frame_tick.dt);
             run_stage(*this, game::stage_e::UPDATE, frame_tick);
+            apply_destroys();
             animation_system::play(registry, frame_tick.dt);
             physics::detail::interpolate(*this);
         }
@@ -149,6 +153,7 @@ namespace tau
         {
             cpu_timers::set(cpu_timers::stage_e::SYSTEMS);
             run_stage(*this, game::stage_e::LATE, frame_tick);
+            apply_destroys();
             cpu_timers::set(cpu_timers::stage_e::TRANSFORMS);
             transform_system::update(registry, true);
         }
@@ -164,5 +169,27 @@ namespace tau
     void world_t::announce(content_e content)
     {
         if (content == content_e::LOAD || pending_content == content_e::NONE) { pending_content = content; }
+    }
+
+    void world_t::clear()
+    {
+        doomed.clear();
+        doomed_lifting.clear();
+        transform_system::destroy_all(registry);
+    }
+
+    void world_t::apply_destroys()
+    {
+        // a destroy hook may queue more
+        while (!doomed.empty() || !doomed_lifting.empty())
+        {
+            for (const ecs::entity_t entity : doomed_lifting) { transform_system::lift_children(registry, entity); }
+            doomed.insert(doomed.end(), doomed_lifting.begin(), doomed_lifting.end());
+            doomed_lifting.clear();
+
+            applying.swap(doomed);
+            transform_system::destroy(registry, applying);
+            applying.clear();
+        }
     }
 } // namespace tau

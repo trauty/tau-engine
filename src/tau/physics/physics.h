@@ -2,12 +2,12 @@
 
 #include "tau/defines.h"
 #include "tau/ecs_fwd.h"
+#include "tau/entity.h"
 #include "tau/math.h"
 
+#include <optional>
 #include <span>
 #include <vector>
-
-namespace tau { struct world_t; }
 
 // bodies exist while playing, created at the next fixed step
 // velocities/forces/impulses wait for the body
@@ -25,8 +25,8 @@ namespace tau::physics
 
     struct contact_t
     {
-        ecs::entity_t a = ecs::NULL_ENTITY;
-        ecs::entity_t b = ecs::NULL_ENTITY;
+        entity_ref_t a;
+        entity_ref_t b;
         contact_phase_e phase = contact_phase_e::BEGIN;
         vec3 point;
         vec3 normal;
@@ -40,38 +40,39 @@ namespace tau::physics
     {
         u32_t layers = ALL_LAYERS;
         bool sensors = false;
-        ecs::entity_t ignore = ecs::NULL_ENTITY;
+        entity_ref_t ignore;
     };
 
     struct ray_hit_t
     {
-        ecs::entity_t entity = ecs::NULL_ENTITY;
+        entity_ref_t entity;
         vec3 point;
         vec3 normal;
         f32 distance = 0.0f;
     };
 
-    // nearest hit, ray starting inside hits at 0
-    TAU_ENGINE_API bool raycast(const world_t& world, const vec3& origin, const vec3& direction, f32 max_distance,
-                                ray_hit_t& out, const query_filter_t& filter = {});
-    TAU_ENGINE_API std::vector<ray_hit_t> raycast_all(const world_t& world, const vec3& origin, const vec3& direction,
-                                                      f32 max_distance, const query_filter_t& filter = {});
-    TAU_ENGINE_API std::vector<ecs::entity_t> overlap_sphere(const world_t& world, const vec3& center, f32 radius,
-                                                             const query_filter_t& filter = {});
-    TAU_ENGINE_API std::vector<ecs::entity_t> overlap_box(const world_t& world, const vec3& center,
-                                                          const vec3& half_extents, const quat& rotation,
-                                                          const query_filter_t& filter = {});
+    // the nearest hit, a ray starting inside hits at 0
+    TAU_ENGINE_API std::optional<ray_hit_t> raycast(world_t& world, const vec3& origin, const vec3& direction,
+                                                    f32 max_distance, const query_filter_t& filter = {});
+    // the queries below refill out, which keeps its capacity across calls; raycast_all nearest hit first
+    TAU_ENGINE_API void raycast_all(world_t& world, const vec3& origin, const vec3& direction, f32 max_distance,
+                                    std::vector<ray_hit_t>& out, const query_filter_t& filter = {});
+    TAU_ENGINE_API void overlap_sphere(world_t& world, const vec3& center, f32 radius, std::vector<entity_ref_t>& out,
+                                       const query_filter_t& filter = {});
+    TAU_ENGINE_API void overlap_box(world_t& world, const vec3& center, const vec3& half_extents, const quat& rotation,
+                                    std::vector<entity_ref_t>& out, const query_filter_t& filter = {});
 
-    TAU_ENGINE_API vec3 linear_velocity(const world_t& world, ecs::entity_t entity);
-    TAU_ENGINE_API void set_linear_velocity(world_t& world, ecs::entity_t entity, const vec3& velocity);
-    TAU_ENGINE_API vec3 angular_velocity(const world_t& world, ecs::entity_t entity);
-    TAU_ENGINE_API void set_angular_velocity(world_t& world, ecs::entity_t entity, const vec3& velocity);
+    // 0 without a body
+    TAU_ENGINE_API vec3 linear_velocity(entity_ref_t body);
+    TAU_ENGINE_API void set_linear_velocity(entity_ref_t body, const vec3& velocity);
+    TAU_ENGINE_API vec3 angular_velocity(entity_ref_t body);
+    TAU_ENGINE_API void set_angular_velocity(entity_ref_t body, const vec3& velocity);
 
     // dynamic only; forces over the next step, impulses at once
-    TAU_ENGINE_API void add_force(world_t& world, ecs::entity_t entity, const vec3& force);
-    TAU_ENGINE_API void add_torque(world_t& world, ecs::entity_t entity, const vec3& torque);
-    TAU_ENGINE_API void add_impulse(world_t& world, ecs::entity_t entity, const vec3& impulse);
-    TAU_ENGINE_API void add_angular_impulse(world_t& world, ecs::entity_t entity, const vec3& impulse);
+    TAU_ENGINE_API void add_force(entity_ref_t body, const vec3& force);
+    TAU_ENGINE_API void add_torque(entity_ref_t body, const vec3& torque);
+    TAU_ENGINE_API void add_impulse(entity_ref_t body, const vec3& impulse);
+    TAU_ENGINE_API void add_angular_impulse(entity_ref_t body, const vec3& impulse);
 
     TAU_ENGINE_API void set_layers_collide(world_t& world, u32_t a, u32_t b, bool collide);
     TAU_ENGINE_API bool layers_collide(const world_t& world, u32_t a, u32_t b);

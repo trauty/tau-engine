@@ -85,6 +85,8 @@ namespace tau::transform_system
 
             bool is_dirty = true;
             bool has_shown = false;
+            // in a destroy batch: its subtree goes with it, the hook only frees it
+            bool doomed = false;
         };
 
         // per registry, nodes by entity index (not an entt pool: a range destroy never removes them before the
@@ -97,6 +99,13 @@ namespace tau::transform_system
             ecs::entity_t first_root = ecs::NULL_ENTITY;
             ecs::entity_t last_root = ecs::NULL_ENTITY;
             u32_t version = 0;
+
+            // destroy scratch, kept for its capacity
+            std::vector<ecs::entity_t> batch;
+#ifndef NDEBUG
+            // entities whose children the hook moved up: gone by the next update means a plain reg.destroy
+            std::vector<ecs::entity_t> lifted;
+#endif
         };
 
         template <typename H>
@@ -226,42 +235,153 @@ namespace tau::transform_system
             mark_pending(reg, entity);
         }
 
-        // also on a plain removal: the children move up in its place, keeping their world pose
+        // the children move up to its parent in its place, keeping their world pose
+        static void lift_children(ecs::registry_t& reg, hierarchy_t& h, ecs::entity_t entity, node_t& n)
+        {
+            if (n.first_child == ecs::NULL_ENTITY) { return; }
+            touch(h, entity);
+
+            auto& transforms = reg.storage<transform_t>();
+            const transform_t& t = transforms.get(entity);
+            const mat4 local = trs(t.local_position, t.local_rotation, t.local_scale);
+
+            for (ecs::entity_t child = n.first_child; child != ecs::NULL_ENTITY;)
+            {
+                node_t& c = node(h, child);
+                const ecs::entity_t next = c.next_sibling;
+
+                transform_t& ct = transforms.get(child);
+                decompose(local * trs(ct.local_position, ct.local_rotation, ct.local_scale), ct.local_position,
+                          ct.local_rotation, ct.local_scale);
+
+                unlink(h, child, c);
+                link(h, child, c, n.parent, entity);
+                c.is_dirty = true;
+                mark_pending(reg, child);
+                child = next;
+            }
+        }
+
+        static void free_node(ecs::registry_t& reg, node_t& n)
+        {
+            table_t* table = reg.ctx().find<table_t>();
+            if (table && n.row < table->entity.size()) { clear_row(*table, n.row); }
+            n = {};
+        }
+
+        // a batch's nodes were unlinked with their subtree root; else (a removal, a plain reg.destroy) the children
+        // move up in its place
         static void on_destroy(ecs::registry_t& reg, ecs::entity_t entity)
         {
             hierarchy_t& h = reg.ctx().get<hierarchy_t>();
             node_t* n = find_node(h, entity);
             if (!n) { return; }
-            touch(h, entity);
-
-            if (n->first_child != ecs::NULL_ENTITY)
+            if (n->doomed)
             {
-                auto& transforms = reg.storage<transform_t>();
-                const transform_t& t = transforms.get(entity);
-                const mat4 local = trs(t.local_position, t.local_rotation, t.local_scale);
+                free_node(reg, *n);
+                return;
+            }
 
-                for (ecs::entity_t child = n->first_child; child != ecs::NULL_ENTITY;)
+#ifndef NDEBUG
+            if (n->first_child != ecs::NULL_ENTITY) { h.lifted.push_back(entity); }
+#endif
+            lift_children(reg, h, entity, *n);
+            touch(h, n->parent);
+            unlink(h, entity, *n);
+            free_node(reg, *n);
+        }
+
+        static void destroy(ecs::registry_t& reg, std::span<const ecs::entity_t> roots)
+        {
+            hierarchy_t& h = reg.ctx().get<hierarchy_t>();
+            std::vector<ecs::entity_t>& batch = h.batch;
+            batch.clear();
+
+            bool flat_roots = false;
+            for (const ecs::entity_t root : roots)
+            {
+                if (!reg.valid(root)) { continue; }
+                node_t* n = find_node(h, root);
+                if (!n)
                 {
-                    node_t& c = node(h, child);
-                    const ecs::entity_t next = c.next_sibling;
+                    batch.push_back(root);
+                    flat_roots = true;
+                    continue;
+                }
+                // in an earlier root's subtree, or a repeat
+                if (n->doomed) { continue; }
 
-                    transform_t& ct = transforms.get(child);
-                    decompose(local * trs(ct.local_position, ct.local_rotation, ct.local_scale), ct.local_position,
-                              ct.local_rotation, ct.local_scale);
+                touch(h, n->parent);
+                unlink(h, root, *n);
 
-                    unlink(h, child, c);
-                    link(h, child, c, n->parent, entity);
-                    c.is_dirty = true;
-                    mark_pending(reg, child);
-                    child = next;
+                // a root met later inside this subtree is skipped; one met earlier was unlinked from it
+                const size_t first = batch.size();
+                n->doomed = true;
+                batch.push_back(root);
+                for (size_t i = first; i < batch.size(); i++)
+                {
+                    for (ecs::entity_t c = node(h, batch[i]).first_child; c != ecs::NULL_ENTITY;
+                         c = node(h, c).next_sibling)
+                    {
+                        node(h, c).doomed = true;
+                        batch.push_back(c);
+                    }
                 }
             }
-            unlink(h, entity, *n);
+            if (batch.empty()) { return; }
 
-            table_t* table = reg.ctx().find<table_t>();
-            if (table && n->row < table->entity.size()) { clear_row(*table, n->row); }
-            *n = {};
+            // transform-less repeats; the range destroy needs each entity once
+            if (flat_roots)
+            {
+                std::sort(batch.begin(), batch.end());
+                batch.erase(std::unique(batch.begin(), batch.end()), batch.end());
+            }
+            reg.destroy(batch.begin(), batch.end());
+            batch.clear();
         }
+
+        static void destroy_all(ecs::registry_t& reg)
+        {
+            hierarchy_t& h = reg.ctx().emplace<hierarchy_t>();
+            h.nodes.clear();
+            h.subtree_versions.clear();
+            h.first_root = ecs::NULL_ENTITY;
+            h.last_root = ecs::NULL_ENTITY;
+            h.version++;
+#ifndef NDEBUG
+            h.lifted.clear();
+#endif
+
+            table_t& table = reg.ctx().emplace<table_t>();
+            table.entity.clear();
+            table.parent.clear();
+            table.world.clear();
+            table.local.clear();
+            table.dirty.clear();
+            table.changed.clear();
+            table.pending.clear();
+            table.first_dirty = NO_ROW;
+            table.holes = 0;
+
+            // the hook finds no nodes
+            reg.clear();
+        }
+
+#ifndef NDEBUG
+        // after a plain reg.destroy the children survive at the top: almost never what a game meant
+        static void check_lifted(const ecs::registry_t& reg, hierarchy_t& h)
+        {
+            for (const ecs::entity_t entity : h.lifted)
+            {
+                if (reg.valid(entity)) { continue; }
+                TAU_LOG_WARN("TRANSFORM",
+                             "Entity {} went with a plain registry destroy: its children moved up. "
+                             "entity_ref_t::destroy takes them along, .keep_children moves them up on purpose",
+                             entt::to_integral(entity));
+            }
+            h.lifted.clear();
+        }
+#endif
 
         static void on_shown_construct(ecs::registry_t& reg, ecs::entity_t entity)
         {
@@ -351,7 +471,8 @@ namespace tau::transform_system
 
             if (table.next_entity.size() != count)
             {
-                TAU_LOG_WARN("TRANSFORM", "{} transforms not reachable from a root", count - table.next_entity.size());
+                TAU_LOG_WARN("TRANSFORM", "{} transforms, {} reachable from the roots", count,
+                             table.next_entity.size());
                 for (node_t& n : h.nodes)
                 {
                     if (n.entity != ecs::NULL_ENTITY &&
@@ -545,6 +666,9 @@ namespace tau::transform_system
 
             hierarchy_t& h = reg.ctx().emplace<hierarchy_t>();
             table_t& table = reg.ctx().emplace<table_t>();
+#ifndef NDEBUG
+            if (!again && !h.lifted.empty()) { check_lifted(reg, h); }
+#endif
             const size_t rows = table.entity.size();
             // bulk changes (loads): a full re-sort for locality; else compact the holes, place the rest
             if (table.pending.size() * 4 > rows) { rebuild_order(reg, h, table); }
@@ -561,60 +685,103 @@ namespace tau::transform_system
             propagate(table, again);
         }
 
-        static mat4 world_matrix(const ecs::registry_t& reg, ecs::entity_t entity)
+        // the locals up the parent chain, now
+        static mat4 compose(const ecs::registry_t& reg, ecs::entity_t entity)
+        {
+            const hierarchy_t* h = reg.ctx().find<hierarchy_t>();
+            mat4 world;
+            for (ecs::entity_t e = entity; e != ecs::NULL_ENTITY;)
+            {
+                const transform_t* t = reg.try_get<transform_t>(e);
+                if (!t) { break; }
+                world = trs(t->local_position, t->local_rotation, t->local_scale) * world;
+                const node_t* n = h ? find_node(*h, e) : nullptr;
+                e = n ? n->parent : ecs::NULL_ENTITY;
+            }
+            return world;
+        }
+
+        static mat4 shown(const ecs::registry_t& reg, ecs::entity_t entity)
         {
             const node_t* n = node_of(reg, entity);
             const table_t* table = reg.ctx().find<table_t>();
             if (n && table && n->row < table->world.size()) { return table->world[n->row]; }
-            return compose_world(reg, entity);
+            return compose(reg, entity);
+        }
+
+        // the parent's true world matrix, null without a parent
+        static bool parent_world(const ecs::registry_t& reg, ecs::entity_t entity, mat4& out)
+        {
+            const node_t* n = node_of(reg, entity);
+            if (!n || n->parent == ecs::NULL_ENTITY) { return false; }
+            out = compose(reg, n->parent);
+            return true;
         }
     };
 
-    void set_local_position(ecs::registry_t& reg, ecs::entity_t entity, vec3 new_pos)
-    { reg.get<transform_t>(entity).local_position = new_pos; }
+    mat4 world_matrix(const ecs::registry_t& reg, ecs::entity_t entity) { return internal_t::compose(reg, entity); }
 
-    void set_local_rotation(ecs::registry_t& reg, ecs::entity_t entity, quat new_rot)
-    { reg.get<transform_t>(entity).local_rotation = new_rot; }
-
-    void set_local_scale(ecs::registry_t& reg, ecs::entity_t entity, vec3 new_scale)
-    { reg.get<transform_t>(entity).local_scale = new_scale; }
-
-    mat4 world_matrix(const ecs::registry_t& reg, ecs::entity_t entity)
-    { return internal_t::world_matrix(reg, entity); }
-
-    vec3 get_world_position(const ecs::registry_t& reg, ecs::entity_t entity)
-    { return translation_of(world_matrix(reg, entity)); }
-
-    vec3 get_world_scale(const ecs::registry_t& reg, ecs::entity_t entity)
-    { return scale_of(world_matrix(reg, entity)); }
-
-    quat get_world_rotation(const ecs::registry_t& reg, ecs::entity_t entity)
-    { return rotation_of(world_matrix(reg, entity)); }
-
-    void set_world_position(ecs::registry_t& reg, ecs::entity_t entity, vec3 target_world_pos)
+    // a root's locals are its world pose
+    vec3 world_position(const ecs::registry_t& reg, ecs::entity_t entity)
     {
-        const ecs::entity_t p = parent(reg, entity);
-        if (p == ecs::NULL_ENTITY)
-        {
-            set_local_position(reg, entity, target_world_pos);
-            return;
-        }
-
-        set_local_position(reg, entity, transform_point(inverse(world_matrix(reg, p)), target_world_pos));
+        const transform_t* t = reg.try_get<transform_t>(entity);
+        if (t && parent(reg, entity) == ecs::NULL_ENTITY) { return t->local_position; }
+        return translation_of(world_matrix(reg, entity));
     }
 
-    void set_world_rotation(ecs::registry_t& reg, ecs::entity_t entity, quat world_rot)
+    quat world_rotation(const ecs::registry_t& reg, ecs::entity_t entity)
+    {
+        const transform_t* t = reg.try_get<transform_t>(entity);
+        if (t && parent(reg, entity) == ecs::NULL_ENTITY) { return t->local_rotation; }
+        return rotation_of(world_matrix(reg, entity));
+    }
+
+    vec3 world_scale(const ecs::registry_t& reg, ecs::entity_t entity)
+    {
+        const transform_t* t = reg.try_get<transform_t>(entity);
+        if (t && parent(reg, entity) == ecs::NULL_ENTITY) { return t->local_scale; }
+        return scale_of(world_matrix(reg, entity));
+    }
+
+    mat4 shown_world_matrix(const ecs::registry_t& reg, ecs::entity_t entity) { return internal_t::shown(reg, entity); }
+
+    vec3 shown_world_position(const ecs::registry_t& reg, ecs::entity_t entity)
+    { return translation_of(shown_world_matrix(reg, entity)); }
+
+    quat shown_world_rotation(const ecs::registry_t& reg, ecs::entity_t entity)
+    { return rotation_of(shown_world_matrix(reg, entity)); }
+
+    vec3 shown_world_scale(const ecs::registry_t& reg, ecs::entity_t entity)
+    { return scale_of(shown_world_matrix(reg, entity)); }
+
+    void set_world_position(ecs::registry_t& reg, ecs::entity_t entity, vec3 position)
     {
         transform_t& t = reg.get<transform_t>(entity);
-        const ecs::entity_t p = parent(reg, entity);
-        if (p == ecs::NULL_ENTITY)
+        mat4 up;
+        t.local_position =
+            internal_t::parent_world(reg, entity, up) ? transform_point(inverse(up), position) : position;
+    }
+
+    void set_world_rotation(ecs::registry_t& reg, ecs::entity_t entity, quat rotation)
+    {
+        transform_t& t = reg.get<transform_t>(entity);
+        mat4 up;
+        t.local_rotation =
+            normalize(internal_t::parent_world(reg, entity, up) ? inverse(rotation_of(up)) * rotation : rotation);
+    }
+
+    void set_world_pose(ecs::registry_t& reg, ecs::entity_t entity, vec3 position, quat rotation)
+    {
+        transform_t& t = reg.get<transform_t>(entity);
+        mat4 up;
+        if (!internal_t::parent_world(reg, entity, up))
         {
-            t.local_rotation = normalize(world_rot);
+            t.local_position = position;
+            t.local_rotation = normalize(rotation);
             return;
         }
-
-        const quat parent_inv = inverse(get_world_rotation(reg, p));
-        t.local_rotation = normalize(parent_inv * world_rot);
+        t.local_position = transform_point(inverse(up), position);
+        t.local_rotation = normalize(inverse(rotation_of(up)) * rotation);
     }
 
     void set_parent(ecs::registry_t& reg, ecs::entity_t child, ecs::entity_t parent, ecs::entity_t before)
@@ -623,33 +790,20 @@ namespace tau::transform_system
     void set_parent_keep_world(ecs::registry_t& reg, ecs::entity_t child, ecs::entity_t new_parent,
                                ecs::entity_t before)
     {
-        const vec3 position = get_world_position(reg, child);
-        const quat rotation = get_world_rotation(reg, child);
-        const vec3 scale = get_world_scale(reg, child);
+        const mat4 world = world_matrix(reg, child);
+        const vec3 scale = scale_of(world);
 
         internal_t::set_parent(reg, child, new_parent, before);
         if (parent(reg, child) != new_parent) { return; }
 
-        set_world_position(reg, child, position);
-        set_world_rotation(reg, child, rotation);
+        set_world_pose(reg, child, translation_of(world), rotation_of(world));
 
         // per axis, exact under a uniformly scaled parent
         const vec3 parent_scale =
-            new_parent != ecs::NULL_ENTITY ? get_world_scale(reg, new_parent) : vec3{1.0f, 1.0f, 1.0f};
+            new_parent != ecs::NULL_ENTITY ? world_scale(reg, new_parent) : vec3{1.0f, 1.0f, 1.0f};
         auto ratio = [](f32 a, f32 b) { return std::fabs(b) > 1e-6f ? a / b : a; };
         reg.get<transform_t>(child).local_scale = {ratio(scale.x, parent_scale.x), ratio(scale.y, parent_scale.y),
                                                    ratio(scale.z, parent_scale.z)};
-    }
-
-    mat4 compose_world(const ecs::registry_t& reg, ecs::entity_t entity)
-    {
-        mat4 world;
-        for (ecs::entity_t e = entity; e != ecs::NULL_ENTITY; e = parent(reg, e))
-        {
-            const transform_t& t = reg.get<transform_t>(e);
-            world = trs(t.local_position, t.local_rotation, t.local_scale) * world;
-        }
-        return world;
     }
 
     std::span<const ecs::entity_t> changed(const ecs::registry_t& reg)
@@ -688,26 +842,15 @@ namespace tau::transform_system
         return n ? n->next_sibling : ecs::NULL_ENTITY;
     }
 
-    void destroy_subtree(ecs::registry_t& reg, ecs::entity_t entity)
-    {
-        if (!reg.valid(entity)) { return; }
+    void destroy(ecs::registry_t& reg, std::span<const ecs::entity_t> roots) { internal_t::destroy(reg, roots); }
 
-        // breadth first: reversed, every entity goes after everything below it, so nothing is re-rooted
-        std::vector<ecs::entity_t> doomed{entity};
-        if (const hierarchy_t* h = reg.ctx().find<hierarchy_t>())
-        {
-            for (size_t i = 0; i < doomed.size(); i++)
-            {
-                const node_t* n = find_node(*h, doomed[i]);
-                for (ecs::entity_t c = n ? n->first_child : ecs::NULL_ENTITY; c != ecs::NULL_ENTITY;
-                     c = find_node(*h, c)->next_sibling)
-                {
-                    doomed.push_back(c);
-                }
-            }
-        }
-        for (auto it = doomed.rbegin(); it != doomed.rend(); ++it) { reg.destroy(*it); }
+    void lift_children(ecs::registry_t& reg, ecs::entity_t entity)
+    {
+        hierarchy_t& h = reg.ctx().get<hierarchy_t>();
+        if (node_t* n = find_node(h, entity)) { internal_t::lift_children(reg, h, entity, *n); }
     }
+
+    void destroy_all(ecs::registry_t& reg) { internal_t::destroy_all(reg); }
 
     void connect(ecs::registry_t& reg)
     {

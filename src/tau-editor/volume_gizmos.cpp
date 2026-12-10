@@ -82,7 +82,7 @@ namespace tau::editor::volume_gizmos
         for (auto [entity, v, transform] : reg.view<irradiance_volume_t, transform_t>().each())
         {
             if (!ctx.show_gi_volumes && !ctx.selection.contains(guid_system::of(reg, entity))) { continue; }
-            const mat4 m = transform_system::world_matrix(reg, entity);
+            const mat4 m = transform_system::shown_world_matrix(reg, entity);
             box(out, m, {0.5f, 0.5f, 0.5f}, COLOR);
             // one grid step out per axis
             const auto step = [](u32_t n)
@@ -95,7 +95,7 @@ namespace tau::editor::volume_gizmos
         for (auto [entity, p, transform] : reg.view<reflection_probe_t, transform_t>().each())
         {
             if (!ctx.show_refl_probes && !ctx.selection.contains(guid_system::of(reg, entity))) { continue; }
-            const mat4 m = transform_system::world_matrix(reg, entity);
+            const mat4 m = transform_system::shown_world_matrix(reg, entity);
             box(out, m, {0.5f, 0.5f, 0.5f}, PROBE_COLOR);
             // the fade in metres out of each face (its corners are round, drawn square)
             vec3 band = {0.5f, 0.5f, 0.5f};
@@ -116,7 +116,7 @@ namespace tau::editor::volume_gizmos
         for (auto [entity, f, transform] : reg.view<fog_volume_t, transform_t>().each())
         {
             if (!ctx.show_fog_volumes && !ctx.selection.contains(guid_system::of(reg, entity))) { continue; }
-            const mat4 m = transform_system::world_matrix(reg, entity);
+            const mat4 m = transform_system::shown_world_matrix(reg, entity);
             const f32 inner = 0.5f * std::clamp(1.0f - f.edge, 0.0f, 1.0f);
             if (f.shape == fog_shape_e::ELLIPSOID)
             {

@@ -5,7 +5,6 @@
 #include "tau-editor/events.h"
 #include "tau-editor/prefab_stage.h"
 #include "tau/asset.h"
-#include "tau/serialization.h"
 #include "tau/snapshot.h"
 #include "tau/systems/guid.h"
 #include "tau/world.h"
@@ -31,7 +30,7 @@ namespace tau::editor::play_mode
 
             // the same content again: the renderer keeps its slots by guid
             world.announce(content_e::REPLACED);
-            serialization::clear_scene(world);
+            world.clear();
             snapshot::restore(world, g_backup);
             snapshot::release(g_backup);
             assets::collect();

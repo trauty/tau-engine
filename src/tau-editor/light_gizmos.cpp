@@ -117,7 +117,7 @@ namespace tau::editor::light_gizmos
             const light_t& light = view.get<light_t>(entity);
             if (!ctx.show_lights && !ctx.selection.contains(guid_system::of(reg, entity))) { continue; }
 
-            const frame_t f = frame_of(transform_system::world_matrix(reg, entity));
+            const frame_t f = frame_of(transform_system::shown_world_matrix(reg, entity));
             switch (light.type)
             {
             case light_type_e::DIRECTIONAL: add_dir_light(lines, f); break;

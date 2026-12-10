@@ -156,7 +156,7 @@ namespace tau::physics
             const rigidbody_t* rb = reg.try_get<rigidbody_t>(entity);
             if (!box && !sphere && !capsule && !rb) { continue; }
 
-            const frame_t frame = frame_of(transform_system::world_matrix(reg, entity));
+            const frame_t frame = frame_of(transform_system::shown_world_matrix(reg, entity));
             lines_t lines{out, frame, color_of(rb)};
             if (box) { add_box(lines, box->extents, box->offset); }
             else if (sphere) { add_sphere(lines, sphere->radius, sphere->offset); }

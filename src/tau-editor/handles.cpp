@@ -170,11 +170,11 @@ namespace tau::editor::handles
             const ecs::entity_t primary = guid_system::find(reg, ctx.selection.primary());
             if (primary == ecs::NULL_ENTITY || !reg.all_of<transform_t>(primary)) { return false; }
 
-            out.origin = transform_system::get_world_position(reg, primary);
+            out.origin = transform_system::world_position(reg, primary);
 
             if (ctx.handles_local || ctx.handle_mode == handle_mode_e::SCALE)
             {
-                const quat rot = transform_system::get_world_rotation(reg, primary);
+                const quat rot = transform_system::world_rotation(reg, primary);
                 out.axes[0] = normalize(tau::right(rot));
                 out.axes[1] = normalize(tau::up(rot));
                 out.axes[2] = normalize(rotate(rot, {0.0f, 0.0f, 1.0f}));
@@ -417,8 +417,8 @@ namespace tau::editor::handles
                 if (entity == ecs::NULL_ENTITY || !world.registry.all_of<transform_t>(entity)) { continue; }
                 if (selected_ancestor(world, ctx, entity)) { continue; }
 
-                d.targets.push_back({entity, transform_system::get_world_position(world.registry, entity),
-                                     transform_system::get_world_rotation(world.registry, entity),
+                d.targets.push_back({entity, transform_system::world_position(world.registry, entity),
+                                     transform_system::world_rotation(world.registry, entity),
                                      world.registry.get<transform_t>(entity).local_scale});
                 undo_targets.push_back(history::entity_target(guid));
             }

@@ -261,20 +261,17 @@ namespace tau::animation_system
                     break;
                 }
                 case clip_binding_e::TRANSFORM:
+                {
+                    transform_t& tr = reg.get<transform_t>(b.entity);
                     switch (channel.path)
                     {
-                    case clip_path_e::TRANSLATION:
-                        transform_system::set_local_position(reg, b.entity, {v[0], v[1], v[2]});
-                        break;
-                    case clip_path_e::ROTATION:
-                        transform_system::set_local_rotation(reg, b.entity, normalize(quat{v[0], v[1], v[2], v[3]}));
-                        break;
-                    case clip_path_e::SCALE:
-                        transform_system::set_local_scale(reg, b.entity, {v[0], v[1], v[2]});
-                        break;
+                    case clip_path_e::TRANSLATION: tr.local_position = {v[0], v[1], v[2]}; break;
+                    case clip_path_e::ROTATION: tr.local_rotation = normalize(quat{v[0], v[1], v[2], v[3]}); break;
+                    case clip_path_e::SCALE: tr.local_scale = {v[0], v[1], v[2]}; break;
                     case clip_path_e::WEIGHTS: break;
                     }
                     break;
+                }
                 case clip_binding_e::WEIGHTS:
                 {
                     skinned_mesh_t& sm = reg.get<skinned_mesh_t>(b.entity);
@@ -371,19 +368,7 @@ namespace tau::animation_system
 
             const mat4 local =
                 joints[socket.joint] * trs(socket.offset_position, socket.offset_rotation, socket.offset_scale);
-            vec3 t;
-            quat r;
-            vec3 s;
-            decompose(local, t, r, s);
-            if (std::memcmp(&tr.local_position, &t, sizeof(t)) != 0)
-            {
-                transform_system::set_local_position(reg, e, t);
-            }
-            if (std::memcmp(&tr.local_rotation, &r, sizeof(r)) != 0)
-            {
-                transform_system::set_local_rotation(reg, e, r);
-            }
-            if (std::memcmp(&tr.local_scale, &s, sizeof(s)) != 0) { transform_system::set_local_scale(reg, e, s); }
+            decompose(local, tr.local_position, tr.local_rotation, tr.local_scale);
         }
     }
 
@@ -409,9 +394,9 @@ namespace tau::animation_system
             if (sk && sm.pose.size() == sk->joints.size())
             {
                 joint_matrices(*sk, sm.pose, joints);
-                const mat4 to_mesh = inverse(transform_system::world_matrix(reg, e));
+                const mat4 to_mesh = inverse(transform_system::shown_world_matrix(reg, e));
                 const mat4 root =
-                    reg.valid(sm.skeleton_root) ? transform_system::world_matrix(reg, sm.skeleton_root) : mat4{};
+                    reg.valid(sm.skeleton_root) ? transform_system::shown_world_matrix(reg, sm.skeleton_root) : mat4{};
                 const mat4 base = to_mesh * root;
                 sm.palette.resize(joints.size());
                 for (std::size_t j = 0; j < joints.size(); j++)

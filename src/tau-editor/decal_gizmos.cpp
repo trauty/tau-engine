@@ -31,7 +31,7 @@ namespace tau::editor::decal_gizmos
         for (const ecs::entity_t entity : view)
         {
             if (!ctx.show_decals && !ctx.selection.contains(guid_system::of(reg, entity))) { continue; }
-            const mat4 m = transform_system::world_matrix(reg, entity);
+            const mat4 m = transform_system::shown_world_matrix(reg, entity);
             // the box's 12 edges
             for (u32_t i = 0; i < 8; i++)
             {

@@ -7,28 +7,29 @@
 
 namespace tau::transform_system
 {
-    TAU_ENGINE_API void set_local_position(ecs::registry_t& reg, ecs::entity_t entity, vec3 new_pos);
-    TAU_ENGINE_API void set_local_rotation(ecs::registry_t& reg, ecs::entity_t entity, quat new_rot);
-    TAU_ENGINE_API void set_local_scale(ecs::registry_t& reg, ecs::entity_t entity, vec3 new_scale);
-
-    // the shown pose as of the last update; an entity created since then: compose_world
+    // the true pose, composed from the locals now: sees this stage's writes; the identity without a transform
     TAU_ENGINE_API mat4 world_matrix(const ecs::registry_t& reg, ecs::entity_t entity);
-    TAU_ENGINE_API vec3 get_world_position(const ecs::registry_t& reg, ecs::entity_t entity);
-    TAU_ENGINE_API vec3 get_world_scale(const ecs::registry_t& reg, ecs::entity_t entity);
-    TAU_ENGINE_API quat get_world_rotation(const ecs::registry_t& reg, ecs::entity_t entity);
+    TAU_ENGINE_API vec3 world_position(const ecs::registry_t& reg, ecs::entity_t entity);
+    TAU_ENGINE_API quat world_rotation(const ecs::registry_t& reg, ecs::entity_t entity);
+    TAU_ENGINE_API vec3 world_scale(const ecs::registry_t& reg, ecs::entity_t entity);
 
-    TAU_ENGINE_API void set_world_position(ecs::registry_t& reg, ecs::entity_t entity, vec3 world_pos);
-    TAU_ENGINE_API void set_world_rotation(ecs::registry_t& reg, ecs::entity_t entity, quat world_rot);
+    // the shown pose, what the frame draws: the last update's (interpolated bodies); one created since: the true pose
+    TAU_ENGINE_API mat4 shown_world_matrix(const ecs::registry_t& reg, ecs::entity_t entity);
+    TAU_ENGINE_API vec3 shown_world_position(const ecs::registry_t& reg, ecs::entity_t entity);
+    TAU_ENGINE_API quat shown_world_rotation(const ecs::registry_t& reg, ecs::entity_t entity);
+    TAU_ENGINE_API vec3 shown_world_scale(const ecs::registry_t& reg, ecs::entity_t entity);
+
+    // the locals change so the true pose becomes this
+    TAU_ENGINE_API void set_world_position(ecs::registry_t& reg, ecs::entity_t entity, vec3 position);
+    TAU_ENGINE_API void set_world_rotation(ecs::registry_t& reg, ecs::entity_t entity, quat rotation);
+    TAU_ENGINE_API void set_world_pose(ecs::registry_t& reg, ecs::entity_t entity, vec3 position, quat rotation);
 
     // before: sibling to go in front of, null = last
     TAU_ENGINE_API void set_parent(ecs::registry_t& reg, ecs::entity_t child, ecs::entity_t parent,
                                    ecs::entity_t before = ecs::NULL_ENTITY);
-    // keeps the world pose, local values adjust
+    // keeps the true world pose, local values adjust
     TAU_ENGINE_API void set_parent_keep_world(ecs::registry_t& reg, ecs::entity_t child, ecs::entity_t parent,
                                               ecs::entity_t before = ecs::NULL_ENTITY);
-
-    // the true world matrix, from the locals chain now
-    TAU_ENGINE_API mat4 compose_world(const ecs::registry_t& reg, ecs::entity_t entity);
 
     // the links, null without a transform
     TAU_ENGINE_API ecs::entity_t first_root(const ecs::registry_t& reg);
@@ -40,9 +41,14 @@ namespace tau::transform_system
     // a transform: data derived from a subtree rebuilds when it differs
     TAU_ENGINE_API u32_t subtree_version(const ecs::registry_t& reg, ecs::entity_t entity);
 
-    // the entity and everything below it, leaves first; a plain reg.destroy (or removing the transform) moves the
-    // children up to its parent instead, keeping their world pose
-    TAU_ENGINE_API void destroy_subtree(ecs::registry_t& reg, ecs::entity_t entity);
+    // the entities and everything below them now, as one batch: nothing moves up; repeats, invalid entities and
+    // entities inside another one's subtree are fine. Removing a transform, or a plain reg.destroy, moves the
+    // children up instead (Debug warns for the destroy)
+    TAU_ENGINE_API void destroy(ecs::registry_t& reg, std::span<const ecs::entity_t> roots);
+    // the children move up to its parent in its place, keeping their world pose
+    TAU_ENGINE_API void lift_children(ecs::registry_t& reg, ecs::entity_t entity);
+    // every entity of the registry; the hierarchy goes at once, without move-ups
+    TAU_ENGINE_API void destroy_all(ecs::registry_t& reg);
 
     // entities whose shown world matrix changed in this frame's updates, valid until the next frame's first; one
     // moved again in LATE's pass is listed twice

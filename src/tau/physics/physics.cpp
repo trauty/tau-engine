@@ -272,7 +272,7 @@ namespace tau::physics::detail
             const ecs::entity_t parent = transform_system::parent(reg, entity);
             if (parent == ecs::NULL_ENTITY) { return {transform.local_position, transform.local_rotation}; }
 
-            const mat4 parent_world = transform_system::compose_world(reg, parent);
+            const mat4 parent_world = transform_system::world_matrix(reg, parent);
             return {transform_point(parent_world, transform.local_position),
                     rotation_of(parent_world) * transform.local_rotation};
         }
@@ -282,7 +282,7 @@ namespace tau::physics::detail
             const ecs::entity_t parent = transform_system::parent(reg, entity);
             if (parent == ecs::NULL_ENTITY) { return transform.local_scale; }
 
-            return scale_of(transform_system::compose_world(reg, parent)) * transform.local_scale;
+            return scale_of(transform_system::world_matrix(reg, parent)) * transform.local_scale;
         }
 
         void set_local_pose(ecs::registry_t& reg, ecs::entity_t entity, transform_t& transform, const pose_t& world)
@@ -295,7 +295,7 @@ namespace tau::physics::detail
                 return;
             }
 
-            const mat4 parent_world = transform_system::compose_world(reg, parent);
+            const mat4 parent_world = transform_system::world_matrix(reg, parent);
             transform.local_position = transform_point(inverse(parent_world), world.position);
             transform.local_rotation = normalize(inverse(rotation_of(parent_world)) * world.rotation);
         }
@@ -484,7 +484,7 @@ namespace tau::physics::detail
           public:
             query_bodies_t(const world_t& world, const query_filter_t& filter) : m_sensors(filter.sensors)
             {
-                if (const body_t* body = existing_body(world, filter.ignore)) { m_ignore = body->id; }
+                if (const body_t* body = existing_body(world, filter.ignore.id)) { m_ignore = body->id; }
             }
             bool ShouldCollide(const JPH::BodyID& id) const override { return id != m_ignore; }
             bool ShouldCollideLocked(const JPH::Body& body) const override { return m_sensors || !body.IsSensor(); }
@@ -494,10 +494,11 @@ namespace tau::physics::detail
             bool m_sensors;
         };
 
-        ray_hit_t make_hit(const state_t& state, const JPH::RRayCast& ray, const JPH::BodyID& id,
+        ray_hit_t make_hit(world_t& world, const state_t& state, const JPH::RRayCast& ray, const JPH::BodyID& id,
                            const JPH::SubShapeID& sub_shape, f32 fraction, f32 max_distance)
         {
             ray_hit_t hit;
+            hit.entity.world = &world;
             const JPH::RVec3 point = ray.GetPointOnRay(fraction);
             hit.point = from_jolt(point);
             hit.distance = fraction * max_distance;
@@ -506,18 +507,18 @@ namespace tau::physics::detail
             if (lock.Succeeded())
             {
                 const JPH::Body& body = lock.GetBody();
-                hit.entity = entity_of(body.GetUserData());
+                hit.entity.id = entity_of(body.GetUserData());
                 hit.normal = from_jolt(body.GetWorldSpaceSurfaceNormal(sub_shape, point));
             }
             return hit;
         }
 
-        std::vector<ecs::entity_t> overlapping(const world_t& world, const JPH::Shape& shape, JPH::RMat44Arg at,
-                                               const query_filter_t& filter)
+        void overlapping(world_t& world, const JPH::Shape& shape, JPH::RMat44Arg at, std::vector<entity_ref_t>& out,
+                         const query_filter_t& filter)
         {
-            std::vector<ecs::entity_t> out;
+            out.clear();
             const state_t* state = state_of(world);
-            if (!state) { return out; }
+            if (!state) { return; }
 
             JPH::AllHitCollisionCollector<JPH::CollideShapeCollector> collector;
             const query_layers_t layers(filter.layers);
@@ -529,13 +530,12 @@ namespace tau::physics::detail
             const JPH::BodyInterface& body_interface = state->system.GetBodyInterface();
             for (const JPH::CollideShapeResult& hit : collector.mHits)
             {
-                const ecs::entity_t entity = entity_of(body_interface.GetUserData(hit.mBodyID2));
-                if (entity != ecs::NULL_ENTITY && std::find(out.begin(), out.end(), entity) == out.end())
+                const entity_ref_t entity{&world, entity_of(body_interface.GetUserData(hit.mBodyID2))};
+                if (entity.id != ecs::NULL_ENTITY && std::find(out.begin(), out.end(), entity) == out.end())
                 {
                     out.push_back(entity);
                 }
             }
-            return out;
         }
     } // namespace
 
@@ -695,9 +695,13 @@ namespace tau::physics::detail
         state->step_contacts.clear();
         for (const raw_contact_t& contact : raw)
         {
-            state->step_contacts.push_back({entity_of(bodies.GetUserData(contact.a)),
-                                            entity_of(bodies.GetUserData(contact.b)), contact.phase, contact.point,
-                                            contact.normal});
+            state->step_contacts.push_back({
+                {&world, entity_of(bodies.GetUserData(contact.a))},
+                {&world, entity_of(bodies.GetUserData(contact.b))},
+                contact.phase,
+                contact.point,
+                contact.normal
+            });
         }
         state->frame_contacts.insert(state->frame_contacts.end(), state->step_contacts.begin(),
                                      state->step_contacts.end());
@@ -759,30 +763,30 @@ namespace tau::physics
         return state->in_fixed_step ? state->step_contacts : state->frame_contacts;
     }
 
-    bool raycast(const world_t& world, const vec3& origin, const vec3& direction, f32 max_distance, ray_hit_t& out,
-                 const query_filter_t& filter)
+    std::optional<ray_hit_t> raycast(world_t& world, const vec3& origin, const vec3& direction, f32 max_distance,
+                                     const query_filter_t& filter)
     {
         const state_t* state = detail::state_of(world);
         const f32 length = tau::length(direction);
-        if (!state || max_distance <= 0.0f || length <= 0.0f) { return false; }
+        if (!state || max_distance <= 0.0f || length <= 0.0f) { return std::nullopt; }
 
         const JPH::RRayCast ray{detail::to_jolt(origin), detail::to_jolt(direction * (max_distance / length))};
         JPH::RayCastResult result;
         const detail::query_layers_t layers(filter.layers);
         const detail::query_bodies_t bodies(world, filter);
-        if (!state->system.GetNarrowPhaseQuery().CastRay(ray, result, {}, layers, bodies)) { return false; }
+        if (!state->system.GetNarrowPhaseQuery().CastRay(ray, result, {}, layers, bodies)) { return std::nullopt; }
 
-        out = detail::make_hit(*state, ray, result.mBodyID, result.mSubShapeID2, result.mFraction, max_distance);
-        return true;
+        return detail::make_hit(world, *state, ray, result.mBodyID, result.mSubShapeID2, result.mFraction,
+                                max_distance);
     }
 
-    std::vector<ray_hit_t> raycast_all(const world_t& world, const vec3& origin, const vec3& direction,
-                                       f32 max_distance, const query_filter_t& filter)
+    void raycast_all(world_t& world, const vec3& origin, const vec3& direction, f32 max_distance,
+                     std::vector<ray_hit_t>& out, const query_filter_t& filter)
     {
-        std::vector<ray_hit_t> out;
+        out.clear();
         const state_t* state = detail::state_of(world);
         const f32 length = tau::length(direction);
-        if (!state || max_distance <= 0.0f || length <= 0.0f) { return out; }
+        if (!state || max_distance <= 0.0f || length <= 0.0f) { return; }
 
         const JPH::RRayCast ray{detail::to_jolt(origin), detail::to_jolt(direction * (max_distance / length))};
         JPH::AllHitCollisionCollector<JPH::CastRayCollector> collector;
@@ -793,43 +797,43 @@ namespace tau::physics
 
         for (const JPH::RayCastResult& result : collector.mHits)
         {
-            out.push_back(
-                detail::make_hit(*state, ray, result.mBodyID, result.mSubShapeID2, result.mFraction, max_distance));
+            out.push_back(detail::make_hit(world, *state, ray, result.mBodyID, result.mSubShapeID2, result.mFraction,
+                                           max_distance));
         }
-        return out;
     }
 
-    std::vector<ecs::entity_t> overlap_sphere(const world_t& world, const vec3& center, f32 radius,
-                                              const query_filter_t& filter)
+    void overlap_sphere(world_t& world, const vec3& center, f32 radius, std::vector<entity_ref_t>& out,
+                        const query_filter_t& filter)
     {
         JPH::SphereShape sphere(std::max(radius, 0.001f));
         sphere.SetEmbedded();
-        return detail::overlapping(world, sphere, JPH::RMat44::sTranslation(detail::to_jolt(center)), filter);
+        detail::overlapping(world, sphere, JPH::RMat44::sTranslation(detail::to_jolt(center)), out, filter);
     }
 
-    std::vector<ecs::entity_t> overlap_box(const world_t& world, const vec3& center, const vec3& half_extents,
-                                           const quat& rotation, const query_filter_t& filter)
+    void overlap_box(world_t& world, const vec3& center, const vec3& half_extents, const quat& rotation,
+                     std::vector<entity_ref_t>& out, const query_filter_t& filter)
     {
         const vec3 half = {std::max(std::abs(half_extents.x), 0.001f), std::max(std::abs(half_extents.y), 0.001f),
                            std::max(std::abs(half_extents.z), 0.001f)};
         JPH::BoxShape box(detail::to_jolt(half),
                           std::min(JPH::cDefaultConvexRadius, std::min(std::min(half.x, half.y), half.z)));
         box.SetEmbedded();
-        return detail::overlapping(
-            world, box, JPH::RMat44::sRotationTranslation(detail::to_jolt(rotation), detail::to_jolt(center)), filter);
+        detail::overlapping(world, box,
+                            JPH::RMat44::sRotationTranslation(detail::to_jolt(rotation), detail::to_jolt(center)), out,
+                            filter);
     }
 
-    vec3 linear_velocity(const world_t& world, ecs::entity_t entity)
+    vec3 linear_velocity(entity_ref_t ref)
     {
-        const body_t* body = detail::existing_body(world, entity);
+        const body_t* body = ref.world ? detail::existing_body(*ref.world, ref.id) : nullptr;
         if (!body) { return {}; }
         if (body->id.IsInvalid()) { return body->set_linear ? body->linear_velocity : vec3{}; }
-        return detail::from_jolt(detail::state_of(world)->system.GetBodyInterface().GetLinearVelocity(body->id));
+        return detail::from_jolt(detail::state_of(*ref.world)->system.GetBodyInterface().GetLinearVelocity(body->id));
     }
 
-    void set_linear_velocity(world_t& world, ecs::entity_t entity, const vec3& velocity)
+    void set_linear_velocity(entity_ref_t ref, const vec3& velocity)
     {
-        body_t* body = detail::dynamic_body(world, entity);
+        body_t* body = ref.world ? detail::dynamic_body(*ref.world, ref.id) : nullptr;
         if (!body) { return; }
         if (body->id.IsInvalid())
         {
@@ -837,20 +841,20 @@ namespace tau::physics
             body->set_linear = true;
             return;
         }
-        detail::state_of(world)->system.GetBodyInterface().SetLinearVelocity(body->id, detail::to_jolt(velocity));
+        detail::state_of(*ref.world)->system.GetBodyInterface().SetLinearVelocity(body->id, detail::to_jolt(velocity));
     }
 
-    vec3 angular_velocity(const world_t& world, ecs::entity_t entity)
+    vec3 angular_velocity(entity_ref_t ref)
     {
-        const body_t* body = detail::existing_body(world, entity);
+        const body_t* body = ref.world ? detail::existing_body(*ref.world, ref.id) : nullptr;
         if (!body) { return {}; }
         if (body->id.IsInvalid()) { return body->set_angular ? body->angular_velocity : vec3{}; }
-        return detail::from_jolt(detail::state_of(world)->system.GetBodyInterface().GetAngularVelocity(body->id));
+        return detail::from_jolt(detail::state_of(*ref.world)->system.GetBodyInterface().GetAngularVelocity(body->id));
     }
 
-    void set_angular_velocity(world_t& world, ecs::entity_t entity, const vec3& velocity)
+    void set_angular_velocity(entity_ref_t ref, const vec3& velocity)
     {
-        body_t* body = detail::dynamic_body(world, entity);
+        body_t* body = ref.world ? detail::dynamic_body(*ref.world, ref.id) : nullptr;
         if (!body) { return; }
         if (body->id.IsInvalid())
         {
@@ -858,50 +862,52 @@ namespace tau::physics
             body->set_angular = true;
             return;
         }
-        detail::state_of(world)->system.GetBodyInterface().SetAngularVelocity(body->id, detail::to_jolt(velocity));
+        detail::state_of(*ref.world)->system.GetBodyInterface().SetAngularVelocity(body->id, detail::to_jolt(velocity));
     }
 
-    void add_force(world_t& world, ecs::entity_t entity, const vec3& force)
+    void add_force(entity_ref_t ref, const vec3& force)
     {
-        body_t* body = detail::dynamic_body(world, entity);
+        body_t* body = ref.world ? detail::dynamic_body(*ref.world, ref.id) : nullptr;
         if (!body) { return; }
         if (body->id.IsInvalid()) { body->force += force; }
         else
         {
-            detail::state_of(world)->system.GetBodyInterface().AddForce(body->id, detail::to_jolt(force));
+            detail::state_of(*ref.world)->system.GetBodyInterface().AddForce(body->id, detail::to_jolt(force));
         }
     }
 
-    void add_torque(world_t& world, ecs::entity_t entity, const vec3& torque)
+    void add_torque(entity_ref_t ref, const vec3& torque)
     {
-        body_t* body = detail::dynamic_body(world, entity);
+        body_t* body = ref.world ? detail::dynamic_body(*ref.world, ref.id) : nullptr;
         if (!body) { return; }
         if (body->id.IsInvalid()) { body->torque += torque; }
         else
         {
-            detail::state_of(world)->system.GetBodyInterface().AddTorque(body->id, detail::to_jolt(torque));
+            detail::state_of(*ref.world)->system.GetBodyInterface().AddTorque(body->id, detail::to_jolt(torque));
         }
     }
 
-    void add_impulse(world_t& world, ecs::entity_t entity, const vec3& impulse)
+    void add_impulse(entity_ref_t ref, const vec3& impulse)
     {
-        body_t* body = detail::dynamic_body(world, entity);
+        body_t* body = ref.world ? detail::dynamic_body(*ref.world, ref.id) : nullptr;
         if (!body) { return; }
         if (body->id.IsInvalid()) { body->impulse += impulse; }
         else
         {
-            detail::state_of(world)->system.GetBodyInterface().AddImpulse(body->id, detail::to_jolt(impulse));
+            detail::state_of(*ref.world)->system.GetBodyInterface().AddImpulse(body->id, detail::to_jolt(impulse));
         }
     }
 
-    void add_angular_impulse(world_t& world, ecs::entity_t entity, const vec3& impulse)
+    void add_angular_impulse(entity_ref_t ref, const vec3& impulse)
     {
-        body_t* body = detail::dynamic_body(world, entity);
+        body_t* body = ref.world ? detail::dynamic_body(*ref.world, ref.id) : nullptr;
         if (!body) { return; }
         if (body->id.IsInvalid()) { body->angular_impulse += impulse; }
         else
         {
-            detail::state_of(world)->system.GetBodyInterface().AddAngularImpulse(body->id, detail::to_jolt(impulse));
+            detail::state_of(*ref.world)
+                ->system.GetBodyInterface()
+                .AddAngularImpulse(body->id, detail::to_jolt(impulse));
         }
     }
 

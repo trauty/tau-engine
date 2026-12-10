@@ -17,7 +17,6 @@
 #include "tau/os.h"
 #include "tau/prefab.h"
 #include "tau/serialization.h"
-#include "tau/systems/transform.h"
 #include "tau/window.h"
 #include "tau/world.h"
 
@@ -167,7 +166,7 @@ namespace tau::editor::scene_io
         if (!serialization::check_entities(scene_json, path)) { return false; }
 
         world.announce(content_e::LOAD);
-        serialization::clear_scene(world);
+        world.clear();
         serialization::deserialize_scene(world, scene_json);
         assets::collect();
 
@@ -182,7 +181,7 @@ namespace tau::editor::scene_io
     void clear(world_t& world, editor_context_t& ctx)
     {
         world.announce(content_e::LOAD);
-        serialization::clear_scene(world);
+        world.clear();
         assets::collect();
         add_defaults(world);
 
@@ -203,9 +202,8 @@ namespace tau::editor::scene_io
         light.color = {1.0f, 0.95f, 0.88f};
         light.intensity = 100000.0f;
 
-        transform_system::set_local_rotation(world.registry, dir_light.id,
-                                             angle_axis(radians(30.0f), {0.0f, 1.0f, 0.0f}) *
-                                                 angle_axis(radians(-50.0f), {1.0f, 0.0f, 0.0f}));
+        dir_light.transform().local_rotation =
+            angle_axis(radians(30.0f), {0.0f, 1.0f, 0.0f}) * angle_axis(radians(-50.0f), {1.0f, 0.0f, 0.0f});
     }
 
     u64_t path_changes() { return g_path_changes; }

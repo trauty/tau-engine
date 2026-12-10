@@ -380,7 +380,7 @@ namespace tau::renderer::scene
             if (!mr.casts_shadow) { flags |= TAU_INSTANCE_NO_SHADOW; }
             if (!mr.contributes_gi) { flags |= TAU_INSTANCE_NO_GI; }
 
-            const mat4 world = transform_system::world_matrix(reg, e);
+            const mat4 world = transform_system::shown_world_matrix(reg, e);
             bool pending = false;
             r.part_materials.resize(count);
             for (u32_t i = 0; i < count; i++)
@@ -692,7 +692,7 @@ namespace tau::renderer::scene
                 const u32_t i = find_index(s, e);
                 if (i == NO_INDEX || s.renderers[i].count == 0) { continue; }
                 render_scene_t::renderer_t& r = s.renderers[i];
-                const mat4 world = transform_system::world_matrix(reg, e);
+                const mat4 world = transform_system::shown_world_matrix(reg, e);
                 const mat3x4 now = to_mat3x4(world);
                 const mat3x4 normal = to_mat3x4(transpose(inverse(world)));
                 for (u32_t k = 0; k < r.count; k++)
@@ -878,7 +878,7 @@ namespace tau::renderer::scene
             for (auto& [e, st] : s.light_states)
             {
                 const light_t& l = reg.get<light_t>(e);
-                const mat4 world = transform_system::world_matrix(reg, e);
+                const mat4 world = transform_system::shown_world_matrix(reg, e);
                 if (l.type == light_type_e::RECT || l.type == light_type_e::TUBE) { s.area_lights++; }
                 if (l.type == light_type_e::DIRECTIONAL)
                 {
@@ -917,7 +917,7 @@ namespace tau::renderer::scene
                 render_scene_t::gi_volume_t out;
                 const u64_t guid = guid_system::of(reg, e);
                 out.key = guid != 0 ? guid : (u64_t(static_cast<u32_t>(e)) | (1ull << 63));
-                out.world = transform_system::world_matrix(reg, e);
+                out.world = transform_system::shown_world_matrix(reg, e);
                 const u32_t in[3] = {v.probes_x, v.probes_y, v.probes_z};
                 for (int k = 0; k < 3; k++)
                 {
@@ -935,7 +935,7 @@ namespace tau::renderer::scene
                 render_scene_t::refl_probe_t out;
                 const u64_t guid = guid_system::of(reg, e);
                 out.key = guid != 0 ? guid : (u64_t(static_cast<u32_t>(e)) | (1ull << 63));
-                const mat4 world = transform_system::world_matrix(reg, e);
+                const mat4 world = transform_system::shown_world_matrix(reg, e);
                 out.box_to_world = world;
                 for (int k = 0; k < 3; k++) { out.box_to_world[k] = world[k] * 0.5f; }
                 // the offset along the box's axes, unscaled
@@ -1004,7 +1004,7 @@ namespace tau::renderer::scene
             for (auto [e, v, t] : reg.view<fog_volume_t, transform_t>().each())
             {
                 if (v.density <= 0.0f) { continue; }
-                mat4 box = transform_system::world_matrix(reg, e);
+                mat4 box = transform_system::shown_world_matrix(reg, e);
                 for (int k = 0; k < 3; k++) { box[k] = box[k] * 0.5f; }
                 if (std::abs(dot(box[0].xyz(), cross(box[1].xyz(), box[2].xyz()))) < 1e-12f) { continue; }
                 const mat4 inv = inverse(box);
@@ -1058,7 +1058,7 @@ namespace tau::renderer::scene
             if (cam != ecs::NULL_ENTITY && reg.all_of<camera_t, transform_t>(cam))
             {
                 const camera_t& c = reg.get<camera_t>(cam);
-                const mat4 world = transform_system::world_matrix(reg, cam);
+                const mat4 world = transform_system::shown_world_matrix(reg, cam);
                 s.camera.valid = true;
                 // looks down its -Z
                 s.camera.position = translation_of(world);
@@ -1077,7 +1077,7 @@ namespace tau::renderer::scene
             {
                 const profile_volume_t& v = volumes.get<profile_volume_t>(e);
                 s.volumes.push_back({v.profile, v.effect_overrides, v.is_global, v.extents, v.blend_distance, v.weight,
-                                     v.priority, transform_system::get_world_position(reg, e)});
+                                     v.priority, transform_system::shown_world_position(reg, e)});
             }
         }
 

@@ -633,20 +633,6 @@ namespace tau::serialization
     std::vector<tau::ecs::entity_t> deserialize_scene(tau::world_t& world, const nlohmann::json& scene_data)
     { return instantiate_scene(world, scene_from_json(tau::prefab::expand(scene_data, tau::prefab::asset_lookup()))); }
 
-    namespace
-    {
-        u32_t depth_of(const tau::ecs::registry_t& reg, tau::ecs::entity_t entity)
-        {
-            u32_t depth = 0;
-            for (tau::ecs::entity_t e = tau::transform_system::parent(reg, entity); e != tau::ecs::NULL_ENTITY;
-                 e = tau::transform_system::parent(reg, e))
-            {
-                depth++;
-            }
-            return depth;
-        }
-    } // namespace
-
     void apply_entities(tau::world_t& world, std::span<const entity_state_t> states)
     {
         tau::ecs::registry_t& reg = world.registry;
@@ -751,26 +737,12 @@ namespace tau::serialization
             if (!progressed) { stuck = true; }
         }
 
-        // deepest first, each with whatever is below it
-        std::vector<std::pair<u32_t, tau::ecs::entity_t>> doomed;
+        // each with whatever is below it, one batch
+        std::vector<tau::ecs::entity_t> doomed;
         for (const entity_state_t& s : states)
         {
-            if (s.state) { continue; }
-
-            const tau::ecs::entity_t entity = tau::guid_system::find(reg, s.guid);
-            if (entity != tau::ecs::NULL_ENTITY) { doomed.emplace_back(depth_of(reg, entity), entity); }
+            if (!s.state) { doomed.push_back(tau::guid_system::find(reg, s.guid)); }
         }
-        std::sort(doomed.begin(), doomed.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
-        for (const auto& [depth, entity] : doomed) { tau::transform_system::destroy_subtree(reg, entity); }
-    }
-
-    void clear_scene(tau::world_t& world)
-    {
-        auto view = world.registry.view<tau::ecs::entity_t>();
-
-        std::vector<tau::ecs::entity_t> to_destroy;
-        to_destroy.insert(to_destroy.end(), view.begin(), view.end());
-
-        world.registry.destroy(to_destroy.begin(), to_destroy.end());
+        tau::transform_system::destroy(reg, doomed);
     }
 } // namespace tau::serialization

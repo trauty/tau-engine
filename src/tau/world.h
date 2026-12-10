@@ -4,6 +4,7 @@
 #include "tau/reflection_fwd.h"
 
 #include <string>
+#include <vector>
 
 namespace tau
 {
@@ -72,6 +73,8 @@ namespace tau
         void update();
         // a load wins over a replacement announced in the same frame
         void announce(content_e content);
+        // every entity at once, queued destroys dropped (scene open, Stop, the prefab stage): no hierarchy hooks
+        void clear();
 
       private:
         friend struct world_access_t;
@@ -91,6 +94,13 @@ namespace tau
         // advance ran this frame
         bool frame_started = false;
 
+        // entity::destroy's queue, applied at every stage's end and at the frame's start
+        std::vector<ecs::entity_t> doomed;
+        // with keep_children
+        std::vector<ecs::entity_t> doomed_lifting;
+        std::vector<ecs::entity_t> applying;
+
         void start_frame(f64 dt, f64 real_dt);
+        void apply_destroys();
     };
 } // namespace tau

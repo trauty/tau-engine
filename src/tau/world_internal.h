@@ -3,6 +3,7 @@
 #include "tau/world.h"
 
 #include <utility>
+#include <vector>
 
 namespace tau
 {
@@ -15,5 +16,7 @@ namespace tau
         static renderer::render_scene_t* render_scene(const world_t& world) { return world.render_scene; }
         static content_e take_pending_content(world_t& world)
         { return std::exchange(world.pending_content, content_e::NONE); }
+        static std::vector<ecs::entity_t>& doomed(world_t& world, bool keep_children)
+        { return keep_children ? world.doomed_lifting : world.doomed; }
     };
 } // namespace tau

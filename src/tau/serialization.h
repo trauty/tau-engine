@@ -46,8 +46,6 @@ namespace tau::serialization
     TAU_ENGINE_API bool write_scene_binary(const scene_t& scene, const std::string& output_path);
     TAU_ENGINE_API std::vector<ecs::entity_t> instantiate_scene(tau::world_t& world, const scene_t& scene);
 
-    TAU_ENGINE_API void clear_scene(tau::world_t& world);
-
     // one entity for undo: guid, parent, next sibling, components, refs as guids
     TAU_ENGINE_API nlohmann::json serialize_entity(tau::world_t& world, ecs::entity_t entity);
 

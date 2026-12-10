@@ -192,7 +192,7 @@ namespace tau::renderer::decals
         {
             if (!reg.all_of<transform_t>(e)) { continue; }
             entry_t entry;
-            const mat4 world = transform_system::world_matrix(reg, e);
+            const mat4 world = transform_system::shown_world_matrix(reg, e);
             if (!make_entry(d, world, entry)) { continue; }
             entry.layer = d.layer;
             const u64_t guid = guid_system::of(reg, e);
