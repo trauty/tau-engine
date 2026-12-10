@@ -63,15 +63,56 @@ namespace tau::transform_system
             table.holes++;
         }
 
-        struct orphans_t
-        { std::vector<ecs::entity_t> entities; };
-
-        // top level transforms are linked siblings too
-        struct roots_t
+        // a transform's links and update state, engine-private so transform_t stays a plain value
+        struct node_t
         {
-            ecs::entity_t first = ecs::NULL_ENTITY;
-            ecs::entity_t last = ecs::NULL_ENTITY;
+            // the slot's owner, null: free
+            ecs::entity_t entity = ecs::NULL_ENTITY;
+            ecs::entity_t parent = ecs::NULL_ENTITY;
+            ecs::entity_t first_child = ecs::NULL_ENTITY;
+            // appends in O(1)
+            ecs::entity_t last_child = ecs::NULL_ENTITY;
+            ecs::entity_t next_sibling = ecs::NULL_ENTITY;
+            ecs::entity_t prev_sibling = ecs::NULL_ENTITY;
+
+            // row in the transform table, none until the next update places it
+            u32_t row = NO_ROW;
+
+            // what the local matrix was built from, to detect moves
+            vec3 built_position;
+            f32 built_rotation[4] = {};
+            vec3 built_scale;
+
+            bool is_dirty = true;
+            bool has_shown = false;
         };
+
+        // per registry, nodes by entity index (not an entt pool: a range destroy never removes them before the
+        // transform's on_destroy); top level transforms are linked siblings too
+        struct hierarchy_t
+        {
+            std::vector<node_t> nodes;
+            ecs::entity_t first_root = ecs::NULL_ENTITY;
+            ecs::entity_t last_root = ecs::NULL_ENTITY;
+        };
+
+        template <typename H>
+        auto* find_node(H& h, ecs::entity_t entity)
+        {
+            const size_t index = entt::to_entity(entity);
+            return entity != ecs::NULL_ENTITY && index < h.nodes.size() && h.nodes[index].entity == entity
+                       ? &h.nodes[index]
+                       : nullptr;
+        }
+
+        // an entity known to have a transform
+        node_t& node(hierarchy_t& h, ecs::entity_t entity) { return h.nodes[entt::to_entity(entity)]; }
+
+        const node_t* node_of(const ecs::registry_t& reg, ecs::entity_t entity)
+        {
+            const hierarchy_t* h = reg.ctx().find<hierarchy_t>();
+            return h ? find_node(*h, entity) : nullptr;
+        }
 
         template <typename T>
         bool same_bits(const T& a, const T& b)
@@ -80,73 +121,44 @@ namespace tau::transform_system
 
     struct internal_t
     {
-        static void unlink(ecs::registry_t& reg, ecs::entity_t entity, transform_t& transform)
+        static void unlink(hierarchy_t& h, ecs::entity_t entity, node_t& n)
         {
-            if (transform.parent != ecs::NULL_ENTITY)
-            {
-                transform_t& parent_transform = reg.get<transform_t>(transform.parent);
-                if (parent_transform.first_child == entity) { parent_transform.first_child = transform.next_sibling; }
-                if (parent_transform.last_child == entity) { parent_transform.last_child = transform.prev_sibling; }
-            }
-            else if (roots_t* roots = reg.ctx().find<roots_t>())
-            {
-                if (roots->first == entity) { roots->first = transform.next_sibling; }
-                if (roots->last == entity) { roots->last = transform.prev_sibling; }
-            }
-            if (transform.prev_sibling != ecs::NULL_ENTITY)
-            {
-                reg.get<transform_t>(transform.prev_sibling).next_sibling = transform.next_sibling;
-            }
-            if (transform.next_sibling != ecs::NULL_ENTITY)
-            {
-                reg.get<transform_t>(transform.next_sibling).prev_sibling = transform.prev_sibling;
-            }
+            ecs::entity_t& first = n.parent != ecs::NULL_ENTITY ? node(h, n.parent).first_child : h.first_root;
+            ecs::entity_t& last = n.parent != ecs::NULL_ENTITY ? node(h, n.parent).last_child : h.last_root;
+            if (first == entity) { first = n.next_sibling; }
+            if (last == entity) { last = n.prev_sibling; }
+            if (n.prev_sibling != ecs::NULL_ENTITY) { node(h, n.prev_sibling).next_sibling = n.next_sibling; }
+            if (n.next_sibling != ecs::NULL_ENTITY) { node(h, n.next_sibling).prev_sibling = n.prev_sibling; }
 
-            transform.parent = ecs::NULL_ENTITY;
-            transform.next_sibling = ecs::NULL_ENTITY;
-            transform.prev_sibling = ecs::NULL_ENTITY;
+            n.parent = ecs::NULL_ENTITY;
+            n.next_sibling = ecs::NULL_ENTITY;
+            n.prev_sibling = ecs::NULL_ENTITY;
         }
 
         // before `before` if it is a sibling, else last
-        static void link(ecs::registry_t& reg, ecs::entity_t entity, transform_t& transform, ecs::entity_t parent,
-                         ecs::entity_t before)
+        static void link(hierarchy_t& h, ecs::entity_t entity, node_t& n, ecs::entity_t parent, ecs::entity_t before)
         {
-            transform.parent = parent;
+            n.parent = parent;
+            ecs::entity_t& first = parent != ecs::NULL_ENTITY ? node(h, parent).first_child : h.first_root;
+            ecs::entity_t& last = parent != ecs::NULL_ENTITY ? node(h, parent).last_child : h.last_root;
 
-            roots_t* roots = parent == ecs::NULL_ENTITY ? reg.ctx().find<roots_t>() : nullptr;
-            if (parent == ecs::NULL_ENTITY && !roots) { return; }
-
-            transform_t* parent_transform = roots ? nullptr : &reg.get<transform_t>(parent);
-            ecs::entity_t& first = roots ? roots->first : parent_transform->first_child;
-            ecs::entity_t& last = roots ? roots->last : parent_transform->last_child;
-
-            transform_t* before_transform = before != ecs::NULL_ENTITY && before != entity && reg.valid(before)
-                                                ? reg.try_get<transform_t>(before)
-                                                : nullptr;
-            // top level without predecessor and not first: orphan about to go
-            const bool before_linked =
-                before_transform && before_transform->parent == parent &&
-                (parent != ecs::NULL_ENTITY || before_transform->prev_sibling != ecs::NULL_ENTITY || first == before);
-
-            if (before_linked)
+            node_t* b = before != entity ? find_node(h, before) : nullptr;
+            if (b && b->parent == parent)
             {
-                transform.next_sibling = before;
-                transform.prev_sibling = before_transform->prev_sibling;
-                if (before_transform->prev_sibling != ecs::NULL_ENTITY)
-                {
-                    reg.get<transform_t>(before_transform->prev_sibling).next_sibling = entity;
-                }
+                n.next_sibling = before;
+                n.prev_sibling = b->prev_sibling;
+                if (b->prev_sibling != ecs::NULL_ENTITY) { node(h, b->prev_sibling).next_sibling = entity; }
                 else
                 {
                     first = entity;
                 }
-                before_transform->prev_sibling = entity;
+                b->prev_sibling = entity;
                 return;
             }
 
-            transform.prev_sibling = last;
-            transform.next_sibling = ecs::NULL_ENTITY;
-            if (last != ecs::NULL_ENTITY) { reg.get<transform_t>(last).next_sibling = entity; }
+            n.prev_sibling = last;
+            n.next_sibling = ecs::NULL_ENTITY;
+            if (last != ecs::NULL_ENTITY) { node(h, last).next_sibling = entity; }
             else
             {
                 first = entity;
@@ -156,7 +168,14 @@ namespace tau::transform_system
 
         static void set_parent(ecs::registry_t& reg, ecs::entity_t child, ecs::entity_t parent, ecs::entity_t before)
         {
-            for (ecs::entity_t e = parent; e != ecs::NULL_ENTITY; e = reg.get<transform_t>(e).parent)
+            hierarchy_t& h = reg.ctx().get<hierarchy_t>();
+            node_t* n = find_node(h, child);
+            if (!n || (parent != ecs::NULL_ENTITY && !find_node(h, parent)))
+            {
+                TAU_LOG_WARN("TRANSFORM", "set_parent needs a transform on both entities");
+                return;
+            }
+            for (ecs::entity_t e = parent; e != ecs::NULL_ENTITY; e = node(h, e).parent)
             {
                 if (e == child)
                 {
@@ -165,102 +184,95 @@ namespace tau::transform_system
                 }
             }
 
-            transform_t& child_transform = reg.get<transform_t>(child);
-            unlink(reg, child, child_transform);
-            link(reg, child, child_transform, parent, before);
+            unlink(h, child, *n);
+            link(h, child, *n, parent, before);
 
             mark_pending(reg, child);
-            child_transform.is_dirty = true;
+            n->is_dirty = true;
         }
 
         static void on_construct(ecs::registry_t& reg, ecs::entity_t entity)
         {
-            transform_t& transform = reg.get<transform_t>(entity);
-            transform.parent = ecs::NULL_ENTITY;
-            transform.first_child = ecs::NULL_ENTITY;
-            transform.last_child = ecs::NULL_ENTITY;
-            transform.next_sibling = ecs::NULL_ENTITY;
-            transform.prev_sibling = ecs::NULL_ENTITY;
-            transform.row = NO_ROW;
-            transform.is_dirty = true;
-            transform.has_shown = reg.all_of<shown_pose_t>(entity);
+            hierarchy_t& h = reg.ctx().get<hierarchy_t>();
+            const size_t index = entt::to_entity(entity);
+            if (index >= h.nodes.size()) { h.nodes.resize(std::max(index + 1, h.nodes.size() * 3 / 2)); }
 
-            link(reg, entity, transform, ecs::NULL_ENTITY, ecs::NULL_ENTITY);
+            node_t& n = h.nodes[index];
+            n = {};
+            n.entity = entity;
+            n.has_shown = reg.all_of<shown_pose_t>(entity);
+
+            link(h, entity, n, ecs::NULL_ENTITY, ecs::NULL_ENTITY);
             mark_pending(reg, entity);
         }
 
-        // children are destroyed in the next update, destroying them inside entt's signal breaks range destroy
+        // also on a plain removal: the children move up in its place, keeping their world pose
         static void on_destroy(ecs::registry_t& reg, ecs::entity_t entity)
         {
-            transform_t& transform = reg.get<transform_t>(entity);
-            unlink(reg, entity, transform);
+            hierarchy_t& h = reg.ctx().get<hierarchy_t>();
+            node_t* n = find_node(h, entity);
+            if (!n) { return; }
 
-            orphans_t* orphans = reg.ctx().find<orphans_t>();
-
-            for (ecs::entity_t child = transform.first_child; child != ecs::NULL_ENTITY;)
+            if (n->first_child != ecs::NULL_ENTITY)
             {
-                transform_t& child_transform = reg.get<transform_t>(child);
-                if (orphans) { orphans->entities.push_back(child); }
+                auto& transforms = reg.storage<transform_t>();
+                const transform_t& t = transforms.get(entity);
+                const mat4 local = trs(t.local_position, t.local_rotation, t.local_scale);
 
-                const ecs::entity_t next = child_transform.next_sibling;
-                child_transform.parent = ecs::NULL_ENTITY;
-                child_transform.next_sibling = ecs::NULL_ENTITY;
-                child_transform.prev_sibling = ecs::NULL_ENTITY;
-                child = next;
+                for (ecs::entity_t child = n->first_child; child != ecs::NULL_ENTITY;)
+                {
+                    node_t& c = node(h, child);
+                    const ecs::entity_t next = c.next_sibling;
+
+                    transform_t& ct = transforms.get(child);
+                    decompose(local * trs(ct.local_position, ct.local_rotation, ct.local_scale), ct.local_position,
+                              ct.local_rotation, ct.local_scale);
+
+                    unlink(h, child, c);
+                    link(h, child, c, n->parent, entity);
+                    c.is_dirty = true;
+                    mark_pending(reg, child);
+                    child = next;
+                }
             }
-            transform.first_child = ecs::NULL_ENTITY;
-            transform.last_child = ecs::NULL_ENTITY;
+            unlink(h, entity, *n);
 
             table_t* table = reg.ctx().find<table_t>();
-            if (table && transform.row < table->entity.size()) { clear_row(*table, transform.row); }
-        }
-
-        static void destroy_orphans(ecs::registry_t& reg)
-        {
-            orphans_t* orphans = reg.ctx().find<orphans_t>();
-            if (!orphans) { return; }
-
-            while (!orphans->entities.empty())
-            {
-                const ecs::entity_t entity = orphans->entities.back();
-                orphans->entities.pop_back();
-                if (reg.valid(entity)) { reg.destroy(entity); }
-            }
+            if (table && n->row < table->entity.size()) { clear_row(*table, n->row); }
+            *n = {};
         }
 
         static void on_shown_construct(ecs::registry_t& reg, ecs::entity_t entity)
         {
-            if (transform_t* transform = reg.try_get<transform_t>(entity)) { transform->has_shown = true; }
+            if (node_t* n = find_node(reg.ctx().get<hierarchy_t>(), entity)) { n->has_shown = true; }
         }
 
         static void on_shown_destroy(ecs::registry_t& reg, ecs::entity_t entity)
         {
-            if (transform_t* transform = reg.try_get<transform_t>(entity)) { transform->has_shown = false; }
+            if (node_t* n = find_node(reg.ctx().get<hierarchy_t>(), entity)) { n->has_shown = false; }
         }
 
 #ifndef NDEBUG
         // the sibling chain against first / last and the back links
-        template <typename storage_t>
-        static void check_children(const storage_t& transforms, ecs::entity_t entity, const transform_t& transform)
+        static void check_children(hierarchy_t& h, ecs::entity_t entity, const node_t& n)
         {
             ecs::entity_t prev = ecs::NULL_ENTITY;
-            for (ecs::entity_t child = transform.first_child; child != ecs::NULL_ENTITY;
-                 child = transforms.get(child).next_sibling)
+            for (ecs::entity_t child = n.first_child; child != ecs::NULL_ENTITY; child = node(h, child).next_sibling)
             {
-                const transform_t& t = transforms.get(child);
-                if (t.parent != entity || t.prev_sibling != prev) { TAU_LOG_ERROR("TRANSFORM", "Child links broken"); }
+                const node_t& c = node(h, child);
+                if (c.parent != entity || c.prev_sibling != prev) { TAU_LOG_ERROR("TRANSFORM", "Child links broken"); }
                 prev = child;
             }
-            if (prev != transform.last_child) { TAU_LOG_ERROR("TRANSFORM", "last_child out of date"); }
+            if (prev != n.last_child) { TAU_LOG_ERROR("TRANSFORM", "last_child out of date"); }
         }
 #endif
 
         // new hierarchy order; rows that existed keep their matrices, new ones are built in the compare pass
-        static void rebuild_order(ecs::registry_t& reg, table_t& table)
+        static void rebuild_order(ecs::registry_t& reg, hierarchy_t& h, table_t& table)
         {
             ZoneScoped;
 
-            auto& transforms = reg.storage<transform_t>();
+            const size_t count = reg.storage<transform_t>().size();
 
             table.next_entity.clear();
             table.next_parent.clear();
@@ -268,16 +280,14 @@ namespace tau::transform_system
             table.next_local.clear();
 
             // headroom for the rows appended until the next re-sort, so churn does not reallocate
-            const size_t capacity = transforms.size() + transforms.size() / 4 + 64;
+            const size_t capacity = count + count / 4 + 64;
             table.next_entity.reserve(capacity);
             table.next_parent.reserve(capacity);
             table.next_world.reserve(capacity);
             table.next_local.reserve(capacity);
             table.dirty.reserve(capacity);
 
-            const roots_t* roots = reg.ctx().find<roots_t>();
-            for (ecs::entity_t root = roots ? roots->first : ecs::NULL_ENTITY; root != ecs::NULL_ENTITY;
-                 root = transforms.get(root).next_sibling)
+            for (ecs::entity_t root = h.first_root; root != ecs::NULL_ENTITY; root = node(h, root).next_sibling)
             {
                 table.stack.clear();
                 table.stack.push_back(root);
@@ -288,13 +298,12 @@ namespace tau::transform_system
                     const ecs::entity_t entity = table.stack.back();
                     table.stack.pop_back();
 
-                    transform_t& transform = transforms.get(entity);
+                    node_t& n = node(h, entity);
                     const u32_t row = static_cast<u32_t>(table.next_entity.size());
-                    const u32_t old_row = transform.row;
+                    const u32_t old_row = n.row;
 
                     table.next_entity.push_back(entity);
-                    table.next_parent.push_back(
-                        transform.parent != ecs::NULL_ENTITY ? transforms.get(transform.parent).row : NO_ROW);
+                    table.next_parent.push_back(n.parent != ecs::NULL_ENTITY ? node(h, n.parent).row : NO_ROW);
                     if (old_row != NO_ROW)
                     {
                         table.next_world.push_back(table.world[old_row]);
@@ -304,30 +313,30 @@ namespace tau::transform_system
                     {
                         table.next_world.emplace_back();
                         table.next_local.emplace_back();
-                        transform.is_dirty = true;
+                        n.is_dirty = true;
                     }
-                    transform.row = row;
+                    n.row = row;
 
 #ifndef NDEBUG
-                    check_children(transforms, entity, transform);
+                    check_children(h, entity, n);
 #endif
-                    for (ecs::entity_t child = transform.last_child; child != ecs::NULL_ENTITY;
-                         child = transforms.get(child).prev_sibling)
+                    for (ecs::entity_t child = n.last_child; child != ecs::NULL_ENTITY;
+                         child = node(h, child).prev_sibling)
                     {
                         table.stack.push_back(child);
                     }
                 }
             }
 
-            if (table.next_entity.size() != transforms.size())
+            if (table.next_entity.size() != count)
             {
-                TAU_LOG_WARN("TRANSFORM", "{} transforms not reachable from a root",
-                             transforms.size() - table.next_entity.size());
-                for (auto [entity, transform] : transforms.each())
+                TAU_LOG_WARN("TRANSFORM", "{} transforms not reachable from a root", count - table.next_entity.size());
+                for (node_t& n : h.nodes)
                 {
-                    if (transform.row >= table.next_entity.size() || table.next_entity[transform.row] != entity)
+                    if (n.entity != ecs::NULL_ENTITY &&
+                        (n.row >= table.next_entity.size() || table.next_entity[n.row] != n.entity))
                     {
-                        transform.row = NO_ROW;
+                        n.row = NO_ROW;
                     }
                 }
             }
@@ -343,10 +352,8 @@ namespace tau::transform_system
         }
 
         // the entity and everything below it to the end, the old rows become holes
-        static void relocate(ecs::registry_t& reg, table_t& table, ecs::entity_t root)
+        static void relocate(hierarchy_t& h, table_t& table, ecs::entity_t root)
         {
-            auto& transforms = reg.storage<transform_t>();
-
             table.stack.clear();
             table.stack.push_back(root);
             while (!table.stack.empty())
@@ -354,10 +361,9 @@ namespace tau::transform_system
                 const ecs::entity_t entity = table.stack.back();
                 table.stack.pop_back();
 
-                transform_t& transform = transforms.get(entity);
-                const u32_t parent =
-                    transform.parent != ecs::NULL_ENTITY ? transforms.get(transform.parent).row : NO_ROW;
-                const u32_t old_row = transform.row;
+                node_t& n = node(h, entity);
+                const u32_t parent = n.parent != ecs::NULL_ENTITY ? node(h, n.parent).row : NO_ROW;
+                const u32_t old_row = n.row;
                 if (old_row != NO_ROW)
                 {
                     const mat4 world = table.world[old_row];
@@ -368,12 +374,12 @@ namespace tau::transform_system
                 else
                 {
                     append_row(table, entity, parent, mat4{}, mat4{});
-                    transform.is_dirty = true;
+                    n.is_dirty = true;
                 }
-                transform.row = static_cast<u32_t>(table.entity.size() - 1);
+                n.row = static_cast<u32_t>(table.entity.size() - 1);
 
-                for (ecs::entity_t child = transform.first_child; child != ecs::NULL_ENTITY;
-                     child = transforms.get(child).next_sibling)
+                for (ecs::entity_t child = n.first_child; child != ecs::NULL_ENTITY;
+                     child = node(h, child).next_sibling)
                 {
                     table.stack.push_back(child);
                 }
@@ -389,8 +395,8 @@ namespace tau::transform_system
             table.dirty.reserve(capacity);
         }
 
-        // holes squeezed out in place, the order kept; linear over the table, then over the transforms
-        static void compact(ecs::registry_t& reg, table_t& table)
+        // holes squeezed out in place, the order kept; linear over the table
+        static void compact(hierarchy_t& h, table_t& table)
         {
             ZoneScoped;
 
@@ -401,17 +407,19 @@ namespace tau::transform_system
             u32_t kept = 0;
             for (u32_t row = 0; row < rows; row++)
             {
-                if (table.entity[row] == ecs::NULL_ENTITY)
+                const ecs::entity_t entity = table.entity[row];
+                if (entity == ecs::NULL_ENTITY)
                 {
                     remap[row] = NO_ROW;
                     continue;
                 }
                 remap[row] = kept;
                 const u32_t parent = table.parent[row];
-                table.entity[kept] = table.entity[row];
+                table.entity[kept] = entity;
                 table.parent[kept] = parent == NO_ROW ? NO_ROW : remap[parent];
                 table.world[kept] = table.world[row];
                 table.local[kept] = table.local[row];
+                node(h, entity).row = kept;
                 kept++;
             }
             table.entity.resize(kept);
@@ -419,49 +427,43 @@ namespace tau::transform_system
             table.world.resize(kept);
             table.local.resize(kept);
             table.dirty.resize(kept);
-
-            for (auto [entity, transform] : reg.storage<transform_t>().each())
-            {
-                if (transform.row != NO_ROW) { transform.row = remap[transform.row]; }
-            }
             table.holes = 0;
         }
 
         // keeps a parent's row before its children's
-        static void place(ecs::registry_t& reg, table_t& table, ecs::entity_t entity)
+        static void place(hierarchy_t& h, table_t& table, ecs::entity_t entity)
         {
-            auto& transforms = reg.storage<transform_t>();
-            transform_t& transform = transforms.get(entity);
+            node_t& n = node(h, entity);
 
-            if (transform.parent != ecs::NULL_ENTITY && transforms.get(transform.parent).row == NO_ROW)
+            if (n.parent != ecs::NULL_ENTITY && node(h, n.parent).row == NO_ROW)
             {
                 // a new parent takes its whole subtree along, this one included
-                place(reg, table, transform.parent);
+                place(h, table, n.parent);
                 return;
             }
 
-            const u32_t parent = transform.parent != ecs::NULL_ENTITY ? transforms.get(transform.parent).row : NO_ROW;
-            if (transform.row != NO_ROW && (parent == NO_ROW || parent < transform.row))
+            const u32_t parent = n.parent != ecs::NULL_ENTITY ? node(h, n.parent).row : NO_ROW;
+            if (n.row != NO_ROW && (parent == NO_ROW || parent < n.row))
             {
-                table.parent[transform.row] = parent;
+                table.parent[n.row] = parent;
                 return;
             }
-            relocate(reg, table, entity);
+            relocate(h, table, entity);
         }
 
-        static void place_pending(ecs::registry_t& reg, table_t& table)
+        static void place_pending(hierarchy_t& h, table_t& table)
         {
             ZoneScoped;
 
             for (const ecs::entity_t entity : table.pending)
             {
-                if (reg.valid(entity) && reg.all_of<transform_t>(entity)) { place(reg, table, entity); }
+                if (find_node(h, entity)) { place(h, table, entity); }
             }
             table.pending.clear();
         }
 
         // locals (or the shown pose) against what the local matrix was built from, in storage order
-        static void compare(ecs::registry_t& reg, table_t& table)
+        static void compare(ecs::registry_t& reg, hierarchy_t& h, table_t& table)
         {
             ZoneScoped;
 
@@ -469,27 +471,27 @@ namespace tau::transform_system
 
             for (auto [entity, transform] : reg.storage<transform_t>().each())
             {
-                if (transform.row == NO_ROW) { continue; }
+                node_t* n = find_node(h, entity);
+                if (!n || n->row == NO_ROW) { continue; }
 
-                const shown_pose_t* pose = transform.has_shown ? &shown.get(entity) : nullptr;
+                const shown_pose_t* pose = n->has_shown ? &shown.get(entity) : nullptr;
                 const vec3& position = pose ? pose->position : transform.local_position;
                 const quat& rotation = pose ? pose->rotation : transform.local_rotation;
                 const vec3& scale = transform.local_scale;
 
-                if (!transform.is_dirty && same_bits(position, transform.built_position) &&
-                    std::memcmp(&rotation, transform.built_rotation, sizeof(quat)) == 0 &&
-                    same_bits(scale, transform.built_scale))
+                if (!n->is_dirty && same_bits(position, n->built_position) &&
+                    std::memcmp(&rotation, n->built_rotation, sizeof(quat)) == 0 && same_bits(scale, n->built_scale))
                 {
                     continue;
                 }
 
-                transform.built_position = position;
-                std::memcpy(transform.built_rotation, &rotation, sizeof(quat));
-                transform.built_scale = scale;
-                transform.is_dirty = false;
-                table.local[transform.row] = trs(position, rotation, scale);
-                table.dirty[transform.row] = 1;
-                table.first_dirty = std::min(table.first_dirty, transform.row);
+                n->built_position = position;
+                std::memcpy(n->built_rotation, &rotation, sizeof(quat));
+                n->built_scale = scale;
+                n->is_dirty = false;
+                table.local[n->row] = trs(position, rotation, scale);
+                table.dirty[n->row] = 1;
+                table.first_dirty = std::min(table.first_dirty, n->row);
             }
         }
 
@@ -520,51 +522,41 @@ namespace tau::transform_system
         {
             ZoneScoped;
 
-            destroy_orphans(reg);
-
+            hierarchy_t& h = reg.ctx().emplace<hierarchy_t>();
             table_t& table = reg.ctx().emplace<table_t>();
             const size_t rows = table.entity.size();
             // bulk changes (loads): a full re-sort for locality; else compact the holes, place the rest
-            if (table.pending.size() * 4 > rows) { rebuild_order(reg, table); }
+            if (table.pending.size() * 4 > rows) { rebuild_order(reg, h, table); }
             else
             {
                 // compacting is linear and keeps the order; a table without many holes grows instead
                 const bool full = rows + table.pending.size() > table.entity.capacity();
-                if (table.holes * 4 > rows || (full && table.holes * 8 >= rows)) { compact(reg, table); }
+                if (table.holes * 4 > rows || (full && table.holes * 8 >= rows)) { compact(h, table); }
                 else if (full) { reserve(table, rows + rows / 2 + 64); }
-                if (!table.pending.empty()) { place_pending(reg, table); }
+                if (!table.pending.empty()) { place_pending(h, table); }
             }
 
-            compare(reg, table);
+            compare(reg, h, table);
             propagate(table);
         }
 
         static mat4 world_matrix(const ecs::registry_t& reg, ecs::entity_t entity)
         {
-            const transform_t& transform = reg.get<transform_t>(entity);
+            const node_t* n = node_of(reg, entity);
             const table_t* table = reg.ctx().find<table_t>();
-            if (table && transform.row < table->world.size()) { return table->world[transform.row]; }
+            if (n && table && n->row < table->world.size()) { return table->world[n->row]; }
             return compose_world(reg, entity);
         }
     };
 
     void set_local_position(ecs::registry_t& reg, ecs::entity_t entity, vec3 new_pos)
-    {
-        transform_t& transform = reg.get<transform_t>(entity);
-        transform.local_position = new_pos;
-    }
+    { reg.get<transform_t>(entity).local_position = new_pos; }
 
     void set_local_rotation(ecs::registry_t& reg, ecs::entity_t entity, quat new_rot)
-    {
-        transform_t& transform = reg.get<transform_t>(entity);
-        transform.local_rotation = new_rot;
-    }
+    { reg.get<transform_t>(entity).local_rotation = new_rot; }
 
     void set_local_scale(ecs::registry_t& reg, ecs::entity_t entity, vec3 new_scale)
-    {
-        transform_t& transform = reg.get<transform_t>(entity);
-        transform.local_scale = new_scale;
-    }
+    { reg.get<transform_t>(entity).local_scale = new_scale; }
 
     mat4 world_matrix(const ecs::registry_t& reg, ecs::entity_t entity)
     { return internal_t::world_matrix(reg, entity); }
@@ -580,48 +572,49 @@ namespace tau::transform_system
 
     void set_world_position(ecs::registry_t& reg, ecs::entity_t entity, vec3 target_world_pos)
     {
-        transform_t& t = reg.get<transform_t>(entity);
-
-        if (t.get_parent() == ecs::NULL_ENTITY)
+        const ecs::entity_t p = parent(reg, entity);
+        if (p == ecs::NULL_ENTITY)
         {
             set_local_position(reg, entity, target_world_pos);
             return;
         }
 
-        set_local_position(reg, entity, transform_point(inverse(world_matrix(reg, t.get_parent())), target_world_pos));
+        set_local_position(reg, entity, transform_point(inverse(world_matrix(reg, p)), target_world_pos));
     }
 
     void set_world_rotation(ecs::registry_t& reg, ecs::entity_t entity, quat world_rot)
     {
         transform_t& t = reg.get<transform_t>(entity);
-
-        if (t.get_parent() == ecs::NULL_ENTITY)
+        const ecs::entity_t p = parent(reg, entity);
+        if (p == ecs::NULL_ENTITY)
         {
             t.local_rotation = normalize(world_rot);
             return;
         }
 
-        const quat parent_inv = inverse(get_world_rotation(reg, t.get_parent()));
+        const quat parent_inv = inverse(get_world_rotation(reg, p));
         t.local_rotation = normalize(parent_inv * world_rot);
     }
 
     void set_parent(ecs::registry_t& reg, ecs::entity_t child, ecs::entity_t parent, ecs::entity_t before)
     { internal_t::set_parent(reg, child, parent, before); }
 
-    void set_parent_keep_world(ecs::registry_t& reg, ecs::entity_t child, ecs::entity_t parent, ecs::entity_t before)
+    void set_parent_keep_world(ecs::registry_t& reg, ecs::entity_t child, ecs::entity_t new_parent,
+                               ecs::entity_t before)
     {
         const vec3 position = get_world_position(reg, child);
         const quat rotation = get_world_rotation(reg, child);
         const vec3 scale = get_world_scale(reg, child);
 
-        internal_t::set_parent(reg, child, parent, before);
-        if (reg.get<transform_t>(child).get_parent() != parent) { return; }
+        internal_t::set_parent(reg, child, new_parent, before);
+        if (parent(reg, child) != new_parent) { return; }
 
         set_world_position(reg, child, position);
         set_world_rotation(reg, child, rotation);
 
         // per axis, exact under a uniformly scaled parent
-        const vec3 parent_scale = parent != ecs::NULL_ENTITY ? get_world_scale(reg, parent) : vec3{1.0f, 1.0f, 1.0f};
+        const vec3 parent_scale =
+            new_parent != ecs::NULL_ENTITY ? get_world_scale(reg, new_parent) : vec3{1.0f, 1.0f, 1.0f};
         auto ratio = [](f32 a, f32 b) { return std::fabs(b) > 1e-6f ? a / b : a; };
         reg.get<transform_t>(child).local_scale = {ratio(scale.x, parent_scale.x), ratio(scale.y, parent_scale.y),
                                                    ratio(scale.z, parent_scale.z)};
@@ -630,11 +623,10 @@ namespace tau::transform_system
     mat4 compose_world(const ecs::registry_t& reg, ecs::entity_t entity)
     {
         mat4 world;
-        for (ecs::entity_t e = entity; e != ecs::NULL_ENTITY;)
+        for (ecs::entity_t e = entity; e != ecs::NULL_ENTITY; e = parent(reg, e))
         {
             const transform_t& t = reg.get<transform_t>(e);
             world = trs(t.local_position, t.local_rotation, t.local_scale) * world;
-            e = t.get_parent();
         }
         return world;
     }
@@ -647,14 +639,52 @@ namespace tau::transform_system
 
     ecs::entity_t first_root(const ecs::registry_t& reg)
     {
-        const roots_t* roots = reg.ctx().find<roots_t>();
-        return roots ? roots->first : ecs::NULL_ENTITY;
+        const hierarchy_t* h = reg.ctx().find<hierarchy_t>();
+        return h ? h->first_root : ecs::NULL_ENTITY;
+    }
+
+    ecs::entity_t parent(const ecs::registry_t& reg, ecs::entity_t entity)
+    {
+        const node_t* n = node_of(reg, entity);
+        return n ? n->parent : ecs::NULL_ENTITY;
+    }
+
+    ecs::entity_t first_child(const ecs::registry_t& reg, ecs::entity_t entity)
+    {
+        const node_t* n = node_of(reg, entity);
+        return n ? n->first_child : ecs::NULL_ENTITY;
+    }
+
+    ecs::entity_t next_sibling(const ecs::registry_t& reg, ecs::entity_t entity)
+    {
+        const node_t* n = node_of(reg, entity);
+        return n ? n->next_sibling : ecs::NULL_ENTITY;
+    }
+
+    void destroy_subtree(ecs::registry_t& reg, ecs::entity_t entity)
+    {
+        if (!reg.valid(entity)) { return; }
+
+        // breadth first: reversed, every entity goes after everything below it, so nothing is re-rooted
+        std::vector<ecs::entity_t> doomed{entity};
+        if (const hierarchy_t* h = reg.ctx().find<hierarchy_t>())
+        {
+            for (size_t i = 0; i < doomed.size(); i++)
+            {
+                const node_t* n = find_node(*h, doomed[i]);
+                for (ecs::entity_t c = n ? n->first_child : ecs::NULL_ENTITY; c != ecs::NULL_ENTITY;
+                     c = find_node(*h, c)->next_sibling)
+                {
+                    doomed.push_back(c);
+                }
+            }
+        }
+        for (auto it = doomed.rbegin(); it != doomed.rend(); ++it) { reg.destroy(*it); }
     }
 
     void connect(ecs::registry_t& reg)
     {
-        reg.ctx().emplace<orphans_t>();
-        reg.ctx().emplace<roots_t>();
+        reg.ctx().emplace<hierarchy_t>();
         reg.ctx().emplace<table_t>();
         reg.on_construct<transform_t>().connect<&internal_t::on_construct>();
         reg.on_destroy<transform_t>().connect<&internal_t::on_destroy>();

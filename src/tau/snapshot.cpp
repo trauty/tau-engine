@@ -235,8 +235,7 @@ namespace tau::snapshot
             const ecs::registry_t& reg = c.reg;
             c.w.put(guid_system::of(reg, entity));
 
-            const transform_t* transform = reg.try_get<transform_t>(entity);
-            c.w.put(transform ? entity_slot(c, transform->get_parent()) : NONE);
+            c.w.put(reg.all_of<transform_t>(entity) ? entity_slot(c, transform_system::parent(reg, entity)) : NONE);
 
             const prefab_part_t* part = reg.try_get<prefab_part_t>(entity);
             const prefab_instance_t* instance = reg.try_get<prefab_instance_t>(entity);

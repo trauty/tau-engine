@@ -157,8 +157,8 @@ namespace tau::editor::handles
 
         bool selected_ancestor(world_t& world, const editor_context_t& ctx, ecs::entity_t entity)
         {
-            for (ecs::entity_t p = world.registry.get<transform_t>(entity).get_parent(); p != ecs::NULL_ENTITY;
-                 p = world.registry.get<transform_t>(p).get_parent())
+            for (ecs::entity_t p = transform_system::parent(world.registry, entity); p != ecs::NULL_ENTITY;
+                 p = transform_system::parent(world.registry, p))
             {
                 if (ctx.selection.contains(guid_system::of(world.registry, p))) { return true; }
             }

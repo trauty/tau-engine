@@ -36,9 +36,8 @@ namespace tau
 
             ecs::entity_t sibling_of(ecs::entity_t entity) const
             {
-                if (entity == ecs::NULL_ENTITY) { return ecs::NULL_ENTITY; }
-                const transform_t* transform = world->registry.try_get<transform_t>(entity);
-                return transform ? transform->get_next_sibling() : ecs::NULL_ENTITY;
+                return entity != ecs::NULL_ENTITY ? transform_system::next_sibling(world->registry, entity)
+                                                  : ecs::NULL_ENTITY;
             }
         };
 
@@ -77,7 +76,7 @@ namespace tau
         T* try_get() const
         { return valid() ? world->registry.try_get<T>(id) : nullptr; }
 
-        // replaces one already there, as the inspector does
+        // replaces one already there (a transform keeps its place in the hierarchy)
         template <typename T, typename... Args>
         T& add(Args&&... args) const
         {
@@ -92,10 +91,10 @@ namespace tau
             if (valid()) { world->registry.remove<T>(id); }
         }
 
-        // the children follow at the next transform update
+        // the children go along (a plain registry destroy moves them up instead)
         void destroy() const
         {
-            if (valid()) { world->registry.destroy(id); }
+            if (valid()) { transform_system::destroy_subtree(world->registry, id); }
         }
 
         const std::string& name() const
@@ -111,10 +110,7 @@ namespace tau
         u64_t guid() const { return valid() ? guid_system::of(world->registry, id) : 0; }
 
         entity_ref_t parent() const
-        {
-            const transform_t* transform = try_get<transform_t>();
-            return {world, transform ? transform->get_parent() : ecs::NULL_ENTITY};
-        }
+        { return {world, valid() ? transform_system::parent(world->registry, id) : ecs::NULL_ENTITY}; }
 
         // an invalid parent makes it a root
         void set_parent(entity_ref_t new_parent, bool keep_world = false) const
@@ -128,10 +124,7 @@ namespace tau
         }
 
         entity_children_t children() const
-        {
-            const transform_t* transform = try_get<transform_t>();
-            return {world, transform ? transform->get_first_child() : ecs::NULL_ENTITY};
-        }
+        { return {world, valid() ? transform_system::first_child(world->registry, id) : ecs::NULL_ENTITY}; }
 
         // the shown pose as of the last update (needs a transform_t)
         mat4 world_matrix() const { return transform_system::world_matrix(world->registry, id); }

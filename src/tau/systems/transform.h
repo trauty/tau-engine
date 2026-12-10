@@ -30,7 +30,15 @@ namespace tau::transform_system
     // the true world matrix, from the locals chain now
     TAU_ENGINE_API mat4 compose_world(const ecs::registry_t& reg, ecs::entity_t entity);
 
+    // the links, null without a transform
     TAU_ENGINE_API ecs::entity_t first_root(const ecs::registry_t& reg);
+    TAU_ENGINE_API ecs::entity_t parent(const ecs::registry_t& reg, ecs::entity_t entity);
+    TAU_ENGINE_API ecs::entity_t first_child(const ecs::registry_t& reg, ecs::entity_t entity);
+    TAU_ENGINE_API ecs::entity_t next_sibling(const ecs::registry_t& reg, ecs::entity_t entity);
+
+    // the entity and everything below it, leaves first; a plain reg.destroy (or removing the transform) moves the
+    // children up to its parent instead, keeping their world pose
+    TAU_ENGINE_API void destroy_subtree(ecs::registry_t& reg, ecs::entity_t entity);
 
     // entities whose shown world matrix changed in the last update, valid until the next one
     TAU_ENGINE_API std::span<const ecs::entity_t> changed(const ecs::registry_t& reg);

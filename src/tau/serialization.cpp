@@ -48,7 +48,7 @@ namespace tau::serialization
         {
             std::vector<tau::ecs::entity_t> roots;
             for (tau::ecs::entity_t root = tau::transform_system::first_root(reg); root != tau::ecs::NULL_ENTITY;
-                 root = reg.get<transform_t>(root).get_next_sibling())
+                 root = tau::transform_system::next_sibling(reg, root))
             {
                 roots.push_back(root);
             }
@@ -73,12 +73,9 @@ namespace tau::serialization
                     stack.pop_back();
                     order.push_back(entity);
 
-                    const transform_t* transform = reg.try_get<transform_t>(entity);
-                    if (!transform) { continue; }
-
                     const std::size_t first = stack.size();
-                    for (tau::ecs::entity_t child = transform->get_first_child(); child != tau::ecs::NULL_ENTITY;
-                         child = reg.get<transform_t>(child).get_next_sibling())
+                    for (tau::ecs::entity_t child = tau::transform_system::first_child(reg, entity);
+                         child != tau::ecs::NULL_ENTITY; child = tau::transform_system::next_sibling(reg, child))
                     {
                         stack.push_back(child);
                     }
@@ -166,10 +163,10 @@ namespace tau::serialization
             nlohmann::json entity_json;
             entity_json["id"] = guid::to_json(tau::guid_system::of(world.registry, entity));
 
-            const transform_t* transform = world.registry.try_get<transform_t>(entity);
-            if (transform && transform->get_parent() != tau::ecs::NULL_ENTITY)
+            if (const tau::ecs::entity_t parent = tau::transform_system::parent(world.registry, entity);
+                parent != tau::ecs::NULL_ENTITY)
             {
-                entity_json["parent"] = guid::to_json(tau::guid_system::of(world.registry, transform->get_parent()));
+                entity_json["parent"] = guid::to_json(tau::guid_system::of(world.registry, parent));
             }
 
             entity_json["components"] = nlohmann::json::object();
@@ -271,10 +268,11 @@ namespace tau::serialization
         nlohmann::json entity_json;
         entity_json["id"] = guid::to_json(tau::guid_system::ensure(world.registry, entity));
 
-        if (const transform_t* transform = world.registry.try_get<transform_t>(entity))
+        if (world.registry.all_of<transform_t>(entity))
         {
-            entity_json["parent"] = guid::to_json(refs.encode(transform->get_parent()));
-            entity_json["next"] = guid::to_json(refs.encode(transform->get_next_sibling()));
+            entity_json["parent"] = guid::to_json(refs.encode(tau::transform_system::parent(world.registry, entity)));
+            entity_json["next"] =
+                guid::to_json(refs.encode(tau::transform_system::next_sibling(world.registry, entity)));
         }
 
         entity_json["components"] = encode_components(world, entity, refs);
@@ -640,8 +638,8 @@ namespace tau::serialization
         u32_t depth_of(const tau::ecs::registry_t& reg, tau::ecs::entity_t entity)
         {
             u32_t depth = 0;
-            for (const transform_t* t = reg.try_get<transform_t>(entity); t && t->get_parent() != tau::ecs::NULL_ENTITY;
-                 t = reg.try_get<transform_t>(t->get_parent()))
+            for (tau::ecs::entity_t e = tau::transform_system::parent(reg, entity); e != tau::ecs::NULL_ENTITY;
+                 e = tau::transform_system::parent(reg, e))
             {
                 depth++;
             }
@@ -707,14 +705,17 @@ namespace tau::serialization
         auto place = [&](const entity_state_t& s)
         {
             const tau::ecs::entity_t entity = by_guid.at(s.guid);
-            const transform_t* transform = reg.try_get<transform_t>(entity);
-            if (!transform) { return; }
+            if (!reg.all_of<transform_t>(entity)) { return; }
 
             tau::ecs::entity_t parent = refs.decode(guid::from_json(s.state->value("parent", nlohmann::json{})));
             if (parent != tau::ecs::NULL_ENTITY && !reg.all_of<transform_t>(parent)) { parent = tau::ecs::NULL_ENTITY; }
             const tau::ecs::entity_t next = refs.decode(guid::from_json(s.state->value("next", nlohmann::json{})));
 
-            if (transform->get_parent() == parent && transform->get_next_sibling() == next) { return; }
+            if (tau::transform_system::parent(reg, entity) == parent &&
+                tau::transform_system::next_sibling(reg, entity) == next)
+            {
+                return;
+            }
             tau::transform_system::set_parent(reg, entity, parent, next);
         };
 
@@ -750,7 +751,7 @@ namespace tau::serialization
             if (!progressed) { stuck = true; }
         }
 
-        // deepest first, a parent takes children a frame later
+        // deepest first, each with whatever is below it
         std::vector<std::pair<u32_t, tau::ecs::entity_t>> doomed;
         for (const entity_state_t& s : states)
         {
@@ -760,10 +761,7 @@ namespace tau::serialization
             if (entity != tau::ecs::NULL_ENTITY) { doomed.emplace_back(depth_of(reg, entity), entity); }
         }
         std::sort(doomed.begin(), doomed.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
-        for (const auto& [depth, entity] : doomed)
-        {
-            if (reg.valid(entity)) { reg.destroy(entity); }
-        }
+        for (const auto& [depth, entity] : doomed) { tau::transform_system::destroy_subtree(reg, entity); }
     }
 
     void clear_scene(tau::world_t& world)

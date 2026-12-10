@@ -18,6 +18,7 @@
 #include "tau/assets/texture.h"
 #include "tau/components/prefab.h"
 #include "tau/components/tag.h"
+#include "tau/components/transform.h"
 #include "tau/components/unresolved.h"
 #include "tau/ecs_fwd.h"
 #include "tau/engine.h"
@@ -25,6 +26,7 @@
 #include "tau/log.h"
 #include "tau/reflection.h"
 #include "tau/systems/guid.h"
+#include "tau/systems/transform.h"
 #include "tau/vfs.h"
 
 #include <algorithm>
@@ -764,10 +766,27 @@ namespace tau::editor::panels
                             {
                                 if (tau::reflection::func_t remove_func = type.func("remove"_h); remove_func)
                                 {
+                                    // a transform's children move up to its parent: in the step too
+                                    std::vector<history::target_t> targets{target};
+                                    if (type == tau::reflection::resolve<transform_t>(*world.reflection_ctx))
+                                    {
+                                        for (ecs::entity_t c =
+                                                 transform_system::first_child(world.registry, selected_entity);
+                                             c != ecs::NULL_ENTITY;
+                                             c = transform_system::next_sibling(world.registry, c))
+                                        {
+                                            targets.push_back(
+                                                history::entity_target(guid_system::ensure(world.registry, c)));
+                                        }
+                                    }
+                                    history::begin(world, std::string("Remove ") + header_name, targets);
                                     remove_func.invoke({}, tau::reflection::forward_as_meta(world.registry),
                                                        selected_entity);
-                                    history::edited(world, target, std::string("Remove ") + header_name);
+                                    history::end(world);
                                 }
+                                // instance pointed into the pool the removal changed
+                                ImGui::PopID();
+                                continue;
                             }
 
                             if (header_open)

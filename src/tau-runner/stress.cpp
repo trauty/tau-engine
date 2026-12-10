@@ -206,7 +206,10 @@ namespace tau::runner::stress
                     g_sources.push_back(
                         {assets::pin(mr.mesh), mr.materials, scale * std::min(1.0f, MAX_SOURCE_SIZE / size)});
                 }
-                if (t.get_first_child() == ecs::NULL_ENTITY) { g_candidates.push_back(guid_system::ensure(reg, e)); }
+                if (transform_system::first_child(reg, e) == ecs::NULL_ENTITY)
+                {
+                    g_candidates.push_back(guid_system::ensure(reg, e));
+                }
             }
             // a flat scene still gets some height to spawn into
             g_hi.y = std::max(g_hi.y, g_lo.y + 2.0f);
@@ -289,7 +292,8 @@ namespace tau::runner::stress
             if (e == ecs::NULL_ENTITY || !reg.all_of<transform_t, mesh_renderer_t>(e)) { return; }
 
             const transform_t& t = reg.get<transform_t>(e);
-            const u64_t parent = t.get_parent() != ecs::NULL_ENTITY ? guid_system::ensure(reg, t.get_parent()) : 0;
+            const ecs::entity_t parent_id = transform_system::parent(reg, e);
+            const u64_t parent = parent_id != ecs::NULL_ENTITY ? guid_system::ensure(reg, parent_id) : 0;
             g_removed = {true,
                          guid,
                          parent,

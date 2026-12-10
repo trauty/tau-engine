@@ -267,9 +267,9 @@ namespace tau::physics::detail
             return mix(key, rb.gravity_scale);
         }
 
-        pose_t world_pose(ecs::registry_t& reg, const transform_t& transform)
+        pose_t world_pose(ecs::registry_t& reg, ecs::entity_t entity, const transform_t& transform)
         {
-            const ecs::entity_t parent = transform.get_parent();
+            const ecs::entity_t parent = transform_system::parent(reg, entity);
             if (parent == ecs::NULL_ENTITY) { return {transform.local_position, transform.local_rotation}; }
 
             const mat4 parent_world = transform_system::compose_world(reg, parent);
@@ -277,17 +277,17 @@ namespace tau::physics::detail
                     rotation_of(parent_world) * transform.local_rotation};
         }
 
-        vec3 world_scale(ecs::registry_t& reg, const transform_t& transform)
+        vec3 world_scale(ecs::registry_t& reg, ecs::entity_t entity, const transform_t& transform)
         {
-            const ecs::entity_t parent = transform.get_parent();
+            const ecs::entity_t parent = transform_system::parent(reg, entity);
             if (parent == ecs::NULL_ENTITY) { return transform.local_scale; }
 
             return scale_of(transform_system::compose_world(reg, parent)) * transform.local_scale;
         }
 
-        void set_local_pose(ecs::registry_t& reg, transform_t& transform, const pose_t& world)
+        void set_local_pose(ecs::registry_t& reg, ecs::entity_t entity, transform_t& transform, const pose_t& world)
         {
-            const ecs::entity_t parent = transform.get_parent();
+            const ecs::entity_t parent = transform_system::parent(reg, entity);
             if (parent == ecs::NULL_ENTITY)
             {
                 transform.local_position = world.position;
@@ -401,7 +401,7 @@ namespace tau::physics::detail
         {
             JPH::BodyInterface& bodies = state.system.GetBodyInterface();
 
-            const pose_t pose = world_pose(reg, transform);
+            const pose_t pose = world_pose(reg, entity, transform);
             const bool moving = rb.type != body_type_e::STATIC;
 
             JPH::BodyCreationSettings settings(build_shape(reg, entity, scale), to_jolt(pose.position),
@@ -586,7 +586,7 @@ namespace tau::physics::detail
         for (auto [entity, rb, transform] : reg.view<rigidbody_t, transform_t>().each())
         {
             body_t& body = reg.get_or_emplace<body_t>(entity);
-            const vec3 scale = world_scale(reg, transform);
+            const vec3 scale = world_scale(reg, entity, transform);
 
             if (!body.id.IsInvalid() && body.settings_key != settings_key(rb))
             {
@@ -634,7 +634,7 @@ namespace tau::physics::detail
 
             if (rb.type == body_type_e::KINEMATIC)
             {
-                const pose_t pose = world_pose(reg, transform);
+                const pose_t pose = world_pose(reg, entity, transform);
                 const bool moved =
                     !(pose.position == body.position) || std::memcmp(&pose.rotation, &body.rotation, sizeof(quat)) != 0;
                 if (moved || bodies.IsActive(body.id))
@@ -650,7 +650,7 @@ namespace tau::physics::detail
                                std::memcmp(&transform.local_rotation, &body.rotation, sizeof(quat)) != 0;
             if (moved)
             {
-                const pose_t pose = world_pose(reg, transform);
+                const pose_t pose = world_pose(reg, entity, transform);
                 bodies.SetPositionAndRotation(body.id, to_jolt(pose.position), to_jolt(pose.rotation),
                                               rb.type == body_type_e::STATIC ? JPH::EActivation::DontActivate
                                                                              : JPH::EActivation::Activate);
@@ -674,7 +674,7 @@ namespace tau::physics::detail
                 JPH::RVec3 position;
                 JPH::Quat rotation;
                 bodies.GetPositionAndRotation(body.id, position, rotation);
-                set_local_pose(reg, transform, {from_jolt(position), from_jolt(rotation)});
+                set_local_pose(reg, entity, transform, {from_jolt(position), from_jolt(rotation)});
                 body.position = transform.local_position;
                 body.rotation = transform.local_rotation;
             }

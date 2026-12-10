@@ -9,6 +9,7 @@
 #include "tau/render/outline.h"
 #include "tau/render/scene.h"
 #include "tau/systems/guid.h"
+#include "tau/systems/transform.h"
 #include "tau/world.h"
 
 #include <vector>
@@ -54,9 +55,8 @@ namespace tau::editor::outline_feed
                 const ecs::entity_t e = g_stack.back();
                 g_stack.pop_back();
                 add_slots(world, e, ~0u, g_selected);
-                const transform_t* t = reg.try_get<transform_t>(e);
-                for (ecs::entity_t c = t ? t->get_first_child() : ecs::NULL_ENTITY; c != ecs::NULL_ENTITY;
-                     c = reg.get<transform_t>(c).get_next_sibling())
+                for (ecs::entity_t c = transform_system::first_child(reg, e); c != ecs::NULL_ENTITY;
+                     c = transform_system::next_sibling(reg, c))
                 {
                     g_stack.push_back(c);
                 }

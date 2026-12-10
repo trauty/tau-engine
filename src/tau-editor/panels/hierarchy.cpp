@@ -95,10 +95,7 @@ namespace tau::editor::panels
         }
 
         ecs::entity_t parent_of(const world_t& world, ecs::entity_t entity)
-        {
-            const transform_t* transform = world.registry.try_get<transform_t>(entity);
-            return transform ? transform->get_parent() : ecs::NULL_ENTITY;
-        }
+        { return transform_system::parent(world.registry, entity); }
 
         bool is_within(const world_t& world, ecs::entity_t entity, ecs::entity_t ancestor)
         {
@@ -112,11 +109,8 @@ namespace tau::editor::panels
         void append_subtree(const world_t& world, ecs::entity_t root, std::vector<ecs::entity_t>& out)
         {
             out.push_back(root);
-            const transform_t* transform = world.registry.try_get<transform_t>(root);
-            if (!transform) { return; }
-
-            for (ecs::entity_t child = transform->get_first_child(); child != ecs::NULL_ENTITY;
-                 child = world.registry.get<transform_t>(child).get_next_sibling())
+            for (ecs::entity_t child = transform_system::first_child(world.registry, root); child != ecs::NULL_ENTITY;
+                 child = transform_system::next_sibling(world.registry, child))
             {
                 append_subtree(world, child, out);
             }
@@ -126,7 +120,7 @@ namespace tau::editor::panels
         {
             std::vector<ecs::entity_t> order;
             for (ecs::entity_t root = transform_system::first_root(world.registry); root != ecs::NULL_ENTITY;
-                 root = world.registry.get<transform_t>(root).get_next_sibling())
+                 root = transform_system::next_sibling(world.registry, root))
             {
                 append_subtree(world, root, order);
             }
@@ -203,7 +197,7 @@ namespace tau::editor::panels
 
             history::begin(world, count_label("Delete", world, roots), targets);
 
-            // children first, a parent takes them only a frame later
+            // children first, nothing is moved up
             for (auto it = doomed.rbegin(); it != doomed.rend(); ++it) { world.registry.destroy(*it); }
             ctx.selection.clear();
 
@@ -380,11 +374,11 @@ namespace tau::editor::panels
                 if (where == drop_e::BEFORE) { drop.before = entity; }
                 else if (where == drop_e::AFTER)
                 {
-                    drop.before = world.registry.get<transform_t>(entity).get_next_sibling();
+                    drop.before = transform_system::next_sibling(world.registry, entity);
                     while (drop.before != ecs::NULL_ENTITY &&
                            std::find(drop.moved.begin(), drop.moved.end(), drop.before) != drop.moved.end())
                     {
-                        drop.before = world.registry.get<transform_t>(drop.before).get_next_sibling();
+                        drop.before = transform_system::next_sibling(world.registry, drop.before);
                     }
                 }
 
@@ -409,8 +403,8 @@ namespace tau::editor::panels
 
         void draw_node(world_t& world, editor_context_t& ctx, ecs::entity_t entity)
         {
-            const transform_t* transform = world.registry.try_get<transform_t>(entity);
-            const ecs::entity_t first_child = transform ? transform->get_first_child() : ecs::NULL_ENTITY;
+            const bool transform = world.registry.all_of<transform_t>(entity);
+            const ecs::entity_t first_child = transform_system::first_child(world.registry, entity);
             const u64_t guid = guid_system::ensure(world.registry, entity);
             const bool selected = ctx.selection.contains(guid);
             const bool renaming = g.renaming == guid;
@@ -463,7 +457,7 @@ namespace tau::editor::panels
 
                 if (ImGui::BeginPopupContextItem())
                 {
-                    if (ImGui::MenuItem("Create Child", nullptr, false, transform != nullptr))
+                    if (ImGui::MenuItem("Create Child", nullptr, false, transform))
                     {
                         g.action = {action_kind_e::CREATE, entity};
                     }
@@ -521,7 +515,7 @@ namespace tau::editor::panels
                 for (ecs::entity_t child = first_child; child != ecs::NULL_ENTITY;)
                 {
                     // next one first, safe if the tree changes
-                    const ecs::entity_t next = world.registry.get<transform_t>(child).get_next_sibling();
+                    const ecs::entity_t next = transform_system::next_sibling(world.registry, child);
                     draw_node(world, ctx, child);
                     child = next;
                 }
@@ -602,7 +596,7 @@ namespace tau::editor::panels
             g.rows.clear();
             for (ecs::entity_t root = transform_system::first_root(world.registry); root != ecs::NULL_ENTITY;)
             {
-                const ecs::entity_t next = world.registry.get<transform_t>(root).get_next_sibling();
+                const ecs::entity_t next = transform_system::next_sibling(world.registry, root);
                 draw_node(world, ctx, root);
                 root = next;
             }

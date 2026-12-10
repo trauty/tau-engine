@@ -155,11 +155,10 @@ namespace tau::animation_system
                     skinned.push_back(e);
                     if (sm->skeleton.is_valid() && !skeleton_of(*sm)) { complete = false; }
                 }
-                const transform_t* t = reg.try_get<transform_t>(e);
                 std::unordered_map<std::string, u32_t> uses;
-                for (ecs::entity_t child = t ? t->get_first_child() : ecs::NULL_ENTITY; child != ecs::NULL_ENTITY;)
+                for (ecs::entity_t child = transform_system::first_child(reg, e); child != ecs::NULL_ENTITY;
+                     child = transform_system::next_sibling(reg, child))
                 {
-                    const transform_t* ct = reg.try_get<transform_t>(child);
                     std::string base = path;
                     if (const socket_t* socket = reg.try_get<socket_t>(child))
                     {
@@ -173,7 +172,6 @@ namespace tau::animation_system
                     std::string child_path = base.empty() ? name : base + "/" + name;
                     if (const u32_t n = uses[child_path]++; n > 0) { child_path += "~" + std::to_string(n); }
                     self(self, child, child_path);
-                    child = ct ? ct->get_next_sibling() : ecs::NULL_ENTITY;
                 }
             };
             visit(visit, root, {});
@@ -192,9 +190,8 @@ namespace tau::animation_system
                         continue;
                     }
                     // a node split into one entity per submesh
-                    const transform_t* t = reg.try_get<transform_t>(it->second);
-                    for (ecs::entity_t child = t ? t->get_first_child() : ecs::NULL_ENTITY; child != ecs::NULL_ENTITY;
-                         child = reg.get<transform_t>(child).get_next_sibling())
+                    for (ecs::entity_t child = transform_system::first_child(reg, it->second);
+                         child != ecs::NULL_ENTITY; child = transform_system::next_sibling(reg, child))
                     {
                         if (reg.all_of<skinned_mesh_t>(child))
                         {

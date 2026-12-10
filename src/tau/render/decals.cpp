@@ -199,7 +199,7 @@ namespace tau::renderer::decals
             entry.order = guid != 0 ? guid : (u64_t(static_cast<u32_t>(e)) | (1ull << 63));
 
             // a direct child of a mesh renderer paints only it (nothing until its slots exist)
-            const ecs::entity_t parent = reg.get<transform_t>(e).get_parent();
+            const ecs::entity_t parent = transform_system::parent(reg, e);
             const bool attached =
                 parent != ecs::NULL_ENTITY && reg.valid(parent) && reg.all_of<mesh_renderer_t>(parent);
             if (attached)

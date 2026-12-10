@@ -77,11 +77,8 @@ namespace tau::editor::prefab_edit
         void append_subtree(const world_t& world, ecs::entity_t root, std::vector<ecs::entity_t>& out)
         {
             out.push_back(root);
-            const transform_t* transform = world.registry.try_get<transform_t>(root);
-            if (!transform) { return; }
-
-            for (ecs::entity_t child = transform->get_first_child(); child != ecs::NULL_ENTITY;
-                 child = world.registry.get<transform_t>(child).get_next_sibling())
+            for (ecs::entity_t child = transform_system::first_child(world.registry, root); child != ecs::NULL_ENTITY;
+                 child = transform_system::next_sibling(world.registry, child))
             {
                 append_subtree(world, child, out);
             }
