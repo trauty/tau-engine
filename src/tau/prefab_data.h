@@ -27,9 +27,16 @@ namespace tau::prefab_data
 
     // loaded prefab assets' sources (kept only while assets::keeps_sources())
     TAU_ENGINE_API const nlohmann::json* asset_raw(asset_guid_t guid, const std::string& path);
-    // flat data from raw, memoized per returned lookup, a prefab holding itself counts as missing
+    // flat data from raw, memoized per returned lookup, a prefab holding itself counts as missing; data without
+    // instance entries is its own flat data (the pointer raw gave)
     TAU_ENGINE_API lookup_t flattening(raw_lookup_t raw);
+    // the loaded prefabs' flat data, kept across lookups by the generations it read (a prefab nesting nothing answers
+    // with its source; one missing a nested prefab is built again per lookup). An answer is valid while its lookup
+    // lives and no prefab changes (set_source, a reload) or is collected; Debug logs a lookup used after a prefab it
+    // answered changed. Main thread
     TAU_ENGINE_API lookup_t asset_lookup();
+    // bumped whenever asset_lookup builds flat data again: the same pointer under the same version is the same data
+    TAU_ENGINE_API u64_t asset_flat_version();
     TAU_ENGINE_API const nlohmann::json* lookup_asset(const lookup_t& lookup, asset_handle_t prefab);
 
     // raw prefab data holds target somewhere down its nested instances
@@ -71,8 +78,11 @@ namespace tau::prefab_data
 
     TAU_ENGINE_API nlohmann::json new_instance(const nlohmann::json& prefab_data, const nlohmann::json& prefab_ref);
 
-    // what one part changes against the prefab entity it comes from:
+    // what a part is compared with: its prefab entity's components, entity refs as the instance's guids (parts: the
+    // instance's states, guid and prefab_part enough); null when the prefab has no entity source
+    TAU_ENGINE_API nlohmann::json part_reference(const nlohmann::json* prefab_data,
+                                                 std::span<const nlohmann::json> parts, u64_t source);
+    // what one part's state changes against its reference:
     // {"components": {component: {field: value}}, "removed": [component]}, empty when nothing
-    TAU_ENGINE_API nlohmann::json diff_part(const nlohmann::json* prefab_data, std::span<const nlohmann::json> parts,
-                                            const nlohmann::json& part);
+    TAU_ENGINE_API nlohmann::json diff_part(const nlohmann::json& reference, const nlohmann::json& part);
 } // namespace tau::prefab_data

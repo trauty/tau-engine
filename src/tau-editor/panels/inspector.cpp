@@ -703,6 +703,36 @@ namespace tau::editor::panels
             case prefab_action_e::UNPACK: prefab_edit::unpack(world, root); break;
             }
         }
+        // what the kept data holds, one line each: parsed again only when it changes
+        const std::vector<std::string>& unresolved_lines(const unresolved_components_t& kept)
+        {
+            static unresolved_components_t seen{.json = {}, .fields = {}};
+            static std::vector<std::string> lines;
+            if (kept.json == seen.json && kept.fields == seen.fields) { return lines; }
+
+            seen = kept;
+            lines.clear();
+            const nlohmann::json saved = nlohmann::json::parse(kept.json, nullptr, false);
+            if (saved.is_object())
+            {
+                for (const auto& [key, fields] : saved.items())
+                {
+                    lines.push_back(key + ": type not registered, kept as saved");
+                }
+            }
+            const nlohmann::json unknown = nlohmann::json::parse(kept.fields, nullptr, false);
+            if (unknown.is_object())
+            {
+                for (const auto& [key, fields] : unknown.items())
+                {
+                    for (const auto& [field, value] : fields.items())
+                    {
+                        lines.push_back(key + "." + field + ": no such field, kept as saved");
+                    }
+                }
+            }
+            return lines;
+        }
     } // namespace
 
     bool draw_fields(world_t& world, reflection::any_t& value, std::span<const std::string_view> skip)
@@ -729,10 +759,9 @@ namespace tau::editor::panels
                 history::watch(world, target);
 
                 const ecs::entity_t prefab_root = prefab_edit::instance_root(world, selected_entity);
-                prefab_edit::overrides_t overrides;
+                const prefab_edit::overrides_t& overrides = prefab_edit::overrides_of(world, selected_entity);
                 if (prefab_root != ecs::NULL_ENTITY)
                 {
-                    overrides = prefab_edit::overrides_of(world, selected_entity);
                     draw_prefab_header(world, ctx, prefab_root,
                                        world.registry.get<prefab_part_t>(selected_entity).source);
                 }
@@ -860,25 +889,7 @@ namespace tau::editor::panels
                 if (const unresolved_components_t* kept =
                         world.registry.try_get<unresolved_components_t>(selected_entity))
                 {
-                    const nlohmann::json saved = nlohmann::json::parse(kept->json, nullptr, false);
-                    if (saved.is_object())
-                    {
-                        for (const auto& [key, fields] : saved.items())
-                        {
-                            ImGui::TextDisabled("%s: type not registered, kept as saved", key.c_str());
-                        }
-                    }
-                    const nlohmann::json unknown = nlohmann::json::parse(kept->fields, nullptr, false);
-                    if (unknown.is_object())
-                    {
-                        for (const auto& [key, fields] : unknown.items())
-                        {
-                            for (const auto& [field, value] : fields.items())
-                            {
-                                ImGui::TextDisabled("%s.%s: no such field, kept as saved", key.c_str(), field.c_str());
-                            }
-                        }
-                    }
+                    for (const std::string& line : unresolved_lines(*kept)) { ImGui::TextDisabled("%s", line.c_str()); }
                 }
 
                 ImGui::Separator();

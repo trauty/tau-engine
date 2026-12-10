@@ -38,6 +38,24 @@ namespace tau::editor::data_edit
 
         std::unordered_map<asset_guid_t, held_t> g_held;
 
+        // the inspected asset's object, decoded again when the asset changes outside the panel; a game type's object
+        // goes before its types do (TYPES_UNLOADING)
+        struct shown_t
+        {
+            asset_guid_t guid = 0;
+            u32_t version = 0;
+            void* value = nullptr;
+            void (*destroy)(void* value) = nullptr;
+        };
+
+        shown_t g_shown;
+
+        void drop_shown()
+        {
+            if (g_shown.value != nullptr && g_shown.destroy != nullptr) { g_shown.destroy(g_shown.value); }
+            g_shown = {};
+        }
+
         data_asset_t* asset_of(asset_handle_t handle) { return assets::get(asset_t<data_asset_t>{handle}); }
 
         nlohmann::json read_source(const fs::path& path)
@@ -258,9 +276,14 @@ namespace tau::editor::data_edit
             held_t* held = held_of(handle);
             if (held == nullptr) { return; }
 
-            // decoded each frame: nothing outlives a library reload
-            void* value = type->construct();
-            data::decode(asset->type_hash, value, asset->fields, vfs);
+            if (g_shown.guid != handle.guid || g_shown.version != asset->version || g_shown.value == nullptr)
+            {
+                drop_shown();
+                void* value = type->construct();
+                data::decode(asset->type_hash, value, asset->fields, vfs);
+                g_shown = {handle.guid, asset->version, value, type->destroy};
+            }
+            void* value = g_shown.value;
             reflection::any_t object = meta.from_void(value);
 
             const history::target_t target = history::asset_target(get_type_id<data_asset_t>(), handle);
@@ -274,10 +297,10 @@ namespace tau::editor::data_edit
                 set_held(handle, *held,
                          merge(data::encode(asset->type_hash, value), held->fields, meta, 0,
                                type->partial ? &set : nullptr));
+                // the panel's own edit: its object is what the new fields decode to
+                g_shown.version = asset->version;
                 history::edited(world, target, "Edit Data");
             }
-
-            type->destroy(value);
         }
     } // namespace
 
@@ -290,7 +313,13 @@ namespace tau::editor::data_edit
             .load_when_inspected = true,
             .draw_inspector = &draw_inspector,
         });
-        events::on(events::event_e::PROJECT_OPENED, [](world_t&, editor_context_t&) { g_held.clear(); });
+        events::on(events::event_e::PROJECT_OPENED,
+                   [](world_t&, editor_context_t&)
+                   {
+                       g_held.clear();
+                       drop_shown();
+                   });
+        events::on(events::event_e::TYPES_UNLOADING, [](world_t&, editor_context_t&) { drop_shown(); });
     }
 
     u32_t new_menu(bool enabled)

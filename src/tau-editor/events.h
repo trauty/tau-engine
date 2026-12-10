@@ -18,6 +18,9 @@ namespace tau::editor::events
         WORLD_REPLACED,
         PLAY_STARTING,
         PLAY_STOPPED,
+        // the reflected types reset next (hot reload, project switch, exit), the game library may close: values of
+        // them (any_t, a game type's object) go first
+        TYPES_UNLOADING,
         COUNT,
     };
 

@@ -50,13 +50,11 @@ namespace tau::serialization
     void duplicate_entities(tau::world_t& world, std::span<const tau::ecs::entity_t> entities,
                             const std::unordered_map<u64_t, u64_t>& new_guids)
     {
-        std::vector<nlohmann::json> states;
-        states.reserve(entities.size());
+        std::vector<nlohmann::json> states = serialize_entities(world, entities);
         std::vector<entity_state_t> batch;
 
-        for (const tau::ecs::entity_t entity : entities)
+        for (nlohmann::json& state : states)
         {
-            nlohmann::json state = serialize_entity(world, entity);
             remap_guid(state["id"], new_guids);
             if (state.contains("parent")) { remap_guid(state["parent"], new_guids); }
             if (state.contains("next")) { remap_guid(state["next"], new_guids); }
@@ -75,9 +73,7 @@ namespace tau::serialization
                 }
             }
 
-            const u64_t guid = guid::from_json(state["id"]);
-            states.push_back(std::move(state));
-            batch.push_back({guid, &states.back()});
+            batch.push_back({guid::from_json(state["id"]), &state});
         }
 
         apply_entities(world, batch);

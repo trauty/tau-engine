@@ -52,6 +52,9 @@ namespace tau::serialization
 
     // one entity for undo: guid, parent, next sibling, components, refs as guids
     TAU_ENGINE_API nlohmann::json serialize_entity(tau::world_t& world, ecs::entity_t entity);
+    // the same for many, the component types looked up once
+    TAU_ENGINE_API std::vector<nlohmann::json> serialize_entities(tau::world_t& world,
+                                                                  std::span<const ecs::entity_t> entities);
 
     struct entity_state_t
     {

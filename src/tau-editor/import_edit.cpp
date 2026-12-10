@@ -26,11 +26,24 @@ namespace tau::editor::import_edit
 {
     namespace
     {
+        // a model's sub-asset as last read, its stem for the panel
+        struct part_name_t
+        {
+            u64_t type_id = 0;
+            std::string name;
+            std::string stem;
+        };
+
         // no path: a rename or move must not send the save to the old one
         struct entry_t
         {
             asset_guid_t guid = 0;
             nlohmann::json layer = nlohmann::json::object();
+            // the panel's value (the defaults, then the layer) and its base: kept while neither changes outside the
+            // panel, empty: resolved again
+            reflection::any_t base;
+            reflection::any_t value;
+            std::vector<part_name_t> parts;
         };
 
         std::vector<entry_t> g_entries;
@@ -71,6 +84,7 @@ namespace tau::editor::import_edit
             if (layer.is_discarded()) { return false; }
 
             entry->layer = std::move(layer);
+            entry->value = {};
             return true;
         }
 
@@ -110,7 +124,24 @@ namespace tau::editor::import_edit
 
         std::string stem_of(const std::string& name) { return std::filesystem::path(name).stem().string(); }
 
-        bool draw_model_parts(world_t& world, const std::string& vfs, model_import_t& settings)
+        // read again only when they change (a reimport)
+        const std::vector<part_name_t>& part_names(entry_t& entry, const model_t& model)
+        {
+            const bool same = std::ranges::equal(model.sub_assets, entry.parts,
+                                                 [](const model_sub_asset_t& sub, const part_name_t& part)
+                                                 { return sub.type_id == part.type_id && sub.name == part.name; });
+            if (!same)
+            {
+                entry.parts.clear();
+                for (const model_sub_asset_t& sub : model.sub_assets)
+                {
+                    entry.parts.push_back({sub.type_id, sub.name, stem_of(sub.name)});
+                }
+            }
+            return entry.parts;
+        }
+
+        bool draw_model_parts(world_t& world, const std::string& vfs, entry_t& entry, model_import_t& settings)
         {
             const model_t* model = assets::get(assets::load<model_t>(vfs));
             if (!model)
@@ -118,14 +149,15 @@ namespace tau::editor::import_edit
                 ImGui::TextDisabled("Not imported yet");
                 return false;
             }
+            const std::vector<part_name_t>& parts = part_names(entry, *model);
 
             bool changed = false;
             ImGui::SeparatorText("Materials");
-            for (const model_sub_asset_t& sub : model->sub_assets)
+            for (const part_name_t& sub : parts)
             {
                 if (sub.type_id != get_type_id<material_t>()) { continue; }
 
-                const std::string name = stem_of(sub.name);
+                const std::string& name = sub.stem;
                 auto remap = std::find_if(settings.material_remaps.begin(), settings.material_remaps.end(),
                                           [&](const material_remap_t& r) { return r.name == name; });
                 const asset_handle_t current =
@@ -147,13 +179,13 @@ namespace tau::editor::import_edit
             }
 
             ImGui::SeparatorText("Clips");
-            for (const model_sub_asset_t& sub : model->sub_assets)
+            for (const part_name_t& sub : parts)
             {
                 if (sub.type_id != get_type_id<clip_t>()) { continue; }
                 bool imported = true;
-                if (ImGui::Checkbox(stem_of(sub.name).c_str(), &imported))
+                if (ImGui::Checkbox(sub.stem.c_str(), &imported))
                 {
-                    settings.skipped_clips.push_back(stem_of(sub.name));
+                    settings.skipped_clips.push_back(sub.stem);
                     changed = true;
                 }
             }
@@ -175,6 +207,15 @@ namespace tau::editor::import_edit
     {
         history::reg_import(&capture, &apply, &write);
         events::on(events::event_e::PROJECT_OPENED, &project_opened);
+        events::on(events::event_e::TYPES_UNLOADING,
+                   [](world_t&, editor_context_t&)
+                   {
+                       for (entry_t& entry : g_entries)
+                       {
+                           entry.base = {};
+                           entry.value = {};
+                       }
+                   });
     }
 
     void draw(world_t& world, const std::string& vfs)
@@ -188,9 +229,13 @@ namespace tau::editor::import_edit
 
         if (!ImGui::CollapsingHeader("Import Settings", ImGuiTreeNodeFlags_DefaultOpen)) { return; }
 
-        const reflection::any_t base = import_settings::base(type->id, g_defaults);
-        reflection::any_t value = base;
-        reflection_json::apply(value, entry->layer);
+        if (!entry->value)
+        {
+            entry->base = import_settings::base(type->id, g_defaults);
+            entry->value = entry->base;
+            reflection_json::apply(entry->value, entry->layer);
+        }
+        reflection::any_t& value = entry->value;
 
         const history::target_t target = history::import_target(guid);
 
@@ -199,10 +244,10 @@ namespace tau::editor::import_edit
         const bool model = type->has_sub_assets;
         bool changed =
             panels::draw_fields(world, value, model ? std::span(MODEL_CUSTOM) : std::span<const std::string_view>{});
-        if (model) { changed = draw_model_parts(world, vfs, value.cast<model_import_t&>()) || changed; }
+        if (model) { changed = draw_model_parts(world, vfs, *entry, value.cast<model_import_t&>()) || changed; }
         if (changed)
         {
-            entry->layer = import_settings::meta_object(value, base);
+            entry->layer = import_settings::meta_object(value, entry->base);
             history::edited(world, target, "Import Settings");
         }
         if (history::is_dirty(target.doc)) { ImGui::TextDisabled("Save to reimport"); }
@@ -227,6 +272,7 @@ namespace tau::editor::import_edit
         std::erase_if(settings.material_remaps, [&](const material_remap_t& r) { return r.name == name; });
         settings.material_remaps.push_back({name, asset_t<material_t>{material}});
         entry->layer = import_settings::meta_object(value, base);
+        entry->value = {};
 
         history::end(world);
         return history::save_asset(target.doc);
@@ -243,6 +289,7 @@ namespace tau::editor::import_edit
     void set_project_defaults(const nlohmann::json& defaults)
     {
         g_defaults = defaults;
+        for (entry_t& entry : g_entries) { entry.value = {}; }
 
         std::error_code ec;
         if (g_assets_dir.empty() || !std::filesystem::is_directory(g_assets_dir, ec)) { return; }

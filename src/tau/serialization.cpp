@@ -119,9 +119,11 @@ namespace tau::serialization
 
     namespace
     {
-        nlohmann::json encode_components(tau::world_t& world, tau::ecs::entity_t entity, const entity_refs_t& refs)
+        using pool_types_t = std::unordered_map<u32_t, pool_type_t>;
+
+        nlohmann::json encode_components(tau::world_t& world, tau::ecs::entity_t entity, const entity_refs_t& refs,
+                                         const pool_types_t& by_pool)
         {
-            const std::unordered_map<u32_t, pool_type_t> by_pool = component_types_by_pool(world);
             nlohmann::json components = nlohmann::json::object();
 
             for (auto [pool_id, pool] : world.registry.storage())
@@ -155,17 +157,16 @@ namespace tau::serialization
         }
 
         void add_unresolved(const tau::ecs::registry_t& reg, tau::ecs::entity_t entity, nlohmann::json& components);
+        nlohmann::json entity_state(tau::world_t& world, tau::ecs::entity_t entity, const pool_types_t& by_pool);
 
         nlohmann::json collapse_instance(tau::world_t& world, tau::ecs::entity_t root,
-                                         const tau::prefab_data::lookup_t& lookup)
+                                         std::span<const tau::ecs::entity_t> parts,
+                                         const tau::prefab_data::lookup_t& lookup, const pool_types_t& by_pool)
         {
-            const u64_t instance = tau::guid_system::of(world.registry, root);
-            std::vector<nlohmann::json> parts;
-            for (auto [entity, part] : world.registry.view<prefab_part_t>().each())
-            {
-                if (part.instance == instance) { parts.push_back(serialize_entity(world, entity)); }
-            }
-            return tau::prefab_data::collapse_instance(prefab_data_of(world.registry, root, lookup), parts);
+            std::vector<nlohmann::json> states;
+            states.reserve(parts.size());
+            for (const tau::ecs::entity_t part : parts) { states.push_back(entity_state(world, part, by_pool)); }
+            return tau::prefab_data::collapse_instance(prefab_data_of(world.registry, root, lookup), states);
         }
     } // namespace
 
@@ -182,6 +183,14 @@ namespace tau::serialization
         const tau::prefab_data::lookup_t lookup = tau::prefab_data::asset_lookup();
         // without the prefabs' sources (a game) instances stay plain entities
         const bool collapse = tau::assets::keeps_sources();
+        std::unordered_map<u64_t, std::vector<tau::ecs::entity_t>> parts_of;
+        if (collapse)
+        {
+            for (auto [entity, part] : world.registry.view<prefab_part_t>().each())
+            {
+                parts_of[part.instance].push_back(entity);
+            }
+        }
         std::unordered_map<tau::ecs::entity_t, std::size_t> slots;
         for (tau::ecs::entity_t entity : entities)
         {
@@ -191,7 +200,11 @@ namespace tau::serialization
                 const tau::ecs::entity_t root = tau::guid_system::find(world.registry, part->instance);
                 if (root != tau::ecs::NULL_ENTITY && world.registry.all_of<prefab_instance_t>(root))
                 {
-                    if (root == entity) { scene_data["entities"].push_back(collapse_instance(world, root, lookup)); }
+                    if (root == entity)
+                    {
+                        scene_data["entities"].push_back(
+                            collapse_instance(world, root, parts_of[part->instance], lookup, by_pool));
+                    }
                     continue;
                 }
             }
@@ -299,47 +312,63 @@ namespace tau::serialization
         }
     } // namespace
 
-    nlohmann::json serialize_entity(tau::world_t& world, tau::ecs::entity_t entity)
+    namespace
     {
-        const entity_refs_t refs{.reg = &world.registry};
-
-        nlohmann::json entity_json;
-        entity_json["id"] = guid::to_json(tau::guid_system::ensure(world.registry, entity));
-
-        if (world.registry.all_of<transform_t>(entity))
+        nlohmann::json entity_state(tau::world_t& world, tau::ecs::entity_t entity, const pool_types_t& by_pool)
         {
-            entity_json["parent"] = guid::to_json(refs.encode(tau::transform_system::parent(world.registry, entity)));
-            entity_json["next"] =
-                guid::to_json(refs.encode(tau::transform_system::next_sibling(world.registry, entity)));
-        }
+            const entity_refs_t refs{.reg = &world.registry};
 
-        entity_json["components"] = encode_components(world, entity, refs);
-        add_unresolved(world.registry, entity, entity_json["components"]);
+            nlohmann::json entity_json;
+            entity_json["id"] = guid::to_json(tau::guid_system::ensure(world.registry, entity));
 
-        if (const prefab_part_t* part = world.registry.try_get<prefab_part_t>(entity))
-        {
-            entity_json["prefab_part"] = {
-                {"instance", guid::to_json(part->instance)},
-                {"source",   guid::to_json(part->source)  }
-            };
-        }
-        if (const prefab_instance_t* instance = world.registry.try_get<prefab_instance_t>(entity))
-        {
-            if (!instance->unresolved.empty())
+            if (world.registry.all_of<transform_t>(entity))
             {
-                entity_json["unresolved"] = nlohmann::json::parse(instance->unresolved, nullptr, false);
-                entity_json["prefab"] = entity_json["unresolved"].value("prefab", nlohmann::json::object());
-            }
-            else
-            {
-                entity_json["prefab"] = asset_ref(instance->prefab);
+                entity_json["parent"] =
+                    guid::to_json(refs.encode(tau::transform_system::parent(world.registry, entity)));
+                entity_json["next"] =
+                    guid::to_json(refs.encode(tau::transform_system::next_sibling(world.registry, entity)));
             }
 
-            nlohmann::json removed = nlohmann::json::array();
-            for (const u64_t source : instance->removed) { removed.push_back(guid::to_json(source)); }
-            entity_json["removed"] = std::move(removed);
+            entity_json["components"] = encode_components(world, entity, refs, by_pool);
+            add_unresolved(world.registry, entity, entity_json["components"]);
+
+            if (const prefab_part_t* part = world.registry.try_get<prefab_part_t>(entity))
+            {
+                entity_json["prefab_part"] = {
+                    {"instance", guid::to_json(part->instance)},
+                    {"source",   guid::to_json(part->source)  }
+                };
+            }
+            if (const prefab_instance_t* instance = world.registry.try_get<prefab_instance_t>(entity))
+            {
+                if (!instance->unresolved.empty())
+                {
+                    entity_json["unresolved"] = nlohmann::json::parse(instance->unresolved, nullptr, false);
+                    entity_json["prefab"] = entity_json["unresolved"].value("prefab", nlohmann::json::object());
+                }
+                else
+                {
+                    entity_json["prefab"] = asset_ref(instance->prefab);
+                }
+
+                nlohmann::json removed = nlohmann::json::array();
+                for (const u64_t source : instance->removed) { removed.push_back(guid::to_json(source)); }
+                entity_json["removed"] = std::move(removed);
+            }
+            return entity_json;
         }
-        return entity_json;
+    } // namespace
+
+    nlohmann::json serialize_entity(tau::world_t& world, tau::ecs::entity_t entity)
+    { return entity_state(world, entity, component_types_by_pool(world)); }
+
+    std::vector<nlohmann::json> serialize_entities(tau::world_t& world, std::span<const tau::ecs::entity_t> entities)
+    {
+        const pool_types_t by_pool = component_types_by_pool(world);
+        std::vector<nlohmann::json> states;
+        states.reserve(entities.size());
+        for (const tau::ecs::entity_t entity : entities) { states.push_back(entity_state(world, entity, by_pool)); }
+        return states;
     }
 
     namespace

@@ -267,6 +267,15 @@ namespace tau::prefab_data
     {
         constexpr const char* TAG_KEYS[] = {"prefab_part", "prefab", "removed", "unresolved"};
 
+        // without instance entries the flat data is the data itself
+        bool nests(const nlohmann::json& data)
+        {
+            const nlohmann::json& entities = entities_of(&data);
+            return std::any_of(entities.begin(), entities.end(),
+                               [](const nlohmann::json& e) { return is_instance_entry(e); });
+        }
+
+        // a raw lookup's flat data, memoized for the returned lookup (the cooker, the editor's swapped sources)
         struct flat_cache_t
         {
             raw_lookup_t raw;
@@ -277,7 +286,7 @@ namespace tau::prefab_data
         const nlohmann::json* flat_of(flat_cache_t& cache, asset_guid_t guid, const std::string& path)
         {
             const nlohmann::json* raw = cache.raw(guid, path);
-            if (!raw) { return nullptr; }
+            if (!raw || !nests(*raw)) { return raw; }
             if (const auto it = cache.done.find(raw); it != cache.done.end()) { return &it->second; }
             if (cache.busy.contains(raw))
             {
@@ -290,6 +299,114 @@ namespace tau::prefab_data
                 expand(*raw, [&cache](asset_guid_t g, const std::string& p) { return flat_of(cache, g, p); });
             cache.busy.erase(raw);
             return &cache.done.emplace(raw, std::move(flat)).first->second;
+        }
+
+        // the loaded prefabs' flat data across lookups: an entry holds while every prefab it read keeps its
+        // generation; a prefab nesting nothing keeps no copy (its source is its flat data)
+        struct read_t
+        {
+            asset_handle_t handle;
+            u32_t generation = 0;
+        };
+
+        struct kept_t
+        {
+            // itself first
+            std::vector<read_t> read;
+            // null: the source
+            nlohmann::json flat;
+        };
+
+        std::unordered_map<asset_guid_t, kept_t> g_kept;
+        u64_t g_kept_version = 0;
+
+        bool holds_up(std::span<const read_t> read)
+        {
+            return std::all_of(read.begin(), read.end(),
+                               [](const read_t& r)
+                               {
+                                   const prefab_t* prefab = assets::get(asset_t<prefab_t>{r.handle});
+                                   return prefab && prefab->generation == r.generation;
+                               });
+        }
+
+        // entries of prefabs gone (collected) or changed
+        void sweep_kept()
+        {
+            std::erase_if(g_kept, [](const auto& entry) { return !holds_up(entry.second.read); });
+        }
+
+        // one asset_lookup()'s own state
+        struct lookup_state_t
+        {
+            // flat data that met a missing prefab: not kept (it may load later), held for this lookup
+            std::unordered_map<asset_guid_t, nlohmann::json> partial;
+            std::unordered_set<asset_guid_t> busy;
+#ifndef NDEBUG
+            // what it answered: a prefab change after that makes its answers stale
+            std::vector<read_t> answered;
+#endif
+        };
+
+        // flat data of a loaded prefab with a source; read gets what it took, false in complete: a prefab missing
+        const nlohmann::json* kept_flat(lookup_state_t& state, asset_handle_t handle, std::vector<read_t>& read,
+                                        bool& complete)
+        {
+            const prefab_t* prefab = assets::get(asset_t<prefab_t>{handle});
+            if (!prefab || !prefab->source.is_object())
+            {
+                complete = false;
+                return nullptr;
+            }
+
+            const asset_guid_t guid = handle.guid;
+            if (const auto it = g_kept.find(guid); it != g_kept.end() && holds_up(it->second.read))
+            {
+                read.insert(read.end(), it->second.read.begin(), it->second.read.end());
+                return it->second.flat.is_null() ? &prefab->source : &it->second.flat;
+            }
+            if (const auto it = state.partial.find(guid); it != state.partial.end())
+            {
+                complete = false;
+                return &it->second;
+            }
+            if (state.busy.contains(guid))
+            {
+                TAU_LOG_ERROR("PREFAB", "Prefab {} holds itself", assets::path_of(handle));
+                complete = false;
+                return nullptr;
+            }
+
+            std::vector<read_t> own = {
+                {handle, prefab->generation}
+            };
+            bool own_complete = true;
+            nlohmann::json flat;
+            if (nests(prefab->source))
+            {
+                state.busy.insert(guid);
+                flat = expand(prefab->source,
+                              [&](asset_guid_t g, const std::string& p) -> const nlohmann::json*
+                              {
+                                  const std::string ref = assets::resolve(g, p);
+                                  const asset_handle_t nested =
+                                      ref.empty() ? asset_handle_t{} : assets::load<prefab_t>(ref).handle;
+                                  return kept_flat(state, nested, own, own_complete);
+                              });
+                state.busy.erase(guid);
+            }
+
+            g_kept_version++;
+            read.insert(read.end(), own.begin(), own.end());
+            if (!own_complete)
+            {
+                complete = false;
+                g_kept.erase(guid);
+                return &(state.partial[guid] = std::move(flat));
+            }
+
+            kept_t& kept = g_kept[guid] = kept_t{std::move(own), std::move(flat)};
+            return kept.flat.is_null() ? &prefab->source : &kept.flat;
         }
 
         const nlohmann::json* entry_target(const nlohmann::json& entry, const raw_lookup_t& lookup)
@@ -364,7 +481,32 @@ namespace tau::prefab_data
         return [cache](asset_guid_t guid, const std::string& path) { return flat_of(*cache, guid, path); };
     }
 
-    lookup_t asset_lookup() { return flattening(&asset_raw); }
+    lookup_t asset_lookup()
+    {
+        sweep_kept();
+        auto state = std::make_shared<lookup_state_t>();
+        return [state](asset_guid_t guid, const std::string& path) -> const nlohmann::json*
+        {
+#ifndef NDEBUG
+            if (!holds_up(state->answered))
+            {
+                TAU_LOG_ERROR("PREFAB", "A prefab lookup was used after a prefab it answered changed");
+            }
+#endif
+            const std::string ref = assets::resolve(guid, path);
+            if (ref.empty()) { return nullptr; }
+
+            std::vector<read_t> read;
+            bool complete = true;
+            const nlohmann::json* flat = kept_flat(*state, assets::load<prefab_t>(ref).handle, read, complete);
+#ifndef NDEBUG
+            state->answered.insert(state->answered.end(), read.begin(), read.end());
+#endif
+            return flat;
+        };
+    }
+
+    u64_t asset_flat_version() { return g_kept_version; }
 
     const nlohmann::json* lookup_asset(const lookup_t& lookup, asset_handle_t prefab)
     { return prefab.is_valid() ? lookup(prefab.guid, assets::path_of(prefab)) : nullptr; }
@@ -418,6 +560,12 @@ namespace tau::prefab_data
             }
         }
 
+        // new generations first: a holder's build must not take the changed one's kept flat data
+        for (const asset_t<prefab_t> rebuilt : stale)
+        {
+            assets::get(rebuilt)->generation = prefab_t::next_generation();
+        }
+
         const lookup_t lookup = asset_lookup();
         for (const asset_t<prefab_t> rebuilt : stale)
         {
@@ -425,7 +573,6 @@ namespace tau::prefab_data
             const built_t built = build(prefab->source, lookup);
             prefab->flat.assign(built.flat.begin(), built.flat.end());
             prefab->refs = serialization::load_prefab_refs(built.assets, built.nested);
-            prefab->generation = prefab_t::next_generation();
         }
         return true;
     }
@@ -689,18 +836,19 @@ namespace tau::prefab_data
         return entry;
     }
 
-    nlohmann::json diff_part(const nlohmann::json* prefab_data, std::span<const nlohmann::json> parts,
-                             const nlohmann::json& part)
+    nlohmann::json part_reference(const nlohmann::json* prefab_data, std::span<const nlohmann::json> parts,
+                                  u64_t source)
     {
-        const part_map_t map = map_parts(prefab_data, parts);
-        const u64_t source = part_source(part);
-
         for (const nlohmann::json& e : entities_of(prefab_data))
         {
-            if (guid::member(e, "id") != source) { continue; }
-            return diff_components(reference_state(e, map)["components"],
-                                   part.value("components", nlohmann::json::object()));
+            if (guid::member(e, "id") == source)
+            {
+                return reference_state(e, map_parts(prefab_data, parts))["components"];
+            }
         }
-        return nlohmann::json::object();
+        return {};
     }
+
+    nlohmann::json diff_part(const nlohmann::json& reference, const nlohmann::json& part)
+    { return diff_components(reference, part.value("components", nlohmann::json::object())); }
 } // namespace tau::prefab_data

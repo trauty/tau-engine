@@ -30,6 +30,8 @@
 #include <algorithm>
 #include <filesystem>
 #include <json/json.hpp>
+#include <optional>
+#include <span>
 #include <utility>
 #include <vector>
 
@@ -65,14 +67,15 @@ namespace tau::editor::prefab_edit
             return parts;
         }
 
-        std::vector<nlohmann::json> states_of(world_t& world, const std::vector<ecs::entity_t>& entities)
+        // every instance's parts in one pass, each in parts_of's order
+        std::unordered_map<u64_t, std::vector<ecs::entity_t>> parts_by_instance(world_t& world)
         {
-            std::vector<nlohmann::json> states;
-            for (const ecs::entity_t entity : entities)
+            std::unordered_map<u64_t, std::vector<ecs::entity_t>> out;
+            for (auto [entity, part] : world.registry.view<prefab_part_t>().each())
             {
-                states.push_back(serialization::serialize_entity(world, entity));
+                out[part.instance].push_back(entity);
             }
-            return states;
+            return out;
         }
 
         void append_subtree(const world_t& world, ecs::entity_t root, std::vector<ecs::entity_t>& out)
@@ -142,6 +145,7 @@ namespace tau::editor::prefab_edit
                 std::unordered_map<u64_t, u64_t> to_world;
             };
             std::unordered_map<u64_t, outer_t> outers;
+            std::optional<std::unordered_map<u64_t, std::vector<ecs::entity_t>>> parts;
             auto outer_of = [&](ecs::entity_t root, u64_t instance) -> const outer_t&
             {
                 auto [it, inserted] = outers.try_emplace(instance);
@@ -155,17 +159,20 @@ namespace tau::editor::prefab_edit
                         it->second.by_source[guid::from_json(e["id"])] = &e;
                     }
                 }
-                for (auto [entity, part] : reg.view<prefab_part_t>().each())
+                if (!parts) { parts = parts_by_instance(world); }
+                for (const ecs::entity_t entity : (*parts)[instance])
                 {
-                    if (part.instance == instance) { it->second.to_world[part.source] = guid_system::of(reg, entity); }
+                    it->second.to_world[reg.get<prefab_part_t>(entity).source] = guid_system::of(reg, entity);
                 }
                 return it->second;
             };
 
             std::vector<nlohmann::json> out;
-            for (const ecs::entity_t entity : entities)
+            const std::vector<nlohmann::json> states = serialization::serialize_entities(world, entities);
+            for (std::size_t i = 0; i < entities.size(); i++)
             {
-                const nlohmann::json state = serialization::serialize_entity(world, entity);
+                const ecs::entity_t entity = entities[i];
+                const nlohmann::json& state = states[i];
                 nlohmann::json standalone = state;
                 prefab_data::strip_tags(standalone);
                 standalone["id"] = mapped(state["id"]);
@@ -252,14 +259,14 @@ namespace tau::editor::prefab_edit
         };
 
         // instance keeps its overrides vs the old flat data, on top of the new
-        resync_t resync(world_t& world, ecs::entity_t root, const nlohmann::json& old_flat,
+        resync_t resync(world_t& world, std::span<const ecs::entity_t> parts, const nlohmann::json& old_flat,
                         const nlohmann::json& new_flat)
         {
             resync_t out;
-            const std::vector<ecs::entity_t> parts = parts_of(world, guid_system::of(world.registry, root));
             for (const ecs::entity_t part : parts) { out.old_parts.push_back(guid_system::of(world.registry, part)); }
 
-            const nlohmann::json entry = prefab_data::collapse_instance(&old_flat, states_of(world, parts));
+            const nlohmann::json entry =
+                prefab_data::collapse_instance(&old_flat, serialization::serialize_entities(world, parts));
             out.states = prefab_data::expand_instance(entry, &new_flat);
             return out;
         }
@@ -288,15 +295,20 @@ namespace tau::editor::prefab_edit
             }
 
             std::vector<resync_t> out;
+            std::optional<std::unordered_map<u64_t, std::vector<ecs::entity_t>>> parts;
             for (const auto& [handle, roots] : by_prefab)
             {
+                // only changed itself and what holds it change
+                if (!holds(handle, changed)) { continue; }
+
                 const nlohmann::json* old_flat = prefab_data::lookup_asset(before, handle);
                 const nlohmann::json* new_flat = prefab_data::lookup_asset(after, handle);
                 if (!old_flat || !new_flat || *old_flat == *new_flat) { continue; }
 
+                if (!parts) { parts = parts_by_instance(world); }
                 for (const ecs::entity_t root : roots)
                 {
-                    out.push_back(resync(world, root, *old_flat, *new_flat));
+                    out.push_back(resync(world, (*parts)[guid_system::of(world.registry, root)], *old_flat, *new_flat));
                     guids.insert(guids.end(), out.back().old_parts.begin(), out.back().old_parts.end());
                     for (const nlohmann::json& state : out.back().states)
                     {
@@ -561,7 +573,7 @@ namespace tau::editor::prefab_edit
         if (!flat || (*flat)["entities"].empty()) { return; }
 
         const std::vector<ecs::entity_t> parts = parts_of(world, guid_system::of(world.registry, root));
-        nlohmann::json entry = prefab_data::collapse_instance(flat, states_of(world, parts));
+        nlohmann::json entry = prefab_data::collapse_instance(flat, serialization::serialize_entities(world, parts));
 
         // root keeps placement, rest follows the prefab
         const std::string root_source = (*flat)["entities"][0]["id"].get<std::string>();
@@ -717,48 +729,82 @@ namespace tau::editor::prefab_edit
         return true;
     }
 
-    overrides_t overrides_of(world_t& world, ecs::entity_t entity)
+    const overrides_t& overrides_of(world_t& world, ecs::entity_t entity)
     {
-        overrides_t out;
+        // the selected part's: the prefab's side by what it was made from, the part's state compared every frame
+        // (inspector and gizmo drags, Play)
+        struct cache_t
+        {
+            u64_t part = 0;
+            u64_t instance = 0;
+            const nlohmann::json* flat = nullptr;
+            u64_t flat_version = 0;
+            history::doc_t doc;
+            u64_t doc_state = 0;
+            u32_t subtree = 0;
+            nlohmann::json reference;
+            nlohmann::json state;
+            overrides_t overrides;
+        };
+        static cache_t cache;
+        static const overrides_t none;
+
         const ecs::entity_t root = instance_root(world, entity);
-        if (root == ecs::NULL_ENTITY) { return out; }
+        if (root == ecs::NULL_ENTITY) { return none; }
 
+        ecs::registry_t& reg = world.registry;
         const prefab_data::lookup_t lookup = prefab_data::asset_lookup();
-        const nlohmann::json* flat =
-            prefab_data::lookup_asset(lookup, world.registry.get<prefab_instance_t>(root).prefab);
-        if (!flat) { return out; }
+        const nlohmann::json* flat = prefab_data::lookup_asset(lookup, reg.get<prefab_instance_t>(root).prefab);
+        if (!flat) { return none; }
 
-        const u64_t instance = guid_system::of(world.registry, root);
-        std::vector<nlohmann::json> parts;
-        for (auto [e, part] : world.registry.view<prefab_part_t>().each())
+        const u64_t part = guid_system::of(reg, entity);
+        const u64_t instance = guid_system::of(reg, root);
+        const history::doc_t doc = history::entity_doc();
+        const u64_t doc_state = history::doc_state(doc);
+        const u32_t subtree = transform_system::subtree_version(reg, root);
+        const u64_t flat_version = prefab_data::asset_flat_version();
+        if (cache.part != part || cache.instance != instance || cache.flat != flat ||
+            cache.flat_version != flat_version || cache.doc != doc || cache.doc_state != doc_state ||
+            cache.subtree != subtree)
         {
-            if (part.instance != instance) { continue; }
-            parts.push_back({
-                {"id", guid::to_json(guid_system::of(world.registry, e))},
-                {"prefab_part", {{"source", guid::to_json(part.source)}}},
-            });
+            std::vector<nlohmann::json> parts;
+            for (auto [e, p] : reg.view<prefab_part_t>().each())
+            {
+                if (p.instance != instance) { continue; }
+                parts.push_back({
+                    {"id", guid::to_json(guid_system::of(reg, e))},
+                    {"prefab_part", {{"source", guid::to_json(p.source)}}},
+                });
+            }
+            cache = {.part = part,
+                     .instance = instance,
+                     .flat = flat,
+                     .flat_version = flat_version,
+                     .doc = doc,
+                     .doc_state = doc_state,
+                     .subtree = subtree,
+                     .reference = prefab_data::part_reference(flat, parts, reg.get<prefab_part_t>(entity).source)};
         }
 
-        const nlohmann::json state = serialization::serialize_entity(world, entity);
-        const nlohmann::json diff = prefab_data::diff_part(flat, parts, state);
+        nlohmann::json state = serialization::serialize_entity(world, entity);
+        if (!cache.state.is_null() && state == cache.state) { return cache.overrides; }
 
-        const u64_t source = world.registry.get<prefab_part_t>(entity).source;
-        nlohmann::json reference = nlohmann::json::object();
-        for (const nlohmann::json& e : (*flat)["entities"])
+        cache.overrides.clear();
+        if (!cache.reference.is_null())
         {
-            if (guid::from_json(e["id"]) == source) { reference = e.value("components", nlohmann::json::object()); }
+            const nlohmann::json diff = prefab_data::diff_part(cache.reference, state);
+            const nlohmann::json changed = diff.value("components", nlohmann::json::object());
+            for (const auto& [component, fields] : changed.items())
+            {
+                if (!cache.reference.contains(component)) { cache.overrides[component].insert("*"); }
+                for (const auto& [field, value] : fields.items()) { cache.overrides[component].insert(field); }
+            }
+            for (const nlohmann::json& component : diff.value("removed", nlohmann::json::array()))
+            {
+                if (component.is_string()) { cache.overrides[component.get<std::string>()].insert("-"); }
+            }
         }
-
-        const nlohmann::json changed = diff.value("components", nlohmann::json::object());
-        for (const auto& [component, fields] : changed.items())
-        {
-            if (!reference.contains(component)) { out[component].insert("*"); }
-            for (const auto& [field, value] : fields.items()) { out[component].insert(field); }
-        }
-        for (const nlohmann::json& component : diff.value("removed", nlohmann::json::array()))
-        {
-            if (component.is_string()) { out[component.get<std::string>()].insert("-"); }
-        }
-        return out;
+        cache.state = std::move(state);
+        return cache.overrides;
     }
 } // namespace tau::editor::prefab_edit

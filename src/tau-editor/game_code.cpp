@@ -181,6 +181,7 @@ namespace tau::editor::game_code
             world_t& old_world = engine::get_active_world();
             const nlohmann::json scene = serialization::serialize_scene(old_world);
             const std::string scene_path(scene::path(old_world, scene::active(old_world)));
+            events::emit(events::event_e::TYPES_UNLOADING, old_world, ctx);
 
             // the fresh world takes the render scene over: slots kept, matched by guid
             engine::reset_world(true);
@@ -261,6 +262,7 @@ namespace tau::editor::game_code
 
     void unload(editor_context_t& ctx)
     {
+        events::emit(events::event_e::TYPES_UNLOADING, engine::get_active_world(), ctx);
         engine::reset_world();
         if (g_lib.lib.handle)
         {

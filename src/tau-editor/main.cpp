@@ -10,6 +10,7 @@
 #include "tau-editor/decal_gizmos.h"
 #include "tau-editor/editor_camera.h"
 #include "tau-editor/editor_context.h"
+#include "tau-editor/events.h"
 #include "tau-editor/game_code.h"
 #include "tau-editor/graphics_settings.h"
 #include "tau-editor/handles.h"
@@ -437,6 +438,8 @@ int main(i32 argc, char** argv)
 
     vkDeviceWaitIdle(tau::renderer::ctx.device);
 
+    tau::editor::events::emit(tau::editor::events::event_e::TYPES_UNLOADING, tau::engine::get_active_world(),
+                              editor_ctx);
     tau::editor::imgui::shutdown();
     ImGui_ImplSDL3_Shutdown();
     ImGui::DestroyContext();
