@@ -12,6 +12,8 @@ namespace tau
     {
         static physics::detail::state_t*& physics_state(world_t& world) { return world.physics_state; }
         static physics::detail::state_t* physics_state(const world_t& world) { return world.physics_state; }
+        static scene::detail::state_t*& scene_state(world_t& world) { return world.scene_state; }
+        static scene::detail::state_t* scene_state(const world_t& world) { return world.scene_state; }
         static renderer::render_scene_t*& render_scene(world_t& world) { return world.render_scene; }
         static renderer::render_scene_t* render_scene(const world_t& world) { return world.render_scene; }
         static content_e take_pending_content(world_t& world)

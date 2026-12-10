@@ -25,6 +25,18 @@ namespace tau::game
             return list;
         }
 
+        struct scene_hook_t
+        {
+            scene_hook_e when;
+            scene_hook_fn fn;
+        };
+
+        std::vector<scene_hook_t>& scene_hooks()
+        {
+            static std::vector<scene_hook_t> list;
+            return list;
+        }
+
         struct entry_t
         {
             system_fn fn = nullptr;
@@ -175,6 +187,19 @@ namespace tau::game
         }
     }
 
+    void add_scene_hook(scene_hook_e when, scene_hook_fn fn)
+    {
+        if (fn != nullptr) { scene_hooks().push_back({when, fn}); }
+    }
+
+    void run_scene_hooks(scene_hook_e when, tau::world_t& world, tau::scene_id_t scene)
+    {
+        for (const scene_hook_t& hook : scene_hooks())
+        {
+            if (hook.when == when) { hook.fn(world, scene); }
+        }
+    }
+
     std::span<const system_t> systems(stage_e stage)
     {
         registry_t& r = registry();
@@ -190,9 +215,9 @@ namespace tau::game
     {
         u32_t remove_hooks_of(void* module_base)
         {
-            return static_cast<u32_t>(
-                std::erase_if(hooks(), [module_base](const hook_t& hook)
-                              { return os::module_base_of(reinterpret_cast<const void*>(hook.fn)) == module_base; }));
+            const auto of_module = [module_base](const auto& hook)
+            { return os::module_base_of(reinterpret_cast<const void*>(hook.fn)) == module_base; };
+            return static_cast<u32_t>(std::erase_if(hooks(), of_module) + std::erase_if(scene_hooks(), of_module));
         }
 
         u32_t remove_systems_of(void* module_base)

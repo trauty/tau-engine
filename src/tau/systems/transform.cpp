@@ -7,6 +7,7 @@
 #include "tau/log.h"
 #include "tau/math.h"
 #include "tau/profiling.h"
+#include "tau/scene_internal.h"
 #include "tau/systems/enabled.h"
 
 #include <algorithm>
@@ -189,6 +190,21 @@ namespace tau::transform_system
             last = entity;
         }
 
+        static ecs::entity_t root_of(hierarchy_t& h, ecs::entity_t entity)
+        {
+            while (node(h, entity).parent != ecs::NULL_ENTITY) { entity = node(h, entity).parent; }
+            return entity;
+        }
+
+        // a root's scene membership onto an entity that becomes a root
+        static void copy_member(ecs::registry_t& reg, ecs::entity_t root, ecs::entity_t entity)
+        {
+            if (const scene_member_t* member = reg.try_get<scene_member_t>(root))
+            {
+                reg.emplace_or_replace<scene_member_t>(entity, *member);
+            }
+        }
+
         static void set_parent(ecs::registry_t& reg, ecs::entity_t child, ecs::entity_t parent, ecs::entity_t before)
         {
             hierarchy_t& h = reg.ctx().get<hierarchy_t>();
@@ -207,10 +223,15 @@ namespace tau::transform_system
                 }
             }
 
+            const ecs::entity_t old_root = n->parent != ecs::NULL_ENTITY ? root_of(h, n->parent) : ecs::NULL_ENTITY;
             touch(h, n->parent);
             unlink(h, child, *n);
             link(h, child, *n, parent, before);
             touch(h, child);
+
+            // a child follows its root's scene, one that becomes a root keeps it
+            if (parent != ecs::NULL_ENTITY) { reg.remove<scene_member_t>(child); }
+            else if (old_root != ecs::NULL_ENTITY) { copy_member(reg, old_root, child); }
 
             mark_pending(reg, child);
             n->is_dirty = true;
@@ -258,6 +279,7 @@ namespace tau::transform_system
 
                 unlink(h, child, c);
                 link(h, child, c, n.parent, entity);
+                if (n.parent == ecs::NULL_ENTITY) { copy_member(reg, entity, child); }
                 c.is_dirty = true;
                 mark_pending(reg, child);
                 enabled_system::mark(reg, child);
@@ -289,6 +311,14 @@ namespace tau::transform_system
             if (n->first_child != ecs::NULL_ENTITY) { h.lifted.push_back(entity); }
 #endif
             lift_children(reg, h, entity, *n);
+            // a removed transform leaves a root without one: its root's scene, applied later (this may be its destroy)
+            if (n->parent != ecs::NULL_ENTITY)
+            {
+                if (const scene_member_t* member = reg.try_get<scene_member_t>(root_of(h, n->parent)))
+                {
+                    scene::detail::defer_member(reg, entity, member->scene);
+                }
+            }
             touch(h, n->parent);
             unlink(h, entity, *n);
             free_node(reg, *n);

@@ -5,21 +5,27 @@
 #include "tau-editor/events.h"
 #include "tau-editor/prefab_stage.h"
 #include "tau/asset.h"
+#include "tau/scene_internal.h"
 #include "tau/snapshot.h"
 #include "tau/systems/guid.h"
 #include "tau/world.h"
+
+#include <string>
 
 namespace tau::editor::play_mode
 {
     namespace
     {
         snapshot::snapshot_t g_backup;
+        // the edited scene's, for the scene restored at Stop
+        std::string g_backup_path;
 
         void start(world_t& world, editor_context_t& ctx)
         {
             events::emit(events::event_e::PLAY_STARTING, world, ctx);
 
             g_backup = snapshot::capture(world);
+            g_backup_path = scene::path(world, scene::active(world));
             world.begin_play();
             ctx.cur_mode = editor_mode_e::PLAY;
         }
@@ -28,10 +34,11 @@ namespace tau::editor::play_mode
         {
             world.end_play();
 
-            // the same content again: the renderer keeps its slots by guid
-            world.announce(content_e::REPLACED);
+            // the same content again: the renderer keeps its slots by guid; after a scene switch another level
+            world.announce(scene::detail::switched(world) ? content_e::LOAD : content_e::REPLACED);
             world.clear();
             snapshot::restore(world, g_backup);
+            scene::detail::set_path(world, scene::active(world), g_backup_path);
             snapshot::release(g_backup);
             assets::collect();
 

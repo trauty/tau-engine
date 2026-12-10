@@ -640,7 +640,10 @@ namespace tau::serialization
 
         bool first_warning(const std::string& key)
         {
+            // scene decodes run on jobs
+            static std::mutex mutex;
             static std::unordered_set<std::string> warned;
+            const std::scoped_lock lock(mutex);
             return warned.insert(key).second;
         }
 

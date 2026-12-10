@@ -9,6 +9,7 @@
 #include "tau/log.h"
 #include "tau/modules.h"
 #include "tau/prefab_data.h"
+#include "tau/scene_internal.h"
 #include "tau/serialization.h"
 #include "tau/systems/guid.h"
 #include "tau/systems/transform.h"
@@ -175,6 +176,8 @@ namespace tau::prefab
         instance.prefab = prefab;
         reg.emplace<prefab_instance_t>(created.front(), std::move(instance));
         place(reg, created.front(), desc);
+        // below a parent: its parts without a transform go to the parent's scene; else all of it to the active one
+        if (parent != ecs::NULL_ENTITY) { scene::detail::assign(world, created, scene::of(world, parent)); }
 
         const entity_ref_t out{&world, created.front()};
         g_created = std::move(created);

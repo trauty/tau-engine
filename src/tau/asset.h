@@ -172,6 +172,31 @@ namespace tau::assets
         return asset;
     }
 
+    // every asset loaded on this thread while it lives is pinned and listed in out, as often as loaded: a decode off
+    // the main thread keeps what it loaded past a collect(); unpin them once the world holds them
+    struct TAU_ENGINE_API pin_scope_t
+    {
+        explicit pin_scope_t(std::vector<asset_handle_t>& out);
+        ~pin_scope_t();
+        pin_scope_t(const pin_scope_t&) = delete;
+        pin_scope_t& operator=(const pin_scope_t&) = delete;
+
+      private:
+        std::vector<asset_handle_t>* out = nullptr;
+        void* scope = nullptr;
+        void* outer = nullptr;
+    };
+    TAU_ENGINE_API void unpin(std::span<const asset_handle_t> handles);
+
+    struct settled_t
+    {
+        u32_t done = 0;
+        u32_t total = 0;
+    };
+    // the assets and every dep of theirs, each once: how many finished (ready or failed); a dep counts from when its
+    // user has loaded, so the total grows as they do
+    TAU_ENGINE_API settled_t settled(std::span<const asset_handle_t> handles);
+
     // in-flight loads stay
     TAU_ENGINE_API void collect();
 

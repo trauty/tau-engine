@@ -4,6 +4,7 @@
 #include "tau/components/transform.h"
 #include "tau/defines.h"
 #include "tau/guid.h"
+#include "tau/scene.h"
 #include "tau/systems/enabled.h"
 #include "tau/systems/guid.h"
 #include "tau/systems/transform.h"
@@ -41,6 +42,9 @@ namespace tau
         TAU_ENGINE_API void set_enabled(world_t& world, std::span<const ecs::entity_t> entities, bool enabled);
         // at once: a view being iterated over one of their components breaks
         TAU_ENGINE_API void set_enabled_now(world_t& world, std::span<const ecs::entity_t> entities, bool enabled);
+        // entities without a parent and everything below them into a loaded scene, or the persistent one (it stays
+        // across single loads); a child stays with its root (warns)
+        TAU_ENGINE_API void set_scene(world_t& world, std::span<const ecs::entity_t> entities, scene_id_t scene);
     } // namespace entity
 
     // the children in sibling order; the next one is read before a child is handed out, so destroy_now on it is fine
@@ -178,6 +182,15 @@ namespace tau
         void destroy_now(const destroy_desc_t& desc = {}) const
         {
             if (world) { entity::destroy_now(*world, {&id, 1}, desc); }
+        }
+
+        // its root's scene; NONE when invalid
+        scene_id_t scene() const { return world ? scene::of(*world, id) : scene_id_t::NONE; }
+        // it (without a parent) and everything below it into a loaded scene, or scene_id_t::PERSISTENT: it then
+        // stays across single loads; a child stays with its root (warns)
+        void set_scene(scene_id_t scene) const
+        {
+            if (world) { entity::set_scene(*world, {&id, 1}, scene); }
         }
 
         const std::string& name() const

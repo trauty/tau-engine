@@ -1,12 +1,14 @@
 #pragma once
 
 #include "tau/defines.h"
+#include "tau/scene.h"
 #include "tau/world.h"
 
 #include <span>
 
-// a game: TAU_REFLECT types, TAU_SYSTEM systems, TAU_ACTION input actions, the Play / Stop hooks below; what a library
-// registers is declared (TAU_RENDER_FEATURE, TAU_ASSET_ROOTS too), applied by the engine and removed at its unload
+// a game: TAU_REFLECT types, TAU_SYSTEM systems, TAU_ACTION input actions, the Play / Stop and scene hooks below; what
+// a library registers is declared (TAU_RENDER_FEATURE, TAU_ASSET_ROOTS too), applied by the engine and removed at its
+// unload
 namespace tau::game
 {
     // where a system runs in a frame; the engine's steps sit between the stages in a fixed order
@@ -61,6 +63,25 @@ namespace tau::game
         hook_registrar_t(hook_e when, hook_fn fn) { add_hook(when, fn); }
     };
 
+    // paired per scene while the world simulates: every LOADED is followed by its UNLOADING
+    enum class scene_hook_e : u8_t
+    {
+        // the scene is in: its load committed, or Play began with it there (after PLAY)
+        LOADED,
+        // the scene goes, its entities still there: its unload, a single load replacing it, Stop (before STOP)
+        UNLOADING,
+    };
+
+    using scene_hook_fn = void (*)(tau::world_t& world, tau::scene_id_t scene);
+
+    TAU_ENGINE_API void add_scene_hook(scene_hook_e when, scene_hook_fn fn);
+    TAU_ENGINE_API void run_scene_hooks(scene_hook_e when, tau::world_t& world, tau::scene_id_t scene);
+
+    struct scene_hook_registrar_t
+    {
+        scene_hook_registrar_t(scene_hook_e when, scene_hook_fn fn) { add_scene_hook(when, fn); }
+    };
+
     struct system_t
     {
         system_fn fn = nullptr;
@@ -79,6 +100,17 @@ namespace tau::game
 
 #define TAU_ON_PLAY() TAU_GAME_HOOK(PLAY, __COUNTER__)
 #define TAU_ON_STOP() TAU_GAME_HOOK(STOP, __COUNTER__)
+
+#define TAU_SCENE_HOOK(when, id)                                                                                       \
+    static void TAU_CAT(tau_scene_hook_, id)(tau::world_t & world, tau::scene_id_t scene);                             \
+    static const tau::game::scene_hook_registrar_t TAU_CAT(tau_scene_hook_reg_, id)(tau::game::scene_hook_e::when,     \
+                                                                                    &TAU_CAT(tau_scene_hook_, id));    \
+    static void TAU_CAT(tau_scene_hook_, id)([[maybe_unused]] tau::world_t & world,                                    \
+                                             [[maybe_unused]] tau::scene_id_t scene)
+
+// TAU_ON_SCENE_LOADED() { ... } with `world` and `scene` (scene::path tells which)
+#define TAU_ON_SCENE_LOADED() TAU_SCENE_HOOK(LOADED, __COUNTER__)
+#define TAU_ON_SCENE_UNLOADING() TAU_SCENE_HOOK(UNLOADING, __COUNTER__)
 
 // after `void fn(tau::world_t&, const tau::tick_t&)`: TAU_SYSTEM(follow, UPDATE), TAU_SYSTEM(rig, LATE, .after =
 // {&follow}) runs while the world simulates

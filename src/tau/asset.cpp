@@ -229,7 +229,7 @@ namespace tau::assets
             g_path_by_guid[guid] = path;
         }
 
-        void unpin_all(const std::vector<asset_handle_t>& handles)
+        void unpin_all(std::span<const asset_handle_t> handles)
         {
             if (handles.empty()) { return; }
 
@@ -1119,6 +1119,56 @@ namespace tau::assets
         const modules::unload_hook_registrar_t g_unload_pins({"asset pin(s)", &release_pins_of});
         const modules::unload_hook_registrar_t g_unload_roots({"asset root function(s)", &remove_roots_of});
     } // namespace
+
+    pin_scope_t::pin_scope_t(std::vector<asset_handle_t>& out) : out(&out)
+    {
+        // not a loader's (loading 0): load_ref still blocks and queues as outside one
+        auto* own = new load_scope_t();
+        scope = own;
+        outer = std::exchange(t_scope, own);
+    }
+
+    pin_scope_t::~pin_scope_t()
+    {
+        auto* own = static_cast<load_scope_t*>(scope);
+        t_scope = static_cast<load_scope_t*>(outer);
+        out->insert(out->end(), own->pinned.begin(), own->pinned.end());
+        delete own;
+    }
+
+    void unpin(std::span<const asset_handle_t> handles) { unpin_all(handles); }
+
+    settled_t settled(std::span<const asset_handle_t> handles)
+    {
+        settled_t out;
+        std::scoped_lock lock(g_mutex);
+
+        std::unordered_set<u32_t> seen;
+        std::vector<u32_t> work;
+        const auto visit = [&](asset_handle_t handle)
+        {
+            const u32_t index = index_of(handle);
+            if (index != NO_SLOT && seen.insert(index).second) { work.push_back(index); }
+        };
+        for (const asset_handle_t& handle : handles) { visit(handle); }
+
+        std::vector<asset_handle_t> deps;
+        while (!work.empty())
+        {
+            const slot_t* slot = slot_at(work.back());
+            work.pop_back();
+
+            out.total++;
+            const asset_state_e state = slot->state.load(std::memory_order_acquire);
+            if (state != asset_state_e::UPLOADING && !in_flight_state(state)) { out.done++; }
+            if (!slot->type->deps || (state != asset_state_e::READY && state != asset_state_e::UPLOADING)) { continue; }
+
+            deps.clear();
+            slot->type->deps(slot->data, deps);
+            for (const asset_handle_t& dep : deps) { visit(dep); }
+        }
+        return out;
+    }
 
     void collect()
     {

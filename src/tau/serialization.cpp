@@ -8,6 +8,7 @@
 #include "tau/components/unresolved.h"
 #include "tau/guid.h"
 #include "tau/guid_json.h"
+#include "tau/instantiate.h"
 #include "tau/log.h"
 #include "tau/prefab_data.h"
 #include "tau/reflection.h"
@@ -639,49 +640,12 @@ namespace tau::serialization
 
     std::vector<tau::ecs::entity_t> instantiate_scene(tau::world_t& world, const scene_t& scene)
     {
+        const tau::instantiate::prepared_t prepared =
+            tau::instantiate::prepare(*world.reflection_ctx, scene, "the scene");
+        std::vector<u64_t> guids;
+        tau::instantiate::scene_guids(world, prepared, guids);
         std::vector<tau::ecs::entity_t> created;
-        created.reserve(scene.entities.size());
-        std::unordered_map<u64_t, tau::ecs::entity_t> by_file_id;
-
-        for (const scene_entity_t& scene_entity : scene.entities)
-        {
-            const tau::ecs::entity_t entity = world.registry.create();
-
-            // keep file guid unless made up or taken
-            const bool fresh = scene.generated_ids || scene_entity.id == 0 ||
-                               tau::guid_system::find(world.registry, scene_entity.id) != tau::ecs::NULL_ENTITY;
-            tau::guid_system::assign(world.registry, entity, fresh ? tau::guid::generate() : scene_entity.id);
-
-            by_file_id.emplace(scene_entity.id, entity);
-            created.push_back(entity);
-        }
-
-        const entity_refs_t refs{.reg = &world.registry, .by_file_id = &by_file_id};
-        field_cache_t field_cache;
-        for (std::size_t i = 0; i < scene.entities.size(); i++)
-        {
-            apply_scene_entity(world, created[i], scene.entities[i], refs, field_cache);
-            apply_prefab_tags(world, created[i], scene.entities[i]);
-        }
-
-        for (std::size_t i = 0; i < created.size(); i++)
-        {
-            const u64_t parent_id = scene.entities[i].parent;
-            if (parent_id == 0) { continue; }
-
-            const tau::ecs::entity_t parent = refs.decode(parent_id);
-            if (parent == tau::ecs::NULL_ENTITY || !world.registry.all_of<transform_t>(created[i]) ||
-                !world.registry.all_of<transform_t>(parent))
-            {
-                TAU_LOG_WARN("SCENE", "Entity {} has an invalid parent, left at the root", i);
-                continue;
-            }
-
-            tau::transform_system::set_parent(world.registry, created[i], parent);
-        }
-
-        // entities below turned off ones go off now, not at the next frame
-        tau::enabled_system::refresh(world);
+        tau::instantiate::commit(world, prepared, {}, guids, created);
         return created;
     }
 

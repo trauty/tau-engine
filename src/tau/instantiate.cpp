@@ -1,8 +1,11 @@
 #include "instantiate.h"
 
+#include "tau/asset.h"
+#include "tau/assets/prefab.h"
 #include "tau/components/enabled.h"
 #include "tau/components/transform.h"
 #include "tau/components/unresolved.h"
+#include "tau/guid.h"
 #include "tau/log.h"
 #include "tau/reflection_visit.h"
 #include "tau/serialization_detail.h"
@@ -140,12 +143,14 @@ namespace tau::instantiate
         };
     } // namespace
 
-    prepared_t prepare(const reflection::ctx_t& ctx, const scene_t& scene, std::string_view owner)
+    prepared_t prepare(const reflection::ctx_t& ctx, const scene_t& scene, std::string_view owner,
+                       const std::atomic<bool>* cancel)
     {
         using namespace serialization::detail;
 
         prepared_t out;
         out.ctx = &ctx;
+        out.generated_ids = scene.generated_ids;
         const std::size_t count = scene.entities.size();
 
         // an entity field decodes to the index of the entity it names
@@ -166,6 +171,8 @@ namespace tau::instantiate
         out.entities.resize(count);
         for (std::size_t i = 0; i < count; i++)
         {
+            if (cancel && cancel->load(std::memory_order_relaxed)) { return {}; }
+
             const scene_entity_t& scene_entity = scene.entities[i];
             entity_t& entity = out.entities[i];
             entity.id = scene_entity.id;
@@ -246,6 +253,27 @@ namespace tau::instantiate
                 entity.unresolved = unresolved.dump();
                 entity.unknown_fields = unknown_fields.dump();
             }
+
+            const scene_prefab_t& tags = scene_entity.prefab;
+            if (tags.instance != 0)
+            {
+                entity.prefab_part = true;
+                entity.prefab_instance = tags.instance;
+                entity.prefab_source = tags.source;
+                if (const auto root = by_id.find(tags.instance); root != by_id.end())
+                {
+                    entity.prefab_root = static_cast<i32>(static_cast<u32_t>(root->second));
+                }
+            }
+            if (tags.root)
+            {
+                instance_t& instance = out.instances.emplace_back();
+                instance.entity = static_cast<u32_t>(i);
+                instance.value.removed = tags.removed;
+                instance.value.unresolved = tags.unresolved;
+                const std::string ref = assets::resolve(tags.guid, tags.path);
+                if (!ref.empty()) { instance.value.prefab = assets::load<prefab_t>(ref); }
+            }
         }
 
         for (std::size_t i = 0; i < count; i++)
@@ -279,6 +307,18 @@ namespace tau::instantiate
             }
         }
         return out;
+    }
+
+    void scene_guids(const world_t& world, const prepared_t& prepared, std::vector<u64_t>& out)
+    {
+        out.resize(prepared.entities.size());
+        for (std::size_t i = 0; i < prepared.entities.size(); i++)
+        {
+            const u64_t id = prepared.entities[i].id;
+            const bool fresh =
+                prepared.generated_ids || id == 0 || guid_system::find(world.registry, id) != ecs::NULL_ENTITY;
+            out[i] = fresh ? guid::generate() : id;
+        }
     }
 
     void commit(world_t& world, const prepared_t& prepared, const commit_desc_t& desc, std::span<const u64_t> guids,
@@ -369,6 +409,16 @@ namespace tau::instantiate
             {
                 reg.emplace<unresolved_components_t>(created[i], e.unresolved, e.unknown_fields);
             }
+            if (e.prefab_part)
+            {
+                const u64_t instance =
+                    e.prefab_root >= 0 ? guids[static_cast<std::size_t>(e.prefab_root)] : e.prefab_instance;
+                reg.emplace<prefab_part_t>(created[i], prefab_part_t{instance, e.prefab_source});
+            }
+        }
+        for (const instance_t& instance : prepared.instances)
+        {
+            reg.emplace<prefab_instance_t>(created[instance.entity], instance.value);
         }
     }
 } // namespace tau::instantiate

@@ -1,12 +1,11 @@
 #include "tau/asset.h"
-#include "tau/assets/scene.h"
 #include "tau/engine.h"
 #include "tau/log.h"
 #include "tau/project.h"
 #include "tau/reflection.h"
 #include "tau/render/classes.h"
 #include "tau/rhi/pipelines.h"
-#include "tau/serialization.h"
+#include "tau/scene_internal.h"
 #include "tau/world.h"
 
 #include <SDL3/SDL_main.h>
@@ -101,10 +100,10 @@ int main(int argc, char* argv[])
 
     if (!scene_path.empty())
     {
-        if (const tau::scene_t* scene = tau::assets::get(tau::assets::load<tau::scene_t>(scene_path)))
+        // the first frame shows the whole startup scene, before Play: TAU_ON_PLAY sees it
+        tau::scene::load(world, scene_path);
+        if (tau::scene::detail::complete(world, 600000))
         {
-            tau::serialization::instantiate_scene(world, *scene);
-            // the first frame shows the whole startup scene; later scene switches fill in
             tau::assets::wait_all(600000);
             TAU_LOG_INFO("ENGINE", "Loaded startup scene: {}", scene_path);
         }

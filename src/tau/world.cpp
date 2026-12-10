@@ -10,6 +10,7 @@
 #include "tau/profiling.h"
 #include "tau/reflection.h"
 #include "tau/render/scene.h"
+#include "tau/scene_internal.h"
 #include "tau/serialization.h"
 #include "tau/systems/animation.h"
 #include "tau/systems/camera.h"
@@ -45,11 +46,15 @@ namespace tau
 
     world_t::world_t() : reflection_ctx(&reflection::get_engine_context())
     {
+        // before the transforms' pool: a destroy removes pools last first, so the transform hook still reads a root's
+        // scene for the children it moves up
+        registry.storage<scene_member_t>();
         transform_system::connect(registry);
         guid_system::connect(registry);
         enabled_system::connect(registry);
 
         physics::detail::create(*this);
+        scene::detail::create(*this);
 
         g_live_worlds.push_back(this);
         assets::add_roots(&asset_roots);
@@ -65,6 +70,7 @@ namespace tau
         renderer::scene::destroy(*this);
 
         clear();
+        scene::detail::destroy(*this);
         registry.ctx().clear();
     }
 
@@ -81,10 +87,12 @@ namespace tau
         clock_scale = 1.0f;
         input::detail::begin_play();
         game::run_hooks(game::hook_e::PLAY, *this);
+        scene::detail::begin_play(*this);
     }
 
     void world_t::end_play()
     {
+        scene::detail::end_play(*this);
         game::run_hooks(game::hook_e::STOP, *this);
         is_simulating = false;
         frame_tick = {};
@@ -97,6 +105,7 @@ namespace tau
     {
         if (!is_simulating) { return; }
         apply_pending();
+        scene::detail::update(*this);
 
         const f64 dt = std::min(real_dt, MAX_FRAME_DT) * static_cast<f64>(clock_scale);
         accumulator += dt;
@@ -182,6 +191,7 @@ namespace tau
 
     void world_t::clear()
     {
+        scene::detail::reset(*this);
         doomed.clear();
         doomed_lifting.clear();
         transform_system::destroy_all(registry);

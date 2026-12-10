@@ -16,6 +16,7 @@
 #include "tau/log.h"
 #include "tau/os.h"
 #include "tau/prefab_data.h"
+#include "tau/scene_internal.h"
 #include "tau/serialization.h"
 #include "tau/window.h"
 #include "tau/world.h"
@@ -75,6 +76,13 @@ namespace tau::editor::scene_io
         }
 
         bool editing(const editor_context_t& ctx) { return ctx.project_loaded && ctx.cur_mode == editor_mode_e::EDIT; }
+
+        // games compare scene::path with what they load: the asset path through the file's guid
+        void name_active_scene(world_t& world, const std::string& file_path, asset_guid_t guid)
+        {
+            const std::string path = guid != 0 ? assets::location_of(guid) : std::string{};
+            scene::detail::set_path(world, scene::active(world), path.empty() ? file_path : path);
+        }
     } // namespace
 
     void init(editor_context_t&)
@@ -139,6 +147,7 @@ namespace tau::editor::scene_io
         if (!os::write_file_atomic(path, scene_json.dump(4))) { return false; }
 
         set_path(ctx, path);
+        name_active_scene(world, path, assets::parse_guid(scene_json["guid"].get<std::string>()));
         history::mark_saved(history::OPEN_SCENE);
         TAU_LOG_INFO("EDITOR", "Scene saved to {}", path);
 
@@ -171,6 +180,8 @@ namespace tau::editor::scene_io
         assets::collect();
 
         set_path(ctx, path);
+        const nlohmann::json guid = scene_json.value("guid", nlohmann::json{});
+        name_active_scene(world, path, guid.is_string() ? assets::parse_guid(guid.get<std::string>()) : 0);
         ctx.selection.clear();
         history::drop(history::OPEN_SCENE);
 

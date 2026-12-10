@@ -11,6 +11,7 @@
 #include "tau/os.h"
 #include "tau/project.h"
 #include "tau/reflection.h"
+#include "tau/scene_internal.h"
 #include "tau/serialization.h"
 #include "tau/world.h"
 
@@ -177,7 +178,9 @@ namespace tau::editor::game_code
                 return;
             }
 
-            const nlohmann::json scene = serialization::serialize_scene(engine::get_active_world());
+            world_t& old_world = engine::get_active_world();
+            const nlohmann::json scene = serialization::serialize_scene(old_world);
+            const std::string scene_path(scene::path(old_world, scene::active(old_world)));
 
             // the fresh world takes the render scene over: slots kept, matched by guid
             engine::reset_world(true);
@@ -185,6 +188,8 @@ namespace tau::editor::game_code
             release();
 
             run(ctx, lib, &scene);
+            world_t& world = engine::get_active_world();
+            scene::detail::set_path(world, scene::active(world), scene_path);
             events::emit(events::event_e::WORLD_REPLACED, engine::get_active_world(), ctx);
 
             TAU_LOG_INFO("EDITOR", "Successfully hot-reloaded game lib");

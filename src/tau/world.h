@@ -10,6 +10,7 @@ namespace tau
 {
     namespace physics::detail { struct state_t; }
     namespace renderer { struct render_scene_t; }
+    namespace scene::detail { struct state_t; }
 
     // what replaced a world's content, announced before or right after the change
     enum class content_e : u8_t
@@ -65,23 +66,26 @@ namespace tau
         void set_time_scale(f32 scale);
         f32 time_scale() const { return clock_scale; }
 
-        // TAU_ON_PLAY / TAU_ON_STOP; game time starts at 0
+        // TAU_ON_PLAY, then each scene's TAU_ON_SCENE_LOADED / each scene's TAU_ON_SCENE_UNLOADING, then
+        // TAU_ON_STOP; game time starts at 0
         void begin_play();
         void end_play();
-        // a frame's start: the clock moves by real_dt, the fixed steps it covers run
+        // a frame's start: scene loads that are ready come in, the clock moves by real_dt, the fixed steps it covers
+        // run
         void advance(f64 real_dt);
         // UPDATE and LATE systems with the engine's steps between them, then the render scene sync
         void update();
         // a load wins over a replacement announced in the same frame
         void announce(content_e content);
-        // every entity at once, queued destroys and on / off requests dropped (scene open, Stop, the prefab stage): no
-        // hierarchy hooks
+        // every entity and scene at once, queued destroys, on / off requests and scene loads dropped (scene open,
+        // Stop, the prefab stage): no hierarchy or scene hooks, a new empty active scene
         void clear();
 
       private:
         friend struct world_access_t;
 
         physics::detail::state_t* physics_state = nullptr;
+        scene::detail::state_t* scene_state = nullptr;
         // made by the first render sync
         renderer::render_scene_t* render_scene = nullptr;
         content_e pending_content = content_e::NONE;

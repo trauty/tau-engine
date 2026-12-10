@@ -1,6 +1,5 @@
 #include "runner.h"
 #include "tau/asset.h"
-#include "tau/assets/scene.h"
 #include "tau/engine.h"
 #include "tau/game_library.h"
 #include "tau/log.h"
@@ -8,7 +7,7 @@
 #include "tau/reflection.h"
 #include "tau/render/classes.h"
 #include "tau/rhi/pipelines.h"
-#include "tau/serialization.h"
+#include "tau/scene_internal.h"
 #include "tau/world.h"
 
 #include <SDL3/SDL_main.h>
@@ -62,16 +61,16 @@ int main(int argc, char* argv[])
     const std::string scene_path =
         tau::project::scene_path(options.scene.empty() ? project.startup_scene : options.scene);
     const auto load_start = std::chrono::steady_clock::now();
-    const tau::scene_t* scene = tau::assets::get(tau::assets::load<tau::scene_t>(scene_path));
-    if (scene) { tau::serialization::instantiate_scene(world, *scene); }
+    tau::scene::load(world, scene_path);
+    const bool loaded = tau::scene::detail::complete(world, 600000);
     // captures and timings start from the complete scene
     if (!tau::assets::wait_all(600000)) { TAU_LOG_ERROR("RUNNER", "Loads still in flight after 10 minutes"); }
     TAU_LOG_INFO("RUNNER", "Scene loaded in {:.1f} ms",
                  std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - load_start).count());
     tau::assets::collect();
 
-    const bool ready = scene && (options.camera.empty() || tau::runner::select_camera(world, options.camera));
-    if (!scene) { TAU_LOG_ERROR("RUNNER", "Failed to load scene: {}", scene_path); }
+    const bool ready = loaded && (options.camera.empty() || tau::runner::select_camera(world, options.camera));
+    if (!loaded) { TAU_LOG_ERROR("RUNNER", "Failed to load scene: {}", scene_path); }
 
     if (ready)
     {
