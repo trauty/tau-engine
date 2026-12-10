@@ -18,6 +18,7 @@ import tau_radiance_cache;
 import tau_reflection_hit;
 import tau_refl_probes;
 import tau_rgb9e5;
+import tau_sampling;
 import tau_screen_ambient;
 import tau_sky;
 import tau_trace;
@@ -157,8 +158,14 @@ void cs_probe_prefilter(uint3 tid: SV_DispatchThreadID)
     }
     RWTexture2DArray<uint> dst = getStorageImageArrayUint(p.dst);
     const uint3 at = uint3(tid.xy, face);
-    if (p.blend < 1.0f) { c = lerp(unpack_rgb9e5(dst[at]) * p.rescale, c, p.blend); }
-    dst[at] = pack_rgb9e5(c);
+    // a refresh blends into the last capture: rounded stochastically (a new capture replaces: to nearest)
+    if (p.blend < 1.0f)
+    {
+        c = lerp(unpack_rgb9e5(dst[at]) * p.rescale, c, p.blend);
+        const uint seed = pcg_hash(p.dst + pcg_hash(face + 6u * p.mip));
+        dst[at] = pack_rgb9e5_stochastic(c, rng_seed(tid.xy, seed + globals.noise_frame + globals.noise_offset));
+    }
+    else { dst[at] = pack_rgb9e5(c); }
 }
 
 // a thread per cell, a group per TAU_WORLD_GRID_GROUP^3 block: the probes whose box and fade band touch the cell, in

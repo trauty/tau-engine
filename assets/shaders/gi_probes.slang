@@ -6,6 +6,7 @@ import tau_irradiance;
 import tau_probes;
 import tau_radiance_cache;
 import tau_rgb9e5;
+import tau_sampling;
 import tau_sky;
 import tau_trace;
 
@@ -112,7 +113,8 @@ groupshared float gs_dist[TAU_GI_PROBE_MAX_RAYS];
 groupshared float gs_valid[TAU_GI_PROBE_MAX_RAYS];
 // the hit's distance, TAU_FOG_FAR on a miss (the fog along it)
 groupshared float gs_hit_t[TAU_GI_PROBE_MAX_RAYS];
-groupshared float3 gs_irr[TEXELS];
+// the stored irradiance (RGB9E5): the border copies it
+groupshared uint gs_irr[TEXELS];
 groupshared float2 gs_vis[TEXELS];
 groupshared uint gs_moving;
 // rays whose hit lies in a change region
@@ -326,9 +328,10 @@ void cs_gi_probe_update(uint3 gid: SV_GroupID, uint3 gtid: SV_GroupThreadID, uin
         new_vis = vis_w > 1e-6f ? lerp(old_vis, vis / vis_w, alpha) : old_vis;
     }
     if (any(isnan(new_irr))) { new_irr = 0.0f; }
-    irr_atlas[p] = pack_rgb9e5(new_irr);
+    const uint irr_packed = pack_rgb9e5_stochastic(new_irr, rng_seed(p, gi.frame + globals.noise_offset));
+    irr_atlas[p] = irr_packed;
     vis_atlas[p] = float4(new_vis, 0.0f, 0.0f);
-    gs_irr[index] = new_irr;
+    gs_irr[index] = irr_packed;
     gs_vis[index] = new_vis;
     GroupMemoryBarrierWithGroupSync();
 
@@ -346,7 +349,7 @@ void cs_gi_probe_update(uint3 gid: SV_GroupID, uint3 gtid: SV_GroupThreadID, uin
         }
         const uint2 s = border_source(t);
         const uint src = s.y * TAU_GI_PROBE_OCT + s.x;
-        irr_atlas[tile + uint2(t)] = pack_rgb9e5(gs_irr[src]);
+        irr_atlas[tile + uint2(t)] = gs_irr[src];
         vis_atlas[tile + uint2(t)] = float4(gs_vis[src], 0.0f, 0.0f);
     }
 }

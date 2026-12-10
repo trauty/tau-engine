@@ -12,6 +12,7 @@ import tau_lighting;
 import tau_probes;
 import tau_radiance_cache;
 import tau_rgb9e5;
+import tau_sampling;
 import tau_trace;
 
 #include "tau/rhi/shader_shared.h"
@@ -111,7 +112,8 @@ void store_job(GiData* gi, CacheJob job, SurfaceInput s, float3 radiance)
     if ((inst.flags & TAU_INSTANCE_MOVING) != 0u) { blend = 1.0f; }
     // something changed here lately
     if (gi.region_count > 0u) { blend = max(blend, region_weight(gi, s.position, 0.0f)); }
-    entry[1] = pack_rgb9e5(job.first ? radiance : lerp(prev, radiance, blend));
+    entry[1] = pack_rgb9e5_stochastic(job.first ? radiance : lerp(prev, radiance, blend),
+                                      pcg_hash(job.slot + pcg_hash(gi.frame + globals.noise_offset)));
 }
 
 void shade_job(GiData* gi, CacheJob job, SurfaceInput s, MaterialSample m)
