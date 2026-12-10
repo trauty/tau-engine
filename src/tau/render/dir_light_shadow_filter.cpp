@@ -213,7 +213,7 @@ namespace tau::renderer::dir_light_shadow_filter
         using graph::access_e;
         t.dir_light.vis = {};
         if (!t.gbuffer.normal.valid()) { return; }
-        const shadow_settings_t& s = settings::get().shadows;
+        const shadow_settings_t& s = t.settings->graphics.shadows;
         if (s.dir_light_filter == dir_light_filter_e::PCSS && t.dir_light.atlas.valid())
         {
             add_filter(g, w, t, view, s);

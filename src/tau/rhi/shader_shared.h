@@ -216,7 +216,7 @@
 // emission left out
 #define TAU_DECAL_CONTEXT_GI 0x80000000u
 
-// path_trace.slang's estimators (pt.mode); DIFFUSE, INDIRECT and IRRADIANCE are Lambert only, metals black
+// path_trace.slang's estimators (debug.pt.mode); DIFFUSE, INDIRECT and IRRADIANCE are Lambert only, metals black
 #define TAU_PT_MODE_FULL 0u
 #define TAU_PT_MODE_DIFFUSE 1u
 #define TAU_PT_MODE_INDIRECT 2u   // no emission or light at the first event: the light that scattered at least once

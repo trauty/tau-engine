@@ -275,16 +275,23 @@ namespace tau::renderer::visbuffer
                     g, name, {.format = format, .width = extent.width, .height = extent.height, .sampled_alias = srgb});
             };
             gb.albedo = image("GBufferAlbedo", VK_FORMAT_R8G8B8A8_UNORM, true);
-            // last frame's beside it; transfer both ways for G-buffer dumps and loads
-            const history::pair_t normal =
-                history::persistent_pair(g, t.history, "GBufferNormal",
-                                         {.format = VK_FORMAT_R16G16B16A16_SNORM,
-                                          .width = extent.width,
-                                          .height = extent.height,
-                                          .usage = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT |
-                                                   VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT});
-            gb.normal = normal.current;
-            t.prev.normal = normal.previous;
+            // last frame's beside it (a FULL view); transfer both ways for G-buffer dumps and loads
+            const graph::image_desc_t normal_desc = {.format = VK_FORMAT_R16G16B16A16_SNORM,
+                                                     .width = extent.width,
+                                                     .height = extent.height,
+                                                     .usage = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT |
+                                                              VK_IMAGE_USAGE_TRANSFER_SRC_BIT |
+                                                              VK_IMAGE_USAGE_TRANSFER_DST_BIT};
+            if (t.settings->level == view_level_e::FULL)
+            {
+                const history::pair_t normal = history::persistent_pair(g, t.history, "GBufferNormal", normal_desc);
+                gb.normal = normal.current;
+                t.prev.normal = normal.previous;
+            }
+            else
+            {
+                gb.normal = graph::create_image(g, "GBufferNormal", normal_desc);
+            }
             gb.material = image("GBufferMaterial", VK_FORMAT_R8G8_UNORM);
             gb.emissive = image("GBufferEmissive", VK_FORMAT_B10G11R11_UFLOAT_PACK32);
             gb.motion = image("GBufferMotion", VK_FORMAT_R16G16_SFLOAT);
@@ -464,7 +471,7 @@ namespace tau::renderer::visbuffer
         if (!scene || !t.scene_depth.valid()) { return false; }
         const VkExtent2D extent = graph::extent(g, t.scene_depth);
         geometry_cull::view_t c;
-        if (!geometry_cull::begin(g, *scene, view_hash, extent, t.history.cut, c)) { return false; }
+        if (!geometry_cull::begin(g, *scene, *t.settings, view_hash, extent, t.history.cut, c)) { return false; }
 
         VkClearValue none = {};
         none.color.uint32[0] = TAU_VIS_NONE;
@@ -527,7 +534,7 @@ namespace tau::renderer::visbuffer
         if (!t.vis.valid() || !t.vis_clusters.valid() || !t.scene_depth.valid()) { return {}; }
         const VkExtent2D extent = graph::extent(g, t.vis);
         if (x >= extent.width || y >= extent.height) { return {}; }
-        pick_pass_t data = {t.vis_clusters,  t.vis, {}, x, y, t.scene_depth, settings::get().lighting.transparency,
+        pick_pass_t data = {t.vis_clusters,  t.vis, {}, x, y, t.scene_depth, t.settings->debug.lighting.transparency,
                             t.view.name_hash};
         data.result = graph::create_image(g, "VisPick", {.format = VK_FORMAT_R32_UINT, .width = 1, .height = 1});
         const graph::pass_h pass = graph::add_pass(g, "VisPick", &record_pick, data);

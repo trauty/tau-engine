@@ -370,8 +370,8 @@ namespace tau::renderer::geometry_cull
             });
     }
 
-    bool begin(graph::graph_t& g, const render_scene_t& scene, u32_t view_hash, VkExtent2D extent, bool cut,
-               view_t& out)
+    bool begin(graph::graph_t& g, const render_scene_t& scene, const view_settings_t& set, u32_t view_hash,
+               VkExtent2D extent, bool cut, view_t& out)
     {
         if (view_hash == frame::MAIN_VIEW) { collect(g.frame_slot); }
 
@@ -388,7 +388,8 @@ namespace tau::renderer::geometry_cull
         if (total == 0 || slots == 0 || extent.width == 0 || extent.height == 0) { return false; }
 
         view_state_t& vs = view_state(view_hash);
-        const geometry_settings_t& settings = settings::get().geometry;
+        const f32 lod_error_px = set.graphics.geometry.lod_error_px;
+        const geometry_debug_t& debug = set.debug.geometry;
 
         // what the persistent resources hold no longer applies
         const bool same_scene = vs.generation == scene.generation;
@@ -411,16 +412,16 @@ namespace tau::renderer::geometry_cull
         p.prev_view_proj = globals->prev_view_proj;
         frustum_planes(to_mat4(globals->view_proj), p.frustum);
         const f32 focal = std::abs(globals->projection.rows[1][1]);
-        const f32 lod_scale = settings.lod_error_px > 0.0f && focal > 0.0f
-                                  ? settings.lod_error_px * 2.0f / (static_cast<f32>(extent.height) * focal)
+        const f32 lod_scale = lod_error_px > 0.0f && focal > 0.0f
+                                  ? lod_error_px * 2.0f / (static_cast<f32>(extent.height) * focal)
                                   : 0.0f;
         p.camera = vec4(globals->camera_pos.xyz(), lod_scale);
 
         // frozen: this frame's camera is kept, its Hi-Z built once more; later frames test against both as they
         // were (a lost Hi-Z is rebuilt from what the kept camera sees now)
-        if (!settings.freeze) { vs.frozen = false; }
+        if (!debug.freeze) { vs.frozen = false; }
         const bool keep = vs.frozen && vs.hiz_valid;
-        if (settings.freeze && !keep)
+        if (debug.freeze && !keep)
         {
             vs.frozen = true;
             vs.frozen_camera = p;
@@ -465,11 +466,11 @@ namespace tau::renderer::geometry_cull
         p.batch_capacity = batch_capacity;
         p.cluster_capacity = total;
         p.hiz_mips = out.hiz_mips;
-        p.forced_lod = settings.forced_lod;
+        p.forced_lod = debug.forced_lod;
         p.render_size = vec2(static_cast<f32>(extent.width), static_cast<f32>(extent.height));
         p.max_dispatch = g_max_dispatch;
         p.max_mesh_groups = g_max_mesh_groups;
-        p.flags = TAU_CULL_FRUSTUM | TAU_CULL_ORDERED | (settings.cone_culling ? TAU_CULL_CONES : 0u) |
+        p.flags = TAU_CULL_FRUSTUM | TAU_CULL_ORDERED | (debug.cone_culling ? TAU_CULL_CONES : 0u) |
                   (vs.lods_valid ? TAU_CULL_LOD_HISTORY : 0u);
         // the ordered appends' status: a region per dispatch, a group's counters at ticket x lanes (the instance pass:
         // batches and waiting instances, the clusters: the buckets with a range and the waiting clusters' list)
@@ -490,7 +491,7 @@ namespace tau::renderer::geometry_cull
             out.params[phase].order_instances = order_instances[phase];
             out.params[phase].order_clusters = order_clusters[phase];
             // phase 0 needs a Hi-Z from before; phase 1 tests against this frame's
-            if (settings.occlusion && (phase == 1 || vs.hiz_valid)) { out.params[phase].flags |= TAU_CULL_OCCLUSION; }
+            if (debug.occlusion && (phase == 1 || vs.hiz_valid)) { out.params[phase].flags |= TAU_CULL_OCCLUSION; }
         }
         vs.lods_valid = true;
         vs.hiz_valid = true;
@@ -500,7 +501,8 @@ namespace tau::renderer::geometry_cull
         return true;
     }
 
-    bool begin_cascades(graph::graph_t& g, const render_scene_t& scene, u32_t view_hash, view_t& out)
+    bool begin_cascades(graph::graph_t& g, const render_scene_t& scene, const view_settings_t& set, u32_t view_hash,
+                        view_t& out)
     {
         out = {};
         out.view_hash = view_hash;
@@ -526,11 +528,11 @@ namespace tau::renderer::geometry_cull
         p.slot_count = slots;
         p.batch_capacity = batch_capacity;
         p.cluster_capacity = total;
-        p.forced_lod = settings::get().geometry.forced_lod;
+        p.forced_lod = set.debug.geometry.forced_lod;
         p.max_dispatch = g_max_dispatch;
         p.max_mesh_groups = g_max_mesh_groups;
         p.flags = TAU_CULL_CASCADE;
-        p.lod_texels = settings::get().shadows.lod_error_texels;
+        p.lod_texels = set.graphics.shadows.lod_error_texels;
         out.params[0] = p;
         return true;
     }
@@ -557,7 +559,8 @@ namespace tau::renderer::geometry_cull
         add_dispatch(g, "CascadeCullArgs", v, g_args, 0, 1, -1, 1, cascade);
     }
 
-    bool begin_faces(graph::graph_t& g, const render_scene_t& scene, u32_t view_hash, const faces_t& f, view_t& out)
+    bool begin_faces(graph::graph_t& g, const render_scene_t& scene, const view_settings_t& set, u32_t view_hash,
+                     const faces_t& f, view_t& out)
     {
         out = {};
         out.view_hash = view_hash;
@@ -583,11 +586,11 @@ namespace tau::renderer::geometry_cull
         p.slot_count = f.pair_count;
         p.batch_capacity = batch_capacity;
         p.cluster_capacity = total;
-        p.forced_lod = settings::get().geometry.forced_lod;
+        p.forced_lod = set.debug.geometry.forced_lod;
         p.max_dispatch = g_max_dispatch;
         p.max_mesh_groups = g_max_mesh_groups;
         p.flags = TAU_CULL_LIGHT_FACES;
-        p.lod_texels = settings::get().shadows.lod_error_texels;
+        p.lod_texels = set.graphics.shadows.lod_error_texels;
         p.pairs = f.pairs;
         p.faces = f.faces;
         out.params[0] = p;

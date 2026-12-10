@@ -21,7 +21,8 @@ namespace tau::renderer::light_shadows
 
     // after scene::derive, before scene::build (it writes the light rows' shadow_tile / shadow_fade): the lights
     // around view keep or get tiles, the casters that changed invalidate faces, this frame's faces are picked
-    void update(graph::graph_t& g, render_scene_t& scene, const frame::render_view_t* view, f32 dt);
+    void update(graph::graph_t& g, render_scene_t& scene, const view_settings_t& set, const frame::render_view_t* view,
+                f32 dt);
     // the next update starts the atlas over as at a load: tiles, fades, the round robin (measure::start)
     void restart();
     // before the lighting: this frame's faces into the atlas, their min / max; fills w.local_shadows

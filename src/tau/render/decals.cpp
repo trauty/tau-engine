@@ -185,7 +185,7 @@ namespace tau::renderer::decals
         ZoneScopedN("Decals");
         g_entries.clear();
         g_lights.clear();
-        const bool lights = settings::get().lighting.decal_lights;
+        const bool lights = settings::debug().lighting.decal_lights;
         auto& pool = reg.storage<decal_t>();
         for (auto [e, d] : pool.each())
         {

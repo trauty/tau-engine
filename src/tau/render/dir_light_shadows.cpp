@@ -217,9 +217,9 @@ namespace tau::renderer::dir_light_shadows
         }
 
         gpu::DirLightFitParams fit_params(view_state_t& vs, const render_scene_t& rs, const frame::render_view_t& view,
-                                          u32_t res)
+                                          const shadow_settings_t& s)
         {
-            const shadow_settings_t& s = settings::get().shadows;
+            const u32_t res = s.dir_light_resolution;
             gpu::DirLightFitParams p = {};
             p.inv_view = inverse(view.view);
             // no casters: an empty box around nothing
@@ -285,18 +285,18 @@ namespace tau::renderer::dir_light_shadows
         view_state_t& vs = g_views.get(view.name_hash);
         vs.built = false;
         vs.frame++;
-        const graphics_settings_t& set = settings::get();
-        if (!scene || !scene->dir_light.valid || !scene->dir_light.shadows || !set.lighting.dir_light ||
-            !set.shadows.dir_light_maps || !t.scene_depth.valid())
+        const view_settings_t& set = *t.settings;
+        if (!scene || !scene->dir_light.valid || !scene->dir_light.shadows || !set.debug.lighting.dir_light ||
+            !set.graphics.shadows.dir_light_maps || !t.scene_depth.valid())
         {
             return;
         }
         geometry_cull::view_t cv;
         vs.first_pass = graph::pass_count(g);
-        if (!geometry_cull::begin_cascades(g, *scene, view.name_hash, cv)) { return; }
+        if (!geometry_cull::begin_cascades(g, *scene, set, view.name_hash, cv)) { return; }
 
         // whole min / max tiles per quadrant (settings::sanitize)
-        const u32_t res = set.shadows.dir_light_resolution;
+        const u32_t res = set.graphics.shadows.dir_light_resolution;
         // contents and layout kept across frames: unchanged cascades are not drawn again; transfer for readbacks
         t.dir_light.atlas =
             graph::persistent_image(g, "DirLightCascadeAtlas",
@@ -319,15 +319,15 @@ namespace tau::renderer::dir_light_shadows
         graph::use(g, pass, range, access_e::STORAGE_READ_WRITE);
 
         fit_pass_t fit;
-        fit.params = fit_params(vs, *scene, view, res);
+        fit.params = fit_params(vs, *scene, view, set.graphics.shadows);
         // a cut or a load, or a new buffer or atlas that holds nothing fitted
-        if (!t.history.valid || vs.reset || set.shadows.lod_error_texels != vs.last_lod_texels ||
+        if (!t.history.valid || vs.reset || set.graphics.shadows.lod_error_texels != vs.last_lod_texels ||
             graph::restarted(g, t.dir_light.atlas) || graph::restarted(g, t.dir_light.cascades))
         {
             fit.params.flags |= TAU_DIR_LIGHT_FIT_RESET;
         }
         vs.reset = false;
-        vs.last_lod_texels = set.shadows.lod_error_texels;
+        vs.last_lod_texels = set.graphics.shadows.lod_error_texels;
         fit.range = range;
         fit.cascades = t.dir_light.cascades;
         fit.atlas = t.dir_light.atlas;
@@ -363,7 +363,7 @@ namespace tau::renderer::dir_light_shadows
 
         // PCSS's early-out; the quadrants that kept their casters keep their cells (a new pyramid, or one left out
         // while the cascades rendered, reduces every quadrant)
-        vs.minmax_built = set.shadows.dir_light_filter == dir_light_filter_e::PCSS;
+        vs.minmax_built = set.graphics.shadows.dir_light_filter == dir_light_filter_e::PCSS;
         if (!vs.minmax_built) { vs.minmax_current = false; }
         else
         {
@@ -426,7 +426,7 @@ namespace tau::renderer::dir_light_shadows
         globals.dir_light_cascades = graph::address(g, t.dir_light.cascades);
         globals.dir_light_atlas = graph::sampled_id(g, t.dir_light.atlas);
         globals.dir_light_shadow_res = graph::extent(g, t.dir_light.atlas).width / 2;
-        globals.dir_light_contact_len = settings::get().shadows.contact_length;
+        globals.dir_light_contact_len = t.settings->graphics.shadows.contact_length;
         globals.dir_light_flags |= TAU_DIR_LIGHT_MAPS;
     }
 

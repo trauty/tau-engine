@@ -214,7 +214,7 @@ namespace tau::renderer::gi
         // snapped windows around center; the frame's sets to trace with a new rotation each: cascade 0 every other
         // update (weighted, else all in turn), the others in turn. True: every probe starts over (another spacing or
         // cascade count)
-        bool update_cascades(cascades_t& c, const vec3& center, f32 base_spacing, const gi_settings_t& s,
+        bool update_cascades(cascades_t& c, const vec3& center, f32 base_spacing, const gi_settings_t& s, bool freeze,
                              bool weighted0)
         {
             const u32_t count = s.cascades;
@@ -237,7 +237,7 @@ namespace tau::renderer::gi
 
             c.trace_count = 0;
             c.count = count;
-            if (s.freeze) { return spacing_changed; }
+            if (freeze) { return spacing_changed; }
             const u32_t per = s.cascades_per_frame;
             const bool weighted = weighted0 && count > 1;
             for (u32_t i = 0; i < TAU_GI_CASCADES; i++)
@@ -439,9 +439,8 @@ namespace tau::renderer::gi
             return best;
         }
 
-        light_key_t light_key(const render_scene_t& scene)
+        light_key_t light_key(const render_scene_t& scene, const lighting_debug_t& l)
         {
-            const lighting_settings_t& l = settings::get().lighting;
             light_key_t k;
             k.dir_light = scene.dir_light.valid && l.dir_light;
             if (k.dir_light)
@@ -716,7 +715,7 @@ namespace tau::renderer::gi
         void build_overlay(graph::graph_t& g, const frame::world_targets_t& w, const frame::view_targets_t& t,
                            ecs::registry_t&)
         {
-            const gi_settings_t& s = settings::get().gi;
+            const gi_debug_t& s = t.settings->debug.gi;
             if (!g_frame.valid || !t.final_output.valid() || !t.scene_depth.valid()) { return; }
             overlay_pass_t data = {
                 .view_hash = t.view.name_hash,
@@ -804,8 +803,9 @@ namespace tau::renderer::gi
         g_stats.regions = 0;
         g_stats.volumes = 0;
         g_stats.volume_traced = ~0u;
-        const gi_settings_t& s = settings::get().gi;
-        if (s.level == gi_level_e::OFF)
+        const gi_settings_t& s = w.settings->graphics.gi;
+        const render_debug_t& debug = w.settings->debug;
+        if (!s.enabled)
         {
             // no world data kept
             for (const char* name : {PROBE_STATE_NAME, CACHE_NAME, IRRADIANCE_NAME, VISIBILITY_NAME})
@@ -815,7 +815,7 @@ namespace tau::renderer::gi
             for (u32_t i = 0; i < g_state.volumes.size(); i++) { release_volume(g, i); }
             g_state.volumes.clear();
         }
-        if (!scene || s.level == gi_level_e::OFF || scene::tlas_address(*scene) == 0)
+        if (!scene || !s.enabled || scene::tlas_address(*scene) == 0)
         {
             g_state.active = false;
             return;
@@ -883,7 +883,7 @@ namespace tau::renderer::gi
                 if (!graph::persistent_alive(g, name, i)) { v.clear = v.pending = true; }
             }
         }
-        const u32_t traced_slot = !s.freeze && live > 0 ? next_volume(g_state) : ~0u;
+        const u32_t traced_slot = !debug.gi.freeze && live > 0 ? next_volume(g_state) : ~0u;
         for (u32_t i = 0; i < g_state.volumes.size(); i++)
         {
             volume_slot_t& v = g_state.volumes[i];
@@ -903,10 +903,10 @@ namespace tau::renderer::gi
         const f32 spacing = std::max(scene->environment.probe_spacing * s.spacing_scale, 0.01f);
         // the boost as it was: a cut's schedule starts the frame after it
         const bool weighted0 = !(g_state.boost > 0 && g_state.boost_cut);
-        const bool restarted = update_cascades(c, center, spacing, s, weighted0);
+        const bool restarted = update_cascades(c, center, spacing, s, debug.gi.freeze, weighted0);
 
         // the boost: probes and cache entries follow at once, easing back to their hysteresis
-        const light_key_t key = light_key(*scene);
+        const light_key_t key = light_key(*scene, debug.lighting);
         const bool light_edit = key != g_state.light;
         g_state.light = key;
         if (reset || restarted || light_edit || cut_now)
@@ -1013,8 +1013,8 @@ namespace tau::renderer::gi
             .budget = budget,
             .shadowed_lights = s.cache_shadowed_lights,
             .class_bins = class_bins(),
-            .decal_gi = settings::get().lighting.decal_lights ? 1u : 0u,
-            .bounce = s.cache_bounce,
+            .decal_gi = debug.lighting.decal_lights ? 1u : 0u,
+            .bounce = debug.gi.cache_bounce,
             .hysteresis = hysteresis,
             .blend = blend,
             .volumes = std::move(volumes),
@@ -1197,7 +1197,7 @@ namespace tau::renderer::gi
             d.cache_blend = g_frame.blend;
             // the frame the passes ran in is g_state.frame - 1: its cache frame g_state.frame
             const u32_t now = g_state.frame;
-            const f32 life = static_cast<f32>(std::max(settings::get().gi.boost_frames, 1u));
+            const f32 life = static_cast<f32>(std::max(w.settings->graphics.gi.boost_frames, 1u));
             d.region_count = g_state.region_count;
             for (u32_t i = 0; i < g_state.region_count; i++)
             {

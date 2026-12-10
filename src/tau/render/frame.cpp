@@ -115,15 +115,19 @@ namespace tau::renderer::frame
         };
         std::vector<pending_view_t> submitted_views;
         std::vector<pending_view_t> pending_views;
-        // this frame's views, the main view first, and the output each is drawn into (same index)
+        // this frame's views, the main view first, the output each is drawn into and its settings (same index)
         std::vector<render_view_t> frame_views;
         std::vector<output_target_t> view_outputs;
+        std::vector<view_settings_t> view_settings;
+        // the settings of a frame without views (FULL)
+        view_settings_t g_world_settings;
         std::vector<output_target_t> submitted_outputs;
         std::vector<output_target_t> frame_outputs;
         bool g_unshown_reported = false;
         bool g_output_taken_reported = false;
         bool g_slots_reported = false;
         flat_map_t<debug_view_e> view_debug_views;
+        flat_map_t<view_level_e> view_levels;
         // what a view's last frame left: its globals' camera, whether its SceneColor held the lit image (a debug view
         // draws over it)
         struct prev_view_t
@@ -261,16 +265,24 @@ namespace tau::renderer::frame
             return set ? *set : DEFAULT_DEBUG_VIEW;
         }
 
+        view_level_e view_level(u32_t name_hash)
+        {
+            const view_level_e* set = view_levels.find(name_hash);
+            return set ? *set : view_level_e::FULL;
+        }
+
         // only the main view is anti-aliased; raw and path-traced views show exact pixels
-        aa_mode_e view_aa_mode(u32_t name_hash)
+        aa_mode_e view_aa_mode(u32_t name_hash, const view_settings_t& s)
         {
             if (name_hash != MAIN_VIEW) { return aa_mode_e::OFF; }
             const debug_view_e v = view_debug_view(name_hash);
             if (v == debug_view_e::PATH_TRACED || debug_view_raw(v)) { return aa_mode_e::OFF; }
-            return settings::get().aa.mode;
+            return s.graphics.aa.mode;
         }
 
-        render_view_t build_view(const pending_view_t& p, VkExtent2D extent)
+        const view_settings_t& world_settings() { return view_settings.empty() ? g_world_settings : view_settings[0]; }
+
+        render_view_t build_view(const pending_view_t& p, VkExtent2D extent, const view_settings_t& s)
         {
             render_view_t v;
             v.name_hash = p.name_hash;
@@ -285,7 +297,7 @@ namespace tau::renderer::frame
             v.position = p.desc.position;
             v.z_near = p.desc.z_near;
             v.camera_key = p.camera_key;
-            v.aa_mode = view_aa_mode(p.name_hash);
+            v.aa_mode = view_aa_mode(p.name_hash, s);
             v.jitter = aa::jitter(v.aa_mode, g_noise_frame + noise_offset());
             const bool jittered = v.jitter.x != 0.0f || v.jitter.y != 0.0f;
             if (jittered && v.extent.width && v.extent.height)
@@ -581,25 +593,31 @@ namespace tau::renderer::frame
         void declare_scene(graph::graph_t& g, view_targets_t& v)
         {
             const VkExtent2D extent = v.view.extent;
-            const history::pair_t color = history::persistent_pair(
-                g, v.history, "SceneColor",
-                {.format = VK_FORMAT_R16G16B16A16_SFLOAT,
-                 .width = extent.width,
-                 .height = extent.height,
-                 .clear = {.color = {{0.18f, 0.18f, 0.18f, 1.0f}}},
-                 .usage = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT |
-                          VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT});
+            const graph::image_desc_t color_desc = {.format = VK_FORMAT_R16G16B16A16_SFLOAT,
+                                                    .width = extent.width,
+                                                    .height = extent.height,
+                                                    .clear = {.color = {{0.18f, 0.18f, 0.18f, 1.0f}}},
+                                                    .usage = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT |
+                                                             VK_IMAGE_USAGE_TRANSFER_SRC_BIT |
+                                                             VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT};
+            // reverse depth: far is 0; transfer both ways for G-buffer dumps and loads
+            const graph::image_desc_t depth_desc = {
+                .format = ctx.depth_format,
+                .width = extent.width,
+                .height = extent.height,
+                .usage = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT |
+                         VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT};
+            if (v.settings->level != view_level_e::FULL)
+            {
+                v.scene_color = graph::create_image(g, "SceneColor", color_desc);
+                v.scene_depth = graph::create_image(g, "SceneDepth", depth_desc);
+                return;
+            }
+            const history::pair_t color = history::persistent_pair(g, v.history, "SceneColor", color_desc);
             v.scene_color = color.current;
             const prev_view_t* prev = g_prev_views.find(v.view.name_hash);
             v.prev.color = color.valid && prev && prev->scene_lit ? color.previous : graph::image_h{};
-            // reverse depth: far is 0; transfer both ways for G-buffer dumps and loads
-            const history::pair_t depth = history::persistent_pair(
-                g, v.history, "SceneDepth",
-                {.format = ctx.depth_format,
-                 .width = extent.width,
-                 .height = extent.height,
-                 .usage = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT |
-                          VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT});
+            const history::pair_t depth = history::persistent_pair(g, v.history, "SceneDepth", depth_desc);
             v.scene_depth = depth.current;
             v.prev.depth = depth.previous;
         }
@@ -626,19 +644,20 @@ namespace tau::renderer::frame
         }
 
         // exposure, sky and directional light; zero without a scene
-        void fill_view_lighting(gpu::GlobalData& globals, const render_scene_t* rs, const exposure::values_t& ex)
+        void fill_view_lighting(gpu::GlobalData& globals, const render_scene_t* rs, const exposure::values_t& ex,
+                                const view_settings_t& s)
         {
             globals.exposure = ex.exposure;
             globals.prev_exposure = ex.prev_exposure;
-            globals.ambient_scale = settings::get().lighting.ambient_scale;
-            globals.flags = settings::get().gi.surface ? 0u : TAU_GLOBAL_NO_SURFACE_GI;
+            globals.ambient_scale = s.graphics.lighting.ambient_scale;
+            globals.flags = s.debug.gi.surface ? 0u : TAU_GLOBAL_NO_SURFACE_GI;
             globals.ltc_lut = lighting::ltc_lut();
             globals.noise_frame = g_noise_frame;
             globals.noise_offset = noise_offset();
             globals.blue_noise = noise::blue_noise();
             if (!rs) { return; }
             globals.sky_radiance = vec4(rs->environment.sky_radiance, 0.0f);
-            if (!rs->dir_light.valid || !settings::get().lighting.dir_light) { return; }
+            if (!rs->dir_light.valid || !s.debug.lighting.dir_light) { return; }
             globals.dir_light_flags = TAU_DIR_LIGHT_VALID | (rs->dir_light.shadows ? TAU_DIR_LIGHT_SHADOWS : 0u);
             globals.dir_light_direction = vec4(rs->dir_light.direction, 0.0f);
             globals.dir_light_illuminance = vec4(rs->dir_light.color, 0.0f);
@@ -727,9 +746,9 @@ namespace tau::renderer::frame
             render_scene_t* rs = world.render_scene;
             if (rs)
             {
-                scene::derive(*rs);
+                scene::derive(*rs, world_settings());
                 // publishes its lights' tiles into their rows
-                light_shadows::update(w, *rs, main, frame_dt());
+                light_shadows::update(w, *rs, world_settings(), main, frame_dt());
                 scene::build(*rs, w);
             }
 
@@ -888,6 +907,7 @@ namespace tau::renderer::frame
             if (rs) { scene::import(*world.render_scene, g); }
             world_targets_t w;
             w.main_view = main ? main->name_hash : MAIN_VIEW;
+            w.settings = &world_settings();
             w.tables = {rs ? scene::instances(*rs) : graph::buffer_h{}, geometry::parts(g), materials::rows(g)};
 
             // each view's history, post profile and exposure, before any pass reads them
@@ -899,6 +919,7 @@ namespace tau::renderer::frame
                 view_frame_t& f = g_view_frames[i];
                 f = {};
                 f.t.view = view;
+                f.t.settings = &view_settings[i];
                 f.t.debug_view = view_debug_view(view.name_hash);
                 f.t.main = i == 0;
                 f.t.history = history::begin({.view_hash = view.name_hash,
@@ -930,7 +951,8 @@ namespace tau::renderer::frame
                 globals->mesh_parts = geometry::parts_address();
                 globals->material_rows = materials::rows_address();
                 globals->material_heap = material_heap::address();
-                fill_view_lighting(*globals, rs, i < view_count ? g_view_frames[i].exposure : exposure::values_t{});
+                fill_view_lighting(*globals, rs, i < view_count ? g_view_frames[i].exposure : exposure::values_t{},
+                                   i < view_count ? view_settings[i] : world_settings());
             }
 
             for (view_frame_t& f : g_view_frames) { declare_scene(g, f.t); }
@@ -1020,9 +1042,10 @@ namespace tau::renderer::frame
                 dir_light_shadows::fill_globals(g, f.t, globals);
                 light_shadows::fill_globals(g, w, globals);
                 sky::fill_globals(g, w, globals);
-                gi::fill_globals(g, w, g_view_frames[0].t, globals);
+                const graphics_settings_t& set = f.t.settings->graphics;
+                if (set.gi.enabled) { gi::fill_globals(g, w, g_view_frames[0].t, globals); }
                 reflections::fill_globals(f.t, globals);
-                reflection_probes::fill_globals(g, w, globals);
+                if (set.probes.enabled) { reflection_probes::fill_globals(g, w, globals); }
                 volumetrics::fill_globals(g, f.t, globals);
                 // the overlays' copy of a jittered view, once it is complete
                 const u32_t* overlay = g_overlay_offsets[ctx.cur_frame].find(f.t.view.name_hash);
@@ -1086,6 +1109,8 @@ namespace tau::renderer::frame
         {
             frame_views.clear();
             view_outputs.clear();
+            view_settings.clear();
+            g_world_settings = settings::for_view(view_level_e::FULL);
             for (const pending_view_t& p : pending_views)
             {
                 const auto out = std::ranges::find(frame_outputs, p.name_hash, &output_target_t::view_hash);
@@ -1103,8 +1128,10 @@ namespace tau::renderer::frame
                     continue;
                 }
                 const bool main = p.name_hash == MAIN_VIEW;
-                frame_views.insert(main ? frame_views.begin() : frame_views.end(), build_view(p, out->extent));
+                const view_settings_t s = settings::for_view(view_level(p.name_hash));
+                frame_views.insert(main ? frame_views.begin() : frame_views.end(), build_view(p, out->extent, s));
                 view_outputs.insert(main ? view_outputs.begin() : view_outputs.end(), *out);
+                view_settings.insert(main ? view_settings.begin() : view_settings.end(), s);
             }
 
             // a jittered view takes a second slot (its overlays' unjittered globals)
@@ -1125,6 +1152,7 @@ namespace tau::renderer::frame
             }
             frame_views.resize(kept);
             view_outputs.resize(kept);
+            view_settings.resize(kept);
         }
     } // namespace
 
@@ -1284,6 +1312,8 @@ namespace tau::renderer::frame
 
     void set_view_debug_view(u32_t view_name_hash, debug_view_e debug_view)
     { view_debug_views[view_name_hash] = debug_view; }
+
+    void set_view_level(u32_t view_name_hash, view_level_e level) { view_levels[view_name_hash] = level; }
 
     void cut_view(u32_t view_name_hash) { history::cut(view_name_hash); }
 

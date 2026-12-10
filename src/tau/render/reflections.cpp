@@ -175,7 +175,8 @@ namespace tau::renderer::reflections
         using graph::access_e;
         t.reflections = {};
         g_last = {};
-        const reflection_settings_t& s = settings::get().reflections;
+        const reflection_settings_t& s = t.settings->graphics.reflections;
+        const reflection_debug_t& debug = t.settings->debug.reflections;
         // off: the pair goes with this frame (history::end_frame)
         if (!(s.rough_max > 0.0f)) { return; }
         if (!t.gbuffer.normal.valid() || !t.vis.valid()) { return; }
@@ -224,14 +225,14 @@ namespace tau::renderer::reflections
             .hist_out = hist.current,
             .scale = scale,
             .flags = (s.resolve ? TAU_REFL_RESOLVE : 0u) | (temporal ? TAU_REFL_TEMPORAL : 0u) |
-                     (s.cache ? 0u : TAU_REFL_NO_CACHE) | (s.screen ? 0u : TAU_REFL_NO_SCREEN),
+                     (debug.cache ? 0u : TAU_REFL_NO_CACHE) | (debug.screen ? 0u : TAU_REFL_NO_SCREEN),
             .mode = mode,
             .ssr_thickness = s.ssr_thickness,
             .rough_max = s.rough_max,
             // the history's seconds as frames at this frame rate
             .n_max = std::clamp(s.history / frame::history_dt(), 1.0f, TAU_REFL_HISTORY_MAX),
             .pixel_spread = 2.0f / (std::fabs(view.projection[1][1]) * static_cast<f32>(extent.height)),
-            .shadowed_lights = settings::get().gi.cache_shadowed_lights,
+            .shadowed_lights = t.settings->graphics.gi.cache_shadowed_lights,
             .view_hash = view.name_hash,
         };
 

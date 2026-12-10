@@ -69,17 +69,15 @@ namespace tau::editor::panels
             commands::menu_item(ctx, command_e::CAPTURE_GPU_FRAME,
                                 renderer::renderdoc::active() ? nullptr : "Capture GPU Frame (needs RenderDoc)");
             ImGui::Separator();
-            renderer::graphics_settings_t settings = renderer::settings::get();
-            if (ImGui::MenuItem("Freeze Culling", nullptr, &settings.geometry.freeze))
-            {
-                renderer::settings::set(settings);
-            }
+            renderer::render_debug_t debug = renderer::settings::debug();
+            if (ImGui::MenuItem("Freeze Culling", nullptr, &debug.geometry.freeze)) { renderer::settings::set(debug); }
             if (ImGui::IsItemHovered())
             {
                 ImGui::SetTooltip(
                     "Keep the culling camera, its Hi-Z and the LOD levels; fly around to see what it drew.");
             }
             ImGui::MenuItem("Culling Stats", nullptr, &ctx.show_cull_stats);
+            ImGui::MenuItem("Render Debug...", nullptr, &ctx.show_render_debug);
             ImGui::EndMenu();
         }
 

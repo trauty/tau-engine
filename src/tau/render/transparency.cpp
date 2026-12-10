@@ -278,7 +278,7 @@ namespace tau::renderer::transparency
         g_runs.clear();
         if (!scene || scene->transparent.empty() || !t.scene_color.valid() || !t.scene_depth.valid()) { return; }
         view_stats.listed = static_cast<u32_t>(scene->transparent.size());
-        if (!settings::get().lighting.transparency) { return; }
+        if (!t.settings->debug.lighting.transparency) { return; }
         ZoneScoped;
         const bool full = (w.lights.count > 0 && volumetrics::lights_in_medium()) || volumetrics::dense_media() ||
                           t.fog.lights.valid();

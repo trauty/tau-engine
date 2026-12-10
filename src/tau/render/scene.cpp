@@ -1193,7 +1193,7 @@ namespace tau::renderer::scene
         // re-derives the TLAS rows of the slots written this frame and of the instances whose BLAS or material row
         // changed; every row only when a change log no longer reaches back
         // anything but a transform change needs a rebuild, a transform change alone a refit
-        void derive_tlas_rows(render_scene_t& s)
+        void derive_tlas_rows(render_scene_t& s, u32_t boost_frames)
         {
             ZoneScoped;
             bool any_cull = false;
@@ -1212,7 +1212,7 @@ namespace tau::renderer::scene
             if (s.gi_keys.size() < t.slots) { s.gi_keys.resize(t.slots, 0); }
             if (s.gi_reloaded.size() < t.slots) { s.gi_reloaded.resize(t.slots, 0); }
             if (s.move_anchors.size() < t.slots) { s.move_anchors.resize(t.slots); }
-            const u64_t window = std::max(settings::get().gi.boost_frames, 1u);
+            const u64_t window = std::max(boost_frames, 1u);
             // edited: its material row changed in place
             auto derive = [&](u32_t slot, bool edited)
             {
@@ -1434,9 +1434,9 @@ namespace tau::renderer::scene
         if (world.render_scene) { world.render_scene->teleported.push_back(entity); }
     }
 
-    void derive(render_scene_t& s)
+    void derive(render_scene_t& s, const view_settings_t& set)
     {
-        derive_tlas_rows(s);
+        derive_tlas_rows(s, set.graphics.gi.boost_frames);
         // a refit BLAS keeps its address: the rows stay, the TLAS still updates
         if (geometry::refits_this_frame() > 0)
         {

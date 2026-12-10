@@ -189,9 +189,9 @@ namespace tau::renderer::reflection_probes
         { return graph::persistent_buffer(g, SH_NAME, {SH_BYTES}, slot); }
 
         // what the captures' hits see of the lighting and the classes: a change recaptures every probe
-        u64_t light_key(const render_scene_t& scene)
+        u64_t light_key(const render_scene_t& scene, const view_settings_t& set)
         {
-            const lighting_settings_t& l = settings::get().lighting;
+            const lighting_debug_t& l = set.debug.lighting;
             u64_t h = 0xcbf29ce484222325ull;
             const auto mix = [&h](const void* data, size_t size)
             {
@@ -214,7 +214,7 @@ namespace tau::renderer::reflection_probes
             mix(&derives, sizeof(derives));
             mix(&l.local_lights, sizeof(l.local_lights));
             mix(&l.decal_lights, sizeof(l.decal_lights));
-            mix(&l.ambient_scale, sizeof(l.ambient_scale));
+            mix(&set.graphics.lighting.ambient_scale, sizeof(set.graphics.lighting.ambient_scale));
             // the hits' ambient: the GI's probes or the sky
             const bool gi = gi::world_exposure() > 0.0f;
             mix(&gi, sizeof(gi));
@@ -473,7 +473,8 @@ namespace tau::renderer::reflection_probes
         g_stats.faces = 0;
         g_stats.finished = 0;
         world_grid::skip_stats(world_grid::grid_e::REFL_PROBES);
-        const reflection_probe_settings_t& s = settings::get().probes;
+        const reflection_probe_settings_t& s = w.settings->graphics.probes;
+        const reflection_probe_debug_t& debug = w.settings->debug.probes;
         if (!s.enabled || !scene)
         {
             // nothing kept
@@ -491,8 +492,8 @@ namespace tau::renderer::reflection_probes
             release_all(g);
             g_state.active = true;
             g_state.generation = scene->generation;
-            g_state.light_key = light_key(*scene);
-            g_state.fade_len = g_state.fade_in = settings::get().gi.boost_frames;
+            g_state.light_key = light_key(*scene, *w.settings);
+            g_state.fade_len = g_state.fade_in = w.settings->graphics.gi.boost_frames;
             g_state.frame = 0;
             g_state.all_ready = ~0u;
             g_stats.starts++;
@@ -516,7 +517,7 @@ namespace tau::renderer::reflection_probes
 
         // changes: a light, directional light, sky or ambient edit everywhere, the scene's boxes locally (a capture
         // under way is already current: it captures again after)
-        const u64_t key = light_key(*scene);
+        const u64_t key = light_key(*scene, *w.settings);
         const bool light_edit = key != g_state.light_key;
         g_state.light_key = key;
         for (slot_t& sl : slots)
@@ -647,7 +648,7 @@ namespace tau::renderer::reflection_probes
                 .rescale = step.rescale,
                 .first_face = step.first_face,
                 .faces = step.faces,
-                .shadowed_lights = settings::get().gi.cache_shadowed_lights,
+                .shadowed_lights = w.settings->graphics.gi.cache_shadowed_lights,
                 .view_hash = view_hash,
             };
             // nothing may read them this frame: never culled
@@ -688,8 +689,8 @@ namespace tau::renderer::reflection_probes
         g_frame = {
             .valid = true,
             .center = center,
-            .flags = TAU_REFL_PROBE_ON | (s.refit ? TAU_REFL_PROBE_REFIT : 0u) | (s.box ? TAU_REFL_PROBE_BOX : 0u) |
-                     (s.specular_occlusion ? 0u : TAU_REFL_PROBE_NO_SO),
+            .flags = TAU_REFL_PROBE_ON | (debug.refit ? TAU_REFL_PROBE_REFIT : 0u) |
+                     (debug.box ? TAU_REFL_PROBE_BOX : 0u) | (debug.specular_occlusion ? 0u : TAU_REFL_PROBE_NO_SO),
             .refit_max = s.refit_max,
             .rough_max = s.rough_max,
             .ready = std::move(ready),

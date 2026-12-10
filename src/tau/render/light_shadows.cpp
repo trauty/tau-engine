@@ -551,13 +551,12 @@ namespace tau::renderer::light_shadows
         // this frame's faces: first the ones never rendered since their light got its tiles, best lights first; then
         // stale ones round-robin from where the last frame stopped, so with every light moving each is refreshed in
         // turn
-        void schedule(render_scene_t& s, f32 dt)
+        void schedule(render_scene_t& s, u32_t budget, f32 dt)
         {
             state_t& st = g_state;
             const table::table_t& lights = s.lights;
             const auto light = [&](u32_t slot) -> const gpu::Light&
             { return *static_cast<const gpu::Light*>(table::row(const_cast<table::table_t&>(lights), 0, slot)); };
-            const u32_t budget = settings::get().shadows.local_face_budget;
             const u32_t n = static_cast<u32_t>(st.selected.size());
             const bool movers = !st.moving.empty();
             st.work.clear();
@@ -867,8 +866,8 @@ namespace tau::renderer::light_shadows
         }
 
         // one layer's cull and draw into target; clear: the static layer clears its faces first
-        void draw_layer(graph::graph_t& g, const render_scene_t& s, const layer_t& layer, graph::image_h target,
-                        const char* name, u32_t view_hash, VkDeviceAddress faces, bool clear)
+        void draw_layer(graph::graph_t& g, const render_scene_t& s, const view_settings_t& set, const layer_t& layer,
+                        graph::image_h target, const char* name, u32_t view_hash, VkDeviceAddress faces, bool clear)
         {
             using graph::access_e;
             geometry_cull::faces_t f;
@@ -879,7 +878,7 @@ namespace tau::renderer::light_shadows
             std::copy(std::begin(layer.meshlets), std::end(layer.meshlets), f.meshlets);
             f.batches = layer.batches;
             geometry_cull::view_t cv;
-            const bool any = geometry_cull::begin_faces(g, s, view_hash, f, cv);
+            const bool any = geometry_cull::begin_faces(g, s, set, view_hash, f, cv);
             if (!any && !clear) { return; }
             if (any) { geometry_cull::cull_faces(g, cv); }
 
@@ -960,7 +959,8 @@ namespace tau::renderer::light_shadows
 
     void restart() { g_restart = true; }
 
-    void update(graph::graph_t& g, render_scene_t& s, const frame::render_view_t* view, f32 dt)
+    void update(graph::graph_t& g, render_scene_t& s, const view_settings_t& set, const frame::render_view_t* view,
+                f32 dt)
     {
         ZoneScopedN("Light shadows");
         state_t& st = g_state;
@@ -968,8 +968,7 @@ namespace tau::renderer::light_shadows
         st.faces.clear();
         st.undo.clear();
         st.built = false;
-        const graphics_settings_t& set = settings::get();
-        bool active = set.shadows.local_maps && set.lighting.local_lights && view != nullptr;
+        bool active = set.graphics.shadows.local_maps && set.debug.lighting.local_lights && view != nullptr;
         if (active)
         {
             // any light that may cast
@@ -991,8 +990,8 @@ namespace tau::renderer::light_shadows
         }
 
         // a face of 256, 128 or 64 texels, the atlas a multiple of it (settings::sanitize)
-        const u32_t tile = set.shadows.local_tile;
-        const u32_t res = set.shadows.local_resolution;
+        const u32_t tile = set.graphics.shadows.local_tile;
+        const u32_t res = set.graphics.shadows.local_resolution;
         const bool rescan = g_restart || !st.active || st.generation != s.generation || st.res != res ||
                             st.tile != tile || !graph::persistent_alive(g, ATLAS_NAME) ||
                             !graph::persistent_alive(g, MINMAX_NAME) ||
@@ -1012,7 +1011,7 @@ namespace tau::renderer::light_shadows
         }
         {
             auto lock = table::lock(s.lights);
-            schedule(s, dt);
+            schedule(s, set.graphics.shadows.local_face_budget, dt);
         }
         publish(s, true);
         build_pairs(s);
@@ -1116,7 +1115,7 @@ namespace tau::renderer::light_shadows
             }
             if (!direct && !st.clears.empty())
             {
-                draw_layer(g, *scene, st.statics, statics, "LocalShadowStatic", view_hash, faces, true);
+                draw_layer(g, *scene, *w.settings, st.statics, statics, "LocalShadowStatic", view_hash, faces, true);
             }
             const u32_t copies = static_cast<u32_t>(st.copies.size()) - promotes;
             if (copies > 0)
@@ -1128,12 +1127,13 @@ namespace tau::renderer::light_shadows
             }
             if (direct)
             {
-                draw_layer(g, *scene, st.statics, w.local_shadows.atlas, "LocalShadowStatic", view_hash, faces, true);
+                draw_layer(g, *scene, *w.settings, st.statics, w.local_shadows.atlas, "LocalShadowStatic", view_hash,
+                           faces, true);
             }
             if (!st.dynamics.pairs.empty())
             {
-                draw_layer(g, *scene, st.dynamics, w.local_shadows.atlas, "LocalShadowDynamic", view_hash, faces,
-                           false);
+                draw_layer(g, *scene, *w.settings, st.dynamics, w.local_shadows.atlas, "LocalShadowDynamic", view_hash,
+                           faces, false);
             }
 
             minmax_pass_t m;

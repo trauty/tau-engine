@@ -114,7 +114,7 @@ namespace tau::renderer::gi_occlusion
     {
         const frame::render_view_t& view = t.view;
         using graph::access_e;
-        const gi_occlusion_e quality = settings::get().gi.occlusion;
+        const gi_occlusion_e quality = t.settings->graphics.gi.occlusion;
         if (quality == gi_occlusion_e::OFF) { return; }
         ZoneScoped;
 

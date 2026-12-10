@@ -330,13 +330,13 @@ namespace tau::renderer::gi_screen
         const frame::debug_view_e debug_view = t.debug_view;
         using graph::access_e;
         t.gi_screen = {};
-        if (!world.gi.cache.valid() || !t.gbuffer.normal.valid() || !t.vis.valid()) { return; }
+        const gi_settings_t& s = t.settings->graphics.gi;
+        if (!s.enabled || !world.gi.cache.valid() || !t.gbuffer.normal.valid() || !t.vis.valid()) { return; }
         ZoneScoped;
 
-        const gi_settings_t& s = settings::get().gi;
         view_state_t& vs = g_views.get(view.name_hash);
         vs.view_hash = view.name_hash;
-        const u32_t scale = s.level == gi_level_e::REDUCED ? 4u : s.gather_scale;
+        const u32_t scale = s.gather_scale;
         const VkExtent2D extent = graph::extent(g, t.scene_depth);
         const u32_t w = (extent.width + scale - 1) / scale;
         const u32_t h = (extent.height + scale - 1) / scale;

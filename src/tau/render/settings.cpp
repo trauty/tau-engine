@@ -40,6 +40,7 @@ namespace tau::renderer::settings
 
         std::vector<std::string> g_names;
         graphics_settings_t g_settings;
+        render_debug_t g_debug;
         std::string g_preset;
         std::vector<std::string> g_overrides;
         bool g_clean = true;
@@ -175,7 +176,6 @@ namespace tau::renderer::settings
                 "shadows.local_face_budget");
 
             fix(s.geometry.lod_error_px, clamped(s.geometry.lod_error_px, 0.0f), "geometry.lod_error_px");
-            fix(s.geometry.forced_lod, clamped(s.geometry.forced_lod, -1), "geometry.forced_lod");
             fix(s.lighting.ambient_scale, clamped(s.lighting.ambient_scale, 0.0f), "lighting.ambient_scale");
 
             gi_settings_t& gi = s.gi;
@@ -188,8 +188,6 @@ namespace tau::renderer::settings
             // the gather's pick cycles through 2x2 and 4x4 blocks only
             fix(gi.gather_scale, std::bit_ceil(clamped(gi.gather_scale, 1u, 4u)), "gi.gather_scale");
             fix(gi.denoise_radius, clamped(gi.denoise_radius, 1u, TAU_GI_DENOISE_MAX_RADIUS), "gi.denoise_radius");
-            fix(gi.overlay_cascade, clamped(gi.overlay_cascade, -1, static_cast<i32>(TAU_GI_CASCADES) - 1),
-                "gi.overlay_cascade");
 
             reflection_settings_t& r = s.reflections;
             fix(r.rough_max, clamped(r.rough_max, 0.0f), "reflections.rough_max");
@@ -217,20 +215,29 @@ namespace tau::renderer::settings
             fix(v.dense_steps, clamped(v.dense_steps, 4u, 512u), "volumetrics.dense_steps");
             fix(v.dense_light_grids, clamped(v.dense_light_grids, 0u, TAU_FOG_DENSE_LIGHT_GRIDS),
                 "volumetrics.dense_light_grids");
-
-            fix(s.pt.max_samples, clamped(s.pt.max_samples, 1u), "pt.max_samples");
         }
 
-        bool resolve()
+        void sanitize(render_debug_t& d)
         {
-            graphics_settings_t resolved;
-            bool ok = apply_preset(resolved);
+            fix(d.geometry.forced_lod, clamped(d.geometry.forced_lod, -1), "debug.geometry.forced_lod");
+            fix(d.gi.overlay_cascade, clamped(d.gi.overlay_cascade, -1, static_cast<i32>(TAU_GI_CASCADES) - 1),
+                "debug.gi.overlay_cascade");
+            fix(d.pt.max_samples, clamped(d.pt.max_samples, 1u), "debug.pt.max_samples");
+        }
 
-            reflection::any_t value{std::in_place_type<graphics_settings_t>, resolved};
+        constexpr std::string_view DEBUG_PREFIX = "debug.";
+
+        // the command line's overrides of one layer (debug: those under debug., the prefix dropped)
+        template <typename T>
+        bool apply_overrides(T& out, bool debug)
+        {
+            bool ok = true;
+            reflection::any_t value{std::in_place_type<T>, out};
             for (const std::string& text : g_overrides)
             {
+                if (std::string_view(text).starts_with(DEBUG_PREFIX) != debug) { continue; }
                 nlohmann::json layer;
-                if (!override_layer(text, layer))
+                if (!override_layer(std::string_view(text).substr(debug ? DEBUG_PREFIX.size() : 0), layer))
                 {
                     TAU_LOG_ERROR("SETTINGS", "--set {}: expected struct.field=value", text);
                     ok = false;
@@ -238,8 +245,16 @@ namespace tau::renderer::settings
                 }
                 ok &= apply_layer(value, layer, "--set " + text);
             }
+            out = value.cast<T>();
+            return ok;
+        }
 
-            g_settings = value.cast<graphics_settings_t>();
+        bool resolve()
+        {
+            graphics_settings_t resolved;
+            bool ok = apply_preset(resolved);
+            ok &= apply_overrides(resolved, false);
+            g_settings = resolved;
             sanitize(g_settings);
             g_clean = g_clean && ok;
             return ok;
@@ -272,8 +287,11 @@ namespace tau::renderer::settings
         g_table = assets::pin(assets::load<data_asset_t>(PRESETS_PATH));
         g_preset = args.preset;
         g_overrides = args.overrides;
-        g_clean = true;
-        const bool ok = resolve();
+        g_debug = {};
+        const bool debug_ok = apply_overrides(g_debug, true);
+        sanitize(g_debug);
+        g_clean = debug_ok;
+        const bool ok = resolve() && debug_ok;
         TAU_LOG_INFO("SETTINGS", "Preset '{}', {} override(s)", g_preset, g_overrides.size());
         return ok;
     }
@@ -284,6 +302,29 @@ namespace tau::renderer::settings
     {
         g_settings = value;
         sanitize(g_settings);
+    }
+
+    const render_debug_t& debug() { return g_debug; }
+
+    void set(const render_debug_t& value)
+    {
+        g_debug = value;
+        sanitize(g_debug);
+    }
+
+    view_settings_t for_view(view_level_e level)
+    {
+        view_settings_t v = {.level = level, .graphics = g_settings, .debug = g_debug};
+        if (level == view_level_e::FULL) { return v; }
+        graphics_settings_t& s = v.graphics;
+        s.aa.mode = aa_mode_e::OFF;
+        s.shadows.dir_light_maps = false;
+        s.shadows.contact_length = 0.0f;
+        s.gi.enabled = false;
+        s.reflections.rough_max = 0.0f;
+        s.probes.enabled = false;
+        s.volumetrics.enabled = false;
+        return v;
     }
 
     void refresh()
@@ -339,44 +380,25 @@ namespace tau::reflection
             .field<&shadows_t::local_face_budget>("Local Face Budget");
 
         using geometry_t = renderer::geometry_settings_t;
-        structure<geometry_t>(ctx, "Geometry")
-            .field<&geometry_t::lod_error_px>("LOD Error (px)")
-            .field<&geometry_t::forced_lod>("Forced LOD")
-            .field<&geometry_t::occlusion>("Occlusion")
-            .field<&geometry_t::cone_culling>("Cone Culling")
-            .field<&geometry_t::freeze>("Freeze Culling");
+        structure<geometry_t>(ctx, "Geometry").field<&geometry_t::lod_error_px>("LOD Error (px)");
 
         using lighting_t = renderer::lighting_settings_t;
-        structure<lighting_t>(ctx, "Lighting")
-            .field<&lighting_t::ambient_scale>("Ambient Scale")
-            .field<&lighting_t::dir_light>("Directional Light")
-            .field<&lighting_t::local_lights>("Local Lights")
-            .field<&lighting_t::brute_force_lights>("Brute Force Lights")
-            .field<&lighting_t::decal_lights>("Decal Lights")
-            .field<&lighting_t::transparency>("Transparency");
+        structure<lighting_t>(ctx, "Lighting").field<&lighting_t::ambient_scale>("Ambient Scale");
 
         using gi_t = renderer::gi_settings_t;
-        enumeration<renderer::gi_level_e>(ctx, "GI Level");
         enumeration<renderer::gi_occlusion_e>(ctx, "GI Occlusion");
         structure<gi_t>(ctx, "GI")
-            .field<&gi_t::level>("Level")
+            .field<&gi_t::enabled>("Enabled")
             .field<&gi_t::spacing_scale>("Probe Spacing Scale")
             .field<&gi_t::probe_rays>("Probe Rays")
             .field<&gi_t::cascades>("Cascades")
             .field<&gi_t::cascades_per_frame>("Cascades per Frame")
             .field<&gi_t::cache_budget>("Cache Budget")
             .field<&gi_t::cache_shadowed_lights>("Cache Shadowed Lights")
-            .field<&gi_t::cache_bounce>("Cache Bounce")
             .field<&gi_t::gather_scale>("Gather Scale")
             .field<&gi_t::denoise_radius>("Denoise Radius")
             .field<&gi_t::occlusion>("Occlusion")
-            .field<&gi_t::boost_frames>("Boost Frames")
-            .field<&gi_t::freeze>("Freeze")
-            .field<&gi_t::surface>("Surface GI")
-            .field<&gi_t::overlay_probes>("Overlay Probes")
-            .field<&gi_t::overlay_hits>("Overlay Hits")
-            .field<&gi_t::overlay_misses>("Overlay Misses")
-            .field<&gi_t::overlay_cascade>("Overlay Cascade");
+            .field<&gi_t::boost_frames>("Boost Frames");
 
         using reflections_t = renderer::reflection_settings_t;
         enumeration<renderer::reflection_trace_e>(ctx, "Reflection Trace");
@@ -387,16 +409,11 @@ namespace tau::reflection
             .field<&reflections_t::scale>("Scale")
             .field<&reflections_t::ssr_thickness>("SSR Thickness")
             .field<&reflections_t::resolve>("Resolve")
-            .field<&reflections_t::history>("History (s)")
-            .field<&reflections_t::cache>("Read Cache")
-            .field<&reflections_t::screen>("Read Screen");
+            .field<&reflections_t::history>("History (s)");
 
         using probes_t = renderer::reflection_probe_settings_t;
         structure<probes_t>(ctx, "Reflection Probes")
             .field<&probes_t::enabled>("Enabled")
-            .field<&probes_t::refit>("Refit")
-            .field<&probes_t::box>("Box Projection")
-            .field<&probes_t::specular_occlusion>("Specular Occlusion")
             .field<&probes_t::faces_per_frame>("Faces Per Frame")
             .field<&probes_t::refresh_blend>("Refresh Blend")
             .field<&probes_t::rough_max>("Max Roughness")
@@ -410,10 +427,6 @@ namespace tau::reflection
             .field<&volumetrics_t::slices>("Slices")
             .field<&volumetrics_t::distance_scale>("Distance Scale")
             .field<&volumetrics_t::history>("History (s)")
-            .field<&volumetrics_t::dir_light>("Directional Light Scatter")
-            .field<&volumetrics_t::local_lights>("Local Light Scatter")
-            .field<&volumetrics_t::gi>("GI Scatter")
-            .field<&volumetrics_t::gi_rays>("Fog on GI Rays")
             .field<&volumetrics_t::beyond>("Height Fog Beyond")
             .field<&volumetrics_t::light_transmittance>("Local Light Transmittance")
             .field<&volumetrics_t::smooth>("Smooth Lookup")
@@ -424,17 +437,7 @@ namespace tau::reflection
             .field<&volumetrics_t::dense_per_pixel>("Dense Per Pixel")
             .field<&volumetrics_t::dense_scale>("Dense Scale")
             .field<&volumetrics_t::dense_steps>("Dense Steps")
-            .field<&volumetrics_t::dense_light_grids>("Dense Light Grids")
-            .field<&volumetrics_t::dense_animate>("Dense Animate");
-
-        using path_trace_t = renderer::path_trace_settings_t;
-        enumeration<renderer::path_trace_mode_e>(ctx, "Path Trace Mode");
-        structure<path_trace_t>(ctx, "Path Tracer")
-            .field<&path_trace_t::bounces>("Bounces")
-            .field<&path_trace_t::max_samples>("Max Samples")
-            .field<&path_trace_t::seed>("Seed")
-            .field<&path_trace_t::mode>("Mode")
-            .field<&path_trace_t::glass_shadows>("Glass Shadows");
+            .field<&volumetrics_t::dense_light_grids>("Dense Light Grids");
 
         data_type<renderer::graphics_settings_t>(ctx, "Graphics Settings")
             .partial()
@@ -446,8 +449,70 @@ namespace tau::reflection
             .field<&renderer::graphics_settings_t::gi>("GI")
             .field<&renderer::graphics_settings_t::reflections>("Reflections")
             .field<&renderer::graphics_settings_t::probes>("Reflection Probes")
-            .field<&renderer::graphics_settings_t::volumetrics>("Volumetrics")
-            .field<&renderer::graphics_settings_t::pt>("Path Tracer");
+            .field<&renderer::graphics_settings_t::volumetrics>("Volumetrics");
+
+        using lighting_debug_t = renderer::lighting_debug_t;
+        structure<lighting_debug_t>(ctx, "Lighting Debug")
+            .field<&lighting_debug_t::dir_light>("Directional Light")
+            .field<&lighting_debug_t::local_lights>("Local Lights")
+            .field<&lighting_debug_t::brute_force_lights>("Brute Force Lights")
+            .field<&lighting_debug_t::decal_lights>("Decal Lights")
+            .field<&lighting_debug_t::transparency>("Transparency");
+
+        using gi_debug_t = renderer::gi_debug_t;
+        structure<gi_debug_t>(ctx, "GI Debug")
+            .field<&gi_debug_t::cache_bounce>("Cache Bounce")
+            .field<&gi_debug_t::freeze>("Freeze")
+            .field<&gi_debug_t::surface>("Surface GI")
+            .field<&gi_debug_t::overlay_probes>("Overlay Probes")
+            .field<&gi_debug_t::overlay_hits>("Overlay Hits")
+            .field<&gi_debug_t::overlay_misses>("Overlay Misses")
+            .field<&gi_debug_t::overlay_cascade>("Overlay Cascade");
+
+        using reflection_debug_t = renderer::reflection_debug_t;
+        structure<reflection_debug_t>(ctx, "Reflections Debug")
+            .field<&reflection_debug_t::cache>("Read Cache")
+            .field<&reflection_debug_t::screen>("Read Screen");
+
+        using probe_debug_t = renderer::reflection_probe_debug_t;
+        structure<probe_debug_t>(ctx, "Reflection Probes Debug")
+            .field<&probe_debug_t::refit>("Refit")
+            .field<&probe_debug_t::box>("Box Projection")
+            .field<&probe_debug_t::specular_occlusion>("Specular Occlusion");
+
+        using volumetric_debug_t = renderer::volumetric_debug_t;
+        structure<volumetric_debug_t>(ctx, "Volumetrics Debug")
+            .field<&volumetric_debug_t::dir_light>("Directional Light Scatter")
+            .field<&volumetric_debug_t::local_lights>("Local Light Scatter")
+            .field<&volumetric_debug_t::gi>("GI Scatter")
+            .field<&volumetric_debug_t::gi_rays>("Fog on GI Rays")
+            .field<&volumetric_debug_t::dense_animate>("Dense Animate");
+
+        using geometry_debug_t = renderer::geometry_debug_t;
+        structure<geometry_debug_t>(ctx, "Geometry Debug")
+            .field<&geometry_debug_t::forced_lod>("Forced LOD")
+            .field<&geometry_debug_t::occlusion>("Occlusion")
+            .field<&geometry_debug_t::cone_culling>("Cone Culling")
+            .field<&geometry_debug_t::freeze>("Freeze Culling");
+
+        using path_trace_t = renderer::path_trace_settings_t;
+        enumeration<renderer::path_trace_mode_e>(ctx, "Path Trace Mode");
+        structure<path_trace_t>(ctx, "Path Tracer")
+            .field<&path_trace_t::bounces>("Bounces")
+            .field<&path_trace_t::max_samples>("Max Samples")
+            .field<&path_trace_t::seed>("Seed")
+            .field<&path_trace_t::mode>("Mode")
+            .field<&path_trace_t::glass_shadows>("Glass Shadows");
+
+        using debug_t = renderer::render_debug_t;
+        structure<debug_t>(ctx, "Render Debug")
+            .field<&debug_t::lighting>("Lighting")
+            .field<&debug_t::gi>("GI")
+            .field<&debug_t::reflections>("Reflections")
+            .field<&debug_t::probes>("Reflection Probes")
+            .field<&debug_t::volumetrics>("Volumetrics")
+            .field<&debug_t::geometry>("Geometry")
+            .field<&debug_t::pt>("Path Tracer");
 
         structure<renderer::graphics_preset_ref_t>(ctx, "Graphics Preset")
             .field<&renderer::graphics_preset_ref_t::name>("Name")

@@ -239,9 +239,8 @@ namespace tau::renderer::volumetrics
         // frustum and reaching into the medium (the height fog: everywhere, else a volume: light_media; a dense volume
         // only while the march does not take them: light_dense); slots below the grid's count (0: local lights off)
         void pixel_lights(const render_scene_t& scene, const frame::render_view_t& view, bool height, bool all,
-                          u32_t count, std::vector<u32_t>& out)
+                          bool dense, u32_t count, std::vector<u32_t>& out)
         {
-            const bool dense = !settings::get().volumetrics.dense_per_pixel;
             out.clear();
             table::table_t& lights = const_cast<table::table_t&>(scene.lights);
             for (u32_t slot = 0; slot < std::min(lights.slots, count); slot++)
@@ -488,16 +487,17 @@ namespace tau::renderer::volumetrics
 
         // the dense volumes' slots follow the scene's by key: baked when new, changed or animated, their grids built
         // when the volume was baked or their light changed; this frame's dispatches into g_frame.dense_jobs
-        void dense_begin(graph::graph_t& g, const render_scene_t& scene, const frame::render_view_t& view)
+        void dense_begin(graph::graph_t& g, const render_scene_t& scene, const frame::render_view_t& view,
+                         const view_settings_t& set)
         {
             using graph::access_e;
-            const volumetric_settings_t& s = settings::get().volumetrics;
+            const volumetric_settings_t& s = set.graphics.volumetrics;
             if (scene.dense_volumes.empty())
             {
                 release_dense(g);
                 return;
             }
-            if (s.dense_animate) { g_dense_time += static_cast<f64>(frame::frame_dt()); }
+            if (set.debug.volumetrics.dense_animate) { g_dense_time += static_cast<f64>(frame::frame_dt()); }
             const u32_t n = static_cast<u32_t>(scene.dense_volumes.size());
             std::vector<u32_t> slots(n, ~0u);
             std::vector<u8_t> kept(g_dense.size(), 0);
@@ -813,7 +813,8 @@ namespace tau::renderer::volumetrics
         t.fog = {};
         g_frame = {};
         g_stats = {};
-        const volumetric_settings_t& s = settings::get().volumetrics;
+        const volumetric_settings_t& s = w.settings->graphics.volumetrics;
+        const volumetric_debug_t& debug = w.settings->debug.volumetrics;
         if (!scene || !s.enabled ||
             (scene->environment.fog_density <= 0.0f && scene->fog_volumes.empty() && scene->dense_volumes.empty()))
         {
@@ -853,7 +854,7 @@ namespace tau::renderer::volumetrics
         d.anisotropy = env.fog_anisotropy;
         d.volume_count = static_cast<u32_t>(g_frame.volumes.size());
         d.dir_light_volumetric = scene->dir_light.volumetric;
-        d.flags = (s.gi_rays ? TAU_FOG_RAYS : 0u) | (s.beyond ? TAU_FOG_BEYOND : 0u) |
+        d.flags = (debug.gi_rays ? TAU_FOG_RAYS : 0u) | (s.beyond ? TAU_FOG_BEYOND : 0u) |
                   (s.smooth ? TAU_FOG_SMOOTH : 0u) | (s.light_transmittance ? TAU_FOG_LIGHT_T : 0u);
         g_stats.medium = true;
         g_stats.volumes = d.volume_count;
@@ -862,7 +863,7 @@ namespace tau::renderer::volumetrics
             release(g);
             return;
         }
-        dense_begin(g, *scene, *view);
+        dense_begin(g, *scene, *view, *w.settings);
         d.dense_count = static_cast<u32_t>(g_frame.dense.size());
 
         u32_t x = 0;
@@ -889,13 +890,13 @@ namespace tau::renderer::volumetrics
             g_frame.hist_in = hist.previous;
             g_frame.blend = std::clamp(frame::history_dt() / s.history, MIN_BLEND, 1.0f);
         }
-        g_frame.flags = (s.dir_light ? TAU_FROXEL_DIR_LIGHT : 0u) | (s.local_lights ? TAU_FROXEL_LOCAL : 0u) |
-                        (s.gi ? TAU_FROXEL_GI : 0u);
+        g_frame.flags = (debug.dir_light ? TAU_FROXEL_DIR_LIGHT : 0u) | (debug.local_lights ? TAU_FROXEL_LOCAL : 0u) |
+                        (debug.gi ? TAU_FROXEL_GI : 0u);
         // the lights scattering per pixel leave the froxels' light pass (their GI source keeps them)
-        if (s.per_pixel != volumetric_pixel_e::OFF && s.local_lights)
+        if (s.per_pixel != volumetric_pixel_e::OFF && debug.local_lights)
         {
-            pixel_lights(*scene, *view, env.fog_density > 0.0f, s.per_pixel == volumetric_pixel_e::ALL, w.lights.count,
-                         g_frame.pixel_lights);
+            pixel_lights(*scene, *view, env.fog_density > 0.0f, s.per_pixel == volumetric_pixel_e::ALL,
+                         !s.dense_per_pixel, w.lights.count, g_frame.pixel_lights);
         }
         if (!g_frame.pixel_lights.empty())
         {
@@ -952,7 +953,7 @@ namespace tau::renderer::volumetrics
         d.source = t.fog.source;
         d.blend = g_frame.hist_in.valid() ? g_frame.blend : 1.0f;
         d.flags = g_frame.flags;
-        d.near_taps = settings::get().volumetrics.near_taps;
+        d.near_taps = w.settings->graphics.volumetrics.near_taps;
         d.medium = g_frame.lights_in_medium && w.lights.count > 0;
         d.dense = !g_frame.dense.empty();
 
@@ -1010,7 +1011,7 @@ namespace tau::renderer::volumetrics
 
     void fill_globals(const graph::graph_t& g, const frame::view_targets_t& t, gpu::GlobalData& globals)
     {
-        if (!g_frame.medium) { return; }
+        if (!g_frame.medium || !t.settings->graphics.volumetrics.enabled) { return; }
         gpu::FogData& base = g_frame.data;
         if (!g_frame.lists)
         {
@@ -1204,7 +1205,7 @@ namespace tau::renderer::volumetrics
         void march(graph::graph_t& g, const frame::world_targets_t& w, frame::view_targets_t& t, u32_t view_hash)
         {
             using graph::access_e;
-            const volumetric_settings_t& s = settings::get().volumetrics;
+            const volumetric_settings_t& s = t.settings->graphics.volumetrics;
             march_t d;
             d.scale = s.dense_scale;
             d.steps = s.dense_steps;
@@ -1255,7 +1256,7 @@ namespace tau::renderer::volumetrics
         void pixel(graph::graph_t& g, const frame::world_targets_t& w, frame::view_targets_t& t, u32_t view_hash)
         {
             using graph::access_e;
-            const volumetric_settings_t& s = settings::get().volumetrics;
+            const volumetric_settings_t& s = t.settings->graphics.volumetrics;
             lights_t d;
             d.scale = s.per_pixel_scale;
             d.samples = s.per_pixel_samples;
@@ -1320,7 +1321,7 @@ namespace tau::renderer::volumetrics
             return false;
         }
         ZoneScoped;
-        if (settings::get().volumetrics.dense_per_pixel && g_frame.dense_in_view && t.scene_depth.valid())
+        if (t.settings->graphics.volumetrics.dense_per_pixel && g_frame.dense_in_view && t.scene_depth.valid())
         {
             march(g, w, t, view_hash);
         }

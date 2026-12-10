@@ -142,6 +142,8 @@ namespace tau::renderer::frame
     // MAIN_VIEW replaces the scene's active camera
     TAU_ENGINE_API void submit_view(u32_t name_hash, const view_desc_t& desc);
     TAU_ENGINE_API void set_view_debug_view(u32_t view_name_hash, debug_view_e debug_view);
+    // how much the view runs (settings.h); FULL unless set
+    TAU_ENGINE_API void set_view_level(u32_t view_name_hash, view_level_e level);
     // the view's next frame keeps nothing of this one (a camera cut)
     TAU_ENGINE_API void cut_view(u32_t view_name_hash);
     TAU_ENGINE_API void set_view_post_processing(u32_t view_name_hash, bool enabled);
@@ -182,6 +184,8 @@ namespace tau::renderer::frame
     {
         // the view whose globals the world passes bind
         u32_t main_view = 0;
+        // the main view's settings (a frame without views: the FULL level's)
+        const view_settings_t* settings = nullptr;
         // the scene tables after their builds, instances invalid without a scene (use_tables)
         struct tables_t
         {
@@ -245,6 +249,8 @@ namespace tau::renderer::frame
     struct view_targets_t
     {
         render_view_t view;
+        // what the view renders with this frame: read these, not settings::get()
+        const view_settings_t* settings = nullptr;
         debug_view_e debug_view = DEFAULT_DEBUG_VIEW;
         // the main view (MAIN_VIEW, or the frame's first)
         bool main = false;

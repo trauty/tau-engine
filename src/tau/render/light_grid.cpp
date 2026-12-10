@@ -79,7 +79,7 @@ namespace tau::renderer::light_grid
     void build(graph::graph_t& g, frame::world_targets_t& w, const render_scene_t* scene, const vec3& center)
     {
         w.lights = {};
-        const lighting_settings_t& set = settings::get().lighting;
+        const lighting_debug_t& set = w.settings->debug.lighting;
         u32_t slots = scene && set.local_lights ? scene::light_slots(*scene) : 0u;
         g_slots = slots;
         if (slots == 0)

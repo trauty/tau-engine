@@ -7,9 +7,11 @@
 #include <string_view>
 #include <vector>
 
-// graphics settings: struct defaults <- preset (a partial data asset) <- command line --set
-// every value is read when used, a module that built something from one compares at the frame boundary; resolve and
-// set clamp every field to its range (settings.cpp sanitize, logged): readers use the values as given
+// graphics settings: struct defaults <- preset (a partial data asset) <- command line --set; the debug switches
+// (render_debug_t) are their own layer: struct defaults <- --set debug.<path>, then the editor's edits. Passes read
+// both through their view's view_settings_t (the main view's: the world data); a module that built something from a
+// value compares at the frame boundary. resolve and set clamp every field to its range (settings.cpp sanitize,
+// logged): readers use the values as given
 namespace tau::renderer
 {
     struct renderer_settings_t
@@ -57,27 +59,8 @@ namespace tau::renderer
     {
         // the ambient with the GI off (diffuse and specular): the sky x this
         f32 ambient_scale = 0.3f;
-        // debug: off drops the directional light (the sky stays)
-        bool dir_light = true;
-        // debug: off leaves only the directional light, sky and emission
-        bool local_lights = true;
-        // debug: every light slot at every pixel instead of the light grid's lists (checks the grid)
-        bool brute_force_lights = false;
-        // debug: off leaves emissive decals' emission without its area light
-        bool decal_lights = true;
-        // debug: off skips the transparent domain
-        bool transparency = true;
 
         bool operator==(const lighting_settings_t&) const = default;
-    };
-
-    // the GI's level: off keeps no world data (readers fall back to the sky); reduced is full with the screen gather at
-    // quarter resolution (gather scale 4)
-    enum class gi_level_e : u8_t
-    {
-        OFF,
-        REDUCED,
-        FULL,
     };
 
     // the screen GI's directional occlusion (gi_occlusion.h): off, 1/4 res with a slice per frame, 1/2 res with two
@@ -91,7 +74,8 @@ namespace tau::renderer
     // the GI's world side (gi.h)
     struct gi_settings_t
     {
-        gi_level_e level = gi_level_e::FULL;
+        // off: no world data (readers fall back to the sky's ambient), no screen side
+        bool enabled = true;
         // multiplies the scene's probe spacing
         f32 spacing_scale = 1.0f;
         // per probe and update, 1..64
@@ -104,8 +88,6 @@ namespace tau::renderer
         u32_t cache_budget = 40000;
         // lights per cache shade with a shadow test (the brightest), the rest scaled by their visibility
         u32_t cache_shadowed_lights = 2;
-        // debug: the cache shading adds the probes' irradiance (multi-bounce); off: direct light only
-        bool cache_bounce = true;
         // the screen side (gi_screen.h): a gather ray per scale^2 pixel block (2: half res, 4: quarter), 1, 2 or 4
         u32_t gather_scale = 2;
         // the gather's denoise radius in gather texels, 1..24
@@ -117,17 +99,6 @@ namespace tau::renderer
         // as long): probes and cache entries follow at once, easing back to their hysteresis over this many
         // frames; 0: never
         u32_t boost_frames = 32;
-        // debug: the cascades, their schedule and the cache stay as they are
-        bool freeze = false;
-        // debug: off, surfaces take no GI and no ambient (the world side keeps running for the fog's light)
-        bool surface = true;
-        // debug overlay on the main view: the probes (dimmed until traced, grey when buried), and of every 16th probe
-        // of the set traced last the ray hits (green front face, red back face) and misses
-        bool overlay_probes = false;
-        bool overlay_hits = false;
-        bool overlay_misses = false;
-        // the probes' cascade shown, -1: all
-        i32 overlay_cascade = -1;
     };
 
     // how the reflections find their hits (reflections.h)
@@ -160,9 +131,6 @@ namespace tau::renderer
         bool resolve = true;
         // seconds of history (64 frames at most); 0: this frame's rays alone
         f32 history = 0.3f;
-        // debug: off, hits never read the radiance cache / last frame's image (shaded instead)
-        bool cache = true;
-        bool screen = true;
     };
 
     // reflection probes (reflection_probes.h): captured at runtime from their capture points, one probe at a time in
@@ -171,11 +139,6 @@ namespace tau::renderer
     {
         // probes replace the specular ambient where they cover; off: none, no capture work (their cubes freed)
         bool enabled = true;
-        // debug: off, no refit by the pixel's ambient over the probe's irradiance / no box projection / no specular
-        // occlusion on the probe term
-        bool refit = true;
-        bool box = true;
-        bool specular_occlusion = true;
         // cube faces captured per frame (1..6); the load fade-in (gi.boost_frames) raises it so every probe is
         // captured inside it
         u32_t faces_per_frame = 1;
@@ -214,12 +177,6 @@ namespace tau::renderer
         f32 distance_scale = 1.0f;
         // seconds of history (the per-frame jitter converges in it, 50 frames at most); 0: this frame's alone
         f32 history = 0.15f;
-        // debug: off, the directional light / the local lights / the GI scatter nothing (the fog still absorbs)
-        bool dir_light = true;
-        bool local_lights = true;
-        bool gi = true;
-        // debug: off, the GI's rays pass the fog untouched
-        bool gi_rays = true;
         // the height fog past the grid's far end, analytically (unshadowed directional light, the sky's ambient)
         bool beyond = true;
         // the local lights dim through the medium between them and what they light (surfaces, glass, the GI's and
@@ -247,9 +204,6 @@ namespace tau::renderer
         // per dense volume, the local lights reaching it with a transmittance grid of their own (the others: a short
         // chord through its density), 0..TAU_FOG_DENSE_LIGHT_GRIDS
         u32_t dense_light_grids = 4;
-        // the dense volumes' wind and evolution run; off: their noise stays where it is (a still image the path
-        // tracer can converge on)
-        bool dense_animate = true;
     };
 
     // the path tracer's estimator (path_trace.h)
@@ -287,12 +241,6 @@ namespace tau::renderer
     {
         // projected simplification error a level may have, in pixels; 0: level 0
         f32 lod_error_px = 1.0f;
-        // >= 0: this level everywhere
-        i32 forced_lod = -1;
-        bool occlusion = true;
-        bool cone_culling = true;
-        // debug: the cull camera, Hi-Z and levels stay as they are
-        bool freeze = false;
     };
 
     // the anti-aliasing (render/post/aa.h): SMAA on the display image, TAA on the HDR; the jittering modes offset the
@@ -324,7 +272,109 @@ namespace tau::renderer
         reflection_settings_t reflections;
         reflection_probe_settings_t probes;
         volumetric_settings_t volumetrics;
+    };
+
+    struct lighting_debug_t
+    {
+        // off drops the directional light (the sky stays)
+        bool dir_light = true;
+        // off leaves only the directional light, sky and emission
+        bool local_lights = true;
+        // every light slot at every pixel instead of the light grid's lists (checks the grid)
+        bool brute_force_lights = false;
+        // off leaves emissive decals' emission without its area light
+        bool decal_lights = true;
+        // off skips the transparent domain
+        bool transparency = true;
+
+        bool operator==(const lighting_debug_t&) const = default;
+    };
+
+    struct gi_debug_t
+    {
+        // the cache shading adds the probes' irradiance (multi-bounce); off: direct light only
+        bool cache_bounce = true;
+        // the cascades, their schedule and the cache stay as they are
+        bool freeze = false;
+        // off: surfaces take no GI and no ambient (the world side keeps running for the fog's light)
+        bool surface = true;
+        // an overlay on the main view: the probes (dimmed until traced, grey when buried), and of every 16th probe of
+        // the set traced last the ray hits (green front face, red back face) and misses
+        bool overlay_probes = false;
+        bool overlay_hits = false;
+        bool overlay_misses = false;
+        // the probes' cascade shown, -1: all
+        i32 overlay_cascade = -1;
+    };
+
+    struct reflection_debug_t
+    {
+        // off: hits never read the radiance cache / last frame's image (shaded instead)
+        bool cache = true;
+        bool screen = true;
+    };
+
+    struct reflection_probe_debug_t
+    {
+        // off: no refit by the pixel's ambient over the probe's irradiance / no box projection / no specular occlusion
+        // on the probe term
+        bool refit = true;
+        bool box = true;
+        bool specular_occlusion = true;
+    };
+
+    struct volumetric_debug_t
+    {
+        // off: the directional light / the local lights / the GI scatter nothing (the fog still absorbs)
+        bool dir_light = true;
+        bool local_lights = true;
+        bool gi = true;
+        // off: the GI's rays pass the fog untouched
+        bool gi_rays = true;
+        // the dense volumes' wind and evolution run; off: their noise stays where it is (a still image the path
+        // tracer can converge on)
+        bool dense_animate = true;
+    };
+
+    struct geometry_debug_t
+    {
+        // >= 0: this level everywhere
+        i32 forced_lod = -1;
+        bool occlusion = true;
+        bool cone_culling = true;
+        // the cull camera, Hi-Z and levels stay as they are
+        bool freeze = false;
+    };
+
+    // switches for looking into the renderer, not a preset's or a player's; the --set path is debug.<member>.<field>,
+    // e.g. debug.lighting.local_lights
+    struct render_debug_t
+    {
+        lighting_debug_t lighting;
+        gi_debug_t gi;
+        reflection_debug_t reflections;
+        reflection_probe_debug_t probes;
+        volumetric_debug_t volumetrics;
+        geometry_debug_t geometry;
         path_trace_settings_t pt;
+    };
+
+    // how much of the renderer a view runs
+    enum class view_level_e : u8_t
+    {
+        // everything the settings ask for
+        FULL,
+        // direct light and the sky: no anti-aliasing, GI, reflections, probes or fog, one ray towards the directional
+        // light instead of cascades, no screen-sized histories (its scene colour and depth transient)
+        PREVIEW,
+    };
+
+    // what a view renders with this frame: the graphics settings at its level, the debug switches
+    struct view_settings_t
+    {
+        view_level_e level = view_level_e::FULL;
+        graphics_settings_t graphics;
+        render_debug_t debug;
     };
 } // namespace tau::renderer
 
@@ -351,11 +401,15 @@ namespace tau::renderer::settings
 
     TAU_ENGINE_API const graphics_settings_t& get();
     TAU_ENGINE_API void set(const graphics_settings_t& value);
+    TAU_ENGINE_API const render_debug_t& debug();
+    TAU_ENGINE_API void set(const render_debug_t& value);
+    // the settings and switches at a view's level
+    TAU_ENGINE_API view_settings_t for_view(view_level_e level);
 
     // names in the table's order
     TAU_ENGINE_API std::span<const std::string> presets();
     TAU_ENGINE_API std::string_view preset();
-    // resolves defaults <- preset <- the command line again
+    // resolves defaults <- preset <- the command line again (the debug switches stay as they are)
     TAU_ENGINE_API bool select_preset(std::string_view name);
 
     // init and every later select took every value

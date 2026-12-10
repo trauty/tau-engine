@@ -25,6 +25,8 @@ namespace tau
     struct texture_t;
 } // namespace tau
 
+namespace tau::renderer { struct view_settings_t; }
+
 // a world's GPU content: instances and lights by slot, the active camera, the profile volumes; filled by the sync
 // after the transform update, never by the renderer reading components (constraint 3)
 namespace tau::renderer
@@ -329,7 +331,7 @@ namespace tau::renderer
         void sync_decal_lights(render_scene_t& scene, std::span<const decal_light_desc_t> lights);
 
         // the culling and TLAS rows of what changed (caster_changes); before build, the light shadows between them
-        void derive(render_scene_t& scene);
+        void derive(render_scene_t& scene, const view_settings_t& set);
         // the world graph: the tables, then the TLAS
         void build(render_scene_t& scene, graph::graph_t& g);
         // after the world graph executed: the tables and TLAS settle (work that did not run is redone)

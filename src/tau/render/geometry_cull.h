@@ -5,7 +5,11 @@
 #include "tau/rhi/graph.h"
 #include "tau/rhi/shader_shared.h"
 
-namespace tau::renderer { struct render_scene_t; }
+namespace tau::renderer
+{
+    struct render_scene_t;
+    struct view_settings_t;
+} // namespace tau::renderer
 
 // two-phase GPU culling of a view's geometry into buckets of visible clusters (geometry_cull.slang); the visibility
 // buffer draws them between the phases. per view: the Hi-Z built between the phases and the last LOD per slot persist
@@ -49,8 +53,8 @@ namespace tau::renderer::geometry_cull
 
     // after the view's globals are filled; false: nothing to cull (nothing drawable). cut: a camera cut, the LOD
     // history starts over
-    bool begin(graph::graph_t& g, const render_scene_t& scene, u32_t view_hash, VkExtent2D extent, bool cut,
-               view_t& out);
+    bool begin(graph::graph_t& g, const render_scene_t& scene, const view_settings_t& set, u32_t view_hash,
+               VkExtent2D extent, bool cut, view_t& out);
     // every view's next frame tests nothing against an earlier Hi-Z and starts its LOD history over (measure::start)
     void restart();
     // phase 0: instances against last frame's Hi-Z, then their clusters; phase 1: what phase 0 held back, against
@@ -58,7 +62,8 @@ namespace tau::renderer::geometry_cull
     void cull(graph::graph_t& g, const view_t& v, u32_t phase);
     // the directional light cascades' casters (TAU_CULL_CASCADE): one phase against a cascade's drawn rect, no Hi-Z, no
     // LOD history, the scene's buckets; false: nothing drawable. The lists are reused cascade after cascade
-    bool begin_cascades(graph::graph_t& g, const render_scene_t& scene, u32_t view_hash, view_t& out);
+    bool begin_cascades(graph::graph_t& g, const render_scene_t& scene, const view_settings_t& set, u32_t view_hash,
+                        view_t& out);
     // clears the lists, then fills them with what this cascade draws (nothing when it keeps its quadrant); cascades:
     // the fitted DirLightCascades the globals point at
     void cull_cascade(graph::graph_t& g, const view_t& v, u32_t cascade, graph::buffer_h cascades);
@@ -76,7 +81,8 @@ namespace tau::renderer::geometry_cull
         u64_t batches = 0;
     };
     // one phase, no Hi-Z, no LOD history; false: nothing to cull
-    bool begin_faces(graph::graph_t& g, const render_scene_t& scene, u32_t view_hash, const faces_t& f, view_t& out);
+    bool begin_faces(graph::graph_t& g, const render_scene_t& scene, const view_settings_t& set, u32_t view_hash,
+                     const faces_t& f, view_t& out);
     // the pairs' levels and clusters into the lists
     void cull_faces(graph::graph_t& g, const view_t& v);
 
