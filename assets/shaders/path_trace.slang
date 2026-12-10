@@ -130,12 +130,12 @@ float3 vertex_light<let MEDIA : int>(PathTraceParams p, FogData* fog, Vertex x, 
     LightShape* shapes = (LightShape*)r.shapes;
     uint* grid = (uint*)r.grid;
     const bool locals = r.count != 0u && (!medium || (p.flags & TAU_PT_FOG_LOCAL) != 0u);
-    const uint cell = (r.flags & TAU_LIGHT_REFS_BRUTE_FORCE) != 0u || !locals ? ~0u : light_grid_cell(r, x.pos);
-    // every slot: brute force, or a cell that lists only its most important
-    const bool brute = (r.flags & TAU_LIGHT_REFS_BRUTE_FORCE) != 0u || world_grid_overflow(grid, cell);
-    const uint listed = !locals ? 0u : brute ? r.count : world_grid_count(grid, cell);
+    const uint cell = !locals ? ~0u : light_grid_cell(r, x.pos);
+    // every slot where the cell lists only its most important
+    const bool every = world_grid_overflow(grid, cell);
+    const uint listed = !locals ? 0u : every ? r.count : world_grid_count(grid, cell);
     // the point / spot lights first, the area lights listed last
-    const uint count = brute ? listed : listed - min(world_grid_extra(grid, cell), listed);
+    const uint count = every ? listed : listed - min(world_grid_extra(grid, cell), listed);
     const bool dir_light = (globals.dir_light_flags & TAU_DIR_LIGHT_VALID) != 0u &&
                            (medium ? (p.flags & TAU_PT_FOG_DIR_LIGHT) != 0u : dot(x.ng, sl) > 0.0f);
     const float3 origin = medium ? x.pos : offset_ray_origin(x.pos, x.ng);
@@ -158,10 +158,10 @@ float3 vertex_light<let MEDIA : int>(PathTraceParams p, FogData* fog, Vertex x, 
         else
         {
             const uint j = k - 1u;
-            const uint id = brute ? j : world_grid_id(grid, cell, j);
+            const uint id = every ? j : world_grid_id(grid, cell, j);
             Light light = lights[id];
             const float2 u = frac(xi + float2(float(j) * 0.618034f, float(j) * 0.754878f));
-            if (!(brute ? light_is_area(light) : j >= count))
+            if (!(every ? light_is_area(light) : j >= count))
             {
                 light.radius = min(light.radius, 0.9f * ((float*)r.clearance)[id]);
                 const float3 li = local_light_incident(light, x.pos, l, dist);

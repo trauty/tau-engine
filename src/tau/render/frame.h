@@ -179,6 +179,33 @@ namespace tau::renderer::frame
     };
     const fallbacks_t& fallbacks();
 
+    // the frame's lighting as lit: the scene's with the main view's settings and debug switches applied, resolved once
+    // at the frame's start; a module keeps the version it built for and compares it, not the fields
+    struct lighting_inputs_t
+    {
+        // the directional light, zero when invalid or switched off
+        bool dir_light = false;
+        bool dir_light_shadows = false;
+        vec3 dir_light_direction;
+        vec3 dir_light_color;
+        f32 dir_light_cos = 1.0f;
+        vec3 sky_radiance;
+        f32 sky_rotation = 0.0f;
+        // sky::version(): the HDRI's derived data
+        u64_t sky_version = 0;
+        bool local_lights = false;
+        bool decal_lights = false;
+        // off: the light grid lists every light in every cell (its culling checked)
+        bool light_grid_culling = true;
+        f32 ambient_scale = 0.0f;
+        // lights per hit shade with a shadow test (gi.cache_shadowed_lights)
+        u32_t shadowed_lights = 0;
+        // changes with any field above
+        u64_t version = 0;
+
+        bool operator==(const lighting_inputs_t&) const = default;
+    };
+
     // the frame's world data, around the main view: written by the world passes before the views read it
     struct world_targets_t
     {
@@ -186,6 +213,7 @@ namespace tau::renderer::frame
         u32_t main_view = 0;
         // the main view's settings (a frame without views: the FULL level's)
         const view_settings_t* settings = nullptr;
+        const lighting_inputs_t* lighting = nullptr;
         // the scene tables after their builds, instances invalid without a scene (use_tables)
         struct tables_t
         {

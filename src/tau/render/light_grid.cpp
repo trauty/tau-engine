@@ -2,7 +2,6 @@
 
 #include "tau/log.h"
 #include "tau/render/scene.h"
-#include "tau/render/settings.h"
 #include "tau/render/world_grid.h"
 #include "tau/rhi/frame_upload.h"
 #include "tau/rhi/pipelines.h"
@@ -20,6 +19,7 @@ namespace tau::renderer::light_grid
         {
             frame::world_targets_t::lights_t lights;
             graph::buffer_h counters;
+            u32_t flags = 0;
             u32_t view_hash = 0;
         };
 
@@ -27,6 +27,7 @@ namespace tau::renderer::light_grid
         pipelines::pipeline_h g_clearance;
         u32_t g_slots = 0;
         bool g_slots_reported = false;
+        bool g_culling_reported = false;
 
         void record_grid(const graph::record_ctx_t& rc, const void* data)
         {
@@ -34,6 +35,7 @@ namespace tau::renderer::light_grid
             const gpu::LightGridParams params = {
                 .lights = refs(*rc.graph, p.lights),
                 .counters = graph::address(*rc.graph, p.counters),
+                .flags = p.flags,
             };
             if (!pipelines::bind(rc, g_grid, frame::view_globals_offset(p.view_hash))) { return; }
             pipelines::push(rc.cmd, {upload_frame_data(&params, sizeof(params)), 0, 0, 0});
@@ -79,8 +81,8 @@ namespace tau::renderer::light_grid
     void build(graph::graph_t& g, frame::world_targets_t& w, const render_scene_t* scene, const vec3& center)
     {
         w.lights = {};
-        const lighting_debug_t& set = w.settings->debug.lighting;
-        u32_t slots = scene && set.local_lights ? scene::light_slots(*scene) : 0u;
+        const frame::lighting_inputs_t& in = *w.lighting;
+        u32_t slots = scene && in.local_lights ? scene::light_slots(*scene) : 0u;
         g_slots = slots;
         if (slots == 0)
         {
@@ -98,13 +100,22 @@ namespace tau::renderer::light_grid
             g_slots = slots;
         }
 
+        // each off period once
+        if (in.light_grid_culling) { g_culling_reported = false; }
+        else if (slots > TAU_LIGHT_GRID_MAX_PER_CELL && !std::exchange(g_culling_reported, true))
+        {
+            TAU_LOG_WARN("RENDERER",
+                         "Light grid culling off with {} light slots: each cell keeps its {} most important, the "
+                         "check holds up to {} slots",
+                         slots, TAU_LIGHT_GRID_MAX_PER_CELL, TAU_LIGHT_GRID_MAX_PER_CELL);
+        }
+
         w.lights.records = scene::lights(*scene);
         w.lights.shapes = scene::light_shapes(*scene);
         w.lights.grid = graph::create_buffer(g, "LightGrid", {world_grid::bytes(TAU_LIGHT_GRID_CELL_WORDS)});
         w.lights.center = center;
         w.lights.count = slots;
-        w.lights.flags = (set.brute_force_lights ? TAU_LIGHT_REFS_BRUTE_FORCE : 0u) |
-                         (scene::area_lights(*scene) > 0 ? TAU_LIGHT_REFS_AREA : 0u);
+        w.lights.flags = scene::area_lights(*scene) > 0 ? TAU_LIGHT_REFS_AREA : 0u;
 
         const graph::buffer_h counters = world_grid::begin_stats(g, world_grid::grid_e::LIGHTS);
 
@@ -117,7 +128,8 @@ namespace tau::renderer::light_grid
         graph::use(g, pass, w.lights.clearance, graph::access_e::STORAGE_WRITE);
         frame::use_tables(g, pass, w);
 
-        const grid_pass_t data = {w.lights, counters, w.main_view};
+        const grid_pass_t data = {w.lights, counters, in.light_grid_culling ? 0u : TAU_LIGHT_GRID_NO_CULLING,
+                                  w.main_view};
         pass = graph::add_pass(g, "LightGrid", &record_grid, data);
         graph::use(g, pass, w.lights.records, graph::access_e::STORAGE_READ);
         graph::use(g, pass, w.lights.grid, graph::access_e::STORAGE_WRITE);

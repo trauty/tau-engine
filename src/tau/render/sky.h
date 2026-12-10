@@ -15,7 +15,11 @@ namespace tau::renderer::sky
     void init();
     void shutdown();
 
-    // after the scene's build, before any lit pass: the HDRI's derived data into w.sky (invalid: the constant sky)
+    // at the frame's start, before the lighting inputs: the frame's sky (the HDRI, or the constant sky while it loads,
+    // is not a cube or its kernels build)
+    void resolve(const render_scene_t* rs);
+    // after the scene's build, before any lit pass: the resolved HDRI's derived data into w.sky (invalid: the constant
+    // sky)
     void build(graph::graph_t& g, frame::world_targets_t& w, const render_scene_t* rs);
     // after execute (also when the view graph did not run): a derive that did not run is derived again
     void commit(const graph::graph_t& g);
@@ -25,6 +29,9 @@ namespace tau::renderer::sky
     void background(graph::graph_t& g, const frame::world_targets_t& w, const frame::view_targets_t& v);
     // after compile: the sky's ids in a view's globals (sky_radiance is the frame's)
     void fill_globals(const graph::graph_t& g, const frame::world_targets_t& w, gpu::GlobalData& globals);
+
+    // changes with the sky's source (texture, reload, constant) and when its derive did not run
+    u64_t version();
 
     struct stats_t
     {

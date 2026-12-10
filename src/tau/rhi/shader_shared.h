@@ -203,9 +203,11 @@
 #define TAU_LIGHT_GRID_MAX_PER_CELL 63u
 #define TAU_LIGHT_GRID_MAX_SLOTS 65535u // u16 ids
 // LightRefs.flags
-#define TAU_LIGHT_REFS_BRUTE_FORCE 1u // every slot, no grid (checks the grid)
-#define TAU_LIGHT_REFS_AREA 2u        // some slot holds an area light: the grid lists them (after the others)
-#define TAU_DECAL_TOUCH_MARGIN 0.01f  // box sizes: the classification's slack around a decal
+#define TAU_LIGHT_REFS_ALL_SLOTS 1u // never set: eval_local_lights' register ballast (tau_lighting.slang)
+#define TAU_LIGHT_REFS_AREA 2u      // some slot holds an area light: the grid lists them (after the others)
+// LightGridParams.flags
+#define TAU_LIGHT_GRID_NO_CULLING 1u // every live light in every cell, up to the cap (checks the culling)
+#define TAU_DECAL_TOUCH_MARGIN 0.01f // box sizes: the classification's slack around a decal
 // Decal.flags: bits 0-1 the receive groups (static instances take STATIC, TAU_INSTANCE_DYNAMIC ones DYNAMIC)
 #define TAU_DECAL_RECEIVE_STATIC 1u
 #define TAU_DECAL_RECEIVE_DYNAMIC 2u

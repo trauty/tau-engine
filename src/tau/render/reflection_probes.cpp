@@ -189,40 +189,17 @@ namespace tau::renderer::reflection_probes
         { return graph::persistent_buffer(g, SH_NAME, {SH_BYTES}, slot); }
 
         // what the captures' hits see of the lighting and the classes: a change recaptures every probe
-        u64_t light_key(const render_scene_t& scene, const view_settings_t& set)
+        u64_t light_key(const frame::lighting_inputs_t& lighting)
         {
-            const lighting_debug_t& l = set.debug.lighting;
-            u64_t h = 0xcbf29ce484222325ull;
-            const auto mix = [&h](const void* data, size_t size)
-            {
-                const u8_t* b = static_cast<const u8_t*>(data);
-                for (size_t i = 0; i < size; i++) { h = (h ^ b[i]) * 0x100000001b3ull; }
-            };
-            const bool dir_light = scene.dir_light.valid && l.dir_light;
-            mix(&dir_light, sizeof(dir_light));
-            if (dir_light)
-            {
-                mix(&scene.dir_light.direction, sizeof(vec3));
-                mix(&scene.dir_light.color, sizeof(vec3));
-                mix(&scene.dir_light.shadows, sizeof(scene.dir_light.shadows));
-            }
-            mix(&scene.environment.sky_radiance, sizeof(vec3));
-            mix(&scene.environment.sky_rotation, sizeof(f32));
-            const u64_t sky = scene.environment.sky_texture.handle.guid;
-            const u32_t derives = sky::stats().derives;
-            mix(&sky, sizeof(sky));
-            mix(&derives, sizeof(derives));
-            mix(&l.local_lights, sizeof(l.local_lights));
-            mix(&l.decal_lights, sizeof(l.decal_lights));
-            mix(&set.graphics.lighting.ambient_scale, sizeof(set.graphics.lighting.ambient_scale));
+            u64_t h = hash_bytes64(hash_string64("probe_light"), &lighting.version, sizeof(lighting.version));
             // the hits' ambient: the GI's probes or the sky
             const bool gi = gi::world_exposure() > 0.0f;
-            mix(&gi, sizeof(gi));
+            h = hash_bytes64(h, &gi, sizeof(gi));
             // a rebuilt capture or filter kernel (a class edit recooks the capture: the hits' shade())
             for (const pipelines::pipeline_h p : {g_capture, g_downsample, g_sh, g_prefilter})
             {
                 const VkPipeline pipeline = pipelines::get(p);
-                mix(&pipeline, sizeof(pipeline));
+                h = hash_bytes64(h, &pipeline, sizeof(pipeline));
             }
             return h;
         }
@@ -492,7 +469,7 @@ namespace tau::renderer::reflection_probes
             release_all(g);
             g_state.active = true;
             g_state.generation = scene->generation;
-            g_state.light_key = light_key(*scene, *w.settings);
+            g_state.light_key = light_key(*w.lighting);
             g_state.fade_len = g_state.fade_in = w.settings->graphics.gi.boost_frames;
             g_state.frame = 0;
             g_state.all_ready = ~0u;
@@ -517,7 +494,7 @@ namespace tau::renderer::reflection_probes
 
         // changes: a light, directional light, sky or ambient edit everywhere, the scene's boxes locally (a capture
         // under way is already current: it captures again after)
-        const u64_t key = light_key(*scene, *w.settings);
+        const u64_t key = light_key(*w.lighting);
         const bool light_edit = key != g_state.light_key;
         g_state.light_key = key;
         for (slot_t& sl : slots)
@@ -648,7 +625,7 @@ namespace tau::renderer::reflection_probes
                 .rescale = step.rescale,
                 .first_face = step.first_face,
                 .faces = step.faces,
-                .shadowed_lights = w.settings->graphics.gi.cache_shadowed_lights,
+                .shadowed_lights = w.lighting->shadowed_lights,
                 .view_hash = view_hash,
             };
             // nothing may read them this frame: never culled

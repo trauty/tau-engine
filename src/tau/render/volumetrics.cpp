@@ -488,7 +488,7 @@ namespace tau::renderer::volumetrics
         // the dense volumes' slots follow the scene's by key: baked when new, changed or animated, their grids built
         // when the volume was baked or their light changed; this frame's dispatches into g_frame.dense_jobs
         void dense_begin(graph::graph_t& g, const render_scene_t& scene, const frame::render_view_t& view,
-                         const view_settings_t& set)
+                         const view_settings_t& set, const frame::lighting_inputs_t& lighting)
         {
             using graph::access_e;
             const volumetric_settings_t& s = set.graphics.volumetrics;
@@ -533,7 +533,7 @@ namespace tau::renderer::volumetrics
 
             table::table_t& lights = const_cast<table::table_t&>(scene.lights);
             const u32_t grids = s.dense_light_grids;
-            const bool dir_light = scene.dir_light.valid;
+            const bool dir_light = lighting.dir_light;
             g_frame.dense.resize(n);
             g_frame.dense_images.assign(n, {});
             bool changed = false;
@@ -621,7 +621,7 @@ namespace tau::renderer::volumetrics
                     const bool grid_alive = graph::persistent_alive(g, DENSE_DIR_T, slot);
                     im.dir_t = graph::persistent_image(g, DENSE_DIR_T, dense_desc(gd[0], gd[1], gd[2]), slot);
                     g_stats.dense_bytes += 2ull * gd[0] * gd[1] * gd[2];
-                    const vec3 dir = scene.dir_light.direction;
+                    const vec3 dir = lighting.dir_light_direction;
                     if (bake || !grid_alive || !st.dir_built || std::memcmp(&st.dir, &dir, sizeof(vec3)) != 0)
                     {
                         dense_job_t job;
@@ -863,7 +863,7 @@ namespace tau::renderer::volumetrics
             release(g);
             return;
         }
-        dense_begin(g, *scene, *view, *w.settings);
+        dense_begin(g, *scene, *view, *w.settings, *w.lighting);
         d.dense_count = static_cast<u32_t>(g_frame.dense.size());
 
         u32_t x = 0;

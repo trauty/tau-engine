@@ -226,13 +226,12 @@ float3 dense_light(FogDenseParams p, FogData* f, LightMedium lm, float3 pos, flo
     Light* lights = (Light*)r.lights;
     LightShape* shapes = (LightShape*)r.shapes;
     uint* grid = (uint*)r.grid;
-    const bool brute = (r.flags & TAU_LIGHT_REFS_BRUTE_FORCE) != 0u;
-    const uint cell = brute ? ~0u : light_grid_cell(r, pos);
-    const uint count = brute ? r.count : world_grid_count(grid, cell);
+    const uint cell = light_grid_cell(r, pos);
+    const uint count = world_grid_count(grid, cell);
     const bool skip_pixel = (p.flags & TAU_FROXEL_SKIP_OPTED) != 0u;
     for (uint k = 0; k < count; ++k)
     {
-        const uint id = brute ? k : world_grid_id(grid, cell, k);
+        const uint id = world_grid_id(grid, cell, k);
         const Light light = lights[id];
         if (skip_pixel && (light.flags & TAU_LIGHT_VOLUMETRIC_PIXEL) != 0u) { continue; }
         float3 l;

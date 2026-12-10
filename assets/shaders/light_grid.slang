@@ -4,7 +4,8 @@
 // sphere touches its cell in slot order, point / spot lights first, then the area lights (their count the header's
 // extra). A cell touched by more than TAU_LIGHT_GRID_MAX_PER_CELL keeps the most important: its group sorts its
 // candidates once by light_importance against the group's box (at most SORT_MAX, the rest in slot order left out), and
-// the cell takes the first it touches in that order, point / spot lights, then the area lights
+// the cell takes the first it touches in that order, point / spot lights, then the area lights. Without culling
+// (TAU_LIGHT_GRID_NO_CULLING) every live light touches every cell
 import tau_globals;
 import tau_sampling;
 import tau_trace;
@@ -41,8 +42,8 @@ float light_importance(Light* l, float3 center, float half_size)
     return luminance(l.color) / max(dot(d, d), half_size * half_size);
 }
 
-// the coarse pass of chunk start: the group's touching lights' bits and spheres
-void fill_chunk(LightRefs r, uint start, uint count, WorldGridCell cell, uint lindex)
+// the coarse pass of chunk start: the group's touching lights' bits and spheres (all: every live light)
+void fill_chunk(LightRefs r, uint start, uint count, WorldGridCell cell, uint lindex, bool all)
 {
     for (uint w = lindex; w < 2u * BIT_WORDS; w += GROUP_THREADS) { gs_bits[w] = 0u; }
     GroupMemoryBarrierWithGroupSync();
@@ -51,7 +52,7 @@ void fill_chunk(LightRefs r, uint start, uint count, WorldGridCell cell, uint li
         Light* l = (Light*)r.lights + start + i;
         const float4 sphere = float4(l.position, l.range);
         // released slots: range 0
-        if (sphere.w > 0.0f && sphere_aabb(sphere.xyz, sphere.w, cell.group_lo, cell.group_hi))
+        if (sphere.w > 0.0f && (all || sphere_aabb(sphere.xyz, sphere.w, cell.group_lo, cell.group_hi)))
         {
             gs_sphere[i] = sphere;
             const uint kind = (l.flags & TAU_LIGHT_AREA) != 0u ? 1u : 0u;
@@ -67,6 +68,8 @@ void cs_light_grid(uint3 gid: SV_GroupID, uint3 ltid: SV_GroupThreadID, uint lin
 {
     const LightGridParams p = *(LightGridParams*)pc.object_buffer;
     const LightRefs r = p.lights;
+    // no culling: every live light touches every cell
+    const bool all = (p.flags & TAU_LIGHT_GRID_NO_CULLING) != 0u;
     const WorldGridCell cell =
         world_grid_build_cell(gid, ltid, r.center, TAU_LIGHT_GRID_BASE_CELL, TAU_LIGHT_GRID_CELL_WORDS);
     Light* lights = (Light*)r.lights;
@@ -88,7 +91,7 @@ void cs_light_grid(uint3 gid: SV_GroupID, uint3 ltid: SV_GroupThreadID, uint lin
         for (uint start = 0u; start < r.count; start += CHUNK)
         {
             const uint count = min(r.count - start, CHUNK);
-            if (!resident || pass == 0u) { fill_chunk(r, start, count, cell, lindex); }
+            if (!resident || pass == 0u) { fill_chunk(r, start, count, cell, lindex, all); }
             for (uint w = 0u; w < (count + 31u) / 32u; w++)
             {
                 uint mask = gs_bits[pass * BIT_WORDS + w];
@@ -98,7 +101,10 @@ void cs_light_grid(uint3 gid: SV_GroupID, uint3 ltid: SV_GroupThreadID, uint lin
                     mask &= mask - 1u;
                     const uint i = w * 32u + bit;
                     const float4 sphere = gs_sphere[i];
-                    if (sphere_aabb(sphere.xyz, sphere.w, cell.lo, cell.hi)) { list.push(grid, cell.base, start + i); }
+                    if (all || sphere_aabb(sphere.xyz, sphere.w, cell.lo, cell.hi))
+                    {
+                        list.push(grid, cell.base, start + i);
+                    }
                 }
             }
             // the next chunk overwrites the cache
@@ -118,7 +124,7 @@ void cs_light_grid(uint3 gid: SV_GroupID, uint3 ltid: SV_GroupThreadID, uint lin
         for (uint start = 0u; start < r.count; start += CHUNK)
         {
             const uint count = min(r.count - start, CHUNK);
-            if (!resident) { fill_chunk(r, start, count, cell, lindex); }
+            if (!resident) { fill_chunk(r, start, count, cell, lindex, all); }
             for (uint i = lindex; i < count; i += GROUP_THREADS)
             {
                 const uint word = i >> 5u, b = 1u << (i & 31u);
@@ -178,7 +184,7 @@ void cs_light_grid(uint3 gid: SV_GroupID, uint3 ltid: SV_GroupThreadID, uint lin
                     float4 sphere;
                     if (resident) { sphere = gs_sphere[id]; }
                     else { sphere = float4(lights[id].position, lights[id].range); }
-                    if (!sphere_aabb(sphere.xyz, sphere.w, cell.lo, cell.hi)) { continue; }
+                    if (!all && !sphere_aabb(sphere.xyz, sphere.w, cell.lo, cell.hi)) { continue; }
                     seen++;
                     if (((key >> 16u) & 1u) == pass) { list.push(grid, cell.base, id); }
                 }

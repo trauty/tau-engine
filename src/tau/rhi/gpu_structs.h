@@ -294,7 +294,8 @@ namespace tau::gpu
     {
         LightRefs lights;
         uint64_t counters; // TAU_WORLD_GRID_STAT_WORDS uint
-        uint64_t _pad;
+        uint flags;        // TAU_LIGHT_GRID_*
+        uint _pad;
     };
 
     // a material asset's row

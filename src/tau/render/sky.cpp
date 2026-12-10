@@ -56,6 +56,17 @@ namespace tau::renderer::sky
         frame_sky_t g_frame;
         stats_t g_stats;
 
+        // the frame's HDRI as resolve picked it (texture null: the constant sky)
+        struct source_t
+        {
+            const texture_t* texture = nullptr;
+            u64_t guid = 0;
+            VkImage image = VK_NULL_HANDLE;
+        };
+        source_t g_source;
+        // a new source, or data its readers saw unwritten
+        u64_t g_version = 1;
+
         u32_t key_of(u64_t guid) { return static_cast<u32_t>(guid ^ (guid >> 32)) | 1u; }
 
         void record_prefilter(const graph::record_ctx_t& rc, const void* data)
@@ -116,6 +127,37 @@ namespace tau::renderer::sky
         g_derive_key = 0;
         g_frame = {};
         g_stats = {};
+        g_source = {};
+        g_version++;
+    }
+
+    void resolve(const render_scene_t* rs)
+    {
+        const source_t last = g_source;
+        g_source = {};
+        const texture_t* tex = rs && rs->environment.sky_texture ? assets::get(rs->environment.sky_texture) : nullptr;
+        // loading, or failed: the constant sky
+        if (tex && tex->image != VK_NULL_HANDLE)
+        {
+            const u64_t guid = rs->environment.sky_texture.guid();
+            const auto derived = g_derived.find(key_of(guid));
+            if (!tex->cube)
+            {
+                static std::unordered_set<u64_t> warned;
+                if (warned.insert(guid).second)
+                {
+                    TAU_LOG_WARN("RENDERER", "Sky texture {} is not an HDRI cube (import kind hdri): the constant sky",
+                                 assets::path_of(rs->environment.sky_texture.handle));
+                }
+            }
+            // derived already, or derivable now (still building: the constant sky until both run)
+            else if ((derived != g_derived.end() && derived->second == tex->image) ||
+                     (pipelines::get(g_prefilter) != VK_NULL_HANDLE && pipelines::get(g_sh) != VK_NULL_HANDLE))
+            {
+                g_source = {tex, guid, tex->image};
+            }
+        }
+        if (g_source.guid != last.guid || g_source.image != last.image) { g_version++; }
     }
 
     void build(graph::graph_t& g, frame::world_targets_t& w, const render_scene_t* rs)
@@ -124,24 +166,18 @@ namespace tau::renderer::sky
         g_derive_key = 0;
         w.sky = {};
         g_stats.hdri = false;
-        if (!rs || !rs->environment.sky_texture) { return; }
-        const texture_t* tex = assets::get(rs->environment.sky_texture);
-        // loading, or failed: the constant sky
-        if (!tex || tex->image == VK_NULL_HANDLE) { return; }
-        const u64_t guid = rs->environment.sky_texture.guid();
-        if (!tex->cube)
+        if (!rs || !g_source.texture) { return; }
+        const texture_t* tex = g_source.texture;
+        const u32_t key = key_of(g_source.guid);
+        const bool alive = graph::persistent_alive(g, SPECULAR_NAME, key) && graph::persistent_alive(g, SH_NAME, key);
+        VkImage& derived = g_derived[key];
+        const bool derive = !alive || derived != tex->image;
+        // lost while the kernels rebuild: the constant sky, next frame's resolve too (a new version)
+        if (derive && (pipelines::get(g_prefilter) == VK_NULL_HANDLE || pipelines::get(g_sh) == VK_NULL_HANDLE))
         {
-            static std::unordered_set<u64_t> warned;
-            if (warned.insert(guid).second)
-            {
-                TAU_LOG_WARN("RENDERER", "Sky texture {} is not an HDRI cube (import kind hdri): the constant sky",
-                             assets::path_of(rs->environment.sky_texture.handle));
-            }
+            derived = VK_NULL_HANDLE;
             return;
         }
-
-        const u32_t key = key_of(guid);
-        const bool alive = graph::persistent_alive(g, SPECULAR_NAME, key) && graph::persistent_alive(g, SH_NAME, key);
         // every usage up front (a new one recreates the image empty): storage on frames that only sample it, transfer
         // for captures and readbacks
         w.sky.specular = graph::persistent_image(
@@ -156,15 +192,8 @@ namespace tau::renderer::sky
             key);
         w.sky.sh = graph::persistent_buffer(g, SH_NAME, {sizeof(gpu::SkySH)}, key);
 
-        VkImage& derived = g_derived[key];
-        if (!alive || derived != tex->image)
+        if (derive)
         {
-            // still building: the constant sky until both run
-            if (pipelines::get(g_prefilter) == VK_NULL_HANDLE || pipelines::get(g_sh) == VK_NULL_HANDLE)
-            {
-                w.sky = {};
-                return;
-            }
             derived = tex->image;
             g_stats.derives++;
             const derive_pass_t d = {w.sky.specular, w.sky.sh,   tex->cube_id, static_cast<u32_t>(tex->width),
@@ -190,10 +219,11 @@ namespace tau::renderer::sky
     void commit(const graph::graph_t& g)
     {
         if (g_derive_key == 0) { return; }
-        // derived again next frame
+        // derived again next frame; its readers saw it unwritten
         if (graph::failed(g, g_derive_passes[0]) || graph::failed(g, g_derive_passes[1]))
         {
             g_derived.erase(g_derive_key);
+            g_version++;
         }
         g_derive_key = 0;
     }
@@ -228,6 +258,8 @@ namespace tau::renderer::sky
         // a face spans 2 at distance 1
         globals.sky_texel_angle = 2.0f / static_cast<f32>(g_frame.size);
     }
+
+    u64_t version() { return g_version; }
 
     stats_t stats() { return g_stats; }
 } // namespace tau::renderer::sky

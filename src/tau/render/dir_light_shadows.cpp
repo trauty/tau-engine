@@ -276,7 +276,8 @@ namespace tau::renderer::dir_light_shadows
             });
     }
 
-    void build(graph::graph_t& g, frame::view_targets_t& t, const render_scene_t* scene)
+    void build(graph::graph_t& g, const frame::world_targets_t& w, frame::view_targets_t& t,
+               const render_scene_t* scene)
     {
         const frame::render_view_t& view = t.view;
         const frame::debug_view_e debug_view = t.debug_view;
@@ -286,7 +287,7 @@ namespace tau::renderer::dir_light_shadows
         vs.built = false;
         vs.frame++;
         const view_settings_t& set = *t.settings;
-        if (!scene || !scene->dir_light.valid || !scene->dir_light.shadows || !set.debug.lighting.dir_light ||
+        if (!scene || !w.lighting->dir_light || !w.lighting->dir_light_shadows ||
             !set.graphics.shadows.dir_light_maps || !t.scene_depth.valid())
         {
             return;

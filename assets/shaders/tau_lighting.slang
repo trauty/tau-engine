@@ -247,11 +247,13 @@ public float3 eval_local_lights<let AREA : int, let MEDIUM : int>(LightRefs r, f
     if (r.count == 0u) { return 0.0f; }
     Light* lights = (Light*)r.lights;
     uint* grid = (uint*)r.grid;
-    const bool brute = (r.flags & TAU_LIGHT_REFS_BRUTE_FORCE) != 0u;
-    const uint cell = brute ? ~0u : light_grid_cell(r, pos);
+    // never set (the grid's no-culling mode replaced it at P19.3b): the branch keeps the fogged DirectLight kernels at
+    // 96 registers without spills, without it they spill at 80 (PLAN Open: their register budget)
+    const bool all_slots = (r.flags & TAU_LIGHT_REFS_ALL_SLOTS) != 0u;
+    const uint cell = all_slots ? ~0u : light_grid_cell(r, pos);
     // the cell lists its area lights last
-    const uint listed = brute ? r.count : world_grid_count(grid, cell);
-    const uint count = brute ? listed : listed - min(world_grid_extra(grid, cell), listed);
+    const uint listed = all_slots ? r.count : world_grid_count(grid, cell);
+    const uint count = all_slots ? listed : listed - min(world_grid_extra(grid, cell), listed);
 
     // the medium's reads once, MEDIUM = 0: none
     LightMedium lm = no_light_medium();
@@ -260,9 +262,9 @@ public float3 eval_local_lights<let AREA : int, let MEDIUM : int>(LightRefs r, f
     float vis_lum = 0.0, all_lum = 0.0;
     for (uint k = 0; k < count; ++k)
     {
-        const uint id = brute ? k : world_grid_id(grid, cell, k);
+        const uint id = all_slots ? k : world_grid_id(grid, cell, k);
         Light light = lights[id];
-        if (brute && light_is_area(light)) { continue; }
+        if (all_slots && light_is_area(light)) { continue; }
         // no sphere overlapping a surface
         light.radius = min(light.radius, 0.9f * ((float*)r.clearance)[id]);
         float3 l;
@@ -291,16 +293,16 @@ public float3 eval_local_lights<let AREA : int, let MEDIUM : int>(LightRefs r, f
     sum += rest * ratio;
     if (AREA != 0 && (r.flags & TAU_LIGHT_REFS_AREA) != 0u)
     {
-        sum += eval_area_lights<0, MEDIUM>(r, cell, brute, brute ? 0u : count, listed, pos, ng, n, v, albedo, roughness,
-                                   metallic, lod, ratio);
+        sum += eval_area_lights<0, MEDIUM>(r, cell, all_slots, all_slots ? 0u : count, listed, pos, ng, n, v, albedo,
+                                           roughness, metallic, lod, ratio);
     }
     return sum;
 }
 
-// the cell's area lights (k in [k0, k1); brute force: every slot, the others skipped), each tested like a point light
+// the cell's area lights (k in [k0, k1); all_slots: every slot, the others skipped), each tested like a point light
 // at its centre; ratio: the point/spot lights' visibility for an untested share; COARSE: local_light_visibility_coarse;
 // MEDIUM: through the medium
-float3 eval_area_lights<let COARSE : int, let MEDIUM : int>(LightRefs r, uint cell, bool brute, uint k0, uint k1,
+float3 eval_area_lights<let COARSE : int, let MEDIUM : int>(LightRefs r, uint cell, bool all_slots, uint k0, uint k1,
                                                             float3 pos, float3 ng, float3 n, float3 v, float3 albedo,
                                                             float roughness, float metallic, DrawnLod lod, float ratio)
 {
@@ -312,9 +314,9 @@ float3 eval_area_lights<let COARSE : int, let MEDIUM : int>(LightRefs r, uint ce
     float3 sum = 0.0;
     for (uint k = k0; k < k1; ++k)
     {
-        const uint id = brute ? k : world_grid_id(grid, cell, k);
+        const uint id = all_slots ? k : world_grid_id(grid, cell, k);
         const Light light = lights[id];
-        if (brute && !light_is_area(light)) { continue; }
+        if (all_slots && !light_is_area(light)) { continue; }
         float3 c = area_light_shade(light, shapes[id], pos, ng, n, v, albedo, roughness, metallic);
         if (all(c <= 0.0)) { continue; }
         if ((light.flags & TAU_LIGHT_NO_SHADOW) != 0u)
@@ -454,10 +456,9 @@ public float3 eval_local_lights_lambert<let AREA : int, let COARSE : int>(LightR
     if (r.count == 0u) { return 0.0f; }
     Light* lights = (Light*)r.lights;
     uint* grid = (uint*)r.grid;
-    const bool brute = (r.flags & TAU_LIGHT_REFS_BRUTE_FORCE) != 0u;
-    const uint cell = brute ? ~0u : light_grid_cell(r, pos);
-    const uint listed = brute ? r.count : world_grid_count(grid, cell);
-    const uint count = brute ? listed : listed - min(world_grid_extra(grid, cell), listed);
+    const uint cell = light_grid_cell(r, pos);
+    const uint listed = world_grid_count(grid, cell);
+    const uint count = listed - min(world_grid_extra(grid, cell), listed);
     // Lambert: no view direction
     const float3 v = ng;
     const LightMedium lm = light_medium();
@@ -470,9 +471,8 @@ public float3 eval_local_lights_lambert<let AREA : int, let COARSE : int>(LightR
         float vis_lum = 0.0f, all_lum = 0.0f;
         for (uint k = 0; k < count; ++k)
         {
-            const uint id = brute ? k : world_grid_id(grid, cell, k);
+            const uint id = world_grid_id(grid, cell, k);
             const Light light = lights[id];
-            if (brute && light_is_area(light)) { continue; }
             float3 l;
             float dist;
             float3 c = point_light_shade(light, pos, ng, n, v, albedo, -1.0f, 0.0f, l, dist);
@@ -505,9 +505,8 @@ public float3 eval_local_lights_lambert<let AREA : int, let COARSE : int>(LightR
         float3 total = 0.0f, unshadowed = 0.0f;
         for (uint k = 0; k < count; ++k)
         {
-            const uint id = brute ? k : world_grid_id(grid, cell, k);
+            const uint id = world_grid_id(grid, cell, k);
             const Light light = lights[id];
-            if (brute && light_is_area(light)) { continue; }
             float3 l;
             float dist;
             float3 c = point_light_shade(light, pos, ng, n, v, albedo, -1.0f, 0.0f, l, dist);
@@ -536,7 +535,7 @@ public float3 eval_local_lights_lambert<let AREA : int, let COARSE : int>(LightR
         {
             const uint k = top[j] & TOPK_INDEX_MASK;
             const float lum = asfloat(top[j] & ~TOPK_INDEX_MASK);
-            const uint id = brute ? k : world_grid_id(grid, cell, k);
+            const uint id = world_grid_id(grid, cell, k);
             const Light light = lights[id];
             float3 l;
             float dist;
@@ -554,8 +553,8 @@ public float3 eval_local_lights_lambert<let AREA : int, let COARSE : int>(LightR
     }
     if (AREA != 0 && (r.flags & TAU_LIGHT_REFS_AREA) != 0u)
     {
-        result += eval_area_lights<COARSE, 2>(r, cell, brute, brute ? 0u : count, listed, pos, ng, n, v, albedo, -1.0f,
-                                           0.0f, no_drawn_lod(), ratio);
+        result += eval_area_lights<COARSE, 2>(r, cell, false, count, listed, pos, ng, n, v, albedo, -1.0f, 0.0f,
+                                              no_drawn_lod(), ratio);
     }
     return result;
 }
@@ -606,9 +605,8 @@ bool point_light_sample(LightRefs r, uint id, float3 pos, float3 ng, out Light l
 // a ray hit's point / spot lights with more shadowed lights than shadow_max: the brightest shadow_max (unshadowed,
 // Lambert weighted) tested, the rest at their visibility ratio (eval_local_lights_lambert's split); NO_SHADOW and
 // below-surface ones as they are. Returns the ratio
-float visit_top_lights<let COARSE : int, V : ILightVisitor>(LightRefs r, bool brute, uint cell, uint count, float3 pos,
-                                                            float3 ng, float3 n, DrawnLod lod, uint shadow_max,
-                                                            inout V v)
+float visit_top_lights<let COARSE : int, V : ILightVisitor>(LightRefs r, uint cell, uint count, float3 pos, float3 ng,
+                                                            float3 n, DrawnLod lod, uint shadow_max, inout V v)
 {
     uint* grid = (uint*)r.grid;
     const uint k_max = min(shadow_max, TAU_GI_SHADOW_TOPK);
@@ -618,7 +616,7 @@ float visit_top_lights<let COARSE : int, V : ILightVisitor>(LightRefs r, bool br
     {
         Light light;
         LightSample s;
-        if (!point_light_sample(r, brute ? k : world_grid_id(grid, cell, k), pos, ng, light, s)) { continue; }
+        if (!point_light_sample(r, world_grid_id(grid, cell, k), pos, ng, light, s)) { continue; }
         if (s.visibility <= 0.0 || (light.flags & TAU_LIGHT_NO_SHADOW) != 0u)
         {
             v.light(s);
@@ -642,7 +640,7 @@ float visit_top_lights<let COARSE : int, V : ILightVisitor>(LightRefs r, bool br
         const float lum = asfloat(top[j] & ~TOPK_INDEX_MASK);
         Light light;
         LightSample s;
-        point_light_sample(r, brute ? k : world_grid_id(grid, cell, k), pos, ng, light, s);
+        point_light_sample(r, world_grid_id(grid, cell, k), pos, ng, light, s);
         const float fd = light.shadow_fade;
         top_vis[j] = local_light_visibility_lod<COARSE>(light, pos, ng, lod, s.l, s.distance);
         all_lum += lum * fd;
@@ -654,7 +652,7 @@ float visit_top_lights<let COARSE : int, V : ILightVisitor>(LightRefs r, bool br
     {
         Light light;
         LightSample s;
-        if (!point_light_sample(r, brute ? k : world_grid_id(grid, cell, k), pos, ng, light, s)) { continue; }
+        if (!point_light_sample(r, world_grid_id(grid, cell, k), pos, ng, light, s)) { continue; }
         if (s.visibility <= 0.0 || (light.flags & TAU_LIGHT_NO_SHADOW) != 0u) { continue; }
         s.visibility = ratio;
         for (uint j = 0; j < n_top; ++j)
@@ -678,15 +676,14 @@ public void visit_local_lights<let AREA : int, let COARSE : int, V : ILightVisit
 {
     if (r.count == 0u) { return; }
     uint* grid = (uint*)r.grid;
-    const bool brute = (r.flags & TAU_LIGHT_REFS_BRUTE_FORCE) != 0u;
-    const uint cell = brute ? ~0u : light_grid_cell(r, pos);
-    const uint listed = brute ? r.count : world_grid_count(grid, cell);
-    const uint count = brute ? listed : listed - min(world_grid_extra(grid, cell), listed);
+    const uint cell = light_grid_cell(r, pos);
+    const uint listed = world_grid_count(grid, cell);
+    const uint count = listed - min(world_grid_extra(grid, cell), listed);
 
     float ratio = 1.0;
     if (shadow_max < count)
     {
-        ratio = visit_top_lights<COARSE>(r, brute, cell, count, pos, ng, n, lod, shadow_max, v);
+        ratio = visit_top_lights<COARSE>(r, cell, count, pos, ng, n, lod, shadow_max, v);
     }
     else
     {
@@ -694,7 +691,7 @@ public void visit_local_lights<let AREA : int, let COARSE : int, V : ILightVisit
         bool deferred = false;
         for (uint k = 0; k < count; ++k)
         {
-            const uint id = brute ? k : world_grid_id(grid, cell, k);
+            const uint id = world_grid_id(grid, cell, k);
             Light light;
             LightSample s;
             if (!point_light_sample(r, id, pos, ng, light, s)) { continue; }
@@ -723,7 +720,7 @@ public void visit_local_lights<let AREA : int, let COARSE : int, V : ILightVisit
         {
             for (uint k = 0; k < count; ++k)
             {
-                const uint id = brute ? k : world_grid_id(grid, cell, k);
+                const uint id = world_grid_id(grid, cell, k);
                 Light light;
                 LightSample s;
                 if (!point_light_sample(r, id, pos, ng, light, s)) { continue; }
@@ -740,11 +737,10 @@ public void visit_local_lights<let AREA : int, let COARSE : int, V : ILightVisit
 
     Light* lights = (Light*)r.lights;
     LightShape* shapes = (LightShape*)r.shapes;
-    for (uint k = brute ? 0u : count; k < listed; ++k)
+    for (uint k = count; k < listed; ++k)
     {
-        const uint id = brute ? k : world_grid_id(grid, cell, k);
+        const uint id = world_grid_id(grid, cell, k);
         const Light light = lights[id];
-        if (brute && !light_is_area(light)) { continue; }
         float3 l, li;
         float dist;
         bool below;

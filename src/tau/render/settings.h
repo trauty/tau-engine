@@ -280,8 +280,8 @@ namespace tau::renderer
         bool dir_light = true;
         // off leaves only the directional light, sky and emission
         bool local_lights = true;
-        // every light slot at every pixel instead of the light grid's lists (checks the grid)
-        bool brute_force_lights = false;
+        // off: the light grid lists every light in every cell, up to its cap (checks its culling)
+        bool light_grid_culling = true;
         // off leaves emissive decals' emission without its area light
         bool decal_lights = true;
         // off skips the transparent domain

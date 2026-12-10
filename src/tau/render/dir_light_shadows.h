@@ -16,7 +16,8 @@ namespace tau::renderer::dir_light_shadows
 
     // after the visibility buffer, before the lighting; fills v.dir_light when the scene's directional light casts
     // cascades. A view without a valid history (a cut, a load) renders every cascade
-    void build(graph::graph_t& g, frame::view_targets_t& v, const render_scene_t* scene);
+    void build(graph::graph_t& g, const frame::world_targets_t& w, frame::view_targets_t& v,
+               const render_scene_t* scene);
     // every view's next build fits and renders every cascade, the stagger counts from 0 (measure::start)
     void restart();
     // after execute (also when the view graph did not run): cascades that did not render are fitted and drawn again

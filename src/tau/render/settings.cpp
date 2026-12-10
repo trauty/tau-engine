@@ -455,7 +455,7 @@ namespace tau::reflection
         structure<lighting_debug_t>(ctx, "Lighting Debug")
             .field<&lighting_debug_t::dir_light>("Directional Light")
             .field<&lighting_debug_t::local_lights>("Local Lights")
-            .field<&lighting_debug_t::brute_force_lights>("Brute Force Lights")
+            .field<&lighting_debug_t::light_grid_culling>("Light Grid Culling")
             .field<&lighting_debug_t::decal_lights>("Decal Lights")
             .field<&lighting_debug_t::transparency>("Transparency");
 

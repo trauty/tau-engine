@@ -282,6 +282,37 @@ namespace tau::renderer::frame
 
         const view_settings_t& world_settings() { return view_settings.empty() ? g_world_settings : view_settings[0]; }
 
+        lighting_inputs_t g_lighting;
+
+        // after sky::resolve, before the world graph
+        void resolve_lighting(const render_scene_t* rs, const view_settings_t& s)
+        {
+            const lighting_debug_t& d = s.debug.lighting;
+            lighting_inputs_t in;
+            if (rs)
+            {
+                in.dir_light = rs->dir_light.valid && d.dir_light;
+                if (in.dir_light)
+                {
+                    in.dir_light_shadows = rs->dir_light.shadows;
+                    in.dir_light_direction = rs->dir_light.direction;
+                    in.dir_light_color = rs->dir_light.color;
+                    in.dir_light_cos = rs->dir_light.cos_radius;
+                }
+                in.sky_radiance = rs->environment.sky_radiance;
+                in.sky_rotation = rs->environment.sky_rotation;
+            }
+            in.sky_version = sky::version();
+            in.local_lights = d.local_lights;
+            in.decal_lights = d.decal_lights;
+            in.light_grid_culling = d.light_grid_culling;
+            in.ambient_scale = s.graphics.lighting.ambient_scale;
+            in.shadowed_lights = s.graphics.gi.cache_shadowed_lights;
+            in.version = g_lighting.version;
+            if (!(in == g_lighting)) { in.version++; }
+            g_lighting = in;
+        }
+
         render_view_t build_view(const pending_view_t& p, VkExtent2D extent, const view_settings_t& s)
         {
             render_view_t v;
@@ -647,6 +678,7 @@ namespace tau::renderer::frame
         void fill_view_lighting(gpu::GlobalData& globals, const render_scene_t* rs, const exposure::values_t& ex,
                                 const view_settings_t& s)
         {
+            const lighting_inputs_t& l = g_lighting;
             globals.exposure = ex.exposure;
             globals.prev_exposure = ex.prev_exposure;
             globals.ambient_scale = s.graphics.lighting.ambient_scale;
@@ -656,12 +688,12 @@ namespace tau::renderer::frame
             globals.noise_offset = noise_offset();
             globals.blue_noise = noise::blue_noise();
             if (!rs) { return; }
-            globals.sky_radiance = vec4(rs->environment.sky_radiance, 0.0f);
-            if (!rs->dir_light.valid || !s.debug.lighting.dir_light) { return; }
-            globals.dir_light_flags = TAU_DIR_LIGHT_VALID | (rs->dir_light.shadows ? TAU_DIR_LIGHT_SHADOWS : 0u);
-            globals.dir_light_direction = vec4(rs->dir_light.direction, 0.0f);
-            globals.dir_light_illuminance = vec4(rs->dir_light.color, 0.0f);
-            globals.dir_light_cos = rs->dir_light.cos_radius;
+            globals.sky_radiance = vec4(l.sky_radiance, 0.0f);
+            if (!l.dir_light) { return; }
+            globals.dir_light_flags = TAU_DIR_LIGHT_VALID | (l.dir_light_shadows ? TAU_DIR_LIGHT_SHADOWS : 0u);
+            globals.dir_light_direction = vec4(l.dir_light_direction, 0.0f);
+            globals.dir_light_illuminance = vec4(l.dir_light_color, 0.0f);
+            globals.dir_light_cos = l.dir_light_cos;
         }
 
         // nothing drew the depth: far everywhere
@@ -748,7 +780,7 @@ namespace tau::renderer::frame
             {
                 scene::derive(*rs, world_settings());
                 // publishes its lights' tiles into their rows
-                light_shadows::update(w, *rs, world_settings(), main, frame_dt());
+                light_shadows::update(w, *rs, world_settings(), g_lighting, main, frame_dt());
                 scene::build(*rs, w);
             }
 
@@ -812,7 +844,7 @@ namespace tau::renderer::frame
             if (debug_view_info(v.debug_view).kind == debug_view_kind_e::UNLIT) { clear_color(g, v); }
             f.drawn = visbuffer::build(g, w, v, rs);
             if (!f.drawn) { clear_depth(g, v); }
-            if (f.drawn) { dir_light_shadows::build(g, v, rs); }
+            if (f.drawn) { dir_light_shadows::build(g, w, v, rs); }
         }
 
         // the view's lighting (or its debug view), the post chain into its output, its producers
@@ -887,6 +919,8 @@ namespace tau::renderer::frame
             ecs::registry_t& reg = world.registry;
             const render_scene_t* rs = world.render_scene;
             const render_view_t* main = frame_views.empty() ? nullptr : &frame_views[0];
+            sky::resolve(rs);
+            resolve_lighting(rs, world_settings());
 
             if (!record_world(cmd, world, main))
             {
@@ -908,6 +942,7 @@ namespace tau::renderer::frame
             world_targets_t w;
             w.main_view = main ? main->name_hash : MAIN_VIEW;
             w.settings = &world_settings();
+            w.lighting = &g_lighting;
             w.tables = {rs ? scene::instances(*rs) : graph::buffer_h{}, geometry::parts(g), materials::rows(g)};
 
             // each view's history, post profile and exposure, before any pass reads them

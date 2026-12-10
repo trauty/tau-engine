@@ -951,15 +951,6 @@ namespace tau::renderer::scene
             }
         }
 
-        // the [-1, 1]^3 of the box (the unit cube scaled by the transform) to world, inverted into rows; world bounds
-        // of the box (an ellipsoid's are inside them)
-        u64_t fnv(u64_t h, const void* data, size_t size)
-        {
-            const u8_t* b = static_cast<const u8_t*>(data);
-            for (size_t i = 0; i < size; i++) { h = (h ^ b[i]) * 1099511628211ull; }
-            return h;
-        }
-
         // the dense volume's box: its voxels (voxel_size per axis, at most TAU_FOG_DENSE_MAX_VOXELS), its bake inputs
         void derive_dense(render_scene_t::dense_volume_t& out, const fog_volume_t& v, const gpu::FogVolume& a,
                           const mat4& box)
@@ -996,13 +987,15 @@ namespace tau::renderer::scene
             // the density too: the light's grids hold its extinction
             const f32 fields[] = {out.edge,   out.frequency,       out.amount, out.coverage,
                                   out.detail, out.height_gradient, a.density};
-            u64_t h = fnv(1469598103934665603ull, &box, sizeof(box));
-            h = fnv(h, out.dims, sizeof(out.dims));
-            h = fnv(h, fields, sizeof(fields));
-            h = fnv(h, &out.octaves, sizeof(out.octaves));
-            out.hash = fnv(h, &out.shape, sizeof(out.shape));
+            u64_t h = hash_bytes64(1469598103934665603ull, &box, sizeof(box));
+            h = hash_bytes64(h, out.dims, sizeof(out.dims));
+            h = hash_bytes64(h, fields, sizeof(fields));
+            h = hash_bytes64(h, &out.octaves, sizeof(out.octaves));
+            out.hash = hash_bytes64(h, &out.shape, sizeof(out.shape));
         }
 
+        // the [-1, 1]^3 of the box (the unit cube scaled by the transform) to world, inverted into rows; world bounds
+        // of the box (an ellipsoid's are inside them)
         void sync_fog_volumes(render_scene_t& s, ecs::registry_t& reg)
         {
             s.fog_volumes.clear();

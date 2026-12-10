@@ -82,23 +82,6 @@ namespace tau::renderer::gi
             u32_t count = TAU_GI_CASCADES;
         };
 
-        // the directional light and sky as the world data last saw them: a change boosts it everywhere
-        struct light_key_t
-        {
-            vec3 dir_light_direction;
-            vec3 dir_light_color;
-            f32 dir_light_cos = 0.0f;
-            bool dir_light = false;
-            vec3 sky_radiance;
-            f32 sky_rotation = 0.0f;
-            u64_t sky_texture = 0;
-            u32_t sky_derives = 0;
-            bool local_lights = false;
-            bool decal_lights = false;
-
-            bool operator==(const light_key_t&) const = default;
-        };
-
         // a box where something changed, and the cache frame of its last change
         struct region_t
         {
@@ -141,7 +124,8 @@ namespace tau::renderer::gi
             // the boost's frames left; after a cut every cascade is updated as often meanwhile
             u32_t boost = 0;
             bool boost_cut = false;
-            light_key_t light;
+            // the lighting inputs' version the world data last saw: a change boosts it everywhere
+            u64_t lighting = 0;
             region_t regions[TAU_GI_REGIONS];
             u32_t region_count = 0;
             std::vector<volume_slot_t> volumes;
@@ -437,25 +421,6 @@ namespace tau::renderer::gi
             }
             if (best != ~0u) { st.volume_cursor = best; }
             return best;
-        }
-
-        light_key_t light_key(const render_scene_t& scene, const lighting_debug_t& l)
-        {
-            light_key_t k;
-            k.dir_light = scene.dir_light.valid && l.dir_light;
-            if (k.dir_light)
-            {
-                k.dir_light_direction = scene.dir_light.direction;
-                k.dir_light_color = scene.dir_light.color;
-                k.dir_light_cos = scene.dir_light.cos_radius;
-            }
-            k.sky_radiance = scene.environment.sky_radiance;
-            k.sky_rotation = scene.environment.sky_rotation;
-            k.sky_texture = scene.environment.sky_texture.handle.guid;
-            k.sky_derives = sky::stats().derives;
-            k.local_lights = l.local_lights;
-            k.decal_lights = l.decal_lights;
-            return k;
         }
 
         // the class's cache kernel: its shade() for a shaded class
@@ -906,9 +871,8 @@ namespace tau::renderer::gi
         const bool restarted = update_cascades(c, center, spacing, s, debug.gi.freeze, weighted0);
 
         // the boost: probes and cache entries follow at once, easing back to their hysteresis
-        const light_key_t key = light_key(*scene, debug.lighting);
-        const bool light_edit = key != g_state.light;
-        g_state.light = key;
+        const bool light_edit = w.lighting->version != g_state.lighting;
+        g_state.lighting = w.lighting->version;
         if (reset || restarted || light_edit || cut_now)
         {
             g_state.boost = s.boost_frames;
@@ -1011,9 +975,9 @@ namespace tau::renderer::gi
             .center = center,
             .world_exposure = std::ldexp(1.0f, g_state.world_ev),
             .budget = budget,
-            .shadowed_lights = s.cache_shadowed_lights,
+            .shadowed_lights = w.lighting->shadowed_lights,
             .class_bins = class_bins(),
-            .decal_gi = debug.lighting.decal_lights ? 1u : 0u,
+            .decal_gi = w.lighting->decal_lights ? 1u : 0u,
             .bounce = debug.gi.cache_bounce,
             .hysteresis = hysteresis,
             .blend = blend,

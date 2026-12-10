@@ -959,8 +959,8 @@ namespace tau::renderer::light_shadows
 
     void restart() { g_restart = true; }
 
-    void update(graph::graph_t& g, render_scene_t& s, const view_settings_t& set, const frame::render_view_t* view,
-                f32 dt)
+    void update(graph::graph_t& g, render_scene_t& s, const view_settings_t& set,
+                const frame::lighting_inputs_t& lighting, const frame::render_view_t* view, f32 dt)
     {
         ZoneScopedN("Light shadows");
         state_t& st = g_state;
@@ -968,7 +968,7 @@ namespace tau::renderer::light_shadows
         st.faces.clear();
         st.undo.clear();
         st.built = false;
-        bool active = set.graphics.shadows.local_maps && set.debug.lighting.local_lights && view != nullptr;
+        bool active = set.graphics.shadows.local_maps && lighting.local_lights && view != nullptr;
         if (active)
         {
             // any light that may cast
