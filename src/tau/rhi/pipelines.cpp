@@ -302,8 +302,7 @@ namespace tau::renderer::pipelines
             note_pipeline_created(ms_since(start));
             if (result != VK_SUCCESS)
             {
-                TAU_LOG_ERROR("PIPELINES", "Failed to create the pipeline {} (VkResult {})", name,
-                              static_cast<i32>(result));
+                TAU_LOG_ERROR("PIPELINES", "Failed to create the pipeline {}: {}", name, result_name(result));
                 return VK_NULL_HANDLE;
             }
             device::name(pipeline, VK_OBJECT_TYPE_PIPELINE, name.c_str());

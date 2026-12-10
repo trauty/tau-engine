@@ -18,6 +18,7 @@
 #include <mutex>
 #include <optional>
 #include <stb/stb_image.h>
+#include <utility>
 #include <vector>
 
 namespace tau
@@ -70,7 +71,7 @@ namespace tau
         }
 
         const VkDeviceSize data_size = ktxTexture_GetDataSize(ktxTexture(k_tex));
-        const renderer::transfer::staging_t staging = renderer::transfer::stage(data_size);
+        renderer::transfer::staging_t staging = renderer::transfer::stage(data_size);
         if (staging.data) { std::memcpy(staging.data, ktxTexture_GetData(ktxTexture(k_tex)), data_size); }
 
         if (!staging.data)
@@ -124,7 +125,6 @@ namespace tau
                            nullptr) != VK_SUCCESS)
         {
             TAU_LOG_ERROR("TEXTURE", "Failed to allocate GPU memory for texture: {}", path);
-            renderer::transfer::discard(staging);
             ktxTexture_Destroy(ktxTexture(k_tex));
             return std::nullopt;
         }
@@ -172,7 +172,6 @@ namespace tau
             }
             if (tex.cube_view != VK_NULL_HANDLE) { vkDestroyImageView(renderer::ctx.device, tex.cube_view, nullptr); }
             vmaDestroyImage(renderer::ctx.allocator, tex.image, tex.allocation);
-            renderer::transfer::discard(staging);
             ktxTexture_Destroy(ktxTexture(k_tex));
             return std::nullopt;
         }
@@ -208,7 +207,7 @@ namespace tau
                                                .baseArrayLayer = 0,
                                                .layerCount = layers};
         // READY once copied: nothing samples it before its acquire
-        assets::await_upload(renderer::transfer::upload_image(staging, tex.image, range, copy_regions.data(),
+        assets::await_upload(renderer::transfer::upload_image(std::move(staging), tex.image, range, copy_regions.data(),
                                                               static_cast<u32_t>(copy_regions.size())));
 
         for (u32_t face = 0; face < layers; face++)

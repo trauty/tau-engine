@@ -17,7 +17,6 @@ namespace tau::renderer::deletion
         SWAPCHAIN,
         SEMAPHORE,
         BINDLESS,
-        MATERIAL_RANGE,
         // a module's own range, given back through its function
         CALLBACK,
         ACCELERATION_STRUCTURE,
@@ -48,12 +47,6 @@ namespace tau::renderer::deletion
                 u32_t kind;
                 u32_t index;
             } bindless;
-
-            struct
-            {
-                u32_t offset;
-                u32_t size;
-            } range;
 
             struct
             {

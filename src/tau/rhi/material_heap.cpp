@@ -4,7 +4,6 @@
 #include "tau/rhi/context.h"
 #include "tau/rhi/deletion.h"
 #include "tau/rhi/device.h"
-#include "tau/rhi/renderer_constants.h"
 
 #include <bit>
 #include <cstring>
@@ -27,7 +26,7 @@ namespace tau::renderer::material_heap
         u32_t g_top = 0;
         u32_t g_used = 0;
         u32_t g_grown = 0;
-        u64_t g_writes = 0;
+        u64_t g_allocations = 0;
         // what the GPU buffer holds, so growing copies from cached memory, not write-combined
         std::vector<u8> g_shadow;
         // power of two classes from MIN_BLOCK
@@ -98,6 +97,14 @@ namespace tau::renderer::material_heap
             g_capacity = capacity;
             return true;
         }
+
+        // from the deletion queue
+        void release(u32_t offset, u32_t size_class)
+        {
+            std::scoped_lock lock(g_mutex);
+            g_free[size_class].push_back(offset);
+            g_used -= block_size(size_class);
+        }
     } // namespace
 
     void init(u32_t initial_size)
@@ -117,68 +124,48 @@ namespace tau::renderer::material_heap
         for (std::vector<u32_t>& f : g_free) { f.clear(); }
     }
 
-    u32_t allocate(u32_t size)
+    material_block_h allocate(const void* data, u32_t size)
     {
         const u32_t cls = class_of(size);
         if (cls >= CLASS_COUNT)
         {
             TAU_LOG_ERROR("MATERIAL", "Material data of {} bytes is too large", size);
-            return BINDLESS_NULL_HANDLE;
+            return {};
         }
 
         std::scoped_lock lock(g_mutex);
-        g_used += block_size(cls);
+        u32_t offset = g_top;
         if (!g_free[cls].empty())
         {
-            const u32_t offset = g_free[cls].back();
+            offset = g_free[cls].back();
             g_free[cls].pop_back();
-            return offset;
         }
-
-        const u32_t offset = g_top;
-        if (offset + block_size(cls) > g_capacity)
+        else
         {
-            TAU_LOG_WARN("MATERIAL", "Material heap full mid frame, grown at once");
-            if (!grow(offset + block_size(cls)))
+            if (offset + block_size(cls) > g_capacity)
             {
-                g_used -= block_size(cls);
-                return BINDLESS_NULL_HANDLE;
+                TAU_LOG_WARN("MATERIAL", "Material heap full mid frame, grown at once");
+                if (!grow(offset + block_size(cls))) { return {}; }
             }
+            g_top += block_size(cls);
         }
-        g_top += block_size(cls);
-        return offset;
-    }
-
-    void free(u32_t offset, u32_t size)
-    {
-        if (offset == BINDLESS_NULL_HANDLE) { return; }
-        deletion::entry_t e{.kind = deletion::kind_e::MATERIAL_RANGE};
-        e.handle.range = {offset, size};
-        deletion::retire(e);
-    }
-
-    void release(u32_t offset, u32_t size)
-    {
-        const u32_t cls = class_of(size);
-        std::scoped_lock lock(g_mutex);
-        g_free[cls].push_back(offset);
-        g_used -= block_size(cls);
-    }
-
-    void write(u32_t offset, const void* data, u32_t size)
-    {
-        if (offset == BINDLESS_NULL_HANDLE) { return; }
-        std::scoped_lock lock(g_mutex);
-        if (offset + size > g_capacity) { return; }
+        g_used += block_size(cls);
         std::memcpy(g_shadow.data() + offset, data, size);
         std::memcpy(g_mapped + offset, data, size);
-        g_writes++;
+        g_allocations++;
+        return {offset, cls};
+    }
+
+    void free(material_block_h block)
+    {
+        if (!block.valid()) { return; }
+        deletion::retire(deletion::callback(&release, block.offset, block.size_class));
     }
 
     u64_t version()
     {
         std::scoped_lock lock(g_mutex);
-        return g_writes;
+        return g_allocations;
     }
 
     VkDeviceAddress address()

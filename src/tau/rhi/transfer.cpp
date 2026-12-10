@@ -62,6 +62,9 @@ namespace tau::renderer::transfer
             u64_t id = 0;
             // the upload's timeline value, PENDING until submitted, 0 when discarded
             u64_t value = PENDING;
+            // for the stall warning
+            std::source_location caller;
+            std::chrono::steady_clock::time_point staged;
         };
 
         struct ring_t
@@ -160,8 +163,16 @@ namespace tau::renderer::transfer
             return cmd;
         }
 
+        // the region handed on: its destructor leaves it alone
+        void forget(staging_t& staging)
+        {
+            staging.buffer = VK_NULL_HANDLE;
+            staging.own_allocation = VK_NULL_HANDLE;
+            staging.data = nullptr;
+        }
+
         // staging freed once copied; graphics acquires from then on
-        u64_t finish(VkCommandBuffer cmd, const staging_t& staging, const acquire_t& acquire)
+        u64_t finish(VkCommandBuffer cmd, staging_t& staging, const acquire_t& acquire)
         {
             VK_CHECK(vkEndCommandBuffer(cmd));
 
@@ -204,9 +215,65 @@ namespace tau::renderer::transfer
                 std::scoped_lock lock(g_acquire_mutex);
                 g_acquires.push_back(a);
             }
+            // the region is the upload's now
+            forget(staging);
             return value;
         }
+
+        void discard(staging_t& staging)
+        {
+            if (staging.buffer == VK_NULL_HANDLE) { return; }
+            if (staging.buffer != g_ring.buffer)
+            {
+                vmaDestroyBuffer(ctx.allocator, staging.buffer, staging.own_allocation);
+            }
+            else
+            {
+                {
+                    std::scoped_lock lock(g_ring.mutex);
+                    if (region_t* region = find_region(staging.id)) { region->value = 0; }
+                }
+                g_ring.changed.notify_all();
+            }
+            forget(staging);
+        }
+
+        // locked; once per stalled stage()
+        void warn_stall(VkDeviceSize size, const std::source_location& caller)
+        {
+            const region_t& front = g_ring.regions.front();
+            const f64 age = std::chrono::duration<f64>(std::chrono::steady_clock::now() - front.staged).count();
+            TAU_LOG_WARN("TRANSFER",
+                         "Staging {} bytes ({}:{}) waits over a second: the oldest region, {} bytes staged {:.1f} s "
+                         "ago by {}:{} ({}), is {}",
+                         size, caller.file_name(), caller.line(), front.end - front.begin, age,
+                         front.caller.file_name(), front.caller.line(), front.caller.function_name(),
+                         front.value == PENDING ? "not uploaded or dropped yet" : "still uploading");
+        }
     } // namespace
+
+    staging_t::staging_t(staging_t&& other) noexcept
+        : buffer(other.buffer), offset(other.offset), data(other.data), size(other.size), id(other.id),
+          own_allocation(other.own_allocation)
+    { forget(other); }
+
+    staging_t& staging_t::operator=(staging_t&& other) noexcept
+    {
+        if (this != &other)
+        {
+            discard(*this);
+            buffer = other.buffer;
+            offset = other.offset;
+            data = other.data;
+            size = other.size;
+            id = other.id;
+            own_allocation = other.own_allocation;
+            forget(other);
+        }
+        return *this;
+    }
+
+    staging_t::~staging_t() { discard(*this); }
 
     void init()
     {
@@ -263,7 +330,7 @@ namespace tau::renderer::transfer
         g_timeline = VK_NULL_HANDLE;
     }
 
-    staging_t stage(VkDeviceSize size)
+    staging_t stage(VkDeviceSize size, std::source_location caller)
     {
         ZoneScoped;
 
@@ -294,6 +361,8 @@ namespace tau::renderer::transfer
             return own;
         }
 
+        const auto start = std::chrono::steady_clock::now();
+        bool warned = false;
         for (;;)
         {
             u64_t wait_for = 0;
@@ -305,8 +374,20 @@ namespace tau::renderer::transfer
                 if (at != RING_SIZE)
                 {
                     const u64_t id = g_ring.next_id++;
-                    g_ring.regions.push_back({at, at + size, id, PENDING});
-                    return {g_ring.buffer, at, g_ring.data + at, size, id};
+                    g_ring.regions.push_back({at, at + size, id, PENDING, caller, std::chrono::steady_clock::now()});
+                    staging_t out;
+                    out.buffer = g_ring.buffer;
+                    out.offset = at;
+                    out.data = g_ring.data + at;
+                    out.size = size;
+                    out.id = id;
+                    return out;
+                }
+
+                if (!warned && std::chrono::steady_clock::now() - start > std::chrono::seconds(1))
+                {
+                    warn_stall(size, caller);
+                    warned = true;
                 }
 
                 // the oldest region holds the space: its submit, or its upload
@@ -321,23 +402,7 @@ namespace tau::renderer::transfer
         }
     }
 
-    void discard(const staging_t& staging)
-    {
-        if (staging.buffer == VK_NULL_HANDLE) { return; }
-        if (staging.buffer != g_ring.buffer)
-        {
-            vmaDestroyBuffer(ctx.allocator, staging.buffer, staging.own_allocation);
-            return;
-        }
-
-        {
-            std::scoped_lock lock(g_ring.mutex);
-            if (region_t* region = find_region(staging.id)) { region->value = 0; }
-        }
-        g_ring.changed.notify_all();
-    }
-
-    u64_t upload_buffer(const staging_t& staging, VkBuffer buffer, VkDeviceSize size)
+    u64_t upload_buffer(staging_t&& staging, VkBuffer buffer, VkDeviceSize size)
     {
         VkCommandBuffer cmd = begin();
         const VkBufferCopy region = {.srcOffset = staging.offset, .dstOffset = 0, .size = size};
@@ -371,7 +436,7 @@ namespace tau::renderer::transfer
         return finish(cmd, staging, acquire);
     }
 
-    u64_t upload_image(const staging_t& staging, VkImage image, const VkImageSubresourceRange& range,
+    u64_t upload_image(staging_t&& staging, VkImage image, const VkImageSubresourceRange& range,
                        const VkBufferImageCopy* regions, u32_t count)
     {
         VkCommandBuffer cmd = begin();
@@ -453,7 +518,7 @@ namespace tau::renderer::transfer
         const VkResult res = vkWaitSemaphores(ctx.device, &wait, UINT64_MAX);
         if (res != VK_SUCCESS)
         {
-            TAU_LOG_FATAL("TRANSFER", "Waiting for upload {} failed: {}", value, static_cast<i32>(res));
+            TAU_LOG_FATAL("TRANSFER", "Waiting for upload {} failed: {}", value, result_name(res));
             abort();
         }
     }

@@ -76,7 +76,7 @@ namespace tau::renderer
             slot.capacity = 0;
         }
 
-        // a mapped transfer destination, its mapping
+        // a mapped transfer destination, its mapping; nullptr: no memory (logged)
         u8_t* create_host(u64_t bytes, const char* name, VkBuffer& buffer, VmaAllocation& allocation)
         {
             const VkBufferCreateInfo buf_info = {
@@ -91,15 +91,23 @@ namespace tau::renderer
             };
 
             VmaAllocationInfo info;
-            VK_CHECK(vmaCreateBuffer(ctx.allocator, &buf_info, &alloc_info, &buffer, &allocation, &info));
+            const VkResult result = vmaCreateBuffer(ctx.allocator, &buf_info, &alloc_info, &buffer, &allocation, &info);
+            if (result != VK_SUCCESS)
+            {
+                TAU_LOG_ERROR("RENDERER", "No {} buffer of {} bytes: {}", name, bytes, result_name(result));
+                buffer = VK_NULL_HANDLE;
+                allocation = VK_NULL_HANDLE;
+                return nullptr;
+            }
             device::name_allocation(allocation, name);
             return static_cast<u8_t*>(info.pMappedData);
         }
 
-        void create(slot_t& slot, u64_t capacity)
+        bool create(slot_t& slot, u64_t capacity)
         {
             slot.mapped = create_host(capacity, "readback", slot.buffer, slot.allocation);
-            slot.capacity = capacity;
+            slot.capacity = slot.mapped ? capacity : 0;
+            return slot.mapped != nullptr;
         }
     } // namespace
 
@@ -126,9 +134,8 @@ namespace tau::renderer
                 return false;
             }
             destroy(slot);
-            create(slot, std::max(MIN_CAPACITY, size * 2));
             offset = 0;
-            return true;
+            return create(slot, std::max(MIN_CAPACITY, size * 2));
         }
 
         // semaphore wait alone does not make transfer writes host visible
@@ -243,6 +250,13 @@ namespace tau::renderer
             for (u32_t i = 0; i < MAX_FRAMES_IN_FLIGHT; i++)
             {
                 e.mapped[i] = create_host(bytes, name, e.buffers[i], e.allocations[i]);
+                if (!e.mapped[i])
+                {
+                    // never read back
+                    release(e);
+                    free_persistents.push_back(index);
+                    return;
+                }
             }
             e.bytes = bytes;
             e.latest.assign(bytes, 0);

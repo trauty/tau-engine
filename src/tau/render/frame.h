@@ -24,6 +24,19 @@ namespace tau
 
 namespace tau::renderer::stats { struct sink_t; } // namespace tau::renderer::stats
 
+namespace tau::renderer
+{
+    // views drawn per frame (their globals slots); views past it are dropped with an error
+    constexpr u32_t MAX_VIEWS_PER_FRAME = 32;
+
+    // producer orders; below LIGHTING: after the G-buffer, before the lighting reads it (the outputs are declared,
+    // nothing post wrote them)
+    constexpr i32 FEATURE_ORDER_LIGHTING = 0;
+    constexpr i32 FEATURE_ORDER_AFTER_POST = 1000;
+    constexpr i32 FEATURE_ORDER_OVERLAY = FEATURE_ORDER_AFTER_POST + 10;
+    constexpr i32 FEATURE_ORDER_UI = FEATURE_ORDER_AFTER_POST + 100;
+} // namespace tau::renderer
+
 // the frame: views, the frame loop, the per view globals, then the graph part (post and every pass producer)
 namespace tau::renderer::frame
 {

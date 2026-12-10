@@ -176,7 +176,7 @@ namespace tau
         if (!bound) { return; }
 
         const texture_t* tex = assets::get(*bound);
-        if (!tex) { tex = assets::get(assets::load<texture_t>(renderer::FALLBACK_TEXTURE_PATH)); }
+        if (!tex) { tex = assets::get(assets::load<texture_t>(FALLBACK_TEXTURE_PATH)); }
 
         set<u32_t>(name_hash, tex ? tex->bindless_id : renderer::BINDLESS_NULL_HANDLE);
     }

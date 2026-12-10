@@ -2,7 +2,6 @@
 
 #include "tau/rhi/bindless.h"
 #include "tau/rhi/context.h"
-#include "tau/rhi/material_heap.h"
 
 #include <deque>
 #include <mutex>
@@ -34,7 +33,6 @@ namespace tau::renderer::deletion
             case kind_e::BINDLESS:
                 bindless::release(static_cast<bindless::kind_e>(h.bindless.kind), h.bindless.index);
                 break;
-            case kind_e::MATERIAL_RANGE: material_heap::release(h.range.offset, h.range.size); break;
             case kind_e::CALLBACK: h.callback.fn(h.callback.a, h.callback.b); break;
             case kind_e::ACCELERATION_STRUCTURE:
                 vkDestroyAccelerationStructureKHR(ctx.device, h.accel.as, nullptr);

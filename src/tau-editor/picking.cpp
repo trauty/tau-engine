@@ -8,7 +8,6 @@
 #include "tau/render/scene.h"
 #include "tau/render/visbuffer.h"
 #include "tau/rhi/readback.h"
-#include "tau/rhi/renderer_constants.h"
 #include "tau/systems/guid.h"
 #include "tau/world.h"
 

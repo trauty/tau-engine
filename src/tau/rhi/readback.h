@@ -11,7 +11,8 @@ namespace tau::renderer
     using readback_ticket_t = u64_t;
     constexpr readback_ticket_t READBACK_NONE = 0;
 
-    // call inside a pass callback, the image handed over as a transfer source
+    // call inside a pass callback, the image handed over as a transfer source; READBACK_NONE: it did not fit this
+    // frame, or no memory (logged)
     TAU_ENGINE_API readback_ticket_t record_readback(VkCommandBuffer cmd, VkImage image, VkImageAspectFlags aspect,
                                                      u32_t texel_size, VkRect2D rect);
 
@@ -43,7 +44,7 @@ namespace tau::renderer
             u32_t id = 0;
         };
 
-        // bytes per copy (a valid one is replaced)
+        // bytes per copy (a valid one is replaced); stays invalid without memory (logged)
         TAU_ENGINE_API void create(persistent_t& p, u64_t bytes, const char* name);
         // inside a pass callback, src handed over as a transfer source: p's bytes from src at offset into this frame's
         // buffer, host visible once the frame completed

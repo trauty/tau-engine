@@ -213,12 +213,12 @@ namespace tau::renderer::volumetrics
                           std::vector<u32_t>& dense)
         {
             u32_t in_view = 0;
-            table::table_t& lights = const_cast<table::table_t&>(scene.lights);
-            out.assign(std::max(lights.slots, 1u), 0u);
-            dense.assign(std::max(lights.slots, 1u), 0u);
-            for (u32_t slot = 0; slot < lights.slots; slot++)
+            const auto lights = table::lock(scene.lights);
+            out.assign(std::max(lights.slots(), 1u), 0u);
+            dense.assign(std::max(lights.slots(), 1u), 0u);
+            for (u32_t slot = 0; slot < lights.slots(); slot++)
             {
-                const gpu::Light& l = *static_cast<const gpu::Light*>(table::row(lights, 0, slot));
+                const gpu::Light& l = *lights.row<gpu::Light>(0, slot);
                 if (!(l.range > 0.0f)) { continue; }
                 const f32 r2 = l.range * l.range;
                 for (u32_t i = 0; i < scene.fog_volumes.size(); i++)
@@ -243,11 +243,11 @@ namespace tau::renderer::volumetrics
                           bool dense, u32_t count, std::vector<u32_t>& out)
         {
             out.clear();
-            table::table_t& lights = const_cast<table::table_t&>(scene.lights);
-            for (u32_t slot = 0; slot < std::min(lights.slots, count); slot++)
+            const auto lights = table::lock(scene.lights);
+            for (u32_t slot = 0; slot < std::min(lights.slots(), count); slot++)
             {
-                const gpu::Light& l = *static_cast<const gpu::Light*>(table::row(lights, 0, slot));
-                const gpu::LightShape& shape = *static_cast<const gpu::LightShape*>(table::row(lights, 1, slot));
+                const gpu::Light& l = *lights.row<gpu::Light>(0, slot);
+                const gpu::LightShape& shape = *lights.row<gpu::LightShape>(1, slot);
                 if (!(l.range > 0.0f) || !(shape.volumetric > 0.0f)) { continue; }
                 if (!all && (l.flags & TAU_LIGHT_VOLUMETRIC_PIXEL) == 0) { continue; }
                 const bool media = (slot < g_frame.light_media.size() && g_frame.light_media[slot] != 0) ||
@@ -532,7 +532,7 @@ namespace tau::renderer::volumetrics
                 if (!kept[k] && g_dense[k].key != 0) { release_dense_slot(g, k); }
             }
 
-            table::table_t& lights = const_cast<table::table_t&>(scene.lights);
+            const auto lights = table::lock(scene.lights);
             const u32_t grids = s.dense_light_grids;
             const bool dir_light = lighting.dir_light;
             g_frame.dense.resize(n);
@@ -653,10 +653,10 @@ namespace tau::renderer::volumetrics
                     f32 weight;
                 };
                 std::vector<pick_t> picks;
-                for (u32_t l = 0; l < lights.slots && grids > 0; l++)
+                for (u32_t l = 0; l < lights.slots() && grids > 0; l++)
                 {
                     if (l >= g_frame.light_dense.size() || (g_frame.light_dense[l] & (1u << i)) == 0) { continue; }
-                    const gpu::Light& light = *static_cast<const gpu::Light*>(table::row(lights, 0, l));
+                    const gpu::Light& light = *lights.row<gpu::Light>(0, l);
                     picks.push_back({l, light_weight(light, in.gpu)});
                 }
                 std::sort(picks.begin(), picks.end(),
@@ -696,7 +696,7 @@ namespace tau::renderer::volumetrics
                 {
                     dense_slot_t::light_grid_t& lg = st.lights[k];
                     if (lg.slot == ~0u) { continue; }
-                    const gpu::Light& light = *static_cast<const gpu::Light*>(table::row(lights, 0, lg.slot));
+                    const gpu::Light& light = *lights.row<gpu::Light>(0, lg.slot);
                     const u32_t gd[3] = {grid_dim(in.dims[0], TAU_FOG_DENSE_LIGHT_DIV, TAU_FOG_DENSE_LIGHT_TEXELS),
                                          grid_dim(in.dims[1], TAU_FOG_DENSE_LIGHT_DIV, TAU_FOG_DENSE_LIGHT_TEXELS),
                                          grid_dim(in.dims[2], TAU_FOG_DENSE_LIGHT_DIV, TAU_FOG_DENSE_LIGHT_TEXELS)};

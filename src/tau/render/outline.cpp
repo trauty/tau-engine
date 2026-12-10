@@ -9,10 +9,10 @@
 #include "tau/rhi/frame_upload.h"
 #include "tau/rhi/gpu_structs.h"
 #include "tau/rhi/pipelines.h"
-#include "tau/rhi/renderer_constants.h"
 #include "tau/world.h"
 
 #include <algorithm>
+#include <utility>
 #include <vector>
 
 namespace tau::renderer::outline
@@ -144,15 +144,16 @@ namespace tau::renderer::outline
 
         void add(render_scene_t& scene, std::span<const u32_t> slots, std::vector<u32_t>& bits, u32_t flag)
         {
-            const u32_t total = scene.instances.slots;
+            const auto instances = table::lock(std::as_const(scene.instances));
+            const geometry::parts_lock_t parts = geometry::lock_parts();
+            const u32_t total = instances.slots();
             for (const u32_t slot : slots)
             {
                 if (slot >= total) { continue; }
                 bits[slot >> 5] |= 1u << (slot & 31u);
-                gpu::Instance inst;
-                table::read(scene.instances, 0, slot, &inst);
+                const gpu::Instance& inst = *instances.row<gpu::Instance>(0, slot);
                 if ((inst.flags & (TAU_INSTANCE_REMOVED | TAU_INSTANCE_HIDDEN)) != 0) { continue; }
-                const u32_t meshlets = geometry::part_cull(inst.part).level0_meshlets;
+                const u32_t meshlets = parts.cull(inst.part).level0_meshlets;
                 for (u32_t m = 0; m < meshlets; m++)
                 {
                     g_entries.push_back(slot);

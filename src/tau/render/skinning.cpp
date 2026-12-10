@@ -17,6 +17,7 @@
 
 #include <algorithm>
 #include <mutex>
+#include <span>
 #include <vector>
 
 namespace tau::renderer::skinning
@@ -124,13 +125,16 @@ namespace tau::renderer::skinning
         }
         // the source's meshlet spheres (bind pose: the transparent pass's sort keys)
         std::vector<vec4> spheres;
-        std::vector<vec4> part_spheres;
-        for (std::size_t i = 0; i < mesh.parts.size(); i++)
         {
-            geometry::part_meshlet_spheres(mesh.first_part_slot + static_cast<u32_t>(i), part_spheres);
-            const u32_t n = mesh.parts[i].lod_count > 0 ? mesh.parts[i].lods[0].meshlet_count : 0;
-            part_spheres.resize(n, vec4{0.0f, 0.0f, 0.0f, 0.0f});
-            spheres.insert(spheres.end(), part_spheres.begin(), part_spheres.end());
+            const geometry::parts_lock_t parts = geometry::lock_parts();
+            for (std::size_t i = 0; i < mesh.parts.size(); i++)
+            {
+                const std::span<const vec4> part = parts.spheres(mesh.first_part_slot + static_cast<u32_t>(i));
+                const std::size_t n = mesh.parts[i].lod_count > 0 ? mesh.parts[i].lods[0].meshlet_count : 0;
+                const std::size_t kept = std::min(n, part.size());
+                spheres.insert(spheres.end(), part.begin(), part.begin() + static_cast<std::ptrdiff_t>(kept));
+                spheres.resize(spheres.size() + (n - kept), vec4{0.0f, 0.0f, 0.0f, 0.0f});
+            }
         }
         out.first_slot = geometry::add_parts(records, true, spheres);
         out.part_count = static_cast<u32_t>(records.size());

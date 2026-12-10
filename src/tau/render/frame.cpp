@@ -216,7 +216,7 @@ namespace tau::renderer::frame
                 {
                     if (!g_acquire_failed_reported)
                     {
-                        TAU_LOG_ERROR("RENDERER", "Swapchain acquire failed: {}", static_cast<i32>(res));
+                        TAU_LOG_ERROR("RENDERER", "Swapchain acquire failed: {}", result_name(res));
                         g_acquire_failed_reported = true;
                     }
                     return false;

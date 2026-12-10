@@ -348,25 +348,18 @@ namespace tau::renderer::table
         }
     }
 
-    void read(table_t& t, u32_t column, u32_t slot, void* row)
+    void read(const table_t& t, u32_t column, u32_t slot, void* row)
     {
         std::scoped_lock lock(t.mutex);
         const column_t& c = t.columns[column];
         std::memcpy(row, c.rows.data() + VkDeviceSize(slot) * c.stride, c.stride);
     }
 
-    std::unique_lock<std::mutex> lock(table_t& t) { return std::unique_lock<std::mutex>(t.mutex); }
-
-    void* row(table_t& t, u32_t column, u32_t slot)
+    void stride_mismatch(const table_t& t, u32_t column, std::size_t size)
     {
-        column_t& c = t.columns[column];
-        return c.rows.data() + VkDeviceSize(slot) * c.stride;
-    }
-
-    void mark_dirty(table_t& t, u32_t slot, bool derived_only)
-    {
-        t.dirty.push_back(slot);
-        t.changed |= !derived_only;
+        TAU_LOG_FATAL("TABLE", "{}: column {} has {}-byte rows, read as {} bytes", t.name, t.columns[column].name,
+                      t.columns[column].stride, size);
+        abort();
     }
 
     u64_t changes() { return g_changes.load(std::memory_order_relaxed); }

@@ -683,7 +683,7 @@ namespace tau::renderer::scene
                 }
             }
 
-            auto lock = table::lock(s.instances);
+            auto rows = table::lock(s.instances);
 
             // moves: the transform system's changed list
             for (const ecs::entity_t e : transform_system::changed(reg))
@@ -697,7 +697,7 @@ namespace tau::renderer::scene
                 for (u32_t k = 0; k < r.count; k++)
                 {
                     const u32_t slot = r.first + k;
-                    auto* row = static_cast<gpu::Instance*>(table::row(s.instances, 0, slot));
+                    gpu::Instance* row = rows.row<gpu::Instance>(0, slot);
                     // recreated entities (Play / Stop) are in the list too: only a real change moves
                     if (std::memcmp(&now, &row->world, sizeof(now)) == 0) { continue; }
                     row->prev_world = row->world;
@@ -710,7 +710,7 @@ namespace tau::renderer::scene
                         row->flags |= TAU_INSTANCE_DYNAMIC;
                         r.dynamic = true;
                     }
-                    table::mark_dirty(s.instances, slot);
+                    rows.mark_dirty(slot);
                     mark_moving(s, slot);
                 }
             }
@@ -723,9 +723,9 @@ namespace tau::renderer::scene
                 for (u32_t k = 0; k < s.renderers[i].count; k++)
                 {
                     const u32_t slot = s.renderers[i].first + k;
-                    auto* row = static_cast<gpu::Instance*>(table::row(s.instances, 0, slot));
+                    gpu::Instance* row = rows.row<gpu::Instance>(0, slot);
                     row->prev_world = row->world;
-                    table::mark_dirty(s.instances, slot);
+                    rows.mark_dirty(slot);
                 }
             }
             s.teleported.clear();
@@ -752,12 +752,12 @@ namespace tau::renderer::scene
                 skinning::deform(r.copy, *mesh, sm.palette, sm.morph_weights);
                 r.copy.settle = changed;
                 r.copy.version = sm.pose_version;
-                auto lock = table::lock(s.instances);
+                auto rows = table::lock(s.instances);
                 for (u32_t k = 0; k < r.count; k++)
                 {
-                    auto* row = static_cast<gpu::Instance*>(table::row(s.instances, 0, r.first + k));
+                    gpu::Instance* row = rows.row<gpu::Instance>(0, r.first + k);
                     row->flags |= TAU_INSTANCE_MOVING;
-                    table::mark_dirty(s.instances, r.first + k);
+                    rows.mark_dirty(r.first + k);
                     mark_moving(s, r.first + k);
                 }
             }
@@ -766,16 +766,16 @@ namespace tau::renderer::scene
         // simulation stopped: the instances it moved are static again
         void reset_dynamic(render_scene_t& s)
         {
-            auto lock = table::lock(s.instances);
+            auto rows = table::lock(s.instances);
             const auto reset = [&](render_scene_t::renderer_t& r)
             {
                 if (!r.dynamic) { return; }
                 r.dynamic = false;
                 for (u32_t k = 0; k < r.count; k++)
                 {
-                    auto* row = static_cast<gpu::Instance*>(table::row(s.instances, 0, r.first + k));
+                    gpu::Instance* row = rows.row<gpu::Instance>(0, r.first + k);
                     if ((row->flags & TAU_INSTANCE_DEFORMED) == 0) { row->flags &= ~TAU_INSTANCE_DYNAMIC; }
-                    table::mark_dirty(s.instances, r.first + k);
+                    rows.mark_dirty(r.first + k);
                 }
             };
             for (render_scene_t::renderer_t& r : s.renderers) { reset(r); }
@@ -788,16 +788,16 @@ namespace tau::renderer::scene
         void age_moving(render_scene_t& s)
         {
             if (s.moving.empty()) { return; }
-            auto lock = table::lock(s.instances);
+            auto rows = table::lock(s.instances);
             for (const u32_t slot : s.moving)
             {
                 const u8_t left = --s.moving_left[slot];
-                auto* row = static_cast<gpu::Instance*>(table::row(s.instances, 0, slot));
+                gpu::Instance* row = rows.row<gpu::Instance>(0, slot);
                 render_scene_t::move_anchor_t* anchor = slot < s.move_anchors.size() ? &s.move_anchors[slot] : nullptr;
                 if (left == 0 && anchor && anchor->active)
                 {
                     anchor->active = false;
-                    const auto& cull = *static_cast<const gpu::CullRecord*>(table::row(s.instances, 2, slot));
+                    const gpu::CullRecord& cull = *rows.row<gpu::CullRecord>(2, slot);
                     if (cull.bucket != TAU_CULL_BUCKET_NONE && (row->flags & TAU_INSTANCE_REMOVED) == 0)
                     {
                         const vec3 size = cull.aabb_max - cull.aabb_min;
@@ -810,7 +810,7 @@ namespace tau::renderer::scene
                 if ((row->flags & TAU_INSTANCE_REMOVED) != 0) { continue; }
                 row->prev_world = row->world;
                 if (left == 0) { row->flags &= ~TAU_INSTANCE_MOVING; }
-                table::mark_dirty(s.instances, slot);
+                rows.mark_dirty(slot);
             }
             std::erase_if(s.moving, [&](u32_t slot) { return s.moving_left[slot] == 0; });
         }
@@ -1081,16 +1081,17 @@ namespace tau::renderer::scene
         }
 
         // an instance row as the TLAS sees it; zero (inactive) when removed, hidden or without a BLAS yet
-        // with the BLAS and material locks held
-        VkAccelerationStructureInstanceKHR tlas_row(const gpu::Instance& inst, u32_t slot)
+        VkAccelerationStructureInstanceKHR tlas_row(const geometry::parts_lock_t& parts,
+                                                    const materials::rows_lock_t& material_rows,
+                                                    const gpu::Instance& inst, u32_t slot)
         {
             VkAccelerationStructureInstanceKHR out = {};
             if ((inst.flags & (TAU_INSTANCE_REMOVED | TAU_INSTANCE_HIDDEN)) != 0) { return out; }
-            const VkDeviceAddress blas = geometry::blas_address_locked(inst.part);
+            const VkDeviceAddress blas = parts.blas_address(inst.part);
             if (blas == 0) { return out; }
             static_assert(sizeof(out.transform) == sizeof(inst.world));
             std::memcpy(&out.transform, &inst.world, sizeof(out.transform));
-            const u32_t domain = materials::flags_locked(inst.material) & TAU_MATERIAL_DOMAIN_MASK;
+            const u32_t domain = material_rows.flags(inst.material) & TAU_MATERIAL_DOMAIN_MASK;
             out.instanceCustomIndex = slot;
             out.mask = domain == TAU_MATERIAL_DOMAIN_TRANSPARENT ? TAU_RAY_MASK_TRANSPARENT : TAU_RAY_MASK_OPAQUE;
             if (out.mask == TAU_RAY_MASK_OPAQUE)
@@ -1106,15 +1107,16 @@ namespace tau::renderer::scene
             return out;
         }
 
-        // the culling side of an instance row: world box, bucket, scale; with the BLAS and material locks held
-        gpu::CullRecord cull_record(const gpu::Instance& inst)
+        // the culling side of an instance row: world box, bucket, scale
+        gpu::CullRecord cull_record(const geometry::parts_lock_t& parts, const materials::rows_lock_t& material_rows,
+                                    const gpu::Instance& inst)
         {
             gpu::CullRecord out = {};
             out.bucket = TAU_CULL_BUCKET_NONE;
             if ((inst.flags & (TAU_INSTANCE_REMOVED | TAU_INSTANCE_HIDDEN)) != 0) { return out; }
-            const geometry::part_cull_t part = geometry::part_cull_locked(inst.part);
+            const geometry::part_cull_t part = parts.cull(inst.part);
             if (part.meshlets == 0) { return out; }
-            const gpu::MaterialRow row = materials::row_locked(inst.material);
+            const gpu::MaterialRow row = material_rows.row(inst.material);
             const u32_t domain = row.flags & TAU_MATERIAL_DOMAIN_MASK;
             // transparent: transparency.h draws them, decals: decals.h
             if (domain == TAU_MATERIAL_DOMAIN_TRANSPARENT || domain == TAU_MATERIAL_DOMAIN_DECAL) { return out; }
@@ -1152,15 +1154,16 @@ namespace tau::renderer::scene
             return out;
         }
 
-        // drawn by transparency.h; with the BLAS and material locks held
-        bool transparent_row(const gpu::Instance& inst)
+        // drawn by transparency.h
+        bool transparent_row(const geometry::parts_lock_t& parts, const materials::rows_lock_t& material_rows,
+                             const gpu::Instance& inst)
         {
             if ((inst.flags & (TAU_INSTANCE_REMOVED | TAU_INSTANCE_HIDDEN)) != 0) { return false; }
-            if ((materials::flags_locked(inst.material) & TAU_MATERIAL_DOMAIN_MASK) != TAU_MATERIAL_DOMAIN_TRANSPARENT)
+            if ((material_rows.flags(inst.material) & TAU_MATERIAL_DOMAIN_MASK) != TAU_MATERIAL_DOMAIN_TRANSPARENT)
             {
                 return false;
             }
-            return geometry::part_cull_locked(inst.part).level0_meshlets > 0;
+            return parts.cull(inst.part).level0_meshlets > 0;
         }
 
         void list_transparent(render_scene_t& s, u32_t slot, bool listed)
@@ -1199,9 +1202,9 @@ namespace tau::renderer::scene
             s.tlas_material_cursor = materials::changed_since(s.tlas_material_cursor, s.derive_ids, material_complete);
 
             table::table_t& t = s.instances;
-            auto lock = table::lock(t);
-            auto blas_lock = geometry::lock_blas();
-            auto material_lock = materials::lock();
+            auto rows = table::lock(t);
+            const geometry::parts_lock_t parts = geometry::lock_parts();
+            const materials::rows_lock_t material_rows = materials::lock_rows();
             if (s.gi_keys.size() < t.slots) { s.gi_keys.resize(t.slots, 0); }
             if (s.gi_reloaded.size() < t.slots) { s.gi_reloaded.resize(t.slots, 0); }
             if (s.move_anchors.size() < t.slots) { s.move_anchors.resize(t.slots); }
@@ -1209,11 +1212,11 @@ namespace tau::renderer::scene
             // edited: its material row changed in place
             auto derive = [&](u32_t slot, bool edited)
             {
-                const auto& inst = *static_cast<const gpu::Instance*>(table::row(t, 0, slot));
-                auto* const cull_at = static_cast<gpu::CullRecord*>(table::row(t, 2, slot));
-                const gpu::CullRecord cull = cull_record(inst);
+                const gpu::Instance& inst = *rows.row<gpu::Instance>(0, slot);
+                gpu::CullRecord* const cull_at = rows.row<gpu::CullRecord>(2, slot);
+                const gpu::CullRecord cull = cull_record(parts, material_rows, inst);
                 const gpu::CullRecord old_cull = *cull_at;
-                list_transparent(s, slot, transparent_row(inst));
+                list_transparent(s, slot, transparent_row(parts, material_rows, inst));
                 const bool cull_changed = std::memcmp(cull_at, &cull, sizeof(cull)) != 0;
                 const bool box_changed = cull_changed && (std::memcmp(&cull_at->aabb_min, &cull.aabb_min, 12) != 0 ||
                                                           std::memcmp(&cull_at->aabb_max, &cull.aabb_max, 12) != 0);
@@ -1225,8 +1228,8 @@ namespace tau::renderer::scene
                     any_cull = true;
                     s.casters_version++;
                 }
-                auto* const at = static_cast<VkAccelerationStructureInstanceKHR*>(table::row(t, 1, slot));
-                const VkAccelerationStructureInstanceKHR next = tlas_row(inst, slot);
+                VkAccelerationStructureInstanceKHR* const at = rows.row<VkAccelerationStructureInstanceKHR>(1, slot);
+                const VkAccelerationStructureInstanceKHR next = tlas_row(parts, material_rows, inst, slot);
                 const VkAccelerationStructureInstanceKHR prev = *at;
                 // a skinned pose changes neither row; a BLAS finishing changes only the TLAS row (no caster change)
                 constexpr u32_t REPOSED = TAU_INSTANCE_DEFORMED | TAU_INSTANCE_MOVING;
@@ -1283,7 +1286,7 @@ namespace tau::renderer::scene
                 s.bounds_max = {-1e30f, -1e30f, -1e30f};
                 for (u32_t slot = 0; slot < t.slots; slot++)
                 {
-                    const auto& r = *static_cast<const gpu::CullRecord*>(table::row(t, 2, slot));
+                    const gpu::CullRecord& r = *rows.row<gpu::CullRecord>(2, slot);
                     if (r.bucket == TAU_CULL_BUCKET_NONE) { continue; }
                     for (int k = 0; k < 3; k++)
                     {
@@ -1297,7 +1300,7 @@ namespace tau::renderer::scene
             {
                 for (u32_t slot = 0; slot < t.slots; slot++)
                 {
-                    if (derive(slot, true)) { table::mark_dirty(t, slot); }
+                    if (derive(slot, true)) { rows.mark_dirty(slot); }
                 }
                 rebound();
                 return;
@@ -1315,7 +1318,7 @@ namespace tau::renderer::scene
                 for (const u32_t slot : lists[id])
                 {
                     // a BLAS change is a build, compaction or rebuild: what came or went shows in the key
-                    if (derive(slot, !blas)) { table::mark_dirty(t, slot); }
+                    if (derive(slot, !blas)) { rows.mark_dirty(slot); }
                 }
             }
             rebound();

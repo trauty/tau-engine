@@ -13,16 +13,20 @@
 #include <string>
 #include <vector>
 
+// any result but VK_SUCCESS is fatal: logs the call, its file:line and the result's name
 #define VK_CHECK(x)                                                                                                    \
     do                                                                                                                 \
     {                                                                                                                  \
-        VkResult err = x;                                                                                              \
-        if (err)                                                                                                       \
-        {                                                                                                              \
-            TAU_LOG_FATAL("VULKAN", "Error: {}", (int)err);                                                            \
-            abort();                                                                                                   \
-        }                                                                                                              \
+        const VkResult vk_check_result = (x);                                                                          \
+        if (vk_check_result != VK_SUCCESS) { ::tau::renderer::vk_failed(#x, __FILE__, __LINE__, vk_check_result); }    \
     } while (0)
+
+namespace tau::renderer
+{
+    [[noreturn]] TAU_ENGINE_API void vk_failed(const char* call, const char* file, i32 line, VkResult result);
+    // VK_SUCCESS, VK_ERROR_OUT_OF_DEVICE_MEMORY, ...
+    TAU_ENGINE_API const char* result_name(VkResult result);
+} // namespace tau::renderer
 
 struct SDL_Window;
 

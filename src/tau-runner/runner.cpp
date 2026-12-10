@@ -20,7 +20,6 @@
 #include "tau/rhi/pipelines.h"
 #include "tau/rhi/readback.h"
 #include "tau/rhi/renderdoc.h"
-#include "tau/rhi/renderer_constants.h"
 #include "tau/time.h"
 #include "tau/world.h"
 

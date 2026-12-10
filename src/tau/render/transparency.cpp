@@ -24,7 +24,9 @@
 
 #include <algorithm>
 #include <cmath>
+#include <span>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace tau::renderer::transparency
@@ -69,7 +71,6 @@ namespace tau::renderer::transparency
         std::vector<instance_t> g_instances;
         std::vector<u32_t> g_entries;
         std::vector<run_t> g_runs;
-        std::vector<vec4> g_spheres;
 
         // its runs after it (graph::pass_list)
         struct pass_t
@@ -155,14 +156,17 @@ namespace tau::renderer::transparency
         {
             vec4 planes[6];
             frustum_planes(view.view_proj, planes);
+            // one lock each for the whole list, in scene.cpp's order
+            const auto instances = table::lock(std::as_const(scene.instances));
+            const geometry::parts_lock_t parts = geometry::lock_parts();
+            const materials::rows_lock_t material_rows = materials::lock_rows();
             for (const u32_t slot : scene.transparent)
             {
-                gpu::Instance inst;
-                table::read(scene.instances, 0, slot, &inst);
+                const gpu::Instance& inst = *instances.row<gpu::Instance>(0, slot);
                 if ((inst.flags & (TAU_INSTANCE_REMOVED | TAU_INSTANCE_HIDDEN)) != 0) { continue; }
-                const geometry::part_cull_t part = geometry::part_cull(inst.part);
+                const geometry::part_cull_t part = parts.cull(inst.part);
                 if (part.level0_meshlets == 0) { continue; }
-                const gpu::MaterialRow row = materials::read(inst.material);
+                const gpu::MaterialRow row = material_rows.row(inst.material);
                 if ((row.flags & TAU_MATERIAL_DOMAIN_MASK) != TAU_MATERIAL_DOMAIN_TRANSPARENT) { continue; }
 
                 // the world box of the part's box
@@ -182,7 +186,7 @@ namespace tau::renderer::transparency
                 if (pipelines::get(pipeline) == VK_NULL_HANDLE) { continue; }
 
                 // the spheres in world space (radius by the largest axis scale); none kept: the part's box
-                geometry::part_meshlet_spheres(inst.part, g_spheres);
+                const std::span<const vec4> spheres = parts.spheres(inst.part);
                 f32 scale = 0.0f;
                 for (int c = 0; c < 3; c++)
                 {
@@ -193,8 +197,7 @@ namespace tau::renderer::transparency
                 const std::size_t before = g_items.size();
                 for (u32_t i = 0; i < part.level0_meshlets; i++)
                 {
-                    const vec4 s =
-                        i < g_spheres.size() ? g_spheres[i] : vec4{center.x, center.y, center.z, length(half)};
+                    const vec4 s = i < spheres.size() ? spheres[i] : vec4{center.x, center.y, center.z, length(half)};
                     const vec3 c = {m[0].x * s.x + m[0].y * s.y + m[0].z * s.z + m[0].w,
                                     m[1].x * s.x + m[1].y * s.y + m[1].z * s.z + m[1].w,
                                     m[2].x * s.x + m[2].y * s.y + m[2].z * s.z + m[2].w};
@@ -262,7 +265,6 @@ namespace tau::renderer::transparency
         g_instances = {};
         g_entries = {};
         g_runs = {};
-        g_spheres = {};
         g_stats.clear();
     }
 

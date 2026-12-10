@@ -15,6 +15,9 @@
 
 namespace tau
 {
+    // what a texture that failed to load is drawn with instead
+    inline constexpr const char* FALLBACK_TEXTURE_PATH = "engine://assets/textures/fallback_tex.png";
+
     struct TAU_ENGINE_API texture_t
     {
         static constexpr std::string_view type_key = "texture";

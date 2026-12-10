@@ -302,11 +302,12 @@ namespace tau::renderer::light_shadows
             return true;
         }
 
-        bool caster(const render_scene_t& s, u32_t slot, const gpu::CullRecord*& rec)
+        using rows_t = table::locked_t<table::table_t>;
+
+        bool caster(const rows_t& instances, u32_t slot, const gpu::CullRecord*& rec)
         {
-            rec = static_cast<const gpu::CullRecord*>(table::row(const_cast<table::table_t&>(s.instances), 2, slot));
-            const auto* inst =
-                static_cast<const gpu::Instance*>(table::row(const_cast<table::table_t&>(s.instances), 0, slot));
+            rec = instances.row<gpu::CullRecord>(2, slot);
+            const gpu::Instance* inst = instances.row<gpu::Instance>(0, slot);
             return rec->bucket != TAU_CULL_BUCKET_NONE && rec->meshlets > 0 &&
                    (inst->flags & TAU_INSTANCE_NO_SHADOW) == 0u;
         }
@@ -330,25 +331,24 @@ namespace tau::renderer::light_shadows
             st.moving.clear();
             st.stats.pending_max = 0;
 
-            auto lock = table::lock(s.instances);
-            st.instances.assign(s.instances.slots, instance_state_t{});
-            for (u32_t slot = 0; slot < s.instances.slots; slot++)
+            const rows_t instances = table::lock(s.instances);
+            st.instances.assign(instances.slots(), instance_state_t{});
+            for (u32_t slot = 0; slot < instances.slots(); slot++)
             {
                 const gpu::CullRecord* rec;
                 instance_state_t& is = st.instances[slot];
-                is.alive = caster(s, slot, rec);
+                is.alive = caster(instances, slot, rec);
                 is.known = is.alive;
                 is.lo = is.box_lo = rec->aabb_min;
                 is.hi = is.box_hi = rec->aabb_max;
             }
         }
 
-        void invalidate(const vec3& lo, const vec3& hi, bool statics, const table::table_t& lights)
+        void invalidate(const vec3& lo, const vec3& hi, bool statics, const rows_t& lights)
         {
             for (const u32_t slot : g_state.selected)
             {
-                const auto& l =
-                    *static_cast<const gpu::Light*>(table::row(const_cast<table::table_t&>(lights), 0, slot));
+                const gpu::Light& l = *lights.row<gpu::Light>(0, slot);
                 if (!sphere_box(l.position, l.range, lo, hi)) { continue; }
                 light_state_t& ls = g_state.lights[slot];
                 ls.done = 0;
@@ -362,11 +362,11 @@ namespace tau::renderer::light_shadows
 
         // the casters that came, went or moved since the last update (rescanned: this frame's are in already); moving
         // ones settle after MOVING_S
-        void track_instances(render_scene_t& s, f32 dt, bool rescanned)
+        void track_instances(render_scene_t& s, const rows_t& lights, f32 dt, bool rescanned)
         {
             state_t& st = g_state;
-            auto lock = table::lock(s.instances);
-            if (st.instances.size() < s.instances.slots) { st.instances.resize(s.instances.slots); }
+            const rows_t instances = table::lock(s.instances);
+            if (st.instances.size() < instances.slots()) { st.instances.resize(instances.slots()); }
             const u32_t stamp = st.updates;
             for (const render_scene_t::caster_change_t& change : s.caster_changes)
             {
@@ -379,7 +379,7 @@ namespace tau::renderer::light_shadows
                 if (again && !change.moved) { continue; }
                 is.changed = stamp;
                 const gpu::CullRecord* rec;
-                const bool alive = caster(s, slot, rec);
+                const bool alive = caster(instances, slot, rec);
                 if (!is.alive && alive)
                 {
                     // came: baked where it appears
@@ -388,12 +388,12 @@ namespace tau::renderer::light_shadows
                     is.moving = 0.0f;
                     is.lo = is.box_lo = rec->aabb_min;
                     is.hi = is.box_hi = rec->aabb_max;
-                    invalidate(is.lo, is.hi, true, s.lights);
+                    invalidate(is.lo, is.hi, true, lights);
                 }
                 else if (is.alive && !alive)
                 {
-                    if (is.known) { invalidate(is.lo, is.hi, true, s.lights); }
-                    if (is.moving > 0.0f) { invalidate(is.box_lo, is.box_hi, false, s.lights); }
+                    if (is.known) { invalidate(is.lo, is.hi, true, lights); }
+                    if (is.moving > 0.0f) { invalidate(is.box_lo, is.box_hi, false, lights); }
                     is.alive = false;
                     is.known = false;
                     is.moving = 0.0f;
@@ -401,10 +401,10 @@ namespace tau::renderer::light_shadows
                 else if (alive && !change.moved)
                 {
                     // re-materialed or its mask changed where it stands: the static tiles around it again
-                    if (is.moving <= 0.0f) { invalidate(is.box_lo, is.box_hi, true, s.lights); }
+                    if (is.moving <= 0.0f) { invalidate(is.box_lo, is.box_hi, true, lights); }
                     else
                     {
-                        invalidate(is.box_lo, is.box_hi, false, s.lights);
+                        invalidate(is.box_lo, is.box_hi, false, lights);
                     }
                 }
                 else if (alive && !(again && is.moving == MOVING_S))
@@ -413,15 +413,15 @@ namespace tau::renderer::light_shadows
                     // where it was and where it is now render again
                     if (is.moving <= 0.0f)
                     {
-                        if (is.known) { invalidate(is.lo, is.hi, true, s.lights); }
+                        if (is.known) { invalidate(is.lo, is.hi, true, lights); }
                         st.moving.push_back(slot);
                     }
                     is.known = false;
                     is.moving = MOVING_S;
-                    invalidate(is.box_lo, is.box_hi, false, s.lights);
+                    invalidate(is.box_lo, is.box_hi, false, lights);
                     is.box_lo = rec->aabb_min;
                     is.box_hi = rec->aabb_max;
-                    invalidate(is.box_lo, is.box_hi, false, s.lights);
+                    invalidate(is.box_lo, is.box_hi, false, lights);
                 }
             }
             // came to rest: baked into the static tiles around it
@@ -439,19 +439,17 @@ namespace tau::renderer::light_shadows
                                   is.known = true;
                                   is.lo = is.box_lo;
                                   is.hi = is.box_hi;
-                                  invalidate(is.lo, is.hi, true, s.lights);
+                                  invalidate(is.lo, is.hi, true, lights);
                               }
                               return true;
                           });
         }
 
         // the lights around the view by score keep or get tiles; dropped ones fade out first
-        void select(render_scene_t& s, const frame::render_view_t& view, f32 dt)
+        void select(const rows_t& lights, const frame::render_view_t& view, f32 dt)
         {
             state_t& st = g_state;
-            const table::table_t& lights = s.lights;
-            const auto light = [&](u32_t slot) -> const gpu::Light&
-            { return *static_cast<const gpu::Light*>(table::row(const_cast<table::table_t&>(lights), 0, slot)); };
+            const auto light = [&](u32_t slot) -> const gpu::Light& { return *lights.row<gpu::Light>(0, slot); };
 
             // the view's side and near planes (reverse z): a light's sphere must touch them
             const mat4& m = view.view_proj;
@@ -460,7 +458,7 @@ namespace tau::renderer::light_shadows
             for (vec4& p : planes) { p = p * (1.0f / std::max(length(p.xyz()), 1e-12f)); }
 
             st.order.clear();
-            for (u32_t slot = 0; slot < lights.slots; slot++)
+            for (u32_t slot = 0; slot < lights.slots(); slot++)
             {
                 light_state_t& ls = st.lights[slot];
                 ls.selected = false;
@@ -511,7 +509,7 @@ namespace tau::renderer::light_shadows
                 {
                     if (slot == NONE) { continue; }
                     light_state_t& ls = st.lights[slot];
-                    const gpu::Light* l = slot < lights.slots ? &light(slot) : nullptr;
+                    const gpu::Light* l = slot < lights.slots() ? &light(slot) : nullptr;
                     const bool gone = !l || l->range <= 0.0f || (l->flags & TAU_LIGHT_NO_SHADOW) != 0u ||
                                       is_spot(*l) != (gr.kind == group_e::SPOTS);
                     if (!gone && !ls.selected && ls.fade > 0.0f)
@@ -552,12 +550,10 @@ namespace tau::renderer::light_shadows
         // this frame's faces: first the ones never rendered since their light got its tiles, best lights first; then
         // stale ones round-robin from where the last frame stopped, so with every light moving each is refreshed in
         // turn
-        void schedule(render_scene_t& s, u32_t budget, f32 dt)
+        void schedule(const rows_t& lights, u32_t budget, f32 dt)
         {
             state_t& st = g_state;
-            const table::table_t& lights = s.lights;
-            const auto light = [&](u32_t slot) -> const gpu::Light&
-            { return *static_cast<const gpu::Light*>(table::row(const_cast<table::table_t&>(lights), 0, slot)); };
+            const auto light = [&](u32_t slot) -> const gpu::Light& { return *lights.row<gpu::Light>(0, slot); };
             const u32_t n = static_cast<u32_t>(st.selected.size());
             const bool movers = !st.moving.empty();
             st.work.clear();
@@ -630,11 +626,10 @@ namespace tau::renderer::light_shadows
         // tested lights' ratio); without the atlas none with fade 1 (a ray)
         void publish(render_scene_t& s, bool active)
         {
-            table::table_t& lights = s.lights;
-            auto lock = table::lock(lights);
-            for (u32_t slot = 0; slot < lights.slots; slot++)
+            const rows_t lights = table::lock(s.lights);
+            for (u32_t slot = 0; slot < lights.slots(); slot++)
             {
-                auto* l = static_cast<gpu::Light*>(table::row(lights, 0, slot));
+                gpu::Light* l = lights.row<gpu::Light>(0, slot);
                 if (l->range <= 0.0f || (l->flags & TAU_LIGHT_NO_SHADOW) != 0u) { continue; }
                 u32_t tile = NONE;
                 f32 fade = 1.0f;
@@ -652,7 +647,7 @@ namespace tau::renderer::light_shadows
                 if (l->shadow_tile == tile && l->shadow_fade == fade) { continue; }
                 l->shadow_tile = tile;
                 l->shadow_fade = fade;
-                table::mark_dirty(lights, slot, true);
+                lights.mark_dirty(slot, true);
             }
         }
 
@@ -676,8 +671,8 @@ namespace tau::renderer::light_shadows
                 st.work.clear();
                 return;
             }
-            auto light_lock = table::lock(s.lights);
-            auto lock = table::lock(s.instances);
+            const rows_t lights = table::lock(s.lights);
+            const rows_t instances = table::lock(s.instances);
             std::vector<u32_t> near;
             u32_t near_light = NONE;
             bool near_statics = false;
@@ -685,7 +680,7 @@ namespace tau::renderer::light_shadows
             {
                 const work_t& w = st.work[fi];
                 st.faces.push_back({w.light, w.face, w.tile, 0});
-                const gpu::Light& l = *static_cast<const gpu::Light*>(table::row(s.lights, 0, w.light));
+                const gpu::Light& l = *lights.row<gpu::Light>(0, w.light);
                 // the light's casters once per light (its faces are usually next to each other)
                 if (w.light != near_light || (w.static_casters() && !near_statics))
                 {
@@ -727,7 +722,7 @@ namespace tau::renderer::light_shadows
                         in = in && dot(m, c) + std::abs(m.x) * e.x + std::abs(m.y) * e.y + std::abs(m.z) * e.z >= 0.0f;
                     }
                     if (!in) { continue; }
-                    const auto& rec = *static_cast<const gpu::CullRecord*>(table::row(s.instances, 2, slot));
+                    const gpu::CullRecord& rec = *instances.row<gpu::CullRecord>(2, slot);
                     layer_t& layer = moving ? st.dynamics : st.statics;
                     layer.pairs.push_back(slot | fi << TAU_LIGHT_FACE_SHIFT);
                     layer.meshlets[rec.bucket] += rec.meshlets;
@@ -915,15 +910,14 @@ namespace tau::renderer::light_shadows
         {
             const state_t& st = g_state;
             std::vector<u32_t> out(std::size_t(st.tiles_x) * st.tiles_x, TAU_LOCAL_TILE_FREE);
-            auto lock = table::lock(const_cast<table::table_t&>(s.lights));
+            const auto lights = table::lock(s.lights);
             for (u32_t gi = 0; gi < st.groups; gi++)
             {
                 for (const u32_t slot : st.group[gi].lights)
                 {
-                    if (slot == NONE || slot >= s.lights.slots) { continue; }
+                    if (slot == NONE || slot >= lights.slots()) { continue; }
                     const light_state_t& ls = st.lights[slot];
-                    const u8_t full = face_mask(
-                        *static_cast<const gpu::Light*>(table::row(const_cast<table::table_t&>(s.lights), 0, slot)));
+                    const u8_t full = face_mask(*lights.row<gpu::Light>(0, slot));
                     const bool current = (ls.done & full) == full && (ls.valid & full) == full;
                     for (u32_t face = 0; face < GROUP_FACES; face++)
                     {
@@ -973,11 +967,11 @@ namespace tau::renderer::light_shadows
         if (active)
         {
             // any light that may cast
-            auto lock = table::lock(s.lights);
+            const rows_t lights = table::lock(s.lights);
             active = false;
-            for (u32_t slot = 0; slot < s.lights.slots && !active; slot++)
+            for (u32_t slot = 0; slot < lights.slots() && !active; slot++)
             {
-                const auto& l = *static_cast<const gpu::Light*>(table::row(s.lights, 0, slot));
+                const gpu::Light& l = *lights.row<gpu::Light>(0, slot);
                 active = l.range > 0.0f && (l.flags & TAU_LIGHT_NO_SHADOW) == 0u;
             }
         }
@@ -1003,16 +997,16 @@ namespace tau::renderer::light_shadows
         if (st.lights.size() < s.lights.slots) { st.lights.resize(s.lights.slots); }
 
         {
-            auto lock = table::lock(s.lights);
-            select(s, *view, dt);
+            const rows_t lights = table::lock(s.lights);
+            select(lights, *view, dt);
         }
         {
-            auto lock = table::lock(s.lights);
-            track_instances(s, dt, rescan);
+            const rows_t lights = table::lock(s.lights);
+            track_instances(s, lights, dt, rescan);
         }
         {
-            auto lock = table::lock(s.lights);
-            schedule(s, set.graphics.shadows.local_face_budget, dt);
+            const rows_t lights = table::lock(s.lights);
+            schedule(lights, set.graphics.shadows.local_face_budget, dt);
         }
         publish(s, true);
         build_pairs(s);

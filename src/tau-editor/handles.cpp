@@ -15,7 +15,6 @@
 #include "tau/render/frame.h"
 #include "tau/render/overlay.h"
 #include "tau/rhi/context.h"
-#include "tau/rhi/renderer_constants.h"
 #include "tau/systems/guid.h"
 #include "tau/systems/transform.h"
 #include "tau/world.h"

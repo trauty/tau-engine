@@ -5,7 +5,6 @@
 #include "tau/render/frame.h"
 #include "tau/render/measure.h"
 #include "tau/rhi/readback.h"
-#include "tau/rhi/renderer_constants.h"
 
 #include <algorithm>
 #include <bit>

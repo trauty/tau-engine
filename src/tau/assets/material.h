@@ -14,6 +14,10 @@
 
 namespace tau
 {
+    // the engine's default material, and what a material that failed to load is drawn with instead
+    inline constexpr const char* DEFAULT_MATERIAL_PATH = "engine://assets/materials/default.mat";
+    inline constexpr const char* FALLBACK_MATERIAL_PATH = "engine://assets/materials/fallback.mat";
+
     // how the renderer schedules a material; "opaque" / "masked" / "transparent" / "decal" in .mat files
     enum class material_domain_e : u8_t
     {

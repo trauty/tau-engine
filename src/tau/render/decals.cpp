@@ -22,6 +22,7 @@
 #include "tau/systems/transform.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstring>
 #include <unordered_set>
@@ -295,16 +296,16 @@ namespace tau::renderer::decals
         s.decal_count = n;
         s.decal_rows.resize(n);
         s.decal_bounds.resize(2 * size_t(n));
-        auto lock = table::lock(s.decals);
+        const auto rows = table::lock(s.decals);
         for (u32_t i = 0; i < n; i++)
         {
             const entry_t& entry = g_entries[i];
             s.decal_rows[i] = entry.record;
             s.decal_bounds[2 * i] = entry.lo;
             s.decal_bounds[2 * i + 1] = entry.hi;
-            std::memcpy(table::row(s.decals, 0, s.decal_first + i), &entry.record, sizeof(entry.record));
-            std::memcpy(table::row(s.decals, 1, s.decal_first + i), &s.decal_bounds[2 * i], 2 * sizeof(vec4));
-            table::mark_dirty(s.decals, s.decal_first + i);
+            *rows.row<gpu::DecalRecord>(0, s.decal_first + i) = entry.record;
+            *rows.row<std::array<vec4, 2>>(1, s.decal_first + i) = {entry.lo, entry.hi};
+            rows.mark_dirty(s.decal_first + i);
         }
     }
 

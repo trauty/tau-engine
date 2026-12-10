@@ -22,7 +22,7 @@ namespace tau::renderer::geometry
 
     // any thread: a contiguous slot range, the records reach the GPU with the next frame; dynamic: deformed
     // vertices, the BLAS allows updates and is refit through refit_parts(); spheres: each part's level-0 meshlet
-    // bounding spheres (part space, w the radius) in part order, kept on the CPU for part_meshlet_spheres()
+    // bounding spheres (part space, w the radius) in part order, kept on the CPU (parts_lock_t::spheres)
     TAU_ENGINE_API u32_t add_parts(std::span<const gpu::MeshPart> parts, bool dynamic = false,
                                    std::span<const vec4> spheres = {});
     // freed after the frames in flight
@@ -53,9 +53,6 @@ namespace tau::renderer::geometry
     // the part slots whose BLAS was built, compacted or destroyed since `cursor` into `out`, returns the new cursor;
     // complete false: the log no longer reaches back that far
     u64_t blas_changed_since(u64_t cursor, std::vector<u32_t>& out, bool& complete);
-    // blas_address_locked() while the lock is held: a part's BLAS as this frame's work leaves it, 0: none
-    std::unique_lock<std::mutex> lock_blas();
-    VkDeviceAddress blas_address_locked(u32_t part_slot);
     // what culling needs of a part, as added; zero meshlets: nothing to draw
     struct part_cull_t
     {
@@ -64,11 +61,19 @@ namespace tau::renderer::geometry
         u32_t meshlets = 0;
         u32_t level0_meshlets = 0;
     };
-    part_cull_t part_cull_locked(u32_t part_slot);
-    // any thread
-    TAU_ENGINE_API part_cull_t part_cull(u32_t part_slot);
-    // any thread: the part's level-0 meshlet spheres as add_parts got them (out replaced; empty: none)
-    TAU_ENGINE_API void part_meshlet_spheres(u32_t part_slot, std::vector<vec4>& out);
+    // the parts under the module's lock (lock_parts(), any thread); taken after an instance table's lock, before the
+    // material rows'
+    struct TAU_ENGINE_API parts_lock_t
+    {
+        std::unique_lock<std::mutex> lock;
+
+        // the part's BLAS as this frame's work leaves it, 0: none
+        VkDeviceAddress blas_address(u32_t part_slot) const;
+        part_cull_t cull(u32_t part_slot) const;
+        // the level-0 meshlet spheres as add_parts got them (empty: none), valid while locked
+        std::span<const vec4> spheres(u32_t part_slot) const;
+    };
+    TAU_ENGINE_API parts_lock_t lock_parts();
 
     struct stats_t
     {

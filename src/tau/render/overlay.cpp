@@ -9,7 +9,6 @@
 #include "tau/rhi/frame_upload.h"
 #include "tau/rhi/material_heap.h"
 #include "tau/rhi/pipelines.h"
-#include "tau/rhi/renderer_constants.h"
 
 #include <algorithm>
 #include <cstring>

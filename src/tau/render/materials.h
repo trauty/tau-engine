@@ -1,6 +1,7 @@
 #pragma once
 
 #include "tau/defines.h"
+#include "tau/render/table.h"
 #include "tau/rhi/gpu_structs.h"
 #include "tau/rhi/graph.h"
 
@@ -35,13 +36,19 @@ namespace tau::renderer::materials
     // this frame's table (MaterialRow per row)
     TAU_ENGINE_API graph::buffer_h rows(const graph::graph_t& g);
     TAU_ENGINE_API VkDeviceAddress rows_address();
-    // the row as written last, any thread
-    gpu::MaterialRow read(u32_t row);
     // the rows changed since `cursor` (a value it returned) into `out`, returns the new cursor;
     // complete false: the log no longer reaches back that far
     u64_t changed_since(u64_t cursor, std::vector<u32_t>& out, bool& complete);
-    // flags_locked() while the lock is held
-    std::unique_lock<std::mutex> lock();
-    u32_t flags_locked(u32_t row);
-    gpu::MaterialRow row_locked(u32_t row);
+
+    // the rows as written last, under the row table's lock (lock_rows(), any thread); taken after an instance table's
+    // and the parts' locks
+    struct rows_lock_t
+    {
+        table::locked_t<const table::table_t> rows;
+
+        gpu::MaterialRow row(u32_t row) const
+        { return row < rows.slots() ? *rows.row<gpu::MaterialRow>(0, row) : gpu::MaterialRow{}; }
+        u32_t flags(u32_t row) const { return row < rows.slots() ? rows.row<gpu::MaterialRow>(0, row)->flags : 0u; }
+    };
+    rows_lock_t lock_rows();
 } // namespace tau::renderer::materials

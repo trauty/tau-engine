@@ -25,6 +25,7 @@
 #include <cstdint>
 #include <cstring>
 #include <mutex>
+#include <utility>
 #include <vector>
 
 namespace tau::editor::imgui
@@ -756,7 +757,7 @@ namespace tau::editor::imgui
         io.Fonts->GetTexDataAsRGBA32(&pixels, &width, &height);
         VkDeviceSize image_size = width * height * 4;
 
-        const renderer::transfer::staging_t staging = renderer::transfer::stage(image_size);
+        renderer::transfer::staging_t staging = renderer::transfer::stage(image_size);
         if (!staging.data)
         {
             TAU_LOG_FATAL("IMGUI", "No staging memory for the font atlas");
@@ -805,8 +806,8 @@ namespace tau::editor::imgui
                                  .layerCount = 1},
             .imageExtent = image_info.extent,
         };
-        renderer::transfer::wait(
-            renderer::transfer::upload_image(staging, ctx.font_image, view_info.subresourceRange, &copy_region, 1));
+        renderer::transfer::wait(renderer::transfer::upload_image(std::move(staging), ctx.font_image,
+                                                                  view_info.subresourceRange, &copy_region, 1));
 
         ctx.font_tex = renderer::bindless::add_sampled(ctx.font_view);
         io.Fonts->SetTexID((ImTextureID)(intptr_t)ctx.font_tex.index);

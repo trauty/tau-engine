@@ -15,6 +15,9 @@
 
 namespace tau
 {
+    // what a mesh that failed to load is drawn with instead
+    inline constexpr const char* FALLBACK_MESH_PATH = "engine://assets/models/fallback_mesh.glb/Cube.002.mesh";
+
     struct material_t;
 
     struct TAU_ENGINE_API submesh_t

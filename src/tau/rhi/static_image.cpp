@@ -7,6 +7,7 @@
 #include "tau/rhi/transfer.h"
 
 #include <cstring>
+#include <utility>
 
 namespace tau::renderer::static_image
 {
@@ -37,7 +38,7 @@ namespace tau::renderer::static_image
             return {};
         }
 
-        const transfer::staging_t staging = transfer::stage(bytes);
+        transfer::staging_t staging = transfer::stage(bytes);
         if (!staging.data)
         {
             TAU_LOG_ERROR("RENDERER", "{}: no staging memory", name);
@@ -64,7 +65,6 @@ namespace tau::renderer::static_image
         if (vmaCreateImage(ctx.allocator, &info, &alloc, &out.image, &out.allocation, nullptr) != VK_SUCCESS)
         {
             TAU_LOG_ERROR("RENDERER", "{}: no GPU memory", name);
-            transfer::discard(staging);
             return {};
         }
         device::name_allocation(out.allocation, desc.group ? desc.group : name);
@@ -82,7 +82,6 @@ namespace tau::renderer::static_image
         {
             TAU_LOG_ERROR("RENDERER", "{}: no image view", name);
             vmaDestroyImage(ctx.allocator, out.image, out.allocation);
-            transfer::discard(staging);
             return {};
         }
         device::name(out.view, VK_OBJECT_TYPE_IMAGE_VIEW, name);
@@ -93,7 +92,7 @@ namespace tau::renderer::static_image
             .imageExtent = desc.extent,
         };
         // used by the next frame
-        transfer::wait(transfer::upload_image(staging, out.image, range, &region, 1));
+        transfer::wait(transfer::upload_image(std::move(staging), out.image, range, &region, 1));
         out.bindless = bindless::add_sampled(out.view);
         return out;
     }

@@ -16,6 +16,7 @@
 #include <cstring>
 #include <mutex>
 #include <optional>
+#include <utility>
 #include <vector>
 
 namespace tau
@@ -195,7 +196,7 @@ namespace tau
         const VkDeviceSize morphs_at = skin_at + skin.size();
         const VkDeviceSize total_size = morphs_at + VkDeviceSize(asset.morph_targets) * vertices * 24;
 
-        const renderer::transfer::staging_t staging = renderer::transfer::stage(total_size);
+        renderer::transfer::staging_t staging = renderer::transfer::stage(total_size);
         if (!staging.data)
         {
             TAU_LOG_ERROR("MESH", "Failed to allocate staging memory for: {}", path);
@@ -227,13 +228,12 @@ namespace tau
                             nullptr) != VK_SUCCESS)
         {
             TAU_LOG_ERROR("MESH", "Failed to allocate GPU memory for: {}", path);
-            renderer::transfer::discard(staging);
             return std::nullopt;
         }
         renderer::device::name(asset.buffer, VK_OBJECT_TYPE_BUFFER, path.c_str());
         renderer::device::name_allocation(asset.allocation, "mesh buffers");
 
-        assets::await_upload(renderer::transfer::upload_buffer(staging, asset.buffer, total_size));
+        assets::await_upload(renderer::transfer::upload_buffer(std::move(staging), asset.buffer, total_size));
 
         const VkDeviceAddress base = renderer::get_buffer_address(asset.buffer);
         asset.positions = base + runs[0].at;

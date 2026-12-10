@@ -18,10 +18,20 @@
 #include <filesystem>
 #include <fstream>
 #include <mutex>
+#include <vulkan/vk_enum_string_helper.h>
 
 namespace tau::renderer
 {
     context_t ctx;
+
+    void vk_failed(const char* call, const char* file, i32 line, VkResult result)
+    {
+        TAU_LOG_FATAL("VULKAN", "{} failed: {} ({}) at {}:{}", call, string_VkResult(result), static_cast<i32>(result),
+                      file, line);
+        std::abort();
+    }
+
+    const char* result_name(VkResult result) { return string_VkResult(result); }
 
     namespace
     {

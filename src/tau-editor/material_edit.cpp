@@ -17,7 +17,6 @@
 #include "tau/log.h"
 #include "tau/os.h"
 #include "tau/rhi/context.h"
-#include "tau/rhi/renderer_constants.h"
 
 #include <algorithm>
 #include <charconv>

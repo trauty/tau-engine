@@ -750,33 +750,20 @@ namespace tau::renderer::geometry
 
     VkDeviceAddress parts_address() { return table::address(g.parts, 0); }
 
-    std::unique_lock<std::mutex> lock_blas() { return std::unique_lock<std::mutex>(g.mutex); }
+    parts_lock_t lock_parts() { return {std::unique_lock<std::mutex>(g.mutex)}; }
 
-    VkDeviceAddress blas_address_locked(u32_t part_slot)
+    VkDeviceAddress parts_lock_t::blas_address(u32_t part_slot) const
     {
         if (part_slot >= g.blas.size()) { return 0; }
         const blas_t& b = g.blas[part_slot];
         return b.state == blas_state_e::BUILT || b.state == blas_state_e::COMPACTED ? b.address : 0;
     }
 
-    part_cull_t part_cull(u32_t part_slot)
-    {
-        std::scoped_lock lock(g.mutex);
-        return part_cull_locked(part_slot);
-    }
-
-    part_cull_t part_cull_locked(u32_t part_slot)
+    part_cull_t parts_lock_t::cull(u32_t part_slot) const
     { return part_slot < g.blas.size() ? g.blas[part_slot].cull : part_cull_t{}; }
 
-    void part_meshlet_spheres(u32_t part_slot, std::vector<vec4>& out)
-    {
-        std::scoped_lock lock(g.mutex);
-        if (part_slot < g.spheres.size()) { out = g.spheres[part_slot]; }
-        else
-        {
-            out.clear();
-        }
-    }
+    std::span<const vec4> parts_lock_t::spheres(u32_t part_slot) const
+    { return part_slot < g.spheres.size() ? std::span<const vec4>(g.spheres[part_slot]) : std::span<const vec4>(); }
 
     u64_t blas_changed_since(u64_t cursor, std::vector<u32_t>& out, bool& complete)
     {
