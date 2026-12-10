@@ -740,7 +740,7 @@ namespace tau::renderer::graph
                 slot.buffers.clear();
             }
             if (!buffer_heap) { return fail(g, "Could not allocate a transient heap", nullptr, nullptr); }
-            g.cache->stats.heap_bytes = slot.image_heap.size + slot.buffer_heap.size;
+            g.cache->stats.heap_bytes += slot.image_heap.size + slot.buffer_heap.size;
 
             for (const place_t& it : image_items)
             {

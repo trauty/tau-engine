@@ -13,6 +13,7 @@
 #include "tau/render/scene.h"
 #include "tau/render/settings.h"
 #include "tau/render/sky.h"
+#include "tau/render/stats.h"
 #include "tau/render/table.h"
 #include "tau/render/volumetrics.h"
 #include "tau/rhi/context.h"
@@ -331,5 +332,13 @@ namespace tau::renderer::transparency
     {
         const stats_t* s = g_stats.find(view_hash);
         return s ? *s : stats_t{};
+    }
+
+    void write_stats(u32_t view_hash, stats::sink_t& out)
+    {
+        const stats_t* s = g_stats.find(view_hash);
+        if (!s || s->listed == 0) { return; }
+        out.line("transparent: {} instances, {} drawn, {} meshlets in {} draws{}", s->listed, s->drawn, s->meshlets,
+                 s->draws, s->copied ? ", lit image copied" : "");
     }
 } // namespace tau::renderer::transparency

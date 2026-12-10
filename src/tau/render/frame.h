@@ -22,6 +22,8 @@ namespace tau
     struct world_t;
 } // namespace tau
 
+namespace tau::renderer::stats { struct sink_t; } // namespace tau::renderer::stats
+
 // the frame: views, the frame loop, the per view globals, then the graph part (post and every pass producer)
 namespace tau::renderer::frame
 {
@@ -122,6 +124,8 @@ namespace tau::renderer::frame
     void init();
     void reset_assets();
     void shutdown();
+    // the frame's graphs (stats provider)
+    void write_stats(u32_t view_hash, stats::sink_t& out);
 
     // waits for the frame slot, acquires the swapchain image (vsync wait under FIFO)
     // called before input so the frame shows post-wait input

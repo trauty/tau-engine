@@ -10,6 +10,7 @@
 #include "tau/render/scene.h"
 #include "tau/render/settings.h"
 #include "tau/render/sky.h"
+#include "tau/render/stats.h"
 #include "tau/render/world_grid.h"
 #include "tau/rhi/frame_upload.h"
 #include "tau/rhi/pipelines.h"
@@ -813,4 +814,12 @@ namespace tau::renderer::reflection_probes
     }
 
     stats_t stats() { return g_stats; }
+
+    void write_stats(u32_t, stats::sink_t& out)
+    {
+        const stats_t& s = g_stats;
+        if (!s.active || s.probes == 0) { return; }
+        out.line("reflection probes: {}, {} ready (all at frame {}), {} captures, {} faces last frame", s.probes,
+                 s.ready, s.all_ready == ~0u ? -1 : static_cast<i32>(s.all_ready), s.captures, s.faces);
+    }
 } // namespace tau::renderer::reflection_probes

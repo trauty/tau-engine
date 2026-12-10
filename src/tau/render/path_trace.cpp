@@ -7,6 +7,7 @@
 #include "tau/render/scene.h"
 #include "tau/render/settings.h"
 #include "tau/render/sky.h"
+#include "tau/render/stats.h"
 #include "tau/render/table.h"
 #include "tau/render/volumetrics.h"
 #include "tau/rhi/frame_upload.h"
@@ -272,5 +273,12 @@ namespace tau::renderer::path_trace
     {
         const state_t* st = g_views.find(view_hash);
         return st ? st->stats : stats_t{};
+    }
+
+    void write_stats(u32_t view_hash, stats::sink_t& out)
+    {
+        const stats_t s = stats(view_hash);
+        if (!s.valid) { return; }
+        out.line("path tracer: {} samples (cap {}), {} resets", s.samples, s.max_samples, s.resets);
     }
 } // namespace tau::renderer::path_trace

@@ -4,6 +4,7 @@
 #include "tau/profiling.h"
 #include "tau/render/change_log.h"
 #include "tau/render/frame.h"
+#include "tau/render/stats.h"
 #include "tau/render/table.h"
 #include "tau/rhi/context.h"
 #include "tau/rhi/deletion.h"
@@ -821,14 +822,15 @@ namespace tau::renderer::geometry
         };
     }
 
-    void log_stats()
+    void write_stats(u32_t, stats::sink_t& out)
     {
         const stats_t s = stats();
-        TAU_LOG_INFO("GEOMETRY", "{} meshes in {:.1f} MB; {} parts in a table of {} slots ({:.1f} KB, grown {}x)",
-                     s.meshes, static_cast<f64>(s.mesh_bytes) / 1048576.0, s.parts, s.part_capacity,
-                     static_cast<f64>(s.table_bytes) / 1024.0, s.table_growths);
-        TAU_LOG_INFO("GEOMETRY", "BLAS: {} queued, {} built ({:.1f} MB), {} compacted ({:.1f} MB)", s.blas_queued,
-                     s.blas_built, static_cast<f64>(s.blas_built_bytes) / 1048576.0, s.blas_compacted,
-                     static_cast<f64>(s.blas_compacted_bytes) / 1048576.0);
+        constexpr f64 MB = 1024.0 * 1024.0;
+        out.line("geometry: {} meshes in {:.1f} MB; {} parts in a table of {} slots ({:.1f} KB, grown {}x)", s.meshes,
+                 static_cast<f64>(s.mesh_bytes) / MB, s.parts, s.part_capacity,
+                 static_cast<f64>(s.table_bytes) / 1024.0, s.table_growths);
+        out.line("BLAS: {} queued, {} built ({:.1f} MB), {} compacted ({:.1f} MB)", s.blas_queued, s.blas_built,
+                 static_cast<f64>(s.blas_built_bytes) / MB, s.blas_compacted,
+                 static_cast<f64>(s.blas_compacted_bytes) / MB);
     }
 } // namespace tau::renderer::geometry

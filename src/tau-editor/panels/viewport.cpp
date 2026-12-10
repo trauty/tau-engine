@@ -20,12 +20,9 @@
 #include "tau/guid.h"
 #include "tau/input.h"
 #include "tau/render/frame.h"
-#include "tau/render/geometry_cull.h"
-#include "tau/render/light_grid.h"
-#include "tau/render/light_shadows.h"
 #include "tau/render/path_trace.h"
 #include "tau/render/post/exposure.h"
-#include "tau/render/world_grid.h"
+#include "tau/render/stats.h"
 #include "tau/rhi/context.h"
 #include "tau/rhi/shader_shared.h"
 #include "tau/systems/guid.h"
@@ -147,67 +144,20 @@ namespace tau::editor::panels
                           label);
         }
 
-        // phase 0 + phase 1 counts, top left of the scene view
-        void draw_cull_stats(ImVec2 at)
+        // the renderer's stats lines for the scene view, top left, the exposure histogram under them
+        void draw_stats(ImVec2 at)
         {
-            const renderer::geometry_cull::stats_t s = renderer::geometry_cull::stats();
-            char text[512];
-            if (!s.valid) { std::snprintf(text, sizeof(text), "culling: nothing drawn"); }
-            else
-            {
-                std::snprintf(text, sizeof(text),
-                              "%sinstances %u + %u  clusters %u + %u  triangles %.2fM + %.2fM  held back %u / %u%s",
-                              s.frozen ? "[frozen] " : "", s.instances[0], s.instances[1], s.clusters[0], s.clusters[1],
-                              s.triangles[0] / 1e6, s.triangles[1] / 1e6, s.occluded_instances, s.occluded_clusters,
-                              s.overflow > 0 ? "  OVERFLOW" : "");
-            }
-            const renderer::world_grid::stats_t l = renderer::world_grid::stats(renderer::world_grid::grid_e::LIGHTS);
-            if (l.valid)
-            {
-                const std::size_t used = std::strlen(text);
-                std::snprintf(text + used, sizeof(text) - used, "\nlight slots %u  most in a cell %u%s",
-                              renderer::light_grid::slots(), l.most_in_cell,
-                              l.overflow_cells > 0 ? "  CELL OVERFLOW" : "");
-            }
-            for (const renderer::world_grid::grid_e grid :
-                 {renderer::world_grid::grid_e::DECALS, renderer::world_grid::grid_e::REFL_PROBES})
-            {
-                const renderer::world_grid::stats_t gs = renderer::world_grid::stats(grid);
-                if (!gs.valid || gs.overflow_cells == 0) { continue; }
-                const std::size_t used = std::strlen(text);
-                std::snprintf(text + used, sizeof(text) - used, "\n%s: %u cells over %u (most %u)",
-                              renderer::world_grid::name(grid), gs.overflow_cells, renderer::world_grid::cap(grid),
-                              gs.most_in_cell);
-            }
-            const renderer::light_shadows::stats_t ls = renderer::light_shadows::stats();
-            if (ls.valid)
-            {
-                const std::size_t used = std::strlen(text);
-                std::snprintf(text + used, sizeof(text) - used,
-                              "\nlocal shadows %u / %u lights  faces %u  pending %u frames  moving %u", ls.shadowed,
-                              ls.candidates, ls.faces, ls.pending, ls.moving);
-            }
-            const renderer::exposure::stats_t& ex = renderer::exposure::stats();
-            if (ex.valid)
-            {
-                const std::size_t used = std::strlen(text);
-                if (ex.is_auto)
-                {
-                    std::snprintf(text + used, sizeof(text) - used, "\nexposure auto  EV100 %.2f  metered %.2f  x%.4g",
-                                  ex.ev100, ex.target, ex.exposure);
-                }
-                else
-                {
-                    std::snprintf(text + used, sizeof(text) - used, "\nexposure fixed  EV100 %.2f  x%.4g", ex.ev100,
-                                  ex.exposure);
-                }
-            }
+            renderer::stats::sink_t lines;
+            renderer::stats::write(renderer::frame::MAIN_VIEW, lines);
+            if (!lines.text.empty() && lines.text.back() == '\n') { lines.text.pop_back(); }
+            const char* text = lines.text.c_str();
             ImDrawList* draw = ImGui::GetWindowDrawList();
             const ImVec2 pos = {at.x + 8.0f, at.y + 8.0f};
             const ImVec2 size = ImGui::CalcTextSize(text);
             draw->AddRectFilled({pos.x - 4.0f, pos.y - 2.0f}, {pos.x + size.x + 4.0f, pos.y + size.y + 2.0f},
                                 IM_COL32(0, 0, 0, 160), 3.0f);
             draw->AddText(pos, IM_COL32(255, 255, 255, 230), text);
+            const renderer::exposure::stats_t ex = renderer::exposure::stats(renderer::frame::MAIN_VIEW);
             if (ex.valid && ex.is_auto && ex.samples > 0)
             {
                 draw_exposure_histogram(draw, {pos.x, pos.y + size.y + 10.0f}, ex);
@@ -233,6 +183,8 @@ namespace tau::editor::panels
 
     void draw_viewport(world_t& world, editor_context_t& ctx)
     {
+        // GPU counters only while someone reads them
+        renderer::stats::enable(ctx.show_stats);
         // a tab docked over the viewport hides it
         ctx.is_viewport_hovered = false;
         ctx.is_viewport_focused = false;
@@ -266,7 +218,7 @@ namespace tau::editor::panels
             if (tex_id != tau::renderer::BINDLESS_NULL_HANDLE)
             {
                 ImGui::Image((ImTextureID)(intptr_t)(tex_id), viewport_size);
-                if (ctx.show_cull_stats) { draw_cull_stats(viewport_pos); }
+                if (ctx.show_stats) { draw_stats(viewport_pos); }
                 if (ctx.debug_view == renderer::frame::debug_view_e::PATH_TRACED)
                 {
                     draw_path_trace_label(viewport_pos, viewport_size);

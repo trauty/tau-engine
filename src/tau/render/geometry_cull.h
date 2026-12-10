@@ -9,6 +9,7 @@ namespace tau::renderer
 {
     struct render_scene_t;
     struct view_settings_t;
+    namespace stats { struct sink_t; } // namespace stats
 } // namespace tau::renderer
 
 // two-phase GPU culling of a view's geometry into buckets of visible clusters (geometry_cull.slang); the visibility
@@ -88,37 +89,17 @@ namespace tau::renderer::geometry_cull
 
     // the Hi-Z from the depth as it is now (kept while frozen)
     void build_hiz(graph::graph_t& g, const view_t& v, graph::image_h depth);
-    // the main view's counters for stats(), read back when this frame slot comes round again
+    // the view's counters read back (a screen view's), collected when this frame completed
     void finish(graph::graph_t& g, const view_t& v);
-    // after execute (also when the view graph did not run): a Hi-Z or LOD history not written is not read next frame,
-    // a counter copy not made is not collected
+    // after execute (also when the view graph did not run): a Hi-Z or LOD history not written is not read next frame
     void commit(const graph::graph_t& g);
 
     // a phase's bucket draw arguments (VkDrawMeshTasksIndirectCommandEXT) at this byte offset in the counters
     inline VkDeviceSize draw_args_offset(u32_t phase, u32_t bucket)
     { return (TAU_CC_DRAWS + (phase * TAU_CULL_BUCKETS + bucket) * 3) * 4; }
 
-    struct stats_t
-    {
-        bool valid = false;
-        u32_t instances[2] = {};
-        u32_t clusters[2] = {};
-        u32_t triangles[2] = {};
-        // phase 0's Hi-Z held them back
-        u32_t occluded_instances = 0;
-        u32_t occluded_clusters = 0;
-        u32_t overflow = 0;
-        // the ordered appends' look-back: polls that waited for the group before, the most in one look-back; the
-        // most since start (a forward-progress check across vendors)
-        u32_t waits = 0;
-        u32_t wait_max = 0;
-        u32_t wait_max_run = 0;
-        // the cluster array's size
-        u32_t capacity = 0;
-        bool frozen = false;
-    };
-    // MAIN_VIEW's, from the newest completed frame (other views are not read back)
-    TAU_ENGINE_API stats_t stats();
+    // the view's counters from the newest completed frame (stats provider)
+    void write_stats(u32_t view_hash, stats::sink_t& out);
     // compute workgroups per dispatch dimension (indirect arguments split above it)
     u32_t max_dispatch();
 } // namespace tau::renderer::geometry_cull

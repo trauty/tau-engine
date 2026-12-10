@@ -3,11 +3,13 @@
 #include "tau/hash.h"
 #include "tau/render/history.h"
 #include "tau/render/measure.h"
+#include "tau/render/stats.h"
 #include "tau/rhi/context.h"
 #include "tau/rhi/device.h"
 #include "tau/rhi/frame_upload.h"
 #include "tau/rhi/gpu_structs.h"
 #include "tau/rhi/pipelines.h"
+#include "tau/rhi/readback.h"
 #include "tau/rhi/renderer_constants.h"
 #include "tau/rhi/shader_shared.h"
 
@@ -39,14 +41,20 @@ namespace tau::renderer::exposure
             LUMINANCE,
         };
 
-        struct readback_t
+        // what a frame's copy does not hold
+        struct copy_meta_t
         {
-            VkBuffer buffer = VK_NULL_HANDLE;
-            VmaAllocation allocation = VK_NULL_HANDLE;
-            const gpu::ExposureState* mapped = nullptr;
-            bool pending = false;
             gpu::ExposureParams params = {};
             u32_t epoch = 0;
+            bool main = false;
+        };
+
+        // a view's state read back each frame (stats; the main view's: values_t.latest)
+        struct view_readback_t
+        {
+            readback::persistent_t readback;
+            copy_meta_t meta[MAX_FRAMES_IN_FLIGHT];
+            stats_t stats;
         };
 
         // a view's passes this frame, until commit
@@ -54,13 +62,11 @@ namespace tau::renderer::exposure
         {
             bool pending = false;
             bool restart = false;
-            u32_t slot = 0;
             graph::pass_h apply;
             graph::pass_h clear;
             graph::pass_h histogram;
             graph::pass_h adapt;
             graph::pass_h rescale;
-            graph::pass_h readback;
         };
 
         // a view's: from begin() to build() (to rescale() for a restart), its passes until commit
@@ -69,7 +75,7 @@ namespace tau::renderer::exposure
             u32_t view_hash = 0;
             bool valid = false;
             bool restart = false;
-            // the frame's main view: read back (stats, values_t.latest)
+            // the frame's main view: its readback sets values_t.latest
             bool main = false;
             // a metered restart: rescale() brings the HDR after the anti-aliasing to the snapped exposure
             bool rescale = false;
@@ -108,7 +114,7 @@ namespace tau::renderer::exposure
         struct readback_pass_t
         {
             graph::buffer_h state;
-            u32_t slot = 0;
+            const readback::persistent_t* readback = nullptr;
         };
 
         pipelines::pipeline_h g_histogram;
@@ -116,8 +122,7 @@ namespace tau::renderer::exposure
         pipelines::pipeline_h g_rescale;
         pipelines::pipeline_h g_luminance;
         history::view_map_t<view_t> g_views;
-        readback_t g_readback[MAX_FRAMES_IN_FLIGHT];
-        stats_t g_stats;
+        history::view_map_t<view_readback_t> g_readbacks;
         // values_t.latest; readbacks from before the main view's last restart or change are left out
         f32 g_latest = 0.0f;
         u32_t g_epoch = 0;
@@ -228,29 +233,30 @@ namespace tau::renderer::exposure
         void record_readback(const graph::record_ctx_t& rc, const void* data)
         {
             const readback_pass_t& r = *static_cast<const readback_pass_t*>(data);
-            const VkBufferCopy region = {0, 0, STATE_BYTES};
-            vkCmdCopyBuffer(rc.cmd, graph::buffer(*rc.graph, r.state), g_readback[r.slot].buffer, 1, &region);
+            readback::record(rc.cmd, *r.readback, graph::buffer(*rc.graph, r.state));
         }
 
-        // the completed frame that used this slot last
-        void collect(u32_t slot)
+        // the newest completed copy of the view's state
+        void collect(view_readback_t& vr)
         {
-            readback_t& r = g_readback[slot];
-            if (!r.pending) { return; }
-            r.pending = false;
-            const gpu::ExposureState& s = *r.mapped;
-            g_stats.valid = true;
-            g_stats.is_auto = (r.params.flags & TAU_EXPOSURE_AUTO) != 0u;
-            g_stats.exposure = s.next;
-            g_stats.ev100 = s.ev100;
-            g_stats.target = s.target;
-            g_stats.min_ev100 = r.params.min_ev100;
-            g_stats.max_ev100 = r.params.max_ev100;
-            g_stats.meter_low = r.params.meter_low;
-            g_stats.meter_high = r.params.meter_high;
-            g_stats.samples = s.samples;
-            std::memcpy(g_stats.bins, s.bins, sizeof(g_stats.bins));
-            if (r.epoch == g_epoch) { g_latest = s.next; }
+            u32_t slot = 0;
+            const auto* state = static_cast<const gpu::ExposureState*>(readback::take(vr.readback, &slot));
+            if (!state) { return; }
+            const gpu::ExposureState& s = *state;
+            const copy_meta_t& m = vr.meta[slot];
+            stats_t& st = vr.stats;
+            st.valid = true;
+            st.is_auto = (m.params.flags & TAU_EXPOSURE_AUTO) != 0u;
+            st.exposure = s.next;
+            st.ev100 = s.ev100;
+            st.target = s.target;
+            st.min_ev100 = m.params.min_ev100;
+            st.max_ev100 = m.params.max_ev100;
+            st.meter_low = m.params.meter_low;
+            st.meter_high = m.params.meter_high;
+            st.samples = s.samples;
+            std::memcpy(st.bins, s.bins, sizeof(st.bins));
+            if (m.main && m.epoch == g_epoch) { g_latest = s.next; }
         }
 
         compute_pass_t compute_pass(const view_t& vs, graph::image_h hdr, graph::image_h out, kind_e kind)
@@ -274,38 +280,16 @@ namespace tau::renderer::exposure
         g_adapt = pipelines::find(SHADER_PATH, "cs_exposure_adapt");
         g_rescale = pipelines::find(SHADER_PATH, "cs_exposure_rescale");
         g_luminance = pipelines::find(SHADER_PATH, "cs_exposure_luminance");
-        for (readback_t& r : g_readback)
-        {
-            const VkBufferCreateInfo info = {
-                .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
-                .size = STATE_BYTES,
-                .usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT,
-            };
-            const VmaAllocationCreateInfo alloc = {
-                .flags = VMA_ALLOCATION_CREATE_MAPPED_BIT | VMA_ALLOCATION_CREATE_HOST_ACCESS_RANDOM_BIT,
-                .usage = VMA_MEMORY_USAGE_AUTO,
-                .requiredFlags = VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
-            };
-            VmaAllocationInfo out;
-            VK_CHECK(vmaCreateBuffer(ctx.allocator, &info, &alloc, &r.buffer, &r.allocation, &out));
-            device::name_allocation(r.allocation, "readback: exposure");
-            r.mapped = static_cast<const gpu::ExposureState*>(out.pMappedData);
-        }
     }
 
     void shutdown()
     {
-        for (readback_t& r : g_readback)
-        {
-            if (r.buffer != VK_NULL_HANDLE) { vmaDestroyBuffer(ctx.allocator, r.buffer, r.allocation); }
-            r = {};
-        }
         g_histogram = {};
         g_adapt = {};
         g_rescale = {};
         g_luminance = {};
         g_views.clear();
-        g_stats = {};
+        g_readbacks.clear();
         g_latest = 0.0f;
         g_latest_view = 0;
     }
@@ -313,13 +297,13 @@ namespace tau::renderer::exposure
     values_t begin(graph::graph_t& g, u32_t view_hash, bool main, const view_profile_t& profile, bool restart,
                    VkBuffer globals, std::span<const u32_t> offsets)
     {
-        if (main) { collect(g.frame_slot); }
+        collect(g_readbacks.get(view_hash));
         view_t& vs = g_views.get(view_hash);
         const u32_t key = state_key(view_hash);
         // freed while unused, or left between frames: nothing to continue from
         restart = restart || !graph::persistent_alive(g, STATE_NAME, key) || vs.left;
         vs = {.view_hash = view_hash, .valid = true, .restart = restart, .main = main};
-        vs.commit = {.pending = true, .restart = restart, .slot = g.frame_slot};
+        vs.commit = {.pending = true, .restart = restart};
         vs.state = graph::persistent_buffer(g, STATE_NAME, {STATE_BYTES}, key);
         vs.params = params_of(profile, restart);
 
@@ -382,14 +366,12 @@ namespace tau::renderer::exposure
             t.scene_color = out;
         }
 
-        if (!vs.main) { return; }
-        readback_t& r = g_readback[g.frame_slot];
-        r.pending = true;
-        r.params = vs.params;
-        r.epoch = g_epoch;
-        vs.commit.readback = graph::add_pass(g, "ExposureReadback", &record_readback,
-                                             readback_pass_t{vs.state, g.frame_slot}, graph::PASS_SIDE_EFFECT);
-        graph::use(g, vs.commit.readback, vs.state, access_e::TRANSFER_SRC);
+        view_readback_t& vr = g_readbacks.get(vs.view_hash);
+        if (!vr.readback.valid()) { readback::create(vr.readback, STATE_BYTES, "readback: exposure"); }
+        vr.meta[g.frame_slot] = {.params = vs.params, .epoch = g_epoch, .main = vs.main};
+        pass = graph::add_pass(g, "ExposureReadback", &record_readback, readback_pass_t{vs.state, &vr.readback},
+                               graph::PASS_SIDE_EFFECT);
+        graph::use(g, pass, vs.state, access_e::TRANSFER_SRC);
     }
 
     graph::image_h rescale(graph::graph_t& g, u32_t view_hash, graph::image_h hdr)
@@ -414,7 +396,6 @@ namespace tau::renderer::exposure
                 const commit_t c = std::exchange(vs.commit, {});
                 vs.valid = false;
                 vs.rescale = false;
-                if (c.readback.valid() && graph::failed(g, c.readback)) { g_readback[c.slot].pending = false; }
                 // nothing ran: as if the frame had not been, a restart still to come; some ran and one failed: the
                 // state is left between frames
                 vs.left = !g.executed ? c.restart
@@ -424,5 +405,18 @@ namespace tau::renderer::exposure
             });
     }
 
-    const stats_t& stats() { return g_stats; }
+    stats_t stats(u32_t view_hash)
+    {
+        const view_readback_t* vr = g_readbacks.find(view_hash);
+        return vr ? vr->stats : stats_t{};
+    }
+
+    void write_stats(u32_t view_hash, stats::sink_t& out)
+    {
+        const view_readback_t* vr = g_readbacks.find(view_hash);
+        if (!vr || !vr->stats.valid) { return; }
+        const stats_t& s = vr->stats;
+        out.line("exposure: {}, EV100 {:.3f} (metered {:.3f}), next {:.6g}, {} samples", s.is_auto ? "auto" : "fixed",
+                 s.ev100, s.target, s.exposure, s.samples);
+    }
 } // namespace tau::renderer::exposure

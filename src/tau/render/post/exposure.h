@@ -10,6 +10,8 @@
 // a view's pre-exposure: every lit target holds radiance x exposure, so daylight and night fit half floats; frame N
 // shades with N-1's, history readers rescale by exposure / prev_exposure. Auto exposure meters the lit HDR and adapts
 // on the GPU (exposure.slang); the next frame's start copies the result into its views' globals, no readback
+namespace tau::renderer::stats { struct sink_t; } // namespace tau::renderer::stats
+
 namespace tau::renderer::exposure
 {
     void init();
@@ -29,7 +31,7 @@ namespace tau::renderer::exposure
     // once per frame for each view, before any other pass of the view graph: what the CPU writes into its globals. A
     // restart (or a state the graph freed) starts from the profile; otherwise a pass copies last frame's result over
     // them (globals: the GlobalData buffer, offsets: the view's slot and its overlays' copy). main: the frame's main
-    // view, read back (stats, values_t.latest)
+    // view, whose readback sets values_t.latest
     values_t begin(graph::graph_t& g, u32_t view_hash, bool main, const view_profile_t& profile, bool restart,
                    VkBuffer globals, std::span<const u32_t> offsets);
 
@@ -63,6 +65,8 @@ namespace tau::renderer::exposure
         u32_t samples = 0;
         u32_t bins[256] = {};
     };
-    // the frame's main view's, from the newest completed frame (other views are not read back)
-    TAU_ENGINE_API const stats_t& stats();
+    // the view's, from the newest completed frame
+    TAU_ENGINE_API stats_t stats(u32_t view_hash);
+    // stats provider
+    void write_stats(u32_t view_hash, stats::sink_t& out);
 } // namespace tau::renderer::exposure

@@ -10,6 +10,7 @@
 #include "tau/render/scene.h"
 #include "tau/render/settings.h"
 #include "tau/render/sky.h"
+#include "tau/render/stats.h"
 #include "tau/rhi/frame_upload.h"
 #include "tau/rhi/pipelines.h"
 #include "tau/rhi/shader_shared.h"
@@ -1353,4 +1354,23 @@ namespace tau::renderer::volumetrics
     }
 
     stats_t stats() { return g_stats; }
+
+    void write_stats(u32_t, stats::sink_t& out)
+    {
+        const stats_t& s = g_stats;
+        if (!s.medium) { return; }
+        constexpr f64 MB = 1024.0 * 1024.0;
+        out.line(
+            "fog: {} volumes, grid {}x{}x{} to {:.1f} m, history {} frames, {:.1f} MB, {} lights reach a volume{}, {} "
+            "lights per pixel ({:.1f} MB)",
+            s.volumes, s.dims[0], s.dims[1], s.dims[2], s.far, s.history_frames, static_cast<f64>(s.bytes) / MB,
+            s.lights_in_volumes, s.lights_in_medium ? " (the lights through the medium)" : "", s.pixel_lights,
+            static_cast<f64>(s.pixel_bytes) / MB);
+        if (s.dense > 0)
+        {
+            out.line("dense fog: {} volumes, {:.1f} MB, last frame {} baked / {} grids, march {:.1f} MB", s.dense,
+                     static_cast<f64>(s.dense_bytes) / MB, s.dense_baked, s.dense_grids,
+                     static_cast<f64>(s.march_bytes) / MB);
+        }
+    }
 } // namespace tau::renderer::volumetrics

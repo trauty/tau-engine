@@ -6,6 +6,7 @@
 #include "tau/profiling.h"
 #include "tau/render/frame.h"
 #include "tau/render/geometry.h"
+#include "tau/render/stats.h"
 #include "tau/rhi/context.h"
 #include "tau/rhi/deletion.h"
 #include "tau/rhi/device.h"
@@ -251,5 +252,13 @@ namespace tau::renderer::skinning
     {
         std::scoped_lock lock(g.mutex);
         return {g.copies, g.bytes, g.deformed, g.vertices};
+    }
+
+    void write_stats(u32_t, stats::sink_t& out)
+    {
+        const stats_t s = stats();
+        if (s.copies == 0 && s.deformed == 0) { return; }
+        out.line("skinning: {} deformed last frame ({} vertices), {} copies ({:.1f} MB)", s.deformed, s.vertices,
+                 s.copies, static_cast<f64>(s.bytes) / (1024.0 * 1024.0));
     }
 } // namespace tau::renderer::skinning

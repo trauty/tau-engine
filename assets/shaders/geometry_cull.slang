@@ -25,6 +25,12 @@ void add_stat(CullParams* p, uint word, uint value)
     if (value > 0u) { InterlockedAdd(counters(p)[word], value); }
 }
 
+// the counters only a stats reader wants (the overflow word is always counted)
+void count_stat(CullParams* p, uint word, uint value)
+{
+    if ((p.flags & TAU_CULL_STATS) != 0u) { add_stat(p, word, value); }
+}
+
 uint batch_count(uint meshlets) { return (meshlets + TAU_CULL_BATCH - 1u) / TAU_CULL_BATCH; }
 
 // the level's meshlets of one instance as batches of the phase's list, from base
@@ -125,7 +131,7 @@ void ordered_bases(CullParams* p, uint region, uint groups, uint ticket, uint n,
             j--;
         }
         if (ticket != 0u) { InterlockedExchange(status[ticket * n + lane], ORD_INC | (prefix + count), old); }
-        if (waits > 0u)
+        if (waits > 0u && (p.flags & TAU_CULL_STATS) != 0u)
         {
             InterlockedAdd(counters(p)[TAU_CC_STAT_WAITS], waits);
             InterlockedMax(counters(p)[TAU_CC_STAT_WAIT_MAX], waits);
@@ -179,7 +185,7 @@ void light_face_instance(CullParams* p, uint k)
     const uint level = p.forced_lod >= 0       ? min(uint(p.forced_lod), max(part.lod_count, 1u) - 1u)
                        : p.lod_texels > 0.0f ? lod_for_error(part, p.lod_texels * texel / max(rec.scale, 1e-6f))
                                              : 0u;
-    add_stat(p, TAU_CC_STAT_INSTANCES, 1u);
+    count_stat(p, TAU_CC_STAT_INSTANCES, 1u);
     emit_batches(p, pair, level, part.lods[level].meshlet_count);
 }
 
@@ -243,7 +249,7 @@ ViewInstance view_instance(CullParams* p, uint k)
         lod = lods[i];
         if (!box_unoccluded(p, p.view_proj, rec.aabb_min, rec.aabb_max)) { return r; }
     }
-    add_stat(p, TAU_CC_STAT_INSTANCES + p.phase, 1u);
+    count_stat(p, TAU_CC_STAT_INSTANCES + p.phase, 1u);
     r.lod = lod;
     r.meshlets = part.lods[lod].meshlet_count;
     return r;
@@ -304,7 +310,7 @@ void cs_cull_instances(uint3 tid: SV_DispatchThreadID, uint3 gid: SV_GroupID, ui
     const uint level = p.forced_lod >= 0       ? min(uint(p.forced_lod), max(part.lod_count, 1u) - 1u)
                        : p.lod_texels > 0.0f ? lod_for_error(part, p.lod_texels * texel / max(rec.scale, 1e-6f))
                                              : 0u;
-    add_stat(p, TAU_CC_STAT_INSTANCES, 1u);
+    count_stat(p, TAU_CC_STAT_INSTANCES, 1u);
     emit_batches(p, i, level, part.lods[level].meshlet_count);
 }
 
@@ -434,8 +440,8 @@ void cs_cull_clusters(uint3 gid: SV_GroupID, uint lane: SV_GroupIndex)
             if (total.x > 0u)
             {
                 InterlockedAdd(cc[TAU_CC_VISIBLE + p.phase * TAU_CULL_BUCKETS + rec.bucket], total.x);
-                add_stat(p, TAU_CC_STAT_CLUSTERS + p.phase, total.x);
-                add_stat(p, TAU_CC_STAT_TRIANGLES + p.phase, gs_triangles);
+                count_stat(p, TAU_CC_STAT_CLUSTERS + p.phase, total.x);
+                count_stat(p, TAU_CC_STAT_TRIANGLES + p.phase, gs_triangles);
             }
             add_stat(p, TAU_CC_OCCLUDED_CLUSTERS, total.y);
         }
@@ -455,8 +461,8 @@ void cs_cull_clusters(uint3 gid: SV_GroupID, uint lane: SV_GroupIndex)
             {
                 InterlockedAdd(cc[TAU_CC_VISIBLE + p.phase * TAU_CULL_BUCKETS + rec.bucket], gs_visible,
                                gs_visible_base);
-                add_stat(p, TAU_CC_STAT_CLUSTERS + p.phase, gs_visible);
-                add_stat(p, TAU_CC_STAT_TRIANGLES + p.phase, gs_triangles);
+                count_stat(p, TAU_CC_STAT_CLUSTERS + p.phase, gs_visible);
+                count_stat(p, TAU_CC_STAT_TRIANGLES + p.phase, gs_triangles);
             }
             if (gs_occluded > 0u) { InterlockedAdd(cc[TAU_CC_OCCLUDED_CLUSTERS], gs_occluded, gs_occluded_base); }
         }
@@ -522,8 +528,8 @@ void cs_cull_occluded(uint3 gid: SV_GroupID, uint lane: SV_GroupIndex)
         if (own < n) { InterlockedAdd(gs_count[own], 1u); }
         // phase 1's totals for the args, phase 1's visible count is final (sums: any order)
         InterlockedAdd(cc[TAU_CC_WAITING + bucket], 1u);
-        add_stat(p, TAU_CC_STAT_CLUSTERS + 1u, 1u);
-        add_stat(p, TAU_CC_STAT_TRIANGLES + 1u, triangles);
+        count_stat(p, TAU_CC_STAT_CLUSTERS + 1u, 1u);
+        count_stat(p, TAU_CC_STAT_TRIANGLES + 1u, triangles);
     }
     GroupMemoryBarrierWithGroupSync();
     ordered_bases(p, p.order_waiting, (p.cluster_capacity + GROUP - 1u) / GROUP, ticket, n, lane);

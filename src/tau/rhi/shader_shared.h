@@ -139,6 +139,8 @@
 #define TAU_CULL_LIGHT_FACES 32u // light faces' casters: CullParams.pairs instead of the slots, one phase
 // the lists keep their input order (the main view's: draw order decides exact depth ties), see CullParams.order
 #define TAU_CULL_ORDERED 64u
+// the counters only stats read (instances, clusters, triangles, look-back waits); the overflow word always
+#define TAU_CULL_STATS 128u
 // a cluster batch: up to this many meshlets of one instance, a workgroup each
 #define TAU_CULL_BATCH 64u
 // a visible cluster: uint2(instance, meshlet | lod << 27 | phase << 30); the meshlet indexes the part's meshlet array

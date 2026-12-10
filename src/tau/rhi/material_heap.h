@@ -30,7 +30,7 @@ namespace tau::renderer::material_heap
         u32_t used = 0;
         u32_t grown = 0;
     };
-    TAU_ENGINE_API stats_t stats();
+    stats_t stats();
 
     // from the deletion queue
     void release(u32_t offset, u32_t size);

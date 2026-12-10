@@ -12,17 +12,8 @@
 #include "tau/log.h"
 #include "tau/render/frame.h"
 #include "tau/render/geometry.h"
-#include "tau/render/geometry_cull.h"
-#include "tau/render/gi.h"
-#include "tau/render/light_grid.h"
-#include "tau/render/light_shadows.h"
 #include "tau/render/measure.h"
-#include "tau/render/path_trace.h"
-#include "tau/render/post/exposure.h"
-#include "tau/render/reflection_probes.h"
-#include "tau/render/transparency.h"
-#include "tau/render/volumetrics.h"
-#include "tau/render/world_grid.h"
+#include "tau/render/stats.h"
 #include "tau/rhi/context.h"
 #include "tau/rhi/device.h"
 #include "tau/rhi/gpu_timers.h"
@@ -314,92 +305,9 @@ namespace tau::runner
                 if (errors > 0) { ok = false; }
             }
 
-            const renderer::geometry_cull::stats_t cull = renderer::geometry_cull::stats();
-            if (cull.valid)
-            {
-                std::printf("culling: instances %u + %u, clusters %u + %u, triangles %u + %u (phase 0 + 1); held back "
-                            "%u instances, %u clusters; cluster capacity %u%s\n",
-                            cull.instances[0], cull.instances[1], cull.clusters[0], cull.clusters[1], cull.triangles[0],
-                            cull.triangles[1], cull.occluded_instances, cull.occluded_clusters, cull.capacity,
-                            cull.overflow > 0 ? ", OVERFLOW" : "");
-                std::printf("culling look-back: %u waiting polls, at most %u in one (last frame); at most %u in one "
-                            "since start\n",
-                            cull.waits, cull.wait_max, cull.wait_max_run);
-            }
-            else
-            {
-                std::printf("culling: no stats\n");
-            }
-            for (u32_t i = 0; i < static_cast<u32_t>(renderer::world_grid::grid_e::COUNT); i++)
-            {
-                const auto grid = static_cast<renderer::world_grid::grid_e>(i);
-                const renderer::world_grid::stats_t gs = renderer::world_grid::stats(grid);
-                if (!gs.valid) { continue; }
-                std::printf("%s: most in a cell %u, %u cells over %u", renderer::world_grid::name(grid),
-                            gs.most_in_cell, gs.overflow_cells, renderer::world_grid::cap(grid));
-                if (grid == renderer::world_grid::grid_e::LIGHTS)
-                {
-                    std::printf(", %u slots", renderer::light_grid::slots());
-                }
-                std::printf("\n");
-            }
-            const renderer::light_shadows::stats_t ls = renderer::light_shadows::stats();
-            if (ls.valid)
-            {
-                std::printf("local shadows: %u lights shadowed of %u candidates (atlas holds %u groups), %u faces "
-                            "rendered last frame, oldest pending light %u frames now, %u at most, %u moving casters\n",
-                            ls.shadowed, ls.candidates, ls.groups, ls.faces, ls.pending, ls.pending_max, ls.moving);
-            }
-            const renderer::exposure::stats_t& ex = renderer::exposure::stats();
-            if (ex.valid)
-            {
-                std::printf("exposure: %s, EV100 %.3f (metered %.3f), next %.6g, %u samples\n",
-                            ex.is_auto ? "auto" : "fixed", ex.ev100, ex.target, ex.exposure, ex.samples);
-            }
-            const renderer::gi::stats_t gs = renderer::gi::stats();
-            if (gs.active)
-            {
-                std::printf("gi: world exposure 2^%d, %u steps, %u resets, %u boosts, %u region changes, %u volumes\n",
-                            gs.world_ev, gs.world_steps, gs.resets, gs.boosts, gs.region_changes, gs.volumes);
-            }
-
-            const renderer::reflection_probes::stats_t rp = renderer::reflection_probes::stats();
-            if (rp.active && rp.probes > 0)
-            {
-                std::printf("reflection probes: %u, %u ready (all at frame %d), %u captures, %u faces last frame\n",
-                            rp.probes, rp.ready, rp.all_ready == ~0u ? -1 : static_cast<i32>(rp.all_ready), rp.captures,
-                            rp.faces);
-            }
-
-            const renderer::volumetrics::stats_t vs = renderer::volumetrics::stats();
-            if (vs.medium)
-            {
-                std::printf("fog: %u volumes, grid %ux%ux%u to %.1f m, history %u frames, %.1f MB, %u lights reach "
-                            "a volume%s, %u lights per pixel (%.1f MB)\n",
-                            vs.volumes, vs.dims[0], vs.dims[1], vs.dims[2], vs.far, vs.history_frames,
-                            static_cast<f64>(vs.bytes) / (1024.0 * 1024.0), vs.lights_in_volumes,
-                            vs.lights_in_medium ? " (the lights through the medium)" : "", vs.pixel_lights,
-                            static_cast<f64>(vs.pixel_bytes) / (1024.0 * 1024.0));
-                if (vs.dense > 0)
-                {
-                    std::printf("dense fog: %u volumes, %.1f MB, last frame %u baked / %u grids, march %.1f MB\n",
-                                vs.dense, static_cast<f64>(vs.dense_bytes) / (1024.0 * 1024.0), vs.dense_baked,
-                                vs.dense_grids, static_cast<f64>(vs.march_bytes) / (1024.0 * 1024.0));
-                }
-            }
-
-            const renderer::transparency::stats_t ts = renderer::transparency::stats();
-            if (ts.listed > 0)
-            {
-                std::printf("transparent: %u instances, %u drawn, %u meshlets in %u draws%s\n", ts.listed, ts.drawn,
-                            ts.meshlets, ts.draws, ts.copied ? ", lit image copied" : "");
-            }
-
-            const renderer::path_trace::stats_t pt = renderer::path_trace::stats();
-            if (pt.valid)
-            {
-                std::printf("path tracer: %u samples (cap %u), %u resets\n", pt.samples, pt.max_samples, pt.resets);
-            }
+            renderer::stats::sink_t lines;
+            renderer::stats::write(renderer::frame::MAIN_VIEW, lines);
+            std::fputs(lines.text.c_str(), stdout);
 
             const u32_t late = renderer::pipelines::late_count();
             std::printf("late pipelines: %u\n", late);
@@ -862,6 +770,8 @@ namespace tau::runner
     void start(const options_t& options)
     {
         opts = options;
+        // printed at the end
+        renderer::stats::enable(true);
         if (opts.frames > 0 || opts.stability.frames > 0) { time::set_frame_step(1.0 / opts.fps); }
         if (opts.stability.frames > 0 && !noise::start(opts.stability)) { ok = false; }
         if (opts.capture_frame > 0 && !renderer::renderdoc::active())

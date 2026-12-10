@@ -8,6 +8,8 @@
 #include <span>
 #include <vector>
 
+namespace tau::renderer::stats { struct sink_t; } // namespace tau::renderer::stats
+
 // the mesh part table: records with their mesh buffer's addresses, owned by the frame (graphics queue);
 // mesh buffers themselves never move, see mesh.cpp
 namespace tau::renderer::geometry
@@ -83,6 +85,7 @@ namespace tau::renderer::geometry
         u64_t blas_built_bytes = 0;
         u64_t blas_compacted_bytes = 0;
     };
-    TAU_ENGINE_API stats_t stats();
-    TAU_ENGINE_API void log_stats();
+    stats_t stats();
+    // stats provider
+    void write_stats(u32_t view_hash, stats::sink_t& out);
 } // namespace tau::renderer::geometry

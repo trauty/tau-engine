@@ -357,10 +357,10 @@ namespace tau::renderer::graph
         u32_t culled = 0;
         u32_t barriers = 0;
         u32_t transient_images = 0;
-        // bytes the transients would take unaliased, and the heap they took
+        // bytes the transients would take unaliased, and the heaps they took (the frame's graphs together)
         VkDeviceSize transient_bytes = 0;
         VkDeviceSize heap_bytes = 0;
         u32_t images_created = 0;
     };
-    TAU_ENGINE_API stats_t stats(const graph_t& g);
+    stats_t stats(const graph_t& g);
 } // namespace tau::renderer::graph

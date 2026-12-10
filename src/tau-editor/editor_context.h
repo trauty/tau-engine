@@ -99,8 +99,8 @@ namespace tau
         bool show_project_settings = false;
         bool show_graphics_settings = false;
         bool show_render_debug = false;
-        // the scene view's culling counts
-        bool show_cull_stats = false;
+        // the renderer's stats over the scene view
+        bool show_stats = false;
         // this frame's highlighted submesh (an inspector slot hovered, a material dragged over it); reset every frame
         struct slot_highlight_t
         {

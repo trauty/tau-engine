@@ -14,6 +14,7 @@
 #include "tau/render/scene.h"
 #include "tau/render/settings.h"
 #include "tau/render/sky.h"
+#include "tau/render/stats.h"
 #include "tau/render/volumetrics.h"
 #include "tau/rhi/frame_upload.h"
 #include "tau/rhi/pipelines.h"
@@ -1240,4 +1241,12 @@ namespace tau::renderer::gi
     }
 
     stats_t stats() { return g_stats; }
+
+    void write_stats(u32_t, stats::sink_t& out)
+    {
+        const stats_t& s = g_stats;
+        if (!s.active) { return; }
+        out.line("gi: world exposure 2^{}, {} steps, {} resets, {} boosts, {} region changes, {} volumes", s.world_ev,
+                 s.world_steps, s.resets, s.boosts, s.region_changes, s.volumes);
+    }
 } // namespace tau::renderer::gi

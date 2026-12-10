@@ -46,6 +46,7 @@
 #include "tau/render/settings.h"
 #include "tau/render/skinning.h"
 #include "tau/render/sky.h"
+#include "tau/render/stats.h"
 #include "tau/render/table.h"
 #include "tau/render/transparency.h"
 #include "tau/render/visbuffer.h"
@@ -556,6 +557,7 @@ namespace tau::renderer::frame
         overlay::init();
         outline::init();
         decals::init();
+        stats::init();
     }
 
     void reset_assets()
@@ -594,6 +596,7 @@ namespace tau::renderer::frame
 
     void shutdown()
     {
+        stats::shutdown();
         geometry::shutdown();
         materials::shutdown();
         overlay::shutdown();
@@ -1404,4 +1407,15 @@ namespace tau::renderer::frame
     VkExtent2D logical_extent() { return g_logical_extent; }
 
     const fallbacks_t& fallbacks() { return g_fallbacks; }
+
+    void write_stats(u32_t, stats::sink_t& out)
+    {
+        const graph::stats_t s = graph::stats(g_graph);
+        constexpr f64 MB = 1024.0 * 1024.0;
+        out.line(
+            "graphs: {} passes ({} culled), {} barriers, {} transient images, {:.1f} MB of transients in {:.1f} MB of "
+            "heaps, {} images created",
+            s.passes, s.culled, s.barriers, s.transient_images, static_cast<f64>(s.transient_bytes) / MB,
+            static_cast<f64>(s.heap_bytes) / MB, s.images_created);
+    }
 } // namespace tau::renderer::frame

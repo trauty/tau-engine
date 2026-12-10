@@ -6,6 +6,8 @@
 #include "tau/rhi/gpu_structs.h"
 #include "tau/rhi/graph.h"
 
+namespace tau::renderer::stats { struct sink_t; } // namespace tau::renderer::stats
+
 namespace tau::renderer { struct render_scene_t; }
 
 // the GI's world side (gi_probes.slang, gi_cache.slang): probe cascades around the main view, whose rays feed the
@@ -74,5 +76,7 @@ namespace tau::renderer::gi
         u32_t volume_traced = ~0u;
         u32_t volume_starts = 0;
     };
-    TAU_ENGINE_API stats_t stats();
+    stats_t stats();
+    // stats provider
+    void write_stats(u32_t view_hash, stats::sink_t& out);
 } // namespace tau::renderer::gi

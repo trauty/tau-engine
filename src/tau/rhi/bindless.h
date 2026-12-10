@@ -59,7 +59,7 @@ namespace tau::renderer::bindless
         u32_t in_use[static_cast<u32_t>(kind_e::COUNT)] = {};
         u32_t capacity[static_cast<u32_t>(kind_e::COUNT)] = {};
     };
-    TAU_ENGINE_API stats_t stats();
+    stats_t stats();
 
     // from the deletion queue
     void release(kind_e kind, u32_t index);

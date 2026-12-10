@@ -6,6 +6,8 @@
 #include "tau/rhi/gpu_structs.h"
 #include "tau/rhi/graph.h"
 
+namespace tau::renderer::stats { struct sink_t; } // namespace tau::renderer::stats
+
 namespace tau::renderer { struct render_scene_t; }
 
 // reflection probes (refl_probe.slang captures, tau_refl_probes.slang reads): reflection_probe_t boxes, a cube each by
@@ -60,5 +62,7 @@ namespace tau::renderer::reflection_probes
         // the load fade-in's frames left
         u32_t fade_in = 0;
     };
-    TAU_ENGINE_API stats_t stats();
+    stats_t stats();
+    // stats provider
+    void write_stats(u32_t view_hash, stats::sink_t& out);
 } // namespace tau::renderer::reflection_probes

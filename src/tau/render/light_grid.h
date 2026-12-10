@@ -24,6 +24,6 @@ namespace tau::renderer::light_grid
     // a reader's pass
     void use(graph::graph_t& g, graph::pass_h pass, const frame::world_targets_t::lights_t& l);
 
-    // the slots the newest build walked (0: none); its cells' stats: world_grid::stats(LIGHTS)
-    TAU_ENGINE_API u32_t slots();
+    // the slots the newest build walked (0: none); its cells' stats: the world grids' provider
+    u32_t slots();
 } // namespace tau::renderer::light_grid

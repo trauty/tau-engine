@@ -2,6 +2,8 @@
 
 #include "tau/render/frame.h"
 
+namespace tau::renderer::stats { struct sink_t; } // namespace tau::renderer::stats
+
 namespace tau::renderer { struct render_scene_t; }
 
 // the transparent domain (transparent.slang): the level-0 meshlets of the scene's transparent instances inside the
@@ -30,5 +32,7 @@ namespace tau::renderer::transparency
         bool copied = false;
     };
     // the view's this frame, as recorded
-    TAU_ENGINE_API stats_t stats(u32_t view_hash = frame::MAIN_VIEW);
+    stats_t stats(u32_t view_hash);
+    // stats provider
+    void write_stats(u32_t view_hash, stats::sink_t& out);
 } // namespace tau::renderer::transparency

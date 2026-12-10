@@ -4,6 +4,8 @@
 #include "tau/render/frame.h"
 #include "tau/rhi/graph.h"
 
+namespace tau::renderer::stats { struct sink_t; } // namespace tau::renderer::stats
+
 namespace tau::renderer { struct render_scene_t; }
 
 // the ground-truth path tracer (path_trace.slang), the debug view PATH_TRACED in place of the lit image: one sample per
@@ -36,4 +38,6 @@ namespace tau::renderer::path_trace
     };
     // the view's, after its last traced frame
     TAU_ENGINE_API stats_t stats(u32_t view_hash = frame::MAIN_VIEW);
+    // stats provider
+    void write_stats(u32_t view_hash, stats::sink_t& out);
 } // namespace tau::renderer::path_trace

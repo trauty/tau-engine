@@ -9,10 +9,12 @@
 #include "tau/render/materials.h"
 #include "tau/render/scene.h"
 #include "tau/render/settings.h"
+#include "tau/render/stats.h"
 #include "tau/rhi/context.h"
 #include "tau/rhi/frame_upload.h"
 #include "tau/rhi/gpu_structs.h"
 #include "tau/rhi/pipelines.h"
+#include "tau/rhi/readback.h"
 #include "tau/rhi/renderer_constants.h"
 
 #include <algorithm>
@@ -29,8 +31,38 @@ namespace tau::renderer::geometry_cull
         constexpr u32_t GROUP = 64;
         // the visibility id keeps 25 bits for the cluster
         constexpr u32_t MAX_CLUSTERS = 1u << (32 - TAU_MESHLET_TRIANGLE_BITS);
-        // the counters' head (batches, waiting lists, dispatch args, stats), read back for stats()
+        // the counters' head (batches, waiting lists, dispatch args, stats), read back for the stats
         constexpr u32_t READBACK_WORDS = TAU_CC_VISIBLE;
+
+        struct stats_t
+        {
+            bool valid = false;
+            // off: only the overflow word and the capacity
+            bool counted = false;
+            u32_t instances[2] = {};
+            u32_t clusters[2] = {};
+            u32_t triangles[2] = {};
+            // phase 0's Hi-Z held them back
+            u32_t occluded_instances = 0;
+            u32_t occluded_clusters = 0;
+            u32_t overflow = 0;
+            // the ordered appends' look-back: polls that waited for the group before, the most in one look-back; the
+            // most since the view's start (a forward-progress check across vendors)
+            u32_t waits = 0;
+            u32_t wait_max = 0;
+            u32_t wait_max_run = 0;
+            // the cluster array's size
+            u32_t capacity = 0;
+            bool frozen = false;
+        };
+
+        // what a frame's copy does not hold
+        struct copy_meta_t
+        {
+            u32_t capacity = 0;
+            bool frozen = false;
+            bool counted = false;
+        };
 
         struct view_state_t
         {
@@ -49,16 +81,10 @@ namespace tau::renderer::geometry_cull
             // this frame's LODs and Hi-Z, until commit
             graph::buffer_h lods_written;
             graph::image_h hiz_written;
-        };
-
-        struct readback_t
-        {
-            VkBuffer buffer = VK_NULL_HANDLE;
-            VmaAllocation allocation = VK_NULL_HANDLE;
-            const u32_t* mapped = nullptr;
-            bool pending = false;
-            u32_t capacity = 0;
-            bool frozen = false;
+            // the counters' head per frame (screen views)
+            readback::persistent_t readback;
+            copy_meta_t meta[MAX_FRAMES_IN_FLIGHT];
+            stats_t stats;
         };
 
         // what a pass needs to resolve the parameters' addresses
@@ -106,7 +132,7 @@ namespace tau::renderer::geometry_cull
         struct stats_pass_t
         {
             graph::buffer_h counters;
-            u32_t slot = 0;
+            const readback::persistent_t* readback = nullptr;
         };
 
         pipelines::pipeline_h g_instances;
@@ -116,10 +142,6 @@ namespace tau::renderer::geometry_cull
         u32_t g_max_dispatch = 65535;
         u32_t g_max_mesh_groups = 65535;
         history::view_map_t<view_state_t> g_views;
-        readback_t g_readback[MAX_FRAMES_IN_FLIGHT];
-        // this frame's copy into its readback, until commit
-        graph::pass_h g_stats_pass;
-        stats_t g_stats;
         bool g_overflow_reported = false;
         bool g_capacity_reported = false;
 
@@ -197,19 +219,19 @@ namespace tau::renderer::geometry_cull
         void record_stats(const graph::record_ctx_t& rc, const void* data)
         {
             const stats_pass_t& s = *static_cast<const stats_pass_t*>(data);
-            const VkBufferCopy region = {0, 0, READBACK_WORDS * 4};
-            vkCmdCopyBuffer(rc.cmd, graph::buffer(*rc.graph, s.counters), g_readback[s.slot].buffer, 1, &region);
+            readback::record(rc.cmd, *s.readback, graph::buffer(*rc.graph, s.counters));
         }
 
-        // the completed frame that used this slot last
-        void collect(u32_t slot)
+        // the newest completed copy of the view's counters
+        void collect(view_state_t& vs)
         {
-            readback_t& r = g_readback[slot];
-            if (!r.pending) { return; }
-            r.pending = false;
-            const u32_t* w = r.mapped;
+            u32_t slot = 0;
+            const u32_t* w = static_cast<const u32_t*>(readback::take(vs.readback, &slot));
+            if (!w) { return; }
+            const copy_meta_t& m = vs.meta[slot];
             stats_t s;
             s.valid = true;
+            s.counted = m.counted;
             for (u32_t p = 0; p < 2; p++)
             {
                 s.instances[p] = w[TAU_CC_STAT_INSTANCES + p];
@@ -221,10 +243,10 @@ namespace tau::renderer::geometry_cull
             s.overflow = w[TAU_CC_STAT_OVERFLOW];
             s.waits = w[TAU_CC_STAT_WAITS];
             s.wait_max = w[TAU_CC_STAT_WAIT_MAX];
-            s.wait_max_run = std::max(g_stats.wait_max_run, s.wait_max);
-            s.capacity = r.capacity;
-            s.frozen = r.frozen;
-            g_stats = s;
+            s.wait_max_run = std::max(vs.stats.wait_max_run, s.wait_max);
+            s.capacity = m.capacity;
+            s.frozen = m.frozen;
+            vs.stats = s;
             if (s.overflow > 0 && !g_overflow_reported)
             {
                 TAU_LOG_ERROR("RENDERER", "Geometry culling: {} entries did not fit their list (not drawn)",
@@ -328,35 +350,11 @@ namespace tau::renderer::geometry_cull
         vkGetPhysicalDeviceProperties2(ctx.physical_device, &props);
         g_max_dispatch = std::max(props.properties.limits.maxComputeWorkGroupCount[0], 1u);
         g_max_mesh_groups = std::max(std::min(mesh.maxMeshWorkGroupCount[0], mesh.maxMeshWorkGroupTotalCount), 1u);
-
-        for (readback_t& r : g_readback)
-        {
-            const VkBufferCreateInfo info = {
-                .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
-                .size = READBACK_WORDS * 4,
-                .usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT,
-            };
-            const VmaAllocationCreateInfo alloc = {
-                .flags = VMA_ALLOCATION_CREATE_MAPPED_BIT | VMA_ALLOCATION_CREATE_HOST_ACCESS_RANDOM_BIT,
-                .usage = VMA_MEMORY_USAGE_AUTO,
-                .requiredFlags = VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
-            };
-            VmaAllocationInfo out;
-            VK_CHECK(vmaCreateBuffer(ctx.allocator, &info, &alloc, &r.buffer, &r.allocation, &out));
-            device::name_allocation(r.allocation, "readback: culling stats");
-            r.mapped = static_cast<const u32_t*>(out.pMappedData);
-        }
     }
 
     void shutdown()
     {
-        for (readback_t& r : g_readback)
-        {
-            if (r.buffer != VK_NULL_HANDLE) { vmaDestroyBuffer(ctx.allocator, r.buffer, r.allocation); }
-            r = {};
-        }
         g_views.clear();
-        g_stats = {};
         g_instances = g_clusters = g_occluded = g_args = {};
     }
 
@@ -373,8 +371,6 @@ namespace tau::renderer::geometry_cull
     bool begin(graph::graph_t& g, const render_scene_t& scene, const view_settings_t& set, u32_t view_hash,
                VkExtent2D extent, bool cut, view_t& out)
     {
-        if (view_hash == frame::MAIN_VIEW) { collect(g.frame_slot); }
-
         out = {};
         out.view_hash = view_hash;
         out.extent = extent;
@@ -388,6 +384,7 @@ namespace tau::renderer::geometry_cull
         if (total == 0 || slots == 0 || extent.width == 0 || extent.height == 0) { return false; }
 
         view_state_t& vs = view_state(view_hash);
+        collect(vs);
         const f32 lod_error_px = set.graphics.geometry.lod_error_px;
         const geometry_debug_t& debug = set.debug.geometry;
 
@@ -471,7 +468,7 @@ namespace tau::renderer::geometry_cull
         p.max_dispatch = g_max_dispatch;
         p.max_mesh_groups = g_max_mesh_groups;
         p.flags = TAU_CULL_FRUSTUM | TAU_CULL_ORDERED | (debug.cone_culling ? TAU_CULL_CONES : 0u) |
-                  (vs.lods_valid ? TAU_CULL_LOD_HISTORY : 0u);
+                  (vs.lods_valid ? TAU_CULL_LOD_HISTORY : 0u) | (stats::enabled() ? TAU_CULL_STATS : 0u);
         // the ordered appends' status: a region per dispatch, a group's counters at ticket x lanes (the instance pass:
         // batches and waiting instances, the clusters: the buckets with a range and the waiting clusters' list)
         const u32_t instance_groups = (slots + GROUP - 1) / GROUP;
@@ -676,15 +673,17 @@ namespace tau::renderer::geometry_cull
 
     void finish(graph::graph_t& g, const view_t& v)
     {
-        if (v.view_hash != frame::MAIN_VIEW) { return; }
-        readback_t& r = g_readback[g.frame_slot];
-        r.pending = true;
-        r.capacity = 0;
-        for (const u32_t c : v.bucket_capacity) { r.capacity += c; }
-        r.frozen = v.frozen;
-        const stats_pass_t data = {v.counters, g.frame_slot};
-        g_stats_pass = graph::add_pass(g, "CullStats", &record_stats, data, graph::PASS_SIDE_EFFECT);
-        graph::use(g, g_stats_pass, v.counters, graph::access_e::TRANSFER_SRC);
+        view_state_t* vs = g_views.find(v.view_hash);
+        if (!vs) { return; }
+        if (!vs->readback.valid()) { readback::create(vs->readback, READBACK_WORDS * 4, "readback: culling stats"); }
+        copy_meta_t& m = vs->meta[g.frame_slot];
+        m.capacity = 0;
+        for (const u32_t c : v.bucket_capacity) { m.capacity += c; }
+        m.frozen = v.frozen;
+        m.counted = (v.params[0].flags & TAU_CULL_STATS) != 0u;
+        const graph::pass_h pass = graph::add_pass(g, "CullStats", &record_stats,
+                                                   stats_pass_t{v.counters, &vs->readback}, graph::PASS_SIDE_EFFECT);
+        graph::use(g, pass, v.counters, graph::access_e::TRANSFER_SRC);
     }
 
     void commit(const graph::graph_t& g)
@@ -698,11 +697,32 @@ namespace tau::renderer::geometry_cull
                 vs.lods_written = {};
                 vs.hiz_written = {};
             });
-        if (g_stats_pass.valid() && graph::failed(g, g_stats_pass)) { g_readback[g.frame_slot].pending = false; }
-        g_stats_pass = {};
     }
 
-    stats_t stats() { return g_stats; }
+    void write_stats(u32_t view_hash, stats::sink_t& out)
+    {
+        const view_state_t* vs = g_views.find(view_hash);
+        if (!vs || !vs->stats.valid)
+        {
+            out.line("culling: no stats");
+            return;
+        }
+        const stats_t& s = vs->stats;
+        if (!s.counted)
+        {
+            out.line("culling: not counted (stats off); cluster capacity {}{}{}", s.capacity,
+                     s.overflow > 0 ? ", OVERFLOW" : "", s.frozen ? ", frozen" : "");
+            return;
+        }
+        out.line(
+            "culling: instances {} + {}, clusters {} + {}, triangles {} + {} (phase 0 + 1); held back {} instances, "
+            "{} clusters; cluster capacity {}{}{}",
+            s.instances[0], s.instances[1], s.clusters[0], s.clusters[1], s.triangles[0], s.triangles[1],
+            s.occluded_instances, s.occluded_clusters, s.capacity, s.overflow > 0 ? ", OVERFLOW" : "",
+            s.frozen ? ", frozen" : "");
+        out.line("culling look-back: {} waiting polls, at most {} in one (last frame); at most {} in one since start",
+                 s.waits, s.wait_max, s.wait_max_run);
+    }
 
     u32_t max_dispatch() { return g_max_dispatch; }
 } // namespace tau::renderer::geometry_cull

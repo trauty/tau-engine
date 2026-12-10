@@ -8,7 +8,6 @@
 #include "tau/project.h"
 #include "tau/reflection.h"
 #include "tau/render/classes.h"
-#include "tau/render/geometry.h"
 #include "tau/rhi/pipelines.h"
 #include "tau/serialization.h"
 #include "tau/world.h"
@@ -71,7 +70,6 @@ int main(int argc, char* argv[])
     TAU_LOG_INFO("RUNNER", "Scene loaded in {:.1f} ms",
                  std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - load_start).count());
     tau::assets::collect();
-    tau::renderer::geometry::log_stats();
 
     const bool ready = scene && (options.camera.empty() || tau::runner::select_camera(world, options.camera));
     if (!scene) { TAU_LOG_ERROR("RUNNER", "Failed to load scene: {}", scene_path); }

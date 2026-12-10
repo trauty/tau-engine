@@ -76,7 +76,7 @@ namespace tau::editor::panels
                 ImGui::SetTooltip(
                     "Keep the culling camera, its Hi-Z and the LOD levels; fly around to see what it drew.");
             }
-            ImGui::MenuItem("Culling Stats", nullptr, &ctx.show_cull_stats);
+            ImGui::MenuItem("Renderer Stats", nullptr, &ctx.show_stats);
             ImGui::MenuItem("Render Debug...", nullptr, &ctx.show_render_debug);
             ImGui::EndMenu();
         }

@@ -6,6 +6,7 @@
 #include "tau/render/geometry_cull.h"
 #include "tau/render/scene.h"
 #include "tau/render/settings.h"
+#include "tau/render/stats.h"
 #include "tau/rhi/frame_upload.h"
 #include "tau/rhi/pipelines.h"
 #include "tau/rhi/shader_shared.h"
@@ -1214,4 +1215,14 @@ namespace tau::renderer::light_shadows
     }
 
     stats_t stats() { return g_state.stats; }
+
+    void write_stats(u32_t, stats::sink_t& out)
+    {
+        const stats_t& s = g_state.stats;
+        if (!s.valid) { return; }
+        out.line(
+            "local shadows: {} lights shadowed of {} candidates (atlas holds {} groups), {} faces rendered last frame, "
+            "oldest pending light {} frames now, {} at most, {} moving casters",
+            s.shadowed, s.candidates, s.groups, s.faces, s.pending, s.pending_max, s.moving);
+    }
 } // namespace tau::renderer::light_shadows

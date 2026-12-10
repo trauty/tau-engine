@@ -10,6 +10,8 @@
 
 namespace tau { struct mesh_t; }
 
+namespace tau::renderer::stats { struct sink_t; } // namespace tau::renderer::stats
+
 // deformed copies: a skinned or morphed mesh renderer draws its own vertices, written by the skin pass from the mesh's
 // rest pose, its own part slots point at them (uvs and indices stay from the mesh), so every reader sees the pose
 namespace tau::renderer::skinning
@@ -58,5 +60,7 @@ namespace tau::renderer::skinning
         u32_t deformed = 0;
         u64_t vertices = 0;
     };
-    TAU_ENGINE_API stats_t stats();
+    stats_t stats();
+    // stats provider
+    void write_stats(u32_t view_hash, stats::sink_t& out);
 } // namespace tau::renderer::skinning

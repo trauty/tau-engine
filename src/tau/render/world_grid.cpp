@@ -1,9 +1,9 @@
 #include "world_grid.h"
 
 #include "tau/log.h"
-#include "tau/rhi/context.h"
-#include "tau/rhi/device.h"
-#include "tau/rhi/renderer_constants.h"
+#include "tau/render/light_grid.h"
+#include "tau/render/stats.h"
+#include "tau/rhi/readback.h"
 
 #include <utility>
 
@@ -33,17 +33,18 @@ namespace tau::renderer::world_grid
              "reflection probes",                                                                                                "ReflProbeGridClear", "ReflProbeGridStats"},
         };
 
-        struct readback_t
+        struct stats_t
         {
-            VkBuffer buffer = VK_NULL_HANDLE;
-            VmaAllocation allocation = VK_NULL_HANDLE;
-            const u32_t* mapped = nullptr;
-            bool pending = false;
+            bool valid = false;
+            // cells touched by more entries than they list
+            u32_t overflow_cells = 0;
+            // the most entries touching one cell
+            u32_t most_in_cell = 0;
         };
 
         struct state_t
         {
-            readback_t readback[MAX_FRAMES_IN_FLIGHT];
+            readback::persistent_t readback;
             stats_t stats;
             bool reported = false;
         };
@@ -52,7 +53,7 @@ namespace tau::renderer::world_grid
         struct copy_t
         {
             graph::buffer_h counters;
-            VkBuffer dst = VK_NULL_HANDLE;
+            const readback::persistent_t* readback = nullptr;
         };
 
         void record_clear(const graph::record_ctx_t& rc, const void* data)
@@ -64,21 +65,19 @@ namespace tau::renderer::world_grid
         void record_copy(const graph::record_ctx_t& rc, const void* data)
         {
             const copy_t& c = *static_cast<const copy_t*>(data);
-            const VkBufferCopy region = {0, 0, STAT_BYTES};
-            vkCmdCopyBuffer(rc.cmd, graph::buffer(*rc.graph, c.counters), c.dst, 1, &region);
+            readback::record(rc.cmd, *c.readback, graph::buffer(*rc.graph, c.counters));
         }
 
-        // the completed frame that used this slot last
-        void collect(grid_e grid, u32_t slot)
+        // the newest completed copy
+        void collect(grid_e grid)
         {
             state_t& s = g_grids[static_cast<u32_t>(grid)];
-            readback_t& r = s.readback[slot];
-            if (!r.pending) { return; }
-            r.pending = false;
+            const u32_t* w = static_cast<const u32_t*>(readback::take(s.readback));
+            if (!w) { return; }
             s.stats = {
                 .valid = true,
-                .overflow_cells = r.mapped[TAU_WORLD_GRID_STAT_OVERFLOW],
-                .most_in_cell = r.mapped[TAU_WORLD_GRID_STAT_MAX],
+                .overflow_cells = w[TAU_WORLD_GRID_STAT_OVERFLOW],
+                .most_in_cell = w[TAU_WORLD_GRID_STAT_MAX],
             };
             const info_t& info = INFO[static_cast<u32_t>(grid)];
             if (s.stats.overflow_cells > 0 && !std::exchange(s.reported, true))
@@ -94,44 +93,17 @@ namespace tau::renderer::world_grid
 
     void init()
     {
-        for (state_t& s : g_grids)
-        {
-            for (readback_t& r : s.readback)
-            {
-                const VkBufferCreateInfo info = {
-                    .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
-                    .size = STAT_BYTES,
-                    .usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT,
-                };
-                const VmaAllocationCreateInfo alloc = {
-                    .flags = VMA_ALLOCATION_CREATE_MAPPED_BIT | VMA_ALLOCATION_CREATE_HOST_ACCESS_RANDOM_BIT,
-                    .usage = VMA_MEMORY_USAGE_AUTO,
-                    .requiredFlags = VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
-                };
-                VmaAllocationInfo out;
-                VK_CHECK(vmaCreateBuffer(ctx.allocator, &info, &alloc, &r.buffer, &r.allocation, &out));
-                device::name_allocation(r.allocation, "readback: world grid stats");
-                r.mapped = static_cast<const u32_t*>(out.pMappedData);
-            }
-        }
+        for (state_t& s : g_grids) { readback::create(s.readback, STAT_BYTES, "readback: world grid stats"); }
     }
 
     void shutdown()
     {
-        for (state_t& s : g_grids)
-        {
-            for (readback_t& r : s.readback)
-            {
-                if (r.buffer != VK_NULL_HANDLE) { vmaDestroyBuffer(ctx.allocator, r.buffer, r.allocation); }
-                r = {};
-            }
-            s.stats = {};
-        }
+        for (state_t& s : g_grids) { s = {}; }
     }
 
     graph::buffer_h begin_stats(graph::graph_t& g, grid_e grid)
     {
-        collect(grid, g.frame_slot);
+        collect(grid);
         const info_t& info = INFO[static_cast<u32_t>(grid)];
         const graph::buffer_h counters = graph::create_buffer(g, info.copy_pass, {STAT_BYTES});
         const graph::pass_h clear = graph::add_pass(g, info.clear_pass, &record_clear, counters);
@@ -141,16 +113,28 @@ namespace tau::renderer::world_grid
 
     void end_stats(graph::graph_t& g, grid_e grid, graph::buffer_h counters)
     {
-        readback_t& r = g_grids[static_cast<u32_t>(grid)].readback[g.frame_slot];
-        r.pending = true;
-        const graph::pass_h pass = graph::add_pass(g, INFO[static_cast<u32_t>(grid)].copy_pass, &record_copy,
-                                                   copy_t{counters, r.buffer}, graph::PASS_SIDE_EFFECT);
+        const graph::pass_h pass =
+            graph::add_pass(g, INFO[static_cast<u32_t>(grid)].copy_pass, &record_copy,
+                            copy_t{counters, &g_grids[static_cast<u32_t>(grid)].readback}, graph::PASS_SIDE_EFFECT);
         graph::use(g, pass, counters, graph::access_e::TRANSFER_SRC);
     }
 
     void skip_stats(grid_e grid) { g_grids[static_cast<u32_t>(grid)].stats = {}; }
 
-    stats_t stats(grid_e grid) { return g_grids[static_cast<u32_t>(grid)].stats; }
-    const char* name(grid_e grid) { return INFO[static_cast<u32_t>(grid)].name; }
-    u32_t cap(grid_e grid) { return INFO[static_cast<u32_t>(grid)].cap; }
+    void write_stats(u32_t, stats::sink_t& out)
+    {
+        for (u32_t i = 0; i < GRIDS; i++)
+        {
+            const stats_t& s = g_grids[i].stats;
+            if (!s.valid) { continue; }
+            if (static_cast<grid_e>(i) == grid_e::LIGHTS)
+            {
+                out.line("{}: most in a cell {}, {} cells over {}, {} slots", INFO[i].name, s.most_in_cell,
+                         s.overflow_cells, INFO[i].cap, light_grid::slots());
+                continue;
+            }
+            out.line("{}: most in a cell {}, {} cells over {}", INFO[i].name, s.most_in_cell, s.overflow_cells,
+                     INFO[i].cap);
+        }
+    }
 } // namespace tau::renderer::world_grid

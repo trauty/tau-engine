@@ -4,6 +4,7 @@
 #include "tau/assets/texture.h"
 #include "tau/log.h"
 #include "tau/render/scene.h"
+#include "tau/render/stats.h"
 #include "tau/rhi/frame_upload.h"
 #include "tau/rhi/pipelines.h"
 #include "tau/rhi/shader_shared.h"
@@ -262,4 +263,14 @@ namespace tau::renderer::sky
     u64_t version() { return g_version; }
 
     stats_t stats() { return g_stats; }
+
+    void write_stats(u32_t, stats::sink_t& out)
+    {
+        const stats_t& s = g_stats;
+        if (s.hdri) { out.line("sky: HDRI {} px, {} derives since start", s.source_size, s.derives); }
+        else
+        {
+            out.line("sky: constant, {} derives since start", s.derives);
+        }
+    }
 } // namespace tau::renderer::sky

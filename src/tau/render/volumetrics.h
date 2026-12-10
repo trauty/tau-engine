@@ -5,6 +5,8 @@
 #include "tau/rhi/gpu_structs.h"
 #include "tau/rhi/graph.h"
 
+namespace tau::renderer::stats { struct sink_t; } // namespace tau::renderer::stats
+
 namespace tau::renderer { struct render_scene_t; }
 
 // volumetric fog (tau_fog.slang, froxels.slang, fog_apply.slang): the medium is the environment's height fog and the
@@ -89,5 +91,7 @@ namespace tau::renderer::volumetrics
         u64_t march_bytes = 0;
     };
     // this frame's, as recorded
-    TAU_ENGINE_API stats_t stats();
+    stats_t stats();
+    // stats provider
+    void write_stats(u32_t view_hash, stats::sink_t& out);
 } // namespace tau::renderer::volumetrics

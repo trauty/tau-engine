@@ -5,6 +5,8 @@
 #include "tau/rhi/gpu_structs.h"
 #include "tau/rhi/graph.h"
 
+namespace tau::renderer::stats { struct sink_t; } // namespace tau::renderer::stats
+
 namespace tau::renderer { struct render_scene_t; }
 
 // the environment's HDRI on the GPU: its GGX-prefiltered cube and L2 SH (sky.slang), renderer-owned by the texture's
@@ -40,5 +42,7 @@ namespace tau::renderer::sky
         bool hdri = false;
         u32_t source_size = 0;
     };
-    TAU_ENGINE_API stats_t stats();
+    stats_t stats();
+    // stats provider
+    void write_stats(u32_t view_hash, stats::sink_t& out);
 } // namespace tau::renderer::sky

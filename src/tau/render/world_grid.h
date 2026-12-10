@@ -4,6 +4,8 @@
 #include "tau/rhi/graph.h"
 #include "tau/rhi/shader_shared.h"
 
+namespace tau::renderer::stats { struct sink_t; } // namespace tau::renderer::stats
+
 // the camera-centred world grids' shared C++ side (tau_world_grid.slang): their sizes and the stat words each build
 // counts its over-cap cells into, read back and logged once per grid
 namespace tau::renderer::world_grid
@@ -32,16 +34,6 @@ namespace tau::renderer::world_grid
     // no build this frame: no stats
     void skip_stats(grid_e grid);
 
-    struct stats_t
-    {
-        bool valid = false;
-        // cells touched by more entries than they list
-        u32_t overflow_cells = 0;
-        // the most entries touching one cell
-        u32_t most_in_cell = 0;
-    };
-    // from the newest completed frame that built it
-    TAU_ENGINE_API stats_t stats(grid_e grid);
-    TAU_ENGINE_API const char* name(grid_e grid);
-    TAU_ENGINE_API u32_t cap(grid_e grid);
+    // every grid's, from the newest completed frame that built it (stats provider)
+    void write_stats(u32_t view_hash, stats::sink_t& out);
 } // namespace tau::renderer::world_grid
