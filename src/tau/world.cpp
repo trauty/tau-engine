@@ -6,6 +6,7 @@
 #include "tau/game.h"
 #include "tau/input.h"
 #include "tau/physics/physics_internal.h"
+#include "tau/prefab.h"
 #include "tau/profiling.h"
 #include "tau/reflection.h"
 #include "tau/render/scene.h"
@@ -195,6 +196,8 @@ namespace tau
         {
             while (!doomed.empty() || !doomed_lifting.empty())
             {
+                // an instance's parts without a transform go with its subtree, not when its children are kept
+                prefab::append_loose_parts(*this, doomed, doomed);
                 for (const ecs::entity_t entity : doomed_lifting) { transform_system::lift_children(registry, entity); }
                 doomed.insert(doomed.end(), doomed_lifting.begin(), doomed_lifting.end());
                 doomed_lifting.clear();

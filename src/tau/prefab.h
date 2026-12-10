@@ -2,71 +2,55 @@
 
 #include "tau/asset.h"
 #include "tau/defines.h"
-#include "tau/ecs_fwd.h"
+#include "tau/ecs.h"
+#include "tau/entity.h"
+#include "tau/math.h"
 
-#include "json/json.hpp"
-#include <functional>
+#include <optional>
 #include <span>
-#include <string>
 #include <vector>
 
 namespace tau
 {
-    struct world_t;
     struct prefab_t;
+    struct world_t;
+
+    // what a spawn's position and rotation are given in
+    enum class space_e : u8_t
+    {
+        // the world; one left out is the parent's (no parent: the origin's)
+        WORLD,
+        // the parent's (no parent: the world); one left out is the identity
+        LOCAL,
+    };
+
+    struct spawn_desc_t
+    {
+        // the root goes below it as its last child; none: a top-level entity
+        ecs::entity_t parent = ecs::NULL_ENTITY;
+        // where the prefab goes: its root's own pose is kept relative to it (an imported model's turn stays).
+        // Neither given: the root keeps its own pose below the parent. No scale: set the root's local_scale
+        std::optional<vec3> position;
+        std::optional<quat> rotation;
+        space_e space = space_e::WORLD;
+        // false: the root starts turned off, so everything in it starts inactive
+        bool enabled = true;
+        // the root's guid (0 or taken: a new one); the parts' follow from it, so the same guid gives the same parts
+        u64_t guid = 0;
+    };
 } // namespace tau
 
-// scene stores an instance as one entry at its root:
-// the prefab, which guid each prefab entity has here, and the fields that differ from the prefab
-// expand turns entries into entity states, collapse turns an instance's states back into an entry
-// prefabs hold instance entries too (nested); instances read the flat data:
-// nested entries expanded, nested parts tagged one level deep, keyed by their guid in the prefab
 namespace tau::prefab
 {
-    // prefab data by guid + recorded path, null if missing
-    using raw_lookup_t = std::function<const nlohmann::json*(asset_guid_t guid, const std::string& path)>;
-    // same, flat data
-    using lookup_t = raw_lookup_t;
+    // a new instance of the prefab, at once and safe inside a stage: it only adds entities and their components (each
+    // straight into the pool its on / off state names). The prefab's data is decoded at its first spawn and kept until
+    // it or a prefab it holds reloads. Invalid when the prefab is not loaded; the world's thread only
+    TAU_ENGINE_API entity_ref_t spawn(world_t& world, asset_t<prefab_t> prefab, const spawn_desc_t& desc = {});
+    // that decode ahead of the first spawn (behind a load screen); false: the prefab is not loaded
+    TAU_ENGINE_API bool prepare(world_t& world, asset_t<prefab_t> prefab);
 
-    // loaded prefab assets, raw
-    TAU_ENGINE_API const nlohmann::json* asset_raw(asset_guid_t guid, const std::string& path);
-    // flat data from raw, memoized per returned lookup, a prefab holding itself counts as missing
-    TAU_ENGINE_API lookup_t flattening(raw_lookup_t raw);
-    TAU_ENGINE_API lookup_t asset_lookup();
-    TAU_ENGINE_API const nlohmann::json* lookup_asset(const lookup_t& lookup, asset_handle_t prefab);
-
-    // raw prefab data holds target somewhere down its nested instances
-    TAU_ENGINE_API bool holds(const nlohmann::json& prefab_data, const nlohmann::json* target,
-                              const raw_lookup_t& raw);
-    // loaded nested prefabs, any depth
-    TAU_ENGINE_API void collect_nested(const nlohmann::json& prefab_data, std::vector<asset_handle_t>& out);
-
-    TAU_ENGINE_API bool is_instance_entry(const nlohmann::json& entity);
-
-    // instance entries replaced by their parts in place
-    TAU_ENGINE_API nlohmann::json expand(const nlohmann::json& scene_data, const lookup_t& lookup);
-    // parts of one instance, root first; missing prefab leaves the root
-    TAU_ENGINE_API std::vector<nlohmann::json> expand_instance(const nlohmann::json& entry,
-                                                               const nlohmann::json* prefab_data);
-
-    // entry for an instance's part states, any order
-    TAU_ENGINE_API nlohmann::json collapse_instance(const nlohmann::json* prefab_data,
-                                                    std::span<const nlohmann::json> parts);
-    // expand undone: instance parts back into entries at their root's place,
-    // parts whose root is not among the states become plain
-    TAU_ENGINE_API nlohmann::json collapse(std::span<const nlohmann::json> states, const lookup_t& lookup);
-
-    // prefab_part / prefab / removed / unresolved of a state, instance guid remapped
-    TAU_ENGINE_API nlohmann::json tags_of(const nlohmann::json& state, u64_t instance);
-    TAU_ENGINE_API void strip_tags(nlohmann::json& state);
-
-    TAU_ENGINE_API nlohmann::json new_instance(const nlohmann::json& prefab_data, const nlohmann::json& prefab_ref);
-
-    // what one part changes against the prefab entity it comes from:
-    // {"components": {component: {field: value}}, "removed": [component]}, empty when nothing
-    TAU_ENGINE_API nlohmann::json diff_part(const nlohmann::json* prefab_data, std::span<const nlohmann::json> parts,
-                                            const nlohmann::json& part);
-
-    // runtime instance, returns the root
-    TAU_ENGINE_API ecs::entity_t spawn(world_t& world, asset_t<prefab_t> prefab);
+    // an instance's parts without a transform sit outside its subtree: those of every instance whose root is in one of
+    // the subtrees, appended to out (out may be the roots' own vector)
+    TAU_ENGINE_API void append_loose_parts(const world_t& world, std::span<const ecs::entity_t> roots,
+                                           std::vector<ecs::entity_t>& out);
 } // namespace tau::prefab

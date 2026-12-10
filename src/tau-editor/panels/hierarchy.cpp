@@ -16,6 +16,7 @@
 #include "tau/ecs_fwd.h"
 #include "tau/entity.h"
 #include "tau/guid.h"
+#include "tau/prefab.h"
 #include "tau/serialization.h"
 #include "tau/systems/enabled.h"
 #include "tau/systems/guid.h"
@@ -185,6 +186,8 @@ namespace tau::editor::panels
 
             std::vector<ecs::entity_t> doomed;
             for (const ecs::entity_t root : roots) { append_subtree(world, root, doomed); }
+            // an instance's parts without a transform go with its root: in the step too
+            prefab::append_loose_parts(world, roots, doomed);
 
             std::vector<history::target_t> targets;
             for (const ecs::entity_t entity : doomed)
@@ -211,6 +214,7 @@ namespace tau::editor::panels
 
             std::vector<ecs::entity_t> entities;
             for (const ecs::entity_t root : roots) { append_subtree(world, root, entities); }
+            prefab::append_loose_parts(world, roots, entities);
 
             std::unordered_map<u64_t, u64_t> new_guids;
             std::vector<history::target_t> targets;

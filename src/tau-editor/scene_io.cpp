@@ -15,7 +15,7 @@
 #include "tau/entity.h"
 #include "tau/log.h"
 #include "tau/os.h"
-#include "tau/prefab.h"
+#include "tau/prefab_data.h"
 #include "tau/serialization.h"
 #include "tau/window.h"
 #include "tau/world.h"
@@ -223,7 +223,7 @@ namespace tau::editor::scene_io
         }
 
         const fs::path root = ctx.project_assets_dir;
-        const prefab::lookup_t lookup = prefab::asset_lookup();
+        const prefab_data::lookup_t lookup = prefab_data::asset_lookup();
         std::map<std::tuple<std::string, std::string, std::string>, std::vector<std::string>> files_of;
 
         std::error_code ec;
@@ -243,7 +243,7 @@ namespace tau::editor::scene_io
                 continue;
             }
 
-            const scene_t scene = serialization::scene_from_json(prefab::expand(json, lookup));
+            const scene_t scene = serialization::scene_from_json(prefab_data::expand(json, lookup));
             const std::string rel = entry.path().lexically_relative(root).generic_string();
             for (const serialization::unknown_key_t& key : serialization::unknown_keys(world, scene))
             {

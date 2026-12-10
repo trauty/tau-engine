@@ -7,7 +7,7 @@
 #include "tau/components/transform.h"
 #include "tau/components/unresolved.h"
 #include "tau/log.h"
-#include "tau/prefab.h"
+#include "tau/prefab_data.h"
 #include "tau/profiling.h"
 #include "tau/reflection.h"
 #include "tau/reflection_visit.h"
@@ -258,7 +258,7 @@ namespace tau::snapshot
                 if (const prefab_t* prefab = assets::get(instance->prefab))
                 {
                     std::vector<asset_handle_t> nested;
-                    prefab::collect_nested(prefab->data, nested);
+                    prefab_data::collect_nested(prefab->data, nested);
                     for (const asset_handle_t handle : nested) { asset_slot(c, handle); }
                 }
             }
@@ -468,13 +468,13 @@ namespace tau::snapshot
 
             // snapshot order, not the pool's: restoring adds transforms in it, and new roots append
             u32_t count = 0;
-            const reflection::func_t get_func = type.func("get"_h);
+            const reflection::component_ops_t* ops = pool_type.ops;
             const std::vector<reflection::field_t> fields = reflection::fields_for<stream_writer_t>(type);
             for (u32_t slot = 0; slot < entities.size(); slot++)
             {
                 const ecs::entity_t entity = entities[slot];
                 if (!pool->contains(entity)) { continue; }
-                reflection::any_t instance = get_func.invoke({}, reflection::forward_as_meta(reg), entity);
+                reflection::any_t instance = ops->get(reg, entity);
                 if (!instance) { continue; }
 
                 c.w.put(slot);
@@ -519,24 +519,21 @@ namespace tau::snapshot
             s.r.at -= size;
 
             const reflection::type_t type = reflection::resolve(s.ctx, type_hash);
-            const reflection::func_t get_func = type ? type.func("get"_h) : reflection::func_t{};
-            const reflection::func_t add_func = type ? type.func("add"_h) : reflection::func_t{};
+            const reflection::component_ops_t* ops = reflection::component_ops(type);
             const reflection::func_t on_changed = type ? type.func("on_changed"_h) : reflection::func_t{};
-            const enabled_system::component_ops_t ops =
-                type ? reflection::component_ops(type) : enabled_system::component_ops_t{};
 
             const std::vector<reflection::field_t> fields =
                 type ? reflection::fields_of(type, false) : std::vector<reflection::field_t>{};
             const bool off = s.r.get<u8_t>() != 0;
             const u32_t count = s.r.get<u32_t>();
-            for (u32_t i = 0; i < count && get_func && s.r.ok; i++)
+            for (u32_t i = 0; i < count && ops && s.r.ok; i++)
             {
                 const ecs::entity_t entity = entity_at(s, s.r.get<u32_t>());
-                reflection::any_t instance = get_func.invoke({}, reflection::forward_as_meta(reg), entity);
-                if (!instance && add_func)
+                reflection::any_t instance = ops->get(reg, entity);
+                if (!instance)
                 {
-                    add_func.invoke({}, reflection::forward_as_meta(reg), entity);
-                    instance = get_func.invoke({}, reflection::forward_as_meta(reg), entity);
+                    ops->add(reg, entity);
+                    instance = ops->get(reg, entity);
                 }
                 stream_source_t source{s};
                 if (!instance || !reflection::read_fields(s.ctx, type, fields, instance, source) || !s.r.ok)
@@ -546,10 +543,10 @@ namespace tau::snapshot
                 }
                 if (on_changed) { on_changed.invoke({}, reflection::forward_as_meta(reg), entity); }
                 // after the fields: the move takes it out from under `instance`
-                if (off && ops.set_enabled) { ops.set_enabled(reg, entity, false); }
+                if (off) { ops->set_enabled(reg, entity, false); }
             }
 
-            if (!get_func || !s.r.ok)
+            if (!ops || !s.r.ok)
             {
                 // types changed under the snapshot: rest of the section dropped
                 TAU_LOG_ERROR("SNAPSHOT", "Component type {} does not match its snapshot, left out", type_hash);

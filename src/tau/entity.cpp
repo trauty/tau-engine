@@ -1,5 +1,6 @@
 #include "entity.h"
 
+#include "tau/prefab.h"
 #include "tau/systems/enabled.h"
 #include "tau/systems/transform.h"
 #include "tau/world_internal.h"
@@ -17,8 +18,20 @@ namespace tau::entity
         if (desc.keep_children)
         {
             for (const ecs::entity_t entity : entities) { transform_system::lift_children(world.registry, entity); }
+            transform_system::destroy(world.registry, entities);
+            return;
         }
-        transform_system::destroy(world.registry, entities);
+
+        // an instance's parts without a transform go with its root
+        std::vector<ecs::entity_t> loose;
+        prefab::append_loose_parts(world, entities, loose);
+        if (loose.empty())
+        {
+            transform_system::destroy(world.registry, entities);
+            return;
+        }
+        loose.insert(loose.end(), entities.begin(), entities.end());
+        transform_system::destroy(world.registry, loose);
     }
 
     void set_enabled(world_t& world, std::span<const ecs::entity_t> entities, bool enabled)

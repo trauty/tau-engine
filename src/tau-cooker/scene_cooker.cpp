@@ -4,7 +4,7 @@
 #include "tau/assets/scene.h"
 #include "tau/log.h"
 #include "tau/os.h"
-#include "tau/prefab.h"
+#include "tau/prefab_data.h"
 #include "tau/serialization.h"
 
 #include "json/json.hpp"
@@ -40,7 +40,7 @@ namespace tau::cooker::scene
 
         // nested prefabs read here too, so they land in deps
         std::unordered_map<std::string, nlohmann::json> prefabs;
-        const tau::prefab::lookup_t lookup = tau::prefab::flattening(
+        const tau::prefab_data::lookup_t lookup = tau::prefab_data::flattening(
             [&](asset_guid_t guid, const std::string& path) -> const nlohmann::json*
             {
                 const std::string vfs_path = tau::assets::resolve(guid, path);
@@ -59,7 +59,7 @@ namespace tau::cooker::scene
                 return it->second.is_object() ? &it->second : nullptr;
             });
 
-        const tau::scene_t scene = tau::serialization::scene_from_json(tau::prefab::expand(scene_json, lookup));
+        const tau::scene_t scene = tau::serialization::scene_from_json(tau::prefab_data::expand(scene_json, lookup));
 
         return tau::serialization::write_scene_binary(scene, output_path);
     }

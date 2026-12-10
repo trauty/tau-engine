@@ -15,7 +15,7 @@
 #include "tau/guid.h"
 #include "tau/guid_json.h"
 #include "tau/log.h"
-#include "tau/prefab.h"
+#include "tau/prefab_data.h"
 #include "tau/rhi/context.h"
 #include "tau/serialization.h"
 #include "tau/systems/guid.h"
@@ -66,7 +66,7 @@ namespace tau::editor::prefab_stage
             world.clear();
 
             // nested prefabs come in as instances, under the guids this prefab gave them
-            const nlohmann::json expanded = prefab::expand(data, prefab::asset_lookup());
+            const nlohmann::json expanded = prefab_data::expand(data, prefab_data::asset_lookup());
             std::vector<serialization::entity_state_t> batch;
             for (const nlohmann::json& entity : expanded["entities"])
             {

@@ -37,25 +37,25 @@ namespace tau::enabled_system
         // unload between frames)
         struct ops_table_t
         {
-            std::vector<std::pair<u32_t, component_ops_t>> types;
+            std::vector<std::pair<u32_t, const reflection::component_ops_t*>> types;
 
             explicit ops_table_t(const world_t& world)
             {
                 for (auto [id, type] : reflection::resolve(*world.reflection_ctx))
                 {
-                    const component_ops_t ops = reflection::component_ops(type);
-                    if (ops.set_active && !ops.always_enabled)
+                    const reflection::component_ops_t* ops = reflection::component_ops(type);
+                    if (ops && !ops->always_enabled)
                     {
                         types.emplace_back(static_cast<u32_t>(type.info().hash()), ops);
                     }
                 }
             }
 
-            const component_ops_t* find(u32_t type) const
+            const reflection::component_ops_t* find(u32_t type) const
             {
                 for (const auto& [hash, ops] : types)
                 {
-                    if (hash == type) { return &ops; }
+                    if (hash == type) { return ops; }
                 }
                 return nullptr;
             }
@@ -97,7 +97,7 @@ namespace tau::enabled_system
                 {
                     reg.emplace<disabled_in_hierarchy_t>(entity);
                 }
-                for (const auto& [type, o] : ops.types) { o.set_active(reg, entity, active); }
+                for (const auto& [type, o] : ops.types) { o->set_active(reg, entity, active); }
 
                 for (ecs::entity_t c = transform_system::first_child(reg, entity); c != ecs::NULL_ENTITY;
                      c = transform_system::next_sibling(reg, c))
@@ -175,7 +175,10 @@ namespace tau::enabled_system
                     continue;
                 }
                 if (!ops) { ops.emplace(world); }
-                if (const component_ops_t* o = ops->find(r.type)) { o->set_enabled(reg, r.entity, r.enabled); }
+                if (const reflection::component_ops_t* o = ops->find(r.type))
+                {
+                    o->set_enabled(reg, r.entity, r.enabled);
+                }
                 else
                 {
                     TAU_LOG_WARN("ENTITY", "Component type {} is not reflected or always on: it can't be turned off",

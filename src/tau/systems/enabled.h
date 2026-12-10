@@ -193,19 +193,6 @@ namespace tau::enabled_system
         }
     }
 
-    // a reflected component type's calls, for code that knows it only by its reflection
-    struct component_ops_t
-    {
-        state_e (*state)(const ecs::registry_t&, ecs::entity_t) = nullptr;
-        void (*set_enabled)(ecs::registry_t&, ecs::entity_t, bool) = nullptr;
-        void (*set_active)(ecs::registry_t&, ecs::entity_t, bool) = nullptr;
-        bool always_enabled = false;
-    };
-
-    template <typename T>
-    component_ops_t ops_of()
-    { return {&state_of<T>, &set_enabled_now<T>, &set_active<T>, always_enabled<T>}; }
-
     // its own flag (no disabled_t)
     TAU_ENGINE_API bool enabled(const ecs::registry_t& reg, ecs::entity_t entity);
     // it and every entity above it on

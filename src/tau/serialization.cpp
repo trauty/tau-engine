@@ -9,7 +9,7 @@
 #include "tau/guid.h"
 #include "tau/guid_json.h"
 #include "tau/log.h"
-#include "tau/prefab.h"
+#include "tau/prefab_data.h"
 #include "tau/reflection.h"
 #include "tau/serialization_detail.h"
 #include "tau/systems/guid.h"
@@ -37,11 +37,12 @@ namespace tau::serialization
             std::unordered_map<u32_t, pool_type_t> by_pool;
             for (auto [meta_id, type] : tau::reflection::resolve(*world.reflection_ctx))
             {
-                if (!type.func("get"_h)) { continue; } // not a component
+                const tau::reflection::component_ops_t* ops = tau::reflection::component_ops(type);
+                if (!ops) { continue; } // not a component
                 const u32_t hash = static_cast<u32_t>(type.info().hash());
                 for (const state_e state : {state_e::ON, state_e::OFF, state_e::INACTIVE})
                 {
-                    by_pool.emplace(tau::enabled_system::pool_id(hash, state), pool_type_t{type, state});
+                    by_pool.emplace(tau::enabled_system::pool_id(hash, state), pool_type_t{type, ops, state});
                 }
             }
             return by_pool;
@@ -130,8 +131,7 @@ namespace tau::serialization
                 if (type_it == by_pool.end()) { continue; }
 
                 const tau::reflection::type_t type = type_it->second.type;
-                tau::reflection::any_t instance =
-                    type.func("get"_h).invoke({}, tau::reflection::forward_as_meta(world.registry), entity);
+                tau::reflection::any_t instance = type_it->second.ops->get(world.registry, entity);
                 if (!instance) { continue; }
 
                 nlohmann::json fields = encode_fields(type, instance, refs);
@@ -147,16 +147,16 @@ namespace tau::serialization
         }
 
         const nlohmann::json* prefab_data_of(const tau::ecs::registry_t& reg, tau::ecs::entity_t root,
-                                             const tau::prefab::lookup_t& lookup)
+                                             const tau::prefab_data::lookup_t& lookup)
         {
             const prefab_instance_t* instance = reg.try_get<prefab_instance_t>(root);
-            return instance ? tau::prefab::lookup_asset(lookup, instance->prefab) : nullptr;
+            return instance ? tau::prefab_data::lookup_asset(lookup, instance->prefab) : nullptr;
         }
 
         void add_unresolved(const tau::ecs::registry_t& reg, tau::ecs::entity_t entity, nlohmann::json& components);
 
         nlohmann::json collapse_instance(tau::world_t& world, tau::ecs::entity_t root,
-                                         const tau::prefab::lookup_t& lookup)
+                                         const tau::prefab_data::lookup_t& lookup)
         {
             const u64_t instance = tau::guid_system::of(world.registry, root);
             std::vector<nlohmann::json> parts;
@@ -164,7 +164,7 @@ namespace tau::serialization
             {
                 if (part.instance == instance) { parts.push_back(serialize_entity(world, entity)); }
             }
-            return tau::prefab::collapse_instance(prefab_data_of(world.registry, root, lookup), parts);
+            return tau::prefab_data::collapse_instance(prefab_data_of(world.registry, root, lookup), parts);
         }
     } // namespace
 
@@ -178,7 +178,7 @@ namespace tau::serialization
         const std::vector<tau::ecs::entity_t> entities = hierarchy_order(world.registry);
         for (tau::ecs::entity_t entity : entities) { tau::guid_system::ensure(world.registry, entity); }
 
-        const tau::prefab::lookup_t lookup = tau::prefab::asset_lookup();
+        const tau::prefab_data::lookup_t lookup = tau::prefab_data::asset_lookup();
         std::unordered_map<tau::ecs::entity_t, std::size_t> slots;
         for (tau::ecs::entity_t entity : entities)
         {
@@ -217,7 +217,7 @@ namespace tau::serialization
 
             const tau::reflection::type_t type = type_it->second.type;
             const bool off = type_it->second.state == tau::enabled_system::state_e::OFF;
-            const tau::reflection::func_t get_func = type.func("get"_h);
+            const tau::reflection::component_ops_t* ops = type_it->second.ops;
             const std::string type_key = tau::reflection::meta_key(type.name(), static_cast<u32_t>(type.alias()));
             const std::vector<tau::reflection::field_t> type_fields = tau::reflection::fields_of(type, false);
 
@@ -226,8 +226,7 @@ namespace tau::serialization
                 const auto slot_it = slots.find(entity);
                 if (slot_it == slots.end()) { continue; }
 
-                tau::reflection::any_t instance =
-                    get_func.invoke({}, tau::reflection::forward_as_meta(world.registry), entity);
+                tau::reflection::any_t instance = ops->get(world.registry, entity);
                 if (!instance) { continue; }
 
                 nlohmann::json fields = encode_fields(type, type_fields, instance, refs);
@@ -520,20 +519,16 @@ namespace tau::serialization
                     continue;
                 }
 
-                tau::reflection::func_t get_func = type.func("get"_h);
-                if (!get_func) { continue; }
+                const tau::reflection::component_ops_t* ops = tau::reflection::component_ops(type);
+                if (!ops) { continue; }
 
-                tau::reflection::any_t instance =
-                    get_func.invoke({}, tau::reflection::forward_as_meta(world.registry), entity);
+                tau::reflection::any_t instance = ops->get(world.registry, entity);
 
                 // only if missing: replacing resets e.g. transform links
                 if (!instance)
                 {
-                    if (tau::reflection::func_t add_func = type.func("add"_h); add_func)
-                    {
-                        add_func.invoke({}, tau::reflection::forward_as_meta(world.registry), entity);
-                    }
-                    instance = get_func.invoke({}, tau::reflection::forward_as_meta(world.registry), entity);
+                    ops->add(world.registry, entity);
+                    instance = ops->get(world.registry, entity);
                 }
                 if (!instance) { continue; }
 
@@ -566,10 +561,7 @@ namespace tau::serialization
 
                 // after the fields: the move takes the component out from under `instance`; a load or an undo
                 // is outside any view
-                if (const auto ops = tau::reflection::component_ops(type); ops.set_enabled)
-                {
-                    ops.set_enabled(world.registry, entity, flag.value_or(true));
-                }
+                ops->set_enabled(world.registry, entity, flag.value_or(true));
             }
 
             if (unresolved.empty() && unknown_fields.empty())
@@ -694,7 +686,10 @@ namespace tau::serialization
     }
 
     std::vector<tau::ecs::entity_t> deserialize_scene(tau::world_t& world, const nlohmann::json& scene_data)
-    { return instantiate_scene(world, scene_from_json(tau::prefab::expand(scene_data, tau::prefab::asset_lookup()))); }
+    {
+        return instantiate_scene(
+            world, scene_from_json(tau::prefab_data::expand(scene_data, tau::prefab_data::asset_lookup())));
+    }
 
     void apply_entities(tau::world_t& world, std::span<const entity_state_t> states)
     {
@@ -717,7 +712,7 @@ namespace tau::serialization
         const entity_refs_t refs{.reg = &reg, .by_file_id = &by_guid, .search_world = true};
         const std::unordered_map<u32_t, pool_type_t> by_pool = component_types_by_pool(world);
 
-        std::vector<tau::reflection::type_t> extra;
+        std::vector<const tau::reflection::component_ops_t*> extra;
         field_cache_t field_cache;
         for (const entity_state_t& s : states)
         {
@@ -737,16 +732,10 @@ namespace tau::serialization
                 if (std::none_of(parsed.components.begin(), parsed.components.end(),
                                  [type_hash](const scene_component_t& c) { return c.type_hash == type_hash; }))
                 {
-                    extra.push_back(type_it->second.type);
+                    extra.push_back(type_it->second.ops);
                 }
             }
-            for (const tau::reflection::type_t& type : extra)
-            {
-                if (tau::reflection::func_t remove_func = type.func("remove"_h); remove_func)
-                {
-                    remove_func.invoke({}, tau::reflection::forward_as_meta(reg), entity);
-                }
-            }
+            for (const tau::reflection::component_ops_t* ops : extra) { ops->remove(reg, entity); }
 
             apply_scene_entity(world, entity, parsed, refs, field_cache);
             apply_prefab_tags(world, entity, parsed);

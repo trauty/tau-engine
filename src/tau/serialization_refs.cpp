@@ -3,7 +3,7 @@
 #include "tau/assets/scene_format.h"
 #include "tau/components/prefab.h"
 #include "tau/guid_json.h"
-#include "tau/prefab.h"
+#include "tau/prefab_data.h"
 #include "tau/reflection_visit.h"
 #include "tau/serialization.h"
 #include "tau/serialization_detail.h"
@@ -116,15 +116,14 @@ namespace tau::serialization
             if (type_it == by_pool.end()) { continue; }
 
             const tau::reflection::type_t type = type_it->second.type;
-            const tau::reflection::func_t get_func = type.func("get"_h);
+            const tau::reflection::component_ops_t* ops = type_it->second.ops;
             const std::vector<tau::reflection::field_t> fields = tau::reflection::fields_for<referrer_search_t>(type);
 
             for (tau::ecs::entity_t entity : pool)
             {
                 if (target_set.contains(entity) || found.contains(entity)) { continue; }
 
-                tau::reflection::any_t instance =
-                    get_func.invoke({}, tau::reflection::forward_as_meta(world.registry), entity);
+                tau::reflection::any_t instance = ops->get(world.registry, entity);
                 if (!instance) { continue; }
                 referrer_search_t search{target_set};
                 tau::reflection::visit_fields(type, fields, instance, search);
@@ -182,13 +181,12 @@ namespace tau::serialization
             if (type_it == by_pool.end()) { continue; }
 
             const tau::reflection::type_t type = type_it->second.type;
-            const tau::reflection::func_t get_func = type.func("get"_h);
+            const tau::reflection::component_ops_t* ops = type_it->second.ops;
             const std::vector<tau::reflection::field_t> fields = tau::reflection::fields_for<asset_collector_t>(type);
 
             for (tau::ecs::entity_t entity : pool)
             {
-                tau::reflection::any_t instance =
-                    get_func.invoke({}, tau::reflection::forward_as_meta(world.registry), entity);
+                tau::reflection::any_t instance = ops->get(world.registry, entity);
                 if (!instance) { continue; }
                 asset_collector_t collector{out};
                 tau::reflection::visit_fields(type, fields, instance, collector);
@@ -201,7 +199,7 @@ namespace tau::serialization
             out.push_back(instance.prefab);
             if (const prefab_t* prefab = tau::assets::get(instance.prefab))
             {
-                tau::prefab::collect_nested(prefab->data, out);
+                tau::prefab_data::collect_nested(prefab->data, out);
             }
         }
     }

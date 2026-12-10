@@ -46,6 +46,7 @@ namespace tau::serialization::detail
     struct pool_type_t
     {
         tau::reflection::type_t type;
+        const tau::reflection::component_ops_t* ops = nullptr;
         tau::enabled_system::state_e state = tau::enabled_system::state_e::ON;
     };
     // the reflected component types' pools by pool id: each type's own (ON) and its OFF / INACTIVE pools

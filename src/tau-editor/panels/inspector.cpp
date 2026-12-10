@@ -760,7 +760,7 @@ namespace tau::editor::panels
 
                 for (auto [id, type] : tau::reflection::resolve(*world.reflection_ctx))
                 {
-                    if (tau::reflection::func_t get_func = type.func("get"_h); get_func)
+                    if (const tau::reflection::component_ops_t* ops = tau::reflection::component_ops(type))
                     {
                         tau::reflection::editor_prop_t* type_prop = type.custom();
                         if (type_prop && has_flag(type_prop->flags, tau::reflection::prop_flags_e::HIDDEN))
@@ -768,15 +768,12 @@ namespace tau::editor::panels
                             continue;
                         }
 
-                        tau::reflection::any_t instance =
-                            get_func.invoke({}, tau::reflection::forward_as_meta(world.registry), selected_entity);
+                        tau::reflection::any_t instance = ops->get(world.registry, selected_entity);
 
                         if (instance)
                         {
                             const char* header_name = type_prop ? type_prop->name : "UnknownComponent";
-                            const enabled_system::component_ops_t ops = tau::reflection::component_ops(type);
-                            const enabled_system::state_e state =
-                                ops.state ? ops.state(world.registry, selected_entity) : enabled_system::state_e::ON;
+                            const enabled_system::state_e state = ops->state(world.registry, selected_entity);
 
                             ImGui::PushID(static_cast<i32>(id));
 
@@ -799,14 +796,14 @@ namespace tau::editor::panels
                                 header.c_str(), ImGuiTreeNodeFlags_DefaultOpen | ImGuiTreeNodeFlags_AllowOverlap);
                             if (!running) { ImGui::PopStyleColor(); }
 
-                            if (ops.set_enabled && !ops.always_enabled)
+                            if (!ops->always_enabled)
                             {
                                 ImGui::SameLine(ImGui::GetWindowWidth() - 30.0f - ImGui::GetFrameHeight() -
                                                 ImGui::GetStyle().ItemSpacing.x);
                                 bool on = state != enabled_system::state_e::OFF;
                                 if (ImGui::Checkbox("##enabled", &on))
                                 {
-                                    ops.set_enabled(world.registry, selected_entity, on);
+                                    ops->set_enabled(world.registry, selected_entity, on);
                                     history::edited(world, target,
                                                     std::string(on ? "Enable " : "Disable ") + header_name);
                                     // instance pointed into the pool it left
@@ -818,26 +815,21 @@ namespace tau::editor::panels
                             ImGui::SameLine(ImGui::GetWindowWidth() - 30.0f);
                             if (ImGui::Button("X"))
                             {
-                                if (tau::reflection::func_t remove_func = type.func("remove"_h); remove_func)
+                                // a transform's children move up to its parent: in the step too
+                                std::vector<history::target_t> targets{target};
+                                if (type == tau::reflection::resolve<transform_t>(*world.reflection_ctx))
                                 {
-                                    // a transform's children move up to its parent: in the step too
-                                    std::vector<history::target_t> targets{target};
-                                    if (type == tau::reflection::resolve<transform_t>(*world.reflection_ctx))
+                                    for (ecs::entity_t c =
+                                             transform_system::first_child(world.registry, selected_entity);
+                                         c != ecs::NULL_ENTITY; c = transform_system::next_sibling(world.registry, c))
                                     {
-                                        for (ecs::entity_t c =
-                                                 transform_system::first_child(world.registry, selected_entity);
-                                             c != ecs::NULL_ENTITY;
-                                             c = transform_system::next_sibling(world.registry, c))
-                                        {
-                                            targets.push_back(
-                                                history::entity_target(guid_system::ensure(world.registry, c)));
-                                        }
+                                        targets.push_back(
+                                            history::entity_target(guid_system::ensure(world.registry, c)));
                                     }
-                                    history::begin(world, std::string("Remove ") + header_name, targets);
-                                    remove_func.invoke({}, tau::reflection::forward_as_meta(world.registry),
-                                                       selected_entity);
-                                    history::end(world);
                                 }
+                                history::begin(world, std::string("Remove ") + header_name, targets);
+                                ops->remove(world.registry, selected_entity);
+                                history::end(world);
                                 // instance pointed into the pool the removal changed
                                 ImGui::PopID();
                                 continue;
@@ -897,18 +889,16 @@ namespace tau::editor::panels
                 {
                     for (auto [id, type] : tau::reflection::resolve(*world.reflection_ctx))
                     {
-                        tau::reflection::func_t add_func = type.func("add"_h);
-                        tau::reflection::func_t get_func = type.func("get"_h);
+                        const tau::reflection::component_ops_t* ops = tau::reflection::component_ops(type);
                         const tau::reflection::editor_prop_t* hidden_prop = type.custom();
                         if (hidden_prop && has_flag(hidden_prop->flags, tau::reflection::prop_flags_e::HIDDEN))
                         {
                             continue;
                         }
 
-                        if (add_func && get_func)
+                        if (ops)
                         {
-                            tau::reflection::any_t instance =
-                                get_func.invoke({}, tau::reflection::forward_as_meta(world.registry), selected_entity);
+                            tau::reflection::any_t instance = ops->get(world.registry, selected_entity);
 
                             if (!instance)
                             {
@@ -917,8 +907,7 @@ namespace tau::editor::panels
 
                                 if (ImGui::MenuItem(menu_name))
                                 {
-                                    add_func.invoke({}, tau::reflection::forward_as_meta(world.registry),
-                                                    selected_entity);
+                                    ops->add(world.registry, selected_entity);
                                     history::edited(world, target, std::string("Add ") + menu_name);
                                     ImGui::CloseCurrentPopup();
                                 }

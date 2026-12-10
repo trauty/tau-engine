@@ -76,6 +76,52 @@ namespace tau::reflection
     void remove_component(tau::ecs::registry_t& reg, tau::ecs::entity_t entity)
     { enabled_system::remove<T>(reg, entity); }
 
+    // a copy of value into the pool state names (always-on types: their own), moved from when move; none there yet
+    template <typename T>
+    void emplace_component(tau::ecs::registry_t& reg, tau::ecs::entity_t entity, enabled_system::state_e state,
+                           void* value, bool move)
+    {
+        auto& pool =
+            enabled_system::pool<T>(reg, enabled_system::always_enabled<T> ? enabled_system::state_e::ON : state);
+        if constexpr (std::is_empty_v<T>) { pool.emplace(entity); }
+        else
+        {
+            T& component = move ? pool.emplace(entity, std::move(*static_cast<T*>(value)))
+                                : pool.emplace(entity, *static_cast<const T*>(value));
+            if constexpr (requires { component.on_added(); }) { component.on_added(); }
+        }
+    }
+
+    // a component type's calls, for code that knows it only by its reflection: plain calls, one table per type
+    struct component_ops_t
+    {
+        // a reference to it, on or off; empty without one
+        any_t (*get)(tau::ecs::registry_t&, tau::ecs::entity_t) = nullptr;
+        void (*add)(tau::ecs::registry_t&, tau::ecs::entity_t) = nullptr;
+        void (*remove)(tau::ecs::registry_t&, tau::ecs::entity_t) = nullptr;
+        void (*emplace)(tau::ecs::registry_t&, tau::ecs::entity_t, enabled_system::state_e, void*, bool) = nullptr;
+        enabled_system::state_e (*state)(const tau::ecs::registry_t&, tau::ecs::entity_t) = nullptr;
+        void (*set_enabled)(tau::ecs::registry_t&, tau::ecs::entity_t, bool) = nullptr;
+        void (*set_active)(tau::ecs::registry_t&, tau::ecs::entity_t, bool) = nullptr;
+        bool always_enabled = false;
+    };
+
+    template <typename T>
+    inline constexpr component_ops_t component_ops_of = {
+        .get = &get_component<T>,
+        .add = &add_component<T>,
+        .remove = &remove_component<T>,
+        .emplace = &emplace_component<T>,
+        .state = &enabled_system::state_of<T>,
+        .set_enabled = &enabled_system::set_enabled_now<T>,
+        .set_active = &enabled_system::set_active<T>,
+        .always_enabled = enabled_system::always_enabled<T>,
+    };
+
+    template <typename T>
+    const component_ops_t* component_ops_table()
+    { return &component_ops_of<T>; }
+
     enum class unit_e : u8_t
     {
         NONE,
@@ -283,12 +329,7 @@ namespace tau::reflection
         // HIDDEN: not listed in the inspector nor its Add Component menu
         component_t(ctx_t& ctx, const char* label, prop_flags_e flags = prop_flags_e::NONE)
             : fields_t<T, component_t<T>>(ctx, label, flags)
-        {
-            this->m_factory.template func<&get_component<T>>("get"_h)
-                .template func<&add_component<T>>("add"_h)
-                .template func<&remove_component<T>>("remove"_h)
-                .template func<&enabled_system::ops_of<T>>("ops"_h);
-        }
+        { this->m_factory.template func<&component_ops_table<T>>("ops"_h); }
 
         template <auto Fn>
         component_t& on_changed()
@@ -310,11 +351,11 @@ namespace tau::reflection
     component_t<T> component(ctx_t& ctx, const char* label, prop_flags_e flags = prop_flags_e::NONE)
     { return component_t<T>{ctx, label, flags}; }
 
-    // a component type's on / off calls; empty for a type that is not a component
-    inline enabled_system::component_ops_t component_ops(const type_t& type)
+    // a component type's calls; null for a type that is not a component. A meta call: look it up once per type
+    inline const component_ops_t* component_ops(const type_t& type)
     {
-        const func_t fn = type.func("ops"_h);
-        return fn ? fn.invoke({}).cast<enabled_system::component_ops_t>() : enabled_system::component_ops_t{};
+        const func_t fn = type ? type.func("ops"_h) : func_t{};
+        return fn ? fn.invoke({}).cast<const component_ops_t*>() : nullptr;
     }
 
     template <typename T>
