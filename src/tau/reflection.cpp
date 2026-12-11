@@ -15,8 +15,10 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <cstring>
 #include <entt/entt.hpp>
 #include <entt/meta/meta.hpp>
+#include <limits>
 #include <shared_mutex>
 #include <string>
 #include <type_traits>
@@ -50,9 +52,9 @@ namespace tau::reflection
         std::string_view name_of(const type_t& type) { return type.info().name(); }
 
         // a field's type, or a list's element (no prop)
-        bool takes(const type_t& type, const editor_prop_t* prop, std::string& why)
+        bool takes(const type_t& type, const field_meta_t* meta, std::string& why)
         {
-            const value_class_t c = classify(type, prop);
+            const value_class_t c = classify(type, meta);
             switch (c.kind)
             {
             case value_kind_e::UNSUPPORTED:
@@ -68,6 +70,31 @@ namespace tau::reflection
             }
         }
 
+        // metadata the field's type has no use for: a range on a string, a colour on a float
+        bool fits(const type_t& type, const field_meta_t& meta, std::string& why)
+        {
+            const std::optional<scene_value_type_e> tag = pod_tag(type);
+            const pod_layout_t layout = tag ? pod_layout(*tag) : pod_layout_t{};
+            const bool number = layout.scalar != scalar_e::NONE && layout.scalar != scalar_e::BOOL;
+            if ((meta.has_min || meta.has_max || meta.step != 0.0 || meta.logarithmic) && !number)
+            {
+                why = "a range, step or log scale needs a number or a vector";
+                return false;
+            }
+            if (meta.has_min && meta.has_max && !(meta.min <= meta.max))
+            {
+                why = "the range ends below its start";
+                return false;
+            }
+            if (meta.color && !(tag == scene_value_type_e::VEC3 || tag == scene_value_type_e::VEC4 ||
+                                tag == scene_value_type_e::COLOR))
+            {
+                why = "a colour needs a vec3 or vec4";
+                return false;
+            }
+            return true;
+        }
+
         // the value walkers leave such fields out at every save, snapshot and inspector frame: said once here
         void check_fields(ctx_t& ctx)
         {
@@ -77,11 +104,117 @@ namespace tau::reflection
                 for (auto [field_id, data] : type.data())
                 {
                     std::string why;
-                    if (takes(data.type(), prop_of(data), why)) { continue; }
+                    const field_meta_t* meta = meta_of(data);
+                    if (meta && !fits(data.type(), *meta, why))
+                    {
+                        TAU_LOG_ERROR("REFLECTION", "{}::{}: {}, ignored by the editor", type.name(),
+                                      meta_key(data.name(), field_id), why);
+                    }
+                    if (takes(data.type(), meta, why)) { continue; }
                     TAU_LOG_ERROR("REFLECTION", "{}::{} is not saved, snapshotted or edited: {}", type.name(),
                                   meta_key(data.name(), field_id), why);
                 }
             }
+        }
+
+        // a bound as S, saturated to its range
+        template <typename S>
+        S bound(f64 value)
+        {
+            using limits = std::numeric_limits<S>;
+            if constexpr (std::is_floating_point_v<S>) { return static_cast<S>(value); }
+            else
+            {
+                if (!(value > static_cast<f64>(limits::lowest()))) { return limits::lowest(); }
+                if (!(value < static_cast<f64>(limits::max()))) { return limits::max(); }
+                return static_cast<S>(value);
+            }
+        }
+
+        // NaN -> lo
+        template <typename S>
+        bool clamp_lanes(const field_meta_t& meta, void* data, u32_t count)
+        {
+            using limits = std::numeric_limits<S>;
+            const S lo = meta.has_min ? bound<S>(meta.min) : limits::lowest();
+            const S hi = meta.has_max ? bound<S>(meta.max) : limits::max();
+            bool changed = false;
+            for (u32_t i = 0; i < count; ++i)
+            {
+                S v;
+                std::memcpy(&v, static_cast<char*>(data) + i * sizeof(S), sizeof(S));
+                const S c = !(v >= lo) ? lo : !(v <= hi) ? hi : v;
+                if (c == v) { continue; }
+                std::memcpy(static_cast<char*>(data) + i * sizeof(S), &c, sizeof(S));
+                changed = true;
+            }
+            return changed;
+        }
+
+        template <typename S>
+        std::string lanes_text(const void* data, u32_t count)
+        {
+            std::string text = count > 1 ? "(" : "";
+            for (u32_t i = 0; i < count; ++i)
+            {
+                S v;
+                std::memcpy(&v, static_cast<const char*>(data) + i * sizeof(S), sizeof(S));
+                text += (i ? ", " : "") + fmt::format("{}", v);
+            }
+            return count > 1 ? text + ")" : text;
+        }
+
+        std::string value_text(scene_value_type_e tag, const void* data)
+        {
+            const pod_layout_t layout = pod_layout(tag);
+            switch (layout.scalar)
+            {
+            case scalar_e::NONE:
+            case scalar_e::BOOL: return {};
+            case scalar_e::I8: return lanes_text<i8_t>(data, layout.count);
+            case scalar_e::U8: return lanes_text<u8_t>(data, layout.count);
+            case scalar_e::I16: return lanes_text<i16_t>(data, layout.count);
+            case scalar_e::U16: return lanes_text<u16_t>(data, layout.count);
+            case scalar_e::I32: return lanes_text<i32_t>(data, layout.count);
+            case scalar_e::U32: return lanes_text<u32_t>(data, layout.count);
+            case scalar_e::I64: return lanes_text<i64_t>(data, layout.count);
+            case scalar_e::U64: return lanes_text<u64_t>(data, layout.count);
+            case scalar_e::F32: return lanes_text<f32>(data, layout.count);
+            case scalar_e::F64: return lanes_text<f64>(data, layout.count);
+            }
+            return {};
+        }
+
+        bool clamp_struct(any_t& value, std::string& path, std::vector<clamped_field_t>& out)
+        {
+            const type_t type = value.type();
+            bool changed = false;
+            for (auto [id, data] : type.data())
+            {
+                const field_meta_t* meta = meta_of(data);
+                const type_t field_type = data.type();
+                const std::optional<scene_value_type_e> tag = pod_tag(field_type);
+                const bool ranged = meta && (meta->has_min || meta->has_max) && tag;
+                const bool nested = !tag && kind_of(field_type, meta) == value_kind_e::STRUCT;
+                if (!ranged && !nested) { continue; }
+
+                const std::size_t at = path.size();
+                path += (at ? "." : "") + meta_key(data.name(), static_cast<u32_t>(id));
+                any_t field = data.get(value);
+                void* field_data = mutable_value_data(field);
+                if (ranged && field_data)
+                {
+                    clamped_field_t& row = out.emplace_back();
+                    row.path = path;
+                    row.before = value_text(*tag, field_data);
+                    row.changed = clamp_value(*meta, *tag, field_data);
+                    row.after = row.changed ? value_text(*tag, field_data) : row.before;
+                    if (row.changed) { changed = data.set(value, field) || changed; }
+                }
+                else if (nested && clamp_struct(field, path, out)) { changed = data.set(value, field) || changed; }
+                path.resize(at);
+            }
+            return changed;
         }
     } // namespace
 
@@ -103,6 +236,37 @@ namespace tau::reflection
         TAU_LOG_ERROR("REFLECTION", "{}: the field '{}' has the id {:08x} of '{}': left out", owner.name(), name, id,
                       held.name());
         return true;
+    }
+
+    void meta_misuse(std::string_view type_key, std::string_view what)
+    { TAU_LOG_ERROR("REFLECTION", "{}: .{}() before the first field: a field's metadata, ignored", type_key, what); }
+
+    bool clamp_value(const field_meta_t& meta, scene_value_type_e tag, void* data)
+    {
+        if (!meta.has_min && !meta.has_max) { return false; }
+        const pod_layout_t layout = pod_layout(tag);
+        switch (layout.scalar)
+        {
+        case scalar_e::NONE:
+        case scalar_e::BOOL: return false;
+        case scalar_e::I8: return clamp_lanes<i8_t>(meta, data, layout.count);
+        case scalar_e::U8: return clamp_lanes<u8_t>(meta, data, layout.count);
+        case scalar_e::I16: return clamp_lanes<i16_t>(meta, data, layout.count);
+        case scalar_e::U16: return clamp_lanes<u16_t>(meta, data, layout.count);
+        case scalar_e::I32: return clamp_lanes<i32_t>(meta, data, layout.count);
+        case scalar_e::U32: return clamp_lanes<u32_t>(meta, data, layout.count);
+        case scalar_e::I64: return clamp_lanes<i64_t>(meta, data, layout.count);
+        case scalar_e::U64: return clamp_lanes<u64_t>(meta, data, layout.count);
+        case scalar_e::F32: return clamp_lanes<f32>(meta, data, layout.count);
+        case scalar_e::F64: return clamp_lanes<f64>(meta, data, layout.count);
+        }
+        return false;
+    }
+
+    void clamp_fields(any_t& value, std::vector<clamped_field_t>& out)
+    {
+        std::string path;
+        clamp_struct(value, path, out);
     }
 
     void run_registrations(ctx_t& ctx)

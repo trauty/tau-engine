@@ -13,17 +13,33 @@ namespace tau::reflection
 
     void reflect_decal(ctx_t& ctx)
     {
-        enumeration<decal_receive_e>(ctx, "Decal Receive");
+        enumeration<decal_receive_e>(ctx)
+            .tooltip<decal_receive_e::STATIC>("Surfaces that never moved while simulating")
+            .tooltip<decal_receive_e::DYNAMIC>("Surfaces that moved while simulating, or skinned ones");
 
-        component<decal_t>(ctx, "Decal")
-            .field<&decal_t::material>("Material")
-            .field<&decal_t::opacity>("Opacity")
-            .field<&decal_t::angle_fade>("Angle Fade")
-            .field<&decal_t::end_fade>("End Fade")
-            .field<&decal_t::receive>("Receive")
-            .field<&decal_t::layer>("Layer")
-            .field<&decal_t::emits_light>("Emits Light")
-            .field<&decal_t::light_range>("Light Range (0 auto)")
+        component<decal_t>(ctx)
+            .tooltip("Paints a Decal-class material into the surfaces inside the entity's box: the unit cube scaled by "
+                     "the transform, projecting along its -Z (the image faces +Z). A direct child of a mesh renderer "
+                     "paints only that renderer")
+            .field<&decal_t::material>()
+            .field<&decal_t::opacity>()
+            .range(0.0, 1.0)
+            .field<&decal_t::angle_fade>()
+            .range(0.0, 1.0)
+            .tooltip("The cosine between the surface normal and the box's +Z where the decal is gone")
+            .field<&decal_t::end_fade>()
+            .min(0.0)
+            .tooltip("Fades towards the box's ends over 1 / end fade of its half depth")
+            .field<&decal_t::receive>()
+            .field<&decal_t::layer>()
+            .tooltip("Higher on top, ties in a fixed order (by guid: kept across edits and reloads)")
+            .field<&decal_t::emits_light>()
+            .tooltip("An emissive decal (not attached to a mesh renderer) is also a rect area light on its box's +Z "
+                     "face")
+            .field<&decal_t::light_range>()
+            .min(0.0)
+            .unit(units::METRES)
+            .tooltip("0: where its intensity / d^2 falls to ~82 lx, 2 to 64 m")
             .visible_if<&emits_light>();
     }
 } // namespace tau::reflection

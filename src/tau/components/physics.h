@@ -12,7 +12,6 @@ namespace tau
         DYNAMIC
     };
 
-    // transform move teleports, kinematic moves over the step
     struct TAU_ENGINE_API rigidbody_t
     {
         body_type_e type = body_type_e::DYNAMIC;
@@ -29,9 +28,9 @@ namespace tau
         bool interpolate = true;
     };
 
-    // one collider per body, a rigidbody without gets a unit box
     struct TAU_ENGINE_API box_collider_t
     {
+        // half the size
         vec3 extents = {0.5f, 0.5f, 0.5f};
         vec3 offset = {0.0f, 0.0f, 0.0f};
     };

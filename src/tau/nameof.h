@@ -77,6 +77,51 @@ namespace tau
         template <typename T>
         constexpr std::string_view qualified_name()
         { return bracketed(type_sig<T>()); }
+
+        constexpr std::string_view ACRONYMS[] = {"aa",  "ev",  "fov",  "gi",  "hdri", "id",
+                                                 "lod", "lut", "pcss", "ssr", "uv"};
+
+        // a snake_case name as a label, written to out (null: counted): words capitalised, acronyms upper case; a
+        // type's scopes, template arguments and _t / _e dropped
+        constexpr std::size_t write_label(std::string_view name, char* out)
+        {
+            // the name after the last scope outside template arguments, without its own arguments
+            std::size_t depth = 0;
+            std::size_t start = 0;
+            for (std::size_t i = 0; i + 1 < name.size(); ++i)
+            {
+                if (name[i] == '<') { depth++; }
+                else if (name[i] == '>') { depth--; }
+                else if (depth == 0 && name[i] == ':' && name[i + 1] == ':') { start = i + 2; }
+            }
+            name = name.substr(start);
+            name = name.substr(0, name.find('<'));
+            if (name.ends_with("_t") || name.ends_with("_e")) { name.remove_suffix(2); }
+
+            std::size_t n = 0;
+            const auto put = [&](char c)
+            {
+                if (out) { out[n] = c; }
+                n++;
+            };
+            while (!name.empty())
+            {
+                const std::size_t end = name.find('_');
+                const std::string_view word = name.substr(0, end);
+                name = end == std::string_view::npos ? std::string_view{} : name.substr(end + 1);
+                if (word.empty()) { continue; }
+                if (n != 0) { put(' '); }
+
+                bool acronym = false;
+                for (const std::string_view a : ACRONYMS) { acronym = acronym || a == word; }
+                for (std::size_t i = 0; i < word.size(); ++i)
+                {
+                    const char c = word[i];
+                    put((acronym || i == 0) && c >= 'a' && c <= 'z' ? static_cast<char>(c - 'a' + 'A') : c);
+                }
+            }
+            return n;
+        }
     } // namespace nameof_detail
 
     template <auto MemberPtr>
@@ -129,6 +174,25 @@ namespace tau
     template <auto EnumValue>
     inline constexpr auto enum_label = fixed_name_t<enum_name<EnumValue>().size()>{enum_name<EnumValue>()};
 
+    // what the editor shows for a field or a type without a label of its own: "fog_volume_t" -> "Fog Volume"
+    template <auto MemberPtr>
+    inline constexpr auto member_title = []
+    {
+        constexpr std::string_view name = member_name<MemberPtr>();
+        fixed_name_t<nameof_detail::write_label(name, nullptr)> out;
+        nameof_detail::write_label(name, out.buffer.data());
+        return out;
+    }();
+
+    template <typename T>
+    inline constexpr auto type_title = []
+    {
+        constexpr std::string_view key = type_key<T>();
+        fixed_name_t<nameof_detail::write_label(key, nullptr)> out;
+        nameof_detail::write_label(key, out.buffer.data());
+        return out;
+    }();
+
     namespace nameof_detail
     {
         namespace probe
@@ -171,6 +235,12 @@ namespace tau
             static_assert(write_key("tau::renderer::gi_settings_t", nullptr) == 13);
             static_assert(write_key("state_t", nullptr) == 7);
             static_assert(enum_label<kind_e::SECOND>.view() == "SECOND");
+            static_assert(member_title<&outer_t::alpha>.view() == "Alpha");
+            static_assert(type_title<outer_t>.view() == "Outer");
+            static_assert(type_title<kind_e>.view() == "Kind");
+            static_assert(type_title<box_t<int>::inner_t>.view() == "Inner");
+            static_assert(write_label("dir_light_lod_error_px", nullptr) == 22);
+            static_assert(write_label("gi__fov_t", nullptr) == 6);
         } // namespace probe
     } // namespace nameof_detail
 } // namespace tau

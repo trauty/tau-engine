@@ -82,33 +82,46 @@ namespace tau::reflection
 
     void reflect_import_settings(ctx_t& ctx)
     {
-        enumeration<texture_kind_e>(ctx, "Texture Kind");
-        enumeration<texture_compression_e>(ctx, "Texture Compression");
+        enumeration<texture_kind_e>(ctx).tooltip<texture_kind_e::HDRI>(
+            "An equirect HDR image cooked into an RGBA16F cube, a sky");
+        enumeration<texture_compression_e>(ctx).tooltip<texture_compression_e::NONE>("Uncompressed RGBA8");
 
-        structure<texture_import_t>(ctx, "Texture Import")
-            .field<&texture_import_t::kind>("Kind")
+        structure<texture_import_t>(ctx)
+            .field<&texture_import_t::kind>()
             .field<&texture_import_t::srgb>("sRGB")
             .visible_if<&not_hdri>()
-            .field<&texture_import_t::max_size>("Max Size")
-            .field<&texture_import_t::mips>("Mips")
+            .field<&texture_import_t::max_size>()
+            .unit(units::PIXELS)
+            .tooltip("The largest side kept, rounded down to a power of two. 0: the source's")
+            .field<&texture_import_t::mips>()
             .visible_if<&not_hdri>()
-            .field<&texture_import_t::compression>("Compression")
+            .field<&texture_import_t::compression>()
             .visible_if<&not_hdri>()
-            .field<&texture_import_t::clip>("Clip (x mean)")
+            .field<&texture_import_t::clip>()
+            .min(0.0)
+            .tooltip("The brightest luminance as a multiple of the cooked mean (a sun cut out for a directional "
+                     "light). 0: off")
             .visible_if<&is_hdri>();
 
-        structure<material_remap_t>(ctx, "Material Remap")
+        structure<material_remap_t>(ctx)
             .field<&material_remap_t::name>("Model Material")
-            .field<&material_remap_t::material>("Material");
+            .field<&material_remap_t::material>();
 
-        structure<model_import_t>(ctx, "Model Import")
-            .field<&model_import_t::scale>("Scale")
-            .field<&model_import_t::face_forward>("Face Forward")
-            .field<&model_import_t::submeshes_as_entities>("Submeshes As Entities")
-            .field<&model_import_t::generate_tangents>("Generate Tangents")
-            .field<&model_import_t::import_animations>("Import Animations")
-            .field<&model_import_t::emission_scale>("Emission Scale")
-            .field<&model_import_t::skipped_clips>("Skipped Clips")
-            .field<&model_import_t::material_remaps>("Material Remaps");
+        structure<model_import_t>(ctx)
+            .field<&model_import_t::scale>()
+            .min(0.0)
+            .field<&model_import_t::face_forward>()
+            .tooltip("Half a turn about Y on the root: glTF characters face +Z, the engine's forward is -Z")
+            .field<&model_import_t::submeshes_as_entities>()
+            .field<&model_import_t::generate_tangents>()
+            .tooltip("Where the source has none (meshoptimizer). Off: zero, shaders derive a frame from the uv "
+                     "gradient")
+            .field<&model_import_t::import_animations>()
+            .field<&model_import_t::emission_scale>()
+            .min(0.0)
+            .unit(units::NITS)
+            .tooltip("Nits of emissive 1 x emission strength (glTF emission has no unit)")
+            .field<&model_import_t::skipped_clips>()
+            .field<&model_import_t::material_remaps>();
     }
 } // namespace tau::reflection

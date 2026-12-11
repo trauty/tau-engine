@@ -24,7 +24,40 @@
 #include <utility>
 #include <vector>
 
-namespace tau { struct entity_ref_t; }
+namespace tau
+{
+    struct entity_ref_t;
+
+    // shown after a value: shown = stored x display_scale
+    struct unit_t
+    {
+        const char* symbol = "";
+        f32 display_scale = 1.0f;
+    };
+
+    namespace units
+    {
+        inline constexpr unit_t NONE{};
+        inline constexpr unit_t METRES{"m"};
+        inline constexpr unit_t SECONDS{"s"};
+        inline constexpr unit_t DEGREES{"deg"};
+        // stored in radians, shown in degrees
+        inline constexpr unit_t RADIANS{"deg", 57.2957795f};
+        inline constexpr unit_t PIXELS{"px"};
+        inline constexpr unit_t TEXELS{"texels"};
+        inline constexpr unit_t PERCENT{"%"};
+        inline constexpr unit_t KELVIN{"K"};
+        inline constexpr unit_t EV{"EV"};
+        inline constexpr unit_t LUX{"lx"};
+        inline constexpr unit_t LUMENS{"lm"};
+        inline constexpr unit_t NITS{"nits"};
+        inline constexpr unit_t PER_METRE{"1/m"};
+        inline constexpr unit_t PER_SECOND{"1/s"};
+        inline constexpr unit_t METRES_PER_SECOND{"m/s"};
+        inline constexpr unit_t NITS_PER_METRE{"nits/m"};
+        inline constexpr unit_t KILOGRAMS{"kg"};
+    } // namespace units
+} // namespace tau
 
 namespace tau::reflection
 {
@@ -123,45 +156,43 @@ namespace tau::reflection
     const component_ops_t* component_ops_table()
     { return &component_ops_of<T>; }
 
-    enum class unit_e : u8_t
+    // a field's (or an enumerator's) editing metadata
+    struct field_meta_t
     {
-        NONE,
-        RADIANS,
-    };
-
-    enum class prop_flags_e : u8_t
-    {
-        NONE = 0,
-        NOT_SAVED = 1 << 0,
-        // a field or component the inspector leaves out
-        HIDDEN = 1 << 1,
-    };
-
-    constexpr prop_flags_e operator|(prop_flags_e a, prop_flags_e b)
-    { return static_cast<prop_flags_e>(static_cast<u8_t>(a) | static_cast<u8_t>(b)); }
-    constexpr bool has_flag(prop_flags_e set, prop_flags_e flag)
-    { return (static_cast<u8_t>(set) & static_cast<u8_t>(flag)) != 0; }
-
-    struct editor_prop_t
-    {
-        const char* name = "Unknown";
+        const char* label = "";
+        const char* tooltip = nullptr;
+        // asset_t / data_ref_t fields; data_ref_t: the data type's hash
         u64_t asset_type_hash = 0;
-        // data_ref_t<T> fields: the data type's hash
         u32_t data_type = 0;
-        unit_e unit = unit_e::NONE;
-        prop_flags_e flags = prop_flags_e::NONE;
-
         bool is_list = false;
+        // the inspector leaves it out
+        bool hidden = false;
+        // a view of other fields: nothing saves it
+        bool not_saved = false;
+        // a vec3 / vec4 picked as a colour, HDR unless its range ends at 1
+        bool color = false;
+        // drags by a share of the value, slides on a log scale
+        bool logarithmic = false;
+        // both: a slider, min alone: a drag with a floor; edits and settings clamp, loads keep what they read
+        bool has_min = false;
+        bool has_max = false;
+        f64 min = 0.0;
+        f64 max = 0.0;
+        // a drag's change per pixel, 0: 0.01 (integers 1)
+        f64 step = 0.0;
+        unit_t unit;
+        // the unit by the owning struct's value, over unit
+        unit_t (*unit_of)(const void* instance) = nullptr;
         // the inspector skips the field when false; gets the owning struct
         bool (*visible)(const void* instance) = nullptr;
+    };
 
-        editor_prop_t() = default;
-        editor_prop_t(const char* n) : name(n) {}
-        editor_prop_t(const char* n, u64_t asset_type) : name(n), asset_type_hash(asset_type) {}
-        editor_prop_t(const char* n, u64_t asset_type, bool list) : name(n), asset_type_hash(asset_type), is_list(list)
-        {
-        }
-        editor_prop_t(const char* n, unit_e u) : name(n), unit(u) {}
+    struct type_meta_t
+    {
+        const char* label = "";
+        const char* tooltip = nullptr;
+        // not listed in the inspector nor its Add Component menu
+        bool hidden = false;
     };
 
     struct stable_id
@@ -275,74 +306,161 @@ namespace tau::reflection
     template <typename F>
     concept reflectable_field = field_detail::reflectable_t<F>::value;
 
+    // null label: the member's name as a title
     template <auto MemberPtr>
-    editor_prop_t field_prop(const char* label)
+    field_meta_t field_meta(const char* label)
     {
         using field_t = asset_field_t<std::remove_cv_t<typename member_type_t<decltype(MemberPtr)>::type>>;
-        if constexpr (field_t::type_id != 0)
-        {
-            editor_prop_t prop{label, field_t::type_id, field_t::is_list};
-            prop.data_type = field_t::data_type;
-            return prop;
-        }
-        else
-        {
-            return editor_prop_t{label};
-        }
+        return {
+            .label = label ? label : tau::member_title<MemberPtr>.c_str(),
+            .asset_type_hash = field_t::type_id,
+            .data_type = field_t::data_type,
+            .is_list = field_t::is_list,
+        };
     }
 
-    // the field builders shared by components and plain structs
+    // a registration call that does not fit what it was made on (a range on a type, a colour on a float)
+    TAU_ENGINE_API void meta_misuse(std::string_view type_key, std::string_view what);
+
+    // the field builders shared by components and plain structs. A metadata call (hidden, tooltip, range ...) applies
+    // to the field declared last, before the first field to the type
     template <typename T, typename Self>
     class fields_t
     {
       public:
-        fields_t(ctx_t& ctx, const char* label, prop_flags_e flags = prop_flags_e::NONE)
+        // null label: the type's key as a title
+        explicit fields_t(ctx_t& ctx, const char* label = nullptr)
             : m_ctx(&registration_ctx(ctx, type_hash<T>(), entt::type_id<T>(), type_key<T>())), m_factory(*m_ctx),
               m_registered(m_ctx == &ctx)
         {
             m_factory.type(type_hash<T>(), type_key_text<T>.c_str())
-                .template custom<editor_prop_t>(flagged(editor_prop_t{label}, flags));
+                .template custom<type_meta_t>(type_meta_t{.label = label ? label : type_title<T>.c_str()});
         }
 
         // false: another type holds T's key, its registration goes nowhere
         bool registered() const { return m_registered; }
 
+        // null label: the member's name as a title
         template <auto MemberPtr>
-        Self& field(const char* label, prop_flags_e flags = prop_flags_e::NONE)
+        Self& field(const char* label = nullptr)
         {
             return bind_field<MemberPtr>(tau::hash_string(tau::member_name<MemberPtr>()),
-                                         tau::member_label<MemberPtr>.c_str(),
-                                         flagged(field_prop<MemberPtr>(label), flags));
+                                         tau::member_label<MemberPtr>.c_str(), field_meta<MemberPtr>(label));
         }
 
         template <auto MemberPtr>
-        Self& field(const char* label, stable_id id, prop_flags_e flags = prop_flags_e::NONE)
-        {
-            return bind_field<MemberPtr>(tau::hash_string(id.name), id.name,
-                                         flagged(field_prop<MemberPtr>(label), flags));
-        }
+        Self& field(stable_id id)
+        { return bind_field<MemberPtr>(tau::hash_string(id.name), id.name, field_meta<MemberPtr>(nullptr)); }
+
+        template <auto MemberPtr>
+        Self& field(const char* label, stable_id id)
+        { return bind_field<MemberPtr>(tau::hash_string(id.name), id.name, field_meta<MemberPtr>(label)); }
 
         template <auto Setter, auto Getter>
-        Self& accessor(const char* label, stable_id id, prop_flags_e flags = prop_flags_e::NONE)
+        Self& accessor(const char* label, stable_id id)
         {
-            m_last = flagged(editor_prop_t{label}, flags);
-            return bind_accessor<Setter, Getter>(id);
+            const u32_t hash = tau::hash_string(id.name);
+            begin_item(take_id(hash, id.name), hash);
+            if (m_bound)
+            {
+                m_factory.template data<Setter, Getter>(hash, id.name)
+                    .template custom<field_meta_t>(field_meta_t{.label = label});
+            }
+            return self();
         }
 
-        template <auto Setter, auto Getter>
-        Self& accessor(const char* label, unit_e unit, stable_id id, prop_flags_e flags = prop_flags_e::NONE)
+        Self& hidden()
         {
-            m_last = flagged(editor_prop_t{label, unit}, flags);
-            return bind_accessor<Setter, Getter>(id);
+            if (m_on_type)
+            {
+                edit_type([](type_meta_t& m) { m.hidden = true; });
+            }
+            else
+            {
+                edit_field([](field_meta_t& m) { m.hidden = true; });
+            }
+            return self();
         }
 
-        // the field before is shown only while Fn(const T&) holds (fields of one light type, say)
+        Self& tooltip(const char* text)
+        {
+            if (m_on_type)
+            {
+                edit_type([text](type_meta_t& m) { m.tooltip = text; });
+            }
+            else
+            {
+                edit_field([text](field_meta_t& m) { m.tooltip = text; });
+            }
+            return self();
+        }
+
+        Self& not_saved()
+        {
+            return field_only("not_saved", [](field_meta_t& m) { m.not_saved = true; });
+        }
+
+        // a slider, edits and settings clamped to it
+        Self& range(f64 lo, f64 hi)
+        {
+            return field_only("range",
+                              [lo, hi](field_meta_t& m)
+                              {
+                                  m.has_min = m.has_max = true;
+                                  m.min = lo;
+                                  m.max = hi;
+                              });
+        }
+
+        // a drag that stops at lo, edits and settings clamped to it
+        Self& min(f64 lo)
+        {
+            return field_only("min",
+                              [lo](field_meta_t& m)
+                              {
+                                  m.has_min = true;
+                                  m.min = lo;
+                              });
+        }
+
+        // a drag's change per pixel
+        Self& step(f64 s)
+        {
+            return field_only("step", [s](field_meta_t& m) { m.step = s; });
+        }
+
+        Self& logarithmic()
+        {
+            return field_only("logarithmic", [](field_meta_t& m) { m.logarithmic = true; });
+        }
+
+        // a vec3 / vec4 picked as a colour
+        Self& color()
+        {
+            return field_only("color", [](field_meta_t& m) { m.color = true; });
+        }
+
+        Self& unit(unit_t u)
+        {
+            return field_only("unit", [u](field_meta_t& m) { m.unit = u; });
+        }
+
+        // the unit by the value of T: unit_t Fn(const T&)
+        template <auto Fn>
+        Self& unit()
+        {
+            return field_only(
+                "unit", [](field_meta_t& m)
+                { m.unit_of = [](const void* instance) { return Fn(*static_cast<const T*>(instance)); }; });
+        }
+
+        // shown only while Fn(const T&) holds (fields of one light type, say)
         template <auto Fn>
         Self& visible_if()
         {
-            m_last.visible = [](const void* instance) { return Fn(*static_cast<const T*>(instance)); };
-            if (m_bound) { m_factory.template custom<editor_prop_t>(m_last); }
-            return self();
+            return field_only(
+                "visible_if", [](field_meta_t& m)
+                { m.visible = [](const void* instance) { return Fn(*static_cast<const T*>(instance)); }; });
         }
 
         factory<T>& raw() { return m_factory; }
@@ -350,26 +468,47 @@ namespace tau::reflection
       protected:
         Self& self() { return static_cast<Self&>(*this); }
 
-        static editor_prop_t flagged(editor_prop_t prop, prop_flags_e flags)
+        void begin_item(bool bound, u32_t id)
         {
-            prop.flags = flags;
-            return prop;
+            m_on_type = false;
+            m_bound = bound;
+            m_last_id = id;
         }
 
-        template <auto Setter, auto Getter>
-        Self& bind_accessor(stable_id id)
+        // the stored metadata itself: entt's factory points at whatever it declared last (a func, say)
+        template <typename Fn>
+        void edit_field(Fn&& fn)
         {
-            const u32_t hash = tau::hash_string(id.name);
-            m_bound = take_id(hash, id.name);
-            if (m_bound)
+            if (!m_bound) { return; }
+            const data_t data = resolve<T>(*m_ctx).data(m_last_id);
+            if (const field_meta_t* meta = data ? static_cast<const field_meta_t*>(data.custom()) : nullptr)
             {
-                m_factory.template data<Setter, Getter>(hash, id.name).template custom<editor_prop_t>(m_last);
+                fn(*const_cast<field_meta_t*>(meta));
+            }
+        }
+
+        template <typename Fn>
+        void edit_type(Fn&& fn)
+        {
+            if (const type_meta_t* meta = static_cast<const type_meta_t*>(resolve<T>(*m_ctx).custom()))
+            {
+                fn(*const_cast<type_meta_t*>(meta));
+            }
+        }
+
+        template <typename Fn>
+        Self& field_only(std::string_view what, Fn&& fn)
+        {
+            if (m_on_type) { meta_misuse(type_key<T>(), what); }
+            else
+            {
+                edit_field(fn);
             }
             return self();
         }
 
         template <auto MemberPtr>
-        Self& bind_field(u32_t id, const char* name, editor_prop_t prop)
+        Self& bind_field(u32_t id, const char* name, field_meta_t meta)
         {
             using member_t = std::remove_cv_t<typename member_type_t<decltype(MemberPtr)>::type>;
             static_assert(!is_entity_ref<member_t>, "store ecs::entity_t, entity_ref_t holds a world pointer");
@@ -383,9 +522,8 @@ namespace tau::reflection
                                   !std::is_same_v<member_t, std::vector<ecs::entity_t>>,
                               "a data asset lives in no world, it cannot name an entity");
             }
-            m_last = prop;
-            m_bound = take_id(id, name);
-            if (m_bound) { m_factory.template data<MemberPtr>(id, name).template custom<editor_prop_t>(m_last); }
+            begin_item(take_id(id, name), id);
+            if (m_bound) { m_factory.template data<MemberPtr>(id, name).template custom<field_meta_t>(meta); }
             return self();
         }
 
@@ -401,18 +539,19 @@ namespace tau::reflection
         factory<T> m_factory;
         bool m_registered;
         std::vector<u32_t> m_ids;
-        editor_prop_t m_last;
-        // the last field went in (custom() reaches it)
-        bool m_bound = true;
+        // no field yet: metadata calls go to the type
+        bool m_on_type = true;
+        // the last field went in, its id
+        bool m_bound = false;
+        u32_t m_last_id = 0;
     };
 
     template <typename T>
     class component_t : public fields_t<T, component_t<T>>
     {
       public:
-        // HIDDEN: not listed in the inspector nor its Add Component menu
-        component_t(ctx_t& ctx, const char* label, prop_flags_e flags = prop_flags_e::NONE)
-            : fields_t<T, component_t<T>>(ctx, label, flags)
+        // null label: the type's key as a title
+        explicit component_t(ctx_t& ctx, const char* label = nullptr) : fields_t<T, component_t<T>>(ctx, label)
         { this->m_factory.template func<&component_ops_table<T>>("ops"_h); }
 
         template <auto Fn>
@@ -439,8 +578,8 @@ namespace tau::reflection
     };
 
     template <typename T>
-    component_t<T> component(ctx_t& ctx, const char* label, prop_flags_e flags = prop_flags_e::NONE)
-    { return component_t<T>{ctx, label, flags}; }
+    component_t<T> component(ctx_t& ctx, const char* label = nullptr)
+    { return component_t<T>{ctx, label}; }
 
     // a component type's calls; null for a type that is not a component. A meta call: look it up once per type
     inline const component_ops_t* component_ops(const type_t& type)
@@ -450,16 +589,20 @@ namespace tau::reflection
     }
 
     template <typename T>
-    structure_t<T> structure(ctx_t& ctx, const char* label)
+    structure_t<T> structure(ctx_t& ctx, const char* label = nullptr)
     { return structure_t<T>{ctx, label}; }
 
     template <typename E>
     class enumeration_t
     {
       public:
-        enumeration_t(ctx_t& ctx, const char* label)
-            : m_factory(registration_ctx(ctx, type_hash<E>(), entt::type_id<E>(), type_key<E>()))
-        { m_factory.type(type_hash<E>(), type_key_text<E>.c_str()).template custom<editor_prop_t>(label); }
+        // null label: the type's key as a title
+        explicit enumeration_t(ctx_t& ctx, const char* label = nullptr)
+            : m_ctx(&registration_ctx(ctx, type_hash<E>(), entt::type_id<E>(), type_key<E>())), m_factory(*m_ctx)
+        {
+            m_factory.type(type_hash<E>(), type_key_text<E>.c_str())
+                .template custom<type_meta_t>(type_meta_t{.label = label ? label : type_title<E>.c_str()});
+        }
 
         template <auto EnumValue>
         enumeration_t& value()
@@ -469,7 +612,7 @@ namespace tau::reflection
             m_factory
                 .template data<EnumValue>(tau::hash_string(tau::enum_name<EnumValue>()),
                                           tau::enum_label<EnumValue>.c_str())
-                .template custom<editor_prop_t>(tau::enum_label<EnumValue>.c_str());
+                .template custom<field_meta_t>(field_meta_t{.label = tau::enum_label<EnumValue>.c_str()});
             return *this;
         }
 
@@ -477,6 +620,27 @@ namespace tau::reflection
         enumeration_t& discover()
         {
             discover_range(std::make_index_sequence<Limit>{});
+            return *this;
+        }
+
+        enumeration_t& tooltip(const char* text)
+        {
+            if (const type_meta_t* meta = static_cast<const type_meta_t*>(resolve<E>(*m_ctx).custom()))
+            {
+                const_cast<type_meta_t*>(meta)->tooltip = text;
+            }
+            return *this;
+        }
+
+        // an enumerator's tooltip (the inspector's list)
+        template <auto EnumValue>
+        enumeration_t& tooltip(const char* text)
+        {
+            const data_t data = resolve<E>(*m_ctx).data(tau::hash_string(tau::enum_name<EnumValue>()));
+            if (const field_meta_t* meta = data ? static_cast<const field_meta_t*>(data.custom()) : nullptr)
+            {
+                const_cast<field_meta_t*>(meta)->tooltip = text;
+            }
             return *this;
         }
 
@@ -491,16 +655,53 @@ namespace tau::reflection
             if constexpr (!tau::enum_name<EnumValue>().empty()) { value<EnumValue>(); }
         }
 
+        ctx_t* m_ctx;
         factory<E> m_factory;
     };
 
     template <typename E, std::size_t Limit = 64>
-    enumeration_t<E> enumeration(ctx_t& ctx, const char* label)
+    enumeration_t<E> enumeration(ctx_t& ctx, const char* label = nullptr)
     {
         enumeration_t<E> builder{ctx, label};
         builder.template discover<Limit>();
         return builder;
     }
+
+    // how a value with this metadata is edited
+    enum class widget_e : u8_t
+    {
+        NONE,
+        CHECKBOX,
+        DRAG,
+        SLIDER,
+        COLOR,
+    };
+
+    constexpr widget_e widget_of(const field_meta_t* meta, scene_value_type_e tag)
+    {
+        const pod_layout_t layout = pod_layout(tag);
+        if (layout.scalar == scalar_e::NONE) { return widget_e::NONE; }
+        if (layout.scalar == scalar_e::BOOL) { return widget_e::CHECKBOX; }
+        const bool vector = tag == scene_value_type_e::VEC3 || tag == scene_value_type_e::VEC4;
+        if (tag == scene_value_type_e::COLOR || (meta && meta->color && vector)) { return widget_e::COLOR; }
+        if (meta && meta->has_min && meta->has_max) { return widget_e::SLIDER; }
+        return widget_e::DRAG;
+    }
+
+    // a field's value (tag: its pod tag) within its range, a NaN at the low bound; false: it was already
+    TAU_ENGINE_API bool clamp_value(const field_meta_t& meta, scene_value_type_e tag, void* data);
+
+    // a ranged field clamp_fields visited: its path (outer.inner), the value before and after as text
+    struct clamped_field_t
+    {
+        std::string path;
+        std::string before;
+        std::string after;
+        bool changed = false;
+    };
+
+    // every ranged field of a struct value, nested structs included, clamped; each one visited is reported
+    TAU_ENGINE_API void clamp_fields(any_t& value, std::vector<clamped_field_t>& out);
 
     TAU_ENGINE_API std::optional<scene_value_type_e> pod_tag(const type_t& type);
 

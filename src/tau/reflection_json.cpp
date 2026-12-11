@@ -105,9 +105,9 @@ namespace tau::reflection_json
                 return push(number);
             }
 
-            bool asset(const reflection::editor_prop_t&, asset_handle_t handle) { return push(asset_json(handle)); }
+            bool asset(const reflection::field_meta_t&, asset_handle_t handle) { return push(asset_json(handle)); }
 
-            bool asset_list(const reflection::editor_prop_t&, std::span<const asset_handle_t> handles)
+            bool asset_list(const reflection::field_meta_t&, std::span<const asset_handle_t> handles)
             {
                 nlohmann::json refs = nlohmann::json::array();
                 for (const asset_handle_t handle : handles) { refs.push_back(asset_json(handle)); }
@@ -151,12 +151,12 @@ namespace tau::reflection_json
             }
         };
 
-        nlohmann::json encode(const any_t& value, const reflection::editor_prop_t* prop)
+        nlohmann::json encode(const any_t& value, const reflection::field_meta_t* meta)
         {
             any_t view = value.as_ref();
             plain_writer_t writer;
             const type_t type = view.type();
-            if (!reflection::visit_value(type, prop, reflection::classify(type, prop), view, writer))
+            if (!reflection::visit_value(type, meta, reflection::classify(type, meta), view, writer))
             {
                 return nullptr;
             }
@@ -205,10 +205,10 @@ namespace tau::reflection_json
                 return {};
             }
 
-            bool asset(const reflection::editor_prop_t&, asset_handle_t& out) const
+            bool asset(const reflection::field_meta_t&, asset_handle_t& out) const
             { return asset_from_json(*json, out); }
 
-            bool asset_list(const reflection::editor_prop_t&, std::vector<asset_handle_t>& out) const
+            bool asset_list(const reflection::field_meta_t&, std::vector<asset_handle_t>& out) const
             {
                 if (!json->is_array()) { return false; }
                 for (const nlohmann::json& element : *json)
@@ -275,22 +275,22 @@ namespace tau::reflection_json
 
         for (auto [id, data] : type.data())
         {
-            const reflection::editor_prop_t* prop = reflection::prop_of(data);
-            if (!reflection::is_saved(prop)) { continue; }
+            const reflection::field_meta_t* meta = reflection::meta_of(data);
+            if (!reflection::is_saved(meta)) { continue; }
 
             const reflection::any_t mine = data.get(value);
             const reflection::any_t theirs = data.get(base);
 
             nlohmann::json changed;
-            if (reflection::kind_of(data.type(), prop) == value_kind_e::STRUCT)
+            if (reflection::kind_of(data.type(), meta) == value_kind_e::STRUCT)
             {
                 changed = diff(mine, theirs);
                 if (changed.empty()) { continue; }
             }
             else
             {
-                changed = encode(mine, prop);
-                if (changed == encode(theirs, prop)) { continue; }
+                changed = encode(mine, meta);
+                if (changed == encode(theirs, meta)) { continue; }
             }
             out[std::string(data.name())] = std::move(changed);
         }

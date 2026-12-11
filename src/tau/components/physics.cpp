@@ -1,38 +1,61 @@
 #include "tau/components/physics.h"
 
 #include "tau/components/reflect.h"
+#include "tau/physics/physics.h"
 #include "tau/reflection.h"
 
 namespace tau::reflection
 {
     void reflect_physics(ctx_t& ctx)
     {
-        enumeration<body_type_e>(ctx, "Body Type");
+        enumeration<body_type_e>(ctx);
 
-        component<rigidbody_t>(ctx, "Rigidbody")
+        component<rigidbody_t>(ctx)
+            .tooltip("A transform move teleports it, a kinematic body moves over the step")
             .field<&rigidbody_t::type>("Body Type")
-            .field<&rigidbody_t::is_sensor>("Is Sensor")
-            .field<&rigidbody_t::continuous>("Continuous")
-            .field<&rigidbody_t::layer>("Layer")
-            .field<&rigidbody_t::mass>("Mass")
-            .field<&rigidbody_t::friction>("Friction")
-            .field<&rigidbody_t::restitution>("Restitution")
-            .field<&rigidbody_t::linear_damping>("Linear Damping")
-            .field<&rigidbody_t::angular_damping>("Angular Damping")
-            .field<&rigidbody_t::gravity_scale>("Gravity Scale")
-            .field<&rigidbody_t::interpolate>("Interpolate");
+            .field<&rigidbody_t::is_sensor>()
+            .field<&rigidbody_t::continuous>()
+            .field<&rigidbody_t::layer>()
+            .range(0, physics::MAX_LAYERS - 1)
+            .field<&rigidbody_t::mass>()
+            .min(0.001)
+            .logarithmic()
+            .unit(units::KILOGRAMS)
+            .field<&rigidbody_t::friction>()
+            .min(0.0)
+            .field<&rigidbody_t::restitution>()
+            .range(0.0, 1.0)
+            .field<&rigidbody_t::linear_damping>()
+            .min(0.0)
+            .field<&rigidbody_t::angular_damping>()
+            .min(0.0)
+            .field<&rigidbody_t::gravity_scale>()
+            .field<&rigidbody_t::interpolate>();
 
-        component<box_collider_t>(ctx, "Box Collider")
-            .field<&box_collider_t::extents>("Extents")
-            .field<&box_collider_t::offset>("Offset");
+        component<box_collider_t>(ctx)
+            .tooltip("One collider per body, a rigidbody without one gets a unit box")
+            .field<&box_collider_t::extents>()
+            .min(0.0)
+            .unit(units::METRES)
+            .tooltip("Half the box's size along each axis")
+            .field<&box_collider_t::offset>()
+            .unit(units::METRES);
 
-        component<sphere_collider_t>(ctx, "Sphere Collider")
-            .field<&sphere_collider_t::radius>("Radius")
-            .field<&sphere_collider_t::offset>("Offset");
+        component<sphere_collider_t>(ctx)
+            .field<&sphere_collider_t::radius>()
+            .min(0.0)
+            .unit(units::METRES)
+            .field<&sphere_collider_t::offset>()
+            .unit(units::METRES);
 
-        component<capsule_collider_t>(ctx, "Capsule Collider")
-            .field<&capsule_collider_t::radius>("Radius")
-            .field<&capsule_collider_t::height>("Height")
-            .field<&capsule_collider_t::offset>("Offset");
+        component<capsule_collider_t>(ctx)
+            .field<&capsule_collider_t::radius>()
+            .min(0.0)
+            .unit(units::METRES)
+            .field<&capsule_collider_t::height>()
+            .min(0.0)
+            .unit(units::METRES)
+            .field<&capsule_collider_t::offset>()
+            .unit(units::METRES);
     }
 } // namespace tau::reflection

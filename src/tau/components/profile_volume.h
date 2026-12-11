@@ -12,11 +12,9 @@ namespace tau
 {
     struct material_t;
 
-    // blends a profile asset (only the fields it sets) and effect overrides into the views inside it
     struct TAU_ENGINE_API profile_volume_t
     {
         data_ref_t<view_profile_t> profile;
-        // matched to the camera's effects by shader
         std::vector<asset_t<material_t>> effect_overrides;
         bool is_global = false;
         vec3 extents = {5.0f, 5.0f, 5.0f};

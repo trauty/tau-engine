@@ -17,15 +17,20 @@ namespace tau::reflection
 
     void reflect_transform(ctx_t& ctx)
     {
-        component<tag_t>(ctx, "Tag").field<&tag_t::name>("Entity Name");
+        component<tag_t>(ctx).field<&tag_t::name>("Entity Name");
         // the inspector's checkbox, not a component of its own there
-        component<disabled_t>(ctx, "Disabled", prop_flags_e::HIDDEN);
+        component<disabled_t>(ctx).hidden();
 
-        component<transform_t>(ctx, "Transform")
+        component<transform_t>(ctx)
             .field<&transform_t::local_position>("Position")
-            .field<&transform_t::local_rotation>("Rotation", prop_flags_e::HIDDEN)
-            .accessor<&set_transform_rot_euler, &get_transform_rot_euler>(
-                "Rotation", unit_e::RADIANS, stable_id{"local_euler"}, prop_flags_e::NOT_SAVED)
+            .step(0.1)
+            .unit(units::METRES)
+            .field<&transform_t::local_rotation>("Rotation")
+            .hidden()
+            .accessor<&set_transform_rot_euler, &get_transform_rot_euler>("Rotation", stable_id{"local_euler"})
+            .not_saved()
+            .step(0.5)
+            .unit(units::RADIANS)
             .field<&transform_t::local_scale>("Scale");
     }
 } // namespace tau::reflection

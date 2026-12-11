@@ -35,6 +35,10 @@ target("tau-interface")
     add_includedirs("src", {public = true})
 
     add_defines("VK_NO_PROTOTYPES", {public = true})
+    -- windows.h's min / max macros break reflection's .min()
+    if is_plat("windows") then
+        add_defines("NOMINMAX", {public = true})
+    end
 target_end()
 
 for _, variant in ipairs({"shared", "static"}) do

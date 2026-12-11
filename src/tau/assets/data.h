@@ -156,7 +156,9 @@ namespace tau::reflection
       public:
         static constexpr bool NO_ENTITY_FIELDS = true;
 
-        data_type_builder_t(ctx_t& ctx, const char* label) : fields_t<T, data_type_builder_t<T>>(ctx, label)
+        // null label: the type's key as a title
+        explicit data_type_builder_t(ctx_t& ctx, const char* label = nullptr)
+            : fields_t<T, data_type_builder_t<T>>(ctx, label)
         {
             if (!this->registered()) { return; }
             factory<data_ref_t<T>>(ctx).template conv<asset_handle_t>();
@@ -165,7 +167,7 @@ namespace tau::reflection
             m_type = {
                 .hash = type_hash<T>(),
                 .name = type_key<T>(),
-                .label = label,
+                .label = label ? label : type_title<T>.c_str(),
                 .construct = []() -> void* { return new T(); },
                 .destroy = [](void* value) { delete static_cast<T*>(value); },
             };
@@ -192,6 +194,6 @@ namespace tau::reflection
     };
 
     template <typename T>
-    data_type_builder_t<T> data_type(ctx_t& ctx, const char* label)
+    data_type_builder_t<T> data_type(ctx_t& ctx, const char* label = nullptr)
     { return data_type_builder_t<T>{ctx, label}; }
 } // namespace tau::reflection

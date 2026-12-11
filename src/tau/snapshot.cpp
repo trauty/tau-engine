@@ -170,14 +170,14 @@ namespace tau::snapshot
                 return true;
             }
 
-            bool asset(const reflection::editor_prop_t&, asset_handle_t handle)
+            bool asset(const reflection::field_meta_t&, asset_handle_t handle)
             {
                 kind(scene_value_type_e::ASSET_REF);
                 c.w.put(asset_slot(c, handle));
                 return true;
             }
 
-            bool asset_list(const reflection::editor_prop_t&, std::span<const asset_handle_t> handles)
+            bool asset_list(const reflection::field_meta_t&, std::span<const asset_handle_t> handles)
             {
                 kind(scene_value_type_e::ASSET_REF_LIST);
                 c.w.put(static_cast<u32_t>(handles.size()));
@@ -321,14 +321,14 @@ namespace tau::snapshot
                 return s.r.ok ? reflection::any_t{s.ctx, value} : reflection::any_t{};
             }
 
-            bool asset(const reflection::editor_prop_t&, asset_handle_t& out)
+            bool asset(const reflection::field_meta_t&, asset_handle_t& out)
             {
                 if (!take(scene_value_type_e::ASSET_REF)) { return false; }
                 out = asset_at(s, s.r.get<u32_t>());
                 return s.r.ok;
             }
 
-            bool asset_list(const reflection::editor_prop_t&, std::vector<asset_handle_t>& out)
+            bool asset_list(const reflection::field_meta_t&, std::vector<asset_handle_t>& out)
             {
                 if (!take(scene_value_type_e::ASSET_REF_LIST)) { return false; }
                 out.resize(s.r.get<u32_t>());

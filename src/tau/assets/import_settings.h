@@ -16,7 +16,6 @@ namespace tau
         COLOR,
         NORMAL,
         DATA,
-        // an equirect HDR image cooked into an RGBA16F cube, a sky
         HDRI,
     };
 
@@ -24,7 +23,6 @@ namespace tau
     {
         UASTC,
         ETC1S,
-        // uncompressed RGBA8
         NONE,
     };
 
@@ -35,8 +33,7 @@ namespace tau
         u32_t max_size = 0;
         bool mips = true;
         texture_compression_e compression = texture_compression_e::UASTC;
-        // hdri: the brightest luminance as a multiple of the cooked mean (a sun cut out for a directional light),
-        // 0: off
+        // hdri: x the cooked mean, 0: off
         f32 clip = 0.0f;
     };
 
@@ -51,13 +48,11 @@ namespace tau
     struct model_import_t
     {
         f32 scale = 1.0f;
-        // half a turn about Y on the root: glTF characters face +Z, the engine's forward is -Z
         bool face_forward = false;
         bool submeshes_as_entities = false;
-        // where the source has none (meshoptimizer); off: zero, shaders derive a frame from the uv gradient
         bool generate_tangents = true;
         bool import_animations = true;
-        // nits of emissive 1 x emission strength (glTF emission has no unit)
+        // nits of emissive 1
         f32 emission_scale = 1.0f;
         std::vector<std::string> skipped_clips;
         std::vector<material_remap_t> material_remaps;

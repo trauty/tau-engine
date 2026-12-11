@@ -12,7 +12,6 @@
 
 using namespace tau;
 
-// moves an entity up and down around the height it was placed at
 struct bob_t
 {
     f32 height = 0.5f;
@@ -20,12 +19,21 @@ struct bob_t
     f32 base_y = 1.0f;
 };
 
+// labels from the member names; metadata calls apply to the field before them
 TAU_REFLECT()
 {
-    reflection::component<bob_t>(ctx, "Bob")
-        .field<&bob_t::height>("Height")
-        .field<&bob_t::speed>("Speed")
-        .field<&bob_t::base_y>("Base Y");
+    reflection::component<bob_t>(ctx)
+        .tooltip("Moves an entity up and down around a height")
+        .field<&bob_t::height>()
+        .min(0.0)
+        .unit(units::METRES)
+        .tooltip("How far above and below the base it goes")
+        .field<&bob_t::speed>()
+        .unit(units::PER_SECOND)
+        .tooltip("Radians of the bob's sine per second")
+        .field<&bob_t::base_y>()
+        .step(0.1)
+        .unit(units::METRES);
 }
 
 // Space pauses the game clock: systems keep running with dt 0, so this one still sees the next press

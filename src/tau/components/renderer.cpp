@@ -23,11 +23,14 @@ namespace tau::reflection
 {
     void reflect_mesh_renderer(ctx_t& ctx)
     {
-        component<mesh_renderer_t>(ctx, "Mesh Renderer")
-            .field<&mesh_renderer_t::mesh>("Mesh")
-            .field<&mesh_renderer_t::materials>("Materials")
-            .field<&mesh_renderer_t::casts_shadow>("Casts Shadow")
-            .field<&mesh_renderer_t::contributes_gi>("Contributes GI");
+        component<mesh_renderer_t>(ctx)
+            .field<&mesh_renderer_t::mesh>()
+            .field<&mesh_renderer_t::materials>()
+            .tooltip("One per submesh, an empty slot draws the material the mesh brought")
+            .field<&mesh_renderer_t::casts_shadow>()
+            .field<&mesh_renderer_t::contributes_gi>("Contributes GI")
+            .tooltip("Off: the GI's probe rays pass through it (it neither bounces light nor blocks it there), it "
+                     "still receives the GI; for small or fast movers");
 
         // set_enabled<mesh_renderer_t> turns one off now: dropped from old scenes
         static constexpr serialization::field_move_t GONE[] = {{"active"}};

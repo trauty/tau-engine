@@ -74,7 +74,7 @@ on_load(function(target)
     end
     target:add("defines", "VK_NO_PROTOTYPES")
     if target:is_plat("windows") then
-        target:add("defines", "KHRONOS_STATIC")
+        target:add("defines", "KHRONOS_STATIC", "NOMINMAX")
     end
 
     tau_engine.apply_links(target, info, standalone)

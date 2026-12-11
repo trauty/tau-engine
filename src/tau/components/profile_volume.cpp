@@ -13,15 +13,22 @@ namespace tau::reflection
 
     void reflect_profile_volume(ctx_t& ctx)
     {
-        component<profile_volume_t>(ctx, "Profile Volume")
-            .field<&profile_volume_t::profile>("Profile")
-            .field<&profile_volume_t::effect_overrides>("Effect Overrides")
+        component<profile_volume_t>(ctx)
+            .tooltip("Blends a profile asset (only the fields it sets) and effect overrides into the views inside it")
+            .field<&profile_volume_t::profile>()
+            .field<&profile_volume_t::effect_overrides>()
+            .tooltip("Matched to the camera's effects by shader")
             .field<&profile_volume_t::is_global>("Global")
-            .field<&profile_volume_t::extents>("Extents")
+            .field<&profile_volume_t::extents>()
+            .min(0.0)
+            .unit(units::METRES)
             .visible_if<&is_local>()
-            .field<&profile_volume_t::blend_distance>("Blend Distance")
+            .field<&profile_volume_t::blend_distance>()
+            .min(0.0)
+            .unit(units::METRES)
             .visible_if<&is_local>()
-            .field<&profile_volume_t::weight>("Weight")
-            .field<&profile_volume_t::priority>("Priority");
+            .field<&profile_volume_t::weight>()
+            .range(0.0, 1.0)
+            .field<&profile_volume_t::priority>();
     }
 } // namespace tau::reflection

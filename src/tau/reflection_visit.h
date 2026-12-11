@@ -19,17 +19,16 @@ namespace tau::reflection
         STRING,
         ENTITY,
         ENUM,
-        // fields only, by their prop: a list element has none
+        // fields only, by their meta: a list element has none
         ASSET,
         ASSET_LIST,
         LIST,
         STRUCT,
     };
 
-    inline const editor_prop_t* prop_of(const data_t& data) { return static_cast<const editor_prop_t*>(data.custom()); }
+    inline const field_meta_t* meta_of(const data_t& data) { return static_cast<const field_meta_t*>(data.custom()); }
 
-    inline bool is_saved(const editor_prop_t* prop)
-    { return prop == nullptr || !has_flag(prop->flags, prop_flags_e::NOT_SAVED); }
+    inline bool is_saved(const field_meta_t* meta) { return meta == nullptr || !meta->not_saved; }
 
     struct value_class_t
     {
@@ -38,11 +37,11 @@ namespace tau::reflection
         scene_value_type_e pod = scene_value_type_e::I32;
     };
 
-    // asset fields by their prop, then by type; an entity before enums (entt's entity is one)
-    inline value_class_t classify(const type_t& type, const editor_prop_t* prop)
+    // asset fields by their meta, then by type; an entity before enums (entt's entity is one)
+    inline value_class_t classify(const type_t& type, const field_meta_t* meta)
     {
         using enum value_kind_e;
-        if (prop != nullptr && prop->asset_type_hash != 0) { return {prop->is_list ? ASSET_LIST : ASSET}; }
+        if (meta != nullptr && meta->asset_type_hash != 0) { return {meta->is_list ? ASSET_LIST : ASSET}; }
         if (!type) { return {}; }
         if (const std::optional<scene_value_type_e> tag = pod_tag(type)) { return {POD, *tag}; }
 
@@ -55,14 +54,14 @@ namespace tau::reflection
         return {};
     }
 
-    inline value_kind_e kind_of(const type_t& type, const editor_prop_t* prop) { return classify(type, prop).kind; }
+    inline value_kind_e kind_of(const type_t& type, const field_meta_t* meta) { return classify(type, meta).kind; }
 
     struct field_t
     {
         u32_t id = 0;
         data_t data;
         type_t type;
-        const editor_prop_t* prop = nullptr;
+        const field_meta_t* meta = nullptr;
         value_class_t value;
 
         // its name, else its id as text
@@ -71,16 +70,16 @@ namespace tau::reflection
 
     inline field_t field_of(u32_t id, const data_t& data)
     {
-        const editor_prop_t* prop = prop_of(data);
+        const field_meta_t* meta = meta_of(data);
         const type_t type = data.type();
-        return {id, data, type, prop, classify(type, prop)};
+        return {id, data, type, meta, classify(type, meta)};
     }
 
     // visit: a value out to a visitor V. Every call is optional:
     //   static constexpr bool ALL_FIELDS     NOT_SAVED fields too (asset roots, entity refs); else saved ones only
     //   bool pod(scene_value_type_e, const void* bytes)   bool string(const std::string&)   bool entity(ecs::entity_t)
-    //   bool enumeration(const type_t&, i32)   bool asset(const editor_prop_t&, asset_handle_t)
-    //   bool asset_list(const editor_prop_t&, std::span<const asset_handle_t>)   bool unsupported(const type_t&)
+    //   bool enumeration(const type_t&, i32)   bool asset(const field_meta_t&, asset_handle_t)
+    //   bool asset_list(const field_meta_t&, std::span<const asset_handle_t>)   bool unsupported(const type_t&)
     //   bool begin_list(const type_t& element, size_t count)   void end_element()   void end_list(bool ok)
     //   void begin_struct(const type_t&)   void end_struct()   void begin_fields(const type_t&)   void end_fields()
     //   bool begin_field(const field_t&) (false: skipped)   void end_field(const field_t&, bool ok)
@@ -123,7 +122,7 @@ namespace tau::reflection
     void visit_fields(const type_t& type, any_t& instance, V& v);
 
     template <typename V>
-    bool visit_value(const type_t& type, const editor_prop_t* prop, value_class_t c, any_t& value, V& v)
+    bool visit_value(const type_t& type, const field_meta_t* meta, value_class_t c, any_t& value, V& v)
     {
         switch (c.kind)
         {
@@ -149,13 +148,13 @@ namespace tau::reflection
             }
             return true;
         case value_kind_e::ASSET:
-            if constexpr (requires { v.asset(*prop, asset_handle_t{}); }) { return v.asset(*prop, asset_of(value)); }
+            if constexpr (requires { v.asset(*meta, asset_handle_t{}); }) { return v.asset(*meta, asset_of(value)); }
             return true;
         case value_kind_e::ASSET_LIST:
-            if constexpr (requires { v.asset_list(*prop, std::span<const asset_handle_t>{}); })
+            if constexpr (requires { v.asset_list(*meta, std::span<const asset_handle_t>{}); })
             {
                 const std::vector<asset_handle_t> handles = assets_of(value);
-                return v.asset_list(*prop, std::span<const asset_handle_t>{handles});
+                return v.asset_list(*meta, std::span<const asset_handle_t>{handles});
             }
             return true;
         case value_kind_e::LIST:
@@ -202,7 +201,7 @@ namespace tau::reflection
                 if (!v.begin_field(field)) { return !done(v); }
             }
             any_t value = field.data.get(instance);
-            const bool ok = visit_value(field.type, field.prop, field.value, value, v);
+            const bool ok = visit_value(field.type, field.meta, field.value, value, v);
             if constexpr (requires { v.end_field(field, ok); }) { v.end_field(field, ok); }
             return !done(v);
         }
@@ -214,7 +213,7 @@ namespace tau::reflection
         std::vector<field_t> fields;
         for (auto [id, data] : type.data())
         {
-            if (all || is_saved(prop_of(data))) { fields.push_back(field_of(static_cast<u32_t>(id), data)); }
+            if (all || is_saved(meta_of(data))) { fields.push_back(field_of(static_cast<u32_t>(id), data)); }
         }
         return fields;
     }
@@ -231,7 +230,7 @@ namespace tau::reflection
         if constexpr (requires { v.begin_fields(type); }) { v.begin_fields(type); }
         for (auto [id, data] : type.data())
         {
-            if (!visit_detail::all_fields<V>() && !is_saved(prop_of(data))) { continue; }
+            if (!visit_detail::all_fields<V>() && !is_saved(meta_of(data))) { continue; }
             if (!visit_detail::visit_field(field_of(static_cast<u32_t>(id), data), instance, v)) { break; }
         }
         if constexpr (requires { v.end_fields(); }) { v.end_fields(); }
@@ -252,8 +251,8 @@ namespace tau::reflection
     // read: a value in from a source S, built on `current` (a struct's fields the source does not name keep their
     // value). The source is asked for the target's kind and converts what it holds, or says no. A source is a cursor:
     //   bool pod(scene_value_type_e, void* out)   bool string(std::string&)   bool entity(ecs::entity_t&)
-    //   any_t enumeration(const type_t&) (empty: no)   bool asset(const editor_prop_t&, asset_handle_t&)
-    //   bool asset_list(const editor_prop_t&, std::vector<asset_handle_t>&)
+    //   any_t enumeration(const type_t&) (empty: no)   bool asset(const field_meta_t&, asset_handle_t&)
+    //   bool asset_list(const field_meta_t&, std::vector<asset_handle_t>&)
     //   bool begin_list()   bool elements(F each): each(S& element) per element, false from each stops it (false)
     //   bool begin_struct()   bool fields(const type_t&, F each): each(u32_t hash, S& field) per field it holds
     //   bool missing_field(S& field)            a field the type lacks; false stops the struct (fails it)
@@ -263,7 +262,7 @@ namespace tau::reflection
     bool read_fields(const ctx_t& ctx, const type_t& type, any_t& object, S& s);
 
     template <typename S>
-    any_t read_value(const ctx_t& ctx, const type_t& type, const editor_prop_t* prop, value_class_t c, any_t current,
+    any_t read_value(const ctx_t& ctx, const type_t& type, const field_meta_t* meta, value_class_t c, any_t current,
                      S& s)
     {
         switch (c.kind)
@@ -291,13 +290,13 @@ namespace tau::reflection
         case value_kind_e::ASSET:
         {
             asset_handle_t handle;
-            if (!s.asset(*prop, handle)) { return {}; }
+            if (!s.asset(*meta, handle)) { return {}; }
             return any_t{ctx, handle};
         }
         case value_kind_e::ASSET_LIST:
         {
             std::vector<asset_handle_t> handles;
-            if (!s.asset_list(*prop, handles)) { return {}; }
+            if (!s.asset_list(*meta, handles)) { return {}; }
             return any_t{ctx, std::move(handles)};
         }
         case value_kind_e::LIST:
@@ -338,7 +337,7 @@ namespace tau::reflection
         bool read_field(const ctx_t& ctx, const field_t& field, any_t& object, S& s, S& field_source)
         {
             const any_t value =
-                read_value(ctx, field.type, field.prop, field.value, field.data.get(object), field_source);
+                read_value(ctx, field.type, field.meta, field.value, field.data.get(object), field_source);
             if (!value || !field.data.set(object, value)) { return s.not_taken(field, field_source); }
             return true;
         }

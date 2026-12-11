@@ -147,13 +147,13 @@ namespace tau::serialization
 
             std::vector<asset_handle_t>& out;
 
-            bool asset(const tau::reflection::editor_prop_t&, asset_handle_t handle)
+            bool asset(const tau::reflection::field_meta_t&, asset_handle_t handle)
             {
                 if (handle.is_valid()) { out.push_back(handle); }
                 return true;
             }
 
-            bool asset_list(const tau::reflection::editor_prop_t&, std::span<const asset_handle_t> handles)
+            bool asset_list(const tau::reflection::field_meta_t&, std::span<const asset_handle_t> handles)
             {
                 for (const asset_handle_t handle : handles)
                 {

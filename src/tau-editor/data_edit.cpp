@@ -185,21 +185,26 @@ namespace tau::editor::data_edit
             bool changed = false;
             for (auto [id, field] : type.data())
             {
-                const reflection::editor_prop_t* prop = field.custom();
-                if (prop && (has_flag(prop->flags, reflection::prop_flags_e::HIDDEN) ||
-                             has_flag(prop->flags, reflection::prop_flags_e::NOT_SAVED)))
-                {
-                    continue;
-                }
-                if (prop && prop->visible && !prop->visible(reflection::value_data(instance))) { continue; }
+                const reflection::field_meta_t* meta = field.custom();
+                if (meta && (meta->hidden || meta->not_saved)) { continue; }
+                if (meta && meta->visible && !meta->visible(reflection::value_data(instance))) { continue; }
 
                 const u32_t path = data::path_hash(parent, id);
-                const char* label = prop ? prop->name : "Unknown";
+                const char* label = meta ? meta->label : "Unknown";
                 ImGui::PushID(static_cast<i32>(id));
 
-                if (is_struct(field.type()) && !(prop && prop->asset_type_hash != 0))
+                if (is_struct(field.type()) && !(meta && meta->asset_type_hash != 0))
                 {
-                    if (ImGui::TreeNodeEx(label, ImGuiTreeNodeFlags_DefaultOpen))
+                    const bool open = ImGui::TreeNodeEx(label, ImGuiTreeNodeFlags_DefaultOpen);
+                    const reflection::type_meta_t* type_meta = field.type().custom();
+                    const char* tooltip = meta && meta->tooltip ? meta->tooltip
+                                          : type_meta           ? type_meta->tooltip
+                                                                : nullptr;
+                    if (tooltip && ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip))
+                    {
+                        ImGui::SetTooltip("%s", tooltip);
+                    }
+                    if (open)
                     {
                         reflection::any_t value = field.get(instance);
                         if (draw_partial(world, value, field.type(), path, set))

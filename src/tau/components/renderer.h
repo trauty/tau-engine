@@ -12,12 +12,10 @@ namespace tau
     struct TAU_ENGINE_API mesh_renderer_t
     {
         asset_t<mesh_t> mesh;
-        // one per submesh, an empty slot draws the material the mesh brought
+        // one per submesh, empty: the mesh's own
         std::vector<asset_t<material_t>> materials;
 
         bool casts_shadow = true;
-        // off: the GI's probe rays pass through it (it neither bounces light nor blocks it there), it still receives
-        // the GI; for small or fast movers
         bool contributes_gi = true;
     };
 

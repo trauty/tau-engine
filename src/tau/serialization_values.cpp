@@ -298,21 +298,21 @@ namespace tau::serialization
                 return true;
             }
 
-            bool asset(const tau::reflection::editor_prop_t& prop, asset_handle_t handle)
+            bool asset(const tau::reflection::field_meta_t& meta, asset_handle_t handle)
             {
                 nlohmann::json ref = asset_ref(handle);
-                ref["t"] = asset_type_key(prop.asset_type_hash);
+                ref["t"] = asset_type_key(meta.asset_type_hash);
                 stack.push_back(tagged(scene_value_type_e::ASSET_REF, std::move(ref)));
                 return true;
             }
 
-            bool asset_list(const tau::reflection::editor_prop_t& prop, std::span<const asset_handle_t> handles)
+            bool asset_list(const tau::reflection::field_meta_t& meta, std::span<const asset_handle_t> handles)
             {
                 nlohmann::json entries = nlohmann::json::array();
                 for (const asset_handle_t& handle : handles) { entries.push_back(asset_ref(handle)); }
                 stack.push_back(tagged(scene_value_type_e::ASSET_REF_LIST,
                                        {
-                                           {"t", asset_type_key(prop.asset_type_hash)},
+                                           {"t", asset_type_key(meta.asset_type_hash)},
                                            {"e", std::move(entries)                  }
                 }));
                 return true;
@@ -438,7 +438,7 @@ namespace tau::serialization
                                          : tau::reflection::any_t{};
             }
 
-            bool asset(const tau::reflection::editor_prop_t&, asset_handle_t& out) const
+            bool asset(const tau::reflection::field_meta_t&, asset_handle_t& out) const
             {
                 if (value->type != scene_value_type_e::ASSET_REF) { return false; }
                 const std::string ref = tau::assets::resolve(value->guid, value->str);
@@ -446,7 +446,7 @@ namespace tau::serialization
                 return true;
             }
 
-            bool asset_list(const tau::reflection::editor_prop_t&, std::vector<asset_handle_t>& out) const
+            bool asset_list(const tau::reflection::field_meta_t&, std::vector<asset_handle_t>& out) const
             {
                 if (value->type != scene_value_type_e::ASSET_REF_LIST) { return false; }
                 out.reserve(value->strs.size());
