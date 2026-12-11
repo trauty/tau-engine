@@ -45,17 +45,12 @@ namespace tau::editor::data_edit
         {
             asset_guid_t guid = 0;
             u32 version = 0;
-            void* value = nullptr;
-            void (*destroy)(void* value) = nullptr;
+            reflection::value_t value;
         };
 
         shown_t g_shown;
 
-        void drop_shown()
-        {
-            if (g_shown.value != nullptr && g_shown.destroy != nullptr) { g_shown.destroy(g_shown.value); }
-            g_shown = {};
-        }
+        void drop_shown() { g_shown = {}; }
 
         data_asset_t* asset_of(asset_handle_t handle) { return assets::get(asset_t<data_asset_t>{handle}); }
 
@@ -145,14 +140,14 @@ namespace tau::editor::data_edit
             {
                 const u32 hash = key_hash(key);
                 const u32 path = data::path_hash(parent, hash);
-                const reflection::data_t field = type.data(hash);
+                const reflection::field_t* field = type.field(hash);
 
-                if (field && is_struct_value(value) && reflection::is_struct(field))
+                if (field && is_struct_value(value) && field->type->kind == reflection::kind_e::STRUCT)
                 {
                     const auto it = old.find(key);
                     const nlohmann::json old_fields =
                         it != old.end() && is_struct_value(*it) ? (*it)["v"] : nlohmann::json::object();
-                    nlohmann::json sub = merge(value["v"], old_fields, field.type(), path, set);
+                    nlohmann::json sub = merge(value["v"], old_fields, *field->type, path, set);
                     if (set == nullptr || !sub.empty())
                     {
                         out[key] = {
@@ -166,7 +161,7 @@ namespace tau::editor::data_edit
 
             for (const auto& [key, value] : old.items())
             {
-                if (!type.data(key_hash(key)) && !out.contains(key)) { out[key] = value; }
+                if (!type.field(key_hash(key)) && !out.contains(key)) { out[key] = value; }
             }
             return out;
         }
@@ -174,39 +169,29 @@ namespace tau::editor::data_edit
         constexpr ImVec4 SET_COLOR = {0.45f, 0.72f, 1.0f, 1.0f};
 
         // partial types: every leaf editable, an edit sets it, a set leaf has a reset button
-        bool draw_partial(world_t& world, reflection::any_t& instance, const reflection::type_t& type, u32 parent,
-                          std::vector<u32>& set)
+        bool draw_partial(world_t& world, reflection::ref_t instance, u32 parent, std::vector<u32>& set)
         {
             bool changed = false;
-            for (auto [id, field] : type.data())
+            for (const reflection::field_t& field : instance.type->fields)
             {
-                const reflection::field_meta_t* meta = field.custom();
-                if (meta && (meta->hidden || meta->not_saved)) { continue; }
-                if (meta && meta->visible && !meta->visible(reflection::value_data(instance))) { continue; }
+                if (field.hidden || field.not_saved || field.accessor()) { continue; }
+                if (!reflection::visible(field, instance.data)) { continue; }
 
-                const u32 path = data::path_hash(parent, id);
-                const char* label = meta ? meta->label : "Unknown";
-                ImGui::PushID(static_cast<i32>(id));
+                const u32 path = data::path_hash(parent, field.id);
+                ImGui::PushID(static_cast<i32>(field.id));
 
-                if (reflection::is_struct(field))
+                if (field.type->kind == reflection::kind_e::STRUCT)
                 {
-                    const bool open = ImGui::TreeNodeEx(label, ImGuiTreeNodeFlags_DefaultOpen);
-                    const reflection::type_meta_t* type_meta = field.type().custom();
-                    const char* tooltip = meta && meta->tooltip ? meta->tooltip
-                                          : type_meta           ? type_meta->tooltip
-                                                                : nullptr;
+                    const bool open = ImGui::TreeNodeEx(field.label, ImGuiTreeNodeFlags_DefaultOpen);
+                    const char* tooltip = reflection::tooltip_of(field);
+                    if (!tooltip) { tooltip = reflection::tooltip_of(*field.type); }
                     if (tooltip && ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip))
                     {
                         ImGui::SetTooltip("%s", tooltip);
                     }
                     if (open)
                     {
-                        reflection::any_t value = field.get(instance);
-                        if (draw_partial(world, value, field.type(), path, set))
-                        {
-                            field.set(instance, value);
-                            changed = true;
-                        }
+                        if (draw_partial(world, instance.field(field), path, set)) { changed = true; }
                         ImGui::TreePop();
                     }
                 }
@@ -229,7 +214,7 @@ namespace tau::editor::data_edit
                             ImGui::GetColorU32(SET_COLOR));
                     }
 
-                    if (panels::draw_field(world, instance, id, field))
+                    if (panels::draw_field(world, instance, field))
                     {
                         if (!is_set) { set.insert(at, path); }
                         changed = true;
@@ -262,41 +247,39 @@ namespace tau::editor::data_edit
                 return;
             }
 
-            const std::optional<data::data_type_t> type = data::type_by_hash(asset->type_hash);
-            const reflection::type_t meta = reflection::resolve(*world.reflection_ctx, asset->type_hash);
-            if (!type || !meta)
+            const reflection::type_t* type = data::type_by_hash(asset->type_hash);
+            if (!type)
             {
                 ImGui::TextDisabled("'%s' is no registered data type", asset->type_name.c_str());
                 return;
             }
+            const bool partial = reflection::attr<reflection::partial_t>(*type) != nullptr;
 
-            ImGui::TextDisabled("%s%s", type->label, type->partial ? ", partial: edited fields are set" : "");
+            ImGui::TextDisabled("%s%s", type->label, partial ? ", partial: edited fields are set" : "");
             ImGui::Separator();
 
             held_t* held = held_of(handle);
             if (held == nullptr) { return; }
 
-            if (g_shown.guid != handle.guid || g_shown.version != asset->version || g_shown.value == nullptr)
+            if (g_shown.guid != handle.guid || g_shown.version != asset->version || !g_shown.value)
             {
                 drop_shown();
-                void* value = type->construct();
-                data::decode(asset->type_hash, value, asset->fields, vfs);
-                g_shown = {handle.guid, asset->version, value, type->destroy};
+                reflection::value_t value(type);
+                data::decode(asset->type_hash, value.data(), asset->fields, vfs);
+                g_shown = {handle.guid, asset->version, std::move(value)};
             }
-            void* value = g_shown.value;
-            reflection::any_t object = meta.from_void(value);
+            const reflection::ref_t object = g_shown.value.ref();
 
             const history::target_t target = history::asset_target(get_type_id<data_asset_t>(), handle);
             history::watch(world, target);
 
             std::vector<u32> set = asset->field_set;
-            const bool changed =
-                type->partial ? draw_partial(world, object, meta, 0, set) : panels::draw_fields(world, object);
+            const bool changed = partial ? draw_partial(world, object, 0, set) : panels::draw_fields(world, object);
             if (changed)
             {
                 set_held(handle, *held,
-                         merge(data::encode(asset->type_hash, value), held->fields, meta, 0,
-                               type->partial ? &set : nullptr));
+                         merge(data::encode(asset->type_hash, object.data), held->fields, *type, 0,
+                               partial ? &set : nullptr));
                 // the panel's own edit: its object is what the new fields decode to
                 g_shown.version = asset->version;
                 history::edited(world, target, "Edit Data");
@@ -325,14 +308,14 @@ namespace tau::editor::data_edit
     u32 new_menu(bool enabled)
     {
         u32 picked = 0;
-        std::vector<data::data_type_t> types = data::types();
+        std::vector<const reflection::type_t*> types = data::types();
         if (!ImGui::BeginMenu("Data", enabled && !types.empty())) { return 0; }
 
-        std::ranges::sort(types, [](const data::data_type_t& a, const data::data_type_t& b)
-                          { return std::string_view(a.label) < std::string_view(b.label); });
-        for (const data::data_type_t& type : types)
+        std::ranges::sort(types, [](const reflection::type_t* a, const reflection::type_t* b)
+                          { return std::string_view(a->label) < std::string_view(b->label); });
+        for (const reflection::type_t* type : types)
         {
-            if (ImGui::MenuItem(type.label)) { picked = type.hash; }
+            if (ImGui::MenuItem(type->label)) { picked = type->hash; }
         }
         ImGui::EndMenu();
         return picked;
@@ -340,20 +323,19 @@ namespace tau::editor::data_edit
 
     std::string create(world_t& world, const std::string& dir, u32 type_hash)
     {
-        const std::optional<data::data_type_t> type = data::type_by_hash(type_hash);
+        const reflection::type_t* type = data::type_by_hash(type_hash);
         if (!type) { return {}; }
 
         nlohmann::json fields = nlohmann::json::object();
-        if (!type->partial)
+        if (!reflection::attr<reflection::partial_t>(*type))
         {
-            void* value = type->construct();
-            fields = data::encode(type_hash, value);
-            type->destroy(value);
+            const reflection::value_t value(type);
+            fields = data::encode(type_hash, value.data());
         }
 
         const nlohmann::json file = {
             {"guid",   guid::to_string(guid::generate())},
-            {"type",   std::string(type->name)          },
+            {"type",   std::string(type->key)           },
             {"fields", std::move(fields)                },
         };
         const std::string label = std::string("Create ") + type->label;
@@ -390,7 +372,7 @@ namespace tau::editor::data_edit
             for (const std::string& field : data::unknown_fields(hash, fields))
             {
                 files_of[std::format("Saved field '{}' of data type '{}' matches no field, kept as saved. Renamed? "
-                                     "stable_id{{\"{}\"}} loads it",
+                                     "id(\"{}\") loads it",
                                      field, type_name, field.substr(field.find_last_of('.') + 1))]
                     .push_back(rel);
             }

@@ -3,7 +3,9 @@
 #include "tau/defines.h"
 #include "tau/ecs_fwd.h"
 
-#include <entt/entt.hpp>
+#include <entt/core/type_info.hpp>
+#include <entt/entity/registry.hpp>
+#include <entt/entity/view.hpp>
 
 namespace tau::ecs
 {

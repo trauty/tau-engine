@@ -28,5 +28,5 @@ namespace tau::editor::scene_io
     // set_path calls so far: an untitled scene is still the same one while this holds
     u64 path_changes();
 
-    void report_unknown_keys(const world_t& world, const editor_context_t& ctx);
+    void report_unknown_keys(const editor_context_t& ctx);
 } // namespace tau::editor::scene_io

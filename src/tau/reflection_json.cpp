@@ -16,9 +16,8 @@ namespace tau::reflection_json
 {
     namespace
     {
-        using reflection::any_t;
+        using reflection::kind_e;
         using reflection::type_t;
-        using reflection::value_kind_e;
 
         bool same_name(std::string_view a, std::string_view b)
         {
@@ -83,9 +82,9 @@ namespace tau::reflection_json
                 return true;
             }
 
-            bool pod(scene_value_type_e tag, const void* bytes)
+            bool pod(kind_e kind, const void* bytes)
             {
-                const pod_layout_t layout = pod_layout(tag);
+                const pod_layout_t layout = reflection::layout_of(kind);
                 nlohmann::json out = serialization::detail::pod_to_json(layout, static_cast<const u8*>(bytes));
                 if (layout.scalar == scalar_e::F32) { tidy_floats(out); }
                 return push(std::move(out));
@@ -94,20 +93,18 @@ namespace tau::reflection_json
             bool string(const std::string& value) { return push(value); }
             bool entity(ecs::entity_t) { return push(nullptr); }
 
-            bool enumeration(const type_t& type, i32 number)
+            bool enumeration(const type_t& type, i64 number)
             {
-                for (auto [id, data] : type.data())
+                if (const reflection::enumerator_t* e = type.enumerator_by_value(number))
                 {
-                    const any_t constant = data.get({});
-                    const any_t constant_int = constant.allow_cast<i32>();
-                    if (constant_int && constant_int.cast<i32>() == number) { return push(std::string(data.name())); }
+                    return push(std::string(e->name));
                 }
-                return push(number);
+                return push(static_cast<i32>(number));
             }
 
-            bool asset(const reflection::field_meta_t&, asset_handle_t handle) { return push(asset_json(handle)); }
+            bool asset(const type_t&, asset_handle_t handle) { return push(asset_json(handle)); }
 
-            bool asset_list(const reflection::field_meta_t&, std::span<const asset_handle_t> handles)
+            bool asset_list(const type_t&, std::span<const asset_handle_t> handles)
             {
                 nlohmann::json refs = nlohmann::json::array();
                 for (const asset_handle_t handle : handles) { refs.push_back(asset_json(handle)); }
@@ -116,7 +113,7 @@ namespace tau::reflection_json
 
             bool unsupported(const type_t&) { return push(nullptr); }
 
-            bool begin_list(const type_t&, size_t) { return push(nlohmann::json::array()); }
+            bool begin_list(const type_t&, u32) { return push(nlohmann::json::array()); }
 
             void end_element()
             {
@@ -134,7 +131,7 @@ namespace tau::reflection_json
 
             bool begin_field(const reflection::field_t& field)
             {
-                keys.emplace_back(field.data.name());
+                keys.emplace_back(field.name);
                 return true;
             }
 
@@ -151,15 +148,10 @@ namespace tau::reflection_json
             }
         };
 
-        nlohmann::json encode(const any_t& value, const reflection::field_meta_t* meta)
+        nlohmann::json encode(const type_t& type, const void* data)
         {
-            any_t view = value.as_ref();
             plain_writer_t writer;
-            const type_t type = view.type();
-            if (!reflection::visit_value(type, meta, reflection::classify(type, meta), view, writer))
-            {
-                return nullptr;
-            }
+            if (!reflection::visit_value(type, data, writer)) { return nullptr; }
             return std::move(writer.stack.back());
         }
 
@@ -173,8 +165,8 @@ namespace tau::reflection_json
             json_source_t at(const nlohmann::json& child, std::string child_path) const
             { return {&child, std::move(child_path), rejected}; }
 
-            bool pod(scene_value_type_e tag, void* out) const
-            { return serialization::detail::pod_from_json(pod_layout(tag), *json, static_cast<u8*>(out)); }
+            bool pod(kind_e kind, void* out) const
+            { return serialization::detail::pod_from_json(reflection::layout_of(kind), *json, static_cast<u8*>(out)); }
 
             bool string(std::string& out) const
             {
@@ -192,23 +184,23 @@ namespace tau::reflection_json
             }
 
             // by name, any case
-            any_t enumeration(const type_t& type) const
+            bool enumeration(const type_t& type, i64& out) const
             {
-                if (!json->is_string()) { return {}; }
-                for (auto [id, enumerator] : type.data())
+                if (!json->is_string()) { return false; }
+                for (const reflection::enumerator_t& e : type.enumerators)
                 {
-                    if (same_name(enumerator.name(), json->get_ref<const std::string&>()))
+                    if (same_name(e.name, json->get_ref<const std::string&>()))
                     {
-                        return enumerator.get({});
+                        out = e.value;
+                        return true;
                     }
                 }
-                return {};
+                return false;
             }
 
-            bool asset(const reflection::field_meta_t&, asset_handle_t& out) const
-            { return asset_from_json(*json, out); }
+            bool asset(const type_t&, asset_handle_t& out) const { return asset_from_json(*json, out); }
 
-            bool asset_list(const reflection::field_meta_t&, std::vector<asset_handle_t>& out) const
+            bool asset_list(const type_t&, std::vector<asset_handle_t>& out) const
             {
                 if (!json->is_array()) { return false; }
                 for (const nlohmann::json& element : *json)
@@ -264,47 +256,56 @@ namespace tau::reflection_json
         };
     } // namespace
 
-    nlohmann::json to_json(const reflection::any_t& value) { return encode(value, nullptr); }
+    nlohmann::json to_json(reflection::cref_t value) { return value ? encode(*value.type, value.data) : nullptr; }
 
-    nlohmann::json diff(const reflection::any_t& value, const reflection::any_t& base)
+    nlohmann::json diff(reflection::cref_t value, reflection::cref_t base)
     {
         nlohmann::json out = nlohmann::json::object();
+        if (!value || !base || value.type->kind != kind_e::STRUCT || base.type != value.type) { return out; }
 
-        const reflection::type_t type = value.type();
-        if (reflection::kind_of(type, nullptr) != value_kind_e::STRUCT || base.type() != type) { return out; }
-
-        for (auto [id, data] : type.data())
+        for (const reflection::field_t& field : value.type->fields)
         {
-            const reflection::field_meta_t* meta = reflection::meta_of(data);
-            if (!reflection::is_saved(meta)) { continue; }
+            if (field.not_saved) { continue; }
 
-            const reflection::any_t mine = data.get(value);
-            const reflection::any_t theirs = data.get(base);
+            // an accessor's value goes through a copy
+            reflection::value_t mine_copy;
+            reflection::value_t theirs_copy;
+            const void* mine = static_cast<const u8*>(value.data) + field.offset;
+            const void* theirs = static_cast<const u8*>(base.data) + field.offset;
+            if (field.accessor())
+            {
+                mine_copy = reflection::value_t(field.type);
+                theirs_copy = reflection::value_t(field.type);
+                field.get(value.data, mine_copy.data());
+                field.get(base.data, theirs_copy.data());
+                mine = mine_copy.data();
+                theirs = theirs_copy.data();
+            }
 
             nlohmann::json changed;
-            if (reflection::kind_of(data.type(), meta) == value_kind_e::STRUCT)
+            if (field.type->kind == kind_e::STRUCT)
             {
-                changed = diff(mine, theirs);
+                changed = diff({field.type, mine}, {field.type, theirs});
                 if (changed.empty()) { continue; }
             }
             else
             {
-                changed = encode(mine, meta);
-                if (changed == encode(theirs, meta)) { continue; }
+                changed = encode(*field.type, mine);
+                if (changed == encode(*field.type, theirs)) { continue; }
             }
-            out[std::string(data.name())] = std::move(changed);
+            out[std::string(field.name)] = std::move(changed);
         }
         return out;
     }
 
-    void apply(reflection::any_t& value, const nlohmann::json& object, std::vector<std::string>* rejected)
+    void apply(reflection::ref_t value, const nlohmann::json& object, std::vector<std::string>* rejected)
     {
-        if (!object.is_object() || reflection::kind_of(value.type(), nullptr) != value_kind_e::STRUCT)
+        if (!object.is_object() || !value || value.type->kind != kind_e::STRUCT)
         {
             reject(rejected, "(root)", &object);
             return;
         }
         json_source_t source{&object, {}, rejected};
-        reflection::read_fields(value.context(), value.type(), value, source);
+        reflection::read_fields(*value.type, value.data, source);
     }
 } // namespace tau::reflection_json

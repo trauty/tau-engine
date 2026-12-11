@@ -156,12 +156,11 @@ namespace tau::editor::game_code
             g_lib = lib;
 
             world_t& world = engine::get_active_world();
-            reflection::register_types();
-            reflection::run_registrations(*world.reflection_ctx);
+            reflection::build();
 
             if (scene) { serialization::deserialize_scene(world, *scene); }
 
-            scene_io::report_unknown_keys(world, ctx);
+            scene_io::report_unknown_keys(ctx);
         }
 
         // in Edit only: a reload keeps what saving the scene keeps

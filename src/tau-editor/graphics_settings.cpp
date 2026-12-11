@@ -33,12 +33,8 @@ namespace tau::editor::graphics_settings
                 ImGui::TextDisabled("Field edits last until the preset changes.");
                 ImGui::Separator();
 
-                // the engine's context: types live there, not in the editor's own
-                reflection::any_t value{*world.reflection_ctx, renderer::settings::get()};
-                if (panels::draw_fields(world, value))
-                {
-                    renderer::settings::set(value.cast<renderer::graphics_settings_t>());
-                }
+                renderer::graphics_settings_t value = renderer::settings::get();
+                if (panels::draw_fields(world, reflection::ref_of(value))) { renderer::settings::set(value); }
             }
             ImGui::End();
         }
@@ -49,11 +45,8 @@ namespace tau::editor::graphics_settings
             ImGui::SetNextWindowSize(ImVec2(380.0f, 320.0f), ImGuiCond_FirstUseEver);
             if (ImGui::Begin("Render Debug", &ctx.show_render_debug))
             {
-                reflection::any_t value{*world.reflection_ctx, renderer::settings::debug()};
-                if (panels::draw_fields(world, value))
-                {
-                    renderer::settings::set(value.cast<renderer::render_debug_t>());
-                }
+                renderer::render_debug_t value = renderer::settings::debug();
+                if (panels::draw_fields(world, reflection::ref_of(value))) { renderer::settings::set(value); }
             }
             ImGui::End();
         }

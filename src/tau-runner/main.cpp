@@ -56,7 +56,7 @@ int main(int argc, char* argv[])
     }
 
     // game types first, else its components are dropped
-    tau::reflection::run_registrations(*world.reflection_ctx);
+    tau::reflection::build();
 
     const std::string scene_path =
         tau::project::scene_path(options.scene.empty() ? project.startup_scene : options.scene);

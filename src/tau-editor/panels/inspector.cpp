@@ -27,6 +27,7 @@
 #include "tau/hash.h"
 #include "tau/log.h"
 #include "tau/reflection.h"
+#include "tau/reflection_visit.h"
 #include "tau/systems/guid.h"
 #include "tau/systems/transform.h"
 #include "tau/vfs.h"
@@ -57,14 +58,7 @@ namespace tau::editor::panels
             return 0;
         }
 
-        bool enum_to_i32(const tau::reflection::any_t& value, i32& out)
-        {
-            const tau::reflection::any_t converted = value.allow_cast<i32>();
-            if (!converted) { return false; }
-
-            out = converted.cast<i32>();
-            return true;
-        }
+        using reflection::kind_e;
 
         struct slot_labels_t
         {
@@ -77,23 +71,37 @@ namespace tau::editor::panels
         // the material slot row under the cursor this frame, -1: none
         i32 g_hovered_slot = -1;
 
-        slot_labels_fn_t slot_labels_of(const tau::reflection::any_t& instance, u32 field_id)
+        slot_labels_fn_t slot_labels_of(const reflection::type_t& owner, u32 field_id)
         {
-            const u32 type_id = instance.type().alias();
             for (const slot_labels_t& entry : g_slot_labels)
             {
-                if (entry.type_id == type_id && entry.field_id == field_id) { return entry.labels; }
+                if (entry.type_id == owner.hash && entry.field_id == field_id) { return entry.labels; }
             }
             return nullptr;
         }
 
-        bool draw_asset_slots(tau::world_t& world, tau::reflection::data_t& data, tau::reflection::any_t& instance,
-                              tau::reflection::any_t& field_value, const tau::reflection::field_meta_t& prop, u32 id,
+        std::vector<asset_handle_t> handles_of(const reflection::type_t& type, const void* list)
+        {
+            const std::span<const asset_handle_t> handles = reflection::visit_detail::handles_of(type, list);
+            return {handles.begin(), handles.end()};
+        }
+
+        void set_handles(const reflection::type_t& type, void* list, const std::vector<asset_handle_t>& handles)
+        {
+            type.list.resize(list, static_cast<u32>(handles.size()));
+            if (!handles.empty())
+            {
+                std::memcpy(type.list.data(list), handles.data(), handles.size() * sizeof(asset_handle_t));
+            }
+        }
+
+        bool draw_asset_slots(tau::world_t& world, const reflection::field_t& field, void* list_data,
                               const std::vector<std::string>& labels)
         {
-            std::vector<asset_handle_t> list = tau::reflection::assets_of(field_value);
+            const reflection::type_t& type = *field.type;
+            std::vector<asset_handle_t> list = handles_of(type, list_data);
 
-            ImGui::Text("%s", prop.label);
+            ImGui::Text("%s", field.label);
             ImGui::Indent();
             bool modified = false;
             for (size_t i = 0; i < labels.size(); i++)
@@ -102,10 +110,9 @@ namespace tau::editor::panels
                 asset_handle_t new_handle = current;
                 bool clear = false;
                 ImGui::BeginGroup();
-                const bool picked =
-                    widgets::asset_slot(world, labels[i].c_str(), prop.asset_type_hash, current, new_handle,
-                                        "##slot_" + std::to_string(id) + "_" + std::to_string(i),
-                                        current.is_valid() ? &clear : nullptr, "(imported)");
+                const bool picked = widgets::asset_slot(world, labels[i].c_str(), type.asset_type, current, new_handle,
+                                                        "##slot_" + std::to_string(field.id) + "_" + std::to_string(i),
+                                                        current.is_valid() ? &clear : nullptr, "(imported)");
                 ImGui::EndGroup();
                 if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem))
                 {
@@ -123,24 +130,25 @@ namespace tau::editor::panels
 
             if (!modified) { return false; }
             while (!list.empty() && !list.back().is_valid()) { list.pop_back(); }
-            data.set(instance, list);
+            set_handles(type, list_data, list);
             return true;
         }
 
-        bool draw_asset_list(tau::world_t& world, tau::reflection::data_t& data, tau::reflection::any_t& instance,
-                             tau::reflection::any_t& field_value, const tau::reflection::field_meta_t& prop, u32 id)
+        bool draw_asset_list(tau::world_t& world, reflection::cref_t owner, const reflection::field_t& field,
+                             void* list_data)
         {
-            if (const slot_labels_fn_t labels = slot_labels_of(instance, id))
+            if (const slot_labels_fn_t labels = slot_labels_of(*owner.type, field.id))
             {
-                return draw_asset_slots(world, data, instance, field_value, prop, id, labels(instance));
+                return draw_asset_slots(world, field, list_data, labels(owner));
             }
 
-            std::vector<asset_handle_t> list = tau::reflection::assets_of(field_value);
+            const reflection::type_t& type = *field.type;
+            std::vector<asset_handle_t> list = handles_of(type, list_data);
 
             bool modified = false;
-            const std::string base_id = "##list_" + std::to_string(id);
+            const std::string base_id = "##list_" + std::to_string(field.id);
 
-            ImGui::Text("%s", prop.label);
+            ImGui::Text("%s", field.label);
             ImGui::SameLine();
             if (ImGui::SmallButton(("+" + base_id).c_str()))
             {
@@ -159,7 +167,7 @@ namespace tau::editor::panels
                 bool remove = false;
                 asset_handle_t new_handle = list[i];
 
-                if (widgets::asset_slot(world, row_label.c_str(), prop.asset_type_hash, list[i], new_handle, row_id,
+                if (widgets::asset_slot(world, row_label.c_str(), type.asset_type, list[i], new_handle, row_id,
                                         &remove))
                 {
                     list[i] = new_handle;
@@ -179,14 +187,14 @@ namespace tau::editor::panels
 
             ImGui::Unindent();
 
-            if (modified) { data.set(instance, list); }
+            if (modified) { set_handles(type, list_data, list); }
             return modified;
         }
 
         // overridden: field keys differing from the prefab
-        bool draw_meta_any(tau::world_t& world, tau::reflection::any_t& instance, tau::reflection::type_t type,
-                           const std::unordered_set<std::string>* overridden = nullptr,
-                           std::span<const std::string_view> skip = {});
+        bool draw_struct(tau::world_t& world, const reflection::type_t& type, void* object,
+                         const std::unordered_set<std::string>* overridden = nullptr,
+                         std::span<const std::string_view> skip = {});
 
         std::string entity_name(tau::world_t& world, tau::ecs::entity_t entity)
         {
@@ -232,13 +240,10 @@ namespace tau::editor::panels
         }
 
         // a field's tooltip, else its type's
-        const char* tooltip_of(const tau::reflection::field_meta_t* meta, const tau::reflection::type_t& type)
+        const char* tooltip_of(const reflection::field_t* field, const reflection::type_t& type)
         {
-            if (meta && meta->tooltip) { return meta->tooltip; }
-            if (!type) { return nullptr; }
-            // not through ?: with nullptr: that converts meta_custom to a nullptr_t reference (an entt assert)
-            const tau::reflection::type_meta_t* type_meta = type.custom();
-            return type_meta ? type_meta->tooltip : nullptr;
+            if (const char* text = field ? reflection::tooltip_of(*field) : nullptr) { return text; }
+            return reflection::tooltip_of(type);
         }
 
         ImGuiDataType imgui_type(scalar_e scalar)
@@ -330,24 +335,24 @@ namespace tau::editor::panels
 
         scaled_edit_t g_scaled_edit;
 
-        // edits data in place and clamps it to the field's range; owner: the struct holding it (per-instance units)
-        bool draw_pod(const char* label, void* data, scene_value_type_e tag, const tau::reflection::field_meta_t* meta,
-                      const void* owner)
+        // edits data in place and clamps it to the field's bounds; owner: the struct holding it (per-instance units)
+        bool draw_pod(const char* label, void* data, kind_e kind, const reflection::field_t* field, const void* owner)
         {
-            using tau::reflection::widget_e;
-            const pod_layout_t layout = pod_layout(tag);
-            const tau::reflection::field_meta_t none{};
-            const tau::reflection::field_meta_t& m = meta ? *meta : none;
+            using reflection::widget_e;
+            const pod_layout_t layout = reflection::layout_of(kind);
+            const reflection::bounds_t bounds = field ? reflection::bounds_of(*field) : reflection::bounds_t{};
+            const bool logarithmic = field && field->logarithmic;
+            const reflection::step_t* step = field ? reflection::attr<reflection::step_t>(*field) : nullptr;
 
             bool changed = false;
-            switch (tau::reflection::widget_of(meta, tag))
+            switch (reflection::widget_of(field, kind))
             {
             case widget_e::NONE: return false;
             case widget_e::CHECKBOX: return ImGui::Checkbox(label, static_cast<bool*>(data));
             case widget_e::COLOR:
             {
                 ImGuiColorEditFlags flags = ImGuiColorEditFlags_Float;
-                if (!(m.has_max && m.max <= 1.0)) { flags |= ImGuiColorEditFlags_HDR; }
+                if (!(bounds.has_max && bounds.max <= 1.0)) { flags |= ImGuiColorEditFlags_HDR; }
                 changed = layout.count == 3 ? ImGui::ColorEdit3(label, static_cast<f32*>(data), flags)
                                             : ImGui::ColorEdit4(label, static_cast<f32*>(data), flags);
                 break;
@@ -355,11 +360,11 @@ namespace tau::editor::panels
             case widget_e::DRAG:
             case widget_e::SLIDER:
             {
-                const unit_t unit = m.unit_of && owner ? m.unit_of(owner) : m.unit;
+                const unit_t unit = field ? reflection::unit_of_field(*field, owner) : unit_t{};
                 const bool floating = layout.scalar == scalar_e::F32 || layout.scalar == scalar_e::F64;
                 const f64 scale = floating ? unit.display_scale : 1.0;
                 const ImGuiDataType type = floating ? ImGuiDataType_Double : imgui_type(layout.scalar);
-                const std::string format = value_format(layout.scalar, m.logarithmic, unit);
+                const std::string format = value_format(layout.scalar, logarithmic, unit);
                 const ImGuiID widget = ImGui::GetID(label);
 
                 // floats are edited as shown (f64, scaled), integers in place
@@ -381,25 +386,25 @@ namespace tau::editor::panels
                 }
 
                 const scalar_e shown_scalar = floating ? scalar_e::F64 : layout.scalar;
-                if (tau::reflection::widget_of(meta, tag) == widget_e::SLIDER)
+                if (reflection::widget_of(field, kind) == widget_e::SLIDER)
                 {
                     alignas(8) u8 lo[8];
                     alignas(8) u8 hi[8];
-                    write_bound(shown_scalar, m.min * scale, lo);
-                    write_bound(shown_scalar, m.max * scale, hi);
+                    write_bound(shown_scalar, bounds.min * scale, lo);
+                    write_bound(shown_scalar, bounds.max * scale, hi);
                     ImGuiSliderFlags flags = ImGuiSliderFlags_AlwaysClamp;
-                    if (m.logarithmic) { flags |= ImGuiSliderFlags_Logarithmic; }
+                    if (logarithmic) { flags |= ImGuiSliderFlags_Logarithmic; }
                     changed = ImGui::SliderScalarN(label, type, edited, layout.count, lo, hi, format.c_str(), flags);
                 }
                 else
                 {
-                    f64 speed = m.step > 0.0 ? m.step : floating ? 0.01 : 1.0;
+                    f64 speed = step && step->value > 0.0 ? step->value : floating ? 0.01 : 1.0;
                     // a share of the value per pixel
-                    if (m.logarithmic && floating)
+                    if (logarithmic && floating)
                     {
                         speed = std::max(speed, largest_lane(shown_scalar, shown, layout.count) * 0.01);
                     }
-                    const ImGuiSliderFlags flags = m.logarithmic ? ImGuiSliderFlags_NoRoundToFormat : 0;
+                    const ImGuiSliderFlags flags = logarithmic ? ImGuiSliderFlags_NoRoundToFormat : 0;
                     changed = ImGui::DragScalarN(label, type, edited, layout.count, static_cast<f32>(speed), nullptr,
                                                  nullptr, format.c_str(), flags);
                 }
@@ -431,46 +436,27 @@ namespace tau::editor::panels
             }
             }
 
-            if (changed && meta) { tau::reflection::clamp_value(*meta, tag, data); }
+            if (changed && field) { reflection::clamp_value(*field, kind, data); }
             return changed;
         }
 
-        bool draw_enum(tau::world_t& world, const char* label, tau::reflection::any_t& value,
-                       tau::reflection::type_t type)
+        bool draw_enum(const char* label, void* data, const reflection::type_t& type)
         {
-            i32 cur_val = 0;
-            if (!enum_to_i32(value, cur_val)) { return false; }
-
-            const char* preview_name = "Unknown";
-            for (auto [enum_data_id, enum_data] : type.data())
-            {
-                i32 candidate = 0;
-                if (!enum_to_i32(enum_data.get({}), candidate)) { continue; }
-
-                if (candidate == cur_val)
-                {
-                    const tau::reflection::field_meta_t* enum_meta = enum_data.custom();
-                    preview_name = enum_meta ? enum_meta->label : "Selected";
-                }
-            }
+            const i64 current = reflection::enum_value(type, data);
+            const reflection::enumerator_t* selected = type.enumerator_by_value(current);
 
             bool changed = false;
-            if (ImGui::BeginCombo(label, preview_name))
+            if (ImGui::BeginCombo(label, selected ? selected->label : "Unknown"))
             {
-                for (auto [enum_data_id, enum_data] : type.data())
+                for (const reflection::enumerator_t& e : type.enumerators)
                 {
-                    i32 enum_val = 0;
-                    if (!enum_to_i32(enum_data.get({}), enum_val)) { continue; }
-
-                    const tau::reflection::field_meta_t* enum_meta = enum_data.custom();
-                    const char* enum_name = enum_meta ? enum_meta->label : "Option";
-
-                    bool is_selected = (cur_val == enum_val);
-                    if (ImGui::Selectable(enum_name, is_selected))
+                    const bool is_selected = e.value == current;
+                    if (ImGui::Selectable(e.label, is_selected))
                     {
-                        changed = value.assign(tau::reflection::any_t{*world.reflection_ctx, enum_val});
+                        reflection::set_enum_value(type, data, e.value);
+                        changed = true;
                     }
-                    show_tooltip(enum_meta ? enum_meta->tooltip : nullptr);
+                    show_tooltip(e.tooltip);
                     if (is_selected) { ImGui::SetItemDefaultFocus(); }
                 }
 
@@ -480,27 +466,18 @@ namespace tau::editor::panels
             return changed;
         }
 
-        // removes and moves rebuild the list, its iterators only step one at a time
-        void rebuild_list(tau::reflection::any_t& value, const std::vector<size_t>& order)
+        bool draw_value(tau::world_t& world, const char* label, const reflection::type_t& type, void* data,
+                        const reflection::field_t* field, const void* owner);
+
+        bool draw_list(tau::world_t& world, const char* label, const reflection::type_t& type, void* list,
+                       const char* tooltip)
         {
-            tau::reflection::any_t original = value;
-            auto source = original.as_sequence_container();
-            auto target = value.as_sequence_container();
-
-            target.clear();
-            for (const size_t index : order) { target.insert(target.end(), source[index]); }
-        }
-
-        bool draw_value(tau::world_t& world, const char* label, tau::reflection::any_t& value,
-                        tau::reflection::type_t type, const tau::reflection::field_meta_t* meta, const void* owner);
-
-        bool draw_list(tau::world_t& world, const char* label, tau::reflection::any_t& value, const char* tooltip)
-        {
-            auto list = value.as_sequence_container();
-            const tau::reflection::type_t element_type = list.value_type();
+            const reflection::type_t& element = *type.element;
+            const auto element_at = [&](u32 i)
+            { return static_cast<u8*>(type.list.data(list)) + static_cast<size_t>(i) * element.size; };
 
             const bool open = ImGui::TreeNodeEx(label, ImGuiTreeNodeFlags_AllowOverlap | ImGuiTreeNodeFlags_DefaultOpen,
-                                                "%s (%zu)", label, list.size());
+                                                "%s (%u)", label, type.list.size(list));
             show_tooltip(tooltip);
 
             bool changed = false;
@@ -508,14 +485,8 @@ namespace tau::editor::panels
             if (ImGui::SmallButton("+"))
             {
                 // a value initialised entity_t is entity 0, not null
-                if (element_type == tau::reflection::resolve<tau::ecs::entity_t>(*world.reflection_ctx))
-                {
-                    list.insert(list.end(), tau::reflection::any_t{*world.reflection_ctx, tau::ecs::NULL_ENTITY});
-                }
-                else
-                {
-                    list.insert(list.end(), element_type.construct());
-                }
+                const ecs::entity_t none = ecs::NULL_ENTITY;
+                type.list.insert(list, type.list.size(list), element.kind == kind_e::ENTITY ? &none : nullptr);
                 changed = true;
             }
 
@@ -524,8 +495,8 @@ namespace tau::editor::panels
             i64 remove_at = -1;
             i64 move_up = -1;
 
-            i64 index = 0;
-            for (tau::reflection::any_t element : list)
+            const u32 count = type.list.size(list);
+            for (u32 index = 0; index < count; index++)
             {
                 ImGui::PushID(static_cast<i32>(index));
 
@@ -537,27 +508,25 @@ namespace tau::editor::panels
                 ImGui::SameLine();
 
                 const std::string element_label = "[" + std::to_string(index) + "]";
-                if (draw_value(world, element_label.c_str(), element, element_type, nullptr, nullptr))
+                if (draw_value(world, element_label.c_str(), element, element_at(index), nullptr, nullptr))
                 {
                     changed = true;
                 }
 
                 ImGui::PopID();
-                index++;
             }
 
-            if (remove_at >= 0 || move_up > 0)
+            if (remove_at >= 0)
             {
-                std::vector<size_t> order(list.size());
-                std::iota(order.begin(), order.end(), size_t{0});
-
-                if (remove_at >= 0) { order.erase(order.begin() + remove_at); }
-                else
-                {
-                    std::swap(order[static_cast<size_t>(move_up) - 1], order[static_cast<size_t>(move_up)]);
-                }
-
-                rebuild_list(value, order);
+                type.list.erase(list, static_cast<u32>(remove_at));
+                changed = true;
+            }
+            else if (move_up > 0)
+            {
+                // one element out and back in above its neighbour
+                const reflection::value_t moved(&element, element_at(static_cast<u32>(move_up)));
+                type.list.erase(list, static_cast<u32>(move_up));
+                type.list.insert(list, static_cast<u32>(move_up) - 1, moved.data());
                 changed = true;
             }
 
@@ -565,36 +534,30 @@ namespace tau::editor::panels
             return changed;
         }
 
-        // edits value in place, it is a field copy or a reference into a list; owner: the struct holding it
-        bool draw_value(tau::world_t& world, const char* label, tau::reflection::any_t& value,
-                        tau::reflection::type_t type, const tau::reflection::field_meta_t* meta, const void* owner)
+        // edits data in place: a field's value or a list's element; owner: the struct holding it
+        bool draw_value(tau::world_t& world, const char* label, const reflection::type_t& type, void* data,
+                        const reflection::field_t* field, const void* owner)
         {
-            tau::reflection::ctx_t& ctx = *world.reflection_ctx;
-            const char* tooltip = tooltip_of(meta, type);
+            const char* tooltip = tooltip_of(field, type);
 
-            if (type.is_sequence_container()) { return draw_list(world, label, value, tooltip); }
-            if (!tau::reflection::pod_tag(type) && !type.is_enum() && type.data().begin() != type.data().end() &&
-                type != tau::reflection::resolve<std::string>(ctx))
+            if (type.kind == kind_e::LIST) { return draw_list(world, label, type, data, tooltip); }
+            if (type.kind == kind_e::STRUCT)
             {
                 const bool open = ImGui::TreeNodeEx(label, ImGuiTreeNodeFlags_DefaultOpen);
                 show_tooltip(tooltip);
                 if (!open) { return false; }
 
-                const bool changed = draw_meta_any(world, value, type);
+                const bool changed = draw_struct(world, type, data);
                 ImGui::TreePop();
                 return changed;
             }
 
             bool changed = false;
             ImGui::BeginGroup();
-            if (const std::optional<scene_value_type_e> tag = tau::reflection::pod_tag(type))
+            if (reflection::is_pod(type.kind)) { changed = draw_pod(label, data, type.kind, field, owner); }
+            else if (type.kind == kind_e::STRING)
             {
-                void* data = tau::reflection::mutable_value_data(value);
-                changed = data && draw_pod(label, data, *tag, meta, owner);
-            }
-            else if (type == tau::reflection::resolve<std::string>(ctx))
-            {
-                std::string& target = value.cast<std::string&>();
+                std::string& target = *static_cast<std::string*>(data);
                 std::string str = target;
                 if (str.capacity() < 32) { str.reserve(32); }
 
@@ -605,12 +568,11 @@ namespace tau::editor::panels
                     changed = true;
                 }
             }
-            // before the enum check, entities are an enum
-            else if (type == tau::reflection::resolve<tau::ecs::entity_t>(ctx))
+            else if (type.kind == kind_e::ENTITY)
             {
-                changed = draw_entity_ref(world, label, value.cast<tau::ecs::entity_t&>());
+                changed = draw_entity_ref(world, label, *static_cast<ecs::entity_t*>(data));
             }
-            else if (type.is_enum()) { changed = draw_enum(world, label, value, type); }
+            else if (type.kind == kind_e::ENUM) { changed = draw_enum(label, data, type); }
             else
             {
                 ImGui::TextDisabled("%s: unsupported type", label);
@@ -630,80 +592,77 @@ namespace tau::editor::panels
                                                       ImGui::GetColorU32(PREFAB_COLOR));
         }
 
-        bool draw_one_field(tau::world_t& world, tau::reflection::any_t& instance, u32 id, tau::reflection::data_t data)
+        bool draw_one_field(tau::world_t& world, const reflection::type_t& owner_type, void* object,
+                            const reflection::field_t& field)
         {
-            const tau::reflection::field_meta_t* meta = data.custom();
-            const char* label = meta ? meta->label : "Unknown";
-            tau::reflection::any_t field_value = data.get(instance);
-
-            if (meta && meta->asset_type_hash != 0 && meta->is_list)
+            const reflection::type_t& type = *field.type;
+            // an accessor's value goes through a copy, written back on a change
+            reflection::value_t copy;
+            void* data = static_cast<u8*>(object) + field.offset;
+            if (field.accessor())
             {
-                ImGui::BeginGroup();
-                const bool changed = draw_asset_list(world, data, instance, field_value, *meta, id);
-                ImGui::EndGroup();
-                show_tooltip(meta->tooltip);
-                return changed;
+                copy = reflection::value_t(&type);
+                field.get(object, copy.data());
+                data = copy.data();
             }
 
-            if (meta && meta->asset_type_hash != 0)
+            bool changed = false;
+            if (type.kind == kind_e::ASSET_LIST)
             {
-                const asset_handle_t handle = tau::reflection::asset_of(field_value);
+                ImGui::BeginGroup();
+                changed = draw_asset_list(world, {&owner_type, object}, field, data);
+                ImGui::EndGroup();
+                show_tooltip(reflection::tooltip_of(field));
+            }
+            else if (type.kind == kind_e::ASSET)
+            {
+                asset_handle_t& handle = *static_cast<asset_handle_t*>(data);
                 asset_handle_t new_handle = handle;
 
                 ImGui::BeginGroup();
                 const bool picked =
-                    widgets::asset_slot(world, label, meta->asset_type_hash, handle, new_handle,
-                                        "##asset_" + std::to_string(id), nullptr, "None", meta->data_type);
+                    widgets::asset_slot(world, field.label, type.asset_type, handle, new_handle,
+                                        "##asset_" + std::to_string(field.id), nullptr, "None", type.data_type);
                 ImGui::EndGroup();
-                show_tooltip(meta->tooltip);
+                show_tooltip(reflection::tooltip_of(field));
                 if (picked)
                 {
-                    data.set(instance, new_handle);
-                    return true;
+                    handle = new_handle;
+                    changed = true;
                 }
-                return false;
             }
-
-            ImGui::PushID(static_cast<i32>(id));
-            const bool changed =
-                draw_value(world, label, field_value, data.type(), meta, tau::reflection::value_data(instance));
-            if (changed) { data.set(instance, field_value); }
-            ImGui::PopID();
+            else
+            {
+                ImGui::PushID(static_cast<i32>(field.id));
+                changed = draw_value(world, field.label, type, data, &field, object);
+                ImGui::PopID();
+            }
+            if (changed && field.accessor()) { field.set(object, copy.data()); }
             return changed;
         }
 
-        bool draw_meta_any(tau::world_t& world, tau::reflection::any_t& instance, tau::reflection::type_t type,
-                           const std::unordered_set<std::string>* overridden, std::span<const std::string_view> skip)
+        bool draw_struct(tau::world_t& world, const reflection::type_t& type, void* object,
+                         const std::unordered_set<std::string>* overridden, std::span<const std::string_view> skip)
         {
             bool was_modified = false;
 
             bool hidden_overridden = false;
-            for (auto [id, data] : type.data())
+            for (const reflection::field_t& field : type.fields)
             {
-                const tau::reflection::field_meta_t* meta = data.custom();
-                if (overridden && meta && meta->hidden &&
-                    overridden->contains(tau::reflection::meta_key(data.name(), id)))
-                {
-                    hidden_overridden = true;
-                }
+                if (overridden && field.hidden && overridden->contains(field.key())) { hidden_overridden = true; }
             }
 
-            for (auto [id, data] : type.data())
+            for (const reflection::field_t& field : type.fields)
             {
-                if (std::find(skip.begin(), skip.end(), data.name()) != skip.end()) { continue; }
+                if (std::find(skip.begin(), skip.end(), field.name) != skip.end()) { continue; }
+                if (field.hidden || !reflection::visible(field, object)) { continue; }
 
-                const tau::reflection::field_meta_t* meta = data.custom();
-                if (meta && meta->hidden) { continue; }
-                if (meta && meta->visible && !meta->visible(tau::reflection::value_data(instance))) { continue; }
-
-                const bool is_view = meta && meta->not_saved;
-                if (overridden && (overridden->contains(tau::reflection::meta_key(data.name(), id)) ||
-                                   (is_view && hidden_overridden)))
+                if (overridden && (overridden->contains(field.key()) || (field.not_saved && hidden_overridden)))
                 {
                     mark_override();
                 }
 
-                if (draw_one_field(world, instance, id, data)) { was_modified = true; }
+                if (draw_one_field(world, type, object, field)) { was_modified = true; }
             }
 
             return was_modified;
@@ -899,11 +858,11 @@ namespace tau::editor::panels
         }
     } // namespace
 
-    bool draw_fields(world_t& world, reflection::any_t& value, std::span<const std::string_view> skip)
-    { return draw_meta_any(world, value, value.type(), nullptr, skip); }
+    bool draw_fields(world_t& world, reflection::ref_t value, std::span<const std::string_view> skip)
+    { return value && draw_struct(world, *value.type, value.data, nullptr, skip); }
 
-    bool draw_field(world_t& world, reflection::any_t& instance, u32 id, reflection::data_t data)
-    { return draw_one_field(world, instance, id, data); }
+    bool draw_field(world_t& world, reflection::ref_t object, const reflection::field_t& field)
+    { return draw_one_field(world, *object.type, object.data, field); }
 
     void add_slot_labels(u32 type_id, u32 field_id, slot_labels_fn_t labels)
     { g_slot_labels.push_back({type_id, field_id, labels}); }
@@ -934,11 +893,7 @@ namespace tau::editor::panels
                 {
                     const entity_ref_t entity{&world, selected_entity};
                     bool on = entity.enabled();
-                    const tau::reflection::type_t flag = tau::reflection::resolve<disabled_t>(*world.reflection_ctx);
-                    if (overrides.contains(tau::reflection::meta_key(flag.name(), static_cast<u32>(flag.alias()))))
-                    {
-                        mark_override();
-                    }
+                    if (overrides.contains(std::string(type_key<disabled_t>()))) { mark_override(); }
                     if (ImGui::Checkbox("Enabled", &on))
                     {
                         entity.set_enabled_now(on);
@@ -951,25 +906,23 @@ namespace tau::editor::panels
                     }
                 }
 
-                for (auto [id, type] : tau::reflection::resolve(*world.reflection_ctx))
+                for (const reflection::type_t* type : reflection::all())
                 {
-                    if (const tau::reflection::component_ops_t* ops = tau::reflection::component_ops(type))
+                    if (const reflection::component_ops_t* ops = type->component)
                     {
-                        const tau::reflection::type_meta_t* type_meta = type.custom();
-                        if (type_meta && type_meta->hidden) { continue; }
+                        if (type->hidden) { continue; }
 
-                        tau::reflection::any_t instance = ops->get(world.registry, selected_entity);
+                        void* instance = ops->get(world.registry, selected_entity);
 
                         if (instance)
                         {
-                            const char* header_name = type_meta ? type_meta->label : "UnknownComponent";
+                            const char* header_name = type->label;
                             const enabled_system::state_e state = ops->state(world.registry, selected_entity);
 
-                            ImGui::PushID(static_cast<i32>(id));
+                            ImGui::PushID(static_cast<i32>(type->hash));
 
                             // vs prefab: missing component or differing fields
-                            const auto changed_fields =
-                                overrides.find(tau::reflection::meta_key(type.name(), static_cast<u32>(type.alias())));
+                            const auto changed_fields = overrides.find(std::string(type->key));
                             const bool added =
                                 changed_fields != overrides.end() && changed_fields->second.contains("*");
                             if (changed_fields != overrides.end()) { mark_override(); }
@@ -985,7 +938,7 @@ namespace tau::editor::panels
                             bool header_open = ImGui::CollapsingHeader(
                                 header.c_str(), ImGuiTreeNodeFlags_DefaultOpen | ImGuiTreeNodeFlags_AllowOverlap);
                             if (!running) { ImGui::PopStyleColor(); }
-                            show_tooltip(type_meta ? type_meta->tooltip : nullptr);
+                            show_tooltip(reflection::tooltip_of(*type));
 
                             if (!ops->always_enabled)
                             {
@@ -1008,7 +961,7 @@ namespace tau::editor::panels
                             {
                                 // a transform's children move up to its parent: in the step too
                                 std::vector<history::target_t> targets{target};
-                                if (type == tau::reflection::resolve<transform_t>(*world.reflection_ctx))
+                                if (type == reflection::type_of<transform_t>())
                                 {
                                     for (ecs::entity_t c =
                                              transform_system::first_child(world.registry, selected_entity);
@@ -1028,17 +981,13 @@ namespace tau::editor::panels
 
                             if (header_open)
                             {
-                                bool changed = draw_meta_any(world, instance, type,
-                                                             changed_fields != overrides.end() ? &changed_fields->second
-                                                                                               : nullptr);
+                                bool changed =
+                                    draw_struct(world, *type, instance,
+                                                changed_fields != overrides.end() ? &changed_fields->second : nullptr);
 
                                 if (changed)
                                 {
-                                    if (tau::reflection::func_t on_changed = type.func("on_changed"_h); on_changed)
-                                    {
-                                        on_changed.invoke({}, tau::reflection::forward_as_meta(world.registry),
-                                                          selected_entity);
-                                    }
+                                    if (ops->on_changed) { ops->on_changed(world, selected_entity); }
                                     history::edited(world, target, std::string("Edit ") + header_name);
                                 }
                             }
@@ -1060,19 +1009,16 @@ namespace tau::editor::panels
 
                 if (ImGui::BeginPopup("AddComponentPopup"))
                 {
-                    for (auto [id, type] : tau::reflection::resolve(*world.reflection_ctx))
+                    for (const reflection::type_t* type : reflection::all())
                     {
-                        const tau::reflection::component_ops_t* ops = tau::reflection::component_ops(type);
-                        const tau::reflection::type_meta_t* type_meta = type.custom();
-                        if (type_meta && type_meta->hidden) { continue; }
+                        const reflection::component_ops_t* ops = type->component;
+                        if (type->hidden) { continue; }
 
                         if (ops)
                         {
-                            tau::reflection::any_t instance = ops->get(world.registry, selected_entity);
-
-                            if (!instance)
+                            if (!ops->get(world.registry, selected_entity))
                             {
-                                const char* menu_name = type_meta ? type_meta->label : "UnknownComponent";
+                                const char* menu_name = type->label;
 
                                 if (ImGui::MenuItem(menu_name))
                                 {
@@ -1080,7 +1026,7 @@ namespace tau::editor::panels
                                     history::edited(world, target, std::string("Add ") + menu_name);
                                     ImGui::CloseCurrentPopup();
                                 }
-                                show_tooltip(type_meta ? type_meta->tooltip : nullptr);
+                                show_tooltip(reflection::tooltip_of(*type));
                             }
                         }
                     }

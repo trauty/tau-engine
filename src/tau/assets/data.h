@@ -15,10 +15,7 @@
 #include <string_view>
 #include <vector>
 
-namespace tau::data::detail
-{
-    struct decoded_t;
-} // namespace tau::data::detail
+namespace tau::data::detail { struct decoded_t; } // namespace tau::data::detail
 
 namespace tau
 {
@@ -101,22 +98,7 @@ namespace tau::data
         return path;
     }
 
-    struct data_type_t
-    {
-        u32 hash = 0;
-        std::string_view name;
-        const char* label = "";
-        // the inspector shows an override toggle per field, unset fields keep the struct's defaults
-        bool partial = false;
-        void* (*construct)() = nullptr;
-        void (*destroy)(void* value) = nullptr;
-    };
-
-    namespace detail
-    {
-        TAU_ENGINE_API void add_type(const data_type_t& type);
-        TAU_ENGINE_API const void* get(asset_handle_t asset, u32 type_hash);
-    } // namespace detail
+    namespace detail { TAU_ENGINE_API const void* get(asset_handle_t asset, u32 type_hash); } // namespace detail
 
     // decoded on first use, valid until the asset reloads or is edited, its type's library closes or collect(); null
     // while unset, loading, failed or of another type. A read takes no lock: edits, reloads and a library's close run
@@ -145,8 +127,10 @@ namespace tau::data
     // the field path is set in the file (partial types)
     TAU_ENGINE_API bool has_field(asset_handle_t asset, u32 path);
 
-    TAU_ENGINE_API std::vector<data_type_t> types();
-    TAU_ENGINE_API std::optional<data_type_t> type_by_hash(u32 hash);
+    // the types registered with data_type<T>, in registration order
+    TAU_ENGINE_API std::vector<const reflection::type_t*> types();
+    // null: no data type has the hash
+    TAU_ENGINE_API const reflection::type_t* type_by_hash(u32 hash);
 
     // leaf paths of a field list
     TAU_ENGINE_API std::vector<u32> field_set_of(const std::vector<scene_property_t>& fields);
@@ -154,15 +138,14 @@ namespace tau::data
     // source .data (JSON) -> cooked binary
     TAU_ENGINE_API bool cook(const std::string& source_path, const std::string& output_path);
 
-    // editor and tools: values of a registered type as an untyped pointer (data_type_t::construct)
+    // editor and tools: values of a registered type as an untyped pointer (its type's ops)
     TAU_ENGINE_API std::vector<scene_property_t> parse_fields(const nlohmann::json& fields);
     TAU_ENGINE_API bool decode(u32 type_hash, void* value, const std::vector<scene_property_t>& fields,
                                std::string_view owner);
     // every field, tagged as in the source
-    TAU_ENGINE_API nlohmann::json encode(u32 type_hash, void* value);
+    TAU_ENGINE_API nlohmann::json encode(u32 type_hash, const void* value);
     // dotted paths of fields the type does not have
-    TAU_ENGINE_API std::vector<std::string> unknown_fields(u32 type_hash,
-                                                           const std::vector<scene_property_t>& fields);
+    TAU_ENGINE_API std::vector<std::string> unknown_fields(u32 type_hash, const std::vector<scene_property_t>& fields);
     // replaces a loaded asset's fields (an edit), returns its new version
     TAU_ENGINE_API u32 set_fields(asset_handle_t asset, std::vector<scene_property_t> fields);
     // the type hash in a cooked file, 0 when unreadable
@@ -172,58 +155,52 @@ namespace tau::data
 namespace tau::reflection
 {
     template <typename T>
-    struct asset_field_t<data_ref_t<T>>
+    struct asset_traits_t<data_ref_t<T>>
     {
-        static constexpr u64 type_id = get_type_id<data_asset_t>();
-        static constexpr bool is_list = false;
+        static constexpr bool is_asset = true;
+        static constexpr u64 asset_type = get_type_id<data_asset_t>();
         static constexpr u32 data_type = type_hash<T>();
+        static std::string key() { return "data_ref_t<" + std::string(type_key<T>()) + ">"; }
     };
 
     // a struct that data assets hold: fields as for structure<T>, no entity fields (a data asset lives in no world)
     template <typename T>
-    class data_type_builder_t : public fields_t<T, data_type_builder_t<T>>
+    class data_type_builder_t
     {
       public:
-        static constexpr bool NO_ENTITY_FIELDS = true;
+        data_type_builder_t(types_t& types, type_t* type) : m_types(&types), m_type(type) {}
 
-        // null label: the type's key as a title
-        explicit data_type_builder_t(ctx_t& ctx, const char* label = nullptr)
-            : fields_t<T, data_type_builder_t<T>>(ctx, label)
+        template <auto M, typename... A>
+        data_type_builder_t& field(const A&... attrs)
         {
-            if (!this->registered()) { return; }
-            factory<data_ref_t<T>>(ctx).template conv<asset_handle_t>();
-            factory<asset_handle_t>(ctx).template conv<data_ref_t<T>>();
-
-            m_type = {
-                .hash = type_hash<T>(),
-                .name = type_key<T>(),
-                .label = label ? label : type_title<T>.c_str(),
-                .construct = []() -> void* { return new T(); },
-                .destroy = [](void* value) { delete static_cast<T*>(value); },
-            };
-            data::detail::add_type(m_type);
-        }
-
-        data_type_builder_t& partial()
-        {
-            if (!this->registered()) { return *this; }
-            m_type.partial = true;
-            data::detail::add_type(m_type);
+            if (m_type) { detail::add_member<M, true>(*m_types, m_type, attrs...); }
             return *this;
         }
 
         // data assets saved as old_key before: load as this type, save as its own key
         data_type_builder_t& renamed_from(const char* old_key)
         {
-            if (this->registered()) { add_key_alias(old_key, type_key<T>()); }
+            if (m_type) { detail::add_alias(*m_types, old_key, type_key<T>()); }
+            return *this;
+        }
+
+        data_type_builder_t& moved_fields(std::span<const field_move_t> moves)
+        {
+            if (m_type) { detail::add_field_moves(*m_types, type_hash<T>(), moves); }
             return *this;
         }
 
       private:
-        data::data_type_t m_type;
+        types_t* m_types;
+        type_t* m_type;
     };
 
-    template <typename T>
-    data_type_builder_t<T> data_type(ctx_t& ctx, const char* label = nullptr)
-    { return data_type_builder_t<T>{ctx, label}; }
+    // label, tooltip, partial (assets set only some fields)
+    template <typename T, typename... A>
+    data_type_builder_t<T> data_type(types_t& types, const A&... attrs)
+    {
+        type_t* type = detail::define_struct<T>(types, attrs...);
+        if (type) { detail::set_data_asset(type); }
+        return {types, type};
+    }
 } // namespace tau::reflection

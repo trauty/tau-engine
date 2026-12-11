@@ -103,7 +103,7 @@ namespace tau::engine
         // before the pipelines: it mounts the class-dependent passes
         tau::renderer::classes::load();
 
-        tau::reflection::register_types();
+        tau::reflection::build();
         tau::jobs::init();
         tau::renderer::settings::init(config.settings);
 

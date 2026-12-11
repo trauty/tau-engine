@@ -32,18 +32,17 @@ namespace tau::serialization
 
     namespace detail
     {
-        std::unordered_map<u32, pool_type_t> component_types_by_pool(tau::world_t& world)
+        std::unordered_map<u32, pool_type_t> component_types_by_pool()
         {
             using tau::enabled_system::state_e;
             std::unordered_map<u32, pool_type_t> by_pool;
-            for (auto [meta_id, type] : tau::reflection::resolve(*world.reflection_ctx))
+            for (const tau::reflection::type_t* type : tau::reflection::all())
             {
-                const tau::reflection::component_ops_t* ops = tau::reflection::component_ops(type);
-                if (!ops) { continue; } // not a component
-                const u32 hash = static_cast<u32>(type.info().hash());
+                const tau::reflection::component_ops_t* ops = type->component;
+                if (!ops) { continue; }
                 for (const state_e state : {state_e::ON, state_e::OFF, state_e::INACTIVE})
                 {
-                    by_pool.emplace(tau::enabled_system::pool_id(hash, state), pool_type_t{type, ops, state});
+                    by_pool.emplace(tau::enabled_system::pool_id(ops->storage, state), pool_type_t{type, ops, state});
                 }
             }
             return by_pool;
@@ -53,7 +52,7 @@ namespace tau::serialization
         {
             return {
                 {"ty", static_cast<u8>(scene_value_type_e::BOOL)},
-                {"v",  enabled                                    }
+                {"v",  enabled                                  }
             };
         }
 
@@ -133,8 +132,8 @@ namespace tau::serialization
                 const auto type_it = by_pool.find(static_cast<u32>(pool_id));
                 if (type_it == by_pool.end()) { continue; }
 
-                const tau::reflection::type_t type = type_it->second.type;
-                tau::reflection::any_t instance = type_it->second.ops->get(world.registry, entity);
+                const tau::reflection::type_t& type = *type_it->second.type;
+                const void* instance = type_it->second.ops->get(world.registry, entity);
                 if (!instance) { continue; }
 
                 nlohmann::json fields = encode_fields(type, instance, refs);
@@ -142,8 +141,7 @@ namespace tau::serialization
                 {
                     fields[ENABLED_KEY] = enabled_field(false);
                 }
-                components[tau::reflection::meta_key(type.name(), static_cast<u32>(type.alias()))] =
-                    std::move(fields);
+                components[std::string(type.key)] = std::move(fields);
             }
 
             return components;
@@ -175,7 +173,7 @@ namespace tau::serialization
         nlohmann::json scene_data;
         scene_data["entities"] = nlohmann::json::array();
 
-        const std::unordered_map<u32, pool_type_t> by_pool = component_types_by_pool(world);
+        const std::unordered_map<u32, pool_type_t> by_pool = component_types_by_pool();
 
         const std::vector<tau::ecs::entity_t> entities = hierarchy_order(world.registry);
         for (tau::ecs::entity_t entity : entities) { tau::guid_system::ensure(world.registry, entity); }
@@ -231,21 +229,20 @@ namespace tau::serialization
             const auto type_it = by_pool.find(static_cast<u32>(pool_id));
             if (type_it == by_pool.end()) { continue; }
 
-            const tau::reflection::type_t type = type_it->second.type;
+            const tau::reflection::type_t& type = *type_it->second.type;
             const bool off = type_it->second.state == tau::enabled_system::state_e::OFF;
             const tau::reflection::component_ops_t* ops = type_it->second.ops;
-            const std::string type_key = tau::reflection::meta_key(type.name(), static_cast<u32>(type.alias()));
-            const std::vector<tau::reflection::field_t> type_fields = tau::reflection::fields_of(type, false);
+            const std::string type_key(type.key);
 
             for (tau::ecs::entity_t entity : pool)
             {
                 const auto slot_it = slots.find(entity);
                 if (slot_it == slots.end()) { continue; }
 
-                tau::reflection::any_t instance = ops->get(world.registry, entity);
+                const void* instance = ops->get(world.registry, entity);
                 if (!instance) { continue; }
 
-                nlohmann::json fields = encode_fields(type, type_fields, instance, refs);
+                nlohmann::json fields = encode_fields(type, instance, refs);
                 if (off) { fields[ENABLED_KEY] = enabled_field(false); }
                 scene_data["entities"][slot_it->second]["components"][type_key] = std::move(fields);
             }
@@ -268,7 +265,7 @@ namespace tau::serialization
 
             const nlohmann::json parent = entity_json.value("parent", nlohmann::json{});
             out_entity.parent = (parent.is_number_integer() && parent.get<i64>() >= 0) ? parent.get<u64>() + 1
-                                                                                         : guid::from_json(parent);
+                                                                                       : guid::from_json(parent);
 
             const nlohmann::json components = entity_json.value("components", nlohmann::json::object());
             for (const auto& [saved_key, props_json] : components.items())
@@ -363,11 +360,11 @@ namespace tau::serialization
     } // namespace
 
     nlohmann::json serialize_entity(tau::world_t& world, tau::ecs::entity_t entity)
-    { return entity_state(world, entity, component_types_by_pool(world)); }
+    { return entity_state(world, entity, component_types_by_pool()); }
 
     std::vector<nlohmann::json> serialize_entities(tau::world_t& world, std::span<const tau::ecs::entity_t> entities)
     {
-        const pool_types_t by_pool = component_types_by_pool(world);
+        const pool_types_t by_pool = component_types_by_pool();
         std::vector<nlohmann::json> states;
         states.reserve(entities.size());
         for (const tau::ecs::entity_t entity : entities) { states.push_back(entity_state(world, entity, by_pool)); }
@@ -512,8 +509,8 @@ namespace tau::serialization
         if (migrated.empty()) { return; }
         std::string keys;
         for (const std::string& key : migrated) { keys += (keys.empty() ? "" : ", ") + key; }
-        TAU_LOG_INFO("SCENE", "{}: {} saved in an earlier shape, migrated as read (a save writes the current one)", source,
-                     keys);
+        TAU_LOG_INFO("SCENE", "{}: {} saved in an earlier shape, migrated as read (a save writes the current one)",
+                     source, keys);
     }
 
     bool check_entities(nlohmann::json& doc, std::string_view source)
@@ -602,27 +599,14 @@ namespace tau::serialization
 
     namespace
     {
-        // each component type's saved fields, classified once per load
-        struct field_cache_t
-        {
-            std::unordered_map<entt::id_type, std::vector<tau::reflection::field_t>> by_type;
-
-            std::span<const tau::reflection::field_t> of(const tau::reflection::type_t& type)
-            {
-                auto [it, added] = by_type.try_emplace(type.info().hash());
-                if (added) { it->second = tau::reflection::fields_of(type, false); }
-                return it->second;
-            }
-        };
-
         void apply_scene_entity(tau::world_t& world, tau::ecs::entity_t entity, const scene_entity_t& scene_entity,
-                                const entity_refs_t& refs, field_cache_t& field_cache)
+                                const entity_refs_t& refs)
         {
             nlohmann::json unresolved = nlohmann::json::object();
             nlohmann::json unknown_fields = nlohmann::json::object();
             for (const scene_component_t& comp : scene_entity.components)
             {
-                tau::reflection::type_t type = tau::reflection::resolve(*world.reflection_ctx, comp.type_hash);
+                const tau::reflection::type_t* type = tau::reflection::find(comp.type_hash);
 
                 if (!type)
                 {
@@ -642,10 +626,10 @@ namespace tau::serialization
                     continue;
                 }
 
-                const tau::reflection::component_ops_t* ops = tau::reflection::component_ops(type);
+                const tau::reflection::component_ops_t* ops = type->component;
                 if (!ops) { continue; }
 
-                tau::reflection::any_t instance = ops->get(world.registry, entity);
+                void* instance = ops->get(world.registry, entity);
 
                 // only if missing: replacing resets e.g. transform links
                 if (!instance)
@@ -660,8 +644,7 @@ namespace tau::serialization
                 const std::vector<scene_property_t>& props = flag ? rest : comp.properties;
 
                 std::vector<std::string> unknown;
-                apply_fields(*world.reflection_ctx, instance, type, field_cache.of(type), props, refs,
-                             describe_key(comp.type_name, comp.type_hash),
+                apply_fields({type, instance}, props, refs, describe_key(comp.type_name, comp.type_hash),
                              comp.source_json.empty() ? nullptr : &unknown);
                 if (!unknown.empty())
                 {
@@ -671,16 +654,10 @@ namespace tau::serialization
                     {
                         if (saved.is_object() && saved.contains(key)) { kept[key] = saved[key]; }
                     }
-                    if (!kept.empty())
-                    {
-                        unknown_fields[tau::reflection::meta_key(type.name(), static_cast<u32>(type.alias()))] = kept;
-                    }
+                    if (!kept.empty()) { unknown_fields[std::string(type->key)] = kept; }
                 }
 
-                if (tau::reflection::func_t on_changed = type.func("on_changed"_h); on_changed)
-                {
-                    on_changed.invoke({}, tau::reflection::forward_as_meta(world.registry), entity);
-                }
+                if (ops->on_changed) { ops->on_changed(world, entity); }
 
                 // after the fields: the move takes the component out from under `instance`; a load or an undo
                 // is outside any view
@@ -762,8 +739,7 @@ namespace tau::serialization
 
     std::vector<tau::ecs::entity_t> instantiate_scene(tau::world_t& world, const scene_t& scene)
     {
-        const tau::instantiate::prepared_t prepared =
-            tau::instantiate::prepare(*world.reflection_ctx, scene, "the scene");
+        const tau::instantiate::prepared_t prepared = tau::instantiate::prepare(scene, "the scene");
         std::vector<u64> guids;
         tau::instantiate::scene_guids(world, prepared, guids);
         std::vector<tau::ecs::entity_t> created;
@@ -796,10 +772,9 @@ namespace tau::serialization
         }
 
         const entity_refs_t refs{.reg = &reg, .by_file_id = &by_guid, .search_world = true};
-        const std::unordered_map<u32, pool_type_t> by_pool = component_types_by_pool(world);
+        const std::unordered_map<u32, pool_type_t> by_pool = component_types_by_pool();
 
         std::vector<const tau::reflection::component_ops_t*> extra;
-        field_cache_t field_cache;
         for (const entity_state_t& s : states)
         {
             if (!s.state) { continue; }
@@ -814,7 +789,7 @@ namespace tau::serialization
                 const auto type_it = by_pool.find(static_cast<u32>(pool_id));
                 if (type_it == by_pool.end() || !pool.contains(entity)) { continue; }
 
-                const u32 type_hash = static_cast<u32>(type_it->second.type.alias());
+                const u32 type_hash = type_it->second.type->hash;
                 if (std::none_of(parsed.components.begin(), parsed.components.end(),
                                  [type_hash](const scene_component_t& c) { return c.type_hash == type_hash; }))
                 {
@@ -823,7 +798,7 @@ namespace tau::serialization
             }
             for (const tau::reflection::component_ops_t* ops : extra) { ops->remove(reg, entity); }
 
-            apply_scene_entity(world, entity, parsed, refs, field_cache);
+            apply_scene_entity(world, entity, parsed, refs);
             apply_prefab_tags(world, entity, parsed);
         }
 

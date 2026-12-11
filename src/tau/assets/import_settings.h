@@ -63,25 +63,27 @@ namespace tau::import_settings
 {
     constexpr const char* META_KEY = "import";
 
-    TAU_ENGINE_API reflection::type_t type_of(u64 asset_type_id);
-    TAU_ENGINE_API reflection::any_t base(u64 asset_type_id, const nlohmann::json& project_defaults);
+    // null: the asset type has no import settings
+    TAU_ENGINE_API const reflection::type_t* type_of(u64 asset_type_id);
+    // the settings' defaults with the project's import_defaults for the asset type over them
+    TAU_ENGINE_API reflection::value_t base(u64 asset_type_id, const nlohmann::json& project_defaults);
 
-    TAU_ENGINE_API reflection::any_t resolve(u64 asset_type_id, const nlohmann::json& project_defaults,
-                                             const nlohmann::json& meta, std::string_view owner);
+    TAU_ENGINE_API reflection::value_t resolve(u64 asset_type_id, const nlohmann::json& project_defaults,
+                                               const nlohmann::json& meta, std::string_view owner);
 
     template <typename Settings>
     Settings resolve_as(u64 asset_type_id, const nlohmann::json& project_defaults, const nlohmann::json& meta,
                         std::string_view owner)
     {
-        const reflection::any_t value = resolve(asset_type_id, project_defaults, meta, owner);
-        const Settings* typed = value.try_cast<const Settings>();
+        const reflection::value_t value = resolve(asset_type_id, project_defaults, meta, owner);
+        const Settings* typed = value.as<Settings>();
         return typed ? *typed : Settings{};
     }
 
-    TAU_ENGINE_API nlohmann::json meta_object(const reflection::any_t& value, const reflection::any_t& base);
+    TAU_ENGINE_API nlohmann::json meta_object(reflection::cref_t value, reflection::cref_t base);
 
     TAU_ENGINE_API std::string fingerprint(u64 asset_type_id, const nlohmann::json& project_defaults,
                                            const nlohmann::json& meta, std::string_view owner);
 } // namespace tau::import_settings
 
-namespace tau::reflection { void reflect_import_settings(ctx_t& ctx); }
+namespace tau::reflection { void reflect_import_settings(types_t& types); }

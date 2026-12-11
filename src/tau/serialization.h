@@ -2,12 +2,9 @@
 
 #include "tau/assets/scene.h"
 #include "tau/defines.h"
-#include "tau/hash.h"
-#include "tau/nameof.h"
 #include "tau/world.h"
 
 #include "json/json.hpp"
-#include <entt/core/type_info.hpp>
 #include <span>
 #include <string>
 #include <unordered_map>
@@ -15,21 +12,7 @@
 
 namespace tau::serialization
 {
-    // a field moved into a nested struct (fields grouped): its old flat key read into the group's field; group null:
-    // the field is gone, its saved value dropped without the unknown-field warning
-    struct field_move_t
-    {
-        const char* from;
-        const char* group = nullptr;
-        const char* to = nullptr;
-    };
-    // once per type, from its reflection; scenes, prefabs and data assets saved before the move migrate as they load
-    // or cook. Keys: the data type hash (data assets) and entt's type info hash (reflected values)
-    TAU_ENGINE_API void register_field_moves(u32 data_hash, u32 info_hash, std::span<const field_move_t> moves);
-    template <typename T>
-    void register_field_moves(std::span<const field_move_t> moves)
-    { register_field_moves(hash_string(type_key<T>()), entt::type_hash<T>::value(), moves); }
-    // the type's moved flat fields regrouped in place (either key); false: nothing moved
+    // the type's moved flat fields regrouped in place (reflection's moved_fields); false: nothing moved
     TAU_ENGINE_API bool migrate_fields(u32 type_hash, std::vector<scene_property_t>& props);
 
     // assigns guids, instances become one entry each
@@ -91,5 +74,5 @@ namespace tau::serialization
         bool operator==(const unknown_key_t&) const = default;
     };
 
-    TAU_ENGINE_API std::vector<unknown_key_t> unknown_keys(const tau::world_t& world, const scene_t& scene);
+    TAU_ENGINE_API std::vector<unknown_key_t> unknown_keys(const scene_t& scene);
 } // namespace tau::serialization

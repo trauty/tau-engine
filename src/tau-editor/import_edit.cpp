@@ -41,8 +41,8 @@ namespace tau::editor::import_edit
             nlohmann::json layer = nlohmann::json::object();
             // the panel's value (the defaults, then the layer) and its base: kept while neither changes outside the
             // panel, empty: resolved again
-            reflection::any_t base;
-            reflection::any_t value;
+            reflection::value_t base;
+            reflection::value_t value;
             std::vector<part_name_t> parts;
         };
 
@@ -233,21 +233,24 @@ namespace tau::editor::import_edit
         {
             entry->base = import_settings::base(type->id, g_defaults);
             entry->value = entry->base;
-            reflection_json::apply(entry->value, entry->layer);
+            reflection_json::apply(entry->value.ref(), entry->layer);
         }
-        reflection::any_t& value = entry->value;
+        reflection::value_t& value = entry->value;
 
         const history::target_t target = history::import_target(guid);
 
         ImGui::PushID("import_settings");
         history::watch(world, target);
         const bool model = type->has_sub_assets;
-        bool changed =
-            panels::draw_fields(world, value, model ? std::span(MODEL_CUSTOM) : std::span<const std::string_view>{});
-        if (model) { changed = draw_model_parts(world, vfs, *entry, value.cast<model_import_t&>()) || changed; }
+        bool changed = panels::draw_fields(world, value.ref(),
+                                           model ? std::span(MODEL_CUSTOM) : std::span<const std::string_view>{});
+        if (model_import_t* settings = model ? value.as<model_import_t>() : nullptr)
+        {
+            changed = draw_model_parts(world, vfs, *entry, *settings) || changed;
+        }
         if (changed)
         {
-            entry->layer = import_settings::meta_object(value, entry->base);
+            entry->layer = import_settings::meta_object(value.cref(), entry->base.cref());
             history::edited(world, target, "Import Settings");
         }
         if (history::is_dirty(target.doc)) { ImGui::TextDisabled("Save to reimport"); }
@@ -265,13 +268,15 @@ namespace tau::editor::import_edit
         const history::target_t target = history::import_target(guid);
         history::begin(world, "Remap " + name, {&target, 1});
 
-        const reflection::any_t base = import_settings::base(type->id, g_defaults);
-        reflection::any_t value = base;
-        reflection_json::apply(value, entry->layer);
-        model_import_t& settings = value.cast<model_import_t&>();
-        std::erase_if(settings.material_remaps, [&](const material_remap_t& r) { return r.name == name; });
-        settings.material_remaps.push_back({name, asset_t<material_t>{material}});
-        entry->layer = import_settings::meta_object(value, base);
+        const reflection::value_t base = import_settings::base(type->id, g_defaults);
+        reflection::value_t value = base;
+        reflection_json::apply(value.ref(), entry->layer);
+        if (model_import_t* settings = value.as<model_import_t>())
+        {
+            std::erase_if(settings->material_remaps, [&](const material_remap_t& r) { return r.name == name; });
+            settings->material_remaps.push_back({name, asset_t<material_t>{material}});
+        }
+        entry->layer = import_settings::meta_object(value.cref(), base.cref());
         entry->value = {};
 
         history::end(world);

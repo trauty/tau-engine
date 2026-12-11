@@ -7,7 +7,6 @@
 #include "tau/components/unresolved.h"
 #include "tau/guid.h"
 #include "tau/log.h"
-#include "tau/reflection_visit.h"
 #include "tau/serialization_detail.h"
 #include "tau/systems/enabled.h"
 #include "tau/systems/guid.h"
@@ -24,72 +23,33 @@ namespace tau::instantiate
     namespace
     {
         using reflection::field_t;
+        using reflection::kind_e;
         using reflection::type_t;
-        using reflection::value_class_t;
-        using reflection::value_kind_e;
 
-        // a value of the type holds an entity somewhere; visiting guards against a struct listing itself
-        bool holds_entities(const type_t& type, value_class_t c, std::vector<entt::id_type>& visiting)
+        // the saved fields whose value holds an entity somewhere
+        std::vector<const field_t*> entity_fields_of(const type_t& type)
         {
-            switch (c.kind)
+            std::vector<const field_t*> out;
+            for (const field_t& field : type.fields)
             {
-            case value_kind_e::ENTITY: return true;
-            case value_kind_e::LIST:
-            {
-                reflection::any_t probe = type.construct();
-                if (!probe) { return false; }
-                const type_t element = probe.as_sequence_container().value_type();
-                return holds_entities(element, reflection::classify(element, nullptr), visiting);
-            }
-            case value_kind_e::STRUCT:
-            {
-                const entt::id_type hash = type.info().hash();
-                if (std::find(visiting.begin(), visiting.end(), hash) != visiting.end()) { return false; }
-                visiting.push_back(hash);
-                bool holds = false;
-                for (const field_t& field : reflection::fields_of(type, false))
-                {
-                    holds = holds || holds_entities(field.type, field.value, visiting);
-                }
-                visiting.pop_back();
-                return holds;
-            }
-            default: return false;
-            }
-        }
-
-        std::vector<field_t> entity_fields_of(const type_t& type)
-        {
-            std::vector<field_t> out;
-            std::vector<entt::id_type> visiting{type.info().hash()};
-            for (const field_t& field : reflection::fields_of(type, false))
-            {
-                if (holds_entities(field.type, field.value, visiting)) { out.push_back(field); }
+                if (!field.not_saved && field.type->holds_entities) { out.push_back(&field); }
             }
             return out;
         }
 
         // the struct types below the fields that hold entities, each once
-        void add_struct_fields(prepared_t& out, const std::vector<field_t>& fields)
+        void add_struct_fields(prepared_t& out, const std::vector<const field_t*>& fields)
         {
-            for (const field_t& field : fields)
+            for (const field_t* field : fields)
             {
-                type_t type = field.type;
-                value_class_t c = field.value;
-                if (c.kind == value_kind_e::LIST)
-                {
-                    reflection::any_t probe = type.construct();
-                    if (!probe) { continue; }
-                    type = probe.as_sequence_container().value_type();
-                    c = reflection::classify(type, nullptr);
-                }
-                if (c.kind != value_kind_e::STRUCT) { continue; }
+                const type_t* type = field->type;
+                if (type->kind == kind_e::LIST) { type = type->element; }
+                if (type->kind != kind_e::STRUCT) { continue; }
 
-                const entt::id_type hash = type.info().hash();
-                const auto known = [hash](const auto& entry) { return entry.first == hash; };
+                const auto known = [type](const auto& entry) { return entry.first == type; };
                 if (std::any_of(out.struct_entity_fields.begin(), out.struct_entity_fields.end(), known)) { continue; }
-                out.struct_entity_fields.emplace_back(hash, entity_fields_of(type));
-                add_struct_fields(out, std::vector<field_t>(out.struct_entity_fields.back().second));
+                out.struct_entity_fields.emplace_back(type, entity_fields_of(*type));
+                add_struct_fields(out, std::vector<const field_t*>(out.struct_entity_fields.back().second));
             }
         }
 
@@ -98,58 +58,64 @@ namespace tau::instantiate
             const prepared_t& prepared;
             std::span<const ecs::entity_t> created;
 
-            void value(const type_t& type, value_class_t c, reflection::any_t& value) const
+            void value(const type_t& type, void* data) const
             {
-                switch (c.kind)
+                switch (type.kind)
                 {
-                case value_kind_e::ENTITY:
-                    if (void* data = reflection::mutable_value_data(value))
-                    {
-                        ecs::entity_t& entity = *static_cast<ecs::entity_t*>(data);
-                        const u32 index = static_cast<u32>(entity);
-                        entity = index < created.size() ? created[index] : ecs::NULL_ENTITY;
-                    }
-                    return;
-                case value_kind_e::LIST:
+                case kind_e::ENTITY:
                 {
-                    auto list = value.as_sequence_container();
-                    const type_t element_type = list.value_type();
-                    const value_class_t element_class = reflection::classify(element_type, nullptr);
-                    for (reflection::any_t element : list) { this->value(element_type, element_class, element); }
+                    ecs::entity_t& entity = *static_cast<ecs::entity_t*>(data);
+                    const u32 index = static_cast<u32>(entity);
+                    entity = index < created.size() ? created[index] : ecs::NULL_ENTITY;
                     return;
                 }
-                case value_kind_e::STRUCT:
+                case kind_e::LIST:
                 {
-                    const entt::id_type hash = type.info().hash();
-                    for (const auto& [struct_hash, fields] : prepared.struct_entity_fields)
+                    const type_t& element = *type.element;
+                    const u32 count = type.list.size(data);
+                    u8* at = count ? static_cast<u8*>(type.list.data(data)) : nullptr;
+                    for (u32 i = 0; i < count; i++)
                     {
-                        if (struct_hash == hash) { this->fields(fields, value); }
+                        this->value(element, at + static_cast<size_t>(i) * element.size);
                     }
                     return;
                 }
+                case kind_e::STRUCT:
+                    for (const auto& [struct_type, fields] : prepared.struct_entity_fields)
+                    {
+                        if (struct_type == &type) { this->fields(fields, data); }
+                    }
+                    return;
                 default: return;
                 }
             }
 
-            void fields(std::span<const field_t> fields, reflection::any_t& object) const
+            void fields(std::span<const field_t* const> fields, void* object) const
             {
-                for (const field_t& field : fields)
+                for (const field_t* field : fields)
                 {
-                    reflection::any_t value = field.data.get(object);
-                    this->value(field.type, field.value, value);
-                    field.data.set(object, value);
+                    if (field->accessor())
+                    {
+                        reflection::value_t value(field->type);
+                        field->get(object, value.data());
+                        this->value(*field->type, value.data());
+                        field->set(object, value.data());
+                    }
+                    else
+                    {
+                        this->value(*field->type, static_cast<u8*>(object) + field->offset);
+                    }
                 }
             }
         };
     } // namespace
 
-    prepared_t prepare(const reflection::ctx_t& ctx, const scene_t& scene, std::string_view owner,
-                       const std::atomic<bool>* cancel)
+    prepared_t prepare(const scene_t& scene, std::string_view owner, const std::atomic<bool>* cancel)
     {
         using namespace serialization::detail;
 
         prepared_t out;
-        out.ctx = &ctx;
+        out.generation = reflection::generation();
         out.generated_ids = scene.generated_ids;
         const size_t count = scene.entities.size();
 
@@ -161,10 +127,9 @@ namespace tau::instantiate
         }
         const entity_refs_t refs{.by_file_id = &by_id};
 
-        const entt::id_type transform_hash = entt::type_hash<transform_t>::value();
-        const entt::id_type disabled_hash = entt::type_hash<disabled_t>::value();
-        std::unordered_map<entt::id_type, size_t> block_of;
-        std::vector<std::vector<field_t>> block_fields;
+        const type_t* transform_type = reflection::type_of<transform_t>();
+        const type_t* disabled_type = reflection::type_of<disabled_t>();
+        std::unordered_map<const type_t*, size_t> block_of;
         std::vector<scene_property_t> rest;
         std::vector<std::string> unknown;
 
@@ -181,7 +146,7 @@ namespace tau::instantiate
             nlohmann::json unknown_fields = nlohmann::json::object();
             for (const scene_component_t& comp : scene_entity.components)
             {
-                const type_t type = reflection::resolve(ctx, comp.type_hash);
+                const type_t* type = reflection::find(comp.type_hash);
                 const std::string key = describe_key(comp.type_name, comp.type_hash);
                 if (!type)
                 {
@@ -199,33 +164,25 @@ namespace tau::instantiate
                     continue;
                 }
 
-                const reflection::component_ops_t* ops = reflection::component_ops(type);
+                const reflection::component_ops_t* ops = type->component;
                 if (!ops) { continue; }
 
-                const entt::id_type hash = type.info().hash();
-                auto [slot, added] = block_of.try_emplace(hash, out.blocks.size());
+                auto [slot, added] = block_of.try_emplace(type, out.blocks.size());
                 if (added)
                 {
                     block_t& block = out.blocks.emplace_back();
                     block.type = type;
                     block.ops = ops;
-                    block.on_changed = type.func("on_changed"_h);
-                    block.entity_fields = entity_fields_of(type);
+                    block.entity_fields = entity_fields_of(*type);
+                    block.values = reflection::column_t(type);
                     add_struct_fields(out, block.entity_fields);
-                    block_fields.push_back(reflection::fields_of(type, false));
                 }
                 block_t& block = out.blocks[slot->second];
-
-                reflection::any_t value = type.construct();
-                if (!value)
-                {
-                    TAU_LOG_WARN("SCENE", "Component '{}' in {} cannot be made, dropped", key, owner);
-                    continue;
-                }
+                void* value = block.values.push();
 
                 const std::optional<bool> flag = take_enabled(comp.properties, rest);
                 unknown.clear();
-                apply_fields(ctx, value, type, block_fields[slot->second], flag ? rest : comp.properties, refs, key,
+                apply_fields({type, value}, flag ? rest : comp.properties, refs, key,
                              comp.source_json.empty() ? nullptr : &unknown);
                 if (!unknown.empty())
                 {
@@ -235,17 +192,13 @@ namespace tau::instantiate
                     {
                         if (saved.is_object() && saved.contains(field)) { kept[field] = saved[field]; }
                     }
-                    if (!kept.empty())
-                    {
-                        unknown_fields[reflection::meta_key(type.name(), static_cast<u32>(type.alias()))] = kept;
-                    }
+                    if (!kept.empty()) { unknown_fields[std::string(type->key)] = kept; }
                 }
 
                 block.entities.push_back(static_cast<u32>(i));
                 block.off.push_back(flag.has_value() && !*flag);
-                block.values.push_back(std::move(value));
-                entity.transform = entity.transform || hash == transform_hash;
-                entity.off = entity.off || hash == disabled_hash;
+                entity.transform = entity.transform || type == transform_type;
+                entity.off = entity.off || type == disabled_type;
             }
 
             if (!unresolved.empty() || !unknown_fields.empty())
@@ -383,16 +336,16 @@ namespace tau::instantiate
 
                 if (block.entity_fields.empty())
                 {
-                    block.ops->emplace(reg, entity, state, const_cast<void*>(reflection::value_data(block.values[k])),
+                    block.ops->emplace(reg, entity, state, const_cast<void*>(block.values.at(static_cast<u32>(k))),
                                        false);
                 }
                 else
                 {
-                    reflection::any_t copy = block.values[k];
-                    remap.fields(block.entity_fields, copy);
-                    block.ops->emplace(reg, entity, state, reflection::mutable_value_data(copy), true);
+                    reflection::value_t copy(block.type, block.values.at(static_cast<u32>(k)));
+                    remap.fields(block.entity_fields, copy.data());
+                    block.ops->emplace(reg, entity, state, copy.data(), true);
                 }
-                if (block.on_changed) { block.on_changed.invoke({}, reflection::forward_as_meta(reg), entity); }
+                if (block.ops->on_changed) { block.ops->on_changed(world, entity); }
             }
         }
 

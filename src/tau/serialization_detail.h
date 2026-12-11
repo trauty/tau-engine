@@ -45,12 +45,12 @@ namespace tau::serialization::detail
 
     struct pool_type_t
     {
-        tau::reflection::type_t type;
+        const tau::reflection::type_t* type = nullptr;
         const tau::reflection::component_ops_t* ops = nullptr;
         tau::enabled_system::state_e state = tau::enabled_system::state_e::ON;
     };
     // the reflected component types' pools by pool id: each type's own (ON) and its OFF / INACTIVE pools
-    std::unordered_map<u32, pool_type_t> component_types_by_pool(tau::world_t& world);
+    std::unordered_map<u32, pool_type_t> component_types_by_pool();
 
     // a component's own flag, saved only while it is off: a key no field can have
     inline constexpr const char* ENABLED_KEY = "$enabled";
@@ -61,26 +61,48 @@ namespace tau::serialization::detail
     // parents before children, siblings in order, entities without a transform last
     std::vector<tau::ecs::entity_t> hierarchy_order(tau::ecs::registry_t& reg);
 
-    nlohmann::json encode_fields(tau::reflection::type_t type, tau::reflection::any_t& instance,
-                                 const entity_refs_t& refs);
-    // over the type's saved fields, classified once (reflection::fields_of)
-    nlohmann::json encode_fields(tau::reflection::type_t type, std::span<const tau::reflection::field_t> fields,
-                                 tau::reflection::any_t& instance, const entity_refs_t& refs);
+    // a reflected value's tag in scenes and prefabs
+    constexpr scene_value_type_e scene_tag(tau::reflection::kind_e kind)
+    {
+        using tau::reflection::kind_e;
+        switch (kind)
+        {
+        case kind_e::BOOL: return scene_value_type_e::BOOL;
+        case kind_e::I8: return scene_value_type_e::I8;
+        case kind_e::U8: return scene_value_type_e::U8;
+        case kind_e::I16: return scene_value_type_e::I16;
+        case kind_e::U16: return scene_value_type_e::U16;
+        case kind_e::I32: return scene_value_type_e::I32;
+        case kind_e::U32: return scene_value_type_e::U32;
+        case kind_e::I64: return scene_value_type_e::I64;
+        case kind_e::U64: return scene_value_type_e::U64;
+        case kind_e::F32: return scene_value_type_e::F32;
+        case kind_e::F64: return scene_value_type_e::F64;
+        case kind_e::VEC2: return scene_value_type_e::VEC2;
+        case kind_e::VEC3: return scene_value_type_e::VEC3;
+        case kind_e::VEC4: return scene_value_type_e::VEC4;
+        case kind_e::QUAT: return scene_value_type_e::QUAT;
+        case kind_e::STRING: return scene_value_type_e::STRING;
+        case kind_e::ENTITY: return scene_value_type_e::ENTITY;
+        case kind_e::ASSET: return scene_value_type_e::ASSET_REF;
+        case kind_e::ASSET_LIST: return scene_value_type_e::ASSET_REF_LIST;
+        case kind_e::LIST: return scene_value_type_e::LIST;
+        case kind_e::STRUCT: return scene_value_type_e::STRUCT;
+        // an enum is saved as an I32 and its enumerator's name
+        default: return scene_value_type_e::I32;
+        }
+    }
+
+    nlohmann::json encode_fields(const tau::reflection::type_t& type, const void* object, const entity_refs_t& refs);
 
     bool parse_value(const nlohmann::json& val, const std::string& prop_key, scene_property_t& prop);
     void adopt_index_refs(std::vector<scene_property_t>& props, bool generated_ids);
 
-    void apply_fields(const tau::reflection::ctx_t& ctx, tau::reflection::any_t& object, tau::reflection::type_t type,
-                      const std::vector<scene_property_t>& props, const entity_refs_t& refs, const std::string& owner,
-                      std::vector<std::string>* unknown = nullptr);
-    void apply_fields(const tau::reflection::ctx_t& ctx, tau::reflection::any_t& object, tau::reflection::type_t type,
-                      std::span<const tau::reflection::field_t> fields, const std::vector<scene_property_t>& props,
-                      const entity_refs_t& refs, const std::string& owner, std::vector<std::string>* unknown);
+    void apply_fields(tau::reflection::ref_t object, const std::vector<scene_property_t>& props,
+                      const entity_refs_t& refs, const std::string& owner, std::vector<std::string>* unknown = nullptr);
 
     bool first_warning(const std::string& key);
 
     nlohmann::json pod_to_json(pod_layout_t layout, const u8* bytes);
     bool pod_from_json(pod_layout_t layout, const nlohmann::json& value, u8* out);
-    // a registered regrouping for the type (serialization.h field_move_t)
-    bool has_field_moves(u32 type_hash);
 } // namespace tau::serialization::detail

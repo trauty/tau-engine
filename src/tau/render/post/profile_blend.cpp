@@ -4,7 +4,6 @@
 #include "tau/assets/lut.h"
 #include "tau/profiling.h"
 #include "tau/reflection.h"
-#include "tau/reflection_visit.h"
 #include "tau/render/history.h"
 #include "tau/render/scene.h"
 
@@ -39,50 +38,49 @@ namespace tau::renderer::profile_blend
         history::view_map_t<view_t> g_views;
         std::vector<input_t> g_inputs;
 
-        template <typename T>
-        bool is_type(const reflection::type_t& type)
-        { return type.info().hash() == entt::type_hash<T>::value(); }
+        using reflection::kind_e;
 
         template <typename T>
-        bool lerp_as(reflection::any_t& dst, const reflection::data_t& data, const reflection::any_t& from,
-                     const reflection::any_t& to, f32 w)
+        void lerp_as(void* dst, const void* to, f32 w)
         {
-            if (!is_type<T>(data.type())) { return false; }
-            const T a = from.cast<T>();
-            const T b = to.cast<T>();
-            data.set(dst, T(a + (b - a) * w));
-            return true;
+            T& a = *static_cast<T*>(dst);
+            const T& b = *static_cast<const T*>(to);
+            a = T(a + (b - a) * w);
         }
 
         // the leaves of src that the asset sets, into dst
-        void blend_fields(reflection::any_t& dst, const reflection::any_t& src, asset_handle_t asset, u32 parent, f32 w)
+        void blend_fields(const reflection::type_t& type, void* dst, const void* src, asset_handle_t asset, u32 parent,
+                          f32 w)
         {
-            const reflection::type_t type = dst.type();
-            for (auto [id, data] : type.data())
+            for (const reflection::field_t& field : type.fields)
             {
-                const u32 path = data::path_hash(parent, id);
-                const reflection::any_t mine = data.get(dst);
-                const reflection::any_t theirs = data.get(src);
-                if (reflection::is_struct(data))
+                if (field.accessor()) { continue; }
+                const u32 path = data::path_hash(parent, field.id);
+                void* mine = static_cast<u8*>(dst) + field.offset;
+                const void* theirs = static_cast<const u8*>(src) + field.offset;
+                const reflection::type_t& field_type = *field.type;
+                if (field_type.kind == kind_e::STRUCT)
                 {
-                    reflection::any_t nested = mine;
-                    blend_fields(nested, theirs, asset, path, w);
-                    data.set(dst, nested);
+                    blend_fields(field_type, mine, theirs, asset, path, w);
                     continue;
                 }
                 if (!data::has_field(asset, path)) { continue; }
-                if (lerp_as<f32>(dst, data, mine, theirs, w) || lerp_as<vec2>(dst, data, mine, theirs, w) ||
-                    lerp_as<vec3>(dst, data, mine, theirs, w) || lerp_as<vec4>(dst, data, mine, theirs, w))
+                switch (field_type.kind)
                 {
-                    continue;
+                case kind_e::F32: lerp_as<f32>(mine, theirs, w); break;
+                case kind_e::VEC2: lerp_as<vec2>(mine, theirs, w); break;
+                case kind_e::VEC3: lerp_as<vec3>(mine, theirs, w); break;
+                case kind_e::VEC4: lerp_as<vec4>(mine, theirs, w); break;
+                default:
+                    if (w >= 0.5f) { field_type.ops.assign(mine, theirs); }
+                    break;
                 }
-                if (w >= 0.5f) { data.set(dst, theirs); }
             }
         }
 
         // the generic rule switches assets at 0.5: LUTs fade instead (lut_mix_t)
         void blend_luts(lut_mix_t& out, const view_profile_t& result, const view_profile_t& base,
-                        const std::vector<input_t>& inputs, const reflection::type_t& meta)
+                        const std::vector<input_t>& inputs, const reflection::type_t& profile_type)
         {
             struct entry_t
             {
@@ -93,12 +91,16 @@ namespace tau::renderer::profile_blend
             entries.push_back({base.lut.asset, 1.0f});
             // the path of view_lut_t's asset under the profile
             u32 lut_path = 0;
-            for (auto [id, data] : meta.data())
+            const reflection::type_t* lut_type = reflection::type_of<view_lut_t>();
+            for (const reflection::field_t& field : profile_type.fields)
             {
-                if (!is_type<view_lut_t>(data.type())) { continue; }
-                for (auto [child, child_data] : data.type().data())
+                if (field.type != lut_type) { continue; }
+                for (const reflection::field_t& child : field.type->fields)
                 {
-                    if (is_type<asset_t<lut_t>>(child_data.type())) { lut_path = data::path_hash(id, child); }
+                    if (child.type->kind == kind_e::ASSET && child.type->asset_type == get_type_id<lut_t>())
+                    {
+                        lut_path = data::path_hash(field.id, child.id);
+                    }
                 }
             }
             for (const input_t& in : inputs)
@@ -139,18 +141,15 @@ namespace tau::renderer::profile_blend
             luts.amount[0] = base.lut.asset.is_valid() ? std::clamp(base.lut.contribution, 0.0f, 1.0f) : 0.0f;
             if (inputs.empty()) { return; }
 
-            reflection::ctx_t& ctx = reflection::get_engine_context();
-            const reflection::type_t meta = reflection::resolve(ctx, reflection::type_hash<view_profile_t>());
-            if (!meta) { return; }
-            reflection::any_t dst = meta.from_void(&result);
+            const reflection::type_t* type = reflection::type_of<view_profile_t>();
+            if (!type) { return; }
             for (const input_t& in : inputs)
             {
                 const view_profile_t* value = data::get(data_ref_t<view_profile_t>(in.asset));
                 if (!value) { continue; }
-                const reflection::any_t src = meta.from_void(value);
-                blend_fields(dst, src, in.asset, 0, in.weight);
+                blend_fields(*type, &result, value, in.asset, 0, in.weight);
             }
-            blend_luts(luts, result, base, inputs, meta);
+            blend_luts(luts, result, base, inputs, *type);
         }
 
     } // namespace

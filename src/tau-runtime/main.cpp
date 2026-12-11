@@ -88,7 +88,7 @@ int main(int argc, char* argv[])
 #endif
 
     // game types first, else its components are dropped
-    tau::reflection::run_registrations(*world.reflection_ctx);
+    tau::reflection::build();
 
 #ifdef TAU_STARTUP_SCENE
     const std::string baked_startup_scene = TAU_STARTUP_SCENE;

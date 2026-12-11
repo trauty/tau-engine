@@ -7,27 +7,23 @@
 
 namespace tau::reflection
 {
-    void reflect_skinning(ctx_t& ctx)
+    void reflect_skinning(types_t& types)
     {
-        component<skinned_mesh_t>(ctx)
+        component<skinned_mesh_t>(types)
             .field<&skinned_mesh_t::skeleton>()
             .field<&skinned_mesh_t::skeleton_root>()
             .field<&skinned_mesh_t::morph_weights>();
 
-        component<socket_t>(ctx)
+        component<socket_t>(types)
             .field<&socket_t::owner>()
             .field<&socket_t::joint>()
-            .field<&socket_t::offset_position>()
-            .unit(units::METRES)
-            .tooltip("Relative to the joint")
+            .field<&socket_t::offset_position>(units::METRES, tooltip("Relative to the joint"))
             .field<&socket_t::offset_rotation>()
             .field<&socket_t::offset_scale>();
 
-        component<clip_player_t>(ctx)
+        component<clip_player_t>(types)
             .field<&clip_player_t::clip>()
-            .field<&clip_player_t::time>()
-            .min(0.0)
-            .unit(units::SECONDS)
+            .field<&clip_player_t::time>(min(0.0), units::SECONDS)
             .field<&clip_player_t::speed>()
             .field<&clip_player_t::loop>()
             .field<&clip_player_t::playing>();

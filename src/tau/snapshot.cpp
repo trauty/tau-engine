@@ -2,7 +2,6 @@
 
 #include "tau/asset.h"
 #include "tau/assets/prefab.h"
-#include "tau/assets/scene_format.h"
 #include "tau/components/prefab.h"
 #include "tau/components/transform.h"
 #include "tau/components/unresolved.h"
@@ -132,6 +131,8 @@ namespace tau::snapshot
             return it->second;
         }
 
+        using reflection::kind_e;
+
         // values out as bytes: a kind byte, then the value; a struct's fields are a count, then an id and a value each
         struct stream_writer_t
         {
@@ -140,59 +141,59 @@ namespace tau::snapshot
             std::vector<std::pair<size_t, u32>> counts;
             std::vector<size_t> field_starts;
 
-            void kind(scene_value_type_e kind) { c.w.put(static_cast<u8>(kind)); }
+            void kind(kind_e kind) { c.w.put(static_cast<u8>(kind)); }
 
-            bool pod(scene_value_type_e tag, const void* bytes)
+            bool pod(kind_e pod_kind, const void* bytes)
             {
-                kind(tag);
-                c.w.put_bytes(bytes, pod_size(pod_layout(tag)));
+                kind(pod_kind);
+                c.w.put_bytes(bytes, pod_size(reflection::layout_of(pod_kind)));
                 return true;
             }
 
             bool string(const std::string& value)
             {
-                kind(scene_value_type_e::STRING);
+                kind(kind_e::STRING);
                 c.w.put_str(value);
                 return true;
             }
 
             bool entity(ecs::entity_t entity)
             {
-                kind(scene_value_type_e::ENTITY);
+                kind(kind_e::ENTITY);
                 c.w.put(entity_slot(c, entity));
                 return true;
             }
 
-            bool enumeration(const reflection::type_t&, i32 value)
+            bool enumeration(const reflection::type_t&, i64 value)
             {
-                kind(scene_value_type_e::ENUM);
+                kind(kind_e::ENUM);
                 c.w.put(value);
                 return true;
             }
 
-            bool asset(const reflection::field_meta_t&, asset_handle_t handle)
+            bool asset(const reflection::type_t&, asset_handle_t handle)
             {
-                kind(scene_value_type_e::ASSET_REF);
+                kind(kind_e::ASSET);
                 c.w.put(asset_slot(c, handle));
                 return true;
             }
 
-            bool asset_list(const reflection::field_meta_t&, std::span<const asset_handle_t> handles)
+            bool asset_list(const reflection::type_t&, std::span<const asset_handle_t> handles)
             {
-                kind(scene_value_type_e::ASSET_REF_LIST);
+                kind(kind_e::ASSET_LIST);
                 c.w.put(static_cast<u32>(handles.size()));
                 for (const asset_handle_t handle : handles) { c.w.put(asset_slot(c, handle)); }
                 return true;
             }
 
-            bool begin_list(const reflection::type_t&, size_t count)
+            bool begin_list(const reflection::type_t&, u32 count)
             {
-                kind(scene_value_type_e::LIST);
-                c.w.put(static_cast<u32>(count));
+                kind(kind_e::LIST);
+                c.w.put(count);
                 return true;
             }
 
-            void begin_struct(const reflection::type_t&) { kind(scene_value_type_e::STRUCT); }
+            void begin_struct(const reflection::type_t&) { kind(kind_e::STRUCT); }
 
             void begin_fields(const reflection::type_t&)
             {
@@ -223,7 +224,7 @@ namespace tau::snapshot
                     return;
                 }
                 TAU_LOG_WARN("SNAPSHOT", "Field '{}' has unsupported type '{}' -- not kept", field.key(),
-                             field.data.type().name().empty() ? std::string_view{"?"} : field.data.type().name());
+                             field.type->key.empty() ? std::string_view{"?"} : field.type->key);
                 c.w.out.resize(start);
             }
         };
@@ -262,7 +263,6 @@ namespace tau::snapshot
 
         struct restore_t
         {
-            reflection::ctx_t& ctx;
             reader_t r;
             const std::vector<ecs::entity_t>& entities;
             const std::vector<asset_handle_t>& assets;
@@ -281,7 +281,7 @@ namespace tau::snapshot
             restore_t& s;
             u32 count = 0;
 
-            bool take(scene_value_type_e kind)
+            bool take(kind_e kind)
             {
                 if (!s.r.ok || s.r.at >= s.r.end || *s.r.at != static_cast<u8>(kind))
                 {
@@ -292,45 +292,46 @@ namespace tau::snapshot
                 return true;
             }
 
-            bool pod(scene_value_type_e tag, void* out)
+            bool pod(kind_e kind, void* out)
             {
-                const u8* bytes = take(tag) ? s.r.get_bytes(pod_size(pod_layout(tag))) : nullptr;
+                const u32 size = pod_size(reflection::layout_of(kind));
+                const u8* bytes = take(kind) ? s.r.get_bytes(size) : nullptr;
                 if (!bytes) { return false; }
-                std::memcpy(out, bytes, pod_size(pod_layout(tag)));
+                std::memcpy(out, bytes, size);
                 return true;
             }
 
             bool string(std::string& out)
             {
-                if (!take(scene_value_type_e::STRING)) { return false; }
+                if (!take(kind_e::STRING)) { return false; }
                 out = s.r.get_str();
                 return s.r.ok;
             }
 
             bool entity(ecs::entity_t& out)
             {
-                if (!take(scene_value_type_e::ENTITY)) { return false; }
+                if (!take(kind_e::ENTITY)) { return false; }
                 out = entity_at(s, s.r.get<u32>());
                 return s.r.ok;
             }
 
-            reflection::any_t enumeration(const reflection::type_t&)
+            bool enumeration(const reflection::type_t&, i64& out)
             {
-                if (!take(scene_value_type_e::ENUM)) { return {}; }
-                const i32 value = s.r.get<i32>();
-                return s.r.ok ? reflection::any_t{s.ctx, value} : reflection::any_t{};
+                if (!take(kind_e::ENUM)) { return false; }
+                out = s.r.get<i64>();
+                return s.r.ok;
             }
 
-            bool asset(const reflection::field_meta_t&, asset_handle_t& out)
+            bool asset(const reflection::type_t&, asset_handle_t& out)
             {
-                if (!take(scene_value_type_e::ASSET_REF)) { return false; }
+                if (!take(kind_e::ASSET)) { return false; }
                 out = asset_at(s, s.r.get<u32>());
                 return s.r.ok;
             }
 
-            bool asset_list(const reflection::field_meta_t&, std::vector<asset_handle_t>& out)
+            bool asset_list(const reflection::type_t&, std::vector<asset_handle_t>& out)
             {
-                if (!take(scene_value_type_e::ASSET_REF_LIST)) { return false; }
+                if (!take(kind_e::ASSET_LIST)) { return false; }
                 out.resize(s.r.get<u32>());
                 for (asset_handle_t& handle : out) { handle = asset_at(s, s.r.get<u32>()); }
                 return s.r.ok;
@@ -338,7 +339,7 @@ namespace tau::snapshot
 
             bool begin_list()
             {
-                if (!take(scene_value_type_e::LIST)) { return false; }
+                if (!take(kind_e::LIST)) { return false; }
                 count = s.r.get<u32>();
                 return s.r.ok;
             }
@@ -354,7 +355,7 @@ namespace tau::snapshot
                 return s.r.ok;
             }
 
-            bool begin_struct() { return take(scene_value_type_e::STRUCT); }
+            bool begin_struct() { return take(kind_e::STRUCT); }
 
             template <typename F>
             bool fields(const reflection::type_t&, F&& each)
@@ -444,13 +445,13 @@ namespace tau::snapshot
 
         // a section per pool: a type's components that are off have their own
         stream_writer_t writer{c, {}, {}};
-        for (auto [pool_id, pool_type] : serialization::detail::component_types_by_pool(world))
+        for (auto [pool_id, pool_type] : serialization::detail::component_types_by_pool())
         {
             const auto* pool = reg.storage(pool_id);
             if (!pool || pool->empty()) { continue; }
-            const reflection::type_t& type = pool_type.type;
+            const reflection::type_t& type = *pool_type.type;
 
-            c.w.put(static_cast<u32>(type.alias()));
+            c.w.put(type.hash);
             const size_t size_at = c.w.out.size();
             c.w.put(u32{0});
             c.w.put(u8{pool_type.state == enabled_system::state_e::OFF});
@@ -460,16 +461,15 @@ namespace tau::snapshot
             // snapshot order, not the pool's: restoring adds transforms in it, and new roots append
             u32 count = 0;
             const reflection::component_ops_t* ops = pool_type.ops;
-            const std::vector<reflection::field_t> fields = reflection::fields_for<stream_writer_t>(type);
             for (u32 slot = 0; slot < entities.size(); slot++)
             {
                 const ecs::entity_t entity = entities[slot];
                 if (!pool->contains(entity)) { continue; }
-                reflection::any_t instance = ops->get(reg, entity);
+                const void* instance = ops->get(reg, entity);
                 if (!instance) { continue; }
 
                 c.w.put(slot);
-                reflection::visit_fields(type, fields, instance, writer);
+                reflection::visit_fields(type, instance, writer);
                 count++;
             }
 
@@ -490,7 +490,6 @@ namespace tau::snapshot
         for (ecs::entity_t& entity : entities) { entity = reg.create(); }
 
         restore_t s{
-            .ctx = *world.reflection_ctx,
             .r = {snapshot.bytes.data(), snapshot.bytes.data() + snapshot.bytes.size()},
             .entities = entities,
             .assets = snapshot.assets,
@@ -509,30 +508,27 @@ namespace tau::snapshot
             section_end += size;
             s.r.at -= size;
 
-            const reflection::type_t type = reflection::resolve(s.ctx, type_hash);
-            const reflection::component_ops_t* ops = reflection::component_ops(type);
-            const reflection::func_t on_changed = type ? type.func("on_changed"_h) : reflection::func_t{};
+            const reflection::type_t* type = reflection::find(type_hash);
+            const reflection::component_ops_t* ops = type ? type->component : nullptr;
 
-            const std::vector<reflection::field_t> fields =
-                type ? reflection::fields_of(type, false) : std::vector<reflection::field_t>{};
             const bool off = s.r.get<u8>() != 0;
             const u32 count = s.r.get<u32>();
             for (u32 i = 0; i < count && ops && s.r.ok; i++)
             {
                 const ecs::entity_t entity = entity_at(s, s.r.get<u32>());
-                reflection::any_t instance = ops->get(reg, entity);
+                void* instance = ops->get(reg, entity);
                 if (!instance)
                 {
                     ops->add(reg, entity);
                     instance = ops->get(reg, entity);
                 }
                 stream_source_t source{s};
-                if (!instance || !reflection::read_fields(s.ctx, type, fields, instance, source) || !s.r.ok)
+                if (!instance || !reflection::read_fields(*type, instance, source) || !s.r.ok)
                 {
                     s.r.ok = false;
                     break;
                 }
-                if (on_changed) { on_changed.invoke({}, reflection::forward_as_meta(reg), entity); }
+                if (ops->on_changed) { ops->on_changed(world, entity); }
                 // after the fields: the move takes it out from under `instance`
                 if (off) { ops->set_enabled(reg, entity, false); }
             }

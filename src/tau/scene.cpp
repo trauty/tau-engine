@@ -33,7 +33,6 @@ namespace tau::scene::detail
     {
         std::string path;
         std::string cooked;
-        const reflection::ctx_t* ctx = nullptr;
         std::atomic<bool> cancel = false;
         jobs::counter_t counter;
         bool ok = false;
@@ -136,7 +135,7 @@ namespace tau::scene
 
             {
                 const assets::pin_scope_t pins(job->refs);
-                job->prepared = instantiate::prepare(*job->ctx, *scene, job->path, &job->cancel);
+                job->prepared = instantiate::prepare(*scene, job->path, &job->cancel);
             }
             job->ok = !job->cancel.load(std::memory_order_relaxed);
         }
@@ -327,7 +326,6 @@ namespace tau::scene
         auto job = std::make_unique<detail::job_t>();
         job->path = slot.path;
         job->cooked = assets::cooked_path(get_type_id<scene_t>(), slot.path);
-        job->ctx = world.reflection_ctx;
         if (job->cooked.empty())
         {
             TAU_LOG_ERROR("SCENE", "Scene {} is not in the guid map (not cooked?)", slot.path);

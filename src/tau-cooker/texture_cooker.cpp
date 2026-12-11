@@ -736,9 +736,11 @@ namespace tau::cooker::texture
         if (meta.contains(import_settings::META_KEY)) { return meta; }
 
         const u64 type_id = get_type_id<texture_t>();
-        const reflection::any_t base = import_settings::base(type_id, project_defaults);
-        reflection::any_t value = base;
-        texture_import_t& settings = value.cast<texture_import_t&>();
+        const reflection::value_t base = import_settings::base(type_id, project_defaults);
+        reflection::value_t value = base;
+        texture_import_t* typed = value.as<texture_import_t>();
+        if (!typed) { return meta; }
+        texture_import_t& settings = *typed;
 
         const bool migrating = meta.contains("type") || meta.contains("srgb");
         if (migrating)
@@ -757,7 +759,7 @@ namespace tau::cooker::texture
             if (settings.kind != texture_kind_e::COLOR) { settings.srgb = false; }
         }
 
-        meta[import_settings::META_KEY] = import_settings::meta_object(value, base);
+        meta[import_settings::META_KEY] = import_settings::meta_object(value.cref(), base.cref());
         asset_sources::write_meta(input_path, meta);
         TAU_LOG_INFO("TEXTURE_COOKER", "{} import settings of {}", migrating ? "Migrated the" : "Wrote first",
                      input_path);

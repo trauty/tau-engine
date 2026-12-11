@@ -10,8 +10,6 @@
 #include <utility>
 #include <vector>
 
-namespace entt { class meta_ctx; }
-
 namespace tau
 {
     using asset_guid_t = u64;
@@ -96,7 +94,6 @@ namespace tau
         void (*deps)(const void* asset, std::vector<asset_handle_t>& out) = nullptr;
         asset_dep_e (*dep_changed)(void* asset, asset_handle_t dep) = nullptr;
         void (*publish)(void* asset) = nullptr;
-        void (*reflect)(entt::meta_ctx& ctx) = nullptr;
     };
 } // namespace tau
 

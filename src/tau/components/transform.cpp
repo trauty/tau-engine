@@ -15,22 +15,17 @@ namespace tau::reflection
         { transform.local_rotation = quat_from_euler_xyz(euler); }
     } // namespace
 
-    void reflect_transform(ctx_t& ctx)
+    void reflect_transform(types_t& types)
     {
-        component<tag_t>(ctx).field<&tag_t::name>("Entity Name");
+        component<tag_t>(types).field<&tag_t::name>(label("Entity Name"));
         // the inspector's checkbox, not a component of its own there
-        component<disabled_t>(ctx).hidden();
+        component<disabled_t>(types, hidden);
 
-        component<transform_t>(ctx)
-            .field<&transform_t::local_position>("Position")
-            .step(0.1)
-            .unit(units::METRES)
-            .field<&transform_t::local_rotation>("Rotation")
-            .hidden()
-            .accessor<&set_transform_rot_euler, &get_transform_rot_euler>("Rotation", stable_id{"local_euler"})
-            .not_saved()
-            .step(0.5)
-            .unit(units::RADIANS)
-            .field<&transform_t::local_scale>("Scale");
+        component<transform_t>(types)
+            .field<&transform_t::local_position>(label("Position"), step(0.1), units::METRES)
+            .field<&transform_t::local_rotation>(label("Rotation"), hidden)
+            .accessor<&set_transform_rot_euler, &get_transform_rot_euler>(id("local_euler"), label("Rotation"),
+                                                                          not_saved, step(0.5), units::RADIANS)
+            .field<&transform_t::local_scale>(label("Scale"));
     }
 } // namespace tau::reflection

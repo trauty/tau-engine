@@ -8,7 +8,6 @@
 #include "tau/physics/physics_internal.h"
 #include "tau/prefab.h"
 #include "tau/profiling.h"
-#include "tau/reflection.h"
 #include "tau/render/scene.h"
 #include "tau/scene_internal.h"
 #include "tau/serialization.h"
@@ -44,7 +43,7 @@ namespace tau
         }
     } // namespace
 
-    world_t::world_t() : reflection_ctx(&reflection::get_engine_context())
+    world_t::world_t()
     {
         // before the transforms' pool: a destroy removes pools last first, so the transform hook still reads a root's
         // scene for the children it moves up

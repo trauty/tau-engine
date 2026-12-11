@@ -37,22 +37,18 @@ namespace tau::reflection
         }
     } // namespace
 
-    void reflect_profile_volume(ctx_t& ctx)
+    void reflect_profile_volume(types_t& types)
     {
-        component<profile_volume_t>(ctx)
-            .tooltip("Blends a profile asset (only the fields it sets) and effect overrides into the views inside its "
-                     "transform's box")
+        component<profile_volume_t>(
+            types,
+            tooltip("Blends a profile asset (only the fields it sets) and effect overrides into the views inside its "
+                    "transform's box"))
             .migrate<&migrate_extents>()
             .field<&profile_volume_t::profile>()
-            .field<&profile_volume_t::effect_overrides>()
-            .tooltip("Matched to the camera's effects by shader")
-            .field<&profile_volume_t::is_global>("Global")
-            .field<&profile_volume_t::blend_distance>()
-            .min(0.0)
-            .unit(units::METRES)
-            .visible_if<&is_local>()
-            .field<&profile_volume_t::weight>()
-            .range(0.0, 1.0)
+            .field<&profile_volume_t::effect_overrides>(tooltip("Matched to the camera's effects by shader"))
+            .field<&profile_volume_t::is_global>(label("Global"))
+            .field<&profile_volume_t::blend_distance>(min(0.0), units::METRES, visible_if<&is_local>)
+            .field<&profile_volume_t::weight>(range(0.0, 1.0))
             .field<&profile_volume_t::priority>();
     }
 } // namespace tau::reflection

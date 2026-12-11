@@ -33,18 +33,18 @@ namespace tau::enabled_system
             std::vector<std::pair<ecs::entity_t, bool>> stack;
         };
 
-        // the world's switchable component types, by type hash; made per apply, never kept (a game library may
-        // unload between frames)
+        // the switchable component types, by pool id; made per apply, never kept (a game library may unload between
+        // frames)
         struct ops_table_t
         {
             std::vector<std::pair<u32, const reflection::component_ops_t*>> types;
 
-            explicit ops_table_t(const world_t& world)
+            ops_table_t()
             {
-                for (auto [id, type] : reflection::resolve(*world.reflection_ctx))
+                for (const reflection::type_t* type : reflection::all())
                 {
-                    const reflection::component_ops_t* ops = reflection::component_ops(type);
-                    if (ops && !ops->always_enabled) { types.emplace_back(static_cast<u32>(type.info().hash()), ops); }
+                    const reflection::component_ops_t* ops = type->component;
+                    if (ops && !ops->always_enabled) { types.emplace_back(ops->storage, ops); }
                 }
             }
 
@@ -114,7 +114,7 @@ namespace tau::enabled_system
                     q.marked.clear();
                     return;
                 }
-                if (!ops) { ops.emplace(world); }
+                if (!ops) { ops.emplace(); }
                 q.walking.swap(q.marked);
                 for (const ecs::entity_t entity : q.walking)
                 {
@@ -171,7 +171,7 @@ namespace tau::enabled_system
                     set_flag(reg, r.entity, r.enabled);
                     continue;
                 }
-                if (!ops) { ops.emplace(world); }
+                if (!ops) { ops.emplace(); }
                 if (const reflection::component_ops_t* o = ops->find(r.type))
                 {
                     o->set_enabled(reg, r.entity, r.enabled);

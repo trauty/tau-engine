@@ -101,7 +101,7 @@ namespace tau::serialization
     std::vector<tau::ecs::entity_t> find_referrers(tau::world_t& world, std::span<const tau::ecs::entity_t> targets)
     {
         const std::unordered_set<tau::ecs::entity_t> target_set(targets.begin(), targets.end());
-        const std::unordered_map<u32, pool_type_t> by_pool = component_types_by_pool(world);
+        const std::unordered_map<u32, pool_type_t> by_pool = component_types_by_pool();
 
         std::unordered_set<tau::ecs::entity_t> found;
         for (auto [pool_id, pool] : world.registry.storage())
@@ -109,18 +109,17 @@ namespace tau::serialization
             const auto type_it = by_pool.find(static_cast<u32>(pool_id));
             if (type_it == by_pool.end()) { continue; }
 
-            const tau::reflection::type_t type = type_it->second.type;
+            const tau::reflection::type_t& type = *type_it->second.type;
             const tau::reflection::component_ops_t* ops = type_it->second.ops;
-            const std::vector<tau::reflection::field_t> fields = tau::reflection::fields_for<referrer_search_t>(type);
 
             for (tau::ecs::entity_t entity : pool)
             {
                 if (target_set.contains(entity) || found.contains(entity)) { continue; }
 
-                tau::reflection::any_t instance = ops->get(world.registry, entity);
+                const void* instance = ops->get(world.registry, entity);
                 if (!instance) { continue; }
                 referrer_search_t search{target_set};
-                tau::reflection::visit_fields(type, fields, instance, search);
+                tau::reflection::visit_fields(type, instance, search);
                 if (search.found) { found.insert(entity); }
             }
         }
@@ -147,13 +146,13 @@ namespace tau::serialization
 
             std::vector<asset_handle_t>& out;
 
-            bool asset(const tau::reflection::field_meta_t&, asset_handle_t handle)
+            bool asset(const tau::reflection::type_t&, asset_handle_t handle)
             {
                 if (handle.is_valid()) { out.push_back(handle); }
                 return true;
             }
 
-            bool asset_list(const tau::reflection::field_meta_t&, std::span<const asset_handle_t> handles)
+            bool asset_list(const tau::reflection::type_t&, std::span<const asset_handle_t> handles)
             {
                 for (const asset_handle_t handle : handles)
                 {
@@ -167,23 +166,22 @@ namespace tau::serialization
     void collect_asset_refs(tau::world_t& world, std::vector<asset_handle_t>& out)
     {
         // pools of components that are off too: their assets stay loaded for when they come back
-        const std::unordered_map<u32, pool_type_t> by_pool = component_types_by_pool(world);
+        const std::unordered_map<u32, pool_type_t> by_pool = component_types_by_pool();
 
         for (auto [pool_id, pool] : world.registry.storage())
         {
             const auto type_it = by_pool.find(static_cast<u32>(pool_id));
             if (type_it == by_pool.end()) { continue; }
 
-            const tau::reflection::type_t type = type_it->second.type;
+            const tau::reflection::type_t& type = *type_it->second.type;
             const tau::reflection::component_ops_t* ops = type_it->second.ops;
-            const std::vector<tau::reflection::field_t> fields = tau::reflection::fields_for<asset_collector_t>(type);
 
             for (tau::ecs::entity_t entity : pool)
             {
-                tau::reflection::any_t instance = ops->get(world.registry, entity);
+                const void* instance = ops->get(world.registry, entity);
                 if (!instance) { continue; }
                 asset_collector_t collector{out};
-                tau::reflection::visit_fields(type, fields, instance, collector);
+                tau::reflection::visit_fields(type, instance, collector);
             }
         }
 
@@ -200,11 +198,10 @@ namespace tau::serialization
                             const std::string& component, const std::string& prefix, std::vector<unknown_key_t>& out)
         {
             // as apply_fields reads them: moved / dropped fields are known
-            const u32 info_hash = static_cast<u32>(type.info().hash());
-            if (detail::has_field_moves(info_hash))
+            if (!tau::reflection::field_moves(type.hash).empty())
             {
                 std::vector<scene_property_t> moved = props;
-                if (migrate_fields(info_hash, moved))
+                if (migrate_fields(type.hash, moved))
                 {
                     unknown_fields(type, moved, component, prefix, out);
                     return;
@@ -216,22 +213,22 @@ namespace tau::serialization
                 // a component's own flag, not a field
                 if (prefix.empty() && prop.prop_hash == detail::ENABLED_HASH) { continue; }
                 const std::string key = prefix + describe_key(prop.prop_name, prop.prop_hash);
-                const tau::reflection::data_t data = type.data(prop.prop_hash);
-                if (!data) { out.push_back({component, key}); }
-                else if (prop.enum_name != 0 && data.type().is_enum() &&
-                         data.type().data().begin() != data.type().data().end() && !data.type().data(prop.enum_name))
+                const tau::reflection::field_t* field = type.field(prop.prop_hash);
+                if (!field) { out.push_back({component, key}); }
+                else if (prop.enum_name != 0 && field->type->kind == tau::reflection::kind_e::ENUM &&
+                         !field->type->enumerators.empty() && !field->type->enumerator_of(prop.enum_name))
                 {
                     out.push_back({component, key, describe_key(prop.str, prop.enum_name)});
                 }
                 else if (prop.type == scene_value_type_e::STRUCT)
                 {
-                    unknown_fields(data.type(), prop.children, component, key + ".", out);
+                    unknown_fields(*field->type, prop.children, component, key + ".", out);
                 }
             }
         }
     } // namespace
 
-    std::vector<unknown_key_t> unknown_keys(const tau::world_t& world, const scene_t& scene)
+    std::vector<unknown_key_t> unknown_keys(const scene_t& scene)
     {
         std::vector<unknown_key_t> out;
         for (const scene_entity_t& entity : scene.entities)
@@ -239,11 +236,11 @@ namespace tau::serialization
             for (const scene_component_t& comp : entity.components)
             {
                 const std::string component = describe_key(comp.type_name, comp.type_hash);
-                const tau::reflection::type_t type = tau::reflection::resolve(*world.reflection_ctx, comp.type_hash);
+                const tau::reflection::type_t* type = tau::reflection::find(comp.type_hash);
                 if (!type) { out.push_back({component, {}}); }
                 else
                 {
-                    unknown_fields(type, comp.properties, component, {}, out);
+                    unknown_fields(*type, comp.properties, component, {}, out);
                 }
             }
         }

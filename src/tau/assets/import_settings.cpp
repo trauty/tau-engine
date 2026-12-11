@@ -12,7 +12,7 @@ namespace tau::import_settings
 {
     namespace
     {
-        void apply_layer(reflection::any_t& value, const nlohmann::json& layer, std::string_view owner)
+        void apply_layer(reflection::ref_t value, const nlohmann::json& layer, std::string_view owner)
         {
             if (layer.is_null()) { return; }
 
@@ -25,50 +25,50 @@ namespace tau::import_settings
         }
     } // namespace
 
-    reflection::type_t type_of(u64 asset_type_id)
+    const reflection::type_t* type_of(u64 asset_type_id)
     {
         const asset_type_t* type = assets::type_by_id(asset_type_id);
-        if (!type || type->import_type == 0) { return {}; }
-        return entt::resolve(reflection::get_engine_context(), type->import_type);
+        if (!type || type->import_type == 0) { return nullptr; }
+        return reflection::find(type->import_type);
     }
 
-    reflection::any_t base(u64 asset_type_id, const nlohmann::json& project_defaults)
+    reflection::value_t base(u64 asset_type_id, const nlohmann::json& project_defaults)
     {
-        const reflection::type_t type = type_of(asset_type_id);
+        const reflection::type_t* type = type_of(asset_type_id);
         if (!type) { return {}; }
 
-        reflection::any_t value = type.construct();
+        reflection::value_t value(type);
         const asset_type_t* asset_type = assets::type_by_id(asset_type_id);
         if (project_defaults.is_object())
         {
             const auto it = project_defaults.find(std::string(asset_type->key));
             if (it != project_defaults.end())
             {
-                apply_layer(value, *it, "project import_defaults." + std::string(asset_type->key));
+                apply_layer(value.ref(), *it, "project import_defaults." + std::string(asset_type->key));
             }
         }
         return value;
     }
 
-    reflection::any_t resolve(u64 asset_type_id, const nlohmann::json& project_defaults, const nlohmann::json& meta,
-                              std::string_view owner)
+    reflection::value_t resolve(u64 asset_type_id, const nlohmann::json& project_defaults, const nlohmann::json& meta,
+                                std::string_view owner)
     {
-        reflection::any_t value = base(asset_type_id, project_defaults);
+        reflection::value_t value = base(asset_type_id, project_defaults);
         if (!value || !meta.is_object()) { return value; }
 
         const auto it = meta.find(META_KEY);
-        if (it != meta.end()) { apply_layer(value, *it, owner); }
+        if (it != meta.end()) { apply_layer(value.ref(), *it, owner); }
         return value;
     }
 
-    nlohmann::json meta_object(const reflection::any_t& value, const reflection::any_t& base)
+    nlohmann::json meta_object(reflection::cref_t value, reflection::cref_t base)
     { return reflection_json::diff(value, base); }
 
     std::string fingerprint(u64 asset_type_id, const nlohmann::json& project_defaults, const nlohmann::json& meta,
                             std::string_view owner)
     {
-        const reflection::any_t value = resolve(asset_type_id, project_defaults, meta, owner);
-        return value ? reflection_json::to_json(value).dump() : std::string{};
+        const reflection::value_t value = resolve(asset_type_id, project_defaults, meta, owner);
+        return value ? reflection_json::to_json(value.cref()).dump() : std::string{};
     }
 } // namespace tau::import_settings
 
@@ -80,47 +80,40 @@ namespace tau::reflection
         bool not_hdri(const texture_import_t& t) { return t.kind != texture_kind_e::HDRI; }
     } // namespace
 
-    void reflect_import_settings(ctx_t& ctx)
+    void reflect_import_settings(types_t& types)
     {
-        enumeration<texture_kind_e>(ctx).tooltip<texture_kind_e::HDRI>(
-            "An equirect HDR image cooked into an RGBA16F cube, a sky");
-        enumeration<texture_compression_e>(ctx).tooltip<texture_compression_e::NONE>("Uncompressed RGBA8");
+        enumeration<texture_kind_e>(types).value<texture_kind_e::HDRI>(
+            tooltip("An equirect HDR image cooked into an RGBA16F cube, a sky"));
+        enumeration<texture_compression_e>(types).value<texture_compression_e::NONE>(tooltip("Uncompressed RGBA8"));
 
-        structure<texture_import_t>(ctx)
+        structure<texture_import_t>(types)
             .field<&texture_import_t::kind>()
-            .field<&texture_import_t::srgb>("sRGB")
-            .visible_if<&not_hdri>()
-            .field<&texture_import_t::max_size>()
-            .unit(units::PIXELS)
-            .tooltip("The largest side kept, rounded down to a power of two. 0: the source's")
-            .field<&texture_import_t::mips>()
-            .visible_if<&not_hdri>()
-            .field<&texture_import_t::compression>()
-            .visible_if<&not_hdri>()
-            .field<&texture_import_t::clip>()
-            .min(0.0)
-            .tooltip("The brightest luminance as a multiple of the cooked mean (a sun cut out for a directional "
-                     "light). 0: off")
-            .visible_if<&is_hdri>();
+            .field<&texture_import_t::srgb>(label("sRGB"), visible_if<&not_hdri>)
+            .field<&texture_import_t::max_size>(
+                units::PIXELS, tooltip("The largest side kept, rounded down to a power of two. 0: the source's"))
+            .field<&texture_import_t::mips>(visible_if<&not_hdri>)
+            .field<&texture_import_t::compression>(visible_if<&not_hdri>)
+            .field<&texture_import_t::clip>(
+                min(0.0),
+                tooltip("The brightest luminance as a multiple of the cooked mean (a sun cut out for a directional "
+                        "light). 0: off"),
+                visible_if<&is_hdri>);
 
-        structure<material_remap_t>(ctx)
-            .field<&material_remap_t::name>("Model Material")
+        structure<material_remap_t>(types)
+            .field<&material_remap_t::name>(label("Model Material"))
             .field<&material_remap_t::material>();
 
-        structure<model_import_t>(ctx)
-            .field<&model_import_t::scale>()
-            .min(0.0)
-            .field<&model_import_t::face_forward>()
-            .tooltip("Half a turn about Y on the root: glTF characters face +Z, the engine's forward is -Z")
+        structure<model_import_t>(types)
+            .field<&model_import_t::scale>(min(0.0))
+            .field<&model_import_t::face_forward>(
+                tooltip("Half a turn about Y on the root: glTF characters face +Z, the engine's forward is -Z"))
             .field<&model_import_t::submeshes_as_entities>()
-            .field<&model_import_t::generate_tangents>()
-            .tooltip("Where the source has none (meshoptimizer). Off: zero, shaders derive a frame from the uv "
-                     "gradient")
+            .field<&model_import_t::generate_tangents>(
+                tooltip("Where the source has none (meshoptimizer). Off: zero, shaders derive a frame from the uv "
+                        "gradient"))
             .field<&model_import_t::import_animations>()
-            .field<&model_import_t::emission_scale>()
-            .min(0.0)
-            .unit(units::NITS)
-            .tooltip("Nits of emissive 1 x emission strength (glTF emission has no unit)")
+            .field<&model_import_t::emission_scale>(
+                min(0.0), units::NITS, tooltip("Nits of emissive 1 x emission strength (glTF emission has no unit)"))
             .field<&model_import_t::skipped_clips>()
             .field<&model_import_t::material_remaps>();
     }

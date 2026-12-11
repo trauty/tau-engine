@@ -859,7 +859,7 @@ int main(int argc, char** argv)
     // logging needs init() first: TAU_LOG_* queues onto the worker it starts
     tau::log::init();
     tau::assets::register_engine_types();
-    tau::reflection::register_types();
+    tau::reflection::build();
 
     // the namespace is the vfs scheme cooked assets are keyed under
     if (run.env.input_dirs.empty() || run.env.name_space.empty())

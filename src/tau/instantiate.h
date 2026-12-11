@@ -5,7 +5,6 @@
 #include "tau/defines.h"
 #include "tau/ecs.h"
 #include "tau/reflection.h"
-#include "tau/reflection_visit.h"
 
 #include <atomic>
 #include <span>
@@ -50,33 +49,32 @@ namespace tau::instantiate
     // one component type's values
     struct block_t
     {
-        reflection::type_t type;
+        const reflection::type_t* type = nullptr;
         const reflection::component_ops_t* ops = nullptr;
-        reflection::func_t on_changed;
         // its saved fields holding an entity somewhere: a copy is remapped through them; none: copied as it is
-        std::vector<reflection::field_t> entity_fields;
+        std::vector<const reflection::field_t*> entity_fields;
         std::vector<u32> entities;
         // the component's own flag off
         std::vector<u8> off;
         // an entity field holds an index into the entities
-        std::vector<reflection::any_t> values;
+        reflection::column_t values;
     };
 
     struct prepared_t
     {
-        const reflection::ctx_t* ctx = nullptr;
+        // the types it was prepared with (reflection::generation): a build since leaves it stale
+        u32 generation = 0;
         std::vector<entity_t> entities;
         std::vector<block_t> blocks;
         std::vector<instance_t> instances;
         // an older scene's ids, made up: never kept as guids
         bool generated_ids = false;
-        // nested structs holding entities: their fields that do, by type hash
-        std::vector<std::pair<entt::id_type, std::vector<reflection::field_t>>> struct_entity_fields;
+        // nested structs holding entities: their fields that do
+        std::vector<std::pair<const reflection::type_t*, std::vector<const reflection::field_t*>>> struct_entity_fields;
     };
 
     // owner: names the data in warnings; any thread while the types stay registered. Cancelled: nothing, early
-    prepared_t prepare(const reflection::ctx_t& ctx, const scene_t& scene, std::string_view owner,
-                       const std::atomic<bool>* cancel = nullptr);
+    prepared_t prepare(const scene_t& scene, std::string_view owner, const std::atomic<bool>* cancel = nullptr);
 
     // a scene's guids: its own ids unless made up, missing or taken in the world
     void scene_guids(const world_t& world, const prepared_t& prepared, std::vector<u64>& out);

@@ -48,7 +48,7 @@ namespace tau::prefab
     // thread only
     TAU_ENGINE_API entity_ref_t spawn(world_t& world, asset_t<prefab_t> prefab, const spawn_desc_t& desc = {});
     // that decode ahead of the first spawn (behind a load screen); false: the prefab is not loaded
-    TAU_ENGINE_API bool prepare(world_t& world, asset_t<prefab_t> prefab);
+    TAU_ENGINE_API bool prepare(asset_t<prefab_t> prefab);
 
     // an instance's parts without a transform sit outside its subtree: those of every instance whose root is in one of
     // the subtrees, appended to out (out may be the roots' own vector)

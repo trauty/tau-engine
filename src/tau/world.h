@@ -1,7 +1,6 @@
 #pragma once
 
 #include "tau/ecs.h"
-#include "tau/reflection_fwd.h"
 
 #include <string>
 #include <vector>
@@ -50,7 +49,6 @@ namespace tau
 
         std::string name;
         ecs::registry_t registry;
-        reflection::ctx_t* reflection_ctx = nullptr;
 
         world_t();
         world_t(const world_t&) = delete;

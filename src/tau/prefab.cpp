@@ -30,7 +30,6 @@ namespace tau::prefab
         // a prefab's decoded data; the world's thread only
         struct cached_t
         {
-            const reflection::ctx_t* ctx = nullptr;
             asset_t<prefab_t> prefab;
             u32 generation = 0;
             std::unique_ptr<instantiate::prepared_t> prepared;
@@ -51,14 +50,14 @@ namespace tau::prefab
 
         const modules::unload_hook_registrar_t g_unload({"prepared prefab(s)", &drop_all});
 
-        const instantiate::prepared_t* prepared_of(world_t& world, asset_t<prefab_t> prefab)
+        const instantiate::prepared_t* prepared_of(asset_t<prefab_t> prefab)
         {
             const prefab_t* data = assets::get(prefab);
             if (!data) { return nullptr; }
 
-            if (const auto it = g_cache.find(prefab.guid()); it != g_cache.end() &&
-                                                             it->second.ctx == world.reflection_ctx &&
-                                                             it->second.generation == data->generation)
+            if (const auto it = g_cache.find(prefab.guid());
+                it != g_cache.end() && it->second.prepared->generation == reflection::generation() &&
+                it->second.generation == data->generation)
             {
                 return it->second.prepared.get();
             }
@@ -68,9 +67,8 @@ namespace tau::prefab
             const std::optional<scene_t> flat = asset_loader_t<scene_t>::load(name, data->flat);
             if (!flat) { return nullptr; }
 
-            cached_t cached{
-                world.reflection_ctx, prefab, data->generation,
-                std::make_unique<instantiate::prepared_t>(instantiate::prepare(*world.reflection_ctx, *flat, name))};
+            cached_t cached{prefab, data->generation,
+                            std::make_unique<instantiate::prepared_t>(instantiate::prepare(*flat, name))};
             if (cached.prepared->entities.empty())
             {
                 if (g_warned.insert(prefab.guid()).second) { TAU_LOG_WARN("PREFAB", "{} holds no entities", name); }
@@ -107,7 +105,7 @@ namespace tau::prefab
 
     entity_ref_t spawn(world_t& world, asset_t<prefab_t> prefab, const spawn_desc_t& desc)
     {
-        const instantiate::prepared_t* prepared = prepared_of(world, prefab);
+        const instantiate::prepared_t* prepared = prepared_of(prefab);
         if (!prepared)
         {
             if (!assets::get(prefab) && g_warned.insert(prefab.guid()).second)
@@ -162,7 +160,7 @@ namespace tau::prefab
         return out;
     }
 
-    bool prepare(world_t& world, asset_t<prefab_t> prefab) { return prepared_of(world, prefab) != nullptr; }
+    bool prepare(asset_t<prefab_t> prefab) { return prepared_of(prefab) != nullptr; }
 
     void append_loose_parts(const world_t& world, std::span<const ecs::entity_t> roots, std::vector<ecs::entity_t>& out)
     {

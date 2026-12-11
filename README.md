@@ -221,12 +221,17 @@ components, the hierarchy, poses and destroy.
 
 Reflected fields can be numbers, bools, strings, `vec3` / `vec4`, enums, asset
 handles, data asset references, entity references, structs registered with
-`reflection::structure`, and `std::vector`s of any of these. Scenes store entity
-references by entity GUID, so they survive save and load. Labels come from the
-names (`waypoint_t::wait_time` shows as "Wait Time"); a call after a field or type
-describes it for the inspector: `.tooltip`, `.range(lo, hi)` (a slider) or
-`.min(lo)` (a drag with a floor; edits clamp, loads keep what they read),
-`.step`, `.logarithmic()`, `.color()`, `.unit(...)`, `.hidden()`.
+`structure`, and `std::vector`s of any of these; an enum registers itself where a
+field first names it. Scenes store entity references by entity GUID, so they
+survive save and load. Labels come from the names (`waypoint_t::wait_time` shows
+as "Wait Time"). A field or a type takes its hints for the inspector as
+arguments: `tooltip("...")`, `range(lo, hi)` (a slider) or `min(lo)` (a drag
+with a floor; edits clamp, loads keep what they read), `step(s)`,
+`logarithmic`, `color`, a unit (`units::SECONDS`), `unit_of<&fn>`,
+`visible_if<&fn>`, `hidden`, `label("...")`, `id("saved_name")`. A hint the
+field's type has no use for (a range on a string) does not compile. Write
+`TAU_REFLECT` outside any namespace: its body sees the reflection names without
+a prefix.
 
 ```cpp
 struct waypoint_t { tau::vec3 pos; f32 wait_time = 0.0f; };
@@ -234,23 +239,27 @@ struct patrol_t { std::vector<waypoint_t> points; tau::ecs::entity_t target = ta
 
 TAU_REFLECT()
 {
-    tau::reflection::structure<waypoint_t>(ctx)
+    structure<waypoint_t>(types)
         .field<&waypoint_t::pos>()
-        .field<&waypoint_t::wait_time>().min(0.0).unit(tau::units::SECONDS);
-    tau::reflection::component<patrol_t>(ctx)
-        .tooltip("Walks its points in a loop")
+        .field<&waypoint_t::wait_time>(min(0.0), units::SECONDS);
+    component<patrol_t>(types, tooltip("Walks its points in a loop"))
         .field<&patrol_t::points>()
         .field<&patrol_t::target>();
 }
 ```
 
 A component's saved key is its type's name: after renaming the type, add
-`.renamed_from("old_name_t")` so saved scenes still find it, and
-`.migrate<fn>()` to fix up fields of an older shape as scenes and prefabs are
-read.
+`.renamed_from("old_name_t")` so saved scenes still find it, `id("old_name")` on
+a renamed field, and `.migrate<fn>()` to fix up fields of an older shape as
+scenes and prefabs are read. `.on_changed<fn>()` (`void fn(tau::world_t&,
+tau::ecs::entity_t)`) runs after a load, an undo or an inspector edit set a
+component's fields. Code that knows a type only by its reflection reads
+`tau::reflection::type_of<T>()` or `find(hash)`: its fields (`attr<range_t>(field)`
+for a hint), its enumerators, `type->component` for its calls, and values as a
+type and a pointer (`ref_of(value)`).
 
 **Data assets** hold values shared by many entities (a weapon's tuning, an
-enemy's stats). Register the struct with `reflection::data_type<T>(ctx)`, make
+enemy's stats). Register the struct with `data_type<T>(types)`, make
 the asset in the editor, and point at it from a component with a
 `tau::data_ref_t<T>` field. `tau::data::get_or_default(ref)` reads it without a
 lock, the struct's defaults while it is unset or loading.

@@ -4,7 +4,6 @@
 #include "tau/assets/mesh.h"
 #include "tau/components/reflect.h"
 #include "tau/reflection.h"
-#include "tau/serialization.h"
 
 namespace tau
 {
@@ -21,19 +20,20 @@ namespace tau
 
 namespace tau::reflection
 {
-    void reflect_mesh_renderer(ctx_t& ctx)
+    void reflect_mesh_renderer(types_t& types)
     {
-        component<mesh_renderer_t>(ctx)
-            .field<&mesh_renderer_t::mesh>()
-            .field<&mesh_renderer_t::materials>()
-            .tooltip("One per submesh, an empty slot draws the material the mesh brought")
-            .field<&mesh_renderer_t::casts_shadow>()
-            .field<&mesh_renderer_t::contributes_gi>("Contributes GI")
-            .tooltip("Off: the GI's probe rays pass through it (it neither bounces light nor blocks it there), it "
-                     "still receives the GI; for small or fast movers");
-
         // set_enabled<mesh_renderer_t> turns one off now: dropped from old scenes
-        static constexpr serialization::field_move_t GONE[] = {{"active"}};
-        serialization::register_field_moves<mesh_renderer_t>(GONE);
+        static constexpr field_move_t GONE[] = {{"active"}};
+
+        component<mesh_renderer_t>(types)
+            .field<&mesh_renderer_t::mesh>()
+            .field<&mesh_renderer_t::materials>(
+                tooltip("One per submesh, an empty slot draws the material the mesh brought"))
+            .field<&mesh_renderer_t::casts_shadow>()
+            .field<&mesh_renderer_t::contributes_gi>(
+                label("Contributes GI"),
+                tooltip("Off: the GI's probe rays pass through it (it neither bounces light nor blocks it there), it "
+                        "still receives the GI; for small or fast movers"))
+            .moved_fields(GONE);
     }
 } // namespace tau::reflection

@@ -747,13 +747,14 @@ namespace tau::cooker::model
             nlohmann::json meta = asset_sources::read_meta(path);
             if (meta.contains(import_settings::META_KEY)) { continue; }
 
-            const reflection::any_t base = import_settings::base(get_type_id<texture_t>(), defaults);
-            reflection::any_t value = base;
-            texture_import_t& settings = value.cast<texture_import_t&>();
-            settings.kind = kinds[i];
-            if (settings.kind != texture_kind_e::COLOR) { settings.srgb = false; }
+            const reflection::value_t base = import_settings::base(get_type_id<texture_t>(), defaults);
+            reflection::value_t value = base;
+            texture_import_t* settings = value.as<texture_import_t>();
+            if (!settings) { continue; }
+            settings->kind = kinds[i];
+            if (settings->kind != texture_kind_e::COLOR) { settings->srgb = false; }
 
-            meta[import_settings::META_KEY] = import_settings::meta_object(value, base);
+            meta[import_settings::META_KEY] = import_settings::meta_object(value.cref(), base.cref());
             asset_sources::write_meta(path, meta);
             set++;
         }

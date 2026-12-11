@@ -219,7 +219,7 @@ namespace tau::editor::scene_io
 
     u64 path_changes() { return g_path_changes; }
 
-    void report_unknown_keys(const world_t& world, const editor_context_t& ctx)
+    void report_unknown_keys(const editor_context_t& ctx)
     {
         namespace fs = std::filesystem;
         if (ctx.project_assets_dir.empty()) { return; }
@@ -256,7 +256,7 @@ namespace tau::editor::scene_io
 
             const scene_t scene = serialization::scene_from_json(prefab_data::expand(json, lookup));
             const std::string rel = entry.path().lexically_relative(root).generic_string();
-            for (const serialization::unknown_key_t& key : serialization::unknown_keys(world, scene))
+            for (const serialization::unknown_key_t& key : serialization::unknown_keys(scene))
             {
                 files_of[{key.component, key.field, key.enum_value}].push_back(rel);
             }

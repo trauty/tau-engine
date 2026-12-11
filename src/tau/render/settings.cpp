@@ -83,7 +83,7 @@ namespace tau::renderer::settings
             }
         }
 
-        bool apply_layer(reflection::any_t& value, const nlohmann::json& layer, std::string_view source)
+        bool apply_layer(reflection::ref_t value, const nlohmann::json& layer, std::string_view source)
         {
             std::vector<std::string> rejected;
             reflection_json::apply(value, layer, &rejected);
@@ -155,8 +155,7 @@ namespace tau::renderer::settings
             void ranges(T& value, std::string_view prefix)
             {
                 std::vector<reflection::clamped_field_t> fields;
-                reflection::any_t ref = entt::forward_as_meta(reflection::get_engine_context(), value);
-                reflection::clamp_fields(ref, fields);
+                reflection::clamp_fields(reflection::ref_of(value), fields);
                 for (reflection::clamped_field_t& f : fields)
                 {
                     row_t& r = row(std::string(prefix) + f.path);
@@ -240,7 +239,7 @@ namespace tau::renderer::settings
         bool apply_overrides(T& out, bool debug)
         {
             bool ok = true;
-            reflection::any_t value{std::in_place_type<T>, out};
+            const reflection::ref_t value = reflection::ref_of(out);
             for (const std::string& text : g_overrides)
             {
                 if (std::string_view(text).starts_with(DEBUG_PREFIX) != debug) { continue; }
@@ -253,7 +252,6 @@ namespace tau::renderer::settings
                 }
                 ok &= apply_layer(value, layer, "--set " + text);
             }
-            out = value.cast<T>();
             return ok;
         }
 
@@ -363,372 +361,338 @@ namespace tau::renderer::settings
 
 namespace tau::reflection
 {
-    void reflect_graphics_settings(ctx_t& ctx)
+    void reflect_graphics_settings(types_t& types)
     {
-        structure<renderer::renderer_settings_t>(ctx, "Renderer").field<&renderer::renderer_settings_t::vsync>("VSync");
+        structure<renderer::renderer_settings_t>(types, label("Renderer"))
+            .field<&renderer::renderer_settings_t::vsync>(label("VSync"));
 
-        enumeration<renderer::aa_mode_e>(ctx)
-            .tooltip("SMAA on the display image, TAA on the HDR")
-            .tooltip<renderer::aa_mode_e::SMAA>("SMAA 1x: geometric edges, no history")
-            .tooltip<renderer::aa_mode_e::SMAA_T2X>(
-                "SMAA on two jittered frames, last frame's reprojected by the motion: sub-pixel detail as well")
-            .tooltip<renderer::aa_mode_e::TAA>("Temporal: a new sub-pixel position every frame, accumulated in a "
-                                               "history reprojected by the motion and clipped to the pixel's "
-                                               "neighbourhood");
-        structure<renderer::aa_settings_t>(ctx, "Anti-Aliasing").field<&renderer::aa_settings_t::mode>();
+        enumeration<renderer::aa_mode_e>(types, tooltip("SMAA on the display image, TAA on the HDR"))
+            .value<renderer::aa_mode_e::SMAA>(tooltip("SMAA 1x: geometric edges, no history"))
+            .value<renderer::aa_mode_e::SMAA_T2X>(tooltip(
+                "SMAA on two jittered frames, last frame's reprojected by the motion: sub-pixel detail as well"))
+            .value<renderer::aa_mode_e::TAA>(tooltip("Temporal: a new sub-pixel position every frame, accumulated in a "
+                                                     "history reprojected by the motion and clipped to the pixel's "
+                                                     "neighbourhood"));
+        structure<renderer::aa_settings_t>(types, label("Anti-Aliasing")).field<&renderer::aa_settings_t::mode>();
 
         using shadows_t = renderer::shadow_settings_t;
-        enumeration<renderer::dir_light_filter_e>(ctx, "Directional Light Filter")
-            .tooltip("The directional light cascades' filter")
-            .tooltip<renderer::dir_light_filter_e::PCF>("5x5 texels in 9 taps, inline in the lighting")
-            .tooltip<renderer::dir_light_filter_e::PCSS>("Penumbrae from the directional light's size and the "
-                                                         "blocker distance, in a filter pass with its own history");
-        structure<shadows_t>(ctx, "Shadows")
-            .field<&shadows_t::dir_light_maps>("Directional Light Cascades")
-            .tooltip("The directional light's cascades. Off: one ray towards the directional light")
-            .field<&shadows_t::dir_light_resolution>("Directional Light Resolution")
-            .range(TAU_SHADOW_MINMAX_TILE, 8192)
-            .unit(units::TEXELS)
-            .tooltip("A cascade's side (the atlas is twice that), in steps of 64")
-            .field<&shadows_t::distance_scale>()
-            .min(0.01)
-            .tooltip("Multiplies the scene's base shadow distance")
-            .field<&shadows_t::split_lambda>()
-            .range(0.0, 1.0)
-            .tooltip("0: uniform cascade splits, 1: logarithmic")
-            .field<&shadows_t::lod_error_texels>("LOD Error")
-            .min(0.0)
-            .unit(units::TEXELS)
-            .tooltip("The coarsest level whose error stays below this many cascade texels. 0: level 0")
-            .field<&shadows_t::contact_length>()
-            .min(0.0)
-            .unit(units::METRES)
-            .tooltip("A screen-space march towards the directional light after the cascades. 0: off")
-            .field<&shadows_t::dir_light_filter>("Directional Light Filter")
-            .field<&shadows_t::pcss_history>("PCSS History")
-            .min(0.0)
-            .unit(units::SECONDS)
-            .tooltip("PCSS: seconds of history per pixel. 0: this frame's taps only")
-            .field<&shadows_t::pcss_spatial>("PCSS Spatial")
-            .tooltip("PCSS: an edge-aware blur as wide as the penumbrae around")
-            .field<&shadows_t::local_maps>("Local Light Maps")
-            .tooltip("The local lights' atlas (cube faces, a spot's one face). Off: one ray per light and pixel")
-            .field<&shadows_t::local_resolution>()
-            .range(1024, 8192)
-            .unit(units::TEXELS)
-            .tooltip("The atlas side, a multiple of the local tile")
-            .field<&shadows_t::local_tile>()
-            .range(64, 256)
-            .unit(units::TEXELS)
-            .tooltip("A face's side: 256, 128 or 64. A light takes 6 faces, a spot one")
-            .field<&shadows_t::local_face_budget>()
-            .range(0, TAU_LIGHT_SHADOW_MAX_FACES)
-            .tooltip("Faces rendered per frame at most: the rest wait (a moving light's shadow lags)");
+        enumeration<renderer::dir_light_filter_e>(types, label("Directional Light Filter"),
+                                                  tooltip("The directional light cascades' filter"))
+            .value<renderer::dir_light_filter_e::PCF>(tooltip("5x5 texels in 9 taps, inline in the lighting"))
+            .value<renderer::dir_light_filter_e::PCSS>(
+                tooltip("Penumbrae from the directional light's size and the "
+                        "blocker distance, in a filter pass with its own history"));
+        structure<shadows_t>(types, label("Shadows"))
+            .field<&shadows_t::dir_light_maps>(
+                label("Directional Light Cascades"),
+                tooltip("The directional light's cascades. Off: one ray towards the directional light"))
+            .field<&shadows_t::dir_light_resolution>(
+                label("Directional Light Resolution"), range(TAU_SHADOW_MINMAX_TILE, 8192), units::TEXELS,
+                tooltip("A cascade's side (the atlas is twice that), in steps of 64"))
+            .field<&shadows_t::distance_scale>(min(0.01), tooltip("Multiplies the scene's base shadow distance"))
+            .field<&shadows_t::split_lambda>(range(0.0, 1.0), tooltip("0: uniform cascade splits, 1: logarithmic"))
+            .field<&shadows_t::lod_error_texels>(
+                label("LOD Error"), min(0.0), units::TEXELS,
+                tooltip("The coarsest level whose error stays below this many cascade texels. 0: level 0"))
+            .field<&shadows_t::contact_length>(
+                min(0.0), units::METRES,
+                tooltip("A screen-space march towards the directional light after the cascades. 0: off"))
+            .field<&shadows_t::dir_light_filter>(label("Directional Light Filter"))
+            .field<&shadows_t::pcss_history>(label("PCSS History"), min(0.0), units::SECONDS,
+                                             tooltip("PCSS: seconds of history per pixel. 0: this frame's taps only"))
+            .field<&shadows_t::pcss_spatial>(label("PCSS Spatial"),
+                                             tooltip("PCSS: an edge-aware blur as wide as the penumbrae around"))
+            .field<&shadows_t::local_maps>(
+                label("Local Light Maps"),
+                tooltip("The local lights' atlas (cube faces, a spot's one face). Off: one ray per light and pixel"))
+            .field<&shadows_t::local_resolution>(range(1024, 8192), units::TEXELS,
+                                                 tooltip("The atlas side, a multiple of the local tile"))
+            .field<&shadows_t::local_tile>(range(64, 256), units::TEXELS,
+                                           tooltip("A face's side: 256, 128 or 64. A light takes 6 faces, a spot one"))
+            .field<&shadows_t::local_face_budget>(
+                range(0, TAU_LIGHT_SHADOW_MAX_FACES),
+                tooltip("Faces rendered per frame at most: the rest wait (a moving light's shadow lags)"));
 
         using geometry_t = renderer::geometry_settings_t;
-        structure<geometry_t>(ctx, "Geometry")
-            .field<&geometry_t::lod_error_px>("LOD Error")
-            .min(0.0)
-            .unit(units::PIXELS)
-            .tooltip("The projected simplification error a level may have. 0: level 0");
+        structure<geometry_t>(types, label("Geometry"))
+            .field<&geometry_t::lod_error_px>(
+                label("LOD Error"), min(0.0), units::PIXELS,
+                tooltip("The projected simplification error a level may have. 0: level 0"));
 
         using lighting_t = renderer::lighting_settings_t;
-        structure<lighting_t>(ctx, "Lighting")
-            .field<&lighting_t::ambient_scale>()
-            .min(0.0)
-            .tooltip("The ambient with the GI off (diffuse and specular): the sky x this");
+        structure<lighting_t>(types, label("Lighting"))
+            .field<&lighting_t::ambient_scale>(
+                min(0.0), tooltip("The ambient with the GI off (diffuse and specular): the sky x this"));
 
         using gi_t = renderer::gi_settings_t;
-        enumeration<renderer::gi_occlusion_e>(ctx)
-            .tooltip("The screen GI's directional occlusion")
-            .tooltip<renderer::gi_occlusion_e::HIGH>("1/4 res, a slice per frame")
-            .tooltip<renderer::gi_occlusion_e::VERY_HIGH>("1/2 res, two slices per frame");
-        structure<gi_t>(ctx, "GI")
-            .tooltip("The GI's world side and its screen gather")
-            .field<&gi_t::enabled>()
-            .tooltip("Off: no world data (readers fall back to the sky's ambient), no screen side")
-            .field<&gi_t::spacing_scale>("Probe Spacing Scale")
-            .min(0.01)
-            .tooltip("Multiplies the scene's probe spacing")
-            .field<&gi_t::probe_rays>()
-            .range(1, TAU_GI_PROBE_MAX_RAYS)
-            .tooltip("Rays per probe and update")
-            .field<&gi_t::cascades>()
-            .range(1, TAU_GI_CASCADES)
-            .tooltip("The finest cascades updated (the others keep no data)")
-            .field<&gi_t::cascades_per_frame>()
-            .range(1, TAU_GI_TRACE_SETS)
-            .tooltip("Cascade updates per frame, at most the cascades: cascade 0 every other update, the others in "
-                     "turn")
-            .field<&gi_t::cache_budget>()
-            .range(1, TAU_GI_CACHE_MAX_BUDGET)
-            .logarithmic()
-            .tooltip("Radiance cache entries shaded per frame at most")
-            .field<&gi_t::cache_shadowed_lights>()
-            .tooltip("Lights per cache shade with a shadow test (the brightest), the rest scaled by their visibility")
-            .field<&gi_t::gather_scale>()
-            .range(1, 4)
-            .tooltip("The screen side: a gather ray per scale x scale pixel block (2: half res, 4: quarter). 1, 2 or "
-                     "4")
-            .field<&gi_t::denoise_radius>()
-            .range(1, TAU_GI_DENOISE_MAX_RADIUS)
-            .tooltip("The gather's denoise radius in gather texels")
-            .field<&gi_t::occlusion>()
-            .tooltip("The occlusion of the diffuse GI and the specular's. Off: the gather's near-field obscurance "
-                     "occludes the specular only")
-            .field<&gi_t::boost_frames>()
-            .tooltip("After a start or load, a cut of the main view, a full lighting change (and in a changed region "
-                     "for as long): probes and cache entries follow at once, easing back to their hysteresis over "
-                     "this many frames (a smaller lighting change: from lower down, fewer). 0: never");
+        enumeration<renderer::gi_occlusion_e>(types, tooltip("The screen GI's directional occlusion"))
+            .value<renderer::gi_occlusion_e::HIGH>(tooltip("1/4 res, a slice per frame"))
+            .value<renderer::gi_occlusion_e::VERY_HIGH>(tooltip("1/2 res, two slices per frame"));
+        structure<gi_t>(types, label("GI"), tooltip("The GI's world side and its screen gather"))
+            .field<&gi_t::enabled>(
+                tooltip("Off: no world data (readers fall back to the sky's ambient), no screen side"))
+            .field<&gi_t::spacing_scale>(label("Probe Spacing Scale"), min(0.01),
+                                         tooltip("Multiplies the scene's probe spacing"))
+            .field<&gi_t::probe_rays>(range(1, TAU_GI_PROBE_MAX_RAYS), tooltip("Rays per probe and update"))
+            .field<&gi_t::cascades>(range(1, TAU_GI_CASCADES),
+                                    tooltip("The finest cascades updated (the others keep no data)"))
+            .field<&gi_t::cascades_per_frame>(
+                range(1, TAU_GI_TRACE_SETS),
+                tooltip("Cascade updates per frame, at most the cascades: cascade 0 every other update, the others in "
+                        "turn"))
+            .field<&gi_t::cache_budget>(range(1, TAU_GI_CACHE_MAX_BUDGET), logarithmic,
+                                        tooltip("Radiance cache entries shaded per frame at most"))
+            .field<&gi_t::cache_shadowed_lights>(tooltip(
+                "Lights per cache shade with a shadow test (the brightest), the rest scaled by their visibility"))
+            .field<&gi_t::gather_scale>(
+                range(1, 4),
+                tooltip(
+                    "The screen side: a gather ray per scale x scale pixel block (2: half res, 4: quarter). 1, 2 or "
+                    "4"))
+            .field<&gi_t::denoise_radius>(range(1, TAU_GI_DENOISE_MAX_RADIUS),
+                                          tooltip("The gather's denoise radius in gather texels"))
+            .field<&gi_t::occlusion>(
+                tooltip("The occlusion of the diffuse GI and the specular's. Off: the gather's near-field obscurance "
+                        "occludes the specular only"))
+            .field<&gi_t::boost_frames>(tooltip(
+                "After a start or load, a cut of the main view, a full lighting change (and in a changed region "
+                "for as long): probes and cache entries follow at once, easing back to their hysteresis over "
+                "this many frames (a smaller lighting change: from lower down, fewer). 0: never"));
 
         using reflections_t = renderer::reflection_settings_t;
-        enumeration<renderer::reflection_trace_e>(ctx)
-            .tooltip("How the reflections find their hits")
-            .tooltip<renderer::reflection_trace_e::RAYS>("Ray traced")
-            .tooltip<renderer::reflection_trace_e::SSR>(
+        enumeration<renderer::reflection_trace_e>(types, tooltip("How the reflections find their hits"))
+            .value<renderer::reflection_trace_e::RAYS>(tooltip("Ray traced"))
+            .value<renderer::reflection_trace_e::SSR>(tooltip(
                 "Screen-space: marched through the depth, last frame's lit image at a hit, the specular ambient "
-                "where the screen doesn't know (behind a thick object, off screen)")
-            .tooltip<renderer::reflection_trace_e::HYBRID>("Marched, then ray traced where the march found nothing")
-            .tooltip<renderer::reflection_trace_e::AUTO>(
-                "Rays where the device traces in hardware (every device of the minimum spec), else SSR");
-        structure<reflections_t>(ctx, "Reflections")
-            .tooltip("A GGX ray per scale x scale pixel block below the max roughness, resolved at full resolution "
-                     "and blended over seconds. Independent of the GI (without it the hits take the sky's ambient)")
-            .field<&reflections_t::rough_max>("Max Roughness")
-            .min(0.0)
-            .tooltip("Traced below this roughness, fading in over the top fade of the range. 0: off (the specular "
-                     "ambient alone)")
-            .field<&reflections_t::fade>()
-            .range(0.0, 1.0)
-            .tooltip("The top share of the roughness range the reflections fade in over")
+                "where the screen doesn't know (behind a thick object, off screen)"))
+            .value<renderer::reflection_trace_e::HYBRID>(
+                tooltip("Marched, then ray traced where the march found nothing"))
+            .value<renderer::reflection_trace_e::AUTO>(
+                tooltip("Rays where the device traces in hardware (every device of the minimum spec), else SSR"));
+        structure<reflections_t>(
+            types, label("Reflections"),
+            tooltip("A GGX ray per scale x scale pixel block below the max roughness, resolved at full resolution "
+                    "and blended over seconds. Independent of the GI (without it the hits take the sky's ambient)"))
+            .field<&reflections_t::rough_max>(
+                label("Max Roughness"), min(0.0),
+                tooltip("Traced below this roughness, fading in over the top fade of the range. 0: off (the specular "
+                        "ambient alone)"))
+            .field<&reflections_t::fade>(range(0.0, 1.0),
+                                         tooltip("The top share of the roughness range the reflections fade in over"))
             .field<&reflections_t::trace>()
-            .field<&reflections_t::scale>()
-            .range(1, 4)
-            .tooltip("A ray per scale x scale pixel block: 1, 2 or 4")
-            .field<&reflections_t::ssr_thickness>("SSR Thickness")
-            .min(0.0)
-            .tooltip("SSR's surface thickness: x the depth at the hit, + 5 cm")
-            .field<&reflections_t::resolve>()
-            .tooltip("Each pixel weighs the rays around it by its lobe. Off: its block's ray alone")
-            .field<&reflections_t::history>()
-            .min(0.0)
-            .unit(units::SECONDS)
-            .tooltip("Seconds of history (64 frames at most). 0: this frame's rays alone");
+            .field<&reflections_t::scale>(range(1, 4), tooltip("A ray per scale x scale pixel block: 1, 2 or 4"))
+            .field<&reflections_t::ssr_thickness>(label("SSR Thickness"), min(0.0),
+                                                  tooltip("SSR's surface thickness: x the depth at the hit, + 5 cm"))
+            .field<&reflections_t::resolve>(
+                tooltip("Each pixel weighs the rays around it by its lobe. Off: its block's ray alone"))
+            .field<&reflections_t::history>(
+                min(0.0), units::SECONDS,
+                tooltip("Seconds of history (64 frames at most). 0: this frame's rays alone"));
 
         using probes_t = renderer::reflection_probe_settings_t;
-        structure<probes_t>(ctx, "Reflection Probes")
-            .tooltip("Captured at runtime from their capture points, one probe at a time in turn. Independent of the "
-                     "GI (without it the hits take the sky's ambient and nothing refits them)")
-            .field<&probes_t::enabled>()
-            .tooltip("Probes replace the specular ambient where they cover. Off: none, no capture work (their cubes "
-                     "freed)")
-            .field<&probes_t::faces_per_frame>()
-            .range(1, 6)
-            .tooltip("Cube faces captured per frame; the load fade-in (GI boost frames) raises it so every probe is "
-                     "captured inside it")
-            .field<&probes_t::refresh_blend>()
-            .range(0.0, 1.0)
-            .tooltip("A refresh's blend into the last capture (replacing inside the fade-in, easing back). 0: no "
-                     "refresh, only new and changed probes captured")
-            .field<&probes_t::rough_max>("Max Roughness")
-            .min(0.0)
-            .tooltip("The probe term fades out over the 0.2 below this roughness (the specular ambient above)")
-            .field<&probes_t::refit_max>("Max Refit")
-            .min(0.0)
-            .tooltip("The refit's ratio at most");
+        structure<probes_t>(
+            types, label("Reflection Probes"),
+            tooltip("Captured at runtime from their capture points, one probe at a time in turn. Independent of the "
+                    "GI (without it the hits take the sky's ambient and nothing refits them)"))
+            .field<&probes_t::enabled>(
+                tooltip("Probes replace the specular ambient where they cover. Off: none, no capture work (their cubes "
+                        "freed)"))
+            .field<&probes_t::faces_per_frame>(
+                range(1, 6),
+                tooltip("Cube faces captured per frame; the load fade-in (GI boost frames) raises it so every probe is "
+                        "captured inside it"))
+            .field<&probes_t::refresh_blend>(
+                range(0.0, 1.0),
+                tooltip("A refresh's blend into the last capture (replacing inside the fade-in, easing back). 0: no "
+                        "refresh, only new and changed probes captured"))
+            .field<&probes_t::rough_max>(
+                label("Max Roughness"), min(0.0),
+                tooltip("The probe term fades out over the 0.2 below this roughness (the specular ambient above)"))
+            .field<&probes_t::refit_max>(label("Max Refit"), min(0.0), tooltip("The refit's ratio at most"));
 
         using volumetrics_t = renderer::volumetric_settings_t;
-        enumeration<renderer::volumetric_pixel_e>(ctx, "Volumetric Per Pixel")
-            .tooltip("Which local lights scatter per pixel instead of in the froxels")
-            .tooltip<renderer::volumetric_pixel_e::OFF>("None: every light in the froxels")
-            .tooltip<renderer::volumetric_pixel_e::OPTED_IN>("The lights whose volumetric mode says so")
-            .tooltip<renderer::volumetric_pixel_e::ALL>("Every light (debugging, the froxels against the per-pixel "
-                                                        "path)");
-        structure<volumetrics_t>(ctx, "Volumetrics")
-            .tooltip("Froxels around the main view wherever the scene has fog (the environment's height fog or a fog "
-                     "volume), lit by the directional light, the local lights and the GI, blended over seconds")
-            .field<&volumetrics_t::enabled>()
-            .tooltip("Off: no fog drawn, its grid freed (the directional light still dims through the medium on "
-                     "surfaces)")
-            .field<&volumetrics_t::columns>()
-            .range(16, 512)
-            .tooltip("The grid's columns at 16:9 (160: 160 x 90). Any other aspect keeps that cell count per slice, "
-                     "split by the aspect (square 120 x 120, portrait 90 x 160), at most a cell per 4 px")
-            .field<&volumetrics_t::slices>()
-            .range(8, 256)
-            .tooltip("Depth slices, exponential from 0.5 m to the scene's fog distance")
-            .field<&volumetrics_t::distance_scale>()
-            .min(0.01)
-            .tooltip("Multiplies the scene's fog distance")
-            .field<&volumetrics_t::history>()
-            .min(0.0)
-            .unit(units::SECONDS)
-            .tooltip("Seconds of history (the per-frame jitter converges in it, 50 frames at most). 0: this frame's "
-                     "alone")
-            .field<&volumetrics_t::beyond>("Height Fog Beyond")
-            .tooltip("The height fog past the grid's far end, analytically (unshadowed directional light, the sky's "
-                     "ambient)")
-            .field<&volumetrics_t::light_transmittance>("Local Light Transmittance")
-            .tooltip("The local lights dim through the medium between them and what they light (surfaces, glass, "
-                     "the GI's and reflections' hits, the froxels), as the directional light does. Off: they reach "
-                     "it undimmed")
-            .field<&volumetrics_t::smooth>("Smooth Lookup")
-            .tooltip("The grid read with a cubic B-spline across the screen (no cell edges near lights). Off: one "
-                     "linear tap")
-            .field<&volumetrics_t::near_taps>("Near Light Taps")
-            .range(1, 32)
-            .tooltip("A light beside a froxel taken at this many points along the cell's depth (a single jittered "
-                     "sample misses the peak by the light: its halo flickers and averages ~30 % dark). 1: the "
-                     "jittered point alone")
-            .field<&volumetrics_t::per_pixel>("Per-Pixel Lights")
-            .tooltip("The local lights scattering per pixel: the in-scatter along each pixel's ray through their "
-                     "cones and spheres, shadowed, blended over the history")
-            .field<&volumetrics_t::per_pixel_samples>("Per-Pixel Samples")
-            .range(1, 64)
-            .tooltip("Samples per light along each ray, every frame, at most (a ray passing through it: by the "
-                     "angle its segment spans seen from the light)")
-            .field<&volumetrics_t::per_pixel_scale>("Per-Pixel Scale")
-            .range(1, 4)
-            .tooltip("Pixels per evaluated texel along each axis (2: half res, read through a depth-aware upsample)")
-            .field<&volumetrics_t::dense_per_pixel>()
-            .tooltip("The dense fog volumes ray-marched per pixel. Off: the froxels take them")
-            .field<&volumetrics_t::dense_scale>()
-            .range(1, 4)
-            .tooltip("The march's pixels per texel along each axis (2: half res, read through a depth-aware "
-                     "upsample)")
-            .field<&volumetrics_t::dense_steps>()
-            .range(4, 512)
-            .tooltip("Steps along a pixel's ray through the dense volumes at most (fewer where the voxels are "
-                     "coarser)")
-            .field<&volumetrics_t::dense_light_grids>()
-            .range(0, TAU_FOG_DENSE_LIGHT_GRIDS)
-            .tooltip("Per dense volume, the local lights reaching it with a transmittance grid of their own (the "
-                     "others: a short chord through its density)");
+        enumeration<renderer::volumetric_pixel_e>(
+            types, label("Volumetric Per Pixel"),
+            tooltip("Which local lights scatter per pixel instead of in the froxels"))
+            .value<renderer::volumetric_pixel_e::OFF>(tooltip("None: every light in the froxels"))
+            .value<renderer::volumetric_pixel_e::OPTED_IN>(tooltip("The lights whose volumetric mode says so"))
+            .value<renderer::volumetric_pixel_e::ALL>(
+                tooltip("Every light (debugging, the froxels against the per-pixel "
+                        "path)"));
+        structure<volumetrics_t>(
+            types, label("Volumetrics"),
+            tooltip("Froxels around the main view wherever the scene has fog (the environment's height fog or a fog "
+                    "volume), lit by the directional light, the local lights and the GI, blended over seconds"))
+            .field<&volumetrics_t::enabled>(
+                tooltip("Off: no fog drawn, its grid freed (the directional light still dims through the medium on "
+                        "surfaces)"))
+            .field<&volumetrics_t::columns>(
+                range(16, 512),
+                tooltip("The grid's columns at 16:9 (160: 160 x 90). Any other aspect keeps that cell count per slice, "
+                        "split by the aspect (square 120 x 120, portrait 90 x 160), at most a cell per 4 px"))
+            .field<&volumetrics_t::slices>(range(8, 256),
+                                           tooltip("Depth slices, exponential from 0.5 m to the scene's fog distance"))
+            .field<&volumetrics_t::distance_scale>(min(0.01), tooltip("Multiplies the scene's fog distance"))
+            .field<&volumetrics_t::history>(
+                min(0.0), units::SECONDS,
+                tooltip("Seconds of history (the per-frame jitter converges in it, 50 frames at most). 0: this frame's "
+                        "alone"))
+            .field<&volumetrics_t::beyond>(
+                label("Height Fog Beyond"),
+                tooltip("The height fog past the grid's far end, analytically (unshadowed directional light, the sky's "
+                        "ambient)"))
+            .field<&volumetrics_t::light_transmittance>(
+                label("Local Light Transmittance"),
+                tooltip("The local lights dim through the medium between them and what they light (surfaces, glass, "
+                        "the GI's and reflections' hits, the froxels), as the directional light does. Off: they reach "
+                        "it undimmed"))
+            .field<&volumetrics_t::smooth>(
+                label("Smooth Lookup"),
+                tooltip("The grid read with a cubic B-spline across the screen (no cell edges near lights). Off: one "
+                        "linear tap"))
+            .field<&volumetrics_t::near_taps>(
+                label("Near Light Taps"), range(1, 32),
+                tooltip("A light beside a froxel taken at this many points along the cell's depth (a single jittered "
+                        "sample misses the peak by the light: its halo flickers and averages ~30 % dark). 1: the "
+                        "jittered point alone"))
+            .field<&volumetrics_t::per_pixel>(
+                label("Per-Pixel Lights"),
+                tooltip("The local lights scattering per pixel: the in-scatter along each pixel's ray through their "
+                        "cones and spheres, shadowed, blended over the history"))
+            .field<&volumetrics_t::per_pixel_samples>(
+                label("Per-Pixel Samples"), range(1, 64),
+                tooltip("Samples per light along each ray, every frame, at most (a ray passing through it: by the "
+                        "angle its segment spans seen from the light)"))
+            .field<&volumetrics_t::per_pixel_scale>(
+                label("Per-Pixel Scale"), range(1, 4),
+                tooltip(
+                    "Pixels per evaluated texel along each axis (2: half res, read through a depth-aware upsample)"))
+            .field<&volumetrics_t::dense_per_pixel>(
+                tooltip("The dense fog volumes ray-marched per pixel. Off: the froxels take them"))
+            .field<&volumetrics_t::dense_scale>(
+                range(1, 4),
+                tooltip("The march's pixels per texel along each axis (2: half res, read through a depth-aware "
+                        "upsample)"))
+            .field<&volumetrics_t::dense_steps>(
+                range(4, 512),
+                tooltip("Steps along a pixel's ray through the dense volumes at most (fewer where the voxels are "
+                        "coarser)"))
+            .field<&volumetrics_t::dense_light_grids>(
+                range(0, TAU_FOG_DENSE_LIGHT_GRIDS),
+                tooltip("Per dense volume, the local lights reaching it with a transmittance grid of their own (the "
+                        "others: a short chord through its density)"));
 
-        data_type<renderer::graphics_settings_t>(ctx)
-            .partial()
+        data_type<renderer::graphics_settings_t>(types, partial)
             .field<&renderer::graphics_settings_t::renderer>()
-            .field<&renderer::graphics_settings_t::aa>("Anti-Aliasing")
+            .field<&renderer::graphics_settings_t::aa>(label("Anti-Aliasing"))
             .field<&renderer::graphics_settings_t::shadows>()
             .field<&renderer::graphics_settings_t::geometry>()
             .field<&renderer::graphics_settings_t::lighting>()
             .field<&renderer::graphics_settings_t::gi>()
             .field<&renderer::graphics_settings_t::reflections>()
-            .field<&renderer::graphics_settings_t::probes>("Reflection Probes")
+            .field<&renderer::graphics_settings_t::probes>(label("Reflection Probes"))
             .field<&renderer::graphics_settings_t::volumetrics>();
 
         using lighting_debug_t = renderer::lighting_debug_t;
-        structure<lighting_debug_t>(ctx, "Lighting Debug")
-            .field<&lighting_debug_t::dir_light>("Directional Light")
-            .tooltip("Off drops the directional light (the sky stays)")
-            .field<&lighting_debug_t::local_lights>()
-            .tooltip("Off leaves only the directional light, sky and emission")
-            .field<&lighting_debug_t::light_grid_culling>()
-            .tooltip("Off: the light grid lists every light in every cell, up to its cap (checks its culling)")
-            .field<&lighting_debug_t::decal_lights>()
-            .tooltip("Off leaves emissive decals' emission without its area light")
-            .field<&lighting_debug_t::transparency>()
-            .tooltip("Off skips the transparent domain");
+        structure<lighting_debug_t>(types, label("Lighting Debug"))
+            .field<&lighting_debug_t::dir_light>(label("Directional Light"),
+                                                 tooltip("Off drops the directional light (the sky stays)"))
+            .field<&lighting_debug_t::local_lights>(tooltip("Off leaves only the directional light, sky and emission"))
+            .field<&lighting_debug_t::light_grid_culling>(
+                tooltip("Off: the light grid lists every light in every cell, up to its cap (checks its culling)"))
+            .field<&lighting_debug_t::decal_lights>(
+                tooltip("Off leaves emissive decals' emission without its area light"))
+            .field<&lighting_debug_t::transparency>(tooltip("Off skips the transparent domain"));
 
         using gi_debug_t = renderer::gi_debug_t;
-        structure<gi_debug_t>(ctx, "GI Debug")
-            .field<&gi_debug_t::cache_bounce>()
-            .tooltip("The cache shading adds the probes' irradiance (multi-bounce). Off: direct light only")
-            .field<&gi_debug_t::freeze>()
-            .tooltip("The cascades, their schedule and the cache stay as they are")
-            .field<&gi_debug_t::surface>("Surface GI")
-            .tooltip("Off: surfaces take no GI and no ambient (the world side keeps running for the fog's light)")
-            .field<&gi_debug_t::overlay_probes>()
-            .tooltip("An overlay on the main view: the probes (dimmed until traced, grey when buried)")
-            .field<&gi_debug_t::overlay_hits>()
-            .tooltip("Of every 16th probe of the set traced last, the ray hits (green front face, red back face)")
-            .field<&gi_debug_t::overlay_misses>()
-            .tooltip("Of every 16th probe of the set traced last, the rays that missed")
-            .field<&gi_debug_t::overlay_cascade>()
-            .range(-1, static_cast<i32>(TAU_GI_CASCADES) - 1)
-            .tooltip("The probes' cascade shown. -1: all");
+        structure<gi_debug_t>(types, label("GI Debug"))
+            .field<&gi_debug_t::cache_bounce>(
+                tooltip("The cache shading adds the probes' irradiance (multi-bounce). Off: direct light only"))
+            .field<&gi_debug_t::freeze>(tooltip("The cascades, their schedule and the cache stay as they are"))
+            .field<&gi_debug_t::surface>(
+                label("Surface GI"),
+                tooltip("Off: surfaces take no GI and no ambient (the world side keeps running for the fog's light)"))
+            .field<&gi_debug_t::overlay_probes>(
+                tooltip("An overlay on the main view: the probes (dimmed until traced, grey when buried)"))
+            .field<&gi_debug_t::overlay_hits>(
+                tooltip("Of every 16th probe of the set traced last, the ray hits (green front face, red back face)"))
+            .field<&gi_debug_t::overlay_misses>(
+                tooltip("Of every 16th probe of the set traced last, the rays that missed"))
+            .field<&gi_debug_t::overlay_cascade>(range(-1, static_cast<i32>(TAU_GI_CASCADES) - 1),
+                                                 tooltip("The probes' cascade shown. -1: all"));
 
         using reflection_debug_t = renderer::reflection_debug_t;
-        structure<reflection_debug_t>(ctx, "Reflections Debug")
-            .field<&reflection_debug_t::cache>("Read Cache")
-            .tooltip("Off: hits never read the radiance cache (shaded instead)")
-            .field<&reflection_debug_t::screen>("Read Screen")
-            .tooltip("Off: hits never read last frame's image (shaded instead)");
+        structure<reflection_debug_t>(types, label("Reflections Debug"))
+            .field<&reflection_debug_t::cache>(label("Read Cache"),
+                                               tooltip("Off: hits never read the radiance cache (shaded instead)"))
+            .field<&reflection_debug_t::screen>(label("Read Screen"),
+                                                tooltip("Off: hits never read last frame's image (shaded instead)"));
 
         using probe_debug_t = renderer::reflection_probe_debug_t;
-        structure<probe_debug_t>(ctx, "Reflection Probes Debug")
-            .field<&probe_debug_t::refit>()
-            .tooltip("Off: no refit by the pixel's ambient over the probe's irradiance")
-            .field<&probe_debug_t::box>("Box Projection")
-            .tooltip("Off: no box projection")
-            .field<&probe_debug_t::specular_occlusion>()
-            .tooltip("Off: no specular occlusion on the probe term");
+        structure<probe_debug_t>(types, label("Reflection Probes Debug"))
+            .field<&probe_debug_t::refit>(tooltip("Off: no refit by the pixel's ambient over the probe's irradiance"))
+            .field<&probe_debug_t::box>(label("Box Projection"), tooltip("Off: no box projection"))
+            .field<&probe_debug_t::specular_occlusion>(tooltip("Off: no specular occlusion on the probe term"));
 
         using volumetric_debug_t = renderer::volumetric_debug_t;
-        structure<volumetric_debug_t>(ctx, "Volumetrics Debug")
-            .field<&volumetric_debug_t::dir_light>("Directional Light Scatter")
-            .tooltip("Off: the directional light scatters nothing (the fog still absorbs)")
-            .field<&volumetric_debug_t::local_lights>("Local Light Scatter")
-            .tooltip("Off: the local lights scatter nothing (the fog still absorbs)")
-            .field<&volumetric_debug_t::gi>("GI Scatter")
-            .tooltip("Off: the GI scatters nothing (the fog still absorbs)")
-            .field<&volumetric_debug_t::gi_rays>("Fog on GI Rays")
-            .tooltip("Off: the GI's rays pass the fog untouched")
-            .field<&volumetric_debug_t::dense_animate>()
-            .tooltip("The dense volumes' wind and evolution run. Off: their noise stays where it is (a still image "
-                     "the path tracer can converge on)");
+        structure<volumetric_debug_t>(types, label("Volumetrics Debug"))
+            .field<&volumetric_debug_t::dir_light>(
+                label("Directional Light Scatter"),
+                tooltip("Off: the directional light scatters nothing (the fog still absorbs)"))
+            .field<&volumetric_debug_t::local_lights>(
+                label("Local Light Scatter"), tooltip("Off: the local lights scatter nothing (the fog still absorbs)"))
+            .field<&volumetric_debug_t::gi>(label("GI Scatter"),
+                                            tooltip("Off: the GI scatters nothing (the fog still absorbs)"))
+            .field<&volumetric_debug_t::gi_rays>(label("Fog on GI Rays"),
+                                                 tooltip("Off: the GI's rays pass the fog untouched"))
+            .field<&volumetric_debug_t::dense_animate>(
+                tooltip("The dense volumes' wind and evolution run. Off: their noise stays where it is (a still image "
+                        "the path tracer can converge on)"));
 
         using geometry_debug_t = renderer::geometry_debug_t;
-        structure<geometry_debug_t>(ctx, "Geometry Debug")
-            .field<&geometry_debug_t::forced_lod>("Forced LOD")
-            .min(-1)
-            .tooltip("This level everywhere. -1: off")
+        structure<geometry_debug_t>(types, label("Geometry Debug"))
+            .field<&geometry_debug_t::forced_lod>(label("Forced LOD"), min(-1),
+                                                  tooltip("This level everywhere. -1: off"))
             .field<&geometry_debug_t::occlusion>()
             .field<&geometry_debug_t::cone_culling>()
-            .field<&geometry_debug_t::freeze>("Freeze Culling")
-            .tooltip("The cull camera, Hi-Z and levels stay as they are");
+            .field<&geometry_debug_t::freeze>(label("Freeze Culling"),
+                                              tooltip("The cull camera, Hi-Z and levels stay as they are"));
 
         using path_trace_t = renderer::path_trace_settings_t;
-        enumeration<renderer::path_trace_mode_e>(ctx)
-            .tooltip("The path tracer's estimator")
-            .tooltip<renderer::path_trace_mode_e::FULL>("Lambert + GGX, normal maps")
-            .tooltip<renderer::path_trace_mode_e::DIFFUSE>("Lambert only, metals black")
-            .tooltip<renderer::path_trace_mode_e::INDIRECT>(
-                "DIFFUSE without emission or light at the first event: the light that scattered at least once")
-            .tooltip<renderer::path_trace_mode_e::IRRADIANCE>(
-                "INDIRECT on a white first hit, sky pixels black: E / pi there")
-            .tooltip<renderer::path_trace_mode_e::DIRECT>(
+        enumeration<renderer::path_trace_mode_e>(types, tooltip("The path tracer's estimator"))
+            .value<renderer::path_trace_mode_e::FULL>(tooltip("Lambert + GGX, normal maps"))
+            .value<renderer::path_trace_mode_e::DIFFUSE>(tooltip("Lambert only, metals black"))
+            .value<renderer::path_trace_mode_e::INDIRECT>(
+                tooltip("DIFFUSE without emission or light at the first event: the light that scattered at least once"))
+            .value<renderer::path_trace_mode_e::IRRADIANCE>(
+                tooltip("INDIRECT on a white first hit, sky pixels black: E / pi there"))
+            .value<renderer::path_trace_mode_e::DIRECT>(tooltip(
                 "FULL's first event only (a surface's emission, directional light and lights, or a fog collision's; "
-                "the sky behind it): the raster's direct terms at ambient 0, its fog without the GI scatter");
-        structure<path_trace_t>(ctx, "Path Tracer")
-            .tooltip("The ground-truth path tracer (the debug view Path traced)")
-            .field<&path_trace_t::bounces>()
-            .tooltip("After the camera ray; Russian roulette from the second")
-            .field<&path_trace_t::max_samples>()
-            .min(1)
-            .tooltip("Samples per pixel, then it stops")
-            .field<&path_trace_t::seed>()
-            .tooltip("Another seed: an independent image (noise estimates)")
+                "the sky behind it): the raster's direct terms at ambient 0, its fog without the GI scatter"));
+        structure<path_trace_t>(types, label("Path Tracer"),
+                                tooltip("The ground-truth path tracer (the debug view Path traced)"))
+            .field<&path_trace_t::bounces>(tooltip("After the camera ray; Russian roulette from the second"))
+            .field<&path_trace_t::max_samples>(min(1), tooltip("Samples per pixel, then it stops"))
+            .field<&path_trace_t::seed>(tooltip("Another seed: an independent image (noise estimates)"))
             .field<&path_trace_t::mode>()
-            .field<&path_trace_t::glass_shadows>()
-            .tooltip("Shadow rays through glass take its transmission (exact for thin glass). Off: they pass it, as "
-                     "the raster's shadows do");
+            .field<&path_trace_t::glass_shadows>(
+                tooltip("Shadow rays through glass take its transmission (exact for thin glass). Off: they pass it, as "
+                        "the raster's shadows do"));
 
         using debug_t = renderer::render_debug_t;
-        structure<debug_t>(ctx)
-            .tooltip("Switches for looking into the renderer, not a preset's or a player's")
+        structure<debug_t>(types, tooltip("Switches for looking into the renderer, not a preset's or a player's"))
             .field<&debug_t::lighting>()
             .field<&debug_t::gi>()
             .field<&debug_t::reflections>()
-            .field<&debug_t::probes>("Reflection Probes")
+            .field<&debug_t::probes>(label("Reflection Probes"))
             .field<&debug_t::volumetrics>()
             .field<&debug_t::geometry>()
-            .field<&debug_t::pt>("Path Tracer");
+            .field<&debug_t::pt>(label("Path Tracer"));
 
-        structure<renderer::graphics_preset_ref_t>(ctx, "Graphics Preset")
+        structure<renderer::graphics_preset_ref_t>(types, label("Graphics Preset"))
             .field<&renderer::graphics_preset_ref_t::name>()
             .field<&renderer::graphics_preset_ref_t::layer>();
-        data_type<renderer::graphics_presets_t>(ctx)
+        data_type<renderer::graphics_presets_t>(types)
             .field<&renderer::graphics_presets_t::presets>()
             .field<&renderer::graphics_presets_t::default_preset>();
     }

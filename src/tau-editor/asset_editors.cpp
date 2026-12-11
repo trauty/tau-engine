@@ -112,9 +112,9 @@ namespace tau::editor::asset_editors
             history::end(world);
         }
 
-        std::vector<std::string> material_slots(const reflection::any_t& instance)
+        std::vector<std::string> material_slots(reflection::cref_t instance)
         {
-            const mesh_renderer_t* renderer = instance.try_cast<const mesh_renderer_t>();
+            const mesh_renderer_t* renderer = instance.as<mesh_renderer_t>();
             const mesh_t* mesh = renderer ? assets::get(renderer->mesh) : nullptr;
             if (!mesh) { return {}; }
 

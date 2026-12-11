@@ -1,36 +1,246 @@
 #include "reflection.h"
 
-#include "tau/asset.h"
 #include "tau/assets/import_settings.h"
 #include "tau/components/reflect.h"
-#include "tau/ecs_fwd.h"
 #include "tau/hash.h"
 #include "tau/log.h"
-#include "tau/math.h"
 #include "tau/modules.h"
 #include "tau/os.h"
-#include "tau/reflection_visit.h"
 
 #include <algorithm>
-#include <array>
 #include <atomic>
 #include <cstring>
-#include <entt/entt.hpp>
-#include <entt/meta/meta.hpp>
+#include <deque>
 #include <limits>
-#include <shared_mutex>
+#include <memory>
 #include <string>
 #include <type_traits>
+#include <unordered_map>
 #include <vector>
 
 namespace tau::reflection
 {
     namespace
     {
+        // attribute values, kept with the types
+        struct arena_t
+        {
+            static constexpr size_t BLOCK = 4096;
+
+            std::vector<std::unique_ptr<std::byte[]>> blocks;
+            size_t used = 0;
+            size_t capacity = 0;
+
+            void* store(const void* value, size_t size, size_t align)
+            {
+                size_t at = (used + align - 1) & ~(align - 1);
+                if (blocks.empty() || at + size > capacity)
+                {
+                    capacity = std::max(BLOCK, size + align);
+                    blocks.push_back(std::make_unique<std::byte[]>(capacity));
+                    used = 0;
+                    at = 0;
+                }
+                std::byte* out = blocks.back().get() + at;
+                if (size > 0) { std::memcpy(out, value, size); }
+                used = at + size;
+                return out;
+            }
+        };
+
+        struct key_alias_t
+        {
+            u32 from_hash = 0;
+            std::string_view to;
+            u32 to_hash = 0;
+        };
+
+        struct migration_t
+        {
+            u32 key_hash = 0;
+            migrate_fn_t fn = nullptr;
+        };
+    } // namespace
+
+    struct types_t
+    {
+        u32 generation = 0;
+        // stable addresses: fields and builders point at them
+        std::deque<type_t> types;
+        std::unordered_map<u32, type_t*> by_hash;
+        std::vector<const type_t*> order;
+        // what C++ type a named key belongs to
+        std::unordered_map<u32, std::string> qualified;
+        // a registration whose key another type holds writes here
+        std::deque<type_t> discarded;
+        std::deque<std::string> strings;
+        std::deque<component_ops_t> components;
+        arena_t arena;
+        std::vector<key_alias_t> aliases;
+        std::vector<migration_t> migrations;
+        std::unordered_map<u32, std::vector<stored_move_t>> moves;
+
+        std::string_view own(std::string_view text) { return strings.emplace_back(text); }
+    };
+
+    namespace
+    {
         std::vector<register_func_t>& registrations()
         {
             static std::vector<register_func_t> list;
             return list;
+        }
+
+        // the registrations a library's TAU_REFLECT blocks added
+        u32 remove_registrations_of(void* module_base)
+        {
+            return static_cast<u32>(
+                std::erase_if(registrations(), [module_base](register_func_t fn)
+                              { return os::module_base_of(reinterpret_cast<const void*>(fn)) == module_base; }));
+        }
+
+        const modules::unload_hook_registrar_t g_unload({"type registration(s)", &remove_registrations_of});
+
+        // read by loads on job threads: published whole, the one before kept until the next build
+        std::atomic<const types_t*> g_current{nullptr};
+        std::unique_ptr<types_t> g_owned;
+        std::unique_ptr<types_t> g_retired;
+        u32 g_generation = 0;
+
+        const types_t* current() { return g_current.load(std::memory_order_acquire); }
+
+        std::vector<attr_t> stored_attrs(types_t& types, std::span<const detail::attr_arg_t> attrs)
+        {
+            std::vector<attr_t> out;
+            out.reserve(attrs.size());
+            for (const detail::attr_arg_t& a : attrs)
+            {
+                out.push_back({a.key, types.arena.store(a.value, a.size, a.align)});
+            }
+            return out;
+        }
+
+        std::string why_unsupported(const type_t& type)
+        {
+            switch (type.kind)
+            {
+            case kind_e::STRUCT: return "'" + std::string(type.key) + "' has no structure<> registration";
+            case kind_e::LIST:
+            case kind_e::ASSET_LIST: return type.element ? why_unsupported(*type.element) : "no element type";
+            default: return "'" + std::string(type.key) + "' is no reflected value type";
+            }
+        }
+
+        // a type no value walker takes: a struct named by a field and never registered, or a list of one
+        bool walkable(const type_t& type)
+        {
+            switch (type.kind)
+            {
+            case kind_e::UNSUPPORTED: return false;
+            case kind_e::STRUCT: return type.defined;
+            case kind_e::LIST:
+            case kind_e::ASSET_LIST: return type.element && walkable(*type.element);
+            default: return true;
+            }
+        }
+
+        void finish(types_t& types)
+        {
+            for (type_t& type : types.types)
+            {
+                for (const field_t& field : type.fields)
+                {
+                    if (!walkable(*field.type))
+                    {
+                        TAU_LOG_ERROR("REFLECTION", "{}::{} is not saved, snapshotted or edited: {}", type.key,
+                                      field.name, why_unsupported(*field.type));
+                    }
+                    if (const range_t* r = attr<range_t>(field); r && !(r->lo <= r->hi))
+                    {
+                        TAU_LOG_ERROR("REFLECTION", "{}::{}: the range ends below its start, ignored by the editor",
+                                      type.key, field.name);
+                    }
+                }
+            }
+            // a struct never registered walks as nothing
+            for (type_t& type : types.types)
+            {
+                if (type.kind == kind_e::STRUCT && !type.defined) { type.kind = kind_e::UNSUPPORTED; }
+            }
+
+            // what a value holds, through lists and nested structs: until nothing changes (structs may nest deeply)
+            for (type_t& type : types.types)
+            {
+                type.holds_entities = type.kind == kind_e::ENTITY;
+                type.holds_strings = type.kind == kind_e::STRING;
+                type.holds_assets = type.kind == kind_e::ASSET || type.kind == kind_e::ASSET_LIST;
+            }
+            bool changed = true;
+            while (changed)
+            {
+                changed = false;
+                for (type_t& type : types.types)
+                {
+                    const auto take = [&](const type_t& from)
+                    {
+                        const bool e = type.holds_entities || from.holds_entities;
+                        const bool s = type.holds_strings || from.holds_strings;
+                        const bool a = type.holds_assets || from.holds_assets;
+                        if (e != type.holds_entities || s != type.holds_strings || a != type.holds_assets)
+                        {
+                            type.holds_entities = e;
+                            type.holds_strings = s;
+                            type.holds_assets = a;
+                            changed = true;
+                        }
+                    };
+                    if (type.kind == kind_e::LIST && type.element) { take(*type.element); }
+                    if (type.kind == kind_e::STRUCT)
+                    {
+                        for (const field_t& field : type.fields) { take(*field.type); }
+                    }
+                }
+            }
+        }
+
+        void add_builtins(types_t& types)
+        {
+            detail::declare_type<bool>(types);
+            detail::declare_type<i8>(types);
+            detail::declare_type<u8>(types);
+            detail::declare_type<i16>(types);
+            detail::declare_type<u16>(types);
+            detail::declare_type<i32>(types);
+            detail::declare_type<u32>(types);
+            detail::declare_type<i64>(types);
+            detail::declare_type<u64>(types);
+            detail::declare_type<f32>(types);
+            detail::declare_type<f64>(types);
+            detail::declare_type<vec2>(types);
+            detail::declare_type<vec3>(types);
+            detail::declare_type<vec4>(types);
+            detail::declare_type<quat>(types);
+            detail::declare_type<std::string>(types);
+            detail::declare_type<ecs::entity_t>(types);
+        }
+
+        void add_engine_types(types_t& types)
+        {
+            reflect_transform(types);
+            reflect_view_profile(types);
+            reflect_camera(types);
+            reflect_light(types);
+            reflect_environment(types);
+            reflect_decal(types);
+            reflect_irradiance_volume(types);
+            reflect_reflection_probe(types);
+            reflect_fog_volume(types);
+            reflect_physics(types);
+            reflect_profile_volume(types);
+            reflect_mesh_renderer(types);
+            reflect_skinning(types);
+            reflect_import_settings(types);
+            reflect_graphics_settings(types);
         }
     } // namespace
 
@@ -39,82 +249,398 @@ namespace tau::reflection
         if (fn != nullptr) { registrations().push_back(fn); }
     }
 
-    namespace
+    void build()
     {
-        // registrations that lost their key go here: nothing resolves from it
-        ctx_t& discarded()
+        auto types = std::make_unique<types_t>();
+        types->generation = ++g_generation;
+        add_builtins(*types);
+        add_engine_types(*types);
+        for (register_func_t fn : registrations()) { fn(*types); }
+        finish(*types);
+
+        g_retired = std::move(g_owned);
+        g_owned = std::move(types);
+        g_current.store(g_owned.get(), std::memory_order_release);
+    }
+
+    void shutdown()
+    {
+        g_current.store(nullptr, std::memory_order_release);
+        g_owned.reset();
+        g_retired.reset();
+    }
+
+    const type_t* find(u32 hash)
+    {
+        const types_t* types = current();
+        if (!types) { return nullptr; }
+        const auto it = types->by_hash.find(hash);
+        return it != types->by_hash.end() ? it->second : nullptr;
+    }
+
+    std::span<const type_t* const> all()
+    {
+        const types_t* types = current();
+        return types ? std::span<const type_t* const>(types->order) : std::span<const type_t* const>{};
+    }
+
+    u32 generation()
+    {
+        const types_t* types = current();
+        return types ? types->generation : 0;
+    }
+
+    u32 current_key_hash(u32 hash)
+    {
+        const types_t* types = current();
+        if (!types) { return hash; }
+        for (const key_alias_t& a : types->aliases)
         {
-            static ctx_t ctx;
-            return ctx;
+            if (a.from_hash == hash) { return a.to_hash; }
+        }
+        return hash;
+    }
+
+    std::optional<std::string> renamed_key(std::string_view key)
+    {
+        const types_t* types = current();
+        if (!types || types->aliases.empty()) { return std::nullopt; }
+        const u32 hash = hash_string(key);
+        for (const key_alias_t& a : types->aliases)
+        {
+            if (a.from_hash == hash) { return std::string(a.to); }
+        }
+        return std::nullopt;
+    }
+
+    migrate_fn_t migration_of(std::string_view key)
+    {
+        const types_t* types = current();
+        if (!types) { return nullptr; }
+        const u32 hash = hash_string(key);
+        for (const migration_t& m : types->migrations)
+        {
+            if (m.key_hash == hash) { return m.fn; }
+        }
+        return nullptr;
+    }
+
+    std::span<const stored_move_t> field_moves(u32 type_hash)
+    {
+        const types_t* types = current();
+        if (!types) { return {}; }
+        const auto it = types->moves.find(type_hash);
+        return it != types->moves.end() ? std::span<const stored_move_t>(it->second) : std::span<const stored_move_t>{};
+    }
+
+    namespace detail
+    {
+        type_t* declare(types_t& types, const type_desc_t& desc)
+        {
+            const bool named = desc.kind == kind_e::STRUCT || desc.kind == kind_e::ENUM;
+            if (const auto it = types.by_hash.find(desc.hash); it != types.by_hash.end())
+            {
+                type_t* held = it->second;
+                const auto q = types.qualified.find(desc.hash);
+                const bool same =
+                    held->key == desc.key && (!named || q == types.qualified.end() || q->second == desc.qualified);
+                if (same) { return held; }
+                TAU_LOG_ERROR("REFLECTION",
+                              "'{}' has the key '{}' ({:08x}) of '{}': not registered. Rename it or move it into a "
+                              "namespace of its own",
+                              desc.qualified, desc.key, desc.hash,
+                              q != types.qualified.end() ? q->second : std::string(held->key));
+                type_t& scratch = types.discarded.emplace_back();
+                scratch.key = types.own(desc.key);
+                scratch.kind = desc.kind;
+                return &scratch;
+            }
+
+            type_t& type = types.types.emplace_back();
+            type.hash = desc.hash;
+            type.key = types.own(desc.key);
+            type.label = desc.label ? desc.label : "";
+            type.size = desc.size;
+            type.align = desc.align;
+            type.kind = desc.kind;
+            type.trivial = desc.trivial;
+            type.ops = desc.ops;
+            type.enumerators.assign(desc.enumerators.begin(), desc.enumerators.end());
+            for (enumerator_t& e : type.enumerators) { e.name = types.own(e.name); }
+            type.underlying_size = desc.underlying_size;
+            type.underlying_signed = desc.underlying_signed;
+            type.element = desc.element;
+            type.list = desc.list;
+            type.asset_type = desc.asset_type;
+            type.data_type = desc.data_type;
+            // builtins and generic types need no registration
+            type.defined = !named;
+            if (named) { types.qualified.emplace(desc.hash, std::string(desc.qualified)); }
+            types.by_hash.emplace(desc.hash, &type);
+            types.order.push_back(&type);
+            return &type;
         }
 
-        std::string_view name_of(const type_t& type) { return type.info().name(); }
-
-        // a field's type, or a list's element (no prop)
-        bool takes(const type_t& type, const field_meta_t* meta, std::string& why)
+        bool define(types_t&, type_t* type)
         {
-            const value_class_t c = classify(type, meta);
-            switch (c.kind)
+            if (type->kind == kind_e::ENUM)
             {
-            case value_kind_e::UNSUPPORTED:
-                why = type.is_class() ? "'" + std::string(name_of(type)) + "' has no structure<> registration"
-                                      : "'" + std::string(name_of(type)) + "' is no reflected value type";
-                return false;
-            case value_kind_e::ENUM:
-                if (type.data().begin() != type.data().end()) { return true; }
-                why = "the enum '" + std::string(name_of(type)) + "' has no enumeration<> registration";
-                return false;
-            case value_kind_e::LIST: return takes(type.template_arg(0), nullptr, why);
-            default: return true;
+                type->defined = true;
+                return true;
             }
-        }
-
-        // metadata the field's type has no use for: a range on a string, a colour on a float
-        bool fits(const type_t& type, const field_meta_t& meta, std::string& why)
-        {
-            const std::optional<scene_value_type_e> tag = pod_tag(type);
-            const pod_layout_t layout = tag ? pod_layout(*tag) : pod_layout_t{};
-            const bool number = layout.scalar != scalar_e::NONE && layout.scalar != scalar_e::BOOL;
-            if ((meta.has_min || meta.has_max || meta.step != 0.0 || meta.logarithmic) && !number)
+            if (type->defined)
             {
-                why = "a range, step or log scale needs a number or a vector";
+                TAU_LOG_ERROR("REFLECTION", "'{}' is registered twice: the later registration is left out", type->key);
                 return false;
             }
-            if (meta.has_min && meta.has_max && !(meta.min <= meta.max))
-            {
-                why = "the range ends below its start";
-                return false;
-            }
-            if (meta.color && !(tag == scene_value_type_e::VEC3 || tag == scene_value_type_e::VEC4))
-            {
-                why = "a colour needs a vec3 or vec4";
-                return false;
-            }
+            type->defined = true;
             return true;
         }
 
-        // the value walkers leave such fields out at every save, snapshot and inspector frame: said once here
-        void check_fields(ctx_t& ctx)
+        void add_type_attrs(types_t& types, type_t* type, std::span<const attr_arg_t> attrs)
         {
-            for (auto [id, type] : resolve(ctx))
+            for (const attr_t& a : stored_attrs(types, attrs))
             {
-                if (type.is_enum() || type.name().empty()) { continue; }
-                for (auto [field_id, data] : type.data())
-                {
-                    std::string why;
-                    const field_meta_t* meta = meta_of(data);
-                    if (meta && !fits(data.type(), *meta, why))
-                    {
-                        TAU_LOG_ERROR("REFLECTION", "{}::{}: {}, ignored by the editor", type.name(),
-                                      meta_key(data.name(), field_id), why);
-                    }
-                    if (takes(data.type(), meta, why)) { continue; }
-                    TAU_LOG_ERROR("REFLECTION", "{}::{} is not saved, snapshotted or edited: {}", type.name(),
-                                  meta_key(data.name(), field_id), why);
-                }
+                type->attrs.push_back(a);
+                if (a.key == attr_key<label_t>()) { type->label = static_cast<const label_t*>(a.value)->text; }
+                if (a.key == attr_key<hidden_t>()) { type->hidden = true; }
             }
         }
 
+        void add_field(types_t& types, type_t* owner, const field_desc_t& desc, std::span<const attr_arg_t> attrs)
+        {
+            const u32 id = hash_string(desc.name);
+            for (const field_t& held : owner->fields)
+            {
+                if (held.id != id) { continue; }
+                TAU_LOG_ERROR("REFLECTION", "{}: the field '{}' has the id {:08x} of '{}': left out", owner->key,
+                              desc.name, id, held.name);
+                return;
+            }
+
+            field_t& field = owner->fields.emplace_back();
+            field.id = id;
+            field.offset = desc.offset;
+            field.type = desc.type;
+            field.name = types.own(desc.name);
+            field.label = desc.label ? desc.label : title_of(types, field.name);
+            field.get = desc.get;
+            field.set = desc.set;
+            field.attrs = stored_attrs(types, attrs);
+            field.hidden = attr<hidden_t>(field) != nullptr;
+            field.not_saved = attr<not_saved_t>(field) != nullptr;
+            field.color = attr<color_t>(field) != nullptr;
+            field.logarithmic = attr<logarithmic_t>(field) != nullptr;
+        }
+
+        void set_component(types_t& types, type_t* type, const component_ops_t& ops)
+        { type->component = &types.components.emplace_back(ops); }
+
+        void set_on_changed(type_t* type, void (*fn)(world_t&, ecs::entity_t))
+        {
+            if (type->component) { const_cast<component_ops_t*>(type->component)->on_changed = fn; }
+        }
+
+        void set_data_asset(type_t* type) { type->data_asset = true; }
+
+        void set_enumerator(types_t& types, type_t* type, u32 id, std::span<const attr_arg_t> attrs)
+        {
+            for (enumerator_t& e : type->enumerators)
+            {
+                if (e.id != id) { continue; }
+                for (const attr_t& a : stored_attrs(types, attrs))
+                {
+                    if (a.key == attr_key<label_t>()) { e.label = static_cast<const label_t*>(a.value)->text; }
+                    if (a.key == attr_key<tooltip_t>()) { e.tooltip = static_cast<const tooltip_t*>(a.value)->text; }
+                }
+                return;
+            }
+            TAU_LOG_ERROR("REFLECTION", "{}: no enumerator {:08x} (above the {} discovered?)", type->key, id,
+                          ENUM_LIMIT);
+        }
+
+        void add_alias(types_t& types, std::string_view from, std::string_view to)
+        {
+            const u32 from_hash = hash_string(from);
+            std::erase_if(types.aliases, [from_hash](const key_alias_t& a) { return a.from_hash == from_hash; });
+            types.aliases.push_back({from_hash, types.own(to), hash_string(to)});
+        }
+
+        void add_migration(types_t& types, std::string_view key, migrate_fn_t fn)
+        {
+            const u32 key_hash = hash_string(key);
+            std::erase_if(types.migrations, [key_hash](const migration_t& m) { return m.key_hash == key_hash; });
+            types.migrations.push_back({key_hash, fn});
+        }
+
+        void add_field_moves(types_t& types, u32 type_hash, std::span<const field_move_t> moves)
+        {
+            std::vector<stored_move_t>& stored = types.moves[type_hash];
+            stored.clear();
+            for (const field_move_t& m : moves)
+            {
+                stored.push_back({hash_string(m.from), m.group ? types.own(m.group) : std::string_view{},
+                                  m.group && m.to ? types.own(m.to) : std::string_view{}});
+            }
+        }
+
+        const char* title_of(types_t& types, std::string_view name)
+        {
+            std::string text(nameof_detail::write_label(name, nullptr), '\0');
+            nameof_detail::write_label(name, text.data());
+            return types.strings.emplace_back(std::move(text)).c_str();
+        }
+    } // namespace detail
+
+    namespace
+    {
+        void* allocate(const value_layout_t& layout)
+        { return ::operator new(std::max<size_t>(layout.size, 1), std::align_val_t{layout.align}); }
+
+        void deallocate(const value_layout_t& layout, void* data)
+        { ::operator delete(data, std::align_val_t{layout.align}); }
+    } // namespace
+
+    value_t::value_t(const type_t* type) : m_type(type), m_layout(value_layout_t::of(type))
+    {
+        if (!m_layout.ops.construct) { return; }
+        m_data = allocate(m_layout);
+        m_layout.ops.construct(m_data);
+    }
+
+    value_t::value_t(const type_t* type, const void* from) : m_type(type), m_layout(value_layout_t::of(type))
+    {
+        if (!m_layout.ops.copy || !from) { return; }
+        m_data = allocate(m_layout);
+        m_layout.ops.copy(m_data, from);
+    }
+
+    value_t::value_t(const value_t& other) : m_type(other.m_type), m_layout(other.m_layout)
+    {
+        if (!other.m_data) { return; }
+        m_data = allocate(m_layout);
+        m_layout.ops.copy(m_data, other.m_data);
+    }
+
+    value_t::value_t(value_t&& other) noexcept : m_type(other.m_type), m_layout(other.m_layout), m_data(other.m_data)
+    {
+        other.m_type = nullptr;
+        other.m_data = nullptr;
+    }
+
+    value_t& value_t::operator=(const value_t& other)
+    {
+        if (this != &other) { *this = value_t(other); }
+        return *this;
+    }
+
+    value_t& value_t::operator=(value_t&& other) noexcept
+    {
+        if (this != &other)
+        {
+            reset();
+            m_type = other.m_type;
+            m_layout = other.m_layout;
+            m_data = other.m_data;
+            other.m_type = nullptr;
+            other.m_data = nullptr;
+        }
+        return *this;
+    }
+
+    value_t::~value_t() { reset(); }
+
+    void value_t::reset()
+    {
+        if (m_data)
+        {
+            m_layout.ops.destroy(m_data);
+            deallocate(m_layout, m_data);
+        }
+        m_data = nullptr;
+    }
+
+    column_t::column_t(const type_t* type) : m_type(type), m_layout(value_layout_t::of(type))
+    { m_stride = (std::max<u32>(m_layout.size, 1) + m_layout.align - 1) / m_layout.align * m_layout.align; }
+
+    column_t::column_t(column_t&& other) noexcept
+        : m_type(other.m_type), m_layout(other.m_layout), m_bytes(other.m_bytes), m_count(other.m_count),
+          m_capacity(other.m_capacity), m_stride(other.m_stride)
+    {
+        other.m_bytes = nullptr;
+        other.m_count = 0;
+        other.m_capacity = 0;
+    }
+
+    column_t& column_t::operator=(column_t&& other) noexcept
+    {
+        if (this != &other)
+        {
+            release();
+            m_type = other.m_type;
+            m_layout = other.m_layout;
+            m_bytes = other.m_bytes;
+            m_count = other.m_count;
+            m_capacity = other.m_capacity;
+            m_stride = other.m_stride;
+            other.m_bytes = nullptr;
+            other.m_count = 0;
+            other.m_capacity = 0;
+        }
+        return *this;
+    }
+
+    column_t::~column_t() { release(); }
+
+    void column_t::release()
+    {
+        if (!m_bytes) { return; }
+        for (u32 i = 0; i < m_count; i++) { m_layout.ops.destroy(at(i)); }
+        ::operator delete(m_bytes, std::align_val_t{m_layout.align});
+        m_bytes = nullptr;
+        m_count = 0;
+        m_capacity = 0;
+    }
+
+    void column_t::reserve(u32 count)
+    {
+        if (count <= m_capacity || !m_layout.ops.construct) { return; }
+        u8* bytes =
+            static_cast<u8*>(::operator new(static_cast<size_t>(count) * m_stride, std::align_val_t{m_layout.align}));
+        for (u32 i = 0; i < m_count; i++)
+        {
+            void* from = at(i);
+            void* to = bytes + static_cast<size_t>(i) * m_stride;
+            if (m_layout.trivial) { std::memcpy(to, from, m_layout.size); }
+            else
+            {
+                m_layout.ops.move(to, from);
+                m_layout.ops.destroy(from);
+            }
+        }
+        if (m_bytes) { ::operator delete(m_bytes, std::align_val_t{m_layout.align}); }
+        m_bytes = bytes;
+        m_capacity = count;
+    }
+
+    void* column_t::push()
+    {
+        if (m_count == m_capacity) { reserve(std::max<u32>(8, m_capacity * 2)); }
+        void* slot = at(m_count);
+        m_layout.ops.construct(slot);
+        m_count++;
+        return slot;
+    }
+
+    void column_t::pop()
+    {
+        if (m_count == 0) { return; }
+        m_count--;
+        m_layout.ops.destroy(at(m_count));
+    }
+
+    namespace
+    {
         // a bound as S, saturated to its range
         template <typename S>
         S bound(f64 value)
@@ -131,11 +657,11 @@ namespace tau::reflection
 
         // NaN -> lo
         template <typename S>
-        bool clamp_lanes(const field_meta_t& meta, void* data, u32 count)
+        bool clamp_lanes(const bounds_t& b, void* data, u32 count)
         {
             using limits = std::numeric_limits<S>;
-            const S lo = meta.has_min ? bound<S>(meta.min) : limits::lowest();
-            const S hi = meta.has_max ? bound<S>(meta.max) : limits::max();
+            const S lo = b.has_min ? bound<S>(b.min) : limits::lowest();
+            const S hi = b.has_max ? bound<S>(b.max) : limits::max();
             bool changed = false;
             for (u32 i = 0; i < count; ++i)
             {
@@ -162,9 +688,9 @@ namespace tau::reflection
             return count > 1 ? text + ")" : text;
         }
 
-        std::string value_text(scene_value_type_e tag, const void* data)
+        std::string value_text(kind_e kind, const void* data)
         {
-            const pod_layout_t layout = pod_layout(tag);
+            const pod_layout_t layout = layout_of(kind);
             switch (layout.scalar)
             {
             case scalar_e::NONE:
@@ -183,287 +709,77 @@ namespace tau::reflection
             return {};
         }
 
-        bool clamp_struct(any_t& value, std::string& path, std::vector<clamped_field_t>& out)
+        bool clamp_struct(const type_t& type, void* object, std::string& path, std::vector<clamped_field_t>& out)
         {
-            const type_t type = value.type();
             bool changed = false;
-            for (auto [id, data] : type.data())
+            for (const field_t& field : type.fields)
             {
-                const field_meta_t* meta = meta_of(data);
-                const type_t field_type = data.type();
-                const std::optional<scene_value_type_e> tag = pod_tag(field_type);
-                const bool ranged = meta && (meta->has_min || meta->has_max) && tag;
-                const bool nested = !tag && kind_of(field_type, meta) == value_kind_e::STRUCT;
+                const kind_e kind = field.type->kind;
+                const bounds_t b = bounds_of(field);
+                const bool ranged = (b.has_min || b.has_max) && is_pod(kind);
+                const bool nested = kind == kind_e::STRUCT;
                 if (!ranged && !nested) { continue; }
 
                 const size_t at = path.size();
-                path += (at ? "." : "") + meta_key(data.name(), static_cast<u32>(id));
-                any_t field = data.get(value);
-                void* field_data = mutable_value_data(field);
-                if (ranged && field_data)
+                path += (at ? "." : "") + std::string(field.name);
+                // an accessor's value goes through a copy
+                value_t copy;
+                void* data = static_cast<u8*>(object) + field.offset;
+                if (field.accessor())
+                {
+                    copy = value_t(field.type);
+                    field.get(object, copy.data());
+                    data = copy.data();
+                }
+                bool field_changed = false;
+                if (ranged)
                 {
                     clamped_field_t& row = out.emplace_back();
                     row.path = path;
-                    row.before = value_text(*tag, field_data);
-                    row.changed = clamp_value(*meta, *tag, field_data);
-                    row.after = row.changed ? value_text(*tag, field_data) : row.before;
-                    if (row.changed) { changed = data.set(value, field) || changed; }
+                    row.before = value_text(kind, data);
+                    row.changed = clamp_value(field, kind, data);
+                    row.after = row.changed ? value_text(kind, data) : row.before;
+                    field_changed = row.changed;
                 }
-                else if (nested && clamp_struct(field, path, out)) { changed = data.set(value, field) || changed; }
+                else
+                {
+                    field_changed = clamp_struct(*field.type, data, path, out);
+                }
+                if (field_changed && field.accessor()) { field.set(object, copy.data()); }
+                changed = changed || field_changed;
                 path.resize(at);
             }
             return changed;
         }
     } // namespace
 
-    ctx_t& registration_ctx(ctx_t& ctx, u32 id, const entt::type_info& info, std::string_view key)
+    bool clamp_value(const field_t& field, kind_e kind, void* data)
     {
-        const type_t held = resolve(ctx, id);
-        if (!held || held.info() == info) { return ctx; }
-        TAU_LOG_ERROR("REFLECTION",
-                      "'{}' has the key '{}' ({:08x}) of '{}': not registered. Rename it or move it into "
-                      "a namespace of its own",
-                      info.name(), key, id, held.info().name());
-        return discarded();
-    }
-
-    bool field_id_taken(const type_t& owner, u32 id, std::string_view name, bool bound_here)
-    {
-        const data_t held = owner ? owner.data(id) : data_t{};
-        if (!held || (held.name() == name && !bound_here)) { return false; }
-        TAU_LOG_ERROR("REFLECTION", "{}: the field '{}' has the id {:08x} of '{}': left out", owner.name(), name, id,
-                      held.name());
-        return true;
-    }
-
-    void meta_misuse(std::string_view type_key, std::string_view what)
-    { TAU_LOG_ERROR("REFLECTION", "{}: .{}() before the first field: a field's metadata, ignored", type_key, what); }
-
-    bool clamp_value(const field_meta_t& meta, scene_value_type_e tag, void* data)
-    {
-        if (!meta.has_min && !meta.has_max) { return false; }
-        const pod_layout_t layout = pod_layout(tag);
+        const bounds_t b = bounds_of(field);
+        if (!b.has_min && !b.has_max) { return false; }
+        const pod_layout_t layout = layout_of(kind);
         switch (layout.scalar)
         {
         case scalar_e::NONE:
         case scalar_e::BOOL: return false;
-        case scalar_e::I8: return clamp_lanes<i8>(meta, data, layout.count);
-        case scalar_e::U8: return clamp_lanes<u8>(meta, data, layout.count);
-        case scalar_e::I16: return clamp_lanes<i16>(meta, data, layout.count);
-        case scalar_e::U16: return clamp_lanes<u16>(meta, data, layout.count);
-        case scalar_e::I32: return clamp_lanes<i32>(meta, data, layout.count);
-        case scalar_e::U32: return clamp_lanes<u32>(meta, data, layout.count);
-        case scalar_e::I64: return clamp_lanes<i64>(meta, data, layout.count);
-        case scalar_e::U64: return clamp_lanes<u64>(meta, data, layout.count);
-        case scalar_e::F32: return clamp_lanes<f32>(meta, data, layout.count);
-        case scalar_e::F64: return clamp_lanes<f64>(meta, data, layout.count);
+        case scalar_e::I8: return clamp_lanes<i8>(b, data, layout.count);
+        case scalar_e::U8: return clamp_lanes<u8>(b, data, layout.count);
+        case scalar_e::I16: return clamp_lanes<i16>(b, data, layout.count);
+        case scalar_e::U16: return clamp_lanes<u16>(b, data, layout.count);
+        case scalar_e::I32: return clamp_lanes<i32>(b, data, layout.count);
+        case scalar_e::U32: return clamp_lanes<u32>(b, data, layout.count);
+        case scalar_e::I64: return clamp_lanes<i64>(b, data, layout.count);
+        case scalar_e::U64: return clamp_lanes<u64>(b, data, layout.count);
+        case scalar_e::F32: return clamp_lanes<f32>(b, data, layout.count);
+        case scalar_e::F64: return clamp_lanes<f64>(b, data, layout.count);
         }
         return false;
     }
 
-    void clamp_fields(any_t& value, std::vector<clamped_field_t>& out)
+    void clamp_fields(ref_t value, std::vector<clamped_field_t>& out)
     {
+        if (!value || value.type->kind != kind_e::STRUCT) { return; }
         std::string path;
-        clamp_struct(value, path, out);
-    }
-
-    void run_registrations(ctx_t& ctx)
-    {
-        for (register_func_t fn : registrations()) { fn(ctx); }
-        check_fields(ctx);
-    }
-
-    namespace
-    {
-        // the registrations a library's TAU_REFLECT blocks added
-        u32 remove_registrations_of(void* module_base)
-        {
-            return static_cast<u32>(
-                std::erase_if(registrations(), [module_base](register_func_t fn)
-                              { return os::module_base_of(reinterpret_cast<const void*>(fn)) == module_base; }));
-        }
-
-        const modules::unload_hook_registrar_t g_unload({"type registration(s)", &remove_registrations_of});
-
-        struct key_alias_t
-        {
-            u32 from_hash = 0;
-            std::string to;
-            u32 to_hash = 0;
-            void* module = nullptr;
-        };
-
-        // read by loads on job threads; empty for nearly every game, so a count skips the lock
-        std::shared_mutex g_alias_mutex;
-        std::vector<key_alias_t> g_aliases;
-        std::atomic<u32> g_alias_count{0};
-
-        u32 remove_aliases_of(void* module_base)
-        {
-            std::unique_lock lock(g_alias_mutex);
-            const auto removed = static_cast<u32>(
-                std::erase_if(g_aliases, [module_base](const key_alias_t& a) { return a.module == module_base; }));
-            g_alias_count.store(static_cast<u32>(g_aliases.size()), std::memory_order_release);
-            return removed;
-        }
-
-        const modules::unload_hook_registrar_t g_unload_aliases({"type key alias(es)", &remove_aliases_of});
-
-        // null: no type was renamed from it
-        const key_alias_t* alias_of(u32 from_hash)
-        {
-            const auto it = std::ranges::find(g_aliases, from_hash, &key_alias_t::from_hash);
-            return it != g_aliases.end() ? &*it : nullptr;
-        }
-    } // namespace
-
-    // never inlined: the return address names the registering module
-    TAU_NOINLINE void add_key_alias(std::string_view from, std::string_view to)
-    {
-        void* module = modules::base_of(TAU_CALLER_ADDRESS());
-        const u32 from_hash = hash_string(from);
-        std::unique_lock lock(g_alias_mutex);
-        std::erase_if(g_aliases, [from_hash](const key_alias_t& a) { return a.from_hash == from_hash; });
-        g_aliases.push_back({from_hash, std::string(to), hash_string(to), module});
-        g_alias_count.store(static_cast<u32>(g_aliases.size()), std::memory_order_release);
-    }
-
-    u32 current_key_hash(u32 hash)
-    {
-        if (g_alias_count.load(std::memory_order_acquire) == 0) { return hash; }
-        std::shared_lock lock(g_alias_mutex);
-        const key_alias_t* alias = alias_of(hash);
-        return alias ? alias->to_hash : hash;
-    }
-
-    std::optional<std::string> renamed_key(std::string_view key)
-    {
-        if (g_alias_count.load(std::memory_order_acquire) == 0) { return std::nullopt; }
-        std::shared_lock lock(g_alias_mutex);
-        const key_alias_t* alias = alias_of(hash_string(key));
-        return alias ? std::optional<std::string>{alias->to} : std::nullopt;
-    }
-
-    namespace
-    {
-        struct migration_t
-        {
-            u32 key_hash = 0;
-            migrate_fn_t fn = nullptr;
-            void* module = nullptr;
-        };
-
-        // read by loads on job threads
-        std::shared_mutex g_migration_mutex;
-        std::vector<migration_t> g_migrations;
-
-        u32 remove_migrations_of(void* module_base)
-        {
-            std::unique_lock lock(g_migration_mutex);
-            return static_cast<u32>(
-                std::erase_if(g_migrations, [module_base](const migration_t& m) { return m.module == module_base; }));
-        }
-
-        const modules::unload_hook_registrar_t g_unload_migrations({"saved data migration(s)", &remove_migrations_of});
-    } // namespace
-
-    // never inlined: the return address names the registering module
-    TAU_NOINLINE void add_migration(std::string_view key, migrate_fn_t fn)
-    {
-        void* module = modules::base_of(TAU_CALLER_ADDRESS());
-        const u32 key_hash = hash_string(key);
-        std::unique_lock lock(g_migration_mutex);
-        std::erase_if(g_migrations, [key_hash](const migration_t& m) { return m.key_hash == key_hash; });
-        g_migrations.push_back({key_hash, fn, module});
-    }
-
-    migrate_fn_t migration_of(std::string_view key)
-    {
-        const u32 key_hash = hash_string(key);
-        std::shared_lock lock(g_migration_mutex);
-        const auto it = std::ranges::find(g_migrations, key_hash, &migration_t::key_hash);
-        return it != g_migrations.end() ? it->fn : nullptr;
-    }
-
-    namespace
-    {
-        struct pod_entry_t
-        {
-            entt::id_type hash = 0;
-            scene_value_type_e tag = scene_value_type_e::I32;
-        };
-
-        template <typename T, scene_value_type_e Tag>
-        constexpr pod_entry_t pod_entry()
-        {
-            static_assert(std::is_trivially_copyable_v<T> && sizeof(T) == pod_size(pod_layout(Tag)) &&
-                          sizeof(T) <= MAX_POD_SIZE);
-            return {entt::type_hash<T>::value(), Tag};
-        }
-
-        const std::array POD_TYPES = {
-            pod_entry<bool, scene_value_type_e::BOOL>(), pod_entry<i8, scene_value_type_e::I8>(),
-            pod_entry<u8, scene_value_type_e::U8>(),     pod_entry<i16, scene_value_type_e::I16>(),
-            pod_entry<u16, scene_value_type_e::U16>(),   pod_entry<i32, scene_value_type_e::I32>(),
-            pod_entry<u32, scene_value_type_e::U32>(),   pod_entry<i64, scene_value_type_e::I64>(),
-            pod_entry<u64, scene_value_type_e::U64>(),   pod_entry<f32, scene_value_type_e::F32>(),
-            pod_entry<f64, scene_value_type_e::F64>(),   pod_entry<vec2, scene_value_type_e::VEC2>(),
-            pod_entry<vec3, scene_value_type_e::VEC3>(), pod_entry<vec4, scene_value_type_e::VEC4>(),
-            pod_entry<quat, scene_value_type_e::QUAT>(),
-        };
-    } // namespace
-
-    std::optional<scene_value_type_e> pod_tag(const type_t& type)
-    {
-        if (!type) { return std::nullopt; }
-
-        const entt::id_type hash = type.info().hash();
-        for (const pod_entry_t& entry : POD_TYPES)
-        {
-            if (entry.hash == hash) { return entry.tag; }
-        }
-        return std::nullopt;
-    }
-
-    void register_types() { register_types_into(get_engine_context()); }
-
-    void register_types_into(ctx_t& ctx)
-    {
-        factory<std::string>(ctx).type("std::string"_h, "std::string");
-
-        factory<i32>(ctx).type("i32"_h, "i32");
-        factory<u32>(ctx).type("u32"_h, "u32");
-        factory<bool>(ctx).type("bool"_h, "bool");
-
-        factory<f32>(ctx).type("f32"_h, "f32");
-        factory<asset_handle_t>(ctx).type("asset_handle_t"_h, "asset_handle_t");
-        for (const asset_type_t& type : assets::types())
-        {
-            if (type.reflect) { type.reflect(ctx); }
-        }
-
-        factory<vec3>{ctx}.type("vec3"_h, "vec3").data<&vec3::x>("x"_h).data<&vec3::y>("y"_h).data<&vec3::z>("z"_h);
-
-        reflect_transform(ctx);
-        reflect_view_profile(ctx);
-        reflect_camera(ctx);
-        reflect_light(ctx);
-        reflect_environment(ctx);
-        reflect_decal(ctx);
-        reflect_irradiance_volume(ctx);
-        reflect_reflection_probe(ctx);
-        reflect_fog_volume(ctx);
-        reflect_physics(ctx);
-        reflect_profile_volume(ctx);
-        reflect_mesh_renderer(ctx);
-        reflect_skinning(ctx);
-        reflect_import_settings(ctx);
-        reflect_graphics_settings(ctx);
-    }
-
-    void shutdown()
-    {
-        entt::meta_reset(get_engine_context());
-        entt::meta_reset(discarded());
+        clamp_struct(*value.type, value.data, path, out);
     }
 } // namespace tau::reflection

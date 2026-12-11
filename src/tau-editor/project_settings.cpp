@@ -36,20 +36,20 @@ namespace tau::editor::project_settings
             {
                 if (type.import_type == 0) { continue; }
 
-                const reflection::type_t settings_type = import_settings::type_of(type.id);
+                const reflection::type_t* settings_type = import_settings::type_of(type.id);
                 if (!settings_type) { continue; }
 
                 const std::string key(type.key);
                 ImGui::PushID(key.c_str());
                 if (ImGui::TreeNodeEx(std::string(type.display_name).c_str(), ImGuiTreeNodeFlags_DefaultOpen))
                 {
-                    const reflection::any_t defaults = settings_type.construct();
-                    reflection::any_t value = defaults;
-                    if (g_import.contains(key)) { reflection_json::apply(value, g_import[key]); }
+                    const reflection::value_t defaults(settings_type);
+                    reflection::value_t value = defaults;
+                    if (g_import.contains(key)) { reflection_json::apply(value.ref(), g_import[key]); }
 
-                    if (panels::draw_fields(world, value))
+                    if (panels::draw_fields(world, value.ref()))
                     {
-                        nlohmann::json layer = import_settings::meta_object(value, defaults);
+                        nlohmann::json layer = import_settings::meta_object(value.cref(), defaults.cref());
                         if (layer.empty()) { g_import.erase(key); }
                         else
                         {

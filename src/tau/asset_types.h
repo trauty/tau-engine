@@ -1,7 +1,6 @@
 #pragma once
 
 #include "tau/asset.h"
-#include "tau/reflection.h"
 
 #include <concepts>
 #include <optional>
@@ -17,22 +16,6 @@ namespace tau::assets
     TAU_ENGINE_API void add_type(const asset_type_t& type);
 
     TAU_ENGINE_API void register_engine_types();
-
-    namespace detail
-    {
-        template <typename T>
-        std::vector<asset_handle_t> untyped_list(const std::vector<asset_t<T>>& list)
-        { return {list.begin(), list.end()}; }
-
-        template <typename T>
-        std::vector<asset_t<T>> typed_list(const std::vector<asset_handle_t>& list)
-        {
-            std::vector<asset_t<T>> out;
-            out.reserve(list.size());
-            for (const asset_handle_t& handle : list) { out.emplace_back(handle); }
-            return out;
-        }
-    } // namespace detail
 
     template <typename T>
     void reg(asset_type_t type)
@@ -77,14 +60,6 @@ namespace tau::assets
         {
             type.publish = [](void* asset) { loader_t::publish(*static_cast<T*>(asset)); };
         }
-
-        type.reflect = [](entt::meta_ctx& ctx)
-        {
-            reflection::factory<asset_t<T>>(ctx).template conv<asset_handle_t>();
-            reflection::factory<asset_handle_t>(ctx).template conv<asset_t<T>>();
-            reflection::factory<std::vector<asset_t<T>>>(ctx).template conv<&detail::untyped_list<T>>();
-            reflection::factory<std::vector<asset_handle_t>>(ctx).template conv<&detail::typed_list<T>>();
-        };
 
         add_type(type);
     }
