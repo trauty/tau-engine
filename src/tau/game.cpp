@@ -7,6 +7,8 @@
 #include <algorithm>
 #include <array>
 #include <string>
+#include <string_view>
+#include <utility>
 #include <vector>
 
 namespace tau::game
@@ -48,6 +50,8 @@ namespace tau::game
         {
             std::vector<entry_t> entries;
             std::array<std::vector<system_t>, static_cast<size_t>(stage_e::COUNT)> sorted;
+            // (kept, refused): one address under two names, logged at the next sort (registrars run before logging)
+            std::vector<std::pair<std::string, std::string>> shared;
             bool dirty = false;
         };
 
@@ -162,7 +166,16 @@ namespace tau::game
     {
         registry_t& r = registry();
         if (fn == nullptr || desc.stage >= stage_e::COUNT) { return; }
-        if (find(r, fn)) { return; }
+        if (const entry_t* e = find(r, fn))
+        {
+            // the same function under another name, or identical code a linker folded: the second would never run
+            if (name != nullptr && std::string_view(e->name) != name)
+            {
+                r.shared.emplace_back(e->name, name);
+                r.dirty = true;
+            }
+            return;
+        }
 
         r.entries.push_back({fn, name != nullptr ? name : "", desc});
         r.dirty = true;
@@ -206,6 +219,14 @@ namespace tau::game
         if (r.dirty)
         {
             r.dirty = false;
+            for (const auto& [kept, refused] : r.shared)
+            {
+                TAU_LOG_ERROR("GAME",
+                              "Systems {} and {} share one address (one function, or identical code folded by the "
+                              "linker): {} does not run",
+                              kept, refused, refused);
+            }
+            r.shared.clear();
             for (size_t s = 0; s < static_cast<size_t>(stage_e::COUNT); s++) { sort_stage(r, static_cast<stage_e>(s)); }
         }
         return r.sorted[static_cast<size_t>(stage)];

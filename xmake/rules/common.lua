@@ -47,8 +47,11 @@ on_load(function(target)
         end
 
         target:add("cxflags", "/GR-", { force = true })
+        -- no identical code folding: distinct functions keep distinct addresses (systems are told apart by theirs)
+        target:add("ldflags", "/OPT:NOICF", { force = true })
+        target:add("shflags", "/OPT:NOICF", { force = true })
         target:set("runtimes", "MD")
-        -- msvc stl refuses aligned_storage over alignas(32) (mat4_t) in std::stable_sort
+        -- msvc stl refuses aligned_storage over alignas(32) (mat4) in std::stable_sort
         target:add("defines", "_ENABLE_EXTENDED_ALIGNED_STORAGE")
     end
 

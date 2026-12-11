@@ -209,33 +209,74 @@ components, the hierarchy, poses and destroy.
   and `enabled<T>()` report the applied state.
 * `has / get / try_get / add / remove` also reach components that are off, and
   values written to them are kept for when they come back on. Views and the
-  registry's own calls only see components that are on, so code that turns
-  things back on has to find them some other way (tau-game's `toggle` walks the
-  transforms). Only reflected components switch: a component without
+  registry's own calls only see components that run. Code that turns things
+  back on finds the rest with `tau::entity::view_disabled<T>(world)` (turned
+  off themselves) and `view_inactive<T>(world)` (on, below an entity that is
+  off); the entities that are off themselves carry `tau::disabled_t`. Only
+  reflected components switch: a component without
   `TAU_REFLECT` stays on, and its systems keep running for an entity that is
   off. Tag and transform are always on. Scenes, prefab overrides, undo and Play
   / Stop keep both settings.
 * To hide a renderer, turn it off: `set_enabled<tau::mesh_renderer_t>(false)`.
 
-Reflected fields can be numbers, bools, strings, `vec3_t`, enums, asset
-handles, entity references, structs registered with `reflection::structure`,
-and `std::vector`s of any of these. Scenes store entity references by entity
-GUID, so they survive save and load.
+Reflected fields can be numbers, bools, strings, `vec3` / `vec4`, enums, asset
+handles, data asset references, entity references, structs registered with
+`reflection::structure`, and `std::vector`s of any of these. Scenes store entity
+references by entity GUID, so they survive save and load. Labels come from the
+names (`waypoint_t::wait_time` shows as "Wait Time"); a call after a field or type
+describes it for the inspector: `.tooltip`, `.range(lo, hi)` (a slider) or
+`.min(lo)` (a drag with a floor; edits clamp, loads keep what they read),
+`.step`, `.logarithmic()`, `.color()`, `.unit(...)`, `.hidden()`.
 
 ```cpp
-struct waypoint_t { tau::vec3_t pos; f32 wait = 0.0f; };
+struct waypoint_t { tau::vec3 pos; f32 wait_time = 0.0f; };
 struct patrol_t { std::vector<waypoint_t> points; tau::ecs::entity_t target = tau::ecs::NULL_ENTITY; };
 
 TAU_REFLECT()
 {
-    tau::reflection::structure<waypoint_t>(ctx, "Waypoint")
-        .field<&waypoint_t::pos>("Position")
-        .field<&waypoint_t::wait>("Wait");
-    tau::reflection::component<patrol_t>(ctx, "Patrol")
-        .field<&patrol_t::points>("Points")
-        .field<&patrol_t::target>("Target");
+    tau::reflection::structure<waypoint_t>(ctx)
+        .field<&waypoint_t::pos>()
+        .field<&waypoint_t::wait_time>().min(0.0).unit(tau::units::SECONDS);
+    tau::reflection::component<patrol_t>(ctx)
+        .tooltip("Walks its points in a loop")
+        .field<&patrol_t::points>()
+        .field<&patrol_t::target>();
 }
 ```
+
+A component's saved key is its type's name: after renaming the type, add
+`.renamed_from("old_name_t")` so saved scenes still find it, and
+`.migrate<fn>()` to fix up fields of an older shape as scenes and prefabs are
+read.
+
+**Data assets** hold values shared by many entities (a weapon's tuning, an
+enemy's stats). Register the struct with `reflection::data_type<T>(ctx)`, make
+the asset in the editor, and point at it from a component with a
+`tau::data_ref_t<T>` field. `tau::data::get_or_default(ref)` reads it without a
+lock, the struct's defaults while it is unset or loading.
+
+### Prefabs and scenes
+
+`tau::prefab::spawn` (`tau/prefab.h`) makes an instance at once, also inside a
+system, and returns its root:
+
+```cpp
+tau::entity_ref_t enemy = tau::prefab::spawn(world, enemy_prefab, {.position = spawn_point});
+```
+
+A position and rotation are in world space unless `.space = tau::space_e::LOCAL`
+and `.parent` say otherwise; the prefab's own root pose is kept relative to
+them. `.enabled = false` spawns it turned off. The first spawn of a prefab
+decodes it; `prefab::prepare` does that ahead of time (behind a load screen).
+
+`tau::scene::load(world, "game://scenes/level2.scene")` (`tau/scene.h`) switches
+levels: the new scene is read on a job and comes in once its assets have
+loaded, while the old scenes keep running, then every other scene goes but the
+persistent one. `{.additive = true}` adds a scene beside the others, and
+`scene::unload` takes it out again; `scene::progress` drives a loading bar.
+Entities moved to `tau::scene_id_t::PERSISTENT` (`set_scene`) stay across
+loads: the player, game state, a load screen. `TAU_ON_SCENE_LOADED()` and
+`TAU_ON_SCENE_UNLOADING()` run per scene during Play.
 
 ### Physics
 

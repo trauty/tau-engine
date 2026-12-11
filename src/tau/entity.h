@@ -263,5 +263,22 @@ namespace tau
         }
 
         inline entity_ref_t find(world_t& world, u64 guid) { return {&world, guid_system::find(world.registry, guid)}; }
+
+        // T's components that do not run, for code that turns them back on (registry.view<T>() sees only those that
+        // run). disabled: turned off themselves (enabled<T>() false); inactive: on themselves, below an off entity
+        // (the off entities: registry.view<disabled_t>()). set_enabled while iterating is fine, a _now call breaks it
+        template <typename T>
+        auto view_disabled(world_t& world)
+        {
+            static_assert(!enabled_system::always_enabled<T>, "this component never turns off");
+            return entt::basic_view{enabled_system::pool<T>(world.registry, enabled_system::state_e::OFF)};
+        }
+
+        template <typename T>
+        auto view_inactive(world_t& world)
+        {
+            static_assert(!enabled_system::always_enabled<T>, "this component never turns off");
+            return entt::basic_view{enabled_system::pool<T>(world.registry, enabled_system::state_e::INACTIVE)};
+        }
     } // namespace entity
 } // namespace tau
