@@ -17,10 +17,10 @@ namespace tau::editor::panels
         // nothing is lost between frames, and lines from before the first draw are already there
         struct console_state_t
         {
-            u64_t cursor = 0;
+            u64 cursor = 0;
             std::vector<tau::log::entry_t> lines;
 
-            std::vector<u32_t> visible; // indices into `lines` that pass the filters
+            std::vector<u32> visible; // indices into `lines` that pass the filters
             bool visible_dirty = true;
 
             i32 min_level = static_cast<i32>(tau::log::level_e::LOG_INFO);
@@ -57,7 +57,7 @@ namespace tau::editor::panels
         void rebuild_visible()
         {
             g_console.visible.clear();
-            for (u32_t i = 0; i < static_cast<u32_t>(g_console.lines.size()); i++)
+            for (u32 i = 0; i < static_cast<u32>(g_console.lines.size()); i++)
             {
                 if (passes_filters(g_console.lines[i])) { g_console.visible.push_back(i); }
             }
@@ -79,7 +79,7 @@ namespace tau::editor::panels
                 return;
             }
 
-            for (u32_t i = static_cast<u32_t>(before); i < static_cast<u32_t>(g_console.lines.size()); i++)
+            for (u32 i = static_cast<u32>(before); i < static_cast<u32>(g_console.lines.size()); i++)
             {
                 if (passes_filters(g_console.lines[i])) { g_console.visible.push_back(i); }
             }
@@ -97,7 +97,7 @@ namespace tau::editor::panels
 
                 while (clipper.Step())
                 {
-                    for (int row = clipper.DisplayStart; row < clipper.DisplayEnd; row++)
+                    for (i32 row = clipper.DisplayStart; row < clipper.DisplayEnd; row++)
                     {
                         const tau::log::entry_t& entry = g_console.lines[g_console.visible[row]];
 

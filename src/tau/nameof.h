@@ -10,8 +10,8 @@ namespace tau
     {
         constexpr std::string_view bracketed(std::string_view sig)
         {
-            const std::size_t begin = sig.find(" = ");
-            const std::size_t end = sig.rfind(']');
+            const size_t begin = sig.find(" = ");
+            const size_t end = sig.rfind(']');
 
             if (begin == std::string_view::npos || end == std::string_view::npos || end <= begin + 3) { return {}; }
 
@@ -20,7 +20,7 @@ namespace tau
 
         constexpr std::string_view unqualified(std::string_view qualified)
         {
-            const std::size_t sep = qualified.rfind("::");
+            const size_t sep = qualified.rfind("::");
             return sep == std::string_view::npos ? qualified : qualified.substr(sep + 2);
         }
 
@@ -36,9 +36,9 @@ namespace tau
 
         // a qualified type name as its key, written to out (null: counted): the engine's scopes (tau and those inside)
         // and anonymous namespaces dropped, other namespaces kept; template arguments as they are
-        constexpr std::size_t write_key(std::string_view qualified, char* out)
+        constexpr size_t write_key(std::string_view qualified, char* out)
         {
-            std::size_t n = 0;
+            size_t n = 0;
             const auto put = [&](std::string_view text)
             {
                 for (const char c : text)
@@ -49,7 +49,7 @@ namespace tau
             };
 
             // the scope ends at the last "::" ahead of the name's template arguments
-            const std::size_t sep = qualified.substr(0, qualified.find('<')).rfind("::");
+            const size_t sep = qualified.substr(0, qualified.find('<')).rfind("::");
             if (sep == std::string_view::npos)
             {
                 put(qualified);
@@ -60,7 +60,7 @@ namespace tau
             bool first = true;
             while (!scope.empty())
             {
-                const std::size_t end = scope.find("::");
+                const size_t end = scope.find("::");
                 const std::string_view part = scope.substr(0, end);
                 scope = end == std::string_view::npos ? std::string_view{} : scope.substr(end + 2);
                 if (part == ANONYMOUS) { continue; }
@@ -83,12 +83,12 @@ namespace tau
 
         // a snake_case name as a label, written to out (null: counted): words capitalised, acronyms upper case; a
         // type's scopes, template arguments and _t / _e dropped
-        constexpr std::size_t write_label(std::string_view name, char* out)
+        constexpr size_t write_label(std::string_view name, char* out)
         {
             // the name after the last scope outside template arguments, without its own arguments
-            std::size_t depth = 0;
-            std::size_t start = 0;
-            for (std::size_t i = 0; i + 1 < name.size(); ++i)
+            size_t depth = 0;
+            size_t start = 0;
+            for (size_t i = 0; i + 1 < name.size(); ++i)
             {
                 if (name[i] == '<') { depth++; }
                 else if (name[i] == '>') { depth--; }
@@ -98,7 +98,7 @@ namespace tau
             name = name.substr(0, name.find('<'));
             if (name.ends_with("_t") || name.ends_with("_e")) { name.remove_suffix(2); }
 
-            std::size_t n = 0;
+            size_t n = 0;
             const auto put = [&](char c)
             {
                 if (out) { out[n] = c; }
@@ -106,7 +106,7 @@ namespace tau
             };
             while (!name.empty())
             {
-                const std::size_t end = name.find('_');
+                const size_t end = name.find('_');
                 const std::string_view word = name.substr(0, end);
                 name = end == std::string_view::npos ? std::string_view{} : name.substr(end + 1);
                 if (word.empty()) { continue; }
@@ -114,7 +114,7 @@ namespace tau
 
                 bool acronym = false;
                 for (const std::string_view a : ACRONYMS) { acronym = acronym || a == word; }
-                for (std::size_t i = 0; i < word.size(); ++i)
+                for (size_t i = 0; i < word.size(); ++i)
                 {
                     const char c = word[i];
                     put((acronym || i == 0) && c >= 'a' && c <= 'z' ? static_cast<char>(c - 'a' + 'A') : c);
@@ -138,7 +138,7 @@ namespace tau
         return nameof_detail::unqualified(qualified);
     }
 
-    template <std::size_t N>
+    template <size_t N>
     struct fixed_name_t
     {
         std::array<char, N + 1> buffer{};
@@ -146,7 +146,7 @@ namespace tau
         constexpr fixed_name_t() = default;
         constexpr explicit fixed_name_t(std::string_view text)
         {
-            for (std::size_t i = 0; i < N; ++i) { buffer[i] = text[i]; }
+            for (size_t i = 0; i < N; ++i) { buffer[i] = text[i]; }
             buffer[N] = '\0';
         }
 

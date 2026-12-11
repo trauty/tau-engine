@@ -6,7 +6,7 @@
 namespace tau
 {
     // the slots themselves are shared with the shaders; see shader_shared.h
-    enum class sampler_type_e : u32_t
+    enum class sampler_type_e : u32
     {
         LINEAR_REPEAT = TAU_SAMPLER_LINEAR_REPEAT,
         LINEAR_CLAMP = TAU_SAMPLER_LINEAR_CLAMP,

@@ -36,11 +36,11 @@ namespace tau::renderer::post
             const material_t* overrides;
             asset_t<shader_t> shader;
             f32 weight;
-            i32_t priority;
+            i32 priority;
         };
 
         // per view and slot, a base material with the volumes' overrides
-        std::unordered_map<u64_t, std::unique_ptr<material_t>> g_resolved;
+        std::unordered_map<u64, std::unique_ptr<material_t>> g_resolved;
 
         // scratch kept for its capacity
         std::vector<volume_sample_t> post_volumes;
@@ -49,9 +49,9 @@ namespace tau::renderer::post
 
         void blend_property(u8* dst, const u8* src, const shader_member_t& member, f32 w)
         {
-            auto lerp_floats = [&](u32_t count)
+            auto lerp_floats = [&](u32 count)
             {
-                for (u32_t i = 0; i < count; i++)
+                for (u32 i = 0; i < count; i++)
                 {
                     f32 a, b;
                     std::memcpy(&a, dst + member.offset + i * sizeof(f32), sizeof(f32));
@@ -96,7 +96,7 @@ namespace tau::renderer::post
         }
 
         material_t* resolve_post_effect(asset_t<material_t> effect_handle, const std::vector<volume_sample_t>& volumes,
-                                        u32_t view_name_hash, u32_t slot, bool force_instance)
+                                        u32 view_name_hash, u32 slot, bool force_instance)
         {
             material_t* base = assets::get(effect_handle);
             if (!base || !base->shader.is_valid()) { return nullptr; }
@@ -109,7 +109,7 @@ namespace tau::renderer::post
 
             if (influences.empty() && !force_instance) { return base; }
 
-            const u64_t key = (static_cast<u64_t>(view_name_hash) << 32) | slot;
+            const u64 key = (static_cast<u64>(view_name_hash) << 32) | slot;
             auto it = g_resolved.find(key);
             if (it == g_resolved.end() || it->second->shader != base->shader)
             {
@@ -125,7 +125,7 @@ namespace tau::renderer::post
             {
                 for (const volume_sample_t* inf : influences)
                 {
-                    for (u32_t name_hash : inf->overrides->authored_properties)
+                    for (u32 name_hash : inf->overrides->authored_properties)
                     {
                         const shader_member_t* member = shader->module.members.find(name_hash);
                         if (member == nullptr) { continue; }
@@ -139,13 +139,13 @@ namespace tau::renderer::post
 
         // a pass label per effect shader (its stage and module): the graph and the GPU timers keep the pointer past the
         // shader's own lifetime (hot reload), so the labels live as long as the program
-        std::unordered_map<u64_t, std::string> g_labels;
+        std::unordered_map<u64, std::string> g_labels;
 
         const char* effect_label(shader_kind_e stage, const shader_t& shader)
         {
             const char* prefix = stage == shader_kind_e::DISPLAY_EFFECT ? "DisplayEffect " : "HdrEffect ";
-            const u64_t key = (static_cast<u64_t>(hash_string(shader.module.name)) << 1) |
-                              (stage == shader_kind_e::DISPLAY_EFFECT ? 1u : 0u);
+            const u64 key = (static_cast<u64>(hash_string(shader.module.name)) << 1) |
+                            (stage == shader_kind_e::DISPLAY_EFFECT ? 1u : 0u);
             auto it = g_labels.find(key);
             if (it == g_labels.end())
             {
@@ -160,7 +160,7 @@ namespace tau::renderer::post
             graph::image_h input;
             graph::image_h depth;
             graph::image_h motion;
-            u32_t view_hash;
+            u32 view_hash;
         };
 
         void record_fullscreen(const graph::record_ctx_t& rc, const void* data)
@@ -188,7 +188,7 @@ namespace tau::renderer::post
         }
 
         void add_fullscreen(graph::graph_t& g, const char* name, material_t* material, graph::image_h input,
-                            graph::image_h depth, graph::image_h motion, graph::image_h output, u32_t view_hash)
+                            graph::image_h depth, graph::image_h motion, graph::image_h output, u32 view_hash)
         {
             const graph::pass_h p =
                 graph::add_pass(g, name, &record_fullscreen, fullscreen_t{material, input, depth, motion, view_hash});
@@ -224,7 +224,7 @@ namespace tau::renderer::post
     void build(graph::graph_t& g, const frame::view_targets_t& t, const view_t& view)
     {
         const render_scene_t* scene = view.scene;
-        const u32_t view_hash = t.view.name_hash;
+        const u32 view_hash = t.view.name_hash;
         const scene_camera_t* camera = view.effects && scene && scene->camera.valid ? &scene->camera : nullptr;
 
         post_volumes.clear();
@@ -232,7 +232,7 @@ namespace tau::renderer::post
 
         // a handful of pointers: a flat scan
         bound_materials.clear();
-        auto resolve_unique = [&](asset_t<material_t> handle, u32_t slot) -> material_t*
+        auto resolve_unique = [&](asset_t<material_t> handle, u32 slot) -> material_t*
         {
             material_t* mat = resolve_post_effect(handle, post_volumes, view_hash, slot, false);
             if (!mat) { return nullptr; }
@@ -257,7 +257,7 @@ namespace tau::renderer::post
             graph::image_h ping, pong;
             const VkExtent2D extent = graph::extent(g, src);
             const graph::image_desc_t desc = {.format = format, .width = extent.width, .height = extent.height};
-            for (u32_t slot = 0; slot < static_cast<u32_t>(camera->effects.size()); slot++)
+            for (u32 slot = 0; slot < static_cast<u32>(camera->effects.size()); slot++)
             {
                 const material_t* base = assets::get(camera->effects[slot]);
                 const shader_t* shader = base ? assets::get(base->shader) : nullptr;

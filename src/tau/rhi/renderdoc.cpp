@@ -78,8 +78,8 @@ namespace tau::renderer::renderdoc
         }
 
         char path[1024] = {};
-        u32_t length = sizeof(path);
-        const u32_t count = g_api->GetNumCaptures();
+        u32 length = sizeof(path);
+        const u32 count = g_api->GetNumCaptures();
         if (count > 0 && g_api->GetCapture(count - 1, path, &length, nullptr))
         {
             g_last = path;

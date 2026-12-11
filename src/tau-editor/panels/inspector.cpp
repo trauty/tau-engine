@@ -68,8 +68,8 @@ namespace tau::editor::panels
 
         struct slot_labels_t
         {
-            u32_t type_id = 0;
-            u32_t field_id = 0;
+            u32 type_id = 0;
+            u32 field_id = 0;
             slot_labels_fn_t labels = nullptr;
         };
 
@@ -77,9 +77,9 @@ namespace tau::editor::panels
         // the material slot row under the cursor this frame, -1: none
         i32 g_hovered_slot = -1;
 
-        slot_labels_fn_t slot_labels_of(const tau::reflection::any_t& instance, u32_t field_id)
+        slot_labels_fn_t slot_labels_of(const tau::reflection::any_t& instance, u32 field_id)
         {
-            const u32_t type_id = instance.type().alias();
+            const u32 type_id = instance.type().alias();
             for (const slot_labels_t& entry : g_slot_labels)
             {
                 if (entry.type_id == type_id && entry.field_id == field_id) { return entry.labels; }
@@ -88,7 +88,7 @@ namespace tau::editor::panels
         }
 
         bool draw_asset_slots(tau::world_t& world, tau::reflection::data_t& data, tau::reflection::any_t& instance,
-                              tau::reflection::any_t& field_value, const tau::reflection::field_meta_t& prop, u32_t id,
+                              tau::reflection::any_t& field_value, const tau::reflection::field_meta_t& prop, u32 id,
                               const std::vector<std::string>& labels)
         {
             std::vector<asset_handle_t> list = tau::reflection::assets_of(field_value);
@@ -96,7 +96,7 @@ namespace tau::editor::panels
             ImGui::Text("%s", prop.label);
             ImGui::Indent();
             bool modified = false;
-            for (std::size_t i = 0; i < labels.size(); i++)
+            for (size_t i = 0; i < labels.size(); i++)
             {
                 const asset_handle_t current = i < list.size() ? list[i] : asset_handle_t{};
                 asset_handle_t new_handle = current;
@@ -128,7 +128,7 @@ namespace tau::editor::panels
         }
 
         bool draw_asset_list(tau::world_t& world, tau::reflection::data_t& data, tau::reflection::any_t& instance,
-                             tau::reflection::any_t& field_value, const tau::reflection::field_meta_t& prop, u32_t id)
+                             tau::reflection::any_t& field_value, const tau::reflection::field_meta_t& prop, u32 id)
         {
             if (const slot_labels_fn_t labels = slot_labels_of(instance, id))
             {
@@ -151,7 +151,7 @@ namespace tau::editor::panels
             ImGui::Indent();
 
             i32 remove_index = -1;
-            for (std::size_t i = 0; i < list.size(); i++)
+            for (size_t i = 0; i < list.size(); i++)
             {
                 const std::string row_label = std::to_string(i);
                 const std::string row_id = base_id + "_" + std::to_string(i);
@@ -295,23 +295,23 @@ namespace tau::editor::panels
             {
             case scalar_e::NONE:
             case scalar_e::BOOL: break;
-            case scalar_e::I8: *static_cast<i8_t*>(out) = static_cast<i8_t>(value); break;
-            case scalar_e::U8: *static_cast<u8_t*>(out) = static_cast<u8_t>(value); break;
-            case scalar_e::I16: *static_cast<i16_t*>(out) = static_cast<i16_t>(value); break;
-            case scalar_e::U16: *static_cast<u16_t*>(out) = static_cast<u16_t>(value); break;
-            case scalar_e::I32: *static_cast<i32_t*>(out) = static_cast<i32_t>(value); break;
-            case scalar_e::U32: *static_cast<u32_t*>(out) = static_cast<u32_t>(value); break;
-            case scalar_e::I64: *static_cast<i64_t*>(out) = static_cast<i64_t>(value); break;
-            case scalar_e::U64: *static_cast<u64_t*>(out) = static_cast<u64_t>(value); break;
+            case scalar_e::I8: *static_cast<i8*>(out) = static_cast<i8>(value); break;
+            case scalar_e::U8: *static_cast<u8*>(out) = static_cast<u8>(value); break;
+            case scalar_e::I16: *static_cast<i16*>(out) = static_cast<i16>(value); break;
+            case scalar_e::U16: *static_cast<u16*>(out) = static_cast<u16>(value); break;
+            case scalar_e::I32: *static_cast<i32*>(out) = static_cast<i32>(value); break;
+            case scalar_e::U32: *static_cast<u32*>(out) = static_cast<u32>(value); break;
+            case scalar_e::I64: *static_cast<i64*>(out) = static_cast<i64>(value); break;
+            case scalar_e::U64: *static_cast<u64*>(out) = static_cast<u64>(value); break;
             case scalar_e::F32: *static_cast<f32*>(out) = static_cast<f32>(value); break;
             case scalar_e::F64: *static_cast<f64*>(out) = value; break;
             }
         }
 
-        f64 largest_lane(scalar_e scalar, const void* data, u32_t count)
+        f64 largest_lane(scalar_e scalar, const void* data, u32 count)
         {
             f64 largest = 0.0;
-            for (u32_t i = 0; i < count; ++i)
+            for (u32 i = 0; i < count; ++i)
             {
                 f64 v = 0.0;
                 if (scalar == scalar_e::F32) { v = static_cast<const f32*>(data)[i]; }
@@ -370,7 +370,7 @@ namespace tau::editor::panels
                 void* edited = data;
                 if (floating)
                 {
-                    for (u32_t i = 0; i < layout.count; ++i)
+                    for (u32 i = 0; i < layout.count; ++i)
                     {
                         shown[i] = (layout.scalar == scalar_e::F32 ? static_cast<const f32*>(data)[i]
                                                                    : static_cast<const f64*>(data)[i]) *
@@ -386,8 +386,8 @@ namespace tau::editor::panels
                 const scalar_e shown_scalar = floating ? scalar_e::F64 : layout.scalar;
                 if (tau::reflection::widget_of(meta, tag) == widget_e::SLIDER)
                 {
-                    alignas(8) u8_t lo[8];
-                    alignas(8) u8_t hi[8];
+                    alignas(8) u8 lo[8];
+                    alignas(8) u8 hi[8];
                     write_bound(shown_scalar, m.min * scale, lo);
                     write_bound(shown_scalar, m.max * scale, hi);
                     ImGuiSliderFlags flags = ImGuiSliderFlags_AlwaysClamp;
@@ -411,7 +411,7 @@ namespace tau::editor::panels
                 {
                     if (changed)
                     {
-                        for (u32_t i = 0; i < layout.count; ++i)
+                        for (u32 i = 0; i < layout.count; ++i)
                         {
                             if (layout.scalar == scalar_e::F32)
                             {
@@ -484,14 +484,14 @@ namespace tau::editor::panels
         }
 
         // removes and moves rebuild the list, its iterators only step one at a time
-        void rebuild_list(tau::reflection::any_t& value, const std::vector<std::size_t>& order)
+        void rebuild_list(tau::reflection::any_t& value, const std::vector<size_t>& order)
         {
             tau::reflection::any_t original = value;
             auto source = original.as_sequence_container();
             auto target = value.as_sequence_container();
 
             target.clear();
-            for (const std::size_t index : order) { target.insert(target.end(), source[index]); }
+            for (const size_t index : order) { target.insert(target.end(), source[index]); }
         }
 
         bool draw_value(tau::world_t& world, const char* label, tau::reflection::any_t& value,
@@ -551,13 +551,13 @@ namespace tau::editor::panels
 
             if (remove_at >= 0 || move_up > 0)
             {
-                std::vector<std::size_t> order(list.size());
-                std::iota(order.begin(), order.end(), std::size_t{0});
+                std::vector<size_t> order(list.size());
+                std::iota(order.begin(), order.end(), size_t{0});
 
                 if (remove_at >= 0) { order.erase(order.begin() + remove_at); }
                 else
                 {
-                    std::swap(order[static_cast<std::size_t>(move_up) - 1], order[static_cast<std::size_t>(move_up)]);
+                    std::swap(order[static_cast<size_t>(move_up) - 1], order[static_cast<size_t>(move_up)]);
                 }
 
                 rebuild_list(value, order);
@@ -633,8 +633,7 @@ namespace tau::editor::panels
                                                       ImGui::GetColorU32(PREFAB_COLOR));
         }
 
-        bool draw_one_field(tau::world_t& world, tau::reflection::any_t& instance, u32_t id,
-                            tau::reflection::data_t data)
+        bool draw_one_field(tau::world_t& world, tau::reflection::any_t& instance, u32 id, tau::reflection::data_t data)
         {
             const tau::reflection::field_meta_t* meta = data.custom();
             const char* label = meta ? meta->label : "Unknown";
@@ -786,7 +785,7 @@ namespace tau::editor::panels
             ImGui::EndDisabled();
         }
 
-        enum class prefab_action_e : u8_t
+        enum class prefab_action_e : u8
         {
             NONE,
             REVERT,
@@ -797,12 +796,12 @@ namespace tau::editor::panels
         struct pending_prefab_t
         {
             prefab_action_e action = prefab_action_e::NONE;
-            u64_t root = 0;
+            u64 root = 0;
         };
 
         pending_prefab_t pending_prefab;
 
-        void draw_prefab_header(tau::world_t& world, editor_context_t& ctx, ecs::entity_t root, u64_t source)
+        void draw_prefab_header(tau::world_t& world, editor_context_t& ctx, ecs::entity_t root, u64 source)
         {
             const std::string path = prefab_edit::prefab_path(world, root);
             const prefab_instance_t& instance = world.registry.get<prefab_instance_t>(root);
@@ -815,7 +814,7 @@ namespace tau::editor::panels
                                        : (std::string(widgets::asset_file_name(path)) + (unsaved ? "*" : "")).c_str());
             if (ImGui::IsItemHovered() && !path.empty()) { ImGui::SetTooltip("%s", path.c_str()); }
 
-            const u64_t root_guid = guid_system::of(world.registry, root);
+            const u64 root_guid = guid_system::of(world.registry, root);
             ImGui::BeginDisabled(ctx.cur_mode != editor_mode_e::EDIT || path.empty());
             if (ImGui::SmallButton("Select"))
             {
@@ -906,10 +905,10 @@ namespace tau::editor::panels
     bool draw_fields(world_t& world, reflection::any_t& value, std::span<const std::string_view> skip)
     { return draw_meta_any(world, value, value.type(), nullptr, skip); }
 
-    bool draw_field(world_t& world, reflection::any_t& instance, u32_t id, reflection::data_t data)
+    bool draw_field(world_t& world, reflection::any_t& instance, u32 id, reflection::data_t data)
     { return draw_one_field(world, instance, id, data); }
 
-    void add_slot_labels(u32_t type_id, u32_t field_id, slot_labels_fn_t labels)
+    void add_slot_labels(u32 type_id, u32 field_id, slot_labels_fn_t labels)
     { g_slot_labels.push_back({type_id, field_id, labels}); }
 
     void draw_inspector(world_t& world, editor_context_t& ctx)
@@ -939,7 +938,7 @@ namespace tau::editor::panels
                     const entity_ref_t entity{&world, selected_entity};
                     bool on = entity.enabled();
                     const tau::reflection::type_t flag = tau::reflection::resolve<disabled_t>(*world.reflection_ctx);
-                    if (overrides.contains(tau::reflection::meta_key(flag.name(), static_cast<u32_t>(flag.alias()))))
+                    if (overrides.contains(tau::reflection::meta_key(flag.name(), static_cast<u32>(flag.alias()))))
                     {
                         mark_override();
                     }
@@ -972,8 +971,8 @@ namespace tau::editor::panels
                             ImGui::PushID(static_cast<i32>(id));
 
                             // vs prefab: missing component or differing fields
-                            const auto changed_fields = overrides.find(
-                                tau::reflection::meta_key(type.name(), static_cast<u32_t>(type.alias())));
+                            const auto changed_fields =
+                                overrides.find(tau::reflection::meta_key(type.name(), static_cast<u32>(type.alias())));
                             const bool added =
                                 changed_fields != overrides.end() && changed_fields->second.contains("*");
                             if (changed_fields != overrides.end()) { mark_override(); }
@@ -1100,7 +1099,7 @@ namespace tau::editor::panels
         // the hovered material slot's submesh outlined in the viewport
         if (g_hovered_slot >= 0 && selected_entity != ecs::NULL_ENTITY)
         {
-            ctx.slot_highlight = {ctx.selection.primary(), static_cast<u32_t>(g_hovered_slot), false};
+            ctx.slot_highlight = {ctx.selection.primary(), static_cast<u32>(g_hovered_slot), false};
         }
 
         ImGui::End();

@@ -33,8 +33,8 @@ namespace tau::renderer::settings
     {
         asset_t<data_asset_t> g_table;
         // what the last resolve read, a change resolves again
-        u32_t g_table_version = 0;
-        u32_t g_layer_version = 0;
+        u32 g_table_version = 0;
+        u32 g_layer_version = 0;
         asset_handle_t g_layer;
 
         std::vector<std::string> g_names;
@@ -46,7 +46,7 @@ namespace tau::renderer::settings
         // fields logged out of range, quiet until they are valid again
         std::vector<std::string> g_reported;
 
-        u32_t version_of(asset_handle_t handle)
+        u32 version_of(asset_handle_t handle)
         {
             const data_asset_t* asset = assets::get(asset_t<data_asset_t>{handle});
             return asset ? asset->version : 0;
@@ -56,7 +56,7 @@ namespace tau::renderer::settings
         // the value is JSON when it parses, a string otherwise (enum names)
         bool override_layer(std::string_view text, nlohmann::json& out)
         {
-            const std::size_t eq = text.find('=');
+            const size_t eq = text.find('=');
             if (eq == std::string_view::npos || eq == 0 || eq + 1 == text.size()) { return false; }
 
             const std::string_view path = text.substr(0, eq);
@@ -67,10 +67,10 @@ namespace tau::renderer::settings
 
             out = nlohmann::json::object();
             nlohmann::json* at = &out;
-            std::size_t start = 0;
+            size_t start = 0;
             while (true)
             {
-                const std::size_t dot = path.find('.', start);
+                const size_t dot = path.find('.', start);
                 const std::string key(path.substr(start, dot == std::string_view::npos ? path.npos : dot - start));
                 if (key.empty()) { return false; }
                 if (dot == std::string_view::npos)
@@ -205,7 +205,7 @@ namespace tau::renderer::settings
             pass_t pass;
             pass.ranges(s, "");
 
-            constexpr u32_t MINMAX = TAU_SHADOW_MINMAX_TILE;
+            constexpr u32 MINMAX = TAU_SHADOW_MINMAX_TILE;
             shadow_settings_t& sh = s.shadows;
             pass.fix(sh.dir_light_resolution, (sh.dir_light_resolution + MINMAX / 2) / MINMAX * MINMAX,
                      "shadows.dir_light_resolution");

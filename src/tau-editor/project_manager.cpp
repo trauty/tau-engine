@@ -184,7 +184,7 @@ namespace tau::editor::project_manager
         if (fs::is_directory(p, ec))
         {
             fs::path found;
-            int count = 0;
+            i32 count = 0;
             for (auto it = fs::directory_iterator(p, ec); !ec && it != fs::directory_iterator(); it.increment(ec))
             {
                 if (it->path().extension() == ".tauproject")
@@ -339,8 +339,8 @@ namespace tau::editor::project_manager
         {
             if (g_recents.empty()) { ImGui::TextDisabled("No recent projects"); }
 
-            int remove_idx = -1;
-            for (int i = 0; i < (int)g_recents.size(); ++i)
+            i32 remove_idx = -1;
+            for (i32 i = 0; i < (i32)g_recents.size(); ++i)
             {
                 const std::string& p = g_recents[i];
                 const bool exists = fs::exists(p);
@@ -506,7 +506,7 @@ namespace tau::editor::project_manager
     {
         const ImGuiID id = ImGui::GetID(GATE_MODAL);
         const ImGuiContext& g = *ImGui::GetCurrentContext();
-        for (int level = 0; level < g.OpenPopupStack.Size; level++)
+        for (i32 level = 0; level < g.OpenPopupStack.Size; level++)
         {
             if (g.OpenPopupStack[level].PopupId == id)
             {

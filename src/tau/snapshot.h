@@ -13,10 +13,10 @@ namespace tau::snapshot
 {
     struct snapshot_t
     {
-        std::vector<u8_t> bytes;
+        std::vector<u8> bytes;
         // asset fields index into it, pinned until release()
         std::vector<asset_handle_t> assets;
-        u32_t entity_count = 0;
+        u32 entity_count = 0;
     };
 
     TAU_ENGINE_API snapshot_t capture(world_t& world);

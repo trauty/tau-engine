@@ -39,7 +39,7 @@ namespace tau::transform_system
 
     // changes with every link change at or below the entity (a child added, moved, reordered or removed), 0 without
     // a transform: data derived from a subtree rebuilds when it differs
-    TAU_ENGINE_API u32_t subtree_version(const ecs::registry_t& reg, ecs::entity_t entity);
+    TAU_ENGINE_API u32 subtree_version(const ecs::registry_t& reg, ecs::entity_t entity);
 
     // the entities and everything below them now, as one batch: nothing moves up; repeats, invalid entities and
     // entities inside another one's subtree are fine. Removing a transform, or a plain reg.destroy, moves the

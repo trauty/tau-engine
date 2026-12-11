@@ -45,7 +45,7 @@ namespace tau::editor::volume_gizmos
         vec3 band(const mat4& m, f32 metres)
         {
             vec3 out = {0.5f, 0.5f, 0.5f};
-            for (int k = 0; k < 3; k++)
+            for (i32 k = 0; k < 3; k++)
             {
                 const f32 len = length(m[k].xyz());
                 out[k] += len > 0.0f ? std::max(metres, 0.0f) / len : 0.0f;
@@ -56,13 +56,13 @@ namespace tau::editor::volume_gizmos
         // the 12 edges of the box +-half in the unit cube's space
         void box(std::vector<renderer::overlay_line_t>& out, const mat4& m, vec3 half, vec4 color)
         {
-            for (u32_t i = 0; i < 8; i++)
+            for (u32 i = 0; i < 8; i++)
             {
                 const vec3 a = {i & 1 ? half.x : -half.x, i & 2 ? half.y : -half.y, i & 4 ? half.z : -half.z};
-                for (u32_t bit : {1u, 2u, 4u})
+                for (u32 bit : {1u, 2u, 4u})
                 {
                     if (i & bit) { continue; }
-                    const u32_t j = i | bit;
+                    const u32 j = i | bit;
                     const vec3 b = {j & 1 ? half.x : -half.x, j & 2 ? half.y : -half.y, j & 4 ? half.z : -half.z};
                     out.push_back({point(m, a), point(m, b), color});
                 }
@@ -72,13 +72,13 @@ namespace tau::editor::volume_gizmos
         // the ellipsoid of radii r inside the unit cube's space: a circle in each axis plane
         void ellipsoid(std::vector<renderer::overlay_line_t>& out, const mat4& m, f32 r, vec4 color)
         {
-            constexpr u32_t SEGMENTS = 48;
-            for (u32_t axis = 0; axis < 3; axis++)
+            constexpr u32 SEGMENTS = 48;
+            for (u32 axis = 0; axis < 3; axis++)
             {
-                const u32_t a = (axis + 1) % 3;
-                const u32_t b = (axis + 2) % 3;
+                const u32 a = (axis + 1) % 3;
+                const u32 b = (axis + 2) % 3;
                 vec3 prev = {};
-                for (u32_t i = 0; i <= SEGMENTS; i++)
+                for (u32 i = 0; i <= SEGMENTS; i++)
                 {
                     const f32 t = 6.2831853f * static_cast<f32>(i) / static_cast<f32>(SEGMENTS);
                     vec3 p = {};
@@ -92,7 +92,7 @@ namespace tau::editor::volume_gizmos
         }
     } // namespace
 
-    void draw(ecs::registry_t& reg, const editor_context_t& ctx, u32_t view_hash)
+    void draw(ecs::registry_t& reg, const editor_context_t& ctx, u32 view_hash)
     {
         std::vector<renderer::overlay_line_t> out;
         for (auto [entity, v, transform] : reg.view<irradiance_volume_t, transform_t>().each())
@@ -101,7 +101,7 @@ namespace tau::editor::volume_gizmos
             const mat4 m = transform_system::shown_world_matrix(reg, entity);
             box(out, m, {0.5f, 0.5f, 0.5f}, COLOR);
             // one grid step out per axis
-            const auto step = [](u32_t n)
+            const auto step = [](u32 n)
             {
                 return TAU_GI_VOLUME_BLEND_BAND /
                        static_cast<f32>(std::clamp(n, TAU_GI_VOLUME_MIN_DIM, TAU_GI_VOLUME_MAX_DIM));
@@ -116,7 +116,7 @@ namespace tau::editor::volume_gizmos
             box(out, m, band(m, p.fade), PROBE_BAND_COLOR);
             vec3 capture = m[3].xyz();
             vec3 axes[3];
-            for (int k = 0; k < 3; k++)
+            for (i32 k = 0; k < 3; k++)
             {
                 const f32 len = length(m[k].xyz());
                 axes[k] = len > 0.0f ? m[k].xyz() * (1.0f / len) : vec3{};

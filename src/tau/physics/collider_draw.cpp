@@ -13,7 +13,7 @@ namespace tau::physics
 {
     namespace
     {
-        constexpr u32_t CIRCLE_SEGMENTS = 32;
+        constexpr u32 CIRCLE_SEGMENTS = 32;
 
         vec4 srgb(f32 r, f32 g, f32 b, f32 a)
         {
@@ -52,7 +52,7 @@ namespace tau::physics
         {
             frame_t frame;
             frame.origin = translation_of(world);
-            for (u32_t i = 0; i < 3; i++)
+            for (u32 i = 0; i < 3; i++)
             {
                 const vec3 column = world[i].xyz();
                 const f32 length = tau::length(column);
@@ -70,12 +70,12 @@ namespace tau::physics
 
             void line(const vec3& a, const vec3& b) { out.push_back({frame.at(a), frame.at(b), color}); }
 
-            void arc(const vec3& center, f32 radius, u32_t u, u32_t v, f32 from, f32 to)
+            void arc(const vec3& center, f32 radius, u32 u, u32 v, f32 from, f32 to)
             {
-                const u32_t segments =
-                    std::max(1u, static_cast<u32_t>(CIRCLE_SEGMENTS * (to - from) / (2.0f * std::numbers::pi_v<f32>)));
+                const u32 segments =
+                    std::max(1u, static_cast<u32>(CIRCLE_SEGMENTS * (to - from) / (2.0f * std::numbers::pi_v<f32>)));
                 vec3 previous;
-                for (u32_t i = 0; i <= segments; i++)
+                for (u32 i = 0; i <= segments; i++)
                 {
                     const f32 angle = from + (to - from) * static_cast<f32>(i) / static_cast<f32>(segments);
                     vec3 point = center;
@@ -86,7 +86,7 @@ namespace tau::physics
                 }
             }
 
-            void circle(const vec3& center, f32 radius, u32_t u, u32_t v)
+            void circle(const vec3& center, f32 radius, u32 u, u32 v)
             { arc(center, radius, u, v, 0.0f, 2.0f * std::numbers::pi_v<f32>); }
         };
 
@@ -97,14 +97,14 @@ namespace tau::physics
                                std::abs(extents.z * scale.z)};
             const vec3 center = offset * scale;
 
-            auto corner = [&](u32_t i)
+            auto corner = [&](u32 i)
             {
                 return center +
                        vec3{(i & 1) ? half.x : -half.x, (i & 2) ? half.y : -half.y, (i & 4) ? half.z : -half.z};
             };
-            for (u32_t i = 0; i < 8; i++)
+            for (u32 i = 0; i < 8; i++)
             {
-                for (u32_t bit = 1; bit < 8; bit <<= 1)
+                for (u32 bit = 1; bit < 8; bit <<= 1)
                 {
                     if (!(i & bit)) { lines.line(corner(i), corner(i | bit)); }
                 }
@@ -144,7 +144,7 @@ namespace tau::physics
         }
     } // namespace
 
-    void draw_colliders(ecs::registry_t& reg, u32_t view_hash)
+    void draw_colliders(ecs::registry_t& reg, u32 view_hash)
     {
         std::vector<renderer::overlay_line_t> out;
 

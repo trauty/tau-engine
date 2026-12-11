@@ -33,16 +33,16 @@ namespace tau::renderer::sky
     void fill_globals(const graph::graph_t& g, const frame::world_targets_t& w, gpu::GlobalData& globals);
 
     // changes with the sky's source (texture, reload, constant) and when its derive did not run
-    u64_t version();
+    u64 version();
 
     struct stats_t
     {
         // derived since start
-        u32_t derives = 0;
+        u32 derives = 0;
         bool hdri = false;
-        u32_t source_size = 0;
+        u32 source_size = 0;
     };
     stats_t stats();
     // stats provider
-    void write_stats(u32_t view_hash, stats::sink_t& out);
+    void write_stats(u32 view_hash, stats::sink_t& out);
 } // namespace tau::renderer::sky

@@ -334,7 +334,7 @@ namespace tau::editor::project_open
         }
 
         const std::string engine_version = major_minor(engine::version());
-        const int order =
+        const i32 order =
             project.engine_version.empty() ? -1 : compare_major_minor(project.engine_version, engine_version);
         if (order == 0)
         {

@@ -10,7 +10,7 @@
 // inside it is its stage's row
 namespace tau::cpu_timers
 {
-    enum class stage_e : u8_t
+    enum class stage_e : u8
     {
         // the frame slot's GPU wait and the swapchain acquire
         WAIT,
@@ -63,7 +63,7 @@ namespace tau::cpu_timers
 
     // sums only while on (a warm-up runs before), turning it on clears them
     TAU_ENGINE_API void accumulate(bool on);
-    TAU_ENGINE_API u32_t frames();
+    TAU_ENGINE_API u32 frames();
     // "frame" (loop top to loop top), the stages in loop order, then "untimed" (the frame outside every stage);
     // per frame over the frames counted
     TAU_ENGINE_API std::vector<result_t> results();

@@ -25,8 +25,8 @@ namespace tau::renderer::light_shadows
         constexpr const char* ATLAS_NAME = "LocalShadowAtlas";
         constexpr const char* STATIC_NAME = "LocalShadowStatic";
         constexpr const char* MINMAX_NAME = "LocalShadowMinMax";
-        constexpr u32_t NONE = TAU_LIGHT_SHADOW_NONE;
-        constexpr u32_t GROUP_FACES = 6;
+        constexpr u32 NONE = TAU_LIGHT_SHADOW_NONE;
+        constexpr u32 GROUP_FACES = 6;
         // a light's shadow fades in / out over this (s)
         constexpr f32 FADE_S = 0.2f;
         // the score bonus of a light that holds tiles: a newcomer must be clearly better to take its place
@@ -34,7 +34,7 @@ namespace tau::renderer::light_shadows
         // an instance counts as moving this long after it last moved (s), drawn over the static tiles
         constexpr f32 MOVING_S = 2.0f;
 
-        enum class group_e : u8_t
+        enum class group_e : u8
         {
             FREE,
             // one point, tube or rect light, a face per cube face
@@ -46,31 +46,31 @@ namespace tau::renderer::light_shadows
         struct group_t
         {
             group_e kind = group_e::FREE;
-            u32_t lights[GROUP_FACES] = {NONE, NONE, NONE, NONE, NONE, NONE};
+            u32 lights[GROUP_FACES] = {NONE, NONE, NONE, NONE, NONE, NONE};
         };
 
         struct light_state_t
         {
-            u32_t group = NONE;
+            u32 group = NONE;
             // a spot's face in its group
-            u8_t sub = 0;
+            u8 sub = 0;
             // bitmasks of faces: holding a current render; rendered since the light got its tiles (maybe stale);
             // whose static tile is current; whose atlas tile holds its current static casters alone (drawn there
             // while nothing moved, the static tile not)
-            u8_t done = 0;
-            u8_t valid = 0;
-            u8_t statics = 0;
-            u8_t direct = 0;
+            u8 done = 0;
+            u8 valid = 0;
+            u8 statics = 0;
+            u8 direct = 0;
             bool selected = false;
             // the share of its shadow that applies (Light.shadow_fade)
             f32 fade = 0.0f;
             f32 score = 0.0f;
             // frames since all its faces were last current
-            u16_t pending_age = 0;
+            u16 pending_age = 0;
             // what its faces were rendered for
             vec4 key = {};
             vec4 key_dir = {};
-            u32_t key_flags = 0;
+            u32 key_flags = 0;
         };
 
         struct instance_state_t
@@ -81,7 +81,7 @@ namespace tau::renderer::light_shadows
             bool alive = false;
             // lo / hi: the box it was baked into the static tiles at
             bool known = false;
-            u32_t changed = 0;
+            u32 changed = 0;
             vec3 lo = {};
             vec3 hi = {};
             // where it was last seen (drawn into the faces around it)
@@ -91,7 +91,7 @@ namespace tau::renderer::light_shadows
 
         // what a face of this frame does; nothing moving: no static atlas (DIRECT, COPY), else every face starts from
         // its static tile (STATIC, COPY, PROMOTE) with the moving casters over it
-        enum class work_e : u8_t
+        enum class work_e : u8
         {
             // the static casters straight into the atlas
             DIRECT,
@@ -105,9 +105,9 @@ namespace tau::renderer::light_shadows
 
         struct work_t
         {
-            u32_t light = 0;
-            u32_t face = 0;
-            u32_t tile = 0;
+            u32 light = 0;
+            u32 face = 0;
+            u32 tile = 0;
             work_e kind = work_e::DIRECT;
 
             bool static_casters() const { return kind == work_e::DIRECT || kind == work_e::STATIC; }
@@ -116,20 +116,20 @@ namespace tau::renderer::light_shadows
         // a light's faces as before this frame's schedule: restored when the frame's passes did not run
         struct undo_t
         {
-            u32_t slot = 0;
-            u8_t done = 0;
-            u8_t valid = 0;
-            u8_t statics = 0;
-            u8_t direct = 0;
+            u32 slot = 0;
+            u8 done = 0;
+            u8 valid = 0;
+            u8 statics = 0;
+            u8 direct = 0;
             f32 fade = 0.0f;
-            u16_t pending_age = 0;
+            u16 pending_age = 0;
         };
 
         struct layer_t
         {
-            std::vector<u32_t> pairs;
-            u32_t meshlets[TAU_CULL_BUCKETS] = {};
-            u64_t batches = 0;
+            std::vector<u32> pairs;
+            u32 meshlets[TAU_CULL_BUCKETS] = {};
+            u64 batches = 0;
 
             void clear()
             {
@@ -143,21 +143,21 @@ namespace tau::renderer::light_shadows
         {
             bool active = false;
             // what the atlas holds
-            u64_t generation = 0;
-            u32_t res = 0;
-            u32_t tile = 0;
-            u32_t tiles_x = 0;
-            u32_t groups = 0;
+            u64 generation = 0;
+            u32 res = 0;
+            u32 tile = 0;
+            u32 tiles_x = 0;
+            u32 groups = 0;
             f32 scale = 1.0f;
             std::vector<group_t> group;
             std::vector<light_state_t> lights;
             std::vector<instance_state_t> instances;
             // the selected lights by score, this frame
-            std::vector<u32_t> order;
-            std::vector<u32_t> selected;
-            std::vector<u32_t> moving;
-            u32_t cursor = 0;
-            u32_t updates = 0;
+            std::vector<u32> order;
+            std::vector<u32> selected;
+            std::vector<u32> moving;
+            u32 cursor = 0;
+            u32 updates = 0;
             // the static atlas holds tiles (made only once something moved)
             bool static_used = false;
 
@@ -168,13 +168,13 @@ namespace tau::renderer::light_shadows
             layer_t dynamics;
             std::vector<VkClearRect> clears;
             std::vector<VkImageCopy> copies;
-            std::vector<u32_t> blocks;
+            std::vector<u32> blocks;
             std::vector<undo_t> undo;
-            u32_t cursor_before = 0;
+            u32 cursor_before = 0;
             // build added this frame's passes, [first_pass, end_pass)
             bool built = false;
-            u32_t first_pass = 0;
-            u32_t end_pass = 0;
+            u32 first_pass = 0;
+            u32 end_pass = 0;
             bool instance_limit_reported = false;
 
             stats_t stats;
@@ -199,26 +199,26 @@ namespace tau::renderer::light_shadows
 
         // the faces a light renders: a spot 1, a point or tube 6, a rect the cube faces whose frustum reaches its
         // emitting side (the cube sits at its centre on its plane: an axis-aligned rect needs 5)
-        u8_t face_mask(const gpu::Light& l)
+        u8 face_mask(const gpu::Light& l)
         {
             if (is_spot(l)) { return 1u; }
             if ((l.flags & TAU_LIGHT_RECT) == 0u) { return 63u; }
             const vec3 n = l.direction;
             const vec3 a = {std::abs(n.x), std::abs(n.y), std::abs(n.z)};
-            u8_t m = 0;
-            for (u32_t face = 0; face < GROUP_FACES; face++)
+            u8 m = 0;
+            for (u32 face = 0; face < GROUP_FACES; face++)
             {
                 vec3 fwd = {};
                 fwd[face >> 1] = (face & 1u) != 0u ? -1.0f : 1.0f;
                 // the frustum's corners fwd +- right +- up (a margin for the filter border): its furthest reach along n
                 const f32 lo = a.x + a.y + a.z - a[face >> 1];
-                if (dot(fwd, n) + 1.1f * lo > 1e-4f) { m |= static_cast<u8_t>(1u << face); }
+                if (dot(fwd, n) + 1.1f * lo > 1e-4f) { m |= static_cast<u8>(1u << face); }
             }
             return m;
         }
 
         // tau_shadow.slang's light_face_basis / light_face_scale
-        void face_basis(const gpu::Light& l, u32_t face, vec3& fwd, vec3& right, vec3& up)
+        void face_basis(const gpu::Light& l, u32 face, vec3& fwd, vec3& right, vec3& up)
         {
             if (is_spot(l)) { fwd = l.direction; }
             else
@@ -240,23 +240,23 @@ namespace tau::renderer::light_shadows
         }
 
         // first tile: the cube's, or the spot's own
-        u32_t first_tile(const light_state_t& ls)
+        u32 first_tile(const light_state_t& ls)
         {
             if (ls.group == NONE) { return NONE; }
             const bool spots = g_state.group[ls.group].kind == group_e::SPOTS;
             return ls.group * GROUP_FACES + (spots ? ls.sub : 0u);
         }
 
-        void release_group(u32_t slot)
+        void release_group(u32 slot)
         {
             light_state_t& ls = g_state.lights[slot];
             if (ls.group == NONE) { return; }
             group_t& gr = g_state.group[ls.group];
-            for (u32_t& l : gr.lights)
+            for (u32& l : gr.lights)
             {
                 if (l == slot) { l = NONE; }
             }
-            if (std::all_of(std::begin(gr.lights), std::end(gr.lights), [](u32_t l) { return l == NONE; }))
+            if (std::all_of(std::begin(gr.lights), std::end(gr.lights), [](u32 l) { return l == NONE; }))
             {
                 gr.kind = group_e::FREE;
             }
@@ -265,17 +265,17 @@ namespace tau::renderer::light_shadows
         }
 
         // a free group (or a spot's place in one); false: the atlas is full
-        bool assign_group(u32_t slot, bool spot)
+        bool assign_group(u32 slot, bool spot)
         {
-            u32_t found = NONE;
-            u32_t sub = 0;
+            u32 found = NONE;
+            u32 sub = 0;
             if (spot)
             {
-                for (u32_t gi = 0; gi < g_state.groups && found == NONE; gi++)
+                for (u32 gi = 0; gi < g_state.groups && found == NONE; gi++)
                 {
                     const group_t& gr = g_state.group[gi];
                     if (gr.kind != group_e::SPOTS) { continue; }
-                    for (u32_t k = 0; k < GROUP_FACES; k++)
+                    for (u32 k = 0; k < GROUP_FACES; k++)
                     {
                         if (gr.lights[k] != NONE) { continue; }
                         found = gi;
@@ -284,7 +284,7 @@ namespace tau::renderer::light_shadows
                     }
                 }
             }
-            for (u32_t gi = 0; gi < g_state.groups && found == NONE; gi++)
+            for (u32 gi = 0; gi < g_state.groups && found == NONE; gi++)
             {
                 if (g_state.group[gi].kind == group_e::FREE) { found = gi; }
             }
@@ -294,7 +294,7 @@ namespace tau::renderer::light_shadows
             gr.lights[sub] = slot;
             light_state_t& ls = g_state.lights[slot];
             ls.group = found;
-            ls.sub = static_cast<u8_t>(sub);
+            ls.sub = static_cast<u8>(sub);
             ls.done = 0;
             ls.valid = 0;
             ls.statics = 0;
@@ -304,7 +304,7 @@ namespace tau::renderer::light_shadows
 
         using rows_t = table::locked_t<table::table_t>;
 
-        bool caster(const rows_t& instances, u32_t slot, const gpu::CullRecord*& rec)
+        bool caster(const rows_t& instances, u32 slot, const gpu::CullRecord*& rec)
         {
             rec = instances.row<gpu::CullRecord>(2, slot);
             const gpu::Instance* inst = instances.row<gpu::Instance>(0, slot);
@@ -314,7 +314,7 @@ namespace tau::renderer::light_shadows
 
         // the atlas holds nothing (a new one, another scene or layout): every light starts over, every instance is
         // baked where it stands
-        void reset(render_scene_t& s, u32_t res, u32_t tile)
+        void reset(render_scene_t& s, u32 res, u32 tile)
         {
             state_t& st = g_state;
             st.generation = s.generation;
@@ -333,7 +333,7 @@ namespace tau::renderer::light_shadows
 
             const rows_t instances = table::lock(s.instances);
             st.instances.assign(instances.slots(), instance_state_t{});
-            for (u32_t slot = 0; slot < instances.slots(); slot++)
+            for (u32 slot = 0; slot < instances.slots(); slot++)
             {
                 const gpu::CullRecord* rec;
                 instance_state_t& is = st.instances[slot];
@@ -346,7 +346,7 @@ namespace tau::renderer::light_shadows
 
         void invalidate(const vec3& lo, const vec3& hi, bool statics, const rows_t& lights)
         {
-            for (const u32_t slot : g_state.selected)
+            for (const u32 slot : g_state.selected)
             {
                 const gpu::Light& l = *lights.row<gpu::Light>(0, slot);
                 if (!sphere_box(l.position, l.range, lo, hi)) { continue; }
@@ -367,11 +367,11 @@ namespace tau::renderer::light_shadows
             state_t& st = g_state;
             const rows_t instances = table::lock(s.instances);
             if (st.instances.size() < instances.slots()) { st.instances.resize(instances.slots()); }
-            const u32_t stamp = st.updates;
+            const u32 stamp = st.updates;
             for (const render_scene_t::caster_change_t& change : s.caster_changes)
             {
                 if (rescanned) { break; }
-                const u32_t slot = change.slot;
+                const u32 slot = change.slot;
                 if (slot >= st.instances.size()) { continue; }
                 instance_state_t& is = st.instances[slot];
                 // a slot listed twice: moved wins
@@ -426,7 +426,7 @@ namespace tau::renderer::light_shadows
             }
             // came to rest: baked into the static tiles around it
             std::erase_if(st.moving,
-                          [&](u32_t slot)
+                          [&](u32 slot)
                           {
                               instance_state_t& is = st.instances[slot];
                               if (is.moving <= 0.0f) { return true; }
@@ -449,16 +449,16 @@ namespace tau::renderer::light_shadows
         void select(const rows_t& lights, const frame::render_view_t& view, f32 dt)
         {
             state_t& st = g_state;
-            const auto light = [&](u32_t slot) -> const gpu::Light& { return *lights.row<gpu::Light>(0, slot); };
+            const auto light = [&](u32 slot) -> const gpu::Light& { return *lights.row<gpu::Light>(0, slot); };
 
             // the view's side and near planes (reverse z): a light's sphere must touch them
             const mat4& m = view.view_proj;
-            const auto row = [&](int r) { return vec4{m[0][r], m[1][r], m[2][r], m[3][r]}; };
+            const auto row = [&](i32 r) { return vec4{m[0][r], m[1][r], m[2][r], m[3][r]}; };
             vec4 planes[5] = {row(3) + row(0), row(3) - row(0), row(3) + row(1), row(3) - row(1), row(3) - row(2)};
             for (vec4& p : planes) { p = p * (1.0f / std::max(length(p.xyz()), 1e-12f)); }
 
             st.order.clear();
-            for (u32_t slot = 0; slot < lights.slots(); slot++)
+            for (u32 slot = 0; slot < lights.slots(); slot++)
             {
                 light_state_t& ls = st.lights[slot];
                 ls.selected = false;
@@ -476,23 +476,23 @@ namespace tau::renderer::light_shadows
                 st.order.push_back(slot);
             }
             std::sort(st.order.begin(), st.order.end(),
-                      [&](u32_t a, u32_t b)
+                      [&](u32 a, u32 b)
                       {
                           const f32 sa = st.lights[a].score;
                           const f32 sb = st.lights[b].score;
                           return sa != sb ? sa > sb : a < b;
                       });
-            st.stats.candidates = static_cast<u32_t>(st.order.size());
+            st.stats.candidates = static_cast<u32>(st.order.size());
 
             // the best that fit: a cube light a group, a spot a sixth of one
             st.selected.clear();
-            u32_t cubes = 0;
-            u32_t spots = 0;
-            for (const u32_t slot : st.order)
+            u32 cubes = 0;
+            u32 spots = 0;
+            for (const u32 slot : st.order)
             {
                 const bool spot = is_spot(light(slot));
-                const u32_t c = cubes + (spot ? 0u : 1u);
-                const u32_t sp = spots + (spot ? 1u : 0u);
+                const u32 c = cubes + (spot ? 0u : 1u);
+                const u32 sp = spots + (spot ? 1u : 0u);
                 if (c + (sp + GROUP_FACES - 1) / GROUP_FACES > st.groups) { continue; }
                 cubes = c;
                 spots = sp;
@@ -502,10 +502,10 @@ namespace tau::renderer::light_shadows
 
             // a dropped light keeps its tiles while its shadow fades out, then frees them; so does one that left
             const f32 step = dt / FADE_S;
-            for (u32_t gi = 0; gi < st.groups; gi++)
+            for (u32 gi = 0; gi < st.groups; gi++)
             {
                 group_t& gr = st.group[gi];
-                for (const u32_t slot : gr.lights)
+                for (const u32 slot : gr.lights)
                 {
                     if (slot == NONE) { continue; }
                     light_state_t& ls = st.lights[slot];
@@ -520,19 +520,19 @@ namespace tau::renderer::light_shadows
                     if (gone || !ls.selected) { release_group(slot); }
                 }
             }
-            for (const u32_t slot : st.selected)
+            for (const u32 slot : st.selected)
             {
                 if (st.lights[slot].group == NONE) { assign_group(slot, is_spot(light(slot))); }
             }
 
             // a light that moved or changed shape renders its faces again
-            for (const u32_t slot : st.selected)
+            for (const u32 slot : st.selected)
             {
                 const gpu::Light& l = light(slot);
                 light_state_t& ls = st.lights[slot];
                 const vec4 key = {l.position, l.range};
                 const vec4 key_dir = {l.direction, is_spot(l) ? -l.spot_offset / l.spot_scale : 0.0f};
-                const u32_t key_flags = l.flags & (TAU_LIGHT_SPOT | TAU_LIGHT_AREA);
+                const u32 key_flags = l.flags & (TAU_LIGHT_SPOT | TAU_LIGHT_AREA);
                 const auto same = [](const vec4& a, const vec4& b)
                 { return a.x == b.x && a.y == b.y && a.z == b.z && a.w == b.w; };
                 if (!same(key, ls.key) || !same(key_dir, ls.key_dir) || key_flags != ls.key_flags)
@@ -550,36 +550,36 @@ namespace tau::renderer::light_shadows
         // this frame's faces: first the ones never rendered since their light got its tiles, best lights first; then
         // stale ones round-robin from where the last frame stopped, so with every light moving each is refreshed in
         // turn
-        void schedule(const rows_t& lights, u32_t budget, f32 dt)
+        void schedule(const rows_t& lights, u32 budget, f32 dt)
         {
             state_t& st = g_state;
-            const auto light = [&](u32_t slot) -> const gpu::Light& { return *lights.row<gpu::Light>(0, slot); };
-            const u32_t n = static_cast<u32_t>(st.selected.size());
+            const auto light = [&](u32 slot) -> const gpu::Light& { return *lights.row<gpu::Light>(0, slot); };
+            const u32 n = static_cast<u32>(st.selected.size());
             const bool movers = !st.moving.empty();
             st.work.clear();
             st.cursor_before = st.cursor;
-            const u32_t start = n > 0 ? st.cursor % n : 0;
-            for (u32_t pass = 0; pass < 2; pass++)
+            const u32 start = n > 0 ? st.cursor % n : 0;
+            for (u32 pass = 0; pass < 2; pass++)
             {
-                for (u32_t j = 0; j < n && st.work.size() < budget; j++)
+                for (u32 j = 0; j < n && st.work.size() < budget; j++)
                 {
-                    const u32_t k = pass == 0 ? j : (start + j) % n;
-                    const u32_t slot = st.selected[k];
+                    const u32 k = pass == 0 ? j : (start + j) % n;
+                    const u32 slot = st.selected[k];
                     light_state_t& ls = st.lights[slot];
                     if (ls.group == NONE) { continue; }
-                    const u8_t full = face_mask(light(slot));
-                    u8_t todo = static_cast<u8_t>(full & (pass == 0 ? ~ls.valid : ~ls.done));
+                    const u8 full = face_mask(light(slot));
+                    u8 todo = static_cast<u8>(full & (pass == 0 ? ~ls.valid : ~ls.done));
                     if (todo != 0)
                     {
                         st.undo.push_back({slot, ls.done, ls.valid, ls.statics, ls.direct, ls.fade, ls.pending_age});
                     }
-                    for (u32_t face = 0; face < GROUP_FACES && st.work.size() < budget; face++)
+                    for (u32 face = 0; face < GROUP_FACES && st.work.size() < budget; face++)
                     {
-                        const u8_t bit = static_cast<u8_t>(1u << face);
+                        const u8 bit = static_cast<u8>(1u << face);
                         if ((todo & bit) == 0) { continue; }
                         const bool have_static = (ls.statics & bit) != 0;
                         const bool have_direct = (ls.direct & bit) != 0;
-                        todo = static_cast<u8_t>(todo & ~bit);
+                        todo = static_cast<u8>(todo & ~bit);
                         ls.done |= bit;
                         ls.valid |= bit;
                         work_e kind;
@@ -595,7 +595,7 @@ namespace tau::renderer::light_shadows
                             kind = have_static ? work_e::COPY : have_direct ? work_e::PROMOTE : work_e::STATIC;
                             st.static_used = true;
                             ls.statics |= bit;
-                            ls.direct = static_cast<u8_t>(ls.direct & ~bit);
+                            ls.direct = static_cast<u8>(ls.direct & ~bit);
                         }
                         st.work.push_back({slot, face, first_tile(ls) + face, kind});
                     }
@@ -607,14 +607,14 @@ namespace tau::renderer::light_shadows
             const f32 step = dt / FADE_S;
             st.stats.pending = 0;
             st.stats.shadowed = 0;
-            for (const u32_t slot : st.selected)
+            for (const u32 slot : st.selected)
             {
                 light_state_t& ls = st.lights[slot];
                 if (ls.group == NONE) { continue; }
-                const u8_t full = face_mask(light(slot));
+                const u8 full = face_mask(light(slot));
                 const bool current = (ls.done & full) == full;
-                ls.pending_age = current ? 0 : static_cast<u16_t>(std::min<u32_t>(ls.pending_age + 1u, 65535u));
-                st.stats.pending = std::max<u32_t>(st.stats.pending, ls.pending_age);
+                ls.pending_age = current ? 0 : static_cast<u16>(std::min<u32>(ls.pending_age + 1u, 65535u));
+                st.stats.pending = std::max<u32>(st.stats.pending, ls.pending_age);
                 if ((ls.valid & full) != full) { continue; }
                 st.stats.shadowed++;
                 ls.fade = std::min(ls.fade + step, 1.0f);
@@ -627,16 +627,16 @@ namespace tau::renderer::light_shadows
         void publish(render_scene_t& s, bool active)
         {
             const rows_t lights = table::lock(s.lights);
-            for (u32_t slot = 0; slot < lights.slots(); slot++)
+            for (u32 slot = 0; slot < lights.slots(); slot++)
             {
                 gpu::Light* l = lights.row<gpu::Light>(0, slot);
                 if (l->range <= 0.0f || (l->flags & TAU_LIGHT_NO_SHADOW) != 0u) { continue; }
-                u32_t tile = NONE;
+                u32 tile = NONE;
                 f32 fade = 1.0f;
                 if (active)
                 {
                     const light_state_t& ls = g_state.lights[slot];
-                    const u8_t full = face_mask(*l);
+                    const u8 full = face_mask(*l);
                     fade = 0.0f;
                     if (ls.group != NONE && (ls.valid & full) == full)
                     {
@@ -673,10 +673,10 @@ namespace tau::renderer::light_shadows
             }
             const rows_t lights = table::lock(s.lights);
             const rows_t instances = table::lock(s.instances);
-            std::vector<u32_t> near;
-            u32_t near_light = NONE;
+            std::vector<u32> near;
+            u32 near_light = NONE;
             bool near_statics = false;
-            for (u32_t fi = 0; fi < st.work.size(); fi++)
+            for (u32 fi = 0; fi < st.work.size(); fi++)
             {
                 const work_t& w = st.work[fi];
                 st.faces.push_back({w.light, w.face, w.tile, 0});
@@ -687,29 +687,29 @@ namespace tau::renderer::light_shadows
                     near.clear();
                     near_light = w.light;
                     near_statics = false;
-                    for (u32_t k = fi; k < st.work.size(); k++)
+                    for (u32 k = fi; k < st.work.size(); k++)
                     {
                         if (st.work[k].light == w.light && st.work[k].static_casters()) { near_statics = true; }
                     }
-                    const auto add = [&](u32_t slot)
+                    const auto add = [&](u32 slot)
                     {
                         const instance_state_t& is = st.instances[slot];
                         if (is.alive && sphere_box(l.position, l.range, is.box_lo, is.box_hi)) { near.push_back(slot); }
                     };
                     if (near_statics)
                     {
-                        for (u32_t slot = 0; slot < st.instances.size(); slot++) { add(slot); }
+                        for (u32 slot = 0; slot < st.instances.size(); slot++) { add(slot); }
                     }
                     else
                     {
-                        for (const u32_t slot : st.moving) { add(slot); }
+                        for (const u32 slot : st.moving) { add(slot); }
                     }
                 }
                 vec3 fwd, right, up;
                 face_basis(l, w.face, fwd, right, up);
                 const f32 sf = face_scale(l, st.scale);
                 const vec3 side[4] = {fwd * sf - right, fwd * sf + right, fwd * sf - up, fwd * sf + up};
-                for (const u32_t slot : near)
+                for (const u32 slot : near)
                 {
                     const instance_state_t& is = st.instances[slot];
                     const bool moving = is.moving > 0.0f;
@@ -738,10 +738,10 @@ namespace tau::renderer::light_shadows
             graph::buffer_h lights;
             VkDeviceAddress buckets = 0;
             VkDeviceAddress faces = 0;
-            u32_t capacity[TAU_CULL_BUCKETS] = {};
-            u32_t mesh_groups_x = 0;
-            u32_t res = 0;
-            u32_t view_hash = 0;
+            u32 capacity[TAU_CULL_BUCKETS] = {};
+            u32 mesh_groups_x = 0;
+            u32 res = 0;
+            u32 view_hash = 0;
             // the static layer clears its faces first
             bool clear = false;
             bool draw = false;
@@ -752,8 +752,8 @@ namespace tau::renderer::light_shadows
         {
             graph::image_h from;
             graph::image_h to;
-            u32_t first = 0;
-            u32_t count = 0;
+            u32 first = 0;
+            u32 count = 0;
         };
 
         struct minmax_pass_t
@@ -761,8 +761,8 @@ namespace tau::renderer::light_shadows
             graph::image_h atlas;
             graph::image_h minmax;
             VkDeviceAddress blocks = 0;
-            u32_t count = 0;
-            u32_t view_hash = 0;
+            u32 count = 0;
+            u32 view_hash = 0;
         };
 
         struct view_pass_t
@@ -770,8 +770,8 @@ namespace tau::renderer::light_shadows
             graph::image_h color;
             graph::image_h atlas;
             VkDeviceAddress states = 0;
-            u32_t tiles = 0;
-            u32_t view_hash = 0;
+            u32 tiles = 0;
+            u32 view_hash = 0;
         };
 
         void record_draw(const graph::record_ctx_t& rc, const void* data)
@@ -788,12 +788,12 @@ namespace tau::renderer::light_shadows
             if (d.clear && !g_state.clears.empty())
             {
                 const VkClearAttachment clear = {VK_IMAGE_ASPECT_DEPTH_BIT, 0, {.depthStencil = {1.0f, 0}}};
-                vkCmdClearAttachments(rc.cmd, 1, &clear, static_cast<u32_t>(g_state.clears.size()),
+                vkCmdClearAttachments(rc.cmd, 1, &clear, static_cast<u32>(g_state.clears.size()),
                                       g_state.clears.data());
             }
             if (!d.draw) { return; }
 
-            const u32_t globals = frame::view_globals_offset(d.view_hash);
+            const u32 globals = frame::view_globals_offset(d.view_hash);
             const gpu::LightShadowDrawParams params = {
                 .clusters = graph::address(g, d.clusters),
                 .counters = graph::address(g, d.counters),
@@ -805,10 +805,10 @@ namespace tau::renderer::light_shadows
             const VkDeviceAddress params_address = upload_frame_data(&params, sizeof(params));
             const VkBuffer args = graph::buffer(g, d.counters);
             pipelines::pipeline_h bound;
-            for (u32_t b = 0; b < TAU_CULL_BUCKETS; b++)
+            for (u32 b = 0; b < TAU_CULL_BUCKETS; b++)
             {
                 if (d.capacity[b] == 0) { continue; }
-                const u32_t kind = b % TAU_CULL_KINDS;
+                const u32 kind = b % TAU_CULL_KINDS;
                 const pipelines::pipeline_h pipeline = kind == 0 ? g_opaque : pipelines::variant(g_masked, kind - 1);
                 if (!(pipeline == bound))
                 {
@@ -863,12 +863,12 @@ namespace tau::renderer::light_shadows
 
         // one layer's cull and draw into target; clear: the static layer clears its faces first
         void draw_layer(graph::graph_t& g, const render_scene_t& s, const view_settings_t& set, const layer_t& layer,
-                        graph::image_h target, const char* name, u32_t view_hash, VkDeviceAddress faces, bool clear)
+                        graph::image_h target, const char* name, u32 view_hash, VkDeviceAddress faces, bool clear)
         {
             using graph::access_e;
             geometry_cull::faces_t f;
             f.pairs = layer.pairs.empty() ? 0 : upload_frame_data(layer.pairs.data(), layer.pairs.size() * 4);
-            f.pair_count = static_cast<u32_t>(layer.pairs.size());
+            f.pair_count = static_cast<u32>(layer.pairs.size());
             f.faces = faces;
             f.lights = scene::lights(s);
             std::copy(std::begin(layer.meshlets), std::end(layer.meshlets), f.meshlets);
@@ -906,23 +906,23 @@ namespace tau::renderer::light_shadows
         }
 
         // per tile, for the debug view
-        std::vector<u32_t> tile_states(const render_scene_t& s)
+        std::vector<u32> tile_states(const render_scene_t& s)
         {
             const state_t& st = g_state;
-            std::vector<u32_t> out(std::size_t(st.tiles_x) * st.tiles_x, TAU_LOCAL_TILE_FREE);
+            std::vector<u32> out(size_t(st.tiles_x) * st.tiles_x, TAU_LOCAL_TILE_FREE);
             const auto lights = table::lock(s.lights);
-            for (u32_t gi = 0; gi < st.groups; gi++)
+            for (u32 gi = 0; gi < st.groups; gi++)
             {
-                for (const u32_t slot : st.group[gi].lights)
+                for (const u32 slot : st.group[gi].lights)
                 {
                     if (slot == NONE || slot >= lights.slots()) { continue; }
                     const light_state_t& ls = st.lights[slot];
-                    const u8_t full = face_mask(*lights.row<gpu::Light>(0, slot));
+                    const u8 full = face_mask(*lights.row<gpu::Light>(0, slot));
                     const bool current = (ls.done & full) == full && (ls.valid & full) == full;
-                    for (u32_t face = 0; face < GROUP_FACES; face++)
+                    for (u32 face = 0; face < GROUP_FACES; face++)
                     {
                         if ((full & (1u << face)) == 0) { continue; }
-                        u32_t state = current ? TAU_LOCAL_TILE_CURRENT : TAU_LOCAL_TILE_PENDING;
+                        u32 state = current ? TAU_LOCAL_TILE_CURRENT : TAU_LOCAL_TILE_PENDING;
                         if (current && ls.fade < 1.0f) { state = TAU_LOCAL_TILE_FADING; }
                         out[first_tile(ls) + face] = state;
                     }
@@ -969,7 +969,7 @@ namespace tau::renderer::light_shadows
             // any light that may cast
             const rows_t lights = table::lock(s.lights);
             active = false;
-            for (u32_t slot = 0; slot < lights.slots() && !active; slot++)
+            for (u32 slot = 0; slot < lights.slots() && !active; slot++)
             {
                 const gpu::Light& l = *lights.row<gpu::Light>(0, slot);
                 active = l.range > 0.0f && (l.flags & TAU_LIGHT_NO_SHADOW) == 0u;
@@ -985,8 +985,8 @@ namespace tau::renderer::light_shadows
         }
 
         // a face of 256, 128 or 64 texels, the atlas a multiple of it (settings::sanitize)
-        const u32_t tile = set.graphics.shadows.local_tile;
-        const u32_t res = set.graphics.shadows.local_resolution;
+        const u32 tile = set.graphics.shadows.local_tile;
+        const u32 res = set.graphics.shadows.local_resolution;
         const bool rescan = g_restart || !st.active || st.generation != s.generation || st.res != res ||
                             st.tile != tile || !graph::persistent_alive(g, ATLAS_NAME) ||
                             !graph::persistent_alive(g, MINMAX_NAME) ||
@@ -1013,19 +1013,19 @@ namespace tau::renderer::light_shadows
 
         st.stats.valid = true;
         st.stats.groups = st.groups;
-        st.stats.faces = static_cast<u32_t>(st.work.size());
-        st.stats.moving = static_cast<u32_t>(st.moving.size());
+        st.stats.faces = static_cast<u32>(st.work.size());
+        st.stats.moving = static_cast<u32>(st.moving.size());
     }
 
     void build(graph::graph_t& g, frame::world_targets_t& w, const render_scene_t* scene)
     {
-        const u32_t view_hash = w.main_view;
+        const u32 view_hash = w.main_view;
         using graph::access_e;
         w.local_shadows = {};
         state_t& st = g_state;
         if (!scene || !st.active || st.generation != scene->generation) { return; }
 
-        const u32_t res = st.res;
+        const u32 res = st.res;
         // the copies both ways: PROMOTE reads the atlas and writes the static atlas
         constexpr VkImageUsageFlags copy_usage = VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
         w.local_shadows.atlas = graph::persistent_image(
@@ -1040,7 +1040,7 @@ namespace tau::renderer::light_shadows
                                      .width = res,
                                      .height = res,
                                      .usage = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | copy_usage});
-        const u32_t cells = res / TAU_LIGHT_SHADOW_MINMAX_CELL;
+        const u32 cells = res / TAU_LIGHT_SHADOW_MINMAX_CELL;
         w.local_shadows.minmax =
             graph::persistent_image(g, MINMAX_NAME,
                                     {.format = VK_FORMAT_R32G32_SFLOAT,
@@ -1055,7 +1055,7 @@ namespace tau::renderer::light_shadows
             st.built = true;
             st.first_pass = graph::pass_count(g);
             const VkDeviceAddress faces = upload_frame_data(st.faces.data(), st.faces.size() * sizeof(gpu::LightFace));
-            const auto tile_rect = [&](u32_t tile)
+            const auto tile_rect = [&](u32 tile)
             {
                 const i32 x = static_cast<i32>((tile % st.tiles_x) * st.tile);
                 const i32 y = static_cast<i32>((tile / st.tiles_x) * st.tile);
@@ -1067,7 +1067,7 @@ namespace tau::renderer::light_shadows
             st.clears.clear();
             st.copies.clear();
             st.blocks.clear();
-            const u32_t per_tile = st.tile / TAU_SHADOW_MINMAX_TILE;
+            const u32 per_tile = st.tile / TAU_SHADOW_MINMAX_TILE;
             const auto region = [&](const VkRect2D& r)
             {
                 const VkImageSubresourceLayers layers = {VK_IMAGE_ASPECT_DEPTH_BIT, 0, 0, 1};
@@ -1082,7 +1082,7 @@ namespace tau::renderer::light_shadows
             {
                 if (wk.kind == work_e::PROMOTE) { st.copies.push_back(region(tile_rect(wk.tile))); }
             }
-            const u32_t promotes = static_cast<u32_t>(st.copies.size());
+            const u32 promotes = static_cast<u32>(st.copies.size());
             bool direct = false;
             for (const work_t& wk : st.work)
             {
@@ -1090,11 +1090,11 @@ namespace tau::renderer::light_shadows
                 if (wk.static_casters()) { st.clears.push_back({r, 0, 1}); }
                 if (wk.kind == work_e::STATIC || wk.kind == work_e::COPY) { st.copies.push_back(region(r)); }
                 direct = direct || wk.kind == work_e::DIRECT;
-                const u32_t bx = static_cast<u32_t>(r.offset.x) / TAU_SHADOW_MINMAX_TILE;
-                const u32_t by = static_cast<u32_t>(r.offset.y) / TAU_SHADOW_MINMAX_TILE;
-                for (u32_t y = 0; y < per_tile; y++)
+                const u32 bx = static_cast<u32>(r.offset.x) / TAU_SHADOW_MINMAX_TILE;
+                const u32 by = static_cast<u32>(r.offset.y) / TAU_SHADOW_MINMAX_TILE;
+                for (u32 y = 0; y < per_tile; y++)
                 {
-                    for (u32_t x = 0; x < per_tile; x++) { st.blocks.push_back((bx + x) | (by + y) << 16); }
+                    for (u32 x = 0; x < per_tile; x++) { st.blocks.push_back((bx + x) | (by + y) << 16); }
                 }
             }
 
@@ -1112,7 +1112,7 @@ namespace tau::renderer::light_shadows
             {
                 draw_layer(g, *scene, *w.settings, st.statics, statics, "LocalShadowStatic", view_hash, faces, true);
             }
-            const u32_t copies = static_cast<u32_t>(st.copies.size()) - promotes;
+            const u32 copies = static_cast<u32>(st.copies.size()) - promotes;
             if (copies > 0)
             {
                 pass = graph::add_pass(g, "LocalShadowCopy", &record_copy,
@@ -1135,7 +1135,7 @@ namespace tau::renderer::light_shadows
             m.atlas = w.local_shadows.atlas;
             m.minmax = w.local_shadows.minmax;
             m.blocks = upload_frame_data(st.blocks.data(), st.blocks.size() * 4);
-            m.count = static_cast<u32_t>(st.blocks.size());
+            m.count = static_cast<u32>(st.blocks.size());
             m.view_hash = view_hash;
             pass = graph::add_pass(g, "LocalShadowMinMax", &record_minmax, m);
             graph::use(g, pass, w.local_shadows.atlas, access_e::SAMPLED);
@@ -1149,7 +1149,7 @@ namespace tau::renderer::light_shadows
     {
         if (v.debug_view != frame::debug_view_e::LOCAL_SHADOWS || !v.scene_color.valid()) { return; }
         if (!scene || !w.local_shadows.atlas.valid()) { return; }
-        const std::vector<u32_t> states = tile_states(*scene);
+        const std::vector<u32> states = tile_states(*scene);
         view_pass_t p;
         p.color = v.scene_color;
         p.atlas = w.local_shadows.atlas;
@@ -1179,7 +1179,7 @@ namespace tau::renderer::light_shadows
             ls.statics = it->statics;
             ls.direct = it->direct;
             ls.fade = it->fade;
-            ls.pending_age = static_cast<u16_t>(std::min<u32_t>(it->pending_age + 1u, 65535u));
+            ls.pending_age = static_cast<u16>(std::min<u32>(it->pending_age + 1u, 65535u));
         }
         st.cursor = st.cursor_before;
         st.undo.clear();
@@ -1210,7 +1210,7 @@ namespace tau::renderer::light_shadows
 
     stats_t stats() { return g_state.stats; }
 
-    void write_stats(u32_t, stats::sink_t& out)
+    void write_stats(u32, stats::sink_t& out)
     {
         const stats_t& s = g_state.stats;
         if (!s.valid) { return; }

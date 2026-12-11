@@ -35,20 +35,20 @@ namespace tau::editor::asset_files
 
         editor_context_t* g_ctx = nullptr;
 
-        std::unordered_map<u64_t, std::string> entries;
-        u64_t next_entry = 1;
+        std::unordered_map<u64, std::string> entries;
+        u64 next_entry = 1;
 
         // the open scene a delete left untitled: its file's entry and place inside it
         struct orphan_scene_t
         {
-            u64_t entry = 0;
+            u64 entry = 0;
             std::string rel;
-            u64_t path_changes = 0;
+            u64 path_changes = 0;
         };
         std::optional<orphan_scene_t> g_orphan_scene;
 
         // per deleted entry: assets whose unsaved edits the delete dropped, reloaded when it is undone
-        std::unordered_map<u64_t, std::vector<asset_guid_t>> g_discarded;
+        std::unordered_map<u64, std::vector<asset_guid_t>> g_discarded;
 
         // the registry's locations differ from guid_map.json: written by the watcher between cooks
         bool g_map_dirty = false;
@@ -56,17 +56,17 @@ namespace tau::editor::asset_files
         fs::path source_root() { return fs::path(g_ctx->project_assets_dir); }
         fs::path cooked_root() { return fs::path(g_ctx->project_cooked_dir) / "game"; }
         fs::path trash_root() { return fs::path(g_ctx->project_cooked_dir) / "trash"; }
-        fs::path trash_of(u64_t entry) { return trash_root() / std::to_string(entry); }
+        fs::path trash_of(u64 entry) { return trash_root() / std::to_string(entry); }
 
         std::string name_of(const std::string& rel)
         {
-            const std::size_t slash = rel.rfind('/');
+            const size_t slash = rel.rfind('/');
             return slash == std::string::npos ? rel : rel.substr(slash + 1);
         }
 
         std::string parent_of(const std::string& rel)
         {
-            const std::size_t slash = rel.rfind('/');
+            const size_t slash = rel.rfind('/');
             return slash == std::string::npos ? std::string{} : rel.substr(0, slash);
         }
 
@@ -83,22 +83,22 @@ namespace tau::editor::asset_files
             return name.empty() ? fs::path{} : cooked_root() / name;
         }
 
-        history::target_t target_of(u64_t entry) { return {history::PROJECT_FILES, entry}; }
+        history::target_t target_of(u64 entry) { return {history::PROJECT_FILES, entry}; }
 
-        u64_t new_entry()
+        u64 new_entry()
         {
-            const u64_t entry = next_entry++;
+            const u64 entry = next_entry++;
             entries[entry] = {};
             return entry;
         }
 
-        u64_t entry_for(const std::string& rel)
+        u64 entry_for(const std::string& rel)
         {
             for (const auto& [entry, at] : entries)
             {
                 if (at == rel) { return entry; }
             }
-            const u64_t entry = new_entry();
+            const u64 entry = new_entry();
             entries[entry] = rel;
             return entry;
         }
@@ -132,7 +132,7 @@ namespace tau::editor::asset_files
         std::string unique_name(const std::string& dir, const std::string& stem, const std::string& ext)
         {
             std::string name = stem + ext;
-            for (u32_t i = 1; fs::exists(source_root() / join(dir, name)); i++)
+            for (u32 i = 1; fs::exists(source_root() / join(dir, name)); i++)
             {
                 name = stem + " " + std::to_string(i) + ext;
             }
@@ -191,7 +191,7 @@ namespace tau::editor::asset_files
         }
 
         // a deleted asset's edits go with it, undoing the delete brings back the file as saved
-        void drop_docs(u64_t entry, const std::vector<std::pair<std::string, asset_guid_t>>& forgotten)
+        void drop_docs(u64 entry, const std::vector<std::pair<std::string, asset_guid_t>>& forgotten)
         {
             std::vector<asset_guid_t>& discarded = g_discarded[entry];
             for (const auto& [path, guid] : forgotten)
@@ -204,7 +204,7 @@ namespace tau::editor::asset_files
         }
 
         // memory still holds the dropped edits
-        void reload_discarded(world_t& world, u64_t entry)
+        void reload_discarded(world_t& world, u64 entry)
         {
             const auto it = g_discarded.find(entry);
             if (it == g_discarded.end()) { return; }
@@ -292,7 +292,7 @@ namespace tau::editor::asset_files
 
         // the open scene and the inspector follow a move
         // a deleted open scene stays open untitled, undoing the delete gives it back its file
-        void follow(u64_t entry, const std::string& from, const std::string& to)
+        void follow(u64 entry, const std::string& from, const std::string& to)
         {
             if (from.empty())
             {
@@ -336,7 +336,7 @@ namespace tau::editor::asset_files
             }
         }
 
-        bool relocate(world_t& world, u64_t entry, const std::string& to)
+        bool relocate(world_t& world, u64 entry, const std::string& to)
         {
             const std::string from = entries[entry];
             if (from == to) { return true; }
@@ -376,7 +376,7 @@ namespace tau::editor::asset_files
             return true;
         }
 
-        bool run(world_t& world, std::string_view label, const std::vector<std::pair<u64_t, std::string>>& moves)
+        bool run(world_t& world, std::string_view label, const std::vector<std::pair<u64, std::string>>& moves)
         {
             if (moves.empty()) { return false; }
 
@@ -398,7 +398,7 @@ namespace tau::editor::asset_files
 
         std::string create_file(world_t& world, std::string_view label, const std::string& rel, const std::string& text)
         {
-            const u64_t entry = new_entry();
+            const u64 entry = new_entry();
             const history::target_t target = target_of(entry);
             history::begin(world, label, {&target, 1});
             const bool ok = write_new_file(entry, rel, text);
@@ -413,9 +413,9 @@ namespace tau::editor::asset_files
         events::on(events::event_e::PROJECT_OPENED, [](world_t&, editor_context_t&) { reset(); });
     }
 
-    u64_t reserve_entry() { return new_entry(); }
+    u64 reserve_entry() { return new_entry(); }
 
-    bool write_new_file(u64_t entry, const std::string& rel, const std::string& text)
+    bool write_new_file(u64 entry, const std::string& rel, const std::string& text)
     {
         const fs::path path = source_root() / rel;
         if (!os::write_file_atomic(path, text)) { return false; }
@@ -491,14 +491,14 @@ namespace tau::editor::asset_files
         return source;
     }
 
-    std::vector<u8_t> capture(u64_t entry)
+    std::vector<u8> capture(u64 entry)
     {
         const auto it = entries.find(entry);
         if (it == entries.end()) { return {}; }
         return {it->second.begin(), it->second.end()};
     }
 
-    bool apply(world_t& world, u64_t entry, std::span<const u8_t> state)
+    bool apply(world_t& world, u64 entry, std::span<const u8> state)
     {
         if (!entries.contains(entry)) { return false; }
         return relocate(world, entry, std::string(state.begin(), state.end()));
@@ -508,7 +508,7 @@ namespace tau::editor::asset_files
     {
         const std::string rel = unique_name(dir, "New Folder", "");
 
-        const u64_t entry = new_entry();
+        const u64 entry = new_entry();
         const history::target_t target = target_of(entry);
         history::begin(world, "Create Folder", {&target, 1});
 
@@ -577,7 +577,7 @@ namespace tau::editor::asset_files
 
     bool move(world_t& world, std::span<const std::string> rels, const std::string& dest_dir)
     {
-        std::vector<std::pair<u64_t, std::string>> moves;
+        std::vector<std::pair<u64, std::string>> moves;
         std::vector<std::string> moved;
         for (const std::string& rel : rels)
         {
@@ -595,7 +595,7 @@ namespace tau::editor::asset_files
 
     bool remove(world_t& world, std::span<const std::string> rels)
     {
-        std::vector<std::pair<u64_t, std::string>> moves;
+        std::vector<std::pair<u64, std::string>> moves;
         std::vector<std::string> removed;
         for (const std::string& rel : rels)
         {
@@ -619,9 +619,9 @@ namespace tau::editor::asset_files
         }
         if (sources.empty()) { return {}; }
 
-        std::vector<u64_t> copies;
+        std::vector<u64> copies;
         std::vector<history::target_t> targets;
-        for (std::size_t i = 0; i < sources.size(); i++)
+        for (size_t i = 0; i < sources.size(); i++)
         {
             copies.push_back(new_entry());
             targets.push_back(target_of(copies.back()));
@@ -630,7 +630,7 @@ namespace tau::editor::asset_files
         history::begin(world, count_label("Duplicate", sources), targets);
 
         std::vector<std::string> made;
-        for (std::size_t i = 0; i < sources.size(); i++)
+        for (size_t i = 0; i < sources.size(); i++)
         {
             const std::string& rel = sources[i];
             const fs::path ext = fs::path(rel).extension();

@@ -176,7 +176,7 @@ static void new_imgui_frame()
     ImGui_ImplSDL3_NewFrame();
 
     ImVector<ImGuiPlatformMonitor>& monitors = ImGui::GetPlatformIO().Monitors;
-    for (int i = monitors.Size - 1; i >= 0; i--)
+    for (i32 i = monitors.Size - 1; i >= 0; i--)
     {
         if (monitors[i].MainSize.x <= 0.0f || monitors[i].MainSize.y <= 0.0f) { monitors.erase(monitors.Data + i); }
     }
@@ -281,7 +281,7 @@ static void update_editor_ui(tau::editor_context_t& ctx)
     }
 }
 
-int main(i32 argc, char** argv)
+int main(int argc, char** argv)
 {
     tau::log::init();
 

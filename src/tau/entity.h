@@ -203,7 +203,7 @@ namespace tau
         void set_name(std::string_view name) const { add<tag_t>(std::string(name)); }
 
         // 0 without one
-        u64_t guid() const { return valid() ? guid_system::of(world->registry, id) : 0; }
+        u64 guid() const { return valid() ? guid_system::of(world->registry, id) : 0; }
 
         entity_ref_t parent() const
         { return {world, valid() ? transform_system::parent(world->registry, id) : ecs::NULL_ENTITY}; }
@@ -253,7 +253,7 @@ namespace tau
     namespace entity
     {
         // with a guid (0: a new one), a tag_t and a transform_t
-        inline entity_ref_t create(world_t& world, std::string_view name = "Entity", u64_t guid = 0)
+        inline entity_ref_t create(world_t& world, std::string_view name = "Entity", u64 guid = 0)
         {
             const ecs::entity_t id = world.registry.create();
             guid_system::assign(world.registry, id, guid != 0 ? guid : guid::generate());
@@ -262,7 +262,6 @@ namespace tau
             return {&world, id};
         }
 
-        inline entity_ref_t find(world_t& world, u64_t guid)
-        { return {&world, guid_system::find(world.registry, guid)}; }
+        inline entity_ref_t find(world_t& world, u64 guid) { return {&world, guid_system::find(world.registry, guid)}; }
     } // namespace entity
 } // namespace tau

@@ -17,7 +17,7 @@ namespace tau::renderer
     struct renderer_settings_t
     { bool vsync = true; };
 
-    enum class dir_light_filter_e : u8_t
+    enum class dir_light_filter_e : u8
     {
         PCF,
         PCSS,
@@ -26,7 +26,7 @@ namespace tau::renderer
     struct shadow_settings_t
     {
         bool dir_light_maps = true;
-        u32_t dir_light_resolution = 2048;
+        u32 dir_light_resolution = 2048;
         f32 distance_scale = 1.0f;
         f32 split_lambda = 0.8f;
         f32 lod_error_texels = 1.0f;
@@ -35,9 +35,9 @@ namespace tau::renderer
         f32 pcss_history = 0.1f;
         bool pcss_spatial = false;
         bool local_maps = true;
-        u32_t local_resolution = 4096;
-        u32_t local_tile = 256;
-        u32_t local_face_budget = 48;
+        u32 local_resolution = 4096;
+        u32 local_tile = 256;
+        u32 local_face_budget = 48;
     };
 
     struct lighting_settings_t
@@ -48,7 +48,7 @@ namespace tau::renderer
     };
 
     // gi_occlusion.h
-    enum class gi_occlusion_e : u8_t
+    enum class gi_occlusion_e : u8
     {
         OFF,
         HIGH,
@@ -60,18 +60,18 @@ namespace tau::renderer
     {
         bool enabled = true;
         f32 spacing_scale = 1.0f;
-        u32_t probe_rays = 32;
-        u32_t cascades = 6;
-        u32_t cascades_per_frame = 1;
-        u32_t cache_budget = 40000;
-        u32_t cache_shadowed_lights = 2;
-        u32_t gather_scale = 2;
-        u32_t denoise_radius = 16;
+        u32 probe_rays = 32;
+        u32 cascades = 6;
+        u32 cascades_per_frame = 1;
+        u32 cache_budget = 40000;
+        u32 cache_shadowed_lights = 2;
+        u32 gather_scale = 2;
+        u32 denoise_radius = 16;
         gi_occlusion_e occlusion = gi_occlusion_e::HIGH;
-        u32_t boost_frames = 32;
+        u32 boost_frames = 32;
     };
 
-    enum class reflection_trace_e : u8_t
+    enum class reflection_trace_e : u8
     {
         RAYS,
         SSR,
@@ -85,7 +85,7 @@ namespace tau::renderer
         f32 rough_max = 0.3f;
         f32 fade = 0.2f;
         reflection_trace_e trace = reflection_trace_e::AUTO;
-        u32_t scale = 2;
+        u32 scale = 2;
         f32 ssr_thickness = 0.03f;
         bool resolve = true;
         f32 history = 0.3f;
@@ -95,14 +95,14 @@ namespace tau::renderer
     struct reflection_probe_settings_t
     {
         bool enabled = true;
-        u32_t faces_per_frame = 1;
+        u32 faces_per_frame = 1;
         f32 refresh_blend = 0.25f;
         f32 rough_max = 0.7f;
         f32 refit_max = 4.0f;
     };
 
     // fog_lights.slang
-    enum class volumetric_pixel_e : u8_t
+    enum class volumetric_pixel_e : u8
     {
         OFF,
         OPTED_IN,
@@ -113,25 +113,25 @@ namespace tau::renderer
     struct volumetric_settings_t
     {
         bool enabled = true;
-        u32_t columns = 160;
-        u32_t slices = 128;
+        u32 columns = 160;
+        u32 slices = 128;
         f32 distance_scale = 1.0f;
         f32 history = 0.15f;
         bool beyond = true;
         bool light_transmittance = true;
         bool smooth = true;
-        u32_t near_taps = 8;
+        u32 near_taps = 8;
         volumetric_pixel_e per_pixel = volumetric_pixel_e::OPTED_IN;
-        u32_t per_pixel_samples = 8;
-        u32_t per_pixel_scale = 2;
+        u32 per_pixel_samples = 8;
+        u32 per_pixel_scale = 2;
         bool dense_per_pixel = true;
-        u32_t dense_scale = 2;
-        u32_t dense_steps = 64;
-        u32_t dense_light_grids = 4;
+        u32 dense_scale = 2;
+        u32 dense_steps = 64;
+        u32 dense_light_grids = 4;
     };
 
     // path_trace.h
-    enum class path_trace_mode_e : u8_t
+    enum class path_trace_mode_e : u8
     {
         FULL,
         DIFFUSE,
@@ -142,9 +142,9 @@ namespace tau::renderer
 
     struct path_trace_settings_t
     {
-        u32_t bounces = 4;
-        u32_t max_samples = 4096;
-        u32_t seed = 0;
+        u32 bounces = 4;
+        u32 max_samples = 4096;
+        u32 seed = 0;
         path_trace_mode_e mode = path_trace_mode_e::FULL;
         bool glass_shadows = true;
     };
@@ -153,7 +153,7 @@ namespace tau::renderer
     { f32 lod_error_px = 1.0f; };
 
     // render/post/aa.h; the jittering modes offset the main view's projection (aa::jitter, GlobalData.jitter)
-    enum class aa_mode_e : u8_t
+    enum class aa_mode_e : u8
     {
         OFF,
         SMAA,
@@ -243,7 +243,7 @@ namespace tau::renderer
     };
 
     // how much of the renderer a view runs
-    enum class view_level_e : u8_t
+    enum class view_level_e : u8
     {
         // everything the settings ask for
         FULL,

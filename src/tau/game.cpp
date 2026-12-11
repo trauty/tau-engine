@@ -90,7 +90,7 @@ namespace tau::game
 
             // edges[i]: nodes that wait for i
             std::vector<std::vector<size_t>> edges(n);
-            std::vector<u32_t> waits(n, 0);
+            std::vector<u32> waits(n, 0);
             auto link = [&](const entry_t& from, size_t i, system_fn other, bool after)
             {
                 if (other == nullptr) { return; }
@@ -213,17 +213,17 @@ namespace tau::game
 
     namespace
     {
-        u32_t remove_hooks_of(void* module_base)
+        u32 remove_hooks_of(void* module_base)
         {
             const auto of_module = [module_base](const auto& hook)
             { return os::module_base_of(reinterpret_cast<const void*>(hook.fn)) == module_base; };
-            return static_cast<u32_t>(std::erase_if(hooks(), of_module) + std::erase_if(scene_hooks(), of_module));
+            return static_cast<u32>(std::erase_if(hooks(), of_module) + std::erase_if(scene_hooks(), of_module));
         }
 
-        u32_t remove_systems_of(void* module_base)
+        u32 remove_systems_of(void* module_base)
         {
             registry_t& r = registry();
-            const u32_t removed = static_cast<u32_t>(
+            const u32 removed = static_cast<u32>(
                 std::erase_if(r.entries, [module_base](const entry_t& e)
                               { return os::module_base_of(reinterpret_cast<const void*>(e.fn)) == module_base; }));
             if (removed > 0) { r.dirty = true; }

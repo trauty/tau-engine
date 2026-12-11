@@ -7,7 +7,7 @@
 // a render scene's top level structure over its instance table's TLAS column (slot order, dead slots inactive)
 namespace tau::renderer::tlas
 {
-    enum class update_e : u8_t
+    enum class update_e : u8
     {
         SKIP,
         REFIT,
@@ -24,9 +24,9 @@ namespace tau::renderer::tlas
         VmaAllocation scratch_allocation = VK_NULL_HANDLE;
         VkDeviceAddress scratch_address = 0;
         // instances the structure is sized for, and those of its last build
-        u32_t capacity = 0;
-        u32_t count = 0;
-        u32_t refits_since_build = 0;
+        u32 capacity = 0;
+        u32 count = 0;
+        u32 refits_since_build = 0;
         bool built = false;
 
         // set by the scene between builds
@@ -41,13 +41,13 @@ namespace tau::renderer::tlas
         // before this frame's build: a build that did not run leaves it so
         bool was_built = false;
 
-        u64_t rebuilds = 0;
-        u64_t refits = 0;
+        u64 rebuilds = 0;
+        u64 refits = 0;
     };
 
     // after the instance table's build: rebuild, refit or nothing; `count` instances at `instances`. blas_pass: this
     // frame's BLAS work, if any
-    void build(tlas_t& t, graph::graph_t& g, VkDeviceAddress instances, u32_t count, graph::pass_h blas_pass);
+    void build(tlas_t& t, graph::graph_t& g, VkDeviceAddress instances, u32 count, graph::pass_h blas_pass);
     // after the world graph executed: a build that did not run is redone next frame
     void commit(tlas_t& t, const graph::graph_t& world);
     void destroy(tlas_t& t);

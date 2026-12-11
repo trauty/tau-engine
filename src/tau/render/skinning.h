@@ -23,14 +23,14 @@ namespace tau::renderer::skinning
         // positions, previous positions, normals, then tangents at tangents_at
         VkDeviceAddress address = 0;
         VkDeviceSize tangents_at = 0;
-        u32_t vertex_count = 0;
-        u32_t first_slot = ~0u;
-        u32_t part_count = 0;
+        u32 vertex_count = 0;
+        u32 first_slot = ~0u;
+        u32 part_count = 0;
         // the mesh it copies and that mesh's buffer (a reload brings another): either changing needs another copy
-        u64_t mesh = 0;
+        u64 mesh = 0;
         VkBuffer source = VK_NULL_HANDLE;
         // the pose it was last deformed to; settle: deform once more so the previous positions catch up
-        u64_t version = ~0ull;
+        u64 version = ~0ull;
         // the component's weights it was deformed with: written directly (inspector, game code) they differ
         std::vector<f32> weights;
         bool settle = false;
@@ -40,7 +40,7 @@ namespace tau::renderer::skinning
     void init();
     void shutdown();
 
-    bool create(const mesh_t& mesh, u64_t mesh_guid, copy_t& out);
+    bool create(const mesh_t& mesh, u64 mesh_guid, copy_t& out);
     // after the frames in flight
     void destroy(copy_t& copy);
 
@@ -54,13 +54,13 @@ namespace tau::renderer::skinning
 
     struct stats_t
     {
-        u32_t copies = 0;
-        u64_t bytes = 0;
+        u32 copies = 0;
+        u64 bytes = 0;
         // last frame
-        u32_t deformed = 0;
-        u64_t vertices = 0;
+        u32 deformed = 0;
+        u64 vertices = 0;
     };
     stats_t stats();
     // stats provider
-    void write_stats(u32_t view_hash, stats::sink_t& out);
+    void write_stats(u32 view_hash, stats::sink_t& out);
 } // namespace tau::renderer::skinning

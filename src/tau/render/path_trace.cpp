@@ -25,7 +25,7 @@ namespace tau::renderer::path_trace
     {
         constexpr const char* SHADER_PATH = "engine://assets/shaders/path_trace.slang";
         constexpr const char* ACCUM_NAME = "PathTraceAccum";
-        constexpr u32_t GROUP_SIZE = 8;
+        constexpr u32 GROUP_SIZE = 8;
 
         pipelines::pipeline_h g_pipeline;
         // scenes with fog or glass: the kernel that traces them; with shadow rays through the glass
@@ -35,24 +35,24 @@ namespace tau::renderer::path_trace
         // what the sum was traced from: any difference starts it over
         struct key_t
         {
-            u32_t view_hash = 0;
-            u32_t width = 0;
-            u32_t height = 0;
+            u32 view_hash = 0;
+            u32 width = 0;
+            u32 height = 0;
             // view_proj and camera_pos
             std::array<f32, 20> camera = {};
             // the lighting inputs' version
-            u64_t lighting = 0;
-            u64_t tables = 0;
-            u64_t heap = 0;
-            u64_t casters = 0;
+            u64 lighting = 0;
+            u64 tables = 0;
+            u64 heap = 0;
+            u64 casters = 0;
             // the medium as path_trace.slang reads it: the environment's fog, the volumes, the switches
-            u64_t medium = 0;
-            u64_t generation = 0;
+            u64 medium = 0;
+            u64 generation = 0;
             VkPipeline pipeline = VK_NULL_HANDLE;
-            u32_t bounces = 0;
-            u32_t seed = 0;
+            u32 bounces = 0;
+            u32 seed = 0;
             path_trace_mode_e mode = path_trace_mode_e::FULL;
-            u32_t flags = 0;
+            u32 flags = 0;
 
             bool operator==(const key_t&) const = default;
         };
@@ -61,7 +61,7 @@ namespace tau::renderer::path_trace
         struct state_t
         {
             key_t key;
-            u32_t samples = 0;
+            u32 samples = 0;
             // this frame's trace, until commit
             graph::pass_h pass;
             stats_t stats;
@@ -74,15 +74,15 @@ namespace tau::renderer::path_trace
             decals::view_t decals;
             graph::image_h accum;
             graph::image_h out;
-            u32_t view_hash = 0;
-            u32_t reset = 0;
-            u32_t trace = 0;
-            u32_t sample = 0;
-            u32_t seed = 0;
-            u32_t bounces = 0;
-            u32_t mode = 0;
-            u32_t decal_gi = 0;
-            u32_t flags = 0;
+            u32 view_hash = 0;
+            u32 reset = 0;
+            u32 trace = 0;
+            u32 sample = 0;
+            u32 seed = 0;
+            u32 bounces = 0;
+            u32 mode = 0;
+            u32 decal_gi = 0;
+            u32 flags = 0;
             pipelines::pipeline_h pipeline;
         };
 
@@ -112,7 +112,7 @@ namespace tau::renderer::path_trace
         }
 
         // what volumetrics.cpp hands the shaders as the medium (FogData without the grid); 0: none
-        u64_t medium_hash(const render_scene_t& scene, const volumetric_settings_t& set)
+        u64 medium_hash(const render_scene_t& scene, const volumetric_settings_t& set)
         {
             const scene_environment_t& e = scene.environment;
             if (!set.enabled || (e.fog_density <= 0.0f && scene.fog_volumes.empty() && scene.dense_volumes.empty()))
@@ -122,7 +122,7 @@ namespace tau::renderer::path_trace
             const f32 env[] = {e.fog_density,    e.fog_falloff,    e.fog_base_height,         e.fog_albedo.x,
                                e.fog_albedo.y,   e.fog_albedo.z,   e.fog_anisotropy,          e.fog_emission.x,
                                e.fog_emission.y, e.fog_emission.z, scene.dir_light.volumetric};
-            u64_t h = hash_bytes64(hash_string64("medium"), env, sizeof(env));
+            u64 h = hash_bytes64(hash_string64("medium"), env, sizeof(env));
             h = hash_bytes64(h, scene.fog_volumes.data(), scene.fog_volumes.size() * sizeof(gpu::FogVolume));
             if (scene.dense_volumes.empty()) { return h; }
             // the dense volumes as shaded, their textures and grids as baked
@@ -130,27 +130,27 @@ namespace tau::renderer::path_trace
             {
                 h = hash_bytes64(h, &v.gpu, sizeof(v.gpu));
             }
-            const u64_t version = volumetrics::media_version();
+            const u64 version = volumetrics::media_version();
             return hash_bytes64(h, &version, sizeof(version));
         }
 
-        u32_t make_flags(const render_scene_t& scene, const render_debug_t& debug)
+        u32 make_flags(const render_scene_t& scene, const render_debug_t& debug)
         {
-            u32_t flags = 0;
+            u32 flags = 0;
             if (debug.pt.glass_shadows && !scene.transparent.empty()) { flags |= TAU_PT_GLASS_SHADOWS; }
             if (debug.volumetrics.dir_light) { flags |= TAU_PT_FOG_DIR_LIGHT; }
             if (debug.volumetrics.local_lights) { flags |= TAU_PT_FOG_LOCAL; }
             return flags;
         }
 
-        pipelines::pipeline_h kernel(const render_scene_t& scene, u64_t medium, u32_t flags)
+        pipelines::pipeline_h kernel(const render_scene_t& scene, u64 medium, u32 flags)
         {
             if ((flags & TAU_PT_GLASS_SHADOWS) != 0) { return g_glass_shadows; }
             return medium != 0 || !scene.transparent.empty() ? g_media : g_pipeline;
         }
 
         key_t make_key(const render_scene_t& scene, const view_settings_t& set,
-                       const frame::lighting_inputs_t& lighting, u32_t view_hash, VkExtent2D extent)
+                       const frame::lighting_inputs_t& lighting, u32 view_hash, VkExtent2D extent)
         {
             key_t k;
             k.view_hash = view_hash;
@@ -199,7 +199,7 @@ namespace tau::renderer::path_trace
     bool build(graph::graph_t& g, const frame::world_targets_t& w, const frame::view_targets_t& t,
                const render_scene_t* scene)
     {
-        const u32_t view_hash = t.view.name_hash;
+        const u32 view_hash = t.view.name_hash;
         const bool restart = t.history.restart;
         if (!scene || !t.scene_color.valid()) { return false; }
         ZoneScoped;
@@ -217,7 +217,7 @@ namespace tau::renderer::path_trace
         }
 
         const path_trace_settings_t& set = t.settings->debug.pt;
-        const u32_t max_samples = set.max_samples;
+        const u32 max_samples = set.max_samples;
         const bool trace = st.samples < max_samples;
         pass_t data = {
             .lights = w.lights,
@@ -235,7 +235,7 @@ namespace tau::renderer::path_trace
             .sample = st.samples,
             .seed = set.seed,
             .bounces = set.bounces,
-            .mode = static_cast<u32_t>(set.mode),
+            .mode = static_cast<u32>(set.mode),
             .decal_gi = w.lighting->decal_lights ? 1u : 0u,
             .flags = key.flags,
             .pipeline = kernel(*scene, key.medium, key.flags),
@@ -269,13 +269,13 @@ namespace tau::renderer::path_trace
             });
     }
 
-    stats_t stats(u32_t view_hash)
+    stats_t stats(u32 view_hash)
     {
         const state_t* st = g_views.find(view_hash);
         return st ? st->stats : stats_t{};
     }
 
-    void write_stats(u32_t view_hash, stats::sink_t& out)
+    void write_stats(u32 view_hash, stats::sink_t& out)
     {
         const stats_t s = stats(view_hash);
         if (!s.valid) { return; }

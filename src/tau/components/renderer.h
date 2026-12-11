@@ -19,6 +19,5 @@ namespace tau
         bool contributes_gi = true;
     };
 
-    TAU_ENGINE_API asset_t<material_t> slot_material(const mesh_renderer_t& renderer, const mesh_t* mesh,
-                                                     u32_t submesh);
+    TAU_ENGINE_API asset_t<material_t> slot_material(const mesh_renderer_t& renderer, const mesh_t* mesh, u32 submesh);
 } // namespace tau

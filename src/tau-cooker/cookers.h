@@ -20,7 +20,7 @@ namespace tau::cooker
         // the project's import_defaults, empty for the engine's own assets
         nlohmann::json import_defaults = nlohmann::json::object();
         // cores one cook may use, 0: all (a parallel batch gives each one)
-        u32_t threads = 0;
+        u32 threads = 0;
         // the generated class module's folder, a search path of every shader cook
         std::string generated_dir;
         // [MaterialClass] files the scan found (canonical source -> struct, IShadedClass), checked against each cook
@@ -48,7 +48,7 @@ namespace tau::cooker
     using prepare_fn_t = nlohmann::json (*)(const cook_env_t& env, const std::string& in);
 
     // a source with sub assets: their names and guids, before any cook so references resolve
-    using list_fn_t = std::vector<std::pair<std::string, u64_t>> (*)(const cook_env_t& env, const std::string& in);
+    using list_fn_t = std::vector<std::pair<std::string, u64>> (*)(const cook_env_t& env, const std::string& in);
 
     // settings of other types a cook reads, for the cache key
     using other_settings_fn_t = std::string (*)(const cook_env_t& env);
@@ -56,7 +56,7 @@ namespace tau::cooker
     // what a type's output depends on besides its files and settings (format versions, libraries), for the cache key
     using identity_fn_t = std::string (*)();
 
-    using working_set_fn_t = u64_t (*)(const cook_env_t& env, const std::string& in);
+    using working_set_fn_t = u64 (*)(const cook_env_t& env, const std::string& in);
 
     struct cooker_t
     {

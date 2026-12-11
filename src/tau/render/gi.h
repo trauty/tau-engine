@@ -57,28 +57,28 @@ namespace tau::renderer::gi
     {
         bool active = false;
         // world data started over since start
-        u32_t resets = 0;
+        u32 resets = 0;
         // the frame's probe sets traced
-        u32_t traced_sets = 0;
-        u32_t rays = 0;
+        u32 traced_sets = 0;
+        u32 rays = 0;
         f32 spacing = 0.0f;
         // the world exposure is 2^world_ev; its steps since start
         i32 world_ev = 0;
-        u32_t world_steps = 0;
+        u32 world_steps = 0;
         // boosts started since start, the frames the current one has left, frames a partial lighting change eased
-        u32_t boosts = 0;
-        u32_t boost = 0;
-        u32_t eased = 0;
+        u32 boosts = 0;
+        u32 boost = 0;
+        u32 eased = 0;
         // live regions this frame, changes taken into regions since start
-        u32_t regions = 0;
-        u32_t region_changes = 0;
+        u32 regions = 0;
+        u32 region_changes = 0;
         // local volumes this frame, the slot traced (~0u: none), volumes started over since start (new, moved a
         // spacing or more in a frame, regridded, reset, data lost)
-        u32_t volumes = 0;
-        u32_t volume_traced = ~0u;
-        u32_t volume_starts = 0;
+        u32 volumes = 0;
+        u32 volume_traced = ~0u;
+        u32 volume_starts = 0;
     };
     stats_t stats();
     // stats provider
-    void write_stats(u32_t view_hash, stats::sink_t& out);
+    void write_stats(u32 view_hash, stats::sink_t& out);
 } // namespace tau::renderer::gi

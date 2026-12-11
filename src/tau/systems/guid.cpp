@@ -11,7 +11,7 @@ namespace tau::guid_system
     namespace
     {
         struct guid_index_t
-        { std::unordered_map<u64_t, ecs::entity_t> entities; };
+        { std::unordered_map<u64, ecs::entity_t> entities; };
 
         void on_set(ecs::registry_t& reg, ecs::entity_t entity)
         {
@@ -31,22 +31,22 @@ namespace tau::guid_system
         }
     } // namespace
 
-    u64_t ensure(ecs::registry_t& reg, ecs::entity_t entity)
+    u64 ensure(ecs::registry_t& reg, ecs::entity_t entity)
     {
         if (const entity_guid_t* guid = reg.try_get<entity_guid_t>(entity); guid && guid->value != 0)
         {
             return guid->value;
         }
 
-        const u64_t guid = guid::generate();
+        const u64 guid = guid::generate();
         assign(reg, entity, guid);
         return guid;
     }
 
-    void assign(ecs::registry_t& reg, ecs::entity_t entity, u64_t guid)
+    void assign(ecs::registry_t& reg, ecs::entity_t entity, u64 guid)
     { reg.emplace_or_replace<entity_guid_t>(entity, guid); }
 
-    u64_t of(const ecs::registry_t& reg, ecs::entity_t entity)
+    u64 of(const ecs::registry_t& reg, ecs::entity_t entity)
     {
         if (!reg.valid(entity)) { return 0; }
 
@@ -54,7 +54,7 @@ namespace tau::guid_system
         return guid ? guid->value : 0;
     }
 
-    ecs::entity_t find(const ecs::registry_t& reg, u64_t guid)
+    ecs::entity_t find(const ecs::registry_t& reg, u64 guid)
     {
         const guid_index_t* index = reg.ctx().find<guid_index_t>();
         if (!index || guid == 0) { return ecs::NULL_ENTITY; }

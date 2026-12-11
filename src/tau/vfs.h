@@ -50,9 +50,9 @@ namespace tau::vfs
     TAU_ENGINE_API bool exists(const std::string& virtual_path);
 
     // nullopt: missing or unreadable
-    TAU_ENGINE_API std::optional<std::vector<u8_t>> read_bytes(const std::string& virtual_path);
+    TAU_ENGINE_API std::optional<std::vector<u8>> read_bytes(const std::string& virtual_path);
     // 0 when missing
-    TAU_ENGINE_API u64_t file_size(const std::string& virtual_path);
+    TAU_ENGINE_API u64 file_size(const std::string& virtual_path);
     TAU_ENGINE_API std::string read_text(const std::string& virtual_path);
 
     TAU_ENGINE_API SDL_IOStream* open_read(const std::string& virtual_path);

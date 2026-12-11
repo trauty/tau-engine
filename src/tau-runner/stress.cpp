@@ -31,14 +31,14 @@ namespace tau::runner::stress
         // runtime meshes and lights: one every period, the light moved halfway, both gone after the lifetime
         constexpr f32 CYCLE_PERIOD = 2.0f;
         constexpr f32 CYCLE_LIFETIME = 6.0f;
-        constexpr u32_t CYCLE_SLOTS = 4;
-        constexpr u32_t MESH_INSTANCES = 3;
+        constexpr u32 CYCLE_SLOTS = 4;
+        constexpr u32 MESH_INSTANCES = 3;
         // each minute the mesh cycle pauses for its last QUIET seconds: no runtime mesh live, the memory sampled
         constexpr f32 MINUTE = 60.0f;
         constexpr f32 QUIET = 10.0f;
         // quiet samples the memory check needs after the run settled
-        constexpr u32_t MIN_QUIET = 3;
-        constexpr u64_t MB = 1ull << 20;
+        constexpr u32 MIN_QUIET = 3;
+        constexpr u64 MB = 1ull << 20;
         constexpr f32 TWO_PI = 6.2831853f;
 
         struct source_t
@@ -52,8 +52,8 @@ namespace tau::runner::stress
         struct removed_t
         {
             bool active = false;
-            u64_t guid = 0;
-            u64_t parent = 0;
+            u64 guid = 0;
+            u64 parent = 0;
             vec3 position;
             quat rotation;
             vec3 scale;
@@ -86,45 +86,45 @@ namespace tau::runner::stress
         };
 
         config_t g_config;
-        u32_t g_rng = 0x9E3779B9u;
+        u32 g_rng = 0x9E3779B9u;
         f32 g_clock = 0.0f;
         f32 g_owed = 0.0f;
-        u32_t g_events = 0;
+        u32 g_events = 0;
         vec3 g_lo;
         vec3 g_hi;
 
         std::vector<source_t> g_sources;
         std::vector<asset_t<material_t>> g_materials;
-        std::vector<u64_t> g_candidates;
+        std::vector<u64> g_candidates;
         std::deque<ecs::entity_t> g_live;
 
         removed_t g_removed;
         f32 g_next_removal = 2.0f;
-        u32_t g_removals = 0;
+        u32 g_removals = 0;
         // a same-frame return keeps its slots: checked the frame after
-        u64_t g_slot_check_guid = 0;
-        u32_t g_slot_check_first = 0;
-        u32_t g_slot_checks = 0;
-        u32_t g_slot_failures = 0;
+        u64 g_slot_check_guid = 0;
+        u32 g_slot_check_first = 0;
+        u32 g_slot_checks = 0;
+        u32 g_slot_failures = 0;
 
         std::vector<std::string> g_mesh_paths;
-        u32_t g_next_path = 0;
+        u32 g_next_path = 0;
         runtime_mesh_t g_meshes[CYCLE_SLOTS];
         runtime_light_t g_lights[CYCLE_SLOTS];
         f32 g_next_cycle = 1.0f;
-        u32_t g_meshes_made = 0;
-        u32_t g_meshes_freed = 0;
-        u32_t g_meshes_unresolved = 0;
-        u32_t g_collects_in_flight = 0;
-        u32_t g_lights_made = 0;
+        u32 g_meshes_made = 0;
+        u32 g_meshes_freed = 0;
+        u32 g_meshes_unresolved = 0;
+        u32 g_collects_in_flight = 0;
+        u32 g_lights_made = 0;
 
-        std::vector<u64_t> g_memory;
+        std::vector<u64> g_memory;
         // memory with no runtime mesh live, and when
-        std::vector<std::pair<f32, u64_t>> g_quiet;
-        u32_t g_quiet_minute = 0;
+        std::vector<std::pair<f32, u64>> g_quiet;
+        u32 g_quiet_minute = 0;
         // every runtime mesh path loaded once: the high-water marks (build scratch) are reached
         f32 g_full_pass_at = -1.0f;
-        std::vector<u32_t> g_growths;
+        std::vector<u32> g_growths;
 
         std::vector<mover_t> g_movers;
         f32 g_mover_clock = 0.0f;
@@ -133,7 +133,7 @@ namespace tau::runner::stress
         // --dir-light-turn: each directional light's rotation at the start
         std::vector<std::pair<ecs::entity_t, quat>> g_turned;
 
-        u32_t rand_u32()
+        u32 rand_u32()
         {
             g_rng = g_rng * 1664525u + 1013904223u;
             return g_rng >> 8;
@@ -144,17 +144,17 @@ namespace tau::runner::stress
         vec3 random_position(f32 y_min, f32 y_span)
         { return g_lo + (g_hi - g_lo) * vec3{unit(), y_min + unit() * y_span, unit()}; }
 
-        std::string fmt_seconds(f32 s) { return "settled at " + std::to_string(static_cast<u32_t>(s)) + " s"; }
+        std::string fmt_seconds(f32 s) { return "settled at " + std::to_string(static_cast<u32>(s)) + " s"; }
 
         f32 max_abs(vec3 v) { return std::max({std::fabs(v.x), std::fabs(v.y), std::fabs(v.z)}); }
 
-        u32_t table_growths(const world_t& world)
+        u32 table_growths(const world_t& world)
         {
             const renderer::render_scene_t* s = renderer::scene::of(world);
             return s ? s->instances.growths + s->lights.growths : 0;
         }
 
-        ecs::entity_t make_entity(world_t& world, vec3 position, quat rotation, vec3 scale, u64_t guid = 0)
+        ecs::entity_t make_entity(world_t& world, vec3 position, quat rotation, vec3 scale, u64 guid = 0)
         {
             ecs::registry_t& reg = world.registry;
             const ecs::entity_t e = reg.create();
@@ -192,7 +192,7 @@ namespace tau::runner::stress
                 g_hi = any ? vec3{std::max(g_hi.x, c.x), std::max(g_hi.y, c.y), std::max(g_hi.z, c.z)} : c;
                 any = true;
 
-                for (u32_t i = 0; i < mesh->submeshes.size(); i++)
+                for (u32 i = 0; i < mesh->submeshes.size(); i++)
                 {
                     const asset_t<material_t> m = slot_material(mr, mesh, i);
                     if (m.is_valid() && std::none_of(g_materials.begin(), g_materials.end(),
@@ -289,13 +289,13 @@ namespace tau::runner::stress
             if (g_removed.active || g_clock < g_next_removal || g_candidates.empty()) { return; }
             g_next_removal = g_clock + REMOVAL_PERIOD;
 
-            const u64_t guid = g_candidates[rand_u32() % g_candidates.size()];
+            const u64 guid = g_candidates[rand_u32() % g_candidates.size()];
             const ecs::entity_t e = guid_system::find(reg, guid);
             if (e == ecs::NULL_ENTITY || !reg.all_of<transform_t, mesh_renderer_t>(e)) { return; }
 
             const transform_t& t = reg.get<transform_t>(e);
             const ecs::entity_t parent_id = transform_system::parent(reg, e);
-            const u64_t parent = parent_id != ecs::NULL_ENTITY ? guid_system::ensure(reg, parent_id) : 0;
+            const u64 parent = parent_id != ecs::NULL_ENTITY ? guid_system::ensure(reg, parent_id) : 0;
             g_removed = {true,
                          guid,
                          parent,
@@ -308,7 +308,7 @@ namespace tau::runner::stress
             for (const asset_t<material_t>& m : g_removed.renderer.materials) { assets::pin(m.handle); }
 
             const renderer::scene::renderer_info_t r = renderer::scene::renderer_info(*renderer::scene::of(world), e);
-            const u32_t first = r.found ? r.first : ~0u;
+            const u32 first = r.found ? r.first : ~0u;
             // at once: the guid may come back in this frame
             entity::destroy_now(world, {&e, 1});
             g_removals++;
@@ -403,7 +403,7 @@ namespace tau::runner::stress
             }
 
             // a second before the minute ends: the last mesh died and was collected seconds ago
-            const u32_t minute = static_cast<u32_t>(g_clock / MINUTE);
+            const u32 minute = static_cast<u32>(g_clock / MINUTE);
             if (in_minute >= MINUTE - 1.0f && minute >= g_quiet_minute &&
                 std::none_of(std::begin(g_meshes), std::end(g_meshes), [](const runtime_mesh_t& m) { return m.live; }))
             {
@@ -436,7 +436,7 @@ namespace tau::runner::stress
             removals(world);
             cycles(world);
 
-            if (static_cast<u32_t>(g_clock) > g_memory.size())
+            if (static_cast<u32>(g_clock) > g_memory.size())
             {
                 g_memory.push_back(renderer::device::memory_usage());
                 g_growths.push_back(table_growths(world));
@@ -494,9 +494,9 @@ namespace tau::runner::stress
             std::vector<ecs::entity_t> all;
             for (auto [e, mr, t] : world.registry.view<mesh_renderer_t, transform_t>().each()) { all.push_back(e); }
             std::sort(all.begin(), all.end());
-            for (u32_t i = 0; i < config.movers && !all.empty(); i++)
+            for (u32 i = 0; i < config.movers && !all.empty(); i++)
             {
-                const u32_t pick = rand_u32() % all.size();
+                const u32 pick = rand_u32() % all.size();
                 const ecs::entity_t e = all[pick];
                 all.erase(all.begin() + pick);
                 g_movers.push_back(
@@ -545,10 +545,10 @@ namespace tau::runner::stress
         }
         if (g_config.churn == 0) { return true; }
 
-        const u64_t start = g_memory.front();
-        const u64_t min = *std::min_element(g_memory.begin(), g_memory.end());
-        const u64_t max = *std::max_element(g_memory.begin(), g_memory.end());
-        const u64_t end = renderer::device::memory_usage();
+        const u64 start = g_memory.front();
+        const u64 min = *std::min_element(g_memory.begin(), g_memory.end());
+        const u64 max = *std::max_element(g_memory.begin(), g_memory.end());
+        const u64 end = renderer::device::memory_usage();
         std::printf("churn: %u events in %.0f s, %zu runtime entities live, %u instances (%u slots), %u lights, "
                     "%u removals, %u meshes made / %u freed (%u collects with a load in flight), %u lights made\n",
                     g_events, g_clock, g_live.size(), stats.instances, stats.instance_capacity, stats.lights,
@@ -557,11 +557,11 @@ namespace tau::runner::stress
                     min / double(MB), max / double(MB), end / double(MB));
 
         bool ok = g_meshes_unresolved == 0 && g_slot_failures == 0;
-        const u32_t seconds = static_cast<u32_t>(g_memory.size());
+        const u32 seconds = static_cast<u32>(g_memory.size());
         if (g_growths.back() != g_growths.front())
         {
             std::printf("churn: table growths at second");
-            for (u32_t i = 1; i < seconds; i++)
+            for (u32 i = 1; i < seconds; i++)
             {
                 if (g_growths[i] != g_growths[i - 1]) { std::printf(" %u", i); }
             }
@@ -575,7 +575,7 @@ namespace tau::runner::stress
         const f32 settled = g_mesh_paths.empty()    ? MINUTE
                             : g_full_pass_at < 0.0f ? -1.0f
                                                     : std::max(MINUTE, g_full_pass_at);
-        std::vector<u64_t> after;
+        std::vector<u64> after;
         bool checked = false;
         for (const auto& [t, bytes] : g_quiet)
         {
@@ -589,11 +589,11 @@ namespace tau::runner::stress
         }
         else
         {
-            const u32_t from = static_cast<u32_t>(settled);
+            const u32 from = static_cast<u32>(settled);
             const bool tables = g_growths.back() == g_growths[std::min(from, seconds - 1)];
-            const u64_t base = after.front();
-            const u64_t high = *std::max_element(after.begin(), after.end());
-            const bool steady = high <= base + std::max<u64_t>(4 * MB, base / 100);
+            const u64 base = after.front();
+            const u64 high = *std::max_element(after.begin(), after.end());
+            const bool steady = high <= base + std::max<u64>(4 * MB, base / 100);
             std::printf("churn: after %u s: quiet memory %.1f-%.1f MB %s, table growths %u %s\n", from,
                         base / double(MB), high / double(MB), steady ? "steady" : "GROWING",
                         g_growths.back() - g_growths[std::min(from, seconds - 1)], tables ? "ok" : "GROWING");

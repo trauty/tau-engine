@@ -11,14 +11,14 @@ namespace tau::renderer::gpu_timers
     namespace
     {
         // two queries per pass plus the frame's pair
-        constexpr u32_t MAX_QUERIES = 1024;
+        constexpr u32 MAX_QUERIES = 1024;
 
         struct slot_t
         {
             VkQueryPool pool = VK_NULL_HANDLE;
             // name of each begin / end pair, pair 0 is the frame
             std::vector<const char*> names;
-            u32_t used = 0;
+            u32 used = 0;
             bool recorded = false;
         };
 
@@ -26,7 +26,7 @@ namespace tau::renderer::gpu_timers
         {
             std::string name;
             f64 sum_ms = 0.0;
-            u32_t frames = 0;
+            u32 frames = 0;
             // this frame's share, a name can run more than once per frame
             f64 frame_ms = 0.0;
             bool seen = false;
@@ -35,7 +35,7 @@ namespace tau::renderer::gpu_timers
         slot_t slots[MAX_FRAMES_IN_FLIGHT];
         slot_t* cur = nullptr;
         std::vector<total_t> totals;
-        std::vector<u64_t> stamps;
+        std::vector<u64> stamps;
         bool is_enabled = false;
         bool is_accumulating = false;
         bool supported = false;
@@ -81,12 +81,12 @@ namespace tau::renderer::gpu_timers
 
     void init()
     {
-        u32_t family_count = 0;
+        u32 family_count = 0;
         vkGetPhysicalDeviceQueueFamilyProperties(ctx.physical_device, &family_count, nullptr);
         std::vector<VkQueueFamilyProperties> families(family_count);
         vkGetPhysicalDeviceQueueFamilyProperties(ctx.physical_device, &family_count, families.data());
 
-        const u32_t graphics = ctx.queue_fam_indices.graphics_family.value();
+        const u32 graphics = ctx.queue_fam_indices.graphics_family.value();
         supported = families[graphics].timestampValidBits > 0 && ctx.properties.limits.timestampPeriod > 0.0f;
         if (!supported)
         {
@@ -119,7 +119,7 @@ namespace tau::renderer::gpu_timers
         cur = nullptr;
     }
 
-    void begin_frame(VkCommandBuffer cmd, u32_t frame_slot)
+    void begin_frame(VkCommandBuffer cmd, u32 frame_slot)
     {
         cur = nullptr;
         if (!is_enabled) { return; }
@@ -158,14 +158,14 @@ namespace tau::renderer::gpu_timers
         write(cmd, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT);
     }
 
-    void collect(u32_t frame_slot)
+    void collect(u32 frame_slot)
     {
         slot_t& slot = slots[frame_slot];
         if (!slot.recorded) { return; }
         slot.recorded = false;
 
-        const u32_t count = slot.used;
-        if (vkGetQueryPoolResults(ctx.device, slot.pool, 0, count, count * sizeof(u64_t), stamps.data(), sizeof(u64_t),
+        const u32 count = slot.used;
+        if (vkGetQueryPoolResults(ctx.device, slot.pool, 0, count, count * sizeof(u64), stamps.data(), sizeof(u64),
                                   VK_QUERY_RESULT_64_BIT) != VK_SUCCESS)
         {
             return;
@@ -173,7 +173,7 @@ namespace tau::renderer::gpu_timers
         if (!is_accumulating) { return; }
 
         const f64 period_ms = static_cast<f64>(ctx.properties.limits.timestampPeriod) * 1e-6;
-        for (std::size_t pair = 0; pair < slot.names.size() && pair * 2 + 1 < count; pair++)
+        for (size_t pair = 0; pair < slot.names.size() && pair * 2 + 1 < count; pair++)
         {
             total_t& t = total_of(slot.names[pair]);
             t.frame_ms += static_cast<f64>(stamps[pair * 2 + 1] - stamps[pair * 2]) * period_ms;

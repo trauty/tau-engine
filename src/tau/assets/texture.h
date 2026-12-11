@@ -30,15 +30,15 @@ namespace tau
         // a cube: its +X face, as every 2D reader sees it
         VkImageView view = VK_NULL_HANDLE;
         VmaAllocation allocation = VK_NULL_HANDLE;
-        u32_t bindless_id = renderer::BINDLESS_NULL_HANDLE;
+        u32 bindless_id = renderer::BINDLESS_NULL_HANDLE;
         renderer::bindless_h bindless;
 
         // an HDRI: six faces (+X, -X, +Y, -Y, +Z, -Z), sampled through cube_id
         bool cube = false;
-        u32_t mips = 1;
+        u32 mips = 1;
         VkImageView cube_view = VK_NULL_HANDLE;
         renderer::bindless_h cube_bindless;
-        u32_t cube_id = renderer::BINDLESS_NULL_HANDLE;
+        u32 cube_id = renderer::BINDLESS_NULL_HANDLE;
         // the other faces' 2D views (previews), [0] is view
         std::array<VkImageView, 6> face_views = {};
         std::array<renderer::bindless_h, 6> face_bindless = {};
@@ -47,7 +47,7 @@ namespace tau
     template <>
     struct TAU_ENGINE_API asset_loader_t<texture_t>
     {
-        static std::optional<texture_t> load(const std::string& path, std::span<const u8_t> bytes);
+        static std::optional<texture_t> load(const std::string& path, std::span<const u8> bytes);
         static void unload(texture_t& tex);
     };
 } // namespace tau

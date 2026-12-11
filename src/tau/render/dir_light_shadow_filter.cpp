@@ -24,7 +24,7 @@ namespace tau::renderer::dir_light_shadow_filter
         pipelines::pipeline_h g_spatial;
         pipelines::pipeline_h g_view;
 
-        enum class kind_e : u8_t
+        enum class kind_e : u8
         {
             VIS,
             TEMPORAL,
@@ -45,11 +45,11 @@ namespace tau::renderer::dir_light_shadow_filter
             graph::image_h minmax;
             // the drawn level's ray offset
             visbuffer::drawn_lod_t lod;
-            u32_t flags = 0;
+            u32 flags = 0;
             f32 n_max = 1.0f;
             // |projection[1][1]|: the pixel footprint
             f32 proj_y = 1.0f;
-            u32_t view_hash = 0;
+            u32 view_hash = 0;
             kind_e kind = kind_e::VIS;
         };
 
@@ -60,10 +60,10 @@ namespace tau::renderer::dir_light_shadow_filter
             graph::image_h depth;
             graph::image_h color;
             visbuffer::drawn_lod_t lod;
-            u32_t view_hash = 0;
+            u32 view_hash = 0;
         };
 
-        u32_t storage_or_none(const graph::graph_t& g, graph::image_h h)
+        u32 storage_or_none(const graph::graph_t& g, graph::image_h h)
         { return h.valid() ? graph::storage_id(g, h) : 0u; }
 
         void record_filter(const graph::record_ctx_t& rc, const void* data)

@@ -20,7 +20,7 @@ namespace tau::renderer::gi_occlusion
         pipelines::pipeline_h g_temporal;
         pipelines::pipeline_h g_filter;
 
-        enum class step_e : u8_t
+        enum class step_e : u8
         {
             SEARCH,
             TEMPORAL,
@@ -41,10 +41,10 @@ namespace tau::renderer::gi_occlusion
             graph::image_h hist_out;
             graph::image_h tmp;
             graph::image_h out;
-            u32_t scale = 0;
-            u32_t slices = 0;
+            u32 scale = 0;
+            u32 slices = 0;
             f32 n_max = 0.0f;
-            u32_t view_hash = 0;
+            u32 view_hash = 0;
             step_e step = step_e::SEARCH;
         };
 
@@ -119,10 +119,10 @@ namespace tau::renderer::gi_occlusion
         ZoneScoped;
 
         const bool very_high = quality == gi_occlusion_e::VERY_HIGH;
-        const u32_t scale = very_high ? 2u : 4u;
+        const u32 scale = very_high ? 2u : 4u;
         const VkExtent2D extent = graph::extent(g, t.scene_depth);
-        const u32_t w = (extent.width + scale - 1) / scale;
-        const u32_t h = (extent.height + scale - 1) / scale;
+        const u32 w = (extent.width + scale - 1) / scale;
+        const u32 h = (extent.height + scale - 1) / scale;
         const auto image = [&](const char* name, VkFormat format)
         { return graph::create_image(g, name, {.format = format, .width = w, .height = h}); };
 

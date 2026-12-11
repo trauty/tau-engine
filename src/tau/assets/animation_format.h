@@ -4,14 +4,14 @@
 
 namespace tau
 {
-    constexpr u32_t TAU_SKELETON_MAGIC = 0x4c4b5354; // "TSKL"
-    constexpr u32_t TAU_SKELETON_VERSION = 2;
+    constexpr u32 TAU_SKELETON_MAGIC = 0x4c4b5354; // "TSKL"
+    constexpr u32 TAU_SKELETON_VERSION = 2;
 
     struct skeleton_header_t
     {
-        u32_t magic = TAU_SKELETON_MAGIC;
-        u32_t version = TAU_SKELETON_VERSION;
-        u32_t joint_count = 0;
+        u32 magic = TAU_SKELETON_MAGIC;
+        u32 version = TAU_SKELETON_VERSION;
+        u32 joint_count = 0;
     };
 
     struct joint_record_t
@@ -24,30 +24,30 @@ namespace tau
         // column major
         f32 inverse_bind[16] = {};
 
-        u32_t name_length = 0;
-        u32_t path_length = 0;
+        u32 name_length = 0;
+        u32 path_length = 0;
     };
 
-    constexpr u32_t TAU_CLIP_MAGIC = 0x504c4354; // "TCLP"
-    constexpr u32_t TAU_CLIP_VERSION = 2;
+    constexpr u32 TAU_CLIP_MAGIC = 0x504c4354; // "TCLP"
+    constexpr u32 TAU_CLIP_VERSION = 2;
 
     struct clip_header_t
     {
-        u32_t magic = TAU_CLIP_MAGIC;
-        u32_t version = TAU_CLIP_VERSION;
+        u32 magic = TAU_CLIP_MAGIC;
+        u32 version = TAU_CLIP_VERSION;
         f32 duration = 0.0f;
-        u32_t channel_count = 0;
+        u32 channel_count = 0;
     };
 
     struct clip_channel_record_t
     {
-        u8_t path = 0;
-        u8_t interpolation = 0;
-        u16_t _pad = 0;
-        u32_t key_count = 0;
-        u32_t value_count = 0;
+        u8 path = 0;
+        u8 interpolation = 0;
+        u16 _pad = 0;
+        u32 key_count = 0;
+        u32 value_count = 0;
         // followed by the target: a node path from the prefab root, segments '/' separated, the n-th of equal
         // names among siblings suffixed "~n"
-        u32_t target_length = 0;
+        u32 target_length = 0;
     };
 } // namespace tau

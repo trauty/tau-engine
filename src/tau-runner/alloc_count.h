@@ -9,10 +9,10 @@ namespace tau::runner::alloc_count
     struct counts_t
     {
         // every thread
-        u64_t all = 0;
-        u64_t bytes = 0;
+        u64 all = 0;
+        u64 bytes = 0;
         // the calling thread
-        u64_t own = 0;
+        u64 own = 0;
     };
 
     bool counting();

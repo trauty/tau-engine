@@ -44,7 +44,7 @@ namespace tau::editor::asset_watch
         struct stamp_t
         {
             i64 write_time = 0;
-            u64_t size = 0;
+            u64 size = 0;
 
             bool operator==(const stamp_t& other) const { return write_time == other.write_time && size == other.size; }
         };
@@ -80,7 +80,7 @@ namespace tau::editor::asset_watch
                 present.insert(key);
 
                 const stamp_t stamp = {it->last_write_time(ec).time_since_epoch().count(),
-                                       static_cast<u64_t>(it->file_size(ec))};
+                                       static_cast<u64>(it->file_size(ec))};
                 if (ec) { continue; }
 
                 stamp_t& known = root.seen[key];
@@ -189,7 +189,7 @@ namespace tau::editor::asset_watch
         {
             std::error_code ec;
             const stamp_t stamp = {fs::last_write_time(path, ec).time_since_epoch().count(),
-                                   static_cast<u64_t>(fs::file_size(path, ec))};
+                                   static_cast<u64>(fs::file_size(path, ec))};
             return ec ? std::nullopt : std::optional<stamp_t>(stamp);
         }
 

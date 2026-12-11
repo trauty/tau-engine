@@ -24,7 +24,7 @@ namespace tau::scene::detail
     void update(world_t& world);
     // the pending loads at once: waits for their jobs and assets, then commits (a startup scene); false: one failed
     // or the time ran out
-    TAU_ENGINE_API bool complete(world_t& world, u32_t timeout_ms);
+    TAU_ENGINE_API bool complete(world_t& world, u32 timeout_ms);
     // world.clear(): loads stop, every scene goes, a new active scene; no hooks
     void reset(world_t& world);
     // LOADED for the scenes there / UNLOADING for those still there

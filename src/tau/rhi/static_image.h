@@ -31,11 +31,11 @@ namespace tau::renderer::static_image
 
         bool valid() const { return image != VK_NULL_HANDLE; }
         // sampled id (getTexture / getTexture3D); BINDLESS_NULL_HANDLE when invalid
-        u32_t id() const { return bindless.index; }
+        u32 id() const { return bindless.index; }
     };
 
     // texels tightly packed, rows then slices; a wrong size, an unknown format or no memory: logged, invalid
-    TAU_ENGINE_API image_t create(const desc_t& desc, std::span<const u8_t> texels);
+    TAU_ENGINE_API image_t create(const desc_t& desc, std::span<const u8> texels);
     // retired once the frames in flight are done; an invalid image is fine
     TAU_ENGINE_API void destroy(image_t& image);
 } // namespace tau::renderer::static_image

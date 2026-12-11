@@ -20,9 +20,9 @@ namespace tau::renderer::profile_blend
         struct input_t
         {
             asset_handle_t asset;
-            u32_t version = 0;
+            u32 version = 0;
             f32 weight = 0.0f;
-            i32_t priority = 0;
+            i32 priority = 0;
 
             bool operator==(const input_t&) const = default;
         };
@@ -55,13 +55,12 @@ namespace tau::renderer::profile_blend
         }
 
         // the leaves of src that the asset sets, into dst
-        void blend_fields(reflection::any_t& dst, const reflection::any_t& src, asset_handle_t asset, u32_t parent,
-                          f32 w)
+        void blend_fields(reflection::any_t& dst, const reflection::any_t& src, asset_handle_t asset, u32 parent, f32 w)
         {
             const reflection::type_t type = dst.type();
             for (auto [id, data] : type.data())
             {
-                const u32_t path = data::path_hash(parent, id);
+                const u32 path = data::path_hash(parent, id);
                 const reflection::any_t mine = data.get(dst);
                 const reflection::any_t theirs = data.get(src);
                 if (reflection::is_struct(data))
@@ -93,7 +92,7 @@ namespace tau::renderer::profile_blend
             std::vector<entry_t> entries;
             entries.push_back({base.lut.asset, 1.0f});
             // the path of view_lut_t's asset under the profile
-            u32_t lut_path = 0;
+            u32 lut_path = 0;
             for (auto [id, data] : meta.data())
             {
                 if (!is_type<view_lut_t>(data.type())) { continue; }
@@ -123,7 +122,7 @@ namespace tau::renderer::profile_blend
             std::stable_sort(entries.begin(), entries.end(),
                              [](const entry_t& a, const entry_t& b) { return a.weight > b.weight; });
             out = {};
-            for (u32_t i = 0; i < 2 && i < entries.size(); i++)
+            for (u32 i = 0; i < 2 && i < entries.size(); i++)
             {
                 out.lut[i] = entries[i].lut;
                 out.amount[i] = entries[i].weight * std::clamp(result.lut.contribution, 0.0f, 1.0f);
@@ -161,7 +160,7 @@ namespace tau::renderer::profile_blend
         if (volume.is_global) { return 1.0f; }
         // metres outside each pair of faces
         f32 dist_sq = 0.0f;
-        for (int k = 0; k < 3; k++)
+        for (i32 k = 0; k < 3; k++)
         {
             const vec4& row = volume.world_to_box[k];
             const f32 local = row.x * point.x + row.y * point.y + row.z * point.z + row.w;
@@ -174,7 +173,7 @@ namespace tau::renderer::profile_blend
         return t >= 1.0f ? 0.0f : 1.0f - t;
     }
 
-    const view_profile_t& resolve(u32_t view_hash, const view_profile_t& base, const render_scene_t* scene,
+    const view_profile_t& resolve(u32 view_hash, const view_profile_t& base, const render_scene_t* scene,
                                   const vec3& position)
     {
         // the weights at this position: a move inside or outside every volume changes nothing
@@ -204,7 +203,7 @@ namespace tau::renderer::profile_blend
         return v.result;
     }
 
-    const lut_mix_t& lut_mix(u32_t view_hash) { return g_views.get(view_hash).luts; }
+    const lut_mix_t& lut_mix(u32 view_hash) { return g_views.get(view_hash).luts; }
 
     void shutdown() { g_views.clear(); }
 } // namespace tau::renderer::profile_blend

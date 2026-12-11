@@ -17,20 +17,20 @@ namespace tau::renderer::table
     namespace
     {
         // the deletion callback carries the table in the slot's top bits
-        constexpr u32_t SLOT_BITS = 24;
-        constexpr u32_t SLOT_MASK = (1u << SLOT_BITS) - 1;
+        constexpr u32 SLOT_BITS = 24;
+        constexpr u32 SLOT_MASK = (1u << SLOT_BITS) - 1;
         std::array<table_t*, 256> g_tables = {};
         // a destroyed table's id, until the releases queued before the destroy ran: not reused
         std::array<bool, 256> g_retired = {};
-        std::atomic<u64_t> g_changes{0};
+        std::atomic<u64> g_changes{0};
 
         // locked
-        void free_range(table_t& t, u32_t first, u32_t count)
+        void free_range(table_t& t, u32 first, u32 count)
         {
             const auto at = std::lower_bound(t.free.begin(), t.free.end(), first,
-                                             [](const range_t& r, u32_t f) { return r.first < f; });
+                                             [](const range_t& r, u32 f) { return r.first < f; });
             const auto it = t.free.insert(at, {first, count});
-            const std::size_t i = static_cast<std::size_t>(it - t.free.begin());
+            const size_t i = static_cast<size_t>(it - t.free.begin());
             if (i + 1 < t.free.size() && t.free[i].first + t.free[i].count == t.free[i + 1].first)
             {
                 t.free[i].count += t.free[i + 1].count;
@@ -43,11 +43,11 @@ namespace tau::renderer::table
             }
         }
 
-        void release_now(u32_t packed, u32_t count)
+        void release_now(u32 packed, u32 count)
         {
             table_t* t = g_tables[packed >> SLOT_BITS];
             if (!t) { return; }
-            const u32_t first = packed & SLOT_MASK;
+            const u32 first = packed & SLOT_MASK;
             // outside the table's lock: the hook takes its module's own
             if (t->on_free) { t->on_free(first, count); }
             std::scoped_lock lock(t->mutex);
@@ -56,9 +56,9 @@ namespace tau::renderer::table
         }
 
         // queued behind every release of the destroyed table (the queue is FIFO)
-        void free_id(u32_t id, u32_t) { g_retired[id] = false; }
+        void free_id(u32 id, u32) { g_retired[id] = false; }
 
-        void create_buffer(table_t& t, column_t& c, u32_t slots)
+        void create_buffer(table_t& t, column_t& c, u32 slots)
         {
             const VkBufferCreateInfo info = {
                 .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
@@ -77,8 +77,8 @@ namespace tau::renderer::table
         void record(const graph::record_ctx_t& rc, const void* data)
         {
             const table_t& t = **static_cast<table_t* const*>(data);
-            const u32_t growth_copies = t.grew ? static_cast<u32_t>(t.columns.size()) : 0;
-            for (std::size_t i = 0; i < t.copies.size(); i++)
+            const u32 growth_copies = t.grew ? static_cast<u32>(t.columns.size()) : 0;
+            for (size_t i = 0; i < t.copies.size(); i++)
             {
                 const copy_t& c = t.copies[i];
                 vkCmdCopyBuffer(rc.cmd, c.src, t.columns[c.column].buffer, 1, &c.region);
@@ -103,7 +103,7 @@ namespace tau::renderer::table
         }
     } // namespace
 
-    void create(table_t& t, const char* name, std::initializer_list<column_desc_t> columns, u32_t initial_slots)
+    void create(table_t& t, const char* name, std::initializer_list<column_desc_t> columns, u32 initial_slots)
     {
         std::scoped_lock lock(t.mutex);
         t.name = name;
@@ -160,17 +160,17 @@ namespace tau::renderer::table
         t.gpu_slots = 0;
     }
 
-    u32_t alloc(table_t& t, u32_t count)
+    u32 alloc(table_t& t, u32 count)
     {
         if (count == 0) { return NO_SLOT; }
 
         std::scoped_lock lock(t.mutex);
         t.used += count;
-        for (std::size_t i = 0; i < t.free.size(); i++)
+        for (size_t i = 0; i < t.free.size(); i++)
         {
             range_t& r = t.free[i];
             if (r.count < count) { continue; }
-            const u32_t first = r.first;
+            const u32 first = r.first;
             if (first + count > t.slots)
             {
                 TAU_LOG_FATAL("TABLE", "{}: free range {}+{} past its {} slots", t.name, first, count, t.slots);
@@ -183,7 +183,7 @@ namespace tau::renderer::table
         }
 
         // none fits: the mirror grows at its end, taking a free tail along
-        u32_t first = t.slots;
+        u32 first = t.slots;
         if (!t.free.empty() && t.free.back().first + t.free.back().count == first)
         {
             first = t.free.back().first;
@@ -199,14 +199,14 @@ namespace tau::renderer::table
         return first;
     }
 
-    void release(table_t& t, u32_t first, u32_t count, u32_t extra_frames)
+    void release(table_t& t, u32 first, u32 count, u32 extra_frames)
     {
         if (first == NO_SLOT || count == 0) { return; }
         deletion::retire(deletion::callback(&release_now, (t.id << SLOT_BITS) | first, count),
                          deletion::render_value() + extra_frames);
     }
 
-    void release_immediately(table_t& t, u32_t first, u32_t count)
+    void release_immediately(table_t& t, u32 first, u32 count)
     {
         if (first == NO_SLOT || count == 0) { return; }
         if (t.on_free) { t.on_free(first, count); }
@@ -215,7 +215,7 @@ namespace tau::renderer::table
         t.used -= count;
     }
 
-    void write(table_t& t, u32_t column, u32_t slot, const void* row)
+    void write(table_t& t, u32 column, u32 slot, const void* row)
     {
         std::scoped_lock lock(t.mutex);
         column_t& c = t.columns[column];
@@ -236,8 +236,8 @@ namespace tau::renderer::table
         if (t.slots > t.gpu_slots)
         {
             // bigger buffers, the old rows copied on this queue
-            const u32_t slots = std::max(t.slots, t.gpu_slots + t.gpu_slots / 2);
-            for (u32_t i = 0; i < t.columns.size(); i++)
+            const u32 slots = std::max(t.slots, t.gpu_slots + t.gpu_slots / 2);
+            for (u32 i = 0; i < t.columns.size(); i++)
             {
                 column_t& c = t.columns[i];
                 t.old_columns.push_back({c.buffer, c.allocation, c.address});
@@ -256,13 +256,13 @@ namespace tau::renderer::table
         std::swap(t.uploading, t.dirty);
         std::sort(t.uploading.begin(), t.uploading.end());
         t.uploading.erase(std::unique(t.uploading.begin(), t.uploading.end()), t.uploading.end());
-        for (std::size_t i = 0; i < t.uploading.size();)
+        for (size_t i = 0; i < t.uploading.size();)
         {
-            std::size_t end = i + 1;
+            size_t end = i + 1;
             while (end < t.uploading.size() && t.uploading[end] == t.uploading[end - 1] + 1) { end++; }
-            const u32_t first = t.uploading[i];
-            const u32_t count = static_cast<u32_t>(end - i);
-            for (u32_t ci = 0; ci < t.columns.size(); ci++)
+            const u32 first = t.uploading[i];
+            const u32 count = static_cast<u32>(end - i);
+            for (u32 ci = 0; ci < t.columns.size(); ci++)
             {
                 const column_t& c = t.columns[ci];
                 const VkDeviceSize bytes = VkDeviceSize(count) * c.stride;
@@ -286,7 +286,7 @@ namespace tau::renderer::table
 
         table_t* const self = &t;
         t.pass = graph::add_pass(g, t.name.c_str(), &record, self, graph::PASS_SIDE_EFFECT);
-        for (u32_t ci = 0; ci < t.columns.size(); ci++)
+        for (u32 ci = 0; ci < t.columns.size(); ci++)
         {
             graph::use(g, t.pass, t.columns[ci].handle, graph::access_e::TRANSFER_DST);
             if (t.grew)
@@ -321,7 +321,7 @@ namespace tau::renderer::table
         else
         {
             // nothing read the new columns
-            for (u32_t ci = 0; ci < t.old_columns.size(); ci++)
+            for (u32 ci = 0; ci < t.old_columns.size(); ci++)
             {
                 column_t& c = t.columns[ci];
                 deletion::retire(deletion::buffer(c.buffer, c.allocation));
@@ -348,23 +348,23 @@ namespace tau::renderer::table
         }
     }
 
-    void read(const table_t& t, u32_t column, u32_t slot, void* row)
+    void read(const table_t& t, u32 column, u32 slot, void* row)
     {
         std::scoped_lock lock(t.mutex);
         const column_t& c = t.columns[column];
         std::memcpy(row, c.rows.data() + VkDeviceSize(slot) * c.stride, c.stride);
     }
 
-    void stride_mismatch(const table_t& t, u32_t column, std::size_t size)
+    void stride_mismatch(const table_t& t, u32 column, size_t size)
     {
         TAU_LOG_FATAL("TABLE", "{}: column {} has {}-byte rows, read as {} bytes", t.name, t.columns[column].name,
                       t.columns[column].stride, size);
         abort();
     }
 
-    u64_t changes() { return g_changes.load(std::memory_order_relaxed); }
+    u64 changes() { return g_changes.load(std::memory_order_relaxed); }
 
-    graph::buffer_h buffer(const table_t& t, u32_t column) { return t.columns[column].handle; }
+    graph::buffer_h buffer(const table_t& t, u32 column) { return t.columns[column].handle; }
 
-    VkDeviceAddress address(const table_t& t, u32_t column) { return t.columns[column].address; }
+    VkDeviceAddress address(const table_t& t, u32 column) { return t.columns[column].address; }
 } // namespace tau::renderer::table

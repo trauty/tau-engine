@@ -20,12 +20,12 @@ namespace tau::serialization::detail
     struct entity_refs_t
     {
         const tau::ecs::registry_t* reg = nullptr;
-        const std::unordered_map<u64_t, tau::ecs::entity_t>* by_file_id = nullptr;
+        const std::unordered_map<u64, tau::ecs::entity_t>* by_file_id = nullptr;
         bool search_world = false;
 
-        u64_t encode(tau::ecs::entity_t entity) const { return reg ? tau::guid_system::of(*reg, entity) : 0; }
+        u64 encode(tau::ecs::entity_t entity) const { return reg ? tau::guid_system::of(*reg, entity) : 0; }
 
-        tau::ecs::entity_t decode(u64_t file_id) const
+        tau::ecs::entity_t decode(u64 file_id) const
         {
             if (by_file_id)
             {
@@ -37,8 +37,8 @@ namespace tau::serialization::detail
     };
 
     bool is_numeric_key(const std::string& key);
-    u32_t key_to_hash(const std::string& key);
-    std::string describe_key(const std::string& name, u32_t hash);
+    u32 key_to_hash(const std::string& key);
+    std::string describe_key(const std::string& name, u32 hash);
     // an asset ref's guid and path; 0 / empty when missing or not one
     asset_guid_t ref_guid(const nlohmann::json& ref);
     std::string ref_path(const nlohmann::json& ref);
@@ -50,11 +50,11 @@ namespace tau::serialization::detail
         tau::enabled_system::state_e state = tau::enabled_system::state_e::ON;
     };
     // the reflected component types' pools by pool id: each type's own (ON) and its OFF / INACTIVE pools
-    std::unordered_map<u32_t, pool_type_t> component_types_by_pool(tau::world_t& world);
+    std::unordered_map<u32, pool_type_t> component_types_by_pool(tau::world_t& world);
 
     // a component's own flag, saved only while it is off: a key no field can have
     inline constexpr const char* ENABLED_KEY = "$enabled";
-    inline constexpr u32_t ENABLED_HASH = tau::hash_string("$enabled");
+    inline constexpr u32 ENABLED_HASH = tau::hash_string("$enabled");
     nlohmann::json enabled_field(bool enabled);
     // the flag read out of a component's properties, none without one; `rest` gets the others when there was one
     std::optional<bool> take_enabled(const std::vector<scene_property_t>& props, std::vector<scene_property_t>& rest);
@@ -79,8 +79,8 @@ namespace tau::serialization::detail
 
     bool first_warning(const std::string& key);
 
-    nlohmann::json pod_to_json(pod_layout_t layout, const u8_t* bytes);
-    bool pod_from_json(pod_layout_t layout, const nlohmann::json& value, u8_t* out);
+    nlohmann::json pod_to_json(pod_layout_t layout, const u8* bytes);
+    bool pod_from_json(pod_layout_t layout, const nlohmann::json& value, u8* out);
     // a registered regrouping for the type (serialization.h field_move_t)
-    bool has_field_moves(u32_t type_hash);
+    bool has_field_moves(u32 type_hash);
 } // namespace tau::serialization::detail

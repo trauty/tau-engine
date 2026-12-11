@@ -22,25 +22,25 @@ namespace tau::renderer::final_pass
         // tint 1: this far off the locus in CIE 1960 uv (a colour temperature means something within +-0.05)
         constexpr f64 TINT_UV = 0.05;
 
-        static_assert(static_cast<u32_t>(tonemap_e::OFF) == TAU_TONEMAP_OFF);
-        static_assert(static_cast<u32_t>(tonemap_e::ACES) == TAU_TONEMAP_ACES);
-        static_assert(static_cast<u32_t>(tonemap_e::REINHARD) == TAU_TONEMAP_REINHARD);
-        static_assert(static_cast<u32_t>(tonemap_e::AGX) == TAU_TONEMAP_AGX);
-        static_assert(static_cast<u32_t>(tonemap_e::PBR_NEUTRAL) == TAU_TONEMAP_PBR_NEUTRAL);
+        static_assert(static_cast<u32>(tonemap_e::OFF) == TAU_TONEMAP_OFF);
+        static_assert(static_cast<u32>(tonemap_e::ACES) == TAU_TONEMAP_ACES);
+        static_assert(static_cast<u32>(tonemap_e::REINHARD) == TAU_TONEMAP_REINHARD);
+        static_assert(static_cast<u32>(tonemap_e::AGX) == TAU_TONEMAP_AGX);
+        static_assert(static_cast<u32>(tonemap_e::PBR_NEUTRAL) == TAU_TONEMAP_PBR_NEUTRAL);
 
         struct final_t
         {
             graph::image_h hdr;
             graph::image_h display;
             gpu::FinalPassParams params;
-            u32_t view_hash;
+            u32 view_hash;
         };
 
         struct output_t
         {
             graph::image_h display;
             gpu::OutputPassParams params;
-            u32_t view_hash;
+            u32 view_hash;
         };
 
         pipelines::pipeline_h g_final;
@@ -51,15 +51,15 @@ namespace tau::renderer::final_pass
 
         void mul(const m3& a, const m3& b, m3& out)
         {
-            for (int r = 0; r < 3; r++)
+            for (i32 r = 0; r < 3; r++)
             {
-                for (int c = 0; c < 3; c++) { out[r][c] = a[r][0] * b[0][c] + a[r][1] * b[1][c] + a[r][2] * b[2][c]; }
+                for (i32 c = 0; c < 3; c++) { out[r][c] = a[r][0] * b[0][c] + a[r][1] * b[1][c] + a[r][2] * b[2][c]; }
             }
         }
 
         void mul(const m3& a, const f64 v[3], f64 out[3])
         {
-            for (int r = 0; r < 3; r++) { out[r] = a[r][0] * v[0] + a[r][1] * v[1] + a[r][2] * v[2]; }
+            for (i32 r = 0; r < 3; r++) { out[r] = a[r][0] * v[0] + a[r][1] * v[1] + a[r][2] * v[2]; }
         }
 
         // the Planckian locus in CIE 1960 uv (Krystek 1985, 1000-15000 K)
@@ -121,7 +121,7 @@ namespace tau::renderer::final_pass
             mul(CAT02, dst, dst_lms);
 
             m3 scale = {};
-            for (int i = 0; i < 3; i++) { scale[i][i] = dst_lms[i] / src_lms[i]; }
+            for (i32 i = 0; i < 3; i++) { scale[i][i] = dst_lms[i] / src_lms[i]; }
             m3 a, b, c;
             mul(scale, CAT02, a);
             mul(a, XYZ_FROM_SRGB, b);
@@ -129,17 +129,17 @@ namespace tau::renderer::final_pass
             mul(SRGB_FROM_XYZ, c, a);
 
             mat3x4 out;
-            for (int r = 0; r < 3; r++)
+            for (i32 r = 0; r < 3; r++)
             {
                 out.rows[r] = {static_cast<f32>(a[r][0]), static_cast<f32>(a[r][1]), static_cast<f32>(a[r][2]), 0.0f};
             }
             return out;
         }
 
-        void set_luts(gpu::FinalPassParams& out, u32_t view_hash)
+        void set_luts(gpu::FinalPassParams& out, u32 view_hash)
         {
             const profile_blend::lut_mix_t& mix = profile_blend::lut_mix(view_hash);
-            for (u32_t i = 0; i < 2; i++)
+            for (u32 i = 0; i < 2; i++)
             {
                 const lut_t* lut = mix.amount[i] > 0.0f ? assets::get(mix.lut[i]) : nullptr;
                 // still loading: that share ungraded
@@ -151,10 +151,10 @@ namespace tau::renderer::final_pass
             }
         }
 
-        gpu::FinalPassParams params_of(const view_profile_t& p, u32_t view_hash, bool raw)
+        gpu::FinalPassParams params_of(const view_profile_t& p, u32 view_hash, bool raw)
         {
             gpu::FinalPassParams out = {};
-            out.tonemap = static_cast<u32_t>(p.tonemap);
+            out.tonemap = static_cast<u32>(p.tonemap);
             if (raw)
             {
                 out.flags = TAU_FINAL_RAW;
@@ -219,7 +219,7 @@ namespace tau::renderer::final_pass
         g_output = {};
     }
 
-    graph::image_h build_final(graph::graph_t& g, graph::image_h hdr, const view_profile_t& profile, u32_t view_hash,
+    graph::image_h build_final(graph::graph_t& g, graph::image_h hdr, const view_profile_t& profile, u32 view_hash,
                                bool raw)
     {
         if (!hdr.valid()) { return {}; }
@@ -235,7 +235,7 @@ namespace tau::renderer::final_pass
     }
 
     void build_output(graph::graph_t& g, graph::image_h display, graph::image_h output, const view_profile_t& profile,
-                      u32_t view_hash, bool raw)
+                      u32 view_hash, bool raw)
     {
         if (!display.valid() || !output.valid()) { return; }
         gpu::OutputPassParams op = {};

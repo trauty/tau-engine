@@ -17,7 +17,7 @@ namespace tau::editor::commands
 {
     namespace
     {
-        constexpr std::size_t COUNT = static_cast<std::size_t>(command_e::COUNT);
+        constexpr size_t COUNT = static_cast<size_t>(command_e::COUNT);
 
         std::array<command_t, COUNT> g_defs;
 
@@ -27,7 +27,7 @@ namespace tau::editor::commands
         // waits on the unsaved prompt
         std::optional<request_t> g_parked;
 
-        const command_t& def_of(command_e command) { return g_defs[static_cast<std::size_t>(command)]; }
+        const command_t& def_of(command_e command) { return g_defs[static_cast<size_t>(command)]; }
 
         bool has_unsaved(discards_e discards)
         {
@@ -105,7 +105,7 @@ namespace tau::editor::commands
 
     void set(command_e command, const command_t& def)
     {
-        if (command < command_e::COUNT) { g_defs[static_cast<std::size_t>(command)] = def; }
+        if (command < command_e::COUNT) { g_defs[static_cast<size_t>(command)] = def; }
     }
 
     bool enabled(const editor_context_t& ctx, command_e command)
@@ -121,7 +121,7 @@ namespace tau::editor::commands
         g_queue.push_back(std::move(request));
     }
 
-    void push(command_e command, std::string path, u64_t guid)
+    void push(command_e command, std::string path, u64 guid)
     { push(request_t{.command = command, .path = std::move(path), .guid = guid}); }
 
     void run_pending(world_t& world, editor_context_t& ctx)
@@ -136,7 +136,7 @@ namespace tau::editor::commands
 
     void poll_shortcuts(const editor_context_t& ctx)
     {
-        for (std::size_t i = 0; i < COUNT; i++)
+        for (size_t i = 0; i < COUNT; i++)
         {
             const command_e command = static_cast<command_e>(i);
             const command_t& def = g_defs[i];

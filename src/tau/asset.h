@@ -14,9 +14,9 @@ namespace entt { class meta_ctx; }
 
 namespace tau
 {
-    using asset_guid_t = u64_t;
+    using asset_guid_t = u64;
 
-    enum class asset_state_e : u8_t
+    enum class asset_state_e : u8
     {
         NONE,
         QUEUED,
@@ -33,7 +33,7 @@ namespace tau
     struct asset_handle_t
     {
         asset_guid_t guid = 0;
-        u32_t slot = UINT32_MAX;
+        u32 slot = UINT32_MAX;
 
         bool is_valid() const { return guid != 0; }
         explicit operator bool() const { return is_valid(); }
@@ -55,7 +55,7 @@ namespace tau
         bool operator==(const asset_t& other) const { return handle == other.handle; }
     };
 
-    enum class asset_dep_e : u8_t
+    enum class asset_dep_e : u8
     {
         KEEP,
         RELOAD,
@@ -83,7 +83,7 @@ namespace tau
         // engine JSON; foreign formats keep it in a .meta
         bool guid_in_source = false;
 
-        u32_t import_type = 0;
+        u32 import_type = 0;
 
         bool has_sub_assets = false;
         std::string_view sub_extension;
@@ -91,12 +91,12 @@ namespace tau
         // load_ref() queues instead of blocking
         bool async = false;
 
-        u64_t id = 0;
+        u64 id = 0;
 
         void* (*create)() = nullptr;
         void (*destroy)(void* asset) = nullptr;
         void (*move)(void* to, void* from) = nullptr;
-        bool (*load)(void* out, const std::string& path, std::span<const u8_t> bytes) = nullptr;
+        bool (*load)(void* out, const std::string& path, std::span<const u8> bytes) = nullptr;
         void (*unload)(void* asset) = nullptr;
         void (*deps)(const void* asset, std::vector<asset_handle_t>& out) = nullptr;
         asset_dep_e (*dep_changed)(void* asset, asset_handle_t dep) = nullptr;
@@ -110,8 +110,8 @@ namespace tau::assets
 {
     namespace detail
     {
-        TAU_ENGINE_API asset_handle_t load(u64_t type_id, std::string_view path, bool async);
-        TAU_ENGINE_API void* get(u64_t type_id, asset_handle_t handle);
+        TAU_ENGINE_API asset_handle_t load(u64 type_id, std::string_view path, bool async);
+        TAU_ENGINE_API void* get(u64 type_id, asset_handle_t handle);
     } // namespace detail
 
     // loads once per path; other threads wait
@@ -126,7 +126,7 @@ namespace tau::assets
 
     // async types queue, the rest block
     // in a loader: never waits (refs may cycle), dep_changed() once it finishes
-    TAU_ENGINE_API asset_handle_t load_ref(u64_t type_id, std::string_view path);
+    TAU_ENGINE_API asset_handle_t load_ref(u64 type_id, std::string_view path);
     // outside a loader: user's asset hears dep_changed() once the in-flight dep finishes
     TAU_ENGINE_API void notify(asset_handle_t dep, const void* user);
 
@@ -135,33 +135,33 @@ namespace tau::assets
     { return asset_t<T>{load_ref(get_type_id<T>(), path)}; }
 
     // in a loader: READY once the transfer timeline reaches value; outside: waits
-    TAU_ENGINE_API void await_upload(u64_t value);
+    TAU_ENGINE_API void await_upload(u64 value);
 
     // null until loaded; valid until collect / reload
     template <typename T>
     T* get(asset_t<T> asset)
     { return static_cast<T*>(detail::get(get_type_id<T>(), asset.handle)); }
 
-    TAU_ENGINE_API asset_handle_t load(u64_t type_id, std::string_view path);
+    TAU_ENGINE_API asset_handle_t load(u64 type_id, std::string_view path);
 
     TAU_ENGINE_API asset_state_e state(asset_handle_t handle);
     // incl. pending copies
-    TAU_ENGINE_API u32_t in_flight();
+    TAU_ENGINE_API u32 in_flight();
 
     // main thread, once per frame
     TAU_ENGINE_API void update();
     TAU_ENGINE_API std::span<const asset_handle_t> ready_this_frame();
     TAU_ENGINE_API std::span<const asset_handle_t> reloaded_this_frame();
     // update() per round
-    TAU_ENGINE_API bool wait_all(u32_t timeout_ms);
-    TAU_ENGINE_API u64_t type_of(asset_handle_t handle);
+    TAU_ENGINE_API bool wait_all(u32 timeout_ms);
+    TAU_ENGINE_API u64 type_of(asset_handle_t handle);
     // load path, else guid map path
     TAU_ENGINE_API std::string path_of(asset_handle_t handle);
 
     TAU_ENGINE_API asset_handle_t find(asset_guid_t guid);
     TAU_ENGINE_API asset_handle_t find(std::string_view path);
     // the loaded ones of a type (ready or uploading)
-    TAU_ENGINE_API std::vector<asset_handle_t> loaded(u64_t type_id);
+    TAU_ENGINE_API std::vector<asset_handle_t> loaded(u64 type_id);
 
     // loaders keep what only an editor reads (a prefab's source); set before the first load
     TAU_ENGINE_API void set_keep_sources(bool keep);
@@ -196,8 +196,8 @@ namespace tau::assets
 
     struct settled_t
     {
-        u32_t done = 0;
-        u32_t total = 0;
+        u32 done = 0;
+        u32 total = 0;
     };
     // the assets and every dep of theirs, each once: how many finished (ready or failed); a dep counts from when its
     // user has loaded, so the total grows as they do
@@ -250,18 +250,18 @@ namespace tau::assets
     TAU_ENGINE_API std::string guid_text(asset_guid_t guid);
 
     TAU_ENGINE_API std::span<const asset_type_t> types();
-    TAU_ENGINE_API const asset_type_t* type_by_id(u64_t id);
+    TAU_ENGINE_API const asset_type_t* type_by_id(u64 id);
     TAU_ENGINE_API const asset_type_t* type_by_key(std::string_view key);
     TAU_ENGINE_API const asset_type_t* type_by_path(std::string_view path_or_ext);
-    TAU_ENGINE_API bool path_is(std::string_view path, u64_t type_id);
+    TAU_ENGINE_API bool path_is(std::string_view path, u64 type_id);
 
     template <typename T>
     bool path_is(std::string_view path)
     { return path_is(path, get_type_id<T>()); }
     // a cooked file's name in its tree: <16 hex digits of the guid><cooked extension>
-    TAU_ENGINE_API std::string cooked_name(u64_t type_id, asset_guid_t guid);
+    TAU_ENGINE_API std::string cooked_name(u64 type_id, asset_guid_t guid);
     // "<ns>://assets/<cooked_name>" through the guid map; empty without a guid or outside the asset namespaces
-    TAU_ENGINE_API std::string cooked_path(u64_t type_id, std::string_view source_path);
+    TAU_ENGINE_API std::string cooked_path(u64 type_id, std::string_view source_path);
 
     struct sub_asset_path_t
     {

@@ -29,7 +29,7 @@ namespace tau::editor::import_edit
         // a model's sub-asset as last read, its stem for the panel
         struct part_name_t
         {
-            u64_t type_id = 0;
+            u64 type_id = 0;
             std::string name;
             std::string stem;
         };
@@ -69,13 +69,13 @@ namespace tau::editor::import_edit
             return &g_entries.emplace_back(std::move(entry));
         }
 
-        std::vector<u8_t> capture(asset_handle_t handle)
+        std::vector<u8> capture(asset_handle_t handle)
         {
             const entry_t* entry = entry_for(handle.guid);
-            return entry ? nlohmann::json::to_cbor(entry->layer) : std::vector<u8_t>{};
+            return entry ? nlohmann::json::to_cbor(entry->layer) : std::vector<u8>{};
         }
 
-        bool apply(asset_handle_t handle, std::span<const u8_t> state)
+        bool apply(asset_handle_t handle, std::span<const u8> state)
         {
             entry_t* entry = entry_for(handle.guid);
             if (!entry) { return false; }

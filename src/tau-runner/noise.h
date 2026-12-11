@@ -12,8 +12,8 @@ namespace tau::runner::noise
     struct config_t
     {
         // measured frames after the warm-up; 0: off
-        u32_t frames = 0;
-        u32_t warmup = 300;
+        u32 frames = 0;
+        u32 warmup = 300;
         // the measured frames' luma, FP16 per pixel, frame after frame, no header
         std::string dump;
         // another run's dump: each frame's difference against it
@@ -25,11 +25,11 @@ namespace tau::runner::noise
 
     bool start(const config_t& config);
     // counted frames (0-based) up to the last one read back
-    u32_t length();
+    u32 length();
     // the camera stops for the turn-ref hold
-    bool camera_moves(u32_t frame);
+    bool camera_moves(u32 frame);
     // before the counted frame builds
-    void before_frame(u32_t frame);
+    void before_frame(u32 frame);
     // after each frame: takes the finished readbacks; true once the results are printed, ok false on a failure
     bool after_frame(bool& ok);
 } // namespace tau::runner::noise

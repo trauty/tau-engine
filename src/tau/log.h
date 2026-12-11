@@ -13,7 +13,7 @@
 
 namespace tau::log
 {
-    enum class level_e : u8_t
+    enum class level_e : u8
     {
         LOG_TRACE,
         LOG_DEBUG,
@@ -40,7 +40,7 @@ namespace tau::log
 
     // in-memory ring for a UI, off by default
     TAU_ENGINE_API void set_history_capacity(size_t max_lines);
-    TAU_ENGINE_API void read_history(u64_t& cursor, std::vector<entry_t>& out);
+    TAU_ENGINE_API void read_history(u64& cursor, std::vector<entry_t>& out);
 
     // escape sequences + trailing CR, for child output
     TAU_ENGINE_API std::string strip_ansi(std::string_view text);

@@ -40,9 +40,9 @@ namespace tau::tween
 
         using detail::value_kind_e;
 
-        constexpr u32_t MAX_COMPONENTS = 4;
+        constexpr u32 MAX_COMPONENTS = 4;
 
-        u32_t component_count(value_kind_e kind)
+        u32 component_count(value_kind_e kind)
         {
             switch (kind)
             {
@@ -69,23 +69,23 @@ namespace tau::tween
             f32 delay = 0.0f;
             f32 speed = 1.0f;
 
-            u32_t loops_total = 1;
-            u32_t loops_done = 0;
+            u32 loops_total = 1;
+            u32 loops_done = 0;
             bool ping_pong = false;
             bool paused = false;
 
             bool capture_from = true;
             bool started = false;
 
-            u32_t generation = 0;
+            u32 generation = 0;
             bool active = false;
         };
 
         struct pool_t
         {
             std::vector<tween_t> tweens;
-            std::vector<u32_t> free_slots;
-            u32_t next_generation = 1;
+            std::vector<u32> free_slots;
+            u32 next_generation = 1;
         };
 
         pool_t& pool_of(world_t& world)
@@ -109,7 +109,7 @@ namespace tau::tween
         {
             tween.active = false;
             tween.resolve = nullptr;
-            pool.free_slots.push_back(static_cast<u32_t>(&tween - pool.tweens.data()));
+            pool.free_slots.push_back(static_cast<u32>(&tween - pool.tweens.data()));
         }
 
         // false when the entity or its component is gone
@@ -118,8 +118,8 @@ namespace tau::tween
             f32* target = tween.resolve(reg, tween.entity);
             if (target == nullptr) { return false; }
 
-            const u32_t count = component_count(tween.kind);
-            for (u32_t i = 0; i < count; i++) { target[i] = tween.from[i] + (tween.to[i] - tween.from[i]) * progress; }
+            const u32 count = component_count(tween.kind);
+            for (u32 i = 0; i < count; i++) { target[i] = tween.from[i] + (tween.to[i] - tween.from[i]) * progress; }
             return true;
         }
 
@@ -129,8 +129,8 @@ namespace tau::tween
             if (target == nullptr) { return false; }
             if (!tween.capture_from) { return true; }
 
-            const u32_t count = component_count(tween.kind);
-            for (u32_t i = 0; i < count; i++) { tween.from[i] = target[i]; }
+            const u32 count = component_count(tween.kind);
+            for (u32 i = 0; i < count; i++) { tween.from[i] = target[i]; }
             return true;
         }
 
@@ -259,7 +259,7 @@ namespace tau::tween
 
             pool_t& pool = pool_of(world);
 
-            u32_t index;
+            u32 index;
             if (!pool.free_slots.empty())
             {
                 index = pool.free_slots.back();
@@ -267,7 +267,7 @@ namespace tau::tween
             }
             else
             {
-                index = static_cast<u32_t>(pool.tweens.size());
+                index = static_cast<u32>(pool.tweens.size());
                 pool.tweens.emplace_back();
             }
 
@@ -282,8 +282,8 @@ namespace tau::tween
             if (pool.next_generation == 0) { pool.next_generation = 1; }
             tween.active = true;
 
-            const u32_t count = component_count(kind);
-            for (u32_t i = 0; i < count; i++) { tween.to[i] = destination[i]; }
+            const u32 count = component_count(kind);
+            for (u32 i = 0; i < count; i++) { tween.to[i] = destination[i]; }
 
             if (duration <= 0.0f)
             {
@@ -304,7 +304,7 @@ namespace tau::tween
         return *this;
     }
 
-    builder_t& builder_t::loops(u32_t count)
+    builder_t& builder_t::loops(u32 count)
     {
         if (tween_t* tween = find(*m_world, m_handle)) { tween->loops_total = std::max(1u, count); }
         return *this;
@@ -322,11 +322,11 @@ namespace tau::tween
         return *this;
     }
 
-    builder_t& builder_t::from_values(const f32* values, u32_t count)
+    builder_t& builder_t::from_values(const f32* values, u32 count)
     {
         if (tween_t* tween = find(*m_world, m_handle))
         {
-            for (u32_t i = 0; i < count; i++) { tween->from[i] = values[i]; }
+            for (u32 i = 0; i < count; i++) { tween->from[i] = values[i]; }
             tween->capture_from = false;
         }
         return *this;
@@ -388,9 +388,9 @@ namespace tau::tween
         }
     }
 
-    u32_t active_count(world_t& world)
+    u32 active_count(world_t& world)
     {
-        u32_t count = 0;
+        u32 count = 0;
         for (const tween_t& tween : pool_of(world).tweens)
         {
             if (tween.active) { count++; }
@@ -403,7 +403,7 @@ namespace tau::tween
         if (dt == 0.0f) { return; }
 
         pool_t& pool = pool_of(world);
-        for (u32_t i = 0; i < pool.tweens.size(); i++)
+        for (u32 i = 0; i < pool.tweens.size(); i++)
         {
             if (!pool.tweens[i].active) { continue; }
             if (!step(world.registry, pool.tweens[i], dt)) { release(pool, pool.tweens[i]); }

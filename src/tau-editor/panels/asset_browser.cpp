@@ -39,7 +39,7 @@ namespace tau::editor::panels
 {
     namespace
     {
-        enum class root_e : u8_t
+        enum class root_e : u8
         {
             GAME,
             ENGINE,
@@ -62,7 +62,7 @@ namespace tau::editor::panels
             std::vector<folder_t> children;
         };
 
-        enum class action_kind_e : u8_t
+        enum class action_kind_e : u8
         {
             NONE,
             NEW_FOLDER,
@@ -81,11 +81,11 @@ namespace tau::editor::panels
             action_kind_e kind = action_kind_e::NONE;
             std::string rel;
             std::vector<std::string> rels;
-            u64_t entity = 0;
+            u64 entity = 0;
             // NEW_ASSET
-            u64_t type_id = 0;
+            u64 type_id = 0;
             // NEW_DATA
-            u32_t data_type = 0;
+            u32 data_type = 0;
         };
 
         struct state_t
@@ -201,7 +201,7 @@ namespace tau::editor::panels
         void relist(const editor_context_t& ctx)
         {
             const fs::path root = root_dir(ctx, g.root);
-            const std::string key = std::to_string(static_cast<int>(g.root)) + "|" + g.dir + "|" + g.search;
+            const std::string key = std::to_string(static_cast<i32>(g.root)) + "|" + g.dir + "|" + g.search;
             if (key != g.listed_for) { release_thumbs(); }
             g.listed_for = key;
 
@@ -243,7 +243,7 @@ namespace tau::editor::panels
                                                               { return std::tolower(x) < std::tolower(y); });
                       });
 
-            for (std::size_t i = 0; i < g.items.size(); i++)
+            for (size_t i = 0; i < g.items.size(); i++)
             {
                 const item_t model = g.items[i];
                 if (!model.type || !model.type->has_sub_assets || !g.open_models.contains(model.rel)) { continue; }
@@ -382,7 +382,7 @@ namespace tau::editor::panels
 
             if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload(ENTITY_PAYLOAD))
             {
-                g.action = {action_kind_e::MAKE_PREFAB, dir, {}, *static_cast<const u64_t*>(payload->Data)};
+                g.action = {action_kind_e::MAKE_PREFAB, dir, {}, *static_cast<const u64*>(payload->Data)};
             }
         }
 
@@ -435,10 +435,10 @@ namespace tau::editor::panels
             if (g.root == root_e::GAME) { folder_drop_target(ctx, {}); }
 
             std::string path;
-            std::size_t start = 0;
+            size_t start = 0;
             while (!g.dir.empty() && start <= g.dir.size())
             {
-                const std::size_t slash = g.dir.find('/', start);
+                const size_t slash = g.dir.find('/', start);
                 const std::string part =
                     g.dir.substr(start, slash == std::string::npos ? std::string::npos : slash - start);
                 path = join(path, part);
@@ -466,7 +466,7 @@ namespace tau::editor::panels
                     g.action.type_id = editor.type_id;
                 }
             }
-            if (const u32_t data_type = data_edit::new_menu(can))
+            if (const u32 data_type = data_edit::new_menu(can))
             {
                 g.action = {action_kind_e::NEW_DATA};
                 g.action.data_type = data_type;
@@ -510,7 +510,7 @@ namespace tau::editor::panels
                 auto [it, inserted] = g.thumbs.try_emplace(vfs);
                 if (inserted) { it->second = assets::pin(editor->preview_load(vfs)); }
 
-                if (const u32_t image = editor->preview_image(it->second); image != renderer::BINDLESS_NULL_HANDLE)
+                if (const u32 image = editor->preview_image(it->second); image != renderer::BINDLESS_NULL_HANDLE)
                 {
                     draw->AddImage((ImTextureID)(intptr_t)image, min, max);
                     return;
@@ -671,7 +671,7 @@ namespace tau::editor::panels
                 g.dragged = true;
                 const std::string vfs = vfs_of(g.root, item.rel);
                 ImGui::SetDragDropPayload(ASSET_PAYLOAD, vfs.c_str(), vfs.size() + 1);
-                const std::size_t count = selected ? g.selection.size() : 1;
+                const size_t count = selected ? g.selection.size() : 1;
                 if (count > 1) { ImGui::Text("%zu items", count); }
                 else
                 {
@@ -733,9 +733,9 @@ namespace tau::editor::panels
             const f32 avail = ImGui::GetContentRegionAvail().x;
             const i32 columns = std::max(1, static_cast<i32>((avail + spacing) / (g.tile + spacing)));
 
-            for (std::size_t i = 0; i < g.items.size(); i++)
+            for (size_t i = 0; i < g.items.size(); i++)
             {
-                if (i % static_cast<std::size_t>(columns) != 0) { ImGui::SameLine(); }
+                if (i % static_cast<size_t>(columns) != 0) { ImGui::SameLine(); }
                 draw_tile(world, ctx, g.items[i]);
             }
 

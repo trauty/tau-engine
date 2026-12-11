@@ -11,9 +11,9 @@ namespace tau { struct world_t; }
 
 namespace tau::tween
 {
-    constexpr u32_t INFINITE_LOOPS = 0xFFFFFFFFu;
+    constexpr u32 INFINITE_LOOPS = 0xFFFFFFFFu;
 
-    enum class ease_e : u8_t
+    enum class ease_e : u8
     {
         LINEAR,
         QUAD_IN,
@@ -49,15 +49,15 @@ namespace tau::tween
 
     struct handle_t
     {
-        u32_t index = 0;
-        u32_t generation = 0;
+        u32 index = 0;
+        u32 generation = 0;
 
         bool operator==(const handle_t& other) const { return index == other.index && generation == other.generation; }
     };
 
     namespace detail
     {
-        enum class value_kind_e : u8_t
+        enum class value_kind_e : u8
         {
             F32,
             VEC2,
@@ -109,7 +109,7 @@ namespace tau::tween
 
         TAU_ENGINE_API builder_t& delay(f32 seconds);
 
-        TAU_ENGINE_API builder_t& loops(u32_t count);
+        TAU_ENGINE_API builder_t& loops(u32 count);
 
         TAU_ENGINE_API builder_t& ping_pong(bool enabled = true);
 
@@ -124,7 +124,7 @@ namespace tau::tween
         handle_t handle() const { return m_handle; }
 
       private:
-        builder_t& from_values(const f32* values, u32_t count);
+        builder_t& from_values(const f32* values, u32 count);
 
         world_t* m_world;
         handle_t m_handle;
@@ -151,7 +151,7 @@ namespace tau::tween
 
     TAU_ENGINE_API void cancel_all(world_t& world);
 
-    TAU_ENGINE_API u32_t active_count(world_t& world);
+    TAU_ENGINE_API u32 active_count(world_t& world);
 
     TAU_ENGINE_API void update(world_t& world, f32 dt);
 } // namespace tau::tween

@@ -63,7 +63,7 @@ namespace tau::vfs
 
     path_parts_t split_protocol(std::string_view virtual_path)
     {
-        const std::size_t proto = virtual_path.find("://");
+        const size_t proto = virtual_path.find("://");
         if (proto == std::string_view::npos) { return {{}, virtual_path}; }
 
         return {virtual_path.substr(0, proto + 3), virtual_path.substr(proto + 3)};
@@ -72,7 +72,7 @@ namespace tau::vfs
     std::optional<asset_path_parts_t> split_asset_path(std::string_view virtual_path)
     {
         constexpr std::string_view marker = "://assets/";
-        const std::size_t at = virtual_path.find(marker);
+        const size_t at = virtual_path.find(marker);
         if (at == std::string_view::npos || at == 0) { return std::nullopt; }
 
         return asset_path_parts_t{virtual_path.substr(0, at), virtual_path.substr(at + marker.size())};
@@ -146,23 +146,23 @@ namespace tau::vfs
         return false;
     }
 
-    std::optional<std::vector<u8_t>> read_bytes(const std::string& virtual_path)
+    std::optional<std::vector<u8>> read_bytes(const std::string& virtual_path)
     {
         SDL_IOStream* stream = open_read(virtual_path);
         if (!stream) { return std::nullopt; }
 
-        const i64_t size = SDL_GetIOSize(stream);
+        const i64 size = SDL_GetIOSize(stream);
         if (size <= 0)
         {
             SDL_CloseIO(stream);
-            return size == 0 ? std::optional<std::vector<u8_t>>(std::in_place) : std::nullopt;
+            return size == 0 ? std::optional<std::vector<u8>>(std::in_place) : std::nullopt;
         }
 
-        std::vector<u8_t> buffer(static_cast<std::size_t>(size));
-        const std::size_t got = SDL_ReadIO(stream, buffer.data(), static_cast<std::size_t>(size));
+        std::vector<u8> buffer(static_cast<size_t>(size));
+        const size_t got = SDL_ReadIO(stream, buffer.data(), static_cast<size_t>(size));
         SDL_CloseIO(stream);
 
-        if (got != static_cast<std::size_t>(size))
+        if (got != static_cast<size_t>(size))
         {
             TAU_LOG_ERROR("VFS", "Short read on '{}': got {} of {} bytes", virtual_path, got, size);
             return std::nullopt;
@@ -171,16 +171,16 @@ namespace tau::vfs
         return buffer;
     }
 
-    u64_t file_size(const std::string& virtual_path)
+    u64 file_size(const std::string& virtual_path)
     {
         std::error_code error;
         const std::uintmax_t size = std::filesystem::file_size(resolve(virtual_path), error);
-        return error ? 0 : static_cast<u64_t>(size);
+        return error ? 0 : static_cast<u64>(size);
     }
 
     std::string read_text(const std::string& virtual_path)
     {
-        const std::optional<std::vector<u8_t>> bytes = read_bytes(virtual_path);
+        const std::optional<std::vector<u8>> bytes = read_bytes(virtual_path);
         return bytes ? std::string(bytes->begin(), bytes->end()) : std::string{};
     }
 

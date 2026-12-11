@@ -32,8 +32,8 @@ namespace tau::renderer::exposure
     // restart (or a state the graph freed) starts from the profile; otherwise a pass copies last frame's result over
     // them (globals: the GlobalData buffer, offsets: the view's slot and its overlays' copy). main: the frame's main
     // view, whose readback sets values_t.latest
-    values_t begin(graph::graph_t& g, u32_t view_hash, bool main, const view_profile_t& profile, bool restart,
-                   VkBuffer globals, std::span<const u32_t> offsets);
+    values_t begin(graph::graph_t& g, u32 view_hash, bool main, const view_profile_t& profile, bool restart,
+                   VkBuffer globals, std::span<const u32> offsets);
 
     // after the lit HDR's last writer, before post: the histogram (auto, measure) and the adaptation; luminance: the
     // debug view into a target of its own that becomes v.scene_color (the lit image stays the next frame's screen
@@ -43,7 +43,7 @@ namespace tau::renderer::exposure
     // after the anti-aliasing: a metered restart's HDR at the snapped exposure, in a target of its own; every history
     // (the anti-aliasing's too) keeps this frame's exposure, which the next frame's prev_exposure rescales from.
     // Otherwise hdr itself
-    graph::image_h rescale(graph::graph_t& g, u32_t view_hash, graph::image_h hdr);
+    graph::image_h rescale(graph::graph_t& g, u32 view_hash, graph::image_h hdr);
 
     // after execute (also when the view graph did not run): a frame that left the state between frames restarts the
     // next one; a readback not made is not collected
@@ -62,11 +62,11 @@ namespace tau::renderer::exposure
         f32 max_ev100 = 0.0f;
         f32 meter_low = 0.0f;
         f32 meter_high = 1.0f;
-        u32_t samples = 0;
-        u32_t bins[256] = {};
+        u32 samples = 0;
+        u32 bins[256] = {};
     };
     // the view's, from the newest completed frame
-    TAU_ENGINE_API stats_t stats(u32_t view_hash);
+    TAU_ENGINE_API stats_t stats(u32 view_hash);
     // stats provider
-    void write_stats(u32_t view_hash, stats::sink_t& out);
+    void write_stats(u32 view_hash, stats::sink_t& out);
 } // namespace tau::renderer::exposure

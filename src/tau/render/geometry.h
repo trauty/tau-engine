@@ -14,7 +14,7 @@ namespace tau::renderer::stats { struct sink_t; } // namespace tau::renderer::st
 // mesh buffers themselves never move, see mesh.cpp
 namespace tau::renderer::geometry
 {
-    constexpr u32_t NO_SLOT = ~0u;
+    constexpr u32 NO_SLOT = ~0u;
 
     // after the frame layer's init
     void init();
@@ -23,15 +23,15 @@ namespace tau::renderer::geometry
     // any thread: a contiguous slot range, the records reach the GPU with the next frame; dynamic: deformed
     // vertices, the BLAS allows updates and is refit through refit_parts(); spheres: each part's level-0 meshlet
     // bounding spheres (part space, w the radius) in part order, kept on the CPU (parts_lock_t::spheres)
-    TAU_ENGINE_API u32_t add_parts(std::span<const gpu::MeshPart> parts, bool dynamic = false,
-                                   std::span<const vec4> spheres = {});
+    TAU_ENGINE_API u32 add_parts(std::span<const gpu::MeshPart> parts, bool dynamic = false,
+                                 std::span<const vec4> spheres = {});
     // freed after the frames in flight
-    TAU_ENGINE_API void remove_parts(u32_t first, u32_t count);
+    TAU_ENGINE_API void remove_parts(u32 first, u32 count);
 
     // dynamic slots whose vertices this frame's skin pass rewrites: their BLAS is refit after it
-    TAU_ENGINE_API void refit_parts(u32_t first, u32_t count);
+    TAU_ENGINE_API void refit_parts(u32 first, u32 count);
     // refits recorded by this frame's build: the TLAS must update
-    TAU_ENGINE_API u32_t refits_this_frame();
+    TAU_ENGINE_API u32 refits_this_frame();
 
     // mesh buffers, for the memory report
     TAU_ENGINE_API void track_mesh(i64 bytes, i32 meshes);
@@ -49,17 +49,17 @@ namespace tau::renderer::geometry
     TAU_ENGINE_API VkDeviceAddress parts_address();
 
     // parts whose BLAS is not built yet (built but not compacted is usable)
-    TAU_ENGINE_API u32_t blas_queued();
+    TAU_ENGINE_API u32 blas_queued();
     // the part slots whose BLAS was built, compacted or destroyed since `cursor` into `out`, returns the new cursor;
     // complete false: the log no longer reaches back that far
-    u64_t blas_changed_since(u64_t cursor, std::vector<u32_t>& out, bool& complete);
+    u64 blas_changed_since(u64 cursor, std::vector<u32>& out, bool& complete);
     // what culling needs of a part, as added; zero meshlets: nothing to draw
     struct part_cull_t
     {
         vec3 aabb_min;
         vec3 aabb_max;
-        u32_t meshlets = 0;
-        u32_t level0_meshlets = 0;
+        u32 meshlets = 0;
+        u32 level0_meshlets = 0;
     };
     // the parts under the module's lock (lock_parts(), any thread); taken after an instance table's lock, before the
     // material rows'
@@ -68,29 +68,29 @@ namespace tau::renderer::geometry
         std::unique_lock<std::mutex> lock;
 
         // the part's BLAS as this frame's work leaves it, 0: none
-        VkDeviceAddress blas_address(u32_t part_slot) const;
-        part_cull_t cull(u32_t part_slot) const;
+        VkDeviceAddress blas_address(u32 part_slot) const;
+        part_cull_t cull(u32 part_slot) const;
         // the level-0 meshlet spheres as add_parts got them (empty: none), valid while locked
-        std::span<const vec4> spheres(u32_t part_slot) const;
+        std::span<const vec4> spheres(u32 part_slot) const;
     };
     TAU_ENGINE_API parts_lock_t lock_parts();
 
     struct stats_t
     {
-        u32_t meshes = 0;
-        u64_t mesh_bytes = 0;
-        u32_t parts = 0;
-        u32_t part_capacity = 0;
-        u64_t table_bytes = 0;
-        u32_t table_growths = 0;
+        u32 meshes = 0;
+        u64 mesh_bytes = 0;
+        u32 parts = 0;
+        u32 part_capacity = 0;
+        u64 table_bytes = 0;
+        u32 table_growths = 0;
         // ray-query devices: one per part with triangles
-        u32_t blas_queued = 0;
-        u32_t blas_built = 0;
-        u32_t blas_compacted = 0;
-        u64_t blas_built_bytes = 0;
-        u64_t blas_compacted_bytes = 0;
+        u32 blas_queued = 0;
+        u32 blas_built = 0;
+        u32 blas_compacted = 0;
+        u64 blas_built_bytes = 0;
+        u64 blas_compacted_bytes = 0;
     };
     stats_t stats();
     // stats provider
-    void write_stats(u32_t view_hash, stats::sink_t& out);
+    void write_stats(u32 view_hash, stats::sink_t& out);
 } // namespace tau::renderer::geometry

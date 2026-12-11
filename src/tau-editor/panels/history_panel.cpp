@@ -13,13 +13,13 @@ namespace tau::editor::panels
     {
         if (ImGui::Begin("History"))
         {
-            static std::size_t shown_applied = std::numeric_limits<std::size_t>::max();
+            static size_t shown_applied = std::numeric_limits<size_t>::max();
 
-            const std::size_t applied = history::applied_count();
+            const size_t applied = history::applied_count();
             const bool moved = applied != shown_applied;
             shown_applied = applied;
 
-            std::size_t jump = applied;
+            size_t jump = applied;
 
             // click a row: undo/redo up to it
             ImGui::BeginDisabled(ctx.cur_mode != editor_mode_e::EDIT);
@@ -29,8 +29,8 @@ namespace tau::editor::panels
             ImGui::EndDisabled();
             if (moved && applied == 0) { ImGui::SetScrollHereY(); }
 
-            const std::size_t floor = history::floor();
-            for (std::size_t i = 0; i < history::step_count(); i++)
+            const size_t floor = history::floor();
+            for (size_t i = 0; i < history::step_count(); i++)
             {
                 ImGui::PushID(static_cast<i32>(i));
 

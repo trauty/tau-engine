@@ -22,10 +22,10 @@ namespace tau::runner
         // (position lerped, rotation slerped), then held there
         std::string walk_to;
         f32 walk_seconds = 0.0f;
-        u32_t width = 0;
-        u32_t height = 0;
+        u32 width = 0;
+        u32 height = 0;
         // on the frame clock after loading, then exit
-        u32_t frames = 0;
+        u32 frames = 0;
         // the frame clock's rate (--fps) for --frames and --stability: histories kept in seconds see this frame time
         f32 fps = 144.0f;
         // --auto-move=M_PER_S along the camera's forward, --auto-turn=RAD_PER_S about world up (positive: forward turns
@@ -62,7 +62,7 @@ namespace tau::runner
         // load librenderdoc
         bool renderdoc = false;
         // RenderDoc capture of this counted frame (1-based)
-        u32_t capture_frame = 0;
+        u32 capture_frame = 0;
         // --churn=N, --movers=M[,AMPLITUDE], --animate-lights, --dir-light-turn=DEG_PER_S[,START_DEG[,SECONDS]]
         stress::config_t stress;
         // --preset, --set

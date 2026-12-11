@@ -19,7 +19,7 @@ namespace tau
     inline constexpr const char* FALLBACK_MATERIAL_PATH = "engine://assets/materials/fallback.mat";
 
     // how the renderer schedules a material; "opaque" / "masked" / "transparent" / "decal" in .mat files
-    enum class material_domain_e : u8_t
+    enum class material_domain_e : u8
     {
         OPAQUE,
         // opaque with an alpha test against alpha_cutoff (the class's alpha())
@@ -52,38 +52,37 @@ namespace tau
         // a failed texture stays bound and draws the fallback
         flat_map_t<asset_t<texture_t>> textures;
         // what the file named, the rest keeps the class's defaults when saved
-        std::vector<u32_t> authored_properties;
+        std::vector<u32> authored_properties;
 
         // the renderer's material row, ~0u: none (post effects, copies)
-        u32_t row = ~0u;
+        u32 row = ~0u;
 
         material_t() = default;
         explicit material_t(asset_t<shader_t> target_shader);
 
         template <typename T>
-        void set(u32_t name_hash, const T& value)
+        void set(u32 name_hash, const T& value)
         { set_raw(name_hash, &value, sizeof(T)); }
 
         template <typename T>
-        void set_if_present(u32_t name_hash, const T& value)
+        void set_if_present(u32 name_hash, const T& value)
         {
             if (has(name_hash)) { set(name_hash, value); }
         }
 
-        void set_raw(u32_t name_hash, const void* value, u32_t size);
-        bool has(u32_t name_hash) const;
+        void set_raw(u32 name_hash, const void* value, u32 size);
+        bool has(u32 name_hash) const;
 
         template <typename T>
-        bool get(u32_t name_hash, T& out) const
+        bool get(u32 name_hash, T& out) const
         { return get_raw(name_hash, &out, sizeof(T)); }
-        bool get_raw(u32_t name_hash, void* out, u32_t size) const;
+        bool get_raw(u32 name_hash, void* out, u32 size) const;
 
-        void set_texture(u32_t name_hash, asset_t<texture_t> texture);
-        void clear_texture(u32_t name_hash);
-        void set_sampler(u32_t name_hash, sampler_type_e sampler)
-        { set<u32_t>(name_hash, static_cast<u32_t>(sampler)); }
+        void set_texture(u32 name_hash, asset_t<texture_t> texture);
+        void clear_texture(u32 name_hash);
+        void set_sampler(u32 name_hash, sampler_type_e sampler) { set<u32>(name_hash, static_cast<u32>(sampler)); }
         // writes the texture's bindless id again (it changes on every load)
-        void refresh_texture(u32_t name_hash);
+        void refresh_texture(u32 name_hash);
 
         // another class or effect: values of the same name and type carry over
         bool set_shader(asset_t<shader_t> new_shader);
@@ -96,7 +95,7 @@ namespace tau
     template <>
     struct TAU_ENGINE_API asset_loader_t<material_t>
     {
-        static std::optional<material_t> load(const std::string& path, std::span<const u8_t> bytes);
+        static std::optional<material_t> load(const std::string& path, std::span<const u8> bytes);
         static void unload(material_t& mat);
         static void deps(const material_t& mat, std::vector<asset_handle_t>& out);
         static asset_dep_e dep_changed(material_t& mat, asset_handle_t dep);

@@ -10,7 +10,7 @@
 namespace tau::jobs
 {
     struct counter_t
-    { std::atomic<i32_t> value = 0; };
+    { std::atomic<i32> value = 0; };
 
     // workers: HIGH, then LOW; IO on its own thread
     enum class priority_e
@@ -23,7 +23,7 @@ namespace tau::jobs
     template <size_t Capacity = 64>
     struct job_function_t
     {
-        alignas(16) u8_t storage[Capacity];
+        alignas(16) u8 storage[Capacity];
         void (*invoke_func)(void*) = nullptr;
 
         job_function_t() = default;
@@ -67,19 +67,19 @@ namespace tau::jobs
     }
 
     template <typename Lambda>
-    void dispatch(u32_t count, u32_t batch_size, Lambda&& task, counter_t* counter = nullptr,
+    void dispatch(u32 count, u32 batch_size, Lambda&& task, counter_t* counter = nullptr,
                   priority_e priority = priority_e::HIGH)
     {
         if (count == 0 || batch_size == 0) { return; }
 
-        u32_t job_count = (count + batch_size - 1) / batch_size;
+        u32 job_count = (count + batch_size - 1) / batch_size;
 
         if (counter) { counter->value.fetch_add(job_count, std::memory_order_relaxed); }
 
-        for (u32_t i = 0; i < count; i += batch_size)
+        for (u32 i = 0; i < count; i += batch_size)
         {
-            u32_t start = i;
-            u32_t end = std::min(i + batch_size, count);
+            u32 start = i;
+            u32 end = std::min(i + batch_size, count);
 
             auto batch_task = [task, start, end]() { task(start, end); };
 
@@ -95,9 +95,9 @@ namespace tau::jobs
 
     // waits help with HIGH only: a frame wait never starts a load
     TAU_ENGINE_API void wait(counter_t* counter);
-    TAU_ENGINE_API bool wait(counter_t* counter, u32_t timeout_ms);
-    TAU_ENGINE_API bool wait_idle(u32_t timeout_ms);
-    TAU_ENGINE_API u32_t in_flight();
+    TAU_ENGINE_API bool wait(counter_t* counter, u32 timeout_ms);
+    TAU_ENGINE_API bool wait_idle(u32 timeout_ms);
+    TAU_ENGINE_API u32 in_flight();
 
-    TAU_ENGINE_API u32_t get_worker_count();
+    TAU_ENGINE_API u32 get_worker_count();
 } // namespace tau::jobs

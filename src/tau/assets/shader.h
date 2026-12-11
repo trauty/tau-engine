@@ -19,8 +19,8 @@ namespace tau
     struct TAU_ENGINE_API shader_member_t
     {
         std::string name;
-        u32_t offset = 0;
-        u32_t size = 0;
+        u32 offset = 0;
+        u32 size = 0;
         shader_member_type_e type = shader_member_type_e::UNKNOWN;
 
         shader_member_edit_e edit = shader_member_edit_e::DEFAULT;
@@ -35,10 +35,10 @@ namespace tau
     struct TAU_ENGINE_API shader_module_info_t
     {
         std::string name;
-        u32_t size;
+        u32 size;
         flat_map_t<shader_member_t> members;
         // the fields' initialisers in the shader, `size` bytes; a new material starts from them
-        std::vector<u8_t> defaults;
+        std::vector<u8> defaults;
 
         shader_kind_e kind = shader_kind_e::PASS;
     };
@@ -47,11 +47,11 @@ namespace tau
     struct shader_kernel_t
     {
         shader_kernel_header_t header = {};
-        std::vector<u32_t> vert;
-        std::vector<u32_t> frag;
-        std::vector<u32_t> comp;
+        std::vector<u32> vert;
+        std::vector<u32> frag;
+        std::vector<u32> comp;
         // of its header and code: a rebuild only when it changed
-        u64_t content_hash = 0;
+        u64 content_hash = 0;
     };
 
     struct shader_file_t
@@ -63,7 +63,7 @@ namespace tau
 
     bool read_shader_file(const std::string& cooked_path, shader_file_t& out);
     // the file's bytes already read; `cooked_path` names it in errors
-    bool parse_shader_file(const std::string& cooked_path, std::span<const u8_t> bytes, shader_file_t& out);
+    bool parse_shader_file(const std::string& cooked_path, std::span<const u8> bytes, shader_file_t& out);
 
     struct TAU_ENGINE_API shader_t
     {
@@ -85,7 +85,7 @@ namespace tau
     template <>
     struct TAU_ENGINE_API asset_loader_t<shader_t>
     {
-        static std::optional<shader_t> load(const std::string& path, std::span<const u8_t> bytes);
+        static std::optional<shader_t> load(const std::string& path, std::span<const u8> bytes);
         static void unload(shader_t& shader);
     };
 } // namespace tau

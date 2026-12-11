@@ -19,7 +19,7 @@ namespace tau::serialization
 
     namespace
     {
-        void remap_guid(nlohmann::json& value, const std::unordered_map<u64_t, u64_t>& new_guids)
+        void remap_guid(nlohmann::json& value, const std::unordered_map<u64, u64>& new_guids)
         {
             const auto it = new_guids.find(guid::from_json(value));
             if (it != new_guids.end()) { value = guid::to_json(it->second); }
@@ -27,7 +27,7 @@ namespace tau::serialization
 
     } // namespace
 
-    void remap_entity_refs(nlohmann::json& value, const std::unordered_map<u64_t, u64_t>& new_guids)
+    void remap_entity_refs(nlohmann::json& value, const std::unordered_map<u64, u64>& new_guids)
     {
         if (value.is_array())
         {
@@ -38,7 +38,7 @@ namespace tau::serialization
 
         const auto type = value.find("ty");
         if (type != value.end() && value.contains("v") && type->is_number() &&
-            type->get<u8_t>() == static_cast<u8_t>(scene_value_type_e::ENTITY))
+            type->get<u8>() == static_cast<u8>(scene_value_type_e::ENTITY))
         {
             remap_guid(value["v"], new_guids);
             return;
@@ -48,7 +48,7 @@ namespace tau::serialization
     }
 
     void duplicate_entities(tau::world_t& world, std::span<const tau::ecs::entity_t> entities,
-                            const std::unordered_map<u64_t, u64_t>& new_guids)
+                            const std::unordered_map<u64, u64>& new_guids)
     {
         std::vector<nlohmann::json> states = serialize_entities(world, entities);
         std::vector<entity_state_t> batch;
@@ -101,12 +101,12 @@ namespace tau::serialization
     std::vector<tau::ecs::entity_t> find_referrers(tau::world_t& world, std::span<const tau::ecs::entity_t> targets)
     {
         const std::unordered_set<tau::ecs::entity_t> target_set(targets.begin(), targets.end());
-        const std::unordered_map<u32_t, pool_type_t> by_pool = component_types_by_pool(world);
+        const std::unordered_map<u32, pool_type_t> by_pool = component_types_by_pool(world);
 
         std::unordered_set<tau::ecs::entity_t> found;
         for (auto [pool_id, pool] : world.registry.storage())
         {
-            const auto type_it = by_pool.find(static_cast<u32_t>(pool_id));
+            const auto type_it = by_pool.find(static_cast<u32>(pool_id));
             if (type_it == by_pool.end()) { continue; }
 
             const tau::reflection::type_t type = type_it->second.type;
@@ -167,11 +167,11 @@ namespace tau::serialization
     void collect_asset_refs(tau::world_t& world, std::vector<asset_handle_t>& out)
     {
         // pools of components that are off too: their assets stay loaded for when they come back
-        const std::unordered_map<u32_t, pool_type_t> by_pool = component_types_by_pool(world);
+        const std::unordered_map<u32, pool_type_t> by_pool = component_types_by_pool(world);
 
         for (auto [pool_id, pool] : world.registry.storage())
         {
-            const auto type_it = by_pool.find(static_cast<u32_t>(pool_id));
+            const auto type_it = by_pool.find(static_cast<u32>(pool_id));
             if (type_it == by_pool.end()) { continue; }
 
             const tau::reflection::type_t type = type_it->second.type;
@@ -200,7 +200,7 @@ namespace tau::serialization
                             const std::string& component, const std::string& prefix, std::vector<unknown_key_t>& out)
         {
             // as apply_fields reads them: moved / dropped fields are known
-            const u32_t info_hash = static_cast<u32_t>(type.info().hash());
+            const u32 info_hash = static_cast<u32>(type.info().hash());
             if (detail::has_field_moves(info_hash))
             {
                 std::vector<scene_property_t> moved = props;

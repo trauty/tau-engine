@@ -18,12 +18,12 @@ namespace tau::editor::outline_feed
 {
     namespace
     {
-        std::vector<u32_t> g_selected;
-        std::vector<u32_t> g_highlighted;
+        std::vector<u32> g_selected;
+        std::vector<u32> g_highlighted;
         std::vector<ecs::entity_t> g_stack;
 
         // the renderer's slots; submesh ~0: all of them
-        void add_slots(world_t& world, ecs::entity_t e, u32_t submesh, std::vector<u32_t>& out)
+        void add_slots(world_t& world, ecs::entity_t e, u32 submesh, std::vector<u32>& out)
         {
             const mesh_renderer_t* mr = world.registry.try_get<mesh_renderer_t>(e);
             if (!mr) { return; }
@@ -31,7 +31,7 @@ namespace tau::editor::outline_feed
                 renderer::scene::renderer_info(*renderer::scene::of(world), e);
             if (!info.found || info.first == renderer::table::NO_SLOT) { return; }
             const mesh_t* mesh = submesh == ~0u ? nullptr : assets::get(mr->mesh);
-            for (u32_t i = 0; i < info.count; i++)
+            for (u32 i = 0; i < info.count; i++)
             {
                 if (mesh && (i >= mesh->parts.size() || mesh->parts[i].submesh != submesh)) { continue; }
                 out.push_back(info.first + i);
@@ -46,7 +46,7 @@ namespace tau::editor::outline_feed
         if (!renderer::scene::of(world)) { return; }
         ecs::registry_t& reg = world.registry;
 
-        for (const u64_t guid : ctx.selection.guids)
+        for (const u64 guid : ctx.selection.guids)
         {
             const ecs::entity_t root = guid_system::find(reg, guid);
             if (!reg.valid(root)) { continue; }

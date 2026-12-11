@@ -13,14 +13,14 @@ namespace tau::renderer::history
 {
     struct history_t
     {
-        u32_t view_hash = 0;
+        u32 view_hash = 0;
         // the frame this history was begun for
-        u64_t frame = 0;
+        u64 frame = 0;
         // last frame's targets may be read
         bool valid = false;
         // a camera cut this frame (explicit or detected); valid is false then
         bool cut = false;
-        u32_t parity = 0;
+        u32 parity = 0;
         // the view starts over: its first frame, another scene or a load, an explicit cut, another camera, a jump (not
         // a turn or a resize); for state that outlives screen histories (exposure)
         bool restart = false;
@@ -28,22 +28,22 @@ namespace tau::renderer::history
 
     struct view_input_t
     {
-        u32_t view_hash = 0;
+        u32 view_hash = 0;
         VkExtent2D extent{};
         vec3 position;
         // the view's forward direction
         vec3 forward;
         // what the view looks through: a scene camera entity + 1, 0 for a submitted view
-        u64_t camera_key = 0;
+        u64 camera_key = 0;
         // the scene the view shows (render_scene_t::generation), 0 for none
-        u64_t scene = 0;
+        u64 scene = 0;
     };
 
     // once per view and frame, before any pass reads its history
-    history_t begin(const view_input_t& in, u64_t frame_number);
+    history_t begin(const view_input_t& in, u64 frame_number);
 
     // the view's next frame starts over
-    TAU_ENGINE_API void cut(u32_t view_hash);
+    TAU_ENGINE_API void cut(u32 view_hash);
     // every known view's (measure::start)
     void cut_all();
 
@@ -62,15 +62,15 @@ namespace tau::renderer::history
                                           const graph::image_desc_t& desc);
     // once per frame, after every pass is declared: the pairs not declared this frame are freed (a feature turned
     // off, another mode, a view not rendered); a later declaration starts empty
-    void end_frame(graph::graph_t& g, u64_t frame_number);
+    void end_frame(graph::graph_t& g, u64 frame_number);
     // after execute (also when the view graph did not run): a pair whose writer failed has no previous next frame
     void commit(const graph::graph_t& g);
 
     // views that were never rendered lately are forgotten after this many frames; view_map_t entries of views it does
     // not know are dropped
-    void collect(u64_t frame_number);
+    void collect(u64 frame_number);
     // a view begun and not forgotten
-    TAU_ENGINE_API bool known(u32_t view_hash);
+    TAU_ENGINE_API bool known(u32 view_hash);
 
     namespace detail
     {
@@ -89,14 +89,14 @@ namespace tau::renderer::history
         view_map_t(const view_map_t&) = delete;
         view_map_t& operator=(const view_map_t&) = delete;
 
-        T& get(u32_t view_hash)
+        T& get(u32 view_hash)
         {
             if (T* t = find(view_hash)) { return *t; }
             keys.push_back(view_hash);
             return values.emplace_back();
         }
 
-        T* find(u32_t view_hash)
+        T* find(u32 view_hash)
         {
             for (size_t i = 0; i < keys.size(); i++)
             {
@@ -130,7 +130,7 @@ namespace tau::renderer::history
         }
 
         // scanned by view hash, values at the same index (a deque keeps them in place as views are added)
-        std::vector<u32_t> keys;
+        std::vector<u32> keys;
         std::deque<T> values;
     };
 } // namespace tau::renderer::history

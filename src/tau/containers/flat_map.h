@@ -11,38 +11,38 @@ namespace tau
     class flat_map_t
     {
       public:
-        static constexpr u32_t EMPTY = 0xffffffff;
-        static constexpr u32_t TOMBSTONE = 0xfffffffe;
-        static constexpr u32_t INVALID = 0xffffffff;
+        static constexpr u32 EMPTY = 0xffffffff;
+        static constexpr u32 TOMBSTONE = 0xfffffffe;
+        static constexpr u32 INVALID = 0xffffffff;
 
         flat_map_t() { rehash(16); }
 
-        void reserve(u32_t min_slots)
+        void reserve(u32 min_slots)
         {
-            u32_t cap = 16;
+            u32 cap = 16;
             while (cap < min_slots) { cap *= 2; }
             if (cap > capacity) { rehash(cap); }
         }
 
-        T& operator[](u32_t key) { return slots[find_or_insert_slot(key)].value; }
+        T& operator[](u32 key) { return slots[find_or_insert_slot(key)].value; }
 
-        T* find(u32_t key)
+        T* find(u32 key)
         {
-            u32_t idx = locate(key);
+            u32 idx = locate(key);
             return idx == INVALID ? nullptr : &slots[idx].value;
         }
 
-        const T* find(u32_t key) const
+        const T* find(u32 key) const
         {
-            u32_t idx = locate(key);
+            u32 idx = locate(key);
             return idx == INVALID ? nullptr : &slots[idx].value;
         }
 
-        bool contains(u32_t key) const { return locate(key) != INVALID; }
+        bool contains(u32 key) const { return locate(key) != INVALID; }
 
-        bool erase(u32_t key)
+        bool erase(u32 key)
         {
-            u32_t idx = locate(key);
+            u32 idx = locate(key);
             if (idx == INVALID) { return false; }
             slots[idx].key = TOMBSTONE;
             slots[idx].value = T{};
@@ -64,13 +64,13 @@ namespace tau
             tombstone_count = 0;
         }
 
-        u32_t size() const { return live_count; }
+        u32 size() const { return live_count; }
         bool empty() const { return live_count == 0; }
 
       private:
         struct slot_t
         {
-            u32_t key = EMPTY;
+            u32 key = EMPTY;
             T value{};
         };
 
@@ -89,7 +89,7 @@ namespace tau
                 return *this;
             }
             bool operator!=(const iterator_t& o) const { return cur != o.cur; }
-            std::pair<u32_t, T&> operator*() { return {cur->key, cur->value}; }
+            std::pair<u32, T&> operator*() { return {cur->key, cur->value}; }
         };
 
         struct const_iterator_t
@@ -107,7 +107,7 @@ namespace tau
                 return *this;
             }
             bool operator!=(const const_iterator_t& o) const { return cur != o.cur; }
-            std::pair<u32_t, const T&> operator*() const { return {cur->key, cur->value}; }
+            std::pair<u32, const T&> operator*() const { return {cur->key, cur->value}; }
         };
 
       public:
@@ -129,12 +129,12 @@ namespace tau
 
       private:
         std::vector<slot_t> slots;
-        u32_t capacity = 0;
-        u32_t mask = 0;
-        u32_t live_count = 0;
-        u32_t tombstone_count = 0;
+        u32 capacity = 0;
+        u32 mask = 0;
+        u32 live_count = 0;
+        u32 tombstone_count = 0;
 
-        static u32_t hash_mix(u32_t k)
+        static u32 hash_mix(u32 k)
         {
             k ^= k >> 16;
             k *= 0x7feb352d;
@@ -144,12 +144,12 @@ namespace tau
             return k;
         }
 
-        u32_t locate(u32_t key) const
+        u32 locate(u32 key) const
         {
             if (capacity == 0) { return INVALID; }
-            u32_t idx = hash_mix(key) & mask;
+            u32 idx = hash_mix(key) & mask;
 
-            for (u32_t probes = 0; probes < capacity; probes++)
+            for (u32 probes = 0; probes < capacity; probes++)
             {
                 const slot_t& s = slots[idx];
                 if (s.key == key) { return idx; }
@@ -161,12 +161,12 @@ namespace tau
             return INVALID;
         }
 
-        u32_t find_or_insert_slot(u32_t key)
+        u32 find_or_insert_slot(u32 key)
         {
             if ((live_count + tombstone_count + 1) * 10 >= capacity * 7) { rehash(capacity * 2); }
 
-            u32_t idx = hash_mix(key) & mask;
-            u32_t first_tombstone = INVALID;
+            u32 idx = hash_mix(key) & mask;
+            u32 first_tombstone = INVALID;
 
             for (;;)
             {
@@ -175,7 +175,7 @@ namespace tau
 
                 if (s.key == EMPTY)
                 {
-                    u32_t target = (first_tombstone != INVALID) ? first_tombstone : idx;
+                    u32 target = (first_tombstone != INVALID) ? first_tombstone : idx;
                     if (target != idx) { tombstone_count--; }
                     slots[target].key = key;
                     slots[target].value = T{};
@@ -189,7 +189,7 @@ namespace tau
             }
         }
 
-        void rehash(u32_t new_capacity)
+        void rehash(u32 new_capacity)
         {
             std::vector<slot_t> old = std::move(slots);
 

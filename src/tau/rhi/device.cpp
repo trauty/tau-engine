@@ -24,7 +24,7 @@ namespace tau::renderer::device
             VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME, VK_EXT_MESH_SHADER_EXTENSION_NAME,
             VK_EXT_CONDITIONAL_RENDERING_EXTENSION_NAME};
 
-        std::atomic<u32_t> error_count = 0;
+        std::atomic<u32> error_count = 0;
 
         VKAPI_ATTR VkBool32 VKAPI_CALL debug_callback(VkDebugUtilsMessageSeverityFlagBitsEXT severity,
                                                       VkDebugUtilsMessageTypeFlagsEXT,
@@ -48,7 +48,7 @@ namespace tau::renderer::device
 
         bool has_instance_ext(const char* name)
         {
-            u32_t count = 0;
+            u32 count = 0;
             vkEnumerateInstanceExtensionProperties(nullptr, &count, nullptr);
             std::vector<VkExtensionProperties> exts(count);
             vkEnumerateInstanceExtensionProperties(nullptr, &count, exts.data());
@@ -58,7 +58,7 @@ namespace tau::renderer::device
 
         bool has_layer(const char* name)
         {
-            u32_t count = 0;
+            u32 count = 0;
             vkEnumerateInstanceLayerProperties(&count, nullptr);
             std::vector<VkLayerProperties> layers(count);
             vkEnumerateInstanceLayerProperties(&count, layers.data());
@@ -212,11 +212,11 @@ namespace tau::renderer::device
             c.physical = physical;
             vkGetPhysicalDeviceProperties(physical, &c.props);
 
-            u32_t family_count = 0;
+            u32 family_count = 0;
             vkGetPhysicalDeviceQueueFamilyProperties(physical, &family_count, nullptr);
             std::vector<VkQueueFamilyProperties> families(family_count);
             vkGetPhysicalDeviceQueueFamilyProperties(physical, &family_count, families.data());
-            for (u32_t i = 0; i < family_count; i++)
+            for (u32 i = 0; i < family_count; i++)
             {
                 const VkQueueFlags flags = families[i].queueFlags;
                 if ((flags & VK_QUEUE_GRAPHICS_BIT) && !c.families.graphics_family) { c.families.graphics_family = i; }
@@ -235,7 +235,7 @@ namespace tau::renderer::device
                 c.missing.push_back("a graphics queue");
                 return c;
             }
-            const u32_t graphics = c.families.graphics_family.value();
+            const u32 graphics = c.families.graphics_family.value();
             if (surface != VK_NULL_HANDLE)
             {
                 // swapchain images stay with the graphics family: no ownership transfer before present
@@ -256,7 +256,7 @@ namespace tau::renderer::device
             // the directional light's atlas at its largest setting (settings::sanitize)
             if (c.props.limits.maxImageDimension2D < 16384) { c.missing.push_back("16384 px images"); }
 
-            u32_t ext_count = 0;
+            u32 ext_count = 0;
             vkEnumerateDeviceExtensionProperties(physical, nullptr, &ext_count, nullptr);
             std::vector<VkExtensionProperties> exts(ext_count);
             vkEnumerateDeviceExtensionProperties(physical, nullptr, &ext_count, exts.data());
@@ -334,7 +334,7 @@ namespace tau::renderer::device
 
             VkInstanceCreateInfo instance_info = {VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO};
             instance_info.pApplicationInfo = &app_info;
-            instance_info.enabledExtensionCount = static_cast<u32_t>(exts.size());
+            instance_info.enabledExtensionCount = static_cast<u32>(exts.size());
             instance_info.ppEnabledExtensionNames = exts.data();
             instance_info.enabledLayerCount = validation ? 1 : 0;
             instance_info.ppEnabledLayerNames = validation ? &VALIDATION_LAYER : nullptr;
@@ -368,7 +368,7 @@ namespace tau::renderer::device
             return false;
         }
 
-        u32_t count = 0;
+        u32 count = 0;
         vkEnumeratePhysicalDevices(ctx.instance, &count, nullptr);
         std::vector<VkPhysicalDevice> physicals(count);
         vkEnumeratePhysicalDevices(ctx.instance, &count, physicals.data());
@@ -395,9 +395,9 @@ namespace tau::renderer::device
         ctx.properties = chosen.props;
         ctx.queue_fam_indices = chosen.families;
         ctx.caps.shader_stats = chosen.shader_stats;
-        const u32_t graphics = chosen.families.graphics_family.value();
-        const u32_t transfer = chosen.families.transfer_family.value();
-        const u32_t transfer_index = chosen.families.transfer_index;
+        const u32 graphics = chosen.families.graphics_family.value();
+        const u32 transfer = chosen.families.transfer_family.value();
+        const u32 transfer_index = chosen.families.transfer_index;
         const f32 priorities[2] = {1.0f, 1.0f};
         std::vector<VkDeviceQueueCreateInfo> queue_infos;
         queue_infos.push_back({.sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO,
@@ -421,9 +421,9 @@ namespace tau::renderer::device
 
         VkDeviceCreateInfo device_info = {VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO};
         device_info.pNext = &features.f10;
-        device_info.queueCreateInfoCount = static_cast<u32_t>(queue_infos.size());
+        device_info.queueCreateInfoCount = static_cast<u32>(queue_infos.size());
         device_info.pQueueCreateInfos = queue_infos.data();
-        device_info.enabledExtensionCount = static_cast<u32_t>(exts.size());
+        device_info.enabledExtensionCount = static_cast<u32>(exts.size());
         device_info.ppEnabledExtensionNames = exts.data();
 
         if (vkCreateDevice(ctx.physical_device, &device_info, nullptr, &ctx.device) != VK_SUCCESS)
@@ -479,7 +479,7 @@ namespace tau::renderer::device
         ctx.instance = VK_NULL_HANDLE;
     }
 
-    void set_name(VkObjectType type, u64_t handle, const char* name)
+    void set_name(VkObjectType type, u64 handle, const char* name)
     {
         if (!ctx.caps.debug_utils || handle == 0 || name == nullptr) { return; }
         const VkDebugUtilsObjectNameInfoEXT info = {
@@ -503,7 +503,7 @@ namespace tau::renderer::device
         if (ctx.caps.debug_utils) { vkCmdEndDebugUtilsLabelEXT(cmd); }
     }
 
-    u32_t validation_errors() { return error_count.load(std::memory_order_relaxed); }
+    u32 validation_errors() { return error_count.load(std::memory_order_relaxed); }
 
     void name_allocation(VmaAllocation allocation, const char* group)
     {
@@ -540,7 +540,7 @@ namespace tau::renderer::device
                 row.group = group;
                 row.kind = kind;
                 row.count++;
-                row.bytes += node["Size"].get<u64_t>();
+                row.bytes += node["Size"].get<u64>();
                 return;
             }
             for (const auto& [key, child] : node.items()) { collect_allocations(child, rows); }
@@ -565,14 +565,14 @@ namespace tau::renderer::device
         return out;
     }
 
-    u64_t memory_usage()
+    u64 memory_usage()
     {
         VmaBudget budgets[VK_MAX_MEMORY_HEAPS] = {};
         vmaGetHeapBudgets(ctx.allocator, budgets);
         VkPhysicalDeviceMemoryProperties props;
         vkGetPhysicalDeviceMemoryProperties(ctx.physical_device, &props);
-        u64_t sum = 0;
-        for (u32_t h = 0; h < props.memoryHeapCount; h++) { sum += budgets[h].statistics.allocationBytes; }
+        u64 sum = 0;
+        for (u32 h = 0; h < props.memoryHeapCount; h++) { sum += budgets[h].statistics.allocationBytes; }
         return sum;
     }
 } // namespace tau::renderer::device

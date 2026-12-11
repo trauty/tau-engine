@@ -12,7 +12,7 @@
 namespace tau::game
 {
     // where a system runs in a frame; the engine's steps sit between the stages in a fixed order
-    enum class stage_e : u8_t
+    enum class stage_e : u8
     {
         // every fixed step, before the physics step: forces, velocities, the last step's contacts
         FIXED,
@@ -25,7 +25,7 @@ namespace tau::game
 
     using system_fn = void (*)(tau::world_t& world, const tau::tick_t& tick);
 
-    constexpr u32_t MAX_SYSTEM_LINKS = 4;
+    constexpr u32 MAX_SYSTEM_LINKS = 4;
 
     // TAU_SYSTEM's options, in this order: TAU_SYSTEM(rig, LATE, .after = {&follow})
     struct system_desc_t
@@ -46,7 +46,7 @@ namespace tau::game
         system_registrar_t(system_fn fn, const char* name, const system_desc_t& desc) { add_system(fn, name, desc); }
     };
 
-    enum class hook_e : u8_t
+    enum class hook_e : u8
     {
         // the world starts simulating: game state, per-world setup (physics layers)
         PLAY,
@@ -64,7 +64,7 @@ namespace tau::game
     };
 
     // paired per scene while the world simulates: every LOADED is followed by its UNLOADING
-    enum class scene_hook_e : u8_t
+    enum class scene_hook_e : u8
     {
         // the scene is in: its load committed, or Play began with it there (after PLAY)
         LOADED,

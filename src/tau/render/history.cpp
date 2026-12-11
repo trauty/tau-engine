@@ -13,18 +13,18 @@ namespace tau::renderer::history
         constexpr f32 CUT_DISTANCE = 2.0f;
         // cos 30 deg
         constexpr f32 CUT_COS = 0.866f;
-        constexpr u64_t FORGET_FRAMES = 600;
+        constexpr u64 FORGET_FRAMES = 600;
 
         struct state_t
         {
-            u32_t view_hash = 0;
+            u32 view_hash = 0;
             VkExtent2D extent{};
             vec3 position;
             vec3 forward;
-            u64_t camera_key = 0;
-            u64_t scene = 0;
-            u64_t last_frame = 0;
-            u32_t parity = 0;
+            u64 camera_key = 0;
+            u64 scene = 0;
+            u64 last_frame = 0;
+            u32 parity = 0;
             bool cut_requested = false;
         };
 
@@ -33,10 +33,10 @@ namespace tau::renderer::history
         // a declared pair: when
         struct pair_state_t
         {
-            u32_t base = 0;
+            u32 base = 0;
             // a copy: a game library's literal goes with it
             std::string name;
-            u64_t last_frame = 0;
+            u64 last_frame = 0;
             bool valid = false;
             // this frame's image until commit; its writers ran (else the next frame has no previous)
             graph::image_h current;
@@ -58,13 +58,13 @@ namespace tau::renderer::history
             return maps;
         }
 
-        u32_t mix(u32_t a, u32_t b) { return a ^ (b + 0x9E3779B9u + (a << 6) + (a >> 2)); }
+        u32 mix(u32 a, u32 b) { return a ^ (b + 0x9E3779B9u + (a << 6) + (a >> 2)); }
 
         // one key per (view, target, parity): the base name names the target, bit 0 is the parity, bit 1 keeps the
         // key from 0 (0: the name's hash)
-        u32_t pair_base(u32_t view_hash, const char* name) { return (mix(view_hash, hash_string(name)) & ~3u) | 2u; }
+        u32 pair_base(u32 view_hash, const char* name) { return (mix(view_hash, hash_string(name)) & ~3u) | 2u; }
 
-        state_t* find(u32_t view_hash)
+        state_t* find(u32 view_hash)
         {
             for (state_t& s : g_states)
             {
@@ -74,7 +74,7 @@ namespace tau::renderer::history
         }
     } // namespace
 
-    history_t begin(const view_input_t& in, u64_t frame_number)
+    history_t begin(const view_input_t& in, u64 frame_number)
     {
         state_t* s = find(in.view_hash);
         const bool first = s == nullptr;
@@ -110,7 +110,7 @@ namespace tau::renderer::history
         return h;
     }
 
-    void cut(u32_t view_hash)
+    void cut(u32 view_hash)
     {
         if (state_t* s = find(view_hash)) { s->cut_requested = true; }
     }
@@ -122,7 +122,7 @@ namespace tau::renderer::history
 
     pair_t persistent_pair(graph::graph_t& g, const history_t& h, const char* name, const graph::image_desc_t& desc)
     {
-        const u32_t base = pair_base(h.view_hash, name);
+        const u32 base = pair_base(h.view_hash, name);
         pair_t out;
         out.current = graph::persistent_image(g, name, desc, base | h.parity);
         out.previous = graph::persistent_image(g, name, desc, base | (h.parity ^ 1u));
@@ -143,13 +143,13 @@ namespace tau::renderer::history
         return out;
     }
 
-    void end_frame(graph::graph_t& g, u64_t frame_number)
+    void end_frame(graph::graph_t& g, u64 frame_number)
     {
         std::erase_if(g_pairs,
                       [&](const pair_state_t& p)
                       {
                           if (p.last_frame == frame_number) { return false; }
-                          for (u32_t parity = 0; parity < 2; parity++)
+                          for (u32 parity = 0; parity < 2; parity++)
                           {
                               if (graph::persistent_alive(g, p.name.c_str(), p.base | parity))
                               {
@@ -170,13 +170,13 @@ namespace tau::renderer::history
         }
     }
 
-    void collect(u64_t frame_number)
+    void collect(u64 frame_number)
     {
         std::erase_if(g_states, [&](const state_t& s) { return s.last_frame + FORGET_FRAMES < frame_number; });
         for (const view_map_ref_t& m : view_maps()) { m.prune(m.map); }
     }
 
-    bool known(u32_t view_hash) { return find(view_hash) != nullptr; }
+    bool known(u32 view_hash) { return find(view_hash) != nullptr; }
 
     namespace detail
     {

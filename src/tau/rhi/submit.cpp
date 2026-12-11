@@ -17,7 +17,7 @@ namespace tau::renderer::submit
     void graphics(const graphics_t& s)
     {
         // taken at submit: anything the recording saw finished uploading before this
-        const u64_t upload_value = transfer::take_acquires(g_images, g_buffers);
+        const u64 upload_value = transfer::take_acquires(g_images, g_buffers);
         const bool acquires = !g_images.empty() || !g_buffers.empty();
         if (acquires)
         {
@@ -27,15 +27,15 @@ namespace tau::renderer::submit
             };
             VK_CHECK(vkBeginCommandBuffer(s.prologue, &begin));
             vkCmdPipelineBarrier(s.prologue, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0,
-                                 0, nullptr, static_cast<u32_t>(g_buffers.size()), g_buffers.data(),
-                                 static_cast<u32_t>(g_images.size()), g_images.data());
+                                 0, nullptr, static_cast<u32>(g_buffers.size()), g_buffers.data(),
+                                 static_cast<u32>(g_images.size()), g_images.data());
             VK_CHECK(vkEndCommandBuffer(s.prologue));
         }
 
         VkSemaphore waits[2];
-        u64_t wait_values[2];
+        u64 wait_values[2];
         VkPipelineStageFlags wait_stages[2];
-        u32_t wait_count = 0;
+        u32 wait_count = 0;
         if (s.wait != VK_NULL_HANDLE)
         {
             waits[wait_count] = s.wait;
@@ -50,8 +50,8 @@ namespace tau::renderer::submit
         }
 
         VkSemaphore signals[2];
-        u64_t signal_values[2];
-        u32_t signal_count = 0;
+        u64 signal_values[2];
+        u32 signal_count = 0;
         if (s.signal != VK_NULL_HANDLE)
         {
             signals[signal_count] = s.signal;

@@ -16,7 +16,7 @@ namespace tau
     struct world_t;
 
     // what a spawn's position and rotation are given in
-    enum class space_e : u8_t
+    enum class space_e : u8
     {
         // the world; one left out is the parent's (no parent: the origin's)
         WORLD,
@@ -36,7 +36,7 @@ namespace tau
         // false: the root starts turned off, so everything in it starts inactive
         bool enabled = true;
         // the root's guid (0 or taken: a new one); the parts' follow from it, so the same guid gives the same parts
-        u64_t guid = 0;
+        u64 guid = 0;
     };
 } // namespace tau
 

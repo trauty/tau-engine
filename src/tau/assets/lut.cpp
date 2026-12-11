@@ -6,7 +6,7 @@
 
 namespace tau
 {
-    std::optional<lut_t> asset_loader_t<lut_t>::load(const std::string& path, std::span<const u8_t> bytes)
+    std::optional<lut_t> asset_loader_t<lut_t>::load(const std::string& path, std::span<const u8> bytes)
     {
         ktxTexture2* k = nullptr;
         if (ktxTexture_CreateFromMemory(bytes.data(), bytes.size(), KTX_TEXTURE_CREATE_LOAD_IMAGE_DATA_BIT,
@@ -15,7 +15,7 @@ namespace tau
             TAU_LOG_ERROR("LUT", "Invalid LUT: {}", path);
             return std::nullopt;
         }
-        const u32_t side = k->baseWidth;
+        const u32 side = k->baseWidth;
         if (k->numDimensions != 3 || k->vkFormat != VK_FORMAT_R16G16B16A16_SFLOAT || k->baseHeight != side ||
             k->baseDepth != side || k->numLevels != 1)
         {
@@ -26,7 +26,7 @@ namespace tau
 
         lut_t lut;
         lut.size = side;
-        const std::span<const u8_t> texels(ktxTexture_GetData(ktxTexture(k)), ktxTexture_GetDataSize(ktxTexture(k)));
+        const std::span<const u8> texels(ktxTexture_GetData(ktxTexture(k)), ktxTexture_GetDataSize(ktxTexture(k)));
         lut.image = renderer::static_image::create(
             {
                 .name = path.c_str(),

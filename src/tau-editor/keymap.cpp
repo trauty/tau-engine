@@ -9,7 +9,7 @@ namespace tau::editor::keymap
 {
     namespace
     {
-        constexpr std::size_t COUNT = static_cast<std::size_t>(action_e::COUNT);
+        constexpr size_t COUNT = static_cast<size_t>(action_e::COUNT);
 
         const std::array<binding_t, COUNT> DEFAULTS = {
             {
@@ -40,12 +40,12 @@ namespace tau::editor::keymap
         }
     } // namespace
 
-    const binding_t& get(action_e action) { return bindings[static_cast<std::size_t>(action)]; }
-    const binding_t& get_default(action_e action) { return DEFAULTS[static_cast<std::size_t>(action)]; }
+    const binding_t& get(action_e action) { return bindings[static_cast<size_t>(action)]; }
+    const binding_t& get_default(action_e action) { return DEFAULTS[static_cast<size_t>(action)]; }
 
     void set(action_e action, ImGuiKeyChord primary, ImGuiKeyChord secondary)
     {
-        binding_t& binding = bindings[static_cast<std::size_t>(action)];
+        binding_t& binding = bindings[static_cast<size_t>(action)];
         binding.primary = primary;
         binding.secondary = secondary;
     }

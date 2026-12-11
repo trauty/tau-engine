@@ -12,25 +12,25 @@
 // passes run in declaration order; the compile step culls unused ones, derives barriers and layouts, aliases transients
 namespace tau::renderer::graph
 {
-    constexpr u32_t NONE = 0xffffffff;
+    constexpr u32 NONE = 0xffffffff;
 
     struct image_h
     {
-        u32_t index = NONE;
+        u32 index = NONE;
         bool valid() const { return index != NONE; }
         bool operator==(const image_h&) const = default;
     };
 
     struct buffer_h
     {
-        u32_t index = NONE;
+        u32 index = NONE;
         bool valid() const { return index != NONE; }
         bool operator==(const buffer_h&) const = default;
     };
 
     struct pass_h
     {
-        u32_t index = NONE;
+        u32 index = NONE;
         bool valid() const { return index != NONE; }
     };
 
@@ -38,13 +38,13 @@ namespace tau::renderer::graph
     {
         VkFormat format = VK_FORMAT_UNDEFINED;
         // fixed size, or relative to a named extent (set_extent) when extent_hash != 0
-        u32_t width = 0;
-        u32_t height = 0;
-        u32_t extent_hash = 0;
+        u32 width = 0;
+        u32 height = 0;
+        u32 extent_hash = 0;
         f32 scale = 1.0f;
-        u32_t depth = 1;
-        u32_t mips = 1;
-        u32_t layers = 1;
+        u32 depth = 1;
+        u32 mips = 1;
+        u32 layers = 1;
         // 6 layers sampled as a cube; storage per level as 2D arrays
         bool cube = false;
         VkClearValue clear = {};
@@ -60,7 +60,7 @@ namespace tau::renderer::graph
     struct buffer_desc_t
     { VkDeviceSize size = 0; };
 
-    enum class access_e : u8_t
+    enum class access_e : u8
     {
         COLOR_WRITE,
         // blending onto what is there
@@ -80,14 +80,14 @@ namespace tau::renderer::graph
         CONDITIONAL,
     };
 
-    enum class load_e : u8_t
+    enum class load_e : u8
     {
         LOAD,
         CLEAR,
         DONT_CARE,
     };
 
-    enum pass_flags_e : u8_t
+    enum pass_flags_e : u8
     {
         PASS_NONE = 0,
         // never culled (readbacks, captures)
@@ -114,13 +114,13 @@ namespace tau::renderer::graph
     struct graph_t
     {
         graph_cache_t* cache = nullptr;
-        u32_t frame_slot = 0;
+        u32 frame_slot = 0;
         // its transient heaps in the cache, found by the graph's address at begin
-        u32_t heaps = NONE;
+        u32 heaps = NONE;
 
         struct extent_t
         {
-            u32_t hash;
+            u32 hash;
             VkExtent2D extent;
         };
 
@@ -128,25 +128,25 @@ namespace tau::renderer::graph
         {
             const char* name = nullptr;
             image_desc_t desc;
-            u32_t kind = 0;
-            u32_t persistent_hash = 0;
+            u32 kind = 0;
+            u32 persistent_hash = 0;
             // persistent: the cache holds no matching image, its contents start empty this frame
             bool restarted = false;
             // a failed pass wrote it this frame
             bool failed = false;
             VkImage image = VK_NULL_HANDLE;
             VkImageView view = VK_NULL_HANDLE;
-            u32_t sampled_id = NONE;
+            u32 sampled_id = NONE;
             // mip 0's storage slot; with several levels every level's at first_mip_storage in mip_storage_ids
-            u32_t storage_id = NONE;
-            u32_t first_mip_storage = NONE;
+            u32 storage_id = NONE;
+            u32 first_mip_storage = NONE;
             VkImageLayout initial_layout = VK_IMAGE_LAYOUT_UNDEFINED;
             VkImageLayout final_layout = VK_IMAGE_LAYOUT_UNDEFINED;
             VkImageUsageFlags usage = 0;
             VkImageAspectFlags aspect = 0;
-            u32_t first = NONE, last = NONE;
+            u32 first = NONE, last = NONE;
             // the earlier occupants of its memory this frame, in alias_prevs
-            u32_t first_alias_prev = 0, alias_prev_count = 0;
+            u32 first_alias_prev = 0, alias_prev_count = 0;
             VkDeviceSize offset = 0;
         };
 
@@ -154,23 +154,23 @@ namespace tau::renderer::graph
         {
             const char* name = nullptr;
             buffer_desc_t desc;
-            u32_t kind = 0;
-            u32_t persistent_hash = 0;
+            u32 kind = 0;
+            u32 persistent_hash = 0;
             bool restarted = false;
             bool failed = false;
             VkBuffer buffer = VK_NULL_HANDLE;
             VkDeviceAddress address = 0;
             VkBufferUsageFlags usage = 0;
-            u32_t first = NONE, last = NONE;
+            u32 first = NONE, last = NONE;
             // the earlier occupants of its memory this frame, in alias_prevs
-            u32_t first_alias_prev = 0, alias_prev_count = 0;
+            u32 first_alias_prev = 0, alias_prev_count = 0;
             VkDeviceSize offset = 0;
         };
 
         struct use_t
         {
-            u32_t pass;
-            u32_t resource;
+            u32 pass;
+            u32 resource;
             bool is_image;
             access_e access;
             load_e load;
@@ -180,14 +180,14 @@ namespace tau::renderer::graph
         struct pass_t
         {
             const char* name = nullptr;
-            u8_t flags = PASS_NONE;
+            u8 flags = PASS_NONE;
             record_fn_t record = nullptr;
-            u32_t data_offset = NONE;
+            u32 data_offset = NONE;
             VkRect2D area = {};
             bool needed = false;
             bool failed = false;
-            u32_t first_barrier = 0, barrier_count = 0;
-            u32_t first_image_barrier = 0, image_barrier_count = 0;
+            u32 first_barrier = 0, barrier_count = 0;
+            u32 first_image_barrier = 0, image_barrier_count = 0;
         };
 
         std::vector<extent_t> extents;
@@ -195,18 +195,18 @@ namespace tau::renderer::graph
         std::vector<buffer_t> buffers;
         std::vector<pass_t> passes;
         std::vector<use_t> uses;
-        std::vector<u8_t> data;
-        std::vector<u32_t> mip_storage_ids;
+        std::vector<u8> data;
+        std::vector<u32> mip_storage_ids;
         // indices into images or buffers, by the resource kind that points here
-        std::vector<u32_t> alias_prevs;
+        std::vector<u32> alias_prevs;
 
         std::vector<VkMemoryBarrier2> memory_barriers;
         std::vector<VkImageMemoryBarrier2> image_barriers;
         std::vector<VkImageMemoryBarrier2> final_barriers;
         // persistent resources this compile created: retired again when it fails, so they still start empty
-        std::vector<u32_t> created;
+        std::vector<u32> created;
         // the failures logged since this graph last compiled
-        std::vector<u32_t> logged_failures;
+        std::vector<u32> logged_failures;
 
         bool compiled = false;
         bool failed = false;
@@ -223,49 +223,49 @@ namespace tau::renderer::graph
     // frame_slot: the frame in flight, transients of one slot alias only among themselves. The frame's graphs each
     // have their own transient heaps; persistent resources and imported buffers are shared, their access state handed
     // from graph to graph in compile order
-    TAU_ENGINE_API void begin(graph_t& g, graph_cache_t* cache, u32_t frame_slot);
+    TAU_ENGINE_API void begin(graph_t& g, graph_cache_t* cache, u32 frame_slot);
 
-    TAU_ENGINE_API void set_extent(graph_t& g, u32_t hash, VkExtent2D extent);
+    TAU_ENGINE_API void set_extent(graph_t& g, u32 hash, VkExtent2D extent);
 
     TAU_ENGINE_API image_h create_image(graph_t& g, const char* name, const image_desc_t& desc);
     // kept across frames by name and key, contents and layout survive; a changed desc or more usage starts it over.
     // key: tells apart the images of one name (a slot, a view), 0 for none. Declared again in the frame: the same
     // handle (another desc fails compile). A fixed size (no extent_hash)
-    TAU_ENGINE_API image_h persistent_image(graph_t& g, const char* name, const image_desc_t& desc, u32_t key = 0);
+    TAU_ENGINE_API image_h persistent_image(graph_t& g, const char* name, const image_desc_t& desc, u32 key = 0);
     // final_layout UNDEFINED: left as the last pass used it; set: reached even when no pass uses the image
     TAU_ENGINE_API image_h import_image(graph_t& g, const char* name, VkImage image, VkImageView view,
                                         const image_desc_t& desc, VkImageLayout layout, VkImageLayout final_layout,
-                                        u32_t sampled_id = NONE);
+                                        u32 sampled_id = NONE);
 
     TAU_ENGINE_API buffer_h create_buffer(graph_t& g, const char* name, const buffer_desc_t& desc);
     // key as persistent_image's; created with every buffer usage, so only a changed size starts it over
-    TAU_ENGINE_API buffer_h persistent_buffer(graph_t& g, const char* name, const buffer_desc_t& desc, u32_t key = 0);
+    TAU_ENGINE_API buffer_h persistent_buffer(graph_t& g, const char* name, const buffer_desc_t& desc, u32 key = 0);
     // a persistent image or buffer starts empty this frame (first declaration, freed, changed desc); known at
     // declaration
     TAU_ENGINE_API bool restarted(const graph_t& g, image_h h);
     TAU_ENGINE_API bool restarted(const graph_t& g, buffer_h h);
     // the cache holds this persistent image or buffer from an earlier frame (unused ones are freed after a while:
     // false means a declaration starts empty); key as persistent_image's
-    TAU_ENGINE_API bool persistent_alive(const graph_t& g, const char* name, u32_t key = 0);
+    TAU_ENGINE_API bool persistent_alive(const graph_t& g, const char* name, u32 key = 0);
     // not freed as unused although no pass declares it this frame (contents kept for a later one)
-    TAU_ENGINE_API void keep_persistent(graph_t& g, const char* name, u32_t key = 0);
+    TAU_ENGINE_API void keep_persistent(graph_t& g, const char* name, u32 key = 0);
     // freed now (retired after the frames in flight), not after the unused frames; a later declaration starts empty.
     // Not in a frame that declares it; key as persistent_image's
-    TAU_ENGINE_API void release_persistent(graph_t& g, const char* name, u32_t key = 0);
+    TAU_ENGINE_API void release_persistent(graph_t& g, const char* name, u32 key = 0);
     // its access state carries over from the graphs that used it before (this frame's and earlier ones): only graphs
     // write it
     TAU_ENGINE_API buffer_h import_buffer(graph_t& g, const char* name, VkBuffer buffer, VkDeviceSize size,
                                           VkDeviceAddress address = 0);
 
     TAU_ENGINE_API pass_h add_pass(graph_t& g, const char* name, record_fn_t record, const void* data = nullptr,
-                                   u32_t data_size = 0, u8_t flags = PASS_NONE);
+                                   u32 data_size = 0, u8 flags = PASS_NONE);
 
     // data copied into the graph, alive until the next begin()
     template <typename T>
-    pass_h add_pass(graph_t& g, const char* name, record_fn_t record, const T& data, u8_t flags = PASS_NONE)
+    pass_h add_pass(graph_t& g, const char* name, record_fn_t record, const T& data, u8 flags = PASS_NONE)
     {
         static_assert(std::is_trivially_copyable_v<T>, "pass data is copied bytewise");
-        return add_pass(g, name, record, &data, static_cast<u32_t>(sizeof(T)), flags);
+        return add_pass(g, name, record, &data, static_cast<u32>(sizeof(T)), flags);
     }
 
     namespace detail
@@ -273,38 +273,38 @@ namespace tau::renderer::graph
         // T, the list's length, the list
         template <typename T, typename E>
         constexpr size_t list_count_offset()
-        { return (sizeof(T) + alignof(u64_t) - 1) & ~(alignof(u64_t) - 1); }
+        { return (sizeof(T) + alignof(u64) - 1) & ~(alignof(u64) - 1); }
 
         template <typename T, typename E>
         constexpr size_t list_offset()
         {
             static_assert(alignof(E) <= 16, "pass data is 16-byte aligned");
-            return (list_count_offset<T, E>() + sizeof(u64_t) + alignof(E) - 1) & ~(alignof(E) - 1);
+            return (list_count_offset<T, E>() + sizeof(u64) + alignof(E) - 1) & ~(alignof(E) - 1);
         }
     } // namespace detail
 
     // the data with a list after it, both copied: the record callback reads the list back with pass_list<T, E>
     template <typename T, typename E>
     pass_h add_pass(graph_t& g, const char* name, record_fn_t record, const T& data, std::span<const E> list,
-                    u8_t flags = PASS_NONE)
+                    u8 flags = PASS_NONE)
     {
         static_assert(std::is_trivially_copyable_v<T> && std::is_trivially_copyable_v<E>,
                       "pass data is copied bytewise");
-        thread_local std::vector<u8_t> bytes;
+        thread_local std::vector<u8> bytes;
         const size_t at = detail::list_offset<T, E>();
         bytes.assign(at + list.size_bytes(), 0);
         std::memcpy(bytes.data(), &data, sizeof(T));
-        const u64_t count = list.size();
+        const u64 count = list.size();
         std::memcpy(bytes.data() + detail::list_count_offset<T, E>(), &count, sizeof(count));
         if (!list.empty()) { std::memcpy(bytes.data() + at, list.data(), list.size_bytes()); }
-        return add_pass(g, name, record, bytes.data(), static_cast<u32_t>(bytes.size()), flags);
+        return add_pass(g, name, record, bytes.data(), static_cast<u32>(bytes.size()), flags);
     }
 
     template <typename T, typename E>
     std::span<const E> pass_list(const void* data)
     {
-        const u8_t* bytes = static_cast<const u8_t*>(data);
-        u64_t count = 0;
+        const u8* bytes = static_cast<const u8*>(data);
+        u64 count = 0;
         std::memcpy(&count, bytes + detail::list_count_offset<T, E>(), sizeof(count));
         return {reinterpret_cast<const E*>(bytes + detail::list_offset<T, E>()), static_cast<size_t>(count)};
     }
@@ -327,17 +327,17 @@ namespace tau::renderer::graph
     TAU_ENGINE_API bool failed(const graph_t& g, image_h h);
     TAU_ENGINE_API bool failed(const graph_t& g, buffer_h h);
     // a module's passes: pass_count before its first and after its last, failed when one of them did
-    TAU_ENGINE_API u32_t pass_count(const graph_t& g);
-    TAU_ENGINE_API bool failed(const graph_t& g, u32_t first_pass, u32_t end_pass);
+    TAU_ENGINE_API u32 pass_count(const graph_t& g);
+    TAU_ENGINE_API bool failed(const graph_t& g, u32 first_pass, u32 end_pass);
 
     TAU_ENGINE_API VkImage image(const graph_t& g, image_h h);
     TAU_ENGINE_API VkImageView view(const graph_t& g, image_h h);
     TAU_ENGINE_API VkExtent2D extent(const graph_t& g, image_h h);
     TAU_ENGINE_API VkFormat format(const graph_t& g, image_h h);
-    TAU_ENGINE_API u32_t sampled_id(const graph_t& g, image_h h);
-    TAU_ENGINE_API u32_t storage_id(const graph_t& g, image_h h);
+    TAU_ENGINE_API u32 sampled_id(const graph_t& g, image_h h);
+    TAU_ENGINE_API u32 storage_id(const graph_t& g, image_h h);
     // one level of a storage image (several levels: a storage view each)
-    TAU_ENGINE_API u32_t storage_id(const graph_t& g, image_h h, u32_t mip);
+    TAU_ENGINE_API u32 storage_id(const graph_t& g, image_h h, u32 mip);
     TAU_ENGINE_API VkBuffer buffer(const graph_t& g, buffer_h h);
     TAU_ENGINE_API VkDeviceAddress address(const graph_t& g, buffer_h h);
     // after compile: imported, or a needed pass uses it, so it exists this frame. The id or address of one that does
@@ -353,14 +353,14 @@ namespace tau::renderer::graph
 
     struct stats_t
     {
-        u32_t passes = 0;
-        u32_t culled = 0;
-        u32_t barriers = 0;
-        u32_t transient_images = 0;
+        u32 passes = 0;
+        u32 culled = 0;
+        u32 barriers = 0;
+        u32 transient_images = 0;
         // bytes the transients would take unaliased, and the heaps they took (the frame's graphs together)
         VkDeviceSize transient_bytes = 0;
         VkDeviceSize heap_bytes = 0;
-        u32_t images_created = 0;
+        u32 images_created = 0;
     };
     stats_t stats(const graph_t& g);
 } // namespace tau::renderer::graph

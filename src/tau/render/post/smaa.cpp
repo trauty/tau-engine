@@ -32,14 +32,14 @@ namespace tau::renderer::smaa
         {
             pipelines::pipeline_h pipeline;
             gpu::SmaaParams params;
-            u32_t view_hash;
+            u32 view_hash;
             graph::image_h color, edges, weights, out, motion, prev, resolved;
         };
 
-        u32_t sampled(const graph::graph_t& g, graph::image_h h)
+        u32 sampled(const graph::graph_t& g, graph::image_h h)
         { return h.valid() ? graph::sampled_id(g, h) : BINDLESS_NULL_HANDLE; }
 
-        u32_t storage(const graph::graph_t& g, graph::image_h h)
+        u32 storage(const graph::graph_t& g, graph::image_h h)
         { return h.valid() ? graph::storage_id(g, h) : BINDLESS_NULL_HANDLE; }
 
         void record(const graph::record_ctx_t& rc, const void* data)
@@ -100,7 +100,7 @@ namespace tau::renderer::smaa
             return display;
         }
 
-        const u32_t view_hash = view.history.view_hash;
+        const u32 view_hash = view.history.view_hash;
         const VkExtent2D extent = graph::extent(g, display);
         const auto desc = [&](VkFormat format) -> graph::image_desc_t
         { return {.format = format, .width = extent.width, .height = extent.height}; };

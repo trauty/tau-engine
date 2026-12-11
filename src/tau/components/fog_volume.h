@@ -5,13 +5,13 @@
 
 namespace tau
 {
-    enum class fog_shape_e : u8_t
+    enum class fog_shape_e : u8
     {
         BOX,
         ELLIPSOID,
     };
 
-    enum class fog_mode_e : u8_t
+    enum class fog_mode_e : u8
     {
         ANALYTIC,
         DENSE,
@@ -36,7 +36,7 @@ namespace tau
 
         // dense only, metres
         f32 voxel_size = 0.25f;
-        u32_t octaves = 4;
+        u32 octaves = 4;
         f32 coverage = 0.6f;
         f32 detail = 0.3f;
         f32 height_gradient = 0.0f;

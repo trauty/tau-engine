@@ -23,7 +23,7 @@ namespace tau::prefab_data
     using lookup_t = raw_lookup_t;
 
     // a part's guid from its instance's and its prefab entity's: an entry without a stored one, every spawned part
-    TAU_ENGINE_API u64_t part_id(u64_t instance, u64_t source);
+    TAU_ENGINE_API u64 part_id(u64 instance, u64 source);
 
     // loaded prefab assets' sources (kept only while assets::keeps_sources())
     TAU_ENGINE_API const nlohmann::json* asset_raw(asset_guid_t guid, const std::string& path);
@@ -36,7 +36,7 @@ namespace tau::prefab_data
     // answered changed. Main thread
     TAU_ENGINE_API lookup_t asset_lookup();
     // bumped whenever asset_lookup builds flat data again: the same pointer under the same version is the same data
-    TAU_ENGINE_API u64_t asset_flat_version();
+    TAU_ENGINE_API u64 asset_flat_version();
     TAU_ENGINE_API const nlohmann::json* lookup_asset(const lookup_t& lookup, asset_handle_t prefab);
 
     // raw prefab data holds target somewhere down its nested instances
@@ -73,7 +73,7 @@ namespace tau::prefab_data
     TAU_ENGINE_API nlohmann::json collapse(std::span<const nlohmann::json> states, const lookup_t& lookup);
 
     // prefab_part / prefab / removed / unresolved of a state, instance guid remapped
-    TAU_ENGINE_API nlohmann::json tags_of(const nlohmann::json& state, u64_t instance);
+    TAU_ENGINE_API nlohmann::json tags_of(const nlohmann::json& state, u64 instance);
     TAU_ENGINE_API void strip_tags(nlohmann::json& state);
 
     TAU_ENGINE_API nlohmann::json new_instance(const nlohmann::json& prefab_data, const nlohmann::json& prefab_ref);
@@ -81,7 +81,7 @@ namespace tau::prefab_data
     // what a part is compared with: its prefab entity's components, entity refs as the instance's guids (parts: the
     // instance's states, guid and prefab_part enough); null when the prefab has no entity source
     TAU_ENGINE_API nlohmann::json part_reference(const nlohmann::json* prefab_data,
-                                                 std::span<const nlohmann::json> parts, u64_t source);
+                                                 std::span<const nlohmann::json> parts, u64 source);
     // what one part's state changes against its reference:
     // {"components": {component: {field: value}}, "removed": [component]}, empty when nothing
     TAU_ENGINE_API nlohmann::json diff_part(const nlohmann::json& reference, const nlohmann::json& part);

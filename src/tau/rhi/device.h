@@ -36,9 +36,9 @@ namespace tau::renderer::device
     bool create(const device_config_t& config, SDL_Window* window);
     void destroy();
 
-    TAU_ENGINE_API u32_t validation_errors();
+    TAU_ENGINE_API u32 validation_errors();
     // bytes in live VMA allocations, every heap
-    TAU_ENGINE_API u64_t memory_usage();
+    TAU_ENGINE_API u64 memory_usage();
 
     // the allocation's row in memory_table(): a group, not one object's name (VMA copies it)
     TAU_ENGINE_API void name_allocation(VmaAllocation allocation, const char* group);
@@ -48,18 +48,18 @@ namespace tau::renderer::device
         std::string group;
         // buffer, image or memory (raw, a graph heap)
         const char* kind = "memory";
-        u32_t count = 0;
-        u64_t bytes = 0;
+        u32 count = 0;
+        u64 bytes = 0;
     };
     // live allocations by group, largest first; walks VMA's detailed map, for reports only
     TAU_ENGINE_API std::vector<memory_row_t> memory_table();
 
     // no-ops without VK_EXT_debug_utils
-    TAU_ENGINE_API void set_name(VkObjectType type, u64_t handle, const char* name);
+    TAU_ENGINE_API void set_name(VkObjectType type, u64 handle, const char* name);
     TAU_ENGINE_API void begin_label(VkCommandBuffer cmd, const char* name);
     TAU_ENGINE_API void end_label(VkCommandBuffer cmd);
 
     template <typename T>
     void name(T handle, VkObjectType type, const char* n)
-    { set_name(type, (u64_t)handle, n); }
+    { set_name(type, (u64)handle, n); }
 } // namespace tau::renderer::device

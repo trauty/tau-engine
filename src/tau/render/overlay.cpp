@@ -21,7 +21,7 @@ namespace tau::renderer
         constexpr const char* SCENE_SHADER_PATH = "engine://assets/shaders/overlay_scene.slang";
         constexpr const char* TOP_SHADER_PATH = "engine://assets/shaders/overlay_top.slang";
 
-        enum class item_mode_e : u32_t
+        enum class item_mode_e : u32
         {
             MESH,
             LINES,
@@ -29,23 +29,23 @@ namespace tau::renderer
 
         struct pending_item_t
         {
-            u32_t view_hash;
+            u32 view_hash;
             overlay_depth_e depth;
             item_mode_e mode;
             asset_t<mesh_t> mesh;
             mat4 world;
             vec4 color;
-            u32_t first_line;
-            u32_t line_count;
+            u32 first_line;
+            u32 line_count;
             f32 line_width;
         };
 
         // lines: vertices; meshes: level-0 meshlets (a workgroup each)
         struct draw_t
         {
-            u32_t view_hash;
-            u32_t count;
-            u32_t item_index;
+            u32 view_hash;
+            u32 count;
+            u32 item_index;
             bool mesh;
         };
 
@@ -64,13 +64,13 @@ namespace tau::renderer
         // a view's draws this frame, made from every pending item at the frame's first build
         struct view_draws_t
         {
-            u32_t view_hash = 0;
+            u32 view_hash = 0;
             std::vector<draw_t> scene;
             std::vector<draw_t> top;
         };
         std::vector<view_draws_t> g_draws;
-        u32_t g_draw_views = 0;
-        u64_t g_draws_frame = ~0ull;
+        u32 g_draw_views = 0;
+        u64 g_draws_frame = ~0ull;
 
         pipeline_pair_t scene_pipelines;
         pipeline_pair_t top_pipelines;
@@ -78,7 +78,7 @@ namespace tau::renderer
         void draw(VkCommandBuffer cmd, const pipeline_pair_t& pair, const std::vector<draw_t>& draws)
         {
             bool first = true;
-            u32_t bound_view = 0;
+            u32 bound_view = 0;
             bool bound_mesh = false;
             bool bound = false;
 
@@ -89,7 +89,7 @@ namespace tau::renderer
                     first = false;
                     bound_view = d.view_hash;
                     bound_mesh = d.mesh;
-                    u32_t offset = 0;
+                    u32 offset = 0;
                     bound = frame::find_overlay_globals_offset(d.view_hash, offset) &&
                             pipelines::bind(cmd, d.mesh ? pair.mesh : pair.lines, offset);
                 }
@@ -106,13 +106,13 @@ namespace tau::renderer
 
         // pass data: the index in g_draws
         void record_scene(const graph::record_ctx_t& rc, const void* data)
-        { draw(rc.cmd, scene_pipelines, g_draws[*static_cast<const u32_t*>(data)].scene); }
+        { draw(rc.cmd, scene_pipelines, g_draws[*static_cast<const u32*>(data)].scene); }
         void record_top(const graph::record_ctx_t& rc, const void* data)
-        { draw(rc.cmd, top_pipelines, g_draws[*static_cast<const u32_t*>(data)].top); }
+        { draw(rc.cmd, top_pipelines, g_draws[*static_cast<const u32*>(data)].top); }
 
-        u32_t view_draws(u32_t view_hash)
+        u32 view_draws(u32 view_hash)
         {
-            for (u32_t i = 0; i < g_draw_views; i++)
+            for (u32 i = 0; i < g_draw_views; i++)
             {
                 if (g_draws[i].view_hash == view_hash) { return i; }
             }
@@ -145,7 +145,7 @@ namespace tau::renderer
                 gpu::OverlayItem gpu;
                 gpu.model = item.world;
                 gpu.color = item.color;
-                gpu.mode = static_cast<u32_t>(item.mode);
+                gpu.mode = static_cast<u32>(item.mode);
                 gpu.line_width = item.line_width;
                 gpu.viewport_size = {static_cast<f32>(globals->render_size.x),
                                      static_cast<f32>(globals->render_size.y)};
@@ -157,20 +157,20 @@ namespace tau::renderer
                     // a draw per part: its level-0 meshlets from the part table
                     const mesh_t* mesh = assets::get(item.mesh);
                     if (!mesh || mesh->first_part_slot == ~0u) { continue; }
-                    for (u32_t i = 0; i < mesh->parts.size(); i++)
+                    for (u32 i = 0; i < mesh->parts.size(); i++)
                     {
                         gpu.vertices = 0;
                         gpu.part = mesh->first_part_slot + i;
                         target.push_back({item.view_hash, mesh->parts[i].lods[0].meshlet_count,
-                                          static_cast<u32_t>(gpu_items.size()), true});
+                                          static_cast<u32>(gpu_items.size()), true});
                         gpu_items.push_back(gpu);
                     }
                     continue;
                 }
 
-                gpu.vertices = lines_address + u64_t(item.first_line) * sizeof(gpu::OverlayLine);
+                gpu.vertices = lines_address + u64(item.first_line) * sizeof(gpu::OverlayLine);
                 gpu.part = 0;
-                target.push_back({item.view_hash, item.line_count * 6, static_cast<u32_t>(gpu_items.size()), false});
+                target.push_back({item.view_hash, item.line_count * 6, static_cast<u32>(gpu_items.size()), false});
                 gpu_items.push_back(gpu);
             }
 
@@ -187,7 +187,7 @@ namespace tau::renderer
                 gather();
             }
             if (!t.final_output.valid()) { return; }
-            u32_t index = 0;
+            u32 index = 0;
             while (index < g_draw_views && g_draws[index].view_hash != t.view.name_hash) { index++; }
             if (index == g_draw_views) { return; }
             const view_draws_t& d = g_draws[index];
@@ -216,16 +216,14 @@ namespace tau::renderer
         }
     } // namespace
 
-    void submit_overlay_mesh(u32_t view_hash, asset_t<mesh_t> mesh, const mat4& world, vec4 color,
-                             overlay_depth_e depth)
+    void submit_overlay_mesh(u32 view_hash, asset_t<mesh_t> mesh, const mat4& world, vec4 color, overlay_depth_e depth)
     { pending.push_back({view_hash, depth, item_mode_e::MESH, mesh, world, color, 0, 0, 0.0f}); }
 
-    void submit_overlay_lines(u32_t view_hash, std::span<const overlay_line_t> lines, f32 width_px,
-                              overlay_depth_e depth)
+    void submit_overlay_lines(u32 view_hash, std::span<const overlay_line_t> lines, f32 width_px, overlay_depth_e depth)
     {
         if (lines.empty()) { return; }
 
-        const u32_t first = static_cast<u32_t>(pending_lines.size());
+        const u32 first = static_cast<u32>(pending_lines.size());
         for (const overlay_line_t& line : lines)
         {
             pending_lines.push_back({
@@ -242,7 +240,7 @@ namespace tau::renderer
                            mat4{},
                            vec4(1.0f, 1.0f, 1.0f, 1.0f),
                            first,
-                           static_cast<u32_t>(lines.size()),
+                           static_cast<u32>(lines.size()),
                            width_px});
     }
 

@@ -37,7 +37,7 @@ namespace tau::renderer::visbuffer
         pipelines::pipeline_h g_pick;
         pipelines::pipeline_h g_gbuffer_view;
 
-        enum class resolve_step_e : u32_t
+        enum class resolve_step_e : u32
         {
             CLASSIFY,
             ARGS,
@@ -53,11 +53,11 @@ namespace tau::renderer::visbuffer
             frame::view_targets_t::gbuffer_t gbuffer;
             graph::image_h depth;
             decals::view_t decals;
-            u32_t max_tiles = 0;
-            u32_t plain_list = 0;
-            u32_t view_hash = 0;
-            u32_t tiles_x = 0;
-            u32_t tiles_y = 0;
+            u32 max_tiles = 0;
+            u32 plain_list = 0;
+            u32 view_hash = 0;
+            u32 tiles_x = 0;
+            u32 tiles_y = 0;
         };
 
         struct pick_pass_t
@@ -65,12 +65,12 @@ namespace tau::renderer::visbuffer
             graph::buffer_h clusters;
             graph::image_h vis;
             graph::image_h result;
-            u32_t x = 0;
-            u32_t y = 0;
+            u32 x = 0;
+            u32 y = 0;
             graph::image_h depth;
             // the transparent instances drawn: a ray for them
             bool transparent = false;
-            u32_t view_hash = 0;
+            u32 view_hash = 0;
         };
 
         struct gbuffer_view_pass_t
@@ -83,8 +83,8 @@ namespace tau::renderer::visbuffer
             frame::world_targets_t::lights_t lights;
             bool history = false;
             graph::image_h color;
-            u32_t view = 0;
-            u32_t view_hash = 0;
+            u32 view = 0;
+            u32 view_hash = 0;
         };
 
         struct prepass_t
@@ -92,10 +92,10 @@ namespace tau::renderer::visbuffer
             graph::buffer_h counters;
             graph::buffer_h clusters;
             VkDeviceAddress buckets = 0;
-            u32_t mesh_groups_x = 0;
-            u32_t phase = 0;
-            u32_t view_hash = 0;
-            u32_t capacity[TAU_CULL_BUCKETS] = {};
+            u32 mesh_groups_x = 0;
+            u32 phase = 0;
+            u32 view_hash = 0;
+            u32 capacity[TAU_CULL_BUCKETS] = {};
         };
 
         struct view_pass_t
@@ -104,8 +104,8 @@ namespace tau::renderer::visbuffer
             graph::image_h vis;
             graph::image_h depth;
             graph::image_h color;
-            u32_t view = 0;
-            u32_t view_hash = 0;
+            u32 view = 0;
+            u32 view_hash = 0;
         };
 
         void record_prepass(const graph::record_ctx_t& rc, const void* data)
@@ -121,10 +121,10 @@ namespace tau::renderer::visbuffer
             const VkDeviceAddress params_address = upload_frame_data(&params, sizeof(params));
             const VkBuffer args = graph::buffer(g, p.counters);
             pipelines::pipeline_h bound;
-            for (u32_t b = 0; b < TAU_CULL_BUCKETS; b++)
+            for (u32 b = 0; b < TAU_CULL_BUCKETS; b++)
             {
                 if (p.capacity[b] == 0) { continue; }
-                const u32_t kind = b % TAU_CULL_KINDS;
+                const u32 kind = b % TAU_CULL_KINDS;
                 const pipelines::pipeline_h pipeline = kind == 0 ? g_opaque : pipelines::variant(g_masked, kind - 1);
                 if (!(pipeline == bound))
                 {
@@ -175,7 +175,7 @@ namespace tau::renderer::visbuffer
                 .tile_list = 0,
                 .decals = decals::refs(g, r.decals),
             };
-            const u32_t globals = frame::view_globals_offset(r.view_hash);
+            const u32 globals = frame::view_globals_offset(r.view_hash);
             if (r.step == resolve_step_e::CLASSIFY || r.step == resolve_step_e::ARGS)
             {
                 const bool classify = r.step == resolve_step_e::CLASSIFY;
@@ -186,11 +186,11 @@ namespace tau::renderer::visbuffer
             }
             // one dispatch per list: they write disjoint pixels; the tiles a decal touches after the rest
             const VkBuffer args = graph::buffer(g, r.tiles);
-            const u32_t lists = r.plain_list + 1;
-            const u32_t total = r.decals.count != 0 ? 2 * lists : lists;
-            for (u32_t tile_list = 0; tile_list < total; tile_list++)
+            const u32 lists = r.plain_list + 1;
+            const u32 total = r.decals.count != 0 ? 2 * lists : lists;
+            for (u32 tile_list = 0; tile_list < total; tile_list++)
             {
-                const u32_t list = tile_list % lists;
+                const u32 list = tile_list % lists;
                 const bool with_decals = tile_list >= lists;
                 const pipelines::pipeline_h pipeline =
                     list < r.plain_list ? pipelines::variant(with_decals ? g_resolve_decals : g_resolve, list)
@@ -308,8 +308,8 @@ namespace tau::renderer::visbuffer
             r.depth = t.scene_depth;
             r.decals = dv;
             // the tiles a decal touches: a second set of lists
-            const u64_t lists = u64_t(r.plain_list + 1) * (dv.count != 0 ? 2 : 1);
-            r.tiles = graph::create_buffer(g, "VisTiles", {(u64_t(TAU_VIS_TILES_HEADER) + lists * r.max_tiles) * 4});
+            const u64 lists = u64(r.plain_list + 1) * (dv.count != 0 ? 2 : 1);
+            r.tiles = graph::create_buffer(g, "VisTiles", {(u64(TAU_VIS_TILES_HEADER) + lists * r.max_tiles) * 4});
             t.vis_tiles = {r.tiles, r.max_tiles, r.plain_list, dv.count != 0};
 
             const graph::buffer_h tiles = r.tiles;
@@ -344,7 +344,7 @@ namespace tau::renderer::visbuffer
             use_gbuffer(g, pass, gb, graph::access_e::STORAGE_WRITE);
         }
 
-        void add_prepass(graph::graph_t& g, const frame::view_targets_t& t, const geometry_cull::view_t& c, u32_t phase)
+        void add_prepass(graph::graph_t& g, const frame::view_targets_t& t, const geometry_cull::view_t& c, u32 phase)
         {
             prepass_t data;
             data.counters = c.counters;
@@ -436,10 +436,10 @@ namespace tau::renderer::visbuffer
         return {t.vis, t.vis_clusters};
     }
 
-    u32_t drawn_lod_vis(const graph::graph_t& g, const drawn_lod_t& d)
+    u32 drawn_lod_vis(const graph::graph_t& g, const drawn_lod_t& d)
     { return d.vis.valid() ? graph::storage_id(g, d.vis) : 0u; }
 
-    u64_t drawn_lod_clusters(const graph::graph_t& g, const drawn_lod_t& d)
+    u64 drawn_lod_clusters(const graph::graph_t& g, const drawn_lod_t& d)
     { return d.clusters.valid() ? graph::address(g, d.clusters) : 0ull; }
 
     namespace
@@ -466,7 +466,7 @@ namespace tau::renderer::visbuffer
     bool build(graph::graph_t& g, const frame::world_targets_t& w, frame::view_targets_t& t,
                const render_scene_t* scene)
     {
-        const u32_t view_hash = t.view.name_hash;
+        const u32 view_hash = t.view.name_hash;
         const frame::debug_view_e view = t.debug_view;
         if (!scene || !t.scene_depth.valid()) { return false; }
         const VkExtent2D extent = graph::extent(g, t.scene_depth);
@@ -492,7 +492,7 @@ namespace tau::renderer::visbuffer
 
         if (is_vis_view(view) && t.scene_color.valid())
         {
-            const view_pass_t data = {c.clusters, t.vis, t.scene_depth, t.scene_color, static_cast<u32_t>(view),
+            const view_pass_t data = {c.clusters, t.vis, t.scene_depth, t.scene_color, static_cast<u32>(view),
                                       view_hash};
             const graph::pass_h pass = graph::add_pass(g, "VisView", &record_view, data);
             graph::use(g, pass, t.scene_color, graph::access_e::STORAGE_WRITE);
@@ -511,7 +511,7 @@ namespace tau::renderer::visbuffer
             data.decals = dv;
             data.lights = w.lights;
             data.color = t.scene_color;
-            data.view = static_cast<u32_t>(view);
+            data.view = static_cast<u32>(view);
             data.view_hash = view_hash;
             const graph::pass_h pass = graph::add_pass(g, "GBufferView", &record_gbuffer_view, data);
             graph::use(g, pass, t.scene_color, graph::access_e::STORAGE_WRITE);
@@ -528,8 +528,8 @@ namespace tau::renderer::visbuffer
         return true;
     }
 
-    graph::image_h pick(graph::graph_t& g, const frame::world_targets_t& w, const frame::view_targets_t& t, u32_t x,
-                        u32_t y)
+    graph::image_h pick(graph::graph_t& g, const frame::world_targets_t& w, const frame::view_targets_t& t, u32 x,
+                        u32 y)
     {
         if (!t.vis.valid() || !t.vis_clusters.valid() || !t.scene_depth.valid()) { return {}; }
         const VkExtent2D extent = graph::extent(g, t.vis);

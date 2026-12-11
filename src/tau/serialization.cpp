@@ -32,15 +32,15 @@ namespace tau::serialization
 
     namespace detail
     {
-        std::unordered_map<u32_t, pool_type_t> component_types_by_pool(tau::world_t& world)
+        std::unordered_map<u32, pool_type_t> component_types_by_pool(tau::world_t& world)
         {
             using tau::enabled_system::state_e;
-            std::unordered_map<u32_t, pool_type_t> by_pool;
+            std::unordered_map<u32, pool_type_t> by_pool;
             for (auto [meta_id, type] : tau::reflection::resolve(*world.reflection_ctx))
             {
                 const tau::reflection::component_ops_t* ops = tau::reflection::component_ops(type);
                 if (!ops) { continue; } // not a component
-                const u32_t hash = static_cast<u32_t>(type.info().hash());
+                const u32 hash = static_cast<u32>(type.info().hash());
                 for (const state_e state : {state_e::ON, state_e::OFF, state_e::INACTIVE})
                 {
                     by_pool.emplace(tau::enabled_system::pool_id(hash, state), pool_type_t{type, ops, state});
@@ -52,7 +52,7 @@ namespace tau::serialization
         nlohmann::json enabled_field(bool enabled)
         {
             return {
-                {"ty", static_cast<u8_t>(scene_value_type_e::BOOL)},
+                {"ty", static_cast<u8>(scene_value_type_e::BOOL)},
                 {"v",  enabled                                    }
             };
         }
@@ -84,7 +84,7 @@ namespace tau::serialization
             }
 
             // no transform: after the rest, oldest first
-            const std::size_t ordered = roots.size();
+            const size_t ordered = roots.size();
             for (tau::ecs::entity_t entity : reg.view<tau::ecs::entity_t>())
             {
                 if (!reg.all_of<transform_t>(entity)) { roots.push_back(entity); }
@@ -103,7 +103,7 @@ namespace tau::serialization
                     stack.pop_back();
                     order.push_back(entity);
 
-                    const std::size_t first = stack.size();
+                    const size_t first = stack.size();
                     for (tau::ecs::entity_t child = tau::transform_system::first_child(reg, entity);
                          child != tau::ecs::NULL_ENTITY; child = tau::transform_system::next_sibling(reg, child))
                     {
@@ -119,7 +119,7 @@ namespace tau::serialization
 
     namespace
     {
-        using pool_types_t = std::unordered_map<u32_t, pool_type_t>;
+        using pool_types_t = std::unordered_map<u32, pool_type_t>;
 
         nlohmann::json encode_components(tau::world_t& world, tau::ecs::entity_t entity, const entity_refs_t& refs,
                                          const pool_types_t& by_pool)
@@ -130,7 +130,7 @@ namespace tau::serialization
             {
                 if (!pool.contains(entity)) { continue; }
 
-                const auto type_it = by_pool.find(static_cast<u32_t>(pool_id));
+                const auto type_it = by_pool.find(static_cast<u32>(pool_id));
                 if (type_it == by_pool.end()) { continue; }
 
                 const tau::reflection::type_t type = type_it->second.type;
@@ -142,7 +142,7 @@ namespace tau::serialization
                 {
                     fields[ENABLED_KEY] = enabled_field(false);
                 }
-                components[tau::reflection::meta_key(type.name(), static_cast<u32_t>(type.alias()))] =
+                components[tau::reflection::meta_key(type.name(), static_cast<u32>(type.alias()))] =
                     std::move(fields);
             }
 
@@ -175,7 +175,7 @@ namespace tau::serialization
         nlohmann::json scene_data;
         scene_data["entities"] = nlohmann::json::array();
 
-        const std::unordered_map<u32_t, pool_type_t> by_pool = component_types_by_pool(world);
+        const std::unordered_map<u32, pool_type_t> by_pool = component_types_by_pool(world);
 
         const std::vector<tau::ecs::entity_t> entities = hierarchy_order(world.registry);
         for (tau::ecs::entity_t entity : entities) { tau::guid_system::ensure(world.registry, entity); }
@@ -183,7 +183,7 @@ namespace tau::serialization
         const tau::prefab_data::lookup_t lookup = tau::prefab_data::asset_lookup();
         // without the prefabs' sources (a game) instances stay plain entities
         const bool collapse = tau::assets::keeps_sources();
-        std::unordered_map<u64_t, std::vector<tau::ecs::entity_t>> parts_of;
+        std::unordered_map<u64, std::vector<tau::ecs::entity_t>> parts_of;
         if (collapse)
         {
             for (auto [entity, part] : world.registry.view<prefab_part_t>().each())
@@ -191,7 +191,7 @@ namespace tau::serialization
                 parts_of[part.instance].push_back(entity);
             }
         }
-        std::unordered_map<tau::ecs::entity_t, std::size_t> slots;
+        std::unordered_map<tau::ecs::entity_t, size_t> slots;
         for (tau::ecs::entity_t entity : entities)
         {
             // instance = one entry at its root
@@ -228,13 +228,13 @@ namespace tau::serialization
 
         for (auto [pool_id, pool] : world.registry.storage())
         {
-            const auto type_it = by_pool.find(static_cast<u32_t>(pool_id));
+            const auto type_it = by_pool.find(static_cast<u32>(pool_id));
             if (type_it == by_pool.end()) { continue; }
 
             const tau::reflection::type_t type = type_it->second.type;
             const bool off = type_it->second.state == tau::enabled_system::state_e::OFF;
             const tau::reflection::component_ops_t* ops = type_it->second.ops;
-            const std::string type_key = tau::reflection::meta_key(type.name(), static_cast<u32_t>(type.alias()));
+            const std::string type_key = tau::reflection::meta_key(type.name(), static_cast<u32>(type.alias()));
             const std::vector<tau::reflection::field_t> type_fields = tau::reflection::fields_of(type, false);
 
             for (tau::ecs::entity_t entity : pool)
@@ -267,7 +267,7 @@ namespace tau::serialization
             out_entity.id = guid::from_json(entity_json.value("id", nlohmann::json{}));
 
             const nlohmann::json parent = entity_json.value("parent", nlohmann::json{});
-            out_entity.parent = (parent.is_number_integer() && parent.get<i64_t>() >= 0) ? parent.get<u64_t>() + 1
+            out_entity.parent = (parent.is_number_integer() && parent.get<i64>() >= 0) ? parent.get<u64>() + 1
                                                                                          : guid::from_json(parent);
 
             const nlohmann::json components = entity_json.value("components", nlohmann::json::object());
@@ -355,7 +355,7 @@ namespace tau::serialization
                 }
 
                 nlohmann::json removed = nlohmann::json::array();
-                for (const u64_t source : instance->removed) { removed.push_back(guid::to_json(source)); }
+                for (const u64 source : instance->removed) { removed.push_back(guid::to_json(source)); }
                 entity_json["removed"] = std::move(removed);
             }
             return entity_json;
@@ -533,7 +533,7 @@ namespace tau::serialization
             return true;
         }
 
-        std::size_t index = 0;
+        size_t index = 0;
         for (auto it = entities->begin(); it != entities->end(); index++)
         {
             if (!it->is_object())
@@ -588,7 +588,7 @@ namespace tau::serialization
         const bool has_ids = std::any_of(scene.entities.begin(), scene.entities.end(),
                                          [](const scene_entity_t& entity) { return entity.id != 0; });
         scene.generated_ids = !has_ids && !scene.entities.empty();
-        for (std::size_t i = 0; i < scene.entities.size(); i++)
+        for (size_t i = 0; i < scene.entities.size(); i++)
         {
             if (scene.generated_ids) { scene.entities[i].id = i + 1; }
             for (scene_component_t& comp : scene.entities[i].components)
@@ -673,7 +673,7 @@ namespace tau::serialization
                     }
                     if (!kept.empty())
                     {
-                        unknown_fields[tau::reflection::meta_key(type.name(), static_cast<u32_t>(type.alias()))] = kept;
+                        unknown_fields[tau::reflection::meta_key(type.name(), static_cast<u32>(type.alias()))] = kept;
                     }
                 }
 
@@ -764,7 +764,7 @@ namespace tau::serialization
     {
         const tau::instantiate::prepared_t prepared =
             tau::instantiate::prepare(*world.reflection_ctx, scene, "the scene");
-        std::vector<u64_t> guids;
+        std::vector<u64> guids;
         tau::instantiate::scene_guids(world, prepared, guids);
         std::vector<tau::ecs::entity_t> created;
         tau::instantiate::commit(world, prepared, {}, guids, created);
@@ -781,7 +781,7 @@ namespace tau::serialization
     {
         tau::ecs::registry_t& reg = world.registry;
 
-        std::unordered_map<u64_t, tau::ecs::entity_t> by_guid;
+        std::unordered_map<u64, tau::ecs::entity_t> by_guid;
         for (const entity_state_t& s : states)
         {
             if (!s.state) { continue; }
@@ -796,7 +796,7 @@ namespace tau::serialization
         }
 
         const entity_refs_t refs{.reg = &reg, .by_file_id = &by_guid, .search_world = true};
-        const std::unordered_map<u32_t, pool_type_t> by_pool = component_types_by_pool(world);
+        const std::unordered_map<u32, pool_type_t> by_pool = component_types_by_pool(world);
 
         std::vector<const tau::reflection::component_ops_t*> extra;
         field_cache_t field_cache;
@@ -811,10 +811,10 @@ namespace tau::serialization
             extra.clear();
             for (auto [pool_id, pool] : reg.storage())
             {
-                const auto type_it = by_pool.find(static_cast<u32_t>(pool_id));
+                const auto type_it = by_pool.find(static_cast<u32>(pool_id));
                 if (type_it == by_pool.end() || !pool.contains(entity)) { continue; }
 
-                const u32_t type_hash = static_cast<u32_t>(type_it->second.type.alias());
+                const u32 type_hash = static_cast<u32>(type_it->second.type.alias());
                 if (std::none_of(parsed.components.begin(), parsed.components.end(),
                                  [type_hash](const scene_component_t& c) { return c.type_hash == type_hash; }))
                 {
@@ -846,7 +846,7 @@ namespace tau::serialization
 
         // placed before its next sibling, which goes first if in the batch
         std::vector<const entity_state_t*> unplaced;
-        std::unordered_set<u64_t> unplaced_guids;
+        std::unordered_set<u64> unplaced_guids;
         for (const entity_state_t& s : states)
         {
             if (!s.state) { continue; }
@@ -860,7 +860,7 @@ namespace tau::serialization
             bool progressed = false;
             for (auto it = unplaced.begin(); it != unplaced.end();)
             {
-                const u64_t next = guid::from_json((*it)->state->value("next", nlohmann::json{}));
+                const u64 next = guid::from_json((*it)->state->value("next", nlohmann::json{}));
                 if (!stuck && next != 0 && unplaced_guids.contains(next))
                 {
                     ++it;

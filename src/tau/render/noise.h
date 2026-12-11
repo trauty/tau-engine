@@ -8,5 +8,5 @@ namespace tau::renderer::noise
     void init();
     void shutdown();
     // sampled texture id
-    u32_t blue_noise();
+    u32 blue_noise();
 } // namespace tau::renderer::noise

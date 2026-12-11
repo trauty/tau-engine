@@ -8,7 +8,7 @@
 
 namespace tau
 {
-    std::optional<skeleton_t> asset_loader_t<skeleton_t>::load(const std::string& path, std::span<const u8_t> bytes)
+    std::optional<skeleton_t> asset_loader_t<skeleton_t>::load(const std::string& path, std::span<const u8> bytes)
     {
         byte_reader_t in{bytes};
         const skeleton_header_t header = in.read<skeleton_header_t>();
@@ -20,7 +20,7 @@ namespace tau
 
         skeleton_t skeleton;
         skeleton.joints.reserve(header.joint_count);
-        for (u32_t i = 0; i < header.joint_count && in.ok; i++)
+        for (u32 i = 0; i < header.joint_count && in.ok; i++)
         {
             const joint_record_t record = in.read<joint_record_t>();
 

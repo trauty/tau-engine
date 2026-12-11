@@ -18,7 +18,7 @@ namespace tau::enabled_system
         {
             ecs::entity_t entity = ecs::NULL_ENTITY;
             // 0: the entity's own flag
-            u32_t type = 0;
+            u32 type = 0;
             bool enabled = true;
         };
 
@@ -37,21 +37,18 @@ namespace tau::enabled_system
         // unload between frames)
         struct ops_table_t
         {
-            std::vector<std::pair<u32_t, const reflection::component_ops_t*>> types;
+            std::vector<std::pair<u32, const reflection::component_ops_t*>> types;
 
             explicit ops_table_t(const world_t& world)
             {
                 for (auto [id, type] : reflection::resolve(*world.reflection_ctx))
                 {
                     const reflection::component_ops_t* ops = reflection::component_ops(type);
-                    if (ops && !ops->always_enabled)
-                    {
-                        types.emplace_back(static_cast<u32_t>(type.info().hash()), ops);
-                    }
+                    if (ops && !ops->always_enabled) { types.emplace_back(static_cast<u32>(type.info().hash()), ops); }
                 }
             }
 
-            const reflection::component_ops_t* find(u32_t type) const
+            const reflection::component_ops_t* find(u32 type) const
             {
                 for (const auto& [hash, ops] : types)
                 {
@@ -141,7 +138,7 @@ namespace tau::enabled_system
 
     bool enabled_in_hierarchy(const ecs::registry_t& reg, ecs::entity_t entity) { return !inactive(reg, entity); }
 
-    void request(world_t& world, std::span<const ecs::entity_t> entities, u32_t type, bool enabled)
+    void request(world_t& world, std::span<const ecs::entity_t> entities, u32 type, bool enabled)
     {
         queue_t& q = world.registry.ctx().get<queue_t>();
         for (const ecs::entity_t entity : entities) { q.requests.push_back({entity, type, enabled}); }

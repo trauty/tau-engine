@@ -12,12 +12,12 @@ namespace tau::cooker::model
 {
     // the model cache key: bump when the import's output changes without a format change (2: glTF transmission into
     // the pbr class)
-    inline constexpr u32_t COOK_VERSION = 2;
+    inline constexpr u32 COOK_VERSION = 2;
 
     struct output_t
     {
         std::string name;
-        u64_t type_id = 0;
+        u64 type_id = 0;
         asset_guid_t guid = 0;
     };
 

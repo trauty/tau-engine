@@ -39,9 +39,9 @@ namespace tau::runner
     {
         constexpr f64 TIMING_WARMUP_SECONDS = 3.0;
         // loads can start while the first frames draw, so idle has to hold a while
-        constexpr u32_t SETTLE_FRAMES = 10;
+        constexpr u32 SETTLE_FRAMES = 10;
 
-        enum class phase_e : u8_t
+        enum class phase_e : u8
         {
             LOADING,
             RUNNING,
@@ -51,9 +51,9 @@ namespace tau::runner
 
         options_t opts;
         phase_e phase = phase_e::LOADING;
-        u32_t idle_frames = 0;
-        u32_t frame = 0;
-        u64_t run_start_ns = 0;
+        u32 idle_frames = 0;
+        u32 frame = 0;
+        u64 run_start_ns = 0;
         bool capture_this_frame = false;
         renderer::readback_ticket_t ticket = renderer::READBACK_NONE;
         renderer::readback_ticket_t ldr_ticket = renderer::READBACK_NONE;
@@ -67,7 +67,7 @@ namespace tau::runner
             alloc_count::counts_t last;
             alloc_count::counts_t sum;
             alloc_count::counts_t max;
-            u32_t frames = 0;
+            u32 frames = 0;
             bool on = false;
         };
         alloc_sums_t allocs;
@@ -119,7 +119,7 @@ namespace tau::runner
             return ec == std::errc{} && end == text.data() + text.size();
         }
 
-        f64 seconds_since(u64_t start_ns) { return static_cast<f64>(SDL_GetTicksNS() - start_ns) * 1e-9; }
+        f64 seconds_since(u64 start_ns) { return static_cast<f64>(SDL_GetTicksNS() - start_ns) * 1e-9; }
 
         // the last camera tagged name, NULL_ENTITY: none
         ecs::entity_t find_camera(world_t& world, std::string_view name)
@@ -179,10 +179,9 @@ namespace tau::runner
             renderer::graph::use(g, pass, t.final_output, renderer::graph::access_e::TRANSFER_SRC);
         }
 
-        bool write_dump(const std::vector<u8_t>& texels, const std::string& path, u32_t texel_size, VkFormat format)
+        bool write_dump(const std::vector<u8>& texels, const std::string& path, u32 texel_size, VkFormat format)
         {
-            const u32_t header[4] = {captured_extent.width, captured_extent.height, texel_size,
-                                     static_cast<u32_t>(format)};
+            const u32 header[4] = {captured_extent.width, captured_extent.height, texel_size, static_cast<u32>(format)};
             std::ofstream file(path, std::ios::binary | std::ios::trunc);
             file.write(reinterpret_cast<const char*>(header), sizeof(header));
             file.write(reinterpret_cast<const char*>(texels.data()), static_cast<std::streamsize>(texels.size()));
@@ -207,7 +206,7 @@ namespace tau::runner
                 std::printf("timing: %-40s %.3f ms\n", r.name.c_str(), r.mean_ms);
             }
             // a pass that ran on some frames only: its mean is over those
-            const u32_t total = results.empty() ? 0u : results.front().frames;
+            const u32 total = results.empty() ? 0u : results.front().frames;
             for (const renderer::gpu_timers::result_t& r : results)
             {
                 if (r.frames < total) { std::printf("timing frames: %-40s %u\n", r.name.c_str(), r.frames); }
@@ -221,7 +220,7 @@ namespace tau::runner
 
             if (allocs.frames > 0)
             {
-                const auto line = [](const char* name, u64_t sum, u64_t max)
+                const auto line = [](const char* name, u64 sum, u64 max)
                 {
                     std::printf("alloc: %-40s %.1f max %llu\n", name, static_cast<f64>(sum) / allocs.frames,
                                 static_cast<unsigned long long>(max));
@@ -272,8 +271,8 @@ namespace tau::runner
         void print_memory_table()
         {
             const std::vector<renderer::device::memory_row_t> rows = renderer::device::memory_table();
-            u64_t total = 0;
-            u32_t count = 0;
+            u64 total = 0;
+            u32 count = 0;
             for (const renderer::device::memory_row_t& row : rows)
             {
                 total += row.bytes;
@@ -300,7 +299,7 @@ namespace tau::runner
             if (!stress::finish(engine::get_active_world())) { ok = false; }
             if (renderer::ctx.caps.validation)
             {
-                const u32_t errors = renderer::device::validation_errors();
+                const u32 errors = renderer::device::validation_errors();
                 std::printf("validation errors: %u\n", errors);
                 if (errors > 0) { ok = false; }
             }
@@ -309,7 +308,7 @@ namespace tau::runner
             renderer::stats::write(renderer::frame::MAIN_VIEW, lines);
             std::fputs(lines.text.c_str(), stdout);
 
-            const u32_t late = renderer::pipelines::late_count();
+            const u32 late = renderer::pipelines::late_count();
             std::printf("late pipelines: %u\n", late);
             if (late > 0) { ok = false; }
             if (opts.capture_frame > 0)
@@ -472,7 +471,7 @@ namespace tau::runner
 
             if (phase == phase_e::WAIT_DUMP)
             {
-                std::vector<u8_t> texels;
+                std::vector<u8> texels;
                 if (!opts.dump_hdr.empty() && !hdr_written)
                 {
                     if (!renderer::fetch_readback(ticket, texels)) { return; }
@@ -490,7 +489,7 @@ namespace tau::runner
         }
 
         // a flag's value: none (a switch), required (--flag=VALUE) or optional (--flag or --flag=VALUE)
-        enum class value_e : u8_t
+        enum class value_e : u8
         {
             NONE,
             REQUIRED,
@@ -550,7 +549,7 @@ namespace tau::runner
             {"--walk", value_e::REQUIRED, "CAMERA,SECONDS",
              [](std::string_view v, options_t& o)
              {
-                 const std::size_t comma = v.find(',');
+                 const size_t comma = v.find(',');
                  if (comma == std::string_view::npos || !parse_number(v.substr(comma + 1), o.walk_seconds) ||
                      !(o.walk_seconds > 0.0f))
                  {
@@ -562,7 +561,7 @@ namespace tau::runner
             {"--size", value_e::REQUIRED, "WxH",
              [](std::string_view v, options_t& o)
              {
-                 const std::size_t x = v.find('x');
+                 const size_t x = v.find('x');
                  return x != std::string_view::npos && parse_number(v.substr(0, x), o.width) &&
                         parse_number(v.substr(x + 1), o.height) && o.width > 0 && o.height > 0;
              }},
@@ -654,7 +653,7 @@ namespace tau::runner
             {"--movers", value_e::REQUIRED, "M[,AMPLITUDE]",
              [](std::string_view v, options_t& o)
              {
-                 const std::size_t comma = v.find(',');
+                 const size_t comma = v.find(',');
                  return parse_number(v.substr(0, comma), o.stress.movers) && o.stress.movers > 0 &&
                         (comma == std::string_view::npos ||
                          (parse_number(v.substr(comma + 1), o.stress.mover_amplitude) &&
@@ -673,7 +672,7 @@ namespace tau::runner
                  f32* const out[] = {&o.stress.dir_light_turn, &o.stress.dir_light_start, &o.stress.dir_light_seconds};
                  for (f32* f : out)
                  {
-                     const std::size_t comma = v.find(',');
+                     const size_t comma = v.find(',');
                      if (!parse_number(v.substr(0, comma), *f)) { return false; }
                      if (comma == std::string_view::npos) { return true; }
                      v.remove_prefix(comma + 1);
@@ -712,7 +711,7 @@ namespace tau::runner
             if (renderer::settings::take_arg(argc, argv, i, out.settings)) { continue; }
 
             const std::string_view arg = argv[i];
-            const std::size_t eq = arg.find('=');
+            const size_t eq = arg.find('=');
             const std::string_view key = arg.substr(0, eq);
             const bool has_value = eq != std::string_view::npos;
             const flag_t* flag = nullptr;

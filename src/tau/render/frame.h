@@ -27,7 +27,7 @@ namespace tau::renderer::stats { struct sink_t; } // namespace tau::renderer::st
 namespace tau::renderer
 {
     // views drawn per frame (their globals slots); views past it are dropped with an error
-    constexpr u32_t MAX_VIEWS_PER_FRAME = 32;
+    constexpr u32 MAX_VIEWS_PER_FRAME = 32;
 
     // producer orders; below LIGHTING: after the G-buffer, before the lighting reads it (the outputs are declared,
     // nothing post wrote them)
@@ -43,7 +43,7 @@ namespace tau::renderer::frame
 #define TAU_DEBUG_VIEW_ENUMERATOR(name, value, label, key, kind, output) name = value,
 
     // the same list drives the shader's constants and the editor's dropdown
-    enum class debug_view_e : u32_t
+    enum class debug_view_e : u32
     {
         TAU_DEBUG_VIEW_LIST(TAU_DEBUG_VIEW_ENUMERATOR)
     };
@@ -54,14 +54,14 @@ namespace tau::renderer::frame
     constexpr debug_view_e DEFAULT_DEBUG_VIEW = debug_view_e::OFF;
 
     // what the frame draws for a debug view (shader_shared.h's list)
-    enum class debug_view_kind_e : u8_t
+    enum class debug_view_kind_e : u8
     {
         SHADED,
         LIT,
         UNLIT,
     };
 
-    enum class debug_view_output_e : u8_t
+    enum class debug_view_output_e : u8
     {
         HDR,
         RAW,
@@ -80,7 +80,7 @@ namespace tau::renderer::frame
 
 #undef TAU_DEBUG_VIEW_INFO
 
-    constexpr debug_view_info_t debug_view_info(debug_view_e v) { return DEBUG_VIEW_INFO[static_cast<u32_t>(v)]; }
+    constexpr debug_view_info_t debug_view_info(debug_view_e v) { return DEBUG_VIEW_INFO[static_cast<u32>(v)]; }
 
     // display colours: no exposure, tone mapping, anti-aliasing or effects
     constexpr bool debug_view_raw(debug_view_e v) { return debug_view_info(v).output == debug_view_output_e::RAW; }
@@ -88,7 +88,7 @@ namespace tau::renderer::frame
     // the view that drives the camera-centred world data (the GI, the light grid, the probes, the local shadows'
     // faces, the world exposure); the engine fills it from the scene's active camera unless it is submitted. A frame
     // without it: its first view
-    constexpr u32_t MAIN_VIEW = "MainView"_h;
+    constexpr u32 MAIN_VIEW = "MainView"_h;
 
     // a view to render: the camera's pose and lens; the renderer builds the matrices (camera_system::matrices) and
     // adds the anti-aliasing's sub-pixel jitter. Its size is its output's (submit_output_target)
@@ -105,7 +105,7 @@ namespace tau::renderer::frame
     // a view as this frame renders it
     struct render_view_t
     {
-        u32_t name_hash = 0;
+        u32 name_hash = 0;
         mat4 view;
         // with the jitter, as the GPU draws (GlobalData)
         mat4 projection;
@@ -122,15 +122,15 @@ namespace tau::renderer::frame
         // jittering AA mode
         vec2 jitter;
         // a scene camera entity's id + 1, 0 for a submitted view (history: another camera is a cut)
-        u64_t camera_key = 0;
+        u64 camera_key = 0;
     };
 
     // an image a view is rendered into: the swapchain or a target sampled by id (get_target_texture_id)
     struct output_target_t
     {
-        u32_t target_hash = 0;
+        u32 target_hash = 0;
         VkExtent2D extent{};
-        u32_t view_hash = MAIN_VIEW;
+        u32 view_hash = MAIN_VIEW;
     };
 
     // after init_context
@@ -138,7 +138,7 @@ namespace tau::renderer::frame
     void reset_assets();
     void shutdown();
     // the frame's graphs (stats provider)
-    void write_stats(u32_t view_hash, stats::sink_t& out);
+    void write_stats(u32 view_hash, stats::sink_t& out);
 
     // waits for the frame slot, acquires the swapchain image (vsync wait under FIFO)
     // called before input so the frame shows post-wait input
@@ -152,37 +152,37 @@ namespace tau::renderer::frame
 
     // outputs, submitted for the next render(): each shows one view at its extent ({0, 0}: the swapchain's); none
     // submitted: the swapchain (headless: 1280x720) shows the main view. A view no output shows is not rendered
-    TAU_ENGINE_API void submit_output_target(u32_t target_hash, VkExtent2D extent, u32_t view_hash = MAIN_VIEW);
+    TAU_ENGINE_API void submit_output_target(u32 target_hash, VkExtent2D extent, u32 view_hash = MAIN_VIEW);
     // the output target's sampled id from the last frame
-    TAU_ENGINE_API u32_t get_target_texture_id(u32_t name_hash);
+    TAU_ENGINE_API u32 get_target_texture_id(u32 name_hash);
 
     // MAIN_VIEW replaces the scene's active camera
-    TAU_ENGINE_API void submit_view(u32_t name_hash, const view_desc_t& desc);
-    TAU_ENGINE_API void set_view_debug_view(u32_t view_name_hash, debug_view_e debug_view);
+    TAU_ENGINE_API void submit_view(u32 name_hash, const view_desc_t& desc);
+    TAU_ENGINE_API void set_view_debug_view(u32 view_name_hash, debug_view_e debug_view);
     // how much the view runs (settings.h); FULL unless set
-    TAU_ENGINE_API void set_view_level(u32_t view_name_hash, view_level_e level);
+    TAU_ENGINE_API void set_view_level(u32 view_name_hash, view_level_e level);
     // the view's next frame keeps nothing of this one (a camera cut)
-    TAU_ENGINE_API void cut_view(u32_t view_name_hash);
-    TAU_ENGINE_API void set_view_post_processing(u32_t view_name_hash, bool enabled);
+    TAU_ENGINE_API void cut_view(u32 view_name_hash);
+    TAU_ENGINE_API void set_view_post_processing(u32 view_name_hash, bool enabled);
 
     // the view's globals in set 1 (dynamic offset); false: no such view this frame
-    TAU_ENGINE_API bool find_view_globals_offset(u32_t view_name_hash, u32_t& out);
+    TAU_ENGINE_API bool find_view_globals_offset(u32 view_name_hash, u32& out);
     // the same without the jitter (projection, view_proj, the inverse; jitter 0): for overlays drawn after the
     // anti-aliasing; a view without jitter: its globals
-    TAU_ENGINE_API bool find_overlay_globals_offset(u32_t view_name_hash, u32_t& out);
+    TAU_ENGINE_API bool find_overlay_globals_offset(u32 view_name_hash, u32& out);
     // the view's globals as filled this frame (host copy); null: no such view
-    TAU_ENGINE_API const gpu::GlobalData* find_view_globals(u32_t view_name_hash);
+    TAU_ENGINE_API const gpu::GlobalData* find_view_globals(u32 view_name_hash);
     // 0: the main view (what passes outside the views bind); a missing view: the frame's first
-    TAU_ENGINE_API u32_t view_globals_offset(u32_t view_name_hash);
+    TAU_ENGINE_API u32 view_globals_offset(u32 view_name_hash);
     // seconds, smoothed over ~20 frames
     f32 frame_dt();
     // what histories kept in seconds divide by: frame_dt(), at most 1/144 s (slower frame rates keep 144 Hz's frame
     // counts), or 1 / measure's history rate
     f32 history_dt();
     // frames rendered so far (this frame's number while recording)
-    u64_t frame_number();
+    u64 frame_number();
     // the screen noise and jitter sequence's frame (GlobalData.noise_frame), 0 again after restart_noise
-    u32_t noise_frame();
+    u32 noise_frame();
     void restart_noise();
 
     // what a slot that was never bound gets, and what a failed load gets instead of nothing
@@ -209,16 +209,16 @@ namespace tau::renderer::frame
         vec3 sky_radiance;
         f32 sky_rotation = 0.0f;
         // sky::version(): the HDRI's derived data
-        u64_t sky_version = 0;
+        u64 sky_version = 0;
         bool local_lights = false;
         bool decal_lights = false;
         // off: the light grid lists every light in every cell (its culling checked)
         bool light_grid_culling = true;
         f32 ambient_scale = 0.0f;
         // lights per hit shade with a shadow test (gi.cache_shadowed_lights)
-        u32_t shadowed_lights = 0;
+        u32 shadowed_lights = 0;
         // changes with any field above
-        u64_t version = 0;
+        u64 version = 0;
 
         bool operator==(const lighting_inputs_t&) const = default;
     };
@@ -233,7 +233,7 @@ namespace tau::renderer::frame
     struct world_targets_t
     {
         // the view whose globals the world passes bind
-        u32_t main_view = 0;
+        u32 main_view = 0;
         // the main view's settings (a frame without views: the FULL level's)
         const view_settings_t* settings = nullptr;
         const lighting_inputs_t* lighting = nullptr;
@@ -253,8 +253,8 @@ namespace tau::renderer::frame
             // float per slot (LightRefs.clearance)
             graph::buffer_h clearance;
             vec3 center;
-            u32_t count = 0;
-            u32_t flags = 0;
+            u32 count = 0;
+            u32 flags = 0;
         } lights;
         // the local lights' shadow atlas (light_shadows.h): invalid while no light reads it
         struct local_shadows_t
@@ -292,7 +292,7 @@ namespace tau::renderer::frame
         struct refl_probes_t
         {
             graph::buffer_h grid;
-            u32_t count = 0;
+            u32 count = 0;
         } refl_probes;
     };
 
@@ -319,9 +319,9 @@ namespace tau::renderer::frame
         struct vis_tiles_t
         {
             graph::buffer_h tiles;
-            u32_t max_tiles = 0;
+            u32 max_tiles = 0;
             // the classless list = the class count
-            u32_t plain_list = 0;
+            u32 plain_list = 0;
             // a second set of lists for the tiles a decal touches
             bool decal_lists = false;
         } vis_tiles;
@@ -374,8 +374,8 @@ namespace tau::renderer::frame
             // invalid when off
             graph::image_h occlusion;
             graph::image_h occlusion_guide;
-            u32_t occlusion_scale = 0;
-            u32_t scale = 0;
+            u32 occlusion_scale = 0;
+            u32 scale = 0;
             // the lit image's ambient reads the raw gather (its view)
             bool lit_from_gather = false;
         } gi_screen;
@@ -428,17 +428,17 @@ namespace tau::renderer::frame
     // FEATURE_ORDER_AFTER_POST before post, the rest after; same name replaces
     using producer_fn_t = void (*)(graph::graph_t& g, const world_targets_t& w, const view_targets_t& v,
                                    ecs::registry_t& reg);
-    TAU_ENGINE_API void register_producer(u32_t name_hash, i32 order, producer_fn_t fn);
+    TAU_ENGINE_API void register_producer(u32 name_hash, i32 order, producer_fn_t fn);
 
     // once a frame after every view, in order (the UI over the swapchain); same name replaces
     using frame_producer_fn_t = void (*)(graph::graph_t& g, const frame_targets_t& f, ecs::registry_t& reg);
-    TAU_ENGINE_API void register_frame_producer(u32_t name_hash, i32 order, frame_producer_fn_t fn);
+    TAU_ENGINE_API void register_frame_producer(u32 name_hash, i32 order, frame_producer_fn_t fn);
 
     // TAU_RENDER_FEATURE's registrar: a view producer or a frame producer by the function's type
     struct feature_registrar_t
     {
-        feature_registrar_t(u32_t name_hash, i32 order, producer_fn_t fn) { register_producer(name_hash, order, fn); }
-        feature_registrar_t(u32_t name_hash, i32 order, frame_producer_fn_t fn)
+        feature_registrar_t(u32 name_hash, i32 order, producer_fn_t fn) { register_producer(name_hash, order, fn); }
+        feature_registrar_t(u32 name_hash, i32 order, frame_producer_fn_t fn)
         { register_frame_producer(name_hash, order, fn); }
     };
 } // namespace tau::renderer::frame

@@ -59,7 +59,7 @@ namespace tau
         {
             const nlohmann::json& v = data["tauproject_version"];
             if (v.is_string()) { p.project_version = std::atoi(v.get<std::string>().c_str()); }
-            else if (v.is_number()) { p.project_version = v.get<int>(); }
+            else if (v.is_number()) { p.project_version = v.get<i32>(); }
         }
         if (p.project_version > TAU_PROJECT_VERSION)
         {
@@ -169,21 +169,21 @@ namespace tau
 
     std::string major_minor(std::string_view version)
     {
-        const std::size_t first = version.find('.');
+        const size_t first = version.find('.');
         if (first == std::string_view::npos) { return std::string(version); }
 
-        const std::size_t second = version.find('.', first + 1);
+        const size_t second = version.find('.', first + 1);
         return std::string(version.substr(0, second));
     }
 
-    int compare_major_minor(std::string_view a, std::string_view b)
+    i32 compare_major_minor(std::string_view a, std::string_view b)
     {
         auto parts = [](std::string_view v)
         {
             const std::string mm = major_minor(v);
-            const std::size_t dot = mm.find('.');
-            const int major = std::atoi(mm.substr(0, dot).c_str());
-            const int minor = dot == std::string::npos ? 0 : std::atoi(mm.substr(dot + 1).c_str());
+            const size_t dot = mm.find('.');
+            const i32 major = std::atoi(mm.substr(0, dot).c_str());
+            const i32 minor = dot == std::string::npos ? 0 : std::atoi(mm.substr(dot + 1).c_str());
             return std::pair{major, minor};
         };
 

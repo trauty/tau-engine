@@ -12,14 +12,14 @@ namespace tau
 
     struct TAU_ENGINE_API prefab_part_t
     {
-        u64_t instance = 0;
-        u64_t source = 0;
+        u64 instance = 0;
+        u64 source = 0;
     };
 
     struct TAU_ENGINE_API prefab_instance_t
     {
         asset_t<prefab_t> prefab;
-        std::vector<u64_t> removed;
+        std::vector<u64> removed;
         // scene entry kept as JSON while the prefab is missing
         std::string unresolved;
     };

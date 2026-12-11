@@ -19,13 +19,13 @@ namespace tau::renderer::light_grid
         {
             frame::world_targets_t::lights_t lights;
             graph::buffer_h counters;
-            u32_t flags = 0;
-            u32_t view_hash = 0;
+            u32 flags = 0;
+            u32 view_hash = 0;
         };
 
         pipelines::pipeline_h g_grid;
         pipelines::pipeline_h g_clearance;
-        u32_t g_slots = 0;
+        u32 g_slots = 0;
         bool g_slots_reported = false;
         bool g_culling_reported = false;
 
@@ -39,7 +39,7 @@ namespace tau::renderer::light_grid
             };
             if (!pipelines::bind(rc, g_grid, frame::view_globals_offset(p.view_hash))) { return; }
             pipelines::push(rc.cmd, {upload_frame_data(&params, sizeof(params)), 0, 0, 0});
-            const u32_t blocks = TAU_WORLD_GRID_DIM / TAU_WORLD_GRID_GROUP;
+            const u32 blocks = TAU_WORLD_GRID_DIM / TAU_WORLD_GRID_GROUP;
             vkCmdDispatch(rc.cmd, blocks, blocks, blocks * TAU_WORLD_GRID_CASCADES);
         }
 
@@ -47,8 +47,8 @@ namespace tau::renderer::light_grid
         {
             graph::buffer_h lights;
             graph::buffer_h out;
-            u32_t count = 0;
-            u32_t view_hash = 0;
+            u32 count = 0;
+            u32 view_hash = 0;
         };
 
         void record_clearance(const graph::record_ctx_t& rc, const void* data)
@@ -82,7 +82,7 @@ namespace tau::renderer::light_grid
     {
         w.lights = {};
         const frame::lighting_inputs_t& in = *w.lighting;
-        u32_t slots = scene && in.local_lights ? scene::light_slots(*scene) : 0u;
+        u32 slots = scene && in.local_lights ? scene::light_slots(*scene) : 0u;
         g_slots = slots;
         if (slots == 0)
         {
@@ -120,7 +120,7 @@ namespace tau::renderer::light_grid
         const graph::buffer_h counters = world_grid::begin_stats(g, world_grid::grid_e::LIGHTS);
 
         // each light's distance to the nearest geometry, this frame's TLAS
-        w.lights.clearance = graph::create_buffer(g, "LightClearance", {u64_t(slots) * 4});
+        w.lights.clearance = graph::create_buffer(g, "LightClearance", {u64(slots) * 4});
         graph::pass_h pass =
             graph::add_pass(g, "LightClearance", &record_clearance,
                             clearance_pass_t{w.lights.records, w.lights.clearance, slots, w.main_view});
@@ -160,5 +160,5 @@ namespace tau::renderer::light_grid
         graph::use(g, pass, l.clearance, graph::access_e::STORAGE_READ);
     }
 
-    u32_t slots() { return g_slots; }
+    u32 slots() { return g_slots; }
 } // namespace tau::renderer::light_grid

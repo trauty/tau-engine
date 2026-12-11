@@ -25,7 +25,7 @@ namespace tau::editor::picking
             bool additive = false;
             // what the slot was valid in
             const world_t* world = nullptr;
-            u64_t scene = 0;
+            u64 scene = 0;
         };
 
         struct request_t
@@ -59,7 +59,7 @@ namespace tau::editor::picking
         {
             if (pixel.x < 0.0f || pixel.y < 0.0f) { return; }
             const renderer::graph::image_h ids =
-                renderer::visbuffer::pick(g, w, t, static_cast<u32_t>(pixel.x), static_cast<u32_t>(pixel.y));
+                renderer::visbuffer::pick(g, w, t, static_cast<u32>(pixel.x), static_cast<u32>(pixel.y));
             if (!ids.valid()) { return; }
             const request_t request = {
                 .ids = ids,
@@ -113,7 +113,7 @@ namespace tau::editor::picking
     {
         for (auto it = g_picks.begin(); it != g_picks.end();)
         {
-            std::vector<u8_t> bytes;
+            std::vector<u8> bytes;
             if (!renderer::fetch_readback(it->ticket, bytes))
             {
                 ++it;
@@ -124,12 +124,12 @@ namespace tau::editor::picking
 
             // slots are reassigned by a load; a hot reload's world has other entities
             if (ctx.cur_mode != editor_mode_e::EDIT || pick.world != &world || !renderer::scene::of(world) ||
-                renderer::scene::of(world)->generation != pick.scene || bytes.size() < sizeof(u32_t))
+                renderer::scene::of(world)->generation != pick.scene || bytes.size() < sizeof(u32))
             {
                 continue;
             }
 
-            u32_t slot = 0;
+            u32 slot = 0;
             std::memcpy(&slot, bytes.data(), sizeof(slot));
             const renderer::scene::owner_t owner = renderer::scene::instance_owner(world, slot);
             const bool valid = world.registry.valid(owner.entity);
@@ -140,7 +140,7 @@ namespace tau::editor::picking
                 continue;
             }
 
-            const u64_t guid = valid ? guid_system::ensure(world.registry, owner.entity) : 0;
+            const u64 guid = valid ? guid_system::ensure(world.registry, owner.entity) : 0;
             if (!pick.additive) { ctx.selection.set(guid); }
             else if (guid != 0) { ctx.selection.toggle(guid); }
             ctx.scroll_to_selection = guid != 0;

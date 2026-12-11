@@ -17,7 +17,7 @@ namespace tau::cooker::classes
         std::string name;
         // what `import` names: the file's stem
         std::string module;
-        u64_t guid = 0;
+        u64 guid = 0;
         // an IShadedClass
         bool shaded = false;
     };
@@ -37,5 +37,5 @@ namespace tau::cooker::classes
     write_e write_module(const std::vector<class_t>& classes, const std::string& path);
 
     // overrides: shader guids of the engine passes cooked against the list
-    write_e write_list(const std::vector<class_t>& classes, std::vector<u64_t> overrides, const std::string& path);
+    write_e write_list(const std::vector<class_t>& classes, std::vector<u64> overrides, const std::string& path);
 } // namespace tau::cooker::classes

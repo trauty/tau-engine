@@ -12,7 +12,7 @@
 // settings JSON); each is a small struct beside its format, no rule repeated
 namespace tau::reflection
 {
-    enum class value_kind_e : u8_t
+    enum class value_kind_e : u8
     {
         UNSUPPORTED,
         POD,
@@ -61,7 +61,7 @@ namespace tau::reflection
 
     struct field_t
     {
-        u32_t id = 0;
+        u32 id = 0;
         data_t data;
         type_t type;
         const field_meta_t* meta = nullptr;
@@ -71,7 +71,7 @@ namespace tau::reflection
         std::string key() const { return meta_key(data.name(), id); }
     };
 
-    inline field_t field_of(u32_t id, const data_t& data)
+    inline field_t field_of(u32 id, const data_t& data)
     {
         const field_meta_t* meta = meta_of(data);
         const type_t type = data.type();
@@ -165,7 +165,7 @@ namespace tau::reflection
             auto list = value.as_sequence_container();
             const type_t element_type = list.value_type();
             const value_class_t element_class = classify(element_type, nullptr);
-            if constexpr (requires { v.begin_list(element_type, std::size_t{}); })
+            if constexpr (requires { v.begin_list(element_type, size_t{}); })
             {
                 if (!v.begin_list(element_type, list.size())) { return false; }
             }
@@ -216,7 +216,7 @@ namespace tau::reflection
         std::vector<field_t> fields;
         for (auto [id, data] : type.data())
         {
-            if (all || is_saved(meta_of(data))) { fields.push_back(field_of(static_cast<u32_t>(id), data)); }
+            if (all || is_saved(meta_of(data))) { fields.push_back(field_of(static_cast<u32>(id), data)); }
         }
         return fields;
     }
@@ -234,7 +234,7 @@ namespace tau::reflection
         for (auto [id, data] : type.data())
         {
             if (!visit_detail::all_fields<V>() && !is_saved(meta_of(data))) { continue; }
-            if (!visit_detail::visit_field(field_of(static_cast<u32_t>(id), data), instance, v)) { break; }
+            if (!visit_detail::visit_field(field_of(static_cast<u32>(id), data), instance, v)) { break; }
         }
         if constexpr (requires { v.end_fields(); }) { v.end_fields(); }
     }
@@ -257,7 +257,7 @@ namespace tau::reflection
     //   any_t enumeration(const type_t&) (empty: no)   bool asset(const field_meta_t&, asset_handle_t&)
     //   bool asset_list(const field_meta_t&, std::vector<asset_handle_t>&)
     //   bool begin_list()   bool elements(F each): each(S& element) per element, false from each stops it (false)
-    //   bool begin_struct()   bool fields(const type_t&, F each): each(u32_t hash, S& field) per field it holds
+    //   bool begin_struct()   bool fields(const type_t&, F each): each(u32 hash, S& field) per field it holds
     //   bool missing_field(S& field)            a field the type lacks; false stops the struct (fails it)
     //   bool not_taken(const field_t&, S& field)   the field did not take the value; false stops the struct
     //   bool element_misfit(S& element)          an element that does not fit the list; false fails the list
@@ -350,7 +350,7 @@ namespace tau::reflection
     bool read_fields(const ctx_t& ctx, const type_t& type, any_t& object, S& s)
     {
         return s.fields(type,
-                        [&](u32_t hash, S& field_source)
+                        [&](u32 hash, S& field_source)
                         {
                             const data_t data = type.data(hash);
                             if (!data) { return s.missing_field(field_source); }
@@ -363,7 +363,7 @@ namespace tau::reflection
     bool read_fields(const ctx_t& ctx, const type_t& type, std::span<const field_t> fields, any_t& object, S& s)
     {
         return s.fields(type,
-                        [&](u32_t hash, S& field_source)
+                        [&](u32 hash, S& field_source)
                         {
                             for (const field_t& field : fields)
                             {

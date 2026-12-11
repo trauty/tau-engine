@@ -25,10 +25,10 @@ namespace tau::assets
 {
     namespace
     {
-        constexpr u32_t CHUNK_SLOTS = 256;
-        constexpr u32_t MAX_CHUNKS = 4096;
-        constexpr u32_t MAX_TYPES = 64;
-        constexpr u32_t NO_SLOT = UINT32_MAX;
+        constexpr u32 CHUNK_SLOTS = 256;
+        constexpr u32 MAX_CHUNKS = 4096;
+        constexpr u32 MAX_TYPES = 64;
+        constexpr u32 NO_SLOT = UINT32_MAX;
 
         struct slot_t
         {
@@ -37,15 +37,15 @@ namespace tau::assets
             const asset_type_t* type = nullptr;
             void* data = nullptr;
             std::string path;
-            u32_t pins = 0;
+            u32 pins = 0;
             bool marked = false;
             // path hash from before set_location() gave a guid: old handles resolve
             asset_guid_t alias = 0;
             // READ: the file (nullopt: missing); charged against the read-ahead
-            std::optional<std::vector<u8_t>> bytes;
-            u64_t charged = 0;
+            std::optional<std::vector<u8>> bytes;
+            u64 charged = 0;
             // UPLOADING: its copy's transfer value
-            u64_t upload = 0;
+            u64 upload = 0;
         };
 
         struct chunk_t
@@ -55,9 +55,9 @@ namespace tau::assets
         std::atomic<chunk_t*> g_chunks[MAX_CHUNKS] = {};
 
         std::mutex g_mutex;
-        u32_t g_slot_count = 0;
-        std::vector<u32_t> g_free;
-        std::unordered_map<asset_guid_t, u32_t> g_by_guid;
+        u32 g_slot_count = 0;
+        std::vector<u32> g_free;
+        std::unordered_map<asset_guid_t, u32> g_by_guid;
         std::unordered_map<std::string, asset_guid_t> g_guid_by_path;
         std::unordered_map<asset_guid_t, std::string> g_path_by_guid;
         std::unordered_set<std::string> g_warned;
@@ -67,11 +67,11 @@ namespace tau::assets
         std::vector<std::pair<void*, asset_guid_t>> g_module_pins;
 
         asset_type_t g_types[MAX_TYPES];
-        u32_t g_type_count = 0;
+        u32 g_type_count = 0;
 
         // queued or running; UPLOADING ones in g_uploading
-        std::atomic<u32_t> g_in_flight = 0;
-        std::atomic<u32_t> g_uploading = 0;
+        std::atomic<u32> g_in_flight = 0;
+        std::atomic<u32> g_uploading = 0;
         // stop_loading(): no load starts, async refused
         std::atomic<bool> g_stopping = false;
 
@@ -95,10 +95,10 @@ namespace tau::assets
         std::vector<asset_handle_t> g_reloaded_frame;
 
         // file bytes read and not yet consumed by a loader; the IO thread waits above it
-        constexpr u64_t READ_AHEAD_LIMIT = 256ull << 20;
+        constexpr u64 READ_AHEAD_LIMIT = 256ull << 20;
         std::mutex g_read_mutex;
         std::condition_variable g_read_cv;
-        u64_t g_read_ahead = 0;
+        u64 g_read_ahead = 0;
 
         bool in_flight_state(asset_state_e state)
         {
@@ -106,7 +106,7 @@ namespace tau::assets
                    state == asset_state_e::READING || state == asset_state_e::READ || state == asset_state_e::UPLOADING;
         }
 
-        void release_read_ahead(u64_t bytes)
+        void release_read_ahead(u64 bytes)
         {
             if (bytes == 0) { return; }
             {
@@ -116,7 +116,7 @@ namespace tau::assets
             g_read_cv.notify_all();
         }
 
-        std::optional<std::vector<u8_t>> read_cooked(const asset_type_t* type, const std::string& path)
+        std::optional<std::vector<u8>> read_cooked(const asset_type_t* type, const std::string& path)
         {
             ZoneScopedN("asset read");
             ZoneText(path.data(), path.size());
@@ -131,17 +131,17 @@ namespace tau::assets
             // the asset being loaded: dep_changed() target for unloaded refs
             asset_guid_t loading = 0;
             // await_upload(): newest copy
-            u64_t upload = 0;
+            u64 upload = 0;
         };
 
         thread_local load_scope_t* t_scope = nullptr;
 
         std::string extension_of(std::string_view path)
         {
-            const std::size_t dot = path.find_last_of('.');
+            const size_t dot = path.find_last_of('.');
             if (dot == std::string_view::npos) { return {}; }
 
-            const std::size_t slash = path.find_last_of("/\\");
+            const size_t slash = path.find_last_of("/\\");
             if (slash != std::string_view::npos && dot < slash) { return {}; }
 
             std::string ext(path.substr(dot));
@@ -149,7 +149,7 @@ namespace tau::assets
             return ext;
         }
 
-        slot_t* slot_at(u32_t index)
+        slot_t* slot_at(u32 index)
         {
             if (index / CHUNK_SLOTS >= MAX_CHUNKS) { return nullptr; }
 
@@ -157,7 +157,7 @@ namespace tau::assets
             return chunk ? &chunk->slots[index % CHUNK_SLOTS] : nullptr;
         }
 
-        u32_t index_of(asset_handle_t handle)
+        u32 index_of(asset_handle_t handle)
         {
             if (!handle.is_valid()) { return NO_SLOT; }
 
@@ -168,17 +168,17 @@ namespace tau::assets
             return it != g_by_guid.end() ? it->second : NO_SLOT;
         }
 
-        u32_t take_slot()
+        u32 take_slot()
         {
             if (!g_free.empty())
             {
-                const u32_t index = g_free.back();
+                const u32 index = g_free.back();
                 g_free.pop_back();
                 return index;
             }
 
-            const u32_t index = g_slot_count;
-            const u32_t chunk = index / CHUNK_SLOTS;
+            const u32 index = g_slot_count;
+            const u32 chunk = index / CHUNK_SLOTS;
             if (chunk >= MAX_CHUNKS) { return NO_SLOT; }
 
             if (!g_chunks[chunk].load(std::memory_order_relaxed))
@@ -237,7 +237,7 @@ namespace tau::assets
             std::scoped_lock lock(g_mutex);
             for (const asset_handle_t& handle : handles)
             {
-                const u32_t index = index_of(handle);
+                const u32 index = index_of(handle);
                 if (index == NO_SLOT) { continue; }
 
                 slot_t* slot = slot_at(index);
@@ -306,7 +306,7 @@ namespace tau::assets
         }
 
         // claimed (LOADING); bytes nullopt: missing
-        void run_loader(slot_t* slot, const std::optional<std::vector<u8_t>>& bytes)
+        void run_loader(slot_t* slot, const std::optional<std::vector<u8>>& bytes)
         {
             const std::string path = path_of_slot(slot);
 
@@ -335,7 +335,7 @@ namespace tau::assets
             if (!ok) { TAU_LOG_ERROR("ASSET", "Failed to load {}", path); }
 
             // copy still running: update() or a blocking load publishes
-            const u64_t upload = ok ? scope.upload : 0;
+            const u64 upload = ok ? scope.upload : 0;
             if (upload > 0 && upload > renderer::transfer::completed())
             {
                 slot->upload = upload;
@@ -369,12 +369,12 @@ namespace tau::assets
         }
 
         // locked; 0: none
-        u64_t newest_upload_locked()
+        u64 newest_upload_locked()
         {
-            u64_t newest = 0;
+            u64 newest = 0;
             for (const asset_guid_t guid : g_upload_pending)
             {
-                const u32_t index = index_of({guid, NO_SLOT});
+                const u32 index = index_of({guid, NO_SLOT});
                 const slot_t* slot = index != NO_SLOT ? slot_at(index) : nullptr;
                 if (slot && slot->state.load(std::memory_order_acquire) == asset_state_e::UPLOADING)
                 {
@@ -392,11 +392,11 @@ namespace tau::assets
                 std::scoped_lock lock(g_mutex);
                 if (g_upload_pending.empty()) { return; }
 
-                const u64_t completed = renderer::transfer::completed();
+                const u64 completed = renderer::transfer::completed();
                 std::erase_if(g_upload_pending,
                               [&](asset_guid_t guid)
                               {
-                                  const u32_t index = index_of({guid, NO_SLOT});
+                                  const u32 index = index_of({guid, NO_SLOT});
                                   slot_t* slot = index != NO_SLOT ? slot_at(index) : nullptr;
                                   if (!slot || slot->state.load(std::memory_order_acquire) != asset_state_e::UPLOADING)
                                   {
@@ -431,8 +431,8 @@ namespace tau::assets
         {
             if (!claim(slot, asset_state_e::READ, asset_state_e::LOADING)) { return false; }
 
-            const std::optional<std::vector<u8_t>> bytes = std::exchange(slot->bytes, std::nullopt);
-            const u64_t charged = std::exchange(slot->charged, 0);
+            const std::optional<std::vector<u8>> bytes = std::exchange(slot->bytes, std::nullopt);
+            const u64 charged = std::exchange(slot->charged, 0);
             run_loader(slot, bytes);
             release_read_ahead(charged);
             return true;
@@ -452,7 +452,7 @@ namespace tau::assets
             }
             if (slot->state.load(std::memory_order_acquire) != asset_state_e::QUEUED) { return; }
 
-            const u64_t size = vfs::file_size(cooked_path(type->id, path));
+            const u64 size = vfs::file_size(cooked_path(type->id, path));
             {
                 std::unique_lock lock(g_read_mutex);
                 g_read_cv.wait(lock,
@@ -539,7 +539,7 @@ namespace tau::assets
         };
 
         // locked: caller unloads outside it, unload may load assets
-        freed_t free_slot(u32_t index)
+        freed_t free_slot(u32 index)
         {
             slot_t* slot = slot_at(index);
             const freed_t freed = {slot->type, slot->data,
@@ -572,9 +572,9 @@ namespace tau::assets
         }
 
         // a FAILED asset loads again
-        bool retry_slot(asset_guid_t guid, u32_t depth);
+        bool retry_slot(asset_guid_t guid, u32 depth);
 
-        bool reload_slot(asset_handle_t handle, u32_t depth)
+        bool reload_slot(asset_handle_t handle, u32 depth)
         {
             // deeper means a cycle of assets using each other
             if (depth > 16) { return false; }
@@ -586,7 +586,7 @@ namespace tau::assets
             bool newly_queued = false;
             {
                 std::scoped_lock lock(g_mutex);
-                const u32_t index = index_of(handle);
+                const u32 index = index_of(handle);
                 if (index == NO_SLOT) { return false; }
 
                 slot = slot_at(index);
@@ -621,7 +621,7 @@ namespace tau::assets
             const asset_type_t* type = slot->type;
             void* fresh = type->create();
 
-            const std::optional<std::vector<u8_t>> bytes = read_cooked(type, path);
+            const std::optional<std::vector<u8>> bytes = read_cooked(type, path);
             load_scope_t scope;
             scope.loading = handle.guid;
             load_scope_t* outer = std::exchange(t_scope, &scope);
@@ -666,7 +666,7 @@ namespace tau::assets
             {
                 std::scoped_lock lock(g_mutex);
                 std::vector<asset_handle_t> deps;
-                for (u32_t i = 0; i < g_slot_count; i++)
+                for (u32 i = 0; i < g_slot_count; i++)
                 {
                     slot_t* user = slot_at(i);
                     const asset_guid_t guid = user->guid.load(std::memory_order_relaxed);
@@ -689,7 +689,7 @@ namespace tau::assets
                 }
             }
 
-            u32_t refreshed = 0;
+            u32 refreshed = 0;
             for (const auto& [user_handle, user] : users)
             {
                 if (user->type->dep_changed(user->data, handle) == asset_dep_e::RELOAD)
@@ -709,7 +709,7 @@ namespace tau::assets
             return true;
         }
 
-        bool retry_slot(asset_guid_t guid, u32_t depth)
+        bool retry_slot(asset_guid_t guid, u32 depth)
         {
             asset_handle_t handle;
             {
@@ -733,12 +733,12 @@ namespace tau::assets
             NO_WAIT,
         };
 
-        asset_handle_t load_slot(u64_t type_id, std::string_view path, load_mode_e mode);
+        asset_handle_t load_slot(u64 type_id, std::string_view path, load_mode_e mode);
     } // namespace
 
     namespace
     {
-        asset_handle_t load_slot(u64_t type_id, std::string_view path, load_mode_e mode)
+        asset_handle_t load_slot(u64 type_id, std::string_view path, load_mode_e mode)
         {
             const bool async = mode == load_mode_e::ASYNC;
             const asset_type_t* type = type_by_id(type_id);
@@ -769,7 +769,7 @@ namespace tau::assets
                 }
                 else
                 {
-                    const u32_t index = take_slot();
+                    const u32 index = take_slot();
                     if (index == NO_SLOT)
                     {
                         TAU_LOG_ERROR("ASSET", "Out of asset slots, cannot load {}", path);
@@ -821,10 +821,10 @@ namespace tau::assets
 
     namespace detail
     {
-        asset_handle_t load(u64_t type_id, std::string_view path, bool async)
+        asset_handle_t load(u64 type_id, std::string_view path, bool async)
         { return load_slot(type_id, path, async ? load_mode_e::ASYNC : load_mode_e::BLOCK); }
 
-        void* get(u64_t type_id, asset_handle_t handle)
+        void* get(u64 type_id, asset_handle_t handle)
         {
             if (!handle.is_valid()) { return nullptr; }
 
@@ -842,14 +842,14 @@ namespace tau::assets
         }
     } // namespace detail
 
-    asset_handle_t load(u64_t type_id, std::string_view path) { return detail::load(type_id, path, false); }
+    asset_handle_t load(u64 type_id, std::string_view path) { return detail::load(type_id, path, false); }
 
     namespace
     {
         // locked
         void add_waiter_locked(asset_handle_t dep, asset_guid_t user)
         {
-            const u32_t index = index_of(dep);
+            const u32 index = index_of(dep);
             if (index == NO_SLOT || dep.guid == user ||
                 !in_flight_state(slot_at(index)->state.load(std::memory_order_acquire)))
             {
@@ -861,7 +861,7 @@ namespace tau::assets
         }
     } // namespace
 
-    asset_handle_t load_ref(u64_t type_id, std::string_view path)
+    asset_handle_t load_ref(u64 type_id, std::string_view path)
     {
         const asset_type_t* type = type_by_id(type_id);
         const bool in_loader = t_scope && t_scope->loading != 0;
@@ -883,10 +883,10 @@ namespace tau::assets
         if (user == nullptr || !dep.is_valid() || (t_scope && t_scope->loading != 0)) { return; }
 
         std::scoped_lock lock(g_mutex);
-        const u32_t index = index_of(dep);
+        const u32 index = index_of(dep);
         if (index == NO_SLOT || !in_flight_state(slot_at(index)->state.load(std::memory_order_acquire))) { return; }
 
-        for (u32_t i = 0; i < g_slot_count; i++)
+        for (u32 i = 0; i < g_slot_count; i++)
         {
             const slot_t* slot = slot_at(i);
             if (slot->data != user) { continue; }
@@ -896,7 +896,7 @@ namespace tau::assets
         }
     }
 
-    void await_upload(u64_t value)
+    void await_upload(u64 value)
     {
         if (t_scope && t_scope->loading != 0)
         {
@@ -982,15 +982,15 @@ namespace tau::assets
     std::span<const asset_handle_t> ready_this_frame() { return g_ready_frame; }
     std::span<const asset_handle_t> reloaded_this_frame() { return g_reloaded_frame; }
 
-    bool wait_all(u32_t timeout_ms)
+    bool wait_all(u32 timeout_ms)
     {
         using clock = std::chrono::steady_clock;
         const clock::time_point end = clock::now() + std::chrono::milliseconds(timeout_ms);
         for (;;)
         {
             const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(end - clock::now()).count();
-            const bool idle = jobs::wait_idle(static_cast<u32_t>(std::max<i64>(left, 0)));
-            u64_t newest = 0;
+            const bool idle = jobs::wait_idle(static_cast<u32>(std::max<i64>(left, 0)));
+            u64 newest = 0;
             {
                 std::scoped_lock lock(g_mutex);
                 newest = newest_upload_locked();
@@ -1004,24 +1004,24 @@ namespace tau::assets
         }
     }
 
-    u32_t in_flight()
+    u32 in_flight()
     { return g_in_flight.load(std::memory_order_acquire) + g_uploading.load(std::memory_order_acquire); }
 
     asset_state_e state(asset_handle_t handle)
     {
         std::scoped_lock lock(g_mutex);
-        const u32_t index = index_of(handle);
+        const u32 index = index_of(handle);
         if (index == NO_SLOT) { return asset_state_e::NONE; }
 
         const asset_state_e state = slot_at(index)->state.load(std::memory_order_acquire);
         return in_flight_state(state) ? (state == asset_state_e::QUEUED ? state : asset_state_e::LOADING) : state;
     }
 
-    std::vector<asset_handle_t> loaded(u64_t type_id)
+    std::vector<asset_handle_t> loaded(u64 type_id)
     {
         std::vector<asset_handle_t> out;
         std::scoped_lock lock(g_mutex);
-        for (u32_t i = 0; i < g_slot_count; i++)
+        for (u32 i = 0; i < g_slot_count; i++)
         {
             const slot_t* slot = slot_at(i);
             const asset_guid_t guid = slot->guid.load(std::memory_order_relaxed);
@@ -1039,10 +1039,10 @@ namespace tau::assets
 
     bool keeps_sources() { return g_keep_sources.load(std::memory_order_relaxed); }
 
-    u64_t type_of(asset_handle_t handle)
+    u64 type_of(asset_handle_t handle)
     {
         std::scoped_lock lock(g_mutex);
-        const u32_t index = index_of(handle);
+        const u32 index = index_of(handle);
         return index != NO_SLOT ? slot_at(index)->type->id : 0;
     }
 
@@ -1051,7 +1051,7 @@ namespace tau::assets
         if (!handle.is_valid()) { return {}; }
 
         std::scoped_lock lock(g_mutex);
-        if (const u32_t index = index_of(handle); index != NO_SLOT) { return slot_at(index)->path; }
+        if (const u32 index = index_of(handle); index != NO_SLOT) { return slot_at(index)->path; }
 
         const auto it = g_path_by_guid.find(handle.guid);
         return it != g_path_by_guid.end() ? it->second : std::string{};
@@ -1082,7 +1082,7 @@ namespace tau::assets
         void* module = modules::base_of(TAU_CALLER_ADDRESS());
 
         std::scoped_lock lock(g_mutex);
-        const u32_t index = index_of(handle);
+        const u32 index = index_of(handle);
         if (index == NO_SLOT) { return handle; }
 
         slot_t* slot = slot_at(index);
@@ -1096,7 +1096,7 @@ namespace tau::assets
         void* module = modules::base_of(TAU_CALLER_ADDRESS());
 
         std::scoped_lock lock(g_mutex);
-        const u32_t index = index_of(handle);
+        const u32 index = index_of(handle);
         if (index == NO_SLOT) { return; }
 
         slot_t* slot = slot_at(index);
@@ -1114,10 +1114,10 @@ namespace tau::assets
 
     namespace
     {
-        u32_t release_pins_of(void* module_base)
+        u32 release_pins_of(void* module_base)
         {
             std::scoped_lock lock(g_mutex);
-            u32_t released = 0;
+            u32 released = 0;
             std::erase_if(g_module_pins,
                           [&](const std::pair<void*, asset_guid_t>& record)
                           {
@@ -1131,10 +1131,10 @@ namespace tau::assets
             return released;
         }
 
-        u32_t remove_roots_of(void* module_base)
+        u32 remove_roots_of(void* module_base)
         {
             std::scoped_lock lock(g_mutex);
-            return static_cast<u32_t>(
+            return static_cast<u32>(
                 std::erase_if(g_roots, [module_base](roots_fn_t fn)
                               { return os::module_base_of(reinterpret_cast<const void*>(fn)) == module_base; }));
         }
@@ -1166,11 +1166,11 @@ namespace tau::assets
         settled_t out;
         std::scoped_lock lock(g_mutex);
 
-        std::unordered_set<u32_t> seen;
-        std::vector<u32_t> work;
+        std::unordered_set<u32> seen;
+        std::vector<u32> work;
         const auto visit = [&](asset_handle_t handle)
         {
-            const u32_t index = index_of(handle);
+            const u32 index = index_of(handle);
             if (index != NO_SLOT && seen.insert(index).second) { work.push_back(index); }
         };
         for (const asset_handle_t& handle : handles) { visit(handle); }
@@ -1208,8 +1208,8 @@ namespace tau::assets
         {
             std::scoped_lock lock(g_mutex);
 
-            std::vector<u32_t> work;
-            const auto mark = [&work](u32_t index)
+            std::vector<u32> work;
+            const auto mark = [&work](u32 index)
             {
                 if (index == NO_SLOT) { return; }
 
@@ -1220,9 +1220,9 @@ namespace tau::assets
                 work.push_back(index);
             };
 
-            for (u32_t i = 0; i < g_slot_count; i++) { slot_at(i)->marked = false; }
+            for (u32 i = 0; i < g_slot_count; i++) { slot_at(i)->marked = false; }
 
-            for (u32_t i = 0; i < g_slot_count; i++)
+            for (u32 i = 0; i < g_slot_count; i++)
             {
                 const slot_t* slot = slot_at(i);
                 if (slot->guid.load(std::memory_order_relaxed) == 0) { continue; }
@@ -1250,7 +1250,7 @@ namespace tau::assets
                 for (const asset_handle_t& dep : deps) { mark(index_of(dep)); }
             }
 
-            for (u32_t i = 0; i < g_slot_count; i++)
+            for (u32 i = 0; i < g_slot_count; i++)
             {
                 const slot_t* slot = slot_at(i);
                 if (slot->guid.load(std::memory_order_relaxed) == 0 || slot->marked) { continue; }
@@ -1282,10 +1282,10 @@ namespace tau::assets
     {
         g_stopping.store(true, std::memory_order_seq_cst);
 
-        u32_t failed = 0;
+        u32 failed = 0;
         {
             std::scoped_lock lock(g_mutex);
-            for (u32_t i = 0; i < g_slot_count; i++)
+            for (u32 i = 0; i < g_slot_count; i++)
             {
                 slot_t* slot = slot_at(i);
                 if (slot->guid.load(std::memory_order_relaxed) != 0 && fail_unstarted(slot)) { failed++; }
@@ -1305,7 +1305,7 @@ namespace tau::assets
     {
         // device idle: pending copies publish, so unload follows publish
         {
-            u64_t newest = 0;
+            u64 newest = 0;
             {
                 std::scoped_lock lock(g_mutex);
                 newest = newest_upload_locked();
@@ -1317,7 +1317,7 @@ namespace tau::assets
         std::vector<freed_t> freed;
         {
             std::scoped_lock lock(g_mutex);
-            for (u32_t i = 0; i < g_slot_count; i++)
+            for (u32 i = 0; i < g_slot_count; i++)
             {
                 if (slot_at(i)->guid.load(std::memory_order_relaxed) != 0) { freed.push_back(free_slot(i)); }
             }
@@ -1483,7 +1483,7 @@ namespace tau::assets
 
     void add_type(const asset_type_t& type)
     {
-        for (u32_t i = 0; i < g_type_count; i++)
+        for (u32 i = 0; i < g_type_count; i++)
         {
             if (g_types[i].id == type.id)
             {
@@ -1503,9 +1503,9 @@ namespace tau::assets
 
     std::span<const asset_type_t> types() { return {g_types, g_type_count}; }
 
-    const asset_type_t* type_by_id(u64_t id)
+    const asset_type_t* type_by_id(u64 id)
     {
-        for (u32_t i = 0; i < g_type_count; i++)
+        for (u32 i = 0; i < g_type_count; i++)
         {
             if (g_types[i].id == id) { return &g_types[i]; }
         }
@@ -1514,7 +1514,7 @@ namespace tau::assets
 
     const asset_type_t* type_by_key(std::string_view key)
     {
-        for (u32_t i = 0; i < g_type_count; i++)
+        for (u32 i = 0; i < g_type_count; i++)
         {
             if (g_types[i].key == key) { return &g_types[i]; }
         }
@@ -1526,32 +1526,32 @@ namespace tau::assets
         const std::string ext = extension_of(path_or_ext);
         if (ext.empty()) { return nullptr; }
 
-        for (u32_t i = 0; i < g_type_count; i++)
+        for (u32 i = 0; i < g_type_count; i++)
         {
             const std::vector<std::string_view>& sources = g_types[i].source_extensions;
             if (std::find(sources.begin(), sources.end(), ext) != sources.end()) { return &g_types[i]; }
         }
-        for (u32_t i = 0; i < g_type_count; i++)
+        for (u32 i = 0; i < g_type_count; i++)
         {
             if (!g_types[i].sub_extension.empty() && g_types[i].sub_extension == ext) { return &g_types[i]; }
         }
         return nullptr;
     }
 
-    bool path_is(std::string_view path, u64_t type_id)
+    bool path_is(std::string_view path, u64 type_id)
     {
         const asset_type_t* type = type_by_path(path);
         return type && type->id == type_id;
     }
 
-    std::string cooked_name(u64_t type_id, asset_guid_t guid)
+    std::string cooked_name(u64 type_id, asset_guid_t guid)
     {
         const asset_type_t* type = type_by_id(type_id);
         if (!type || guid == 0) { return {}; }
         return guid_text(guid) + std::string(type->cooked_extension);
     }
 
-    std::string cooked_path(u64_t type_id, std::string_view source_path)
+    std::string cooked_path(u64 type_id, std::string_view source_path)
     {
         const std::optional<vfs::asset_path_parts_t> parts = vfs::split_asset_path(source_path);
         if (!parts) { return {}; }
@@ -1567,7 +1567,7 @@ namespace tau::assets
 
     std::optional<sub_asset_path_t> split_sub_asset(std::string_view path)
     {
-        for (std::size_t slash = path.find('/'); slash != std::string_view::npos; slash = path.find('/', slash + 1))
+        for (size_t slash = path.find('/'); slash != std::string_view::npos; slash = path.find('/', slash + 1))
         {
             const std::string_view head = path.substr(0, slash);
             const std::string_view name = path.substr(slash + 1);

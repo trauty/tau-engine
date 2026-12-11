@@ -17,7 +17,7 @@ namespace tau { struct world_t; }
 namespace tau::input
 {
     // physical keys (positions): W stays in place on any layout, display_name gives the layout's label
-    enum class key_e : u32_t
+    enum class key_e : u32
     {
         UNKNOWN = 0,
 
@@ -92,7 +92,7 @@ namespace tau::input
         COUNT
     };
 
-    enum class mouse_button_e : u8_t
+    enum class mouse_button_e : u8
     {
         LEFT = 0,
         MIDDLE,
@@ -104,7 +104,7 @@ namespace tau::input
     };
 
     // what a binding reads
-    enum class source_e : u8_t
+    enum class source_e : u8
     {
         NONE,
         KEY,
@@ -119,17 +119,17 @@ namespace tau::input
     {
         source_e source = source_e::NONE;
         // key_e / mouse_button_e
-        u8_t code = 0;
+        u8 code = 0;
         // what the binding adds to the action's value: keys and buttons while held, motion and scroll per unit
         vec2 scale = {1.0f, 0.0f};
 
         constexpr binding_t() = default;
         constexpr binding_t(key_e key, vec2 scale_ = {1.0f, 0.0f})
-            : source(source_e::KEY), code(static_cast<u8_t>(key)), scale(scale_)
+            : source(source_e::KEY), code(static_cast<u8>(key)), scale(scale_)
         {
         }
         constexpr binding_t(mouse_button_e button, vec2 scale_ = {1.0f, 0.0f})
-            : source(source_e::MOUSE_BUTTON), code(static_cast<u8_t>(button)), scale(scale_)
+            : source(source_e::MOUSE_BUTTON), code(static_cast<u8>(button)), scale(scale_)
         {
         }
         constexpr binding_t(source_e source_, vec2 scale_) : source(source_), scale(scale_) {}
@@ -144,7 +144,7 @@ namespace tau::input
         { return source == o.source && code == o.code && scale.x == o.scale.x && scale.y == o.scale.y; }
     };
 
-    enum class action_kind_e : u8_t
+    enum class action_kind_e : u8
     {
         // pressed / held / released
         BUTTON,
@@ -154,7 +154,7 @@ namespace tau::input
         AXIS_2D,
     };
 
-    constexpr u32_t MAX_BINDINGS = 8;
+    constexpr u32 MAX_BINDINGS = 8;
 
     // TAU_ACTION's options, in this order: TAU_ACTION(move, AXIS_2D, .bindings = {{key_e::W, {0, 1}}, ...})
     struct action_desc_t
@@ -168,7 +168,7 @@ namespace tau::input
 
     struct action_t
     {
-        u32_t id = 0;
+        u32 id = 0;
         bool operator==(const action_t&) const = default;
     };
 

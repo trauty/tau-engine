@@ -6,7 +6,7 @@
 
 namespace tau
 {
-    std::optional<clip_t> asset_loader_t<clip_t>::load(const std::string& path, std::span<const u8_t> bytes)
+    std::optional<clip_t> asset_loader_t<clip_t>::load(const std::string& path, std::span<const u8> bytes)
     {
         byte_reader_t in{bytes};
         const clip_header_t header = in.read<clip_header_t>();
@@ -19,7 +19,7 @@ namespace tau
         clip_t clip;
         clip.duration = header.duration;
         clip.channels.reserve(header.channel_count);
-        for (u32_t i = 0; i < header.channel_count && in.ok; i++)
+        for (u32 i = 0; i < header.channel_count && in.ok; i++)
         {
             const clip_channel_record_t record = in.read<clip_channel_record_t>();
 

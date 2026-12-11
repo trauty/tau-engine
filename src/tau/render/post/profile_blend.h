@@ -16,7 +16,7 @@ namespace tau::renderer
 namespace tau::renderer::profile_blend
 {
     // the reference holds until the frame's end (other views resolved meanwhile)
-    const view_profile_t& resolve(u32_t view_hash, const view_profile_t& base, const render_scene_t* scene,
+    const view_profile_t& resolve(u32 view_hash, const view_profile_t& base, const render_scene_t* scene,
                                   const vec3& position);
 
     // the LUTs the view's grade crossfades: the base's at 1, each volume that sets one fading those before it by
@@ -28,7 +28,7 @@ namespace tau::renderer::profile_blend
 
         bool operator==(const lut_mix_t&) const = default;
     };
-    const lut_mix_t& lut_mix(u32_t view_hash);
+    const lut_mix_t& lut_mix(u32 view_hash);
     void shutdown();
 
     // 1 inside the box, falling to 0 over the blend distance (metres) outside it; global: 1

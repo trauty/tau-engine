@@ -12,14 +12,14 @@ namespace tau::cooker::model
     struct texture_ref_t
     {
         i32 image = -1;
-        u32_t uv_set = 0;
+        u32 uv_set = 0;
         // KHR_texture_transform
         f32 offset[2] = {0.0f, 0.0f};
         f32 scale[2] = {1.0f, 1.0f};
         f32 rotation = 0.0f;
     };
 
-    enum class alpha_mode_e : u8_t
+    enum class alpha_mode_e : u8
     {
         OPAQUE,
         MASK,
@@ -56,7 +56,7 @@ namespace tau::cooker::model
         // external: the file on disk
         std::string path;
         // embedded: the encoded file and its extension
-        std::vector<u8_t> bytes;
+        std::vector<u8> bytes;
         std::string extension;
     };
 
@@ -76,13 +76,13 @@ namespace tau::cooker::model
         std::vector<f32> uv0;       // xy
         std::vector<f32> uv1;       // xy
         std::vector<f32> colors;    // rgba
-        std::vector<u16_t> joints;  // 4
+        std::vector<u16> joints;    // 4
         std::vector<f32> weights;   // 4
-        std::vector<u32_t> indices;
+        std::vector<u32> indices;
         std::vector<morph_target_desc_t> targets;
         i32 material = -1;
 
-        u32_t vertex_count() const { return static_cast<u32_t>(positions.size() / 3); }
+        u32 vertex_count() const { return static_cast<u32>(positions.size() / 3); }
     };
 
     struct mesh_desc_t
@@ -115,7 +115,7 @@ namespace tau::cooker::model
         std::vector<f32> inverse_binds;
     };
 
-    enum class channel_path_e : u8_t
+    enum class channel_path_e : u8
     {
         TRANSLATION,
         ROTATION,
@@ -123,7 +123,7 @@ namespace tau::cooker::model
         WEIGHTS,
     };
 
-    enum class interpolation_e : u8_t
+    enum class interpolation_e : u8
     {
         STEP,
         LINEAR,
@@ -159,7 +159,7 @@ namespace tau::cooker::model
         std::vector<std::string> buffers;
     };
 
-    enum class read_e : u8_t
+    enum class read_e : u8
     {
         // names, nodes, materials, skins, clips without keys: guid listing and prefabs
         STRUCTURE,

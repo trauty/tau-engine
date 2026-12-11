@@ -5,7 +5,7 @@
 
 namespace tau
 {
-    enum class body_type_e : u8_t
+    enum class body_type_e : u8
     {
         STATIC,
         KINEMATIC,
@@ -17,7 +17,7 @@ namespace tau
         body_type_e type = body_type_e::DYNAMIC;
         bool is_sensor = false;
         bool continuous = false;
-        u32_t layer = 0;
+        u32 layer = 0;
 
         f32 mass = 1.0f;
         f32 friction = 0.5f;

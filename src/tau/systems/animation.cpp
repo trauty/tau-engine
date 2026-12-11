@@ -29,10 +29,10 @@ namespace tau::animation_system
         // each joint relative to the skeleton's root entity, parents first
         void joint_matrices(const skeleton_t& skeleton, const std::vector<joint_pose_t>& pose, std::vector<mat4>& out)
         {
-            const std::size_t n = skeleton.joints.size();
+            const size_t n = skeleton.joints.size();
             out.assign(n, mat4{});
-            std::vector<u8_t> done(n, 0);
-            const auto solve = [&](auto&& self, std::size_t j) -> const mat4&
+            std::vector<u8> done(n, 0);
+            const auto solve = [&](auto&& self, size_t j) -> const mat4&
             {
                 if (done[j] != 0) { return out[j]; }
                 // a cycle in a broken file ends here
@@ -40,32 +40,32 @@ namespace tau::animation_system
                 const joint_pose_t& p = pose[j];
                 const mat4 local = trs(p.translation, p.rotation, p.scale);
                 const i32 parent = skeleton.joints[j].parent;
-                out[j] = parent >= 0 && done[static_cast<std::size_t>(parent)] != 2
-                             ? self(self, static_cast<std::size_t>(parent)) * local
+                out[j] = parent >= 0 && done[static_cast<size_t>(parent)] != 2
+                             ? self(self, static_cast<size_t>(parent)) * local
                              : local;
                 done[j] = 1;
                 return out[j];
             };
-            for (std::size_t j = 0; j < n; j++) { solve(solve, j); }
+            for (size_t j = 0; j < n; j++) { solve(solve, j); }
         }
 
         void rest_pose(const skeleton_t& skeleton, std::vector<joint_pose_t>& pose)
         {
             pose.resize(skeleton.joints.size());
-            for (std::size_t j = 0; j < pose.size(); j++)
+            for (size_t j = 0; j < pose.size(); j++)
             {
                 pose[j] = {skeleton.joints[j].translation, skeleton.joints[j].rotation, skeleton.joints[j].scale};
             }
         }
 
         // the value of a channel at t, n floats per key value (glTF: cubic keys hold in tangent, value, out tangent)
-        void sample(const clip_channel_t& c, f32 t, u32_t n, f32* out)
+        void sample(const clip_channel_t& c, f32 t, u32 n, f32* out)
         {
-            const std::size_t keys = c.times.size();
+            const size_t keys = c.times.size();
             if (keys == 0) { return; }
             const bool cubic = c.interpolation == clip_interpolation_e::CUBIC_SPLINE;
-            const std::size_t stride = cubic ? 3 * n : n;
-            const std::size_t value = cubic ? n : 0;
+            const size_t stride = cubic ? 3 * n : n;
+            const size_t value = cubic ? n : 0;
             if (c.values.size() < keys * stride) { return; }
             const f32* times = c.times.data();
             const f32* values = c.values.data();
@@ -80,11 +80,11 @@ namespace tau::animation_system
                 return;
             }
             // times[lo] <= t < times[hi]
-            std::size_t lo = 0;
-            std::size_t hi = keys - 1;
+            size_t lo = 0;
+            size_t hi = keys - 1;
             while (hi - lo > 1)
             {
-                const std::size_t mid = (lo + hi) / 2;
+                const size_t mid = (lo + hi) / 2;
                 (times[mid] <= t ? lo : hi) = mid;
             }
             const f32 dt = times[hi] - times[lo];
@@ -101,7 +101,7 @@ namespace tau::animation_system
                 const f32 h10 = u3 - 2 * u2 + u;
                 const f32 h01 = -2 * u3 + 3 * u2;
                 const f32 h11 = u3 - u2;
-                for (u32_t k = 0; k < n; k++)
+                for (u32 k = 0; k < n; k++)
                 {
                     out[k] = h00 * v0[n + k] + h10 * dt * v0[2 * n + k] + h01 * v1[n + k] + h11 * dt * v1[k];
                 }
@@ -116,11 +116,11 @@ namespace tau::animation_system
             }
             else
             {
-                for (u32_t k = 0; k < n; k++) { out[k] = v0[k] + (v1[k] - v0[k]) * u; }
+                for (u32 k = 0; k < n; k++) { out[k] = v0[k] + (v1[k] - v0[k]) * u; }
             }
         }
 
-        u32_t width_of(const clip_channel_t& c)
+        u32 width_of(const clip_channel_t& c)
         {
             switch (c.path)
             {
@@ -129,9 +129,9 @@ namespace tau::animation_system
             case clip_path_e::ROTATION: return 4;
             case clip_path_e::WEIGHTS: break;
             }
-            const std::size_t keys = c.times.size();
-            const std::size_t per_key = keys > 0 ? c.values.size() / keys : 0;
-            return static_cast<u32_t>(c.interpolation == clip_interpolation_e::CUBIC_SPLINE ? per_key / 3 : per_key);
+            const size_t keys = c.times.size();
+            const size_t per_key = keys > 0 ? c.values.size() / keys : 0;
+            return static_cast<u32>(c.interpolation == clip_interpolation_e::CUBIC_SPLINE ? per_key / 3 : per_key);
         }
 
         std::string name_of(const ecs::registry_t& reg, ecs::entity_t e)
@@ -155,7 +155,7 @@ namespace tau::animation_system
                     skinned.push_back(e);
                     if (sm->skeleton.is_valid() && !skeleton_of(*sm)) { complete = false; }
                 }
-                std::unordered_map<std::string, u32_t> uses;
+                std::unordered_map<std::string, u32> uses;
                 for (ecs::entity_t child = transform_system::first_child(reg, e); child != ecs::NULL_ENTITY;
                      child = transform_system::next_sibling(reg, child))
                 {
@@ -170,14 +170,14 @@ namespace tau::animation_system
                     }
                     const std::string name = name_of(reg, child);
                     std::string child_path = base.empty() ? name : base + "/" + name;
-                    if (const u32_t n = uses[child_path]++; n > 0) { child_path += "~" + std::to_string(n); }
+                    if (const u32 n = uses[child_path]++; n > 0) { child_path += "~" + std::to_string(n); }
                     self(self, child, child_path);
                 }
             };
             visit(visit, root, {});
 
             player.bindings.clear();
-            for (u32_t c = 0; c < clip.channels.size(); c++)
+            for (u32 c = 0; c < clip.channels.size(); c++)
             {
                 const clip_channel_t& channel = clip.channels[c];
                 if (channel.path == clip_path_e::WEIGHTS)
@@ -206,7 +206,7 @@ namespace tau::animation_system
                 {
                     const skeleton_t* sk = skeleton_of(reg.get<skinned_mesh_t>(e));
                     if (!sk) { continue; }
-                    for (u32_t j = 0; j < sk->joints.size(); j++)
+                    for (u32 j = 0; j < sk->joints.size(); j++)
                     {
                         if (sk->joints[j].path != channel.target) { continue; }
                         player.bindings.push_back({c, clip_binding_e::JOINT, e, j});
@@ -239,7 +239,7 @@ namespace tau::animation_system
                     continue;
                 }
                 const clip_channel_t& channel = clip.channels[b.channel];
-                const u32_t n = width_of(channel);
+                const u32 n = width_of(channel);
                 if (n == 0 || n > 64) { continue; }
                 sample(channel, t, n, v);
 
@@ -294,7 +294,7 @@ namespace tau::animation_system
             for (auto [e, sm] : reg.view<skinned_mesh_t>().each())
             {
                 const skeleton_t* sk = skeleton_of(sm);
-                const std::size_t joints = sk ? sk->joints.size() : 0;
+                const size_t joints = sk ? sk->joints.size() : 0;
                 if (sm.pose.size() == joints) { continue; }
                 if (sk) { rest_pose(*sk, sm.pose); }
                 else
@@ -313,7 +313,7 @@ namespace tau::animation_system
         ZoneScopedN("Clip players");
         // before the players write joints
         fit_poses(reg);
-        std::unordered_set<u64_t> reloaded;
+        std::unordered_set<u64> reloaded;
         for (const asset_handle_t h : assets::reloaded_this_frame()) { reloaded.insert(h.guid); }
 
         for (auto [e, player] : reg.view<clip_player_t>().each())
@@ -322,7 +322,7 @@ namespace tau::animation_system
             if (!clip) { continue; }
 
             // again for another clip, a reload, a hierarchy change below, or what was missing the last time
-            const u32_t hierarchy = transform_system::subtree_version(reg, e);
+            const u32 hierarchy = transform_system::subtree_version(reg, e);
             if (!player.bound || player.bound_clip != player.clip.handle.guid || player.bound_hierarchy != hierarchy ||
                 !reloaded.empty())
             {
@@ -399,7 +399,7 @@ namespace tau::animation_system
                     reg.valid(sm.skeleton_root) ? transform_system::shown_world_matrix(reg, sm.skeleton_root) : mat4{};
                 const mat4 base = to_mesh * root;
                 sm.palette.resize(joints.size());
-                for (std::size_t j = 0; j < joints.size(); j++)
+                for (size_t j = 0; j < joints.size(); j++)
                 {
                     const mat4 m = base * joints[j] * sk->joints[j].inverse_bind;
                     changed |= !same(m, sm.palette[j]);
@@ -415,12 +415,12 @@ namespace tau::animation_system
             // a joint's box through its matrix holds what it moves; without joints the mesh's own bounds
             vec3 lo = {FLT_MAX, FLT_MAX, FLT_MAX};
             vec3 hi = {-FLT_MAX, -FLT_MAX, -FLT_MAX};
-            const std::size_t boxes = mesh ? std::min(mesh->joint_boxes.size() / 6, sm.palette.size()) : 0;
-            for (std::size_t j = 0; j < boxes; j++)
+            const size_t boxes = mesh ? std::min(mesh->joint_boxes.size() / 6, sm.palette.size()) : 0;
+            for (size_t j = 0; j < boxes; j++)
             {
                 const f32* b = mesh->joint_boxes.data() + j * 6;
                 if (b[0] > b[3]) { continue; }
-                for (u32_t corner = 0; corner < 8; corner++)
+                for (u32 corner = 0; corner < 8; corner++)
                 {
                     const vec3 p = {b[(corner & 1) ? 3 : 0], b[(corner & 2) ? 4 : 1], b[(corner & 4) ? 5 : 2]};
                     const vec3 q = (sm.palette[j] * vec4{p, 1.0f}).xyz();

@@ -24,15 +24,15 @@ namespace tau::renderer::transparency
     {
         // the scene's transparent instances, those drawn this frame (a meshlet inside the view), their meshlets drawn,
         // the draws (runs of one instance and pipeline in the sorted order)
-        u32_t listed = 0;
-        u32_t drawn = 0;
-        u32_t meshlets = 0;
-        u32_t draws = 0;
+        u32 listed = 0;
+        u32 drawn = 0;
+        u32 meshlets = 0;
+        u32 draws = 0;
         // the lit image copied for them (no fog this frame)
         bool copied = false;
     };
     // the view's this frame, as recorded
-    stats_t stats(u32_t view_hash);
+    stats_t stats(u32 view_hash);
     // stats provider
-    void write_stats(u32_t view_hash, stats::sink_t& out);
+    void write_stats(u32 view_hash, stats::sink_t& out);
 } // namespace tau::renderer::transparency

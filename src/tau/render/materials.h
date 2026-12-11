@@ -19,10 +19,10 @@ namespace tau::renderer::materials
     void shutdown();
 
     // any thread
-    TAU_ENGINE_API u32_t add(const material_t& material);
-    TAU_ENGINE_API void update(u32_t row, const material_t& material);
+    TAU_ENGINE_API u32 add(const material_t& material);
+    TAU_ENGINE_API void update(u32 row, const material_t& material);
     // freed after the frames in flight
-    TAU_ENGINE_API void remove(u32_t row);
+    TAU_ENGINE_API void remove(u32 row);
     // every live row's class again (the class list changed)
     void resolve_classes();
 
@@ -32,13 +32,13 @@ namespace tau::renderer::materials
     void commit(const graph::graph_t& world);
     void import(graph::graph_t& view);
     // bit per class with a live material row, as of this frame's build
-    u32_t class_mask();
+    u32 class_mask();
     // this frame's table (MaterialRow per row)
     TAU_ENGINE_API graph::buffer_h rows(const graph::graph_t& g);
     TAU_ENGINE_API VkDeviceAddress rows_address();
     // the rows changed since `cursor` (a value it returned) into `out`, returns the new cursor;
     // complete false: the log no longer reaches back that far
-    u64_t changed_since(u64_t cursor, std::vector<u32_t>& out, bool& complete);
+    u64 changed_since(u64 cursor, std::vector<u32>& out, bool& complete);
 
     // the rows as written last, under the row table's lock (lock_rows(), any thread); taken after an instance table's
     // and the parts' locks
@@ -46,9 +46,9 @@ namespace tau::renderer::materials
     {
         table::locked_t<const table::table_t> rows;
 
-        gpu::MaterialRow row(u32_t row) const
+        gpu::MaterialRow row(u32 row) const
         { return row < rows.slots() ? *rows.row<gpu::MaterialRow>(0, row) : gpu::MaterialRow{}; }
-        u32_t flags(u32_t row) const { return row < rows.slots() ? rows.row<gpu::MaterialRow>(0, row)->flags : 0u; }
+        u32 flags(u32 row) const { return row < rows.slots() ? rows.row<gpu::MaterialRow>(0, row)->flags : 0u; }
     };
     rows_lock_t lock_rows();
 } // namespace tau::renderer::materials

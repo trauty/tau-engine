@@ -77,15 +77,15 @@ namespace tau::os
                                                 const output_line_fn_t& on_line = {},
                                                 process_cancel_t* cancel = nullptr);
 
-    TAU_ENGINE_API u64_t process_id();
+    TAU_ENGINE_API u64 process_id();
 
     // temp file beside the target, renamed over it: a crash, kill or full disk keeps the old file
     // makes missing parent folders; false: logged, the target untouched
     TAU_ENGINE_API bool write_file_atomic(const std::filesystem::path& path, std::string_view bytes);
-    inline bool write_file_atomic(const std::filesystem::path& path, std::span<const u8_t> bytes)
+    inline bool write_file_atomic(const std::filesystem::path& path, std::span<const u8> bytes)
     { return write_file_atomic(path, std::string_view(reinterpret_cast<const char*>(bytes.data()), bytes.size())); }
     // failed writes since the start: a tool fails its run on any
-    TAU_ENGINE_API u32_t failed_writes();
+    TAU_ENGINE_API u32 failed_writes();
 
     // exclusive, held until unlock or the process ends (a killed holder frees it), never inherited by children
     // flock / LockFileEx: the lock xmake's io.openlock takes
@@ -104,7 +104,7 @@ namespace tau::os
     TAU_ENGINE_API void unlock_file(file_lock_t& lock);
 
     // physical memory free for a new allocation without swapping, 0 if unknown
-    TAU_ENGINE_API u64_t available_memory();
+    TAU_ENGINE_API u64 available_memory();
 
     // the running binary's folder, empty if unknown
     TAU_ENGINE_API std::filesystem::path executable_dir();

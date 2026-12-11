@@ -35,15 +35,15 @@ namespace tau::renderer::decals
     {
         constexpr const char* GRID_PATH = "engine://assets/shaders/decal_grid.slang";
         // the grid names decals by u16
-        constexpr u32_t MAX_DECALS = 0xFFFF;
+        constexpr u32 MAX_DECALS = 0xFFFF;
 
         pipelines::pipeline_h g_grid;
 
         struct entry_t
         {
-            i32_t layer = 0;
+            i32 layer = 0;
             // ties in a layer: the guid (an entity without one after every guid, by its id)
-            u64_t order = 0;
+            u64 order = 0;
             gpu::DecalRecord record;
             vec4 lo;
             vec4 hi;
@@ -111,7 +111,7 @@ namespace tau::renderer::decals
         {
             view_t view;
             graph::buffer_h counters;
-            u32_t view_hash = 0;
+            u32 view_hash = 0;
         };
 
         void record_grid(const graph::record_ctx_t& rc, const void* data)
@@ -123,7 +123,7 @@ namespace tau::renderer::decals
             };
             if (!pipelines::bind(rc, g_grid, frame::view_globals_offset(p.view_hash))) { return; }
             pipelines::push(rc.cmd, {upload_frame_data(&params, sizeof(params)), 0, 0, 0});
-            const u32_t blocks = TAU_WORLD_GRID_DIM / TAU_WORLD_GRID_GROUP;
+            const u32 blocks = TAU_WORLD_GRID_DIM / TAU_WORLD_GRID_GROUP;
             vkCmdDispatch(rc.cmd, blocks, blocks, blocks * TAU_WORLD_GRID_CASCADES);
         }
 
@@ -134,7 +134,7 @@ namespace tau::renderer::decals
             if (!m || m->row == ~0u) { return false; }
             if (m->domain != material_domain_e::DECAL)
             {
-                static std::unordered_set<u64_t> warned;
+                static std::unordered_set<u64> warned;
                 if (warned.insert(d.material.guid()).second)
                 {
                     TAU_LOG_WARN("DECALS", "{} has no decal class: decals cannot paint with it",
@@ -147,19 +147,19 @@ namespace tau::renderer::decals
             const mat4 inv = inverse(world);
             gpu::DecalRecord& r = out.record;
             r = {};
-            for (int row = 0; row < 3; row++)
+            for (i32 row = 0; row < 3; row++)
             {
                 r.to_decal[row] = {inv[0][row], inv[1][row], inv[2][row], inv[3][row] + 0.5f};
             }
             r.opacity = d.opacity;
             r.angle_fade = std::clamp(d.angle_fade, -1.0f, 0.999f);
             r.end_fade = std::max(d.end_fade, 1.0f);
-            r.flags = static_cast<u32_t>(d.receive) + 1u;
+            r.flags = static_cast<u32>(d.receive) + 1u;
             r.material = m->row;
 
             // the oriented box's world box (Arvo)
             vec3 e = {};
-            for (int axis = 0; axis < 3; axis++)
+            for (i32 axis = 0; axis < 3; axis++)
             {
                 e.x += std::abs(world[axis][0]) * 0.5f;
                 e.y += std::abs(world[axis][1]) * 0.5f;
@@ -195,8 +195,8 @@ namespace tau::renderer::decals
             const mat4 world = transform_system::shown_world_matrix(reg, e);
             if (!make_entry(d, world, entry)) { continue; }
             entry.layer = d.layer;
-            const u64_t guid = guid_system::of(reg, e);
-            entry.order = guid != 0 ? guid : (u64_t(static_cast<u32_t>(e)) | (1ull << 63));
+            const u64 guid = guid_system::of(reg, e);
+            entry.order = guid != 0 ? guid : (u64(static_cast<u32>(e)) | (1ull << 63));
 
             // a direct child of a mesh renderer paints only it (nothing until its slots exist)
             const ecs::entity_t parent = transform_system::parent(reg, e);
@@ -242,9 +242,9 @@ namespace tau::renderer::decals
         scene::sync_decal_lights(s, g_lights);
 
         // rewritten only when something changed
-        const u32_t n = static_cast<u32_t>(g_entries.size());
+        const u32 n = static_cast<u32>(g_entries.size());
         bool same = n == s.decal_count;
-        for (u32_t i = 0; same && i < n; i++)
+        for (u32 i = 0; same && i < n; i++)
         {
             same = std::memcmp(&g_entries[i].record, &s.decal_rows[i], sizeof(gpu::DecalRecord)) == 0 &&
                    std::memcmp(&g_entries[i].lo, &s.decal_bounds[2 * i], sizeof(vec4)) == 0 &&
@@ -255,31 +255,31 @@ namespace tau::renderer::decals
         // the GI: the decals that came, went or changed (matched by content: a shifted draw order is no change)
         const auto key = [](const gpu::DecalRecord& record, const vec4& lo, const vec4& hi)
         {
-            u64_t h = 14695981039346656037ull;
+            u64 h = 14695981039346656037ull;
             for (const auto& [data, size] : {
-                     std::pair<const void*, std::size_t>{&record, sizeof(record)},
-                     std::pair<const void*, std::size_t>{&lo,     sizeof(vec3)  },
-                     std::pair<const void*, std::size_t>{&hi,     sizeof(vec3)  }
+                     std::pair<const void*, size_t>{&record, sizeof(record)},
+                     std::pair<const void*, size_t>{&lo,     sizeof(vec3)  },
+                     std::pair<const void*, size_t>{&hi,     sizeof(vec3)  }
             })
             {
-                const u8_t* bytes = static_cast<const u8_t*>(data);
-                for (std::size_t i = 0; i < size; i++) { h = (h ^ bytes[i]) * 1099511628211ull; }
+                const u8* bytes = static_cast<const u8*>(data);
+                for (size_t i = 0; i < size; i++) { h = (h ^ bytes[i]) * 1099511628211ull; }
             }
             return h;
         };
-        std::unordered_set<u64_t> old_keys;
-        std::unordered_set<u64_t> new_keys;
-        for (u32_t i = 0; i < s.decal_count; i++)
+        std::unordered_set<u64> old_keys;
+        std::unordered_set<u64> new_keys;
+        for (u32 i = 0; i < s.decal_count; i++)
         {
             old_keys.insert(key(s.decal_rows[i], s.decal_bounds[2 * i], s.decal_bounds[2 * i + 1]));
         }
         for (const entry_t& entry : g_entries)
         {
-            const u64_t k = key(entry.record, entry.lo, entry.hi);
+            const u64 k = key(entry.record, entry.lo, entry.hi);
             new_keys.insert(k);
             if (!old_keys.contains(k)) { s.gi_changes.push_back({entry.lo.xyz(), entry.hi.xyz()}); }
         }
-        for (u32_t i = 0; i < s.decal_count; i++)
+        for (u32 i = 0; i < s.decal_count; i++)
         {
             if (!new_keys.contains(key(s.decal_rows[i], s.decal_bounds[2 * i], s.decal_bounds[2 * i + 1])))
             {
@@ -297,7 +297,7 @@ namespace tau::renderer::decals
         s.decal_rows.resize(n);
         s.decal_bounds.resize(2 * size_t(n));
         const auto rows = table::lock(s.decals);
-        for (u32_t i = 0; i < n; i++)
+        for (u32 i = 0; i < n; i++)
         {
             const entry_t& entry = g_entries[i];
             s.decal_rows[i] = entry.record;
@@ -309,7 +309,7 @@ namespace tau::renderer::decals
         }
     }
 
-    view_t build(graph::graph_t& g, const render_scene_t& s, u32_t view_hash)
+    view_t build(graph::graph_t& g, const render_scene_t& s, u32 view_hash)
     {
         view_t v;
         if (s.decal_count == 0 || s.decal_first == table::NO_SLOT)
@@ -338,8 +338,8 @@ namespace tau::renderer::decals
     {
         gpu::DecalRefs r = {};
         if (v.count == 0) { return r; }
-        r.decals = graph::address(g, v.records) + u64_t(v.first) * sizeof(gpu::DecalRecord);
-        r.bounds = graph::address(g, v.bounds) + u64_t(v.first) * 2 * sizeof(vec4);
+        r.decals = graph::address(g, v.records) + u64(v.first) * sizeof(gpu::DecalRecord);
+        r.bounds = graph::address(g, v.bounds) + u64(v.first) * 2 * sizeof(vec4);
         r.grid = graph::address(g, v.grid);
         r.count = v.count;
         return r;

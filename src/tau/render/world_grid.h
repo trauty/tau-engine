@@ -10,7 +10,7 @@ namespace tau::renderer::stats { struct sink_t; } // namespace tau::renderer::st
 // counts its over-cap cells into, read back and logged once per grid
 namespace tau::renderer::world_grid
 {
-    enum class grid_e : u32_t
+    enum class grid_e : u32
     {
         LIGHTS,
         DECALS,
@@ -18,9 +18,9 @@ namespace tau::renderer::world_grid
         COUNT,
     };
 
-    constexpr u64_t bytes(u32_t cell_words)
+    constexpr u64 bytes(u32 cell_words)
     {
-        return u64_t(TAU_WORLD_GRID_CASCADES) * TAU_WORLD_GRID_DIM * TAU_WORLD_GRID_DIM * TAU_WORLD_GRID_DIM *
+        return u64(TAU_WORLD_GRID_CASCADES) * TAU_WORLD_GRID_DIM * TAU_WORLD_GRID_DIM * TAU_WORLD_GRID_DIM *
                cell_words * 4;
     }
 
@@ -35,5 +35,5 @@ namespace tau::renderer::world_grid
     void skip_stats(grid_e grid);
 
     // every grid's, from the newest completed frame that built it (stats provider)
-    void write_stats(u32_t view_hash, stats::sink_t& out);
+    void write_stats(u32 view_hash, stats::sink_t& out);
 } // namespace tau::renderer::world_grid

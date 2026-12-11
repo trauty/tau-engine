@@ -36,6 +36,6 @@ namespace tau
     template <>
     struct TAU_ENGINE_API asset_loader_t<skeleton_t>
     {
-        static std::optional<skeleton_t> load(const std::string& path, std::span<const u8_t> bytes);
+        static std::optional<skeleton_t> load(const std::string& path, std::span<const u8> bytes);
     };
 } // namespace tau

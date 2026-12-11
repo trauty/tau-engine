@@ -83,14 +83,14 @@ namespace tau::renderer::frame
     {
         struct producer_t
         {
-            u32_t name_hash;
+            u32 name_hash;
             i32 order;
             producer_fn_t fn;
         };
 
         struct frame_producer_t
         {
-            u32_t name_hash;
+            u32 name_hash;
             i32 order;
             frame_producer_fn_t fn;
         };
@@ -105,14 +105,14 @@ namespace tau::renderer::frame
         bool g_failed_reported = false;
         // the output before anything is drawn, and a frame that did not compile
         constexpr VkClearValue OUTPUT_CLEAR = {.color = {{0.01f, 0.01f, 0.01f, 1.0f}}};
-        flat_map_t<u32_t> g_output_texture_ids;
+        flat_map_t<u32> g_output_texture_ids;
 
         // render() swaps buffers with the submit side, a moved from vector keeps no capacity
         struct pending_view_t
         {
-            u32_t name_hash = 0;
+            u32 name_hash = 0;
             view_desc_t desc;
-            u64_t camera_key = 0;
+            u64 camera_key = 0;
         };
         std::vector<pending_view_t> submitted_views;
         std::vector<pending_view_t> pending_views;
@@ -144,25 +144,25 @@ namespace tau::renderer::frame
         VkExtent2D g_logical_extent = {0, 0};
 
         bool image_acquired = false;
-        u32_t acquired_index = 0;
+        u32 acquired_index = 0;
         // a window resize, vsync change or SUBOPTIMAL / OUT_OF_DATE: rebuilt once no image is held
         bool g_rebuild = false;
         bool g_acquire_failed_reported = false;
 
         // per view globals: MAX_VIEWS_PER_FRAME slots per frame in flight
-        u32_t g_globals_stride = 0;
+        u32 g_globals_stride = 0;
         // frames rendered, for the views' history
-        u64_t g_frame_number = 0;
-        u32_t g_noise_frame = 0;
+        u64 g_frame_number = 0;
+        u32 g_noise_frame = 0;
         // measure's seed: the screen noise offset in time
-        u32_t noise_offset() { return measure::get().noise_seed * 1031u; }
+        u32 noise_offset() { return measure::get().noise_seed * 1031u; }
         f32 g_dt_smooth = 0.0f;
         VkBuffer g_globals_buffer = VK_NULL_HANDLE;
         VmaAllocation g_globals_alloc = VK_NULL_HANDLE;
         u8* g_globals_mapped = nullptr;
-        flat_map_t<u32_t> g_view_offsets[MAX_FRAMES_IN_FLIGHT];
+        flat_map_t<u32> g_view_offsets[MAX_FRAMES_IN_FLIGHT];
         // jittered views' unjittered copies (find_overlay_globals_offset): slots after the views'
-        flat_map_t<u32_t> g_overlay_offsets[MAX_FRAMES_IN_FLIGHT];
+        flat_map_t<u32> g_overlay_offsets[MAX_FRAMES_IN_FLIGHT];
         mat4 g_pre_rotation = {};
 
         fallbacks_t g_fallbacks;
@@ -185,7 +185,7 @@ namespace tau::renderer::frame
         }
 
         // false: no image this tick
-        bool acquire(u32_t* image_index)
+        bool acquire(u32* image_index)
         {
             if (swapchain::state().handle == VK_NULL_HANDLE && !ctx.caps.headless)
             {
@@ -229,9 +229,9 @@ namespace tau::renderer::frame
         }
 
         // the signalled timeline value is what the slot's next wait_for_frame() waits on
-        void submit_and_present(VkCommandBuffer cmd, frame_slot_t& frame_data, u32_t image_index)
+        void submit_and_present(VkCommandBuffer cmd, frame_slot_t& frame_data, u32 image_index)
         {
-            const u64_t value = ctx.timeline_value.load() + 1;
+            const u64 value = ctx.timeline_value.load() + 1;
             ctx.timeline_value.store(value, std::memory_order_release);
             submit::graphics({
                 .cmd = cmd,
@@ -249,10 +249,10 @@ namespace tau::renderer::frame
             else if (res == VK_SUBOPTIMAL_KHR || res == VK_ERROR_OUT_OF_DATE_KHR) { g_rebuild = true; }
         }
 
-        u32_t view_globals_offset_at(u32_t view_index)
+        u32 view_globals_offset_at(u32 view_index)
         { return (ctx.cur_frame * MAX_VIEWS_PER_FRAME + view_index) * g_globals_stride; }
 
-        gpu::GlobalData* view_globals(u32_t view_index)
+        gpu::GlobalData* view_globals(u32 view_index)
         { return reinterpret_cast<gpu::GlobalData*>(g_globals_mapped + view_globals_offset_at(view_index)); }
 
 #define TAU_DEBUG_VIEW_CHECK(name, value, label, key, kind, output)                                                    \
@@ -260,20 +260,20 @@ namespace tau::renderer::frame
         TAU_DEBUG_VIEW_LIST(TAU_DEBUG_VIEW_CHECK)
 #undef TAU_DEBUG_VIEW_CHECK
 
-        debug_view_e view_debug_view(u32_t name_hash)
+        debug_view_e view_debug_view(u32 name_hash)
         {
             const debug_view_e* set = view_debug_views.find(name_hash);
             return set ? *set : DEFAULT_DEBUG_VIEW;
         }
 
-        view_level_e view_level(u32_t name_hash)
+        view_level_e view_level(u32 name_hash)
         {
             const view_level_e* set = view_levels.find(name_hash);
             return set ? *set : view_level_e::FULL;
         }
 
         // only the main view is anti-aliased; raw and path-traced views show exact pixels
-        aa_mode_e view_aa_mode(u32_t name_hash, const view_settings_t& s)
+        aa_mode_e view_aa_mode(u32 name_hash, const view_settings_t& s)
         {
             if (name_hash != MAIN_VIEW) { return aa_mode_e::OFF; }
             const debug_view_e v = view_debug_view(name_hash);
@@ -337,7 +337,7 @@ namespace tau::renderer::frame
                 // an NDC translation after the projection (any projection): clip.xy += 2 jitter / size x clip.w
                 const vec2 ndc = vec2(2.0f * v.jitter.x / static_cast<f32>(v.extent.width),
                                       2.0f * v.jitter.y / static_cast<f32>(v.extent.height));
-                for (int c = 0; c < 4; c++)
+                for (i32 c = 0; c < 4; c++)
                 {
                     v.projection[c][0] += ndc.x * v.projection[c][3];
                     v.projection[c][1] += ndc.y * v.projection[c][3];
@@ -429,7 +429,7 @@ namespace tau::renderer::frame
         return std::min(d, 1.0f);
     }
 
-    void register_producer(u32_t name_hash, i32 order, producer_fn_t fn)
+    void register_producer(u32 name_hash, i32 order, producer_fn_t fn)
     {
         for (producer_t& p : g_producers)
         {
@@ -445,7 +445,7 @@ namespace tau::renderer::frame
                   { return a.order != b.order ? a.order < b.order : a.name_hash < b.name_hash; });
     }
 
-    void register_frame_producer(u32_t name_hash, i32 order, frame_producer_fn_t fn)
+    void register_frame_producer(u32 name_hash, i32 order, frame_producer_fn_t fn)
     {
         for (frame_producer_t& p : g_frame_producers)
         {
@@ -466,17 +466,17 @@ namespace tau::renderer::frame
     {
         // producers whose code is in that module
         template <typename T>
-        u32_t remove_of(std::vector<T>& producers, void* module_base)
+        u32 remove_of(std::vector<T>& producers, void* module_base)
         {
             const auto first =
                 std::remove_if(producers.begin(), producers.end(), [module_base](const T& p)
                                { return os::module_base_of(reinterpret_cast<const void*>(p.fn)) == module_base; });
-            const u32_t removed = static_cast<u32_t>(producers.end() - first);
+            const u32 removed = static_cast<u32>(producers.end() - first);
             producers.erase(first, producers.end());
             return removed;
         }
 
-        u32_t remove_producers_of(void* module_base)
+        u32 remove_producers_of(void* module_base)
         { return remove_of(g_producers, module_base) + remove_of(g_frame_producers, module_base); }
 
         const modules::unload_hook_registrar_t g_unload({"render feature(s)", &remove_producers_of});
@@ -537,7 +537,7 @@ namespace tau::renderer::frame
         };
 
         VkDeviceSize min_alignment = ctx.properties.limits.minUniformBufferOffsetAlignment;
-        g_globals_stride = static_cast<u32_t>((sizeof(gpu::GlobalData) + min_alignment - 1) & ~(min_alignment - 1));
+        g_globals_stride = static_cast<u32>((sizeof(gpu::GlobalData) + min_alignment - 1) & ~(min_alignment - 1));
 
         void* mapped_global_data;
         create_mapped_buffer("GlobalData", g_globals_stride * MAX_FRAMES_IN_FLIGHT * MAX_VIEWS_PER_FRAME,
@@ -990,9 +990,9 @@ namespace tau::renderer::frame
             w.tables = {rs ? scene::instances(*rs) : graph::buffer_h{}, geometry::parts(g), materials::rows(g)};
 
             // each view's history, post profile and exposure, before any pass reads them
-            const u32_t view_count = static_cast<u32_t>(frame_views.size());
+            const u32 view_count = static_cast<u32>(frame_views.size());
             g_view_frames.resize(view_count);
-            for (u32_t i = 0; i < view_count; i++)
+            for (u32 i = 0; i < view_count; i++)
             {
                 const render_view_t& view = frame_views[i];
                 view_frame_t& f = g_view_frames[i];
@@ -1013,8 +1013,8 @@ namespace tau::renderer::frame
                 f.profile =
                     &profile_blend::resolve(view.name_hash, post::base_profile(rs, f.post_enabled), rs, view.position);
                 // its globals and its overlays' copy: the view graph's first passes write them
-                u32_t offsets[2] = {view_globals_offset_at(i), 0};
-                const u32_t* overlay = g_overlay_offsets[ctx.cur_frame].find(view.name_hash);
+                u32 offsets[2] = {view_globals_offset_at(i), 0};
+                const u32* overlay = g_overlay_offsets[ctx.cur_frame].find(view.name_hash);
                 if (overlay) { offsets[1] = *overlay; }
                 f.exposure = exposure::begin(g, view.name_hash, f.t.main, *f.profile, f.t.history.restart,
                                              g_globals_buffer, {offsets, overlay ? 2u : 1u});
@@ -1022,7 +1022,7 @@ namespace tau::renderer::frame
             if (main) { sky::build(g, w, rs); }
 
             // the addresses as built (a table may have grown), before the GPU reads any view's globals
-            for (u32_t i = 0; i < std::max(view_count, 1u); i++)
+            for (u32 i = 0; i < std::max(view_count, 1u); i++)
             {
                 gpu::GlobalData* globals = view_globals(i);
                 globals->tlas = rs ? scene::tlas_address(*rs) : 0;
@@ -1044,7 +1044,7 @@ namespace tau::renderer::frame
                     {.format = sc.format, .width = sc.extent.width, .height = sc.extent.height, .clear = OUTPUT_CLEAR},
                     VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
             }
-            for (u32_t i = 0; i < view_count; i++)
+            for (u32 i = 0; i < view_count; i++)
             {
                 view_targets_t& v = g_view_frames[i].t;
                 v.final_output = declare_output(g, view_outputs[i], swapchain_image);
@@ -1070,7 +1070,7 @@ namespace tau::renderer::frame
                 if (!w.gi.cache.valid()) { gi_screen::release(g); }
                 record_shading(g, w, m, world);
             }
-            for (u32_t i = 1; i < view_count; i++)
+            for (u32 i = 1; i < view_count; i++)
             {
                 record_geometry(g, w, g_view_frames[i], rs);
                 record_shading(g, w, g_view_frames[i], world);
@@ -1112,7 +1112,7 @@ namespace tau::renderer::frame
             }
             g_failed_reported = false;
 
-            for (u32_t i = 0; i < view_count; i++)
+            for (u32 i = 0; i < view_count; i++)
             {
                 const view_frame_t& f = g_view_frames[i];
                 g_prev_views.get(f.t.view.name_hash).scene_lit = f.lit || f.sky_only;
@@ -1127,7 +1127,7 @@ namespace tau::renderer::frame
                 if (set.probes.enabled) { reflection_probes::fill_globals(g, w, globals); }
                 volumetrics::fill_globals(g, f.t, globals);
                 // the overlays' copy of a jittered view, once it is complete
-                const u32_t* overlay = g_overlay_offsets[ctx.cur_frame].find(f.t.view.name_hash);
+                const u32* overlay = g_overlay_offsets[ctx.cur_frame].find(f.t.view.name_hash);
                 if (overlay != nullptr)
                 {
                     fill_overlay_globals(*reinterpret_cast<gpu::GlobalData*>(g_globals_mapped + *overlay), globals,
@@ -1214,12 +1214,12 @@ namespace tau::renderer::frame
             }
 
             // a jittered view takes a second slot (its overlays' unjittered globals)
-            u32_t slots = 0;
+            u32 slots = 0;
             size_t kept = 0;
             for (; kept < frame_views.size(); kept++)
             {
                 const render_view_t& v = frame_views[kept];
-                const u32_t need = v.jitter.x != 0.0f || v.jitter.y != 0.0f ? 2u : 1u;
+                const u32 need = v.jitter.x != 0.0f || v.jitter.y != 0.0f ? 2u : 1u;
                 if (slots + need > MAX_VIEWS_PER_FRAME) { break; }
                 slots += need;
             }
@@ -1261,14 +1261,14 @@ namespace tau::renderer::frame
         // a held image is presented first
         if (g_rebuild && !image_acquired) { resize_swapchain(); }
 
-        u64_t completed_frame = 0;
+        u64 completed_frame = 0;
         vkGetSemaphoreCounterValue(ctx.device, ctx.timeline_semaphore, &completed_frame);
         deletion::process(completed_frame);
         material_heap::begin_frame();
 
         save_pipeline_cache_when_settled();
 
-        u32_t index = acquired_index;
+        u32 index = acquired_index;
         if (!image_acquired && !acquire(&index))
         {
             if (g_rebuild) { resize_swapchain(); }
@@ -1320,9 +1320,9 @@ namespace tau::renderer::frame
             g_logical_extent = out.target_hash == "Swapchain"_h ? swapchain::state().logical_extent : out.extent;
         }
 
-        flat_map_t<u32_t>& overlay_offsets = g_overlay_offsets[ctx.cur_frame];
+        flat_map_t<u32>& overlay_offsets = g_overlay_offsets[ctx.cur_frame];
         overlay_offsets.clear();
-        u32_t overlay_slot = static_cast<u32_t>(frame_views.size());
+        u32 overlay_slot = static_cast<u32>(frame_views.size());
         for (const render_view_t& v : frame_views)
         {
             if (v.jitter.x != 0.0f || v.jitter.y != 0.0f)
@@ -1331,11 +1331,11 @@ namespace tau::renderer::frame
             }
         }
 
-        flat_map_t<u32_t>& offsets = g_view_offsets[ctx.cur_frame];
+        flat_map_t<u32>& offsets = g_view_offsets[ctx.cur_frame];
         offsets.clear();
         // no view: the first slot zeroed (passes outside the views bind it)
         if (frame_views.empty()) { *view_globals(0) = {}; }
-        for (u32_t view_idx = 0; view_idx < frame_views.size(); view_idx++)
+        for (u32 view_idx = 0; view_idx < frame_views.size(); view_idx++)
         {
             offsets[frame_views[view_idx].name_hash] = view_globals_offset_at(view_idx);
 
@@ -1380,26 +1380,25 @@ namespace tau::renderer::frame
         }
     }
 
-    void submit_output_target(u32_t target_hash, VkExtent2D extent, u32_t view_hash)
+    void submit_output_target(u32 target_hash, VkExtent2D extent, u32 view_hash)
     { submitted_outputs.push_back({target_hash, extent, view_hash}); }
 
-    u32_t get_target_texture_id(u32_t name_hash)
+    u32 get_target_texture_id(u32 name_hash)
     {
-        const u32_t* id = g_output_texture_ids.find(name_hash);
+        const u32* id = g_output_texture_ids.find(name_hash);
         return id ? *id : BINDLESS_NULL_HANDLE;
     }
 
-    void set_view_debug_view(u32_t view_name_hash, debug_view_e debug_view)
+    void set_view_debug_view(u32 view_name_hash, debug_view_e debug_view)
     { view_debug_views[view_name_hash] = debug_view; }
 
-    void set_view_level(u32_t view_name_hash, view_level_e level) { view_levels[view_name_hash] = level; }
+    void set_view_level(u32 view_name_hash, view_level_e level) { view_levels[view_name_hash] = level; }
 
-    void cut_view(u32_t view_name_hash) { history::cut(view_name_hash); }
+    void cut_view(u32 view_name_hash) { history::cut(view_name_hash); }
 
-    void set_view_post_processing(u32_t view_name_hash, bool enabled)
-    { view_post_processing[view_name_hash] = enabled; }
+    void set_view_post_processing(u32 view_name_hash, bool enabled) { view_post_processing[view_name_hash] = enabled; }
 
-    void submit_view(u32_t name_hash, const view_desc_t& desc) { submitted_views.push_back({name_hash, desc, 0}); }
+    void submit_view(u32 name_hash, const view_desc_t& desc) { submitted_views.push_back({name_hash, desc, 0}); }
 
     f32 frame_dt() { return g_dt_smooth > 0.0f ? g_dt_smooth : 1.0f / 60.0f; }
 
@@ -1411,37 +1410,37 @@ namespace tau::renderer::frame
         return rate > 0.0f ? 1.0f / rate : std::min(frame_dt(), 1.0f / FLOOR_HZ);
     }
 
-    u64_t frame_number() { return g_frame_number; }
+    u64 frame_number() { return g_frame_number; }
 
-    u32_t noise_frame() { return g_noise_frame; }
+    u32 noise_frame() { return g_noise_frame; }
 
     void restart_noise() { g_noise_frame = 0; }
 
-    const gpu::GlobalData* find_view_globals(u32_t view_name_hash)
+    const gpu::GlobalData* find_view_globals(u32 view_name_hash)
     {
-        const u32_t* offset = g_view_offsets[ctx.cur_frame].find(view_name_hash);
+        const u32* offset = g_view_offsets[ctx.cur_frame].find(view_name_hash);
         return offset ? reinterpret_cast<const gpu::GlobalData*>(g_globals_mapped + *offset) : nullptr;
     }
 
-    bool find_view_globals_offset(u32_t view_name_hash, u32_t& out)
+    bool find_view_globals_offset(u32 view_name_hash, u32& out)
     {
-        const u32_t* offset = g_view_offsets[ctx.cur_frame].find(view_name_hash);
+        const u32* offset = g_view_offsets[ctx.cur_frame].find(view_name_hash);
         if (offset == nullptr) { return false; }
         out = *offset;
         return true;
     }
 
-    bool find_overlay_globals_offset(u32_t view_name_hash, u32_t& out)
+    bool find_overlay_globals_offset(u32 view_name_hash, u32& out)
     {
-        const u32_t* offset = g_overlay_offsets[ctx.cur_frame].find(view_name_hash);
+        const u32* offset = g_overlay_offsets[ctx.cur_frame].find(view_name_hash);
         if (offset == nullptr) { return find_view_globals_offset(view_name_hash, out); }
         out = *offset;
         return true;
     }
 
-    u32_t view_globals_offset(u32_t view_name_hash)
+    u32 view_globals_offset(u32 view_name_hash)
     {
-        const u32_t* offset = g_view_offsets[ctx.cur_frame].find(view_name_hash ? view_name_hash : MAIN_VIEW);
+        const u32* offset = g_view_offsets[ctx.cur_frame].find(view_name_hash ? view_name_hash : MAIN_VIEW);
         return offset != nullptr ? *offset : view_globals_offset_at(0);
     }
 
@@ -1449,7 +1448,7 @@ namespace tau::renderer::frame
 
     const fallbacks_t& fallbacks() { return g_fallbacks; }
 
-    void write_stats(u32_t, stats::sink_t& out)
+    void write_stats(u32, stats::sink_t& out)
     {
         const graph::stats_t s = graph::stats(g_graph);
         constexpr f64 MB = 1024.0 * 1024.0;

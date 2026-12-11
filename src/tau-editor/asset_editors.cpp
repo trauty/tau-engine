@@ -52,7 +52,7 @@ namespace tau::editor::asset_editors
                 // faces mirrored
                 struct cell_t
                 {
-                    u32_t face;
+                    u32 face;
                     f32 col, row;
                     ImVec2 uv0, uv1;
                 };
@@ -84,7 +84,7 @@ namespace tau::editor::asset_editors
 
         asset_handle_t texture_preview_load(const std::string& vfs) { return assets::load_async<texture_t>(vfs); }
 
-        u32_t texture_preview_image(asset_handle_t handle)
+        u32 texture_preview_image(asset_handle_t handle)
         {
             const texture_t* tex = assets::get(asset_t<texture_t>{handle});
             return tex && tex->width > 0 ? tex->bindless_id : renderer::BINDLESS_NULL_HANDLE;
@@ -94,7 +94,7 @@ namespace tau::editor::asset_editors
 
         void place_mesh(world_t& world, editor_context_t& ctx, const std::string& vfs, const vec3& at)
         {
-            const u64_t guid = guid::generate();
+            const u64 guid = guid::generate();
             const history::target_t target = history::entity_target(guid);
             const std::string name = std::filesystem::path(vfs).stem().string();
             history::begin(world, "Create " + name, {&target, 1});
@@ -119,7 +119,7 @@ namespace tau::editor::asset_editors
             if (!mesh) { return {}; }
 
             std::vector<std::string> labels;
-            for (std::size_t i = 0; i < mesh->submeshes.size(); i++)
+            for (size_t i = 0; i < mesh->submeshes.size(); i++)
             {
                 const std::string& name = mesh->submeshes[i].material_name;
                 labels.push_back(name.empty() ? "Submesh " + std::to_string(i) : name);
@@ -151,7 +151,7 @@ namespace tau::editor::asset_editors
             const auto order = [](const std::string& path)
             {
                 const asset_type_t* type = assets::type_by_path(path);
-                const u64_t id = type ? type->id : 0;
+                const u64 id = type ? type->id : 0;
                 if (id == get_type_id<texture_t>()) { return 0; }
                 if (id == get_type_id<material_t>()) { return 1; }
                 if (id == get_type_id<prefab_t>()) { return 3; }
@@ -209,7 +209,7 @@ namespace tau::editor::asset_editors
         }
     }
 
-    const asset_editor_t* of(u64_t type_id)
+    const asset_editor_t* of(u64 type_id)
     {
         const auto it = std::find_if(g_editors.begin(), g_editors.end(),
                                      [&](const asset_editor_t& e) { return e.type_id == type_id; });

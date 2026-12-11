@@ -73,9 +73,9 @@ namespace tau
         bool is_decal_class(const shader_t* s) { return s && s->kind() == shader_kind_e::DECAL_CLASS; }
 
         // a 4-byte value as its member's type: JSON writes 8 for 8.0, a float member reads an integer's bits as ~0
-        u32_t scalar_for_member(const material_t& mat, const cooked_property_t& prop, const void* data)
+        u32 scalar_for_member(const material_t& mat, const cooked_property_t& prop, const void* data)
         {
-            u32_t bits = 0;
+            u32 bits = 0;
             if (prop.data_size != 4) { return bits; }
             std::memcpy(&bits, data, 4);
             const shader_t* layout = assets::get(mat.shader);
@@ -96,8 +96,8 @@ namespace tau
                 std::memcpy(&bits, &out, 4);
                 return bits;
             }
-            case shader_member_type_e::INT: return static_cast<u32_t>(static_cast<i32>(value));
-            case shader_member_type_e::UINT: return static_cast<u32_t>(std::max(value, 0.0));
+            case shader_member_type_e::INT: return static_cast<u32>(static_cast<i32>(value));
+            case shader_member_type_e::UINT: return static_cast<u32>(std::max(value, 0.0));
             case shader_member_type_e::BOOL: return value != 0.0 ? 1u : 0u;
             default: return bits;
             }
@@ -109,13 +109,13 @@ namespace tau
         if (row != ~0u) { renderer::materials::update(row, *this); }
     }
 
-    bool material_t::has(u32_t name_hash) const
+    bool material_t::has(u32 name_hash) const
     {
         const shader_t* layout = assets::get(shader);
         return layout && layout->module.members.contains(name_hash);
     }
 
-    bool material_t::get_raw(u32_t name_hash, void* out, u32_t size) const
+    bool material_t::get_raw(u32 name_hash, void* out, u32 size) const
     {
         const shader_t* layout = assets::get(shader);
         if (!layout) { return false; }
@@ -125,7 +125,7 @@ namespace tau
         return true;
     }
 
-    void material_t::set_raw(u32_t name_hash, const void* value, u32_t size)
+    void material_t::set_raw(u32 name_hash, const void* value, u32 size)
     {
         const shader_t* layout = assets::get(shader);
         if (!layout) { return; }
@@ -148,7 +148,7 @@ namespace tau
         changed();
     }
 
-    void material_t::set_texture(u32_t name_hash, asset_t<texture_t> texture)
+    void material_t::set_texture(u32 name_hash, asset_t<texture_t> texture)
     {
         if (!texture.is_valid())
         {
@@ -162,15 +162,15 @@ namespace tau
         refresh_texture(name_hash);
     }
 
-    void material_t::clear_texture(u32_t name_hash)
+    void material_t::clear_texture(u32 name_hash)
     {
         if (!textures.find(name_hash)) { return; }
 
         textures.erase(name_hash);
-        set_if_present<u32_t>(name_hash, renderer::BINDLESS_NULL_HANDLE);
+        set_if_present<u32>(name_hash, renderer::BINDLESS_NULL_HANDLE);
     }
 
-    void material_t::refresh_texture(u32_t name_hash)
+    void material_t::refresh_texture(u32 name_hash)
     {
         const asset_t<texture_t>* bound = textures.find(name_hash);
         if (!bound) { return; }
@@ -178,7 +178,7 @@ namespace tau
         const texture_t* tex = assets::get(*bound);
         if (!tex) { tex = assets::get(assets::load<texture_t>(FALLBACK_TEXTURE_PATH)); }
 
-        set<u32_t>(name_hash, tex ? tex->bindless_id : renderer::BINDLESS_NULL_HANDLE);
+        set<u32>(name_hash, tex ? tex->bindless_id : renderer::BINDLESS_NULL_HANDLE);
     }
 
     void material_t::set_domain(material_domain_e new_domain, f32 cutoff)
@@ -209,8 +209,8 @@ namespace tau
         data = next->module.defaults;
         data.resize(next->module.size, 0);
 
-        std::vector<u32_t> kept;
-        for (const u32_t hash : authored_properties)
+        std::vector<u32> kept;
+        for (const u32 hash : authored_properties)
         {
             const shader_member_t* now = next->module.members.find(hash);
             const shader_member_t* before = prev ? prev->module.members.find(hash) : nullptr;
@@ -225,9 +225,9 @@ namespace tau
         }
         authored_properties = std::move(kept);
 
-        std::vector<u32_t> bound;
+        std::vector<u32> bound;
         for (auto [hash, texture] : textures) { bound.push_back(hash); }
-        for (const u32_t hash : bound)
+        for (const u32 hash : bound)
         {
             const shader_member_t* member = next->module.members.find(hash);
             if (member && member->edit == shader_member_edit_e::TEXTURE) { refresh_texture(hash); }
@@ -241,7 +241,7 @@ namespace tau
         return true;
     }
 
-    std::optional<material_t> asset_loader_t<material_t>::load(const std::string& path, std::span<const u8_t> bytes)
+    std::optional<material_t> asset_loader_t<material_t>::load(const std::string& path, std::span<const u8> bytes)
     {
         if (bytes.size() < sizeof(material_header_t))
         {
@@ -265,7 +265,7 @@ namespace tau
             return std::nullopt;
         }
 
-        u32_t offset = sizeof(material_header_t);
+        u32 offset = sizeof(material_header_t);
 
         if (offset + header->shader_path_length > bytes.size())
         {
@@ -286,7 +286,7 @@ namespace tau
         }
 
         material_t mat(shader);
-        mat.domain = header->domain <= static_cast<u32_t>(material_domain_e::DECAL)
+        mat.domain = header->domain <= static_cast<u32>(material_domain_e::DECAL)
                          ? static_cast<material_domain_e>(header->domain)
                          : material_domain_e::OPAQUE;
         if (is_decal_class(assets::get(shader))) { mat.domain = material_domain_e::DECAL; }
@@ -294,7 +294,7 @@ namespace tau
         mat.alpha_cutoff = header->alpha_cutoff;
         mat.double_sided = header->double_sided != 0;
 
-        for (u32_t i = 0; i < header->texture_count; i++)
+        for (u32 i = 0; i < header->texture_count; i++)
         {
             if (offset + sizeof(cooked_texture_bind_t) > bytes.size())
             {
@@ -323,7 +323,7 @@ namespace tau
             mat.authored_properties.push_back(tex_bind->name_hash);
         }
 
-        for (u32_t i = 0; i < header->sampler_count; i++)
+        for (u32 i = 0; i < header->sampler_count; i++)
         {
             if (offset + sizeof(cooked_sampler_bind_t) > bytes.size())
             {
@@ -338,7 +338,7 @@ namespace tau
             mat.authored_properties.push_back(smp_bind->name_hash);
         }
 
-        for (u32_t i = 0; i < header->property_count; i++)
+        for (u32 i = 0; i < header->property_count; i++)
         {
             if (offset + sizeof(cooked_property_t) > bytes.size())
             {
@@ -353,7 +353,7 @@ namespace tau
                 TAU_LOG_ERROR("MATERIAL", "Truncated property data in: {}", path);
                 return std::nullopt;
             }
-            const u32_t value = scalar_for_member(mat, *prop, bytes.data() + offset);
+            const u32 value = scalar_for_member(mat, *prop, bytes.data() + offset);
             mat.set_raw(prop->name_hash,
                         prop->data_size == 4 ? static_cast<const void*>(&value) : bytes.data() + offset,
                         prop->data_size);
@@ -385,12 +385,12 @@ namespace tau
         // data blob follows shader layout, may move on shader change
         if (dep == mat.shader) { return asset_dep_e::RELOAD; }
 
-        std::vector<u32_t> slots;
+        std::vector<u32> slots;
         for (const auto [name_hash, texture] : mat.textures)
         {
             if (texture == dep) { slots.push_back(name_hash); }
         }
-        for (const u32_t name_hash : slots) { mat.refresh_texture(name_hash); }
+        for (const u32 name_hash : slots) { mat.refresh_texture(name_hash); }
 
         return asset_dep_e::KEEP;
     }

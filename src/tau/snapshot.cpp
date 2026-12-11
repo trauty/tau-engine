@@ -29,53 +29,53 @@ namespace tau::snapshot
 {
     namespace
     {
-        constexpr u32_t NONE = UINT32_MAX;
+        constexpr u32 NONE = UINT32_MAX;
 
-        constexpr u8_t HAS_PART = 1 << 0;
-        constexpr u8_t HAS_INSTANCE = 1 << 1;
-        constexpr u8_t HAS_UNRESOLVED = 1 << 2;
+        constexpr u8 HAS_PART = 1 << 0;
+        constexpr u8 HAS_INSTANCE = 1 << 1;
+        constexpr u8 HAS_UNRESOLVED = 1 << 2;
 
         struct writer_t
         {
-            std::vector<u8_t>& out;
+            std::vector<u8>& out;
 
             template <typename T>
             void put(const T& value)
             {
-                const std::size_t at = out.size();
+                const size_t at = out.size();
                 out.resize(at + sizeof(T));
                 std::memcpy(out.data() + at, &value, sizeof(T));
             }
 
-            void put_bytes(const void* data, std::size_t size)
+            void put_bytes(const void* data, size_t size)
             {
-                const std::size_t at = out.size();
+                const size_t at = out.size();
                 out.resize(at + size);
                 if (size > 0) { std::memcpy(out.data() + at, data, size); }
             }
 
             void put_str(const std::string& s)
             {
-                put(static_cast<u32_t>(s.size()));
+                put(static_cast<u32>(s.size()));
                 put_bytes(s.data(), s.size());
             }
 
             template <typename T>
-            void patch(std::size_t at, const T& value)
+            void patch(size_t at, const T& value)
             { std::memcpy(out.data() + at, &value, sizeof(T)); }
         };
 
         struct reader_t
         {
-            const u8_t* at = nullptr;
-            const u8_t* end = nullptr;
+            const u8* at = nullptr;
+            const u8* end = nullptr;
             bool ok = true;
 
             template <typename T>
             T get()
             {
                 T value{};
-                if (!ok || static_cast<std::size_t>(end - at) < sizeof(T))
+                if (!ok || static_cast<size_t>(end - at) < sizeof(T))
                 {
                     ok = false;
                     return value;
@@ -85,22 +85,22 @@ namespace tau::snapshot
                 return value;
             }
 
-            const u8_t* get_bytes(std::size_t size)
+            const u8* get_bytes(size_t size)
             {
-                if (!ok || static_cast<std::size_t>(end - at) < size)
+                if (!ok || static_cast<size_t>(end - at) < size)
                 {
                     ok = false;
                     return nullptr;
                 }
-                const u8_t* bytes = at;
+                const u8* bytes = at;
                 at += size;
                 return bytes;
             }
 
             std::string get_str()
             {
-                const u32_t size = get<u32_t>();
-                const u8_t* bytes = get_bytes(size);
+                const u32 size = get<u32>();
+                const u8* bytes = get_bytes(size);
                 return bytes ? std::string(reinterpret_cast<const char*>(bytes), size) : std::string{};
             }
         };
@@ -110,24 +110,24 @@ namespace tau::snapshot
             const ecs::registry_t& reg;
             writer_t w;
             // entity index -> snapshot index
-            std::vector<u32_t> slot_by_index;
+            std::vector<u32> slot_by_index;
             const std::vector<ecs::entity_t>& entities;
-            std::unordered_map<asset_guid_t, u32_t> asset_slots;
+            std::unordered_map<asset_guid_t, u32> asset_slots;
             std::vector<asset_handle_t>& assets;
         };
 
-        u32_t entity_slot(const capture_t& c, ecs::entity_t entity)
+        u32 entity_slot(const capture_t& c, ecs::entity_t entity)
         {
-            const u32_t index = static_cast<u32_t>(entt::to_entity(entity));
+            const u32 index = static_cast<u32>(entt::to_entity(entity));
             if (entity == ecs::NULL_ENTITY || index >= c.slot_by_index.size()) { return NONE; }
-            const u32_t slot = c.slot_by_index[index];
+            const u32 slot = c.slot_by_index[index];
             return slot != NONE && c.entities[slot] == entity ? slot : NONE;
         }
 
-        u32_t asset_slot(capture_t& c, asset_handle_t handle)
+        u32 asset_slot(capture_t& c, asset_handle_t handle)
         {
             if (!handle.is_valid()) { return NONE; }
-            const auto [it, added] = c.asset_slots.try_emplace(handle.guid, static_cast<u32_t>(c.assets.size()));
+            const auto [it, added] = c.asset_slots.try_emplace(handle.guid, static_cast<u32>(c.assets.size()));
             if (added) { c.assets.push_back(assets::pin(handle)); }
             return it->second;
         }
@@ -137,10 +137,10 @@ namespace tau::snapshot
         {
             capture_t& c;
             // each open struct's count: where it sits, how many so far
-            std::vector<std::pair<std::size_t, u32_t>> counts;
-            std::vector<std::size_t> field_starts;
+            std::vector<std::pair<size_t, u32>> counts;
+            std::vector<size_t> field_starts;
 
-            void kind(scene_value_type_e kind) { c.w.put(static_cast<u8_t>(kind)); }
+            void kind(scene_value_type_e kind) { c.w.put(static_cast<u8>(kind)); }
 
             bool pod(scene_value_type_e tag, const void* bytes)
             {
@@ -180,15 +180,15 @@ namespace tau::snapshot
             bool asset_list(const reflection::field_meta_t&, std::span<const asset_handle_t> handles)
             {
                 kind(scene_value_type_e::ASSET_REF_LIST);
-                c.w.put(static_cast<u32_t>(handles.size()));
+                c.w.put(static_cast<u32>(handles.size()));
                 for (const asset_handle_t handle : handles) { c.w.put(asset_slot(c, handle)); }
                 return true;
             }
 
-            bool begin_list(const reflection::type_t&, std::size_t count)
+            bool begin_list(const reflection::type_t&, size_t count)
             {
                 kind(scene_value_type_e::LIST);
-                c.w.put(static_cast<u32_t>(count));
+                c.w.put(static_cast<u32>(count));
                 return true;
             }
 
@@ -197,7 +197,7 @@ namespace tau::snapshot
             void begin_fields(const reflection::type_t&)
             {
                 counts.emplace_back(c.w.out.size(), 0);
-                c.w.put(u32_t{0});
+                c.w.put(u32{0});
             }
 
             void end_fields()
@@ -215,7 +215,7 @@ namespace tau::snapshot
 
             void end_field(const reflection::field_t& field, bool ok)
             {
-                const std::size_t start = field_starts.back();
+                const size_t start = field_starts.back();
                 field_starts.pop_back();
                 if (ok)
                 {
@@ -238,8 +238,8 @@ namespace tau::snapshot
             const prefab_part_t* part = reg.try_get<prefab_part_t>(entity);
             const prefab_instance_t* instance = reg.try_get<prefab_instance_t>(entity);
             const unresolved_components_t* unresolved = reg.try_get<unresolved_components_t>(entity);
-            c.w.put(static_cast<u8_t>((part ? HAS_PART : 0) | (instance ? HAS_INSTANCE : 0) |
-                                      (unresolved ? HAS_UNRESOLVED : 0)));
+            c.w.put(static_cast<u8>((part ? HAS_PART : 0) | (instance ? HAS_INSTANCE : 0) |
+                                    (unresolved ? HAS_UNRESOLVED : 0)));
 
             if (part)
             {
@@ -249,8 +249,8 @@ namespace tau::snapshot
             if (instance)
             {
                 c.w.put(asset_slot(c, instance->prefab));
-                c.w.put(static_cast<u32_t>(instance->removed.size()));
-                c.w.put_bytes(instance->removed.data(), instance->removed.size() * sizeof(u64_t));
+                c.w.put(static_cast<u32>(instance->removed.size()));
+                c.w.put_bytes(instance->removed.data(), instance->removed.size() * sizeof(u64));
                 c.w.put_str(instance->unresolved);
             }
             if (unresolved)
@@ -268,10 +268,10 @@ namespace tau::snapshot
             const std::vector<asset_handle_t>& assets;
         };
 
-        asset_handle_t asset_at(const restore_t& s, u32_t slot)
+        asset_handle_t asset_at(const restore_t& s, u32 slot)
         { return slot < s.assets.size() ? s.assets[slot] : asset_handle_t{}; }
 
-        ecs::entity_t entity_at(const restore_t& s, u32_t slot)
+        ecs::entity_t entity_at(const restore_t& s, u32 slot)
         { return slot < s.entities.size() ? s.entities[slot] : ecs::NULL_ENTITY; }
 
         // values in from bytes, asked for the field's kind: a value of another kind means the types changed under
@@ -279,11 +279,11 @@ namespace tau::snapshot
         struct stream_source_t
         {
             restore_t& s;
-            u32_t count = 0;
+            u32 count = 0;
 
             bool take(scene_value_type_e kind)
             {
-                if (!s.r.ok || s.r.at >= s.r.end || *s.r.at != static_cast<u8_t>(kind))
+                if (!s.r.ok || s.r.at >= s.r.end || *s.r.at != static_cast<u8>(kind))
                 {
                     s.r.ok = false;
                     return false;
@@ -294,7 +294,7 @@ namespace tau::snapshot
 
             bool pod(scene_value_type_e tag, void* out)
             {
-                const u8_t* bytes = take(tag) ? s.r.get_bytes(pod_size(pod_layout(tag))) : nullptr;
+                const u8* bytes = take(tag) ? s.r.get_bytes(pod_size(pod_layout(tag))) : nullptr;
                 if (!bytes) { return false; }
                 std::memcpy(out, bytes, pod_size(pod_layout(tag)));
                 return true;
@@ -310,7 +310,7 @@ namespace tau::snapshot
             bool entity(ecs::entity_t& out)
             {
                 if (!take(scene_value_type_e::ENTITY)) { return false; }
-                out = entity_at(s, s.r.get<u32_t>());
+                out = entity_at(s, s.r.get<u32>());
                 return s.r.ok;
             }
 
@@ -324,30 +324,30 @@ namespace tau::snapshot
             bool asset(const reflection::field_meta_t&, asset_handle_t& out)
             {
                 if (!take(scene_value_type_e::ASSET_REF)) { return false; }
-                out = asset_at(s, s.r.get<u32_t>());
+                out = asset_at(s, s.r.get<u32>());
                 return s.r.ok;
             }
 
             bool asset_list(const reflection::field_meta_t&, std::vector<asset_handle_t>& out)
             {
                 if (!take(scene_value_type_e::ASSET_REF_LIST)) { return false; }
-                out.resize(s.r.get<u32_t>());
-                for (asset_handle_t& handle : out) { handle = asset_at(s, s.r.get<u32_t>()); }
+                out.resize(s.r.get<u32>());
+                for (asset_handle_t& handle : out) { handle = asset_at(s, s.r.get<u32>()); }
                 return s.r.ok;
             }
 
             bool begin_list()
             {
                 if (!take(scene_value_type_e::LIST)) { return false; }
-                count = s.r.get<u32_t>();
+                count = s.r.get<u32>();
                 return s.r.ok;
             }
 
             template <typename F>
             bool elements(F&& each)
             {
-                const u32_t n = count;
-                for (u32_t i = 0; i < n && s.r.ok; i++)
+                const u32 n = count;
+                for (u32 i = 0; i < n && s.r.ok; i++)
                 {
                     if (!each(*this)) { return false; }
                 }
@@ -359,10 +359,10 @@ namespace tau::snapshot
             template <typename F>
             bool fields(const reflection::type_t&, F&& each)
             {
-                const u32_t n = s.r.get<u32_t>();
-                for (u32_t i = 0; i < n && s.r.ok; i++)
+                const u32 n = s.r.get<u32>();
+                for (u32 i = 0; i < n && s.r.ok; i++)
                 {
-                    const u32_t id = s.r.get<u32_t>();
+                    const u32 id = s.r.get<u32>();
                     if (!s.r.ok || !each(id, *this)) { return false; }
                 }
                 return s.r.ok;
@@ -378,27 +378,27 @@ namespace tau::snapshot
             bool not_taken(const reflection::field_t&, stream_source_t&) { return fail(); }
         };
 
-        void get_entity(restore_t& s, ecs::registry_t& reg, ecs::entity_t entity, u32_t& parent)
+        void get_entity(restore_t& s, ecs::registry_t& reg, ecs::entity_t entity, u32& parent)
         {
-            guid_system::assign(reg, entity, s.r.get<u64_t>());
-            parent = s.r.get<u32_t>();
-            const u8_t flags = s.r.get<u8_t>();
+            guid_system::assign(reg, entity, s.r.get<u64>());
+            parent = s.r.get<u32>();
+            const u8 flags = s.r.get<u8>();
 
             if (flags & HAS_PART)
             {
                 prefab_part_t part;
-                part.instance = s.r.get<u64_t>();
-                part.source = s.r.get<u64_t>();
+                part.instance = s.r.get<u64>();
+                part.source = s.r.get<u64>();
                 reg.emplace_or_replace<prefab_part_t>(entity, part);
             }
             if (flags & HAS_INSTANCE)
             {
                 prefab_instance_t instance;
-                instance.prefab = asset_t<prefab_t>{asset_at(s, s.r.get<u32_t>())};
-                instance.removed.resize(s.r.get<u32_t>());
-                if (const u8_t* removed = s.r.get_bytes(instance.removed.size() * sizeof(u64_t)))
+                instance.prefab = asset_t<prefab_t>{asset_at(s, s.r.get<u32>())};
+                instance.removed.resize(s.r.get<u32>());
+                if (const u8* removed = s.r.get_bytes(instance.removed.size() * sizeof(u64)))
                 {
-                    std::memcpy(instance.removed.data(), removed, instance.removed.size() * sizeof(u64_t));
+                    std::memcpy(instance.removed.data(), removed, instance.removed.size() * sizeof(u64));
                 }
                 instance.unresolved = s.r.get_str();
                 reg.emplace_or_replace<prefab_instance_t>(entity, std::move(instance));
@@ -421,7 +421,7 @@ namespace tau::snapshot
         const std::vector<ecs::entity_t> entities = serialization::detail::hierarchy_order(reg);
 
         snapshot_t snapshot;
-        snapshot.entity_count = static_cast<u32_t>(entities.size());
+        snapshot.entity_count = static_cast<u32>(entities.size());
 
         capture_t c{
             .reg = reg,
@@ -432,10 +432,10 @@ namespace tau::snapshot
             .assets = snapshot.assets,
         };
 
-        for (u32_t slot = 0; slot < entities.size(); slot++)
+        for (u32 slot = 0; slot < entities.size(); slot++)
         {
             guid_system::ensure(reg, entities[slot]);
-            const u32_t index = static_cast<u32_t>(entt::to_entity(entities[slot]));
+            const u32 index = static_cast<u32>(entt::to_entity(entities[slot]));
             if (index >= c.slot_by_index.size()) { c.slot_by_index.resize(index + 1, NONE); }
             c.slot_by_index[index] = slot;
         }
@@ -450,18 +450,18 @@ namespace tau::snapshot
             if (!pool || pool->empty()) { continue; }
             const reflection::type_t& type = pool_type.type;
 
-            c.w.put(static_cast<u32_t>(type.alias()));
-            const std::size_t size_at = c.w.out.size();
-            c.w.put(u32_t{0});
-            c.w.put(u8_t{pool_type.state == enabled_system::state_e::OFF});
-            const std::size_t count_at = c.w.out.size();
-            c.w.put(u32_t{0});
+            c.w.put(static_cast<u32>(type.alias()));
+            const size_t size_at = c.w.out.size();
+            c.w.put(u32{0});
+            c.w.put(u8{pool_type.state == enabled_system::state_e::OFF});
+            const size_t count_at = c.w.out.size();
+            c.w.put(u32{0});
 
             // snapshot order, not the pool's: restoring adds transforms in it, and new roots append
-            u32_t count = 0;
+            u32 count = 0;
             const reflection::component_ops_t* ops = pool_type.ops;
             const std::vector<reflection::field_t> fields = reflection::fields_for<stream_writer_t>(type);
-            for (u32_t slot = 0; slot < entities.size(); slot++)
+            for (u32 slot = 0; slot < entities.size(); slot++)
             {
                 const ecs::entity_t entity = entities[slot];
                 if (!pool->contains(entity)) { continue; }
@@ -474,7 +474,7 @@ namespace tau::snapshot
             }
 
             c.w.patch(count_at, count);
-            c.w.patch(size_at, static_cast<u32_t>(c.w.out.size() - size_at - sizeof(u32_t)));
+            c.w.patch(size_at, static_cast<u32>(c.w.out.size() - size_at - sizeof(u32)));
         }
 
         return snapshot;
@@ -496,15 +496,15 @@ namespace tau::snapshot
             .assets = snapshot.assets,
         };
 
-        std::vector<u32_t> parents(entities.size());
-        for (std::size_t i = 0; i < entities.size() && s.r.ok; i++) { get_entity(s, reg, entities[i], parents[i]); }
+        std::vector<u32> parents(entities.size());
+        for (size_t i = 0; i < entities.size() && s.r.ok; i++) { get_entity(s, reg, entities[i], parents[i]); }
 
         bool complete = s.r.ok;
         while (s.r.ok && s.r.at < s.r.end)
         {
-            const u32_t type_hash = s.r.get<u32_t>();
-            const u32_t size = s.r.get<u32_t>();
-            const u8_t* section_end = s.r.get_bytes(size);
+            const u32 type_hash = s.r.get<u32>();
+            const u32 size = s.r.get<u32>();
+            const u8* section_end = s.r.get_bytes(size);
             if (!section_end) { break; }
             section_end += size;
             s.r.at -= size;
@@ -515,11 +515,11 @@ namespace tau::snapshot
 
             const std::vector<reflection::field_t> fields =
                 type ? reflection::fields_of(type, false) : std::vector<reflection::field_t>{};
-            const bool off = s.r.get<u8_t>() != 0;
-            const u32_t count = s.r.get<u32_t>();
-            for (u32_t i = 0; i < count && ops && s.r.ok; i++)
+            const bool off = s.r.get<u8>() != 0;
+            const u32 count = s.r.get<u32>();
+            for (u32 i = 0; i < count && ops && s.r.ok; i++)
             {
-                const ecs::entity_t entity = entity_at(s, s.r.get<u32_t>());
+                const ecs::entity_t entity = entity_at(s, s.r.get<u32>());
                 reflection::any_t instance = ops->get(reg, entity);
                 if (!instance)
                 {
@@ -547,7 +547,7 @@ namespace tau::snapshot
         }
         complete = complete && s.r.ok;
 
-        for (std::size_t i = 0; i < entities.size(); i++)
+        for (size_t i = 0; i < entities.size(); i++)
         {
             const ecs::entity_t parent = entity_at(s, parents[i]);
             if (parent == ecs::NULL_ENTITY || !reg.all_of<transform_t>(entities[i]) || !reg.all_of<transform_t>(parent))

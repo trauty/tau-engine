@@ -25,13 +25,13 @@ namespace tau::os
         struct line_feed_t
         {
             const output_line_fn_t& on_line;
-            std::size_t handed_out = 0; // offset of the first byte not yet passed to on_line
+            size_t handed_out = 0; // offset of the first byte not yet passed to on_line
 
             void feed(const std::string& output)
             {
                 if (!on_line) { return; }
 
-                std::size_t end = 0;
+                size_t end = 0;
                 while ((end = output.find('\n', handed_out)) != std::string::npos)
                 {
                     std::string_view line(output.data() + handed_out, end - handed_out);
@@ -85,14 +85,14 @@ namespace tau::os
         group = nullptr;
     }
 
-    namespace { std::atomic<u32_t> g_failed_writes = 0; }
+    namespace { std::atomic<u32> g_failed_writes = 0; }
 
-    u32_t failed_writes() { return g_failed_writes.load(); }
+    u32 failed_writes() { return g_failed_writes.load(); }
 
     bool write_file_atomic(const std::filesystem::path& path, std::string_view bytes)
     {
         namespace fs = std::filesystem;
-        static std::atomic<u32_t> counter = 0;
+        static std::atomic<u32> counter = 0;
 
         // through a link: the file behind it is replaced, not the link
         std::error_code ec;
@@ -134,7 +134,7 @@ namespace tau::os
             fs::rename(temp, target, ec);
 #if TAU_PLATFORM_WIN
             // a reader or a scanner holding the target refuses the replace for a moment
-            for (u32_t attempt = 0; ec && attempt < 5; attempt++)
+            for (u32 attempt = 0; ec && attempt < 5; attempt++)
             {
                 std::this_thread::sleep_for(std::chrono::milliseconds(10));
                 fs::rename(temp, target, ec);
@@ -165,7 +165,7 @@ namespace tau::os
     #include <windows.h>
 namespace tau::os
 {
-    u64_t process_id() { return GetCurrentProcessId(); }
+    u64 process_id() { return GetCurrentProcessId(); }
 
     lib_handle_t load_lib(const char* path) { return (lib_handle_t)LoadLibraryA(path); }
 
@@ -202,7 +202,7 @@ namespace tau::os
     address_range_t module_range_of_lib(lib_handle_t lib)
     {
         if (!lib) { return {}; }
-        const auto* base = static_cast<const u8_t*>(lib);
+        const auto* base = static_cast<const u8*>(lib);
         const auto* dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(base);
         const auto* nt = reinterpret_cast<const IMAGE_NT_HEADERS*>(base + dos->e_lfanew);
         const uintptr_t begin = reinterpret_cast<uintptr_t>(base);
@@ -243,9 +243,9 @@ namespace tau::os
             }
 
             out += '"';
-            for (std::size_t i = 0; i < arg.size(); i++)
+            for (size_t i = 0; i < arg.size(); i++)
             {
-                std::size_t slashes = 0;
+                size_t slashes = 0;
                 while (i < arg.size() && arg[i] == '\\')
                 {
                     slashes++;
@@ -305,7 +305,7 @@ namespace tau::os
         HANDLE inherited[2] = {write_end, null_in};
         SIZE_T list_size = 0;
         InitializeProcThreadAttributeList(nullptr, 1, 0, &list_size);
-        std::vector<u8_t> list_storage(list_size);
+        std::vector<u8> list_storage(list_size);
         auto* list = reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(list_storage.data());
         const bool listed = list_size > 0 && InitializeProcThreadAttributeList(list, 1, 0, &list_size);
         const bool handles_listed =
@@ -432,7 +432,7 @@ namespace tau::os
         lock.handle = -1;
     }
 
-    u64_t available_memory()
+    u64 available_memory()
     {
         MEMORYSTATUSEX status = {};
         status.dwLength = sizeof(status);
@@ -453,7 +453,7 @@ namespace tau::os
     #include <vector>
 namespace tau::os
 {
-    u64_t process_id() { return static_cast<u64_t>(getpid()); }
+    u64 process_id() { return static_cast<u64>(getpid()); }
 
     lib_handle_t load_lib(const char* path) { return dlopen(path, RTLD_NOW); }
 
@@ -621,7 +621,7 @@ namespace tau::os
         ssize_t read_bytes = 0;
         while ((read_bytes = read(pipe_fds[0], buffer.data(), buffer.size())) > 0)
         {
-            result.output.append(buffer.data(), static_cast<std::size_t>(read_bytes));
+            result.output.append(buffer.data(), static_cast<size_t>(read_bytes));
             lines.feed(result.output);
         }
         lines.finish(result.output);
@@ -682,13 +682,13 @@ namespace tau::os
         lock.handle = -1;
     }
 
-    u64_t available_memory()
+    u64 available_memory()
     {
-        u64_t available = 0;
+        u64 available = 0;
         {
             std::ifstream meminfo("/proc/meminfo");
             std::string key;
-            u64_t kib = 0;
+            u64 kib = 0;
             std::string unit;
             while (meminfo >> key >> kib >> unit)
             {
@@ -708,11 +708,11 @@ namespace tau::os
             if (!line.starts_with("0::")) { continue; }
 
             const std::string dir = "/sys/fs/cgroup" + line.substr(3);
-            u64_t limit = 0;
-            u64_t current = 0;
+            u64 limit = 0;
+            u64 current = 0;
             if (std::ifstream(dir + "/memory.max") >> limit && std::ifstream(dir + "/memory.current") >> current)
             {
-                const u64_t room = limit > current ? limit - current : 0;
+                const u64 room = limit > current ? limit - current : 0;
                 available = available == 0 ? room : std::min(available, room);
             }
         }

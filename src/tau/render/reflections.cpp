@@ -42,7 +42,7 @@ namespace tau::renderer::reflections
             graph::image_h prev_normal;
             // SSR: the closest-depth pyramid, invalid for rays
             graph::image_h hiz;
-            u32_t hiz_mips = 0;
+            u32 hiz_mips = 0;
             // SSR's fallback: the screen GI as the lighting reads it
             frame::view_targets_t::gi_screen_t ambient;
             bool has_ambient = false;
@@ -57,20 +57,20 @@ namespace tau::renderer::reflections
             graph::image_h hist_out;
             // cs_reflect_view
             graph::image_h out;
-            u32_t scale = 0;
-            u32_t flags = 0;
+            u32 scale = 0;
+            u32 flags = 0;
             // TAU_REFL_MODE_*
-            u32_t mode = TAU_REFL_MODE_RAYS;
+            u32 mode = TAU_REFL_MODE_RAYS;
             f32 ssr_thickness = 0.0f;
             f32 rough_max = 0.0f;
             f32 n_max = 1.0f;
             f32 pixel_spread = 0.0f;
-            u32_t shadowed_lights = 0;
-            u32_t view = 0;
-            u32_t view_hash = 0;
+            u32 shadowed_lights = 0;
+            u32 view = 0;
+            u32 view_hash = 0;
         };
 
-        u32_t storage_or_none(const graph::graph_t& g, graph::image_h im)
+        u32 storage_or_none(const graph::graph_t& g, graph::image_h im)
         { return im.valid() ? graph::storage_id(g, im) : 0u; }
 
         gpu::ReflectParams params(const graph::graph_t& g, const pass_t& d)
@@ -182,13 +182,13 @@ namespace tau::renderer::reflections
         if (!t.gbuffer.normal.valid() || !t.vis.valid()) { return; }
         ZoneScoped;
 
-        const u32_t scale = s.scale;
+        const u32 scale = s.scale;
         // AUTO: rays (the minimum spec traces in hardware)
-        const u32_t mode = s.trace == reflection_trace_e::SSR      ? TAU_REFL_MODE_SSR
-                           : s.trace == reflection_trace_e::HYBRID ? TAU_REFL_MODE_HYBRID
-                                                                   : TAU_REFL_MODE_RAYS;
+        const u32 mode = s.trace == reflection_trace_e::SSR      ? TAU_REFL_MODE_SSR
+                         : s.trace == reflection_trace_e::HYBRID ? TAU_REFL_MODE_HYBRID
+                                                                 : TAU_REFL_MODE_RAYS;
         const VkExtent2D extent = graph::extent(g, t.scene_depth);
-        const auto storage = [](u32_t width, u32_t height) -> graph::image_desc_t
+        const auto storage = [](u32 width, u32 height) -> graph::image_desc_t
         {
             return {.format = VK_FORMAT_R16G16B16A16_SFLOAT,
                     .width = width,
@@ -200,8 +200,8 @@ namespace tau::renderer::reflections
         const bool valid = hist.valid;
         const bool temporal = s.history > 0.0f;
 
-        const u32_t rw = (extent.width + scale - 1) / scale;
-        const u32_t rh = (extent.height + scale - 1) / scale;
+        const u32 rw = (extent.width + scale - 1) / scale;
+        const u32 rh = (extent.height + scale - 1) / scale;
         pass_t d = {
             .depth = t.scene_depth,
             .normal = t.gbuffer.normal,
@@ -319,7 +319,7 @@ namespace tau::renderer::reflections
 
     void view(graph::graph_t& g, frame::view_targets_t& t)
     {
-        const u32_t view_hash = t.view.name_hash;
+        const u32 view_hash = t.view.name_hash;
         const frame::debug_view_e view = t.debug_view;
         using graph::access_e;
         if (!is_view(view) || !t.scene_color.valid()) { return; }
@@ -343,7 +343,7 @@ namespace tau::renderer::reflections
         }
         pass_t d = g_last;
         d.out = color;
-        d.view = static_cast<u32_t>(view);
+        d.view = static_cast<u32>(view);
         d.view_hash = view_hash;
         const graph::pass_h pass = graph::add_pass(g, "ReflectView", &record_view, d);
         for (const graph::image_h im : {d.ray_a, d.ray_b, d.hist_out})

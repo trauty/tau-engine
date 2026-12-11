@@ -38,8 +38,8 @@ namespace tau
         bool is_viewport_hovered = false;
         bool is_viewport_focused = false;
 
-        u32_t viewport_width = 0;
-        u32_t viewport_height = 0;
+        u32 viewport_width = 0;
+        u32 viewport_height = 0;
 
         vec2 viewport_screen_pos;
         vec2 viewport_screen_size;
@@ -107,8 +107,8 @@ namespace tau
         // this frame's highlighted submesh (an inspector slot hovered, a material dragged over it); reset every frame
         struct slot_highlight_t
         {
-            u64_t guid = 0;
-            u32_t submesh = 0;
+            u64 guid = 0;
+            u32 submesh = 0;
             // every slot of the renderer
             bool all = false;
         } slot_highlight;

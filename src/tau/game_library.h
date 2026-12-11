@@ -20,8 +20,8 @@ namespace tau
 
         // world and reflection context gone first
         // false: its jobs outlived timeout_ms, retired until free_retired() unmaps it
-        TAU_ENGINE_API bool close(game_library_t& lib, u32_t timeout_ms = 5000);
+        TAU_ENGINE_API bool close(game_library_t& lib, u32 timeout_ms = 5000);
         // count unmapped
-        TAU_ENGINE_API u32_t free_retired();
+        TAU_ENGINE_API u32 free_retired();
     } // namespace game_library
 } // namespace tau

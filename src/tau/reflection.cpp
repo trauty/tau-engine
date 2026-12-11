@@ -133,13 +133,13 @@ namespace tau::reflection
 
         // NaN -> lo
         template <typename S>
-        bool clamp_lanes(const field_meta_t& meta, void* data, u32_t count)
+        bool clamp_lanes(const field_meta_t& meta, void* data, u32 count)
         {
             using limits = std::numeric_limits<S>;
             const S lo = meta.has_min ? bound<S>(meta.min) : limits::lowest();
             const S hi = meta.has_max ? bound<S>(meta.max) : limits::max();
             bool changed = false;
-            for (u32_t i = 0; i < count; ++i)
+            for (u32 i = 0; i < count; ++i)
             {
                 S v;
                 std::memcpy(&v, static_cast<char*>(data) + i * sizeof(S), sizeof(S));
@@ -152,10 +152,10 @@ namespace tau::reflection
         }
 
         template <typename S>
-        std::string lanes_text(const void* data, u32_t count)
+        std::string lanes_text(const void* data, u32 count)
         {
             std::string text = count > 1 ? "(" : "";
-            for (u32_t i = 0; i < count; ++i)
+            for (u32 i = 0; i < count; ++i)
             {
                 S v;
                 std::memcpy(&v, static_cast<const char*>(data) + i * sizeof(S), sizeof(S));
@@ -171,14 +171,14 @@ namespace tau::reflection
             {
             case scalar_e::NONE:
             case scalar_e::BOOL: return {};
-            case scalar_e::I8: return lanes_text<i8_t>(data, layout.count);
-            case scalar_e::U8: return lanes_text<u8_t>(data, layout.count);
-            case scalar_e::I16: return lanes_text<i16_t>(data, layout.count);
-            case scalar_e::U16: return lanes_text<u16_t>(data, layout.count);
-            case scalar_e::I32: return lanes_text<i32_t>(data, layout.count);
-            case scalar_e::U32: return lanes_text<u32_t>(data, layout.count);
-            case scalar_e::I64: return lanes_text<i64_t>(data, layout.count);
-            case scalar_e::U64: return lanes_text<u64_t>(data, layout.count);
+            case scalar_e::I8: return lanes_text<i8>(data, layout.count);
+            case scalar_e::U8: return lanes_text<u8>(data, layout.count);
+            case scalar_e::I16: return lanes_text<i16>(data, layout.count);
+            case scalar_e::U16: return lanes_text<u16>(data, layout.count);
+            case scalar_e::I32: return lanes_text<i32>(data, layout.count);
+            case scalar_e::U32: return lanes_text<u32>(data, layout.count);
+            case scalar_e::I64: return lanes_text<i64>(data, layout.count);
+            case scalar_e::U64: return lanes_text<u64>(data, layout.count);
             case scalar_e::F32: return lanes_text<f32>(data, layout.count);
             case scalar_e::F64: return lanes_text<f64>(data, layout.count);
             }
@@ -198,8 +198,8 @@ namespace tau::reflection
                 const bool nested = !tag && kind_of(field_type, meta) == value_kind_e::STRUCT;
                 if (!ranged && !nested) { continue; }
 
-                const std::size_t at = path.size();
-                path += (at ? "." : "") + meta_key(data.name(), static_cast<u32_t>(id));
+                const size_t at = path.size();
+                path += (at ? "." : "") + meta_key(data.name(), static_cast<u32>(id));
                 any_t field = data.get(value);
                 void* field_data = mutable_value_data(field);
                 if (ranged && field_data)
@@ -218,7 +218,7 @@ namespace tau::reflection
         }
     } // namespace
 
-    ctx_t& registration_ctx(ctx_t& ctx, u32_t id, const entt::type_info& info, std::string_view key)
+    ctx_t& registration_ctx(ctx_t& ctx, u32 id, const entt::type_info& info, std::string_view key)
     {
         const type_t held = resolve(ctx, id);
         if (!held || held.info() == info) { return ctx; }
@@ -229,7 +229,7 @@ namespace tau::reflection
         return discarded();
     }
 
-    bool field_id_taken(const type_t& owner, u32_t id, std::string_view name, bool bound_here)
+    bool field_id_taken(const type_t& owner, u32 id, std::string_view name, bool bound_here)
     {
         const data_t held = owner ? owner.data(id) : data_t{};
         if (!held || (held.name() == name && !bound_here)) { return false; }
@@ -249,14 +249,14 @@ namespace tau::reflection
         {
         case scalar_e::NONE:
         case scalar_e::BOOL: return false;
-        case scalar_e::I8: return clamp_lanes<i8_t>(meta, data, layout.count);
-        case scalar_e::U8: return clamp_lanes<u8_t>(meta, data, layout.count);
-        case scalar_e::I16: return clamp_lanes<i16_t>(meta, data, layout.count);
-        case scalar_e::U16: return clamp_lanes<u16_t>(meta, data, layout.count);
-        case scalar_e::I32: return clamp_lanes<i32_t>(meta, data, layout.count);
-        case scalar_e::U32: return clamp_lanes<u32_t>(meta, data, layout.count);
-        case scalar_e::I64: return clamp_lanes<i64_t>(meta, data, layout.count);
-        case scalar_e::U64: return clamp_lanes<u64_t>(meta, data, layout.count);
+        case scalar_e::I8: return clamp_lanes<i8>(meta, data, layout.count);
+        case scalar_e::U8: return clamp_lanes<u8>(meta, data, layout.count);
+        case scalar_e::I16: return clamp_lanes<i16>(meta, data, layout.count);
+        case scalar_e::U16: return clamp_lanes<u16>(meta, data, layout.count);
+        case scalar_e::I32: return clamp_lanes<i32>(meta, data, layout.count);
+        case scalar_e::U32: return clamp_lanes<u32>(meta, data, layout.count);
+        case scalar_e::I64: return clamp_lanes<i64>(meta, data, layout.count);
+        case scalar_e::U64: return clamp_lanes<u64>(meta, data, layout.count);
         case scalar_e::F32: return clamp_lanes<f32>(meta, data, layout.count);
         case scalar_e::F64: return clamp_lanes<f64>(meta, data, layout.count);
         }
@@ -278,9 +278,9 @@ namespace tau::reflection
     namespace
     {
         // the registrations a library's TAU_REFLECT blocks added
-        u32_t remove_registrations_of(void* module_base)
+        u32 remove_registrations_of(void* module_base)
         {
-            return static_cast<u32_t>(
+            return static_cast<u32>(
                 std::erase_if(registrations(), [module_base](register_func_t fn)
                               { return os::module_base_of(reinterpret_cast<const void*>(fn)) == module_base; }));
         }
@@ -289,30 +289,30 @@ namespace tau::reflection
 
         struct key_alias_t
         {
-            u32_t from_hash = 0;
+            u32 from_hash = 0;
             std::string to;
-            u32_t to_hash = 0;
+            u32 to_hash = 0;
             void* module = nullptr;
         };
 
         // read by loads on job threads; empty for nearly every game, so a count skips the lock
         std::shared_mutex g_alias_mutex;
         std::vector<key_alias_t> g_aliases;
-        std::atomic<u32_t> g_alias_count{0};
+        std::atomic<u32> g_alias_count{0};
 
-        u32_t remove_aliases_of(void* module_base)
+        u32 remove_aliases_of(void* module_base)
         {
             std::unique_lock lock(g_alias_mutex);
-            const auto removed = static_cast<u32_t>(
+            const auto removed = static_cast<u32>(
                 std::erase_if(g_aliases, [module_base](const key_alias_t& a) { return a.module == module_base; }));
-            g_alias_count.store(static_cast<u32_t>(g_aliases.size()), std::memory_order_release);
+            g_alias_count.store(static_cast<u32>(g_aliases.size()), std::memory_order_release);
             return removed;
         }
 
         const modules::unload_hook_registrar_t g_unload_aliases({"type key alias(es)", &remove_aliases_of});
 
         // null: no type was renamed from it
-        const key_alias_t* alias_of(u32_t from_hash)
+        const key_alias_t* alias_of(u32 from_hash)
         {
             const auto it = std::ranges::find(g_aliases, from_hash, &key_alias_t::from_hash);
             return it != g_aliases.end() ? &*it : nullptr;
@@ -323,14 +323,14 @@ namespace tau::reflection
     TAU_NOINLINE void add_key_alias(std::string_view from, std::string_view to)
     {
         void* module = modules::base_of(TAU_CALLER_ADDRESS());
-        const u32_t from_hash = hash_string(from);
+        const u32 from_hash = hash_string(from);
         std::unique_lock lock(g_alias_mutex);
         std::erase_if(g_aliases, [from_hash](const key_alias_t& a) { return a.from_hash == from_hash; });
         g_aliases.push_back({from_hash, std::string(to), hash_string(to), module});
-        g_alias_count.store(static_cast<u32_t>(g_aliases.size()), std::memory_order_release);
+        g_alias_count.store(static_cast<u32>(g_aliases.size()), std::memory_order_release);
     }
 
-    u32_t current_key_hash(u32_t hash)
+    u32 current_key_hash(u32 hash)
     {
         if (g_alias_count.load(std::memory_order_acquire) == 0) { return hash; }
         std::shared_lock lock(g_alias_mutex);
@@ -350,7 +350,7 @@ namespace tau::reflection
     {
         struct migration_t
         {
-            u32_t key_hash = 0;
+            u32 key_hash = 0;
             migrate_fn_t fn = nullptr;
             void* module = nullptr;
         };
@@ -359,10 +359,10 @@ namespace tau::reflection
         std::shared_mutex g_migration_mutex;
         std::vector<migration_t> g_migrations;
 
-        u32_t remove_migrations_of(void* module_base)
+        u32 remove_migrations_of(void* module_base)
         {
             std::unique_lock lock(g_migration_mutex);
-            return static_cast<u32_t>(
+            return static_cast<u32>(
                 std::erase_if(g_migrations, [module_base](const migration_t& m) { return m.module == module_base; }));
         }
 
@@ -373,7 +373,7 @@ namespace tau::reflection
     TAU_NOINLINE void add_migration(std::string_view key, migrate_fn_t fn)
     {
         void* module = modules::base_of(TAU_CALLER_ADDRESS());
-        const u32_t key_hash = hash_string(key);
+        const u32 key_hash = hash_string(key);
         std::unique_lock lock(g_migration_mutex);
         std::erase_if(g_migrations, [key_hash](const migration_t& m) { return m.key_hash == key_hash; });
         g_migrations.push_back({key_hash, fn, module});
@@ -381,7 +381,7 @@ namespace tau::reflection
 
     migrate_fn_t migration_of(std::string_view key)
     {
-        const u32_t key_hash = hash_string(key);
+        const u32 key_hash = hash_string(key);
         std::shared_lock lock(g_migration_mutex);
         const auto it = std::ranges::find(g_migrations, key_hash, &migration_t::key_hash);
         return it != g_migrations.end() ? it->fn : nullptr;
@@ -403,12 +403,11 @@ namespace tau::reflection
         }
 
         const std::array POD_TYPES = {
-            pod_entry<bool, scene_value_type_e::BOOL>(), pod_entry<i8_t, scene_value_type_e::I8>(),
-            pod_entry<u8_t, scene_value_type_e::U8>(),   pod_entry<i16_t, scene_value_type_e::I16>(),
-            pod_entry<u16_t, scene_value_type_e::U16>(), pod_entry<i32, scene_value_type_e::I32>(),
+            pod_entry<bool, scene_value_type_e::BOOL>(), pod_entry<i8, scene_value_type_e::I8>(),
+            pod_entry<u8, scene_value_type_e::U8>(),     pod_entry<i16, scene_value_type_e::I16>(),
+            pod_entry<u16, scene_value_type_e::U16>(),   pod_entry<i32, scene_value_type_e::I32>(),
             pod_entry<u32, scene_value_type_e::U32>(),   pod_entry<i64, scene_value_type_e::I64>(),
-            pod_entry<i64_t, scene_value_type_e::I64>(), pod_entry<u64, scene_value_type_e::U64>(),
-            pod_entry<u64_t, scene_value_type_e::U64>(), pod_entry<f32, scene_value_type_e::F32>(),
+            pod_entry<u64, scene_value_type_e::U64>(),   pod_entry<f32, scene_value_type_e::F32>(),
             pod_entry<f64, scene_value_type_e::F64>(),   pod_entry<vec2, scene_value_type_e::VEC2>(),
             pod_entry<vec3, scene_value_type_e::VEC3>(), pod_entry<vec4, scene_value_type_e::VEC4>(),
             pod_entry<quat, scene_value_type_e::QUAT>(), pod_entry<color_t, scene_value_type_e::COLOR>(),

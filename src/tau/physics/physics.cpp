@@ -48,9 +48,9 @@ namespace tau::physics::detail
     constexpr JPH::BroadPhaseLayer BP_STATIC{0};
     constexpr JPH::BroadPhaseLayer BP_MOVING{1};
 
-    JPH::ObjectLayer object_layer(u32_t layer, bool moving)
+    JPH::ObjectLayer object_layer(u32 layer, bool moving)
     { return static_cast<JPH::ObjectLayer>((std::min(layer, MAX_LAYERS - 1) << 1) | (moving ? 1u : 0u)); }
-    u32_t user_layer(JPH::ObjectLayer layer) { return layer >> 1; }
+    u32 user_layer(JPH::ObjectLayer layer) { return layer >> 1; }
     bool is_moving(JPH::ObjectLayer layer) { return (layer & 1u) != 0; }
 
     class bp_layers_t final : public JPH::BroadPhaseLayerInterface
@@ -75,7 +75,7 @@ namespace tau::physics::detail
     class layer_pairs_t final : public JPH::ObjectLayerPairFilter
     {
       public:
-        std::array<u32_t, MAX_LAYERS> collides;
+        std::array<u32, MAX_LAYERS> collides;
 
         layer_pairs_t() { collides.fill(ALL_LAYERS); }
 
@@ -153,8 +153,8 @@ namespace tau::physics::detail
     struct body_t
     {
         JPH::BodyID id;
-        u64_t shape_key = 0;
-        u64_t settings_key = 0;
+        u64 shape_key = 0;
+        u64 settings_key = 0;
 
         // last pose physics wrote/took: local (static, dynamic), world (kinematic)
         // transform differs: someone else moved it
@@ -177,7 +177,7 @@ namespace tau::physics::detail
 
     namespace
     {
-        u32_t g_jolt_users = 0;
+        u32 g_jolt_users = 0;
 
         void trace(const char* format, ...)
         {
@@ -214,11 +214,11 @@ namespace tau::physics::detail
         vec3 from_jolt(JPH::Vec3Arg v) { return {v.GetX(), v.GetY(), v.GetZ()}; }
         quat from_jolt(JPH::QuatArg q) { return {q.GetX(), q.GetY(), q.GetZ(), q.GetW()}; }
 
-        u64_t user_data(ecs::entity_t entity) { return (1ull << 32) | static_cast<u64_t>(entt::to_integral(entity)); }
-        ecs::entity_t entity_of(u64_t data)
+        u64 user_data(ecs::entity_t entity) { return (1ull << 32) | static_cast<u64>(entt::to_integral(entity)); }
+        ecs::entity_t entity_of(u64 data)
         {
             if ((data >> 32) != 1) { return ecs::NULL_ENTITY; }
-            return static_cast<ecs::entity_t>(static_cast<u32_t>(data));
+            return static_cast<ecs::entity_t>(static_cast<u32>(data));
         }
 
         state_t* state_of(const world_t& world) { return world_access_t::physics_state(world); }
@@ -234,9 +234,9 @@ namespace tau::physics::detail
             return JPH::EMotionType::Dynamic;
         }
 
-        u64_t mix(u64_t seed, u64_t value)
+        u64 mix(u64 seed, u64 value)
         {
-            for (u32_t i = 0; i < 8; i++)
+            for (u32 i = 0; i < 8; i++)
             {
                 seed ^= (value >> (i * 8)) & 0xffu;
                 seed *= 1099511628211ull;
@@ -244,23 +244,23 @@ namespace tau::physics::detail
             return seed;
         }
 
-        u64_t mix(u64_t seed, f32 value)
+        u64 mix(u64 seed, f32 value)
         {
-            u32_t bits = 0;
+            u32 bits = 0;
             std::memcpy(&bits, &value, sizeof(bits));
-            return mix(seed, static_cast<u64_t>(bits));
+            return mix(seed, static_cast<u64>(bits));
         }
 
-        u64_t mix(u64_t seed, const vec3& v) { return mix(mix(mix(seed, v.x), v.y), v.z); }
+        u64 mix(u64 seed, const vec3& v) { return mix(mix(mix(seed, v.x), v.y), v.z); }
 
         // changes needing a body rebuild; shape changes are cheap
-        u64_t settings_key(const rigidbody_t& rb)
+        u64 settings_key(const rigidbody_t& rb)
         {
-            u64_t key = 14695981039346656037ull;
-            key = mix(key, static_cast<u64_t>(rb.type));
-            key = mix(key, static_cast<u64_t>(rb.is_sensor));
-            key = mix(key, static_cast<u64_t>(rb.continuous));
-            key = mix(key, static_cast<u64_t>(rb.layer));
+            u64 key = 14695981039346656037ull;
+            key = mix(key, static_cast<u64>(rb.type));
+            key = mix(key, static_cast<u64>(rb.is_sensor));
+            key = mix(key, static_cast<u64>(rb.continuous));
+            key = mix(key, static_cast<u64>(rb.layer));
             key = mix(key, rb.mass);
             key = mix(key, rb.friction);
             key = mix(key, rb.restitution);
@@ -334,22 +334,22 @@ namespace tau::physics::detail
         }
 
         // first of box, sphere, capsule
-        u64_t shape_key(ecs::registry_t& reg, ecs::entity_t entity, const vec3& scale)
+        u64 shape_key(ecs::registry_t& reg, ecs::entity_t entity, const vec3& scale)
         {
-            u64_t key = mix(14695981039346656037ull, scale);
+            u64 key = mix(14695981039346656037ull, scale);
             if (const box_collider_t* box = reg.try_get<box_collider_t>(entity))
             {
-                return mix(mix(mix(key, u64_t{1}), box->extents), box->offset);
+                return mix(mix(mix(key, u64{1}), box->extents), box->offset);
             }
             if (const sphere_collider_t* sphere = reg.try_get<sphere_collider_t>(entity))
             {
-                return mix(mix(mix(key, u64_t{2}), sphere->radius), sphere->offset);
+                return mix(mix(mix(key, u64{2}), sphere->radius), sphere->offset);
             }
             if (const capsule_collider_t* capsule = reg.try_get<capsule_collider_t>(entity))
             {
-                return mix(mix(mix(mix(key, u64_t{3}), capsule->radius), capsule->height), capsule->offset);
+                return mix(mix(mix(mix(key, u64{3}), capsule->radius), capsule->height), capsule->offset);
             }
-            return mix(key, u64_t{collider_off(reg, entity) ? 4u : 0u});
+            return mix(key, u64{collider_off(reg, entity) ? 4u : 0u});
         }
 
         JPH::RefConst<JPH::Shape> build_shape(ecs::registry_t& reg, ecs::entity_t entity, const vec3& scale)
@@ -486,12 +486,12 @@ namespace tau::physics::detail
         class query_layers_t final : public JPH::ObjectLayerFilter
         {
           public:
-            explicit query_layers_t(u32_t mask) : m_mask(mask) {}
+            explicit query_layers_t(u32 mask) : m_mask(mask) {}
             bool ShouldCollide(JPH::ObjectLayer layer) const override
             { return ((m_mask >> user_layer(layer)) & 1u) != 0; }
 
           private:
-            u32_t m_mask;
+            u32 m_mask;
         };
 
         class query_bodies_t final : public JPH::BodyFilter
@@ -619,7 +619,7 @@ namespace tau::physics::detail
                 continue;
             }
 
-            const u64_t shape = shape_key(reg, entity, scale);
+            const u64 shape = shape_key(reg, entity, scale);
             if (body.shape_key != shape)
             {
                 bodies.SetShape(body.id, build_shape(reg, entity, scale), true,
@@ -936,12 +936,12 @@ namespace tau::physics
         }
     }
 
-    void set_layers_collide(world_t& world, u32_t a, u32_t b, bool collide)
+    void set_layers_collide(world_t& world, u32 a, u32 b, bool collide)
     {
         state_t* state = detail::state_of(world);
         if (!state || a >= MAX_LAYERS || b >= MAX_LAYERS) { return; }
 
-        std::array<u32_t, MAX_LAYERS>& collides = state->layer_pairs.collides;
+        std::array<u32, MAX_LAYERS>& collides = state->layer_pairs.collides;
         if (collide)
         {
             collides[a] |= 1u << b;
@@ -954,7 +954,7 @@ namespace tau::physics
         }
     }
 
-    bool layers_collide(const world_t& world, u32_t a, u32_t b)
+    bool layers_collide(const world_t& world, u32 a, u32 b)
     {
         const state_t* state = detail::state_of(world);
         if (!state || a >= MAX_LAYERS || b >= MAX_LAYERS) { return false; }

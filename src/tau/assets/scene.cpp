@@ -22,7 +22,7 @@ namespace tau
     {
         bool read_prefab_tags(SDL_IOStream* stream, scene_prefab_t& tags)
         {
-            u8_t flags = 0;
+            u8 flags = 0;
             if (!read_pod(stream, flags)) { return false; }
             if ((flags & SCENE_PREFAB_PART) && (!read_pod(stream, tags.instance) || !read_pod(stream, tags.source)))
             {
@@ -31,15 +31,15 @@ namespace tau
             if (flags & SCENE_PREFAB_ROOT)
             {
                 tags.root = true;
-                u32_t removed = 0;
+                u32 removed = 0;
                 if (!read_pod(stream, tags.guid) || !read_str(stream, tags.path) || !read_pod(stream, removed) ||
-                    removed > remaining(stream) / sizeof(u64_t))
+                    removed > remaining(stream) / sizeof(u64))
                 {
                     return false;
                 }
                 tags.removed.resize(removed);
                 if (removed > 0 &&
-                    SDL_ReadIO(stream, tags.removed.data(), removed * sizeof(u64_t)) != removed * sizeof(u64_t))
+                    SDL_ReadIO(stream, tags.removed.data(), removed * sizeof(u64)) != removed * sizeof(u64))
                 {
                     return false;
                 }
@@ -50,9 +50,9 @@ namespace tau
         void write_prefab_tags(std::ostream& out, const scene_prefab_t& tags)
         {
             const bool unresolved = tags.root && !tags.unresolved.empty();
-            write_pod(out, static_cast<u8_t>((tags.instance != 0 ? SCENE_PREFAB_PART : 0) |
-                                             (tags.root ? SCENE_PREFAB_ROOT : 0) |
-                                             (unresolved ? SCENE_PREFAB_UNRESOLVED : 0)));
+            write_pod(out, static_cast<u8>((tags.instance != 0 ? SCENE_PREFAB_PART : 0) |
+                                           (tags.root ? SCENE_PREFAB_ROOT : 0) |
+                                           (unresolved ? SCENE_PREFAB_UNRESOLVED : 0)));
             if (tags.instance != 0)
             {
                 write_pod(out, tags.instance);
@@ -62,15 +62,15 @@ namespace tau
             {
                 write_pod(out, tags.guid);
                 write_str(out, tags.path);
-                write_pod(out, static_cast<u32_t>(tags.removed.size()));
+                write_pod(out, static_cast<u32>(tags.removed.size()));
                 out.write(reinterpret_cast<const char*>(tags.removed.data()),
-                          static_cast<std::streamsize>(tags.removed.size() * sizeof(u64_t)));
+                          static_cast<std::streamsize>(tags.removed.size() * sizeof(u64)));
             }
             if (unresolved) { write_str(out, tags.unresolved); }
         }
     } // namespace
 
-    std::optional<scene_t> asset_loader_t<scene_t>::load(const std::string& path, std::span<const u8_t> bytes)
+    std::optional<scene_t> asset_loader_t<scene_t>::load(const std::string& path, std::span<const u8> bytes)
     {
         SDL_IOStream* stream = SDL_IOFromConstMem(bytes.data(), bytes.size());
         if (!stream)
@@ -97,26 +97,26 @@ namespace tau
 
         scene_t scene;
         // an entity takes 21 bytes at least: a corrupt count sizes nothing
-        scene.entities.reserve(std::min<u64_t>(header.entity_count, remaining(stream) / 21));
+        scene.entities.reserve(std::min<u64>(header.entity_count, remaining(stream) / 21));
 
         bool ok = true;
-        for (u32_t e = 0; e < header.entity_count && ok; e++)
+        for (u32 e = 0; e < header.entity_count && ok; e++)
         {
             scene_entity_t& entity = scene.entities.emplace_back();
 
-            u32_t component_count = 0;
+            u32 component_count = 0;
             if (!read_pod(stream, entity.id) || !read_pod(stream, entity.parent) || !read_pod(stream, component_count))
             {
                 ok = false;
                 break;
             }
 
-            entity.components.reserve(std::min<u64_t>(component_count, remaining(stream) / 8));
-            for (u32_t c = 0; c < component_count && ok; c++)
+            entity.components.reserve(std::min<u64>(component_count, remaining(stream) / 8));
+            for (u32 c = 0; c < component_count && ok; c++)
             {
                 scene_component_t& comp = entity.components.emplace_back();
 
-                u32_t prop_count = 0;
+                u32 prop_count = 0;
                 if (!read_pod(stream, comp.type_hash) || !read_pod(stream, prop_count))
                 {
                     ok = false;
@@ -125,8 +125,8 @@ namespace tau
                 // cooked before its type was renamed
                 comp.type_hash = reflection::current_key_hash(comp.type_hash);
 
-                comp.properties.reserve(std::min<u64_t>(prop_count, remaining(stream) / 5));
-                for (u32_t p = 0; p < prop_count && ok; p++)
+                comp.properties.reserve(std::min<u64>(prop_count, remaining(stream) / 5));
+                for (u32 p = 0; p < prop_count && ok; p++)
                 {
                     ok = read_property(stream, comp.properties.emplace_back(), 0);
                 }
@@ -155,18 +155,18 @@ namespace tau::serialization
         std::ostringstream out(std::ios::binary);
 
         scene_header_t header;
-        header.entity_count = static_cast<u32_t>(scene.entities.size());
+        header.entity_count = static_cast<u32>(scene.entities.size());
         write_pod(out, header);
 
         for (const scene_entity_t& entity : scene.entities)
         {
             write_pod(out, entity.id);
             write_pod(out, entity.parent);
-            write_pod(out, static_cast<u32_t>(entity.components.size()));
+            write_pod(out, static_cast<u32>(entity.components.size()));
             for (const scene_component_t& comp : entity.components)
             {
                 write_pod(out, comp.type_hash);
-                write_pod(out, static_cast<u32_t>(comp.properties.size()));
+                write_pod(out, static_cast<u32>(comp.properties.size()));
                 for (const scene_property_t& prop : comp.properties) { write_property(out, prop); }
             }
             write_prefab_tags(out, entity.prefab);
@@ -180,11 +180,11 @@ namespace tau::serialization
 
 namespace tau::value_io
 {
-    constexpr u32_t MAX_VALUE_DEPTH = 64;
+    constexpr u32 MAX_VALUE_DEPTH = 64;
 
-    bool read_property(SDL_IOStream* stream, scene_property_t& prop, u32_t depth)
+    bool read_property(SDL_IOStream* stream, scene_property_t& prop, u32 depth)
     {
-        u8_t type_raw = 0;
+        u8 type_raw = 0;
         if (depth > MAX_VALUE_DEPTH || !read_pod(stream, prop.prop_hash) || !read_pod(stream, type_raw))
         {
             return false;
@@ -194,11 +194,10 @@ namespace tau::value_io
         if (prop.type == scene_value_type_e::ENUM)
         {
             prop.type = scene_value_type_e::I32;
-            return SDL_ReadIO(stream, prop.pod.data(), sizeof(i32_t)) == sizeof(i32_t) &&
-                   read_pod(stream, prop.enum_name);
+            return SDL_ReadIO(stream, prop.pod.data(), sizeof(i32)) == sizeof(i32) && read_pod(stream, prop.enum_name);
         }
 
-        if (const u32_t size = pod_size(pod_layout(prop.type)); size > 0)
+        if (const u32 size = pod_size(pod_layout(prop.type)); size > 0)
         {
             return SDL_ReadIO(stream, prop.pod.data(), size) == size;
         }
@@ -210,10 +209,10 @@ namespace tau::value_io
             return read_pod(stream, prop.asset_type) && read_str(stream, prop.str) && read_pod(stream, prop.guid);
         case scene_value_type_e::ASSET_REF_LIST:
         {
-            u32_t entry_count = 0;
+            u32 entry_count = 0;
             bool ok = read_pod(stream, prop.asset_type) && read_pod(stream, entry_count);
 
-            for (u32_t i = 0; i < entry_count && ok; i++)
+            for (u32 i = 0; i < entry_count && ok; i++)
             {
                 ok = read_str(stream, prop.strs.emplace_back()) && read_pod(stream, prop.guids.emplace_back());
             }
@@ -223,10 +222,10 @@ namespace tau::value_io
         case scene_value_type_e::STRUCT:
         case scene_value_type_e::LIST:
         {
-            u32_t count = 0;
+            u32 count = 0;
             if (!read_pod(stream, count)) { return false; }
 
-            for (u32_t i = 0; i < count; i++)
+            for (u32 i = 0; i < count; i++)
             {
                 if (!read_property(stream, prop.children.emplace_back(), depth + 1)) { return false; }
             }
@@ -244,15 +243,15 @@ namespace tau::value_io
 
         if (prop.type == scene_value_type_e::I32 && prop.enum_name != 0)
         {
-            write_pod(out, static_cast<u8_t>(scene_value_type_e::ENUM));
-            out.write(reinterpret_cast<const char*>(prop.pod.data()), sizeof(i32_t));
+            write_pod(out, static_cast<u8>(scene_value_type_e::ENUM));
+            out.write(reinterpret_cast<const char*>(prop.pod.data()), sizeof(i32));
             write_pod(out, prop.enum_name);
             return;
         }
 
-        write_pod(out, static_cast<u8_t>(prop.type));
+        write_pod(out, static_cast<u8>(prop.type));
 
-        if (const u32_t size = pod_size(pod_layout(prop.type)); size > 0)
+        if (const u32 size = pod_size(pod_layout(prop.type)); size > 0)
         {
             out.write(reinterpret_cast<const char*>(prop.pod.data()), size);
             return;
@@ -268,8 +267,8 @@ namespace tau::value_io
             break;
         case scene_value_type_e::ASSET_REF_LIST:
             write_pod(out, prop.asset_type);
-            write_pod(out, static_cast<u32_t>(prop.strs.size()));
-            for (std::size_t i = 0; i < prop.strs.size(); i++)
+            write_pod(out, static_cast<u32>(prop.strs.size()));
+            for (size_t i = 0; i < prop.strs.size(); i++)
             {
                 write_str(out, prop.strs[i]);
                 write_pod(out, i < prop.guids.size() ? prop.guids[i] : asset_guid_t{0});
@@ -278,7 +277,7 @@ namespace tau::value_io
         case scene_value_type_e::ENTITY: write_pod(out, prop.ref); break;
         case scene_value_type_e::STRUCT:
         case scene_value_type_e::LIST:
-            write_pod(out, static_cast<u32_t>(prop.children.size()));
+            write_pod(out, static_cast<u32>(prop.children.size()));
             for (const scene_property_t& child : prop.children) { write_property(out, child); }
             break;
         default: break;

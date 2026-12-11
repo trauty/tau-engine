@@ -23,7 +23,7 @@ namespace tau::reflection_json
         bool same_name(std::string_view a, std::string_view b)
         {
             if (a.size() != b.size()) { return false; }
-            for (std::size_t i = 0; i < a.size(); i++)
+            for (size_t i = 0; i < a.size(); i++)
             {
                 if (std::tolower(static_cast<unsigned char>(a[i])) != std::tolower(static_cast<unsigned char>(b[i])))
                 {
@@ -86,7 +86,7 @@ namespace tau::reflection_json
             bool pod(scene_value_type_e tag, const void* bytes)
             {
                 const pod_layout_t layout = pod_layout(tag);
-                nlohmann::json out = serialization::detail::pod_to_json(layout, static_cast<const u8_t*>(bytes));
+                nlohmann::json out = serialization::detail::pod_to_json(layout, static_cast<const u8*>(bytes));
                 if (layout.scalar == scalar_e::F32) { tidy_floats(out); }
                 return push(std::move(out));
             }
@@ -116,7 +116,7 @@ namespace tau::reflection_json
 
             bool unsupported(const type_t&) { return push(nullptr); }
 
-            bool begin_list(const type_t&, std::size_t) { return push(nlohmann::json::array()); }
+            bool begin_list(const type_t&, size_t) { return push(nlohmann::json::array()); }
 
             void end_element()
             {
@@ -174,7 +174,7 @@ namespace tau::reflection_json
             { return {&child, std::move(child_path), rejected}; }
 
             bool pod(scene_value_type_e tag, void* out) const
-            { return serialization::detail::pod_from_json(pod_layout(tag), *json, static_cast<u8_t*>(out)); }
+            { return serialization::detail::pod_from_json(pod_layout(tag), *json, static_cast<u8*>(out)); }
 
             bool string(std::string& out) const
             {
@@ -223,7 +223,7 @@ namespace tau::reflection_json
             template <typename F>
             bool elements(F&& each) const
             {
-                for (std::size_t i = 0; i < json->size(); i++)
+                for (size_t i = 0; i < json->size(); i++)
                 {
                     json_source_t element = at((*json)[i], path + "[" + std::to_string(i) + "]");
                     if (!each(element)) { return false; }

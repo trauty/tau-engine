@@ -14,7 +14,7 @@ namespace tau
 // everything that changes what the editor has open
 namespace tau::editor::commands
 {
-    enum class command_e : u8_t
+    enum class command_e : u8
     {
         PLAY,
         STOP,
@@ -39,7 +39,7 @@ namespace tau::editor::commands
     };
 
     // unsaved work a command throws away, asked about first
-    enum class discards_e : u8_t
+    enum class discards_e : u8
     {
         NOTHING,
         SCENE,
@@ -47,7 +47,7 @@ namespace tau::editor::commands
     };
 
     // the unsaved prompt's answer
-    enum class answer_e : u8_t
+    enum class answer_e : u8
     {
         NONE,
         SAVE,
@@ -58,7 +58,7 @@ namespace tau::editor::commands
     {
         command_e command = command_e::COUNT;
         std::string path;
-        u64_t guid = 0;
+        u64 guid = 0;
         answer_e answer = answer_e::NONE;
     };
 
@@ -77,7 +77,7 @@ namespace tau::editor::commands
 
     // any thread, file dialogs answer from theirs
     void push(request_t request);
-    void push(command_e command, std::string path = {}, u64_t guid = 0);
+    void push(command_e command, std::string path = {}, u64 guid = 0);
 
     // start of the frame
     void run_pending(world_t& world, editor_context_t& ctx);

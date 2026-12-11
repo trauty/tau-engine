@@ -30,11 +30,11 @@ namespace tau::renderer::visbuffer
     void use_drawn_lod(graph::graph_t& g, graph::pass_h pass, const frame::world_targets_t& w,
                        const frame::view_targets_t& v);
     // after compile: the shader's storage id and address, 0: level 0
-    u32_t drawn_lod_vis(const graph::graph_t& g, const drawn_lod_t& d);
-    u64_t drawn_lod_clusters(const graph::graph_t& g, const drawn_lod_t& d);
+    u32 drawn_lod_vis(const graph::graph_t& g, const drawn_lod_t& d);
+    u64 drawn_lod_clusters(const graph::graph_t& g, const drawn_lod_t& d);
 
     // a 1x1 R32_UINT image with the instance slot under the view's pixel (~0: none) once its pass ran; invalid without
     // a visibility buffer or outside it
     TAU_ENGINE_API graph::image_h pick(graph::graph_t& g, const frame::world_targets_t& w,
-                                       const frame::view_targets_t& v, u32_t x, u32_t y);
+                                       const frame::view_targets_t& v, u32 x, u32 y);
 } // namespace tau::renderer::visbuffer

@@ -11,7 +11,7 @@ namespace tau
 // modules listen from their init instead of main resetting them by hand
 namespace tau::editor::events
 {
-    enum class event_e : u8_t
+    enum class event_e : u8
     {
         PROJECT_OPENED,
         // a hot reload: the same scene in a fresh world, other entity ids

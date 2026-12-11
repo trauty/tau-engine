@@ -14,8 +14,8 @@ namespace tau::renderer::tlas
     namespace
     {
         // refits loosen the boxes of far-travelling movers; at this many rays stay as fast as after a build
-        constexpr u32_t REFITS_BEFORE_REBUILD = 16;
-        constexpr u32_t MIN_CAPACITY = 256;
+        constexpr u32 REFITS_BEFORE_REBUILD = 16;
+        constexpr u32 MIN_CAPACITY = 256;
         constexpr VkBuildAccelerationStructureFlagsKHR BUILD_FLAGS =
             VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT_KHR |
             VK_BUILD_ACCELERATION_STRUCTURE_ALLOW_UPDATE_BIT_KHR;
@@ -66,7 +66,7 @@ namespace tau::renderer::tlas
         }
 
         // sized for `capacity` instances, build and update scratch in one buffer
-        void create(tlas_t& t, u32_t capacity)
+        void create(tlas_t& t, u32 capacity)
         {
             const VkAccelerationStructureGeometryKHR geo = geometry(0);
             const VkAccelerationStructureBuildGeometryInfoKHR info = {
@@ -162,7 +162,7 @@ namespace tau::renderer::tlas
         }
     } // namespace
 
-    void build(tlas_t& t, graph::graph_t& g, VkDeviceAddress instances, u32_t count, graph::pass_h blas_pass)
+    void build(tlas_t& t, graph::graph_t& g, VkDeviceAddress instances, u32 count, graph::pass_h blas_pass)
     {
         t.update = update_e::SKIP;
         t.pass = {};

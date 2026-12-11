@@ -18,7 +18,7 @@ namespace tau
 // undo/redo and unsaved state for everything the editor edits
 namespace tau::editor::history
 {
-    enum class doc_kind_e : u8_t
+    enum class doc_kind_e : u8
     {
         SCENE,
         ASSET,
@@ -33,7 +33,7 @@ namespace tau::editor::history
     struct doc_t
     {
         doc_kind_e kind = doc_kind_e::SCENE;
-        u64_t id = 0;
+        u64 id = 0;
 
         bool operator==(const doc_t&) const = default;
     };
@@ -44,27 +44,27 @@ namespace tau::editor::history
     struct target_t
     {
         doc_t doc;
-        u64_t key = 0;
+        u64 key = 0;
 
         bool operator==(const target_t&) const = default;
     };
 
-    target_t entity_target(u64_t guid);
+    target_t entity_target(u64 guid);
     void set_entity_doc(doc_t doc);
     doc_t entity_doc();
 
     void set_floor(bool enabled);
-    std::size_t floor();
+    size_t floor();
 
-    u64_t doc_state(doc_t doc);
+    u64 doc_state(doc_t doc);
 
-    using capture_fn_t = std::vector<u8_t> (*)(asset_handle_t handle);
-    using apply_fn_t = bool (*)(asset_handle_t handle, std::span<const u8_t> state);
+    using capture_fn_t = std::vector<u8> (*)(asset_handle_t handle);
+    using apply_fn_t = bool (*)(asset_handle_t handle, std::span<const u8> state);
     // writes the asset's source only, saving cooks every written source together
     using write_fn_t = bool (*)(asset_handle_t handle, std::filesystem::path& out_source);
 
-    void reg_editable(u64_t type_id, capture_fn_t capture, apply_fn_t apply, write_fn_t write);
-    target_t asset_target(u64_t type_id, asset_handle_t handle);
+    void reg_editable(u64 type_id, capture_fn_t capture, apply_fn_t apply, write_fn_t write);
+    target_t asset_target(u64 type_id, asset_handle_t handle);
     doc_t asset_doc(const std::string& vfs_path);
 
     void reg_import(capture_fn_t capture, apply_fn_t apply, write_fn_t write);
@@ -96,10 +96,10 @@ namespace tau::editor::history
     void undo(world_t& world, editor_context_t& ctx);
     void redo(world_t& world, editor_context_t& ctx);
 
-    std::size_t step_count();
-    std::size_t applied_count();
-    std::string_view step_label(std::size_t index);
-    void go_to(world_t& world, editor_context_t& ctx, std::size_t applied);
+    size_t step_count();
+    size_t applied_count();
+    std::string_view step_label(size_t index);
+    void go_to(world_t& world, editor_context_t& ctx, size_t applied);
 
     bool is_dirty(doc_t doc);
     bool any_dirty();
@@ -120,7 +120,7 @@ namespace tau::editor::history
     struct held_t
     {
         target_t target;
-        std::vector<u8_t> state;
+        std::vector<u8> state;
     };
 
     // unsaved asset edits, taken before a reload and put back after it

@@ -34,8 +34,8 @@ namespace tau::cooker
         {
             const std::vector<std::filesystem::path> a(from.begin(), from.end());
             const std::vector<std::filesystem::path> b(to.begin(), to.end());
-            std::size_t i = a.size();
-            std::size_t j = b.size();
+            size_t i = a.size();
+            size_t j = b.size();
             while (i > 1 && j > 1 && a[i - 1] == b[j - 1])
             {
                 i--;
@@ -44,8 +44,8 @@ namespace tau::cooker
 
             std::filesystem::path root_a;
             std::filesystem::path root_b;
-            for (std::size_t k = 0; k < i; k++) { root_a /= a[k]; }
-            for (std::size_t k = 0; k < j; k++) { root_b /= b[k]; }
+            for (size_t k = 0; k < i; k++) { root_a /= a[k]; }
+            for (size_t k = 0; k < j; k++) { root_b /= b[k]; }
             return {root_a.generic_string(), root_b.generic_string()};
         }
 
@@ -95,7 +95,7 @@ namespace tau::cooker
     {
         if (!relative.starts_with('{')) { return relative; }
 
-        const std::size_t close = relative.find('}');
+        const size_t close = relative.find('}');
         if (close == std::string::npos) { return relative; }
 
         // a root this run does not have: the path stays unreadable, its entry cooks again
@@ -146,7 +146,7 @@ namespace tau::cooker
             return;
         }
 
-        std::size_t dropped = 0;
+        size_t dropped = 0;
         for (auto it = parsed.begin(); it != parsed.end();)
         {
             if (well_formed(*it)) { it++; }
@@ -173,7 +173,7 @@ namespace tau::cooker
         }
         for (const std::filesystem::path& dep : deps)
         {
-            const u64_t hash = hash_file(dep);
+            const u64 hash = hash_file(dep);
             combined_hash += "_" + std::to_string(hash);
             if (read != nullptr) { (*read)[dep.generic_string()] = hash; }
             if (before == nullptr || changed == nullptr) { continue; }

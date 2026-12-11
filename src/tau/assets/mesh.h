@@ -23,8 +23,8 @@ namespace tau
     struct TAU_ENGINE_API submesh_t
     {
         // its parts are contiguous
-        u32_t first_part = 0;
-        u32_t part_count = 0;
+        u32 first_part = 0;
+        u32 part_count = 0;
         vec3 local_center;
         f32 local_radius = 0.0f;
 
@@ -35,17 +35,17 @@ namespace tau
     // a submesh or a spatial chunk of one, with its own vertices and meshlets (part-local vertex refs)
     struct TAU_ENGINE_API mesh_part_t
     {
-        u32_t submesh = 0;
-        u32_t first_vertex = 0;
-        u32_t vertex_count = 0;
-        u32_t lod_count = 0;
+        u32 submesh = 0;
+        u32 first_vertex = 0;
+        u32 vertex_count = 0;
+        u32 lod_count = 0;
         // part-relative meshlet runs
         mesh_lod_t lods[MESH_MAX_LODS];
         // the part's data in the mesh's meshlet arrays
-        u32_t first_meshlet = 0;
-        u32_t first_meshlet_vertex = 0;
-        u32_t first_meshlet_triangle_byte = 0;
-        u32_t first_primitive_meshlet = 0;
+        u32 first_meshlet = 0;
+        u32 first_meshlet_vertex = 0;
+        u32 first_meshlet_triangle_byte = 0;
+        u32 first_primitive_meshlet = 0;
         vec3 aabb_min;
         vec3 aabb_max;
         vec3 local_center;
@@ -56,8 +56,8 @@ namespace tau
     {
         static constexpr std::string_view type_key = "mesh";
 
-        u32_t vertex_count = 0;
-        u32_t meshlet_count = 0;
+        u32 vertex_count = 0;
+        u32 meshlet_count = 0;
 
         // all submeshes
         vec3 local_center;
@@ -84,7 +84,7 @@ namespace tau
         VkDeviceAddress skin = 0;
         // per morph target: position deltas f32 x3 per vertex, then normal deltas (zero where the file has none)
         VkDeviceAddress morphs = 0;
-        u32_t morph_targets = 0;
+        u32 morph_targets = 0;
         std::vector<f32> default_weights;
         // per joint: mesh-space min, max of the vertices it moves (mesh_format.h)
         std::vector<f32> joint_boxes;
@@ -92,7 +92,7 @@ namespace tau
         bool deformable() const { return skin != 0 || morph_targets > 0; }
 
         // contiguous, from publish on
-        u32_t first_part_slot = ~0u;
+        u32 first_part_slot = ~0u;
         // level 0, load to publish (handed to geometry)
         std::vector<vec4> meshlet_spheres;
     };
@@ -111,7 +111,7 @@ namespace tau
     template <>
     struct TAU_ENGINE_API asset_loader_t<mesh_t>
     {
-        static std::optional<mesh_t> load(const std::string& path, std::span<const u8_t> bytes);
+        static std::optional<mesh_t> load(const std::string& path, std::span<const u8> bytes);
         // parts and BLASes, after the copy
         static void publish(mesh_t& mesh);
         static void unload(mesh_t& mesh);

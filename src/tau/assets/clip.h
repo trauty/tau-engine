@@ -11,7 +11,7 @@
 
 namespace tau
 {
-    enum class clip_path_e : u8_t
+    enum class clip_path_e : u8
     {
         TRANSLATION,
         ROTATION,
@@ -19,7 +19,7 @@ namespace tau
         WEIGHTS,
     };
 
-    enum class clip_interpolation_e : u8_t
+    enum class clip_interpolation_e : u8
     {
         STEP,
         LINEAR,
@@ -48,6 +48,6 @@ namespace tau
     template <>
     struct TAU_ENGINE_API asset_loader_t<clip_t>
     {
-        static std::optional<clip_t> load(const std::string& path, std::span<const u8_t> bytes);
+        static std::optional<clip_t> load(const std::string& path, std::span<const u8> bytes);
     };
 } // namespace tau

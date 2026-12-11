@@ -9,7 +9,7 @@ namespace tau
 {
     struct TAU_ENGINE_API linear_allocator_t
     {
-        std::vector<u8_t> buffer;
+        std::vector<u8> buffer;
         size_t cur_offset = 0;
 
         void init(size_t capacity);

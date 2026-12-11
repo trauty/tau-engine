@@ -32,17 +32,17 @@ namespace tau::asset_sources
         // compact arrays and line endings. empty when the text is not an object
         std::string with_guid_inserted(const std::string& text, const std::string& guid)
         {
-            const std::size_t open = text.find('{');
+            const size_t open = text.find('{');
             if (open == std::string::npos) { return {}; }
 
             const std::string nl = text.find("\r\n") != std::string::npos ? "\r\n" : "\n";
 
-            const std::size_t first = text.find_first_not_of(" \t\r\n", open + 1);
+            const size_t first = text.find_first_not_of(" \t\r\n", open + 1);
             if (first == std::string::npos) { return {}; }
             const bool empty_object = text[first] == '}';
 
             std::string indent = "    ";
-            const std::size_t line_start = text.find_last_of('\n', first);
+            const size_t line_start = text.find_last_of('\n', first);
             if (!empty_object && line_start != std::string::npos && line_start > open)
             {
                 indent = text.substr(line_start + 1, first - line_start - 1);
@@ -57,9 +57,9 @@ namespace tau::asset_sources
         std::string with_guid_replaced(const std::string& text, const std::string& from, const std::string& to)
         {
             constexpr std::string_view KEY = "\"guid\"";
-            for (std::size_t at = text.find(KEY); at != std::string::npos; at = text.find(KEY, at + KEY.size()))
+            for (size_t at = text.find(KEY); at != std::string::npos; at = text.find(KEY, at + KEY.size()))
             {
-                std::size_t i = text.find_first_not_of(" \t\r\n", at + KEY.size());
+                size_t i = text.find_first_not_of(" \t\r\n", at + KEY.size());
                 if (i == std::string::npos || text[i] != ':') { continue; }
                 i = text.find_first_not_of(" \t\r\n", i + 1);
                 if (i == std::string::npos || text.compare(i, from.size() + 2, "\"" + from + "\"") != 0) { continue; }

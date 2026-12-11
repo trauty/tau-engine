@@ -33,5 +33,5 @@ namespace tau::renderer::gi_screen
     void view(graph::graph_t& g, const frame::world_targets_t& w, frame::view_targets_t& v);
 
     // the full-res history's frame count cap at the view's last build (v.gi_screen.gi's alpha stays below it; measure)
-    f32 history_n_max(u32_t view_hash = frame::MAIN_VIEW);
+    f32 history_n_max(u32 view_hash = frame::MAIN_VIEW);
 } // namespace tau::renderer::gi_screen

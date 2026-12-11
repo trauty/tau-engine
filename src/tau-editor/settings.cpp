@@ -20,7 +20,7 @@ namespace tau::editor::settings
 {
     namespace
     {
-        enum class theme_e : u8_t
+        enum class theme_e : u8
         {
             DARK,
             LIGHT,
@@ -47,7 +47,7 @@ namespace tau::editor::settings
 
         std::optional<capture_t> capture;
 
-        constexpr std::size_t ACTION_COUNT = static_cast<std::size_t>(keymap::action_e::COUNT);
+        constexpr size_t ACTION_COUNT = static_cast<size_t>(keymap::action_e::COUNT);
 
         std::string settings_path() { return project_manager::user_dir() + "editor_settings.json"; }
 
@@ -71,7 +71,7 @@ namespace tau::editor::settings
 
         const char* clash(keymap::action_e action, ImGuiKeyChord chord)
         {
-            for (std::size_t i = 0; i < ACTION_COUNT; i++)
+            for (size_t i = 0; i < ACTION_COUNT; i++)
             {
                 const auto other = static_cast<keymap::action_e>(i);
                 if (other == action) { continue; }
@@ -153,7 +153,7 @@ namespace tau::editor::settings
                 ImGui::TableSetupColumn("", ImGuiTableColumnFlags_WidthFixed);
                 ImGui::TableHeadersRow();
 
-                for (std::size_t i = 0; i < ACTION_COUNT; i++)
+                for (size_t i = 0; i < ACTION_COUNT; i++)
                 {
                     const auto action = static_cast<keymap::action_e>(i);
                     const keymap::binding_t& binding = keymap::get(action);
@@ -242,13 +242,13 @@ namespace tau::editor::settings
         {
             // stores only diffs from defaults
             const nlohmann::json bindings = data.value("keymap", nlohmann::json::object());
-            for (std::size_t i = 0; i < ACTION_COUNT; i++)
+            for (size_t i = 0; i < ACTION_COUNT; i++)
             {
                 const auto action = static_cast<keymap::action_e>(i);
                 const nlohmann::json entry = bindings.value(keymap::get_default(action).id, nlohmann::json{});
                 if (!entry.is_array()) { continue; }
 
-                auto chord_at = [&](std::size_t index)
+                auto chord_at = [&](size_t index)
                 {
                     return index < entry.size() && entry[index].is_string()
                                ? keymap::parse_chord(entry[index].get<std::string>())
@@ -258,7 +258,7 @@ namespace tau::editor::settings
             }
 
             const std::string theme = data.value("theme", std::string(THEME_IDS[0]));
-            for (std::size_t i = 0; i < std::size(THEME_IDS); i++)
+            for (size_t i = 0; i < std::size(THEME_IDS); i++)
             {
                 if (theme == THEME_IDS[i]) { look.theme = static_cast<theme_e>(i); }
             }
@@ -281,7 +281,7 @@ namespace tau::editor::settings
     void save(const editor_context_t& ctx)
     {
         nlohmann::json bindings = nlohmann::json::object();
-        for (std::size_t i = 0; i < ACTION_COUNT; i++)
+        for (size_t i = 0; i < ACTION_COUNT; i++)
         {
             const auto action = static_cast<keymap::action_e>(i);
             const keymap::binding_t& binding = keymap::get(action);
@@ -292,14 +292,14 @@ namespace tau::editor::settings
         }
 
         const nlohmann::json data = {
-            {"keymap",    std::move(bindings)                            },
-            {"theme",     THEME_IDS[static_cast<std::size_t>(look.theme)]},
-            {"ui_scale",  tidy(look.ui_scale)                            },
+            {"keymap",    std::move(bindings)                       },
+            {"theme",     THEME_IDS[static_cast<size_t>(look.theme)]},
+            {"ui_scale",  tidy(look.ui_scale)                       },
             {"snap",
              {{"move", tidy(ctx.snap_move)},
               {"rotate_deg", tidy(ctx.snap_rotate_deg)},
-              {"scale", tidy(ctx.snap_scale)}}                           },
-            {"fly_speed", tidy(ctx.fly_speed)                            },
+              {"scale", tidy(ctx.snap_scale)}}                      },
+            {"fly_speed", tidy(ctx.fly_speed)                       },
         };
 
         os::write_file_atomic(settings_path(), data.dump(4) + '\n');

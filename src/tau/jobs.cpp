@@ -19,11 +19,11 @@
 
 namespace tau::jobs
 {
-    constexpr u32_t MAX_JOBS = 4096;
-    constexpr u32_t MASK = MAX_JOBS - 1;
+    constexpr u32 MAX_JOBS = 4096;
+    constexpr u32 MASK = MAX_JOBS - 1;
 
-    constexpr std::size_t CACHE_LINE = 64;
-    constexpr u32_t SPIN_ROUNDS = 64;
+    constexpr size_t CACHE_LINE = 64;
+    constexpr u32 SPIN_ROUNDS = 64;
 
     struct job_t
     {
@@ -35,16 +35,16 @@ namespace tau::jobs
 
     struct slot_t
     {
-        std::atomic<u32_t> sequence{0};
+        std::atomic<u32> sequence{0};
         job_t job;
     };
 
     struct job_queue_t
     {
         std::array<slot_t, MAX_JOBS> buffer;
-        alignas(CACHE_LINE) std::atomic<u32_t> head{0};
-        alignas(CACHE_LINE) std::atomic<u32_t> tail{0};
-        alignas(CACHE_LINE) std::atomic<u32_t> sleepers{0};
+        alignas(CACHE_LINE) std::atomic<u32> head{0};
+        alignas(CACHE_LINE) std::atomic<u32> tail{0};
+        alignas(CACHE_LINE) std::atomic<u32> sleepers{0};
 
         std::mutex wake_mutex;
         std::condition_variable wake_cv;
@@ -52,11 +52,11 @@ namespace tau::jobs
         // IO / LOW past the ring: a loader never runs on its submitter
         std::mutex overflow_mutex;
         std::deque<job_t> overflow;
-        std::atomic<u32_t> overflow_size{0};
+        std::atomic<u32> overflow_size{0};
 
         job_queue_t()
         {
-            for (u32_t i = 0; i < MAX_JOBS; i++) { buffer[i].sequence.store(i, std::memory_order_relaxed); }
+            for (u32 i = 0; i < MAX_JOBS; i++) { buffer[i].sequence.store(i, std::memory_order_relaxed); }
         }
 
         bool has_work() const
@@ -88,12 +88,12 @@ namespace tau::jobs
 
         bool push(const job_t& job)
         {
-            u32_t pos = tail.load(std::memory_order_relaxed);
+            u32 pos = tail.load(std::memory_order_relaxed);
             while (true)
             {
                 slot_t& slot = buffer[pos & MASK];
-                const u32_t seq = slot.sequence.load(std::memory_order_acquire);
-                const i32_t diff = static_cast<i32_t>(seq - pos);
+                const u32 seq = slot.sequence.load(std::memory_order_acquire);
+                const i32 diff = static_cast<i32>(seq - pos);
 
                 if (diff == 0)
                 {
@@ -114,12 +114,12 @@ namespace tau::jobs
 
         bool pop(job_t& out_job)
         {
-            u32_t pos = head.load(std::memory_order_relaxed);
+            u32 pos = head.load(std::memory_order_relaxed);
             while (true)
             {
                 slot_t& slot = buffer[pos & MASK];
-                const u32_t seq = slot.sequence.load(std::memory_order_acquire);
-                const i32_t diff = static_cast<i32_t>(seq - (pos + 1));
+                const u32 seq = slot.sequence.load(std::memory_order_acquire);
+                const i32 diff = static_cast<i32>(seq - (pos + 1));
 
                 if (diff == 0)
                 {
@@ -155,10 +155,10 @@ namespace tau::jobs
         // after shutdown(): kicks run on the caller
         std::atomic<bool> stopped{false};
         // LOW jobs running now, capped so frame jobs always find free workers
-        std::atomic<u32_t> low_running{0};
-        u32_t low_cap = 1;
+        std::atomic<u32> low_running{0};
+        u32 low_cap = 1;
         // pushed and not yet finished, counted before the push so no gap shows idle
-        std::atomic<u32_t> jobs_in_flight{0};
+        std::atomic<u32> jobs_in_flight{0};
 
         void run_job(const job_t& job)
         {
@@ -223,7 +223,7 @@ namespace tau::jobs
             return run_low();
         }
 
-        void frame_worker_loop(u32_t index)
+        void frame_worker_loop(u32 index)
         {
 #ifdef TAU_ENABLE_PROFILING
             const std::string name = "Worker " + std::to_string(index);
@@ -236,7 +236,7 @@ namespace tau::jobs
                 if (run_one_frame_worker()) { continue; }
 
                 bool found = false;
-                for (u32_t spin = 0; spin < SPIN_ROUNDS && !found; spin++)
+                for (u32 spin = 0; spin < SPIN_ROUNDS && !found; spin++)
                 {
                     found = run_one_frame_worker();
                     if (!found) { std::this_thread::yield(); }
@@ -338,11 +338,11 @@ namespace tau::jobs
         stopped = false;
 
         // 0: unknown; min 3, two always free for frame work
-        const u32_t cores = std::max(1u, std::thread::hardware_concurrency());
-        const u32_t num_high = std::max(3u, cores - 1);
+        const u32 cores = std::max(1u, std::thread::hardware_concurrency());
+        const u32 num_high = std::max(3u, cores - 1);
         low_cap = num_high - 2;
 
-        for (u32_t i = 0; i < num_high; i++) { high_priority_workers.emplace_back(frame_worker_loop, i); }
+        for (u32 i = 0; i < num_high; i++) { high_priority_workers.emplace_back(frame_worker_loop, i); }
 
         io_worker = std::thread(io_worker_loop);
     }
@@ -387,7 +387,7 @@ namespace tau::jobs
         }
     }
 
-    bool wait(counter_t* counter, u32_t timeout_ms)
+    bool wait(counter_t* counter, u32 timeout_ms)
     {
         if (!counter) { return true; }
 
@@ -406,7 +406,7 @@ namespace tau::jobs
         return true;
     }
 
-    bool wait_idle(u32_t timeout_ms)
+    bool wait_idle(u32 timeout_ms)
     {
         const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeout_ms);
 
@@ -425,7 +425,7 @@ namespace tau::jobs
         return true;
     }
 
-    u32_t in_flight() { return jobs_in_flight.load(std::memory_order_acquire); }
+    u32 in_flight() { return jobs_in_flight.load(std::memory_order_acquire); }
 
-    u32_t get_worker_count() { return static_cast<u32_t>(high_priority_workers.size()); }
+    u32 get_worker_count() { return static_cast<u32>(high_priority_workers.size()); }
 } // namespace tau::jobs

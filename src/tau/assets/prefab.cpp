@@ -17,9 +17,9 @@ namespace tau
 {
     namespace
     {
-        std::atomic<u32_t> g_generation{1};
+        std::atomic<u32> g_generation{1};
 
-        bool read_refs(SDL_IOStream* stream, u32_t count, u64_t type_id, std::vector<prefab_ref_t>& out)
+        bool read_refs(SDL_IOStream* stream, u32 count, u64 type_id, std::vector<prefab_ref_t>& out)
         {
             using namespace value_io;
             // a ref takes 20 bytes at least
@@ -38,9 +38,9 @@ namespace tau
         }
     } // namespace
 
-    u32_t prefab_t::next_generation() { return g_generation.fetch_add(1, std::memory_order_relaxed); }
+    u32 prefab_t::next_generation() { return g_generation.fetch_add(1, std::memory_order_relaxed); }
 
-    std::optional<prefab_t> asset_loader_t<prefab_t>::load(const std::string& path, std::span<const u8_t> bytes)
+    std::optional<prefab_t> asset_loader_t<prefab_t>::load(const std::string& path, std::span<const u8> bytes)
     {
         using namespace value_io;
 
@@ -53,7 +53,7 @@ namespace tau
         bool ok = read_pod(stream, header) && header.magic == TAU_PREFAB_MAGIC &&
                   header.version == TAU_PREFAB_VERSION && read_refs(stream, header.asset_count, 0, assets) &&
                   read_refs(stream, header.nested_count, get_type_id<prefab_t>(), nested);
-        const u64_t at = ok ? static_cast<u64_t>(SDL_TellIO(stream)) : 0;
+        const u64 at = ok ? static_cast<u64>(SDL_TellIO(stream)) : 0;
         SDL_CloseIO(stream);
 
         // the flat image's own header too: a cook from before a scene format change
@@ -97,14 +97,14 @@ namespace tau::serialization
     {
         using namespace value_io;
 
-        const std::vector<u8_t> cbor = nlohmann::json::to_cbor(source);
+        const std::vector<u8> cbor = nlohmann::json::to_cbor(source);
         std::ostringstream out(std::ios::binary);
 
         prefab_header_t header;
-        header.asset_count = static_cast<u32_t>(assets.size());
-        header.nested_count = static_cast<u32_t>(nested.size());
-        header.flat_size = static_cast<u32_t>(flat.size());
-        header.source_size = static_cast<u32_t>(cbor.size());
+        header.asset_count = static_cast<u32>(assets.size());
+        header.nested_count = static_cast<u32>(nested.size());
+        header.flat_size = static_cast<u32>(flat.size());
+        header.source_size = static_cast<u32>(cbor.size());
         write_pod(out, header);
 
         for (const prefab_ref_t& ref : assets)

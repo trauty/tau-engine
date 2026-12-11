@@ -13,7 +13,7 @@ namespace tau::renderer::aa
     // the geometry's offset this frame in pixels, +y down (a sample sits at pixel + 0.5 - jitter), at index (the noise
     // frame + the seed's offset: both restart with measure::start, repeatable runs): T2x alternates two positions by
     // the index's parity, TAA walks the R2 sequence; zero in the other modes
-    vec2 jitter(aa_mode_e mode, u32_t index);
+    vec2 jitter(aa_mode_e mode, u32 index);
 
     // a view as its anti-aliasing reads it
     struct view_t

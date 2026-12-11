@@ -25,8 +25,8 @@ namespace tau
         constexpr vec2() = default;
         constexpr vec2(f32 x_, f32 y_) : x(x_), y(y_) {}
 
-        f32& operator[](int i) { return (&x)[i]; }
-        f32 operator[](int i) const { return (&x)[i]; }
+        f32& operator[](i32 i) { return (&x)[i]; }
+        f32 operator[](i32 i) const { return (&x)[i]; }
     };
 
     struct vec3
@@ -36,8 +36,8 @@ namespace tau
         constexpr vec3() = default;
         constexpr vec3(f32 x_, f32 y_, f32 z_) : x(x_), y(y_), z(z_) {}
 
-        f32& operator[](int i) { return (&x)[i]; }
-        f32 operator[](int i) const { return (&x)[i]; }
+        f32& operator[](i32 i) { return (&x)[i]; }
+        f32 operator[](i32 i) const { return (&x)[i]; }
     };
 
     struct alignas(16) vec4
@@ -48,8 +48,8 @@ namespace tau
         constexpr vec4(f32 x_, f32 y_, f32 z_, f32 w_) : x(x_), y(y_), z(z_), w(w_) {}
         constexpr vec4(vec3 v, f32 w_) : x(v.x), y(v.y), z(v.z), w(w_) {}
 
-        f32& operator[](int i) { return (&x)[i]; }
-        f32 operator[](int i) const { return (&x)[i]; }
+        f32& operator[](i32 i) { return (&x)[i]; }
+        f32 operator[](i32 i) const { return (&x)[i]; }
         constexpr vec3 xyz() const { return {x, y, z}; }
     };
 
@@ -70,8 +70,8 @@ namespace tau
             {0.0f, 0.0f, 0.0f, 1.0f}
         };
 
-        vec4& operator[](int c) { return cols[c]; }
-        const vec4& operator[](int c) const { return cols[c]; }
+        vec4& operator[](i32 c) { return cols[c]; }
+        const vec4& operator[](i32 c) const { return cols[c]; }
 
         static constexpr mat4 zero()
         {
@@ -260,7 +260,7 @@ namespace tau
     inline mat4 operator*(const mat4& a, const mat4& b)
     {
         mat4 out;
-        for (int c = 0; c < 4; c++) { out.cols[c] = a * b.cols[c]; }
+        for (i32 c = 0; c < 4; c++) { out.cols[c] = a * b.cols[c]; }
         return out;
     }
 
@@ -274,9 +274,9 @@ namespace tau
     constexpr mat4 transpose(const mat4& m)
     {
         mat4 t;
-        for (int c = 0; c < 4; c++)
+        for (i32 c = 0; c < 4; c++)
         {
-            for (int r = 0; r < 4; r++) { t.cols[c][r] = m.cols[r][c]; }
+            for (i32 r = 0; r < 4; r++) { t.cols[c][r] = m.cols[r][c]; }
         }
         return t;
     }
@@ -417,7 +417,7 @@ namespace tau
     inline mat3x4 to_mat3x4(const mat4& m)
     {
         mat3x4 out;
-        for (int row = 0; row < 3; row++) { out.rows[row] = {m[0][row], m[1][row], m[2][row], m[3][row]}; }
+        for (i32 row = 0; row < 3; row++) { out.rows[row] = {m[0][row], m[1][row], m[2][row], m[3][row]}; }
         return out;
     }
 
@@ -525,7 +525,7 @@ namespace tau
         out[3] = t[3] - t[1];
         out[4] = t[2];
         out[5] = t[3] - t[2];
-        for (int i = 0; i < 6; i++)
+        for (i32 i = 0; i < 6; i++)
         {
             const f32 len = length(out[i].xyz());
             out[i] = len > 0.0f ? out[i] * (1.0f / len) : vec4{};

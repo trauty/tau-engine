@@ -37,9 +37,9 @@ namespace tau::renderer::swapchain
     void recreate_surface();
 
     // SUBOPTIMAL: acquired (signal pending), present it, then resize; OUT_OF_DATE without a swapchain
-    VkResult acquire(VkSemaphore signal, u32_t* index);
+    VkResult acquire(VkSemaphore signal, u32* index);
     // waits on the image's release semaphore
-    VkResult present(u32_t index);
+    VkResult present(u32 index);
 
     TAU_ENGINE_API const swapchain_t& state();
     // colour views are pre multiplied by it

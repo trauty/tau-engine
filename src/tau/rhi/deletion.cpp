@@ -43,9 +43,9 @@ namespace tau::renderer::deletion
     } // namespace
 
     // one frame of slack: other threads read the value while a frame is being submitted
-    u64_t render_value() { return ctx.timeline_value.load(std::memory_order_acquire) + 2; }
+    u64 render_value() { return ctx.timeline_value.load(std::memory_order_acquire) + 2; }
 
-    void retire(const entry_t& e, u64_t value)
+    void retire(const entry_t& e, u64 value)
     {
         entry_t entry = e;
         entry.value = value != 0 ? value : render_value();
@@ -53,7 +53,7 @@ namespace tau::renderer::deletion
         g_queue.push_back(entry);
     }
 
-    void process(u64_t done)
+    void process(u64 done)
     {
         // destroyed outside the lock: bindless / heap releases take their own
         while (true)

@@ -119,7 +119,7 @@ namespace tau::editor::game_code
             std::error_code trigger_ec;
             out.trigger_time = fs::last_write_time(trigger, trigger_ec);
 
-            static int reload_counter = 0;
+            static i32 reload_counter = 0;
             out.copy = source.parent_path() / (source.stem().string() + "-loaded-" + std::to_string(reload_counter++) +
                                                source.extension().string());
 

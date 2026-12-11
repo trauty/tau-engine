@@ -11,7 +11,7 @@
 
 namespace tau
 {
-    enum class texture_kind_e : u8_t
+    enum class texture_kind_e : u8
     {
         COLOR,
         NORMAL,
@@ -19,7 +19,7 @@ namespace tau
         HDRI,
     };
 
-    enum class texture_compression_e : u8_t
+    enum class texture_compression_e : u8
     {
         UASTC,
         ETC1S,
@@ -30,7 +30,7 @@ namespace tau
     {
         texture_kind_e kind = texture_kind_e::COLOR;
         bool srgb = true;
-        u32_t max_size = 0;
+        u32 max_size = 0;
         bool mips = true;
         texture_compression_e compression = texture_compression_e::UASTC;
         // hdri: x the cooked mean, 0: off
@@ -63,14 +63,14 @@ namespace tau::import_settings
 {
     constexpr const char* META_KEY = "import";
 
-    TAU_ENGINE_API reflection::type_t type_of(u64_t asset_type_id);
-    TAU_ENGINE_API reflection::any_t base(u64_t asset_type_id, const nlohmann::json& project_defaults);
+    TAU_ENGINE_API reflection::type_t type_of(u64 asset_type_id);
+    TAU_ENGINE_API reflection::any_t base(u64 asset_type_id, const nlohmann::json& project_defaults);
 
-    TAU_ENGINE_API reflection::any_t resolve(u64_t asset_type_id, const nlohmann::json& project_defaults,
+    TAU_ENGINE_API reflection::any_t resolve(u64 asset_type_id, const nlohmann::json& project_defaults,
                                              const nlohmann::json& meta, std::string_view owner);
 
     template <typename Settings>
-    Settings resolve_as(u64_t asset_type_id, const nlohmann::json& project_defaults, const nlohmann::json& meta,
+    Settings resolve_as(u64 asset_type_id, const nlohmann::json& project_defaults, const nlohmann::json& meta,
                         std::string_view owner)
     {
         const reflection::any_t value = resolve(asset_type_id, project_defaults, meta, owner);
@@ -80,7 +80,7 @@ namespace tau::import_settings
 
     TAU_ENGINE_API nlohmann::json meta_object(const reflection::any_t& value, const reflection::any_t& base);
 
-    TAU_ENGINE_API std::string fingerprint(u64_t asset_type_id, const nlohmann::json& project_defaults,
+    TAU_ENGINE_API std::string fingerprint(u64 asset_type_id, const nlohmann::json& project_defaults,
                                            const nlohmann::json& meta, std::string_view owner);
 } // namespace tau::import_settings
 

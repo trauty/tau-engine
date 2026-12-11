@@ -32,13 +32,13 @@ namespace tau::editor::asset_files
     // where a save of this live asset goes, at save time; empty (logged) once it was deleted
     std::filesystem::path source_for_writing(asset_handle_t handle);
 
-    std::vector<u8_t> capture(u64_t entry);
-    bool apply(world_t& world, u64_t entry, std::span<const u8_t> state);
+    std::vector<u8> capture(u64 entry);
+    bool apply(world_t& world, u64 entry, std::span<const u8> state);
 
     // inside a larger undo step: reserve before begin, write after
     // cooked through the watcher's queue, drawn as the fallback until then
-    u64_t reserve_entry();
-    bool write_new_file(u64_t entry, const std::string& rel, const std::string& text);
+    u64 reserve_entry();
+    bool write_new_file(u64 entry, const std::string& rel, const std::string& text);
 
     // guid_map.json after moves and creates, by the watcher between its cooks under the cooker's lock
     // false: another cooker holds it (wait = false only)

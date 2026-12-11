@@ -12,7 +12,7 @@ namespace tau::modules
 {
     namespace
     {
-        constexpr u32_t MAX_TRACKED = 16;
+        constexpr u32 MAX_TRACKED = 16;
 
         struct range_t
         {
@@ -30,7 +30,7 @@ namespace tau::modules
 
         std::array<tracked_t, MAX_TRACKED> g_tracked;
         // readers' scan length
-        std::atomic<u32_t> g_used{0};
+        std::atomic<u32> g_used{0};
         // main thread only
         std::vector<std::unique_ptr<range_t>> g_ranges;
 
@@ -43,8 +43,8 @@ namespace tau::modules
         tracked_t* find(void* base)
         {
             if (base == nullptr) { return nullptr; }
-            const u32_t used = g_used.load(std::memory_order_acquire);
-            for (u32_t i = 0; i < used; i++)
+            const u32 used = g_used.load(std::memory_order_acquire);
+            for (u32 i = 0; i < used; i++)
             {
                 const range_t* range = g_tracked[i].range.load(std::memory_order_acquire);
                 if (range != nullptr && range->base == base) { return &g_tracked[i]; }
@@ -55,8 +55,8 @@ namespace tau::modules
         tracked_t* find_address(const void* address)
         {
             const uintptr_t at = reinterpret_cast<uintptr_t>(address);
-            const u32_t used = g_used.load(std::memory_order_acquire);
-            for (u32_t i = 0; i < used; i++)
+            const u32 used = g_used.load(std::memory_order_acquire);
+            for (u32 i = 0; i < used; i++)
             {
                 const range_t* range = g_tracked[i].range.load(std::memory_order_acquire);
                 if (range != nullptr && at >= range->begin && at < range->end) { return &g_tracked[i]; }
@@ -77,7 +77,7 @@ namespace tau::modules
     {
         if (base == nullptr || begin >= end) { return false; }
 
-        for (u32_t i = 0; i < MAX_TRACKED; i++)
+        for (u32 i = 0; i < MAX_TRACKED; i++)
         {
             tracked_t& tracked = g_tracked[i];
             if (tracked.range.load(std::memory_order_relaxed) != nullptr) { continue; }
@@ -96,7 +96,7 @@ namespace tau::modules
         std::string removed;
         for (const unload_hook_t& hook : hooks())
         {
-            const u32_t count = hook.remove ? hook.remove(base) : 0;
+            const u32 count = hook.remove ? hook.remove(base) : 0;
             if (count == 0) { continue; }
             if (!removed.empty()) { removed += ", "; }
             removed += std::to_string(count) + " " + hook.what;
@@ -104,16 +104,16 @@ namespace tau::modules
         return removed;
     }
 
-    bool wait_jobs(void* base, u32_t timeout_ms)
+    bool wait_jobs(void* base, u32 timeout_ms)
     {
         tracked_t* tracked = find(base);
         return tracked == nullptr || jobs::wait(&tracked->jobs, timeout_ms);
     }
 
-    u32_t jobs_of(void* base)
+    u32 jobs_of(void* base)
     {
         const tracked_t* tracked = find(base);
-        return tracked != nullptr ? static_cast<u32_t>(std::max(tracked->jobs.value.load(std::memory_order_acquire), 0))
+        return tracked != nullptr ? static_cast<u32>(std::max(tracked->jobs.value.load(std::memory_order_acquire), 0))
                                   : 0;
     }
 

@@ -43,7 +43,7 @@ namespace tau::log
         std::mutex file_mutex;
         std::ofstream log_file;
         std::string base_log_path;
-        u32_t crt_file_index = 0;
+        u32 crt_file_index = 0;
         size_t crt_file_size = 0;
         constexpr size_t MAX_FILE_SIZE = 5 * 1024 * 1024;
         // read without file_mutex
@@ -54,8 +54,8 @@ namespace tau::log
         std::condition_variable queue_vc;
         std::condition_variable written_cv;
         std::queue<log_msg_t> msg_queue;
-        u64_t queued_seq = 0;
-        u64_t written_seq = 0;
+        u64 queued_seq = 0;
+        u64 written_seq = 0;
         bool is_running = false;
         std::thread worker;
 
@@ -66,7 +66,7 @@ namespace tau::log
         std::mutex history_mutex;
         std::deque<entry_t> history;
         std::atomic<size_t> history_capacity = 0;
-        u64_t history_next_seq = 0;
+        u64 history_next_seq = 0;
 
         const char* level_names[] = {"TRACE", "DEBUG", "INFO", "WARN", "ERROR", "FATAL"};
         const char* ansi_level_colors[] = {
@@ -80,7 +80,7 @@ namespace tau::log
 
         const char* ansi_color_reset = "\033[0m";
 
-        std::string rotated_log_path(u32_t index)
+        std::string rotated_log_path(u32 index)
         {
             std::filesystem::path path(base_log_path);
 
@@ -220,7 +220,7 @@ namespace tau::log
         std::string out;
         out.reserve(text.size());
 
-        for (std::size_t i = 0; i < text.size(); i++)
+        for (size_t i = 0; i < text.size(); i++)
         {
             if (text[i] != '\x1b')
             {
@@ -254,14 +254,14 @@ namespace tau::log
         if (max_lines == 0) { history.clear(); }
     }
 
-    void read_history(u64_t& cursor, std::vector<entry_t>& out)
+    void read_history(u64& cursor, std::vector<entry_t>& out)
     {
         std::scoped_lock lock(history_mutex);
 
-        const u64_t oldest = history_next_seq - history.size();
-        const u64_t first = (cursor < oldest) ? oldest : cursor;
+        const u64 oldest = history_next_seq - history.size();
+        const u64 first = (cursor < oldest) ? oldest : cursor;
 
-        for (u64_t seq = first; seq < history_next_seq; seq++) { out.push_back(history[seq - oldest]); }
+        for (u64 seq = first; seq < history_next_seq; seq++) { out.push_back(history[seq - oldest]); }
 
         cursor = history_next_seq;
     }
@@ -349,7 +349,7 @@ namespace tau::log
             return;
         }
 
-        const u64_t seq = queued_seq;
+        const u64 seq = queued_seq;
         queue_vc.notify_one();
         written_cv.wait_for(lock, FATAL_FLUSH_WAIT, [seq] { return written_seq >= seq || !is_running; });
     }
@@ -370,7 +370,7 @@ namespace tau::log
                 while (true)
                 {
                     std::queue<log_msg_t> batch;
-                    u64_t batch_end = 0;
+                    u64 batch_end = 0;
 
                     {
                         std::unique_lock lock(queue_mutex);

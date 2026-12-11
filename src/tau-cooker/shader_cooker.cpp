@@ -120,7 +120,7 @@ namespace tau::cooker::shader
 
         const Kind kind = type->getKind();
 
-        auto from_scalar = [](Scalar scalar, u32_t components) -> shader_member_type_e
+        auto from_scalar = [](Scalar scalar, u32 components) -> shader_member_type_e
         {
             switch (scalar)
             {
@@ -143,7 +143,7 @@ namespace tau::cooker::shader
         if (kind == Kind::Scalar) { return from_scalar(type->getScalarType(), 1); }
         if (kind == Kind::Vector)
         {
-            return from_scalar(type->getScalarType(), static_cast<u32_t>(type->getElementCount()));
+            return from_scalar(type->getScalarType(), static_cast<u32>(type->getElementCount()));
         }
 
         return shader_member_type_e::UNKNOWN;
@@ -240,7 +240,7 @@ namespace tau::cooker::shader
     }
 
     // a leaf field's initialiser into `defaults` at its offset; none: zero
-    void read_default(slang::VariableReflection* var, const shader_member_t& member, std::vector<u8_t>& defaults)
+    void read_default(slang::VariableReflection* var, const shader_member_t& member, std::vector<u8>& defaults)
     {
         Slang::ComPtr<ISlangBlob> blob;
         if (!var || SLANG_FAILED(var->getDefaultValueBlob(blob.writeRef())) || !blob) { return; }
@@ -253,16 +253,16 @@ namespace tau::cooker::shader
         std::memcpy(defaults.data() + member.offset, blob->getBufferPointer(), member.size);
     }
 
-    void flatten_members(slang::TypeLayoutReflection* type_layout, const std::string& prefix, u32_t base_offset,
-                         tau::flat_map_t<shader_member_t>& members, std::vector<u8_t>& defaults)
+    void flatten_members(slang::TypeLayoutReflection* type_layout, const std::string& prefix, u32 base_offset,
+                         tau::flat_map_t<shader_member_t>& members, std::vector<u8>& defaults)
     {
-        u32_t field_count = type_layout->getFieldCount();
-        for (u32_t i = 0; i < field_count; i++)
+        u32 field_count = type_layout->getFieldCount();
+        for (u32 i = 0; i < field_count; i++)
         {
             slang::VariableLayoutReflection* field = type_layout->getFieldByIndex(i);
             std::string field_name = field->getVariable()->getName();
             std::string full_name = prefix.empty() ? field_name : prefix + "_" + field_name;
-            u32_t field_offset = base_offset + static_cast<u32_t>(field->getOffset());
+            u32 field_offset = base_offset + static_cast<u32>(field->getOffset());
             slang::TypeLayoutReflection* field_type_layout = field->getTypeLayout();
 
             if (field_type_layout->getType()->getKind() == slang::TypeReflection::Kind::Struct)
@@ -274,7 +274,7 @@ namespace tau::cooker::shader
                 shader_member_t member;
                 member.name = full_name;
                 member.offset = field_offset;
-                member.size = static_cast<u32_t>(field_type_layout->getSize());
+                member.size = static_cast<u32>(field_type_layout->getSize());
                 member.type = classify_member(field_type_layout->getType());
                 read_member_attributes(field->getVariable(), member, full_name);
                 read_default(field->getVariable(), member, defaults);
@@ -289,7 +289,7 @@ namespace tau::cooker::shader
         struct gpu_size_t
         {
             const char* name;
-            u32_t size;
+            u32 size;
         };
 
 #define TAU_GPU_SIZE_ENTRY(T, n) gpu_size_t{#T, n},
@@ -330,8 +330,8 @@ namespace tau::cooker::shader
             if (type_layout == nullptr) { continue; }
             saw_any = true;
 
-            const u32_t size = static_cast<u32_t>(type_layout->getSize());
-            const u32_t stride = static_cast<u32_t>(type_layout->getStride());
+            const u32 size = static_cast<u32>(type_layout->getSize());
+            const u32 stride = static_cast<u32>(type_layout->getStride());
             if (size != entry.size || stride != entry.size)
             {
                 TAU_LOG_ERROR("SHADER_COOKER",
@@ -365,8 +365,8 @@ namespace tau::cooker::shader
         std::vector<shader_module_info_t> res;
         if (module_decl == nullptr) { return res; }
 
-        const unsigned int child_count = module_decl->getChildrenCount();
-        for (unsigned int i = 0; i < child_count; i++)
+        const u32 child_count = module_decl->getChildrenCount();
+        for (u32 i = 0; i < child_count; i++)
         {
             slang::DeclReflection* decl = module_decl->getChild(i);
             if (!decl || decl->getKind() != slang::DeclReflection::Kind::Struct) { continue; }
@@ -378,7 +378,7 @@ namespace tau::cooker::shader
             shader_module_info_t info;
             info.name = target_type->getName() ? target_type->getName() : "Unknown";
 
-            for (u32_t attr_idx = 0; attr_idx < target_type->getUserAttributeCount() && !found; attr_idx++)
+            for (u32 attr_idx = 0; attr_idx < target_type->getUserAttributeCount() && !found; attr_idx++)
             {
                 slang::UserAttribute* attr = target_type->getUserAttributeByIndex(attr_idx);
                 const std::string name = attribute_name(attr);
@@ -407,7 +407,7 @@ namespace tau::cooker::shader
                 out_valid = false;
                 continue;
             }
-            info.size = static_cast<u32_t>(struct_layout->getSize());
+            info.size = static_cast<u32>(struct_layout->getSize());
             info.defaults.assign(info.size, 0);
             flatten_members(struct_layout, "", 0, info.members, info.defaults);
 
@@ -561,10 +561,10 @@ namespace tau::cooker::shader
         bool depth_write = false;
         cull_mode_e cull = cull_mode_e::NONE;
         // [DepthState]: reverse z unless named
-        u32_t depth_compare = VK_COMPARE_OP_GREATER_OR_EQUAL;
+        u32 depth_compare = VK_COMPARE_OP_GREATER_OR_EQUAL;
         bool depth_clamp = false;
         // [DepthFormat]: VK_FORMAT_UNDEFINED, the device's
-        u32_t depth_format = VK_FORMAT_UNDEFINED;
+        u32 depth_format = VK_FORMAT_UNDEFINED;
     };
 
     struct entry_t
@@ -603,7 +603,7 @@ namespace tau::cooker::shader
         return true;
     }
 
-    std::string attribute_string(slang::UserAttribute* attr, u32_t index)
+    std::string attribute_string(slang::UserAttribute* attr, u32 index)
     {
         size_t len = 0;
         const char* s = attr->getArgumentValueString(index, &len);
@@ -612,7 +612,7 @@ namespace tau::cooker::shader
 
     bool read_raster_attribute(slang::FunctionReflection* fn, const std::string& file_path, entry_t& e)
     {
-        for (u32_t i = 0; i < fn->getUserAttributeCount(); i++)
+        for (u32 i = 0; i < fn->getUserAttributeCount(); i++)
         {
             slang::UserAttribute* attr = fn->getUserAttributeByIndex(i);
             if (attribute_name(attr) == "DepthState")
@@ -683,14 +683,14 @@ namespace tau::cooker::shader
     std::string spirv_entry_name(const std::vector<u32>& words)
     {
         constexpr u32 OP_ENTRY_POINT = 15;
-        for (std::size_t i = 5; i < words.size();)
+        for (size_t i = 5; i < words.size();)
         {
             const u32 count = words[i] >> 16;
             if (count == 0) { break; }
             if ((words[i] & 0xffffu) == OP_ENTRY_POINT && i + 3 < words.size())
             {
                 const char* name = reinterpret_cast<const char*>(&words[i + 3]);
-                const std::size_t max = (count - 3) * 4;
+                const size_t max = (count - 3) * 4;
                 return std::string(name, strnlen(name, max));
             }
             i += count;
@@ -709,8 +709,8 @@ namespace tau::cooker::shader
         constexpr std::string_view EXTENSION = "SPV_EXT_mesh_shader";
         bool patched = false;
         bool has_extension = false;
-        std::size_t after_capabilities = 5;
-        for (std::size_t i = 5; i < words.size();)
+        size_t after_capabilities = 5;
+        for (size_t i = 5; i < words.size();)
         {
             const u32 count = words[i] >> 16;
             const u32 op = words[i] & 0xffffu;
@@ -803,7 +803,7 @@ namespace tau::cooker::shader
         }
 
         // codegen can fail after a clean link and its diagnostics are the only explanation
-        bool emit(slang::IComponentType* linked, int index, std::vector<u32>& out)
+        bool emit(slang::IComponentType* linked, i32 index, std::vector<u32>& out)
         {
             Slang::ComPtr<slang::IBlob> code, diag;
             linked->getEntryPointCode(index, 0, code.writeRef(), diag.writeRef());
@@ -943,7 +943,7 @@ namespace tau::cooker::shader
                                       PIPELINE_MAX_COLOR_TARGETS);
                         return false;
                     }
-                    h.color_formats[h.color_count++] = static_cast<u32_t>(format);
+                    h.color_formats[h.color_count++] = static_cast<u32>(format);
                 }
             }
             return true;
@@ -1081,7 +1081,7 @@ namespace tau::cooker::shader
         }
 
         const entry_t* only_vertex = nullptr;
-        u32_t vertex_count = 0;
+        u32 vertex_count = 0;
         // the geometry stage of a raster pipeline: a vertex or a mesh entry
         const auto is_geometry = [](const entry_t& e)
         { return e.stage == SLANG_STAGE_VERTEX || e.stage == SLANG_STAGE_MESH; };
@@ -1152,8 +1152,8 @@ namespace tau::cooker::shader
                 shader_kernel_header_t& h = k.header;
                 if (h.kind != kernel_kind_e::RASTER) { continue; }
                 if (h.color_count == 0) { h.color_count = 1; }
-                if (h.color_count != 1 || (h.color_formats[0] != static_cast<u32_t>(format) &&
-                                           h.color_formats[0] != static_cast<u32_t>(VK_FORMAT_UNDEFINED)))
+                if (h.color_count != 1 || (h.color_formats[0] != static_cast<u32>(format) &&
+                                           h.color_formats[0] != static_cast<u32>(VK_FORMAT_UNDEFINED)))
                 {
                     TAU_LOG_ERROR("SHADER_COOKER",
                                   "'{}': a {} effect draws one target in its stage's format ({}); leave out "
@@ -1161,7 +1161,7 @@ namespace tau::cooker::shader
                                   file_path, display ? "display" : "hdr", display ? "RGB10A2_UNORM" : "RGBA16_FLOAT");
                     return res;
                 }
-                h.color_formats[0] = static_cast<u32_t>(format);
+                h.color_formats[0] = static_cast<u32>(format);
             }
         }
 
@@ -1180,7 +1180,7 @@ namespace tau::cooker::shader
         header.magic = TAU_SHADER_MAGIC;
         header.version = TAU_SHADER_VERSION;
         header.has_parameters = res.shader_types.empty() ? 0 : 1;
-        header.kernel_count = static_cast<u32_t>(res.kernels.size());
+        header.kernel_count = static_cast<u32>(res.kernels.size());
         out.write(reinterpret_cast<const char*>(&header), sizeof(shader_header_t));
 
         if (!res.shader_types.empty())
@@ -1192,7 +1192,7 @@ namespace tau::cooker::shader
             std::snprintf(mod_header.name, sizeof(mod_header.name), "%s", module.name.c_str());
             mod_header.kind = module.kind;
             mod_header.size = module.size;
-            mod_header.member_count = static_cast<u32_t>(module.members.size());
+            mod_header.member_count = static_cast<u32>(module.members.size());
             out.write(reinterpret_cast<const char*>(&mod_header), sizeof(shader_module_header_t));
 
             for (auto [name_hash, member] : module.members)
@@ -1220,9 +1220,9 @@ namespace tau::cooker::shader
         for (const kernel_t& k : res.kernels)
         {
             shader_kernel_header_t h = k.header;
-            h.vert_words = static_cast<u32_t>(k.vert.size());
-            h.frag_words = static_cast<u32_t>(k.frag.size());
-            h.comp_words = static_cast<u32_t>(k.comp.size());
+            h.vert_words = static_cast<u32>(k.vert.size());
+            h.frag_words = static_cast<u32>(k.frag.size());
+            h.comp_words = static_cast<u32>(k.comp.size());
             out.write(reinterpret_cast<const char*>(&h), sizeof(h));
             for (const std::vector<u32>* code : {&k.vert, &k.frag, &k.comp})
             {

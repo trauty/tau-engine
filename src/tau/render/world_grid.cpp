@@ -11,13 +11,13 @@ namespace tau::renderer::world_grid
 {
     namespace
     {
-        constexpr u64_t STAT_BYTES = TAU_WORLD_GRID_STAT_WORDS * 4;
-        constexpr u32_t GRIDS = static_cast<u32_t>(grid_e::COUNT);
+        constexpr u64 STAT_BYTES = TAU_WORLD_GRID_STAT_WORDS * 4;
+        constexpr u32 GRIDS = static_cast<u32>(grid_e::COUNT);
 
         struct info_t
         {
             const char* name;
-            u32_t cap;
+            u32 cap;
             // what a full cell leaves out
             const char* dropped;
             const char* view;
@@ -37,9 +37,9 @@ namespace tau::renderer::world_grid
         {
             bool valid = false;
             // cells touched by more entries than they list
-            u32_t overflow_cells = 0;
+            u32 overflow_cells = 0;
             // the most entries touching one cell
-            u32_t most_in_cell = 0;
+            u32 most_in_cell = 0;
         };
 
         struct state_t
@@ -71,15 +71,15 @@ namespace tau::renderer::world_grid
         // the newest completed copy
         void collect(grid_e grid)
         {
-            state_t& s = g_grids[static_cast<u32_t>(grid)];
-            const u32_t* w = static_cast<const u32_t*>(readback::take(s.readback));
+            state_t& s = g_grids[static_cast<u32>(grid)];
+            const u32* w = static_cast<const u32*>(readback::take(s.readback));
             if (!w) { return; }
             s.stats = {
                 .valid = true,
                 .overflow_cells = w[TAU_WORLD_GRID_STAT_OVERFLOW],
                 .most_in_cell = w[TAU_WORLD_GRID_STAT_MAX],
             };
-            const info_t& info = INFO[static_cast<u32_t>(grid)];
+            const info_t& info = INFO[static_cast<u32>(grid)];
             if (s.stats.overflow_cells > 0 && !std::exchange(s.reported, true))
             {
                 TAU_LOG_WARN("RENDERER",
@@ -104,7 +104,7 @@ namespace tau::renderer::world_grid
     graph::buffer_h begin_stats(graph::graph_t& g, grid_e grid)
     {
         collect(grid);
-        const info_t& info = INFO[static_cast<u32_t>(grid)];
+        const info_t& info = INFO[static_cast<u32>(grid)];
         const graph::buffer_h counters = graph::create_buffer(g, info.copy_pass, {STAT_BYTES});
         const graph::pass_h clear = graph::add_pass(g, info.clear_pass, &record_clear, counters);
         graph::use(g, clear, counters, graph::access_e::TRANSFER_DST);
@@ -114,16 +114,16 @@ namespace tau::renderer::world_grid
     void end_stats(graph::graph_t& g, grid_e grid, graph::buffer_h counters)
     {
         const graph::pass_h pass =
-            graph::add_pass(g, INFO[static_cast<u32_t>(grid)].copy_pass, &record_copy,
-                            copy_t{counters, &g_grids[static_cast<u32_t>(grid)].readback}, graph::PASS_SIDE_EFFECT);
+            graph::add_pass(g, INFO[static_cast<u32>(grid)].copy_pass, &record_copy,
+                            copy_t{counters, &g_grids[static_cast<u32>(grid)].readback}, graph::PASS_SIDE_EFFECT);
         graph::use(g, pass, counters, graph::access_e::TRANSFER_SRC);
     }
 
-    void skip_stats(grid_e grid) { g_grids[static_cast<u32_t>(grid)].stats = {}; }
+    void skip_stats(grid_e grid) { g_grids[static_cast<u32>(grid)].stats = {}; }
 
-    void write_stats(u32_t, stats::sink_t& out)
+    void write_stats(u32, stats::sink_t& out)
     {
-        for (u32_t i = 0; i < GRIDS; i++)
+        for (u32 i = 0; i < GRIDS; i++)
         {
             const stats_t& s = g_grids[i].stats;
             if (!s.valid) { continue; }

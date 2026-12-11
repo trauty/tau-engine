@@ -14,10 +14,10 @@
 // queries see bodies only (nothing before Play)
 namespace tau::physics
 {
-    constexpr u32_t MAX_LAYERS = 32;
-    constexpr u32_t ALL_LAYERS = 0xffffffffu;
+    constexpr u32 MAX_LAYERS = 32;
+    constexpr u32 ALL_LAYERS = 0xffffffffu;
 
-    enum class contact_phase_e : u8_t
+    enum class contact_phase_e : u8
     {
         BEGIN,
         END,
@@ -38,7 +38,7 @@ namespace tau::physics
 
     struct query_filter_t
     {
-        u32_t layers = ALL_LAYERS;
+        u32 layers = ALL_LAYERS;
         bool sensors = false;
         entity_ref_t ignore;
     };
@@ -74,11 +74,11 @@ namespace tau::physics
     TAU_ENGINE_API void add_impulse(entity_ref_t body, const vec3& impulse);
     TAU_ENGINE_API void add_angular_impulse(entity_ref_t body, const vec3& impulse);
 
-    TAU_ENGINE_API void set_layers_collide(world_t& world, u32_t a, u32_t b, bool collide);
-    TAU_ENGINE_API bool layers_collide(const world_t& world, u32_t a, u32_t b);
+    TAU_ENGINE_API void set_layers_collide(world_t& world, u32 a, u32 b, bool collide);
+    TAU_ENGINE_API bool layers_collide(const world_t& world, u32 a, u32 b);
 
     TAU_ENGINE_API void set_gravity(world_t& world, const vec3& gravity);
     TAU_ENGINE_API vec3 gravity(const world_t& world);
 
-    TAU_ENGINE_API void draw_colliders(ecs::registry_t& reg, u32_t view_hash);
+    TAU_ENGINE_API void draw_colliders(ecs::registry_t& reg, u32 view_hash);
 } // namespace tau::physics

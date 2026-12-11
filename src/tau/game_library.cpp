@@ -75,7 +75,7 @@ namespace tau::game_library
         return true;
     }
 
-    bool close(game_library_t& lib, u32_t timeout_ms)
+    bool close(game_library_t& lib, u32 timeout_ms)
     {
         if (!lib.handle) { return true; }
 
@@ -95,9 +95,9 @@ namespace tau::game_library
         return true;
     }
 
-    u32_t free_retired()
+    u32 free_retired()
     {
-        u32_t freed = 0;
+        u32 freed = 0;
         for (auto it = g_retired.begin(); it != g_retired.end();)
         {
             if (modules::jobs_of(it->module) != 0)

@@ -3,11 +3,11 @@
 #include "tau/defines.h"
 namespace tau
 {
-    constexpr u32_t TAU_SHADER_MAGIC = 0x44485354; // "TSHD"
-    constexpr u32_t TAU_SHADER_VERSION = 13;
+    constexpr u32 TAU_SHADER_MAGIC = 0x44485354; // "TSHD"
+    constexpr u32 TAU_SHADER_VERSION = 13;
 
     // what a cooked shader is, from the attribute on its parameter struct
-    enum class shader_kind_e : u32_t
+    enum class shader_kind_e : u32
     {
         PASS,           // kernels only, no parameter struct a material carries
         HDR_EFFECT,     // [HdrEffect]: a fullscreen triangle on the HDR before the tonemap (tau_post.slang)
@@ -16,7 +16,7 @@ namespace tau
         DISPLAY_EFFECT, // [DisplayEffect]: a fullscreen triangle on the encoded image after the tonemap
     };
 
-    enum class blend_mode_e : u32_t
+    enum class blend_mode_e : u32
     {
         SOLID,
         TRANSPARENT_ALPHA,
@@ -27,7 +27,7 @@ namespace tau
     };
 
     // DYNAMIC: set per draw (pipelines::set_raster)
-    enum class cull_mode_e : u32_t
+    enum class cull_mode_e : u32
     {
         NONE,
         BACK,
@@ -35,14 +35,14 @@ namespace tau
         DYNAMIC,
     };
 
-    enum class kernel_kind_e : u32_t
+    enum class kernel_kind_e : u32
     {
         COMPUTE,
         RASTER,
     };
 
-    constexpr u32_t PIPELINE_MAX_COLOR_TARGETS = 8;
-    constexpr u32_t SHADER_NAME_MAX = 64;
+    constexpr u32 PIPELINE_MAX_COLOR_TARGETS = 8;
+    constexpr u32 SHADER_NAME_MAX = 64;
 
     // one pipeline: a compute entry, or a vertex or mesh entry with an optional fragment entry
     struct shader_kernel_header_t
@@ -57,40 +57,40 @@ namespace tau
         char comp_name[SHADER_NAME_MAX];
         kernel_kind_e kind;
         // raster: the geometry stage (vert_name, vert_words) is a mesh shader
-        u32_t mesh;
-        u32_t color_count;
-        u32_t color_formats[PIPELINE_MAX_COLOR_TARGETS];
+        u32 mesh;
+        u32 color_count;
+        u32 color_formats[PIPELINE_MAX_COLOR_TARGETS];
         blend_mode_e blend; // the same for every colour target
-        u32_t depth_attachment;
-        u32_t depth_test;
-        u32_t depth_write;
-        u32_t depth_compare;
-        u32_t depth_clamp;
-        u32_t depth_format;
+        u32 depth_attachment;
+        u32 depth_test;
+        u32 depth_write;
+        u32 depth_compare;
+        u32 depth_clamp;
+        u32 depth_format;
         cull_mode_e cull;
-        u32_t vert_words;
-        u32_t frag_words;
-        u32_t comp_words;
+        u32 vert_words;
+        u32 frag_words;
+        u32 comp_words;
     };
 
     // header, the parameter module when has_parameters, then per kernel its header and SPIR-V (vert, frag, comp)
     struct shader_header_t
     {
-        u32_t magic = TAU_SHADER_MAGIC;
-        u32_t version = TAU_SHADER_VERSION;
-        u32_t has_parameters;
-        u32_t kernel_count;
+        u32 magic = TAU_SHADER_MAGIC;
+        u32 version = TAU_SHADER_VERSION;
+        u32 has_parameters;
+        u32 kernel_count;
     };
 
     struct shader_module_header_t
     {
         char name[64];
-        u32_t size;
+        u32 size;
         shader_kind_e kind;
-        u32_t member_count;
+        u32 member_count;
     };
 
-    enum class shader_member_type_e : u32_t
+    enum class shader_member_type_e : u32
     {
         UNKNOWN,
         FLOAT,
@@ -102,7 +102,7 @@ namespace tau
         BOOL,
     };
 
-    enum class shader_member_edit_e : u32_t
+    enum class shader_member_edit_e : u32
     {
         DEFAULT,
         HIDDEN,
@@ -112,14 +112,14 @@ namespace tau
         ENUM,
     };
 
-    constexpr u32_t SHADER_MEMBER_ENUM_NAMES_MAX = 256;
-    constexpr u32_t SHADER_MEMBER_TOOLTIP_MAX = 192;
+    constexpr u32 SHADER_MEMBER_ENUM_NAMES_MAX = 256;
+    constexpr u32 SHADER_MEMBER_TOOLTIP_MAX = 192;
 
     struct shader_member_header_t
     {
-        u32_t name_hash;
-        u32_t offset;
-        u32_t size;
+        u32 name_hash;
+        u32 offset;
+        u32 size;
         shader_member_type_e type;
         char name[64];
 

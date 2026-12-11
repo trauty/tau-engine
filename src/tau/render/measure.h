@@ -19,7 +19,7 @@ namespace tau::renderer::measure
         f32 history_rate = 0.0f;
         // repeatable runs with other noise: offsets the screen noise in time (not the gather's pick) and seeds the
         // GI's ray rotations at start(); 0: the default sequence
-        u32_t noise_seed = 0;
+        u32 noise_seed = 0;
         // >= 0: TAA's history starts over this many frames after start(), its first 64 frames then weigh alike
         // (1 / n), nothing is clipped, and the mean is held: a still view's jittered frames averaged, the limit of
         // TAA's history (a window after the load and the GI's fade-in); -1: off
@@ -36,7 +36,7 @@ namespace tau::renderer::measure
     // accumulate window counts from here
     TAU_ENGINE_API void start();
     // frames rendered since start(), this frame's index while it builds
-    TAU_ENGINE_API u32_t frames_since_start();
+    TAU_ENGINE_API u32 frames_since_start();
 
     // the screen GI history's frame cap this frame (0 before the GI ran)
     TAU_ENGINE_API f32 gi_history_frames();

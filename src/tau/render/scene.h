@@ -43,7 +43,7 @@ namespace tau::renderer
         view_profile_t profile;
         std::vector<asset_t<material_t>> effects;
         // the camera entity's id + 1 (history: another camera is a cut)
-        u64_t entity_key = 0;
+        u64 entity_key = 0;
     };
 
     struct scene_profile_volume_t
@@ -56,7 +56,7 @@ namespace tau::renderer
         vec3 half_size;
         f32 blend_distance = 0.0f;
         f32 weight = 1.0f;
-        i32_t priority = 0;
+        i32 priority = 0;
     };
 
     // the environment's directional light, else the brightest
@@ -99,9 +99,9 @@ namespace tau::renderer
         table::table_t lights; // gpu::Light, gpu::LightShape
         // gpu::DecalRecord, bounds (float4 lo, hi): dense in draw order from decal_first, rewritten when one changes
         table::table_t decals;
-        u32_t decal_first = table::NO_SLOT;
-        u32_t decal_reserved = 0;
-        u32_t decal_count = 0;
+        u32 decal_first = table::NO_SLOT;
+        u32 decal_reserved = 0;
+        u32 decal_count = 0;
         // as written last
         std::vector<gpu::DecalRecord> decal_rows;
         std::vector<vec4> decal_bounds;
@@ -109,17 +109,17 @@ namespace tau::renderer
         struct gi_volume_t
         {
             // the entity's guid (else its id with the top bit)
-            u64_t key = 0;
+            u64 key = 0;
             // the unit cube to world
             mat4 world;
-            u32_t dims[3] = {};
+            u32 dims[3] = {};
         };
         std::vector<gi_volume_t> gi_volumes;
         // the reflection probes this frame (reflection_probe_t; reflection_probes.h keeps their cubes by key)
         struct refl_probe_t
         {
             // the entity's guid (else its id with the top bit)
-            u64_t key = 0;
+            u64 key = 0;
             // [-1, 1]^3 to world: the box
             mat4 box_to_world;
             vec3 capture;
@@ -132,39 +132,39 @@ namespace tau::renderer
         struct dense_volume_t
         {
             // the entity's guid (else its id with the top bit)
-            u64_t key = 0;
+            u64 key = 0;
             // as the shaders read it, the texture ids left to volumetrics.h
             gpu::FogDenseVolume gpu = {};
             // [-1, 1]^3 to world: the box
             mat4 box_to_world;
-            u32_t dims[3] = {};
+            u32 dims[3] = {};
             // the bake's inputs
-            u32_t shape = 0;
+            u32 shape = 0;
             f32 edge = 0.0f;
             f32 frequency = 0.0f;
             f32 amount = 0.0f;
             f32 coverage = 0.0f;
             f32 detail = 0.0f;
             f32 height_gradient = 0.0f;
-            u32_t octaves = 1;
+            u32 octaves = 1;
             vec3 wind = {};
             f32 evolution = 0.0f;
             // what the bake reads but the time: the box, the voxels, the noise's fields
-            u64_t hash = 0;
+            u64 hash = 0;
         };
         std::vector<dense_volume_t> dense_volumes;
         tlas::tlas_t tlas;
         // change log cursors of the BLAS and material rows the TLAS rows were derived against
-        u64_t tlas_blas_cursor = ~0ull;
-        u64_t tlas_material_cursor = ~0ull;
+        u64 tlas_blas_cursor = ~0ull;
+        u64 tlas_material_cursor = ~0ull;
 
         // the component as last synced: what the per-frame compare reads, small
         struct renderer_hot_t
         {
-            u64_t mesh = 0;
+            u64 mesh = 0;
             // a hash of the material handles
-            u64_t materials = 0;
-            u32_t material_count = 0;
+            u64 materials = 0;
+            u32 material_count = 0;
             bool casts_shadow = true;
             bool contributes_gi = true;
             // the mesh, or a part's material, was not loaded: tried again when something finished loading
@@ -173,9 +173,9 @@ namespace tau::renderer
         // an entity's instances: one per part of its mesh, contiguous
         struct renderer_t
         {
-            u64_t guid = 0;
-            u32_t first = table::NO_SLOT;
-            u32_t count = 0;
+            u64 guid = 0;
+            u32 first = table::NO_SLOT;
+            u32 count = 0;
             // per part: the material it resolved to (reloads re-resolve)
             std::vector<asset_handle_t> part_materials;
 
@@ -188,41 +188,41 @@ namespace tau::renderer
         std::vector<renderer_hot_t> renderer_hot;
         std::vector<renderer_t> renderers;
         // by entity index: the position in renderers, NO_SLOT for none
-        std::vector<u32_t> renderer_index;
+        std::vector<u32> renderer_index;
 
         // what an instance slot references: the TLAS rows a BLAS or material row change touches
         struct link_t
         {
-            u32_t part = table::NO_SLOT;
-            u32_t material = table::NO_SLOT;
+            u32 part = table::NO_SLOT;
+            u32 material = table::NO_SLOT;
             // positions in by_part / by_material
-            u32_t part_at = 0;
-            u32_t material_at = 0;
+            u32 part_at = 0;
+            u32 material_at = 0;
         };
         std::vector<link_t> links;
         // per instance slot: the entity whose renderer holds it (NULL_ENTITY: none); the part is slot - first
         std::vector<ecs::entity_t> slot_owner;
-        std::vector<std::vector<u32_t>> by_part;
-        std::vector<std::vector<u32_t>> by_material;
+        std::vector<std::vector<u32>> by_part;
+        std::vector<std::vector<u32>> by_material;
 
         struct light_state_t
         {
-            u64_t guid = 0;
-            u32_t slot = table::NO_SLOT;
+            u64 guid = 0;
+            u32 slot = table::NO_SLOT;
             // what the record was built from
-            u64_t built_hash = 0;
+            u64 built_hash = 0;
         };
         std::unordered_map<ecs::entity_t, light_state_t> light_states;
         // rect/tube lights and emissive decal lights among the slots
-        u32_t area_lights = 0;
+        u32 area_lights = 0;
         // emissive decals' area lights, by the decal's guid (its entity | 1 << 63 without one)
         struct decal_light_t
         {
-            u32_t slot = table::NO_SLOT;
-            u64_t built_hash = 0;
+            u32 slot = table::NO_SLOT;
+            u64 built_hash = 0;
             bool seen = false;
         };
-        std::unordered_map<u64_t, decal_light_t> decal_lights;
+        std::unordered_map<u64, decal_light_t> decal_lights;
 
         // destroyed since the last sync, by guid: a recreated entity (Play / Stop, hot reload) takes its slots back
         struct orphan_t
@@ -230,34 +230,34 @@ namespace tau::renderer
             renderer_t renderer;
             renderer_hot_t hot;
         };
-        std::unordered_map<u64_t, orphan_t> renderer_orphans;
-        std::unordered_map<u64_t, light_state_t> light_orphans;
+        std::unordered_map<u64, orphan_t> renderer_orphans;
+        std::unordered_map<u64, light_state_t> light_orphans;
         std::vector<ecs::entity_t> added_renderers;
         std::vector<ecs::entity_t> added_lights;
         std::vector<ecs::entity_t> teleported;
         std::vector<ecs::entity_t> reskinned;
 
         // slots carrying TAU_INSTANCE_MOVING, and per slot the frames it has left
-        std::vector<u32_t> moving;
-        std::vector<u8_t> moving_left;
+        std::vector<u32> moving;
+        std::vector<u8> moving_left;
         // the slots drawn by transparency.h (transparent material, shown, a part with meshlets), any order; per slot
         // whether it is listed
-        std::vector<u32_t> transparent;
-        std::vector<u8_t> transparent_at;
+        std::vector<u32> transparent;
+        std::vector<u8> transparent_at;
         // level-0 meshlets (the most of any level) of the instances in each cull bucket, and their batches
-        u32_t cull_meshlets[TAU_CULL_BUCKETS] = {};
-        u64_t cull_batches = 0;
+        u32 cull_meshlets[TAU_CULL_BUCKETS] = {};
+        u64 cull_batches = 0;
         // every culled instance's world box (the directional light cascades' caster range), when one changed;
         // empty: lo > hi
         vec3 bounds_min = {1e30f, 1e30f, 1e30f};
         vec3 bounds_max = {-1e30f, -1e30f, -1e30f};
         // bumped when a build changes a culling or TLAS row (moved, added, removed, re-materialed) or refits a BLAS
-        u64_t casters_version = 0;
+        u64 casters_version = 0;
         // the slots whose culling or TLAS row derive changed this frame (may repeat); moved: its box or transform
         // changed, or it was deformed again (else: material, mask, structure)
         struct caster_change_t
         {
-            u32_t slot = 0;
+            u32 slot = 0;
             bool moved = false;
         };
         std::vector<caster_change_t> caster_changes;
@@ -274,24 +274,24 @@ namespace tau::renderer
         std::vector<gi_change_t> gi_changes;
         // per instance slot: what probe rays saw of it at the last derive (0: nothing); its mesh or a material was
         // reloaded (the derive takes it as edited)
-        std::vector<u64_t> gi_keys;
-        std::vector<u8_t> gi_reloaded;
+        std::vector<u64> gi_keys;
+        std::vector<u8> gi_reloaded;
         // per instance slot while it moves: its box at the start of the move's last window (a settle region spans
         // that box and where it stopped)
         struct move_anchor_t
         {
             vec3 lo;
             vec3 hi;
-            u64_t frame = 0;
+            u64 frame = 0;
             bool active = false;
         };
         std::vector<move_anchor_t> move_anchors;
         // syncs since the scene was made
-        u64_t syncs = 0;
+        u64 syncs = 0;
 
         // this frame's slots for the TLAS rows, reused
-        std::vector<u32_t> derive_slots;
-        std::vector<u32_t> derive_ids;
+        std::vector<u32> derive_slots;
+        std::vector<u32> derive_ids;
 
         scene_camera_t camera;
         std::vector<scene_profile_volume_t> profile_volumes;
@@ -300,7 +300,7 @@ namespace tau::renderer
 
         // process-wide, new when the scene is made and at every load: what per-scene state keys on (an address and
         // a load count could repeat in the next world)
-        u64_t generation = 0;
+        u64 generation = 0;
         // the world simulates: moves make instances dynamic
         bool simulating = false;
         // the registry the signals are connected to
@@ -326,7 +326,7 @@ namespace tau::renderer
         // its record changes; the others give theirs back
         struct decal_light_desc_t
         {
-            u64_t key = 0;
+            u64 key = 0;
             gpu::Light light;
             gpu::LightShape shape;
         };
@@ -344,8 +344,8 @@ namespace tau::renderer
         TAU_ENGINE_API graph::buffer_h lights(const render_scene_t& scene);
         TAU_ENGINE_API graph::buffer_h light_shapes(const render_scene_t& scene);
         // rect / tube and emissive decal lights: the area light shading runs only when some exist
-        TAU_ENGINE_API u32_t area_lights(const render_scene_t& scene);
-        TAU_ENGINE_API u32_t light_slots(const render_scene_t& scene);
+        TAU_ENGINE_API u32 area_lights(const render_scene_t& scene);
+        TAU_ENGINE_API u32 light_slots(const render_scene_t& scene);
         TAU_ENGINE_API graph::buffer_h cull_records(const render_scene_t& scene);
         // DecalRecord rows from the scene's decal_first, bounds beside them
         TAU_ENGINE_API graph::buffer_h decal_records(const render_scene_t& scene);
@@ -357,32 +357,32 @@ namespace tau::renderer
         struct owner_t
         {
             ecs::entity_t entity = ecs::NULL_ENTITY;
-            u64_t guid = 0;
-            u32_t part = 0;
+            u64 guid = 0;
+            u32 part = 0;
         };
         // through the per-slot owner array: per frame is fine (hover)
-        TAU_ENGINE_API owner_t instance_owner(const world_t& world, u32_t slot);
+        TAU_ENGINE_API owner_t instance_owner(const world_t& world, u32 slot);
         // the entity's synced renderer
         struct renderer_info_t
         {
             bool found = false;
             bool pending = true;
-            u32_t first = table::NO_SLOT;
-            u32_t count = 0;
+            u32 first = table::NO_SLOT;
+            u32 count = 0;
         };
         TAU_ENGINE_API renderer_info_t renderer_info(const render_scene_t& scene, ecs::entity_t e);
 
         struct stats_t
         {
-            u32_t instances = 0;
-            u32_t instance_capacity = 0;
-            u32_t entities = 0;
-            u32_t pending = 0;
-            u32_t lights = 0;
-            u32_t decals = 0;
-            u32_t moving = 0;
-            u64_t tlas_rebuilds = 0;
-            u64_t tlas_refits = 0;
+            u32 instances = 0;
+            u32 instance_capacity = 0;
+            u32 entities = 0;
+            u32 pending = 0;
+            u32 lights = 0;
+            u32 decals = 0;
+            u32 moving = 0;
+            u64 tlas_rebuilds = 0;
+            u64 tlas_refits = 0;
         };
         TAU_ENGINE_API stats_t stats(const world_t& world);
     } // namespace scene

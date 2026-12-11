@@ -25,7 +25,7 @@ namespace tau::editor::history
 {
     namespace
     {
-        constexpr std::size_t MAX_STEPS = 256;
+        constexpr size_t MAX_STEPS = 256;
 
         struct editable_t
         {
@@ -37,15 +37,15 @@ namespace tau::editor::history
         struct change_t
         {
             target_t target;
-            std::vector<u8_t> before;
-            std::vector<u8_t> after;
-            u64_t prev_state = 0;
+            std::vector<u8> before;
+            std::vector<u8> after;
+            u64 prev_state = 0;
         };
 
         struct step_t
         {
             std::string label;
-            u64_t serial = 0;
+            u64 serial = 0;
             std::vector<change_t> changes;
             selection_t selection_before;
             selection_t selection_after;
@@ -54,9 +54,9 @@ namespace tau::editor::history
         struct doc_entry_t
         {
             doc_t doc;
-            u64_t asset_type = 0;
-            u64_t current = 0;
-            u64_t saved = 0;
+            u64 asset_type = 0;
+            u64 current = 0;
+            u64 saved = 0;
             // asset with steps stays loaded
             bool pinned = false;
         };
@@ -64,20 +64,20 @@ namespace tau::editor::history
         struct pending_t
         {
             target_t target;
-            std::vector<u8_t> state;
+            std::vector<u8> state;
         };
 
         editor_context_t* g_ctx = nullptr;
-        std::unordered_map<u64_t, editable_t> editables;
+        std::unordered_map<u64, editable_t> editables;
         editable_t import_editable;
         std::vector<doc_entry_t> docs;
 
         std::vector<step_t> steps;
-        std::size_t cursor = 0;
-        u64_t next_serial = 1;
+        size_t cursor = 0;
+        u64 next_serial = 1;
 
         doc_t g_entity_doc = OPEN_SCENE;
-        std::optional<std::size_t> g_floor;
+        std::optional<size_t> g_floor;
 
         std::optional<step_t> open;
         bool open_in_place = false;
@@ -102,7 +102,7 @@ namespace tau::editor::history
             return docs.emplace_back(doc_entry_t{.doc = doc});
         }
 
-        asset_handle_t live_handle(u64_t type_id, asset_guid_t guid)
+        asset_handle_t live_handle(u64 type_id, asset_guid_t guid)
         {
             const asset_handle_t handle = assets::find(guid);
             return handle.is_valid() && assets::type_of(handle) == type_id ? handle : asset_handle_t{};
@@ -142,7 +142,7 @@ namespace tau::editor::history
             return out_handle.is_valid() ? &it->second : nullptr;
         }
 
-        std::vector<u8_t> capture(world_t& world, target_t target)
+        std::vector<u8> capture(world_t& world, target_t target)
         {
             switch (target.doc.kind)
             {
@@ -158,7 +158,7 @@ namespace tau::editor::history
             {
                 asset_handle_t handle;
                 const editable_t* editable = editable_of(target.doc, handle);
-                return editable ? editable->capture(handle) : std::vector<u8_t>{};
+                return editable ? editable->capture(handle) : std::vector<u8>{};
             }
             case doc_kind_e::FILES: return asset_files::capture(target.key);
             }
@@ -173,7 +173,7 @@ namespace tau::editor::history
 
             for (const change_t& c : changes)
             {
-                const std::vector<u8_t>& state = use_before ? c.before : c.after;
+                const std::vector<u8>& state = use_before ? c.before : c.after;
 
                 switch (c.target.doc.kind)
                 {
@@ -204,7 +204,7 @@ namespace tau::editor::history
             if (!states.empty()) { serialization::apply_entities(world, states); }
         }
 
-        void set_state(doc_t doc, u64_t state)
+        void set_state(doc_t doc, u64 state)
         {
             doc_entry_t& entry = doc_entry(doc);
             entry.current = state;
@@ -269,7 +269,7 @@ namespace tau::editor::history
     bool records(target_t target)
     { return editing() || (g_ctx && (target.doc.kind == doc_kind_e::ASSET || target.doc.kind == doc_kind_e::IMPORT)); }
 
-    target_t entity_target(u64_t guid) { return {g_entity_doc, guid}; }
+    target_t entity_target(u64 guid) { return {g_entity_doc, guid}; }
 
     void set_entity_doc(doc_t doc) { g_entity_doc = doc; }
     doc_t entity_doc() { return g_entity_doc; }
@@ -283,15 +283,15 @@ namespace tau::editor::history
         }
     }
 
-    std::size_t floor() { return g_floor.value_or(0); }
+    size_t floor() { return g_floor.value_or(0); }
 
-    u64_t doc_state(doc_t doc)
+    u64 doc_state(doc_t doc)
     {
         const doc_entry_t* entry = find_doc(doc);
         return entry ? entry->current : 0;
     }
 
-    void reg_editable(u64_t type_id, capture_fn_t capture, apply_fn_t apply, write_fn_t write)
+    void reg_editable(u64 type_id, capture_fn_t capture, apply_fn_t apply, write_fn_t write)
     { editables[type_id] = {capture, apply, write}; }
 
     doc_t asset_doc(const std::string& vfs_path) { return {doc_kind_e::ASSET, assets::guid_of(vfs_path)}; }
@@ -308,7 +308,7 @@ namespace tau::editor::history
 
     doc_t import_doc(const std::string& vfs_path) { return {doc_kind_e::IMPORT, assets::guid_of(vfs_path)}; }
 
-    target_t asset_target(u64_t type_id, asset_handle_t handle)
+    target_t asset_target(u64 type_id, asset_handle_t handle)
     {
         const doc_t doc = {doc_kind_e::ASSET, handle.guid};
         doc_entry(doc).asset_type = type_id;
@@ -374,7 +374,7 @@ namespace tau::editor::history
     {
         if (!records(target) || (open && contains(*open, target)) || !input_this_frame()) { return; }
 
-        std::vector<u8_t> state = capture(world, target);
+        std::vector<u8> state = capture(world, target);
         const auto it =
             std::find_if(pending.begin(), pending.end(), [target](const pending_t& p) { return p.target == target; });
         if (it != pending.end()) { it->state = std::move(state); }
@@ -491,26 +491,26 @@ namespace tau::editor::history
         end_walk();
     }
 
-    std::size_t step_count() { return steps.size(); }
-    std::size_t applied_count() { return cursor; }
-    std::string_view step_label(std::size_t index)
+    size_t step_count() { return steps.size(); }
+    size_t applied_count() { return cursor; }
+    std::string_view step_label(size_t index)
     {
         if (index >= steps.size()) { return {}; }
         return steps[index].label;
     }
 
-    void go_to(world_t& world, editor_context_t& ctx, std::size_t applied)
+    void go_to(world_t& world, editor_context_t& ctx, size_t applied)
     {
         // stops when a step refuses (for example mid drag)
         while (cursor > applied)
         {
-            const std::size_t before = cursor;
+            const size_t before = cursor;
             undo(world, ctx);
             if (cursor == before) { return; }
         }
         while (cursor < applied && cursor < steps.size())
         {
-            const std::size_t before = cursor;
+            const size_t before = cursor;
             redo(world, ctx);
             if (cursor == before) { return; }
         }
@@ -593,9 +593,9 @@ namespace tau::editor::history
             return;
         }
 
-        std::size_t removed_before_cursor = 0;
-        std::size_t removed_before_floor = 0;
-        for (std::size_t i = 0; i < steps.size(); i++)
+        size_t removed_before_cursor = 0;
+        size_t removed_before_floor = 0;
+        for (size_t i = 0; i < steps.size(); i++)
         {
             std::erase_if(steps[i].changes, [doc](const change_t& c) { return c.target.doc == doc; });
             if (steps[i].changes.empty() && i < cursor) { removed_before_cursor++; }

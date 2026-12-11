@@ -36,19 +36,19 @@ namespace tau::renderer
     struct queue_family_indices_t
     {
         // also presents
-        std::optional<u32_t> graphics_family;
+        std::optional<u32> graphics_family;
         // compute without graphics, kept for async compute
-        std::optional<u32_t> compute_family;
+        std::optional<u32> compute_family;
         // uploads: a transfer-only family, else the compute family, else the graphics family's second queue
-        std::optional<u32_t> transfer_family;
-        u32_t transfer_index = 0;
+        std::optional<u32> transfer_family;
+        u32 transfer_index = 0;
     };
 
     // one per frame in flight
     struct frame_slot_t
     {
         // the render timeline value its last submit signals
-        u64_t target_timeline_value = 0;
+        u64 target_timeline_value = 0;
         VkCommandPool command_pool = VK_NULL_HANDLE;
         VkCommandBuffer cmd = VK_NULL_HANDLE;
         // the upload acquires taken at submit (submit::graphics)
@@ -81,22 +81,22 @@ namespace tau::renderer
         VkFormat depth_format = VK_FORMAT_UNDEFINED;
 
         frame_slot_t frames[MAX_FRAMES_IN_FLIGHT];
-        u32_t cur_frame = 0;
+        u32 cur_frame = 0;
 
         VkSemaphore timeline_semaphore = VK_NULL_HANDLE;
         // the newest value submitted; written by the main thread, read by any
-        std::atomic<u64_t> timeline_value = 0;
+        std::atomic<u64> timeline_value = 0;
     };
 
     TAU_ENGINE_API extern context_t ctx;
 
     struct bindless_limits_t
     {
-        u32_t max_samplers = MAX_SAMPLERS;
-        u32_t max_sampled_textures = MAX_SAMPLED_TEXTURES;
-        u32_t max_storage_images = MAX_STORAGE_TEXTURES;
+        u32 max_samplers = MAX_SAMPLERS;
+        u32 max_sampled_textures = MAX_SAMPLED_TEXTURES;
+        u32 max_storage_images = MAX_STORAGE_TEXTURES;
         // grows from here
-        u32_t material_heap_size = 1024u * 1024u;
+        u32 material_heap_size = 1024u * 1024u;
     };
 
     struct context_config_t

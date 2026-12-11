@@ -34,28 +34,28 @@ namespace tau::cooker::texture
     namespace
     {
         // round to nearest even, like a _Float16 cast (Windows runtime doens't have this one)
-        u16_t to_half(f32 value)
+        u16 to_half(f32 value)
         {
-            const u32_t bits = std::bit_cast<u32_t>(value);
-            const u32_t sign = (bits >> 16) & 0x8000u;
-            const u32_t abs = bits & 0x7fffffffu;
+            const u32 bits = std::bit_cast<u32>(value);
+            const u32 sign = (bits >> 16) & 0x8000u;
+            const u32 abs = bits & 0x7fffffffu;
             // nan, inf, or rounds to inf (>= 65520)
-            if (abs >= 0x7f800000u) { return static_cast<u16_t>(sign | (abs > 0x7f800000u ? 0x7e00u : 0x7c00u)); }
-            if (abs >= 0x477ff000u) { return static_cast<u16_t>(sign | 0x7c00u); }
+            if (abs >= 0x7f800000u) { return static_cast<u16>(sign | (abs > 0x7f800000u ? 0x7e00u : 0x7c00u)); }
+            if (abs >= 0x477ff000u) { return static_cast<u16>(sign | 0x7c00u); }
 
-            const auto round = [](u32_t kept, u32_t rest, u32_t halfway)
+            const auto round = [](u32 kept, u32 rest, u32 halfway)
             { return kept + ((rest > halfway || (rest == halfway && (kept & 1u))) ? 1u : 0u); };
 
             // below 2^-14: a subnormal half, 2^-25 and less round to zero
             if (abs < 0x38800000u)
             {
-                if (abs <= 0x33000000u) { return static_cast<u16_t>(sign); }
-                const u32_t shift = 126u - (abs >> 23);
-                const u32_t mantissa = (abs & 0x7fffffu) | 0x800000u;
-                return static_cast<u16_t>(
-                    sign | round(mantissa >> shift, mantissa & ((1u << shift) - 1u), 1u << (shift - 1u)));
+                if (abs <= 0x33000000u) { return static_cast<u16>(sign); }
+                const u32 shift = 126u - (abs >> 23);
+                const u32 mantissa = (abs & 0x7fffffu) | 0x800000u;
+                return static_cast<u16>(sign |
+                                        round(mantissa >> shift, mantissa & ((1u << shift) - 1u), 1u << (shift - 1u)));
             }
-            return static_cast<u16_t>(sign | round((abs - 0x38000000u) >> 13, abs & 0x1fffu, 0x1000u));
+            return static_cast<u16>(sign | round((abs - 0x38000000u) >> 13, abs & 0x1fffu, 0x1000u));
         }
 
         std::string to_lower(std::string s)
@@ -94,16 +94,16 @@ namespace tau::cooker::texture
 
         struct image_t
         {
-            u32_t width = 0;
-            u32_t height = 0;
-            std::vector<u8_t> rgba;
+            u32 width = 0;
+            u32 height = 0;
+            std::vector<u8> rgba;
         };
 
         // box filter from the previous level, sRGB in linear light, alpha unweighted
         image_t half_size(const image_t& from, bool srgb)
         {
             image_t to{std::max(1u, from.width / 2), std::max(1u, from.height / 2), {}};
-            to.rgba.resize(static_cast<std::size_t>(to.width) * to.height * 4);
+            to.rgba.resize(static_cast<size_t>(to.width) * to.height * 4);
             stbir_resize(from.rgba.data(), static_cast<i32>(from.width), static_cast<i32>(from.height), 0,
                          to.rgba.data(), static_cast<i32>(to.width), static_cast<i32>(to.height), 0, STBIR_RGBA_NO_AW,
                          srgb ? STBIR_TYPE_UINT8_SRGB : STBIR_TYPE_UINT8, STBIR_EDGE_CLAMP, STBIR_FILTER_BOX);
@@ -111,16 +111,16 @@ namespace tau::cooker::texture
         }
 
         void add_kv(ktxTexture2* tex, const char* key, const std::string& value)
-        { ktxHashList_AddKVPair(&tex->kvDataHead, key, static_cast<u32_t>(value.length()) + 1, value.c_str()); }
+        { ktxHashList_AddKVPair(&tex->kvDataHead, key, static_cast<u32>(value.length()) + 1, value.c_str()); }
 
         // the linear mean colour of the source pixels, before any resize (an emissive decal's light takes its strength
         // from it); "r g b"
-        std::string mean_rgb(const stbi_uc* pixels, std::size_t count, bool srgb)
+        std::string mean_rgb(const stbi_uc* pixels, size_t count, bool srgb)
         {
             double acc[3] = {0.0, 0.0, 0.0};
-            for (std::size_t k = 0; k < count; ++k)
+            for (size_t k = 0; k < count; ++k)
             {
-                for (int c = 0; c < 3; ++c)
+                for (i32 c = 0; c < 3; ++c)
                 {
                     const double v = pixels[4 * k + c] / 255.0;
                     acc[c] += srgb ? (v <= 0.04045 ? v / 12.92 : std::pow((v + 0.055) / 1.055, 2.4)) : v;
@@ -132,7 +132,7 @@ namespace tau::cooker::texture
                                static_cast<f32>(acc[2] / count));
         }
 
-        constexpr u32_t ZSTD_LEVEL = 18;
+        constexpr u32 ZSTD_LEVEL = 18;
 
         bool deflate(ktxTexture2* tex, const std::string& owner)
         {
@@ -145,7 +145,7 @@ namespace tau::cooker::texture
             return true;
         }
 
-        bool encode(ktxTexture2* tex, const texture_import_t& settings, const std::string& owner, u32_t threads)
+        bool encode(ktxTexture2* tex, const texture_import_t& settings, const std::string& owner, u32 threads)
         {
             if (settings.compression == texture_compression_e::NONE) { return deflate(tex, owner); }
 
@@ -184,13 +184,13 @@ namespace tau::cooker::texture
                 TAU_LOG_ERROR("TEXTURE_COOKER", "Failed to encode '{}' for '{}'", owner, output_path);
                 return false;
             }
-            const bool ok = os::write_file_atomic(output_path, std::span<const u8_t>(bytes, size));
+            const bool ok = os::write_file_atomic(output_path, std::span<const u8>(bytes, size));
             std::free(bytes);
             return ok;
         }
 
         // already Basis (KHR_texture_basisu) or GPU-ready
-        bool pass_through(std::span<const u8_t> bytes, const std::string& output_path, const texture_import_t& settings,
+        bool pass_through(std::span<const u8> bytes, const std::string& output_path, const texture_import_t& settings,
                           const std::string& owner)
         {
             ktxTexture2* tex = nullptr;
@@ -210,7 +210,7 @@ namespace tau::cooker::texture
         }
 
         // a cube texel's direction, (u, v) in [-1, 1] across the face; Vulkan's face order and orientation
-        vec3 face_dir(u32_t face, f32 u, f32 v)
+        vec3 face_dir(u32 face, f32 u, f32 v)
         {
             switch (face)
             {
@@ -229,7 +229,7 @@ namespace tau::cooker::texture
             i32 height = 0;
             std::vector<f32> rgb;
 
-            const f32* at(i32 x, i32 y) const { return &rgb[(static_cast<std::size_t>(y) * width + x) * 3]; }
+            const f32* at(i32 x, i32 y) const { return &rgb[(static_cast<size_t>(y) * width + x) * 3]; }
 
             // Blender's mapping on the engine's axes: the image centre faces +X, -Z a quarter to the left, row 0 is up
             vec3 sample(const vec3& d) const
@@ -246,7 +246,7 @@ namespace tau::cooker::texture
                 const i32 xb = (xa + 1) % width;
                 const i32 y1 = std::min(y0 + 1, height - 1);
                 vec3 c;
-                for (int k = 0; k < 3; k++)
+                for (i32 k = 0; k < 3; k++)
                 {
                     const f32 top = at(xa, y0)[k] + (at(xb, y0)[k] - at(xa, y0)[k]) * tx;
                     const f32 bottom = at(xa, y1)[k] + (at(xb, y1)[k] - at(xa, y1)[k]) * tx;
@@ -297,10 +297,10 @@ namespace tau::cooker::texture
 
         using cube_level_t = std::array<std::vector<f32>, 6>; // RGBA per face
 
-        constexpr u32_t HDRI_SUBSAMPLES = 4;
+        constexpr u32 HDRI_SUBSAMPLES = 4;
         constexpr f32 HALF_MAX = 65504.0f;
 
-        bool cook_hdri(std::span<const u8_t> bytes, const std::string& output_path, const texture_import_t& settings,
+        bool cook_hdri(std::span<const u8> bytes, const std::string& output_path, const texture_import_t& settings,
                        const std::string& owner)
         {
             equirect_t img;
@@ -312,7 +312,7 @@ namespace tau::cooker::texture
                 TAU_LOG_ERROR("TEXTURE_COOKER", "Failed to decode HDR image: {}", owner);
                 return false;
             }
-            img.rgb.assign(pixels, pixels + static_cast<std::size_t>(img.width) * img.height * 3);
+            img.rgb.assign(pixels, pixels + static_cast<size_t>(img.width) * img.height * 3);
             stbi_image_free(pixels);
             for (f32& c : img.rgb) { c = std::isfinite(c) ? std::max(c, 0.0f) : 0.0f; }
 
@@ -322,7 +322,7 @@ namespace tau::cooker::texture
             f32 cap = INFINITY;
             if (settings.clip > 0.0f && mean > 0.0)
             {
-                for (int i = 0; i < 32; i++)
+                for (i32 i = 0; i < 32; i++)
                 {
                     cap = static_cast<f32>(settings.clip * mean);
                     const f64 next = upward_mean(img, cap);
@@ -339,14 +339,14 @@ namespace tau::cooker::texture
                 mean = 1.0;
             }
             const f32 scale = static_cast<f32>(1.0 / mean);
-            u64_t overflow = 0;
+            u64 overflow = 0;
             f32 peak = 0.0f;
-            for (std::size_t k = 0; k < img.rgb.size(); k += 3)
+            for (size_t k = 0; k < img.rgb.size(); k += 3)
             {
                 f32* c = &img.rgb[k];
                 const f32 l = luminance(c);
                 const f32 s = (l > cap ? cap / l : 1.0f) * scale;
-                for (int j = 0; j < 3; j++)
+                for (i32 j = 0; j < 3; j++)
                 {
                     c[j] *= s;
                     if (c[j] > HALF_MAX)
@@ -358,30 +358,30 @@ namespace tau::cooker::texture
                 peak = std::max(peak, luminance(c));
             }
 
-            const u32_t natural = std::bit_floor(std::max(1u, static_cast<u32_t>(img.width) / 4));
-            const u32_t cap_size = settings.max_size > 0 ? std::bit_floor(settings.max_size) : natural;
-            const u32_t size = std::min(natural, cap_size);
+            const u32 natural = std::bit_floor(std::max(1u, static_cast<u32>(img.width) / 4));
+            const u32 cap_size = settings.max_size > 0 ? std::bit_floor(settings.max_size) : natural;
+            const u32 size = std::min(natural, cap_size);
 
             // sampled at the source's density, box filtered down to the face size
             cube_level_t level;
             {
                 std::vector<std::thread> workers;
-                for (u32_t face = 0; face < 6; face++)
+                for (u32 face = 0; face < 6; face++)
                 {
                     workers.emplace_back(
                         [&, face]
                         {
                             std::vector<f32>& out = level[face];
-                            out.assign(static_cast<std::size_t>(natural) * natural * 4, 1.0f);
+                            out.assign(static_cast<size_t>(natural) * natural * 4, 1.0f);
                             const f32 inv = 1.0f / static_cast<f32>(natural * HDRI_SUBSAMPLES);
-                            for (u32_t y = 0; y < natural; y++)
+                            for (u32 y = 0; y < natural; y++)
                             {
-                                for (u32_t x = 0; x < natural; x++)
+                                for (u32 x = 0; x < natural; x++)
                                 {
                                     vec3 acc = {0.0f, 0.0f, 0.0f};
-                                    for (u32_t b = 0; b < HDRI_SUBSAMPLES; b++)
+                                    for (u32 b = 0; b < HDRI_SUBSAMPLES; b++)
                                     {
-                                        for (u32_t a = 0; a < HDRI_SUBSAMPLES; a++)
+                                        for (u32 a = 0; a < HDRI_SUBSAMPLES; a++)
                                         {
                                             const f32 u = (static_cast<f32>(x * HDRI_SUBSAMPLES + a) + 0.5f) * inv;
                                             const f32 v = (static_cast<f32>(y * HDRI_SUBSAMPLES + b) + 0.5f) * inv;
@@ -390,7 +390,7 @@ namespace tau::cooker::texture
                                         }
                                     }
                                     acc = acc * (1.0f / static_cast<f32>(HDRI_SUBSAMPLES * HDRI_SUBSAMPLES));
-                                    f32* o = &out[(static_cast<std::size_t>(y) * natural + x) * 4];
+                                    f32* o = &out[(static_cast<size_t>(y) * natural + x) * 4];
                                     o[0] = acc.x;
                                     o[1] = acc.y;
                                     o[2] = acc.z;
@@ -401,22 +401,22 @@ namespace tau::cooker::texture
                 for (std::thread& w : workers) { w.join(); }
             }
 
-            const auto half_level = [](const cube_level_t& from, u32_t from_size)
+            const auto half_level = [](const cube_level_t& from, u32 from_size)
             {
-                const u32_t to_size = std::max(1u, from_size / 2);
+                const u32 to_size = std::max(1u, from_size / 2);
                 cube_level_t to;
-                for (u32_t face = 0; face < 6; face++)
+                for (u32 face = 0; face < 6; face++)
                 {
-                    to[face].resize(static_cast<std::size_t>(to_size) * to_size * 4);
-                    for (u32_t y = 0; y < to_size; y++)
+                    to[face].resize(static_cast<size_t>(to_size) * to_size * 4);
+                    for (u32 y = 0; y < to_size; y++)
                     {
-                        for (u32_t x = 0; x < to_size; x++)
+                        for (u32 x = 0; x < to_size; x++)
                         {
-                            for (u32_t c = 0; c < 4; c++)
+                            for (u32 c = 0; c < 4; c++)
                             {
-                                const auto src = [&](u32_t sx, u32_t sy)
-                                { return from[face][(static_cast<std::size_t>(sy) * from_size + sx) * 4 + c]; };
-                                to[face][(static_cast<std::size_t>(y) * to_size + x) * 4 + c] =
+                                const auto src = [&](u32 sx, u32 sy)
+                                { return from[face][(static_cast<size_t>(sy) * from_size + sx) * 4 + c]; };
+                                to[face][(static_cast<size_t>(y) * to_size + x) * 4 + c] =
                                     0.25f * (src(2 * x, 2 * y) + src(2 * x + 1, 2 * y) + src(2 * x, 2 * y + 1) +
                                              src(2 * x + 1, 2 * y + 1));
                             }
@@ -426,16 +426,16 @@ namespace tau::cooker::texture
                 return to;
             };
 
-            u32_t level_size = natural;
+            u32 level_size = natural;
             while (level_size > size)
             {
                 level = half_level(level, level_size);
                 level_size /= 2;
             }
 
-            const u32_t mip_count = static_cast<u32_t>(std::countr_zero(size)) + 1;
+            const u32 mip_count = static_cast<u32>(std::countr_zero(size)) + 1;
             const ktxTextureCreateInfo create_info = {
-                .vkFormat = static_cast<u32_t>(VK_FORMAT_R16G16B16A16_SFLOAT),
+                .vkFormat = static_cast<u32>(VK_FORMAT_R16G16B16A16_SFLOAT),
                 .baseWidth = size,
                 .baseHeight = size,
                 .baseDepth = 1,
@@ -453,17 +453,17 @@ namespace tau::cooker::texture
                 return false;
             }
 
-            std::vector<u16_t> halfs;
-            for (u32_t mip = 0; mip < mip_count; mip++)
+            std::vector<u16> halfs;
+            for (u32 mip = 0; mip < mip_count; mip++)
             {
                 if (mip > 0) { level = half_level(level, size >> (mip - 1)); }
-                for (u32_t face = 0; face < 6; face++)
+                for (u32 face = 0; face < 6; face++)
                 {
                     halfs.resize(level[face].size());
-                    for (std::size_t k = 0; k < halfs.size(); k++) { halfs[k] = to_half(level[face][k]); }
+                    for (size_t k = 0; k < halfs.size(); k++) { halfs[k] = to_half(level[face][k]); }
                     ktxTexture_SetImageFromMemory(ktxTexture(tex), mip, 0, face,
                                                   reinterpret_cast<const ktx_uint8_t*>(halfs.data()),
-                                                  halfs.size() * sizeof(u16_t));
+                                                  halfs.size() * sizeof(u16));
                 }
             }
 
@@ -490,11 +490,11 @@ namespace tau::cooker::texture
         }
 
         // a 1D file resampled onto this many points per axis
-        constexpr u32_t LUT_FROM_1D = 33;
+        constexpr u32 LUT_FROM_1D = 33;
 
         struct cube_t
         {
-            u32_t size = 0;
+            u32 size = 0;
             bool is_3d = true;
             f32 domain_min[3] = {0.0f, 0.0f, 0.0f};
             f32 domain_max[3] = {1.0f, 1.0f, 1.0f};
@@ -504,10 +504,10 @@ namespace tau::cooker::texture
 
         // the Adobe / Resolve .cube text: TITLE, LUT_3D_SIZE or LUT_1D_SIZE, DOMAIN_MIN / MAX, *_INPUT_RANGE, '#'
         // comments, then the rows
-        bool parse_cube(std::span<const u8_t> bytes, const std::string& owner, cube_t& out)
+        bool parse_cube(std::span<const u8> bytes, const std::string& owner, cube_t& out)
         {
             const std::string text(bytes.begin(), bytes.end());
-            u32_t size_3d = 0, size_1d = 0, line_no = 0;
+            u32 size_3d = 0, size_1d = 0, line_no = 0;
             const auto fail = [&](const std::string& why)
             {
                 if (line_no == 0) { TAU_LOG_ERROR("TEXTURE_COOKER", "{}: {}", owner, why); }
@@ -517,22 +517,22 @@ namespace tau::cooker::texture
                 }
                 return false;
             };
-            std::size_t at = 0;
+            size_t at = 0;
             while (at < text.size())
             {
-                std::size_t end = text.find('\n', at);
+                size_t end = text.find('\n', at);
                 if (end == std::string::npos) { end = text.size(); }
                 std::string line = text.substr(at, end - at);
                 at = end + 1;
                 line_no++;
-                if (const std::size_t hash = line.find('#'); hash != std::string::npos) { line.resize(hash); }
+                if (const size_t hash = line.find('#'); hash != std::string::npos) { line.resize(hash); }
 
                 std::vector<std::string> words;
-                std::size_t w = 0;
+                size_t w = 0;
                 while (w < line.size())
                 {
                     while (w < line.size() && std::isspace(static_cast<unsigned char>(line[w]))) { w++; }
-                    const std::size_t start = w;
+                    const size_t start = w;
                     while (w < line.size() && !std::isspace(static_cast<unsigned char>(line[w]))) { w++; }
                     if (w > start) { words.push_back(line.substr(start, w - start)); }
                 }
@@ -544,12 +544,12 @@ namespace tau::cooker::texture
                     v = std::strtof(s.c_str(), &stop);
                     return stop && *stop == '\0' && std::isfinite(v);
                 };
-                const auto count = [&](u32_t& v, u32_t lo, u32_t hi)
+                const auto count = [&](u32& v, u32 lo, u32 hi)
                 {
                     char* stop = nullptr;
                     const unsigned long n = words.size() == 2 ? std::strtoul(words[1].c_str(), &stop, 10) : 0;
                     if (!stop || *stop != '\0' || n < lo || n > hi) { return false; }
-                    v = static_cast<u32_t>(n);
+                    v = static_cast<u32>(n);
                     return true;
                 };
                 const std::string& key = words[0];
@@ -577,7 +577,7 @@ namespace tau::cooker::texture
                     {
                         return fail(key + " takes two numbers");
                     }
-                    for (int c = 0; c < 3; c++)
+                    for (i32 c = 0; c < 3; c++)
                     {
                         out.domain_min[c] = lo;
                         out.domain_max[c] = hi;
@@ -604,12 +604,12 @@ namespace tau::cooker::texture
             if ((size_3d == 0) == (size_1d == 0)) { return fail("needs exactly one of LUT_3D_SIZE and LUT_1D_SIZE"); }
             out.is_3d = size_3d != 0;
             out.size = out.is_3d ? size_3d : size_1d;
-            const std::size_t rows = out.is_3d ? std::size_t(out.size) * out.size * out.size : out.size;
+            const size_t rows = out.is_3d ? size_t(out.size) * out.size * out.size : out.size;
             if (out.rgb.size() != rows * 3)
             {
                 return fail(std::format("{} rows, the size needs {}", out.rgb.size() / 3, rows));
             }
-            for (int c = 0; c < 3; c++)
+            for (i32 c = 0; c < 3; c++)
             {
                 if (!(out.domain_max[c] > out.domain_min[c])) { return fail("DOMAIN_MAX must exceed DOMAIN_MIN"); }
             }
@@ -620,35 +620,35 @@ namespace tau::cooker::texture
         std::array<f32, 3> cube_at(const cube_t& c, const f32 in[3])
         {
             f32 u[3];
-            u32_t i0[3], i1[3];
+            u32 i0[3], i1[3];
             f32 f[3];
-            for (int k = 0; k < 3; k++)
+            for (i32 k = 0; k < 3; k++)
             {
                 u[k] = std::clamp((in[k] - c.domain_min[k]) / (c.domain_max[k] - c.domain_min[k]), 0.0f, 1.0f);
                 const f32 x = u[k] * static_cast<f32>(c.size - 1);
-                i0[k] = std::min(static_cast<u32_t>(x), c.size - 2);
+                i0[k] = std::min(static_cast<u32>(x), c.size - 2);
                 i1[k] = i0[k] + 1;
                 f[k] = x - static_cast<f32>(i0[k]);
             }
             std::array<f32, 3> out = {};
             if (!c.is_3d)
             {
-                for (int k = 0; k < 3; k++)
+                for (i32 k = 0; k < 3; k++)
                 {
                     out[k] = c.rgb[i0[k] * 3 + k] * (1.0f - f[k]) + c.rgb[i1[k] * 3 + k] * f[k];
                 }
                 return out;
             }
-            const auto at = [&](u32_t r, u32_t g, u32_t b, int k)
-            { return c.rgb[(std::size_t(b) * c.size * c.size + std::size_t(g) * c.size + r) * 3 + k]; };
-            for (int k = 0; k < 3; k++)
+            const auto at = [&](u32 r, u32 g, u32 b, i32 k)
+            { return c.rgb[(size_t(b) * c.size * c.size + size_t(g) * c.size + r) * 3 + k]; };
+            for (i32 k = 0; k < 3; k++)
             {
                 f32 acc = 0.0f;
-                for (u32_t corner = 0; corner < 8; corner++)
+                for (u32 corner = 0; corner < 8; corner++)
                 {
-                    const u32_t r = corner & 1u ? i1[0] : i0[0];
-                    const u32_t g = corner & 2u ? i1[1] : i0[1];
-                    const u32_t b = corner & 4u ? i1[2] : i0[2];
+                    const u32 r = corner & 1u ? i1[0] : i0[0];
+                    const u32 g = corner & 2u ? i1[1] : i0[1];
+                    const u32 b = corner & 4u ? i1[2] : i0[2];
                     const f32 wr = corner & 1u ? f[0] : 1.0f - f[0];
                     const f32 wg = corner & 2u ? f[1] : 1.0f - f[1];
                     const f32 wb = corner & 4u ? f[2] : 1.0f - f[2];
@@ -665,22 +665,22 @@ namespace tau::cooker::texture
     bool cook_lut(const std::string& input_path, const std::string& output_path)
     {
         std::ifstream file(input_path, std::ios::binary);
-        const std::vector<u8_t> bytes((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+        const std::vector<u8> bytes((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
         const std::string& owner = input_path;
         cube_t cube;
         if (!parse_cube(bytes, owner, cube)) { return false; }
         bool unit = true;
-        for (int k = 0; k < 3; k++) { unit = unit && cube.domain_min[k] == 0.0f && cube.domain_max[k] == 1.0f; }
-        const u32_t side = cube.is_3d ? cube.size : LUT_FROM_1D;
+        for (i32 k = 0; k < 3; k++) { unit = unit && cube.domain_min[k] == 0.0f && cube.domain_max[k] == 1.0f; }
+        const u32 side = cube.is_3d ? cube.size : LUT_FROM_1D;
 
-        std::vector<u16_t> texels(std::size_t(side) * side * side * 4);
-        for (u32_t b = 0; b < side; b++)
+        std::vector<u16> texels(size_t(side) * side * side * 4);
+        for (u32 b = 0; b < side; b++)
         {
-            for (u32_t g = 0; g < side; g++)
+            for (u32 g = 0; g < side; g++)
             {
-                for (u32_t r = 0; r < side; r++)
+                for (u32 r = 0; r < side; r++)
                 {
-                    const std::size_t i = (std::size_t(b) * side * side + std::size_t(g) * side + r);
+                    const size_t i = (size_t(b) * side * side + size_t(g) * side + r);
                     std::array<f32, 3> v;
                     if (cube.is_3d && unit) { v = {cube.rgb[i * 3], cube.rgb[i * 3 + 1], cube.rgb[i * 3 + 2]}; }
                     else
@@ -689,14 +689,14 @@ namespace tau::cooker::texture
                         const f32 in[3] = {r * scale, g * scale, b * scale};
                         v = cube_at(cube, in);
                     }
-                    for (int k = 0; k < 3; k++) { texels[i * 4 + k] = to_half(v[k]); }
+                    for (i32 k = 0; k < 3; k++) { texels[i * 4 + k] = to_half(v[k]); }
                     texels[i * 4 + 3] = to_half(1.0f);
                 }
             }
         }
 
         const ktxTextureCreateInfo create_info = {
-            .vkFormat = static_cast<u32_t>(VK_FORMAT_R16G16B16A16_SFLOAT),
+            .vkFormat = static_cast<u32>(VK_FORMAT_R16G16B16A16_SFLOAT),
             .baseWidth = side,
             .baseHeight = side,
             .baseDepth = side,
@@ -713,12 +713,12 @@ namespace tau::cooker::texture
             TAU_LOG_ERROR("TEXTURE_COOKER", "Failed to create ktx2 3D texture: {}", owner);
             return false;
         }
-        const std::size_t slice = std::size_t(side) * side * 4;
-        for (u32_t z = 0; z < side; z++)
+        const size_t slice = size_t(side) * side * 4;
+        for (u32 z = 0; z < side; z++)
         {
             ktxTexture_SetImageFromMemory(ktxTexture(tex), 0, 0, z,
                                           reinterpret_cast<const ktx_uint8_t*>(texels.data() + z * slice),
-                                          slice * sizeof(u16_t));
+                                          slice * sizeof(u16));
         }
         TAU_LOG_INFO("TEXTURE_COOKER", "LUT {}: {} {}{} -> {}^3", owner, cube.is_3d ? "3D" : "1D", cube.size,
                      unit ? "" : " (domain resampled)", side);
@@ -735,7 +735,7 @@ namespace tau::cooker::texture
         nlohmann::json meta = asset_sources::read_meta(input_path);
         if (meta.contains(import_settings::META_KEY)) { return meta; }
 
-        const u64_t type_id = get_type_id<texture_t>();
+        const u64 type_id = get_type_id<texture_t>();
         const reflection::any_t base = import_settings::base(type_id, project_defaults);
         reflection::any_t value = base;
         texture_import_t& settings = value.cast<texture_import_t&>();
@@ -764,10 +764,10 @@ namespace tau::cooker::texture
         return meta;
     }
 
-    u64_t working_set(const std::string& input_path, const texture_import_t& settings)
+    u64 working_set(const std::string& input_path, const texture_import_t& settings)
     {
         std::error_code ec;
-        const u64_t file_bytes = std::filesystem::file_size(input_path, ec);
+        const u64 file_bytes = std::filesystem::file_size(input_path, ec);
         if (ec) { return 0; }
 
         if (to_lower(std::filesystem::path(input_path).extension().string()) == ".ktx2") { return file_bytes * 3; }
@@ -778,15 +778,15 @@ namespace tau::cooker::texture
         i32 channels = 0;
         if (!stbi_info(input_path.c_str(), &width, &height, &channels)) { return file_bytes * 8; }
 
-        const u64_t per_pixel = settings.kind == texture_kind_e::HDRI ? 72 : 32;
-        return file_bytes + static_cast<u64_t>(width) * static_cast<u64_t>(height) * per_pixel;
+        const u64 per_pixel = settings.kind == texture_kind_e::HDRI ? 72 : 32;
+        return file_bytes + static_cast<u64>(width) * static_cast<u64>(height) * per_pixel;
     }
 
     bool cook_texture(const std::string& input_path, const std::string& output_path, const texture_import_t& settings,
-                      u32_t threads)
+                      u32 threads)
     {
         std::ifstream file(input_path, std::ios::binary);
-        const std::vector<u8_t> bytes((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+        const std::vector<u8> bytes((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
         if (bytes.empty())
         {
             TAU_LOG_ERROR("TEXTURE_COOKER", "Failed to read texture: {}", input_path);
@@ -797,8 +797,8 @@ namespace tau::cooker::texture
         return cook_texture_bytes(bytes, extension, output_path, settings, input_path, threads);
     }
 
-    bool cook_texture_bytes(std::span<const u8_t> bytes, const std::string& extension, const std::string& output_path,
-                            const texture_import_t& settings, const std::string& owner, u32_t threads)
+    bool cook_texture_bytes(std::span<const u8> bytes, const std::string& extension, const std::string& output_path,
+                            const texture_import_t& settings, const std::string& owner, u32 threads)
     {
         const std::string& input_path = owner;
         TAU_LOG_INFO("TEXTURE_COOKER", "Cooking texture: {} -> {}", input_path, output_path);
@@ -819,9 +819,9 @@ namespace tau::cooker::texture
             return false;
         }
 
-        const std::string mean = mean_rgb(pixels, static_cast<std::size_t>(width) * height, srgb);
-        image_t top{static_cast<u32_t>(width), static_cast<u32_t>(height), {}};
-        top.rgba.assign(pixels, pixels + static_cast<std::size_t>(width) * height * 4);
+        const std::string mean = mean_rgb(pixels, static_cast<size_t>(width) * height, srgb);
+        image_t top{static_cast<u32>(width), static_cast<u32>(height), {}};
+        top.rgba.assign(pixels, pixels + static_cast<size_t>(width) * height * 4);
         stbi_image_free(pixels);
 
         if (settings.max_size > 0)
@@ -832,11 +832,11 @@ namespace tau::cooker::texture
             }
         }
 
-        const u32_t mip_count =
-            settings.mips ? static_cast<u32_t>(std::floor(std::log2(std::max(top.width, top.height)))) + 1 : 1;
+        const u32 mip_count =
+            settings.mips ? static_cast<u32>(std::floor(std::log2(std::max(top.width, top.height)))) + 1 : 1;
 
         const ktxTextureCreateInfo create_info = {
-            .vkFormat = static_cast<u32_t>(srgb ? VK_FORMAT_R8G8B8A8_SRGB : VK_FORMAT_R8G8B8A8_UNORM),
+            .vkFormat = static_cast<u32>(srgb ? VK_FORMAT_R8G8B8A8_SRGB : VK_FORMAT_R8G8B8A8_UNORM),
             .baseWidth = top.width,
             .baseHeight = top.height,
             .baseDepth = 1,
@@ -856,7 +856,7 @@ namespace tau::cooker::texture
         }
 
         image_t level = std::move(top);
-        for (u32_t i = 0; i < mip_count; i++)
+        for (u32 i = 0; i < mip_count; i++)
         {
             if (i > 0) { level = half_size(level, srgb); }
             ktxTexture_SetImageFromMemory(ktxTexture(tex), i, 0, 0, level.rgba.data(), level.rgba.size());

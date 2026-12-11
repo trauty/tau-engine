@@ -9,7 +9,7 @@
 // every editor shortcut, by action, so they can be rebound in one place
 namespace tau::editor::keymap
 {
-    enum class action_e : u8_t
+    enum class action_e : u8
     {
         UNDO,
         REDO,

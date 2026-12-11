@@ -18,7 +18,7 @@ namespace tau::renderer::submit
         // a swapchain release
         VkSemaphore signal = VK_NULL_HANDLE;
         // 0: the render timeline is not signalled
-        u64_t render_value = 0;
+        u64 render_value = 0;
         VkFence fence = VK_NULL_HANDLE;
     };
 

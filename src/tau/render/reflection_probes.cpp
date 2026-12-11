@@ -28,10 +28,10 @@ namespace tau::renderer::reflection_probes
         constexpr const char* CUBE_NAME = "ReflProbeCube";
         constexpr const char* SH_NAME = "ReflProbeSH";
         constexpr const char* STAGE_NAME = "ReflProbeStage";
-        constexpr u32_t FACES = 6;
+        constexpr u32 FACES = 6;
         // the capture exposure's EV at most (either sign)
         constexpr i32 EV_LIMIT = 40;
-        constexpr u64_t SH_BYTES = 3 * 16;
+        constexpr u64 SH_BYTES = 3 * 16;
 
         pipelines::pipeline_h g_capture;
         pipelines::pipeline_h g_downsample;
@@ -41,7 +41,7 @@ namespace tau::renderer::reflection_probes
         pipelines::pipeline_h g_view;
 
         // the pick order, highest first
-        enum class state_e : u8_t
+        enum class state_e : u8
         {
             CURRENT,
             NEW,
@@ -51,7 +51,7 @@ namespace tau::renderer::reflection_probes
         struct slot_t
         {
             // render_scene_t::refl_probe_t's key, 0: free
-            u64_t key = 0;
+            u64 key = 0;
             mat4 box_to_world;
             vec3 capture;
             f32 fade = 0.0f;
@@ -63,14 +63,14 @@ namespace tau::renderer::reflection_probes
             // the exposure they hold radiance x
             f32 exposure = 1.0f;
             // the frame its last capture finished
-            u64_t captured = 0;
+            u64 captured = 0;
         };
 
         // the probe being captured, its faces over frames into the staging cube
         struct capture_t
         {
-            u32_t slot = ~0u;
-            u32_t next_face = 0;
+            u32 slot = ~0u;
+            u32 next_face = 0;
             f32 exposure = 1.0f;
             f32 blend = 1.0f;
         };
@@ -80,22 +80,22 @@ namespace tau::renderer::reflection_probes
             std::vector<slot_t> slots;
             capture_t capture;
             // what the slots were made for: another scene or a load starts them over
-            u64_t generation = 0;
+            u64 generation = 0;
             bool active = false;
-            u64_t light_key = 0;
+            u64 light_key = 0;
             frame::lighting_inputs_t lighting;
             // the load fade-in's frames left and its length
-            u32_t fade_in = 0;
-            u32_t fade_len = 0;
+            u32 fade_in = 0;
+            u32 fade_len = 0;
             // frames since the last load or start, the one every probe was first ready in
-            u32_t frame = 0;
-            u32_t all_ready = ~0u;
+            u32 frame = 0;
+            u32 all_ready = ~0u;
         };
 
         // a ready probe this frame, in blend order
         struct ready_t
         {
-            u32_t slot = 0;
+            u32 slot = 0;
             f32 volume = 0.0f;
             graph::image_h cube;
             graph::buffer_h sh;
@@ -106,13 +106,13 @@ namespace tau::renderer::reflection_probes
         {
             bool valid = false;
             vec3 center;
-            u32_t flags = 0;
+            u32 flags = 0;
             f32 refit_max = 0.0f;
             f32 rough_max = 0.0f;
             std::vector<ready_t> ready;
             graph::buffer_h grid;
             // ReflProbeData's address once uploaded this frame
-            u64_t address = 0;
+            u64 address = 0;
         };
 
         struct pass_t
@@ -126,24 +126,24 @@ namespace tau::renderer::reflection_probes
             f32 exposure = 1.0f;
             f32 blend = 1.0f;
             f32 rescale = 1.0f;
-            u32_t first_face = 0;
-            u32_t faces = 0;
-            u32_t shadowed_lights = 0;
-            u32_t view_hash = 0;
+            u32 first_face = 0;
+            u32 faces = 0;
+            u32 shadowed_lights = 0;
+            u32 view_hash = 0;
             // cs_refl_probe_view
             graph::image_h depth;
             graph::image_h normal;
             graph::image_h material;
             graph::image_h out;
             frame::view_targets_t::gi_screen_t ambient;
-            u32_t view = 0;
+            u32 view = 0;
         };
 
         // this frame's capture steps and their passes, until commit
         struct step_passes_t
         {
-            u32_t slot = 0;
-            u32_t first_face = 0;
+            u32 slot = 0;
+            u32 first_face = 0;
             bool finish = false;
             graph::pass_h capture;
             graph::pass_h filter;
@@ -157,7 +157,7 @@ namespace tau::renderer::reflection_probes
         // measure::start: the next build starts over
         bool g_restart = false;
 
-        void release_slot(graph::graph_t& g, u32_t slot)
+        void release_slot(graph::graph_t& g, u32 slot)
         {
             for (const char* name : {CUBE_NAME, SH_NAME})
             {
@@ -167,13 +167,13 @@ namespace tau::renderer::reflection_probes
 
         void release_all(graph::graph_t& g)
         {
-            for (u32_t i = 0; i < g_state.slots.size(); i++) { release_slot(g, i); }
+            for (u32 i = 0; i < g_state.slots.size(); i++) { release_slot(g, i); }
             if (graph::persistent_alive(g, STAGE_NAME)) { graph::release_persistent(g, STAGE_NAME); }
             g_state.slots.clear();
             g_state.capture = {};
         }
 
-        graph::image_h declare_cube(graph::graph_t& g, u32_t slot)
+        graph::image_h declare_cube(graph::graph_t& g, u32 slot)
         {
             return graph::persistent_image(
                 g, CUBE_NAME,
@@ -188,16 +188,16 @@ namespace tau::renderer::reflection_probes
                 slot);
         }
 
-        graph::buffer_h declare_sh(graph::graph_t& g, u32_t slot)
+        graph::buffer_h declare_sh(graph::graph_t& g, u32 slot)
         { return graph::persistent_buffer(g, SH_NAME, {SH_BYTES}, slot); }
 
         // what the captures' hits see besides the lighting inputs, the ambient's source and the kernels: a change
         // recaptures every probe
-        u64_t light_key()
+        u64 light_key()
         {
             // the hits' ambient: the GI's probes or the sky
             const bool gi = gi::world_exposure() > 0.0f;
-            u64_t h = hash_bytes64(hash_string64("probe_light"), &gi, sizeof(gi));
+            u64 h = hash_bytes64(hash_string64("probe_light"), &gi, sizeof(gi));
             // a rebuilt capture or filter kernel (a class edit recooks the capture: the hits' shade())
             for (const pipelines::pipeline_h p : {g_capture, g_downsample, g_sh, g_prefilter})
             {
@@ -212,12 +212,12 @@ namespace tau::renderer::reflection_probes
         void sync_slots(graph::graph_t& g, const render_scene_t& scene)
         {
             std::vector<slot_t>& slots = g_state.slots;
-            std::vector<u8_t> seen(slots.size(), 0);
+            std::vector<u8> seen(slots.size(), 0);
             for (const render_scene_t::refl_probe_t& in : scene.refl_probes)
             {
-                u32_t slot = ~0u;
-                u32_t free = ~0u;
-                for (u32_t i = 0; i < slots.size(); i++)
+                u32 slot = ~0u;
+                u32 free = ~0u;
+                for (u32 i = 0; i < slots.size(); i++)
                 {
                     if (slots[i].key == in.key && !seen[i]) { slot = i; }
                     if (slots[i].key == 0 && free == ~0u) { free = i; }
@@ -226,7 +226,7 @@ namespace tau::renderer::reflection_probes
                 {
                     if (free == ~0u)
                     {
-                        free = static_cast<u32_t>(slots.size());
+                        free = static_cast<u32>(slots.size());
                         slots.emplace_back();
                         seen.push_back(0);
                     }
@@ -250,7 +250,7 @@ namespace tau::renderer::reflection_probes
                 s.box_to_world = in.box_to_world;
                 s.fade = in.fade;
             }
-            for (u32_t i = 0; i < slots.size(); i++)
+            for (u32 i = 0; i < slots.size(); i++)
             {
                 if (seen[i] || slots[i].key == 0) { continue; }
                 slots[i] = {};
@@ -264,7 +264,7 @@ namespace tau::renderer::reflection_probes
         {
             const mat4& m = s.box_to_world;
             vec3 extent;
-            for (int k = 0; k < 3; k++)
+            for (i32 k = 0; k < 3; k++)
             {
                 extent[k] = std::fabs(m[0][k]) + std::fabs(m[1][k]) + std::fabs(m[2][k]) + s.fade;
             }
@@ -297,11 +297,11 @@ namespace tau::renderer::reflection_probes
         // new ones first, the stalest; then the most changed (a full change at most) plus its age in rotations over
         // every probe (`period` frames), so one that keeps changing waits behind one a rotation late; without
         // refreshes only fully changed ones
-        u32_t next_probe(bool refresh, u64_t now, f32 period)
+        u32 next_probe(bool refresh, u64 now, f32 period)
         {
-            u32_t best = ~0u;
+            u32 best = ~0u;
             f32 best_score = 0.0f;
-            for (u32_t i = 0; i < g_state.slots.size(); i++)
+            for (u32 i = 0; i < g_state.slots.size(); i++)
             {
                 const slot_t& s = g_state.slots[i];
                 if (s.key == 0 || (s.state == state_e::CURRENT && !refresh && s.drift < 1.0f)) { continue; }
@@ -319,9 +319,9 @@ namespace tau::renderer::reflection_probes
 
         struct step_t
         {
-            u32_t slot = 0;
-            u32_t first_face = 0;
-            u32_t faces = 0;
+            u32 slot = 0;
+            u32 first_face = 0;
+            u32 faces = 0;
             bool finish = false;
             f32 exposure = 1.0f;
             f32 blend = 1.0f;
@@ -329,14 +329,14 @@ namespace tau::renderer::reflection_probes
         };
 
         void dispatch(const graph::record_ctx_t& rc, pipelines::pipeline_h pipeline, const gpu::ReflProbeParams& p,
-                      u32_t view_hash, u32_t x, u32_t y, u32_t z)
+                      u32 view_hash, u32 x, u32 y, u32 z)
         {
             if (!pipelines::bind(rc, pipeline, frame::view_globals_offset(view_hash))) { return; }
             pipelines::push(rc.cmd, {upload_frame_data(&p, sizeof(p)), 0, 0, 0});
             vkCmdDispatch(rc.cmd, x, y, z);
         }
 
-        constexpr u32_t groups(u32_t size) { return (size + TAU_REFL_PROBE_GROUP - 1) / TAU_REFL_PROBE_GROUP; }
+        constexpr u32 groups(u32 size) { return (size + TAU_REFL_PROBE_GROUP - 1) / TAU_REFL_PROBE_GROUP; }
 
         void record_capture(const graph::record_ctx_t& rc, const void* data)
         {
@@ -359,7 +359,7 @@ namespace tau::renderer::reflection_probes
         {
             const pass_t& d = *static_cast<const pass_t*>(data);
             const graph::graph_t& g = *rc.graph;
-            for (u32_t mip = 1; mip < TAU_REFL_PROBE_STAGE_MIPS; mip++)
+            for (u32 mip = 1; mip < TAU_REFL_PROBE_STAGE_MIPS; mip++)
             {
                 const gpu::ReflProbeParams p = {
                     .mip = mip,
@@ -383,7 +383,7 @@ namespace tau::renderer::reflection_probes
         {
             const pass_t& d = *static_cast<const pass_t*>(data);
             const graph::graph_t& g = *rc.graph;
-            for (u32_t mip = 0; mip < TAU_REFL_PROBE_MIPS; mip++)
+            for (u32 mip = 0; mip < TAU_REFL_PROBE_MIPS; mip++)
             {
                 const gpu::ReflProbeParams p = {
                     .mip = mip,
@@ -401,7 +401,7 @@ namespace tau::renderer::reflection_probes
         struct grid_pass_t
         {
             graph::buffer_h counters;
-            u32_t view_hash = 0;
+            u32 view_hash = 0;
         };
 
         void record_grid(const graph::record_ctx_t& rc, const void* data)
@@ -410,7 +410,7 @@ namespace tau::renderer::reflection_probes
             const gpu::ReflProbeGridParams p = {.counters = graph::address(*rc.graph, d.counters)};
             if (!pipelines::bind(rc, g_grid, frame::view_globals_offset(d.view_hash))) { return; }
             pipelines::push(rc.cmd, {upload_frame_data(&p, sizeof(p)), 0, 0, 0});
-            constexpr u32_t blocks = TAU_WORLD_GRID_DIM / TAU_WORLD_GRID_GROUP;
+            constexpr u32 blocks = TAU_WORLD_GRID_DIM / TAU_WORLD_GRID_GROUP;
             vkCmdDispatch(rc.cmd, blocks, blocks, blocks * TAU_WORLD_GRID_CASCADES);
         }
 
@@ -502,7 +502,7 @@ namespace tau::renderer::reflection_probes
         capture_t& capture = g_state.capture;
 
         // their data lost meanwhile: captured again
-        for (u32_t i = 0; i < slots.size(); i++)
+        for (u32 i = 0; i < slots.size(); i++)
         {
             slot_t& sl = slots[i];
             if (sl.key == 0 || !sl.ready) { continue; }
@@ -517,7 +517,7 @@ namespace tau::renderer::reflection_probes
         // changes: the lighting by its size everywhere (the ambient's source or a kernel fully), the scene's boxes
         // touching a probe's by the share of its capture they span (a capture under way is already current: it
         // drifts again)
-        const u64_t key = light_key();
+        const u64 key = light_key();
         const f32 light_change =
             key != g_state.light_key ? 1.0f : frame::lighting_change(g_state.lighting, *w.lighting);
         g_state.light_key = key;
@@ -551,13 +551,13 @@ namespace tau::renderer::reflection_probes
 
         // the faces: inside the fade-in enough that every probe is ready by its end, refreshes replacing and easing
         // back to their blend
-        u32_t budget = s.faces_per_frame;
+        u32 budget = s.faces_per_frame;
         f32 refresh = s.refresh_blend;
         g_stats.fade_in = g_state.fade_in;
         if (g_state.fade_in > 0)
         {
-            u32_t needed = capture.slot != ~0u ? FACES - capture.next_face : 0u;
-            for (u32_t i = 0; i < slots.size(); i++)
+            u32 needed = capture.slot != ~0u ? FACES - capture.next_face : 0u;
+            for (u32 i = 0; i < slots.size(); i++)
             {
                 if (slots[i].key != 0 && !slots[i].ready && i != capture.slot) { needed += FACES; }
             }
@@ -567,13 +567,13 @@ namespace tau::renderer::reflection_probes
             g_state.fade_in--;
         }
 
-        const u64_t now = frame::frame_number();
-        u32_t live = 0;
+        const u64 now = frame::frame_number();
+        u32 live = 0;
         for (const slot_t& sl : slots)
         {
             if (sl.key == 0) { continue; }
             live++;
-            if (sl.ready) { g_stats.oldest = std::max(g_stats.oldest, static_cast<u32_t>(now - sl.captured)); }
+            if (sl.ready) { g_stats.oldest = std::max(g_stats.oldest, static_cast<u32>(now - sl.captured)); }
         }
         // the frames a rotation over every probe takes
         const f32 period =
@@ -583,7 +583,7 @@ namespace tau::renderer::reflection_probes
         {
             if (capture.slot == ~0u)
             {
-                const u32_t pick = next_probe(refresh > 0.0f, now, period);
+                const u32 pick = next_probe(refresh > 0.0f, now, period);
                 if (pick == ~0u) { break; }
                 slot_t& sl = slots[pick];
                 // a refresh blends into the last capture by its change at least, a new or fully changed probe
@@ -623,7 +623,7 @@ namespace tau::renderer::reflection_probes
         // this frame's resources: every ready probe's, the staging cube while captures run
         std::vector<graph::image_h> cubes(slots.size());
         std::vector<graph::buffer_h> shs(slots.size());
-        for (u32_t i = 0; i < slots.size(); i++)
+        for (u32 i = 0; i < slots.size(); i++)
         {
             if (slots[i].key == 0 || !slots[i].ready) { continue; }
             cubes[i] = declare_cube(g, i);
@@ -642,7 +642,7 @@ namespace tau::renderer::reflection_probes
                                              .usage = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT});
         }
 
-        const u32_t view_hash = w.main_view;
+        const u32 view_hash = w.main_view;
         for (const step_t& step : steps)
         {
             const slot_t& sl = slots[step.slot];
@@ -680,7 +680,7 @@ namespace tau::renderer::reflection_probes
 
         // the ready probes, the smallest box first, binned
         std::vector<ready_t> ready;
-        for (u32_t i = 0; i < slots.size(); i++)
+        for (u32 i = 0; i < slots.size(); i++)
         {
             if (slots[i].key == 0 || !slots[i].ready) { continue; }
             ready.push_back({i, box_volume(slots[i].box_to_world), cubes[i], shs[i]});
@@ -689,7 +689,7 @@ namespace tau::renderer::reflection_probes
                          [](const ready_t& a, const ready_t& b) { return a.volume < b.volume; });
         g_stats.active = true;
         g_stats.probes = live;
-        g_stats.ready = static_cast<u32_t>(ready.size());
+        g_stats.ready = static_cast<u32>(ready.size());
         g_stats.frame = g_state.frame;
         if (g_state.all_ready == ~0u && live > 0 && ready.size() == live) { g_state.all_ready = g_state.frame; }
         g_stats.all_ready = g_state.all_ready;
@@ -711,7 +711,7 @@ namespace tau::renderer::reflection_probes
         graph::use(g, pass, g_frame.grid, access_e::STORAGE_WRITE);
         graph::use(g, pass, counters, access_e::STORAGE_READ_WRITE);
         world_grid::end_stats(g, world_grid::grid_e::REFL_PROBES, counters);
-        w.refl_probes = {.grid = g_frame.grid, .count = static_cast<u32_t>(g_frame.ready.size())};
+        w.refl_probes = {.grid = g_frame.grid, .count = static_cast<u32>(g_frame.ready.size())};
     }
 
     void commit(const graph::graph_t& g)
@@ -754,7 +754,7 @@ namespace tau::renderer::reflection_probes
                 const mat4& m = sl.box_to_world;
                 const mat4 to_box = inverse(m);
                 gpu::ReflProbe p = {};
-                for (int row = 0; row < 3; row++)
+                for (i32 row = 0; row < 3; row++)
                 {
                     p.world_to_box[row] = {to_box[0][row], to_box[1][row], to_box[2][row], to_box[3][row]};
                 }
@@ -774,7 +774,7 @@ namespace tau::renderer::reflection_probes
                 .probes = upload_frame_buffer(records.data(), records.size() * sizeof(gpu::ReflProbe)).address,
                 .grid = graph::address(g, g_frame.grid),
                 .center = g_frame.center,
-                .count = static_cast<u32_t>(records.size()),
+                .count = static_cast<u32>(records.size()),
                 .flags = g_frame.flags,
                 .refit_max = g_frame.refit_max,
                 .rough_max = g_frame.rough_max,
@@ -802,7 +802,7 @@ namespace tau::renderer::reflection_probes
 
     void view(graph::graph_t& g, const frame::world_targets_t& w, frame::view_targets_t& t)
     {
-        const u32_t view_hash = t.view.name_hash;
+        const u32 view_hash = t.view.name_hash;
         const frame::debug_view_e view = t.debug_view;
         using graph::access_e;
         if (!is_view(view) || !t.scene_color.valid()) { return; }
@@ -831,7 +831,7 @@ namespace tau::renderer::reflection_probes
             .material = t.gbuffer.material,
             .out = color,
             .ambient = t.gi_screen,
-            .view = static_cast<u32_t>(view),
+            .view = static_cast<u32>(view),
         };
         const graph::pass_h pass = graph::add_pass(g, "ReflProbeView", &record_view, d);
         graph::use(g, pass, t.scene_depth, access_e::SAMPLED);
@@ -847,7 +847,7 @@ namespace tau::renderer::reflection_probes
 
     stats_t stats() { return g_stats; }
 
-    void write_stats(u32_t, stats::sink_t& out)
+    void write_stats(u32, stats::sink_t& out)
     {
         const stats_t& s = g_stats;
         if (!s.active || s.probes == 0) { return; }

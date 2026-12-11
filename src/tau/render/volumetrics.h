@@ -58,7 +58,7 @@ namespace tau::renderer::volumetrics
     // lights' transmittance through it; use and use_source include it
     void use_media(graph::graph_t& g, graph::pass_h pass);
     // bumped whenever a dense volume's density or grids change (the path tracer starts over)
-    u64_t media_version();
+    u64 media_version();
 
     // after the lighting: the per-pixel lights (v.fog.lights) and the fog over v.scene_color into a target of its own
     // that the later passes read as v.scene_color (or its debug views); nothing without the view's grid (false)
@@ -69,29 +69,29 @@ namespace tau::renderer::volumetrics
         // a medium this frame (the directional light dims on surfaces), the grid lit this frame
         bool medium = false;
         bool grid = false;
-        u32_t dims[3] = {};
-        u32_t volumes = 0;
+        u32 dims[3] = {};
+        u32 volumes = 0;
         // light slots whose range reaches a volume; the medium kernels run (lights_in_medium)
-        u32_t lights_in_volumes = 0;
+        u32 lights_in_volumes = 0;
         bool lights_in_medium = false;
         // frames the grid's history has run in a row
-        u32_t history_frames = 0;
+        u32 history_frames = 0;
         // the lights scattering per pixel in the main view, their history pairs' bytes (0: freed)
-        u32_t pixel_lights = 0;
-        u64_t pixel_bytes = 0;
+        u32 pixel_lights = 0;
+        u64 pixel_bytes = 0;
         // the grid's persistent bytes (history pair, source), 0: freed
-        u64_t bytes = 0;
+        u64 bytes = 0;
         f32 far = 0.0f;
         // the dense volumes, those baked / their grids built this frame, their textures' bytes; the march's history
         // pair's bytes (0: freed)
-        u32_t dense = 0;
-        u32_t dense_baked = 0;
-        u32_t dense_grids = 0;
-        u64_t dense_bytes = 0;
-        u64_t march_bytes = 0;
+        u32 dense = 0;
+        u32 dense_baked = 0;
+        u32 dense_grids = 0;
+        u64 dense_bytes = 0;
+        u64 march_bytes = 0;
     };
     // this frame's, as recorded
     stats_t stats();
     // stats provider
-    void write_stats(u32_t view_hash, stats::sink_t& out);
+    void write_stats(u32 view_hash, stats::sink_t& out);
 } // namespace tau::renderer::volumetrics

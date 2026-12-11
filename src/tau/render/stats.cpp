@@ -34,25 +34,25 @@ namespace tau::renderer::stats
         std::vector<provider_t> g_providers;
         bool g_enabled = false;
 
-        void write_material_heap(u32_t, sink_t& out)
+        void write_material_heap(u32, sink_t& out)
         {
             const material_heap::stats_t s = material_heap::stats();
             out.line("material heap: {:.1f} of {:.1f} KB used, grown {}x", s.used / 1024.0, s.capacity / 1024.0,
                      s.grown);
         }
 
-        void write_bindless(u32_t, sink_t& out)
+        void write_bindless(u32, sink_t& out)
         {
             const bindless::stats_t s = bindless::stats();
-            constexpr u32_t SAMPLED = static_cast<u32_t>(bindless::kind_e::SAMPLED);
-            constexpr u32_t STORAGE = static_cast<u32_t>(bindless::kind_e::STORAGE);
+            constexpr u32 SAMPLED = static_cast<u32>(bindless::kind_e::SAMPLED);
+            constexpr u32 STORAGE = static_cast<u32>(bindless::kind_e::STORAGE);
             out.line("bindless: {} of {} sampled, {} of {} storage", s.in_use[SAMPLED], s.capacity[SAMPLED],
                      s.in_use[STORAGE], s.capacity[STORAGE]);
         }
 
-        u32_t remove_providers_of(void* module_base)
+        u32 remove_providers_of(void* module_base)
         {
-            return static_cast<u32_t>(
+            return static_cast<u32>(
                 std::erase_if(g_providers, [module_base](const provider_t& p)
                               { return os::module_base_of(reinterpret_cast<const void*>(p.fn)) == module_base; }));
         }
@@ -78,7 +78,7 @@ namespace tau::renderer::stats
         std::erase_if(g_providers, [name](const provider_t& p) { return p.name == name; });
     }
 
-    void write(u32_t view_hash, sink_t& out)
+    void write(u32 view_hash, sink_t& out)
     {
         for (const provider_t& p : g_providers) { p.fn(view_hash, out); }
     }

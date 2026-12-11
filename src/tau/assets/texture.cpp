@@ -23,7 +23,7 @@
 
 namespace tau
 {
-    std::optional<texture_t> asset_loader_t<texture_t>::load(const std::string& path, std::span<const u8_t> bytes)
+    std::optional<texture_t> asset_loader_t<texture_t>::load(const std::string& path, std::span<const u8> bytes)
     {
         // libktx decodes into its own memory, then one copy into the staging ring: zstd reads back what it wrote,
         // the ring is write-combined
@@ -45,7 +45,7 @@ namespace tau
         if (ktxTexture2_NeedsTranscoding(k_tex))
         {
             char* tau_type = nullptr;
-            u32_t tau_type_len = 0;
+            u32 tau_type_len = 0;
             ktxHashList_FindValue(&k_tex->kvDataHead, "tau_tex_type", &tau_type_len, (void**)&tau_type);
             std::string type_str = tau_type ? std::string(tau_type) : "color";
 
@@ -86,13 +86,13 @@ namespace tau
         tex.height = k_tex->baseHeight;
         {
             char* mean = nullptr;
-            u32_t mean_len = 0;
+            u32 mean_len = 0;
             if (ktxHashList_FindValue(&k_tex->kvDataHead, "tau_tex_mean", &mean_len, (void**)&mean) == KTX_SUCCESS &&
                 mean && mean_len > 0)
             {
                 const char* at = mean;
                 const char* end = mean + mean_len;
-                for (int c = 0; c < 3 && at < end; c++)
+                for (i32 c = 0; c < 3 && at < end; c++)
                 {
                     while (at < end && *at == ' ') { at++; }
                     at = std::from_chars(at, end, tex.mean[c]).ptr;
@@ -103,14 +103,14 @@ namespace tau
         VkFormat format = (VkFormat)k_tex->vkFormat;
         tex.cube = k_tex->numFaces == 6;
         tex.mips = k_tex->numLevels;
-        const u32_t layers = tex.cube ? 6u : 1u;
+        const u32 layers = tex.cube ? 6u : 1u;
 
         VkImageCreateInfo image_info = {
             .sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
             .flags = tex.cube ? VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT : 0u,
             .imageType = VK_IMAGE_TYPE_2D,
             .format = format,
-            .extent = {static_cast<u32_t>(tex.width), static_cast<u32_t>(tex.height), 1},
+            .extent = {static_cast<u32>(tex.width), static_cast<u32>(tex.height), 1},
             .mipLevels = k_tex->numLevels,
             .arrayLayers = layers,
             .samples = VK_SAMPLE_COUNT_1_BIT,
@@ -130,7 +130,7 @@ namespace tau
         }
         renderer::device::name_allocation(tex.allocation, "textures");
 
-        const auto make_view = [&](VkImageViewType type, u32_t first_layer, u32_t layer_count)
+        const auto make_view = [&](VkImageViewType type, u32 first_layer, u32 layer_count)
         {
             const VkImageViewCreateInfo view_info = {
                 .sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
@@ -153,7 +153,7 @@ namespace tau
         };
 
         bool views_ok = true;
-        for (u32_t face = 0; face < layers; face++)
+        for (u32 face = 0; face < layers; face++)
         {
             tex.face_views[face] = make_view(VK_IMAGE_VIEW_TYPE_2D, face, 1);
             views_ok = views_ok && tex.face_views[face] != VK_NULL_HANDLE;
@@ -179,9 +179,9 @@ namespace tau
         renderer::device::name(tex.image, VK_OBJECT_TYPE_IMAGE, path.c_str());
 
         std::vector<VkBufferImageCopy> copy_regions;
-        for (u32_t mip = 0; mip < k_tex->numLevels; mip++)
+        for (u32 mip = 0; mip < k_tex->numLevels; mip++)
         {
-            for (u32_t face = 0; face < layers; face++)
+            for (u32 face = 0; face < layers; face++)
             {
                 ktx_size_t offset;
                 if (ktxTexture_GetImageOffset(ktxTexture(k_tex), mip, 0, face, &offset) != KTX_SUCCESS) { continue; }
@@ -208,9 +208,9 @@ namespace tau
                                                .layerCount = layers};
         // READY once copied: nothing samples it before its acquire
         assets::await_upload(renderer::transfer::upload_image(std::move(staging), tex.image, range, copy_regions.data(),
-                                                              static_cast<u32_t>(copy_regions.size())));
+                                                              static_cast<u32>(copy_regions.size())));
 
-        for (u32_t face = 0; face < layers; face++)
+        for (u32 face = 0; face < layers; face++)
         {
             tex.face_bindless[face] = renderer::bindless::add_sampled(tex.face_views[face]);
         }
@@ -233,7 +233,7 @@ namespace tau
 
         renderer::deletion::retire(renderer::deletion::image(tex.image, tex.allocation, tex.view));
         renderer::bindless::remove(tex.bindless);
-        for (u32_t face = 1; face < 6; face++)
+        for (u32 face = 1; face < 6; face++)
         {
             if (tex.face_views[face] == VK_NULL_HANDLE) { continue; }
             renderer::deletion::retire(renderer::deletion::view(tex.face_views[face]));

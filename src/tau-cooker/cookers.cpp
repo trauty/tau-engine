@@ -162,7 +162,7 @@ namespace tau::cooker
         nlohmann::json texture_prepare(const cook_env_t& env, const std::string& in)
         { return texture::prepare_meta(in, env.import_defaults); }
 
-        u64_t texture_working_set(const cook_env_t& env, const std::string& in)
+        u64 texture_working_set(const cook_env_t& env, const std::string& in)
         { return texture::working_set(in, settings_of<texture_t, texture_import_t>(env, in)); }
 
         cook_result_t model_asset(const cook_env_t& env, const std::string& in, const std::string& out)
@@ -175,9 +175,9 @@ namespace tau::cooker
         nlohmann::json model_prepare(const cook_env_t& env, const std::string& in)
         { return model::prepare_meta(in, model_context(env, in)); }
 
-        std::vector<std::pair<std::string, u64_t>> model_list(const cook_env_t& env, const std::string& in)
+        std::vector<std::pair<std::string, u64>> model_list(const cook_env_t& env, const std::string& in)
         {
-            std::vector<std::pair<std::string, u64_t>> out;
+            std::vector<std::pair<std::string, u64>> out;
             for (const model::output_t& output : model::list_outputs(in, model_context(env, in)))
             {
                 out.emplace_back(output.name, output.guid);

@@ -37,14 +37,14 @@ namespace tau::editor::panels
     namespace
     {
 
-        enum class drop_e : u8_t
+        enum class drop_e : u8
         {
             BEFORE,
             INTO,
             AFTER,
         };
 
-        enum class action_kind_e : u8_t
+        enum class action_kind_e : u8
         {
             NONE,
             CREATE,
@@ -68,19 +68,19 @@ namespace tau::editor::panels
 
         struct state_t
         {
-            std::vector<u64_t> rows;
-            std::vector<u64_t> last_rows;
-            u64_t anchor = 0;
+            std::vector<u64> rows;
+            std::vector<u64> last_rows;
+            u64 anchor = 0;
 
             // press on a selected row selects only it on release, unless it became a drag
-            u64_t pending_click = 0;
+            u64 pending_click = 0;
             bool dragged = false;
 
-            u64_t renaming = 0;
+            u64 renaming = 0;
             bool rename_focus = false;
             char rename_buf[256] = {};
 
-            std::unordered_set<u64_t> reveal;
+            std::unordered_set<u64> reveal;
 
             // applied after drawing, the tree must not change mid loop
             action_t action;
@@ -162,7 +162,7 @@ namespace tau::editor::panels
         {
             if (parent == ecs::NULL_ENTITY) { parent = prefab_stage::root(world); }
 
-            const u64_t guid = guid::generate();
+            const u64 guid = guid::generate();
             const history::target_t target = history::entity_target(guid);
             history::begin(world, "Create Entity", {&target, 1});
 
@@ -216,11 +216,11 @@ namespace tau::editor::panels
             for (const ecs::entity_t root : roots) { append_subtree(world, root, entities); }
             prefab::append_loose_parts(world, roots, entities);
 
-            std::unordered_map<u64_t, u64_t> new_guids;
+            std::unordered_map<u64, u64> new_guids;
             std::vector<history::target_t> targets;
             for (const ecs::entity_t entity : entities)
             {
-                const u64_t copy = guid::generate();
+                const u64 copy = guid::generate();
                 new_guids.emplace(guid_system::ensure(world.registry, entity), copy);
                 targets.push_back(history::entity_target(copy));
             }
@@ -263,7 +263,7 @@ namespace tau::editor::panels
             history::end(world);
         }
 
-        std::vector<ecs::entity_t> dragged_entities(world_t& world, const editor_context_t& ctx, u64_t guid)
+        std::vector<ecs::entity_t> dragged_entities(world_t& world, const editor_context_t& ctx, u64 guid)
         {
             std::vector<ecs::entity_t> moved;
             if (ctx.selection.contains(guid)) { moved = selected_roots(world, ctx); }
@@ -311,7 +311,7 @@ namespace tau::editor::panels
             if (drop.parent != ecs::NULL_ENTITY) { g.reveal.insert(guid_system::of(world.registry, drop.parent)); }
         }
 
-        void on_press(editor_context_t& ctx, u64_t guid, bool selected)
+        void on_press(editor_context_t& ctx, u64 guid, bool selected)
         {
             const ImGuiIO& io = ImGui::GetIO();
             g.dragged = false;
@@ -373,7 +373,7 @@ namespace tau::editor::panels
             if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload(ENTITY_PAYLOAD, flags))
             {
                 drop_t drop;
-                drop.moved = dragged_entities(world, ctx, *static_cast<const u64_t*>(payload->Data));
+                drop.moved = dragged_entities(world, ctx, *static_cast<const u64*>(payload->Data));
                 drop.parent = where == drop_e::INTO ? entity : parent_of(world, entity);
                 if (where == drop_e::BEFORE) { drop.before = entity; }
                 else if (where == drop_e::AFTER)
@@ -409,7 +409,7 @@ namespace tau::editor::panels
         {
             const bool transform = world.registry.all_of<transform_t>(entity);
             const ecs::entity_t first_child = transform_system::first_child(world.registry, entity);
-            const u64_t guid = guid_system::ensure(world.registry, entity);
+            const u64 guid = guid_system::ensure(world.registry, entity);
             const bool selected = ctx.selection.contains(guid);
             const bool renaming = g.renaming == guid;
             g.rows.push_back(guid);
@@ -456,7 +456,7 @@ namespace tau::editor::panels
                 {
                     g.dragged = true;
                     ImGui::SetDragDropPayload(ENTITY_PAYLOAD, &guid, sizeof(guid));
-                    const std::size_t count = selected ? ctx.selection.guids.size() : 1;
+                    const size_t count = selected ? ctx.selection.guids.size() : 1;
                     if (count > 1) { ImGui::Text("%zu entities", count); }
                     else
                     {
@@ -550,7 +550,7 @@ namespace tau::editor::panels
                 if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload(ENTITY_PAYLOAD, flags))
                 {
                     drop_t drop;
-                    drop.moved = dragged_entities(world, ctx, *static_cast<const u64_t*>(payload->Data));
+                    drop.moved = dragged_entities(world, ctx, *static_cast<const u64*>(payload->Data));
                     if (can_move_under(world, drop.moved, ecs::NULL_ENTITY))
                     {
                         const ImVec2 min = ImGui::GetItemRectMin();

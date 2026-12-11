@@ -23,17 +23,17 @@ namespace tau::renderer::geometry
 {
     namespace
     {
-        constexpr u32_t INITIAL_SLOTS = 1024;
+        constexpr u32 INITIAL_SLOTS = 1024;
         // BLAS builds per frame, in level-0 triangles (one larger part still goes alone)
-        constexpr u64_t BUILD_BUDGET_TRIANGLES = 4'000'000;
+        constexpr u64 BUILD_BUDGET_TRIANGLES = 4'000'000;
         // a dynamic BLAS is rebuilt after this many refits: refits drift towards loose boxes
-        constexpr u32_t REFITS_BEFORE_REBUILD = 64;
+        constexpr u32 REFITS_BEFORE_REBUILD = 64;
         constexpr const char* BLAS_INPUT_PATH = "engine://assets/shaders/blas_input.slang";
-        constexpr u32_t EXPAND_GROUP_SIZE = 128;
+        constexpr u32 EXPAND_GROUP_SIZE = 128;
         // frames without a static build before the index input shrinks to what refits need
-        constexpr u32_t INPUT_IDLE_FRAMES = 60;
+        constexpr u32 INPUT_IDLE_FRAMES = 60;
 
-        enum class blas_state_e : u8_t
+        enum class blas_state_e : u8
         {
             NONE,
             QUEUED,
@@ -49,12 +49,12 @@ namespace tau::renderer::geometry
             VkDeviceAddress address = 0;
             VkDeviceSize size = 0;
             // bumped when the slot is removed or reused: queued work for another generation is dropped
-            u32_t generation = 0;
-            u32_t triangles = 0;
+            u32 generation = 0;
+            u32 triangles = 0;
             blas_state_e state = blas_state_e::NONE;
             // deformed geometry: allow-update, refit in place, never compacted
             bool dynamic = false;
-            u32_t refits = 0;
+            u32 refits = 0;
             VkDeviceSize build_scratch = 0;
             VkDeviceSize update_scratch = 0;
             part_cull_t cull;
@@ -62,15 +62,15 @@ namespace tau::renderer::geometry
 
         struct queued_t
         {
-            u32_t slot = 0;
-            u32_t generation = 0;
+            u32 slot = 0;
+            u32 generation = 0;
         };
 
         // per frame slot: the builds whose compacted size its queries hold, read when the slot comes round again
         struct frame_queries_t
         {
             VkQueryPool pool = VK_NULL_HANDLE;
-            u32_t capacity = 0;
+            u32 capacity = 0;
             std::vector<queued_t> built;
         };
 
@@ -87,7 +87,7 @@ namespace tau::renderer::geometry
             std::vector<queued_t> queue;
             // dynamic slots whose vertices change this frame
             std::vector<queued_t> refit_requests;
-            u32_t refits_this_frame = 0;
+            u32 refits_this_frame = 0;
             frame_queries_t queries[MAX_FRAMES_IN_FLIGHT];
             // this frame's index inputs, expanded from the meshlets before the builds; grown when needed
             pipelines::pipeline_h expand_pipeline;
@@ -95,17 +95,17 @@ namespace tau::renderer::geometry
             VmaAllocation input_allocation = VK_NULL_HANDLE;
             VkDeviceSize input_size = 0;
             VkDeviceAddress input_address = 0;
-            u32_t input_idle_frames = 0;
+            u32 input_idle_frames = 0;
             // per build: its expansion parameters and meshlet count
             std::vector<VkDeviceAddress> expand_params;
-            std::vector<u32_t> expand_groups;
+            std::vector<u32> expand_groups;
             VkBuffer scratch = VK_NULL_HANDLE;
             VmaAllocation scratch_allocation = VK_NULL_HANDLE;
             VkDeviceSize scratch_size = 0;
             VkDeviceAddress scratch_address = 0;
             VkDeviceSize scratch_alignment = 256;
-            u64_t built_bytes = 0;
-            u64_t compacted_bytes = 0;
+            u64 built_bytes = 0;
+            u64 compacted_bytes = 0;
             // part slots whose BLAS address changed
             change_log::change_log_t log;
 
@@ -116,8 +116,8 @@ namespace tau::renderer::geometry
             std::vector<const VkAccelerationStructureBuildRangeInfoKHR*> build_range_ptr;
             std::vector<VkAccelerationStructureKHR> build_handles;
             std::vector<VkCopyAccelerationStructureInfoKHR> compactions;
-            u32_t build_count = 0;
-            u32_t query_count = 0;
+            u32 build_count = 0;
+            u32 query_count = 0;
 
             // undone by commit when the pass did not run: the builds (back in the queue), refits, the compacted
             // copies (their sources kept, done again with the same size) and the queries
@@ -127,7 +127,7 @@ namespace tau::renderer::geometry
             std::vector<queued_t> staged_queries;
             struct staged_compaction_t
             {
-                u32_t slot = 0;
+                u32 slot = 0;
                 blas_t source;
                 VkDeviceSize size = 0;
             };
@@ -144,7 +144,7 @@ namespace tau::renderer::geometry
         std::atomic<i64> g_mesh_bytes = 0;
         std::atomic<i32> g_meshes = 0;
 
-        void destroy_blas(blas_t& b, u32_t slot)
+        void destroy_blas(blas_t& b, u32 slot)
         {
             if (b.as != VK_NULL_HANDLE) { vkDestroyAccelerationStructureKHR(ctx.device, b.as, nullptr); }
             if (b.buffer != VK_NULL_HANDLE) { vmaDestroyBuffer(ctx.allocator, b.buffer, b.allocation); }
@@ -160,10 +160,10 @@ namespace tau::renderer::geometry
         }
 
         // the part table's hook, after the frames in flight: nothing reads these any more
-        void release_blas(u32_t first, u32_t count)
+        void release_blas(u32 first, u32 count)
         {
             std::scoped_lock lock(g.mutex);
-            for (u32_t slot = first; slot < first + count && slot < g.blas.size(); slot++)
+            for (u32 slot = first; slot < first + count && slot < g.blas.size(); slot++)
             {
                 destroy_blas(g.blas[slot], slot);
             }
@@ -248,17 +248,17 @@ namespace tau::renderer::geometry
             frame_queries_t& q = g.queries[ctx.cur_frame];
             if (q.built.empty()) { return; }
 
-            const u32_t n = static_cast<u32_t>(q.built.size());
+            const u32 n = static_cast<u32>(q.built.size());
             std::vector<VkDeviceSize> sizes(n);
             if (vkGetQueryPoolResults(ctx.device, q.pool, 0, n, n * sizeof(VkDeviceSize), sizes.data(),
                                       sizeof(VkDeviceSize), VK_QUERY_RESULT_64_BIT) == VK_SUCCESS)
             {
-                for (u32_t i = 0; i < n; i++) { compact(q.built[i], sizes[i]); }
+                for (u32 i = 0; i < n; i++) { compact(q.built[i], sizes[i]); }
             }
             q.built.clear();
         }
 
-        u32_t blas_triangles(const gpu::MeshPart& part) { return part.lods[0].triangle_count; }
+        u32 blas_triangles(const gpu::MeshPart& part) { return part.lods[0].triangle_count; }
 
         // positions as they are, indices expanded from level 0's meshlets
         VkAccelerationStructureGeometryKHR triangles_of(const gpu::MeshPart& part, VkDeviceAddress indices)
@@ -303,9 +303,9 @@ namespace tau::renderer::geometry
                                        g.refit_requests.end());
                 return;
             }
-            u64_t triangles = 0;
+            u64 triangles = 0;
             std::vector<queued_t> taken;
-            std::size_t i = 0;
+            size_t i = 0;
             for (; i < g.queue.size(); i++)
             {
                 const queued_t e = g.queue[i];
@@ -332,14 +332,14 @@ namespace tau::renderer::geometry
                 refits.push_back(e);
             }
             g.refit_requests.clear();
-            g.refits_this_frame = static_cast<u32_t>(refits.size());
+            g.refits_this_frame = static_cast<u32>(refits.size());
             if (taken.empty() && refits.empty()) { return; }
 
             // static builds first: the queries cover them, in order
             std::stable_partition(taken.begin(), taken.end(),
                                   [](const queued_t& e) { return !g.blas[e.slot].dynamic; });
-            const std::size_t built = taken.size();
-            const std::size_t n = built + refits.size();
+            const size_t built = taken.size();
+            const size_t n = built + refits.size();
             g.expand_params.resize(n);
             g.expand_groups.resize(n);
             std::vector<VkDeviceSize> input_offsets(n);
@@ -353,14 +353,14 @@ namespace tau::renderer::geometry
             VkDeviceSize scratch_total = 0;
 
             g.build_handles.clear();
-            for (std::size_t k = 0; k < n; k++)
+            for (size_t k = 0; k < n; k++)
             {
                 const bool refit = k >= built;
-                const u32_t slot = refit ? refits[k - built].slot : taken[k].slot;
+                const u32 slot = refit ? refits[k - built].slot : taken[k].slot;
                 gpu::MeshPart part;
                 table::read(g.parts, 0, slot, &part);
                 blas_t& b = g.blas[slot];
-                const u32_t primitives = blas_triangles(part);
+                const u32 primitives = blas_triangles(part);
 
                 // refits too: the update reads the build input again
                 input_offsets[k] = input_total;
@@ -418,7 +418,7 @@ namespace tau::renderer::geometry
                 g.build_range[k] = {.primitiveCount = primitives};
                 g.build_range_ptr[k] = &g.build_range[k];
             }
-            g.build_count = static_cast<u32_t>(n);
+            g.build_count = static_cast<u32>(n);
 
             // one scratch for the batch, grown when needed
             if (scratch_total + g.scratch_alignment > g.scratch_size)
@@ -440,10 +440,7 @@ namespace tau::renderer::geometry
                 g.scratch_address = get_buffer_address(g.scratch);
             }
             const VkDeviceAddress base = align_up(g.scratch_address, g.scratch_alignment);
-            for (std::size_t k = 0; k < n; k++)
-            {
-                g.build_info[k].scratchData.deviceAddress = base + scratch_offsets[k];
-            }
+            for (size_t k = 0; k < n; k++) { g.build_info[k].scratchData.deviceAddress = base + scratch_offsets[k]; }
 
             // the index inputs, grown like the scratch; a load's size is given back once only refits are left
             g.input_idle_frames = built > 0 ? 0 : g.input_idle_frames + 1;
@@ -464,7 +461,7 @@ namespace tau::renderer::geometry
                 device::name_allocation(g.input_allocation, "blas index input");
                 g.input_address = get_buffer_address(g.input);
             }
-            for (std::size_t k = 0; k < n; k++)
+            for (size_t k = 0; k < n; k++)
             {
                 const VkDeviceAddress indices = g.input_address + input_offsets[k];
                 g.build_geometry[k].geometry.triangles.indexData.deviceAddress = indices;
@@ -477,14 +474,14 @@ namespace tau::renderer::geometry
             taken.erase(
                 std::remove_if(taken.begin(), taken.end(), [](const queued_t& e) { return g.blas[e.slot].dynamic; }),
                 taken.end());
-            const std::size_t queried = taken.size();
+            const size_t queried = taken.size();
             frame_queries_t& q = g.queries[ctx.cur_frame];
             g.query_count = 0;
             if (queried == 0) { return; }
             if (q.capacity < queried)
             {
                 if (q.pool != VK_NULL_HANDLE) { vkDestroyQueryPool(ctx.device, q.pool, nullptr); }
-                q.capacity = static_cast<u32_t>(std::max<std::size_t>(queried, q.capacity * 2));
+                q.capacity = static_cast<u32>(std::max<size_t>(queried, q.capacity * 2));
                 const VkQueryPoolCreateInfo info = {
                     .sType = VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO,
                     .queryType = VK_QUERY_TYPE_ACCELERATION_STRUCTURE_COMPACTED_SIZE_KHR,
@@ -493,7 +490,7 @@ namespace tau::renderer::geometry
                 VK_CHECK(vkCreateQueryPool(ctx.device, &info, nullptr, &q.pool));
             }
             g.staged_queries = std::move(taken);
-            g.query_count = static_cast<u32_t>(queried);
+            g.query_count = static_cast<u32>(queried);
         }
 
         void record_blas(const graph::record_ctx_t& rc, const void*)
@@ -510,7 +507,7 @@ namespace tau::renderer::geometry
             if (g.build_count > 0 && !pipelines::bind(rc, g.expand_pipeline, frame::view_globals_offset(0))) { return; }
             if (g.build_count > 0)
             {
-                for (u32_t k = 0; k < g.build_count; k++)
+                for (u32 k = 0; k < g.build_count; k++)
                 {
                     pipelines::push(rc.cmd, {g.expand_params[k], 0, 0, 0});
                     vkCmdDispatch(rc.cmd, g.expand_groups[k], 1, 1);
@@ -649,7 +646,7 @@ namespace tau::renderer::geometry
     {
         table::destroy(g.parts);
         std::scoped_lock lock(g.mutex);
-        for (u32_t slot = 0; slot < g.blas.size(); slot++) { destroy_blas(g.blas[slot], slot); }
+        for (u32 slot = 0; slot < g.blas.size(); slot++) { destroy_blas(g.blas[slot], slot); }
         g.blas.clear();
         g.spheres.clear();
         g.queue.clear();
@@ -669,21 +666,21 @@ namespace tau::renderer::geometry
         g.compacted_bytes = 0;
     }
 
-    u32_t add_parts(std::span<const gpu::MeshPart> parts, bool dynamic, std::span<const vec4> spheres)
+    u32 add_parts(std::span<const gpu::MeshPart> parts, bool dynamic, std::span<const vec4> spheres)
     {
         if (parts.empty()) { return NO_SLOT; }
 
-        const u32_t count = static_cast<u32_t>(parts.size());
-        const u32_t first = table::alloc(g.parts, count);
-        for (u32_t i = 0; i < count; i++) { table::write(g.parts, 0, first + i, &parts[i]); }
+        const u32 count = static_cast<u32>(parts.size());
+        const u32 first = table::alloc(g.parts, count);
+        for (u32 i = 0; i < count; i++) { table::write(g.parts, 0, first + i, &parts[i]); }
 
         std::scoped_lock lock(g.mutex);
         if (g.blas.size() < first + count) { g.blas.resize(first + count); }
         if (g.spheres.size() < first + count) { g.spheres.resize(first + count); }
-        std::size_t sphere = 0;
-        for (u32_t i = 0; i < count; i++)
+        size_t sphere = 0;
+        for (u32 i = 0; i < count; i++)
         {
-            const u32_t n = parts[i].lod_count > 0 ? parts[i].lods[0].meshlet_count : 0;
+            const u32 n = parts[i].lod_count > 0 ? parts[i].lods[0].meshlet_count : 0;
             std::vector<vec4>& own = g.spheres[first + i];
             own.clear();
             if (sphere + n <= spheres.size()) { own.assign(spheres.begin() + sphere, spheres.begin() + sphere + n); }
@@ -696,7 +693,7 @@ namespace tau::renderer::geometry
             b.refits = 0;
             b.cull = {parts[i].aabb_min, parts[i].aabb_max, 0,
                       parts[i].lod_count > 0 ? parts[i].lods[0].meshlet_count : 0};
-            for (u32_t l = 0; l < parts[i].lod_count; l++)
+            for (u32 l = 0; l < parts[i].lod_count; l++)
             {
                 b.cull.meshlets = std::max(b.cull.meshlets, parts[i].lods[l].meshlet_count);
             }
@@ -709,32 +706,29 @@ namespace tau::renderer::geometry
         return first;
     }
 
-    void remove_parts(u32_t first, u32_t count)
+    void remove_parts(u32 first, u32 count)
     {
         if (first == NO_SLOT || count == 0) { return; }
         {
             // queued builds and compactions for these slots are dropped from now on
             std::scoped_lock lock(g.mutex);
-            for (u32_t slot = first; slot < first + count && slot < g.blas.size(); slot++)
-            {
-                g.blas[slot].generation++;
-            }
-            for (u32_t slot = first; slot < first + count && slot < g.spheres.size(); slot++) { g.spheres[slot] = {}; }
+            for (u32 slot = first; slot < first + count && slot < g.blas.size(); slot++) { g.blas[slot].generation++; }
+            for (u32 slot = first; slot < first + count && slot < g.spheres.size(); slot++) { g.spheres[slot] = {}; }
         }
         table::release(g.parts, first, count);
     }
 
-    void refit_parts(u32_t first, u32_t count)
+    void refit_parts(u32 first, u32 count)
     {
         if (first == NO_SLOT) { return; }
         std::scoped_lock lock(g.mutex);
-        for (u32_t slot = first; slot < first + count && slot < g.blas.size(); slot++)
+        for (u32 slot = first; slot < first + count && slot < g.blas.size(); slot++)
         {
             g.refit_requests.push_back({slot, g.blas[slot].generation});
         }
     }
 
-    u32_t refits_this_frame()
+    u32 refits_this_frame()
     {
         std::scoped_lock lock(g.mutex);
         return g.refits_this_frame;
@@ -752,38 +746,38 @@ namespace tau::renderer::geometry
 
     parts_lock_t lock_parts() { return {std::unique_lock<std::mutex>(g.mutex)}; }
 
-    VkDeviceAddress parts_lock_t::blas_address(u32_t part_slot) const
+    VkDeviceAddress parts_lock_t::blas_address(u32 part_slot) const
     {
         if (part_slot >= g.blas.size()) { return 0; }
         const blas_t& b = g.blas[part_slot];
         return b.state == blas_state_e::BUILT || b.state == blas_state_e::COMPACTED ? b.address : 0;
     }
 
-    part_cull_t parts_lock_t::cull(u32_t part_slot) const
+    part_cull_t parts_lock_t::cull(u32 part_slot) const
     { return part_slot < g.blas.size() ? g.blas[part_slot].cull : part_cull_t{}; }
 
-    std::span<const vec4> parts_lock_t::spheres(u32_t part_slot) const
+    std::span<const vec4> parts_lock_t::spheres(u32 part_slot) const
     { return part_slot < g.spheres.size() ? std::span<const vec4>(g.spheres[part_slot]) : std::span<const vec4>(); }
 
-    u64_t blas_changed_since(u64_t cursor, std::vector<u32_t>& out, bool& complete)
+    u64 blas_changed_since(u64 cursor, std::vector<u32>& out, bool& complete)
     {
         std::scoped_lock lock(g.mutex);
         return change_log::since(g.log, cursor, out, complete);
     }
 
-    u32_t blas_queued()
+    u32 blas_queued()
     {
         std::scoped_lock lock(g.mutex);
-        u32_t queued = 0;
+        u32 queued = 0;
         for (const blas_t& b : g.blas) { queued += b.state == blas_state_e::QUEUED; }
         return queued;
     }
 
     stats_t stats()
     {
-        u32_t used = 0;
-        u32_t capacity = 0;
-        u32_t growths = 0;
+        u32 used = 0;
+        u32 capacity = 0;
+        u32 growths = 0;
         {
             std::scoped_lock lock(g.parts.mutex);
             used = g.parts.used;
@@ -792,24 +786,24 @@ namespace tau::renderer::geometry
         }
         std::scoped_lock lock(g.mutex);
         return {
-            .meshes = static_cast<u32_t>(g_meshes.load(std::memory_order_relaxed)),
-            .mesh_bytes = static_cast<u64_t>(g_mesh_bytes.load(std::memory_order_relaxed)),
+            .meshes = static_cast<u32>(g_meshes.load(std::memory_order_relaxed)),
+            .mesh_bytes = static_cast<u64>(g_mesh_bytes.load(std::memory_order_relaxed)),
             .parts = used,
             .part_capacity = capacity,
-            .table_bytes = u64_t(capacity) * sizeof(gpu::MeshPart),
+            .table_bytes = u64(capacity) * sizeof(gpu::MeshPart),
             .table_growths = growths,
-            .blas_queued = static_cast<u32_t>(std::count_if(g.blas.begin(), g.blas.end(), [](const blas_t& b)
-                                                            { return b.state == blas_state_e::QUEUED; })),
-            .blas_built = static_cast<u32_t>(std::count_if(g.blas.begin(), g.blas.end(), [](const blas_t& b)
-                                                           { return b.state == blas_state_e::BUILT; })),
-            .blas_compacted = static_cast<u32_t>(std::count_if(g.blas.begin(), g.blas.end(), [](const blas_t& b)
-                                                               { return b.state == blas_state_e::COMPACTED; })),
+            .blas_queued = static_cast<u32>(std::count_if(g.blas.begin(), g.blas.end(), [](const blas_t& b)
+                                                          { return b.state == blas_state_e::QUEUED; })),
+            .blas_built = static_cast<u32>(std::count_if(g.blas.begin(), g.blas.end(), [](const blas_t& b)
+                                                         { return b.state == blas_state_e::BUILT; })),
+            .blas_compacted = static_cast<u32>(std::count_if(g.blas.begin(), g.blas.end(), [](const blas_t& b)
+                                                             { return b.state == blas_state_e::COMPACTED; })),
             .blas_built_bytes = g.built_bytes,
             .blas_compacted_bytes = g.compacted_bytes,
         };
     }
 
-    void write_stats(u32_t, stats::sink_t& out)
+    void write_stats(u32, stats::sink_t& out)
     {
         const stats_t s = stats();
         constexpr f64 MB = 1024.0 * 1024.0;

@@ -15,7 +15,7 @@ namespace tau::modules
         // log name: "input listener(s)"
         const char* what = "";
         // count removed; the module's jobs may still run
-        u32_t (*remove)(void* module_base) = nullptr;
+        u32 (*remove)(void* module_base) = nullptr;
         // once its jobs ended, before unmapping
         void (*release)(void* module_base) = nullptr;
     };
@@ -36,8 +36,8 @@ namespace tau::modules
     // log line: "3 input listener(s), 1 hook(s)"
     std::string remove_registrations(void* base);
     // helps with HIGH only
-    bool wait_jobs(void* base, u32_t timeout_ms);
-    u32_t jobs_of(void* base);
+    bool wait_jobs(void* base, u32 timeout_ms);
+    u32 jobs_of(void* base);
     void release(void* base);
 
     namespace detail { jobs::counter_t* job_counter_of(const void* code); } // namespace detail

@@ -11,7 +11,7 @@ namespace tau::renderer::noise
     // RG8 UNORM: the shader reads back the stored bytes exactly
     void init()
     {
-        constexpr u32_t N = TAU_BLUE_NOISE_SIZE;
+        constexpr u32 N = TAU_BLUE_NOISE_SIZE;
         g_tile = static_image::create(
             {
                 .name = "Blue noise", .format = VK_FORMAT_R8G8_UNORM, .extent = {N, N, 1}
@@ -22,5 +22,5 @@ namespace tau::renderer::noise
 
     void shutdown() { static_image::destroy(g_tile); }
 
-    u32_t blue_noise() { return g_tile.id(); }
+    u32 blue_noise() { return g_tile.id(); }
 } // namespace tau::renderer::noise

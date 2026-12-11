@@ -37,7 +37,7 @@ namespace tau::renderer::classes
         };
 
         template <typename T>
-        bool read(const std::vector<u8_t>& bytes, std::size_t& at, T& out)
+        bool read(const std::vector<u8>& bytes, size_t& at, T& out)
         {
             if (at + sizeof(T) > bytes.size()) { return false; }
             std::memcpy(&out, bytes.data() + at, sizeof(T));
@@ -48,8 +48,8 @@ namespace tau::renderer::classes
         // dir: "<ns>://assets/.classes"
         bool read_list(const std::string& dir, const std::string& file, list_t& out)
         {
-            const std::vector<u8_t> bytes = vfs::read_bytes(file).value_or(std::vector<u8_t>{});
-            std::size_t at = 0;
+            const std::vector<u8> bytes = vfs::read_bytes(file).value_or(std::vector<u8>{});
+            size_t at = 0;
             class_list_header_t header;
             if (!read(bytes, at, header) || header.magic != TAU_CLASS_LIST_MAGIC ||
                 header.version != TAU_CLASS_LIST_VERSION)
@@ -58,14 +58,14 @@ namespace tau::renderer::classes
                 return false;
             }
 
-            for (u32_t i = 0; i < header.class_count; i++)
+            for (u32 i = 0; i < header.class_count; i++)
             {
                 class_list_class_t entry;
                 if (!read(bytes, at, entry)) { return false; }
                 out.classes.push_back({entry.guid, entry.name, (entry.flags & CLASS_LIST_SHADED) != 0});
             }
 
-            for (u32_t i = 0; i < header.override_count; i++)
+            for (u32 i = 0; i < header.override_count; i++)
             {
                 class_list_override_t entry;
                 if (!read(bytes, at, entry)) { return false; }
@@ -128,29 +128,29 @@ namespace tau::renderer::classes
         g_classes.clear();
     }
 
-    u32_t index_of(asset_guid_t shader)
+    u32 index_of(asset_guid_t shader)
     {
         std::scoped_lock lock(g_mutex);
-        for (u32_t i = 0; i < g_classes.size(); i++)
+        for (u32 i = 0; i < g_classes.size(); i++)
         {
             if (g_classes[i].guid == shader) { return i; }
         }
         return TAU_MATERIAL_CLASS_NONE;
     }
 
-    u32_t count()
+    u32 count()
     {
         std::scoped_lock lock(g_mutex);
-        return static_cast<u32_t>(g_classes.size());
+        return static_cast<u32>(g_classes.size());
     }
 
-    std::string name(u32_t index)
+    std::string name(u32 index)
     {
         std::scoped_lock lock(g_mutex);
         return index < g_classes.size() ? g_classes[index].name : std::string{};
     }
 
-    bool shaded(u32_t index)
+    bool shaded(u32 index)
     {
         std::scoped_lock lock(g_mutex);
         return index < g_classes.size() && g_classes[index].shaded;

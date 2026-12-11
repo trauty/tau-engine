@@ -13,7 +13,7 @@ namespace tau
     namespace scene::detail { struct state_t; }
 
     // what replaced a world's content, announced before or right after the change
-    enum class content_e : u8_t
+    enum class content_e : u8
     {
         NONE,
         // scene open, reset_world, the prefab stage: histories and the GI start over
@@ -35,9 +35,9 @@ namespace tau
         // where the shown poses are between the last fixed step and the next; FIXED: 0
         f32 fixed_alpha = 0.0f;
         // frames since Play, the first is 0
-        u64_t frame = 0;
+        u64 frame = 0;
         // fixed steps since Play; FIXED: this step's index
-        u64_t step = 0;
+        u64 step = 0;
     };
 
     struct world_access_t;
@@ -94,7 +94,7 @@ namespace tau
         tick_t frame_tick;
         tick_t step_tick;
         f64 accumulator = 0.0;
-        u64_t frames = 0;
+        u64 frames = 0;
         f32 clock_scale = 1.0f;
         bool in_fixed_step = false;
         // advance ran this frame

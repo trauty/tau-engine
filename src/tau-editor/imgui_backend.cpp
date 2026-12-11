@@ -98,9 +98,9 @@ namespace tau::editor::imgui
         std::vector<VkSemaphore> render_finished;
 
         viewport_frame_t frames[renderer::MAX_FRAMES_IN_FLIGHT];
-        u32_t frame_index = 0;
+        u32 frame_index = 0;
 
-        u32_t acquired_image = 0;
+        u32 acquired_image = 0;
         // rendered this tick, presented by viewport_swap_buffers
         bool acquired = false;
         // resized, SUBOPTIMAL or OUT_OF_DATE: rebuilt before the next acquire
@@ -166,7 +166,7 @@ namespace tau::editor::imgui
         VkFormat want_format = renderer::swapchain::state().format;
         VkColorSpaceKHR color_space = VK_COLOR_SPACE_SRGB_NONLINEAR_KHR;
         {
-            u32_t fmt_count = 0;
+            u32 fmt_count = 0;
             vkGetPhysicalDeviceSurfaceFormatsKHR(renderer::ctx.physical_device, vd.surface, &fmt_count, nullptr);
             std::vector<VkSurfaceFormatKHR> formats(fmt_count);
             vkGetPhysicalDeviceSurfaceFormatsKHR(renderer::ctx.physical_device, vd.surface, &fmt_count, formats.data());
@@ -182,7 +182,7 @@ namespace tau::editor::imgui
 
         VkPresentModeKHR present_mode = VK_PRESENT_MODE_FIFO_KHR;
         {
-            u32_t mode_count = 0;
+            u32 mode_count = 0;
             vkGetPhysicalDeviceSurfacePresentModesKHR(renderer::ctx.physical_device, vd.surface, &mode_count, nullptr);
             std::vector<VkPresentModeKHR> modes(mode_count);
             vkGetPhysicalDeviceSurfacePresentModesKHR(renderer::ctx.physical_device, vd.surface, &mode_count,
@@ -197,7 +197,7 @@ namespace tau::editor::imgui
             else if (has_immediate) { present_mode = VK_PRESENT_MODE_IMMEDIATE_KHR; }
         }
 
-        u32_t min_images = caps.minImageCount + 1;
+        u32 min_images = caps.minImageCount + 1;
         if (caps.maxImageCount > 0 && min_images > caps.maxImageCount) { min_images = caps.maxImageCount; }
         if (present_mode == VK_PRESENT_MODE_MAILBOX_KHR && min_images < 3)
         {
@@ -231,14 +231,14 @@ namespace tau::editor::imgui
         vd.format = want_format;
         vd.extent = extent;
 
-        u32_t image_count = 0;
+        u32 image_count = 0;
         vkGetSwapchainImagesKHR(renderer::ctx.device, vd.swapchain, &image_count, nullptr);
         vd.images.resize(image_count);
         vkGetSwapchainImagesKHR(renderer::ctx.device, vd.swapchain, &image_count, vd.images.data());
 
         vd.views.resize(image_count);
         vd.render_finished.resize(image_count);
-        for (u32_t i = 0; i < image_count; i++)
+        for (u32 i = 0; i < image_count; i++)
         {
             VkImageViewCreateInfo view_info = {
                 .sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
@@ -274,7 +274,7 @@ namespace tau::editor::imgui
         }
         vd->surface = surface;
 
-        u32_t queue_family = renderer::ctx.queue_fam_indices.graphics_family.value();
+        u32 queue_family = renderer::ctx.queue_fam_indices.graphics_family.value();
         for (viewport_frame_t& frame : vd->frames)
         {
             VkCommandPoolCreateInfo pool_info = {
@@ -349,32 +349,32 @@ namespace tau::editor::imgui
     // always records: the acquired image is presented
     // u32 indices that already point at their vertex: the shader pulls by vertex id, which leaves out vertexOffset
     // a list past 64k vertices splits into commands with their own VtxOffset
-    static void upload_geometry(const ImDrawData* draw_data, ImDrawVert* vtx_dst, u32_t* idx_dst)
+    static void upload_geometry(const ImDrawData* draw_data, ImDrawVert* vtx_dst, u32* idx_dst)
     {
-        u32_t list_base = 0;
+        u32 list_base = 0;
         for (i32 i = 0; i < draw_data->CmdListsCount; i++)
         {
             const ImDrawList* cmd_list = draw_data->CmdLists[i];
             std::memcpy(vtx_dst, cmd_list->VtxBuffer.Data, cmd_list->VtxBuffer.Size * sizeof(ImDrawVert));
             for (const ImDrawCmd& cmd : cmd_list->CmdBuffer)
             {
-                const u32_t base = list_base + cmd.VtxOffset;
-                for (u32_t j = cmd.IdxOffset; j < cmd.IdxOffset + cmd.ElemCount; j++)
+                const u32 base = list_base + cmd.VtxOffset;
+                for (u32 j = cmd.IdxOffset; j < cmd.IdxOffset + cmd.ElemCount; j++)
                 {
-                    idx_dst[j] = static_cast<u32_t>(cmd_list->IdxBuffer.Data[j]) + base;
+                    idx_dst[j] = static_cast<u32>(cmd_list->IdxBuffer.Data[j]) + base;
                 }
             }
             vtx_dst += cmd_list->VtxBuffer.Size;
             idx_dst += cmd_list->IdxBuffer.Size;
-            list_base += static_cast<u32_t>(cmd_list->VtxBuffer.Size);
+            list_base += static_cast<u32>(cmd_list->VtxBuffer.Size);
         }
     }
 
     static void record_viewport_draw(viewport_frame_t& frame, viewport_data_t& vd, ImDrawData* draw_data,
-                                     u32_t image_index)
+                                     u32 image_index)
     {
         size_t vertex_size = draw_data->TotalVtxCount * sizeof(ImDrawVert);
-        size_t index_size = draw_data->TotalIdxCount * sizeof(u32_t);
+        size_t index_size = draw_data->TotalIdxCount * sizeof(u32);
 
         grow_buffer(frame.vertex_buffer, frame.vertex_alloc, frame.vertex_mapped, frame.vertex_size,
                     vertex_size == 0 ? 4 : vertex_size,
@@ -392,7 +392,7 @@ namespace tau::editor::imgui
         }
 
         upload_geometry(draw_data, static_cast<ImDrawVert*>(frame.vertex_mapped),
-                        static_cast<u32_t*>(frame.index_mapped));
+                        static_cast<u32*>(frame.index_mapped));
 
         vec2 scale = {2.0f / draw_data->DisplaySize.x, 2.0f / draw_data->DisplaySize.y};
         vec2 translate = {-1.0f - draw_data->DisplayPos.x * scale.x, -1.0f - draw_data->DisplayPos.y * scale.y};
@@ -475,12 +475,12 @@ namespace tau::editor::imgui
                 if (clip_max.x <= clip_min.x || clip_max.y <= clip_min.y) { continue; }
 
                 VkRect2D scissor = {
-                    {(i32_t)clip_min.x,                (i32_t)clip_min.y               },
-                    {(u32_t)(clip_max.x - clip_min.x), (u32_t)(clip_max.y - clip_min.y)}
+                    {(i32)clip_min.x,                (i32)clip_min.y               },
+                    {(u32)(clip_max.x - clip_min.x), (u32)(clip_max.y - clip_min.y)}
                 };
                 vkCmdSetScissor(frame.cmd, 0, 1, &scissor);
 
-                pc.texture_id = (u32_t)(intptr_t)cmd_ptr->GetTexID();
+                pc.texture_id = (u32)(intptr_t)cmd_ptr->GetTexID();
                 renderer::pipelines::push(frame.cmd, pc);
                 vkCmdDrawIndexed(frame.cmd, cmd_ptr->ElemCount, 1, cmd_ptr->IdxOffset + global_index_offset, 0, 0);
             }
@@ -524,7 +524,7 @@ namespace tau::editor::imgui
         viewport_frame_t& frame = vd->frames[vd->frame_index];
         vkWaitForFences(renderer::ctx.device, 1, &frame.fence, VK_TRUE, UINT64_MAX);
 
-        u32_t image_index = 0;
+        u32 image_index = 0;
         const VkResult res = vkAcquireNextImageKHR(renderer::ctx.device, vd->swapchain, UINT64_MAX,
                                                    frame.image_available, VK_NULL_HANDLE, &image_index);
         // SUBOPTIMAL acquired the image: render and present it, rebuild after
@@ -560,7 +560,7 @@ namespace tau::editor::imgui
         if (!vd || !vd->acquired) { return; }
         vd->acquired = false;
 
-        u32_t image_index = vd->acquired_image;
+        u32 image_index = vd->acquired_image;
         VkPresentInfoKHR present = {
             .sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR,
             .waitSemaphoreCount = 1,
@@ -598,10 +598,10 @@ namespace tau::editor::imgui
             if (ctx.draw_data->DisplaySize.x <= 0.0f || ctx.draw_data->DisplaySize.y <= 0.0f) { return; }
 
             ImDrawData* draw_data = ctx.draw_data;
-            u32_t cur_frame = renderer::ctx.cur_frame;
+            u32 cur_frame = renderer::ctx.cur_frame;
 
             size_t vertex_size = draw_data->TotalVtxCount * sizeof(ImDrawVert);
-            size_t index_size = draw_data->TotalIdxCount * sizeof(u32_t);
+            size_t index_size = draw_data->TotalIdxCount * sizeof(u32);
 
             if (ctx.vertex_buffer_size[cur_frame] < vertex_size)
             {
@@ -653,7 +653,7 @@ namespace tau::editor::imgui
             }
 
             upload_geometry(draw_data, static_cast<ImDrawVert*>(ctx.vertex_mapped[cur_frame]),
-                            static_cast<u32_t*>(ctx.index_mapped[cur_frame]));
+                            static_cast<u32*>(ctx.index_mapped[cur_frame]));
 
             vec2 scale = {
                 2.0f / draw_data->DisplaySize.x,
@@ -708,12 +708,12 @@ namespace tau::editor::imgui
                     if (clip_max.x <= clip_min.x || clip_max.y <= clip_min.y) { continue; }
 
                     VkRect2D scissor = {
-                        {(i32_t)clip_min.x,                (i32_t)clip_min.y               },
-                        {(u32_t)(clip_max.x - clip_min.x), (u32_t)(clip_max.y - clip_min.y)}
+                        {(i32)clip_min.x,                (i32)clip_min.y               },
+                        {(u32)(clip_max.x - clip_min.x), (u32)(clip_max.y - clip_min.y)}
                     };
                     vkCmdSetScissor(cmd, 0, 1, &scissor);
 
-                    pc.texture_id = (u32_t)(intptr_t)cmd_ptr->GetTexID();
+                    pc.texture_id = (u32)(intptr_t)cmd_ptr->GetTexID();
                     renderer::pipelines::push(cmd, pc);
                     vkCmdDrawIndexed(cmd, cmd_ptr->ElemCount, 1, cmd_ptr->IdxOffset + global_index_offset, 0, 0);
                 }
@@ -769,7 +769,7 @@ namespace tau::editor::imgui
             .sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
             .imageType = VK_IMAGE_TYPE_2D,
             .format = VK_FORMAT_R8G8B8A8_UNORM,
-            .extent = {static_cast<u32_t>(width), static_cast<u32_t>(height), 1},
+            .extent = {static_cast<u32>(width), static_cast<u32>(height), 1},
             .mipLevels = 1,
             .arrayLayers = 1,
             .samples = VK_SAMPLE_COUNT_1_BIT,

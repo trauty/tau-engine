@@ -19,12 +19,12 @@ namespace tau::renderer::taa
         pipelines::pipeline_h g_resolve;
         struct pass_t
         {
-            u32_t view_hash = 0;
+            u32 view_hash = 0;
             bool accumulate = false;
             graph::image_h color, depth, motion, prev_depth, history, out;
         };
 
-        u32_t sampled(const graph::graph_t& g, graph::image_h h)
+        u32 sampled(const graph::graph_t& g, graph::image_h h)
         { return h.valid() ? graph::sampled_id(g, h) : BINDLESS_NULL_HANDLE; }
 
         void record(const graph::record_ctx_t& rc, const void* data)
@@ -67,7 +67,7 @@ namespace tau::renderer::taa
         // the accumulate switch's window starts over at its frame after measure::start
         const i32 from = measure::get().taa_accumulate_from;
         const bool accumulate = from >= 0;
-        const bool window_start = accumulate && measure::frames_since_start() == static_cast<u32_t>(from);
+        const bool window_start = accumulate && measure::frames_since_start() == static_cast<u32>(from);
         // last frame's pair holds last frame's output: not after a cut, a resize or a frame without TAA
         const bool reproject = hist.valid && view.prev_depth.valid() && !window_start;
         const pass_t d = {

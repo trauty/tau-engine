@@ -11,15 +11,15 @@ namespace tau::renderer::ray_view
     namespace
     {
         constexpr const char* SHADER_PATH = "engine://assets/shaders/ray_view.slang";
-        constexpr u32_t GROUP_SIZE = 8;
+        constexpr u32 GROUP_SIZE = 8;
 
         pipelines::pipeline_h g_pipeline;
 
         struct pass_t
         {
             graph::image_h color;
-            u32_t view_hash = 0;
-            u32_t view = 0;
+            u32 view_hash = 0;
+            u32 view = 0;
         };
 
         void record(const graph::record_ctx_t& rc, const void* data)
@@ -62,11 +62,11 @@ namespace tau::renderer::ray_view
     void build(graph::graph_t& g, const frame::world_targets_t& w, const frame::view_targets_t& t,
                const render_scene_t* scene)
     {
-        const u32_t view_hash = t.view.name_hash;
+        const u32 view_hash = t.view.name_hash;
         const frame::debug_view_e view = t.debug_view;
         if (!scene || scene::tlas_address(*scene) == 0 || !is_ray_view(view) || !t.scene_color.valid()) { return; }
 
-        const pass_t data = {t.scene_color, view_hash, static_cast<u32_t>(view)};
+        const pass_t data = {t.scene_color, view_hash, static_cast<u32>(view)};
         const graph::pass_h pass = graph::add_pass(g, "RayView", &record, data);
         graph::use(g, pass, t.scene_color, graph::access_e::STORAGE_WRITE);
         frame::use_tables(g, pass, w);

@@ -37,7 +37,7 @@ namespace tau::prefab_data
         }
 
         bool is_tagged_as(const nlohmann::json& value, scene_value_type_e type)
-        { return is_tagged(value) && value["ty"].get<i64_t>() == static_cast<i64_t>(type); }
+        { return is_tagged(value) && value["ty"].get<i64>() == static_cast<i64>(type); }
 
         // asset ref = guid (paths go stale on rename); guid spellings compared parsed
         bool same_ref(const nlohmann::json& a, const nlohmann::json& b)
@@ -55,7 +55,7 @@ namespace tau::prefab_data
             const nlohmann::json ea = a.value("e", nlohmann::json::array());
             const nlohmann::json eb = b.value("e", nlohmann::json::array());
             if (!ea.is_array() || !eb.is_array() || ea.size() != eb.size()) { return false; }
-            for (std::size_t i = 0; i < ea.size(); i++)
+            for (size_t i = 0; i < ea.size(); i++)
             {
                 if (!same_ref(ea[i], eb[i])) { return false; }
             }
@@ -70,7 +70,7 @@ namespace tau::prefab_data
             {
                 if (a.contains("n") && b.contains("n")) { return a["n"] == b["n"]; }
                 if (a["ty"] != b["ty"]) { return false; }
-                switch (static_cast<scene_value_type_e>(a["ty"].get<i64_t>()))
+                switch (static_cast<scene_value_type_e>(a["ty"].get<i64>()))
                 {
                 case scene_value_type_e::ASSET_REF: return same_ref(a["v"], b["v"]);
                 case scene_value_type_e::ASSET_REF_LIST: return same_ref_list(a["v"], b["v"]);
@@ -81,7 +81,7 @@ namespace tau::prefab_data
             if (a.type() != b.type() || a.size() != b.size()) { return false; }
             if (a.is_array())
             {
-                for (std::size_t i = 0; i < a.size(); i++)
+                for (size_t i = 0; i < a.size(); i++)
                 {
                     if (!same(a[i], b[i])) { return false; }
                 }
@@ -213,9 +213,9 @@ namespace tau::prefab_data
             }
         }
 
-        std::unordered_set<u64_t> removed_sources(const nlohmann::json& entities, const nlohmann::json& removed)
+        std::unordered_set<u64> removed_sources(const nlohmann::json& entities, const nlohmann::json& removed)
         {
-            std::unordered_set<u64_t> out;
+            std::unordered_set<u64> out;
             for (const nlohmann::json& g : removed) { out.insert(guid::from_json(g)); }
 
             for (const nlohmann::json& e : entities)
@@ -227,9 +227,9 @@ namespace tau::prefab_data
 
         struct part_map_t
         {
-            u64_t root_source = 0;
-            std::unordered_map<u64_t, u64_t> to_instance;
-            std::unordered_map<u64_t, const nlohmann::json*> by_source;
+            u64 root_source = 0;
+            std::unordered_map<u64, u64> to_instance;
+            std::unordered_map<u64, const nlohmann::json*> by_source;
         };
 
         // prefab entity as a part with no overrides, nested tags belong to the prefab
@@ -241,10 +241,10 @@ namespace tau::prefab_data
             return state;
         }
 
-        u64_t part_instance(const nlohmann::json& state)
+        u64 part_instance(const nlohmann::json& state)
         { return guid::member(state.value("prefab_part", nlohmann::json::object()), "instance"); }
 
-        u64_t part_source(const nlohmann::json& state)
+        u64 part_source(const nlohmann::json& state)
         { return guid::member(state.value("prefab_part", nlohmann::json::object()), "source"); }
 
         part_map_t map_parts(const nlohmann::json* prefab_data, std::span<const nlohmann::json> parts)
@@ -255,7 +255,7 @@ namespace tau::prefab_data
 
             for (const nlohmann::json& part : parts)
             {
-                const u64_t source = part_source(part);
+                const u64 source = part_source(part);
                 map.to_instance[source] = guid::member(part, "id");
                 map.by_source[source] = &part;
             }
@@ -306,7 +306,7 @@ namespace tau::prefab_data
         struct read_t
         {
             asset_handle_t handle;
-            u32_t generation = 0;
+            u32 generation = 0;
         };
 
         struct kept_t
@@ -318,7 +318,7 @@ namespace tau::prefab_data
         };
 
         std::unordered_map<asset_guid_t, kept_t> g_kept;
-        u64_t g_kept_version = 0;
+        u64 g_kept_version = 0;
 
         bool holds_up(std::span<const read_t> read)
         {
@@ -439,7 +439,7 @@ namespace tau::prefab_data
             }
             if (prop.type == scene_value_type_e::ASSET_REF_LIST)
             {
-                for (std::size_t i = 0; i < prop.strs.size(); i++)
+                for (size_t i = 0; i < prop.strs.size(); i++)
                 {
                     const asset_guid_t guid = i < prop.guids.size() ? prop.guids[i] : 0;
                     if (guid != 0 || !prop.strs[i].empty()) { out.push_back({prop.asset_type, guid, prop.strs[i]}); }
@@ -451,14 +451,14 @@ namespace tau::prefab_data
         bool is_root_state(const nlohmann::json& state)
         {
             if (!state.contains("prefab")) { return false; }
-            const u64_t instance = part_instance(state);
+            const u64 instance = part_instance(state);
             return instance == 0 || instance == guid::member(state, "id");
         }
     } // namespace
 
-    u64_t part_id(u64_t instance, u64_t source)
+    u64 part_id(u64 instance, u64 source)
     {
-        u64_t x = instance ^ (source + 0x9e3779b97f4a7c15ull + (instance << 6) + (instance >> 2));
+        u64 x = instance ^ (source + 0x9e3779b97f4a7c15ull + (instance << 6) + (instance >> 2));
         x = (x ^ (x >> 30)) * 0xbf58476d1ce4e5b9ull;
         x = (x ^ (x >> 27)) * 0x94d049bb133111ebull;
         x ^= x >> 31;
@@ -506,7 +506,7 @@ namespace tau::prefab_data
         };
     }
 
-    u64_t asset_flat_version() { return g_kept_version; }
+    u64 asset_flat_version() { return g_kept_version; }
 
     const nlohmann::json* lookup_asset(const lookup_t& lookup, asset_handle_t prefab)
     { return prefab.is_valid() ? lookup(prefab.guid, assets::path_of(prefab)) : nullptr; }
@@ -577,7 +577,7 @@ namespace tau::prefab_data
         return true;
     }
 
-    nlohmann::json tags_of(const nlohmann::json& state, u64_t instance)
+    nlohmann::json tags_of(const nlohmann::json& state, u64 instance)
     {
         nlohmann::json tags = nlohmann::json::object();
         for (const char* key : TAG_KEYS)
@@ -623,12 +623,12 @@ namespace tau::prefab_data
 
     std::vector<nlohmann::json> expand_instance(const nlohmann::json& entry, const nlohmann::json* prefab_data)
     {
-        const u64_t root_id = guid::member(entry, "id");
+        const u64 root_id = guid::member(entry, "id");
         const nlohmann::json& entities = entities_of(prefab_data);
         const nlohmann::json parts = entry.value("parts", nlohmann::json::object());
         const nlohmann::json overrides = entry.value("overrides", nlohmann::json::object());
 
-        auto tag = [&](nlohmann::json& state, u64_t source)
+        auto tag = [&](nlohmann::json& state, u64 source)
         {
             state["prefab_part"] = {
                 {"instance", guid::to_json(root_id)},
@@ -651,28 +651,28 @@ namespace tau::prefab_data
             return {root};
         }
 
-        const std::unordered_set<u64_t> removed =
+        const std::unordered_set<u64> removed =
             removed_sources(entities, entry.value("removed", nlohmann::json::array()));
 
         part_map_t map;
         map.root_source = guid::member(entities[0], "id");
         for (const nlohmann::json& e : entities)
         {
-            const u64_t source = guid::member(e, "id");
+            const u64 source = guid::member(e, "id");
             map.by_source[source] = &e;
             if (removed.contains(source)) { continue; }
 
             if (source == map.root_source) { map.to_instance[source] = root_id; }
             else
             {
-                const u64_t known = guid::from_json(parts.value(guid::to_string(source), nlohmann::json{}));
+                const u64 known = guid::from_json(parts.value(guid::to_string(source), nlohmann::json{}));
                 map.to_instance[source] = known != 0 ? known : part_id(root_id, source);
             }
         }
 
         auto next_kept = [&](const nlohmann::json& e)
         {
-            u64_t next = guid::member(e, "next");
+            u64 next = guid::member(e, "next");
             while (next != 0 && removed.contains(next))
             {
                 const auto it = map.by_source.find(next);
@@ -684,7 +684,7 @@ namespace tau::prefab_data
         std::vector<nlohmann::json> states;
         for (const nlohmann::json& e : entities)
         {
-            const u64_t source = guid::member(e, "id");
+            const u64 source = guid::member(e, "id");
             if (removed.contains(source)) { continue; }
 
             nlohmann::json state = reference_state(e, map);
@@ -699,7 +699,7 @@ namespace tau::prefab_data
             }
             else
             {
-                const u64_t parent = guid::member(e, "parent");
+                const u64 parent = guid::member(e, "parent");
                 state["parent"] = guid::to_json(parent != 0 ? map.to_instance[parent] : root_id);
                 state["next"] = guid::to_json(next_kept(e));
             }
@@ -741,25 +741,25 @@ namespace tau::prefab_data
         nlohmann::json removed = nlohmann::json::array();
         for (const nlohmann::json& source : root.value("removed", nlohmann::json::array()))
         {
-            const u64_t id = guid::from_json(source);
+            const u64 id = guid::from_json(source);
             if (std::any_of(entities.begin(), entities.end(),
                             [id](const nlohmann::json& e) { return guid::member(e, "id") == id; }))
             {
                 removed.push_back(source);
             }
         }
-        const std::unordered_set<u64_t> already_removed = removed_sources(entities, removed);
+        const std::unordered_set<u64> already_removed = removed_sources(entities, removed);
 
         for (const nlohmann::json& e : entities)
         {
-            const u64_t source = guid::member(e, "id");
+            const u64 source = guid::member(e, "id");
             if (already_removed.contains(source)) { continue; }
 
             const auto part = map.by_source.find(source);
             if (part == map.by_source.end())
             {
                 // part deleted in the scene, unless its parent went too
-                const u64_t parent = guid::member(e, "parent");
+                const u64 parent = guid::member(e, "parent");
                 if (parent == 0 || map.by_source.contains(parent)) { removed.push_back(guid::to_json(source)); }
                 continue;
             }
@@ -779,18 +779,18 @@ namespace tau::prefab_data
 
     nlohmann::json collapse(std::span<const nlohmann::json> states, const lookup_t& lookup)
     {
-        std::unordered_set<u64_t> roots;
+        std::unordered_set<u64> roots;
         for (const nlohmann::json& state : states)
         {
             if (is_root_state(state)) { roots.insert(guid::member(state, "id")); }
         }
 
         nlohmann::json out = nlohmann::json::array();
-        std::unordered_map<u64_t, std::vector<nlohmann::json>> groups;
-        std::vector<std::pair<std::size_t, u64_t>> slots;
+        std::unordered_map<u64, std::vector<nlohmann::json>> groups;
+        std::vector<std::pair<size_t, u64>> slots;
         for (const nlohmann::json& state : states)
         {
-            const u64_t id = guid::member(state, "id");
+            const u64 id = guid::member(state, "id");
             if (roots.contains(id))
             {
                 slots.emplace_back(out.size(), id);
@@ -798,7 +798,7 @@ namespace tau::prefab_data
                 groups[id].push_back(state);
                 continue;
             }
-            if (const u64_t instance = part_instance(state); instance != 0 && roots.contains(instance))
+            if (const u64 instance = part_instance(state); instance != 0 && roots.contains(instance))
             {
                 groups[instance].push_back(state);
                 continue;
@@ -828,7 +828,7 @@ namespace tau::prefab_data
 
         nlohmann::json parts = nlohmann::json::object();
         const nlohmann::json& entities = entities_of(&prefab_data);
-        for (std::size_t i = 1; i < entities.size(); i++)
+        for (size_t i = 1; i < entities.size(); i++)
         {
             parts[guid::to_string(guid::member(entities[i], "id"))] = guid::to_json(guid::generate());
         }
@@ -836,8 +836,7 @@ namespace tau::prefab_data
         return entry;
     }
 
-    nlohmann::json part_reference(const nlohmann::json* prefab_data, std::span<const nlohmann::json> parts,
-                                  u64_t source)
+    nlohmann::json part_reference(const nlohmann::json* prefab_data, std::span<const nlohmann::json> parts, u64 source)
     {
         for (const nlohmann::json& e : entities_of(prefab_data))
         {

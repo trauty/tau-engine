@@ -40,7 +40,7 @@ namespace tau::renderer::measure
         volumetrics::restart();
     }
 
-    u32_t frames_since_start() { return frame::noise_frame(); }
+    u32 frames_since_start() { return frame::noise_frame(); }
 
     f32 gi_history_frames() { return gi_screen::history_n_max(); }
 
@@ -56,20 +56,20 @@ namespace tau::renderer::measure
             if (!filter.empty() && p.name.find(filter) == std::string::npos) { continue; }
 
             const VkPipelineInfoKHR info = {.sType = VK_STRUCTURE_TYPE_PIPELINE_INFO_KHR, .pipeline = p.pipeline};
-            u32_t count = 0;
+            u32 count = 0;
             if (vkGetPipelineExecutablePropertiesKHR(ctx.device, &info, &count, nullptr) != VK_SUCCESS) { continue; }
             std::vector<VkPipelineExecutablePropertiesKHR> executables(
                 count, {.sType = VK_STRUCTURE_TYPE_PIPELINE_EXECUTABLE_PROPERTIES_KHR});
             vkGetPipelineExecutablePropertiesKHR(ctx.device, &info, &count, executables.data());
 
-            for (u32_t i = 0; i < count; i++)
+            for (u32 i = 0; i < count; i++)
             {
                 const VkPipelineExecutableInfoKHR exec = {
                     .sType = VK_STRUCTURE_TYPE_PIPELINE_EXECUTABLE_INFO_KHR,
                     .pipeline = p.pipeline,
                     .executableIndex = i,
                 };
-                u32_t stat_count = 0;
+                u32 stat_count = 0;
                 vkGetPipelineExecutableStatisticsKHR(ctx.device, &exec, &stat_count, nullptr);
                 std::vector<VkPipelineExecutableStatisticKHR> stats(
                     stat_count, {.sType = VK_STRUCTURE_TYPE_PIPELINE_EXECUTABLE_STATISTIC_KHR});

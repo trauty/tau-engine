@@ -61,9 +61,9 @@ namespace tau::editor::panels
     {
         struct drop_target_t
         {
-            u64_t guid = 0;
+            u64 guid = 0;
             ecs::entity_t entity = ecs::NULL_ENTITY;
-            u32_t submesh = 0;
+            u32 submesh = 0;
         };
 
         // the hover pick's renderer and the submesh of its part
@@ -112,13 +112,13 @@ namespace tau::editor::panels
             };
             draw->AddRectFilled({at.x - 4.0f, at.y - 2.0f}, {at.x + WIDTH + 4.0f, at.y + HEIGHT + 14.0f},
                                 IM_COL32(0, 0, 0, 160), 3.0f);
-            u32_t most = 1;
-            for (const u32_t b : e.bins) { most = std::max(most, b); }
+            u32 most = 1;
+            for (const u32 b : e.bins) { most = std::max(most, b); }
             const f32 low = e.meter_low * static_cast<f32>(e.samples);
             const f32 high = e.meter_high * static_cast<f32>(e.samples);
             f32 below = 0.0f;
             const f32 bar = WIDTH / static_cast<f32>(TAU_EXPOSURE_BINS);
-            for (u32_t i = 0; i < TAU_EXPOSURE_BINS; i++)
+            for (u32 i = 0; i < TAU_EXPOSURE_BINS; i++)
             {
                 const f32 c = static_cast<f32>(e.bins[i]);
                 const bool metered = below + c > low && below < high;
@@ -204,8 +204,8 @@ namespace tau::editor::panels
 
             if (viewport_size.x > 0.0f && viewport_size.y > 0.0f)
             {
-                ctx.viewport_width = (u32_t)viewport_size.x;
-                ctx.viewport_height = (u32_t)viewport_size.y;
+                ctx.viewport_width = (u32)viewport_size.x;
+                ctx.viewport_height = (u32)viewport_size.y;
             }
 
             ctx.viewport_screen_pos = {viewport_pos.x, viewport_pos.y};
@@ -216,7 +216,7 @@ namespace tau::editor::panels
             tau::input::detail::set_view_rect({viewport_pos.x - host.x, viewport_pos.y - host.y},
                                               ctx.viewport_screen_size);
 
-            u32_t tex_id = tau::renderer::frame::get_target_texture_id("EditorViewport"_h);
+            u32 tex_id = tau::renderer::frame::get_target_texture_id("EditorViewport"_h);
             if (tex_id != tau::renderer::BINDLESS_NULL_HANDLE)
             {
                 ImGui::Image((ImTextureID)(intptr_t)(tex_id), viewport_size);

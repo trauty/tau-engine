@@ -29,7 +29,7 @@ namespace tau::editor::handles
     {
         using namespace handle_math;
 
-        constexpr u32_t VIEW = renderer::frame::MAIN_VIEW;
+        constexpr u32 VIEW = renderer::frame::MAIN_VIEW;
 
         constexpr f32 HANDLE_PX = 110.0f;
         constexpr f32 HIT_PX = 8.0f;
@@ -41,7 +41,7 @@ namespace tau::editor::handles
         constexpr f32 PLANE_MAX = 0.45f;
         constexpr f32 RING_RADIUS = 0.988f;
         constexpr f32 VIEW_RING_RADIUS = 1.15f;
-        constexpr u32_t RING_SEGMENTS = 64;
+        constexpr u32 RING_SEGMENTS = 64;
 
         vec4 srgb(f32 r, f32 g, f32 b)
         {
@@ -57,7 +57,7 @@ namespace tau::editor::handles
         const vec4 HOT_COLOR = srgb(255, 210, 50);
         const vec4 NEUTRAL_COLOR = srgb(220, 220, 220);
 
-        enum class part_e : u8_t
+        enum class part_e : u8
         {
             NONE,
             AXIS_X,
@@ -70,14 +70,14 @@ namespace tau::editor::handles
             VIEW_RING,
         };
 
-        part_e axis_part(u32_t axis) { return static_cast<part_e>(static_cast<u32_t>(part_e::AXIS_X) + axis); }
-        part_e plane_part(u32_t axis) { return static_cast<part_e>(static_cast<u32_t>(part_e::PLANE_X) + axis); }
+        part_e axis_part(u32 axis) { return static_cast<part_e>(static_cast<u32>(part_e::AXIS_X) + axis); }
+        part_e plane_part(u32 axis) { return static_cast<part_e>(static_cast<u32>(part_e::PLANE_X) + axis); }
         bool is_axis(part_e part) { return part >= part_e::AXIS_X && part <= part_e::AXIS_Z; }
         bool is_plane(part_e part) { return part >= part_e::PLANE_X && part <= part_e::PLANE_Z; }
-        u32_t axis_of(part_e part)
+        u32 axis_of(part_e part)
         {
-            return is_axis(part) ? static_cast<u32_t>(part) - static_cast<u32_t>(part_e::AXIS_X)
-                                 : static_cast<u32_t>(part) - static_cast<u32_t>(part_e::PLANE_X);
+            return is_axis(part) ? static_cast<u32>(part) - static_cast<u32>(part_e::AXIS_X)
+                                 : static_cast<u32>(part) - static_cast<u32>(part_e::PLANE_X);
         }
 
         struct frame_t
@@ -127,13 +127,13 @@ namespace tau::editor::handles
         part_e hovered = part_e::NONE;
 
         // 0 hidden: the axis points at the camera, or the plane is seen edge on
-        f32 axis_visibility(const frame_t& frame, u32_t axis)
+        f32 axis_visibility(const frame_t& frame, u32 axis)
         { return std::clamp((0.99f - std::fabs(dot(frame.axes[axis], frame.view_dir))) / 0.04f, 0.0f, 1.0f); }
-        f32 plane_visibility(const frame_t& frame, u32_t normal_axis)
+        f32 plane_visibility(const frame_t& frame, u32 normal_axis)
         { return std::clamp((std::fabs(dot(frame.axes[normal_axis], frame.view_dir)) - 0.1f) / 0.1f, 0.0f, 1.0f); }
 
         // cyclic, so a mesh modelled along +y keeps its winding on every axis
-        void axis_columns(const frame_t& frame, u32_t axis, vec3 out[3])
+        void axis_columns(const frame_t& frame, u32 axis, vec3 out[3])
         {
             out[0] = frame.axes[(axis + 2) % 3];
             out[1] = frame.axes[axis];
@@ -143,7 +143,7 @@ namespace tau::editor::handles
         mat4 model_matrix(vec3 origin, const vec3 columns[3], f32 scale)
         {
             mat4 m;
-            for (int c = 0; c < 3; c++)
+            for (i32 c = 0; c < 3; c++)
             {
                 m[c][0] = columns[c].x * scale;
                 m[c][1] = columns[c].y * scale;
@@ -215,7 +215,7 @@ namespace tau::editor::handles
             if (ctx.handle_mode == handle_mode_e::MOVE || ctx.handle_mode == handle_mode_e::SCALE)
             {
                 const f32 end = ctx.handle_mode == handle_mode_e::MOVE ? MOVE_END : SCALE_END;
-                for (u32_t axis = 0; axis < 3; axis++)
+                for (u32 axis = 0; axis < 3; axis++)
                 {
                     if (axis_visibility(frame, axis) < 0.5f) { continue; }
 
@@ -238,7 +238,7 @@ namespace tau::editor::handles
 
             if (ctx.handle_mode == handle_mode_e::MOVE)
             {
-                for (u32_t normal = 0; normal < 3; normal++)
+                for (u32 normal = 0; normal < 3; normal++)
                 {
                     if (plane_visibility(frame, normal) < 0.5f) { continue; }
 
@@ -257,14 +257,14 @@ namespace tau::editor::handles
 
             if (ctx.handle_mode == handle_mode_e::ROTATE)
             {
-                for (u32_t axis = 0; axis < 3; axis++)
+                for (u32 axis = 0; axis < 3; axis++)
                 {
                     const vec3 u = frame.axes[(axis + 1) % 3];
                     const vec3 v = frame.axes[(axis + 2) % 3];
 
                     vec2 prev;
                     bool prev_ok = false;
-                    for (u32_t i = 0; i <= RING_SEGMENTS; i++)
+                    for (u32 i = 0; i <= RING_SEGMENTS; i++)
                     {
                         const f32 angle = static_cast<f32>(i) / RING_SEGMENTS * 6.2831853f;
                         const vec3 point =
@@ -309,7 +309,7 @@ namespace tau::editor::handles
             if (ctx.handle_mode == handle_mode_e::MOVE || ctx.handle_mode == handle_mode_e::SCALE)
             {
                 const asset_t<mesh_t> axis_mesh = ctx.handle_mode == handle_mode_e::MOVE ? meshes.move : meshes.scale;
-                for (u32_t axis = 0; axis < 3; axis++)
+                for (u32 axis = 0; axis < 3; axis++)
                 {
                     const f32 alpha = axis_visibility(frame, axis);
                     if (alpha <= 0.0f) { continue; }
@@ -328,7 +328,7 @@ namespace tau::editor::handles
 
             if (ctx.handle_mode == handle_mode_e::MOVE)
             {
-                for (u32_t normal = 0; normal < 3; normal++)
+                for (u32 normal = 0; normal < 3; normal++)
                 {
                     const f32 alpha = plane_visibility(frame, normal) * 0.5f;
                     if (alpha <= 0.0f) { continue; }
@@ -344,7 +344,7 @@ namespace tau::editor::handles
             if (ctx.handle_mode == handle_mode_e::ROTATE)
             {
                 const asset_t<mesh_t> ring = meshes.rotate;
-                for (u32_t axis = 0; axis < 3; axis++)
+                for (u32 axis = 0; axis < 3; axis++)
                 {
                     vec3 columns[3];
                     axis_columns(frame, axis, columns);
@@ -364,14 +364,14 @@ namespace tau::editor::handles
         }
 
         // screen dir of a positive turn at the ring point nearest the mouse
-        vec2 ring_tangent(const editor_context_t& ctx, const frame_t& frame, u32_t axis, vec2 mouse)
+        vec2 ring_tangent(const editor_context_t& ctx, const frame_t& frame, u32 axis, vec2 mouse)
         {
             const vec3 u = frame.axes[(axis + 1) % 3];
             const vec3 v = frame.axes[(axis + 2) % 3];
 
             vec3 nearest = frame.origin + u * frame.size;
             f32 nearest_dist = 1e30f;
-            for (u32_t i = 0; i < RING_SEGMENTS; i++)
+            for (u32 i = 0; i < RING_SEGMENTS; i++)
             {
                 const f32 angle = static_cast<f32>(i) / RING_SEGMENTS * 6.2831853f;
                 const vec3 point =
@@ -411,7 +411,7 @@ namespace tau::editor::handles
             d.start_pixel = mouse;
 
             std::vector<history::target_t> undo_targets;
-            for (const u64_t guid : ctx.selection.guids)
+            for (const u64 guid : ctx.selection.guids)
             {
                 const ecs::entity_t entity = guid_system::find(world.registry, guid);
                 if (entity == ecs::NULL_ENTITY || !world.registry.all_of<transform_t>(entity)) { continue; }
@@ -424,7 +424,7 @@ namespace tau::editor::handles
             }
 
             constexpr const char* LABELS[] = {"", "Move", "Rotate", "Scale"};
-            history::begin(world, LABELS[static_cast<u32_t>(d.mode)], undo_targets);
+            history::begin(world, LABELS[static_cast<u32>(d.mode)], undo_targets);
 
             if (is_axis(part) && d.mode != handle_mode_e::ROTATE)
             {
@@ -557,7 +557,7 @@ namespace tau::editor::handles
                 vec3 factor = {1.0f, 1.0f, 1.0f};
                 if (is_axis(drag->part))
                 {
-                    const u32_t axis = axis_of(drag->part);
+                    const u32 axis = axis_of(drag->part);
                     f32 t = 0.0f;
                     if (!ray_line_param(ray.origin, ray.direction, frame.origin, frame.axes[axis], t)) { return; }
 

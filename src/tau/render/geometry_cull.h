@@ -21,7 +21,7 @@ namespace tau::renderer::geometry_cull
 
     struct view_t
     {
-        u32_t view_hash = 0;
+        u32 view_hash = 0;
         // per phase, without the buffer addresses (resolved at record time)
         gpu::CullParams params[2]{};
         graph::buffer_h counters;
@@ -33,7 +33,7 @@ namespace tau::renderer::geometry_cull
         graph::image_h hiz;
         // the main view's ordered appends (TAU_CULL_ORDERED): their status words
         graph::buffer_h order;
-        u32_t order_words = 0;
+        u32 order_words = 0;
         // the scene's tables the passes read
         graph::buffer_h instances;
         graph::buffer_h records;
@@ -42,47 +42,47 @@ namespace tau::renderer::geometry_cull
         // the light-face mode's light table
         graph::buffer_h lights;
         VkDeviceAddress buckets = 0;
-        u32_t slots = 0;
-        u32_t hiz_mips = 0;
+        u32 slots = 0;
+        u32 hiz_mips = 0;
         VkExtent2D extent{};
         // per bucket: its range in the cluster array; empty ones draw nothing
-        u32_t bucket_capacity[TAU_CULL_BUCKETS] = {};
-        u32_t mesh_groups_x = 0;
+        u32 bucket_capacity[TAU_CULL_BUCKETS] = {};
+        u32 mesh_groups_x = 0;
         // the Hi-Z is kept as it is
         bool frozen = false;
     };
 
     // after the view's globals are filled; false: nothing to cull (nothing drawable). cut: a camera cut, the LOD
     // history starts over
-    bool begin(graph::graph_t& g, const render_scene_t& scene, const view_settings_t& set, u32_t view_hash,
+    bool begin(graph::graph_t& g, const render_scene_t& scene, const view_settings_t& set, u32 view_hash,
                VkExtent2D extent, bool cut, view_t& out);
     // every view's next frame tests nothing against an earlier Hi-Z and starts its LOD history over (measure::start)
     void restart();
     // phase 0: instances against last frame's Hi-Z, then their clusters; phase 1: what phase 0 held back, against
     // this frame's
-    void cull(graph::graph_t& g, const view_t& v, u32_t phase);
+    void cull(graph::graph_t& g, const view_t& v, u32 phase);
     // the directional light cascades' casters (TAU_CULL_CASCADE): one phase against a cascade's drawn rect, no Hi-Z, no
     // LOD history, the scene's buckets; false: nothing drawable. The lists are reused cascade after cascade
-    bool begin_cascades(graph::graph_t& g, const render_scene_t& scene, const view_settings_t& set, u32_t view_hash,
+    bool begin_cascades(graph::graph_t& g, const render_scene_t& scene, const view_settings_t& set, u32 view_hash,
                         view_t& out);
     // clears the lists, then fills them with what this cascade draws (nothing when it keeps its quadrant); cascades:
     // the fitted DirLightCascades the globals point at
-    void cull_cascade(graph::graph_t& g, const view_t& v, u32_t cascade, graph::buffer_h cascades);
+    void cull_cascade(graph::graph_t& g, const view_t& v, u32 cascade, graph::buffer_h cascades);
 
     // a light-face layer (TAU_CULL_LIGHT_FACES): the (instance | face << TAU_LIGHT_FACE_SHIFT) pairs the CPU found in
     // this frame's faces, sized by their meshlets per bucket (an instance may draw into several faces)
     struct faces_t
     {
         VkDeviceAddress pairs = 0;
-        u32_t pair_count = 0;
+        u32 pair_count = 0;
         // LightFace per face
         VkDeviceAddress faces = 0;
         graph::buffer_h lights;
-        u32_t meshlets[TAU_CULL_BUCKETS] = {};
-        u64_t batches = 0;
+        u32 meshlets[TAU_CULL_BUCKETS] = {};
+        u64 batches = 0;
     };
     // one phase, no Hi-Z, no LOD history; false: nothing to cull
-    bool begin_faces(graph::graph_t& g, const render_scene_t& scene, const view_settings_t& set, u32_t view_hash,
+    bool begin_faces(graph::graph_t& g, const render_scene_t& scene, const view_settings_t& set, u32 view_hash,
                      const faces_t& f, view_t& out);
     // the pairs' levels and clusters into the lists
     void cull_faces(graph::graph_t& g, const view_t& v);
@@ -95,11 +95,11 @@ namespace tau::renderer::geometry_cull
     void commit(const graph::graph_t& g);
 
     // a phase's bucket draw arguments (VkDrawMeshTasksIndirectCommandEXT) at this byte offset in the counters
-    inline VkDeviceSize draw_args_offset(u32_t phase, u32_t bucket)
+    inline VkDeviceSize draw_args_offset(u32 phase, u32 bucket)
     { return (TAU_CC_DRAWS + (phase * TAU_CULL_BUCKETS + bucket) * 3) * 4; }
 
     // the view's counters from the newest completed frame (stats provider)
-    void write_stats(u32_t view_hash, stats::sink_t& out);
+    void write_stats(u32 view_hash, stats::sink_t& out);
     // compute workgroups per dispatch dimension (indirect arguments split above it)
-    u32_t max_dispatch();
+    u32 max_dispatch();
 } // namespace tau::renderer::geometry_cull

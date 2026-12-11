@@ -1,40 +1,21 @@
 #pragma once
 
 #include <math.h>
+#include <stddef.h>
 #include <stdint.h>
 
-typedef unsigned char u8;
-typedef unsigned short u16;
-typedef unsigned int u32;
-typedef unsigned long long u64;
+using u8 = uint8_t;
+using u16 = uint16_t;
+using u32 = uint32_t;
+using u64 = uint64_t;
 
-typedef char i8;
-typedef short i16;
-typedef int i32;
-typedef long long i64;
+using i8 = int8_t;
+using i16 = int16_t;
+using i32 = int32_t;
+using i64 = int64_t;
 
-typedef uint8_t u8_t;
-typedef uint16_t u16_t;
-typedef uint32_t u32_t;
-typedef uint64_t u64_t;
-
-typedef int8_t i8_t;
-typedef int16_t i16_t;
-typedef int32_t i32_t;
-typedef int64_t i64_t;
-
-typedef float f32;
-typedef double f64;
-
-static_assert(sizeof(u8_t) == 1, "STATIC ASSERT FAILED: u8_t not 1 byte wide");
-static_assert(sizeof(u16_t) == 2, "STATIC ASSERT FAILED: u16_t not 2 byte wide");
-static_assert(sizeof(u32_t) == 4, "STATIC ASSERT FAILED: u32_t not 4 byte wide");
-static_assert(sizeof(u64_t) == 8, "STATIC ASSERT FAILED: u64_t not 8 byte wide");
-
-static_assert(sizeof(i8_t) == 1, "STATIC ASSERT FAILED: i8_t not 1 byte wide");
-static_assert(sizeof(i16_t) == 2, "STATIC ASSERT FAILED: i16_t not 2 byte wide");
-static_assert(sizeof(i32_t) == 4, "STATIC ASSERT FAILED: i32_t not 4 byte wide");
-static_assert(sizeof(i64_t) == 8, "STATIC ASSERT FAILED: i64_t not 8 byte wide");
+using f32 = float;
+using f64 = double;
 
 #if defined(WIN32) || defined(_WIN32) || defined(__WIN32__)
     #define TAU_PLATFORM_WIN 1

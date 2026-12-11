@@ -19,29 +19,29 @@ namespace tau::transform_system
 {
     namespace
     {
-        constexpr u32_t NO_ROW = ~0u;
+        constexpr u32 NO_ROW = ~0u;
 
         // per registry, a parent's row before its children's (holes allowed); the hot data
         struct table_t
         {
             std::vector<ecs::entity_t> entity;
-            std::vector<u32_t> parent;
+            std::vector<u32> parent;
             std::vector<mat4> world;
             std::vector<mat4> local;
-            std::vector<u8_t> dirty;
+            std::vector<u8> dirty;
             std::vector<ecs::entity_t> changed;
             // lowest dirty row, NO_ROW: nothing to propagate
-            u32_t first_dirty = NO_ROW;
+            u32 first_dirty = NO_ROW;
 
             // created or reparented since the last update, placed then
             std::vector<ecs::entity_t> pending;
             // rows of destroyed transforms
-            u32_t holes = 0;
+            u32 holes = 0;
 
             // rebuild scratch, kept for its capacity
             std::vector<ecs::entity_t> stack;
             std::vector<ecs::entity_t> next_entity;
-            std::vector<u32_t> next_parent;
+            std::vector<u32> next_parent;
             std::vector<mat4> next_world;
             std::vector<mat4> next_local;
         };
@@ -49,7 +49,7 @@ namespace tau::transform_system
         void mark_pending(ecs::registry_t& reg, ecs::entity_t entity)
         { reg.ctx().emplace<table_t>().pending.push_back(entity); }
 
-        void append_row(table_t& table, ecs::entity_t entity, u32_t parent, const mat4& world, const mat4& local)
+        void append_row(table_t& table, ecs::entity_t entity, u32 parent, const mat4& world, const mat4& local)
         {
             table.entity.push_back(entity);
             table.parent.push_back(parent);
@@ -58,7 +58,7 @@ namespace tau::transform_system
             table.dirty.push_back(0);
         }
 
-        void clear_row(table_t& table, u32_t row)
+        void clear_row(table_t& table, u32 row)
         {
             table.entity[row] = ecs::NULL_ENTITY;
             table.parent[row] = NO_ROW;
@@ -78,7 +78,7 @@ namespace tau::transform_system
             ecs::entity_t prev_sibling = ecs::NULL_ENTITY;
 
             // row in the transform table, none until the next update places it
-            u32_t row = NO_ROW;
+            u32 row = NO_ROW;
 
             // what the local matrix was built from, to detect moves
             vec3 built_position;
@@ -97,10 +97,10 @@ namespace tau::transform_system
         {
             std::vector<node_t> nodes;
             // per node, the version at the last link change at or below it; apart from the update's hot nodes
-            std::vector<u32_t> subtree_versions;
+            std::vector<u32> subtree_versions;
             ecs::entity_t first_root = ecs::NULL_ENTITY;
             ecs::entity_t last_root = ecs::NULL_ENTITY;
-            u32_t version = 0;
+            u32 version = 0;
 
             // destroy scratch, kept for its capacity
             std::vector<ecs::entity_t> batch;
@@ -475,8 +475,8 @@ namespace tau::transform_system
                     table.stack.pop_back();
 
                     node_t& n = node(h, entity);
-                    const u32_t row = static_cast<u32_t>(table.next_entity.size());
-                    const u32_t old_row = n.row;
+                    const u32 row = static_cast<u32>(table.next_entity.size());
+                    const u32 old_row = n.row;
 
                     table.next_entity.push_back(entity);
                     table.next_parent.push_back(n.parent != ecs::NULL_ENTITY ? node(h, n.parent).row : NO_ROW);
@@ -539,8 +539,8 @@ namespace tau::transform_system
                 table.stack.pop_back();
 
                 node_t& n = node(h, entity);
-                const u32_t parent = n.parent != ecs::NULL_ENTITY ? node(h, n.parent).row : NO_ROW;
-                const u32_t old_row = n.row;
+                const u32 parent = n.parent != ecs::NULL_ENTITY ? node(h, n.parent).row : NO_ROW;
+                const u32 old_row = n.row;
                 if (old_row != NO_ROW)
                 {
                     const mat4 world = table.world[old_row];
@@ -553,7 +553,7 @@ namespace tau::transform_system
                     append_row(table, entity, parent, mat4{}, mat4{});
                     n.is_dirty = true;
                 }
-                n.row = static_cast<u32_t>(table.entity.size() - 1);
+                n.row = static_cast<u32>(table.entity.size() - 1);
 
                 for (ecs::entity_t child = n.first_child; child != ecs::NULL_ENTITY;
                      child = node(h, child).next_sibling)
@@ -577,12 +577,12 @@ namespace tau::transform_system
         {
             ZoneScoped;
 
-            const u32_t rows = static_cast<u32_t>(table.entity.size());
+            const u32 rows = static_cast<u32>(table.entity.size());
             table.next_parent.resize(rows);
-            u32_t* remap = table.next_parent.data();
+            u32* remap = table.next_parent.data();
 
-            u32_t kept = 0;
-            for (u32_t row = 0; row < rows; row++)
+            u32 kept = 0;
+            for (u32 row = 0; row < rows; row++)
             {
                 const ecs::entity_t entity = table.entity[row];
                 if (entity == ecs::NULL_ENTITY)
@@ -591,7 +591,7 @@ namespace tau::transform_system
                     continue;
                 }
                 remap[row] = kept;
-                const u32_t parent = table.parent[row];
+                const u32 parent = table.parent[row];
                 table.entity[kept] = entity;
                 table.parent[kept] = parent == NO_ROW ? NO_ROW : remap[parent];
                 table.world[kept] = table.world[row];
@@ -619,7 +619,7 @@ namespace tau::transform_system
                 return;
             }
 
-            const u32_t parent = n.parent != ecs::NULL_ENTITY ? node(h, n.parent).row : NO_ROW;
+            const u32 parent = n.parent != ecs::NULL_ENTITY ? node(h, n.parent).row : NO_ROW;
             if (n.row != NO_ROW && (parent == NO_ROW || parent < n.row))
             {
                 table.parent[n.row] = parent;
@@ -680,10 +680,10 @@ namespace tau::transform_system
             if (!again) { table.changed.clear(); }
             if (table.first_dirty == NO_ROW) { return; }
 
-            const u32_t count = static_cast<u32_t>(table.entity.size());
-            for (u32_t row = table.first_dirty; row < count; row++)
+            const u32 count = static_cast<u32>(table.entity.size());
+            for (u32 row = table.first_dirty; row < count; row++)
             {
-                const u32_t parent = table.parent[row];
+                const u32 parent = table.parent[row];
                 if (!table.dirty[row] && (parent == NO_ROW || !table.dirty[parent])) { continue; }
 
                 table.dirty[row] = 1;
@@ -691,7 +691,7 @@ namespace tau::transform_system
                 table.changed.push_back(table.entity[row]);
             }
 
-            std::fill(table.dirty.begin() + table.first_dirty, table.dirty.end(), u8_t{0});
+            std::fill(table.dirty.begin() + table.first_dirty, table.dirty.end(), u8{0});
             table.first_dirty = NO_ROW;
         }
 
@@ -847,7 +847,7 @@ namespace tau::transform_system
         return table ? std::span<const ecs::entity_t>(table->changed) : std::span<const ecs::entity_t>();
     }
 
-    u32_t subtree_version(const ecs::registry_t& reg, ecs::entity_t entity)
+    u32 subtree_version(const ecs::registry_t& reg, ecs::entity_t entity)
     {
         const hierarchy_t* h = reg.ctx().find<hierarchy_t>();
         return h && find_node(*h, entity) ? h->subtree_versions[entt::to_entity(entity)] : 0;

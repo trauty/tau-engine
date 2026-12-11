@@ -8,7 +8,7 @@
 // it uploads are complete when upload_* returns: the render timeline covers every GPU use
 namespace tau::renderer::deletion
 {
-    enum class kind_e : u8_t
+    enum class kind_e : u8
     {
         IMAGE,
         BUFFER,
@@ -44,15 +44,15 @@ namespace tau::renderer::deletion
 
             struct
             {
-                u32_t kind;
-                u32_t index;
+                u32 kind;
+                u32 index;
             } bindless;
 
             struct
             {
-                void (*fn)(u32_t, u32_t);
-                u32_t a;
-                u32_t b;
+                void (*fn)(u32, u32);
+                u32 a;
+                u32 b;
             } callback;
 
             struct
@@ -66,11 +66,11 @@ namespace tau::renderer::deletion
             VkSwapchainKHR swapchain;
             VkSemaphore semaphore;
         } handle = {};
-        u64_t value = 0;
+        u64 value = 0;
     };
 
     // value 0: render_value()
-    TAU_ENGINE_API void retire(const entry_t& e, u64_t value = 0);
+    TAU_ENGINE_API void retire(const entry_t& e, u64 value = 0);
 
     inline entry_t image(VkImage image, VmaAllocation allocation, VkImageView view = VK_NULL_HANDLE)
     {
@@ -86,7 +86,7 @@ namespace tau::renderer::deletion
         return e;
     }
 
-    inline entry_t callback(void (*fn)(u32_t, u32_t), u32_t a, u32_t b)
+    inline entry_t callback(void (*fn)(u32, u32), u32 a, u32 b)
     {
         entry_t e{.kind = kind_e::CALLBACK};
         e.handle.callback = {fn, a, b};
@@ -115,10 +115,10 @@ namespace tau::renderer::deletion
     }
 
     // the value a retire made now waits for: past the frame being recorded, on any thread
-    TAU_ENGINE_API u64_t render_value();
+    TAU_ENGINE_API u64 render_value();
 
     // the render timeline's completed value
-    void process(u64_t done);
+    void process(u64 done);
     // device idle: everything
     void flush();
 } // namespace tau::renderer::deletion

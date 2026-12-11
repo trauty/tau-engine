@@ -23,16 +23,16 @@ namespace tau::renderer::graph
 {
     namespace
     {
-        enum kind_e : u32_t
+        enum kind_e : u32
         {
             TRANSIENT,
             PERSISTENT,
             IMPORTED,
         };
 
-        constexpr u32_t UNUSED_FRAMES_BEFORE_FREE = 8;
+        constexpr u32 UNUSED_FRAMES_BEFORE_FREE = 8;
         // persistent images and buffers no frame used for this long are freed (a view's history is forgotten as late)
-        constexpr u64_t PERSISTENT_UNUSED_FRAMES = 600;
+        constexpr u64 PERSISTENT_UNUSED_FRAMES = 600;
 
         struct sync_t
         {
@@ -63,7 +63,7 @@ namespace tau::renderer::graph
             bindless_h sampled;
             bindless_h storage;
             mip_views_t mips;
-            u32_t unused_frames = 0;
+            u32 unused_frames = 0;
             bool taken = false;
         };
 
@@ -74,7 +74,7 @@ namespace tau::renderer::graph
             VkDeviceSize offset = 0;
             VkBuffer buffer = VK_NULL_HANDLE;
             VkDeviceAddress address = 0;
-            u32_t unused_frames = 0;
+            u32 unused_frames = 0;
             bool taken = false;
         };
 
@@ -82,8 +82,8 @@ namespace tau::renderer::graph
         {
             VmaAllocation allocation = VK_NULL_HANDLE;
             VkDeviceSize size = 0;
-            u32_t type_bits = 0;
-            u32_t generation = 0;
+            u32 type_bits = 0;
+            u32 generation = 0;
         };
 
         struct slot_t
@@ -96,7 +96,7 @@ namespace tau::renderer::graph
 
         struct persistent_image_t
         {
-            u32_t hash = 0;
+            u32 hash = 0;
             VkImageCreateInfo info = {};
             VkImage image = VK_NULL_HANDLE;
             VmaAllocation allocation = VK_NULL_HANDLE;
@@ -105,18 +105,18 @@ namespace tau::renderer::graph
             bindless_h storage;
             mip_views_t mips;
             sync_t sync;
-            u64_t last_used = 0;
+            u64 last_used = 0;
         };
 
         struct persistent_buffer_t
         {
-            u32_t hash = 0;
+            u32 hash = 0;
             VkDeviceSize size = 0;
             VkBuffer buffer = VK_NULL_HANDLE;
             VmaAllocation allocation = VK_NULL_HANDLE;
             VkDeviceAddress address = 0;
             sync_t sync;
-            u64_t last_used = 0;
+            u64 last_used = 0;
         };
 
         // an imported buffer's access state as the last graph that used it left it
@@ -124,7 +124,7 @@ namespace tau::renderer::graph
         {
             VkBuffer buffer = VK_NULL_HANDLE;
             sync_t sync;
-            u64_t last_used = 0;
+            u64 last_used = 0;
         };
 
         // one graph's transient heaps
@@ -146,12 +146,12 @@ namespace tau::renderer::graph
             bool attachment;
         };
 
-        u32_t hash_name(const char* name) { return hash_string(name ? std::string_view(name) : std::string_view{}); }
+        u32 hash_name(const char* name) { return hash_string(name ? std::string_view(name) : std::string_view{}); }
 
         // the name's hash, an explicit key mixed in: two names never share an entry
-        u32_t persistent_key(const char* name, u32_t key)
+        u32 persistent_key(const char* name, u32 key)
         {
-            const u32_t h = hash_name(name);
+            const u32 h = hash_name(name);
             return key == 0 ? h : h ^ (key + 0x9E3779B9u + (h << 6) + (h >> 2));
         }
 
@@ -349,7 +349,7 @@ namespace tau::renderer::graph
         // a recycled handle inherits a stale state: only extra barriers, a new buffer has no earlier access
         std::vector<imported_buffer_t> imported_buffers;
         // begin_frame() calls, for the persistent resources' age
-        u64_t frame = 0;
+        u64 frame = 0;
         stats_t stats;
         void* tracy_ctx = nullptr;
     };
@@ -446,7 +446,7 @@ namespace tau::renderer::graph
                 storage = bindless::add_storage(view);
                 return complete && storage.valid();
             }
-            for (u32_t level = 0; level < info.mipLevels; level++)
+            for (u32 level = 0; level < info.mipLevels; level++)
             {
                 const VkImageViewCreateInfo view_info = {
                     .sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
@@ -487,7 +487,7 @@ namespace tau::renderer::graph
             img.first_mip_storage = NONE;
             if (mips.storage.empty()) { return; }
             img.storage_id = mips.storage[0].index;
-            img.first_mip_storage = static_cast<u32_t>(g.mip_storage_ids.size());
+            img.first_mip_storage = static_cast<u32>(g.mip_storage_ids.size());
             for (const bindless_h h : mips.storage) { g.mip_storage_ids.push_back(h.index); }
         }
 
@@ -534,7 +534,7 @@ namespace tau::renderer::graph
             h.generation++;
         }
 
-        bool ensure_heap(heap_t& h, VkDeviceSize size, VkDeviceSize alignment, u32_t type_bits)
+        bool ensure_heap(heap_t& h, VkDeviceSize size, VkDeviceSize alignment, u32 type_bits)
         {
             if (size == 0) { return true; }
             if (h.allocation != VK_NULL_HANDLE && h.size >= size && (h.type_bits & type_bits) == type_bits)
@@ -559,10 +559,10 @@ namespace tau::renderer::graph
         // first fit by size: lowest offset not overlapping a placed resource alive at the same time
         struct place_t
         {
-            u32_t index;
+            u32 index;
             VkDeviceSize size;
             VkDeviceSize alignment;
-            u32_t first, last;
+            u32 first, last;
             VkDeviceSize offset;
         };
 
@@ -599,19 +599,19 @@ namespace tau::renderer::graph
 
         // every earlier occupant of `it`'s memory in the frame: its first use waits for all of their last accesses
         template <typename R>
-        void link_aliases(std::vector<R>& resources, const std::vector<place_t>& items, std::vector<u32_t>& prevs)
+        void link_aliases(std::vector<R>& resources, const std::vector<place_t>& items, std::vector<u32>& prevs)
         {
             for (const place_t& it : items)
             {
                 R& r = resources[it.index];
-                r.first_alias_prev = static_cast<u32_t>(prevs.size());
+                r.first_alias_prev = static_cast<u32>(prevs.size());
                 for (const place_t& p : items)
                 {
                     if (p.index == it.index || p.last >= it.first) { continue; }
                     const bool overlap = it.offset < p.offset + p.size && p.offset < it.offset + it.size;
                     if (overlap) { prevs.push_back(p.index); }
                 }
-                r.alias_prev_count = static_cast<u32_t>(prevs.size()) - r.first_alias_prev;
+                r.alias_prev_count = static_cast<u32>(prevs.size()) - r.first_alias_prev;
                 r.offset = it.offset;
             }
         }
@@ -653,8 +653,8 @@ namespace tau::renderer::graph
         {
             const std::string message =
                 fmt::format("{}: pass {}, resource {}", what, pass ? pass : "?", resource ? resource : "?");
-            std::vector<u32_t>& logged = g.logged_failures;
-            const u32_t h = hash_string(message);
+            std::vector<u32>& logged = g.logged_failures;
+            const u32 h = hash_string(message);
             if (std::find(logged.begin(), logged.end(), h) == logged.end())
             {
                 TAU_LOG_ERROR("GRAPH", "{}", message);
@@ -671,9 +671,9 @@ namespace tau::renderer::graph
             for (cached_buffer_t& c : slot.buffers) { c.taken = false; }
 
             std::vector<place_t> image_items;
-            u32_t image_bits = ~0u;
+            u32 image_bits = ~0u;
             VkDeviceSize image_align = 1;
-            for (u32_t i = 0; i < g.images.size(); i++)
+            for (u32 i = 0; i < g.images.size(); i++)
             {
                 const graph_t::image_t& img = g.images[i];
                 if (img.kind != TRANSIENT || img.first == NONE) { continue; }
@@ -693,9 +693,9 @@ namespace tau::renderer::graph
             }
 
             std::vector<place_t> buffer_items;
-            u32_t buffer_bits = ~0u;
+            u32 buffer_bits = ~0u;
             VkDeviceSize buffer_align = 1;
-            for (u32_t i = 0; i < g.buffers.size(); i++)
+            for (u32 i = 0; i < g.buffers.size(); i++)
             {
                 const graph_t::buffer_t& buf = g.buffers[i];
                 if (buf.kind != TRANSIENT || buf.first == NONE) { continue; }
@@ -724,14 +724,14 @@ namespace tau::renderer::graph
             link_aliases(g.buffers, buffer_items, g.alias_prevs);
 
             // a heap allocated again takes what was bound to it along, also when the other one then fails
-            const u32_t image_gen = slot.image_heap.generation;
+            const u32 image_gen = slot.image_heap.generation;
             const bool image_heap = ensure_heap(slot.image_heap, image_peak, image_align, image_bits);
             if (slot.image_heap.generation != image_gen)
             {
                 for (cached_image_t& c : slot.images) { destroy_cached(c); }
                 slot.images.clear();
             }
-            const u32_t buffer_gen = slot.buffer_heap.generation;
+            const u32 buffer_gen = slot.buffer_heap.generation;
             const bool buffer_heap =
                 image_heap && ensure_heap(slot.buffer_heap, buffer_peak, buffer_align, buffer_bits);
             if (slot.buffer_heap.generation != buffer_gen)
@@ -862,7 +862,7 @@ namespace tau::renderer::graph
             p = {};
         }
 
-        persistent_image_t* find_persistent(graph_cache_t& c, u32_t hash)
+        persistent_image_t* find_persistent(graph_cache_t& c, u32 hash)
         {
             for (persistent_image_t& p : c.persistent_images)
             {
@@ -871,7 +871,7 @@ namespace tau::renderer::graph
             return nullptr;
         }
 
-        persistent_buffer_t* find_persistent_buffer(graph_cache_t& c, u32_t hash)
+        persistent_buffer_t* find_persistent_buffer(graph_cache_t& c, u32 hash)
         {
             for (persistent_buffer_t& p : c.persistent_buffers)
             {
@@ -1008,7 +1008,7 @@ namespace tau::renderer::graph
         // a failed compile: what it created starts empty again at the next declaration
         void retire_created(graph_t& g)
         {
-            for (const u32_t hash : g.created)
+            for (const u32 hash : g.created)
             {
                 if (persistent_image_t* p = find_persistent(*g.cache, hash); p && p->image != VK_NULL_HANDLE)
                 {
@@ -1111,17 +1111,17 @@ namespace tau::renderer::graph
         cache->stats = {};
     }
 
-    void begin(graph_t& g, graph_cache_t* cache, u32_t frame_slot)
+    void begin(graph_t& g, graph_cache_t* cache, u32 frame_slot)
     {
         g.cache = cache;
         g.heaps = NONE;
-        for (u32_t i = 0; i < cache->transients.size(); i++)
+        for (u32 i = 0; i < cache->transients.size(); i++)
         {
             if (cache->transients[i].owner == &g) { g.heaps = i; }
         }
         if (g.heaps == NONE)
         {
-            g.heaps = static_cast<u32_t>(cache->transients.size());
+            g.heaps = static_cast<u32>(cache->transients.size());
             cache->transients.emplace_back().owner = &g;
         }
         g.frame_slot = frame_slot % MAX_FRAMES_IN_FLIGHT;
@@ -1142,7 +1142,7 @@ namespace tau::renderer::graph
         g.executed = false;
     }
 
-    void set_extent(graph_t& g, u32_t hash, VkExtent2D extent)
+    void set_extent(graph_t& g, u32 hash, VkExtent2D extent)
     {
         for (graph_t::extent_t& e : g.extents)
         {
@@ -1164,13 +1164,13 @@ namespace tau::renderer::graph
         img.kind = TRANSIENT;
         img.aspect = aspect_of(desc.format);
         g.images.push_back(img);
-        return {static_cast<u32_t>(g.images.size() - 1)};
+        return {static_cast<u32>(g.images.size() - 1)};
     }
 
-    image_h persistent_image(graph_t& g, const char* name, const image_desc_t& desc, u32_t key)
+    image_h persistent_image(graph_t& g, const char* name, const image_desc_t& desc, u32 key)
     {
-        const u32_t hash = persistent_key(name, key);
-        for (u32_t i = 0; i < g.images.size(); i++)
+        const u32 hash = persistent_key(name, key);
+        for (u32 i = 0; i < g.images.size(); i++)
         {
             const graph_t::image_t& img = g.images[i];
             if (img.kind != PERSISTENT || img.persistent_hash != hash) { continue; }
@@ -1191,7 +1191,7 @@ namespace tau::renderer::graph
     }
 
     image_h import_image(graph_t& g, const char* name, VkImage image, VkImageView view, const image_desc_t& desc,
-                         VkImageLayout layout, VkImageLayout final_layout, u32_t sampled)
+                         VkImageLayout layout, VkImageLayout final_layout, u32 sampled)
     {
         const image_h h = create_image(g, name, desc);
         graph_t::image_t& img = g.images[h.index];
@@ -1211,12 +1211,12 @@ namespace tau::renderer::graph
         buf.desc = desc;
         buf.kind = TRANSIENT;
         g.buffers.push_back(buf);
-        return {static_cast<u32_t>(g.buffers.size() - 1)};
+        return {static_cast<u32>(g.buffers.size() - 1)};
     }
 
-    bool persistent_alive(const graph_t& g, const char* name, u32_t key)
+    bool persistent_alive(const graph_t& g, const char* name, u32 key)
     {
-        const u32_t hash = persistent_key(name, key);
+        const u32 hash = persistent_key(name, key);
         for (const persistent_image_t& p : g.cache->persistent_images)
         {
             if (p.hash == hash && p.image != VK_NULL_HANDLE) { return true; }
@@ -1228,9 +1228,9 @@ namespace tau::renderer::graph
         return false;
     }
 
-    void keep_persistent(graph_t& g, const char* name, u32_t key)
+    void keep_persistent(graph_t& g, const char* name, u32 key)
     {
-        const u32_t hash = persistent_key(name, key);
+        const u32 hash = persistent_key(name, key);
         for (persistent_image_t& p : g.cache->persistent_images)
         {
             if (p.hash == hash) { p.last_used = g.cache->frame; }
@@ -1241,9 +1241,9 @@ namespace tau::renderer::graph
         }
     }
 
-    void release_persistent(graph_t& g, const char* name, u32_t key)
+    void release_persistent(graph_t& g, const char* name, u32 key)
     {
-        const u32_t hash = persistent_key(name, key);
+        const u32 hash = persistent_key(name, key);
         std::erase_if(g.cache->persistent_images,
                       [&](persistent_image_t& p)
                       {
@@ -1260,10 +1260,10 @@ namespace tau::renderer::graph
                       });
     }
 
-    buffer_h persistent_buffer(graph_t& g, const char* name, const buffer_desc_t& desc, u32_t key)
+    buffer_h persistent_buffer(graph_t& g, const char* name, const buffer_desc_t& desc, u32 key)
     {
-        const u32_t hash = persistent_key(name, key);
-        for (u32_t i = 0; i < g.buffers.size(); i++)
+        const u32 hash = persistent_key(name, key);
+        for (u32 i = 0; i < g.buffers.size(); i++)
         {
             const graph_t::buffer_t& buf = g.buffers[i];
             if (buf.kind != PERSISTENT || buf.persistent_hash != hash) { continue; }
@@ -1296,7 +1296,7 @@ namespace tau::renderer::graph
         return h;
     }
 
-    pass_h add_pass(graph_t& g, const char* name, record_fn_t record, const void* data, u32_t data_size, u8_t flags)
+    pass_h add_pass(graph_t& g, const char* name, record_fn_t record, const void* data, u32 data_size, u8 flags)
     {
         graph_t::pass_t p;
         p.name = name;
@@ -1307,10 +1307,10 @@ namespace tau::renderer::graph
             const size_t offset = (g.data.size() + 15) & ~size_t(15);
             g.data.resize(offset + data_size);
             std::memcpy(g.data.data() + offset, data, data_size);
-            p.data_offset = static_cast<u32_t>(offset);
+            p.data_offset = static_cast<u32>(offset);
         }
         g.passes.push_back(p);
-        return {static_cast<u32_t>(g.passes.size() - 1)};
+        return {static_cast<u32>(g.passes.size() - 1)};
     }
 
     void use(graph_t& g, pass_h pass, image_h image, access_e access, load_e load, VkPipelineStageFlags2 stages)
@@ -1326,7 +1326,7 @@ namespace tau::renderer::graph
     {
         if (g.failed) { return false; }
 
-        const u32_t pass_count = static_cast<u32_t>(g.passes.size());
+        const u32 pass_count = static_cast<u32>(g.passes.size());
 
         // uses grouped by pass, kept in declaration order inside a pass
         std::stable_sort(g.uses.begin(), g.uses.end(),
@@ -1356,7 +1356,7 @@ namespace tau::renderer::graph
         // culling, back to front: needed when it has side effects, writes something kept, or feeds a needed pass
         std::vector<bool> wanted_images(g.images.size(), false);
         std::vector<bool> wanted_buffers(g.buffers.size(), false);
-        for (u32_t p = pass_count; p-- > 0;)
+        for (u32 p = pass_count; p-- > 0;)
         {
             graph_t::pass_t& pass = g.passes[p];
             pass.needed = (pass.flags & PASS_SIDE_EFFECT) != 0;
@@ -1365,7 +1365,7 @@ namespace tau::renderer::graph
                 if (u.pass != p) { continue; }
                 const access_info_t a = info_of(u.access, raster[p], u.stages);
                 if (!a.write) { continue; }
-                const u32_t kind = u.is_image ? g.images[u.resource].kind : g.buffers[u.resource].kind;
+                const u32 kind = u.is_image ? g.images[u.resource].kind : g.buffers[u.resource].kind;
                 const bool wanted = u.is_image ? wanted_images[u.resource] : wanted_buffers[u.resource];
                 if (kind != TRANSIENT || wanted) { pass.needed = true; }
             }
@@ -1393,10 +1393,9 @@ namespace tau::renderer::graph
                 for (const graph_t::extent_t& e : g.extents)
                 {
                     if (e.hash != img.desc.extent_hash) { continue; }
-                    img.desc.width =
-                        std::max(1u, static_cast<u32_t>(static_cast<f32>(e.extent.width) * img.desc.scale));
+                    img.desc.width = std::max(1u, static_cast<u32>(static_cast<f32>(e.extent.width) * img.desc.scale));
                     img.desc.height =
-                        std::max(1u, static_cast<u32_t>(static_cast<f32>(e.extent.height) * img.desc.scale));
+                        std::max(1u, static_cast<u32>(static_cast<f32>(e.extent.height) * img.desc.scale));
                     found = true;
                 }
                 if (!found) { return fail(g, "Size relative to an extent never set", nullptr, img.name); }
@@ -1441,16 +1440,16 @@ namespace tau::renderer::graph
         std::vector<bool> image_written(g.images.size(), false);
         std::vector<bool> buffer_written(g.buffers.size(), false);
         // a transient's first use: every earlier occupant of its memory is the source
-        const auto seed_aliases = [&g](sync_t& s, const std::vector<sync_t>& states, u32_t first, u32_t count)
+        const auto seed_aliases = [&g](sync_t& s, const std::vector<sync_t>& states, u32 first, u32 count)
         {
-            for (u32_t k = first; k < first + count; k++)
+            for (u32 k = first; k < first + count; k++)
             {
                 const sync_t& prev = states[g.alias_prevs[k]];
                 s.write_stages |= prev.write_stages | prev.read_stages | prev.layout_stages;
                 s.write_access |= prev.write_access;
             }
         };
-        for (u32_t i = 0; i < g.images.size(); i++)
+        for (u32 i = 0; i < g.images.size(); i++)
         {
             graph_t::image_t& img = g.images[i];
             if (img.first == NONE) { continue; }
@@ -1460,7 +1459,7 @@ namespace tau::renderer::graph
             }
             if (img.kind == IMPORTED) { image_sync[i] = imported_sync(img.initial_layout); }
         }
-        for (u32_t i = 0; i < g.buffers.size(); i++)
+        for (u32 i = 0; i < g.buffers.size(); i++)
         {
             graph_t::buffer_t& buf = g.buffers[i];
             if (buf.first == NONE) { continue; }
@@ -1470,7 +1469,7 @@ namespace tau::renderer::graph
 
         // barriers, front to back
         size_t u_index = 0;
-        for (u32_t p = 0; p < pass_count; p++)
+        for (u32 p = 0; p < pass_count; p++)
         {
             graph_t::pass_t& pass = g.passes[p];
             const size_t u_begin = u_index;
@@ -1478,7 +1477,7 @@ namespace tau::renderer::graph
             if (!pass.needed) { continue; }
 
             VkMemoryBarrier2 merged = {VK_STRUCTURE_TYPE_MEMORY_BARRIER_2};
-            pass.first_image_barrier = static_cast<u32_t>(g.image_barriers.size());
+            pass.first_image_barrier = static_cast<u32>(g.image_barriers.size());
 
             for (size_t k = u_begin; k < u_index; k++)
             {
@@ -1569,8 +1568,8 @@ namespace tau::renderer::graph
                 }
             }
 
-            pass.image_barrier_count = static_cast<u32_t>(g.image_barriers.size()) - pass.first_image_barrier;
-            pass.first_barrier = static_cast<u32_t>(g.memory_barriers.size());
+            pass.image_barrier_count = static_cast<u32>(g.image_barriers.size()) - pass.first_image_barrier;
+            pass.first_barrier = static_cast<u32>(g.memory_barriers.size());
             pass.barrier_count = 0;
             if (merged.dstStageMask != 0)
             {
@@ -1583,7 +1582,7 @@ namespace tau::renderer::graph
         }
 
         // hand back: imported to their final layout, persistent state for the next frame
-        for (u32_t i = 0; i < g.images.size(); i++)
+        for (u32 i = 0; i < g.images.size(); i++)
         {
             graph_t::image_t& img = g.images[i];
             const bool unused_import = img.first == NONE && img.kind == IMPORTED && img.image != VK_NULL_HANDLE;
@@ -1611,7 +1610,7 @@ namespace tau::renderer::graph
                 if (persistent_image_t* p = find_persistent(*g.cache, img.persistent_hash)) { p->sync = s; }
             }
         }
-        for (u32_t i = 0; i < g.buffers.size(); i++)
+        for (u32 i = 0; i < g.buffers.size(); i++)
         {
             graph_t::buffer_t& buf = g.buffers[i];
             if (buf.first == NONE) { continue; }
@@ -1653,7 +1652,7 @@ namespace tau::renderer::graph
 
         // uses are grouped by pass after compile
         size_t u_index = 0;
-        for (u32_t p = 0; p < g.passes.size(); p++)
+        for (u32 p = 0; p < g.passes.size(); p++)
         {
             graph_t::pass_t& pass = g.passes[p];
             const size_t u_begin = u_index;
@@ -1693,7 +1692,7 @@ namespace tau::renderer::graph
             }
 
             VkRenderingAttachmentInfo colors[8] = {};
-            u32_t color_count = 0;
+            u32 color_count = 0;
             VkRenderingAttachmentInfo depth = {VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
             bool has_depth = false;
             VkExtent2D size = {};
@@ -1781,7 +1780,7 @@ namespace tau::renderer::graph
         {
             const VkDependencyInfo dep = {
                 .sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO,
-                .imageMemoryBarrierCount = static_cast<u32_t>(g.final_barriers.size()),
+                .imageMemoryBarrierCount = static_cast<u32>(g.final_barriers.size()),
                 .pImageMemoryBarriers = g.final_barriers.data(),
             };
             vkCmdPipelineBarrier2(cmd, &dep);
@@ -1800,12 +1799,12 @@ namespace tau::renderer::graph
 
     bool failed(const graph_t& g, buffer_h h) { return !g.executed || (h.valid() && g.buffers[h.index].failed); }
 
-    u32_t pass_count(const graph_t& g) { return static_cast<u32_t>(g.passes.size()); }
+    u32 pass_count(const graph_t& g) { return static_cast<u32>(g.passes.size()); }
 
-    bool failed(const graph_t& g, u32_t first_pass, u32_t end_pass)
+    bool failed(const graph_t& g, u32 first_pass, u32 end_pass)
     {
         if (!g.executed) { return true; }
-        for (u32_t p = first_pass; p < std::min(end_pass, pass_count(g)); p++)
+        for (u32 p = first_pass; p < std::min(end_pass, pass_count(g)); p++)
         {
             if (g.passes[p].needed && g.passes[p].failed) { return true; }
         }
@@ -1832,9 +1831,9 @@ namespace tau::renderer::graph
         {
 #ifndef NDEBUG
             static std::mutex mutex;
-            static std::vector<u32_t> logged;
+            static std::vector<u32> logged;
             if (!g.compiled || is_realized(r)) { return; }
-            const u32_t h = hash_name(r.name);
+            const u32 h = hash_name(r.name);
             std::scoped_lock lock(mutex);
             if (std::find(logged.begin(), logged.end(), h) != logged.end()) { return; }
             logged.push_back(h);
@@ -1846,21 +1845,21 @@ namespace tau::renderer::graph
         }
     } // namespace
 
-    u32_t sampled_id(const graph_t& g, image_h h)
+    u32 sampled_id(const graph_t& g, image_h h)
     {
         if (!h.valid()) { return NONE; }
         check_realized(g, g.images[h.index]);
         return g.images[h.index].sampled_id;
     }
 
-    u32_t storage_id(const graph_t& g, image_h h)
+    u32 storage_id(const graph_t& g, image_h h)
     {
         if (!h.valid()) { return NONE; }
         check_realized(g, g.images[h.index]);
         return g.images[h.index].storage_id;
     }
 
-    u32_t storage_id(const graph_t& g, image_h h, u32_t mip)
+    u32 storage_id(const graph_t& g, image_h h, u32 mip)
     {
         if (!h.valid()) { return NONE; }
         const graph_t::image_t& img = g.images[h.index];

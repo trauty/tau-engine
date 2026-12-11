@@ -32,19 +32,19 @@ namespace tau::prefab
         {
             const reflection::ctx_t* ctx = nullptr;
             asset_t<prefab_t> prefab;
-            u32_t generation = 0;
+            u32 generation = 0;
             std::unique_ptr<instantiate::prepared_t> prepared;
         };
 
         std::unordered_map<asset_guid_t, cached_t> g_cache;
         std::unordered_set<asset_guid_t> g_warned;
-        std::vector<u64_t> g_guids;
+        std::vector<u64> g_guids;
         std::vector<ecs::entity_t> g_created;
 
         // the values hold a game library's types: gone before its code is
-        u32_t drop_all(void*)
+        u32 drop_all(void*)
         {
-            const u32_t count = static_cast<u32_t>(g_cache.size());
+            const u32 count = static_cast<u32>(g_cache.size());
             g_cache.clear();
             return count;
         }
@@ -118,7 +118,7 @@ namespace tau::prefab
         }
 
         ecs::registry_t& reg = world.registry;
-        u64_t root = desc.guid;
+        u64 root = desc.guid;
         if (root == 0 || guid_system::find(reg, root) != ecs::NULL_ENTITY)
         {
             if (root != 0)
@@ -129,7 +129,7 @@ namespace tau::prefab
         }
 
         g_guids.assign(prepared->entities.size(), root);
-        for (std::size_t i = 1; i < g_guids.size(); i++)
+        for (size_t i = 1; i < g_guids.size(); i++)
         {
             g_guids[i] = prefab_data::part_id(root, prepared->entities[i].id);
             if (guid_system::find(reg, g_guids[i]) != ecs::NULL_ENTITY) { g_guids[i] = guid::generate(); }
@@ -146,7 +146,7 @@ namespace tau::prefab
         std::vector<ecs::entity_t> created = std::move(g_created);
         instantiate::commit(world, *prepared, {.parent = parent, .first_off = !desc.enabled}, g_guids, created);
 
-        for (std::size_t i = 0; i < created.size(); i++)
+        for (size_t i = 0; i < created.size(); i++)
         {
             reg.emplace<prefab_part_t>(created[i], prefab_part_t{root, prepared->entities[i].id});
         }
@@ -170,7 +170,7 @@ namespace tau::prefab
         const auto* parts = reg.storage<prefab_part_t>();
         if (!parts || parts->empty() || roots.empty()) { return; }
 
-        std::vector<std::pair<ecs::entity_t, u64_t>> loose;
+        std::vector<std::pair<ecs::entity_t, u64>> loose;
         for (const auto [entity, part] : parts->each())
         {
             if (!reg.all_of<transform_t>(entity)) { loose.emplace_back(entity, part.instance); }

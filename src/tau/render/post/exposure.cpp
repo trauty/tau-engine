@@ -33,7 +33,7 @@ namespace tau::renderer::exposure
         static_assert(offsetof(gpu::GlobalData, prev_exposure) == offsetof(gpu::GlobalData, exposure) + 4);
         static_assert(offsetof(gpu::ExposureState, used) == offsetof(gpu::ExposureState, next) + 4);
 
-        enum class kind_e : u8_t
+        enum class kind_e : u8
         {
             HISTOGRAM,
             ADAPT,
@@ -45,7 +45,7 @@ namespace tau::renderer::exposure
         struct copy_meta_t
         {
             gpu::ExposureParams params = {};
-            u32_t epoch = 0;
+            u32 epoch = 0;
             bool main = false;
         };
 
@@ -72,7 +72,7 @@ namespace tau::renderer::exposure
         // a view's: from begin() to build() (to rescale() for a restart), its passes until commit
         struct view_t
         {
-            u32_t view_hash = 0;
+            u32 view_hash = 0;
             bool valid = false;
             bool restart = false;
             // the frame's main view: its readback sets values_t.latest
@@ -91,8 +91,8 @@ namespace tau::renderer::exposure
         {
             graph::buffer_h state;
             VkBuffer globals = VK_NULL_HANDLE;
-            u32_t count = 0;
-            u32_t offsets[2] = {};
+            u32 count = 0;
+            u32 offsets[2] = {};
         };
 
         struct clear_pass_t
@@ -107,7 +107,7 @@ namespace tau::renderer::exposure
             graph::image_h hdr;
             graph::image_h out;
             gpu::ExposureParams params = {};
-            u32_t view_hash = 0;
+            u32 view_hash = 0;
             kind_e kind = kind_e::ADAPT;
         };
 
@@ -125,10 +125,10 @@ namespace tau::renderer::exposure
         history::view_map_t<view_readback_t> g_readbacks;
         // values_t.latest; readbacks from before the main view's last restart or change are left out
         f32 g_latest = 0.0f;
-        u32_t g_epoch = 0;
-        u32_t g_latest_view = 0;
+        u32 g_epoch = 0;
+        u32 g_latest_view = 0;
 
-        u32_t state_key(u32_t view_hash) { return (view_hash ^ (hash_string(STATE_NAME) * 0x9E3779B1u)) | 1u; }
+        u32 state_key(u32 view_hash) { return (view_hash ^ (hash_string(STATE_NAME) * 0x9E3779B1u)) | 1u; }
 
         // 2^compensation / (1.2 x 2^EV100), the saturation based sensitivity
         f32 from_ev100(f32 ev100, f32 compensation) { return std::exp2(compensation) / (1.2f * std::exp2(ev100)); }
@@ -167,7 +167,7 @@ namespace tau::renderer::exposure
         {
             const copy_pass_t& c = *static_cast<const copy_pass_t*>(data);
             VkBufferCopy regions[2];
-            for (u32_t i = 0; i < c.count; i++)
+            for (u32 i = 0; i < c.count; i++)
             {
                 regions[i] = {.srcOffset = offsetof(gpu::ExposureState, next),
                               .dstOffset = c.offsets[i] + offsetof(gpu::GlobalData, exposure),
@@ -226,7 +226,7 @@ namespace tau::renderer::exposure
             }
             const VkExtent2D extent = graph::extent(g, c.hdr);
             // the histogram: a 2x2 block per thread
-            const u32_t side = c.kind == kind_e::HISTOGRAM ? 32u : 8u;
+            const u32 side = c.kind == kind_e::HISTOGRAM ? 32u : 8u;
             vkCmdDispatch(rc.cmd, (extent.width + side - 1) / side, (extent.height + side - 1) / side, 1);
         }
 
@@ -239,7 +239,7 @@ namespace tau::renderer::exposure
         // the newest completed copy of the view's state
         void collect(view_readback_t& vr)
         {
-            u32_t slot = 0;
+            u32 slot = 0;
             const auto* state = static_cast<const gpu::ExposureState*>(readback::take(vr.readback, &slot));
             if (!state) { return; }
             const gpu::ExposureState& s = *state;
@@ -294,12 +294,12 @@ namespace tau::renderer::exposure
         g_latest_view = 0;
     }
 
-    values_t begin(graph::graph_t& g, u32_t view_hash, bool main, const view_profile_t& profile, bool restart,
-                   VkBuffer globals, std::span<const u32_t> offsets)
+    values_t begin(graph::graph_t& g, u32 view_hash, bool main, const view_profile_t& profile, bool restart,
+                   VkBuffer globals, std::span<const u32> offsets)
     {
         collect(g_readbacks.get(view_hash));
         view_t& vs = g_views.get(view_hash);
-        const u32_t key = state_key(view_hash);
+        const u32 key = state_key(view_hash);
         // freed while unused, or left between frames: nothing to continue from
         restart = restart || !graph::persistent_alive(g, STATE_NAME, key) || vs.left;
         vs = {.view_hash = view_hash, .valid = true, .restart = restart, .main = main};
@@ -322,7 +322,7 @@ namespace tau::renderer::exposure
         if (!restart && !offsets.empty())
         {
             copy_pass_t copy = {.state = vs.state, .globals = globals};
-            copy.count = static_cast<u32_t>(std::min<std::size_t>(offsets.size(), std::size(copy.offsets)));
+            copy.count = static_cast<u32>(std::min<size_t>(offsets.size(), std::size(copy.offsets)));
             std::copy_n(offsets.begin(), copy.count, copy.offsets);
             vs.commit.apply = graph::add_pass(g, "ExposureApply", &record_copy, copy, graph::PASS_SIDE_EFFECT);
             graph::use(g, vs.commit.apply, vs.state, graph::access_e::TRANSFER_SRC);
@@ -374,7 +374,7 @@ namespace tau::renderer::exposure
         graph::use(g, pass, vs.state, access_e::TRANSFER_SRC);
     }
 
-    graph::image_h rescale(graph::graph_t& g, u32_t view_hash, graph::image_h hdr)
+    graph::image_h rescale(graph::graph_t& g, u32 view_hash, graph::image_h hdr)
     {
         view_t* vs = g_views.find(view_hash);
         if (!vs || !std::exchange(vs->rescale, false) || !hdr.valid()) { return hdr; }
@@ -405,13 +405,13 @@ namespace tau::renderer::exposure
             });
     }
 
-    stats_t stats(u32_t view_hash)
+    stats_t stats(u32 view_hash)
     {
         const view_readback_t* vr = g_readbacks.find(view_hash);
         return vr ? vr->stats : stats_t{};
     }
 
-    void write_stats(u32_t view_hash, stats::sink_t& out)
+    void write_stats(u32 view_hash, stats::sink_t& out)
     {
         const view_readback_t* vr = g_readbacks.find(view_hash);
         if (!vr || !vr->stats.valid) { return; }

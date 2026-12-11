@@ -53,7 +53,7 @@ namespace tau::renderer
         {
             VkCommandPoolCreateInfo cmd_pool_info = {VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
             cmd_pool_info.flags = VK_COMMAND_POOL_CREATE_TRANSIENT_BIT;
-            cmd_pool_info.queueFamilyIndex = static_cast<u32_t>(ctx.queue_fam_indices.graphics_family.value());
+            cmd_pool_info.queueFamilyIndex = static_cast<u32>(ctx.queue_fam_indices.graphics_family.value());
             VK_CHECK(vkCreateCommandPool(ctx.device, &cmd_pool_info, nullptr, &slot.command_pool));
 
             VkCommandBufferAllocateInfo cmd_buf_info = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
@@ -99,9 +99,9 @@ namespace tau::renderer
         struct pipeline_cache_stats_t
         {
             std::mutex mutex;
-            u32_t created_total = 0;
+            u32 created_total = 0;
             f64 milliseconds_total = 0.0;
-            u32_t created_since_save = 0;
+            u32 created_since_save = 0;
             std::chrono::steady_clock::time_point last_created;
         };
 

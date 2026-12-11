@@ -15,7 +15,7 @@ namespace tau::editor::light_gizmos
 {
     namespace
     {
-        constexpr u32_t CIRCLE_SEGMENTS = 32;
+        constexpr u32 CIRCLE_SEGMENTS = 32;
         constexpr vec4 COLOR = {1.0f, 0.85f, 0.3f, 1.0f};
         constexpr vec4 INNER_COLOR = {1.0f, 0.85f, 0.3f, 0.45f};
 
@@ -37,7 +37,7 @@ namespace tau::editor::light_gizmos
             void circle(vec3 center, vec3 axis_a, vec3 axis_b, f32 radius, vec4 color = COLOR)
             {
                 vec3 prev = center + axis_a * radius;
-                for (u32_t i = 1; i <= CIRCLE_SEGMENTS; i++)
+                for (u32 i = 1; i <= CIRCLE_SEGMENTS; i++)
                 {
                     const f32 t = 2.0f * PI * static_cast<f32>(i) / static_cast<f32>(CIRCLE_SEGMENTS);
                     const vec3 p = center + (axis_a * std::cos(t) + axis_b * std::sin(t)) * radius;
@@ -89,7 +89,7 @@ namespace tau::editor::light_gizmos
             const vec3 x = f.right * (size.x * 0.5f);
             const vec3 y = f.up * (size.y * 0.5f);
             const vec3 corners[4] = {f.origin - x - y, f.origin + x - y, f.origin + x + y, f.origin - x + y};
-            for (u32_t i = 0; i < 4; i++) { l.line(corners[i], corners[(i + 1) % 4]); }
+            for (u32 i = 0; i < 4; i++) { l.line(corners[i], corners[(i + 1) % 4]); }
             l.line(f.origin, f.origin + f.forward * 0.5f * std::fmax(size.x, size.y));
         }
 
@@ -106,7 +106,7 @@ namespace tau::editor::light_gizmos
         }
     } // namespace
 
-    void draw(ecs::registry_t& reg, const editor_context_t& ctx, u32_t view_hash)
+    void draw(ecs::registry_t& reg, const editor_context_t& ctx, u32 view_hash)
     {
         std::vector<renderer::overlay_line_t> out;
         lines_t lines{out};

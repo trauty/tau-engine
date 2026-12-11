@@ -5,4 +5,4 @@
 
 namespace tau { struct editor_context_t; }
 
-namespace tau::editor::decal_gizmos { void draw(ecs::registry_t& reg, const editor_context_t& ctx, u32_t view_hash); }
+namespace tau::editor::decal_gizmos { void draw(ecs::registry_t& reg, const editor_context_t& ctx, u32 view_hash); }

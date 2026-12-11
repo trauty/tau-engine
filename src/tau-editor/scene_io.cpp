@@ -39,7 +39,7 @@ namespace tau::editor::scene_io
     {
         constexpr SDL_DialogFileFilter SCENE_FILTER = {"Tau Scene", "scene"};
 
-        u64_t g_path_changes = 0;
+        u64 g_path_changes = 0;
 
         void SDLCALL open_scene_callback(void*, const char* const* filelist, int)
         {
@@ -217,7 +217,7 @@ namespace tau::editor::scene_io
             angle_axis(radians(30.0f), {0.0f, 1.0f, 0.0f}) * angle_axis(radians(-50.0f), {1.0f, 0.0f, 0.0f});
     }
 
-    u64_t path_changes() { return g_path_changes; }
+    u64 path_changes() { return g_path_changes; }
 
     void report_unknown_keys(const world_t& world, const editor_context_t& ctx)
     {
@@ -225,7 +225,7 @@ namespace tau::editor::scene_io
         if (ctx.project_assets_dir.empty()) { return; }
 
         std::vector<std::string_view> extensions;
-        for (const u64_t type_id : {get_type_id<scene_t>(), get_type_id<prefab_t>()})
+        for (const u64 type_id : {get_type_id<scene_t>(), get_type_id<prefab_t>()})
         {
             if (const asset_type_t* type = assets::type_by_id(type_id))
             {
@@ -267,7 +267,7 @@ namespace tau::editor::scene_io
         {
             const auto& [component, field, enum_value] = key;
             std::string where = files.front();
-            for (std::size_t i = 1; i < std::min<std::size_t>(files.size(), 3); i++) { where += ", " + files[i]; }
+            for (size_t i = 1; i < std::min<size_t>(files.size(), 3); i++) { where += ", " + files[i]; }
             if (files.size() > 3) { where += std::format(" and {} more", files.size() - 3); }
 
             if (field.empty())

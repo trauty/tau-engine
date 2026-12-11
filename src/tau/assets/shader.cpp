@@ -21,7 +21,7 @@ namespace tau
     {
         struct reader_t
         {
-            std::span<const u8_t> bytes;
+            std::span<const u8> bytes;
             size_t at = 0;
             bool ok = true;
 
@@ -37,7 +37,7 @@ namespace tau
             }
 
             template <typename T>
-            void read_array(std::vector<T>& out, u32_t count)
+            void read_array(std::vector<T>& out, u32 count)
             {
                 out.resize(count);
                 read(out.data(), count * sizeof(T));
@@ -47,7 +47,7 @@ namespace tau
 
     bool read_shader_file(const std::string& cooked_path, shader_file_t& out)
     {
-        const std::optional<std::vector<u8_t>> bytes = vfs::read_bytes(cooked_path);
+        const std::optional<std::vector<u8>> bytes = vfs::read_bytes(cooked_path);
         if (!bytes)
         {
             TAU_LOG_ERROR("SHADER", "Shader not found: {}", cooked_path);
@@ -56,7 +56,7 @@ namespace tau
         return parse_shader_file(cooked_path, *bytes, out);
     }
 
-    bool parse_shader_file(const std::string& cooked_path, std::span<const u8_t> bytes, shader_file_t& out)
+    bool parse_shader_file(const std::string& cooked_path, std::span<const u8> bytes, shader_file_t& out)
     {
         reader_t r{bytes};
         r.read(&out.header, sizeof(shader_header_t));
@@ -78,7 +78,7 @@ namespace tau
             r.read(&mod_header, sizeof(shader_module_header_t));
 
             out.module = {.name = mod_header.name, .size = mod_header.size, .kind = mod_header.kind};
-            for (u32_t j = 0; j < mod_header.member_count && r.ok; j++)
+            for (u32 j = 0; j < mod_header.member_count && r.ok; j++)
             {
                 shader_member_header_t m;
                 r.read(&m, sizeof(shader_member_header_t));
@@ -92,7 +92,7 @@ namespace tau
         for (shader_kernel_t& k : out.kernels)
         {
             if (!r.ok) { break; }
-            const std::size_t start = r.at;
+            const size_t start = r.at;
             r.read(&k.header, sizeof(shader_kernel_header_t));
             r.read_array(k.vert, k.header.vert_words);
             r.read_array(k.frag, k.header.frag_words);
@@ -112,7 +112,7 @@ namespace tau
         return true;
     }
 
-    std::optional<shader_t> tau::asset_loader_t<shader_t>::load(const std::string& path, std::span<const u8_t> bytes)
+    std::optional<shader_t> tau::asset_loader_t<shader_t>::load(const std::string& path, std::span<const u8> bytes)
     {
         shader_file_t file;
         if (!parse_shader_file(path, bytes, file)) { return std::nullopt; }
@@ -122,7 +122,7 @@ namespace tau
         for (const shader_kernel_t& k : file.kernels)
         {
             if (k.header.kind != kernel_kind_e::RASTER) { continue; }
-            for (u32_t i = 0; i < k.header.color_count; i++)
+            for (u32 i = 0; i < k.header.color_count; i++)
             {
                 const VkFormat f = static_cast<VkFormat>(k.header.color_formats[i]);
                 shader.target_formats.push_back(f == VK_FORMAT_UNDEFINED ? renderer::swapchain::state().format : f);

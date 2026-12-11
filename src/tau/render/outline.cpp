@@ -28,14 +28,14 @@ namespace tau::renderer::outline
 
         pipelines::pipeline_h g_mask;
         pipelines::pipeline_h g_composite;
-        u32_t g_max_groups = 65535;
+        u32 g_max_groups = 65535;
 
         // what submit() gathered for this frame
         render_scene_t* g_scene = nullptr;
-        std::vector<u32_t> g_entries; // uint2 pairs
-        std::vector<u32_t> g_selected_bits;
-        std::vector<u32_t> g_highlight_bits;
-        u32_t g_slot_count = 0;
+        std::vector<u32> g_entries; // uint2 pairs
+        std::vector<u32> g_selected_bits;
+        std::vector<u32> g_highlight_bits;
+        u32 g_slot_count = 0;
         bool g_any_selected = false;
         bool g_any_highlight = false;
 
@@ -46,8 +46,8 @@ namespace tau::renderer::outline
             graph::image_h vis;
             graph::image_h mask;
             graph::image_h depth;
-            u32_t groups_y = 1;
-            u32_t view_hash = 0;
+            u32 groups_y = 1;
+            u32 view_hash = 0;
         };
 
         gpu::OutlineParams resolve(const graph::graph_t& g, const pass_t& p)
@@ -103,19 +103,18 @@ namespace tau::renderer::outline
 
             const VkExtent2D render = graph::extent(g, t.vis);
             const VkExtent2D output = graph::extent(g, t.final_output);
-            const u32_t entries = static_cast<u32_t>(g_entries.size() / 2);
+            const u32 entries = static_cast<u32>(g_entries.size() / 2);
 
             pass_t p;
             p.view_hash = t.view.name_hash;
             p.clusters = t.vis_clusters;
             p.vis = t.vis;
             p.depth = t.scene_depth;
-            p.params.entries = upload_frame_data(g_entries.data(), g_entries.size() * sizeof(u32_t));
+            p.params.entries = upload_frame_data(g_entries.data(), g_entries.size() * sizeof(u32));
             p.params.selected_bits =
-                g_any_selected ? upload_frame_data(g_selected_bits.data(), g_selected_bits.size() * sizeof(u32_t)) : 0;
+                g_any_selected ? upload_frame_data(g_selected_bits.data(), g_selected_bits.size() * sizeof(u32)) : 0;
             p.params.highlight_bits =
-                g_any_highlight ? upload_frame_data(g_highlight_bits.data(), g_highlight_bits.size() * sizeof(u32_t))
-                                : 0;
+                g_any_highlight ? upload_frame_data(g_highlight_bits.data(), g_highlight_bits.size() * sizeof(u32)) : 0;
             p.params.selected_color = SELECTED_COLOR;
             p.params.highlight_color = HIGHLIGHT_COLOR;
             p.params.slot_count = g_slot_count;
@@ -142,19 +141,19 @@ namespace tau::renderer::outline
             clear_frame();
         }
 
-        void add(render_scene_t& scene, std::span<const u32_t> slots, std::vector<u32_t>& bits, u32_t flag)
+        void add(render_scene_t& scene, std::span<const u32> slots, std::vector<u32>& bits, u32 flag)
         {
             const auto instances = table::lock(std::as_const(scene.instances));
             const geometry::parts_lock_t parts = geometry::lock_parts();
-            const u32_t total = instances.slots();
-            for (const u32_t slot : slots)
+            const u32 total = instances.slots();
+            for (const u32 slot : slots)
             {
                 if (slot >= total) { continue; }
                 bits[slot >> 5] |= 1u << (slot & 31u);
                 const gpu::Instance& inst = *instances.row<gpu::Instance>(0, slot);
                 if ((inst.flags & TAU_INSTANCE_REMOVED) != 0) { continue; }
-                const u32_t meshlets = parts.cull(inst.part).level0_meshlets;
-                for (u32_t m = 0; m < meshlets; m++)
+                const u32 meshlets = parts.cull(inst.part).level0_meshlets;
+                for (u32 m = 0; m < meshlets; m++)
                 {
                     g_entries.push_back(slot);
                     g_entries.push_back(m | flag << 31);
@@ -181,14 +180,14 @@ namespace tau::renderer::outline
         g_composite = {};
     }
 
-    void submit(world_t& world, std::span<const u32_t> selected, std::span<const u32_t> highlighted)
+    void submit(world_t& world, std::span<const u32> selected, std::span<const u32> highlighted)
     {
         clear_frame();
         render_scene_t* scene = scene::of(world);
         if (!scene || (selected.empty() && highlighted.empty())) { return; }
         g_scene = scene;
         g_slot_count = scene->instances.slots;
-        const std::size_t words = (g_slot_count + 31) / 32;
+        const size_t words = (g_slot_count + 31) / 32;
         g_selected_bits.assign(words, 0u);
         g_highlight_bits.assign(words, 0u);
         add(*scene, selected, g_selected_bits, 0);

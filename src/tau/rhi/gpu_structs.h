@@ -12,12 +12,12 @@
 
 namespace tau::gpu
 {
-    using uint = u32_t;
+    using uint = u32;
     using float2 = vec2;
     struct uint2
     {
-        u32_t x = 0;
-        u32_t y = 0;
+        u32 x = 0;
+        u32 y = 0;
     };
     using float3 = vec3;
     using float4 = vec4;
@@ -29,9 +29,9 @@ namespace tau::gpu
     };
     struct uint3
     {
-        u32_t x = 0;
-        u32_t y = 0;
-        u32_t z = 0;
+        u32 x = 0;
+        u32 y = 0;
+        u32 z = 0;
     };
     struct int4
     {
@@ -49,7 +49,7 @@ namespace tau::gpu
         float4x4() = default;
         float4x4(const mat4& m)
         {
-            for (int r = 0; r < 4; r++) { rows[r] = {m[0][r], m[1][r], m[2][r], m[3][r]}; }
+            for (i32 r = 0; r < 4; r++) { rows[r] = {m[0][r], m[1][r], m[2][r], m[3][r]}; }
         }
     };
 #endif

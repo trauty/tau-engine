@@ -31,13 +31,13 @@ namespace tau::renderer::path_trace
     {
         bool valid = false;
         // in the view's mean after the last frame
-        u32_t samples = 0;
-        u32_t max_samples = 0;
+        u32 samples = 0;
+        u32 max_samples = 0;
         // the view's accumulation started over since start
-        u32_t resets = 0;
+        u32 resets = 0;
     };
     // the view's, after its last traced frame
-    TAU_ENGINE_API stats_t stats(u32_t view_hash = frame::MAIN_VIEW);
+    TAU_ENGINE_API stats_t stats(u32 view_hash = frame::MAIN_VIEW);
     // stats provider
-    void write_stats(u32_t view_hash, stats::sink_t& out);
+    void write_stats(u32 view_hash, stats::sink_t& out);
 } // namespace tau::renderer::path_trace

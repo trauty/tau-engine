@@ -11,8 +11,8 @@ namespace tau::time
         f64 time = 0.0;
         f64 dt = 0.0;
 
-        u64_t start_ticks = 0;
-        u64_t last_ticks = 0;
+        u64 start_ticks = 0;
+        u64 last_ticks = 0;
         f64 frame_step = 0.0;
     } // namespace
 
@@ -20,7 +20,7 @@ namespace tau::time
 
     void update()
     {
-        const u64_t cur_ticks = SDL_GetTicksNS();
+        const u64 cur_ticks = SDL_GetTicksNS();
 
         if (start_ticks == 0)
         {

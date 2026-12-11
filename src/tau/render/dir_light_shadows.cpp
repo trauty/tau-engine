@@ -36,12 +36,12 @@ namespace tau::renderer::dir_light_shadows
             // this frame's passes, [first_pass, end_pass); the pyramid's among them
             bool built = false;
             bool minmax_built = false;
-            u32_t first_pass = 0;
-            u32_t end_pass = 0;
+            u32 first_pass = 0;
+            u32 end_pass = 0;
             // the casters the cached quadrants hold; also catches changes in frames that built no cascades
             const render_scene_t* casters_scene = nullptr;
-            u64_t casters_version = 0;
-            u64_t frame = 0;
+            u64 casters_version = 0;
+            u64 frame = 0;
         };
         history::view_map_t<view_state_t> g_views;
 
@@ -49,7 +49,7 @@ namespace tau::renderer::dir_light_shadows
         {
             graph::buffer_h range;
             graph::image_h depth;
-            u32_t view_hash = 0;
+            u32 view_hash = 0;
         };
 
         struct fit_pass_t
@@ -58,7 +58,7 @@ namespace tau::renderer::dir_light_shadows
             graph::buffer_h range;
             graph::buffer_h cascades;
             graph::image_h atlas;
-            u32_t view_hash = 0;
+            u32 view_hash = 0;
         };
 
         struct draw_pass_t
@@ -67,11 +67,11 @@ namespace tau::renderer::dir_light_shadows
             graph::buffer_h clusters;
             graph::buffer_h cascades;
             VkDeviceAddress buckets = 0;
-            u32_t capacity[TAU_CULL_BUCKETS] = {};
-            u32_t mesh_groups_x = 0;
-            u32_t cascade = 0;
-            u32_t res = 0;
-            u32_t view_hash = 0;
+            u32 capacity[TAU_CULL_BUCKETS] = {};
+            u32 mesh_groups_x = 0;
+            u32 cascade = 0;
+            u32 res = 0;
+            u32 view_hash = 0;
         };
 
         struct minmax_pass_t
@@ -79,7 +79,7 @@ namespace tau::renderer::dir_light_shadows
             graph::image_h atlas;
             graph::image_h minmax;
             graph::buffer_h cascades;
-            u32_t view_hash = 0;
+            u32 view_hash = 0;
             // every quadrant, not only the rendered ones
             bool all = false;
         };
@@ -89,7 +89,7 @@ namespace tau::renderer::dir_light_shadows
             graph::image_h normal;
             graph::image_h depth;
             graph::image_h color;
-            u32_t view_hash = 0;
+            u32 view_hash = 0;
         };
 
         void record_range_clear(const graph::record_ctx_t& rc, const void* data)
@@ -155,7 +155,7 @@ namespace tau::renderer::dir_light_shadows
             vkCmdClearAttachments(rc.cmd, 1, &clear, 1, &rect);
             vkCmdEndConditionalRenderingEXT(rc.cmd);
 
-            const u32_t globals = frame::view_globals_offset(d.view_hash);
+            const u32 globals = frame::view_globals_offset(d.view_hash);
 
             const gpu::VisParams params = {
                 .clusters = graph::address(g, d.clusters),
@@ -167,10 +167,10 @@ namespace tau::renderer::dir_light_shadows
             const VkDeviceAddress params_address = upload_frame_data(&params, sizeof(params));
             const VkBuffer args = graph::buffer(g, d.counters);
             pipelines::pipeline_h bound;
-            for (u32_t b = 0; b < TAU_CULL_BUCKETS; b++)
+            for (u32 b = 0; b < TAU_CULL_BUCKETS; b++)
             {
                 if (d.capacity[b] == 0) { continue; }
-                const u32_t kind = b % TAU_CULL_KINDS;
+                const u32 kind = b % TAU_CULL_KINDS;
                 const pipelines::pipeline_h pipeline = kind == 0 ? g_opaque : pipelines::variant(g_masked, kind - 1);
                 if (!(pipeline == bound))
                 {
@@ -186,18 +186,18 @@ namespace tau::renderer::dir_light_shadows
         {
             const minmax_pass_t& m = *static_cast<const minmax_pass_t*>(data);
             const graph::graph_t& g = *rc.graph;
-            const u32_t atlas_res = graph::extent(g, m.atlas).width;
+            const u32 atlas_res = graph::extent(g, m.atlas).width;
             gpu::ShadowMinMaxParams p = {
                 .cascades = graph::address(g, m.cascades),
                 .atlas = graph::sampled_id(g, m.atlas),
                 .atlas_res = atlas_res,
                 .levels = TAU_DIR_LIGHT_MINMAX_LEVELS,
             };
-            for (u32_t l = 0; l < TAU_DIR_LIGHT_MINMAX_LEVELS; l++) { p.out[l] = graph::storage_id(g, m.minmax, l); }
+            for (u32 l = 0; l < TAU_DIR_LIGHT_MINMAX_LEVELS; l++) { p.out[l] = graph::storage_id(g, m.minmax, l); }
             p.all = m.all ? 1u : 0u;
             if (!pipelines::bind(rc, g_minmax, frame::view_globals_offset(m.view_hash))) { return; }
             pipelines::push(rc.cmd, {upload_frame_data(&p, sizeof(p)), 0, 0, 0});
-            const u32_t tiles = atlas_res / TAU_SHADOW_MINMAX_TILE;
+            const u32 tiles = atlas_res / TAU_SHADOW_MINMAX_TILE;
             vkCmdDispatch(rc.cmd, tiles, tiles, 1);
         }
 
@@ -219,7 +219,7 @@ namespace tau::renderer::dir_light_shadows
         gpu::DirLightFitParams fit_params(view_state_t& vs, const render_scene_t& rs, const frame::render_view_t& view,
                                           const shadow_settings_t& s)
         {
-            const u32_t res = s.dir_light_resolution;
+            const u32 res = s.dir_light_resolution;
             gpu::DirLightFitParams p = {};
             p.inv_view = inverse(view.view);
             // no casters: an empty box around nothing
@@ -232,7 +232,7 @@ namespace tau::renderer::dir_light_shadows
             p.near_z = view.projection[3][2];
             p.max_dist = std::max(rs.environment.shadow_distance * s.distance_scale, 1.0f);
             p.res = res;
-            p.frame = static_cast<u32_t>(vs.frame);
+            p.frame = static_cast<u32>(vs.frame);
             if (&rs != vs.casters_scene || rs.casters_version != vs.casters_version)
             {
                 p.flags = TAU_DIR_LIGHT_FIT_CASTERS_CHANGED;
@@ -297,7 +297,7 @@ namespace tau::renderer::dir_light_shadows
         if (!geometry_cull::begin_cascades(g, *scene, set, view.name_hash, cv)) { return; }
 
         // whole min / max tiles per quadrant (settings::sanitize)
-        const u32_t res = set.graphics.shadows.dir_light_resolution;
+        const u32 res = set.graphics.shadows.dir_light_resolution;
         // contents and layout kept across frames: unchanged cascades are not drawn again; transfer for readbacks
         t.dir_light.atlas =
             graph::persistent_image(g, "DirLightCascadeAtlas",
@@ -337,7 +337,7 @@ namespace tau::renderer::dir_light_shadows
         graph::use(g, pass, range, access_e::STORAGE_READ);
         graph::use(g, pass, t.dir_light.cascades, access_e::STORAGE_READ_WRITE);
 
-        for (u32_t c = 0; c < TAU_DIR_LIGHT_CASCADES; c++)
+        for (u32 c = 0; c < TAU_DIR_LIGHT_CASCADES; c++)
         {
             geometry_cull::cull_cascade(g, cv, c, t.dir_light.cascades);
             draw_pass_t d;
@@ -368,7 +368,7 @@ namespace tau::renderer::dir_light_shadows
         if (!vs.minmax_built) { vs.minmax_current = false; }
         else
         {
-            const u32_t cells = 2 * res / TAU_DIR_LIGHT_MINMAX_CELL;
+            const u32 cells = 2 * res / TAU_DIR_LIGHT_MINMAX_CELL;
             t.dir_light.minmax =
                 graph::persistent_image(g, "DirLightShadowMinMax",
                                         {.format = VK_FORMAT_R32G32_SFLOAT,

@@ -42,7 +42,7 @@ namespace tau::renderer::volumetrics
         constexpr vec3 EVOLUTION_DIR = {0.0f, 1.0f, 0.0f};
         // the noise tiles every this many cells
         constexpr f64 NOISE_PERIOD = 256.0;
-        static_assert(TAU_FOG_DENSE_LIGHT_GRIDS == sizeof(gpu::FogDenseVolume::light_slots) / sizeof(u32_t));
+        static_assert(TAU_FOG_DENSE_LIGHT_GRIDS == sizeof(gpu::FogDenseVolume::light_slots) / sizeof(u32));
         constexpr const char* HISTORY = "Froxels";
         constexpr const char* LIGHTS_HISTORY = "FogLights";
         constexpr const char* LIGHTS_DEPTH = "FogLightsDepth";
@@ -73,7 +73,7 @@ namespace tau::renderer::volumetrics
             graph::image_h light_t[TAU_FOG_DENSE_LIGHT_GRIDS];
         };
 
-        enum class dense_job_e : u8_t
+        enum class dense_job_e : u8
         {
             BAKE,
             BRICKS,
@@ -88,8 +88,8 @@ namespace tau::renderer::volumetrics
             graph::image_h out;
             graph::image_h in;
             // its dense slot; a grid's light grid, ~0u: the directional light's
-            u32_t slot = 0;
-            u32_t grid = ~0u;
+            u32 slot = 0;
+            u32 grid = ~0u;
         };
         // this frame's, from begin
         struct frame_t
@@ -99,24 +99,24 @@ namespace tau::renderer::volumetrics
             gpu::FogData data = {};
             std::vector<gpu::FogVolume> volumes;
             // per light slot, FogData.light_media
-            std::vector<u32_t> light_media;
+            std::vector<u32> light_media;
             // the slots of the lights scattering per pixel (fog_lights.slang) in the main view
-            std::vector<u32_t> pixel_lights;
+            std::vector<u32> pixel_lights;
             // the dense volumes (FogData.dense, the scene's order), their images, per light slot the dense volumes
             // it reaches (FogData.light_dense), this frame's dense dispatches
             std::vector<gpu::FogDenseVolume> dense;
             std::vector<dense_images_t> dense_images;
-            std::vector<u32_t> light_dense;
+            std::vector<u32> light_dense;
             std::vector<dense_job_t> dense_jobs;
             // a dense volume touches the main view's frustum
             bool dense_in_view = false;
             bool lights_in_medium = false;
-            u32_t view_hash = 0;
+            u32 view_hash = 0;
             VkExtent2D extent{};
             // the history's: valid (last frame's at the same dims), its blend
             bool hist_valid = false;
             f32 blend = 1.0f;
-            u32_t flags = 0;
+            u32 flags = 0;
             graph::image_h hist_in;
             // the froxels' GI source as written this frame (build)
             graph::image_h source;
@@ -132,15 +132,15 @@ namespace tau::renderer::volumetrics
         struct state_t
         {
             // the view whose grid is allocated, 0: none
-            u32_t view_hash = 0;
-            u32_t dims[3] = {};
-            u64_t frame = ~0ull;
+            u32 view_hash = 0;
+            u32 dims[3] = {};
+            u64 frame = ~0ull;
             // the source holds that frame's
             bool source = false;
-            u32_t history_frames = 0;
+            u32 history_frames = 0;
             // last frame's per-pixel lights' and march's scale
-            u32_t pixel_scale = 2;
-            u32_t dense_scale = 2;
+            u32 pixel_scale = 2;
+            u32 dense_scale = 2;
         };
         state_t g_state;
         stats_t g_stats;
@@ -149,9 +149,9 @@ namespace tau::renderer::volumetrics
         struct dense_slot_t
         {
             // 0: free
-            u64_t key = 0;
+            u64 key = 0;
             // the bake's inputs and offsets as last baked; 0: never
-            u64_t hash = 0;
+            u64 hash = 0;
             vec3 wind_offset = {};
             vec3 detail_offset = {};
             // the directional light's direction its grid was built for
@@ -160,7 +160,7 @@ namespace tau::renderer::volumetrics
             // a local light's grid: its slot (~0u: none), position and radius as built
             struct light_grid_t
             {
-                u32_t slot = ~0u;
+                u32 slot = ~0u;
                 vec4 key = {};
                 bool built = false;
             } lights[TAU_FOG_DENSE_LIGHT_GRIDS];
@@ -168,9 +168,9 @@ namespace tau::renderer::volumetrics
         std::vector<dense_slot_t> g_dense;
         // the dense volumes' clock (seconds, while animated)
         f64 g_dense_time = 0.0;
-        u64_t g_media_version = 1;
+        u64 g_media_version = 1;
 
-        graph::image_desc_t grid_desc(u32_t x, u32_t y, u32_t z)
+        graph::image_desc_t grid_desc(u32 x, u32 y, u32 z)
         {
             return {.format = FORMAT,
                     .width = x,
@@ -179,14 +179,14 @@ namespace tau::renderer::volumetrics
                     .usage = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT};
         }
 
-        u32_t gi_dim(u32_t n) { return (n + TAU_FROXEL_GI_DIV - 1) / TAU_FROXEL_GI_DIV; }
+        u32 gi_dim(u32 n) { return (n + TAU_FROXEL_GI_DIV - 1) / TAU_FROXEL_GI_DIV; }
 
         // a sphere touching the view's frustum (left, right, bottom, top, near), no view: true
         bool seen(const frame::render_view_t* view, vec3 c, f32 r)
         {
             if (!view) { return true; }
             const mat4& m = view->view_proj;
-            const auto row = [&](int i) { return vec4{m[0][i], m[1][i], m[2][i], m[3][i]}; };
+            const auto row = [&](i32 i) { return vec4{m[0][i], m[1][i], m[2][i], m[3][i]}; };
             for (const vec4& p : {row(3) + row(0), row(3) - row(0), row(3) + row(1), row(3) - row(1), row(3) - row(2)})
             {
                 if (dot(p.xyz(), c) + p.w < -r * length(p.xyz())) { return false; }
@@ -198,7 +198,7 @@ namespace tau::renderer::volumetrics
         f32 box_distance2(const vec3& p, const vec3& lo, const vec3& hi)
         {
             f32 d2 = 0.0f;
-            for (int a = 0; a < 3; a++)
+            for (i32 a = 0; a < 3; a++)
             {
                 const f32 d = p[a] - std::clamp(p[a], lo[a], hi[a]);
                 d2 += d * d;
@@ -209,24 +209,24 @@ namespace tau::renderer::volumetrics
         // each light slot's volumes and dense volumes: those whose bounds its range sphere reaches (every point it
         // lights lies inside it, so the segment towards it crosses no other). Returns the lights among them the view
         // can see lit: their sphere touches its frustum
-        u32_t light_media(const render_scene_t& scene, const frame::render_view_t* view, std::vector<u32_t>& out,
-                          std::vector<u32_t>& dense)
+        u32 light_media(const render_scene_t& scene, const frame::render_view_t* view, std::vector<u32>& out,
+                        std::vector<u32>& dense)
         {
-            u32_t in_view = 0;
+            u32 in_view = 0;
             const auto lights = table::lock(scene.lights);
             out.assign(std::max(lights.slots(), 1u), 0u);
             dense.assign(std::max(lights.slots(), 1u), 0u);
-            for (u32_t slot = 0; slot < lights.slots(); slot++)
+            for (u32 slot = 0; slot < lights.slots(); slot++)
             {
                 const gpu::Light& l = *lights.row<gpu::Light>(0, slot);
                 if (!(l.range > 0.0f)) { continue; }
                 const f32 r2 = l.range * l.range;
-                for (u32_t i = 0; i < scene.fog_volumes.size(); i++)
+                for (u32 i = 0; i < scene.fog_volumes.size(); i++)
                 {
                     const gpu::FogVolume& v = scene.fog_volumes[i];
                     if (box_distance2(l.position, v.aabb_lo, v.aabb_hi) <= r2) { out[slot] |= 1u << std::min(i, 31u); }
                 }
-                for (u32_t i = 0; i < scene.dense_volumes.size(); i++)
+                for (u32 i = 0; i < scene.dense_volumes.size(); i++)
                 {
                     const gpu::FogDenseVolume& v = scene.dense_volumes[i].gpu;
                     if (box_distance2(l.position, v.aabb_lo, v.aabb_hi) <= r2) { dense[slot] |= 1u << i; }
@@ -240,11 +240,11 @@ namespace tau::renderer::volumetrics
         // frustum and reaching into the medium (the height fog: everywhere, else a volume: light_media; a dense volume
         // only while the march does not take them: light_dense); slots below the grid's count (0: local lights off)
         void pixel_lights(const render_scene_t& scene, const frame::render_view_t& view, bool height, bool all,
-                          bool dense, u32_t count, std::vector<u32_t>& out)
+                          bool dense, u32 count, std::vector<u32>& out)
         {
             out.clear();
             const auto lights = table::lock(scene.lights);
-            for (u32_t slot = 0; slot < std::min(lights.slots(), count); slot++)
+            for (u32 slot = 0; slot < std::min(lights.slots(), count); slot++)
             {
                 const gpu::Light& l = *lights.row<gpu::Light>(0, slot);
                 const gpu::LightShape& shape = *lights.row<gpu::LightShape>(1, slot);
@@ -259,23 +259,23 @@ namespace tau::renderer::volumetrics
         }
 
         // the columns' cell count at 16:9 (160: 160 x 90) at any aspect, split by it; at most a cell per 4 px
-        void grid_xy(u32_t columns, VkExtent2D extent, u32_t& x, u32_t& y)
+        void grid_xy(u32 columns, VkExtent2D extent, u32& x, u32& y)
         {
             const f64 c = static_cast<f64>(columns);
             const f64 cells = c * std::round(c * 9.0 / 16.0);
             const f64 aspect = static_cast<f64>(extent.width) / static_cast<f64>(extent.height);
-            const auto axis = [](f64 v, u32_t pixels)
-            { return std::clamp(static_cast<u32_t>(std::lround(v)), 1u, std::min(512u, (pixels + 3) / 4)); };
+            const auto axis = [](f64 v, u32 pixels)
+            { return std::clamp(static_cast<u32>(std::lround(v)), 1u, std::min(512u, (pixels + 3) / 4)); };
             x = axis(std::sqrt(cells * aspect), extent.width);
             y = axis(std::sqrt(cells / aspect), extent.height);
         }
 
-        void release_slot_image(graph::graph_t& g, const char* name, u32_t slot)
+        void release_slot_image(graph::graph_t& g, const char* name, u32 slot)
         {
             if (graph::persistent_alive(g, name, slot)) { graph::release_persistent(g, name, slot); }
         }
 
-        void release_dense_slot(graph::graph_t& g, u32_t slot)
+        void release_dense_slot(graph::graph_t& g, u32 slot)
         {
             release_slot_image(g, DENSE_DENSITY, slot);
             release_slot_image(g, DENSE_BRICKS, slot);
@@ -286,7 +286,7 @@ namespace tau::renderer::volumetrics
 
         void release_dense(graph::graph_t& g)
         {
-            for (u32_t i = 0; i < g_dense.size(); i++)
+            for (u32 i = 0; i < g_dense.size(); i++)
             {
                 if (g_dense[i].key != 0) { release_dense_slot(g, i); }
             }
@@ -296,7 +296,7 @@ namespace tau::renderer::volumetrics
         void release(graph::graph_t& g)
         {
             if (g_state.view_hash == 0) { return; }
-            const u32_t key = g_state.view_hash;
+            const u32 key = g_state.view_hash;
             if (graph::persistent_alive(g, SOURCE, key)) { graph::release_persistent(g, SOURCE, key); }
             g_state = {};
         }
@@ -310,17 +310,17 @@ namespace tau::renderer::volumetrics
             graph::image_h gi_sh[3];
             graph::image_h source;
             f32 blend = 1.0f;
-            u32_t flags = 0;
-            u32_t near_taps = 1;
+            u32 flags = 0;
+            u32 near_taps = 1;
             bool medium = false;
             // the scene holds dense volumes
             bool dense = false;
-            u32_t dims[3] = {};
-            u32_t view_hash = 0;
+            u32 dims[3] = {};
+            u32 view_hash = 0;
         };
 
-        void dispatch(const graph::record_ctx_t& rc, pipelines::pipeline_h pipeline, const pass_t& d, u32_t x, u32_t y,
-                      u32_t z)
+        void dispatch(const graph::record_ctx_t& rc, pipelines::pipeline_h pipeline, const pass_t& d, u32 x, u32 y,
+                      u32 z)
         {
             const graph::graph_t& g = *rc.graph;
             gpu::FroxelParams p = {};
@@ -330,7 +330,7 @@ namespace tau::renderer::volumetrics
             // the passes share these: one a view culls has no id
             const auto id = [&g](graph::image_h h) { return graph::realized(g, h) ? graph::storage_id(g, h) : 0u; };
             p.integrated = id(d.integrated);
-            for (u32_t c = 0; c < 3; c++) { p.sh_out[c] = id(d.gi_sh[c]); }
+            for (u32 c = 0; c < 3; c++) { p.sh_out[c] = id(d.gi_sh[c]); }
             p.source_out = id(d.source);
             p.blend = d.blend;
             p.flags = d.flags;
@@ -351,7 +351,7 @@ namespace tau::renderer::volumetrics
         void record_light(const graph::record_ctx_t& rc, const void* data)
         {
             const pass_t& d = *static_cast<const pass_t*>(data);
-            const u32_t k = (d.near_taps > 1 ? 1 : 0) | (d.medium ? 2 : 0) | (d.dense ? 4 : 0);
+            const u32 k = (d.near_taps > 1 ? 1 : 0) | (d.medium ? 2 : 0) | (d.dense ? 4 : 0);
             dispatch(rc, g_light[k], d, d.dims[0], d.dims[1], d.dims[2]);
         }
 
@@ -369,14 +369,14 @@ namespace tau::renderer::volumetrics
             graph::image_h hist_depth_in;
             graph::image_h out;
             graph::image_h depth_out;
-            u32_t scale = 2;
-            u32_t samples = 8;
+            u32 scale = 2;
+            u32 samples = 8;
             f32 blend = 1.0f;
-            u32_t size[2] = {};
-            u32_t view_hash = 0;
+            u32 size[2] = {};
+            u32 view_hash = 0;
             // the per-pixel lights' slots
             VkDeviceAddress list = 0;
-            u32_t count = 0;
+            u32 count = 0;
             // the scene holds dense volumes (fog_lights.slang's dense kernel)
             bool dense = false;
         };
@@ -411,9 +411,9 @@ namespace tau::renderer::volumetrics
             graph::image_h in;
             graph::image_h out;
             graph::image_h depth;
-            u32_t view = 0;
+            u32 view = 0;
             VkExtent2D extent{};
-            u32_t view_hash = 0;
+            u32 view_hash = 0;
         };
 
         void record_apply(const graph::record_ctx_t& rc, const void* data)
@@ -432,7 +432,7 @@ namespace tau::renderer::volumetrics
         struct dense_pass_t
         {
             dense_job_e kind = dense_job_e::BAKE;
-            u32_t view_hash = 0;
+            u32 view_hash = 0;
         };
 
         void record_dense(const graph::record_ctx_t& rc, const void* data)
@@ -449,12 +449,12 @@ namespace tau::renderer::volumetrics
                 p.density = job.in.valid() ? graph::sampled_id(g, job.in) : 0u;
                 pipelines::push(rc.cmd, {upload_frame_data(&p, sizeof(p)), 0, 0, 0});
                 const gpu::uint3 n = d.kind == dense_job_e::BAKE ? p.dims : p.out_dims;
-                constexpr u32_t G = TAU_FOG_DENSE_BAKE_GROUP;
+                constexpr u32 G = TAU_FOG_DENSE_BAKE_GROUP;
                 vkCmdDispatch(rc.cmd, (n.x + G - 1) / G, (n.y + G - 1) / G, (n.z + G - 1) / G);
             }
         }
 
-        graph::image_desc_t dense_desc(u32_t x, u32_t y, u32_t z)
+        graph::image_desc_t dense_desc(u32 x, u32 y, u32 z)
         {
             return {.format = DENSE_FORMAT,
                     .width = x,
@@ -464,14 +464,13 @@ namespace tau::renderer::volumetrics
         }
 
         // a light's grid's texels per axis: the voxels / div, at least 8 (the voxels where fewer), at most most
-        u32_t grid_dim(u32_t n, u32_t div, u32_t most)
-        { return std::clamp((n + div - 1) / div, std::min(n, 8u), most); }
+        u32 grid_dim(u32 n, u32 div, u32 most) { return std::clamp((n + div - 1) / div, std::min(n, 8u), most); }
 
         // the offsets modulo the noise's period, in noise cells
         vec3 wrap_offset(const vec3& velocity, f64 time, f32 frequency)
         {
             vec3 o;
-            for (int a = 0; a < 3; a++)
+            for (i32 a = 0; a < 3; a++)
             {
                 o[a] = static_cast<f32>(
                     std::fmod(static_cast<f64>(velocity[a]) * time * static_cast<f64>(frequency), NOISE_PERIOD));
@@ -499,15 +498,15 @@ namespace tau::renderer::volumetrics
                 return;
             }
             if (set.debug.volumetrics.dense_animate) { g_dense_time += static_cast<f64>(frame::frame_dt()); }
-            const u32_t n = static_cast<u32_t>(scene.dense_volumes.size());
-            std::vector<u32_t> slots(n, ~0u);
-            std::vector<u8_t> kept(g_dense.size(), 0);
-            for (u32_t i = 0; i < n; i++)
+            const u32 n = static_cast<u32>(scene.dense_volumes.size());
+            std::vector<u32> slots(n, ~0u);
+            std::vector<u8> kept(g_dense.size(), 0);
+            for (u32 i = 0; i < n; i++)
             {
-                const u64_t key = scene.dense_volumes[i].key;
-                u32_t slot = ~0u;
-                u32_t free = ~0u;
-                for (u32_t k = 0; k < g_dense.size(); k++)
+                const u64 key = scene.dense_volumes[i].key;
+                u32 slot = ~0u;
+                u32 free = ~0u;
+                for (u32 k = 0; k < g_dense.size(); k++)
                 {
                     if (g_dense[k].key == key && !kept[k]) { slot = k; }
                     if (g_dense[k].key == 0 && free == ~0u) { free = k; }
@@ -516,7 +515,7 @@ namespace tau::renderer::volumetrics
                 {
                     if (free == ~0u)
                     {
-                        free = static_cast<u32_t>(g_dense.size());
+                        free = static_cast<u32>(g_dense.size());
                         g_dense.emplace_back();
                         kept.push_back(0);
                     }
@@ -527,18 +526,18 @@ namespace tau::renderer::volumetrics
                 kept[slot] = 1;
                 slots[i] = slot;
             }
-            for (u32_t k = 0; k < g_dense.size(); k++)
+            for (u32 k = 0; k < g_dense.size(); k++)
             {
                 if (!kept[k] && g_dense[k].key != 0) { release_dense_slot(g, k); }
             }
 
             const auto lights = table::lock(scene.lights);
-            const u32_t grids = s.dense_light_grids;
+            const u32 grids = s.dense_light_grids;
             const bool dir_light = lighting.dir_light;
             g_frame.dense.resize(n);
             g_frame.dense_images.assign(n, {});
             bool changed = false;
-            for (u32_t i = 0; i < n; i++)
+            for (u32 i = 0; i < n; i++)
             {
                 const render_scene_t::dense_volume_t& in = scene.dense_volumes[i];
                 dense_slot_t& st = g_dense[slots[i]];
@@ -554,17 +553,16 @@ namespace tau::renderer::volumetrics
                     g_frame.dense_in_view = true;
                 }
 
-                const u32_t slot = slots[i];
+                const u32 slot = slots[i];
                 const bool alive =
                     graph::persistent_alive(g, DENSE_DENSITY, slot) && graph::persistent_alive(g, DENSE_BRICKS, slot);
                 im.density =
                     graph::persistent_image(g, DENSE_DENSITY, dense_desc(in.dims[0], in.dims[1], in.dims[2]), slot);
-                const u32_t bd[3] = {(in.dims[0] + TAU_FOG_DENSE_BRICK - 1) / TAU_FOG_DENSE_BRICK,
-                                     (in.dims[1] + TAU_FOG_DENSE_BRICK - 1) / TAU_FOG_DENSE_BRICK,
-                                     (in.dims[2] + TAU_FOG_DENSE_BRICK - 1) / TAU_FOG_DENSE_BRICK};
+                const u32 bd[3] = {(in.dims[0] + TAU_FOG_DENSE_BRICK - 1) / TAU_FOG_DENSE_BRICK,
+                                   (in.dims[1] + TAU_FOG_DENSE_BRICK - 1) / TAU_FOG_DENSE_BRICK,
+                                   (in.dims[2] + TAU_FOG_DENSE_BRICK - 1) / TAU_FOG_DENSE_BRICK};
                 im.bricks = graph::persistent_image(g, DENSE_BRICKS, dense_desc(bd[0], bd[1], bd[2]), slot);
-                g_stats.dense_bytes +=
-                    2ull * (u64_t(in.dims[0]) * in.dims[1] * in.dims[2] + u64_t(bd[0]) * bd[1] * bd[2]);
+                g_stats.dense_bytes += 2ull * (u64(in.dims[0]) * in.dims[1] * in.dims[2] + u64(bd[0]) * bd[1] * bd[2]);
 
                 // the bake: new, changed or its noise moved
                 const bool noise = in.frequency > 0.0f && in.amount > 0.0f;
@@ -575,7 +573,7 @@ namespace tau::renderer::volumetrics
                                   std::memcmp(&st.wind_offset, &wind, sizeof(vec3)) != 0 ||
                                   std::memcmp(&st.detail_offset, &detail, sizeof(vec3)) != 0;
                 gpu::FogDenseBakeParams base = {};
-                for (int r = 0; r < 3; r++)
+                for (i32 r = 0; r < 3; r++)
                 {
                     base.local_to_world[r] = {in.box_to_world[0][r], in.box_to_world[1][r], in.box_to_world[2][r],
                                               in.box_to_world[3][r]};
@@ -616,9 +614,9 @@ namespace tau::renderer::volumetrics
                 // the directional light's grid
                 if (dir_light)
                 {
-                    const u32_t gd[3] = {grid_dim(in.dims[0], TAU_FOG_DENSE_DIR_DIV, TAU_FOG_DENSE_DIR_TEXELS),
-                                         grid_dim(in.dims[1], TAU_FOG_DENSE_DIR_DIV, TAU_FOG_DENSE_DIR_TEXELS),
-                                         grid_dim(in.dims[2], TAU_FOG_DENSE_DIR_DIV, TAU_FOG_DENSE_DIR_TEXELS)};
+                    const u32 gd[3] = {grid_dim(in.dims[0], TAU_FOG_DENSE_DIR_DIV, TAU_FOG_DENSE_DIR_TEXELS),
+                                       grid_dim(in.dims[1], TAU_FOG_DENSE_DIR_DIV, TAU_FOG_DENSE_DIR_TEXELS),
+                                       grid_dim(in.dims[2], TAU_FOG_DENSE_DIR_DIV, TAU_FOG_DENSE_DIR_TEXELS)};
                     const bool grid_alive = graph::persistent_alive(g, DENSE_DIR_T, slot);
                     im.dir_t = graph::persistent_image(g, DENSE_DIR_T, dense_desc(gd[0], gd[1], gd[2]), slot);
                     g_stats.dense_bytes += 2ull * gd[0] * gd[1] * gd[2];
@@ -649,11 +647,11 @@ namespace tau::renderer::volumetrics
                 // the local lights reaching it that matter most keep or get a grid
                 struct pick_t
                 {
-                    u32_t slot;
+                    u32 slot;
                     f32 weight;
                 };
                 std::vector<pick_t> picks;
-                for (u32_t l = 0; l < lights.slots() && grids > 0; l++)
+                for (u32 l = 0; l < lights.slots() && grids > 0; l++)
                 {
                     if (l >= g_frame.light_dense.size() || (g_frame.light_dense[l] & (1u << i)) == 0) { continue; }
                     const gpu::Light& light = *lights.row<gpu::Light>(0, l);
@@ -663,11 +661,11 @@ namespace tau::renderer::volumetrics
                           [](const pick_t& a, const pick_t& b) { return a.weight > b.weight; });
                 if (picks.size() > grids) { picks.resize(grids); }
                 bool taken[TAU_FOG_DENSE_LIGHT_GRIDS] = {};
-                std::vector<u32_t> fresh;
+                std::vector<u32> fresh;
                 for (const pick_t& pk : picks)
                 {
                     bool has = false;
-                    for (u32_t k = 0; k < TAU_FOG_DENSE_LIGHT_GRIDS; k++)
+                    for (u32 k = 0; k < TAU_FOG_DENSE_LIGHT_GRIDS; k++)
                     {
                         if (st.lights[k].slot == pk.slot)
                         {
@@ -677,7 +675,7 @@ namespace tau::renderer::volumetrics
                     }
                     if (!has) { fresh.push_back(pk.slot); }
                 }
-                for (u32_t k = 0; k < TAU_FOG_DENSE_LIGHT_GRIDS; k++)
+                for (u32 k = 0; k < TAU_FOG_DENSE_LIGHT_GRIDS; k++)
                 {
                     if (taken[k]) { continue; }
                     st.lights[k] = {};
@@ -692,14 +690,14 @@ namespace tau::renderer::volumetrics
                         release_slot_image(g, DENSE_LIGHT_T[k], slot);
                     }
                 }
-                for (u32_t k = 0; k < TAU_FOG_DENSE_LIGHT_GRIDS; k++)
+                for (u32 k = 0; k < TAU_FOG_DENSE_LIGHT_GRIDS; k++)
                 {
                     dense_slot_t::light_grid_t& lg = st.lights[k];
                     if (lg.slot == ~0u) { continue; }
                     const gpu::Light& light = *lights.row<gpu::Light>(0, lg.slot);
-                    const u32_t gd[3] = {grid_dim(in.dims[0], TAU_FOG_DENSE_LIGHT_DIV, TAU_FOG_DENSE_LIGHT_TEXELS),
-                                         grid_dim(in.dims[1], TAU_FOG_DENSE_LIGHT_DIV, TAU_FOG_DENSE_LIGHT_TEXELS),
-                                         grid_dim(in.dims[2], TAU_FOG_DENSE_LIGHT_DIV, TAU_FOG_DENSE_LIGHT_TEXELS)};
+                    const u32 gd[3] = {grid_dim(in.dims[0], TAU_FOG_DENSE_LIGHT_DIV, TAU_FOG_DENSE_LIGHT_TEXELS),
+                                       grid_dim(in.dims[1], TAU_FOG_DENSE_LIGHT_DIV, TAU_FOG_DENSE_LIGHT_TEXELS),
+                                       grid_dim(in.dims[2], TAU_FOG_DENSE_LIGHT_DIV, TAU_FOG_DENSE_LIGHT_TEXELS)};
                     const char* name = DENSE_LIGHT_T[k];
                     const bool grid_alive = graph::persistent_alive(g, name, slot);
                     im.light_t[k] = graph::persistent_image(g, name, dense_desc(gd[0], gd[1], gd[2]), slot);
@@ -738,9 +736,9 @@ namespace tau::renderer::volumetrics
                 {dense_job_e::GRID,   view.name_hash}
             };
             static constexpr const char* NAMES[3] = {"FogDenseBake", "FogDenseBricks", "FogDenseGrids"};
-            std::vector<u32_t> read;
+            std::vector<u32> read;
             std::vector<dense_job_t> jobs;
-            for (u32_t k = 0; k < 3; k++)
+            for (u32 k = 0; k < 3; k++)
             {
                 jobs.clear();
                 for (const dense_job_t& job : g_frame.dense_jobs)
@@ -771,7 +769,7 @@ namespace tau::renderer::volumetrics
         g_gi[1] = pipelines::find(FROXELS, "cs_froxel_gi_medium");
         g_gi[2] = pipelines::find(FROXELS, "cs_froxel_gi_dense");
         g_gi[3] = pipelines::find(FROXELS, "cs_froxel_gi_medium_dense");
-        for (u32_t k = 0; k < 8; k++)
+        for (u32 k = 0; k < 8; k++)
         {
             const std::string name = std::string("cs_froxel_light") + ((k & 1) ? "_near" : "") +
                                      ((k & 2) ? "_medium" : "") + ((k & 4) ? "_dense" : "");
@@ -829,7 +827,7 @@ namespace tau::renderer::volumetrics
         g_frame.volumes = scene->fog_volumes;
         // the medium kernels where some light the view sees lit reaches into it (the height fog: everywhere); the
         // per-pixel lights clip their rays to the volumes they reach
-        u32_t in_view = 0;
+        u32 in_view = 0;
         const bool has_view = view && view->extent.width > 0 && view->extent.height > 0;
         // without a view no dense volume is baked: the medium leaves them out this frame
         const bool dense = has_view && !scene->dense_volumes.empty();
@@ -838,7 +836,7 @@ namespace tau::renderer::volumetrics
             in_view = light_media(*scene, has_view ? view : nullptr, g_frame.light_media, g_frame.light_dense);
         }
         if (!dense) { g_frame.light_dense.clear(); }
-        for (u32_t i = 0; i < std::max(g_frame.light_media.size(), g_frame.light_dense.size()); i++)
+        for (u32 i = 0; i < std::max(g_frame.light_media.size(), g_frame.light_dense.size()); i++)
         {
             const bool media = i < g_frame.light_media.size() && g_frame.light_media[i] != 0;
             const bool dense_media = i < g_frame.light_dense.size() && g_frame.light_dense[i] != 0;
@@ -853,7 +851,7 @@ namespace tau::renderer::volumetrics
         d.falloff = env.fog_falloff;
         d.base_height = env.fog_base_height;
         d.anisotropy = env.fog_anisotropy;
-        d.volume_count = static_cast<u32_t>(g_frame.volumes.size());
+        d.volume_count = static_cast<u32>(g_frame.volumes.size());
         d.dir_light_volumetric = scene->dir_light.volumetric;
         d.flags = (debug.gi_rays ? TAU_FOG_RAYS : 0u) | (s.beyond ? TAU_FOG_BEYOND : 0u) |
                   (s.smooth ? TAU_FOG_SMOOTH : 0u) | (s.light_transmittance ? TAU_FOG_LIGHT_T : 0u);
@@ -865,16 +863,16 @@ namespace tau::renderer::volumetrics
             return;
         }
         dense_begin(g, *scene, *view, *w.settings, *w.lighting);
-        d.dense_count = static_cast<u32_t>(g_frame.dense.size());
+        d.dense_count = static_cast<u32>(g_frame.dense.size());
 
-        u32_t x = 0;
-        u32_t y = 0;
+        u32 x = 0;
+        u32 y = 0;
         grid_xy(s.columns, view->extent, x, y);
-        const u32_t z = s.slices;
+        const u32 z = s.slices;
         if (g_state.view_hash != 0 && g_state.view_hash != view->name_hash) { release(g); }
         const bool same = g_state.view_hash == view->name_hash && g_state.dims[0] == x && g_state.dims[1] == y &&
                           g_state.dims[2] == z;
-        const u64_t now = frame::frame_number();
+        const u64 now = frame::frame_number();
         const bool consecutive = same && g_state.frame + 1 == now;
 
         const history::pair_t hist = history::persistent_pair(g, t.history, HISTORY, grid_desc(x, y, z));
@@ -903,7 +901,7 @@ namespace tau::renderer::volumetrics
         {
             g_frame.flags |= s.per_pixel == volumetric_pixel_e::ALL ? TAU_FROXEL_SKIP_LOCAL : TAU_FROXEL_SKIP_OPTED;
         }
-        g_stats.pixel_lights = static_cast<u32_t>(g_frame.pixel_lights.size());
+        g_stats.pixel_lights = static_cast<u32>(g_frame.pixel_lights.size());
         // last frame's source only where its history holds (not after a cut or a load)
         d.flags |= TAU_FOG_GRID | (consecutive && g_state.source && g_frame.hist_valid ? TAU_FOG_SOURCE_PREV : 0u);
         d.dims = {x, y, z};
@@ -918,8 +916,8 @@ namespace tau::renderer::volumetrics
         g_state.frame = now;
         g_state.source = false;
 
-        const u64_t voxels = u64_t(x) * y * z;
-        const u64_t gi_voxels = u64_t(gi_dim(x)) * gi_dim(y) * gi_dim(z);
+        const u64 voxels = u64(x) * y * z;
+        const u64 gi_voxels = u64(gi_dim(x)) * gi_dim(y) * gi_dim(z);
         g_stats.grid = true;
         g_stats.dims[0] = x;
         g_stats.dims[1] = y;
@@ -934,9 +932,9 @@ namespace tau::renderer::volumetrics
         using graph::access_e;
         if (!t.fog.grid) { return; }
         ZoneScoped;
-        const u32_t* dims = &g_frame.data.dims.x;
+        const u32* dims = &g_frame.data.dims.x;
         t.fog.integrated = graph::create_image(g, "FroxelIntegrated", grid_desc(dims[0], dims[1], dims[2]));
-        for (u32_t c = 0; c < 3; c++)
+        for (u32 c = 0; c < 3; c++)
         {
             static constexpr const char* NAMES[3] = {"FroxelGiR", "FroxelGiG", "FroxelGiB"};
             t.fog.gi_sh[c] =
@@ -1026,19 +1024,19 @@ namespace tau::renderer::volumetrics
             if (!g_frame.light_media.empty())
             {
                 base.light_media =
-                    upload_frame_buffer(g_frame.light_media.data(), g_frame.light_media.size() * sizeof(u32_t)).address;
+                    upload_frame_buffer(g_frame.light_media.data(), g_frame.light_media.size() * sizeof(u32)).address;
             }
             if (!g_frame.dense.empty())
             {
                 // the textures' ids as compiled
-                for (u32_t i = 0; i < g_frame.dense.size(); i++)
+                for (u32 i = 0; i < g_frame.dense.size(); i++)
                 {
                     gpu::FogDenseVolume& v = g_frame.dense[i];
                     const dense_images_t& im = g_frame.dense_images[i];
                     v.density_tex = graph::sampled_id(g, im.density);
                     v.bricks = graph::sampled_id(g, im.bricks);
                     v.dir_light_t = im.dir_t.valid() ? graph::sampled_id(g, im.dir_t) : 0u;
-                    for (u32_t k = 0; k < TAU_FOG_DENSE_LIGHT_GRIDS; k++)
+                    for (u32 k = 0; k < TAU_FOG_DENSE_LIGHT_GRIDS; k++)
                     {
                         v.light_t[k] = im.light_t[k].valid() ? graph::sampled_id(g, im.light_t[k]) : 0u;
                     }
@@ -1049,7 +1047,7 @@ namespace tau::renderer::volumetrics
                 if (!g_frame.light_dense.empty())
                 {
                     base.light_dense =
-                        upload_frame_buffer(g_frame.light_dense.data(), g_frame.light_dense.size() * sizeof(u32_t))
+                        upload_frame_buffer(g_frame.light_dense.data(), g_frame.light_dense.size() * sizeof(u32))
                             .address;
                 }
             }
@@ -1087,7 +1085,7 @@ namespace tau::renderer::volumetrics
                 const auto id = [&g](graph::image_h h) { return graph::realized(g, h) ? graph::sampled_id(g, h) : 0u; };
                 d.integrated = id(t.fog.integrated);
                 d.source = id(t.fog.source);
-                for (u32_t c = 0; c < 3; c++) { d.gi_sh[c] = id(t.fog.gi_sh[c]); }
+                for (u32 c = 0; c < 3; c++) { d.gi_sh[c] = id(t.fog.gi_sh[c]); }
                 if (graph::realized(g, t.fog.lights))
                 {
                     d.flags |= TAU_FOG_PIXEL_LIGHTS;
@@ -1115,7 +1113,7 @@ namespace tau::renderer::volumetrics
         }
     }
 
-    u64_t media_version() { return g_media_version; }
+    u64 media_version() { return g_media_version; }
 
     namespace
     {
@@ -1172,12 +1170,12 @@ namespace tau::renderer::volumetrics
             graph::image_h hist_depth_in;
             graph::image_h out;
             graph::image_h depth_out;
-            u32_t scale = 2;
-            u32_t steps = 64;
+            u32 scale = 2;
+            u32 steps = 64;
             f32 blend = 1.0f;
-            u32_t size[2] = {};
-            u32_t flags = 0;
-            u32_t view_hash = 0;
+            u32 size[2] = {};
+            u32 flags = 0;
+            u32 view_hash = 0;
         };
 
         void record_march(const graph::record_ctx_t& rc, const void* data)
@@ -1203,7 +1201,7 @@ namespace tau::renderer::volumetrics
         }
 
         // the dense volumes' march into t.fog.dense_scatter / dense_depth
-        void march(graph::graph_t& g, const frame::world_targets_t& w, frame::view_targets_t& t, u32_t view_hash)
+        void march(graph::graph_t& g, const frame::world_targets_t& w, frame::view_targets_t& t, u32 view_hash)
         {
             using graph::access_e;
             const volumetric_settings_t& s = t.settings->graphics.volumetrics;
@@ -1254,7 +1252,7 @@ namespace tau::renderer::volumetrics
         }
 
         // the per-pixel lights into t.fog.lights / lights_depth
-        void pixel(graph::graph_t& g, const frame::world_targets_t& w, frame::view_targets_t& t, u32_t view_hash)
+        void pixel(graph::graph_t& g, const frame::world_targets_t& w, frame::view_targets_t& t, u32 view_hash)
         {
             using graph::access_e;
             const volumetric_settings_t& s = t.settings->graphics.volumetrics;
@@ -1288,8 +1286,8 @@ namespace tau::renderer::volumetrics
             d.depth = t.scene_depth;
             d.view_hash = view_hash;
             d.list =
-                upload_frame_buffer(g_frame.pixel_lights.data(), g_frame.pixel_lights.size() * sizeof(u32_t)).address;
-            d.count = static_cast<u32_t>(g_frame.pixel_lights.size());
+                upload_frame_buffer(g_frame.pixel_lights.data(), g_frame.pixel_lights.size() * sizeof(u32)).address;
+            d.count = static_cast<u32>(g_frame.pixel_lights.size());
             d.dense = !g_frame.dense.empty();
             const graph::pass_h pass = graph::add_pass(g, "FogLights", &record_lights, d);
             graph::use(g, pass, t.scene_depth, access_e::SAMPLED);
@@ -1314,7 +1312,7 @@ namespace tau::renderer::volumetrics
 
     bool apply(graph::graph_t& g, const frame::world_targets_t& w, frame::view_targets_t& t)
     {
-        const u32_t view_hash = t.view.name_hash;
+        const u32 view_hash = t.view.name_hash;
         const frame::debug_view_e view = t.debug_view;
         using graph::access_e;
         if (!t.fog.grid || !t.fog.integrated.valid() || !t.scene_color.valid() || view_hash != g_frame.view_hash)
@@ -1339,7 +1337,7 @@ namespace tau::renderer::volumetrics
         d.in = t.scene_color;
         d.out = out;
         d.depth = t.scene_depth;
-        d.view = is_view(view) ? static_cast<u32_t>(view) : 0u;
+        d.view = is_view(view) ? static_cast<u32>(view) : 0u;
         d.extent = extent;
         d.view_hash = view_hash;
         const graph::pass_h pass = graph::add_pass(g, "FogApply", &record_apply, d);
@@ -1355,7 +1353,7 @@ namespace tau::renderer::volumetrics
 
     stats_t stats() { return g_stats; }
 
-    void write_stats(u32_t, stats::sink_t& out)
+    void write_stats(u32, stats::sink_t& out)
     {
         const stats_t& s = g_stats;
         if (!s.medium) { return; }

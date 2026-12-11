@@ -22,15 +22,15 @@ namespace tau::input
 {
     namespace
     {
-        constexpr u32_t KEY_COUNT = static_cast<u32_t>(key_e::COUNT);
-        constexpr u32_t MOUSE_COUNT = static_cast<u32_t>(mouse_button_e::COUNT);
-        constexpr u32_t BUTTON_COUNT = KEY_COUNT + MOUSE_COUNT;
+        constexpr u32 KEY_COUNT = static_cast<u32>(key_e::COUNT);
+        constexpr u32 MOUSE_COUNT = static_cast<u32>(mouse_button_e::COUNT);
+        constexpr u32 BUTTON_COUNT = KEY_COUNT + MOUSE_COUNT;
 
         // what happened in a span of events: presses and releases counted (saturating), motion summed
         struct window_t
         {
-            std::array<u8_t, BUTTON_COUNT> presses{};
-            std::array<u8_t, BUTTON_COUNT> releases{};
+            std::array<u8, BUTTON_COUNT> presses{};
+            std::array<u8, BUTTON_COUNT> releases{};
             vec2 motion;
             f32 scroll = 0.0f;
             std::optional<binding_t> first;
@@ -54,7 +54,7 @@ namespace tau::input
 
         struct action_entry_t
         {
-            u32_t id = 0;
+            u32 id = 0;
             std::string name;
             action_kind_e kind = action_kind_e::BUTTON;
             std::vector<binding_t> defaults;
@@ -66,7 +66,7 @@ namespace tau::input
 
         struct override_t
         {
-            u32_t id = 0;
+            u32 id = 0;
             std::vector<binding_t> bindings;
         };
 
@@ -86,10 +86,10 @@ namespace tau::input
         }
 
         template <typename T>
-        T* find_id(std::vector<T>& items, u32_t id)
+        T* find_id(std::vector<T>& items, u32 id)
         {
             const auto it =
-                std::lower_bound(items.begin(), items.end(), id, [](const T& e, u32_t v) { return e.id < v; });
+                std::lower_bound(items.begin(), items.end(), id, [](const T& e, u32 v) { return e.id < v; });
             return it != items.end() && it->id == id ? &*it : nullptr;
         }
 
@@ -118,25 +118,24 @@ namespace tau::input
             auto map = [](SDL_Scancode sc, key_e key)
             {
                 g_key_of[sc] = key;
-                g_scancode_of[static_cast<u32_t>(key)] = sc;
+                g_scancode_of[static_cast<u32>(key)] = sc;
             };
 
-            for (u32_t i = 0; i < 26; i++)
+            for (u32 i = 0; i < 26; i++)
             {
-                map(static_cast<SDL_Scancode>(SDL_SCANCODE_A + i),
-                    static_cast<key_e>(static_cast<u32_t>(key_e::A) + i));
+                map(static_cast<SDL_Scancode>(SDL_SCANCODE_A + i), static_cast<key_e>(static_cast<u32>(key_e::A) + i));
             }
             // SDL: 1..9 then 0
             map(SDL_SCANCODE_0, key_e::NUM_0);
-            for (u32_t i = 0; i < 9; i++)
+            for (u32 i = 0; i < 9; i++)
             {
                 map(static_cast<SDL_Scancode>(SDL_SCANCODE_1 + i),
-                    static_cast<key_e>(static_cast<u32_t>(key_e::NUM_1) + i));
+                    static_cast<key_e>(static_cast<u32>(key_e::NUM_1) + i));
             }
-            for (u32_t i = 0; i < 12; i++)
+            for (u32 i = 0; i < 12; i++)
             {
                 map(static_cast<SDL_Scancode>(SDL_SCANCODE_F1 + i),
-                    static_cast<key_e>(static_cast<u32_t>(key_e::F1) + i));
+                    static_cast<key_e>(static_cast<u32>(key_e::F1) + i));
             }
 
             map(SDL_SCANCODE_ESCAPE, key_e::ESCAPE);
@@ -156,7 +155,7 @@ namespace tau::input
             map(SDL_SCANCODE_DOWN, key_e::DOWN);
         }
 
-        u32_t button_index(const binding_t& b) { return b.source == source_e::KEY ? b.code : KEY_COUNT + b.code; }
+        u32 button_index(const binding_t& b) { return b.source == source_e::KEY ? b.code : KEY_COUNT + b.code; }
 
         bool valid_button(const binding_t& b)
         {
@@ -164,12 +163,12 @@ namespace tau::input
                    (b.source == source_e::MOUSE_BUTTON && b.code < MOUSE_COUNT);
         }
 
-        void count(u8_t& c)
+        void count(u8& c)
         {
             if (c < 255) { c++; }
         }
 
-        void on_press(u32_t index, const binding_t& binding)
+        void on_press(u32 index, const binding_t& binding)
         {
             g_state.held[index] = true;
             for (window_t* w : {&g_state.frame, &g_state.step})
@@ -179,7 +178,7 @@ namespace tau::input
             }
         }
 
-        void on_release(u32_t index)
+        void on_release(u32 index)
         {
             g_state.held[index] = false;
             count(g_state.frame.releases[index]);
@@ -247,10 +246,10 @@ namespace tau::input
         }
 
         // a game library's actions go with it; their overrides stay
-        u32_t remove_actions_of(void* module_base)
+        u32 remove_actions_of(void* module_base)
         {
-            return static_cast<u32_t>(std::erase_if(registry().entries, [module_base](const action_entry_t& e)
-                                                    { return e.owner == module_base; }));
+            return static_cast<u32>(std::erase_if(registry().entries, [module_base](const action_entry_t& e)
+                                                  { return e.owner == module_base; }));
         }
 
         const modules::unload_hook_registrar_t g_unload({"input action(s)", &remove_actions_of});
@@ -271,7 +270,7 @@ namespace tau::input
 
     action_t add_action(const action_desc_t& desc)
     {
-        const u32_t id = hash_string(desc.name);
+        const u32 id = hash_string(desc.name);
         actions_t& a = registry();
 
         action_entry_t entry;
@@ -290,7 +289,7 @@ namespace tau::input
         else
         {
             const auto it = std::lower_bound(a.entries.begin(), a.entries.end(), id,
-                                             [](const action_entry_t& e, u32_t v) { return e.id < v; });
+                                             [](const action_entry_t& e, u32 v) { return e.id < v; });
             a.entries.insert(it, std::move(entry));
         }
         return {id};
@@ -382,7 +381,7 @@ namespace tau::input
         else
         {
             const auto it = std::lower_bound(a.overrides.begin(), a.overrides.end(), action.id,
-                                             [](const override_t& o, u32_t v) { return o.id < v; });
+                                             [](const override_t& o, u32 v) { return o.id < v; });
             a.overrides.insert(it, {action.id, e->bindings});
         }
     }
@@ -494,7 +493,7 @@ namespace tau::input
         if (name.starts_with("key:"))
         {
             const std::string_view key = name.substr(4);
-            for (u32_t i = 1; i < KEY_COUNT; i++)
+            for (u32 i = 1; i < KEY_COUNT; i++)
             {
                 if (key == KEY_NAMES[i]) { return binding_t(static_cast<key_e>(i), scale); }
             }
@@ -502,7 +501,7 @@ namespace tau::input
         if (name.starts_with("mouse:"))
         {
             const std::string_view button = name.substr(6);
-            for (u32_t i = 0; i < MOUSE_COUNT; i++)
+            for (u32 i = 0; i < MOUSE_COUNT; i++)
             {
                 if (button == MOUSE_NAMES[i]) { return binding_t(static_cast<mouse_button_e>(i), scale); }
             }
@@ -531,27 +530,27 @@ namespace tau::input
         return "None";
     }
 
-    bool key_held(key_e key) { return static_cast<u32_t>(key) < KEY_COUNT && g_state.held[static_cast<u32_t>(key)]; }
+    bool key_held(key_e key) { return static_cast<u32>(key) < KEY_COUNT && g_state.held[static_cast<u32>(key)]; }
 
     bool key_pressed(key_e key)
-    { return static_cast<u32_t>(key) < KEY_COUNT && g_state.frame.presses[static_cast<u32_t>(key)] > 0; }
+    { return static_cast<u32>(key) < KEY_COUNT && g_state.frame.presses[static_cast<u32>(key)] > 0; }
 
     bool key_released(key_e key)
-    { return static_cast<u32_t>(key) < KEY_COUNT && g_state.frame.releases[static_cast<u32_t>(key)] > 0; }
+    { return static_cast<u32>(key) < KEY_COUNT && g_state.frame.releases[static_cast<u32>(key)] > 0; }
 
     bool mouse_held(mouse_button_e button)
-    { return static_cast<u32_t>(button) < MOUSE_COUNT && g_state.held[KEY_COUNT + static_cast<u32_t>(button)]; }
+    { return static_cast<u32>(button) < MOUSE_COUNT && g_state.held[KEY_COUNT + static_cast<u32>(button)]; }
 
     bool mouse_pressed(mouse_button_e button)
     {
-        return static_cast<u32_t>(button) < MOUSE_COUNT &&
-               g_state.frame.presses[KEY_COUNT + static_cast<u32_t>(button)] > 0;
+        return static_cast<u32>(button) < MOUSE_COUNT &&
+               g_state.frame.presses[KEY_COUNT + static_cast<u32>(button)] > 0;
     }
 
     bool mouse_released(mouse_button_e button)
     {
-        return static_cast<u32_t>(button) < MOUSE_COUNT &&
-               g_state.frame.releases[KEY_COUNT + static_cast<u32_t>(button)] > 0;
+        return static_cast<u32>(button) < MOUSE_COUNT &&
+               g_state.frame.releases[KEY_COUNT + static_cast<u32>(button)] > 0;
     }
 
     vec2 mouse_position() { return g_state.raw_mouse - g_state.view_offset; }
@@ -604,7 +603,7 @@ namespace tau::input
                 if (!filtered && event.key.repeat == 0 && event.key.scancode < SDL_SCANCODE_COUNT)
                 {
                     const key_e key = g_key_of[event.key.scancode];
-                    const u32_t index = static_cast<u32_t>(key);
+                    const u32 index = static_cast<u32>(key);
                     if (key != key_e::UNKNOWN && !g_state.held[index]) { on_press(index, binding_t(key)); }
                 }
                 break;
@@ -613,7 +612,7 @@ namespace tau::input
                 if (event.key.scancode < SDL_SCANCODE_COUNT)
                 {
                     // only a key that is down: pairs with its press
-                    const u32_t index = static_cast<u32_t>(g_key_of[event.key.scancode]);
+                    const u32 index = static_cast<u32>(g_key_of[event.key.scancode]);
                     if (index != 0 && g_state.held[index]) { on_release(index); }
                 }
                 break;
@@ -621,7 +620,7 @@ namespace tau::input
             case SDL_EVENT_MOUSE_BUTTON_DOWN:
                 if (!filtered && event.button.button >= 1 && event.button.button <= MOUSE_COUNT)
                 {
-                    const u32_t button = event.button.button - 1u;
+                    const u32 button = event.button.button - 1u;
                     if (!g_state.held[KEY_COUNT + button])
                     {
                         on_press(KEY_COUNT + button, binding_t(static_cast<mouse_button_e>(button)));
@@ -632,7 +631,7 @@ namespace tau::input
             case SDL_EVENT_MOUSE_BUTTON_UP:
                 if (event.button.button >= 1 && event.button.button <= MOUSE_COUNT)
                 {
-                    const u32_t index = KEY_COUNT + event.button.button - 1u;
+                    const u32 index = KEY_COUNT + event.button.button - 1u;
                     if (g_state.held[index]) { on_release(index); }
                 }
                 break;

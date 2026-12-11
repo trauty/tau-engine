@@ -8,11 +8,11 @@
 #if defined(__linux__)
 namespace
 {
-    std::atomic<u64_t> g_all = 0;
-    std::atomic<u64_t> g_bytes = 0;
-    thread_local u64_t t_own = 0;
+    std::atomic<u64> g_all = 0;
+    std::atomic<u64> g_bytes = 0;
+    thread_local u64 t_own = 0;
 
-    void* allocate(std::size_t size, std::size_t align) noexcept
+    void* allocate(size_t size, size_t align) noexcept
     {
         g_all.fetch_add(1, std::memory_order_relaxed);
         g_bytes.fetch_add(size, std::memory_order_relaxed);
@@ -24,7 +24,7 @@ namespace
     }
 
     // the standard's loop: the new handler frees memory or throws
-    void* allocate_or_throw(std::size_t size, std::size_t align)
+    void* allocate_or_throw(size_t size, size_t align)
     {
         for (;;)
         {
@@ -37,27 +37,26 @@ namespace
 } // namespace
 
 // every form, so each new pairs with its delete (malloc / free underneath, as the default ones)
-void* operator new(std::size_t size) { return allocate_or_throw(size, 0); }
-void* operator new[](std::size_t size) { return allocate_or_throw(size, 0); }
-void* operator new(std::size_t size, std::align_val_t align)
-{ return allocate_or_throw(size, static_cast<std::size_t>(align)); }
-void* operator new[](std::size_t size, std::align_val_t align)
-{ return allocate_or_throw(size, static_cast<std::size_t>(align)); }
-void* operator new(std::size_t size, const std::nothrow_t&) noexcept { return allocate(size, 0); }
-void* operator new[](std::size_t size, const std::nothrow_t&) noexcept { return allocate(size, 0); }
-void* operator new(std::size_t size, std::align_val_t align, const std::nothrow_t&) noexcept
-{ return allocate(size, static_cast<std::size_t>(align)); }
-void* operator new[](std::size_t size, std::align_val_t align, const std::nothrow_t&) noexcept
-{ return allocate(size, static_cast<std::size_t>(align)); }
+void* operator new(size_t size) { return allocate_or_throw(size, 0); }
+void* operator new[](size_t size) { return allocate_or_throw(size, 0); }
+void* operator new(size_t size, std::align_val_t align) { return allocate_or_throw(size, static_cast<size_t>(align)); }
+void* operator new[](size_t size, std::align_val_t align)
+{ return allocate_or_throw(size, static_cast<size_t>(align)); }
+void* operator new(size_t size, const std::nothrow_t&) noexcept { return allocate(size, 0); }
+void* operator new[](size_t size, const std::nothrow_t&) noexcept { return allocate(size, 0); }
+void* operator new(size_t size, std::align_val_t align, const std::nothrow_t&) noexcept
+{ return allocate(size, static_cast<size_t>(align)); }
+void* operator new[](size_t size, std::align_val_t align, const std::nothrow_t&) noexcept
+{ return allocate(size, static_cast<size_t>(align)); }
 
 void operator delete(void* p) noexcept { std::free(p); }
 void operator delete[](void* p) noexcept { std::free(p); }
-void operator delete(void* p, std::size_t) noexcept { std::free(p); }
-void operator delete[](void* p, std::size_t) noexcept { std::free(p); }
+void operator delete(void* p, size_t) noexcept { std::free(p); }
+void operator delete[](void* p, size_t) noexcept { std::free(p); }
 void operator delete(void* p, std::align_val_t) noexcept { std::free(p); }
 void operator delete[](void* p, std::align_val_t) noexcept { std::free(p); }
-void operator delete(void* p, std::size_t, std::align_val_t) noexcept { std::free(p); }
-void operator delete[](void* p, std::size_t, std::align_val_t) noexcept { std::free(p); }
+void operator delete(void* p, size_t, std::align_val_t) noexcept { std::free(p); }
+void operator delete[](void* p, size_t, std::align_val_t) noexcept { std::free(p); }
 void operator delete(void* p, const std::nothrow_t&) noexcept { std::free(p); }
 void operator delete[](void* p, const std::nothrow_t&) noexcept { std::free(p); }
 void operator delete(void* p, std::align_val_t, const std::nothrow_t&) noexcept { std::free(p); }

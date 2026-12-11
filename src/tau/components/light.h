@@ -5,7 +5,7 @@
 
 namespace tau
 {
-    enum class light_type_e : u8_t
+    enum class light_type_e : u8
     {
         DIRECTIONAL,
         POINT,
@@ -14,13 +14,13 @@ namespace tau
         TUBE,
     };
 
-    enum class light_shadows_e : u8_t
+    enum class light_shadows_e : u8
     {
         OFF,
         ON,
     };
 
-    enum class light_volumetric_e : u8_t
+    enum class light_volumetric_e : u8
     {
         GRID,
         PER_PIXEL,

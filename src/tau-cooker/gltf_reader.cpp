@@ -51,7 +51,7 @@ namespace tau::cooker::gltf
                     return false;
                 }
 
-                const u8_t* source = static_cast<const u8_t*>(mc.buffer->data) + mc.offset;
+                const u8* source = static_cast<const u8*>(mc.buffer->data) + mc.offset;
                 void* decoded = std::malloc(mc.count * mc.stride);
                 if (!decoded) { return false; }
 
@@ -104,7 +104,7 @@ namespace tau::cooker::gltf
             const cgltf_image* image =
                 texture->has_basisu && texture->basisu_image ? texture->basisu_image : texture->image;
             ref.image = index_of(image, r.data->images);
-            ref.uv_set = static_cast<u32_t>(view.texcoord);
+            ref.uv_set = static_cast<u32>(view.texcoord);
             if (view.has_transform)
             {
                 ref.offset[0] = view.transform.offset[0];
@@ -112,7 +112,7 @@ namespace tau::cooker::gltf
                 ref.scale[0] = view.transform.scale[0];
                 ref.scale[1] = view.transform.scale[1];
                 ref.rotation = view.transform.rotation;
-                if (view.transform.has_texcoord) { ref.uv_set = static_cast<u32_t>(view.transform.texcoord); }
+                if (view.transform.has_texcoord) { ref.uv_set = static_cast<u32>(view.transform.texcoord); }
             }
             return ref;
         }
@@ -202,30 +202,28 @@ namespace tau::cooker::gltf
             if (in.buffer_view)
             {
                 const cgltf_buffer_view& view = *in.buffer_view;
-                const u8_t* bytes = view.data ? static_cast<const u8_t*>(view.data)
-                                    : view.buffer && view.buffer->data
-                                        ? static_cast<const u8_t*>(view.buffer->data) + view.offset
-                                        : nullptr;
+                const u8* bytes = view.data ? static_cast<const u8*>(view.data)
+                                  : view.buffer && view.buffer->data
+                                      ? static_cast<const u8*>(view.buffer->data) + view.offset
+                                      : nullptr;
                 if (!bytes) { return false; }
                 out.bytes.assign(bytes, bytes + view.size);
                 return true;
             }
 
             const std::string_view uri = in.uri ? in.uri : "";
-            const std::size_t comma = uri.find(',');
+            const size_t comma = uri.find(',');
             if (comma == std::string_view::npos || uri.find(";base64") == std::string_view::npos) { return false; }
 
             const std::string base64(uri.substr(comma + 1));
-            const std::size_t size = base64.size() / 4 * 3 - (base64.ends_with("==")  ? 2
-                                                              : base64.ends_with('=') ? 1
-                                                                                      : 0);
+            const size_t size = base64.size() / 4 * 3 - (base64.ends_with("==") ? 2 : base64.ends_with('=') ? 1 : 0);
             cgltf_options options = {};
             void* decoded = nullptr;
             if (cgltf_load_buffer_base64(&options, size, base64.c_str(), &decoded) != cgltf_result_success)
             {
                 return false;
             }
-            out.bytes.assign(static_cast<u8_t*>(decoded), static_cast<u8_t*>(decoded) + size);
+            out.bytes.assign(static_cast<u8*>(decoded), static_cast<u8*>(decoded) + size);
             std::free(decoded);
             return true;
         }
@@ -257,7 +255,7 @@ namespace tau::cooker::gltf
                         if (attribute.data->type == cgltf_type_vec3)
                         {
                             out.colors.reserve(colors.size() / 3 * 4);
-                            for (std::size_t v = 0; v + 2 < colors.size(); v += 3)
+                            for (size_t v = 0; v + 2 < colors.size(); v += 3)
                             {
                                 out.colors.insert(out.colors.end(), {colors[v], colors[v + 1], colors[v + 2], 1.0f});
                             }
@@ -273,7 +271,7 @@ namespace tau::cooker::gltf
                     {
                         const std::vector<f32> joints = floats(attribute.data);
                         out.joints.reserve(joints.size());
-                        for (const f32 joint : joints) { out.joints.push_back(static_cast<u16_t>(joint)); }
+                        for (const f32 joint : joints) { out.joints.push_back(static_cast<u16>(joint)); }
                     }
                     break;
                 case cgltf_attribute_type_weights:
@@ -283,16 +281,16 @@ namespace tau::cooker::gltf
                 }
             }
 
-            const u32_t vertex_count = out.vertex_count();
+            const u32 vertex_count = out.vertex_count();
             if (in.indices)
             {
                 out.indices.resize(in.indices->count);
-                cgltf_accessor_unpack_indices(in.indices, out.indices.data(), sizeof(u32_t), out.indices.size());
+                cgltf_accessor_unpack_indices(in.indices, out.indices.data(), sizeof(u32), out.indices.size());
             }
             else
             {
                 out.indices.resize(vertex_count);
-                for (u32_t i = 0; i < vertex_count; i++) { out.indices[i] = i; }
+                for (u32 i = 0; i < vertex_count; i++) { out.indices[i] = i; }
             }
 
             for (cgltf_size t = 0; t < in.targets_count; t++)
@@ -498,7 +496,7 @@ namespace tau::cooker::gltf
                         out.skins[i].inverse_binds.assign(skin.joints_count * 16, 0.0f);
                         for (cgltf_size j = 0; j < skin.joints_count; j++)
                         {
-                            for (u32_t d = 0; d < 4; d++) { out.skins[i].inverse_binds[j * 16 + d * 5] = 1.0f; }
+                            for (u32 d = 0; d < 4; d++) { out.skins[i].inverse_binds[j * 16 + d * 5] = 1.0f; }
                         }
                     }
                 }

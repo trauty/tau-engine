@@ -12,7 +12,7 @@ namespace tau
 
     // a scene of a world: every entity without a parent belongs to one, the rest follow their root; ids are never
     // reused within a world
-    enum class scene_id_t : u32_t
+    enum class scene_id_t : u32
     {
         NONE = 0,
         // always there, never unloaded by a single load: what lives across levels (the player, game state, a load
@@ -34,7 +34,7 @@ namespace tau
         bool set_active = false;
     };
 
-    enum class scene_state_e : u8_t
+    enum class scene_state_e : u8
     {
         // unknown, unloaded or cancelled
         NONE,
@@ -51,8 +51,8 @@ namespace tau
     {
         scene_state_e state = scene_state_e::NONE;
         // the assets it waits for and theirs, each once; the total grows as they load and name their own
-        u32_t assets_done = 0;
-        u32_t assets_total = 0;
+        u32 assets_done = 0;
+        u32 assets_total = 0;
         // 0 while decoding, then the assets' share, 1 once in; never goes back
         f32 fraction = 0.0f;
     };

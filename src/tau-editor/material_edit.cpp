@@ -43,13 +43,13 @@ namespace tau::editor::material_edit
             return out;
         }
 
-        std::string named_texture(const material_t& mat, u32_t name_hash)
+        std::string named_texture(const material_t& mat, u32 name_hash)
         {
             const asset_t<texture_t>* bound = mat.textures.find(name_hash);
             return bound && bound->is_valid() ? assets::path_of(*bound) : std::string{};
         }
 
-        asset_guid_t named_texture_guid(const material_t& mat, u32_t name_hash)
+        asset_guid_t named_texture_guid(const material_t& mat, u32 name_hash)
         {
             const asset_t<texture_t>* bound = mat.textures.find(name_hash);
             return bound && bound->is_valid() ? bound->handle.guid : 0;
@@ -75,7 +75,7 @@ namespace tau::editor::material_edit
         material_t* material_of(asset_handle_t handle) { return assets::get(asset_t<material_t>{handle}); }
 
         // by member name, so a state survives the shader's layout changing under it
-        std::vector<u8_t> capture(asset_handle_t handle)
+        std::vector<u8> capture(asset_handle_t handle)
         {
             const material_t* mat = material_of(handle);
             const shader_t* shader = mat ? assets::get(mat->shader) : nullptr;
@@ -99,23 +99,23 @@ namespace tau::editor::material_edit
                 }
 
                 if (member.offset + member.size > mat->data.size()) { continue; }
-                const u8_t* bytes = mat->data.data() + member.offset;
-                members[key] = nlohmann::json::binary_t(std::vector<u8_t>(bytes, bytes + member.size));
+                const u8* bytes = mat->data.data() + member.offset;
+                members[key] = nlohmann::json::binary_t(std::vector<u8>(bytes, bytes + member.size));
             }
 
             const nlohmann::json state = {
-                {"shader",       ref_state(mat->shader.handle)  },
-                {"members",      std::move(members)             },
-                {"textures",     std::move(textures)            },
-                {"authored",     mat->authored_properties       },
-                {"domain",       static_cast<u32_t>(mat->domain)},
-                {"alpha_cutoff", mat->alpha_cutoff              },
-                {"double_sided", mat->double_sided              },
+                {"shader",       ref_state(mat->shader.handle)},
+                {"members",      std::move(members)           },
+                {"textures",     std::move(textures)          },
+                {"authored",     mat->authored_properties     },
+                {"domain",       static_cast<u32>(mat->domain)},
+                {"alpha_cutoff", mat->alpha_cutoff            },
+                {"double_sided", mat->double_sided            },
             };
             return nlohmann::json::to_cbor(state);
         }
 
-        bool apply(asset_handle_t handle, std::span<const u8_t> bytes)
+        bool apply(asset_handle_t handle, std::span<const u8> bytes)
         {
             material_t* mat = material_of(handle);
             const shader_t* shader = mat ? assets::get(mat->shader) : nullptr;
@@ -159,7 +159,7 @@ namespace tau::editor::material_edit
                 if (value.size() == member.size) { mat->set_raw(name_hash, value.data(), member.size); }
             }
 
-            mat->authored_properties = state["authored"].get<std::vector<u32_t>>();
+            mat->authored_properties = state["authored"].get<std::vector<u32>>();
             mat->double_sided = state.value("double_sided", false);
             mat->set_domain(static_cast<material_domain_e>(state.value("domain", 0u)),
                             state.value("alpha_cutoff", 0.5f));
@@ -188,16 +188,16 @@ namespace tau::editor::material_edit
         std::vector<std::string> split_enum_labels(const std::string& csv)
         {
             std::vector<std::string> labels;
-            std::size_t start = 0;
+            size_t start = 0;
 
             while (start <= csv.size())
             {
-                const std::size_t comma = csv.find(',', start);
-                const std::size_t end = (comma == std::string::npos) ? csv.size() : comma;
+                const size_t comma = csv.find(',', start);
+                const size_t end = (comma == std::string::npos) ? csv.size() : comma;
 
                 std::string label = csv.substr(start, end - start);
-                const std::size_t first = label.find_first_not_of(" \t");
-                const std::size_t last = label.find_last_not_of(" \t");
+                const size_t first = label.find_first_not_of(" \t");
+                const size_t last = label.find_last_not_of(" \t");
                 if (first != std::string::npos) { labels.push_back(label.substr(first, last - first + 1)); }
 
                 if (comma == std::string::npos) { break; }
@@ -264,7 +264,7 @@ namespace tau::editor::material_edit
                       [](const shader_member_t* a, const shader_member_t* b) { return a->offset < b->offset; });
 
             bool changed = domain_changed;
-            u32_t hidden_count = 0;
+            u32 hidden_count = 0;
 
             for (const shader_member_t* member : ordered)
             {
@@ -276,7 +276,7 @@ namespace tau::editor::material_edit
                     continue;
                 }
 
-                const u32_t name_hash = tau::hash_string(member->name);
+                const u32 name_hash = tau::hash_string(member->name);
                 const char* label = member->name.empty() ? "(unnamed)" : member->name.c_str();
                 void* slot = mat->data.data() + member->offset;
                 bool member_changed = false;
@@ -301,12 +301,12 @@ namespace tau::editor::material_edit
                 }
                 case shader_member_edit_e::SAMPLER:
                 {
-                    i32 cur = static_cast<i32>(*static_cast<u32_t*>(slot));
+                    i32 cur = static_cast<i32>(*static_cast<u32*>(slot));
                     if (cur < 0 || cur >= IM_ARRAYSIZE(SAMPLER_LABELS)) { cur = 0; }
 
                     if (ImGui::Combo(label, &cur, SAMPLER_LABELS, IM_ARRAYSIZE(SAMPLER_LABELS)))
                     {
-                        *static_cast<u32_t*>(slot) = static_cast<u32_t>(cur);
+                        *static_cast<u32*>(slot) = static_cast<u32>(cur);
                         member_changed = true;
                     }
                     draw_member_tooltip(*member);
@@ -320,9 +320,8 @@ namespace tau::editor::material_edit
                     items.reserve(labels.size());
                     for (const std::string& l : labels) { items.push_back(l.c_str()); }
 
-                    i32 cur = (member->type == shader_member_type_e::INT)
-                                  ? *static_cast<i32*>(slot)
-                                  : static_cast<i32>(*static_cast<u32_t*>(slot));
+                    i32 cur = (member->type == shader_member_type_e::INT) ? *static_cast<i32*>(slot)
+                                                                          : static_cast<i32>(*static_cast<u32*>(slot));
 
                     if (items.empty() || cur < 0 || cur >= static_cast<i32>(items.size()))
                     {
@@ -337,7 +336,7 @@ namespace tau::editor::material_edit
                         if (member->type == shader_member_type_e::INT) { *static_cast<i32*>(slot) = cur; }
                         else
                         {
-                            *static_cast<u32_t*>(slot) = static_cast<u32_t>(cur);
+                            *static_cast<u32*>(slot) = static_cast<u32>(cur);
                         }
                         member_changed = true;
                     }
@@ -391,24 +390,24 @@ namespace tau::editor::material_edit
                         break;
                     case shader_member_type_e::UINT:
                     {
-                        i32 as_int = static_cast<i32>(*static_cast<u32_t*>(slot));
+                        i32 as_int = static_cast<i32>(*static_cast<u32*>(slot));
                         const i32 lo = ranged ? static_cast<i32>(member->range_min) : 0;
                         const i32 hi = ranged ? static_cast<i32>(member->range_max) : INT_MAX;
 
                         if (ranged ? ImGui::SliderInt(label, &as_int, lo, hi)
                                    : ImGui::DragInt(label, &as_int, 1.0f, lo, hi))
                         {
-                            *static_cast<u32_t*>(slot) = static_cast<u32_t>(as_int < 0 ? 0 : as_int);
+                            *static_cast<u32*>(slot) = static_cast<u32>(as_int < 0 ? 0 : as_int);
                             member_changed = true;
                         }
                         break;
                     }
                     case shader_member_type_e::BOOL:
                     {
-                        bool as_bool = *static_cast<u32_t*>(slot) != 0u;
+                        bool as_bool = *static_cast<u32*>(slot) != 0u;
                         if (ImGui::Checkbox(label, &as_bool))
                         {
-                            *static_cast<u32_t*>(slot) = as_bool ? 1u : 0u;
+                            *static_cast<u32*>(slot) = as_bool ? 1u : 0u;
                             member_changed = true;
                         }
                         break;
@@ -480,7 +479,7 @@ namespace tau::editor::material_edit
         nlohmann::json texture_guids = nlohmann::json::object();
         nlohmann::json samplers = nlohmann::json::object();
 
-        for (u32_t name_hash : mat->authored_properties)
+        for (u32 name_hash : mat->authored_properties)
         {
             const shader_member_t* it = shader->module.members.find(name_hash);
             if (it == nullptr) { continue; }
@@ -508,7 +507,7 @@ namespace tau::editor::material_edit
 
             if (member.edit == shader_member_edit_e::SAMPLER)
             {
-                samplers[member.name] = *static_cast<const u32_t*>(slot);
+                samplers[member.name] = *static_cast<const u32*>(slot);
                 continue;
             }
 
@@ -519,16 +518,16 @@ namespace tau::editor::material_edit
             case shader_member_type_e::FLOAT3:
             case shader_member_type_e::FLOAT4:
             {
-                const u32_t count = member.size / sizeof(f32);
+                const u32 count = member.size / sizeof(f32);
                 const f32* values = static_cast<const f32*>(slot);
                 std::vector<f64> tidied;
-                for (u32_t i = 0; i < count; i++) { tidied.push_back(tidy(values[i])); }
+                for (u32 i = 0; i < count; i++) { tidied.push_back(tidy(values[i])); }
                 properties[member.name] = std::move(tidied);
                 break;
             }
             case shader_member_type_e::INT: properties[member.name] = *static_cast<const i32*>(slot); break;
-            case shader_member_type_e::UINT: properties[member.name] = *static_cast<const u32_t*>(slot); break;
-            case shader_member_type_e::BOOL: properties[member.name] = (*static_cast<const u32_t*>(slot) != 0u); break;
+            case shader_member_type_e::UINT: properties[member.name] = *static_cast<const u32*>(slot); break;
+            case shader_member_type_e::BOOL: properties[member.name] = (*static_cast<const u32*>(slot) != 0u); break;
             default: break;
             }
         }
@@ -576,7 +575,7 @@ namespace tau::editor::material_edit
             const asset_guid_t guid = guid::generate();
             data["guid"] = guid::to_string(guid);
 
-            const u64_t entry = asset_files::reserve_entry();
+            const u64 entry = asset_files::reserve_entry();
             const history::target_t files = {history::PROJECT_FILES, entry};
             history::begin(world, "Extract " + name, {&files, 1});
             const bool written = asset_files::write_new_file(entry, target, data.dump(4) + "\n");

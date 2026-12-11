@@ -24,7 +24,7 @@ namespace tau::editor::decal_gizmos
         }
     } // namespace
 
-    void draw(ecs::registry_t& reg, const editor_context_t& ctx, u32_t view_hash)
+    void draw(ecs::registry_t& reg, const editor_context_t& ctx, u32 view_hash)
     {
         std::vector<renderer::overlay_line_t> out;
         auto view = reg.view<decal_t, transform_t>();
@@ -33,13 +33,13 @@ namespace tau::editor::decal_gizmos
             if (!ctx.show_decals && !ctx.selection.contains(guid_system::of(reg, entity))) { continue; }
             const mat4 m = transform_system::shown_world_matrix(reg, entity);
             // the box's 12 edges
-            for (u32_t i = 0; i < 8; i++)
+            for (u32 i = 0; i < 8; i++)
             {
                 const vec3 a = {i & 1 ? 0.5f : -0.5f, i & 2 ? 0.5f : -0.5f, i & 4 ? 0.5f : -0.5f};
-                for (u32_t bit : {1u, 2u, 4u})
+                for (u32 bit : {1u, 2u, 4u})
                 {
                     if (i & bit) { continue; }
-                    const u32_t j = i | bit;
+                    const u32 j = i | bit;
                     const vec3 b = {j & 1 ? 0.5f : -0.5f, j & 2 ? 0.5f : -0.5f, j & 4 ? 0.5f : -0.5f};
                     out.push_back({point(m, a), point(m, b), COLOR});
                 }

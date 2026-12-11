@@ -39,10 +39,10 @@ namespace tau::editor::asset_cook
         // keep the first error, the cooker's own summary line says nothing
         std::string first_error_line(const std::string& output)
         {
-            std::size_t begin = 0;
+            size_t begin = 0;
             while (begin < output.size())
             {
-                std::size_t end = output.find('\n', begin);
+                size_t end = output.find('\n', begin);
                 if (end == std::string::npos) { end = output.size(); }
 
                 // strip colour escapes that survive the pipe
@@ -68,7 +68,7 @@ namespace tau::editor::asset_cook
             static bool take_bracket(std::string_view& rest, std::string_view& out)
             {
                 if (rest.size() < 2 || rest.front() != '[') { return false; }
-                const std::size_t close = rest.find(']');
+                const size_t close = rest.find(']');
                 if (close == std::string_view::npos) { return false; }
 
                 out = rest.substr(1, close - 1);
@@ -125,7 +125,7 @@ namespace tau::editor::asset_cook
         // unique per run: a game and an engine cook of one batch, or two editors
         fs::path new_report_path()
         {
-            static std::atomic<u32_t> counter = 0;
+            static std::atomic<u32> counter = 0;
 
             const auto ticks = std::chrono::steady_clock::now().time_since_epoch().count();
             std::error_code ec;

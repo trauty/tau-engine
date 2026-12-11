@@ -33,7 +33,7 @@ namespace tau::cooker::classes
         std::string strip_comments(const std::string& text)
         {
             std::string out = text;
-            for (std::size_t i = 0; i + 1 < out.size(); i++)
+            for (size_t i = 0; i + 1 < out.size(); i++)
             {
                 if (out[i] == '/' && out[i + 1] == '/')
                 {
@@ -108,7 +108,7 @@ namespace tau::cooker::classes
             return os::write_file_atomic(path, bytes) ? write_e::WRITTEN : write_e::FAILED;
         }
 
-        template <std::size_t N>
+        template <size_t N>
         void copy_into(char (&dst)[N], const std::string& src)
         { std::snprintf(dst, N, "%s", src.c_str()); }
     } // namespace
@@ -129,9 +129,9 @@ namespace tau::cooker::classes
         }
 
         // one module imports every class
-        for (std::size_t i = 0; i < out.size(); i++)
+        for (size_t i = 0; i < out.size(); i++)
         {
-            for (std::size_t j = i + 1; j < out.size(); j++)
+            for (size_t j = i + 1; j < out.size(); j++)
             {
                 if (out[i].name == out[j].name || out[i].module == out[j].module)
                 {
@@ -142,7 +142,7 @@ namespace tau::cooker::classes
             }
         }
 
-        for (std::size_t i = 0; i < out.size(); i++)
+        for (size_t i = 0; i < out.size(); i++)
         {
             TAU_LOG_DEBUG("CLASS_LIST", "class {}: {} ({}){}", i, out[i].name, out[i].vfs_path,
                           out[i].shaded ? ", shaded" : "");
@@ -157,15 +157,15 @@ namespace tau::cooker::classes
         for (const class_t& c : classes) { text += "__exported import " + c.module + ";\n"; }
 
         text += "\npublic static const uint MATERIAL_CLASS_COUNT = " + std::to_string(classes.size()) + ";\n";
-        u32_t shaded = 0;
-        for (std::size_t i = 0; i < classes.size(); i++) { shaded |= classes[i].shaded ? 1u << i : 0u; }
+        u32 shaded = 0;
+        for (size_t i = 0; i < classes.size(); i++) { shaded |= classes[i].shaded ? 1u << i : 0u; }
         text += "// bit per class: an IShadedClass, lit by its own shade()\n";
         text += "public static const uint MATERIAL_CLASS_SHADED = " + std::to_string(shaded) + "u;\n";
 
         auto cases = [&](const char* call, const char* fallback)
         {
             std::string body = "    switch (cls)\n    {\n";
-            for (std::size_t i = 0; i < classes.size(); i++)
+            for (size_t i = 0; i < classes.size(); i++)
             {
                 body += "    case " + std::to_string(i) + ": return load_material<" + classes[i].name + ">(block)." +
                         call + ";\n";
@@ -185,7 +185,7 @@ namespace tau::cooker::classes
         text += "\n// a shaded class's shade(); any other class the engine's model\n";
         text += "public float3 any_shade<L : ITexLookup, C : ILightContext>(uint cls, uint block, SurfaceInput s, "
                 "MaterialSample m, L tex, C light)\n{\n    switch (cls)\n    {\n";
-        for (std::size_t i = 0; i < classes.size(); i++)
+        for (size_t i = 0; i < classes.size(); i++)
         {
             if (!classes[i].shaded) { continue; }
             text += "    case " + std::to_string(i) + ": return load_material<" + classes[i].name +
@@ -196,13 +196,13 @@ namespace tau::cooker::classes
         return write_if_changed(path, text);
     }
 
-    write_e write_list(const std::vector<class_t>& classes, std::vector<u64_t> overrides, const std::string& path)
+    write_e write_list(const std::vector<class_t>& classes, std::vector<u64> overrides, const std::string& path)
     {
         std::sort(overrides.begin(), overrides.end());
 
         class_list_header_t header;
-        header.class_count = static_cast<u32_t>(classes.size());
-        header.override_count = static_cast<u32_t>(overrides.size());
+        header.class_count = static_cast<u32>(classes.size());
+        header.override_count = static_cast<u32>(overrides.size());
 
         std::string bytes(reinterpret_cast<const char*>(&header), sizeof(header));
         for (const class_t& c : classes)
@@ -214,7 +214,7 @@ namespace tau::cooker::classes
             copy_into(entry.path, c.vfs_path);
             bytes.append(reinterpret_cast<const char*>(&entry), sizeof(entry));
         }
-        for (const u64_t guid : overrides)
+        for (const u64 guid : overrides)
         {
             const class_list_override_t entry{guid};
             bytes.append(reinterpret_cast<const char*>(&entry), sizeof(entry));

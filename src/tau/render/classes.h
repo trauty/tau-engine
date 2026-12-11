@@ -14,9 +14,9 @@ namespace tau::renderer::classes
     void shutdown();
 
     // TAU_MATERIAL_CLASS_NONE: not a class of the list; any thread
-    TAU_ENGINE_API u32_t index_of(asset_guid_t shader);
-    TAU_ENGINE_API u32_t count();
-    TAU_ENGINE_API std::string name(u32_t index);
+    TAU_ENGINE_API u32 index_of(asset_guid_t shader);
+    TAU_ENGINE_API u32 count();
+    TAU_ENGINE_API std::string name(u32 index);
     // an IShadedClass: its pixels are lit by its own shade()
-    TAU_ENGINE_API bool shaded(u32_t index);
+    TAU_ENGINE_API bool shaded(u32 index);
 } // namespace tau::renderer::classes

@@ -21,14 +21,14 @@ namespace tau::editor::widgets
 
     std::string_view asset_file_name(std::string_view path)
     {
-        const std::size_t slash = path.find_last_of('/');
+        const size_t slash = path.find_last_of('/');
         return (slash == std::string_view::npos) ? path : path.substr(slash + 1);
     }
 
     bool asset_unsaved(asset_handle_t handle)
     { return handle.is_valid() && history::is_dirty({history::doc_kind_e::ASSET, handle.guid}); }
 
-    bool part_note(world_t& world, u64_t asset_type_hash, const std::string& path)
+    bool part_note(world_t& world, u64 asset_type_hash, const std::string& path)
     {
         const std::optional<assets::sub_asset_path_t> part = assets::split_sub_asset(path);
         if (!part) { return false; }
@@ -58,7 +58,7 @@ namespace tau::editor::widgets
             const std::optional<vfs::asset_path_parts_t> parts = vfs::split_asset_path(path);
             const std::string_view rest = parts ? parts->rel : path;
 
-            const std::size_t slash = rest.find_last_of('/');
+            const size_t slash = rest.find_last_of('/');
             const std::string_view folder =
                 (slash == std::string_view::npos) ? std::string_view{} : rest.substr(0, slash);
 
@@ -76,10 +76,10 @@ namespace tau::editor::widgets
 
         asset_picker_t asset_picker;
 
-        bool fits(std::string_view path, u64_t asset_type_hash, u32_t data_type)
+        bool fits(std::string_view path, u64 asset_type_hash, u32 data_type)
         { return assets::path_is(path, asset_type_hash) && (data_type == 0 || data::peek_type(path) == data_type); }
 
-        void open_asset_picker(const std::string& popup_id, u64_t asset_type_hash, u32_t data_type)
+        void open_asset_picker(const std::string& popup_id, u64 asset_type_hash, u32 data_type)
         {
             asset_picker.open_id = popup_id;
             asset_picker.search[0] = '\0';
@@ -96,9 +96,9 @@ namespace tau::editor::widgets
             if (needle.empty()) { return true; }
             if (needle.size() > haystack.size()) { return false; }
 
-            for (std::size_t i = 0; i + needle.size() <= haystack.size(); i++)
+            for (size_t i = 0; i + needle.size() <= haystack.size(); i++)
             {
-                std::size_t j = 0;
+                size_t j = 0;
                 while (j < needle.size() && std::tolower(static_cast<unsigned char>(haystack[i + j])) ==
                                                 std::tolower(static_cast<unsigned char>(needle[j])))
                 {
@@ -112,7 +112,7 @@ namespace tau::editor::widgets
         constexpr f32 PICKER_WIDTH = 340.0f;
         constexpr f32 FOLDER_COLUMN = 190.0f;
 
-        bool draw_asset_picker(u64_t asset_type_hash, std::string& out_path)
+        bool draw_asset_picker(u64 asset_type_hash, std::string& out_path)
         {
             const asset_type_t* type = assets::type_by_id(asset_type_hash);
             ImGui::TextDisabled("%s", type ? std::string(type->display_name).c_str() : "Unknown");
@@ -167,9 +167,9 @@ namespace tau::editor::widgets
 
     } // namespace
 
-    bool asset_slot(world_t& world, const char* label, u64_t asset_type_hash, asset_handle_t handle,
+    bool asset_slot(world_t& world, const char* label, u64 asset_type_hash, asset_handle_t handle,
                     asset_handle_t& out_handle, const std::string& popup_id, bool* out_remove, const char* empty_text,
-                    u32_t data_type)
+                    u32 data_type)
     {
         bool modified = false;
         const std::string cur_path = assets::path_of(handle);

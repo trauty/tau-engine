@@ -18,7 +18,7 @@ namespace tau
         static constexpr std::string_view type_key = "lut";
 
         // texels per side
-        u32_t size = 0;
+        u32 size = 0;
         // read through getTexture3D(image.id())
         renderer::static_image::image_t image;
     };
@@ -26,7 +26,7 @@ namespace tau
     template <>
     struct TAU_ENGINE_API asset_loader_t<lut_t>
     {
-        static std::optional<lut_t> load(const std::string& path, std::span<const u8_t> bytes);
+        static std::optional<lut_t> load(const std::string& path, std::span<const u8> bytes);
         static void unload(lut_t& lut);
     };
 } // namespace tau

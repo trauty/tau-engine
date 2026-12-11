@@ -13,7 +13,7 @@ namespace tau::renderer::static_image
 {
     namespace
     {
-        u32_t texel_size(VkFormat format)
+        u32 texel_size(VkFormat format)
         {
             switch (format)
             {
@@ -26,10 +26,10 @@ namespace tau::renderer::static_image
         }
     } // namespace
 
-    image_t create(const desc_t& desc, std::span<const u8_t> texels)
+    image_t create(const desc_t& desc, std::span<const u8> texels)
     {
         const char* name = desc.name ? desc.name : "static image";
-        const u32_t texel = texel_size(desc.format);
+        const u32 texel = texel_size(desc.format);
         const VkDeviceSize bytes = VkDeviceSize(desc.extent.width) * desc.extent.height * desc.extent.depth * texel;
         if (texel == 0 || bytes == 0 || texels.size() != bytes)
         {

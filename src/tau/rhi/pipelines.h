@@ -21,7 +21,7 @@ namespace tau::renderer::pipelines
     // a slot, valid for the run; 0: none
     struct pipeline_h
     {
-        u32_t index = 0;
+        u32 index = 0;
 
         bool valid() const { return index != 0; }
         bool operator==(const pipeline_h&) const = default;
@@ -30,14 +30,14 @@ namespace tau::renderer::pipelines
     // the kernels an entry generic over a material class was specialised into, looked up by class id
     struct class_pipelines_h
     {
-        u32_t index = 0;
+        u32 index = 0;
 
         bool valid() const { return index != 0; }
     };
 
     // how a kernel with cull "Dynamic" rasterises: single sided (counter-clockwise front faces, clockwise for
     // mirrored transforms) or two sided
-    enum class raster_mode_e : u8_t
+    enum class raster_mode_e : u8
     {
         CULL_CCW,
         CULL_CW,
@@ -55,7 +55,7 @@ namespace tau::renderer::pipelines
     TAU_ENGINE_API pipeline_h find(std::string_view shader_path, std::string_view entry);
     // a generic entry's kernels; a class without one (added after the cook) gets none
     TAU_ENGINE_API class_pipelines_h find_classes(std::string_view shader_path, std::string_view entry);
-    TAU_ENGINE_API pipeline_h variant(class_pipelines_h h, u32_t class_id);
+    TAU_ENGINE_API pipeline_h variant(class_pipelines_h h, u32 class_id);
     // the class list's structs in id order (render/classes on every load): variants resolve anew
     TAU_ENGINE_API void set_class_names(std::span<const std::string> names);
 
@@ -69,9 +69,9 @@ namespace tau::renderer::pipelines
     TAU_ENGINE_API VkPipelineLayout layout();
 
     // pipeline + both descriptor sets, the frame set at `view_offset`; false: nothing to bind
-    TAU_ENGINE_API bool bind(VkCommandBuffer cmd, pipeline_h h, u32_t view_offset);
+    TAU_ENGINE_API bool bind(VkCommandBuffer cmd, pipeline_h h, u32 view_offset);
     // inside a graph pass: false also marks the pass failed (graph::failed)
-    TAU_ENGINE_API bool bind(const graph::record_ctx_t& rc, pipeline_h h, u32_t view_offset);
+    TAU_ENGINE_API bool bind(const graph::record_ctx_t& rc, pipeline_h h, u32 view_offset);
     TAU_ENGINE_API void push(VkCommandBuffer cmd, const gpu::PushConstants& pc);
     // cull mode and front face of a kernel with cull "Dynamic"
     TAU_ENGINE_API void set_raster(VkCommandBuffer cmd, raster_mode_e mode);
@@ -80,8 +80,8 @@ namespace tau::renderer::pipelines
     // at its open finds them in the pipeline cache; nothing installed, the running frames are not touched
     struct warm_progress_t
     {
-        u32_t done = 0;
-        u32_t total = 0;
+        u32 done = 0;
+        u32 total = 0;
         bool running = false;
     };
 
@@ -92,7 +92,7 @@ namespace tau::renderer::pipelines
 
     // later builds count as late
     TAU_ENGINE_API void freeze();
-    TAU_ENGINE_API u32_t late_count();
+    TAU_ENGINE_API u32 late_count();
 
     struct named_t
     {

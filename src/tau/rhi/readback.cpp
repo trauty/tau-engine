@@ -15,49 +15,49 @@ namespace tau::renderer
 {
     namespace
     {
-        constexpr u64_t MIN_CAPACITY = 64 * 1024;
+        constexpr u64 MIN_CAPACITY = 64 * 1024;
 
         struct pending_copy_t
         {
             readback_ticket_t ticket;
-            u64_t offset;
-            u64_t size;
+            u64 offset;
+            u64 size;
         };
 
         struct slot_t
         {
             VkBuffer buffer = VK_NULL_HANDLE;
             VmaAllocation allocation = VK_NULL_HANDLE;
-            u8_t* mapped = nullptr;
-            u64_t capacity = 0;
-            u64_t used = 0;
+            u8* mapped = nullptr;
+            u64 capacity = 0;
+            u64 used = 0;
             std::vector<pending_copy_t> pending;
         };
 
         slot_t slots[MAX_FRAMES_IN_FLIGHT];
-        std::unordered_map<readback_ticket_t, std::vector<u8_t>> finished;
+        std::unordered_map<readback_ticket_t, std::vector<u8>> finished;
         readback_ticket_t next_ticket = 1;
 
         struct persistent_entry_t
         {
             VkBuffer buffers[MAX_FRAMES_IN_FLIGHT] = {};
             VmaAllocation allocations[MAX_FRAMES_IN_FLIGHT] = {};
-            const u8_t* mapped[MAX_FRAMES_IN_FLIGHT] = {};
+            const u8* mapped[MAX_FRAMES_IN_FLIGHT] = {};
             // recorded into, not collected yet
             bool marked[MAX_FRAMES_IN_FLIGHT] = {};
-            u64_t bytes = 0;
-            std::vector<u8_t> latest;
-            u32_t latest_slot = 0;
+            u64 bytes = 0;
+            std::vector<u8> latest;
+            u32 latest_slot = 0;
             bool fresh = false;
             bool live = false;
         };
         // id - 1
         std::vector<persistent_entry_t> persistents;
-        std::vector<u32_t> free_persistents;
+        std::vector<u32> free_persistents;
 
         void release(persistent_entry_t& e)
         {
-            for (u32_t i = 0; i < MAX_FRAMES_IN_FLIGHT; i++)
+            for (u32 i = 0; i < MAX_FRAMES_IN_FLIGHT; i++)
             {
                 if (e.buffers[i] != VK_NULL_HANDLE)
                 {
@@ -77,7 +77,7 @@ namespace tau::renderer
         }
 
         // a mapped transfer destination, its mapping; nullptr: no memory (logged)
-        u8_t* create_host(u64_t bytes, const char* name, VkBuffer& buffer, VmaAllocation& allocation)
+        u8* create_host(u64 bytes, const char* name, VkBuffer& buffer, VmaAllocation& allocation)
         {
             const VkBufferCreateInfo buf_info = {
                 .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
@@ -100,10 +100,10 @@ namespace tau::renderer
                 return nullptr;
             }
             device::name_allocation(allocation, name);
-            return static_cast<u8_t*>(info.pMappedData);
+            return static_cast<u8*>(info.pMappedData);
         }
 
-        bool create(slot_t& slot, u64_t capacity)
+        bool create(slot_t& slot, u64 capacity)
         {
             slot.mapped = create_host(capacity, "readback", slot.buffer, slot.allocation);
             slot.capacity = slot.mapped ? capacity : 0;
@@ -111,7 +111,7 @@ namespace tau::renderer
         }
     } // namespace
 
-    void reserve_readback(u64_t bytes)
+    void reserve_readback(u64 bytes)
     {
         slot_t& slot = slots[ctx.cur_frame];
         if (slot.used != 0 || slot.capacity >= bytes) { return; }
@@ -122,9 +122,9 @@ namespace tau::renderer
     namespace
     {
         // room for size bytes in this frame's buffer, its offset; false: it does not fit
-        bool place(slot_t& slot, u64_t size, u64_t& offset)
+        bool place(slot_t& slot, u64 size, u64& offset)
         {
-            offset = (slot.used + 15) & ~u64_t(15);
+            offset = (slot.used + 15) & ~u64(15);
             if (size == 0) { return false; }
             if (offset + size <= slot.capacity) { return true; }
             // grow before the frame's first copy only
@@ -139,7 +139,7 @@ namespace tau::renderer
         }
 
         // semaphore wait alone does not make transfer writes host visible
-        void to_host(VkCommandBuffer cmd, VkBuffer buffer, u64_t offset, u64_t size)
+        void to_host(VkCommandBuffer cmd, VkBuffer buffer, u64 offset, u64 size)
         {
             const VkBufferMemoryBarrier2 barrier = {
                 .sType = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER_2,
@@ -160,7 +160,7 @@ namespace tau::renderer
         }
 
         // the copy's bytes made host visible, its ticket
-        readback_ticket_t finish(VkCommandBuffer cmd, slot_t& slot, u64_t offset, u64_t size)
+        readback_ticket_t finish(VkCommandBuffer cmd, slot_t& slot, u64 offset, u64 size)
         {
             to_host(cmd, slot.buffer, offset, size);
             const readback_ticket_t ticket = next_ticket++;
@@ -170,12 +170,12 @@ namespace tau::renderer
         }
     } // namespace
 
-    readback_ticket_t record_readback(VkCommandBuffer cmd, VkImage image, VkImageAspectFlags aspect, u32_t texel_size,
+    readback_ticket_t record_readback(VkCommandBuffer cmd, VkImage image, VkImageAspectFlags aspect, u32 texel_size,
                                       VkRect2D rect)
     {
         slot_t& slot = slots[ctx.cur_frame];
-        const u64_t size = u64_t(rect.extent.width) * rect.extent.height * texel_size;
-        u64_t offset = 0;
+        const u64 size = u64(rect.extent.width) * rect.extent.height * texel_size;
+        u64 offset = 0;
         if (!place(slot, size, offset)) { return READBACK_NONE; }
 
         const VkBufferImageCopy region = {
@@ -188,17 +188,17 @@ namespace tau::renderer
         return finish(cmd, slot, offset, size);
     }
 
-    readback_ticket_t record_readback(VkCommandBuffer cmd, VkBuffer buffer, u64_t offset, u64_t size)
+    readback_ticket_t record_readback(VkCommandBuffer cmd, VkBuffer buffer, u64 offset, u64 size)
     {
         slot_t& slot = slots[ctx.cur_frame];
-        u64_t to = 0;
+        u64 to = 0;
         if (!place(slot, size, to)) { return READBACK_NONE; }
         const VkBufferCopy region = {.srcOffset = offset, .dstOffset = to, .size = size};
         vkCmdCopyBuffer(cmd, buffer, slot.buffer, 1, &region);
         return finish(cmd, slot, to, size);
     }
 
-    bool fetch_readback(readback_ticket_t ticket, std::vector<u8_t>& out)
+    bool fetch_readback(readback_ticket_t ticket, std::vector<u8>& out)
     {
         const auto it = finished.find(ticket);
         if (it == finished.end()) { return false; }
@@ -232,10 +232,10 @@ namespace tau::renderer
             id = 0;
         }
 
-        void create(persistent_t& p, u64_t bytes, const char* name)
+        void create(persistent_t& p, u64 bytes, const char* name)
         {
             p.reset();
-            u32_t index;
+            u32 index;
             if (!free_persistents.empty())
             {
                 index = free_persistents.back();
@@ -243,11 +243,11 @@ namespace tau::renderer
             }
             else
             {
-                index = static_cast<u32_t>(persistents.size());
+                index = static_cast<u32>(persistents.size());
                 persistents.emplace_back();
             }
             persistent_entry_t& e = persistents[index];
-            for (u32_t i = 0; i < MAX_FRAMES_IN_FLIGHT; i++)
+            for (u32 i = 0; i < MAX_FRAMES_IN_FLIGHT; i++)
             {
                 e.mapped[i] = create_host(bytes, name, e.buffers[i], e.allocations[i]);
                 if (!e.mapped[i])
@@ -264,18 +264,18 @@ namespace tau::renderer
             p.id = index + 1;
         }
 
-        void record(VkCommandBuffer cmd, const persistent_t& p, VkBuffer src, u64_t offset)
+        void record(VkCommandBuffer cmd, const persistent_t& p, VkBuffer src, u64 offset)
         {
             if (!p.valid()) { return; }
             persistent_entry_t& e = persistents[p.id - 1];
-            const u32_t slot = ctx.cur_frame;
+            const u32 slot = ctx.cur_frame;
             const VkBufferCopy region = {.srcOffset = offset, .dstOffset = 0, .size = e.bytes};
             vkCmdCopyBuffer(cmd, src, e.buffers[slot], 1, &region);
             to_host(cmd, e.buffers[slot], 0, e.bytes);
             e.marked[slot] = true;
         }
 
-        const void* take(const persistent_t& p, u32_t* slot)
+        const void* take(const persistent_t& p, u32* slot)
         {
             if (!p.valid()) { return nullptr; }
             persistent_entry_t& e = persistents[p.id - 1];
@@ -284,7 +284,7 @@ namespace tau::renderer
             return e.latest.data();
         }
 
-        void collect(u32_t frame_slot)
+        void collect(u32 frame_slot)
         {
             for (persistent_entry_t& e : persistents)
             {
@@ -297,7 +297,7 @@ namespace tau::renderer
             slot_t& slot = slots[frame_slot];
             for (const pending_copy_t& copy : slot.pending)
             {
-                std::vector<u8_t>& bytes = finished[copy.ticket];
+                std::vector<u8>& bytes = finished[copy.ticket];
                 bytes.resize(copy.size);
                 std::memcpy(bytes.data(), slot.mapped + copy.offset, copy.size);
             }

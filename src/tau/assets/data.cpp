@@ -26,7 +26,7 @@ namespace tau::data::detail
     {
         void* value = nullptr;
         void (*destroy)(void*) = nullptr;
-        u32_t type_hash = 0;
+        u32 type_hash = 0;
         data_asset_t* owner = nullptr;
     };
 } // namespace tau::data::detail
@@ -35,19 +35,19 @@ namespace tau
 {
     namespace
     {
-        constexpr u32_t DATA_MAGIC = 0x54414454; // "TDAT"
-        constexpr u32_t DATA_VERSION = 1;
+        constexpr u32 DATA_MAGIC = 0x54414454; // "TDAT"
+        constexpr u32 DATA_VERSION = 1;
 
         std::mutex g_mutex;
         std::vector<data::data_type_t> g_types;
         // every published value
         std::vector<data::detail::decoded_t*> g_decoded;
-        std::unordered_set<u64_t> g_warned;
-        std::atomic<u32_t> g_version{1};
+        std::unordered_set<u64> g_warned;
+        std::atomic<u32> g_version{1};
 
         // once per asset and reason
-        bool first_warning(asset_handle_t asset, u32_t reason)
-        { return g_warned.insert(asset.guid ^ (static_cast<u64_t>(reason) << 32)).second; }
+        bool first_warning(asset_handle_t asset, u32 reason)
+        { return g_warned.insert(asset.guid ^ (static_cast<u64>(reason) << 32)).second; }
 
         // locked
         void drop_decoded(data_asset_t& asset)
@@ -59,11 +59,11 @@ namespace tau
             delete d;
         }
 
-        void collect_paths(const std::vector<scene_property_t>& props, u32_t parent, std::vector<u32_t>& out)
+        void collect_paths(const std::vector<scene_property_t>& props, u32 parent, std::vector<u32>& out)
         {
             for (const scene_property_t& prop : props)
             {
-                const u32_t path = data::path_hash(parent, prop.prop_hash);
+                const u32 path = data::path_hash(parent, prop.prop_hash);
                 if (prop.type == scene_value_type_e::STRUCT) { collect_paths(prop.children, path, out); }
                 else
                 {
@@ -72,7 +72,7 @@ namespace tau
             }
         }
 
-        void collect_names(const std::vector<scene_property_t>& props, std::map<u32_t, std::string>& out)
+        void collect_names(const std::vector<scene_property_t>& props, std::map<u32, std::string>& out)
         {
             for (const scene_property_t& prop : props)
             {
@@ -81,7 +81,7 @@ namespace tau
             }
         }
 
-        void apply_names(std::vector<scene_property_t>& props, const std::unordered_map<u32_t, std::string>& names)
+        void apply_names(std::vector<scene_property_t>& props, const std::unordered_map<u32, std::string>& names)
         {
             for (scene_property_t& prop : props)
             {
@@ -101,7 +101,7 @@ namespace tau
                 }
                 else if (prop.type == scene_value_type_e::ASSET_REF_LIST)
                 {
-                    for (std::size_t i = 0; i < prop.strs.size(); i++)
+                    for (size_t i = 0; i < prop.strs.size(); i++)
                     {
                         const std::string path =
                             assets::resolve(i < prop.guids.size() ? prop.guids[i] : asset_guid_t{0}, prop.strs[i]);
@@ -113,7 +113,7 @@ namespace tau
         }
     } // namespace
 
-    std::optional<data_asset_t> asset_loader_t<data_asset_t>::load(const std::string& path, std::span<const u8_t> bytes)
+    std::optional<data_asset_t> asset_loader_t<data_asset_t>::load(const std::string& path, std::span<const u8> bytes)
     {
         using namespace value_io;
 
@@ -125,21 +125,21 @@ namespace tau
         }
 
         data_asset_t asset;
-        u32_t magic = 0;
-        u32_t version = 0;
-        u32_t count = 0;
+        u32 magic = 0;
+        u32 version = 0;
+        u32 count = 0;
         bool ok = read_pod(stream, magic) && magic == DATA_MAGIC && read_pod(stream, version) &&
                   version == DATA_VERSION && read_pod(stream, asset.type_hash) && read_str(stream, asset.type_name) &&
                   read_pod(stream, count);
 
-        for (u32_t i = 0; i < count && ok; i++) { ok = read_property(stream, asset.fields.emplace_back()); }
+        for (u32 i = 0; i < count && ok; i++) { ok = read_property(stream, asset.fields.emplace_back()); }
 
-        u32_t name_count = 0;
-        std::unordered_map<u32_t, std::string> names;
+        u32 name_count = 0;
+        std::unordered_map<u32, std::string> names;
         ok = ok && read_pod(stream, name_count);
-        for (u32_t i = 0; i < name_count && ok; i++)
+        for (u32 i = 0; i < name_count && ok; i++)
         {
-            u32_t hash = 0;
+            u32 hash = 0;
             std::string name;
             ok = read_pod(stream, hash) && read_str(stream, name);
             names.emplace(hash, std::move(name));
@@ -203,7 +203,7 @@ namespace tau::data
             g_types.push_back(type);
         }
 
-        const void* get(asset_handle_t handle, u32_t type_hash)
+        const void* get(asset_handle_t handle, u32 type_hash)
         {
             data_asset_t* asset = assets::get(asset_t<data_asset_t>{handle});
             if (asset == nullptr) { return nullptr; }
@@ -249,7 +249,7 @@ namespace tau::data
         }
     } // namespace detail
 
-    bool has_field(asset_handle_t handle, u32_t path)
+    bool has_field(asset_handle_t handle, u32 path)
     {
         const data_asset_t* asset = assets::get(asset_t<data_asset_t>{handle});
         return asset != nullptr && std::ranges::binary_search(asset->field_set, path);
@@ -261,7 +261,7 @@ namespace tau::data
         return g_types;
     }
 
-    std::optional<data_type_t> type_by_hash(u32_t hash)
+    std::optional<data_type_t> type_by_hash(u32 hash)
     {
         std::scoped_lock lock(g_mutex);
         const auto it = std::ranges::find(g_types, hash, &data_type_t::hash);
@@ -283,7 +283,7 @@ namespace tau::data
         { return destroy != nullptr && os::module_base_of(reinterpret_cast<const void*>(destroy)) == module_base; }
 
         // get() rebuilds from the next registered type
-        u32_t remove_types_of(void* module_base)
+        u32 remove_types_of(void* module_base)
         {
             std::scoped_lock lock(g_mutex);
             std::erase_if(g_decoded,
@@ -295,8 +295,8 @@ namespace tau::data
                               delete d;
                               return true;
                           });
-            return static_cast<u32_t>(std::erase_if(g_types, [module_base](const data_type_t& type)
-                                                    { return from_module(type.destroy, module_base); }));
+            return static_cast<u32>(std::erase_if(g_types, [module_base](const data_type_t& type)
+                                                  { return from_module(type.destroy, module_base); }));
         }
 
         void release_values_of(void* module_base)
@@ -314,9 +314,9 @@ namespace tau::data
         const modules::unload_hook_registrar_t g_unload({"data type(s)", &remove_types_of, &release_values_of});
     } // namespace
 
-    std::vector<u32_t> field_set_of(const std::vector<scene_property_t>& fields)
+    std::vector<u32> field_set_of(const std::vector<scene_property_t>& fields)
     {
-        std::vector<u32_t> out;
+        std::vector<u32> out;
         collect_paths(fields, 0, out);
         std::ranges::sort(out);
         out.erase(std::unique(out.begin(), out.end()), out.end());
@@ -342,7 +342,7 @@ namespace tau::data
         serialization::migrate_fields(hash_string(type_name), fields);
 
         // sorted, so a cook is byte for byte the same
-        std::map<u32_t, std::string> names;
+        std::map<u32, std::string> names;
         collect_names(fields, names);
 
         std::ostringstream out(std::ios::binary);
@@ -350,9 +350,9 @@ namespace tau::data
         write_pod(out, DATA_VERSION);
         write_pod(out, hash_string(type_name));
         write_str(out, type_name);
-        write_pod(out, static_cast<u32_t>(fields.size()));
+        write_pod(out, static_cast<u32>(fields.size()));
         for (const scene_property_t& prop : fields) { write_property(out, prop); }
-        write_pod(out, static_cast<u32_t>(names.size()));
+        write_pod(out, static_cast<u32>(names.size()));
         for (const auto& [hash, name] : names)
         {
             write_pod(out, hash);
@@ -375,7 +375,7 @@ namespace tau::data
         return out;
     }
 
-    bool decode(u32_t type_hash, void* value, const std::vector<scene_property_t>& fields, std::string_view owner)
+    bool decode(u32 type_hash, void* value, const std::vector<scene_property_t>& fields, std::string_view owner)
     {
         reflection::ctx_t& ctx = reflection::get_engine_context();
         const reflection::type_t meta = reflection::resolve(ctx, type_hash);
@@ -386,7 +386,7 @@ namespace tau::data
         return true;
     }
 
-    nlohmann::json encode(u32_t type_hash, void* value)
+    nlohmann::json encode(u32 type_hash, void* value)
     {
         reflection::ctx_t& ctx = reflection::get_engine_context();
         const reflection::type_t meta = reflection::resolve(ctx, type_hash);
@@ -414,7 +414,7 @@ namespace tau::data
         }
     } // namespace
 
-    std::vector<std::string> unknown_fields(u32_t type_hash, const std::vector<scene_property_t>& fields)
+    std::vector<std::string> unknown_fields(u32 type_hash, const std::vector<scene_property_t>& fields)
     {
         std::vector<std::string> out;
         const reflection::type_t meta = reflection::resolve(reflection::get_engine_context(), type_hash);
@@ -422,7 +422,7 @@ namespace tau::data
         return out;
     }
 
-    u32_t set_fields(asset_handle_t handle, std::vector<scene_property_t> fields)
+    u32 set_fields(asset_handle_t handle, std::vector<scene_property_t> fields)
     {
         data_asset_t* asset = assets::get(asset_t<data_asset_t>{handle});
         if (asset == nullptr) { return 0; }
@@ -439,16 +439,16 @@ namespace tau::data
         return asset->version;
     }
 
-    u32_t peek_type(std::string_view vfs_path)
+    u32 peek_type(std::string_view vfs_path)
     {
         using namespace value_io;
 
         SDL_IOStream* stream = vfs::open_read(assets::cooked_path(get_type_id<data_asset_t>(), vfs_path));
         if (!stream) { return 0; }
 
-        u32_t magic = 0;
-        u32_t version = 0;
-        u32_t hash = 0;
+        u32 magic = 0;
+        u32 version = 0;
+        u32 hash = 0;
         const bool ok = read_pod(stream, magic) && magic == DATA_MAGIC && read_pod(stream, version) &&
                         version == DATA_VERSION && read_pod(stream, hash);
         SDL_CloseIO(stream);

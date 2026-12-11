@@ -24,7 +24,7 @@ namespace tau::instantiate
     struct entity_t
     {
         // its id in the data (a prefab part's source)
-        u64_t id = 0;
+        u64 id = 0;
         // its parent among the entities; -1: none, or one it cannot link to
         i32 parent = -1;
         bool transform = false;
@@ -36,14 +36,14 @@ namespace tau::instantiate
         // a prefab instance's part (a scene's tags): its root among the entities, -1: the instance's guid as saved
         bool prefab_part = false;
         i32 prefab_root = -1;
-        u64_t prefab_instance = 0;
-        u64_t prefab_source = 0;
+        u64 prefab_instance = 0;
+        u64 prefab_source = 0;
     };
 
     // an instance root's tag: the prefab loaded while preparing
     struct instance_t
     {
-        u32_t entity = 0;
+        u32 entity = 0;
         prefab_instance_t value;
     };
 
@@ -55,9 +55,9 @@ namespace tau::instantiate
         reflection::func_t on_changed;
         // its saved fields holding an entity somewhere: a copy is remapped through them; none: copied as it is
         std::vector<reflection::field_t> entity_fields;
-        std::vector<u32_t> entities;
+        std::vector<u32> entities;
         // the component's own flag off
-        std::vector<u8_t> off;
+        std::vector<u8> off;
         // an entity field holds an index into the entities
         std::vector<reflection::any_t> values;
     };
@@ -79,7 +79,7 @@ namespace tau::instantiate
                        const std::atomic<bool>* cancel = nullptr);
 
     // a scene's guids: its own ids unless made up, missing or taken in the world
-    void scene_guids(const world_t& world, const prepared_t& prepared, std::vector<u64_t>& out);
+    void scene_guids(const world_t& world, const prepared_t& prepared, std::vector<u64>& out);
 
     struct commit_desc_t
     {
@@ -91,6 +91,6 @@ namespace tau::instantiate
 
     // guids: one per entity, free in the world; created: the new entities in the prepared order. A scene's prefab
     // tags are placed, instance guids through the new ones
-    void commit(world_t& world, const prepared_t& prepared, const commit_desc_t& desc, std::span<const u64_t> guids,
+    void commit(world_t& world, const prepared_t& prepared, const commit_desc_t& desc, std::span<const u64> guids,
                 std::vector<ecs::entity_t>& created);
 } // namespace tau::instantiate

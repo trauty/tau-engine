@@ -34,7 +34,7 @@ namespace tau::editor::data_edit
         {
             nlohmann::json fields = nlohmann::json::object();
             std::string type_name;
-            u32_t version = 0;
+            u32 version = 0;
         };
 
         std::unordered_map<asset_guid_t, held_t> g_held;
@@ -44,7 +44,7 @@ namespace tau::editor::data_edit
         struct shown_t
         {
             asset_guid_t guid = 0;
-            u32_t version = 0;
+            u32 version = 0;
             void* value = nullptr;
             void (*destroy)(void* value) = nullptr;
         };
@@ -90,13 +90,13 @@ namespace tau::editor::data_edit
             held.version = data::set_fields(handle, data::parse_fields(held.fields));
         }
 
-        std::vector<u8_t> capture(asset_handle_t handle)
+        std::vector<u8> capture(asset_handle_t handle)
         {
             const held_t* held = held_of(handle);
-            return held ? nlohmann::json::to_cbor(held->fields) : std::vector<u8_t>{};
+            return held ? nlohmann::json::to_cbor(held->fields) : std::vector<u8>{};
         }
 
-        bool apply(asset_handle_t handle, std::span<const u8_t> state)
+        bool apply(asset_handle_t handle, std::span<const u8> state)
         {
             held_t* held = held_of(handle);
             if (held == nullptr) { return false; }
@@ -124,10 +124,10 @@ namespace tau::editor::data_edit
             return true;
         }
 
-        u32_t key_hash(const std::string& key)
+        u32 key_hash(const std::string& key)
         {
             const bool numeric = !key.empty() && std::ranges::all_of(key, [](char c) { return std::isdigit(c) != 0; });
-            return numeric ? static_cast<u32_t>(std::stoul(key)) : hash_string(key);
+            return numeric ? static_cast<u32>(std::stoul(key)) : hash_string(key);
         }
 
         bool is_struct_value(const nlohmann::json& value)
@@ -138,13 +138,13 @@ namespace tau::editor::data_edit
 
         // the value's fields (set: partial types keep only these leaves) plus the keys the type no longer has
         nlohmann::json merge(const nlohmann::json& encoded, const nlohmann::json& old, const reflection::type_t& type,
-                             u32_t parent, const std::vector<u32_t>* set)
+                             u32 parent, const std::vector<u32>* set)
         {
             nlohmann::json out = nlohmann::json::object();
             for (const auto& [key, value] : encoded.items())
             {
-                const u32_t hash = key_hash(key);
-                const u32_t path = data::path_hash(parent, hash);
+                const u32 hash = key_hash(key);
+                const u32 path = data::path_hash(parent, hash);
                 const reflection::data_t field = type.data(hash);
 
                 if (field && is_struct_value(value) && reflection::is_struct(field))
@@ -156,8 +156,8 @@ namespace tau::editor::data_edit
                     if (set == nullptr || !sub.empty())
                     {
                         out[key] = {
-                            {"ty", static_cast<u8_t>(scene_value_type_e::STRUCT)},
-                            {"v",  std::move(sub)                               }
+                            {"ty", static_cast<u8>(scene_value_type_e::STRUCT)},
+                            {"v",  std::move(sub)                             }
                         };
                     }
                 }
@@ -174,8 +174,8 @@ namespace tau::editor::data_edit
         constexpr ImVec4 SET_COLOR = {0.45f, 0.72f, 1.0f, 1.0f};
 
         // partial types: every leaf editable, an edit sets it, a set leaf has a reset button
-        bool draw_partial(world_t& world, reflection::any_t& instance, const reflection::type_t& type, u32_t parent,
-                          std::vector<u32_t>& set)
+        bool draw_partial(world_t& world, reflection::any_t& instance, const reflection::type_t& type, u32 parent,
+                          std::vector<u32>& set)
         {
             bool changed = false;
             for (auto [id, field] : type.data())
@@ -184,7 +184,7 @@ namespace tau::editor::data_edit
                 if (meta && (meta->hidden || meta->not_saved)) { continue; }
                 if (meta && meta->visible && !meta->visible(reflection::value_data(instance))) { continue; }
 
-                const u32_t path = data::path_hash(parent, id);
+                const u32 path = data::path_hash(parent, id);
                 const char* label = meta ? meta->label : "Unknown";
                 ImGui::PushID(static_cast<i32>(id));
 
@@ -289,7 +289,7 @@ namespace tau::editor::data_edit
             const history::target_t target = history::asset_target(get_type_id<data_asset_t>(), handle);
             history::watch(world, target);
 
-            std::vector<u32_t> set = asset->field_set;
+            std::vector<u32> set = asset->field_set;
             const bool changed =
                 type->partial ? draw_partial(world, object, meta, 0, set) : panels::draw_fields(world, object);
             if (changed)
@@ -322,9 +322,9 @@ namespace tau::editor::data_edit
         events::on(events::event_e::TYPES_UNLOADING, [](world_t&, editor_context_t&) { drop_shown(); });
     }
 
-    u32_t new_menu(bool enabled)
+    u32 new_menu(bool enabled)
     {
-        u32_t picked = 0;
+        u32 picked = 0;
         std::vector<data::data_type_t> types = data::types();
         if (!ImGui::BeginMenu("Data", enabled && !types.empty())) { return 0; }
 
@@ -338,7 +338,7 @@ namespace tau::editor::data_edit
         return picked;
     }
 
-    std::string create(world_t& world, const std::string& dir, u32_t type_hash)
+    std::string create(world_t& world, const std::string& dir, u32 type_hash)
     {
         const std::optional<data::data_type_t> type = data::type_by_hash(type_hash);
         if (!type) { return {}; }
@@ -374,7 +374,7 @@ namespace tau::editor::data_edit
 
             const nlohmann::json source = read_source(entry.path());
             const std::string type_name = source.value("type", std::string{});
-            const u32_t hash = hash_string(type_name);
+            const u32 hash = hash_string(type_name);
             const std::string rel = entry.path().lexically_relative(root).generic_string();
 
             if (!data::type_by_hash(hash))
@@ -400,7 +400,7 @@ namespace tau::editor::data_edit
         for (const auto& [what, files] : files_of)
         {
             std::string where = files.front();
-            for (std::size_t i = 1; i < std::min<std::size_t>(files.size(), 3); i++) { where += ", " + files[i]; }
+            for (size_t i = 1; i < std::min<size_t>(files.size(), 3); i++) { where += ", " + files[i]; }
             if (files.size() > 3) { where += std::format(" and {} more", files.size() - 3); }
             TAU_LOG_WARN("DATA", "{} ({})", what, where);
         }

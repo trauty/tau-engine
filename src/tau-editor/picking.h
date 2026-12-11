@@ -25,7 +25,7 @@ namespace tau::editor::picking
         bool valid = false;
         ecs::entity_t entity = ecs::NULL_ENTITY;
         // the mesh part of its renderer
-        u32_t part = 0;
+        u32 part = 0;
     };
     // the newest answered hover pick
     hover_t hover();

@@ -29,29 +29,29 @@ namespace tau::serialization
     namespace detail
     {
         template <typename T>
-        nlohmann::json scalar_json(const u8_t* at)
+        nlohmann::json scalar_json(const u8* at)
         {
             T value;
             std::memcpy(&value, at, sizeof(T));
             return value;
         }
 
-        nlohmann::json pod_to_json(pod_layout_t layout, const u8_t* bytes)
+        nlohmann::json pod_to_json(pod_layout_t layout, const u8* bytes)
         {
-            auto one = [&](const u8_t* at) -> nlohmann::json
+            auto one = [&](const u8* at) -> nlohmann::json
             {
                 switch (layout.scalar)
                 {
                 case scalar_e::NONE: break;
                 case scalar_e::BOOL: return *at != 0;
-                case scalar_e::I8: return scalar_json<i8_t>(at);
-                case scalar_e::U8: return scalar_json<u8_t>(at);
-                case scalar_e::I16: return scalar_json<i16_t>(at);
-                case scalar_e::U16: return scalar_json<u16_t>(at);
-                case scalar_e::I32: return scalar_json<i32_t>(at);
-                case scalar_e::U32: return scalar_json<u32_t>(at);
-                case scalar_e::I64: return scalar_json<i64_t>(at);
-                case scalar_e::U64: return scalar_json<u64_t>(at);
+                case scalar_e::I8: return scalar_json<i8>(at);
+                case scalar_e::U8: return scalar_json<u8>(at);
+                case scalar_e::I16: return scalar_json<i16>(at);
+                case scalar_e::U16: return scalar_json<u16>(at);
+                case scalar_e::I32: return scalar_json<i32>(at);
+                case scalar_e::U32: return scalar_json<u32>(at);
+                case scalar_e::I64: return scalar_json<i64>(at);
+                case scalar_e::U64: return scalar_json<u64>(at);
                 case scalar_e::F32: return scalar_json<f32>(at);
                 case scalar_e::F64: return scalar_json<f64>(at);
                 }
@@ -61,21 +61,21 @@ namespace tau::serialization
             if (layout.count == 1) { return one(bytes); }
 
             nlohmann::json values = nlohmann::json::array();
-            for (u32_t i = 0; i < layout.count; i++) { values.push_back(one(bytes + i * scalar_size(layout.scalar))); }
+            for (u32 i = 0; i < layout.count; i++) { values.push_back(one(bytes + i * scalar_size(layout.scalar))); }
             return values;
         }
 
         template <typename T>
-        bool scalar_from_json(const nlohmann::json& value, u8_t* at)
+        bool scalar_from_json(const nlohmann::json& value, u8* at)
         {
             if (!value.is_number()) { return false; }
             // a narrow integer takes only what it holds
-            if constexpr (std::is_integral_v<T> && sizeof(T) < sizeof(i64_t))
+            if constexpr (std::is_integral_v<T> && sizeof(T) < sizeof(i64))
             {
                 if (!value.is_number_integer()) { return false; }
                 const bool fits = value.is_number_unsigned()
-                                      ? value.get<u64_t>() <= static_cast<u64_t>(std::numeric_limits<T>::max())
-                                      : std::in_range<T>(value.get<i64_t>());
+                                      ? value.get<u64>() <= static_cast<u64>(std::numeric_limits<T>::max())
+                                      : std::in_range<T>(value.get<i64>());
                 if (!fits) { return false; }
             }
             const T scalar = value.get<T>();
@@ -83,9 +83,9 @@ namespace tau::serialization
             return true;
         }
 
-        bool pod_from_json(pod_layout_t layout, const nlohmann::json& value, u8_t* out)
+        bool pod_from_json(pod_layout_t layout, const nlohmann::json& value, u8* out)
         {
-            auto one = [&](const nlohmann::json& v, u8_t* at)
+            auto one = [&](const nlohmann::json& v, u8* at)
             {
                 switch (layout.scalar)
                 {
@@ -94,14 +94,14 @@ namespace tau::serialization
                     if (!v.is_boolean() && !v.is_number()) { return false; }
                     *at = (v.is_boolean() ? v.get<bool>() : v.get<f64>() != 0.0) ? 1 : 0;
                     return true;
-                case scalar_e::I8: return scalar_from_json<i8_t>(v, at);
-                case scalar_e::U8: return scalar_from_json<u8_t>(v, at);
-                case scalar_e::I16: return scalar_from_json<i16_t>(v, at);
-                case scalar_e::U16: return scalar_from_json<u16_t>(v, at);
-                case scalar_e::I32: return scalar_from_json<i32_t>(v, at);
-                case scalar_e::U32: return scalar_from_json<u32_t>(v, at);
-                case scalar_e::I64: return scalar_from_json<i64_t>(v, at);
-                case scalar_e::U64: return scalar_from_json<u64_t>(v, at);
+                case scalar_e::I8: return scalar_from_json<i8>(v, at);
+                case scalar_e::U8: return scalar_from_json<u8>(v, at);
+                case scalar_e::I16: return scalar_from_json<i16>(v, at);
+                case scalar_e::U16: return scalar_from_json<u16>(v, at);
+                case scalar_e::I32: return scalar_from_json<i32>(v, at);
+                case scalar_e::U32: return scalar_from_json<u32>(v, at);
+                case scalar_e::I64: return scalar_from_json<i64>(v, at);
+                case scalar_e::U64: return scalar_from_json<u64>(v, at);
                 case scalar_e::F32: return scalar_from_json<f32>(v, at);
                 case scalar_e::F64: return scalar_from_json<f64>(v, at);
                 }
@@ -111,7 +111,7 @@ namespace tau::serialization
             if (layout.count == 1) { return one(value, out); }
             if (!value.is_array() || value.size() != layout.count) { return false; }
 
-            for (u32_t i = 0; i < layout.count; i++)
+            for (u32 i = 0; i < layout.count; i++)
             {
                 if (!one(value[i], out + i * scalar_size(layout.scalar))) { return false; }
             }
@@ -126,8 +126,8 @@ namespace tau::serialization
         nlohmann::json tagged(scene_value_type_e type, nlohmann::json value)
         {
             return {
-                {"ty", static_cast<u8_t>(type)},
-                {"v",  std::move(value)       }
+                {"ty", static_cast<u8>(type)},
+                {"v",  std::move(value)     }
             };
         }
 
@@ -143,27 +143,27 @@ namespace tau::serialization
         }
 
         template <typename T>
-        tau::reflection::any_t scalar_any(const tau::reflection::ctx_t& ctx, const u8_t* at)
+        tau::reflection::any_t scalar_any(const tau::reflection::ctx_t& ctx, const u8* at)
         {
             T value;
             std::memcpy(&value, at, sizeof(T));
             return tau::reflection::any_t{ctx, value};
         }
 
-        tau::reflection::any_t scalar_any(const tau::reflection::ctx_t& ctx, scalar_e scalar, const u8_t* at)
+        tau::reflection::any_t scalar_any(const tau::reflection::ctx_t& ctx, scalar_e scalar, const u8* at)
         {
             switch (scalar)
             {
             case scalar_e::NONE: break;
             case scalar_e::BOOL: return tau::reflection::any_t{ctx, *at != 0};
-            case scalar_e::I8: return scalar_any<i8_t>(ctx, at);
-            case scalar_e::U8: return scalar_any<u8_t>(ctx, at);
-            case scalar_e::I16: return scalar_any<i16_t>(ctx, at);
-            case scalar_e::U16: return scalar_any<u16_t>(ctx, at);
-            case scalar_e::I32: return scalar_any<i32_t>(ctx, at);
-            case scalar_e::U32: return scalar_any<u32_t>(ctx, at);
-            case scalar_e::I64: return scalar_any<i64_t>(ctx, at);
-            case scalar_e::U64: return scalar_any<u64_t>(ctx, at);
+            case scalar_e::I8: return scalar_any<i8>(ctx, at);
+            case scalar_e::U8: return scalar_any<u8>(ctx, at);
+            case scalar_e::I16: return scalar_any<i16>(ctx, at);
+            case scalar_e::U16: return scalar_any<u16>(ctx, at);
+            case scalar_e::I32: return scalar_any<i32>(ctx, at);
+            case scalar_e::U32: return scalar_any<u32>(ctx, at);
+            case scalar_e::I64: return scalar_any<i64>(ctx, at);
+            case scalar_e::U64: return scalar_any<u64>(ctx, at);
             case scalar_e::F32: return scalar_any<f32>(ctx, at);
             case scalar_e::F64: return scalar_any<f64>(ctx, at);
             }
@@ -202,15 +202,15 @@ namespace tau::serialization
             switch (to)
             {
             case scalar_e::NONE: return false;
-            case scalar_e::BOOL: store_cast<u8_t>(value != From{} ? 1 : 0, out); return true;
-            case scalar_e::I8: store_cast<i8_t>(value, out); return true;
-            case scalar_e::U8: store_cast<u8_t>(value, out); return true;
-            case scalar_e::I16: store_cast<i16_t>(value, out); return true;
-            case scalar_e::U16: store_cast<u16_t>(value, out); return true;
-            case scalar_e::I32: store_cast<i32_t>(value, out); return true;
-            case scalar_e::U32: store_cast<u32_t>(value, out); return true;
-            case scalar_e::I64: store_cast<i64_t>(value, out); return true;
-            case scalar_e::U64: store_cast<u64_t>(value, out); return true;
+            case scalar_e::BOOL: store_cast<u8>(value != From{} ? 1 : 0, out); return true;
+            case scalar_e::I8: store_cast<i8>(value, out); return true;
+            case scalar_e::U8: store_cast<u8>(value, out); return true;
+            case scalar_e::I16: store_cast<i16>(value, out); return true;
+            case scalar_e::U16: store_cast<u16>(value, out); return true;
+            case scalar_e::I32: store_cast<i32>(value, out); return true;
+            case scalar_e::U32: store_cast<u32>(value, out); return true;
+            case scalar_e::I64: store_cast<i64>(value, out); return true;
+            case scalar_e::U64: store_cast<u64>(value, out); return true;
             case scalar_e::F32: store_cast<f32>(value, out); return true;
             case scalar_e::F64: store_cast<f64>(value, out); return true;
             }
@@ -218,7 +218,7 @@ namespace tau::serialization
         }
 
         template <typename T>
-        T load_scalar(const u8_t* at)
+        T load_scalar(const u8* at)
         {
             T value;
             std::memcpy(&value, at, sizeof(T));
@@ -226,33 +226,33 @@ namespace tau::serialization
         }
 
         // a saved scalar into a field of another scalar type, cast as a meta conversion would
-        bool convert_scalar(scalar_e from, const u8_t* at, scalar_e to, void* out)
+        bool convert_scalar(scalar_e from, const u8* at, scalar_e to, void* out)
         {
             switch (from)
             {
             case scalar_e::NONE: return false;
-            case scalar_e::BOOL: return store_as<u8_t>(*at != 0 ? 1 : 0, to, out);
-            case scalar_e::I8: return store_as(load_scalar<i8_t>(at), to, out);
-            case scalar_e::U8: return store_as(load_scalar<u8_t>(at), to, out);
-            case scalar_e::I16: return store_as(load_scalar<i16_t>(at), to, out);
-            case scalar_e::U16: return store_as(load_scalar<u16_t>(at), to, out);
-            case scalar_e::I32: return store_as(load_scalar<i32_t>(at), to, out);
-            case scalar_e::U32: return store_as(load_scalar<u32_t>(at), to, out);
-            case scalar_e::I64: return store_as(load_scalar<i64_t>(at), to, out);
-            case scalar_e::U64: return store_as(load_scalar<u64_t>(at), to, out);
+            case scalar_e::BOOL: return store_as<u8>(*at != 0 ? 1 : 0, to, out);
+            case scalar_e::I8: return store_as(load_scalar<i8>(at), to, out);
+            case scalar_e::U8: return store_as(load_scalar<u8>(at), to, out);
+            case scalar_e::I16: return store_as(load_scalar<i16>(at), to, out);
+            case scalar_e::U16: return store_as(load_scalar<u16>(at), to, out);
+            case scalar_e::I32: return store_as(load_scalar<i32>(at), to, out);
+            case scalar_e::U32: return store_as(load_scalar<u32>(at), to, out);
+            case scalar_e::I64: return store_as(load_scalar<i64>(at), to, out);
+            case scalar_e::U64: return store_as(load_scalar<u64>(at), to, out);
             case scalar_e::F32: return store_as(load_scalar<f32>(at), to, out);
             case scalar_e::F64: return store_as(load_scalar<f64>(at), to, out);
             }
             return false;
         }
 
-        std::string asset_type_key(u64_t type_id)
+        std::string asset_type_key(u64 type_id)
         {
             const asset_type_t* type = tau::assets::type_by_id(type_id);
             return type != nullptr ? std::string(type->key) : std::string{};
         }
 
-        u64_t asset_type_id(const nlohmann::json& value, const std::string& prop_key)
+        u64 asset_type_id(const nlohmann::json& value, const std::string& prop_key)
         {
             const nlohmann::json key = value.value("t", nlohmann::json{});
             const asset_type_t* type = key.is_string() ? tau::assets::type_by_key(key.get<std::string>()) : nullptr;
@@ -274,7 +274,7 @@ namespace tau::serialization
 
             bool pod(scene_value_type_e tag, const void* bytes)
             {
-                stack.push_back(tagged(tag, pod_to_json(pod_layout(tag), static_cast<const u8_t*>(bytes))));
+                stack.push_back(tagged(tag, pod_to_json(pod_layout(tag), static_cast<const u8*>(bytes))));
                 return true;
             }
 
@@ -326,7 +326,7 @@ namespace tau::serialization
                 return false;
             }
 
-            bool begin_list(const tau::reflection::type_t&, std::size_t)
+            bool begin_list(const tau::reflection::type_t&, size_t)
             {
                 stack.push_back(nlohmann::json::array());
                 return true;
@@ -450,7 +450,7 @@ namespace tau::serialization
             {
                 if (value->type != scene_value_type_e::ASSET_REF_LIST) { return false; }
                 out.reserve(value->strs.size());
-                for (std::size_t i = 0; i < value->strs.size(); i++)
+                for (size_t i = 0; i < value->strs.size(); i++)
                 {
                     const std::string ref = tau::assets::resolve(
                         i < value->guids.size() ? value->guids[i] : asset_guid_t{0}, value->strs[i]);
@@ -485,7 +485,7 @@ namespace tau::serialization
             bool fields(const tau::reflection::type_t& type, F&& each) const
             {
                 const std::vector<scene_property_t>& props = top ? *top : value->children;
-                const u32_t info_hash = static_cast<u32_t>(type.info().hash());
+                const u32 info_hash = static_cast<u32>(type.info().hash());
                 if (has_field_moves(info_hash))
                 {
                     std::vector<scene_property_t> moved = props;
@@ -531,10 +531,10 @@ namespace tau::serialization
         bool is_numeric_key(const std::string& key)
         { return !key.empty() && key.find_first_not_of("0123456789") == std::string::npos; }
 
-        u32_t key_to_hash(const std::string& key)
-        { return is_numeric_key(key) ? static_cast<u32_t>(std::stoul(key)) : tau::hash_string(key); }
+        u32 key_to_hash(const std::string& key)
+        { return is_numeric_key(key) ? static_cast<u32>(std::stoul(key)) : tau::hash_string(key); }
 
-        std::string describe_key(const std::string& name, u32_t hash)
+        std::string describe_key(const std::string& name, u32 hash)
         { return name.empty() ? std::to_string(hash) : name; }
 
         asset_guid_t ref_guid(const nlohmann::json& ref)
@@ -588,12 +588,12 @@ namespace tau::serialization
                 return false;
             }
 
-            if (!val["ty"].is_number_integer() || val["ty"].get<i64_t>() < 0 || val["ty"].get<i64_t>() > 255)
+            if (!val["ty"].is_number_integer() || val["ty"].get<i64>() < 0 || val["ty"].get<i64>() > 255)
             {
                 TAU_LOG_WARN("SCENE", "Property '{}' has an unknown value type -- skipped", prop_key);
                 return false;
             }
-            prop.type = static_cast<scene_value_type_e>(val["ty"].get<u8_t>());
+            prop.type = static_cast<scene_value_type_e>(val["ty"].get<u8>());
             const nlohmann::json& v = val["v"];
 
             if (const pod_layout_t layout = pod_layout(prop.type); layout.count > 0)
@@ -637,9 +637,9 @@ namespace tau::serialization
                 return true;
             }
             case scene_value_type_e::ENTITY:
-                if (v.is_number_integer() && v.get<i64_t>() >= 0)
+                if (v.is_number_integer() && v.get<i64>() >= 0)
                 {
-                    prop.ref = v.get<u64_t>() + 1;
+                    prop.ref = v.get<u64>() + 1;
                     prop.ref_is_index = true;
                 }
                 else
@@ -719,7 +719,7 @@ namespace tau::serialization
         // copied: a game library's strings go with it
         struct stored_move_t
         {
-            u32_t from_hash = 0;
+            u32 from_hash = 0;
             // empty: the field is gone
             std::string group;
             std::string to;
@@ -735,17 +735,17 @@ namespace tau::serialization
         };
 
         std::mutex g_moves_mutex;
-        std::unordered_map<u32_t, type_moves_t> g_moves;
+        std::unordered_map<u32, type_moves_t> g_moves;
 
-        u32_t remove_moves_of(void* module_base)
+        u32 remove_moves_of(void* module_base)
         {
             std::scoped_lock lock(g_moves_mutex);
-            u32_t removed = 0;
+            u32 removed = 0;
             std::erase_if(g_moves,
                           [&](const auto& entry)
                           {
                               if (entry.second.module != module_base) { return false; }
-                              if (entry.second.primary) { removed += static_cast<u32_t>(entry.second.moves.size()); }
+                              if (entry.second.primary) { removed += static_cast<u32>(entry.second.moves.size()); }
                               return true;
                           });
             return removed;
@@ -756,7 +756,7 @@ namespace tau::serialization
 
     namespace detail
     {
-        bool has_field_moves(u32_t type_hash)
+        bool has_field_moves(u32 type_hash)
         {
             std::scoped_lock lock(g_moves_mutex);
             return g_moves.contains(type_hash);
@@ -764,7 +764,7 @@ namespace tau::serialization
     } // namespace detail
 
     // never inlined: the return address names the registering module
-    TAU_NOINLINE void register_field_moves(u32_t data_hash, u32_t info_hash, std::span<const field_move_t> moves)
+    TAU_NOINLINE void register_field_moves(u32 data_hash, u32 info_hash, std::span<const field_move_t> moves)
     {
         type_moves_t stored{modules::base_of(TAU_CALLER_ADDRESS()), true, {}};
         for (const field_move_t& m : moves)
@@ -778,7 +778,7 @@ namespace tau::serialization
         g_moves[data_hash] = std::move(stored);
     }
 
-    bool migrate_fields(u32_t type_hash, std::vector<scene_property_t>& props)
+    bool migrate_fields(u32 type_hash, std::vector<scene_property_t>& props)
     {
         std::vector<stored_move_t> moves;
         {
@@ -810,7 +810,7 @@ namespace tau::serialization
         {
             prop.prop_hash = hash_string(m->to);
             prop.prop_name = m->to;
-            const u32_t group_hash = hash_string(m->group);
+            const u32 group_hash = hash_string(m->group);
             auto group =
                 std::ranges::find_if(props, [&](const scene_property_t& p)
                                      { return p.prop_hash == group_hash && p.type == scene_value_type_e::STRUCT; });

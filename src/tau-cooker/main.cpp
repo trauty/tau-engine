@@ -291,7 +291,7 @@ namespace
     }
 
     // a guid already held by another asset that still exists: this source is a copy made outside the editor
-    enum class holder_e : u8_t
+    enum class holder_e : u8
     {
         NONE,
         OTHER,
@@ -519,18 +519,18 @@ namespace
     }
 
     // half of what is free when the run starts, a job larger than that runs alone
-    u64_t parallel_budget()
+    u64 parallel_budget()
     {
-        constexpr u64_t MIN_BUDGET = 1ull << 30;
-        const u64_t available = tau::os::available_memory();
+        constexpr u64 MIN_BUDGET = 1ull << 30;
+        const u64 available = tau::os::available_memory();
         return available == 0 ? UINT64_MAX : std::max(available / 2, MIN_BUDGET);
     }
 
     // as many workers as the largest cook's estimate fits into the budget: any set of them fits
     // fewer workers, more encoder threads each
-    u32_t memory_bound_workers(const cook_run_t& run, const std::vector<cook_job_t>& jobs)
+    u32 memory_bound_workers(const cook_run_t& run, const std::vector<cook_job_t>& jobs)
     {
-        u64_t largest = 0;
+        u64 largest = 0;
         for (const cook_job_t& job : jobs)
         {
             if (!job.cooker.working_set) { continue; }
@@ -545,14 +545,14 @@ namespace
         }
         if (largest == 0) { return UINT32_MAX; }
 
-        const u64_t budget = parallel_budget();
-        const u64_t fit = std::max<u64_t>(1, budget / largest);
+        const u64 budget = parallel_budget();
+        const u64 fit = std::max<u64>(1, budget / largest);
         if (fit < jobs.size())
         {
             TAU_LOG_INFO("ASSET_COOKER", "{} cooks side by side: ~{} MB each, {} MB budget", fit, largest >> 20,
                          budget >> 20);
         }
-        return static_cast<u32_t>(std::min<u64_t>(fit, UINT32_MAX));
+        return static_cast<u32>(std::min<u64>(fit, UINT32_MAX));
     }
 
     // independent cooks side by side, each with a share of the cores
@@ -561,17 +561,17 @@ namespace
         if (jobs.empty()) { return; }
 
         tau::cooker::texture::init_encoder();
-        const u32_t cores = std::max(1u, std::thread::hardware_concurrency());
-        const u32_t workers = std::min({cores, static_cast<u32_t>(jobs.size()), memory_bound_workers(run, jobs)});
+        const u32 cores = std::max(1u, std::thread::hardware_concurrency());
+        const u32 workers = std::min({cores, static_cast<u32>(jobs.size()), memory_bound_workers(run, jobs)});
 
-        std::atomic<std::size_t> next{0};
+        std::atomic<size_t> next{0};
         auto work = [&]()
         {
             tau::cooker::cook_env_t env = run.env;
-            for (std::size_t i = next++; i < jobs.size(); i = next++)
+            for (size_t i = next++; i < jobs.size(); i = next++)
             {
                 // the last ones take the cores the finished workers leave
-                const u32_t sharing = std::min(workers, static_cast<u32_t>(jobs.size() - i));
+                const u32 sharing = std::min(workers, static_cast<u32>(jobs.size() - i));
                 env.threads = (cores + sharing - 1) / sharing;
 
                 cook_job_t& job = jobs[i];
@@ -583,7 +583,7 @@ namespace
         };
 
         std::vector<std::thread> threads;
-        for (u32_t t = 1; t < workers; t++) { threads.emplace_back(work); }
+        for (u32 t = 1; t < workers; t++) { threads.emplace_back(work); }
         work();
         for (std::thread& thread : threads) { thread.join(); }
     }
@@ -851,7 +851,7 @@ namespace
     }
 } // namespace
 
-int main(i32 argc, char** argv)
+int main(int argc, char** argv)
 {
     cook_run_t run;
     parse_args(argc, argv, run);
@@ -910,11 +910,11 @@ int main(i32 argc, char** argv)
         {"out", run.output_dir       },
         {"gen", run.env.generated_dir},
     };
-    for (std::size_t i = 0; i < run.env.input_dirs.size(); i++)
+    for (size_t i = 0; i < run.env.input_dirs.size(); i++)
     {
         roots.push_back({"in" + std::to_string(i), run.env.input_dirs[i]});
     }
-    for (std::size_t i = 0; i < run.env.include_dirs.size(); i++)
+    for (size_t i = 0; i < run.env.include_dirs.size(); i++)
     {
         roots.push_back({"inc" + std::to_string(i), run.env.include_dirs[i]});
     }

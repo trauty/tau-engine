@@ -30,8 +30,8 @@ namespace tau::reflection
             nlohmann::json scale = nlohmann::json::array();
             for (const nlohmann::json& half : value) { scale.push_back(2.0 * std::abs(half.get<f64>())); }
             components["transform_t"]["local_scale"] = {
-                {"ty", static_cast<u8_t>(scene_value_type_e::VEC3)},
-                {"v",  std::move(scale)                           }
+                {"ty", static_cast<u8>(scene_value_type_e::VEC3)},
+                {"v",  std::move(scale)                         }
             };
             return true;
         }

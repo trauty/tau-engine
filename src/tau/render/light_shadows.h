@@ -44,19 +44,19 @@ namespace tau::renderer::light_shadows
     {
         bool valid = false;
         // lights reading their faces, lights the atlas holds (all cube lights)
-        u32_t shadowed = 0;
-        u32_t groups = 0;
+        u32 shadowed = 0;
+        u32 groups = 0;
         // candidates around the view
-        u32_t candidates = 0;
-        u32_t faces = 0;
+        u32 candidates = 0;
+        u32 faces = 0;
         // frames the longest-waiting light has been missing current faces; the most since the scene (after its
         // first 240 updates)
-        u32_t pending = 0;
-        u32_t pending_max = 0;
+        u32 pending = 0;
+        u32 pending_max = 0;
         // casters drawn over the static tiles
-        u32_t moving = 0;
+        u32 moving = 0;
     };
     stats_t stats();
     // stats provider
-    void write_stats(u32_t view_hash, stats::sink_t& out);
+    void write_stats(u32 view_hash, stats::sink_t& out);
 } // namespace tau::renderer::light_shadows

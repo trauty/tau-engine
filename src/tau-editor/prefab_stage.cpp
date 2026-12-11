@@ -36,8 +36,8 @@ namespace tau::editor::prefab_stage
             asset_t<prefab_t> prefab;
             nlohmann::json base;
             nlohmann::json written;
-            u64_t root = 0;
-            u64_t base_state = 0;
+            u64 root = 0;
+            u64 base_state = 0;
             bool frame_pending = false;
 
             nlohmann::json scene;
@@ -116,7 +116,7 @@ namespace tau::editor::prefab_stage
 
     bool is_dirty() { return g.open && history::is_dirty(doc()); }
 
-    bool open(world_t& world, editor_context_t& ctx, const std::string& vfs_path, u64_t select)
+    bool open(world_t& world, editor_context_t& ctx, const std::string& vfs_path, u64 select)
     {
         if (assets::split_sub_asset(vfs_path))
         {
@@ -255,7 +255,7 @@ namespace tau::editor::prefab_stage
         history::drop(doc());
         g.base_state = history::doc_state(doc());
         std::erase_if(ctx.selection.guids,
-                      [&](u64_t guid) { return guid_system::find(world.registry, guid) == ecs::NULL_ENTITY; });
+                      [&](u64 guid) { return guid_system::find(world.registry, guid) == ecs::NULL_ENTITY; });
 
         TAU_LOG_INFO("PREFAB", "Reloaded the open prefab {}", vfs_path);
         return true;

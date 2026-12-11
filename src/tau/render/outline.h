@@ -15,5 +15,5 @@ namespace tau::renderer::outline
 
     // this frame's outlined instance slots of the world's scene (selection colour, highlight colour); after the
     // scene's sync, before render()
-    TAU_ENGINE_API void submit(world_t& world, std::span<const u32_t> selected, std::span<const u32_t> highlighted);
+    TAU_ENGINE_API void submit(world_t& world, std::span<const u32> selected, std::span<const u32> highlighted);
 } // namespace tau::renderer::outline

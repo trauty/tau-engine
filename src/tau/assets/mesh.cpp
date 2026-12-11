@@ -23,7 +23,7 @@ namespace tau
 {
     static_assert(sizeof(mesh_meshlet_t) == sizeof(gpu::Meshlet), "the cooked meshlet is uploaded as it is");
 
-    std::optional<mesh_t> asset_loader_t<mesh_t>::load(const std::string& path, std::span<const u8_t> bytes)
+    std::optional<mesh_t> asset_loader_t<mesh_t>::load(const std::string& path, std::span<const u8> bytes)
     {
         byte_reader_t in{bytes};
         const mesh_header_t header = in.read<mesh_header_t>();
@@ -47,7 +47,7 @@ namespace tau
         };
 
         asset.submeshes.reserve(header.submesh_count);
-        for (u32_t i = 0; i < header.submesh_count; i++)
+        for (u32 i = 0; i < header.submesh_count; i++)
         {
             const mesh_submesh_record_t record = in.read<mesh_submesh_record_t>();
             const std::string material_path = in.string(record.material_path_length);
@@ -69,7 +69,7 @@ namespace tau
         }
 
         asset.parts.reserve(header.part_count);
-        for (u32_t i = 0; i < header.part_count; i++)
+        for (u32 i = 0; i < header.part_count; i++)
         {
             const mesh_part_record_t record = in.read<mesh_part_record_t>();
             bool valid =
@@ -78,7 +78,7 @@ namespace tau
                 record.first_meshlet_vertex <= header.meshlet_vertex_count &&
                 record.first_meshlet_triangle_byte <= header.meshlet_triangle_bytes &&
                 record.first_primitive_meshlet + record.lods[0].triangle_count <= header.primitive_meshlet_count;
-            for (u32_t l = 0; valid && l < record.lod_count; l++)
+            for (u32 l = 0; valid && l < record.lod_count; l++)
             {
                 valid = record.first_meshlet + record.lods[l].first_meshlet + record.lods[l].meshlet_count <=
                         header.meshlet_count;
@@ -111,7 +111,7 @@ namespace tau
         {
             VkDeviceSize size;
             VkDeviceSize at = 0;
-            std::size_t file = 0;
+            size_t file = 0;
         };
         run_t runs[] = {
             {vertices * 12},
@@ -140,16 +140,16 @@ namespace tau
         if (vertices == 0) { return asset; }
 
         // the extra streams: skin and morph deltas go to the GPU after the core data, the rest stays here
-        std::span<const u8_t> skin;
-        std::vector<std::span<const u8_t>> morph_positions;
-        std::vector<std::span<const u8_t>> morph_normals;
-        for (u32_t i = 0; i < header.stream_count && in.ok; i++)
+        std::span<const u8> skin;
+        std::vector<std::span<const u8>> morph_positions;
+        std::vector<std::span<const u8>> morph_normals;
+        for (u32 i = 0; i < header.stream_count && in.ok; i++)
         {
             const mesh_stream_record_t record = in.read<mesh_stream_record_t>();
             in.string(record.name_length);
-            const std::size_t size = std::size_t(record.count) * record.element_size;
+            const size_t size = size_t(record.count) * record.element_size;
             if (!in.ok || in.at + size > bytes.size()) { break; }
-            const std::span<const u8_t> data = bytes.subspan(in.at, size);
+            const std::span<const u8> data = bytes.subspan(in.at, size);
             in.at += size;
             const bool per_vertex = record.count == asset.vertex_count;
             switch (record.kind)
@@ -160,7 +160,7 @@ namespace tau
             case mesh_stream_e::SKIN_BOXES:
                 if (record.element_size == 24)
                 {
-                    asset.joint_boxes.resize(std::size_t(record.count) * 6);
+                    asset.joint_boxes.resize(size_t(record.count) * 6);
                     std::memcpy(asset.joint_boxes.data(), data.data(), size);
                 }
                 break;
@@ -189,7 +189,7 @@ namespace tau
             TAU_LOG_ERROR("MESH", "Truncated stream table in: {}", path);
             return std::nullopt;
         }
-        asset.morph_targets = static_cast<u32_t>(morph_positions.size());
+        asset.morph_targets = static_cast<u32>(morph_positions.size());
         asset.default_weights.resize(asset.morph_targets, 0.0f);
 
         const VkDeviceSize skin_at = (data_size + 15) & ~VkDeviceSize(15);
@@ -202,12 +202,12 @@ namespace tau
             TAU_LOG_ERROR("MESH", "Failed to allocate staging memory for: {}", path);
             return std::nullopt;
         }
-        u8_t* const staged = static_cast<u8_t*>(staging.data);
+        u8* const staged = static_cast<u8*>(staging.data);
         for (const run_t& r : runs) { std::memcpy(staged + r.at, bytes.data() + r.file, r.size); }
         if (!skin.empty()) { std::memcpy(staged + skin_at, skin.data(), skin.size()); }
-        for (u32_t t = 0; t < asset.morph_targets; t++)
+        for (u32 t = 0; t < asset.morph_targets; t++)
         {
-            u8_t* const target = staged + morphs_at + VkDeviceSize(t) * vertices * 24;
+            u8* const target = staged + morphs_at + VkDeviceSize(t) * vertices * 24;
             std::memcpy(target, morph_positions[t].data(), vertices * 12);
             if (morph_normals[t].empty()) { std::memset(target + vertices * 12, 0, vertices * 12); }
             else
@@ -253,11 +253,11 @@ namespace tau
         for (const mesh_part_t& part : asset.parts)
         {
             if (part.lod_count == 0) { continue; }
-            for (u32_t m = 0; m < part.lods[0].meshlet_count; m++)
+            for (u32 m = 0; m < part.lods[0].meshlet_count; m++)
             {
                 mesh_meshlet_t meshlet;
-                const u32_t index = part.first_meshlet + part.lods[0].first_meshlet + m;
-                std::memcpy(&meshlet, bytes.data() + runs[4].file + std::size_t(index) * sizeof(mesh_meshlet_t),
+                const u32 index = part.first_meshlet + part.lods[0].first_meshlet + m;
+                std::memcpy(&meshlet, bytes.data() + runs[4].file + size_t(index) * sizeof(mesh_meshlet_t),
                             sizeof(meshlet));
                 spheres.push_back({meshlet.center.x, meshlet.center.y, meshlet.center.z, meshlet.radius});
             }
@@ -270,7 +270,7 @@ namespace tau
     {
         // after the copy: the BLAS frame acquires the buffer
         std::vector<gpu::MeshPart> records(mesh.parts.size());
-        for (std::size_t i = 0; i < mesh.parts.size(); i++)
+        for (size_t i = 0; i < mesh.parts.size(); i++)
         {
             records[i] = part_record(mesh, mesh.parts[i], {mesh.positions, mesh.normals, mesh.tangents});
         }
@@ -292,7 +292,7 @@ namespace tau
         r.primitive_meshlets = mesh.primitive_meshlets + VkDeviceAddress(part.first_primitive_meshlet) * 2;
         r.vertex_count = part.vertex_count;
         r.lod_count = part.lod_count;
-        for (u32_t l = 0; l < MESH_MAX_LODS; l++)
+        for (u32 l = 0; l < MESH_MAX_LODS; l++)
         {
             const mesh_lod_t& lod = part.lods[l];
             r.lods[l] = {lod.first_meshlet, lod.meshlet_count, lod.triangle_count, lod.error};
@@ -313,7 +313,7 @@ namespace tau
 
     void asset_loader_t<mesh_t>::unload(mesh_t& mesh)
     {
-        renderer::geometry::remove_parts(mesh.first_part_slot, static_cast<u32_t>(mesh.parts.size()));
+        renderer::geometry::remove_parts(mesh.first_part_slot, static_cast<u32>(mesh.parts.size()));
         if (mesh.buffer != VK_NULL_HANDLE)
         {
             renderer::deletion::retire(renderer::deletion::buffer(mesh.buffer, mesh.allocation));

@@ -61,13 +61,13 @@ namespace tau::scene::detail
         // load order, the persistent scene first
         std::vector<slot_t> slots;
         scene_id_t active = scene_id_t::NONE;
-        u32_t next_id = static_cast<u32_t>(scene_id_t::PERSISTENT) + 1;
+        u32 next_id = static_cast<u32>(scene_id_t::PERSISTENT) + 1;
         bool switched = false;
         bool collect = false;
 
         // scratch
         std::vector<ecs::entity_t> roots;
-        std::vector<u64_t> guids;
+        std::vector<u64> guids;
         std::vector<ecs::entity_t> created;
     };
 
@@ -125,7 +125,7 @@ namespace tau::scene
             ZoneText(job->path.data(), job->path.size());
             if (job->cancel.load(std::memory_order_relaxed)) { return; }
 
-            const std::optional<std::vector<u8_t>> bytes = vfs::read_bytes(job->cooked);
+            const std::optional<std::vector<u8>> bytes = vfs::read_bytes(job->cooked);
             if (!bytes)
             {
                 TAU_LOG_ERROR("SCENE", "Scene not found: {} ({})", job->path, job->cooked);
@@ -295,9 +295,9 @@ namespace tau::scene
         }
 
         // the values hold a game library's types: gone before its code is
-        u32_t drop_loads(void*)
+        u32 drop_loads(void*)
         {
-            u32_t count = 0;
+            u32 count = 0;
             for (state_t* s : g_states)
             {
                 for (slot_t& slot : s->slots)
@@ -431,7 +431,7 @@ namespace tau::entity
         const scene::slot_t* slot = scene::find(s, scene);
         if (!slot || (scene != scene_id_t::PERSISTENT && slot->state != scene_state_e::LOADED))
         {
-            TAU_LOG_WARN("SCENE", "set_scene: scene {} is not loaded", static_cast<u32_t>(scene));
+            TAU_LOG_WARN("SCENE", "set_scene: scene {} is not loaded", static_cast<u32>(scene));
             return;
         }
         for (const ecs::entity_t entity : entities)
@@ -512,7 +512,7 @@ namespace tau::scene::detail
         }
     }
 
-    bool complete(world_t& world, u32_t timeout_ms)
+    bool complete(world_t& world, u32 timeout_ms)
     {
         state_t& s = state_of(world);
         std::vector<scene_id_t> waiting;

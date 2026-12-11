@@ -14,7 +14,7 @@
 
 namespace tau::cooker
 {
-    inline constexpr int COOKER_VERSION = 10;
+    inline constexpr i32 COOKER_VERSION = 10;
 
     // debug cooks keep debug info and skip optimisation, for RenderDoc
     // part of the cook identity along with the Slang version
@@ -24,7 +24,7 @@ namespace tau::cooker
     inline constexpr bool COOK_SHADER_DEBUG = false;
 #endif
 
-    inline u64_t hash_file(const std::filesystem::path& path)
+    inline u64 hash_file(const std::filesystem::path& path)
     {
         std::ifstream file(path, std::ios::binary);
         if (!file.is_open()) { return 0; }
@@ -42,14 +42,14 @@ namespace tau::cooker
             XXH3_64bits_update(state, buffer, file.gcount());
         }
 
-        u64_t final_hash = XXH3_64bits_digest(state);
+        u64 final_hash = XXH3_64bits_digest(state);
         XXH3_freeState(state);
 
         return final_hash;
     }
 
     // a cook's inputs by content hash, as needs_cooking read them before it
-    using file_hashes_t = std::unordered_map<std::string, u64_t>;
+    using file_hashes_t = std::unordered_map<std::string, u64>;
 
     // a run's dir: paths under it are saved as "{token}/rest", so a cache survives its project or engine moving
     struct cache_root_t

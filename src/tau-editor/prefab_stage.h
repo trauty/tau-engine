@@ -22,7 +22,7 @@ namespace tau::editor::prefab_stage
     bool is_dirty();
 
     // OPEN_PREFAB and CLOSE_PREFAB run these
-    bool open(world_t& world, editor_context_t& ctx, const std::string& vfs_path, u64_t select = 0);
+    bool open(world_t& world, editor_context_t& ctx, const std::string& vfs_path, u64 select = 0);
     void close(world_t& world, editor_context_t& ctx);
 
     bool save(world_t& world);

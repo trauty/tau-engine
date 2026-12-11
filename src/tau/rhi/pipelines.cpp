@@ -37,7 +37,7 @@ namespace tau::renderer::pipelines
         {
             // display_name()
             std::string name;
-            u64_t content_hash = 0;
+            u64 content_hash = 0;
             VkPipeline pipeline = VK_NULL_HANDLE;
             VkPipelineBindPoint bind_point = VK_PIPELINE_BIND_POINT_GRAPHICS;
         };
@@ -47,22 +47,22 @@ namespace tau::renderer::pipelines
         {
             std::string path;
             std::string entry;
-            u64_t version = 0;
-            std::array<u32_t, TAU_MATERIAL_CLASS_MAX> slots = {};
+            u64 version = 0;
+            std::array<u32, TAU_MATERIAL_CLASS_MAX> slots = {};
         };
 
         // slot 0 unused, so a zero handle is none; the same for groups
         std::mutex g_mutex;
         std::vector<slot_t> g_slots(1);
         // path, entry and class name joined by '|'
-        std::unordered_map<std::string, u32_t> g_by_key;
+        std::unordered_map<std::string, u32> g_by_key;
         std::vector<group_t> g_groups(1);
-        std::unordered_map<std::string, u32_t> g_group_by_key;
+        std::unordered_map<std::string, u32> g_group_by_key;
         std::vector<std::string> g_class_names;
-        u64_t g_class_version = 1;
+        u64 g_class_version = 1;
         VkPipelineLayout g_layout = VK_NULL_HANDLE;
         bool g_frozen = false;
-        std::atomic<u32_t> g_late = 0;
+        std::atomic<u32> g_late = 0;
 
         f64 ms_since(steady_t::time_point start)
         { return std::chrono::duration<f64, std::milli>(steady_t::now() - start).count(); }
@@ -85,12 +85,12 @@ namespace tau::renderer::pipelines
             return name;
         }
 
-        VkShaderModule create_module(const std::vector<u32_t>& code)
+        VkShaderModule create_module(const std::vector<u32>& code)
         {
             if (code.empty()) { return VK_NULL_HANDLE; }
 
             VkShaderModuleCreateInfo info = {VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
-            info.codeSize = code.size() * sizeof(u32_t);
+            info.codeSize = code.size() * sizeof(u32);
             info.pCode = code.data();
 
             VkShaderModule module = VK_NULL_HANDLE;
@@ -198,7 +198,7 @@ namespace tau::renderer::pipelines
                      .module = m.frag,
                      .pName = d.frag_name},
                 };
-                const u32_t stage_count = m.frag != VK_NULL_HANDLE ? 2u : 1u;
+                const u32 stage_count = m.frag != VK_NULL_HANDLE ? 2u : 1u;
                 if (m.vert == VK_NULL_HANDLE)
                 {
                     TAU_LOG_ERROR("PIPELINES", "{} lacks its vertex code", name);
@@ -206,7 +206,7 @@ namespace tau::renderer::pipelines
                 }
 
                 VkFormat color_formats[PIPELINE_MAX_COLOR_TARGETS];
-                for (u32_t i = 0; i < d.color_count; i++)
+                for (u32 i = 0; i < d.color_count; i++)
                 {
                     const VkFormat f = static_cast<VkFormat>(d.color_formats[i]);
                     color_formats[i] = f == VK_FORMAT_UNDEFINED ? swapchain::state().format : f;
@@ -264,7 +264,7 @@ namespace tau::renderer::pipelines
                                       VK_COLOR_COMPONENT_A_BIT,
                 };
                 VkPipelineColorBlendAttachmentState attachments[PIPELINE_MAX_COLOR_TARGETS];
-                for (u32_t i = 0; i < d.color_count; i++) { attachments[i] = attachment; }
+                for (u32 i = 0; i < d.color_count; i++) { attachments[i] = attachment; }
                 const VkPipelineColorBlendStateCreateInfo blend = {
                     .sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO,
                     .attachmentCount = d.color_count,
@@ -310,14 +310,13 @@ namespace tau::renderer::pipelines
         }
 
         // g_mutex held; the slot's old pipeline retired
-        u32_t install(const std::string& key, const std::string& name, const shader_kernel_t& kernel,
-                      VkPipeline pipeline)
+        u32 install(const std::string& key, const std::string& name, const shader_kernel_t& kernel, VkPipeline pipeline)
         {
             const auto it = g_by_key.find(key);
-            u32_t index = 0;
+            u32 index = 0;
             if (it == g_by_key.end())
             {
-                index = static_cast<u32_t>(g_slots.size());
+                index = static_cast<u32>(g_slots.size());
                 g_slots.emplace_back();
                 g_by_key.emplace(key, index);
             }
@@ -337,13 +336,13 @@ namespace tau::renderer::pipelines
         }
 
         // g_mutex held
-        bool current(const std::string& key, u64_t content_hash)
+        bool current(const std::string& key, u64 content_hash)
         {
             const auto it = g_by_key.find(key);
             return it != g_by_key.end() && g_slots[it->second].content_hash == content_hash;
         }
 
-        u32_t slot_of(const std::string& key)
+        u32 slot_of(const std::string& key)
         {
             const auto it = g_by_key.find(key);
             return it == g_by_key.end() ? 0 : it->second;
@@ -373,16 +372,16 @@ namespace tau::renderer::pipelines
         }
 
         // builds on job threads (cache and device are internally synced), installs under the lock
-        u32_t build(std::vector<pending_t>& pending)
+        u32 build(std::vector<pending_t>& pending)
         {
             for (pending_t& p : pending) { p.modules.create(*p.kernel); }
             jobs::counter_t counter;
             pending_t* items = pending.data();
             jobs::dispatch(
-                static_cast<u32_t>(pending.size()), 1,
-                [items](u32_t begin, u32_t end)
+                static_cast<u32>(pending.size()), 1,
+                [items](u32 begin, u32 end)
                 {
-                    for (u32_t i = begin; i < end; i++)
+                    for (u32 i = begin; i < end; i++)
                     {
                         items[i].pipeline = create_pipeline(items[i].kernel->header, items[i].modules, items[i].name);
                     }
@@ -391,7 +390,7 @@ namespace tau::renderer::pipelines
             jobs::wait(&counter);
 
             std::scoped_lock lock(g_mutex);
-            u32_t built = 0;
+            u32 built = 0;
             for (pending_t& p : pending)
             {
                 p.modules.destroy();
@@ -418,7 +417,7 @@ namespace tau::renderer::pipelines
                 collect(path, file, pending);
                 if (!pending.empty() && g_frozen)
                 {
-                    g_late.fetch_add(static_cast<u32_t>(pending.size()), std::memory_order_relaxed);
+                    g_late.fetch_add(static_cast<u32>(pending.size()), std::memory_order_relaxed);
                     TAU_LOG_WARN("PIPELINES", "Building {} pipeline(s) of {} after startup", pending.size(), path);
                 }
             }
@@ -435,8 +434,8 @@ namespace tau::renderer::pipelines
         struct warm_t
         {
             std::thread thread;
-            std::atomic<u32_t> done = 0;
-            std::atomic<u32_t> total = 0;
+            std::atomic<u32> done = 0;
+            std::atomic<u32> total = 0;
             std::atomic<bool> running = false;
             std::atomic<bool> cancel = false;
         };
@@ -455,7 +454,7 @@ namespace tau::renderer::pipelines
             for (const std::filesystem::path& path : files)
             {
                 std::ifstream in(path, std::ios::binary);
-                const std::vector<u8_t> bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+                const std::vector<u8> bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
                 parsed_t p = {.path = path.generic_string()};
                 if (!bytes.empty() && parse_shader_file(p.path, bytes, p.file)) { parsed.push_back(std::move(p)); }
             }
@@ -465,12 +464,12 @@ namespace tau::renderer::pipelines
             {
                 for (const shader_kernel_t& k : p.file.kernels) { kernels.emplace_back(&p, &k); }
             }
-            g_warm.total = static_cast<u32_t>(kernels.size());
+            g_warm.total = static_cast<u32>(kernels.size());
 
-            std::atomic<std::size_t> next = 0;
+            std::atomic<size_t> next = 0;
             auto work = [&]()
             {
-                for (std::size_t i = next++; i < kernels.size() && !g_warm.cancel; i = next++)
+                for (size_t i = next++; i < kernels.size() && !g_warm.cancel; i = next++)
                 {
                     const auto [file, kernel] = kernels[i];
                     modules_t modules;
@@ -483,9 +482,9 @@ namespace tau::renderer::pipelines
                 }
             };
 
-            const u32_t workers = std::max(1u, std::thread::hardware_concurrency() / 2);
+            const u32 workers = std::max(1u, std::thread::hardware_concurrency() / 2);
             std::vector<std::thread> threads;
-            for (u32_t t = 1; t < workers && t < kernels.size(); t++) { threads.emplace_back(work); }
+            for (u32 t = 1; t < workers && t < kernels.size(); t++) { threads.emplace_back(work); }
             work();
             for (std::thread& t : threads) { t.join(); }
             g_warm.running = false;
@@ -531,7 +530,7 @@ namespace tau::renderer::pipelines
         }
         if (pending.empty()) { return; }
 
-        const u32_t built = build(pending);
+        const u32 built = build(pending);
         TAU_LOG_INFO("PIPELINES", "Built {} pipelines in {:.1f} ms", built, ms_since(start));
     }
 
@@ -558,7 +557,7 @@ namespace tau::renderer::pipelines
         const std::string key = key_of(shader_path, entry, {});
         {
             std::scoped_lock lock(g_mutex);
-            if (const u32_t slot = slot_of(key); slot != 0) { return {slot}; }
+            if (const u32 slot = slot_of(key); slot != 0) { return {slot}; }
         }
 
         shader_file_t file;
@@ -566,7 +565,7 @@ namespace tau::renderer::pipelines
         install_file(std::string(shader_path), file);
 
         std::scoped_lock lock(g_mutex);
-        const u32_t slot = slot_of(key);
+        const u32 slot = slot_of(key);
         if (slot == 0) { TAU_LOG_ERROR("PIPELINES", "{} has no entry '{}'", shader_path, entry); }
         return {slot};
     }
@@ -577,7 +576,7 @@ namespace tau::renderer::pipelines
         std::scoped_lock lock(g_mutex);
         if (const auto it = g_group_by_key.find(key); it != g_group_by_key.end()) { return {it->second}; }
 
-        const u32_t index = static_cast<u32_t>(g_groups.size());
+        const u32 index = static_cast<u32>(g_groups.size());
         group_t& g = g_groups.emplace_back();
         g.path = std::string(shader_path);
         g.entry = std::string(entry);
@@ -585,7 +584,7 @@ namespace tau::renderer::pipelines
         return {index};
     }
 
-    pipeline_h variant(class_pipelines_h h, u32_t class_id)
+    pipeline_h variant(class_pipelines_h h, u32 class_id)
     {
         if (class_id >= TAU_MATERIAL_CLASS_MAX) { return {}; }
         bool missing = false;
@@ -597,7 +596,7 @@ namespace tau::renderer::pipelines
             if (g.version != g_class_version)
             {
                 g.slots.fill(0);
-                for (std::size_t i = 0; i < g_class_names.size() && i < g.slots.size(); i++)
+                for (size_t i = 0; i < g_class_names.size() && i < g.slots.size(); i++)
                 {
                     g.slots[i] = slot_of(key_of(g.path, g.entry, g_class_names[i]));
                     missing |= g.slots[i] == 0;
@@ -613,7 +612,7 @@ namespace tau::renderer::pipelines
         if (read_cooked(path, file)) { install_file(path, file); }
         std::scoped_lock lock(g_mutex);
         group_t& g = g_groups[h.index];
-        for (std::size_t i = 0; i < g_class_names.size() && i < g.slots.size(); i++)
+        for (size_t i = 0; i < g_class_names.size() && i < g.slots.size(); i++)
         {
             g.slots[i] = slot_of(key_of(g.path, g.entry, g_class_names[i]));
         }
@@ -641,7 +640,7 @@ namespace tau::renderer::pipelines
 
     VkPipelineLayout layout() { return g_layout; }
 
-    bool bind(VkCommandBuffer cmd, pipeline_h h, u32_t view_offset)
+    bool bind(VkCommandBuffer cmd, pipeline_h h, u32 view_offset)
     {
         VkPipeline pipeline = VK_NULL_HANDLE;
         VkPipelineBindPoint bind_point = VK_PIPELINE_BIND_POINT_GRAPHICS;
@@ -659,7 +658,7 @@ namespace tau::renderer::pipelines
         return true;
     }
 
-    bool bind(const graph::record_ctx_t& rc, pipeline_h h, u32_t view_offset)
+    bool bind(const graph::record_ctx_t& rc, pipeline_h h, u32 view_offset)
     {
         if (bind(rc.cmd, h, view_offset)) { return true; }
         rc.failed = true;
@@ -712,7 +711,7 @@ namespace tau::renderer::pipelines
         g_frozen = true;
     }
 
-    u32_t late_count() { return g_late.load(std::memory_order_relaxed); }
+    u32 late_count() { return g_late.load(std::memory_order_relaxed); }
 
     std::vector<named_t> list()
     {

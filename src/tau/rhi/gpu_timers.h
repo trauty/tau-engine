@@ -14,7 +14,7 @@ namespace tau::renderer::gpu_timers
         std::string name;
         f64 mean_ms = 0.0;
         // frames that ran the pass
-        u32_t frames = 0;
+        u32 frames = 0;
     };
 
     // queries are written from the next frame on
@@ -30,11 +30,11 @@ namespace tau::renderer::gpu_timers
     void init();
     void shutdown();
 
-    void begin_frame(VkCommandBuffer cmd, u32_t frame_slot);
+    void begin_frame(VkCommandBuffer cmd, u32 frame_slot);
     void end_frame(VkCommandBuffer cmd);
     void begin_pass(VkCommandBuffer cmd, const char* name);
     void end_pass(VkCommandBuffer cmd);
 
     // after the slot's frame finished
-    void collect(u32_t frame_slot);
+    void collect(u32 frame_slot);
 } // namespace tau::renderer::gpu_timers

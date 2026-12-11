@@ -25,12 +25,12 @@ namespace tau::serialization
     };
     // once per type, from its reflection; scenes, prefabs and data assets saved before the move migrate as they load
     // or cook. Keys: the data type hash (data assets) and entt's type info hash (reflected values)
-    TAU_ENGINE_API void register_field_moves(u32_t data_hash, u32_t info_hash, std::span<const field_move_t> moves);
+    TAU_ENGINE_API void register_field_moves(u32 data_hash, u32 info_hash, std::span<const field_move_t> moves);
     template <typename T>
     void register_field_moves(std::span<const field_move_t> moves)
     { register_field_moves(hash_string(type_key<T>()), entt::type_hash<T>::value(), moves); }
     // the type's moved flat fields regrouped in place (either key); false: nothing moved
-    TAU_ENGINE_API bool migrate_fields(u32_t type_hash, std::vector<scene_property_t>& props);
+    TAU_ENGINE_API bool migrate_fields(u32 type_hash, std::vector<scene_property_t>& props);
 
     // assigns guids, instances become one entry each
     TAU_ENGINE_API nlohmann::json serialize_scene(tau::world_t& world);
@@ -61,7 +61,7 @@ namespace tau::serialization
 
     struct entity_state_t
     {
-        u64_t guid = 0;
+        u64 guid = 0;
         const nlohmann::json* state = nullptr;
     };
 
@@ -70,10 +70,9 @@ namespace tau::serialization
 
     // copies under new guids: old -> new, refs among them follow
     TAU_ENGINE_API void duplicate_entities(tau::world_t& world, std::span<const ecs::entity_t> entities,
-                                           const std::unordered_map<u64_t, u64_t>& new_guids);
+                                           const std::unordered_map<u64, u64>& new_guids);
 
-    TAU_ENGINE_API void remap_entity_refs(nlohmann::json& components,
-                                          const std::unordered_map<u64_t, u64_t>& new_guids);
+    TAU_ENGINE_API void remap_entity_refs(nlohmann::json& components, const std::unordered_map<u64, u64>& new_guids);
 
     TAU_ENGINE_API std::vector<ecs::entity_t> find_referrers(tau::world_t& world,
                                                              std::span<const ecs::entity_t> targets);

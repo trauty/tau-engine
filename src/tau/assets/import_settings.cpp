@@ -25,14 +25,14 @@ namespace tau::import_settings
         }
     } // namespace
 
-    reflection::type_t type_of(u64_t asset_type_id)
+    reflection::type_t type_of(u64 asset_type_id)
     {
         const asset_type_t* type = assets::type_by_id(asset_type_id);
         if (!type || type->import_type == 0) { return {}; }
         return entt::resolve(reflection::get_engine_context(), type->import_type);
     }
 
-    reflection::any_t base(u64_t asset_type_id, const nlohmann::json& project_defaults)
+    reflection::any_t base(u64 asset_type_id, const nlohmann::json& project_defaults)
     {
         const reflection::type_t type = type_of(asset_type_id);
         if (!type) { return {}; }
@@ -50,7 +50,7 @@ namespace tau::import_settings
         return value;
     }
 
-    reflection::any_t resolve(u64_t asset_type_id, const nlohmann::json& project_defaults, const nlohmann::json& meta,
+    reflection::any_t resolve(u64 asset_type_id, const nlohmann::json& project_defaults, const nlohmann::json& meta,
                               std::string_view owner)
     {
         reflection::any_t value = base(asset_type_id, project_defaults);
@@ -64,7 +64,7 @@ namespace tau::import_settings
     nlohmann::json meta_object(const reflection::any_t& value, const reflection::any_t& base)
     { return reflection_json::diff(value, base); }
 
-    std::string fingerprint(u64_t asset_type_id, const nlohmann::json& project_defaults, const nlohmann::json& meta,
+    std::string fingerprint(u64 asset_type_id, const nlohmann::json& project_defaults, const nlohmann::json& meta,
                             std::string_view owner)
     {
         const reflection::any_t value = resolve(asset_type_id, project_defaults, meta, owner);

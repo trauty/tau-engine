@@ -13,11 +13,11 @@ namespace tau::cpu_timers
 {
     namespace
     {
-        constexpr std::size_t STAGES = static_cast<std::size_t>(stage_e::NONE);
+        constexpr size_t STAGES = static_cast<size_t>(stage_e::NONE);
         // the stages, then frame and untimed
-        constexpr std::size_t ROWS = STAGES + 2;
-        constexpr std::size_t FRAME_ROW = STAGES;
-        constexpr std::size_t UNTIMED_ROW = STAGES + 1;
+        constexpr size_t ROWS = STAGES + 2;
+        constexpr size_t FRAME_ROW = STAGES;
+        constexpr size_t UNTIMED_ROW = STAGES + 1;
 
         constexpr const char* NAMES[] = {
             "wait",       "events",      "assets",      "fixed",         "ui",           "systems", "transforms",
@@ -26,32 +26,32 @@ namespace tau::cpu_timers
         };
         static_assert(std::size(NAMES) == ROWS);
 
-        std::array<u64_t, STAGES> g_frame_ns = {};
-        std::array<u64_t, ROWS> g_sum_ns = {};
-        std::array<u64_t, ROWS> g_max_ns = {};
-        u32_t g_frames = 0;
+        std::array<u64, STAGES> g_frame_ns = {};
+        std::array<u64, ROWS> g_sum_ns = {};
+        std::array<u64, ROWS> g_max_ns = {};
+        u32 g_frames = 0;
         bool g_accumulating = false;
 
         stage_e g_stage = stage_e::NONE;
-        u64_t g_stage_start = 0;
-        u64_t g_frame_start = 0;
+        u64 g_stage_start = 0;
+        u64 g_frame_start = 0;
 
-        u64_t now_ns()
+        u64 now_ns()
         {
-            return static_cast<u64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
-                                          std::chrono::steady_clock::now().time_since_epoch())
-                                          .count());
+            return static_cast<u64>(std::chrono::duration_cast<std::chrono::nanoseconds>(
+                                        std::chrono::steady_clock::now().time_since_epoch())
+                                        .count());
         }
 
-        void add(std::size_t row, u64_t ns)
+        void add(size_t row, u64 ns)
         {
             g_sum_ns[row] += ns;
             g_max_ns[row] = std::max(g_max_ns[row], ns);
         }
 
-        stage_e switch_to(stage_e stage, u64_t now)
+        stage_e switch_to(stage_e stage, u64 now)
         {
-            if (g_stage != stage_e::NONE) { g_frame_ns[static_cast<std::size_t>(g_stage)] += now - g_stage_start; }
+            if (g_stage != stage_e::NONE) { g_frame_ns[static_cast<size_t>(g_stage)] += now - g_stage_start; }
             const stage_e prev = g_stage;
             g_stage = stage;
             g_stage_start = now;
@@ -61,20 +61,20 @@ namespace tau::cpu_timers
 #ifdef TAU_ENABLE_PROFILING
         // one zone per nesting level: set() replaces the innermost, a scope opens one inside it; a closed level holds
         // an inactive context (its end is a no-op)
-        constexpr std::size_t MAX_DEPTH = 8;
+        constexpr size_t MAX_DEPTH = 8;
         constexpr auto ZONES = []
         {
             std::array<___tracy_source_location_data, STAGES> zones = {};
-            for (std::size_t i = 0; i < STAGES; i++) { zones[i] = {NAMES[i], "cpu_timers", __FILE__, __LINE__, 0}; }
+            for (size_t i = 0; i < STAGES; i++) { zones[i] = {NAMES[i], "cpu_timers", __FILE__, __LINE__, 0}; }
             return zones;
         }();
         std::array<TracyCZoneCtx, MAX_DEPTH> g_zones = {};
-        std::size_t g_depth = 0;
+        size_t g_depth = 0;
 
         void zone_begin(stage_e stage)
         {
             if (stage == stage_e::NONE || g_depth >= MAX_DEPTH) { return; }
-            g_zones[g_depth] = ___tracy_emit_zone_begin(&ZONES[static_cast<std::size_t>(stage)], 1);
+            g_zones[g_depth] = ___tracy_emit_zone_begin(&ZONES[static_cast<size_t>(stage)], 1);
         }
 
         void zone_end()
@@ -124,15 +124,15 @@ namespace tau::cpu_timers
 
     void begin_frame()
     {
-        const u64_t now = now_ns();
+        const u64 now = now_ns();
         switch_to(stage_e::NONE, now);
         // the loop top runs outside every scope
         zone_switch(stage_e::NONE);
         if (g_frame_start != 0 && g_accumulating)
         {
-            const u64_t frame = now - g_frame_start;
-            u64_t staged = 0;
-            for (std::size_t i = 0; i < STAGES; i++)
+            const u64 frame = now - g_frame_start;
+            u64 staged = 0;
+            for (size_t i = 0; i < STAGES; i++)
             {
                 add(i, g_frame_ns[i]);
                 staged += g_frame_ns[i];
@@ -156,14 +156,14 @@ namespace tau::cpu_timers
         g_accumulating = on;
     }
 
-    u32_t frames() { return g_frames; }
+    u32 frames() { return g_frames; }
 
     std::vector<result_t> results()
     {
         std::vector<result_t> out;
         if (g_frames == 0) { return out; }
 
-        const auto row = [](std::size_t i)
+        const auto row = [](size_t i)
         {
             return result_t{
                 .name = NAMES[i],
@@ -172,7 +172,7 @@ namespace tau::cpu_timers
             };
         };
         out.push_back(row(FRAME_ROW));
-        for (std::size_t i = 0; i < STAGES; i++) { out.push_back(row(i)); }
+        for (size_t i = 0; i < STAGES; i++) { out.push_back(row(i)); }
         out.push_back(row(UNTIMED_ROW));
         return out;
     }

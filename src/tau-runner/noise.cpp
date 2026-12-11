@@ -22,15 +22,15 @@ namespace tau::runner::noise
         constexpr f32 DISPLAY_EXPOSURE = 0.5f;
         // the high-pass: d minus its 49 px box mean
         constexpr i32 HIGHPASS_RADIUS = 24;
-        constexpr u32_t BANDS = 8;
+        constexpr u32 BANDS = 8;
 
         struct pending_t
         {
-            u32_t frame = 0;
+            u32 frame = 0;
             renderer::readback_ticket_t color = renderer::READBACK_NONE;
             renderer::readback_ticket_t gi = renderer::READBACK_NONE;
             f32 n_max = 0.0f;
-            std::vector<u8_t> color_texels;
+            std::vector<u8> color_texels;
         };
 
         struct read_pass_t
@@ -45,7 +45,7 @@ namespace tau::runner::noise
         std::vector<f32> half_table;
 
         bool read_this_frame = false;
-        u32_t this_frame = 0;
+        u32 this_frame = 0;
         renderer::readback_ticket_t color_ticket = renderer::READBACK_NONE;
         renderer::readback_ticket_t gi_ticket = renderer::READBACK_NONE;
         VkExtent2D extent = {};
@@ -56,7 +56,7 @@ namespace tau::runner::noise
         // per pixel: sum l, sum l^2, sum of the second temporal difference squared
         std::vector<f64> sums;
         std::vector<f32> prev1, prev2, luma, moving;
-        std::vector<u16_t> row, ref_row;
+        std::vector<u16> row, ref_row;
         // per pixel: sum d, sum high-passed d; d of this frame; the summed-area table
         std::vector<f64> noise_mean, noise_local_mean, diff, sat;
         f64 noise_sq = 0.0, noise_local_sq = 0.0, noise_n = 0.0;
@@ -65,16 +65,16 @@ namespace tau::runner::noise
         f64 band_hist_n[BANDS] = {}, band_hist_px[BANDS] = {};
         f32 n_max_last = 0.0f;
 
-        u32_t hold() { return std::max(cfg.warmup, 1u); }
-        u32_t still_frame() { return cfg.warmup + cfg.frames + hold() - 1; }
+        u32 hold() { return std::max(cfg.warmup, 1u); }
+        u32 still_frame() { return cfg.warmup + cfg.frames + hold() - 1; }
 
-        f32 from_half(u16_t h) { return half_table[h]; }
+        f32 from_half(u16 h) { return half_table[h]; }
 
-        f32 half_bits_to_float(u32_t h)
+        f32 half_bits_to_float(u32 h)
         {
-            const u32_t sign = (h & 0x8000u) << 16;
-            const u32_t exp = (h >> 10) & 0x1Fu;
-            const u32_t mant = h & 0x3FFu;
+            const u32 sign = (h & 0x8000u) << 16;
+            const u32 exp = (h >> 10) & 0x1Fu;
+            const u32 mant = h & 0x3FFu;
             if (exp == 0)
             {
                 const f32 v = std::ldexp(static_cast<f32>(mant), -24);
@@ -85,32 +85,31 @@ namespace tau::runner::noise
         }
 
         // round to nearest even
-        u16_t to_half(f32 f)
+        u16 to_half(f32 f)
         {
-            const u32_t x = std::bit_cast<u32_t>(f);
-            const u32_t sign = (x >> 16) & 0x8000u;
-            const u32_t a = x & 0x7FFFFFFFu;
-            if (a >= 0x47800000u) { return static_cast<u16_t>(sign | (a > 0x7F800000u ? 0x7E00u : 0x7C00u)); }
+            const u32 x = std::bit_cast<u32>(f);
+            const u32 sign = (x >> 16) & 0x8000u;
+            const u32 a = x & 0x7FFFFFFFu;
+            if (a >= 0x47800000u) { return static_cast<u16>(sign | (a > 0x7F800000u ? 0x7E00u : 0x7C00u)); }
             // below the smallest normal: a subnormal (exact in f32 times 2^24)
             if (a < 0x38800000u)
             {
-                return static_cast<u16_t>(sign |
-                                          static_cast<u32_t>(std::nearbyint(std::bit_cast<f32>(a) * 16777216.0f)));
+                return static_cast<u16>(sign | static_cast<u32>(std::nearbyint(std::bit_cast<f32>(a) * 16777216.0f)));
             }
-            u32_t h = (a >> 13) - (112u << 10);
-            const u32_t rest = a & 0x1FFFu;
+            u32 h = (a >> 13) - (112u << 10);
+            const u32 rest = a & 0x1FFFu;
             if (rest > 0x1000u || (rest == 0x1000u && (h & 1u))) { h++; }
-            return static_cast<u16_t>(sign | h);
+            return static_cast<u16>(sign | h);
         }
 
         f32 aces(f32 x)
         { return std::clamp((x * (2.51f * x + 0.03f)) / (x * (2.43f * x + 0.59f) + 0.14f), 0.0f, 1.0f); }
 
         // 0..1
-        f32 display_luma(const u16_t* rgba)
+        f32 display_luma(const u16* rgba)
         {
             f32 c[3];
-            for (u32_t k = 0; k < 3; k++)
+            for (u32 k = 0; k < 3; k++)
             {
                 const f32 x = aces(from_half(rgba[k]) * DISPLAY_EXPOSURE);
                 c[k] = x <= 0.0031308f ? x * 12.92f : 1.055f * std::pow(x, 1.0f / 2.4f) - 0.055f;
@@ -118,20 +117,20 @@ namespace tau::runner::noise
             return 0.2126f * c[0] + 0.7152f * c[1] + 0.0722f * c[2];
         }
 
-        u32_t band_of(u32_t x, u32_t w) { return x * BANDS / w; }
+        u32 band_of(u32 x, u32 w) { return x * BANDS / w; }
 
         // d minus its box mean (a summed-area table, the box clipped at the borders): into acc (optional), its squares
         // into sq and per vertical eighth into band_sq (optional)
-        void box_highpass(const std::vector<f64>& d, u32_t w, u32_t h, f64* acc, f64& sq, f64* band_sq)
+        void box_highpass(const std::vector<f64>& d, u32 w, u32 h, f64* acc, f64& sq, f64* band_sq)
         {
-            const std::size_t stride = std::size_t(w) + 1;
+            const size_t stride = size_t(w) + 1;
             sat.assign(stride * (h + 1), 0.0);
-            for (u32_t y = 0; y < h; y++)
+            for (u32 y = 0; y < h; y++)
             {
                 f64 row_sum = 0.0;
-                for (u32_t x = 0; x < w; x++)
+                for (u32 x = 0; x < w; x++)
                 {
-                    row_sum += d[std::size_t(y) * w + x];
+                    row_sum += d[size_t(y) * w + x];
                     sat[(y + 1) * stride + x + 1] = sat[y * stride + x + 1] + row_sum;
                 }
             }
@@ -144,11 +143,11 @@ namespace tau::runner::noise
                     const i32 x0 = std::max(x - HIGHPASS_RADIUS, 0), x1 = std::min(x + HIGHPASS_RADIUS + 1, iw);
                     const f64 s =
                         sat[y1 * stride + x1] - sat[y0 * stride + x1] - sat[y1 * stride + x0] + sat[y0 * stride + x0];
-                    const std::size_t i = std::size_t(y) * w + x;
+                    const size_t i = size_t(y) * w + x;
                     const f64 v = d[i] - s / static_cast<f64>((x1 - x0) * (y1 - y0));
                     if (acc) { acc[i] += v; }
                     sq += v * v;
-                    if (band_sq) { band_sq[band_of(static_cast<u32_t>(x), w)] += v * v; }
+                    if (band_sq) { band_sq[band_of(static_cast<u32>(x), w)] += v * v; }
                 }
             }
         }
@@ -183,14 +182,14 @@ namespace tau::runner::noise
                 const VkExtent2D e = renderer::graph::extent(g, t.gi_screen.gi);
                 if (e.width == extent.width && e.height == extent.height) { p.gi = t.gi_screen.gi; }
             }
-            renderer::reserve_readback(u64_t(extent.width) * extent.height * 8 * 2 + 64);
+            renderer::reserve_readback(u64(extent.width) * extent.height * 8 * 2 + 64);
             const renderer::graph::pass_h pass =
                 renderer::graph::add_pass(g, "RunnerNoiseRead", &record_read, p, renderer::graph::PASS_SIDE_EFFECT);
             renderer::graph::use(g, pass, p.color, renderer::graph::access_e::TRANSFER_SRC);
             if (p.gi.valid()) { renderer::graph::use(g, pass, p.gi, renderer::graph::access_e::TRANSFER_SRC); }
         }
 
-        void allocate(std::size_t px)
+        void allocate(size_t px)
         {
             sums.assign(px * 3, 0.0);
             prev1.assign(px, 0.0f);
@@ -207,13 +206,13 @@ namespace tau::runner::noise
 
         void print_results()
         {
-            const u32_t w = extent.width, h = extent.height;
-            const std::size_t px = std::size_t(w) * h;
+            const u32 w = extent.width, h = extent.height;
+            const size_t px = size_t(w) * h;
             const f64 n = cfg.frames, nc = std::max(1.0, n - 2.0);
             std::vector<f32> sd(px), crawl(px);
             f64 mean_sd = 0.0, mean_cr = 0.0, mean_l = 0.0;
-            std::size_t above2 = 0;
-            for (std::size_t i = 0; i < px; i++)
+            size_t above2 = 0;
+            for (size_t i = 0; i < px; i++)
             {
                 const f64 m = sums[i * 3] / n;
                 const f64 v = sums[i * 3 + 1] / n - m * m;
@@ -240,7 +239,7 @@ namespace tau::runner::noise
                 // the part that persists over the capture (the per-pixel mean difference) and the rest
                 const f64 frames = noise_n / fpx;
                 f64 persist = 0.0, local_p = 0.0;
-                for (std::size_t i = 0; i < px; i++)
+                for (size_t i = 0; i < px; i++)
                 {
                     const f32 m = static_cast<f32>(noise_mean[i] / frames);
                     persist += static_cast<f64>(m) * m;
@@ -259,7 +258,7 @@ namespace tau::runner::noise
                             std::sqrt(local / 2.0), std::sqrt(local_p / 2.0),
                             std::sqrt(std::max(local - local_p, 0.0) / 2.0));
                 std::printf("stability: local noise by screen eighth (left -> right):");
-                for (u32_t b = 0; b < BANDS; b++)
+                for (u32 b = 0; b < BANDS; b++)
                 {
                     std::printf(" %.3f", std::sqrt(band_noise_sq[b] / std::max(band_px[b], 1.0) / 2.0));
                 }
@@ -270,7 +269,7 @@ namespace tau::runner::noise
                 std::printf("stability: GI history n mean %.1f (n_max %.0f), %.1f%% of pixels below n_max/2\n",
                             hist_n / hist_px, n_max_last, 100.0 * hist_short / hist_px);
                 std::printf("stability: GI history n by screen eighth (left -> right):");
-                for (u32_t b = 0; b < BANDS; b++)
+                for (u32 b = 0; b < BANDS; b++)
                 {
                     std::printf(" %.1f", band_hist_n[b] / std::max(band_hist_px[b], 1.0));
                 }
@@ -280,17 +279,17 @@ namespace tau::runner::noise
             std::fflush(stdout);
         }
 
-        void measure(u32_t k, const pending_t& p, const std::vector<u8_t>& gi)
+        void measure(u32 k, const pending_t& p, const std::vector<u8>& gi)
         {
-            const u32_t w = extent.width, h = extent.height;
-            const std::size_t px = std::size_t(w) * h;
+            const u32 w = extent.width, h = extent.height;
+            const size_t px = size_t(w) * h;
             if (k == 0) { allocate(px); }
 
             if (gi.size() == px * 8)
             {
-                const u16_t* g16 = reinterpret_cast<const u16_t*>(gi.data());
+                const u16* g16 = reinterpret_cast<const u16*>(gi.data());
                 n_max_last = p.n_max;
-                for (std::size_t i = 0; i < px; i++)
+                for (size_t i = 0; i < px; i++)
                 {
                     const f32 n = from_half(g16[i * 4 + 3]);
                     const f32 g = from_half(g16[i * 4]) + from_half(g16[i * 4 + 1]) + from_half(g16[i * 4 + 2]);
@@ -301,14 +300,14 @@ namespace tau::runner::noise
                         hist_n += n;
                         hist_short += n < 0.5f * p.n_max ? 1.0 : 0.0;
                         hist_px += 1.0;
-                        const u32_t b = band_of(static_cast<u32_t>(i % w), w);
+                        const u32 b = band_of(static_cast<u32>(i % w), w);
                         band_hist_n[b] += n;
                         band_hist_px[b] += 1.0;
                     }
                 }
             }
 
-            for (std::size_t i = 0; i < px; i++)
+            for (size_t i = 0; i < px; i++)
             {
                 const f32 l = luma[i];
                 sums[i * 3] += l;
@@ -324,15 +323,15 @@ namespace tau::runner::noise
             }
             // same camera path, another seed: the difference is noise only, motion and texture cancel
             if (dump_file.is_open() &&
-                !dump_file.write(reinterpret_cast<const char*>(row.data()), std::streamsize(px * sizeof(u16_t))))
+                !dump_file.write(reinterpret_cast<const char*>(row.data()), std::streamsize(px * sizeof(u16))))
             {
                 TAU_LOG_ERROR("RUNNER", "--noise-dump: write failed");
                 failed = true;
             }
             if (ref_file.is_open() &&
-                ref_file.read(reinterpret_cast<char*>(ref_row.data()), std::streamsize(px * sizeof(u16_t))))
+                ref_file.read(reinterpret_cast<char*>(ref_row.data()), std::streamsize(px * sizeof(u16))))
             {
-                for (std::size_t i = 0; i < px; i++)
+                for (size_t i = 0; i < px; i++)
                 {
                     const f64 d = static_cast<f64>(from_half(row[i])) - from_half(ref_row[i]);
                     noise_sq += d * d;
@@ -342,10 +341,10 @@ namespace tau::runner::noise
                 // the local part: the slow global drift of the GI level removed, crawl-sized structure kept
                 box_highpass(diff, w, h, noise_local_mean.data(), noise_local_sq, band_noise_sq);
                 noise_n += static_cast<f64>(px);
-                for (u32_t b = 0; b < BANDS; b++)
+                for (u32 b = 0; b < BANDS; b++)
                 {
                     // the eighth's columns x the rows
-                    const u32_t x0 = (b * w + BANDS - 1) / BANDS, x1 = ((b + 1) * w + BANDS - 1) / BANDS;
+                    const u32 x0 = (b * w + BANDS - 1) / BANDS, x1 = ((b + 1) * w + BANDS - 1) / BANDS;
                     band_px[b] += static_cast<f64>(x1 - x0) * h;
                 }
             }
@@ -362,8 +361,8 @@ namespace tau::runner::noise
         // the last moving frame against the still pose, high-passed like the local noise
         void turn_ref_finish()
         {
-            const u32_t w = extent.width, h = extent.height;
-            const std::size_t px = std::size_t(w) * h;
+            const u32 w = extent.width, h = extent.height;
+            const size_t px = size_t(w) * h;
             if (moving.size() != px)
             {
                 TAU_LOG_ERROR("RUNNER", "--turn-ref: no moving frame of this size");
@@ -371,15 +370,15 @@ namespace tau::runner::noise
                 return;
             }
             diff.assign(px, 0.0);
-            for (std::size_t i = 0; i < px; i++) { diff[i] = static_cast<f64>(moving[i]) - luma[i]; }
+            for (size_t i = 0; i < px; i++) { diff[i] = static_cast<f64>(moving[i]) - luma[i]; }
             f64 sq = 0.0, band[BANDS] = {};
             box_highpass(diff, w, h, nullptr, sq, band);
             std::printf("turn-ref: moving vs still after %u frames, high-passed rms (/255) %.3f\n", hold(),
                         std::sqrt(sq / static_cast<f64>(px)));
             std::printf("turn-ref: by screen eighth (left -> right):");
-            for (u32_t b = 0; b < BANDS; b++)
+            for (u32 b = 0; b < BANDS; b++)
             {
-                const u32_t x0 = (b * w + BANDS - 1) / BANDS, x1 = ((b + 1) * w + BANDS - 1) / BANDS;
+                const u32 x0 = (b * w + BANDS - 1) / BANDS, x1 = ((b + 1) * w + BANDS - 1) / BANDS;
                 std::printf(" %.3f", std::sqrt(band[b] / std::max(static_cast<f64>(x1 - x0) * h, 1.0)));
             }
             std::printf("\n");
@@ -387,18 +386,18 @@ namespace tau::runner::noise
             done = true;
         }
 
-        void process(const pending_t& p, const std::vector<u8_t>& gi)
+        void process(const pending_t& p, const std::vector<u8>& gi)
         {
-            const std::size_t px = std::size_t(extent.width) * extent.height;
+            const size_t px = size_t(extent.width) * extent.height;
             if (p.color_texels.size() != px * 8)
             {
                 TAU_LOG_ERROR("RUNNER", "--stability: the readback is not the render size");
                 failed = true;
                 return;
             }
-            const u16_t* c16 = reinterpret_cast<const u16_t*>(p.color_texels.data());
+            const u16* c16 = reinterpret_cast<const u16*>(p.color_texels.data());
             luma.resize(px);
-            for (std::size_t i = 0; i < px; i++) { luma[i] = display_luma(c16 + i * 4) * 255.0f; }
+            for (size_t i = 0; i < px; i++) { luma[i] = display_luma(c16 + i * 4) * 255.0f; }
             if (p.frame < cfg.warmup + cfg.frames) { measure(p.frame - cfg.warmup, p, gi); }
             else
             {
@@ -411,7 +410,7 @@ namespace tau::runner::noise
     {
         cfg = config;
         half_table.resize(65536);
-        for (u32_t h = 0; h < 65536; h++) { half_table[h] = half_bits_to_float(h); }
+        for (u32 h = 0; h < 65536; h++) { half_table[h] = half_bits_to_float(h); }
         if (!cfg.dump.empty())
         {
             dump_file.open(cfg.dump, std::ios::binary | std::ios::trunc);
@@ -435,11 +434,11 @@ namespace tau::runner::noise
         return true;
     }
 
-    u32_t length() { return cfg.turn_ref ? still_frame() + 1 : cfg.warmup + cfg.frames; }
+    u32 length() { return cfg.turn_ref ? still_frame() + 1 : cfg.warmup + cfg.frames; }
 
-    bool camera_moves(u32_t frame) { return !cfg.turn_ref || frame < cfg.warmup + cfg.frames; }
+    bool camera_moves(u32 frame) { return !cfg.turn_ref || frame < cfg.warmup + cfg.frames; }
 
-    void before_frame(u32_t frame)
+    void before_frame(u32 frame)
     {
         this_frame = frame;
         read_this_frame =
@@ -463,7 +462,7 @@ namespace tau::runner::noise
                 pending.push_back({this_frame, color_ticket, gi_ticket, renderer::measure::gi_history_frames(), {}});
             }
         }
-        std::vector<u8_t> gi;
+        std::vector<u8> gi;
         while (!failed && !pending.empty())
         {
             pending_t& p = pending.front();

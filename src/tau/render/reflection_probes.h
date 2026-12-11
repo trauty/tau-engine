@@ -49,24 +49,24 @@ namespace tau::renderer::reflection_probes
     {
         bool active = false;
         // live this frame, ready (captured once)
-        u32_t probes = 0;
-        u32_t ready = 0;
+        u32 probes = 0;
+        u32 ready = 0;
         // this frame's faces and finished captures, captures since start
-        u32_t faces = 0;
-        u32_t finished = 0;
-        u32_t captures = 0;
+        u32 faces = 0;
+        u32 finished = 0;
+        u32 captures = 0;
         // since start: captures of a fully changed probe, the oldest capture a ready probe held (frames)
-        u32_t changed = 0;
-        u32_t oldest = 0;
+        u32 changed = 0;
+        u32 oldest = 0;
         // loads and starts (everything started over) since start
-        u32_t starts = 0;
+        u32 starts = 0;
         // frames since the last load or start; the one every probe was first ready in (~0u: not yet)
-        u32_t frame = 0;
-        u32_t all_ready = ~0u;
+        u32 frame = 0;
+        u32 all_ready = ~0u;
         // the load fade-in's frames left
-        u32_t fade_in = 0;
+        u32 fade_in = 0;
     };
     stats_t stats();
     // stats provider
-    void write_stats(u32_t view_hash, stats::sink_t& out);
+    void write_stats(u32 view_hash, stats::sink_t& out);
 } // namespace tau::renderer::reflection_probes

@@ -14,7 +14,7 @@ namespace tau
     struct TAU_ENGINE_API model_sub_asset_t
     {
         std::string name;
-        u64_t type_id = 0;
+        u64 type_id = 0;
         asset_guid_t guid = 0;
     };
 
@@ -28,6 +28,6 @@ namespace tau
     template <>
     struct TAU_ENGINE_API asset_loader_t<model_t>
     {
-        static std::optional<model_t> load(const std::string& path, std::span<const u8_t> bytes);
+        static std::optional<model_t> load(const std::string& path, std::span<const u8> bytes);
     };
 } // namespace tau

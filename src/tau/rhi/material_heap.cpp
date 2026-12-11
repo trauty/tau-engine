@@ -14,33 +14,33 @@ namespace tau::renderer::material_heap
 {
     namespace
     {
-        constexpr u32_t MIN_BLOCK = 256;
-        constexpr u32_t CLASS_COUNT = 24;
+        constexpr u32 MIN_BLOCK = 256;
+        constexpr u32 CLASS_COUNT = 24;
 
         std::mutex g_mutex;
         VkBuffer g_buffer = VK_NULL_HANDLE;
         VmaAllocation g_allocation = VK_NULL_HANDLE;
         u8* g_mapped = nullptr;
         VkDeviceAddress g_address = 0;
-        u32_t g_capacity = 0;
-        u32_t g_top = 0;
-        u32_t g_used = 0;
-        u32_t g_grown = 0;
-        u64_t g_allocations = 0;
+        u32 g_capacity = 0;
+        u32 g_top = 0;
+        u32 g_used = 0;
+        u32 g_grown = 0;
+        u64 g_allocations = 0;
         // what the GPU buffer holds, so growing copies from cached memory, not write-combined
         std::vector<u8> g_shadow;
         // power of two classes from MIN_BLOCK
-        std::vector<u32_t> g_free[CLASS_COUNT];
+        std::vector<u32> g_free[CLASS_COUNT];
 
-        u32_t class_of(u32_t size)
+        u32 class_of(u32 size)
         {
-            const u32_t block = std::bit_ceil(std::max(size, MIN_BLOCK));
-            return static_cast<u32_t>(std::countr_zero(block) - std::countr_zero(MIN_BLOCK));
+            const u32 block = std::bit_ceil(std::max(size, MIN_BLOCK));
+            return static_cast<u32>(std::countr_zero(block) - std::countr_zero(MIN_BLOCK));
         }
 
-        u32_t block_size(u32_t cls) { return MIN_BLOCK << cls; }
+        u32 block_size(u32 cls) { return MIN_BLOCK << cls; }
 
-        bool create(u32_t capacity, VkBuffer& buffer, VmaAllocation& allocation, u8*& mapped, VkDeviceAddress& address)
+        bool create(u32 capacity, VkBuffer& buffer, VmaAllocation& allocation, u8*& mapped, VkDeviceAddress& address)
         {
             const VkBufferCreateInfo info = {
                 .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
@@ -66,9 +66,9 @@ namespace tau::renderer::material_heap
         }
 
         // g_mutex held; frames recorded before still read the old buffer, it waits for them
-        bool grow(u32_t at_least)
+        bool grow(u32 at_least)
         {
-            u32_t capacity = std::max(g_capacity, MIN_BLOCK);
+            u32 capacity = std::max(g_capacity, MIN_BLOCK);
             while (capacity < at_least) { capacity *= 2; }
 
             VkBuffer buffer = VK_NULL_HANDLE;
@@ -99,7 +99,7 @@ namespace tau::renderer::material_heap
         }
 
         // from the deletion queue
-        void release(u32_t offset, u32_t size_class)
+        void release(u32 offset, u32 size_class)
         {
             std::scoped_lock lock(g_mutex);
             g_free[size_class].push_back(offset);
@@ -107,7 +107,7 @@ namespace tau::renderer::material_heap
         }
     } // namespace
 
-    void init(u32_t initial_size)
+    void init(u32 initial_size)
     {
         std::scoped_lock lock(g_mutex);
         grow(initial_size);
@@ -121,12 +121,12 @@ namespace tau::renderer::material_heap
         g_mapped = nullptr;
         g_capacity = g_top = g_used = 0;
         g_shadow.clear();
-        for (std::vector<u32_t>& f : g_free) { f.clear(); }
+        for (std::vector<u32>& f : g_free) { f.clear(); }
     }
 
-    material_block_h allocate(const void* data, u32_t size)
+    material_block_h allocate(const void* data, u32 size)
     {
-        const u32_t cls = class_of(size);
+        const u32 cls = class_of(size);
         if (cls >= CLASS_COUNT)
         {
             TAU_LOG_ERROR("MATERIAL", "Material data of {} bytes is too large", size);
@@ -134,7 +134,7 @@ namespace tau::renderer::material_heap
         }
 
         std::scoped_lock lock(g_mutex);
-        u32_t offset = g_top;
+        u32 offset = g_top;
         if (!g_free[cls].empty())
         {
             offset = g_free[cls].back();
@@ -162,7 +162,7 @@ namespace tau::renderer::material_heap
         deletion::retire(deletion::callback(&release, block.offset, block.size_class));
     }
 
-    u64_t version()
+    u64 version()
     {
         std::scoped_lock lock(g_mutex);
         return g_allocations;

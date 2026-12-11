@@ -19,7 +19,7 @@ namespace tau::renderer::swapchain
         {
             if (want_vsync) { return VK_PRESENT_MODE_FIFO_KHR; }
 
-            u32_t count = 0;
+            u32 count = 0;
             vkGetPhysicalDeviceSurfacePresentModesKHR(physical_device, surface, &count, nullptr);
             std::vector<VkPresentModeKHR> modes(count);
             vkGetPhysicalDeviceSurfacePresentModesKHR(physical_device, surface, &count, modes.data());
@@ -40,7 +40,7 @@ namespace tau::renderer::swapchain
         // an 8-bit sRGB format: the output pass writes linear values for the target's encode
         VkSurfaceFormatKHR select_surface_format()
         {
-            u32_t count = 0;
+            u32 count = 0;
             vkGetPhysicalDeviceSurfaceFormatsKHR(ctx.physical_device, ctx.surface, &count, nullptr);
             std::vector<VkSurfaceFormatKHR> formats(count);
             vkGetPhysicalDeviceSurfaceFormatsKHR(ctx.physical_device, ctx.surface, &count, formats.data());
@@ -60,7 +60,7 @@ namespace tau::renderer::swapchain
         // the format outlives swapchains: pipelines that target the swapchain are built for it once
         bool supports(VkSurfaceFormatKHR format)
         {
-            u32_t count = 0;
+            u32 count = 0;
             vkGetPhysicalDeviceSurfaceFormatsKHR(ctx.physical_device, ctx.surface, &count, nullptr);
             std::vector<VkSurfaceFormatKHR> formats(count);
             vkGetPhysicalDeviceSurfaceFormatsKHR(ctx.physical_device, ctx.surface, &count, formats.data());
@@ -84,9 +84,9 @@ namespace tau::renderer::swapchain
                 i32 w, h;
                 tau::window::get_window_size(&w, &h);
 
-                logical_extent.width = std::clamp(static_cast<u32_t>(w), surface_caps.minImageExtent.width,
+                logical_extent.width = std::clamp(static_cast<u32>(w), surface_caps.minImageExtent.width,
                                                   surface_caps.maxImageExtent.width);
-                logical_extent.height = std::clamp(static_cast<u32_t>(h), surface_caps.minImageExtent.height,
+                logical_extent.height = std::clamp(static_cast<u32>(h), surface_caps.minImageExtent.height,
                                                    surface_caps.maxImageExtent.height);
             }
 
@@ -106,7 +106,7 @@ namespace tau::renderer::swapchain
 
             const VkPresentModeKHR present_mode = select_present_mode(ctx.physical_device, ctx.surface, g_vsync);
 
-            u32_t desired_swapchain_images = surface_caps.minImageCount + 1;
+            u32 desired_swapchain_images = surface_caps.minImageCount + 1;
             if ((surface_caps.maxImageCount > 0) && (desired_swapchain_images > surface_caps.maxImageCount))
             {
                 desired_swapchain_images = surface_caps.maxImageCount;
@@ -157,7 +157,7 @@ namespace tau::renderer::swapchain
 
             g_sc.extent = {physical_extent.width, physical_extent.height};
 
-            u32_t image_count;
+            u32 image_count;
             VK_CHECK(vkGetSwapchainImagesKHR(ctx.device, g_sc.handle, &image_count, nullptr));
             std::vector<VkImage> swapchain_images(image_count);
             VK_CHECK(vkGetSwapchainImagesKHR(ctx.device, g_sc.handle, &image_count, swapchain_images.data()));
@@ -281,13 +281,13 @@ namespace tau::renderer::swapchain
         }
     }
 
-    VkResult acquire(VkSemaphore signal, u32_t* index)
+    VkResult acquire(VkSemaphore signal, u32* index)
     {
         if (g_sc.handle == VK_NULL_HANDLE) { return VK_ERROR_OUT_OF_DATE_KHR; }
         return vkAcquireNextImageKHR(ctx.device, g_sc.handle, UINT64_MAX, signal, VK_NULL_HANDLE, index);
     }
 
-    VkResult present(u32_t index)
+    VkResult present(u32 index)
     {
         VkPresentInfoKHR present_info = {
             .sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR,

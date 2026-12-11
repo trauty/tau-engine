@@ -16,7 +16,7 @@ namespace tau { struct world_t; }
 namespace tau::enabled_system
 {
     // where an entity's component is
-    enum class state_e : u8_t
+    enum class state_e : u8
     {
         NONE,
         // running: the type's own pool
@@ -28,10 +28,10 @@ namespace tau::enabled_system
     };
 
     // ON: the type's own pool, OFF / INACTIVE: named pools beside it
-    constexpr u32_t pool_id(u32_t type_hash, state_e state)
+    constexpr u32 pool_id(u32 type_hash, state_e state)
     {
         if (state != state_e::OFF && state != state_e::INACTIVE) { return type_hash; }
-        u32_t x = type_hash ^ (state == state_e::OFF ? 0x9e3779b9u : 0x85ebca6bu);
+        u32 x = type_hash ^ (state == state_e::OFF ? 0x9e3779b9u : 0x85ebca6bu);
         x ^= x >> 16;
         x *= 0x7feb352du;
         x ^= x >> 15;
@@ -44,8 +44,8 @@ namespace tau::enabled_system
     constexpr bool always_enabled = requires { requires T::ALWAYS_ENABLED; };
 
     template <typename T>
-    u32_t type_hash()
-    { return static_cast<u32_t>(entt::type_hash<T>::value()); }
+    u32 type_hash()
+    { return static_cast<u32>(entt::type_hash<T>::value()); }
 
     template <typename T>
     auto& pool(ecs::registry_t& reg, state_e state)
@@ -200,7 +200,7 @@ namespace tau::enabled_system
 
     // at the running stage's end, with the destroys (outside a stage: when the next frame starts); type: the
     // component's type hash, 0 for the entities themselves
-    TAU_ENGINE_API void request(world_t& world, std::span<const ecs::entity_t> entities, u32_t type, bool enabled);
+    TAU_ENGINE_API void request(world_t& world, std::span<const ecs::entity_t> entities, u32 type, bool enabled);
     // the entities' own flags and what follows from them at once (other requests stay queued)
     TAU_ENGINE_API void set_enabled_now(world_t& world, std::span<const ecs::entity_t> entities, bool enabled);
 

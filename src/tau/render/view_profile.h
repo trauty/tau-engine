@@ -9,13 +9,13 @@ namespace tau
 {
     struct lut_t;
 
-    enum class exposure_mode_e : u8_t
+    enum class exposure_mode_e : u8
     {
         MANUAL,
         AUTO,
     };
 
-    enum class tonemap_e : u8_t
+    enum class tonemap_e : u8
     {
         OFF,
         ACES,

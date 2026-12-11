@@ -21,6 +21,6 @@ namespace tau
         // metres outside the box
         f32 blend_distance = 2.0f;
         f32 weight = 1.0f;
-        i32_t priority = 0;
+        i32 priority = 0;
     };
 } // namespace tau

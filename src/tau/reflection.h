@@ -162,8 +162,8 @@ namespace tau::reflection
         const char* label = "";
         const char* tooltip = nullptr;
         // asset_t / data_ref_t fields; data_ref_t: the data type's hash
-        u64_t asset_type_hash = 0;
-        u32_t data_type = 0;
+        u64 asset_type_hash = 0;
+        u32 data_type = 0;
         bool is_list = false;
         // the inspector leaves it out
         bool hidden = false;
@@ -205,28 +205,28 @@ namespace tau::reflection
     template <typename F>
     struct asset_field_t
     {
-        static constexpr u64_t type_id = 0;
+        static constexpr u64 type_id = 0;
         static constexpr bool is_list = false;
-        static constexpr u32_t data_type = 0;
+        static constexpr u32 data_type = 0;
     };
 
     template <typename A>
     struct asset_field_t<asset_t<A>>
     {
-        static constexpr u64_t type_id = get_type_id<A>();
+        static constexpr u64 type_id = get_type_id<A>();
         static constexpr bool is_list = false;
-        static constexpr u32_t data_type = 0;
+        static constexpr u32 data_type = 0;
     };
 
     template <typename A>
     struct asset_field_t<std::vector<asset_t<A>>>
     {
-        static constexpr u64_t type_id = get_type_id<A>();
+        static constexpr u64 type_id = get_type_id<A>();
         static constexpr bool is_list = true;
-        static constexpr u32_t data_type = 0;
+        static constexpr u32 data_type = 0;
     };
 
-    inline std::string meta_key(std::string_view name, u32_t id)
+    inline std::string meta_key(std::string_view name, u32 id)
     { return name.empty() ? std::to_string(id) : std::string(name); }
 
     // asset_t<T> value as untyped handle, conversions per asset type
@@ -256,20 +256,20 @@ namespace tau::reflection
 
     // the id of a reflected type: its key's hash (scene components, data assets, enums)
     template <typename T>
-    constexpr u32_t type_hash()
+    constexpr u32 type_hash()
     { return hash_string(type_key<T>()); }
 
     // ctx while the id is free or T's own; else a context nothing reads, logged naming both types
-    TAU_ENGINE_API ctx_t& registration_ctx(ctx_t& ctx, u32_t id, const entt::type_info& info, std::string_view key);
+    TAU_ENGINE_API ctx_t& registration_ctx(ctx_t& ctx, u32 id, const entt::type_info& info, std::string_view key);
 
     // a field id another field of the type holds (another name, or bound earlier in this registration): logged, the
     // later one left out. The same field again (a second registration into one context) is not taken
-    TAU_ENGINE_API bool field_id_taken(const type_t& owner, u32_t id, std::string_view name, bool bound_here);
+    TAU_ENGINE_API bool field_id_taken(const type_t& owner, u32 id, std::string_view name, bool bound_here);
 
     // a type's earlier key: data saved under it loads as the type, the next save writes the new key
     TAU_ENGINE_API void add_key_alias(std::string_view from, std::string_view to);
     // the key a saved one names now: itself unless a type was renamed from it
-    TAU_ENGINE_API u32_t current_key_hash(u32_t hash);
+    TAU_ENGINE_API u32 current_key_hash(u32 hash);
     TAU_ENGINE_API std::optional<std::string> renamed_key(std::string_view key);
 
     // a component's saved fields of an earlier shape, fixed as a scene or prefab is read (component_t::migrate): own
@@ -384,7 +384,7 @@ namespace tau::reflection
         template <auto Setter, auto Getter>
         Self& accessor(const char* label, stable_id id)
         {
-            const u32_t hash = tau::hash_string(id.name);
+            const u32 hash = tau::hash_string(id.name);
             begin_item(take_id(hash, id.name), hash);
             if (m_bound)
             {
@@ -493,7 +493,7 @@ namespace tau::reflection
       protected:
         Self& self() { return static_cast<Self&>(*this); }
 
-        void begin_item(bool bound, u32_t id)
+        void begin_item(bool bound, u32 id)
         {
             m_on_type = false;
             m_bound = bound;
@@ -533,7 +533,7 @@ namespace tau::reflection
         }
 
         template <auto MemberPtr>
-        Self& bind_field(u32_t id, const char* name, field_meta_t meta)
+        Self& bind_field(u32 id, const char* name, field_meta_t meta)
         {
             using member_t = std::remove_cv_t<typename member_type_t<decltype(MemberPtr)>::type>;
             static_assert(!is_entity_ref<member_t>, "store ecs::entity_t, entity_ref_t holds a world pointer");
@@ -552,7 +552,7 @@ namespace tau::reflection
             return self();
         }
 
-        bool take_id(u32_t id, std::string_view name)
+        bool take_id(u32 id, std::string_view name)
         {
             const bool bound_here = std::ranges::find(m_ids, id) != m_ids.end();
             if (field_id_taken(resolve<T>(*m_ctx), id, name, bound_here)) { return false; }
@@ -563,12 +563,12 @@ namespace tau::reflection
         ctx_t* m_ctx;
         factory<T> m_factory;
         bool m_registered;
-        std::vector<u32_t> m_ids;
+        std::vector<u32> m_ids;
         // no field yet: metadata calls go to the type
         bool m_on_type = true;
         // the last field went in, its id
         bool m_bound = false;
-        u32_t m_last_id = 0;
+        u32 m_last_id = 0;
     };
 
     template <typename T>
@@ -651,7 +651,7 @@ namespace tau::reflection
             return *this;
         }
 
-        template <std::size_t Limit = 64>
+        template <size_t Limit = 64>
         enumeration_t& discover()
         {
             discover_range(std::make_index_sequence<Limit>{});
@@ -680,7 +680,7 @@ namespace tau::reflection
         }
 
       private:
-        template <std::size_t... Is>
+        template <size_t... Is>
         void discover_range(std::index_sequence<Is...>)
         { (try_value<static_cast<E>(Is)>(), ...); }
 
@@ -694,7 +694,7 @@ namespace tau::reflection
         factory<E> m_factory;
     };
 
-    template <typename E, std::size_t Limit = 64>
+    template <typename E, size_t Limit = 64>
     enumeration_t<E> enumeration(ctx_t& ctx, const char* label = nullptr)
     {
         enumeration_t<E> builder{ctx, label};
@@ -703,7 +703,7 @@ namespace tau::reflection
     }
 
     // how a value with this metadata is edited
-    enum class widget_e : u8_t
+    enum class widget_e : u8
     {
         NONE,
         CHECKBOX,

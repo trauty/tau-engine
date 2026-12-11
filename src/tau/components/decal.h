@@ -7,7 +7,7 @@ namespace tau
 {
     struct material_t;
 
-    enum class decal_receive_e : u8_t
+    enum class decal_receive_e : u8
     {
         STATIC,
         DYNAMIC,
@@ -23,7 +23,7 @@ namespace tau
         f32 angle_fade = 0.1f;
         f32 end_fade = 4.0f;
         decal_receive_e receive = decal_receive_e::STATIC;
-        i32_t layer = 0;
+        i32 layer = 0;
         bool emits_light = true;
         // metres, 0: auto
         f32 light_range = 0.0f;

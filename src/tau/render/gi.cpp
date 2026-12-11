@@ -40,7 +40,7 @@ namespace tau::renderer::gi
         constexpr const char* VOLUME_IRRADIANCE_NAME = "GiVolumeIrradiance";
         constexpr const char* VOLUME_VISIBILITY_NAME = "GiVolumeVisibility";
         constexpr const char* VOLUME_STATE_NAME = "GiVolumeState";
-        constexpr u32_t PROBES = TAU_GI_CASCADES * TAU_GI_PROBES_PER_CASCADE;
+        constexpr u32 PROBES = TAU_GI_CASCADES * TAU_GI_PROBES_PER_CASCADE;
         constexpr i32 HALF_DIM = TAU_GI_PROBE_DIM / 2;
         // the world exposure's EV at most (either sign)
         constexpr i32 WORLD_EV_LIMIT = 40;
@@ -73,13 +73,13 @@ namespace tau::renderer::gi
             gpu::GiCascade cascades[TAU_GI_CASCADES] = {};
             gpu::int4 prev_origin[TAU_GI_CASCADES] = {};
             f32 spacing = 0.0f;
-            u32_t rng = 0x9E3779B9u;
-            u32_t schedule = 0;
-            u32_t trace_sets[TAU_GI_TRACE_SETS] = {};
-            u32_t trace_count = 0;
-            u32_t rays = 1;
+            u32 rng = 0x9E3779B9u;
+            u32 schedule = 0;
+            u32 trace_sets[TAU_GI_TRACE_SETS] = {};
+            u32 trace_count = 0;
+            u32 rays = 1;
             // the cascades updated and read
-            u32_t count = TAU_GI_CASCADES;
+            u32 count = TAU_GI_CASCADES;
         };
 
         // a box where something changed, and the cache frame of its last change
@@ -87,7 +87,7 @@ namespace tau::renderer::gi
         {
             vec3 lo;
             vec3 hi;
-            u32_t frame = 0;
+            u32 frame = 0;
         };
 
         // a local volume's slot: its resources are keyed by the slot, kept while its entity lives (by key: Play / Stop
@@ -95,15 +95,15 @@ namespace tau::renderer::gi
         struct volume_slot_t
         {
             // render_scene_t::gi_volume_t's key, 0: free
-            u64_t key = 0;
+            u64 key = 0;
             mat4 world;
-            u32_t dims[3] = {};
+            u32 dims[3] = {};
             // its state is cleared this frame
             bool clear = true;
             // started or moved since its last trace: its age counts double in the pick
             bool pending = true;
             // frames since its last trace
-            u32_t age = 0;
+            u32 age = 0;
             // its moves since its last trace in spacings, the data kept: that update follows as much
             f32 moved = 0.0f;
             gpu::GiVolume gpu = {};
@@ -113,12 +113,12 @@ namespace tau::renderer::gi
         {
             cascades_t c;
             // what the world data was built for: another scene or a load starts it over
-            u64_t generation = 0;
+            u64 generation = 0;
             bool active = false;
             // the world data ran before: a later start counts as a cut
             bool ran = false;
             // frames the world passes ran
-            u32_t frame = 0;
+            u32 frame = 0;
             // the world exposure is 2^world_ev
             i32 world_ev = 0;
             // the boost's frames left (a partial lighting change: a fraction of them); after a cut every cascade is
@@ -128,21 +128,21 @@ namespace tau::renderer::gi
             // the lighting inputs the world data last saw: a change boosts it everywhere, by its size
             frame::lighting_inputs_t lighting;
             region_t regions[TAU_GI_REGIONS];
-            u32_t region_count = 0;
+            u32 region_count = 0;
             std::vector<volume_slot_t> volumes;
             // the last slot traced: ties go on after it
-            u32_t volume_cursor = 0;
+            u32 volume_cursor = 0;
             // this frame's passes, [first_pass, end_pass)
             bool built = false;
-            u32_t first_pass = 0;
-            u32_t end_pass = 0;
+            u32 first_pass = 0;
+            u32 end_pass = 0;
         };
 
         // a live volume this frame, in GiData.volumes order
         struct volume_frame_t
         {
-            u32_t slot = 0;
-            u32_t probes = 0;
+            u32 slot = 0;
+            u32 probes = 0;
             graph::image_h irradiance;
             graph::image_h visibility;
             graph::buffer_h state;
@@ -154,18 +154,18 @@ namespace tau::renderer::gi
             bool valid = false;
             vec3 center;
             f32 world_exposure = 1.0f;
-            u32_t budget = 0;
-            u32_t shadowed_lights = 0;
-            u32_t class_bins = 0;
-            u32_t decal_gi = 0;
+            u32 budget = 0;
+            u32 shadowed_lights = 0;
+            u32 class_bins = 0;
+            u32 decal_gi = 0;
             bool bounce = true;
             f32 hysteresis = TAU_GI_PROBE_HYSTERESIS;
             f32 blend = TAU_GI_CACHE_BLEND;
             // GiData's address once uploaded this frame
-            u64_t address = 0;
+            u64 address = 0;
             std::vector<volume_frame_t> volumes;
             // index into volumes, ~0u: none traced
-            u32_t volume_traced = ~0u;
+            u32 volume_traced = ~0u;
         };
 
         state_t g_state;
@@ -174,7 +174,7 @@ namespace tau::renderer::gi
         // measure::start: the next build resets
         bool g_restart = false;
 
-        f32 rand01(u32_t& s)
+        f32 rand01(u32& s)
         {
             s ^= s << 13;
             s ^= s >> 17;
@@ -183,7 +183,7 @@ namespace tau::renderer::gi
         }
 
         // a uniform random rotation (Shoemake 1992), rows
-        void random_rotation(u32_t& rng, vec4 (&rows)[3])
+        void random_rotation(u32& rng, vec4 (&rows)[3])
         {
             const f32 u1 = rand01(rng);
             const f32 u2 = rand01(rng) * 6.2831853f;
@@ -202,10 +202,10 @@ namespace tau::renderer::gi
         bool update_cascades(cascades_t& c, const vec3& center, f32 base_spacing, const gi_settings_t& s, bool freeze,
                              bool weighted0)
         {
-            const u32_t count = s.cascades;
+            const u32 count = s.cascades;
             const bool spacing_changed = base_spacing != c.spacing || count != c.count;
             c.spacing = base_spacing;
-            for (u32_t i = 0; i < TAU_GI_CASCADES; i++)
+            for (u32 i = 0; i < TAU_GI_CASCADES; i++)
             {
                 gpu::GiCascade& gc = c.cascades[i];
                 c.prev_origin[i] = {gc.origin.x, gc.origin.y, gc.origin.z, 0};
@@ -223,18 +223,18 @@ namespace tau::renderer::gi
             c.trace_count = 0;
             c.count = count;
             if (freeze) { return spacing_changed; }
-            const u32_t per = s.cascades_per_frame;
+            const u32 per = s.cascades_per_frame;
             const bool weighted = weighted0 && count > 1;
-            for (u32_t i = 0; i < TAU_GI_CASCADES; i++)
+            for (u32 i = 0; i < TAU_GI_CASCADES; i++)
             {
-                const u32_t steps = weighted ? (i == 0 ? 2u : 2u * (count - 1)) : count;
+                const u32 steps = weighted ? (i == 0 ? 2u : 2u * (count - 1)) : count;
                 c.cascades[i].update_interval = std::max((steps + per - 1) / per, 1u);
             }
             c.rays = s.probe_rays;
-            for (u32_t k = 0; k < per; k++)
+            for (u32 k = 0; k < per; k++)
             {
-                const u32_t n = c.schedule++;
-                const u32_t cascade = weighted ? ((n & 1u) == 0 ? 0u : 1u + (n >> 1) % (count - 1)) : n % count;
+                const u32 n = c.schedule++;
+                const u32 cascade = weighted ? ((n & 1u) == 0 ? 0u : 1u + (n >> 1) % (count - 1)) : n % count;
                 c.trace_sets[c.trace_count++] = cascade;
                 gpu::GiCascade& gc = c.cascades[cascade];
                 random_rotation(c.rng, gc.rotation);
@@ -251,7 +251,7 @@ namespace tau::renderer::gi
 
         void join(region_t& r, const region_t& b)
         {
-            for (int k = 0; k < 3; k++)
+            for (i32 k = 0; k < 3; k++)
             {
                 r.lo[k] = std::min(r.lo[k], b.lo[k]);
                 r.hi[k] = std::max(r.hi[k], b.hi[k]);
@@ -268,7 +268,7 @@ namespace tau::renderer::gi
         // joins one it overlaps, else a free slot, else the pair (of the live ones and it) whose union grows least
         void add_region(state_t& st, const region_t& in)
         {
-            for (u32_t i = 0; i < st.region_count; i++)
+            for (u32 i = 0; i < st.region_count; i++)
             {
                 if (overlaps(st.regions[i], in.lo, in.hi))
                 {
@@ -284,11 +284,11 @@ namespace tau::renderer::gi
             region_t all[TAU_GI_REGIONS + 1];
             std::copy_n(st.regions, TAU_GI_REGIONS, all);
             all[TAU_GI_REGIONS] = in;
-            u32_t best_a = 0, best_b = 1;
+            u32 best_a = 0, best_b = 1;
             f32 best = INFINITY;
-            for (u32_t a = 0; a <= TAU_GI_REGIONS; a++)
+            for (u32 a = 0; a <= TAU_GI_REGIONS; a++)
             {
-                for (u32_t b = a + 1; b <= TAU_GI_REGIONS; b++)
+                for (u32 b = a + 1; b <= TAU_GI_REGIONS; b++)
                 {
                     region_t u = all[a];
                     join(u, all[b]);
@@ -306,7 +306,7 @@ namespace tau::renderer::gi
             std::copy_n(all, TAU_GI_REGIONS, st.regions);
         }
 
-        void release_volume(graph::graph_t& g, u32_t slot)
+        void release_volume(graph::graph_t& g, u32 slot)
         {
             for (const char* name : {VOLUME_IRRADIANCE_NAME, VOLUME_VISIBILITY_NAME, VOLUME_STATE_NAME})
             {
@@ -318,7 +318,7 @@ namespace tau::renderer::gi
         void derive_volume(volume_slot_t& v)
         {
             mat4 grid_cube;
-            for (int k = 0; k < 3; k++)
+            for (i32 k = 0; k < 3; k++)
             {
                 grid_cube[k][k] = 1.0f / static_cast<f32>(v.dims[k]);
                 grid_cube[3][k] = -0.5f;
@@ -326,7 +326,7 @@ namespace tau::renderer::gi
             const mat4 to_world = v.world * grid_cube;
             const mat4 to_grid = inverse(to_world);
             gpu::GiVolume& r = v.gpu;
-            for (int row = 0; row < 3; row++)
+            for (i32 row = 0; row < 3; row++)
             {
                 r.world_to_grid[row] = {to_grid[0][row], to_grid[1][row], to_grid[2][row], to_grid[3][row]};
                 r.grid_to_world[row] = {to_world[0][row], to_world[1][row], to_world[2][row], to_world[3][row]};
@@ -339,7 +339,7 @@ namespace tau::renderer::gi
         f32 corner_move(const mat4& a, const mat4& b)
         {
             f32 m = 0.0f;
-            for (u32_t c = 0; c < 8; c++)
+            for (u32 c = 0; c < 8; c++)
             {
                 const vec3 p = {(c & 1) ? 0.5f : -0.5f, (c & 2) ? 0.5f : -0.5f, (c & 4) ? 0.5f : -0.5f};
                 m = std::max(m, length(transform_point(a, p) - transform_point(b, p)));
@@ -351,12 +351,12 @@ namespace tau::renderer::gi
         // (and all on a reset) starts over, a smaller move keeps the data; gone ones free their resources
         void sync_volumes(graph::graph_t& g, state_t& st, const render_scene_t& scene, bool reset)
         {
-            std::vector<u8_t> seen(st.volumes.size(), 0);
+            std::vector<u8> seen(st.volumes.size(), 0);
             for (const render_scene_t::gi_volume_t& in : scene.gi_volumes)
             {
-                u32_t slot = ~0u;
-                u32_t free = ~0u;
-                for (u32_t i = 0; i < st.volumes.size(); i++)
+                u32 slot = ~0u;
+                u32 free = ~0u;
+                for (u32 i = 0; i < st.volumes.size(); i++)
                 {
                     if (st.volumes[i].key == in.key && !seen[i]) { slot = i; }
                     if (st.volumes[i].key == 0 && free == ~0u) { free = i; }
@@ -365,7 +365,7 @@ namespace tau::renderer::gi
                 {
                     if (free == ~0u)
                     {
-                        free = static_cast<u32_t>(st.volumes.size());
+                        free = static_cast<u32>(st.volumes.size());
                         st.volumes.emplace_back();
                         seen.push_back(0);
                     }
@@ -373,7 +373,7 @@ namespace tau::renderer::gi
                     st.volumes[slot] = {};
                     st.volumes[slot].key = in.key;
                     // traced next, about
-                    st.volumes[slot].age = static_cast<u32_t>(scene.gi_volumes.size());
+                    st.volumes[slot].age = static_cast<u32>(scene.gi_volumes.size());
                 }
                 seen[slot] = 1;
                 volume_slot_t& v = st.volumes[slot];
@@ -394,7 +394,7 @@ namespace tau::renderer::gi
                 if (reset) { v.clear = v.pending = true; }
                 if (v.clear) { v.moved = 0.0f; }
             }
-            for (u32_t i = 0; i < st.volumes.size(); i++)
+            for (u32 i = 0; i < st.volumes.size(); i++)
             {
                 if (seen[i] || st.volumes[i].key == 0) { continue; }
                 st.volumes[i].key = 0;
@@ -403,17 +403,17 @@ namespace tau::renderer::gi
         }
 
         // the most overdue volume: frames since its trace, doubled for a pending one (none starves); ties in turn
-        u32_t next_volume(state_t& st)
+        u32 next_volume(state_t& st)
         {
-            const u32_t n = static_cast<u32_t>(st.volumes.size());
-            u32_t best = ~0u;
-            u64_t best_score = 0;
-            for (u32_t k = 1; k <= n; k++)
+            const u32 n = static_cast<u32>(st.volumes.size());
+            u32 best = ~0u;
+            u64 best_score = 0;
+            for (u32 k = 1; k <= n; k++)
             {
-                const u32_t i = (st.volume_cursor + k) % n;
+                const u32 i = (st.volume_cursor + k) % n;
                 const volume_slot_t& v = st.volumes[i];
                 if (v.key == 0) { continue; }
-                const u64_t score = (static_cast<u64_t>(v.age) + 1) * (v.pending ? 2 : 1);
+                const u64 score = (static_cast<u64>(v.age) + 1) * (v.pending ? 2 : 1);
                 if (best == ~0u || score > best_score)
                 {
                     best = i;
@@ -425,15 +425,15 @@ namespace tau::renderer::gi
         }
 
         // the class's cache kernel: its shade() for a shaded class
-        pipelines::pipeline_h shade_kernel(u32_t cls)
+        pipelines::pipeline_h shade_kernel(u32 cls)
         { return pipelines::variant(classes::shaded(cls) ? g_shade_shaded : g_shade, cls); }
 
         // a class with its own shade kernel gets its own bin
-        u32_t class_bins()
+        u32 class_bins()
         {
-            u32_t bins = 0;
-            const u32_t count = std::min(classes::count(), TAU_MATERIAL_CLASS_MAX);
-            for (u32_t cls = 0; cls < count; cls++)
+            u32 bins = 0;
+            const u32 count = std::min(classes::count(), TAU_MATERIAL_CLASS_MAX);
+            for (u32 cls = 0; cls < count; cls++)
             {
                 if (pipelines::get(shade_kernel(cls)) != VK_NULL_HANDLE) { bins |= 1u << cls; }
             }
@@ -492,7 +492,7 @@ namespace tau::renderer::gi
             vkCmdFillBuffer(rc.cmd, graph::buffer(*rc.graph, h), 0, VK_WHOLE_SIZE, 0);
         }
 
-        enum class kind_e : u8_t
+        enum class kind_e : u8
         {
             RESCALE,
             RESET,
@@ -506,31 +506,31 @@ namespace tau::renderer::gi
         struct dispatch_pass_t
         {
             kind_e kind = kind_e::RESET;
-            u32_t view_hash = 0;
-            u32_t trace_count = 0;
-            u32_t rays = 0;
-            u32_t class_bins = 0;
+            u32 view_hash = 0;
+            u32 trace_count = 0;
+            u32 rays = 0;
+            u32 class_bins = 0;
             // RESCALE: the world exposure's step in EV
             i32 shift = 0;
             graph::buffer_h counters;
             // the traced volume's probes (0: none) as trace set trace_count; RESCALE: the volumes and their largest
             // atlas
-            u32_t volume_probes = 0;
-            u32_t volume_count = 0;
-            u32_t volume_atlas_w = 0;
-            u32_t volume_atlas_h = 0;
+            u32 volume_probes = 0;
+            u32 volume_count = 0;
+            u32 volume_atlas_w = 0;
+            u32 volume_atlas_h = 0;
         };
 
         void record_dispatch(const graph::record_ctx_t& rc, const void* data)
         {
             const dispatch_pass_t& p = *static_cast<const dispatch_pass_t*>(data);
-            const u32_t globals = frame::view_globals_offset(p.view_hash);
+            const u32 globals = frame::view_globals_offset(p.view_hash);
             switch (p.kind)
             {
             case kind_e::RESCALE:
             {
                 // the atlas and the cache are disjoint: one pass
-                const gpu::PushConstants push = {0, 0, static_cast<u32_t>(p.shift), 0};
+                const gpu::PushConstants push = {0, 0, static_cast<u32>(p.shift), 0};
                 if (pipelines::bind(rc, g_rescale_atlas, globals))
                 {
                     pipelines::push(rc.cmd, push);
@@ -543,9 +543,9 @@ namespace tau::renderer::gi
                 }
                 if (p.volume_count > 0 && pipelines::bind(rc, g_rescale_volume, globals))
                 {
-                    for (u32_t v = 0; v < p.volume_count; v++)
+                    for (u32 v = 0; v < p.volume_count; v++)
                     {
-                        pipelines::push(rc.cmd, {0, 0, static_cast<u32_t>(p.shift), v});
+                        pipelines::push(rc.cmd, {0, 0, static_cast<u32>(p.shift), v});
                         vkCmdDispatch(rc.cmd, (p.volume_atlas_w + 7) / 8, (p.volume_atlas_h + 7) / 8, 1);
                     }
                 }
@@ -558,9 +558,9 @@ namespace tau::renderer::gi
             case kind_e::TRACE:
             {
                 if (!pipelines::bind(rc, g_trace, globals)) { return; }
-                const u32_t threads = TAU_GI_PROBES_PER_CASCADE * p.rays;
+                const u32 threads = TAU_GI_PROBES_PER_CASCADE * p.rays;
                 // each set writes its own probes' records and state
-                for (u32_t k = 0; k < p.trace_count; k++)
+                for (u32 k = 0; k < p.trace_count; k++)
                 {
                     pipelines::push(rc.cmd, {0, 0, k, 0});
                     vkCmdDispatch(rc.cmd, (threads + TAU_GI_TRACE_GROUP - 1) / TAU_GI_TRACE_GROUP, 1, 1);
@@ -568,7 +568,7 @@ namespace tau::renderer::gi
                 if (p.volume_probes > 0)
                 {
                     pipelines::push(rc.cmd, {0, 0, p.trace_count, 0});
-                    const u32_t volume_threads = p.volume_probes * p.rays;
+                    const u32 volume_threads = p.volume_probes * p.rays;
                     vkCmdDispatch(rc.cmd, (volume_threads + TAU_GI_TRACE_GROUP - 1) / TAU_GI_TRACE_GROUP, 1, 1);
                 }
                 break;
@@ -585,7 +585,7 @@ namespace tau::renderer::gi
             {
                 // the bins hold disjoint entries (each job claimed its own): no barriers between them
                 const VkBuffer args = graph::buffer(*rc.graph, p.counters);
-                for (u32_t bin = 0; bin < TAU_GI_BINS; bin++)
+                for (u32 bin = 0; bin < TAU_GI_BINS; bin++)
                 {
                     const bool plain = bin == TAU_GI_PLAIN_BIN;
                     if (!plain && (p.class_bins >> bin & 1u) == 0) { continue; }
@@ -599,7 +599,7 @@ namespace tau::renderer::gi
             case kind_e::UPDATE:
                 if (!pipelines::bind(rc, g_update, globals)) { return; }
                 // the sets are distinct cascades and the volume: disjoint probes and tiles
-                for (u32_t k = 0; k < p.trace_count; k++)
+                for (u32 k = 0; k < p.trace_count; k++)
                 {
                     pipelines::push(rc.cmd, {0, 0, k, 0});
                     vkCmdDispatch(rc.cmd, TAU_GI_PROBES_PER_CASCADE, 1, 1);
@@ -618,8 +618,8 @@ namespace tau::renderer::gi
             graph::image_h color;
             graph::image_h normal;
             graph::image_h depth;
-            u32_t view_hash = 0;
-            u32_t view = 0;
+            u32 view_hash = 0;
+            u32 view = 0;
         };
 
         void record_view(const graph::record_ctx_t& rc, const void* data)
@@ -640,22 +640,22 @@ namespace tau::renderer::gi
 
         struct overlay_pass_t
         {
-            u32_t view_hash = 0;
+            u32 view_hash = 0;
             bool probes = false;
             // the probes' cascade + 1, 0: all
-            u32_t cascade = 0;
+            u32 cascade = 0;
             // TAU_GI_OVERLAY_HITS / MISSES
-            u32_t rays = 0;
-            u32_t ray_count = 0;
+            u32 rays = 0;
+            u32 ray_count = 0;
             // the local volumes' dots (with all cascades shown): their count, the most probes of one
-            u32_t volume_count = 0;
-            u32_t volume_probes = 0;
+            u32 volume_count = 0;
+            u32 volume_probes = 0;
         };
 
         void record_overlay(const graph::record_ctx_t& rc, const void* data)
         {
             const overlay_pass_t& p = *static_cast<const overlay_pass_t*>(data);
-            u32_t globals = 0;
+            u32 globals = 0;
             if (!frame::find_overlay_globals_offset(p.view_hash, globals)) { return; }
             if (p.probes && pipelines::bind(rc, g_overlay_probes, globals))
             {
@@ -664,7 +664,7 @@ namespace tau::renderer::gi
             }
             if (p.volume_count > 0 && pipelines::bind(rc, g_overlay_volume_probes, globals))
             {
-                for (u32_t v = 0; v < p.volume_count; v++)
+                for (u32 v = 0; v < p.volume_count; v++)
                 {
                     pipelines::push(rc.cmd, {0, 0, v, 0});
                     vkCmdDraw(rc.cmd, p.volume_probes * 6, 1, 0, 0);
@@ -686,13 +686,13 @@ namespace tau::renderer::gi
             overlay_pass_t data = {
                 .view_hash = t.view.name_hash,
                 .probes = s.overlay_probes,
-                .cascade = s.overlay_cascade < 0 ? 0u : static_cast<u32_t>(s.overlay_cascade) + 1u,
+                .cascade = s.overlay_cascade < 0 ? 0u : static_cast<u32>(s.overlay_cascade) + 1u,
                 .rays = (s.overlay_hits ? TAU_GI_OVERLAY_HITS : 0u) | (s.overlay_misses ? TAU_GI_OVERLAY_MISSES : 0u),
                 .ray_count = g_state.c.rays,
             };
             if (data.probes && data.cascade == 0)
             {
-                data.volume_count = static_cast<u32_t>(g_frame.volumes.size());
+                data.volume_count = static_cast<u32>(g_frame.volumes.size());
                 for (const volume_frame_t& v : g_frame.volumes)
                 {
                     data.volume_probes = std::max(data.volume_probes, v.probes);
@@ -705,7 +705,7 @@ namespace tau::renderer::gi
             graph::use(g, pass, t.final_output, graph::access_e::COLOR_READ_WRITE);
             graph::use(g, pass, t.scene_depth, graph::access_e::DEPTH_READ);
             graph::use(g, pass, w.gi.probe_state, graph::access_e::STORAGE_READ);
-            for (u32_t v = 0; v < data.volume_count; v++)
+            for (u32 v = 0; v < data.volume_count; v++)
             {
                 graph::use(g, pass, g_frame.volumes[v].state, graph::access_e::STORAGE_READ);
             }
@@ -778,7 +778,7 @@ namespace tau::renderer::gi
             {
                 if (graph::persistent_alive(g, name)) { graph::release_persistent(g, name); }
             }
-            for (u32_t i = 0; i < g_state.volumes.size(); i++) { release_volume(g, i); }
+            for (u32 i = 0; i < g_state.volumes.size(); i++) { release_volume(g, i); }
             g_state.volumes.clear();
         }
         if (!scene || !s.enabled || scene::tlas_address(*scene) == 0)
@@ -838,8 +838,8 @@ namespace tau::renderer::gi
 
         cascades_t& c = g_state.c;
         // the local volumes: their data lost meanwhile starts them over; one traced per frame (next_volume)
-        u32_t live = 0;
-        for (u32_t i = 0; i < g_state.volumes.size(); i++)
+        u32 live = 0;
+        for (u32 i = 0; i < g_state.volumes.size(); i++)
         {
             volume_slot_t& v = g_state.volumes[i];
             if (v.key == 0) { continue; }
@@ -849,8 +849,8 @@ namespace tau::renderer::gi
                 if (!graph::persistent_alive(g, name, i)) { v.clear = v.pending = true; }
             }
         }
-        const u32_t traced_slot = !debug.gi.freeze && live > 0 ? next_volume(g_state) : ~0u;
-        for (u32_t i = 0; i < g_state.volumes.size(); i++)
+        const u32 traced_slot = !debug.gi.freeze && live > 0 ? next_volume(g_state) : ~0u;
+        for (u32 i = 0; i < g_state.volumes.size(); i++)
         {
             volume_slot_t& v = g_state.volumes[i];
             v.gpu.follow = 0.0f;
@@ -897,14 +897,14 @@ namespace tau::renderer::gi
             blend += (BOOST_BLEND - blend) * bt;
             g_state.boost = std::max(g_state.boost - 1.0f, 0.0f);
         }
-        g_stats.boost = static_cast<u32_t>(std::ceil(g_state.boost));
+        g_stats.boost = static_cast<u32>(std::ceil(g_state.boost));
 
         // the regions: expired ones go, this frame's changes join (a settled mover only when it is not smaller than
         // the finest spacing); the cache frame this frame is frame + 1
-        const u32_t now = g_state.frame + 1;
-        const u32_t life = std::max(s.boost_frames, 1u);
-        u32_t kept = 0;
-        for (u32_t i = 0; i < g_state.region_count; i++)
+        const u32 now = g_state.frame + 1;
+        const u32 life = std::max(s.boost_frames, 1u);
+        u32 kept = 0;
+        for (u32 i = 0; i < g_state.region_count; i++)
         {
             if (now - g_state.regions[i].frame < life) { g_state.regions[kept++] = g_state.regions[i]; }
         }
@@ -941,16 +941,16 @@ namespace tau::renderer::gi
                                                 .usage = atlas_usage});
         std::vector<volume_frame_t> volumes;
         volumes.reserve(live);
-        u32_t volume_traced = ~0u;
-        u32_t atlas_w = 0;
-        u32_t atlas_h = 0;
-        for (u32_t i = 0; i < g_state.volumes.size(); i++)
+        u32 volume_traced = ~0u;
+        u32 atlas_w = 0;
+        u32 atlas_h = 0;
+        for (u32 i = 0; i < g_state.volumes.size(); i++)
         {
             volume_slot_t& v = g_state.volumes[i];
             if (v.key == 0) { continue; }
-            const u32_t n = v.dims[0] * v.dims[1] * v.dims[2];
-            const u32_t width = std::min(n, TAU_GI_VOLUME_TILES_X) * TAU_GI_PROBE_TILE;
-            const u32_t height = (n + TAU_GI_VOLUME_TILES_X - 1) / TAU_GI_VOLUME_TILES_X * TAU_GI_PROBE_TILE;
+            const u32 n = v.dims[0] * v.dims[1] * v.dims[2];
+            const u32 width = std::min(n, TAU_GI_VOLUME_TILES_X) * TAU_GI_PROBE_TILE;
+            const u32 height = (n + TAU_GI_VOLUME_TILES_X - 1) / TAU_GI_VOLUME_TILES_X * TAU_GI_PROBE_TILE;
             atlas_w = std::max(atlas_w, width);
             atlas_h = std::max(atlas_h, height);
             volume_frame_t f = {.slot = i, .probes = n};
@@ -966,13 +966,13 @@ namespace tau::renderer::gi
                 {.format = VK_FORMAT_R16G16_SFLOAT, .width = width, .height = height, .usage = atlas_usage}, i);
             f.state = graph::persistent_buffer(g, VOLUME_STATE_NAME, {n * 4ull}, i);
             v.gpu.update_interval = live;
-            if (i == traced_slot) { volume_traced = static_cast<u32_t>(volumes.size()); }
+            if (i == traced_slot) { volume_traced = static_cast<u32>(volumes.size()); }
             volumes.push_back(f);
         }
 
-        const u32_t budget = s.cache_budget;
-        const u32_t volume_probes = volume_traced != ~0u ? volumes[volume_traced].probes : 0u;
-        const u64_t traced = std::max(c.trace_count, 1u) * u64_t(TAU_GI_PROBES_PER_CASCADE) + volume_probes;
+        const u32 budget = s.cache_budget;
+        const u32 volume_probes = volume_traced != ~0u ? volumes[volume_traced].probes : 0u;
+        const u64 traced = std::max(c.trace_count, 1u) * u64(TAU_GI_PROBES_PER_CASCADE) + volume_probes;
         b.hits = graph::create_buffer(g, "GiProbeHits", {traced * c.rays * 16});
         b.counters = graph::create_buffer(g, "GiCacheCounters", {TAU_GI_COUNTER_WORDS * 4});
         b.jobs = graph::create_buffer(g, "GiCacheJobs", {budget * 8ull});
@@ -994,7 +994,7 @@ namespace tau::renderer::gi
             .volume_traced = volume_traced,
         };
 
-        const u32_t view_hash = w.main_view;
+        const u32 view_hash = w.main_view;
         g_state.built = true;
         g_state.first_pass = graph::pass_count(g);
         if (reset)
@@ -1035,7 +1035,7 @@ namespace tau::renderer::gi
         {
             d.kind = kind_e::RESCALE;
             d.shift = shift;
-            d.volume_count = static_cast<u32_t>(g_frame.volumes.size());
+            d.volume_count = static_cast<u32>(g_frame.volumes.size());
             d.volume_atlas_w = atlas_w;
             d.volume_atlas_h = atlas_h;
             const graph::pass_h pass = graph::add_pass(g, "GiRescale", &record_dispatch, d);
@@ -1059,7 +1059,7 @@ namespace tau::renderer::gi
         g_stats.active = true;
         g_stats.rays = c.rays;
         g_stats.spacing = spacing;
-        g_stats.volumes = static_cast<u32_t>(g_frame.volumes.size());
+        g_stats.volumes = static_cast<u32>(g_frame.volumes.size());
         g_stats.volume_traced = traced_slot;
         if (c.trace_count > 0)
         {
@@ -1169,10 +1169,10 @@ namespace tau::renderer::gi
             d.probe_hysteresis = g_frame.hysteresis;
             d.cache_blend = g_frame.blend;
             // the frame the passes ran in is g_state.frame - 1: its cache frame g_state.frame
-            const u32_t now = g_state.frame;
+            const u32 now = g_state.frame;
             const f32 life = static_cast<f32>(std::max(w.settings->graphics.gi.boost_frames, 1u));
             d.region_count = g_state.region_count;
-            for (u32_t i = 0; i < g_state.region_count; i++)
+            for (u32 i = 0; i < g_state.region_count; i++)
             {
                 const region_t& r = g_state.regions[i];
                 d.region_lo[i] = vec4(r.lo, 1.0f - static_cast<f32>(now - r.frame) / life);
@@ -1194,7 +1194,7 @@ namespace tau::renderer::gi
             {
                 d.volumes = upload_frame_buffer(records.data(), records.size() * sizeof(gpu::GiVolume)).address;
             }
-            d.volume_count = static_cast<u32_t>(records.size());
+            d.volume_count = static_cast<u32>(records.size());
             d.volume_traced = g_frame.volume_traced;
             g_frame.address = upload_frame_buffer(&d, sizeof(d)).address;
         }
@@ -1232,10 +1232,10 @@ namespace tau::renderer::gi
 
     void view(graph::graph_t& g, const frame::world_targets_t& w, const frame::view_targets_t& t)
     {
-        const u32_t view_hash = t.view.name_hash;
+        const u32 view_hash = t.view.name_hash;
         const frame::debug_view_e view = t.debug_view;
         if (!is_view(view) || !t.scene_color.valid() || !t.gbuffer.normal.valid()) { return; }
-        const view_pass_t data = {t.scene_color, t.gbuffer.normal, t.scene_depth, view_hash, static_cast<u32_t>(view)};
+        const view_pass_t data = {t.scene_color, t.gbuffer.normal, t.scene_depth, view_hash, static_cast<u32>(view)};
         const graph::pass_h pass = graph::add_pass(g, "GiView", &record_view, data);
         graph::use(g, pass, t.scene_color, graph::access_e::STORAGE_WRITE);
         graph::use(g, pass, t.gbuffer.normal, graph::access_e::STORAGE_READ);
@@ -1250,7 +1250,7 @@ namespace tau::renderer::gi
 
     stats_t stats() { return g_stats; }
 
-    void write_stats(u32_t, stats::sink_t& out)
+    void write_stats(u32, stats::sink_t& out)
     {
         const stats_t& s = g_stats;
         if (!s.active) { return; }

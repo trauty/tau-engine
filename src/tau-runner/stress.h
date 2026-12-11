@@ -12,8 +12,8 @@ namespace tau::runner::stress
     struct config_t
     {
         // runtime entities kept alive, as many replaced per second
-        u32_t churn = 0;
-        u32_t movers = 0;
+        u32 churn = 0;
+        u32 movers = 0;
         f32 mover_amplitude = 1.0f;
         bool animate_lights = false;
         // degrees per second, the angle at the start (a rate 0 holds the light there), seconds it turns for (0: always)

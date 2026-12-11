@@ -69,7 +69,7 @@ namespace tau::cooker::material
             return ok;
         }
 
-        void append(std::string& out, const void* data, std::size_t size)
+        void append(std::string& out, const void* data, size_t size)
         { out.append(static_cast<const char*>(data), size); }
     } // namespace
 
@@ -110,7 +110,7 @@ namespace tau::cooker::material
         }
 
         std::string prop_blob;
-        u32_t encoded_property_count = 0;
+        u32 encoded_property_count = 0;
 
         const json no_map = json::object();
         const json& properties = mat_json.contains("properties") ? mat_json["properties"] : no_map;
@@ -133,19 +133,19 @@ namespace tau::cooker::material
             }
             else if (prop_val.is_boolean())
             {
-                const u32_t val = prop_val.get<bool>() ? 1u : 0u;
-                prop.data_size = sizeof(u32_t);
+                const u32 val = prop_val.get<bool>() ? 1u : 0u;
+                prop.data_size = sizeof(u32);
                 prop.kind = cooked_value_e::BOOL;
                 append(prop_blob, &prop, sizeof(cooked_property_t));
-                append(prop_blob, &val, sizeof(u32_t));
+                append(prop_blob, &val, sizeof(u32));
             }
             else if (prop_val.is_number_unsigned())
             {
-                const u32_t val = prop_val.get<u32_t>();
-                prop.data_size = sizeof(u32_t);
+                const u32 val = prop_val.get<u32>();
+                prop.data_size = sizeof(u32);
                 prop.kind = cooked_value_e::U32;
                 append(prop_blob, &prop, sizeof(cooked_property_t));
-                append(prop_blob, &val, sizeof(u32_t));
+                append(prop_blob, &val, sizeof(u32));
             }
             else if (prop_val.is_number_integer())
             {
@@ -160,7 +160,7 @@ namespace tau::cooker::material
                 std::vector<f32> val_array;
                 for (const auto& val : prop_val) { val_array.push_back(val.get<f32>()); }
 
-                prop.data_size = static_cast<u32_t>(val_array.size() * sizeof(f32));
+                prop.data_size = static_cast<u32>(val_array.size() * sizeof(f32));
                 prop.kind = cooked_value_e::F32_ARRAY;
                 append(prop_blob, &prop, sizeof(cooked_property_t));
                 append(prop_blob, val_array.data(), prop.data_size);
@@ -175,11 +175,11 @@ namespace tau::cooker::material
         header.magic = TAU_MATERIAL_MAGIC;
         header.version = TAU_MATERIAL_VERSION;
         header.shader_guid = shader_guid;
-        header.shader_path_length = static_cast<u32_t>(shader_path.size());
-        header.texture_count = static_cast<u32_t>(textures.size());
-        header.sampler_count = static_cast<u32_t>(samplers.size());
+        header.shader_path_length = static_cast<u32>(shader_path.size());
+        header.texture_count = static_cast<u32>(textures.size());
+        header.sampler_count = static_cast<u32>(samplers.size());
         header.property_count = encoded_property_count;
-        header.domain = static_cast<u32_t>(domain_from_key(mat_json.value("domain", std::string("opaque"))));
+        header.domain = static_cast<u32>(domain_from_key(mat_json.value("domain", std::string("opaque"))));
         header.alpha_cutoff = mat_json.value("alpha_cutoff", 0.5f);
         header.double_sided = mat_json.value("double_sided", false) ? 1u : 0u;
 
@@ -200,7 +200,7 @@ namespace tau::cooker::material
 
             cooked_texture_bind_t tex_bind;
             tex_bind.name_hash = tau::hash_string(tex_name);
-            tex_bind.path_length = static_cast<u32_t>(tex_path.size());
+            tex_bind.path_length = static_cast<u32>(tex_path.size());
             tex_bind.guid = tex_guid;
 
             append(out, &tex_bind, sizeof(cooked_texture_bind_t));
@@ -211,7 +211,7 @@ namespace tau::cooker::material
         {
             cooked_sampler_bind_t smp_bind;
             smp_bind.name_hash = tau::hash_string(smp_name);
-            smp_bind.sampler_value = smp_val.get<u32_t>();
+            smp_bind.sampler_value = smp_val.get<u32>();
 
             append(out, &smp_bind, sizeof(cooked_sampler_bind_t));
         }

@@ -10,14 +10,14 @@
 namespace tau
 {
     // 2: "engine" holds only the version the project is made for, no path
-    constexpr int TAU_PROJECT_VERSION = 2;
+    constexpr i32 TAU_PROJECT_VERSION = 2;
 
     struct project_t
     {
         // also the game library's and the standalone binary's name (tau.game sets it)
         std::string project_name;
 
-        int project_version = 0;
+        i32 project_version = 0;
 
         std::string startup_scene;
         // major.minor
@@ -52,5 +52,5 @@ namespace tau
     // "0.1.3" -> "0.1"
     TAU_ENGINE_API std::string major_minor(std::string_view version);
     // compares major.minor only, <0 when a is older
-    TAU_ENGINE_API int compare_major_minor(std::string_view a, std::string_view b);
+    TAU_ENGINE_API i32 compare_major_minor(std::string_view a, std::string_view b);
 } // namespace tau

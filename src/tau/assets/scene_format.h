@@ -4,10 +4,10 @@
 
 namespace tau
 {
-    constexpr u32_t TAU_SCENE_MAGIC = 0x4e435354; // "TSCN"
-    constexpr u32_t TAU_SCENE_VERSION = 7;
+    constexpr u32 TAU_SCENE_MAGIC = 0x4e435354; // "TSCN"
+    constexpr u32 TAU_SCENE_VERSION = 7;
 
-    enum class scene_value_type_e : u8_t
+    enum class scene_value_type_e : u8
     {
         I32 = 0,
         U32 = 1,
@@ -34,7 +34,7 @@ namespace tau
         U16 = 22,
     };
 
-    enum class scalar_e : u8_t
+    enum class scalar_e : u8
     {
         NONE,
         BOOL,
@@ -53,10 +53,10 @@ namespace tau
     struct pod_layout_t
     {
         scalar_e scalar = scalar_e::NONE;
-        u8_t count = 0;
+        u8 count = 0;
     };
 
-    constexpr u32_t MAX_POD_SIZE = 64;
+    constexpr u32 MAX_POD_SIZE = 64;
 
     constexpr pod_layout_t pod_layout(scene_value_type_e type)
     {
@@ -82,7 +82,7 @@ namespace tau
         }
     }
 
-    constexpr u32_t scalar_size(scalar_e scalar)
+    constexpr u32 scalar_size(scalar_e scalar)
     {
         switch (scalar)
         {
@@ -102,7 +102,7 @@ namespace tau
         return 0;
     }
 
-    constexpr u32_t pod_size(pod_layout_t layout) { return scalar_size(layout.scalar) * layout.count; }
+    constexpr u32 pod_size(pod_layout_t layout) { return scalar_size(layout.scalar) * layout.count; }
 
     // ENTITY values and parents are entity guids, 0 for none
 
@@ -110,7 +110,7 @@ namespace tau
     //   PART: u64 instance, u64 source
     //   ROOT: u64 prefab guid, str path, u32 count + u64 removed sources
     //   UNRESOLVED: str (the instance entry as saved, its prefab missing)
-    enum scene_prefab_flags_e : u8_t
+    enum scene_prefab_flags_e : u8
     {
         SCENE_PREFAB_PART = 1,
         SCENE_PREFAB_ROOT = 2,
@@ -119,8 +119,8 @@ namespace tau
 
     struct scene_header_t
     {
-        u32_t magic = TAU_SCENE_MAGIC;
-        u32_t version = TAU_SCENE_VERSION;
-        u32_t entity_count = 0;
+        u32 magic = TAU_SCENE_MAGIC;
+        u32 version = TAU_SCENE_VERSION;
+        u32 entity_count = 0;
     };
 } // namespace tau

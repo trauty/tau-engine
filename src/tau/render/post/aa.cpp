@@ -4,7 +4,7 @@
 
 namespace tau::renderer::aa
 {
-    vec2 jitter(aa_mode_e mode, u32_t index)
+    vec2 jitter(aa_mode_e mode, u32 index)
     {
         switch (mode)
         {

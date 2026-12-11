@@ -19,16 +19,16 @@ namespace tau::camera_system
     {
         // the tie active() last warned about, 0: none
         struct active_state_t
-        { u64_t warned_tie = 0; };
+        { u64 warned_tie = 0; };
 
         // the tie-break: the guid, entities without one after every guid
-        u64_t order_key(const ecs::registry_t& reg, ecs::entity_t entity)
+        u64 order_key(const ecs::registry_t& reg, ecs::entity_t entity)
         {
-            const u64_t guid = guid_system::of(reg, entity);
-            return guid != 0 ? guid : (1ull << 63) | static_cast<u64_t>(ecs::get_entity_id(entity));
+            const u64 guid = guid_system::of(reg, entity);
+            return guid != 0 ? guid : (1ull << 63) | static_cast<u64>(ecs::get_entity_id(entity));
         }
 
-        u64_t mix(u64_t v)
+        u64 mix(u64 v)
         {
             v ^= v >> 33;
             v *= 0xff51afd7ed558ccdull;
@@ -42,13 +42,13 @@ namespace tau::camera_system
         ecs::registry_t& reg = world.registry;
         ecs::entity_t best = ecs::NULL_ENTITY;
         i32 best_priority = 0;
-        u64_t best_key = 0;
-        u32_t tied = 0;
+        u64 best_key = 0;
+        u32 tied = 0;
         // order-free: the same tie warns once
-        u64_t tie = 0;
+        u64 tie = 0;
         for (auto [entity, camera, transform] : reg.view<camera_t, transform_t>().each())
         {
-            const u64_t key = order_key(reg, entity);
+            const u64 key = order_key(reg, entity);
             if (best == ecs::NULL_ENTITY || camera.priority > best_priority)
             {
                 best = entity;

@@ -22,12 +22,12 @@ namespace tau::renderer::decals
         graph::buffer_h records;
         graph::buffer_h bounds;
         graph::buffer_h grid;
-        u32_t first = 0;
+        u32 first = 0;
         // 0: no decals, nothing added
-        u32_t count = 0;
+        u32 count = 0;
     };
     // the grid around the view's camera
-    view_t build(graph::graph_t& g, const render_scene_t& scene, u32_t view_hash);
+    view_t build(graph::graph_t& g, const render_scene_t& scene, u32 view_hash);
     // at record time
     gpu::DecalRefs refs(const graph::graph_t& g, const view_t& view);
     void use(graph::graph_t& g, graph::pass_h pass, const view_t& view);
