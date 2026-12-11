@@ -118,6 +118,31 @@ namespace tau::reflection
     // numbers and vectors of them
     constexpr bool is_numeric(kind_e kind) { return is_pod(kind) && kind != kind_e::BOOL; }
 
+    // a field below its parent's path, 0 is the root
+    constexpr u32 path_hash(u32 parent, u32 field)
+    {
+        if (parent == 0) { return field; }
+        u32 h = parent ^ 0x9e3779b9u;
+        h = (h ^ field) * 0x01000193u;
+        return h ^ (h >> 15);
+    }
+
+    // "shadows.distance_scale"
+    constexpr u32 path_hash(std::string_view dotted)
+    {
+        u32 path = 0;
+        size_t start = 0;
+        while (start <= dotted.size())
+        {
+            const size_t dot = dotted.find('.', start);
+            const size_t end = dot == std::string_view::npos ? dotted.size() : dot;
+            path = path_hash(path, hash_string(dotted.substr(start, end - start)));
+            if (dot == std::string_view::npos) { break; }
+            start = dot + 1;
+        }
+        return path;
+    }
+
     // attributes: small structs stored under their type's key hash, read as attr<range_t>(field)
 
     struct label_t
@@ -258,8 +283,10 @@ namespace tau::reflection
         // a new one goes off when its entity is off in the hierarchy, one already there resets in place
         void (*add)(ecs::registry_t&, ecs::entity_t) = nullptr;
         void (*remove)(ecs::registry_t&, ecs::entity_t) = nullptr;
-        // a copy of value into the pool state names (always-on types: their own), moved from when move; none there yet
-        void (*emplace)(ecs::registry_t&, ecs::entity_t, enabled_system::state_e, void* value, bool move) = nullptr;
+        // one value per entity, stride bytes apart, into the pool state names (always-on types: their own); copies,
+        // moved from when move; none there yet
+        void (*emplace)(ecs::registry_t&, std::span<const ecs::entity_t>, enabled_system::state_e, void* values,
+                        u32 stride, bool move) = nullptr;
         enabled_system::state_e (*state)(const ecs::registry_t&, ecs::entity_t) = nullptr;
         void (*set_enabled)(ecs::registry_t&, ecs::entity_t, bool) = nullptr;
         void (*set_active)(ecs::registry_t&, ecs::entity_t, bool) = nullptr;
@@ -301,6 +328,18 @@ namespace tau::reflection
         std::string key() const { return std::string(name); }
     };
 
+    // a value inside a struct, flattened through its nested structs (not through lists or accessors)
+    struct leaf_t
+    {
+        const field_t* field = nullptr;
+        // from the outer struct; an accessor's is its owner's
+        u32 offset = 0;
+        // path_hash of the field ids down to it
+        u32 path = 0;
+        // itself or a struct above
+        bool not_saved = false;
+    };
+
     struct type_t
     {
         u32 hash = 0;
@@ -324,6 +363,8 @@ namespace tau::reflection
         value_ops_t ops;
         // in declaration order
         std::vector<field_t> fields;
+        // STRUCT: every leaf below the fields, in declaration order
+        std::vector<leaf_t> leaves;
         // ENUM: read through the underlying type
         std::vector<enumerator_t> enumerators;
         u8 underlying_size = 0;
@@ -365,6 +406,19 @@ namespace tau::reflection
             return nullptr;
         }
     };
+
+    // a value walker takes it: no unsupported type, no struct never registered, no list of one
+    inline bool walkable(const type_t& type)
+    {
+        switch (type.kind)
+        {
+        case kind_e::UNSUPPORTED: return false;
+        case kind_e::STRUCT: return type.defined;
+        case kind_e::LIST:
+        case kind_e::ASSET_LIST: return type.element && walkable(*type.element);
+        default: return true;
+        }
+    }
 
     template <typename A>
     const A* attr(std::span<const attr_t> attrs)
@@ -717,11 +771,15 @@ namespace tau::reflection
 
         // a default value at the end
         void* push();
+        // a copy of from at the end
+        void* push(const void* from);
         void pop();
         void reserve(u32 count);
 
         const type_t* type() const { return m_type; }
         u32 size() const { return m_count; }
+        // bytes from one value to the next
+        u32 stride() const { return m_stride; }
         void* at(u32 index) { return m_bytes + static_cast<size_t>(index) * m_stride; }
         const void* at(u32 index) const { return m_bytes + static_cast<size_t>(index) * m_stride; }
 
@@ -927,17 +985,25 @@ namespace tau::reflection
         { enabled_system::remove<T>(reg, entity); }
 
         template <typename T>
-        void emplace_component(ecs::registry_t& reg, ecs::entity_t entity, enabled_system::state_e state, void* value,
-                               bool move)
+        void emplace_component(ecs::registry_t& reg, std::span<const ecs::entity_t> entities,
+                               enabled_system::state_e state, void* values, u32 stride, bool move)
         {
             auto& pool =
                 enabled_system::pool<T>(reg, enabled_system::always_enabled<T> ? enabled_system::state_e::ON : state);
-            if constexpr (std::is_empty_v<T>) { pool.emplace(entity); }
+            if constexpr (std::is_empty_v<T>)
+            {
+                for (const ecs::entity_t entity : entities) { pool.emplace(entity); }
+            }
             else
             {
-                T& component = move ? pool.emplace(entity, std::move(*static_cast<T*>(value)))
-                                    : pool.emplace(entity, *static_cast<const T*>(value));
-                if constexpr (requires { component.on_added(); }) { component.on_added(); }
+                u8* at = static_cast<u8*>(values);
+                for (const ecs::entity_t entity : entities)
+                {
+                    T& value = *reinterpret_cast<T*>(at);
+                    T& component = move ? pool.emplace(entity, std::move(value)) : pool.emplace(entity, value);
+                    if constexpr (requires { component.on_added(); }) { component.on_added(); }
+                    at += stride;
+                }
             }
         }
 

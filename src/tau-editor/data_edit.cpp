@@ -139,7 +139,7 @@ namespace tau::editor::data_edit
             for (const auto& [key, value] : encoded.items())
             {
                 const u32 hash = key_hash(key);
-                const u32 path = data::path_hash(parent, hash);
+                const u32 path = reflection::path_hash(parent, hash);
                 const reflection::field_t* field = type.field(hash);
 
                 if (field && is_struct_value(value) && field->type->kind == reflection::kind_e::STRUCT)
@@ -177,7 +177,7 @@ namespace tau::editor::data_edit
                 if (field.hidden || field.not_saved || field.accessor()) { continue; }
                 if (!reflection::visible(field, instance.data)) { continue; }
 
-                const u32 path = data::path_hash(parent, field.id);
+                const u32 path = reflection::path_hash(parent, field.id);
                 ImGui::PushID(static_cast<i32>(field.id));
 
                 if (field.type->kind == reflection::kind_e::STRUCT)

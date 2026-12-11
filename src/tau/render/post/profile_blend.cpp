@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <span>
 #include <vector>
 
 namespace tau::renderer::profile_blend
@@ -48,31 +49,23 @@ namespace tau::renderer::profile_blend
             a = T(a + (b - a) * w);
         }
 
-        // the leaves of src that the asset sets, into dst
-        void blend_fields(const reflection::type_t& type, void* dst, const void* src, asset_handle_t asset, u32 parent,
-                          f32 w)
+        // the leaves of src that the asset sets (set: its field paths), into dst
+        void blend_leaves(const reflection::type_t& type, void* dst, const void* src, std::span<const u32> set, f32 w)
         {
-            for (const reflection::field_t& field : type.fields)
+            for (const reflection::leaf_t& leaf : type.leaves)
             {
-                if (field.accessor()) { continue; }
-                const u32 path = data::path_hash(parent, field.id);
-                void* mine = static_cast<u8*>(dst) + field.offset;
-                const void* theirs = static_cast<const u8*>(src) + field.offset;
-                const reflection::type_t& field_type = *field.type;
-                if (field_type.kind == kind_e::STRUCT)
-                {
-                    blend_fields(field_type, mine, theirs, asset, path, w);
-                    continue;
-                }
-                if (!data::has_field(asset, path)) { continue; }
-                switch (field_type.kind)
+                if (leaf.field->accessor() || !std::ranges::binary_search(set, leaf.path)) { continue; }
+                void* mine = static_cast<u8*>(dst) + leaf.offset;
+                const void* theirs = static_cast<const u8*>(src) + leaf.offset;
+                const reflection::type_t& leaf_type = *leaf.field->type;
+                switch (leaf_type.kind)
                 {
                 case kind_e::F32: lerp_as<f32>(mine, theirs, w); break;
                 case kind_e::VEC2: lerp_as<vec2>(mine, theirs, w); break;
                 case kind_e::VEC3: lerp_as<vec3>(mine, theirs, w); break;
                 case kind_e::VEC4: lerp_as<vec4>(mine, theirs, w); break;
                 default:
-                    if (w >= 0.5f) { field_type.ops.assign(mine, theirs); }
+                    if (w >= 0.5f) { leaf_type.ops.assign(mine, theirs); }
                     break;
                 }
             }
@@ -89,24 +82,23 @@ namespace tau::renderer::profile_blend
             };
             std::vector<entry_t> entries;
             entries.push_back({base.lut.asset, 1.0f});
-            // the path of view_lut_t's asset under the profile
+            // the path of the LUT asset under the profile
             u32 lut_path = 0;
-            const reflection::type_t* lut_type = reflection::type_of<view_lut_t>();
-            for (const reflection::field_t& field : profile_type.fields)
+            for (const reflection::leaf_t& leaf : profile_type.leaves)
             {
-                if (field.type != lut_type) { continue; }
-                for (const reflection::field_t& child : field.type->fields)
+                const reflection::type_t& leaf_type = *leaf.field->type;
+                if (leaf_type.kind == kind_e::ASSET && leaf_type.asset_type == get_type_id<lut_t>())
                 {
-                    if (child.type->kind == kind_e::ASSET && child.type->asset_type == get_type_id<lut_t>())
-                    {
-                        lut_path = data::path_hash(field.id, child.id);
-                    }
+                    lut_path = leaf.path;
                 }
             }
             for (const input_t& in : inputs)
             {
                 const view_profile_t* value = data::get(data_ref_t<view_profile_t>(in.asset));
-                if (!value || lut_path == 0 || !data::has_field(in.asset, lut_path)) { continue; }
+                if (!value || lut_path == 0 || !std::ranges::binary_search(data::field_set(in.asset), lut_path))
+                {
+                    continue;
+                }
                 bool merged = false;
                 for (entry_t& e : entries)
                 {
@@ -147,7 +139,7 @@ namespace tau::renderer::profile_blend
             {
                 const view_profile_t* value = data::get(data_ref_t<view_profile_t>(in.asset));
                 if (!value) { continue; }
-                blend_fields(*type, &result, value, in.asset, 0, in.weight);
+                blend_leaves(*type, &result, value, data::field_set(in.asset), in.weight);
             }
             blend_luts(luts, result, base, inputs, *type);
         }

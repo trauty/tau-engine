@@ -131,16 +131,18 @@ namespace tau::reflection
             }
         }
 
-        // a type no value walker takes: a struct named by a field and never registered, or a list of one
-        bool walkable(const type_t& type)
+        void add_leaves(std::vector<leaf_t>& out, const type_t& type, u32 offset, u32 path, bool not_saved)
         {
-            switch (type.kind)
+            for (const field_t& field : type.fields)
             {
-            case kind_e::UNSUPPORTED: return false;
-            case kind_e::STRUCT: return type.defined;
-            case kind_e::LIST:
-            case kind_e::ASSET_LIST: return type.element && walkable(*type.element);
-            default: return true;
+                const u32 field_path = path_hash(path, field.id);
+                const bool field_not_saved = not_saved || field.not_saved;
+                if (!field.accessor() && field.type->kind == kind_e::STRUCT)
+                {
+                    add_leaves(out, *field.type, offset + field.offset, field_path, field_not_saved);
+                    continue;
+                }
+                out.push_back({&field, field.accessor() ? offset : offset + field.offset, field_path, field_not_saved});
             }
         }
 
@@ -200,6 +202,12 @@ namespace tau::reflection
                         for (const field_t& field : type.fields) { take(*field.type); }
                     }
                 }
+            }
+
+            // after the kinds: a struct never registered is no struct to flatten
+            for (type_t& type : types.types)
+            {
+                if (type.kind == kind_e::STRUCT) { add_leaves(type.leaves, type, 0, 0, false); }
             }
         }
 
@@ -499,6 +507,15 @@ namespace tau::reflection
 
         void deallocate(const value_layout_t& layout, void* data)
         { ::operator delete(data, std::align_val_t{layout.align}); }
+
+        void copy_value(const value_layout_t& layout, void* to, const void* from)
+        {
+            if (layout.trivial) { std::memcpy(to, from, layout.size); }
+            else
+            {
+                layout.ops.copy(to, from);
+            }
+        }
     } // namespace
 
     value_t::value_t(const type_t* type) : m_type(type), m_layout(value_layout_t::of(type))
@@ -512,14 +529,14 @@ namespace tau::reflection
     {
         if (!m_layout.ops.copy || !from) { return; }
         m_data = allocate(m_layout);
-        m_layout.ops.copy(m_data, from);
+        copy_value(m_layout, m_data, from);
     }
 
     value_t::value_t(const value_t& other) : m_type(other.m_type), m_layout(other.m_layout)
     {
         if (!other.m_data) { return; }
         m_data = allocate(m_layout);
-        m_layout.ops.copy(m_data, other.m_data);
+        copy_value(m_layout, m_data, other.m_data);
     }
 
     value_t::value_t(value_t&& other) noexcept : m_type(other.m_type), m_layout(other.m_layout), m_data(other.m_data)
@@ -628,6 +645,15 @@ namespace tau::reflection
         if (m_count == m_capacity) { reserve(std::max<u32>(8, m_capacity * 2)); }
         void* slot = at(m_count);
         m_layout.ops.construct(slot);
+        m_count++;
+        return slot;
+    }
+
+    void* column_t::push(const void* from)
+    {
+        if (m_count == m_capacity) { reserve(std::max<u32>(8, m_capacity * 2)); }
+        void* slot = at(m_count);
+        copy_value(m_layout, slot, from);
         m_count++;
         return slot;
     }

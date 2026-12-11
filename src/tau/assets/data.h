@@ -27,7 +27,7 @@ namespace tau
         u32 type_hash = 0;
         std::string type_name;
         std::vector<scene_property_t> fields;
-        // leaf paths present in the file, sorted (data::path_hash)
+        // leaf paths present in the file, sorted (reflection::path_hash)
         std::vector<u32> field_set;
         // assets the fields reference, kept loaded with it
         std::vector<asset_handle_t> refs;
@@ -73,31 +73,6 @@ namespace tau
 
 namespace tau::data
 {
-    // a field below its parent's path, 0 is the root
-    constexpr u32 path_hash(u32 parent, u32 field)
-    {
-        if (parent == 0) { return field; }
-        u32 h = parent ^ 0x9e3779b9u;
-        h = (h ^ field) * 0x01000193u;
-        return h ^ (h >> 15);
-    }
-
-    // "shadows.distance_scale"
-    constexpr u32 path_hash(std::string_view dotted)
-    {
-        u32 path = 0;
-        size_t start = 0;
-        while (start <= dotted.size())
-        {
-            const size_t dot = dotted.find('.', start);
-            const size_t end = dot == std::string_view::npos ? dotted.size() : dot;
-            path = path_hash(path, hash_string(dotted.substr(start, end - start)));
-            if (dot == std::string_view::npos) { break; }
-            start = dot + 1;
-        }
-        return path;
-    }
-
     namespace detail { TAU_ENGINE_API const void* get(asset_handle_t asset, u32 type_hash); } // namespace detail
 
     // decoded on first use, valid until the asset reloads or is edited, its type's library closes or collect(); null
@@ -124,8 +99,8 @@ namespace tau::data
     const T& get_or_default(data_ref_t<T> ref)
     { return get_or_default<T>(asset_t<data_asset_t>{ref.handle}); }
 
-    // the field path is set in the file (partial types)
-    TAU_ENGINE_API bool has_field(asset_handle_t asset, u32 path);
+    // the leaf paths the file sets, sorted (reflection::path_hash; partial types); empty while not loaded
+    TAU_ENGINE_API std::span<const u32> field_set(asset_handle_t asset);
 
     // the types registered with data_type<T>, in registration order
     TAU_ENGINE_API std::vector<const reflection::type_t*> types();

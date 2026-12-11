@@ -22,40 +22,24 @@ namespace tau::instantiate
 {
     namespace
     {
-        using reflection::field_t;
         using reflection::kind_e;
+        using reflection::leaf_t;
         using reflection::type_t;
 
-        // the saved fields whose value holds an entity somewhere
-        std::vector<const field_t*> entity_fields_of(const type_t& type)
+        // the saved leaves whose value holds an entity somewhere
+        std::vector<const leaf_t*> entity_leaves_of(const type_t& type)
         {
-            std::vector<const field_t*> out;
-            for (const field_t& field : type.fields)
+            std::vector<const leaf_t*> out;
+            for (const leaf_t& leaf : type.leaves)
             {
-                if (!field.not_saved && field.type->holds_entities) { out.push_back(&field); }
+                if (!leaf.not_saved && leaf.field->type->holds_entities) { out.push_back(&leaf); }
             }
             return out;
         }
 
-        // the struct types below the fields that hold entities, each once
-        void add_struct_fields(prepared_t& out, const std::vector<const field_t*>& fields)
-        {
-            for (const field_t* field : fields)
-            {
-                const type_t* type = field->type;
-                if (type->kind == kind_e::LIST) { type = type->element; }
-                if (type->kind != kind_e::STRUCT) { continue; }
-
-                const auto known = [type](const auto& entry) { return entry.first == type; };
-                if (std::any_of(out.struct_entity_fields.begin(), out.struct_entity_fields.end(), known)) { continue; }
-                out.struct_entity_fields.emplace_back(type, entity_fields_of(*type));
-                add_struct_fields(out, std::vector<const field_t*>(out.struct_entity_fields.back().second));
-            }
-        }
-
+        // entity values hold indices into the prepared entities: the created ones instead
         struct remap_t
         {
-            const prepared_t& prepared;
             std::span<const ecs::entity_t> created;
 
             void value(const type_t& type, void* data) const
@@ -81,30 +65,29 @@ namespace tau::instantiate
                     return;
                 }
                 case kind_e::STRUCT:
-                    for (const auto& [struct_type, fields] : prepared.struct_entity_fields)
+                    for (const leaf_t& leaf : type.leaves)
                     {
-                        if (struct_type == &type) { this->fields(fields, data); }
+                        if (!leaf.not_saved && leaf.field->type->holds_entities) { this->leaf(leaf, data); }
                     }
                     return;
                 default: return;
                 }
             }
 
-            void fields(std::span<const field_t* const> fields, void* object) const
+            void leaf(const leaf_t& leaf, void* object) const
             {
-                for (const field_t* field : fields)
+                const reflection::field_t& field = *leaf.field;
+                void* at = static_cast<u8*>(object) + leaf.offset;
+                if (field.accessor())
                 {
-                    if (field->accessor())
-                    {
-                        reflection::value_t value(field->type);
-                        field->get(object, value.data());
-                        this->value(*field->type, value.data());
-                        field->set(object, value.data());
-                    }
-                    else
-                    {
-                        this->value(*field->type, static_cast<u8*>(object) + field->offset);
-                    }
+                    reflection::value_t value(field.type);
+                    field.get(at, value.data());
+                    this->value(*field.type, value.data());
+                    field.set(at, value.data());
+                }
+                else
+                {
+                    this->value(*field.type, at);
                 }
             }
         };
@@ -173,9 +156,8 @@ namespace tau::instantiate
                     block_t& block = out.blocks.emplace_back();
                     block.type = type;
                     block.ops = ops;
-                    block.entity_fields = entity_fields_of(*type);
+                    block.entity_leaves = entity_leaves_of(*type);
                     block.values = reflection::column_t(type);
-                    add_struct_fields(out, block.entity_fields);
                 }
                 block_t& block = out.blocks[slot->second];
                 void* value = block.values.push();
@@ -323,29 +305,47 @@ namespace tau::instantiate
         }
 
         using enabled_system::state_e;
-        const remap_t remap{prepared, created};
+        const remap_t remap{created};
+        std::vector<ecs::entity_t> run;
         for (const block_t& block : prepared.blocks)
         {
-            for (size_t k = 0; k < block.entities.size(); k++)
+            const u32 values = block.values.size();
+            if (values == 0) { continue; }
+            const auto state_at = [&](u32 k)
             {
-                const u32 index = block.entities[k];
-                const ecs::entity_t entity = created[index];
-                const state_e state = block.off[k]         ? state_e::OFF
-                                      : states[index] == 2 ? state_e::INACTIVE
-                                                           : state_e::ON;
+                return block.off[k] ? state_e::OFF : states[block.entities[k]] == 2 ? state_e::INACTIVE : state_e::ON;
+            };
 
-                if (block.entity_fields.empty())
+            // entity values remapped in a copy: the prepared ones stay for the next commit
+            reflection::column_t copy;
+            u8* first = static_cast<u8*>(const_cast<void*>(block.values.at(0)));
+            if (!block.entity_leaves.empty())
+            {
+                copy = reflection::column_t(block.type);
+                copy.reserve(values);
+                for (u32 k = 0; k < values; k++)
                 {
-                    block.ops->emplace(reg, entity, state, const_cast<void*>(block.values.at(static_cast<u32>(k))),
-                                       false);
+                    void* value = copy.push(block.values.at(k));
+                    for (const reflection::leaf_t* leaf : block.entity_leaves) { remap.leaf(*leaf, value); }
                 }
-                else
-                {
-                    reflection::value_t copy(block.type, block.values.at(static_cast<u32>(k)));
-                    remap.fields(block.entity_fields, copy.data());
-                    block.ops->emplace(reg, entity, state, copy.data(), true);
-                }
-                if (block.ops->on_changed) { block.ops->on_changed(world, entity); }
+                first = static_cast<u8*>(copy.at(0));
+            }
+
+            // one call per run of the same state
+            const u32 stride = block.values.stride();
+            for (u32 start = 0; start < values;)
+            {
+                const state_e state = state_at(start);
+                run.clear();
+                u32 end = start;
+                for (; end < values && state_at(end) == state; end++) { run.push_back(created[block.entities[end]]); }
+                block.ops->emplace(reg, run, state, first + static_cast<size_t>(start) * stride, stride,
+                                   !block.entity_leaves.empty());
+                start = end;
+            }
+            if (block.ops->on_changed)
+            {
+                for (const u32 index : block.entities) { block.ops->on_changed(world, created[index]); }
             }
         }
 

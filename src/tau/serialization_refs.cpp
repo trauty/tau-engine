@@ -81,7 +81,19 @@ namespace tau::serialization
 
     namespace
     {
-        // a field naming one of the targets, NOT_SAVED ones too
+        // the leaves holding an entity (entities) or an asset somewhere, not_saved ones too
+        void leaves_holding(const tau::reflection::type_t& type, bool entities,
+                            std::vector<const tau::reflection::leaf_t*>& out)
+        {
+            out.clear();
+            for (const tau::reflection::leaf_t& leaf : type.leaves)
+            {
+                const tau::reflection::type_t& leaf_type = *leaf.field->type;
+                if (entities ? leaf_type.holds_entities : leaf_type.holds_assets) { out.push_back(&leaf); }
+            }
+        }
+
+        // a value naming one of the targets
         struct referrer_search_t
         {
             static constexpr bool ALL_FIELDS = true;
@@ -104,22 +116,25 @@ namespace tau::serialization
         const std::unordered_map<u32, pool_type_t> by_pool = component_types_by_pool();
 
         std::unordered_set<tau::ecs::entity_t> found;
+        std::vector<const tau::reflection::leaf_t*> leaves;
         for (auto [pool_id, pool] : world.registry.storage())
         {
             const auto type_it = by_pool.find(static_cast<u32>(pool_id));
-            if (type_it == by_pool.end()) { continue; }
-
-            const tau::reflection::type_t& type = *type_it->second.type;
-            const tau::reflection::component_ops_t* ops = type_it->second.ops;
+            if (type_it == by_pool.end() || !type_it->second.type->holds_entities) { continue; }
+            leaves_holding(*type_it->second.type, true, leaves);
 
             for (tau::ecs::entity_t entity : pool)
             {
                 if (target_set.contains(entity) || found.contains(entity)) { continue; }
 
-                const void* instance = ops->get(world.registry, entity);
+                const void* instance = pool.value(entity);
                 if (!instance) { continue; }
                 referrer_search_t search{target_set};
-                tau::reflection::visit_fields(type, instance, search);
+                for (const tau::reflection::leaf_t* leaf : leaves)
+                {
+                    tau::reflection::visit_leaf(*leaf, instance, search);
+                    if (search.found) { break; }
+                }
                 if (search.found) { found.insert(entity); }
             }
         }
@@ -139,7 +154,7 @@ namespace tau::serialization
 
     namespace
     {
-        // the assets a component holds, NOT_SAVED fields too: what it was given at run time stays loaded
+        // the assets a value holds: what a component was given at run time stays loaded
         struct asset_collector_t
         {
             static constexpr bool ALL_FIELDS = true;
@@ -168,20 +183,22 @@ namespace tau::serialization
         // pools of components that are off too: their assets stay loaded for when they come back
         const std::unordered_map<u32, pool_type_t> by_pool = component_types_by_pool();
 
+        std::vector<const tau::reflection::leaf_t*> leaves;
+        asset_collector_t collector{out};
         for (auto [pool_id, pool] : world.registry.storage())
         {
             const auto type_it = by_pool.find(static_cast<u32>(pool_id));
-            if (type_it == by_pool.end()) { continue; }
-
-            const tau::reflection::type_t& type = *type_it->second.type;
-            const tau::reflection::component_ops_t* ops = type_it->second.ops;
+            if (type_it == by_pool.end() || !type_it->second.type->holds_assets) { continue; }
+            leaves_holding(*type_it->second.type, false, leaves);
 
             for (tau::ecs::entity_t entity : pool)
             {
-                const void* instance = ops->get(world.registry, entity);
+                const void* instance = pool.value(entity);
                 if (!instance) { continue; }
-                asset_collector_t collector{out};
-                tau::reflection::visit_fields(type, instance, collector);
+                for (const tau::reflection::leaf_t* leaf : leaves)
+                {
+                    tau::reflection::visit_leaf(*leaf, instance, collector);
+                }
             }
         }
 

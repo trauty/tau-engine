@@ -22,8 +22,10 @@
 #include <vector>
 
 // layout: entity records (guid, parent index, prefab tags, unresolved data), then one section per component type
-// (type hash, byte size, count, records of entity index + fields); a field is its id, a kind byte and the value
-// entity values are snapshot indices, asset values indices into `assets`
+// (type hash, byte size, count, records of entity index + its saved leaves by the type's steps)
+// steps: runs of numbers / enums as bytes, entities as snapshot indices, assets as indices into `assets`, the rest
+// (strings, lists, accessors) as a kind byte and the value; a struct inside them is a count, then an id and a value
+// per field
 namespace tau::snapshot
 {
     namespace
@@ -229,6 +231,75 @@ namespace tau::snapshot
             }
         };
 
+        enum class step_e : u8
+        {
+            BYTES,
+            ENTITY,
+            ASSET,
+            VALUE,
+        };
+
+        struct step_t
+        {
+            step_e kind = step_e::BYTES;
+            // an accessor's: its owner's
+            u32 offset = 0;
+            // BYTES
+            u32 size = 0;
+            // VALUE
+            const reflection::leaf_t* leaf = nullptr;
+        };
+
+        // a component's saved leaves in order, adjacent numbers and enums merged into one run
+        void steps_of(const reflection::type_t& type, std::vector<step_t>& out)
+        {
+            out.clear();
+            for (const reflection::leaf_t& leaf : type.leaves)
+            {
+                const reflection::type_t& leaf_type = *leaf.field->type;
+                if (leaf.not_saved || !reflection::walkable(leaf_type)) { continue; }
+                if (leaf.field->accessor())
+                {
+                    out.push_back({step_e::VALUE, leaf.offset, 0, &leaf});
+                    continue;
+                }
+                if (reflection::is_pod(leaf_type.kind) || leaf_type.kind == kind_e::ENUM)
+                {
+                    step_t* last = out.empty() ? nullptr : &out.back();
+                    if (last && last->kind == step_e::BYTES && last->offset + last->size == leaf.offset)
+                    {
+                        last->size += leaf_type.size;
+                    }
+                    else
+                    {
+                        out.push_back({step_e::BYTES, leaf.offset, leaf_type.size, nullptr});
+                    }
+                    continue;
+                }
+                switch (leaf_type.kind)
+                {
+                case kind_e::ENTITY: out.push_back({step_e::ENTITY, leaf.offset, 0, nullptr}); break;
+                case kind_e::ASSET: out.push_back({step_e::ASSET, leaf.offset, 0, nullptr}); break;
+                default: out.push_back({step_e::VALUE, leaf.offset, 0, &leaf}); break;
+                }
+            }
+        }
+
+        void put_steps(capture_t& c, stream_writer_t& writer, std::span<const step_t> steps, const u8* instance)
+        {
+            for (const step_t& step : steps)
+            {
+                const u8* at = instance + step.offset;
+                switch (step.kind)
+                {
+                case step_e::BYTES: c.w.put_bytes(at, step.size); break;
+                case step_e::ENTITY: c.w.put(entity_slot(c, *reinterpret_cast<const ecs::entity_t*>(at))); break;
+                case step_e::ASSET: c.w.put(asset_slot(c, *reinterpret_cast<const asset_handle_t*>(at))); break;
+                case step_e::VALUE: reflection::visit_leaf(*step.leaf, instance, writer); break;
+                }
+            }
+        }
+
         void put_entity(capture_t& c, ecs::entity_t entity)
         {
             const ecs::registry_t& reg = c.reg;
@@ -379,6 +450,31 @@ namespace tau::snapshot
             bool not_taken(const reflection::field_t&, stream_source_t&) { return fail(); }
         };
 
+        bool get_steps(restore_t& s, std::span<const step_t> steps, u8* instance)
+        {
+            stream_source_t source{s};
+            for (const step_t& step : steps)
+            {
+                u8* at = instance + step.offset;
+                switch (step.kind)
+                {
+                case step_e::BYTES:
+                {
+                    const u8* bytes = s.r.get_bytes(step.size);
+                    if (!bytes) { return false; }
+                    std::memcpy(at, bytes, step.size);
+                    break;
+                }
+                case step_e::ENTITY: *reinterpret_cast<ecs::entity_t*>(at) = entity_at(s, s.r.get<u32>()); break;
+                case step_e::ASSET: *reinterpret_cast<asset_handle_t*>(at) = asset_at(s, s.r.get<u32>()); break;
+                case step_e::VALUE:
+                    if (!reflection::read_leaf(*step.leaf, instance, source)) { return false; }
+                    break;
+                }
+            }
+            return s.r.ok;
+        }
+
         void get_entity(restore_t& s, ecs::registry_t& reg, ecs::entity_t entity, u32& parent)
         {
             guid_system::assign(reg, entity, s.r.get<u64>());
@@ -423,6 +519,7 @@ namespace tau::snapshot
 
         snapshot_t snapshot;
         snapshot.entity_count = static_cast<u32>(entities.size());
+        snapshot.generation = reflection::generation();
 
         capture_t c{
             .reg = reg,
@@ -445,11 +542,13 @@ namespace tau::snapshot
 
         // a section per pool: a type's components that are off have their own
         stream_writer_t writer{c, {}, {}};
+        std::vector<step_t> steps;
         for (auto [pool_id, pool_type] : serialization::detail::component_types_by_pool())
         {
             const auto* pool = reg.storage(pool_id);
             if (!pool || pool->empty()) { continue; }
             const reflection::type_t& type = *pool_type.type;
+            steps_of(type, steps);
 
             c.w.put(type.hash);
             const size_t size_at = c.w.out.size();
@@ -460,16 +559,16 @@ namespace tau::snapshot
 
             // snapshot order, not the pool's: restoring adds transforms in it, and new roots append
             u32 count = 0;
-            const reflection::component_ops_t* ops = pool_type.ops;
             for (u32 slot = 0; slot < entities.size(); slot++)
             {
                 const ecs::entity_t entity = entities[slot];
                 if (!pool->contains(entity)) { continue; }
-                const void* instance = ops->get(reg, entity);
-                if (!instance) { continue; }
+                // empty types: no value, their steps none
+                const void* instance = pool->value(entity);
+                if (!instance && !steps.empty()) { continue; }
 
                 c.w.put(slot);
-                reflection::visit_fields(type, instance, writer);
+                put_steps(c, writer, steps, static_cast<const u8*>(instance));
                 count++;
             }
 
@@ -499,6 +598,13 @@ namespace tau::snapshot
         for (size_t i = 0; i < entities.size() && s.r.ok; i++) { get_entity(s, reg, entities[i], parents[i]); }
 
         bool complete = s.r.ok;
+        if (snapshot.generation != reflection::generation())
+        {
+            TAU_LOG_ERROR("SNAPSHOT", "The types were built again since the capture: components left out");
+            s.r.at = s.r.end;
+            complete = false;
+        }
+        std::vector<step_t> steps;
         while (s.r.ok && s.r.at < s.r.end)
         {
             const u32 type_hash = s.r.get<u32>();
@@ -510,6 +616,7 @@ namespace tau::snapshot
 
             const reflection::type_t* type = reflection::find(type_hash);
             const reflection::component_ops_t* ops = type ? type->component : nullptr;
+            if (type) { steps_of(*type, steps); }
 
             const bool off = s.r.get<u8>() != 0;
             const u32 count = s.r.get<u32>();
@@ -522,8 +629,7 @@ namespace tau::snapshot
                     ops->add(reg, entity);
                     instance = ops->get(reg, entity);
                 }
-                stream_source_t source{s};
-                if (!instance || !reflection::read_fields(*type, instance, source) || !s.r.ok)
+                if (!instance || !get_steps(s, steps, static_cast<u8*>(instance)))
                 {
                     s.r.ok = false;
                     break;

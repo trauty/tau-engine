@@ -190,6 +190,18 @@ namespace tau::reflection
         if constexpr (requires { v.end_fields(); }) { v.end_fields(); }
     }
 
+    // one of the struct's leaves (type_t::leaves) out, without the field calls
+    template <typename V>
+    bool visit_leaf(const leaf_t& leaf, const void* object, V& v)
+    {
+        const field_t& field = *leaf.field;
+        const void* at = static_cast<const u8*>(object) + leaf.offset;
+        if (!field.accessor()) { return visit_value(*field.type, at, v); }
+        value_t value(field.type);
+        field.get(at, value.data());
+        return visit_value(*field.type, value.data(), v);
+    }
+
     // read: a value in from a source S, in place (a struct's fields the source does not name keep their value). The
     // source is asked for the target's kind and converts what it holds, or says no (the value untouched). A source is
     // a cursor:
@@ -304,5 +316,19 @@ namespace tau::reflection
                             if (!field) { return s.missing_field(field_source); }
                             return visit_detail::read_field(*field, object, s, field_source);
                         });
+    }
+
+    // one of the struct's leaves in, without the field calls
+    template <typename S>
+    bool read_leaf(const leaf_t& leaf, void* object, S& s)
+    {
+        const field_t& field = *leaf.field;
+        void* at = static_cast<u8*>(object) + leaf.offset;
+        if (!field.accessor()) { return read_value(*field.type, at, s); }
+        value_t value(field.type);
+        field.get(at, value.data());
+        if (!read_value(*field.type, value.data(), s)) { return false; }
+        field.set(at, value.data());
+        return true;
     }
 } // namespace tau::reflection

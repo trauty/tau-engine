@@ -10,7 +10,6 @@
 #include <span>
 #include <string>
 #include <string_view>
-#include <utility>
 #include <vector>
 
 namespace tau { struct world_t; }
@@ -51,8 +50,8 @@ namespace tau::instantiate
     {
         const reflection::type_t* type = nullptr;
         const reflection::component_ops_t* ops = nullptr;
-        // its saved fields holding an entity somewhere: a copy is remapped through them; none: copied as it is
-        std::vector<const reflection::field_t*> entity_fields;
+        // its saved leaves holding an entity somewhere: a copy is remapped through them; none: copied as it is
+        std::vector<const reflection::leaf_t*> entity_leaves;
         std::vector<u32> entities;
         // the component's own flag off
         std::vector<u8> off;
@@ -69,8 +68,6 @@ namespace tau::instantiate
         std::vector<instance_t> instances;
         // an older scene's ids, made up: never kept as guids
         bool generated_ids = false;
-        // nested structs holding entities: their fields that do
-        std::vector<std::pair<const reflection::type_t*, std::vector<const reflection::field_t*>>> struct_entity_fields;
     };
 
     // owner: names the data in warnings; any thread while the types stay registered. Cancelled: nothing, early

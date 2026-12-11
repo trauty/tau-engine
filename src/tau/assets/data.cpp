@@ -78,7 +78,7 @@ namespace tau
         {
             for (const scene_property_t& prop : props)
             {
-                const u32 path = data::path_hash(parent, prop.prop_hash);
+                const u32 path = reflection::path_hash(parent, prop.prop_hash);
                 if (prop.type == scene_value_type_e::STRUCT) { collect_paths(prop.children, path, out); }
                 else
                 {
@@ -228,10 +228,10 @@ namespace tau::data
         }
     } // namespace detail
 
-    bool has_field(asset_handle_t handle, u32 path)
+    std::span<const u32> field_set(asset_handle_t handle)
     {
         const data_asset_t* asset = assets::get(asset_t<data_asset_t>{handle});
-        return asset != nullptr && std::ranges::binary_search(asset->field_set, path);
+        return asset ? std::span<const u32>(asset->field_set) : std::span<const u32>{};
     }
 
     std::vector<const reflection::type_t*> types()
