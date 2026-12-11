@@ -13,27 +13,25 @@
 
 namespace tau
 {
+    // a saved value; STRUCT fields, LIST elements and ASSET_REF_LIST entries (ASSET_REF values) are its children
     struct scene_property_t
     {
         u32 prop_hash = 0;
-        std::string prop_name;
-        scene_value_type_e type = scene_value_type_e::I32;
-
-        std::array<u8, MAX_POD_SIZE> pod{};
-        std::string str;
-        u64 asset_type = 0;
-        std::vector<std::string> strs;
-
-        // asset refs: the guid recorded beside the path in `str` / `strs`
-        asset_guid_t guid = 0;
-        std::vector<asset_guid_t> guids;
-
-        u64 ref = 0;
-        bool ref_is_index = false;
-
+        // an enum's I32: its enumerator's name hash, the name in `str`
         u32 enum_name = 0;
+        scene_value_type_e type = scene_value_type_e::I32;
+        // ENTITY from JSON: `ref` an entity index + 1, not a guid
+        bool ref_is_index = false;
+        std::array<u8, MAX_POD_SIZE> pod{};
 
-        // STRUCT fields, LIST elements
+        // asset refs (and a list's entries): the type, the guid recorded beside the path in `str`
+        u64 asset_type = 0;
+        asset_guid_t guid = 0;
+        // ENTITY: an entity guid, 0 for none
+        u64 ref = 0;
+
+        std::string prop_name;
+        std::string str;
         std::vector<scene_property_t> children;
     };
 

@@ -5,7 +5,7 @@
 namespace tau
 {
     constexpr u32 TAU_SCENE_MAGIC = 0x4e435354; // "TSCN"
-    constexpr u32 TAU_SCENE_VERSION = 7;
+    constexpr u32 TAU_SCENE_VERSION = 8;
 
     enum class scene_value_type_e : u8
     {
@@ -23,15 +23,14 @@ namespace tau
         VEC2 = 11,
         VEC4 = 12,
         QUAT = 13,
-        COLOR = 14,
-        I64 = 15,
-        U64 = 16,
-        F64 = 17,
-        ENUM = 18,
-        I8 = 19,
-        U8 = 20,
-        I16 = 21,
-        U16 = 22,
+        I64 = 14,
+        U64 = 15,
+        F64 = 16,
+        ENUM = 17,
+        I8 = 18,
+        U8 = 19,
+        I16 = 20,
+        U16 = 21,
     };
 
     enum class scalar_e : u8
@@ -56,7 +55,7 @@ namespace tau
         u8 count = 0;
     };
 
-    constexpr u32 MAX_POD_SIZE = 64;
+    constexpr u32 MAX_POD_SIZE = 16;
 
     constexpr pod_layout_t pod_layout(scene_value_type_e type)
     {
@@ -76,8 +75,7 @@ namespace tau
         case scene_value_type_e::VEC2: return {scalar_e::F32, 2};
         case scene_value_type_e::VEC3: return {scalar_e::F32, 3};
         case scene_value_type_e::VEC4:
-        case scene_value_type_e::QUAT:
-        case scene_value_type_e::COLOR: return {scalar_e::F32, 4};
+        case scene_value_type_e::QUAT: return {scalar_e::F32, 4};
         default: return {};
         }
     }

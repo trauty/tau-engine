@@ -49,7 +49,7 @@ namespace tau::tween
             case value_kind_e::F32: return 1;
             case value_kind_e::VEC2: return 2;
             case value_kind_e::VEC3: return 3;
-            case value_kind_e::COLOR: return 4;
+            case value_kind_e::VEC4: return 4;
             }
             return 1;
         }
@@ -346,9 +346,9 @@ namespace tau::tween
         return from_values(values, 3);
     }
 
-    builder_t& builder_t::from(color_t value)
+    builder_t& builder_t::from(vec4 value)
     {
-        const f32 values[4] = {value.r, value.g, value.b, value.a};
+        const f32 values[4] = {value.x, value.y, value.z, value.w};
         return from_values(values, 4);
     }
 

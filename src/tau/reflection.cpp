@@ -2,7 +2,6 @@
 
 #include "tau/asset.h"
 #include "tau/assets/import_settings.h"
-#include "tau/color.h"
 #include "tau/components/reflect.h"
 #include "tau/ecs_fwd.h"
 #include "tau/hash.h"
@@ -86,8 +85,7 @@ namespace tau::reflection
                 why = "the range ends below its start";
                 return false;
             }
-            if (meta.color && !(tag == scene_value_type_e::VEC3 || tag == scene_value_type_e::VEC4 ||
-                                tag == scene_value_type_e::COLOR))
+            if (meta.color && !(tag == scene_value_type_e::VEC3 || tag == scene_value_type_e::VEC4))
             {
                 why = "a colour needs a vec3 or vec4";
                 return false;
@@ -398,7 +396,8 @@ namespace tau::reflection
         template <typename T, scene_value_type_e Tag>
         constexpr pod_entry_t pod_entry()
         {
-            static_assert(std::is_trivially_copyable_v<T> && sizeof(T) == pod_size(pod_layout(Tag)));
+            static_assert(std::is_trivially_copyable_v<T> && sizeof(T) == pod_size(pod_layout(Tag)) &&
+                          sizeof(T) <= MAX_POD_SIZE);
             return {entt::type_hash<T>::value(), Tag};
         }
 
@@ -410,7 +409,7 @@ namespace tau::reflection
             pod_entry<u64, scene_value_type_e::U64>(),   pod_entry<f32, scene_value_type_e::F32>(),
             pod_entry<f64, scene_value_type_e::F64>(),   pod_entry<vec2, scene_value_type_e::VEC2>(),
             pod_entry<vec3, scene_value_type_e::VEC3>(), pod_entry<vec4, scene_value_type_e::VEC4>(),
-            pod_entry<quat, scene_value_type_e::QUAT>(), pod_entry<color_t, scene_value_type_e::COLOR>(),
+            pod_entry<quat, scene_value_type_e::QUAT>(),
         };
     } // namespace
 

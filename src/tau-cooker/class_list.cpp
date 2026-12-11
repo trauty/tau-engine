@@ -2,6 +2,7 @@
 
 #include "tau/asset_sources.h"
 #include "tau/assets/class_list_format.h"
+#include "tau/bytes.h"
 #include "tau/log.h"
 #include "tau/os.h"
 #include "tau/rhi/shader_shared.h"
@@ -15,6 +16,7 @@
 #include <iterator>
 #include <regex>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace tau::cooker::classes
@@ -101,7 +103,7 @@ namespace tau::cooker::classes
             out.insert(out.end(), found.begin(), found.end());
         }
 
-        write_e write_if_changed(const std::string& path, const std::string& bytes)
+        write_e write_if_changed(const std::string& path, std::string_view bytes)
         {
             std::error_code ec;
             if (fs::exists(path, ec) && read_text(path) == bytes) { return write_e::SAME; }
@@ -204,7 +206,8 @@ namespace tau::cooker::classes
         header.class_count = static_cast<u32>(classes.size());
         header.override_count = static_cast<u32>(overrides.size());
 
-        std::string bytes(reinterpret_cast<const char*>(&header), sizeof(header));
+        byte_writer_t out;
+        out.write(header);
         for (const class_t& c : classes)
         {
             class_list_class_t entry;
@@ -212,14 +215,10 @@ namespace tau::cooker::classes
             entry.flags = c.shaded ? CLASS_LIST_SHADED : 0u;
             copy_into(entry.name, c.name);
             copy_into(entry.path, c.vfs_path);
-            bytes.append(reinterpret_cast<const char*>(&entry), sizeof(entry));
+            out.write(entry);
         }
-        for (const u64 guid : overrides)
-        {
-            const class_list_override_t entry{guid};
-            bytes.append(reinterpret_cast<const char*>(&entry), sizeof(entry));
-        }
+        for (const u64 guid : overrides) { out.write(class_list_override_t{guid}); }
 
-        return write_if_changed(path, bytes);
+        return write_if_changed(path, {reinterpret_cast<const char*>(out.data.data()), out.data.size()});
     }
 } // namespace tau::cooker::classes

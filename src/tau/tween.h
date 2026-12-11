@@ -1,6 +1,5 @@
 #pragma once
 
-#include "tau/color.h"
 #include "tau/defines.h"
 #include "tau/ecs.h"
 #include "tau/math.h"
@@ -62,7 +61,7 @@ namespace tau::tween
             F32,
             VEC2,
             VEC3,
-            COLOR,
+            VEC4,
         };
 
         template <typename M>
@@ -73,8 +72,8 @@ namespace tau::tween
             else if constexpr (std::is_same_v<M, vec3>) { return value_kind_e::VEC3; }
             else
             {
-                static_assert(std::is_same_v<M, color_t>, "tweens take f32, vec2, vec3 or color_t fields");
-                return value_kind_e::COLOR;
+                static_assert(std::is_same_v<M, vec4>, "tweens take f32, vec2, vec3 or vec4 fields");
+                return value_kind_e::VEC4;
             }
         }
 
@@ -118,7 +117,7 @@ namespace tau::tween
         TAU_ENGINE_API builder_t& from(f32 value);
         TAU_ENGINE_API builder_t& from(vec2 value);
         TAU_ENGINE_API builder_t& from(vec3 value);
-        TAU_ENGINE_API builder_t& from(color_t value);
+        TAU_ENGINE_API builder_t& from(vec4 value);
 
         operator handle_t() const { return m_handle; }
         handle_t handle() const { return m_handle; }

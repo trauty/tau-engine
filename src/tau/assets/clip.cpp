@@ -1,7 +1,7 @@
 #include "tau/assets/clip.h"
 
 #include "tau/assets/animation_format.h"
-#include "tau/assets/bytes.h"
+#include "tau/bytes.h"
 #include "tau/log.h"
 
 namespace tau
@@ -18,7 +18,10 @@ namespace tau
 
         clip_t clip;
         clip.duration = header.duration;
-        clip.channels.reserve(header.channel_count);
+        if (in.fits(header.channel_count, sizeof(clip_channel_record_t)))
+        {
+            clip.channels.reserve(header.channel_count);
+        }
         for (u32 i = 0; i < header.channel_count && in.ok; i++)
         {
             const clip_channel_record_t record = in.read<clip_channel_record_t>();

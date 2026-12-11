@@ -35,7 +35,7 @@ namespace tau
     struct TAU_ENGINE_API shader_module_info_t
     {
         std::string name;
-        u32 size;
+        u32 size = 0;
         flat_map_t<shader_member_t> members;
         // the fields' initialisers in the shader, `size` bytes; a new material starts from them
         std::vector<u8> defaults;

@@ -3,6 +3,7 @@
 #include "tau/asset.h"
 #include "tau/assets/material_format.h"
 #include "tau/assets/shader.h"
+#include "tau/bytes.h"
 #include "tau/log.h"
 #include "tau/render/materials.h"
 #include "tau/rhi/context.h"
@@ -243,39 +244,27 @@ namespace tau
 
     std::optional<material_t> asset_loader_t<material_t>::load(const std::string& path, std::span<const u8> bytes)
     {
-        if (bytes.size() < sizeof(material_header_t))
+        byte_reader_t in{bytes};
+        const material_header_t header = in.read<material_header_t>();
+        if (!in.ok || header.magic != TAU_MATERIAL_MAGIC)
         {
-            TAU_LOG_ERROR("MATERIAL", "Truncated material file: {}", path);
+            TAU_LOG_ERROR("MATERIAL", "Invalid material file: {}", path);
             return std::nullopt;
         }
 
-        material_header_t header_data;
-        std::memcpy(&header_data, bytes.data(), sizeof(header_data));
-        const material_header_t* header = &header_data;
-        if (header->magic != TAU_MATERIAL_MAGIC)
+        if (header.version != TAU_MATERIAL_VERSION)
         {
-            TAU_LOG_ERROR("MATERIAL", "Invalid material magic in: {}", path);
+            TAU_LOG_ERROR("MATERIAL", "Unsupported material version {} (engine expects {}), recook: {}", header.version,
+                          TAU_MATERIAL_VERSION, path);
             return std::nullopt;
         }
 
-        if (header->version != TAU_MATERIAL_VERSION)
-        {
-            TAU_LOG_ERROR("MATERIAL", "Unsupported material version {} (engine expects {}), recook: {}",
-                          header->version, TAU_MATERIAL_VERSION, path);
-            return std::nullopt;
-        }
-
-        u32 offset = sizeof(material_header_t);
-
-        if (offset + header->shader_path_length > bytes.size())
+        const std::string shader_path = assets::resolve(header.shader_guid, in.string(header.shader_path_length));
+        if (!in.ok)
         {
             TAU_LOG_ERROR("MATERIAL", "Truncated shader path in: {}", path);
             return std::nullopt;
         }
-        std::string shader_path(reinterpret_cast<const char*>(bytes.data() + offset), header->shader_path_length);
-        offset += header->shader_path_length;
-
-        shader_path = assets::resolve(header->shader_guid, shader_path);
 
         // failed shader still has a slot
         const asset_t<shader_t> shader = assets::load<shader_t>(shader_path);
@@ -286,79 +275,52 @@ namespace tau
         }
 
         material_t mat(shader);
-        mat.domain = header->domain <= static_cast<u32>(material_domain_e::DECAL)
-                         ? static_cast<material_domain_e>(header->domain)
+        mat.domain = header.domain <= static_cast<u32>(material_domain_e::DECAL)
+                         ? static_cast<material_domain_e>(header.domain)
                          : material_domain_e::OPAQUE;
         if (is_decal_class(assets::get(shader))) { mat.domain = material_domain_e::DECAL; }
         else if (mat.domain == material_domain_e::DECAL) { mat.domain = material_domain_e::OPAQUE; }
-        mat.alpha_cutoff = header->alpha_cutoff;
-        mat.double_sided = header->double_sided != 0;
+        mat.alpha_cutoff = header.alpha_cutoff;
+        mat.double_sided = header.double_sided != 0;
 
-        for (u32 i = 0; i < header->texture_count; i++)
+        for (u32 i = 0; i < header.texture_count && in.ok; i++)
         {
-            if (offset + sizeof(cooked_texture_bind_t) > bytes.size())
-            {
-                TAU_LOG_ERROR("MATERIAL", "Truncated texture bind in: {}", path);
-                return std::nullopt;
-            }
-            cooked_texture_bind_t bind;
-            std::memcpy(&bind, bytes.data() + offset, sizeof(bind));
-            const cooked_texture_bind_t* tex_bind = &bind;
-            offset += sizeof(cooked_texture_bind_t);
-
-            if (offset + tex_bind->path_length > bytes.size())
-            {
-                TAU_LOG_ERROR("MATERIAL", "Truncated texture path in: {}", path);
-                return std::nullopt;
-            }
-            std::string tex_path(reinterpret_cast<const char*>(bytes.data() + offset), tex_bind->path_length);
-            offset += tex_bind->path_length;
-
-            tex_path = assets::resolve(tex_bind->guid, tex_path);
+            const cooked_texture_bind_t bind = in.read<cooked_texture_bind_t>();
+            const std::string tex_path = assets::resolve(bind.guid, in.string(bind.path_length));
+            if (!in.ok) { break; }
 
             // the fallback until it is loaded, dep_changed() binds it then
-            mat.set_texture(tex_bind->name_hash, assets::load_ref<texture_t>(tex_path));
+            mat.set_texture(bind.name_hash, assets::load_ref<texture_t>(tex_path));
 
             // the file named it, so it is authored: save_material writes only authored entries
-            mat.authored_properties.push_back(tex_bind->name_hash);
+            mat.authored_properties.push_back(bind.name_hash);
         }
 
-        for (u32 i = 0; i < header->sampler_count; i++)
+        for (u32 i = 0; i < header.sampler_count && in.ok; i++)
         {
-            if (offset + sizeof(cooked_sampler_bind_t) > bytes.size())
-            {
-                TAU_LOG_ERROR("MATERIAL", "Truncated sampler bind in: {}", path);
-                return std::nullopt;
-            }
-            const cooked_sampler_bind_t* smp_bind =
-                reinterpret_cast<const cooked_sampler_bind_t*>(bytes.data() + offset);
-            offset += sizeof(cooked_sampler_bind_t);
-
-            mat.set_sampler(smp_bind->name_hash, static_cast<sampler_type_e>(smp_bind->sampler_value));
-            mat.authored_properties.push_back(smp_bind->name_hash);
+            const cooked_sampler_bind_t bind = in.read<cooked_sampler_bind_t>();
+            if (bind.sampler_value >= static_cast<u32>(sampler_type_e::COUNT)) { in.fail(); }
+            if (!in.ok) { break; }
+            mat.set_sampler(bind.name_hash, static_cast<sampler_type_e>(bind.sampler_value));
+            mat.authored_properties.push_back(bind.name_hash);
         }
 
-        for (u32 i = 0; i < header->property_count; i++)
+        for (u32 i = 0; i < header.property_count && in.ok; i++)
         {
-            if (offset + sizeof(cooked_property_t) > bytes.size())
-            {
-                TAU_LOG_ERROR("MATERIAL", "Truncated property in: {}", path);
-                return std::nullopt;
-            }
-            const cooked_property_t* prop = reinterpret_cast<const cooked_property_t*>(bytes.data() + offset);
-            offset += sizeof(cooked_property_t);
+            const cooked_property_t prop = in.read<cooked_property_t>();
+            const std::span<const u8> value_bytes = in.view(prop.data_size);
+            if (!in.ok) { break; }
 
-            if (offset + prop->data_size > bytes.size())
-            {
-                TAU_LOG_ERROR("MATERIAL", "Truncated property data in: {}", path);
-                return std::nullopt;
-            }
-            const u32 value = scalar_for_member(mat, *prop, bytes.data() + offset);
-            mat.set_raw(prop->name_hash,
-                        prop->data_size == 4 ? static_cast<const void*>(&value) : bytes.data() + offset,
-                        prop->data_size);
-            mat.authored_properties.push_back(prop->name_hash);
-            offset += prop->data_size;
+            const u32 value = scalar_for_member(mat, prop, value_bytes.data());
+            mat.set_raw(prop.name_hash, prop.data_size == 4 ? static_cast<const void*>(&value) : value_bytes.data(),
+                        prop.data_size);
+            mat.authored_properties.push_back(prop.name_hash);
+        }
+
+        if (!in.ok)
+        {
+            TAU_LOG_ERROR("MATERIAL", "Truncated material: {}", path);
+            return std::nullopt;
         }
 
         // scene materials only: instances name them by row

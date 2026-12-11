@@ -3,6 +3,7 @@
 #include "tau-cooker/cache_manager.h"
 #include "tau/assets/shader.h"
 #include "tau/assets/shader_format.h"
+#include "tau/bytes.h"
 #include "tau/hash.h"
 #include "tau/log.h"
 #include "tau/os.h"
@@ -20,7 +21,6 @@
 #include <optional>
 #include <slang-com-ptr.h>
 #include <slang.h>
-#include <sstream>
 #include <string>
 #include <system_error>
 #include <unordered_map>
@@ -1171,7 +1171,7 @@ namespace tau::cooker::shader
 
     bool write_taushader(const std::string& output_path, const slang_compilation_res_t& res)
     {
-        std::ostringstream out(std::ios::binary);
+        byte_writer_t out;
 
         // headers go to disk byte for byte, padding included
         // zero each struct first so two cooks of one shader write identical files
@@ -1181,7 +1181,7 @@ namespace tau::cooker::shader
         header.version = TAU_SHADER_VERSION;
         header.has_parameters = res.shader_types.empty() ? 0 : 1;
         header.kernel_count = static_cast<u32>(res.kernels.size());
-        out.write(reinterpret_cast<const char*>(&header), sizeof(shader_header_t));
+        out.write(header);
 
         if (!res.shader_types.empty())
         {
@@ -1193,7 +1193,7 @@ namespace tau::cooker::shader
             mod_header.kind = module.kind;
             mod_header.size = module.size;
             mod_header.member_count = static_cast<u32>(module.members.size());
-            out.write(reinterpret_cast<const char*>(&mod_header), sizeof(shader_module_header_t));
+            out.write(mod_header);
 
             for (auto [name_hash, member] : module.members)
             {
@@ -1211,10 +1211,9 @@ namespace tau::cooker::shader
                               member.enum_names.c_str());
                 std::snprintf(member_header.tooltip, sizeof(member_header.tooltip), "%s", member.tooltip.c_str());
 
-                out.write(reinterpret_cast<const char*>(&member_header), sizeof(shader_member_header_t));
+                out.write(member_header);
             }
-            out.write(reinterpret_cast<const char*>(module.defaults.data()),
-                      static_cast<std::streamsize>(module.defaults.size()));
+            out.array(module.defaults);
         }
 
         for (const kernel_t& k : res.kernels)
@@ -1223,13 +1222,10 @@ namespace tau::cooker::shader
             h.vert_words = static_cast<u32>(k.vert.size());
             h.frag_words = static_cast<u32>(k.frag.size());
             h.comp_words = static_cast<u32>(k.comp.size());
-            out.write(reinterpret_cast<const char*>(&h), sizeof(h));
-            for (const std::vector<u32>* code : {&k.vert, &k.frag, &k.comp})
-            {
-                out.write(reinterpret_cast<const char*>(code->data()), static_cast<std::streamsize>(code->size() * 4));
-            }
+            out.write(h);
+            for (const std::vector<u32>* code : {&k.vert, &k.frag, &k.comp}) { out.array(*code); }
         }
-        return os::write_file_atomic(output_path, out.view());
+        return os::write_file_atomic(output_path, out.data);
     }
 
     cook_status_e cook_shader(const std::string& input_path, const std::string& output_path,

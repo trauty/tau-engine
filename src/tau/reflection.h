@@ -718,7 +718,7 @@ namespace tau::reflection
         if (layout.scalar == scalar_e::NONE) { return widget_e::NONE; }
         if (layout.scalar == scalar_e::BOOL) { return widget_e::CHECKBOX; }
         const bool vector = tag == scene_value_type_e::VEC3 || tag == scene_value_type_e::VEC4;
-        if (tag == scene_value_type_e::COLOR || (meta && meta->color && vector)) { return widget_e::COLOR; }
+        if (meta && meta->color && vector) { return widget_e::COLOR; }
         if (meta && meta->has_min && meta->has_max) { return widget_e::SLIDER; }
         return widget_e::DRAG;
     }

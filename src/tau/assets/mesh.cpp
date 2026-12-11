@@ -1,9 +1,9 @@
 #include "mesh.h"
 
 #include "tau/asset.h"
-#include "tau/assets/bytes.h"
 #include "tau/assets/material.h"
 #include "tau/assets/mesh_format.h"
+#include "tau/bytes.h"
 #include "tau/log.h"
 #include "tau/render/geometry.h"
 #include "tau/rhi/context.h"
@@ -46,12 +46,18 @@ namespace tau
             .local_radius = header.local_radius,
         };
 
+        if (!in.fits(header.submesh_count, sizeof(mesh_submesh_record_t)) ||
+            !in.fits(header.part_count, sizeof(mesh_part_record_t)))
+        {
+            TAU_LOG_ERROR("MESH", "Invalid submesh or part count in: {}", path);
+            return std::nullopt;
+        }
         asset.submeshes.reserve(header.submesh_count);
         for (u32 i = 0; i < header.submesh_count; i++)
         {
             const mesh_submesh_record_t record = in.read<mesh_submesh_record_t>();
             const std::string material_path = in.string(record.material_path_length);
-            if (!in.ok || record.first_part + record.part_count > header.part_count)
+            if (!in.ok || u64(record.first_part) + record.part_count > header.part_count)
             {
                 TAU_LOG_ERROR("MESH", "Truncated submesh table in: {}", path);
                 return std::nullopt;
@@ -74,13 +80,14 @@ namespace tau
             const mesh_part_record_t record = in.read<mesh_part_record_t>();
             bool valid =
                 in.ok && record.submesh < header.submesh_count && record.lod_count >= 1 &&
-                record.lod_count <= MESH_MAX_LODS && record.first_vertex + record.vertex_count <= header.vertex_count &&
+                record.lod_count <= MESH_MAX_LODS &&
+                u64(record.first_vertex) + record.vertex_count <= header.vertex_count &&
                 record.first_meshlet_vertex <= header.meshlet_vertex_count &&
                 record.first_meshlet_triangle_byte <= header.meshlet_triangle_bytes &&
-                record.first_primitive_meshlet + record.lods[0].triangle_count <= header.primitive_meshlet_count;
+                u64(record.first_primitive_meshlet) + record.lods[0].triangle_count <= header.primitive_meshlet_count;
             for (u32 l = 0; valid && l < record.lod_count; l++)
             {
-                valid = record.first_meshlet + record.lods[l].first_meshlet + record.lods[l].meshlet_count <=
+                valid = u64(record.first_meshlet) + record.lods[l].first_meshlet + record.lods[l].meshlet_count <=
                         header.meshlet_count;
             }
             if (!valid)
@@ -130,9 +137,9 @@ namespace tau
             r.at = data_size;
             r.file = in.at;
             data_size += r.size;
-            in.at += r.size;
+            in.skip(r.size);
         }
-        if (in.at > bytes.size())
+        if (!in.ok)
         {
             TAU_LOG_ERROR("MESH", "Truncated vertex or meshlet data in: {}", path);
             return std::nullopt;
@@ -148,9 +155,8 @@ namespace tau
             const mesh_stream_record_t record = in.read<mesh_stream_record_t>();
             in.string(record.name_length);
             const size_t size = size_t(record.count) * record.element_size;
-            if (!in.ok || in.at + size > bytes.size()) { break; }
-            const std::span<const u8> data = bytes.subspan(in.at, size);
-            in.at += size;
+            const std::span<const u8> data = in.view(size);
+            if (!in.ok) { break; }
             const bool per_vertex = record.count == asset.vertex_count;
             switch (record.kind)
             {

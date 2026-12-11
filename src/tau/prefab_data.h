@@ -46,7 +46,7 @@ namespace tau::prefab_data
     // with its own instance), the assets they name, the prefabs the source holds (nested instances, not deeper)
     struct built_t
     {
-        std::string flat;
+        std::vector<u8> flat;
         std::vector<prefab_ref_t> assets;
         std::vector<prefab_ref_t> nested;
     };

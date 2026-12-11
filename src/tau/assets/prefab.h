@@ -50,8 +50,9 @@ namespace tau::serialization
 {
     // a .tauprefab file: assets its flat entities name, the prefabs its source holds (loaded only with sources), the
     // flat entities' image, the source
-    TAU_ENGINE_API std::string encode_prefab(std::span<const prefab_ref_t> assets, std::span<const prefab_ref_t> nested,
-                                             std::string_view flat, const nlohmann::json& source);
+    TAU_ENGINE_API std::vector<u8> encode_prefab(std::span<const prefab_ref_t> assets,
+                                                 std::span<const prefab_ref_t> nested, std::span<const u8> flat,
+                                                 const nlohmann::json& source);
     // the refs loaded (nested only while sources are kept), sorted, each once
     TAU_ENGINE_API std::vector<asset_handle_t> load_prefab_refs(std::span<const prefab_ref_t> assets,
                                                                 std::span<const prefab_ref_t> nested);

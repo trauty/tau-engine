@@ -2,13 +2,13 @@
 
 #include "tau/assets/class_list_format.h"
 #include "tau/assets/shader.h"
+#include "tau/bytes.h"
 #include "tau/log.h"
 #include "tau/render/materials.h"
 #include "tau/rhi/pipelines.h"
 #include "tau/rhi/shader_shared.h"
 #include "tau/vfs.h"
 
-#include <cstring>
 #include <mutex>
 #include <string>
 #include <vector>
@@ -36,23 +36,13 @@ namespace tau::renderer::classes
             std::vector<std::pair<std::string, std::string>> mounts;
         };
 
-        template <typename T>
-        bool read(const std::vector<u8>& bytes, size_t& at, T& out)
-        {
-            if (at + sizeof(T) > bytes.size()) { return false; }
-            std::memcpy(&out, bytes.data() + at, sizeof(T));
-            at += sizeof(T);
-            return true;
-        }
-
         // dir: "<ns>://assets/.classes"
         bool read_list(const std::string& dir, const std::string& file, list_t& out)
         {
             const std::vector<u8> bytes = vfs::read_bytes(file).value_or(std::vector<u8>{});
-            size_t at = 0;
-            class_list_header_t header;
-            if (!read(bytes, at, header) || header.magic != TAU_CLASS_LIST_MAGIC ||
-                header.version != TAU_CLASS_LIST_VERSION)
+            byte_reader_t in{bytes};
+            const class_list_header_t header = in.read<class_list_header_t>();
+            if (!in.ok || header.magic != TAU_CLASS_LIST_MAGIC || header.version != TAU_CLASS_LIST_VERSION)
             {
                 TAU_LOG_ERROR("CLASSES", "{} is no class list of this engine version, recook", file);
                 return false;
@@ -60,15 +50,16 @@ namespace tau::renderer::classes
 
             for (u32 i = 0; i < header.class_count; i++)
             {
-                class_list_class_t entry;
-                if (!read(bytes, at, entry)) { return false; }
+                class_list_class_t entry = in.read<class_list_class_t>();
+                if (!in.ok) { return false; }
+                entry.name[sizeof(entry.name) - 1] = '\0';
                 out.classes.push_back({entry.guid, entry.name, (entry.flags & CLASS_LIST_SHADED) != 0});
             }
 
             for (u32 i = 0; i < header.override_count; i++)
             {
-                class_list_override_t entry;
-                if (!read(bytes, at, entry)) { return false; }
+                const class_list_override_t entry = in.read<class_list_override_t>();
+                if (!in.ok) { return false; }
 
                 const std::string name = assets::cooked_name(get_type_id<shader_t>(), entry.guid);
                 if (name.empty()) { continue; }

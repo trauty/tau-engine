@@ -449,11 +449,10 @@ namespace tau::serialization
             bool asset_list(const tau::reflection::field_meta_t&, std::vector<asset_handle_t>& out) const
             {
                 if (value->type != scene_value_type_e::ASSET_REF_LIST) { return false; }
-                out.reserve(value->strs.size());
-                for (size_t i = 0; i < value->strs.size(); i++)
+                out.reserve(value->children.size());
+                for (const scene_property_t& entry : value->children)
                 {
-                    const std::string ref = tau::assets::resolve(
-                        i < value->guids.size() ? value->guids[i] : asset_guid_t{0}, value->strs[i]);
+                    const std::string ref = tau::assets::resolve(entry.guid, entry.str);
                     out.push_back(ref.empty() ? asset_handle_t{} : tau::assets::load_ref(value->asset_type, ref));
                 }
                 return true;
@@ -629,10 +628,14 @@ namespace tau::serialization
                 const nlohmann::json entries = v.is_object() ? v.value("e", nlohmann::json::array()) : nlohmann::json{};
                 if (!entries.is_array()) { break; }
                 prop.asset_type = asset_type_id(v, prop_key);
+                prop.children.reserve(entries.size());
                 for (const nlohmann::json& entry : entries)
                 {
-                    prop.strs.push_back(ref_path(entry));
-                    prop.guids.push_back(ref_guid(entry));
+                    scene_property_t& ref = prop.children.emplace_back();
+                    ref.type = scene_value_type_e::ASSET_REF;
+                    ref.asset_type = prop.asset_type;
+                    ref.str = ref_path(entry);
+                    ref.guid = ref_guid(entry);
                 }
                 return true;
             }

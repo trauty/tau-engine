@@ -347,10 +347,7 @@ namespace tau::editor::panels
             case widget_e::COLOR:
             {
                 ImGuiColorEditFlags flags = ImGuiColorEditFlags_Float;
-                if (tag != scene_value_type_e::COLOR && !(m.has_max && m.max <= 1.0))
-                {
-                    flags |= ImGuiColorEditFlags_HDR;
-                }
+                if (!(m.has_max && m.max <= 1.0)) { flags |= ImGuiColorEditFlags_HDR; }
                 changed = layout.count == 3 ? ImGui::ColorEdit3(label, static_cast<f32*>(data), flags)
                                             : ImGui::ColorEdit4(label, static_cast<f32*>(data), flags);
                 break;

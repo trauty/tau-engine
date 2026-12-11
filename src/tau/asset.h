@@ -23,11 +23,6 @@ namespace tau
         LOADING,
         READY,
         FAILED,
-        // state() reports these as LOADING
-        READING,
-        READ,
-        // copy pending (await_upload)
-        UPLOADING,
     };
 
     struct asset_handle_t

@@ -1,7 +1,7 @@
 #include "tau/assets/model.h"
 
-#include "tau/assets/bytes.h"
 #include "tau/assets/model_format.h"
+#include "tau/bytes.h"
 #include "tau/log.h"
 
 namespace tau
@@ -17,7 +17,10 @@ namespace tau
         }
 
         model_t model;
-        model.sub_assets.reserve(header.sub_asset_count);
+        if (in.fits(header.sub_asset_count, sizeof(model_sub_asset_record_t)))
+        {
+            model.sub_assets.reserve(header.sub_asset_count);
+        }
         for (u32 i = 0; i < header.sub_asset_count && in.ok; i++)
         {
             const model_sub_asset_record_t record = in.read<model_sub_asset_record_t>();

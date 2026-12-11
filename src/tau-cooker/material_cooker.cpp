@@ -3,6 +3,7 @@
 #include "tau/asset.h"
 #include "tau/assets/material.h"
 #include "tau/assets/material_format.h"
+#include "tau/bytes.h"
 #include "tau/hash.h"
 #include "tau/log.h"
 #include "tau/os.h"
@@ -69,8 +70,6 @@ namespace tau::cooker::material
             return ok;
         }
 
-        void append(std::string& out, const void* data, size_t size)
-        { out.append(static_cast<const char*>(data), size); }
     } // namespace
 
     bool cook_material(const std::string& input_path, const std::string& output_path)
@@ -109,7 +108,7 @@ namespace tau::cooker::material
             shader_path = tau::assets::resolve(shader_guid, shader_path);
         }
 
-        std::string prop_blob;
+        byte_writer_t prop_blob;
         u32 encoded_property_count = 0;
 
         const json no_map = json::object();
@@ -128,32 +127,32 @@ namespace tau::cooker::material
                 const f32 val = prop_val.get<f32>();
                 prop.data_size = sizeof(f32);
                 prop.kind = cooked_value_e::F32;
-                append(prop_blob, &prop, sizeof(cooked_property_t));
-                append(prop_blob, &val, sizeof(f32));
+                prop_blob.write(prop);
+                prop_blob.write(val);
             }
             else if (prop_val.is_boolean())
             {
                 const u32 val = prop_val.get<bool>() ? 1u : 0u;
                 prop.data_size = sizeof(u32);
                 prop.kind = cooked_value_e::BOOL;
-                append(prop_blob, &prop, sizeof(cooked_property_t));
-                append(prop_blob, &val, sizeof(u32));
+                prop_blob.write(prop);
+                prop_blob.write(val);
             }
             else if (prop_val.is_number_unsigned())
             {
                 const u32 val = prop_val.get<u32>();
                 prop.data_size = sizeof(u32);
                 prop.kind = cooked_value_e::U32;
-                append(prop_blob, &prop, sizeof(cooked_property_t));
-                append(prop_blob, &val, sizeof(u32));
+                prop_blob.write(prop);
+                prop_blob.write(val);
             }
             else if (prop_val.is_number_integer())
             {
                 const i32 val = prop_val.get<i32>();
                 prop.data_size = sizeof(i32);
                 prop.kind = cooked_value_e::I32;
-                append(prop_blob, &prop, sizeof(cooked_property_t));
-                append(prop_blob, &val, sizeof(i32));
+                prop_blob.write(prop);
+                prop_blob.write(val);
             }
             else
             {
@@ -162,8 +161,8 @@ namespace tau::cooker::material
 
                 prop.data_size = static_cast<u32>(val_array.size() * sizeof(f32));
                 prop.kind = cooked_value_e::F32_ARRAY;
-                append(prop_blob, &prop, sizeof(cooked_property_t));
-                append(prop_blob, val_array.data(), prop.data_size);
+                prop_blob.write(prop);
+                prop_blob.array(val_array);
             }
 
             encoded_property_count++;
@@ -183,9 +182,9 @@ namespace tau::cooker::material
         header.alpha_cutoff = mat_json.value("alpha_cutoff", 0.5f);
         header.double_sided = mat_json.value("double_sided", false) ? 1u : 0u;
 
-        std::string out;
-        append(out, &header, sizeof(material_header_t));
-        out += shader_path;
+        byte_writer_t out;
+        out.write(header);
+        out.string(shader_path);
 
         for (const auto& [tex_name, tex_path_json] : textures.items())
         {
@@ -203,8 +202,8 @@ namespace tau::cooker::material
             tex_bind.path_length = static_cast<u32>(tex_path.size());
             tex_bind.guid = tex_guid;
 
-            append(out, &tex_bind, sizeof(cooked_texture_bind_t));
-            out += tex_path;
+            out.write(tex_bind);
+            out.string(tex_path);
         }
 
         for (const auto& [smp_name, smp_val] : samplers.items())
@@ -213,10 +212,10 @@ namespace tau::cooker::material
             smp_bind.name_hash = tau::hash_string(smp_name);
             smp_bind.sampler_value = smp_val.get<u32>();
 
-            append(out, &smp_bind, sizeof(cooked_sampler_bind_t));
+            out.write(smp_bind);
         }
 
-        out += prop_blob;
-        return os::write_file_atomic(output_path, out);
+        out.put(prop_blob.data);
+        return os::write_file_atomic(output_path, out.data);
     }
 } // namespace tau::cooker::material

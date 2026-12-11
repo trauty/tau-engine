@@ -1,7 +1,7 @@
 #include "tau/assets/skeleton.h"
 
 #include "tau/assets/animation_format.h"
-#include "tau/assets/bytes.h"
+#include "tau/bytes.h"
 #include "tau/log.h"
 
 #include <cstring>
@@ -19,7 +19,7 @@ namespace tau
         }
 
         skeleton_t skeleton;
-        skeleton.joints.reserve(header.joint_count);
+        if (in.fits(header.joint_count, sizeof(joint_record_t))) { skeleton.joints.reserve(header.joint_count); }
         for (u32 i = 0; i < header.joint_count && in.ok; i++)
         {
             const joint_record_t record = in.read<joint_record_t>();

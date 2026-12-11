@@ -7,14 +7,11 @@
 
 namespace tau
 {
+    // open addressing by u32 key (any value), linear probing; erased slots stay tombstones until a rehash
     template <typename T>
     class flat_map_t
     {
       public:
-        static constexpr u32 EMPTY = 0xffffffff;
-        static constexpr u32 TOMBSTONE = 0xfffffffe;
-        static constexpr u32 INVALID = 0xffffffff;
-
         flat_map_t() { rehash(16); }
 
         void reserve(u32 min_slots)
@@ -28,27 +25,26 @@ namespace tau
 
         T* find(u32 key)
         {
-            u32 idx = locate(key);
-            return idx == INVALID ? nullptr : &slots[idx].value;
+            const u32 idx = locate(key);
+            return idx == NONE ? nullptr : &slots[idx].value;
         }
 
         const T* find(u32 key) const
         {
-            u32 idx = locate(key);
-            return idx == INVALID ? nullptr : &slots[idx].value;
+            const u32 idx = locate(key);
+            return idx == NONE ? nullptr : &slots[idx].value;
         }
 
-        bool contains(u32 key) const { return locate(key) != INVALID; }
+        bool contains(u32 key) const { return locate(key) != NONE; }
 
         bool erase(u32 key)
         {
-            u32 idx = locate(key);
-            if (idx == INVALID) { return false; }
-            slots[idx].key = TOMBSTONE;
+            const u32 idx = locate(key);
+            if (idx == NONE) { return false; }
+            slots[idx].state = state_e::TOMBSTONE;
             slots[idx].value = T{};
             live_count--;
             tombstone_count++;
-
             return true;
         }
 
@@ -56,65 +52,59 @@ namespace tau
         {
             for (slot_t& s : slots)
             {
-                s.key = EMPTY;
+                s.state = state_e::EMPTY;
                 s.value = T{};
             }
-
             live_count = 0;
             tombstone_count = 0;
         }
 
         u32 size() const { return live_count; }
         bool empty() const { return live_count == 0; }
+        u32 slot_count() const { return capacity; }
 
       private:
+        enum class state_e : u8
+        {
+            EMPTY,
+            LIVE,
+            TOMBSTONE,
+        };
+
         struct slot_t
         {
-            u32 key = EMPTY;
+            u32 key = 0;
+            state_e state = state_e::EMPTY;
             T value{};
         };
 
-        struct iterator_t
+        template <typename Slot, typename Value>
+        struct iterator_base_t
         {
-            slot_t* cur;
-            slot_t* end;
-            void skip_empty()
+            Slot* cur;
+            Slot* end;
+            void skip_free()
             {
-                while (cur != end && (cur->key == EMPTY || cur->key == TOMBSTONE)) { cur++; }
+                while (cur != end && cur->state != state_e::LIVE) { cur++; }
             }
-            iterator_t& operator++()
+            iterator_base_t& operator++()
             {
                 cur++;
-                skip_empty();
+                skip_free();
                 return *this;
             }
-            bool operator!=(const iterator_t& o) const { return cur != o.cur; }
-            std::pair<u32, T&> operator*() { return {cur->key, cur->value}; }
+            bool operator!=(const iterator_base_t& o) const { return cur != o.cur; }
+            std::pair<u32, Value&> operator*() const { return {cur->key, cur->value}; }
         };
 
-        struct const_iterator_t
-        {
-            const slot_t* cur;
-            const slot_t* end;
-            void skip_empty()
-            {
-                while (cur != end && (cur->key == EMPTY || cur->key == TOMBSTONE)) { cur++; }
-            }
-            const_iterator_t& operator++()
-            {
-                cur++;
-                skip_empty();
-                return *this;
-            }
-            bool operator!=(const const_iterator_t& o) const { return cur != o.cur; }
-            std::pair<u32, const T&> operator*() const { return {cur->key, cur->value}; }
-        };
+        using iterator_t = iterator_base_t<slot_t, T>;
+        using const_iterator_t = iterator_base_t<const slot_t, const T>;
 
       public:
         iterator_t begin()
         {
             iterator_t it{slots.data(), slots.data() + slots.size()};
-            it.skip_empty();
+            it.skip_free();
             return it;
         }
         iterator_t end() { return {slots.data() + slots.size(), slots.data() + slots.size()}; }
@@ -122,12 +112,14 @@ namespace tau
         const_iterator_t begin() const
         {
             const_iterator_t it{slots.data(), slots.data() + slots.size()};
-            it.skip_empty();
+            it.skip_free();
             return it;
         }
         const_iterator_t end() const { return {slots.data() + slots.size(), slots.data() + slots.size()}; }
 
       private:
+        static constexpr u32 NONE = ~0u;
+
         std::vector<slot_t> slots;
         u32 capacity = 0;
         u32 mask = 0;
@@ -146,45 +138,43 @@ namespace tau
 
         u32 locate(u32 key) const
         {
-            if (capacity == 0) { return INVALID; }
             u32 idx = hash_mix(key) & mask;
-
             for (u32 probes = 0; probes < capacity; probes++)
             {
                 const slot_t& s = slots[idx];
-                if (s.key == key) { return idx; }
-                if (s.key == EMPTY) { return INVALID; }
-
+                if (s.state == state_e::EMPTY) { return NONE; }
+                if (s.state == state_e::LIVE && s.key == key) { return idx; }
                 idx = (idx + 1) & mask;
             }
-
-            return INVALID;
+            return NONE;
         }
 
         u32 find_or_insert_slot(u32 key)
         {
-            if ((live_count + tombstone_count + 1) * 10 >= capacity * 7) { rehash(capacity * 2); }
+            // past 70 % used: twice the slots while live ones fill half of that, else the same count without the
+            // tombstones (erase churn does not grow it)
+            if ((live_count + tombstone_count + 1) * 10 >= capacity * 7)
+            {
+                rehash((live_count + 1) * 20 >= capacity * 7 ? capacity * 2 : capacity);
+            }
 
             u32 idx = hash_mix(key) & mask;
-            u32 first_tombstone = INVALID;
-
+            u32 first_tombstone = NONE;
             for (;;)
             {
                 slot_t& s = slots[idx];
-                if (s.key == key) { return idx; }
-
-                if (s.key == EMPTY)
+                if (s.state == state_e::LIVE && s.key == key) { return idx; }
+                if (s.state == state_e::EMPTY)
                 {
-                    u32 target = (first_tombstone != INVALID) ? first_tombstone : idx;
+                    const u32 target = first_tombstone != NONE ? first_tombstone : idx;
                     if (target != idx) { tombstone_count--; }
                     slots[target].key = key;
+                    slots[target].state = state_e::LIVE;
                     slots[target].value = T{};
                     live_count++;
-
                     return target;
                 }
-
-                if (s.key == TOMBSTONE && first_tombstone == INVALID) { first_tombstone = idx; }
+                if (s.state == state_e::TOMBSTONE && first_tombstone == NONE) { first_tombstone = idx; }
                 idx = (idx + 1) & mask;
             }
         }
@@ -203,10 +193,7 @@ namespace tau
 
             for (slot_t& s : old)
             {
-                if (s.key != EMPTY && s.key != TOMBSTONE)
-                {
-                    slots[find_or_insert_slot(s.key)].value = std::move(s.value);
-                }
+                if (s.state == state_e::LIVE) { slots[find_or_insert_slot(s.key)].value = std::move(s.value); }
             }
         }
     };

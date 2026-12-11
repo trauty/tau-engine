@@ -30,10 +30,23 @@ namespace tau::assets
         constexpr u32 MAX_TYPES = 64;
         constexpr u32 NO_SLOT = UINT32_MAX;
 
+        // asset_state_e, with the IO thread's READING / READ and a pending copy's UPLOADING (await_upload)
+        enum class slot_state_e : u8
+        {
+            NONE,
+            QUEUED,
+            READING,
+            READ,
+            LOADING,
+            UPLOADING,
+            READY,
+            FAILED,
+        };
+
         struct slot_t
         {
             std::atomic<asset_guid_t> guid = 0;
-            std::atomic<asset_state_e> state = asset_state_e::NONE;
+            std::atomic<slot_state_e> state = slot_state_e::NONE;
             const asset_type_t* type = nullptr;
             void* data = nullptr;
             std::string path;
@@ -100,10 +113,10 @@ namespace tau::assets
         std::condition_variable g_read_cv;
         u64 g_read_ahead = 0;
 
-        bool in_flight_state(asset_state_e state)
+        bool in_flight_state(slot_state_e state)
         {
-            return state == asset_state_e::QUEUED || state == asset_state_e::LOADING ||
-                   state == asset_state_e::READING || state == asset_state_e::READ || state == asset_state_e::UPLOADING;
+            return state == slot_state_e::QUEUED || state == slot_state_e::LOADING || state == slot_state_e::READING ||
+                   state == slot_state_e::READ || state == slot_state_e::UPLOADING;
         }
 
         void release_read_ahead(u64 bytes)
@@ -245,7 +258,7 @@ namespace tau::assets
             }
         }
 
-        bool claim(slot_t* slot, asset_state_e from, asset_state_e to)
+        bool claim(slot_t* slot, slot_state_e from, slot_state_e to)
         { return slot->state.compare_exchange_strong(from, to, std::memory_order_acq_rel); }
 
         std::string path_of_slot(const slot_t* slot)
@@ -280,7 +293,7 @@ namespace tau::assets
         // end of a load / promotion: state, then finished, retries, waiters
         void mark_done(slot_t* slot, bool ok, const std::vector<asset_handle_t>& pinned)
         {
-            slot->state.store(ok ? asset_state_e::READY : asset_state_e::FAILED, std::memory_order_release);
+            slot->state.store(ok ? slot_state_e::READY : slot_state_e::FAILED, std::memory_order_release);
             slot->state.notify_all();
 
             // after the state: a load_ref() that saw it unloaded registered first
@@ -340,7 +353,7 @@ namespace tau::assets
             {
                 slot->upload = upload;
                 g_uploading.fetch_add(1, std::memory_order_relaxed);
-                slot->state.store(asset_state_e::UPLOADING, std::memory_order_release);
+                slot->state.store(slot_state_e::UPLOADING, std::memory_order_release);
                 slot->state.notify_all();
                 // after the state: update() drops non-UPLOADING entries
                 std::scoped_lock lock(g_mutex);
@@ -360,7 +373,7 @@ namespace tau::assets
         // copy completed: publish, READY; false if another thread took it
         bool promote(slot_t* slot)
         {
-            if (!claim(slot, asset_state_e::UPLOADING, asset_state_e::LOADING)) { return false; }
+            if (!claim(slot, slot_state_e::UPLOADING, slot_state_e::LOADING)) { return false; }
 
             if (slot->type->publish) { slot->type->publish(slot->data); }
             mark_done(slot, true, {});
@@ -376,7 +389,7 @@ namespace tau::assets
             {
                 const u32 index = index_of({guid, NO_SLOT});
                 const slot_t* slot = index != NO_SLOT ? slot_at(index) : nullptr;
-                if (slot && slot->state.load(std::memory_order_acquire) == asset_state_e::UPLOADING)
+                if (slot && slot->state.load(std::memory_order_acquire) == slot_state_e::UPLOADING)
                 {
                     newest = std::max(newest, slot->upload);
                 }
@@ -398,7 +411,7 @@ namespace tau::assets
                               {
                                   const u32 index = index_of({guid, NO_SLOT});
                                   slot_t* slot = index != NO_SLOT ? slot_at(index) : nullptr;
-                                  if (!slot || slot->state.load(std::memory_order_acquire) != asset_state_e::UPLOADING)
+                                  if (!slot || slot->state.load(std::memory_order_acquire) != slot_state_e::UPLOADING)
                                   {
                                       return true;
                                   }
@@ -413,8 +426,8 @@ namespace tau::assets
         // stopping: not started yet, fails
         bool fail_unstarted(slot_t* slot)
         {
-            if (!claim(slot, asset_state_e::QUEUED, asset_state_e::FAILED) &&
-                !claim(slot, asset_state_e::READ, asset_state_e::FAILED))
+            if (!claim(slot, slot_state_e::QUEUED, slot_state_e::FAILED) &&
+                !claim(slot, slot_state_e::READ, slot_state_e::FAILED))
             {
                 return false;
             }
@@ -429,7 +442,7 @@ namespace tau::assets
         // READ -> LOADING: the bytes the IO thread left
         bool load_read(slot_t* slot)
         {
-            if (!claim(slot, asset_state_e::READ, asset_state_e::LOADING)) { return false; }
+            if (!claim(slot, slot_state_e::READ, slot_state_e::LOADING)) { return false; }
 
             const std::optional<std::vector<u8>> bytes = std::exchange(slot->bytes, std::nullopt);
             const u64 charged = std::exchange(slot->charged, 0);
@@ -450,7 +463,7 @@ namespace tau::assets
                 path = slot->path;
                 type = slot->type;
             }
-            if (slot->state.load(std::memory_order_acquire) != asset_state_e::QUEUED) { return; }
+            if (slot->state.load(std::memory_order_acquire) != slot_state_e::QUEUED) { return; }
 
             const u64 size = vfs::file_size(cooked_path(type->id, path));
             {
@@ -459,12 +472,12 @@ namespace tau::assets
                                [slot, size]
                                {
                                    return g_read_ahead == 0 || g_read_ahead + size <= READ_AHEAD_LIMIT ||
-                                          slot->state.load(std::memory_order_acquire) != asset_state_e::QUEUED;
+                                          slot->state.load(std::memory_order_acquire) != slot_state_e::QUEUED;
                                });
                 g_read_ahead += size;
             }
 
-            if (!claim(slot, asset_state_e::QUEUED, asset_state_e::READING))
+            if (!claim(slot, slot_state_e::QUEUED, slot_state_e::READING))
             {
                 release_read_ahead(size);
                 return;
@@ -479,7 +492,7 @@ namespace tau::assets
             slot->bytes = read_cooked(type, path);
             slot->charged = size;
             // seq_cst with the flag: stop_loading() sees READ or this sees the flag
-            slot->state.store(asset_state_e::READ, std::memory_order_seq_cst);
+            slot->state.store(slot_state_e::READ, std::memory_order_seq_cst);
             slot->state.notify_all();
 
             if (g_stopping.load(std::memory_order_seq_cst))
@@ -496,10 +509,10 @@ namespace tau::assets
         {
             for (;;)
             {
-                const asset_state_e state = slot->state.load(std::memory_order_acquire);
-                if (state == asset_state_e::QUEUED)
+                const slot_state_e state = slot->state.load(std::memory_order_acquire);
+                if (state == slot_state_e::QUEUED)
                 {
-                    if (claim(slot, asset_state_e::QUEUED, asset_state_e::LOADING))
+                    if (claim(slot, slot_state_e::QUEUED, slot_state_e::LOADING))
                     {
                         // a parked IO stage for this slot leaves
                         {
@@ -513,19 +526,19 @@ namespace tau::assets
                     }
                     continue;
                 }
-                if (state == asset_state_e::READ)
+                if (state == slot_state_e::READ)
                 {
                     if (load_read(slot) && !wait) { return; }
                     continue;
                 }
-                if (state == asset_state_e::UPLOADING)
+                if (state == slot_state_e::UPLOADING)
                 {
                     if (!wait) { return; }
                     renderer::transfer::wait(slot->upload);
                     promote(slot);
                     continue;
                 }
-                if (!wait || (state != asset_state_e::LOADING && state != asset_state_e::READING)) { return; }
+                if (!wait || (state != slot_state_e::LOADING && state != slot_state_e::READING)) { return; }
 
                 slot->state.wait(state, std::memory_order_acquire);
             }
@@ -543,7 +556,7 @@ namespace tau::assets
         {
             slot_t* slot = slot_at(index);
             const freed_t freed = {slot->type, slot->data,
-                                   slot->state.load(std::memory_order_acquire) == asset_state_e::READY};
+                                   slot->state.load(std::memory_order_acquire) == slot_state_e::READY};
 
             g_by_guid.erase(slot->guid.load(std::memory_order_relaxed));
             if (const auto it = g_by_guid.find(slot->alias);
@@ -553,7 +566,7 @@ namespace tau::assets
             }
             slot->alias = 0;
             slot->guid.store(0, std::memory_order_release);
-            slot->state.store(asset_state_e::NONE, std::memory_order_release);
+            slot->state.store(slot_state_e::NONE, std::memory_order_release);
             slot->type = nullptr;
             slot->data = nullptr;
             slot->path.clear();
@@ -581,7 +594,7 @@ namespace tau::assets
 
             slot_t* slot = nullptr;
             std::string path;
-            asset_state_e before = asset_state_e::NONE;
+            slot_state_e before = slot_state_e::NONE;
             bool queued = false;
             bool newly_queued = false;
             {
@@ -607,7 +620,7 @@ namespace tau::assets
             if (queued) { return true; }
 
             // a pending copy publishes first
-            if (before == asset_state_e::UPLOADING)
+            if (before == slot_state_e::UPLOADING)
             {
                 finish(slot, true);
                 before = slot->state.load(std::memory_order_acquire);
@@ -631,9 +644,9 @@ namespace tau::assets
             if (!ok)
             {
                 TAU_LOG_ERROR("ASSET", "Failed to reload {}, {}", path,
-                              before == asset_state_e::READY ? "kept what was loaded" : "it stays missing");
+                              before == slot_state_e::READY ? "kept what was loaded" : "it stays missing");
                 type->destroy(fresh);
-                if (before != asset_state_e::READY)
+                if (before != slot_state_e::READY)
                 {
                     std::scoped_lock lock(g_mutex);
                     add_retries_locked(handle.guid, scope.pinned);
@@ -644,11 +657,11 @@ namespace tau::assets
 
             // old payload visible until the new copy completed
             renderer::transfer::wait(scope.upload);
-            if (before == asset_state_e::READY && type->unload) { type->unload(slot->data); }
+            if (before == slot_state_e::READY && type->unload) { type->unload(slot->data); }
             type->move(slot->data, fresh);
             type->destroy(fresh);
             if (type->publish) { type->publish(slot->data); }
-            slot->state.store(asset_state_e::READY, std::memory_order_release);
+            slot->state.store(slot_state_e::READY, std::memory_order_release);
             unpin_all(scope.pinned);
             std::vector<asset_guid_t> retries;
             {
@@ -670,9 +683,9 @@ namespace tau::assets
                 {
                     slot_t* user = slot_at(i);
                     const asset_guid_t guid = user->guid.load(std::memory_order_relaxed);
-                    const asset_state_e state = user->state.load(std::memory_order_acquire);
+                    const slot_state_e state = user->state.load(std::memory_order_acquire);
                     if (guid == 0 || user == slot || !user->type->deps || !user->type->dep_changed ||
-                        (state != asset_state_e::READY && state != asset_state_e::UPLOADING))
+                        (state != slot_state_e::READY && state != slot_state_e::UPLOADING))
                     {
                         continue;
                     }
@@ -716,7 +729,7 @@ namespace tau::assets
                 std::scoped_lock lock(g_mutex);
                 const auto it = g_by_guid.find(guid);
                 if (it == g_by_guid.end() ||
-                    slot_at(it->second)->state.load(std::memory_order_acquire) != asset_state_e::FAILED)
+                    slot_at(it->second)->state.load(std::memory_order_acquire) != slot_state_e::FAILED)
                 {
                     return false;
                 }
@@ -784,8 +797,7 @@ namespace tau::assets
                     slot->data = type->create();
                     slot->path = std::string(path);
                     slot->pins = 0;
-                    slot->state.store(refused ? asset_state_e::FAILED : asset_state_e::QUEUED,
-                                      std::memory_order_relaxed);
+                    slot->state.store(refused ? slot_state_e::FAILED : slot_state_e::QUEUED, std::memory_order_relaxed);
                     slot->guid.store(guid, std::memory_order_release);
 
                     g_by_guid.emplace(guid, index);
@@ -837,7 +849,7 @@ namespace tau::assets
                 slot = slot_at(it->second);
             }
 
-            if (slot->state.load(std::memory_order_acquire) != asset_state_e::READY) { return nullptr; }
+            if (slot->state.load(std::memory_order_acquire) != slot_state_e::READY) { return nullptr; }
             return slot->type->id == type_id ? slot->data : nullptr;
         }
     } // namespace detail
@@ -954,10 +966,10 @@ namespace tau::assets
                 if (user_it == g_by_guid.end() || dep_it == g_by_guid.end()) { continue; }
 
                 slot_t* slot = slot_at(user_it->second);
-                const asset_state_e state = slot->state.load(std::memory_order_acquire);
+                const slot_state_e state = slot->state.load(std::memory_order_acquire);
                 // a user still loading hears it once it is done
                 if (in_flight_state(state)) { g_dep_events.push_back({dep, user}); }
-                else if (state == asset_state_e::READY && slot->type->dep_changed)
+                else if (state == slot_state_e::READY && slot->type->dep_changed)
                 {
                     tell.push_back({
                         {user, user_it->second},
@@ -1013,8 +1025,18 @@ namespace tau::assets
         const u32 index = index_of(handle);
         if (index == NO_SLOT) { return asset_state_e::NONE; }
 
-        const asset_state_e state = slot_at(index)->state.load(std::memory_order_acquire);
-        return in_flight_state(state) ? (state == asset_state_e::QUEUED ? state : asset_state_e::LOADING) : state;
+        switch (slot_at(index)->state.load(std::memory_order_acquire))
+        {
+        case slot_state_e::NONE: return asset_state_e::NONE;
+        case slot_state_e::QUEUED: return asset_state_e::QUEUED;
+        case slot_state_e::READY: return asset_state_e::READY;
+        case slot_state_e::FAILED: return asset_state_e::FAILED;
+        case slot_state_e::READING:
+        case slot_state_e::READ:
+        case slot_state_e::LOADING:
+        case slot_state_e::UPLOADING: return asset_state_e::LOADING;
+        }
+        return asset_state_e::NONE;
     }
 
     std::vector<asset_handle_t> loaded(u64 type_id)
@@ -1025,9 +1047,9 @@ namespace tau::assets
         {
             const slot_t* slot = slot_at(i);
             const asset_guid_t guid = slot->guid.load(std::memory_order_relaxed);
-            const asset_state_e state = slot->state.load(std::memory_order_acquire);
+            const slot_state_e state = slot->state.load(std::memory_order_acquire);
             if (guid != 0 && slot->type && slot->type->id == type_id &&
-                (state == asset_state_e::READY || state == asset_state_e::UPLOADING))
+                (state == slot_state_e::READY || state == slot_state_e::UPLOADING))
             {
                 out.push_back(asset_handle_t{guid, i});
             }
@@ -1182,9 +1204,9 @@ namespace tau::assets
             work.pop_back();
 
             out.total++;
-            const asset_state_e state = slot->state.load(std::memory_order_acquire);
-            if (state != asset_state_e::UPLOADING && !in_flight_state(state)) { out.done++; }
-            if (!slot->type->deps || (state != asset_state_e::READY && state != asset_state_e::UPLOADING)) { continue; }
+            const slot_state_e state = slot->state.load(std::memory_order_acquire);
+            if (state != slot_state_e::UPLOADING && !in_flight_state(state)) { out.done++; }
+            if (!slot->type->deps || (state != slot_state_e::READY && state != slot_state_e::UPLOADING)) { continue; }
 
             deps.clear();
             slot->type->deps(slot->data, deps);
@@ -1227,7 +1249,7 @@ namespace tau::assets
                 const slot_t* slot = slot_at(i);
                 if (slot->guid.load(std::memory_order_relaxed) == 0) { continue; }
 
-                const asset_state_e state = slot->state.load(std::memory_order_acquire);
+                const slot_state_e state = slot->state.load(std::memory_order_acquire);
                 if (slot->pins > 0 || in_flight_state(state)) { mark(i); }
             }
 
@@ -1239,8 +1261,8 @@ namespace tau::assets
                 const slot_t* slot = slot_at(work.back());
                 work.pop_back();
 
-                const asset_state_e state = slot->state.load(std::memory_order_acquire);
-                if (!slot->type->deps || (state != asset_state_e::READY && state != asset_state_e::UPLOADING))
+                const slot_state_e state = slot->state.load(std::memory_order_acquire);
+                if (!slot->type->deps || (state != slot_state_e::READY && state != slot_state_e::UPLOADING))
                 {
                     continue;
                 }

@@ -437,14 +437,6 @@ namespace tau::prefab_data
             {
                 out.push_back({prop.asset_type, prop.guid, prop.str});
             }
-            if (prop.type == scene_value_type_e::ASSET_REF_LIST)
-            {
-                for (size_t i = 0; i < prop.strs.size(); i++)
-                {
-                    const asset_guid_t guid = i < prop.guids.size() ? prop.guids[i] : 0;
-                    if (guid != 0 || !prop.strs[i].empty()) { out.push_back({prop.asset_type, guid, prop.strs[i]}); }
-                }
-            }
             for (const scene_property_t& child : prop.children) { collect_refs(child, out); }
         }
 

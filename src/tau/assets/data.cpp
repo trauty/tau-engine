@@ -1,6 +1,7 @@
 #include "tau/assets/data.h"
 
 #include "tau/assets/value_io.h"
+#include "tau/bytes.h"
 #include "tau/log.h"
 #include "tau/modules.h"
 #include "tau/os.h"
@@ -10,12 +11,12 @@
 #include "tau/vfs.h"
 
 #include "json/json.hpp"
+#include <SDL3/SDL_iostream.h>
 #include <algorithm>
 #include <atomic>
 #include <fstream>
 #include <map>
 #include <mutex>
-#include <sstream>
 #include <unordered_map>
 #include <unordered_set>
 
@@ -36,7 +37,7 @@ namespace tau
     namespace
     {
         constexpr u32 DATA_MAGIC = 0x54414454; // "TDAT"
-        constexpr u32 DATA_VERSION = 1;
+        constexpr u32 DATA_VERSION = 2;
 
         std::mutex g_mutex;
         std::vector<data::data_type_t> g_types;
@@ -99,15 +100,6 @@ namespace tau
                     const std::string path = assets::resolve(prop.guid, prop.str);
                     if (!path.empty()) { out.push_back(assets::load_ref(prop.asset_type, path)); }
                 }
-                else if (prop.type == scene_value_type_e::ASSET_REF_LIST)
-                {
-                    for (size_t i = 0; i < prop.strs.size(); i++)
-                    {
-                        const std::string path =
-                            assets::resolve(i < prop.guids.size() ? prop.guids[i] : asset_guid_t{0}, prop.strs[i]);
-                        if (!path.empty()) { out.push_back(assets::load_ref(prop.asset_type, path)); }
-                    }
-                }
                 load_refs(prop.children, out);
             }
         }
@@ -115,36 +107,30 @@ namespace tau
 
     std::optional<data_asset_t> asset_loader_t<data_asset_t>::load(const std::string& path, std::span<const u8> bytes)
     {
-        using namespace value_io;
-
-        SDL_IOStream* stream = SDL_IOFromConstMem(bytes.data(), bytes.size());
-        if (!stream)
-        {
-            TAU_LOG_ERROR("DATA", "Data asset not found: {}", path);
-            return std::nullopt;
-        }
-
+        byte_reader_t in{bytes};
         data_asset_t asset;
         u32 magic = 0;
         u32 version = 0;
         u32 count = 0;
-        bool ok = read_pod(stream, magic) && magic == DATA_MAGIC && read_pod(stream, version) &&
-                  version == DATA_VERSION && read_pod(stream, asset.type_hash) && read_str(stream, asset.type_name) &&
-                  read_pod(stream, count);
-
-        for (u32 i = 0; i < count && ok; i++) { ok = read_property(stream, asset.fields.emplace_back()); }
+        // a value: a u32 hash and a u8 type at least; a name: a u32 hash and a u32 length
+        bool ok = in.read(magic) && magic == DATA_MAGIC && in.read(version) && version == DATA_VERSION &&
+                  in.read(asset.type_hash) && in.str(asset.type_name) && in.read(count) && in.fits(count, 5);
+        if (ok) { asset.fields.resize(count); }
+        for (scene_property_t& prop : asset.fields)
+        {
+            if (!value_io::read_property(in, prop)) { break; }
+        }
 
         u32 name_count = 0;
         std::unordered_map<u32, std::string> names;
-        ok = ok && read_pod(stream, name_count);
+        ok = ok && in.read(name_count) && in.fits(name_count, 8);
         for (u32 i = 0; i < name_count && ok; i++)
         {
             u32 hash = 0;
             std::string name;
-            ok = read_pod(stream, hash) && read_str(stream, name);
+            ok = in.read(hash) && in.str(name);
             names.emplace(hash, std::move(name));
         }
-        SDL_CloseIO(stream);
 
         if (!ok)
         {
@@ -325,8 +311,6 @@ namespace tau::data
 
     bool cook(const std::string& source_path, const std::string& output_path)
     {
-        using namespace value_io;
-
         std::ifstream file(source_path);
         const nlohmann::json source = nlohmann::json::parse(file, nullptr, false);
         if (source.is_discarded() || !source.is_object() || !source.value("type", nlohmann::json{}).is_string())
@@ -345,20 +329,20 @@ namespace tau::data
         std::map<u32, std::string> names;
         collect_names(fields, names);
 
-        std::ostringstream out(std::ios::binary);
-        write_pod(out, DATA_MAGIC);
-        write_pod(out, DATA_VERSION);
-        write_pod(out, hash_string(type_name));
-        write_str(out, type_name);
-        write_pod(out, static_cast<u32>(fields.size()));
-        for (const scene_property_t& prop : fields) { write_property(out, prop); }
-        write_pod(out, static_cast<u32>(names.size()));
+        byte_writer_t out;
+        out.write(DATA_MAGIC);
+        out.write(DATA_VERSION);
+        out.write(hash_string(type_name));
+        out.str(type_name);
+        out.write(static_cast<u32>(fields.size()));
+        for (const scene_property_t& prop : fields) { value_io::write_property(out, prop); }
+        out.write(static_cast<u32>(names.size()));
         for (const auto& [hash, name] : names)
         {
-            write_pod(out, hash);
-            write_str(out, name);
+            out.write(hash);
+            out.str(name);
         }
-        return os::write_file_atomic(output_path, out.view());
+        return os::write_file_atomic(output_path, out.data);
     }
 
     std::vector<scene_property_t> parse_fields(const nlohmann::json& fields)
@@ -441,17 +425,20 @@ namespace tau::data
 
     u32 peek_type(std::string_view vfs_path)
     {
-        using namespace value_io;
-
         SDL_IOStream* stream = vfs::open_read(assets::cooked_path(get_type_id<data_asset_t>(), vfs_path));
         if (!stream) { return 0; }
 
+        // magic, version, type hash
+        u8 head[12] = {};
+        const size_t got = SDL_ReadIO(stream, head, sizeof(head));
+        SDL_CloseIO(stream);
+
+        byte_reader_t in{std::span<const u8>(head, got)};
         u32 magic = 0;
         u32 version = 0;
         u32 hash = 0;
-        const bool ok = read_pod(stream, magic) && magic == DATA_MAGIC && read_pod(stream, version) &&
-                        version == DATA_VERSION && read_pod(stream, hash);
-        SDL_CloseIO(stream);
+        const bool ok =
+            in.read(magic) && magic == DATA_MAGIC && in.read(version) && version == DATA_VERSION && in.read(hash);
         return ok ? hash : 0;
     }
 } // namespace tau::data

@@ -2,6 +2,7 @@
 
 #include "tau/asset.h"
 #include "tau/assets/shader_format.h"
+#include "tau/bytes.h"
 #include "tau/hash.h"
 #include "tau/log.h"
 #include "tau/rhi/context.h"
@@ -19,30 +20,10 @@ namespace tau
 {
     namespace
     {
-        struct reader_t
-        {
-            std::span<const u8> bytes;
-            size_t at = 0;
-            bool ok = true;
-
-            void read(void* dst, size_t size)
-            {
-                if (!ok || at + size > bytes.size())
-                {
-                    ok = false;
-                    return;
-                }
-                if (size > 0) { std::memcpy(dst, bytes.data() + at, size); }
-                at += size;
-            }
-
-            template <typename T>
-            void read_array(std::vector<T>& out, u32 count)
-            {
-                out.resize(count);
-                read(out.data(), count * sizeof(T));
-            }
-        };
+        // the cooker writes them with snprintf: a corrupt file may not end them
+        template <size_t N>
+        void terminate(char (&text)[N])
+        { text[N - 1] = '\0'; }
     } // namespace
 
     bool read_shader_file(const std::string& cooked_path, shader_file_t& out)
@@ -58,8 +39,8 @@ namespace tau
 
     bool parse_shader_file(const std::string& cooked_path, std::span<const u8> bytes, shader_file_t& out)
     {
-        reader_t r{bytes};
-        r.read(&out.header, sizeof(shader_header_t));
+        byte_reader_t r{bytes};
+        r.read(out.header);
         if (!r.ok || out.header.magic != TAU_SHADER_MAGIC)
         {
             TAU_LOG_ERROR("SHADER", "Invalid .taushader file: {}", cooked_path);
@@ -74,29 +55,40 @@ namespace tau
 
         if (out.header.has_parameters)
         {
-            shader_module_header_t mod_header;
-            r.read(&mod_header, sizeof(shader_module_header_t));
+            shader_module_header_t mod_header = r.read<shader_module_header_t>();
+            terminate(mod_header.name);
 
             out.module = {.name = mod_header.name, .size = mod_header.size, .kind = mod_header.kind};
             for (u32 j = 0; j < mod_header.member_count && r.ok; j++)
             {
-                shader_member_header_t m;
-                r.read(&m, sizeof(shader_member_header_t));
+                shader_member_header_t m = r.read<shader_member_header_t>();
+                terminate(m.name);
+                terminate(m.enum_names);
+                terminate(m.tooltip);
                 out.module.members[m.name_hash] = {m.name,      m.offset,    m.size,       m.type,   m.edit,
                                                    m.range_min, m.range_max, m.enum_names, m.tooltip};
             }
-            r.read_array(out.module.defaults, mod_header.size);
+            out.module.defaults = r.array<u8>(mod_header.size);
         }
 
-        out.kernels.resize(out.header.kernel_count);
+        if (r.fits(out.header.kernel_count, sizeof(shader_kernel_header_t)))
+        {
+            out.kernels.resize(out.header.kernel_count);
+        }
         for (shader_kernel_t& k : out.kernels)
         {
             if (!r.ok) { break; }
-            const size_t start = r.at;
-            r.read(&k.header, sizeof(shader_kernel_header_t));
-            r.read_array(k.vert, k.header.vert_words);
-            r.read_array(k.frag, k.header.frag_words);
-            r.read_array(k.comp, k.header.comp_words);
+            const u64 start = r.at;
+            r.read(k.header);
+            for (char* name :
+                 {k.header.entry, k.header.class_name, k.header.vert_name, k.header.frag_name, k.header.comp_name})
+            {
+                name[SHADER_NAME_MAX - 1] = '\0';
+            }
+            if (k.header.color_count > PIPELINE_MAX_COLOR_TARGETS) { r.fail(); }
+            k.vert = r.array<u32>(k.header.vert_words);
+            k.frag = r.array<u32>(k.header.frag_words);
+            k.comp = r.array<u32>(k.header.comp_words);
             if (r.ok)
             {
                 k.content_hash =

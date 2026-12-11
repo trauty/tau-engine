@@ -1,7 +1,7 @@
 #include "mesh_cooker.h"
 
-#include "tau/assets/bytes.h"
 #include "tau/assets/mesh_format.h"
+#include "tau/bytes.h"
 #include "tau/log.h"
 #include "tau/os.h"
 
