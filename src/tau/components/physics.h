@@ -1,10 +1,13 @@
 #pragma once
 
+#include "tau/asset.h"
 #include "tau/defines.h"
 #include "tau/math.h"
 
 namespace tau
 {
+    struct collision_mesh_t;
+
     enum class body_type_e : u8
     {
         STATIC,
@@ -32,7 +35,9 @@ namespace tau
     {
         BOX,
         SPHERE,
-        CAPSULE
+        CAPSULE,
+        // a cooked collision mesh: triangles (static, kinematic) or a convex hull
+        MESH
     };
 
     struct TAU_ENGINE_API collider_t
@@ -44,6 +49,7 @@ namespace tau
         f32 radius = 0.5f;
         // capsule, along local y, the caps included
         f32 height = 2.0f;
+        asset_t<collision_mesh_t> mesh;
         vec3 offset = {0.0f, 0.0f, 0.0f};
     };
 } // namespace tau

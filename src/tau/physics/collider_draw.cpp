@@ -1,13 +1,19 @@
+// clang-format off
+#include <Jolt/Jolt.h>
+// clang-format on
 #include "tau/components/physics.h"
 #include "tau/components/transform.h"
 #include "tau/ecs.h"
+#include "tau/physics/collision_mesh.h"
 #include "tau/physics/physics.h"
 #include "tau/physics/shape.h"
 #include "tau/render/overlay.h"
 #include "tau/systems/transform.h"
 
+#include <Jolt/Physics/Collision/Shape/ConvexHullShape.h>
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <numbers>
 #include <vector>
 
@@ -133,18 +139,106 @@ namespace tau::physics
             lines.line(top - vec3{0.0f, 0.0f, r}, bottom - vec3{0.0f, 0.0f, r});
         }
 
+        struct edge_t
+        {
+            vec3 a;
+            vec3 b;
+        };
+
+        bool before(const vec3& a, const vec3& b) { return std::memcmp(&a, &b, sizeof(vec3)) < 0; }
+
+        // mesh space, each edge once: a hull's faces, else every triangle
+        void build_edges(collision_mesh_t& mesh)
+        {
+            std::vector<edge_t> all;
+            const auto add = [&](const vec3& a, const vec3& b)
+            { all.push_back(before(b, a) ? edge_t{b, a} : edge_t{a, b}); };
+            const JPH::Shape& shape = *mesh.shape;
+            const JPH::Vec3 com = shape.GetCenterOfMass();
+
+            if (shape.GetSubType() == JPH::EShapeSubType::ConvexHull)
+            {
+                // points about the centre of mass
+                const auto& hull = static_cast<const JPH::ConvexHullShape&>(shape);
+                const auto point = [&](JPH::uint i)
+                {
+                    const JPH::Vec3 p = hull.GetPoint(i) + com;
+                    return vec3{p.GetX(), p.GetY(), p.GetZ()};
+                };
+                std::vector<JPH::uint> face(hull.GetNumPoints());
+                for (JPH::uint f = 0; f < hull.GetNumFaces(); f++)
+                {
+                    const JPH::uint n = hull.GetFaceVertices(f, static_cast<JPH::uint>(face.size()), face.data());
+                    for (JPH::uint i = 0; i < n; i++) { add(point(face[i]), point(face[(i + 1) % n])); }
+                }
+            }
+            else
+            {
+                constexpr int BATCH = 256;
+                std::vector<JPH::Float3> v(BATCH * 3);
+                JPH::Shape::GetTrianglesContext context;
+                shape.GetTrianglesStart(context, JPH::AABox::sBiggest(), com, JPH::Quat::sIdentity(),
+                                        JPH::Vec3::sOne());
+                for (int n = 0; (n = shape.GetTrianglesNext(context, BATCH, v.data())) > 0;)
+                {
+                    for (int t = 0; t < n; t++)
+                    {
+                        const JPH::Float3* c = &v[static_cast<size_t>(t) * 3];
+                        const vec3 p[3] = {
+                            {c[0].x, c[0].y, c[0].z},
+                            {c[1].x, c[1].y, c[1].z},
+                            {c[2].x, c[2].y, c[2].z}
+                        };
+                        add(p[0], p[1]);
+                        add(p[1], p[2]);
+                        add(p[2], p[0]);
+                    }
+                }
+            }
+
+            std::sort(all.begin(), all.end(),
+                      [](const edge_t& x, const edge_t& y) { return std::memcmp(&x, &y, sizeof(edge_t)) < 0; });
+            const auto last = std::unique(all.begin(), all.end(), [](const edge_t& x, const edge_t& y)
+                                          { return std::memcmp(&x, &y, sizeof(edge_t)) == 0; });
+            mesh.edges.clear();
+            mesh.edges.reserve(static_cast<size_t>(last - all.begin()) * 2);
+            for (auto it = all.begin(); it != last; ++it)
+            {
+                mesh.edges.push_back(it->a);
+                mesh.edges.push_back(it->b);
+            }
+        }
+
+        void add_mesh(lines_t& lines, const collider_t& collider, const vec3& scale, const vec3& offset)
+        {
+            collision_mesh_t* mesh = assets::get(collider.mesh);
+            if (!mesh || !mesh->shape) { return; }
+            if (mesh->edges.empty()) { build_edges(*mesh); }
+            lines.out.reserve(lines.out.size() + mesh->edges.size() / 2);
+            for (size_t i = 0; i + 1 < mesh->edges.size(); i += 2)
+            {
+                lines.line(mesh->edges[i] * scale + offset, mesh->edges[i + 1] * scale + offset);
+            }
+        }
+
         // the shape physics builds, in the shown pose
         void add_collider(ecs::registry_t& reg, ecs::entity_t entity, std::vector<renderer::overlay_line_t>& out)
         {
             const frame_t frame = frame_of(transform_system::shown_world_matrix(reg, entity));
-            const detail::shape_t shape = detail::shape_of(reg, entity, frame.scale);
-            lines_t lines{out, frame, color_of(reg.try_get<rigidbody_t>(entity))};
+            const rigidbody_t* rb = reg.try_get<rigidbody_t>(entity);
+            const detail::shape_t shape =
+                detail::shape_of(reg, entity, frame.scale, rb ? rb->type : body_type_e::STATIC);
+            lines_t lines{out, frame, color_of(rb)};
             switch (shape.kind)
             {
             case detail::shape_kind_e::BOX: add_box(lines, shape.half_extents, shape.offset); break;
             case detail::shape_kind_e::SPHERE: add_sphere(lines, shape.radius, shape.offset); break;
             case detail::shape_kind_e::CAPSULE:
                 add_capsule(lines, shape.radius, shape.half_height, shape.offset);
+                break;
+            case detail::shape_kind_e::TRIANGLES:
+            case detail::shape_kind_e::CONVEX:
+                add_mesh(lines, reg.get<collider_t>(entity), shape.scale, shape.offset);
                 break;
             case detail::shape_kind_e::EMPTY: break;
             }

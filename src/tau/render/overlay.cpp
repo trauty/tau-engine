@@ -224,6 +224,7 @@ namespace tau::renderer
         if (lines.empty()) { return; }
 
         const u32 first = static_cast<u32>(pending_lines.size());
+        pending_lines.reserve(pending_lines.size() + lines.size());
         for (const overlay_line_t& line : lines)
         {
             pending_lines.push_back({

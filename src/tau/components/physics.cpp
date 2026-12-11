@@ -1,6 +1,7 @@
 #include "tau/components/physics.h"
 
 #include "tau/components/reflect.h"
+#include "tau/physics/collision_mesh.h"
 #include "tau/physics/physics.h"
 #include "tau/reflection.h"
 
@@ -9,8 +10,10 @@ namespace tau::reflection
     namespace
     {
         bool is_box(const collider_t& c) { return c.shape == collider_shape_e::BOX; }
-        bool is_round(const collider_t& c) { return c.shape != collider_shape_e::BOX; }
+        bool is_round(const collider_t& c)
+        { return c.shape == collider_shape_e::SPHERE || c.shape == collider_shape_e::CAPSULE; }
         bool is_capsule(const collider_t& c) { return c.shape == collider_shape_e::CAPSULE; }
+        bool is_mesh(const collider_t& c) { return c.shape == collider_shape_e::MESH; }
     } // namespace
 
     void reflect_physics(types_t& types)
@@ -38,6 +41,9 @@ namespace tau::reflection
             .field<&collider_t::radius>(min(0.0), units::METRES, visible_if<&is_round>)
             .field<&collider_t::height>(min(0.0), units::METRES, tooltip("Along the local Y axis, the caps included"),
                                         visible_if<&is_capsule>)
+            .field<&collider_t::mesh>(tooltip("A model's .collision, cooked with its Collision import setting: "
+                                              "triangles for static and kinematic bodies, convex for any"),
+                                      visible_if<&is_mesh>)
             .field<&collider_t::offset>(units::METRES);
     }
 } // namespace tau::reflection

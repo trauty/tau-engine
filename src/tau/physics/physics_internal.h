@@ -8,6 +8,10 @@ namespace tau::physics::detail
 {
     struct state_t;
 
+    // Jolt's allocator, factory and types, per process while anything holds them (worlds, collision assets, cooks)
+    void acquire_jolt();
+    void release_jolt();
+
     void create(world_t& world);
     void destroy(world_t& world);
 

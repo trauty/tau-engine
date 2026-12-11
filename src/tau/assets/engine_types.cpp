@@ -11,6 +11,7 @@
 #include "tau/assets/shader.h"
 #include "tau/assets/skeleton.h"
 #include "tau/assets/texture.h"
+#include "tau/physics/collision_mesh.h"
 
 namespace tau::assets
 {
@@ -27,6 +28,10 @@ namespace tau::assets
         reg<skeleton_t>(
             {.display_name = "Skeleton", .cooked_extension = ".tauskel", .sub_extension = ".skeleton", .async = true});
         reg<clip_t>({.display_name = "Clip", .cooked_extension = ".tauclip", .sub_extension = ".clip", .async = true});
+        reg<collision_mesh_t>({.display_name = "Collision Mesh",
+                               .cooked_extension = ".taucollision",
+                               .sub_extension = ".collision",
+                               .async = true});
         reg<material_t>({.display_name = "Material",
                          .cooked_extension = ".taumat",
                          .source_extensions = {".mat"},

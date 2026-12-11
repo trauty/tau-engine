@@ -4,6 +4,7 @@
 #include <Jolt/Jolt.h>
 // clang-format on
 #include "tau/components/physics.h"
+#include "tau/components/tag.h"
 #include "tau/components/transform.h"
 #include "tau/ecs.h"
 #include "tau/log.h"
@@ -32,6 +33,7 @@
 #include <Jolt/Physics/Collision/Shape/CapsuleShape.h>
 #include <Jolt/Physics/Collision/Shape/EmptyShape.h>
 #include <Jolt/Physics/Collision/Shape/RotatedTranslatedShape.h>
+#include <Jolt/Physics/Collision/Shape/ScaledShape.h>
 #include <Jolt/Physics/Collision/Shape/SphereShape.h>
 #include <Jolt/Physics/PhysicsSystem.h>
 #include <Jolt/RegisterTypes.h>
@@ -53,6 +55,7 @@ namespace tau::physics::detail
 
     // around what moved, changed shape or went: sleeping bodies resting on it wake
     constexpr f32 WAKE_MARGIN = 0.05f;
+    constexpr f32 MIN_MASS = 0.001f;
 
     JPH::ObjectLayer object_layer(u32 layer, bool moving)
     { return static_cast<JPH::ObjectLayer>((std::min(layer, MAX_LAYERS - 1) << 1) | (moving ? 1u : 0u)); }
@@ -250,6 +253,7 @@ namespace tau::physics::detail
 
     namespace
     {
+        std::mutex g_jolt_mutex;
         u32 g_jolt_users = 0;
 
         void trace(const char* format, ...)
@@ -261,27 +265,32 @@ namespace tau::physics::detail
             va_end(args);
             TAU_LOG_WARN("PHYSICS", "{}", buffer);
         }
+    } // namespace
 
-        // jolt allocator/factory/types are per process
-        void acquire_jolt()
-        {
-            if (g_jolt_users++ > 0) { return; }
+    // from load jobs too
+    void acquire_jolt()
+    {
+        std::scoped_lock lock(g_jolt_mutex);
+        if (g_jolt_users++ > 0) { return; }
 
-            JPH::RegisterDefaultAllocator();
-            JPH::Trace = &trace;
-            JPH::Factory::sInstance = new JPH::Factory;
-            JPH::RegisterTypes();
-        }
+        JPH::RegisterDefaultAllocator();
+        JPH::Trace = &trace;
+        JPH::Factory::sInstance = new JPH::Factory;
+        JPH::RegisterTypes();
+    }
 
-        void release_jolt()
-        {
-            if (--g_jolt_users > 0) { return; }
+    void release_jolt()
+    {
+        std::scoped_lock lock(g_jolt_mutex);
+        if (--g_jolt_users > 0) { return; }
 
-            JPH::UnregisterTypes();
-            delete JPH::Factory::sInstance;
-            JPH::Factory::sInstance = nullptr;
-        }
+        JPH::UnregisterTypes();
+        delete JPH::Factory::sInstance;
+        JPH::Factory::sInstance = nullptr;
+    }
 
+    namespace
+    {
         JPH::Vec3 to_jolt(const vec3& v) { return {v.x, v.y, v.z}; }
         JPH::Quat to_jolt(const quat& q) { return JPH::Quat(q.x, q.y, q.z, q.w).Normalized(); }
         vec3 from_jolt(JPH::Vec3Arg v) { return {v.GetX(), v.GetY(), v.GetZ()}; }
@@ -387,6 +396,10 @@ namespace tau::physics::detail
             return {from.position + (to.position - from.position) * t, normalize(rotation)};
         }
 
+        // Jolt rounds a box's corners by it: at most its smallest half extent
+        f32 convex_radius(const vec3& half)
+        { return std::min(JPH::cDefaultConvexRadius, std::min(std::min(half.x, half.y), half.z)); }
+
         JPH::RefConst<JPH::Shape> build_shape(const shape_t& shape)
         {
             JPH::RefConst<JPH::Shape> built;
@@ -395,14 +408,17 @@ namespace tau::physics::detail
             case shape_kind_e::EMPTY: return new JPH::EmptyShape();
             case shape_kind_e::SPHERE: built = new JPH::SphereShape(shape.radius); break;
             case shape_kind_e::CAPSULE: built = new JPH::CapsuleShape(shape.half_height, shape.radius); break;
-            case shape_kind_e::BOX:
+            case shape_kind_e::TRIANGLES:
+            case shape_kind_e::CONVEX:
             {
-                const vec3& half = shape.half_extents;
-                const f32 convex_radius =
-                    std::min(JPH::cDefaultConvexRadius, std::min(std::min(half.x, half.y), half.z));
-                built = new JPH::BoxShape(to_jolt(half), convex_radius);
+                const vec3& s = shape.scale;
+                built = shape.mesh;
+                if (s.x != 1.0f || s.y != 1.0f || s.z != 1.0f) { built = new JPH::ScaledShape(built, to_jolt(s)); }
                 break;
             }
+            case shape_kind_e::BOX:
+                built = new JPH::BoxShape(to_jolt(shape.half_extents), convex_radius(shape.half_extents));
+                break;
             }
 
             const vec3& offset = shape.offset;
@@ -454,14 +470,26 @@ namespace tau::physics::detail
             body.id = JPH::BodyID();
         }
 
+        void report_refused(const ecs::registry_t& reg, ecs::entity_t entity, const shape_t& shape)
+        {
+            if (!shape.refused) { return; }
+            const tag_t* tag = reg.try_get<tag_t>(entity);
+            TAU_LOG_ERROR("PHYSICS",
+                          "'{}' (entity {}): a dynamic body can't collide as triangles, it collides as nothing: import "
+                          "its model with Collision Convex",
+                          tag ? tag->name : std::string{}, entt::to_integral(entity));
+        }
+
         void create_body(state_t& state, ecs::registry_t& reg, ecs::entity_t entity, const rigidbody_t& rb,
                          const transform_t& transform, body_t& body, const placement_t& at)
         {
             JPH::BodyInterface& bodies = state.system.GetBodyInterface();
             const bool moving = rb.type != body_type_e::STATIC;
-            const shape_t shape = shape_of(reg, entity, at.scale);
+            const shape_t shape = shape_of(reg, entity, at.scale, rb.type);
+            report_refused(reg, entity, shape);
 
-            JPH::BodyCreationSettings settings(build_shape(shape), to_jolt(at.pose.position), to_jolt(at.pose.rotation),
+            const JPH::RefConst<JPH::Shape> built = build_shape(shape);
+            JPH::BodyCreationSettings settings(built, to_jolt(at.pose.position), to_jolt(at.pose.rotation),
                                                motion_type(rb.type), object_layer(rb.layer, moving));
             settings.mIsSensor = rb.is_sensor;
             settings.mCollideKinematicVsNonDynamic = rb.is_sensor && rb.type == body_type_e::KINEMATIC;
@@ -475,7 +503,16 @@ namespace tau::physics::detail
             if (rb.type == body_type_e::DYNAMIC)
             {
                 settings.mOverrideMassProperties = JPH::EOverrideMassProperties::CalculateInertia;
-                settings.mMassPropertiesOverride.mMass = std::max(rb.mass, 0.001f);
+                settings.mMassPropertiesOverride.mMass = std::max(rb.mass, MIN_MASS);
+            }
+            else if (rb.type == body_type_e::KINEMATIC && shape.kind == shape_kind_e::TRIANGLES)
+            {
+                // triangles have no volume: the box around them
+                const JPH::Vec3 size =
+                    JPH::Vec3::sMax(built->GetLocalBounds().GetSize(), JPH::Vec3::sReplicate(MIN_DIMENSION));
+                settings.mOverrideMassProperties = JPH::EOverrideMassProperties::MassAndInertiaProvided;
+                settings.mMassPropertiesOverride.SetMassAndInertiaOfSolidBox(size, 1.0f);
+                settings.mMassPropertiesOverride.ScaleToMass(std::max(rb.mass, MIN_MASS));
             }
 
             body.id =
@@ -513,7 +550,8 @@ namespace tau::physics::detail
         void replace_shape(state_t& state, const rigidbody_t& rb, body_t& body, const shape_t& shape)
         {
             JPH::AABox box = bounds(state, body.id);
-            state.system.GetBodyInterface().SetShape(body.id, build_shape(shape), true,
+            // triangles have no mass of their own: a kinematic body keeps its last
+            state.system.GetBodyInterface().SetShape(body.id, build_shape(shape), shape.kind != shape_kind_e::TRIANGLES,
                                                      rb.type == body_type_e::STATIC ? JPH::EActivation::DontActivate
                                                                                     : JPH::EActivation::Activate);
             body.shape = shape;
@@ -524,7 +562,10 @@ namespace tau::physics::detail
             if (rb.type == body_type_e::DYNAMIC)
             {
                 const JPH::BodyLockWrite lock(state.system.GetBodyLockInterface(), body.id);
-                if (lock.Succeeded()) { lock.GetBody().GetMotionProperties()->ScaleToMass(std::max(rb.mass, 0.001f)); }
+                if (lock.Succeeded())
+                {
+                    lock.GetBody().GetMotionProperties()->ScaleToMass(std::max(rb.mass, MIN_MASS));
+                }
             }
         }
 
@@ -678,6 +719,17 @@ namespace tau::physics::detail
             return world.registry.try_get<body_t>(entity);
         }
 
+        JPH::EBackFaceMode back_face_mode(const query_filter_t& filter)
+        { return filter.back_faces ? JPH::EBackFaceMode::CollideWithBackFaces : JPH::EBackFaceMode::IgnoreBackFaces; }
+
+        // over max_distance; none for a zero direction or distance
+        std::optional<JPH::RRayCast> jolt_ray(const ray_t& query, f32 max_distance)
+        {
+            const f32 length = tau::length(query.direction);
+            if (max_distance <= 0.0f || length <= 0.0f) { return std::nullopt; }
+            return JPH::RRayCast{to_jolt(query.origin), to_jolt(query.direction * (max_distance / length))};
+        }
+
         class query_layers_t final : public JPH::ObjectLayerFilter
         {
           public:
@@ -703,6 +755,18 @@ namespace tau::physics::detail
             JPH::BodyID m_ignore;
             bool m_sensors;
         };
+
+        void cast_ray(const world_t& world, const state_t& state, const JPH::RRayCast& ray,
+                      const query_filter_t& filter, JPH::CastRayCollector& collector)
+        {
+            JPH::RayCastSettings settings;
+            settings.mBackFaceModeTriangles = back_face_mode(filter);
+            // a ray starting inside a convex shape hits at 0
+            settings.mTreatConvexAsSolid = true;
+            const query_layers_t layers(filter.layers);
+            const query_bodies_t bodies(world, filter);
+            state.system.GetNarrowPhaseQuery().CastRay(ray, settings, collector, {}, layers, bodies);
+        }
 
         ray_hit_t make_hit(world_t& world, const state_t& state, const JPH::RRayCast& ray, const JPH::BodyID& id,
                            const JPH::SubShapeID& sub_shape, f32 fraction, f32 max_distance)
@@ -733,9 +797,10 @@ namespace tau::physics::detail
             JPH::AllHitCollisionCollector<JPH::CollideShapeCollector> collector;
             const query_layers_t layers(filter.layers);
             const query_bodies_t bodies(world, filter);
-            state->system.GetNarrowPhaseQuery().CollideShape(&shape, JPH::Vec3::sReplicate(1.0f), at,
-                                                             JPH::CollideShapeSettings(), JPH::RVec3::sZero(),
-                                                             collector, {}, layers, bodies);
+            JPH::CollideShapeSettings settings;
+            settings.mBackFaceMode = back_face_mode(filter);
+            state->system.GetNarrowPhaseQuery().CollideShape(&shape, JPH::Vec3::sReplicate(1.0f), at, settings,
+                                                             JPH::RVec3::sZero(), collector, {}, layers, bodies);
 
             const JPH::BodyInterface& body_interface = state->system.GetBodyInterface();
             for (const JPH::CollideShapeResult& hit : collector.mHits)
@@ -816,8 +881,12 @@ namespace tau::physics::detail
                 continue;
             }
 
-            const shape_t shape = shape_of(reg, entity, at.scale);
-            if (!same_shape(body.shape, shape)) { replace_shape(*state, rb, body, shape); }
+            const shape_t shape = shape_of(reg, entity, at.scale, rb.type);
+            if (!same_shape(body.shape, shape))
+            {
+                report_refused(reg, entity, shape);
+                replace_shape(*state, rb, body, shape);
+            }
 
             body.previous = local_pose(transform);
         }
@@ -982,18 +1051,15 @@ namespace tau::physics
     std::optional<ray_hit_t> raycast(world_t& world, const ray_t& query, f32 max_distance, const query_filter_t& filter)
     {
         const state_t* state = detail::state_of(world);
-        const f32 length = tau::length(query.direction);
-        if (!state || max_distance <= 0.0f || length <= 0.0f) { return std::nullopt; }
+        const std::optional<JPH::RRayCast> ray = detail::jolt_ray(query, max_distance);
+        if (!state || !ray) { return std::nullopt; }
 
-        const JPH::RRayCast ray{detail::to_jolt(query.origin),
-                                detail::to_jolt(query.direction * (max_distance / length))};
-        JPH::RayCastResult result;
-        const detail::query_layers_t layers(filter.layers);
-        const detail::query_bodies_t bodies(world, filter);
-        if (!state->system.GetNarrowPhaseQuery().CastRay(ray, result, {}, layers, bodies)) { return std::nullopt; }
+        JPH::ClosestHitCollisionCollector<JPH::CastRayCollector> collector;
+        detail::cast_ray(world, *state, *ray, filter, collector);
+        if (!collector.HadHit()) { return std::nullopt; }
 
-        return detail::make_hit(world, *state, ray, result.mBodyID, result.mSubShapeID2, result.mFraction,
-                                max_distance);
+        const JPH::RayCastResult& hit = collector.mHit;
+        return detail::make_hit(world, *state, *ray, hit.mBodyID, hit.mSubShapeID2, hit.mFraction, max_distance);
     }
 
     void raycast_all(world_t& world, const ray_t& query, f32 max_distance, std::vector<ray_hit_t>& out,
@@ -1001,20 +1067,16 @@ namespace tau::physics
     {
         out.clear();
         const state_t* state = detail::state_of(world);
-        const f32 length = tau::length(query.direction);
-        if (!state || max_distance <= 0.0f || length <= 0.0f) { return; }
+        const std::optional<JPH::RRayCast> ray = detail::jolt_ray(query, max_distance);
+        if (!state || !ray) { return; }
 
-        const JPH::RRayCast ray{detail::to_jolt(query.origin),
-                                detail::to_jolt(query.direction * (max_distance / length))};
         JPH::AllHitCollisionCollector<JPH::CastRayCollector> collector;
-        const detail::query_layers_t layers(filter.layers);
-        const detail::query_bodies_t bodies(world, filter);
-        state->system.GetNarrowPhaseQuery().CastRay(ray, JPH::RayCastSettings(), collector, {}, layers, bodies);
+        detail::cast_ray(world, *state, *ray, filter, collector);
         collector.Sort();
 
         for (const JPH::RayCastResult& result : collector.mHits)
         {
-            out.push_back(detail::make_hit(world, *state, ray, result.mBodyID, result.mSubShapeID2, result.mFraction,
+            out.push_back(detail::make_hit(world, *state, *ray, result.mBodyID, result.mSubShapeID2, result.mFraction,
                                            max_distance));
         }
     }
@@ -1022,7 +1084,7 @@ namespace tau::physics
     void overlap_sphere(world_t& world, const vec3& center, f32 radius, std::vector<entity_ref_t>& out,
                         const query_filter_t& filter)
     {
-        JPH::SphereShape sphere(std::max(radius, 0.001f));
+        JPH::SphereShape sphere(std::max(radius, detail::MIN_DIMENSION));
         sphere.SetEmbedded();
         detail::overlapping(world, sphere, JPH::RMat44::sTranslation(detail::to_jolt(center)), out, filter);
     }
@@ -1030,10 +1092,10 @@ namespace tau::physics
     void overlap_box(world_t& world, const vec3& center, const vec3& half_extents, const quat& rotation,
                      std::vector<entity_ref_t>& out, const query_filter_t& filter)
     {
-        const vec3 half = {std::max(std::abs(half_extents.x), 0.001f), std::max(std::abs(half_extents.y), 0.001f),
-                           std::max(std::abs(half_extents.z), 0.001f)};
-        JPH::BoxShape box(detail::to_jolt(half),
-                          std::min(JPH::cDefaultConvexRadius, std::min(std::min(half.x, half.y), half.z)));
+        const vec3 half = {std::max(std::abs(half_extents.x), detail::MIN_DIMENSION),
+                           std::max(std::abs(half_extents.y), detail::MIN_DIMENSION),
+                           std::max(std::abs(half_extents.z), detail::MIN_DIMENSION)};
+        JPH::BoxShape box(detail::to_jolt(half), detail::convex_radius(half));
         box.SetEmbedded();
         detail::overlapping(world, box,
                             JPH::RMat44::sRotationTranslation(detail::to_jolt(rotation), detail::to_jolt(center)), out,

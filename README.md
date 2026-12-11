@@ -290,7 +290,7 @@ loads: the player, game state, a load screen. `TAU_ON_SCENE_LOADED()` and
 ### Physics
 
 An entity with a `rigidbody_t` gets a Jolt body when Play starts, shaped by its
-`collider_t` (a box, sphere or capsule; a unit box without one). Dynamic bodies
+`collider_t` (a box, sphere, capsule or mesh; a unit box without one). Dynamic bodies
 move their transform. Moving the transform yourself teleports a body (a static
 one also follows its parents) and wakes what rested on it; a kinematic body
 moves there over the step, pushing what it hits, so make moving platforms
@@ -321,9 +321,17 @@ TAU_SYSTEM(shoot, UPDATE);
   previous step's, an update system those of all steps this frame. Two
   entities get one BEGIN when they start touching and one END when they stop;
   a body falling asleep ends nothing.
+* **Mesh colliders** come from a model's **Collision** import setting: per
+  mesh a `.collision`, and its prefab's mesh entities get the collider.
+  Triangles suit static and kinematic bodies (the prefab adds a static
+  rigidbody; a dynamic body with triangles collides as nothing and logs an
+  error); Convex is the hull, at most 256 points, for any body. Triangles
+  collide from their front (counter-clockwise) side only, so a small fast body
+  can pass a floor within one step: make it `continuous`.
 * **Queries** (`raycast`, `raycast_all`, `overlap_sphere`, `overlap_box`) skip
-  sensors unless the filter asks for them, and see bodies only, so nothing
-  before Play. The list queries refill a vector you keep.
+  sensors unless the filter asks for them, hit triangles from the front unless
+  it sets `back_faces`, and see bodies only, so nothing before Play. The list
+  queries refill a vector you keep.
 * The toolbar's **Colliders** toggle outlines every collider, in Edit and Play.
 
 ### Standalone (no editor)

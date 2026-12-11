@@ -37,6 +37,16 @@ namespace tau
         f32 clip = 0.0f;
     };
 
+    // what the import cooks per mesh for physics (a <mesh>.collision), the prefab's colliders with it
+    enum class mesh_collision_e : u8
+    {
+        NONE,
+        // static and kinematic bodies
+        TRIANGLES,
+        // any body; at most 256 points
+        CONVEX,
+    };
+
     struct material_t;
 
     struct material_remap_t
@@ -51,6 +61,7 @@ namespace tau
         bool face_forward = false;
         bool submeshes_as_entities = false;
         bool generate_tangents = true;
+        mesh_collision_e collision = mesh_collision_e::NONE;
         bool import_animations = true;
         // nits of emissive 1
         f32 emission_scale = 1.0f;

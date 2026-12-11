@@ -19,6 +19,7 @@
 #include "tau/assets/shader_format.h"
 #include "tau/assets/texture.h"
 #include "tau/log.h"
+#include "tau/physics/collision_mesh.h"
 #include "tau/vfs.h"
 
 #include <fstream>
@@ -201,14 +202,15 @@ namespace tau::cooker
 
         std::string lut_identity() { return "lut" + std::to_string(texture::LUT_COOK_VERSION); }
 
-        // meshes, skeletons, clips, materials, the prefab and embedded textures
+        // meshes, skeletons, clips, materials, collision meshes (Jolt's own format), the prefab and embedded textures
         std::string model_identity()
         {
             return "model" + std::to_string(TAU_MODEL_VERSION) + "." + std::to_string(model::COOK_VERSION) + ".mesh" +
                    std::to_string(TAU_MESH_VERSION) + ".skel" + std::to_string(TAU_SKELETON_VERSION) + ".clip" +
                    std::to_string(TAU_CLIP_VERSION) + ".mat" + std::to_string(TAU_MATERIAL_VERSION) + ".scene" +
                    std::to_string(TAU_SCENE_VERSION) + ".prefab" + std::to_string(TAU_PREFAB_VERSION) + ".meshopt-" +
-                   std::to_string(MESHOPTIMIZER_VERSION) + "." + texture_identity();
+                   std::to_string(MESHOPTIMIZER_VERSION) + ".collision" + std::to_string(TAU_COLLISION_VERSION) +
+                   ".jolt-" + std::to_string(physics::jolt_version()) + "." + texture_identity();
         }
 
         std::string material_identity() { return "material" + std::to_string(TAU_MATERIAL_VERSION); }

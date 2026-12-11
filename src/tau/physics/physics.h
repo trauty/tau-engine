@@ -42,6 +42,8 @@ namespace tau::physics
     {
         u32 layers = ALL_LAYERS;
         bool sensors = false;
+        // triangle colliders from behind too; bodies collide with their front faces only (counter-clockwise)
+        bool back_faces = false;
         entity_ref_t ignore;
     };
 

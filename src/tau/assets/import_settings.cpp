@@ -85,6 +85,7 @@ namespace tau::reflection
         enumeration<texture_kind_e>(types).value<texture_kind_e::HDRI>(
             tooltip("An equirect HDR image cooked into an RGBA16F cube, a sky"));
         enumeration<texture_compression_e>(types).value<texture_compression_e::NONE>(tooltip("Uncompressed RGBA8"));
+        enumeration<mesh_collision_e>(types);
 
         structure<texture_import_t>(types)
             .field<&texture_import_t::kind>()
@@ -111,6 +112,10 @@ namespace tau::reflection
             .field<&model_import_t::generate_tangents>(
                 tooltip("Where the source has none (meshoptimizer). Off: zero, shaders derive a frame from the uv "
                         "gradient"))
+            .field<&model_import_t::collision>(
+                tooltip("Per mesh a .collision for collider_t's Mesh shape; the prefab's mesh entities get the "
+                        "collider (Triangles: and a static rigidbody). Triangles: static and kinematic bodies only. "
+                        "Convex: the hull, any body"))
             .field<&model_import_t::import_animations>()
             .field<&model_import_t::emission_scale>(
                 min(0.0), units::NITS, tooltip("Nits of emissive 1 x emission strength (glTF emission has no unit)"))

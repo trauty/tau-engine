@@ -1,5 +1,6 @@
 #include "model_cooker.h"
 
+#include "tau-cooker/collision_cooker.h"
 #include "tau-cooker/gltf_reader.h"
 #include "tau-cooker/material_cooker.h"
 #include "tau-cooker/mesh_cooker.h"
@@ -17,6 +18,7 @@
 #include "tau/assets/skeleton.h"
 #include "tau/assets/texture.h"
 #include "tau/bytes.h"
+#include "tau/components/physics.h"
 #include "tau/guid.h"
 #include "tau/guid_json.h"
 #include "tau/hash.h"
@@ -44,6 +46,8 @@ namespace tau::cooker::model
             model_import_t settings;
             // [mesh][0] whole, or [mesh][primitive] with submeshes_as_entities
             std::vector<std::vector<std::string>> meshes;
+            // beside each of meshes, empty for none (setting off, skinned)
+            std::vector<std::vector<std::string>> collisions;
             std::vector<std::string> materials;
             // embedded images only, external ones stay their own assets
             std::vector<std::string> images;
@@ -146,10 +150,25 @@ namespace tau::cooker::model
                                          settings.skipped_clips.end();
                 plan.clips.push_back(skipped ? std::string{} : name);
             }
+
+            // last, so turning it on renames nothing; a mesh's own stem stays unique among them
+            for (size_t m = 0; m < plan.meshes.size(); m++)
+            {
+                const std::vector<primitive_desc_t>& primitives = desc.meshes[m].primitives;
+                std::vector<std::string>& names = plan.collisions.emplace_back();
+                for (size_t i = 0; i < plan.meshes[m].size(); i++)
+                {
+                    const bool skinned = collision::skinned(collision::parts_of(primitives, plan.meshes[m].size(), i));
+                    names.push_back(settings.collision == mesh_collision_e::NONE || skinned
+                                        ? std::string{}
+                                        : namer.take(fs::path(plan.meshes[m][i]).stem().string(),
+                                                     "collision_" + std::to_string(m), ".collision"));
+                }
+            }
             return plan;
         }
 
-        // the outputs in a fixed order: prefab, meshes, materials, images, skeletons, clips
+        // the outputs in a fixed order: prefab, meshes, materials, images, skeletons, clips, collisions
         std::vector<output_t> outputs_of(const plan_t& plan)
         {
             std::vector<output_t> out;
@@ -167,6 +186,13 @@ namespace tau::cooker::model
             for (const std::string& name : plan.clips)
             {
                 if (!name.empty()) { out.push_back({name, get_type_id<clip_t>(), 0}); }
+            }
+            for (const std::vector<std::string>& names : plan.collisions)
+            {
+                for (const std::string& name : names)
+                {
+                    if (!name.empty()) { out.push_back({name, get_type_id<collision_mesh_t>(), 0}); }
+                }
             }
             return out;
         }
@@ -346,8 +372,18 @@ namespace tau::cooker::model
 
             nlohmann::json mesh_ref(const std::string& name) const { return sub_asset_ref(name, "mesh"); }
 
+            // a named enum value
+            static nlohmann::json enum_value(std::string_view name, i32 value)
+            {
+                return {
+                    {"n",  name                                    },
+                    {"ty", static_cast<u8>(scene_value_type_e::I32)},
+                    {"v",  value                                   }
+                };
+            }
+
             nlohmann::json components(const std::string& name, const f32* t, const f32* r, const f32* s,
-                                      const std::string* mesh) const
+                                      const std::string* mesh, const std::string* collision = nullptr) const
             {
                 nlohmann::json out = {
                     {"tag_t",       {{"name", tagged(scene_value_type_e::STRING, name)}}},
@@ -366,6 +402,21 @@ namespace tau::cooker::model
                         {"active",       tagged(scene_value_type_e::BOOL,           true)           },
                         {"casts_shadow", tagged(scene_value_type_e::BOOL,           true)           },
                     };
+                }
+                if (collision && !collision->empty())
+                {
+                    out["collider_t"] = {
+                        {"shape", enum_value("MESH", static_cast<i32>(collider_shape_e::MESH))},
+                        {"mesh",
+                         tagged(scene_value_type_e::ASSET_REF, sub_asset_ref(*collision, collision_mesh_t::type_key))},
+                    };
+                    // until a collider alone is a static body
+                    if (plan.settings.collision == mesh_collision_e::TRIANGLES)
+                    {
+                        out["rigidbody_t"] = {
+                            {"type", enum_value("STATIC", static_cast<i32>(body_type_e::STATIC))}
+                        };
+                    }
                 }
                 return out;
             }
@@ -504,6 +555,7 @@ namespace tau::cooker::model
 
                 const std::vector<std::string>* mesh_names =
                     n.mesh >= 0 && static_cast<size_t>(n.mesh) < plan.meshes.size() ? &plan.meshes[n.mesh] : nullptr;
+                const std::vector<std::string>* collision_names = mesh_names ? &plan.collisions[n.mesh] : nullptr;
                 const bool split = mesh_names && mesh_names->size() > 1;
 
                 const std::string shown = parent == 0 && n.name.empty() ? root_name : name;
@@ -511,7 +563,8 @@ namespace tau::cooker::model
                 const u64 id = id_of(path);
                 const size_t entry = add(id, parent,
                                          components(shown, n.translation, n.rotation, n.scale,
-                                                    mesh_names && !split ? &mesh_names->front() : nullptr));
+                                                    mesh_names && !split ? &mesh_names->front() : nullptr,
+                                                    mesh_names && !split ? &collision_names->front() : nullptr));
                 link(last_child, parent, entry);
 
                 if (split)
@@ -523,7 +576,8 @@ namespace tau::cooker::model
                     {
                         const std::string& mesh = (*mesh_names)[p];
                         const size_t part = add(id_of(path + "/#" + std::to_string(p)), id,
-                                                components(fs::path(mesh).stem().string(), zero, identity, one, &mesh));
+                                                components(fs::path(mesh).stem().string(), zero, identity, one, &mesh,
+                                                           &(*collision_names)[p]));
                         link(last_child, id, part);
                     }
                 }
@@ -887,6 +941,38 @@ namespace tau::cooker::model
             {
                 const fs::path out = cooked(dir, guid_of_name(names[i]), get_type_id<mesh_t>());
                 if (mesh::write_mesh(mesh, parts[i], plan.settings.generate_tangents, out.generic_string()))
+                {
+                    outputs.push_back(out);
+                }
+                else
+                {
+                    ok = false;
+                }
+            }
+        }
+
+        // collision meshes: the primitives of each mesh output
+        const collision_kind_e collision_kind = plan.settings.collision == mesh_collision_e::CONVEX
+                                                    ? collision_kind_e::CONVEX
+                                                    : collision_kind_e::TRIANGLES;
+        for (size_t m = 0; m < desc.meshes.size(); m++)
+        {
+            for (size_t i = 0; i < plan.collisions[m].size(); i++)
+            {
+                const std::string& name = plan.collisions[m][i];
+                if (name.empty())
+                {
+                    if (plan.settings.collision != mesh_collision_e::NONE)
+                    {
+                        TAU_LOG_WARN("MODEL_COOKER", "{}: {} is skinned, it gets no collision mesh", source,
+                                     plan.meshes[m][i]);
+                    }
+                    continue;
+                }
+
+                const auto parts = collision::parts_of(desc.meshes[m].primitives, plan.meshes[m].size(), i);
+                const fs::path out = cooked(dir, guid_of_name(name), get_type_id<collision_mesh_t>());
+                if (collision::write_collision(parts, collision_kind, plan.meshes[m][i], out.generic_string()))
                 {
                     outputs.push_back(out);
                 }
