@@ -28,12 +28,20 @@ namespace tau
         U64 = 16,
         F64 = 17,
         ENUM = 18,
+        I8 = 19,
+        U8 = 20,
+        I16 = 21,
+        U16 = 22,
     };
 
     enum class scalar_e : u8_t
     {
         NONE,
         BOOL,
+        I8,
+        U8,
+        I16,
+        U16,
         I32,
         U32,
         I64,
@@ -55,6 +63,10 @@ namespace tau
         switch (type)
         {
         case scene_value_type_e::BOOL: return {scalar_e::BOOL, 1};
+        case scene_value_type_e::I8: return {scalar_e::I8, 1};
+        case scene_value_type_e::U8: return {scalar_e::U8, 1};
+        case scene_value_type_e::I16: return {scalar_e::I16, 1};
+        case scene_value_type_e::U16: return {scalar_e::U16, 1};
         case scene_value_type_e::I32: return {scalar_e::I32, 1};
         case scene_value_type_e::U32: return {scalar_e::U32, 1};
         case scene_value_type_e::I64: return {scalar_e::I64, 1};
@@ -75,7 +87,11 @@ namespace tau
         switch (scalar)
         {
         case scalar_e::NONE: return 0;
-        case scalar_e::BOOL: return 1;
+        case scalar_e::BOOL:
+        case scalar_e::I8:
+        case scalar_e::U8: return 1;
+        case scalar_e::I16:
+        case scalar_e::U16: return 2;
         case scalar_e::I32:
         case scalar_e::U32:
         case scalar_e::F32: return 4;

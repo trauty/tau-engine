@@ -281,6 +281,10 @@ namespace tau::editor::panels
             {
             case scalar_e::NONE: return false;
             case scalar_e::BOOL: return ImGui::Checkbox(label, static_cast<bool*>(data));
+            case scalar_e::I8: type = ImGuiDataType_S8; break;
+            case scalar_e::U8: type = ImGuiDataType_U8; break;
+            case scalar_e::I16: type = ImGuiDataType_S16; break;
+            case scalar_e::U16: type = ImGuiDataType_U16; break;
             case scalar_e::I32: type = ImGuiDataType_S32; break;
             case scalar_e::U32: type = ImGuiDataType_U32; break;
             case scalar_e::I64: type = ImGuiDataType_S64; break;

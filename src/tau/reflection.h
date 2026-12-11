@@ -14,6 +14,7 @@
 #include "tau/nameof.h"
 #include "tau/systems/enabled.h"
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <optional>
@@ -222,6 +223,58 @@ namespace tau::reflection
     template <typename F>
     constexpr bool is_entity_ref = std::is_same_v<F, entity_ref_t> || std::is_same_v<F, std::vector<entity_ref_t>>;
 
+    // the id of a reflected type: its key's hash (scene components, data assets, enums)
+    template <typename T>
+    constexpr u32_t type_hash()
+    { return hash_string(type_key<T>()); }
+
+    // ctx while the id is free or T's own; else a context nothing reads, logged naming both types
+    TAU_ENGINE_API ctx_t& registration_ctx(ctx_t& ctx, u32_t id, const entt::type_info& info, std::string_view key);
+
+    // a field id another field of the type holds (another name, or bound earlier in this registration): logged, the
+    // later one left out. The same field again (a second registration into one context) is not taken
+    TAU_ENGINE_API bool field_id_taken(const type_t& owner, u32_t id, std::string_view name, bool bound_here);
+
+    // a type's earlier key: data saved under it loads as the type, the next save writes the new key
+    TAU_ENGINE_API void add_key_alias(std::string_view from, std::string_view to);
+    // the key a saved one names now: itself unless a type was renamed from it
+    TAU_ENGINE_API u32_t current_key_hash(u32_t hash);
+    TAU_ENGINE_API std::optional<std::string> renamed_key(std::string_view key);
+
+    namespace field_detail
+    {
+        template <typename F>
+        constexpr bool is_char = std::is_same_v<F, char> || std::is_same_v<F, wchar_t> || std::is_same_v<F, char8_t> ||
+                                 std::is_same_v<F, char16_t> || std::is_same_v<F, char32_t>;
+
+        // shapes no value walker takes: other containers, views, optionals, variants, smart pointers, pairs, callables
+        template <typename F>
+        constexpr bool unsupported_class =
+            requires { typename F::key_type; } || requires { typename F::element_type; } ||
+            requires { typename F::first_type; } || requires(const F& f) { f.has_value(); } ||
+            requires(const F& f) { f.valueless_by_exception(); } || requires { &F::operator(); } ||
+            (requires { typename F::value_type; } && requires(const F& f) { f.size(); });
+
+        template <typename F>
+        struct reflectable_t
+        {
+            static constexpr bool value = (std::is_arithmetic_v<F> && !is_char<F> && !std::is_same_v<F, long double>) ||
+                                          std::is_enum_v<F> || std::is_same_v<F, std::string> ||
+                                          (std::is_class_v<F> && !unsupported_class<F>);
+        };
+
+        template <typename E, typename A>
+        struct reflectable_t<std::vector<E, A>>
+        {
+            static constexpr bool value = !std::is_same_v<E, bool> && reflectable_t<E>::value;
+        };
+    } // namespace field_detail
+
+    // a field type the encoders, the snapshot and the inspector take; a class type must be registered (checked at
+    // run_registrations), an enum needs its enumeration
+    template <typename F>
+    concept reflectable_field = field_detail::reflectable_t<F>::value;
+
     template <auto MemberPtr>
     editor_prop_t field_prop(const char* label)
     {
@@ -243,11 +296,16 @@ namespace tau::reflection
     class fields_t
     {
       public:
-        fields_t(ctx_t& ctx, const char* label, prop_flags_e flags = prop_flags_e::NONE) : m_factory(ctx)
+        fields_t(ctx_t& ctx, const char* label, prop_flags_e flags = prop_flags_e::NONE)
+            : m_ctx(&registration_ctx(ctx, type_hash<T>(), entt::type_id<T>(), type_key<T>())), m_factory(*m_ctx),
+              m_registered(m_ctx == &ctx)
         {
-            m_factory.type(tau::hash_string(tau::type_name<T>()), tau::type_label<T>.c_str())
+            m_factory.type(type_hash<T>(), type_key_text<T>.c_str())
                 .template custom<editor_prop_t>(flagged(editor_prop_t{label}, flags));
         }
+
+        // false: another type holds T's key, its registration goes nowhere
+        bool registered() const { return m_registered; }
 
         template <auto MemberPtr>
         Self& field(const char* label, prop_flags_e flags = prop_flags_e::NONE)
@@ -268,18 +326,14 @@ namespace tau::reflection
         Self& accessor(const char* label, stable_id id, prop_flags_e flags = prop_flags_e::NONE)
         {
             m_last = flagged(editor_prop_t{label}, flags);
-            m_factory.template data<Setter, Getter>(tau::hash_string(id.name), id.name)
-                .template custom<editor_prop_t>(m_last);
-            return self();
+            return bind_accessor<Setter, Getter>(id);
         }
 
         template <auto Setter, auto Getter>
         Self& accessor(const char* label, unit_e unit, stable_id id, prop_flags_e flags = prop_flags_e::NONE)
         {
             m_last = flagged(editor_prop_t{label, unit}, flags);
-            m_factory.template data<Setter, Getter>(tau::hash_string(id.name), id.name)
-                .template custom<editor_prop_t>(m_last);
-            return self();
+            return bind_accessor<Setter, Getter>(id);
         }
 
         // the field before is shown only while Fn(const T&) holds (fields of one light type, say)
@@ -287,7 +341,7 @@ namespace tau::reflection
         Self& visible_if()
         {
             m_last.visible = [](const void* instance) { return Fn(*static_cast<const T*>(instance)); };
-            m_factory.template custom<editor_prop_t>(m_last);
+            if (m_bound) { m_factory.template custom<editor_prop_t>(m_last); }
             return self();
         }
 
@@ -302,11 +356,27 @@ namespace tau::reflection
             return prop;
         }
 
+        template <auto Setter, auto Getter>
+        Self& bind_accessor(stable_id id)
+        {
+            const u32_t hash = tau::hash_string(id.name);
+            m_bound = take_id(hash, id.name);
+            if (m_bound)
+            {
+                m_factory.template data<Setter, Getter>(hash, id.name).template custom<editor_prop_t>(m_last);
+            }
+            return self();
+        }
+
         template <auto MemberPtr>
         Self& bind_field(u32_t id, const char* name, editor_prop_t prop)
         {
             using member_t = std::remove_cv_t<typename member_type_t<decltype(MemberPtr)>::type>;
             static_assert(!is_entity_ref<member_t>, "store ecs::entity_t, entity_ref_t holds a world pointer");
+            static_assert(reflectable_field<member_t>,
+                          "no value walker takes this field's type: a number (no char), bool, enum, std::string, "
+                          "vec / quat / color, asset_t, data_ref_t, ecs::entity_t, a registered struct or a "
+                          "std::vector of these");
             if constexpr (requires { Self::NO_ENTITY_FIELDS; })
             {
                 static_assert(!std::is_same_v<member_t, ecs::entity_t> &&
@@ -314,12 +384,26 @@ namespace tau::reflection
                               "a data asset lives in no world, it cannot name an entity");
             }
             m_last = prop;
-            m_factory.template data<MemberPtr>(id, name).template custom<editor_prop_t>(m_last);
+            m_bound = take_id(id, name);
+            if (m_bound) { m_factory.template data<MemberPtr>(id, name).template custom<editor_prop_t>(m_last); }
             return self();
         }
 
+        bool take_id(u32_t id, std::string_view name)
+        {
+            const bool bound_here = std::ranges::find(m_ids, id) != m_ids.end();
+            if (field_id_taken(resolve<T>(*m_ctx), id, name, bound_here)) { return false; }
+            m_ids.push_back(id);
+            return true;
+        }
+
+        ctx_t* m_ctx;
         factory<T> m_factory;
+        bool m_registered;
+        std::vector<u32_t> m_ids;
         editor_prop_t m_last;
+        // the last field went in (custom() reaches it)
+        bool m_bound = true;
     };
 
     template <typename T>
@@ -335,6 +419,13 @@ namespace tau::reflection
         component_t& on_changed()
         {
             this->m_factory.template func<Fn>("on_changed"_h);
+            return *this;
+        }
+
+        // saved under old_key before: loads as this type, saves as its own key
+        component_t& renamed_from(const char* old_key)
+        {
+            if (this->registered()) { add_key_alias(old_key, type_key<T>()); }
             return *this;
         }
     };
@@ -366,11 +457,9 @@ namespace tau::reflection
     class enumeration_t
     {
       public:
-        enumeration_t(ctx_t& ctx, const char* label) : m_factory(ctx)
-        {
-            m_factory.type(tau::hash_string(tau::type_name<E>()), tau::type_label<E>.c_str())
-                .template custom<editor_prop_t>(label);
-        }
+        enumeration_t(ctx_t& ctx, const char* label)
+            : m_factory(registration_ctx(ctx, type_hash<E>(), entt::type_id<E>(), type_key<E>()))
+        { m_factory.type(type_hash<E>(), type_key_text<E>.c_str()).template custom<editor_prop_t>(label); }
 
         template <auto EnumValue>
         enumeration_t& value()
@@ -424,6 +513,7 @@ namespace tau::reflection
 
     TAU_ENGINE_API void add_registration(register_func_t fn);
 
+    // then logs every field no value walker takes (an unregistered struct or enum), once per run
     TAU_ENGINE_API void run_registrations(ctx_t& ctx);
 
     struct registrar_t

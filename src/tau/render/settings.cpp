@@ -123,7 +123,7 @@ namespace tau::renderer::settings
             g_layer = row->layer.handle;
             g_layer_version = version_of(g_layer);
             const data_asset_t* layer = assets::get(asset_t<data_asset_t>{g_layer});
-            if (layer == nullptr || layer->type_hash != data::type_hash<graphics_settings_t>())
+            if (layer == nullptr || layer->type_hash != reflection::type_hash<graphics_settings_t>())
             {
                 TAU_LOG_ERROR("SETTINGS", "Preset '{}' names no graphics settings asset", g_preset);
                 return false;

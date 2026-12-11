@@ -11,9 +11,11 @@
 
 #include <algorithm>
 #include <cstring>
+#include <limits>
 #include <mutex>
 #include <span>
 #include <string>
+#include <type_traits>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -42,6 +44,10 @@ namespace tau::serialization
                 {
                 case scalar_e::NONE: break;
                 case scalar_e::BOOL: return *at != 0;
+                case scalar_e::I8: return scalar_json<i8_t>(at);
+                case scalar_e::U8: return scalar_json<u8_t>(at);
+                case scalar_e::I16: return scalar_json<i16_t>(at);
+                case scalar_e::U16: return scalar_json<u16_t>(at);
                 case scalar_e::I32: return scalar_json<i32_t>(at);
                 case scalar_e::U32: return scalar_json<u32_t>(at);
                 case scalar_e::I64: return scalar_json<i64_t>(at);
@@ -63,6 +69,15 @@ namespace tau::serialization
         bool scalar_from_json(const nlohmann::json& value, u8_t* at)
         {
             if (!value.is_number()) { return false; }
+            // a narrow integer takes only what it holds
+            if constexpr (std::is_integral_v<T> && sizeof(T) < sizeof(i64_t))
+            {
+                if (!value.is_number_integer()) { return false; }
+                const bool fits = value.is_number_unsigned()
+                                      ? value.get<u64_t>() <= static_cast<u64_t>(std::numeric_limits<T>::max())
+                                      : std::in_range<T>(value.get<i64_t>());
+                if (!fits) { return false; }
+            }
             const T scalar = value.get<T>();
             std::memcpy(at, &scalar, sizeof(T));
             return true;
@@ -79,6 +94,10 @@ namespace tau::serialization
                     if (!v.is_boolean() && !v.is_number()) { return false; }
                     *at = (v.is_boolean() ? v.get<bool>() : v.get<f64>() != 0.0) ? 1 : 0;
                     return true;
+                case scalar_e::I8: return scalar_from_json<i8_t>(v, at);
+                case scalar_e::U8: return scalar_from_json<u8_t>(v, at);
+                case scalar_e::I16: return scalar_from_json<i16_t>(v, at);
+                case scalar_e::U16: return scalar_from_json<u16_t>(v, at);
                 case scalar_e::I32: return scalar_from_json<i32_t>(v, at);
                 case scalar_e::U32: return scalar_from_json<u32_t>(v, at);
                 case scalar_e::I64: return scalar_from_json<i64_t>(v, at);
@@ -137,6 +156,10 @@ namespace tau::serialization
             {
             case scalar_e::NONE: break;
             case scalar_e::BOOL: return tau::reflection::any_t{ctx, *at != 0};
+            case scalar_e::I8: return scalar_any<i8_t>(ctx, at);
+            case scalar_e::U8: return scalar_any<u8_t>(ctx, at);
+            case scalar_e::I16: return scalar_any<i16_t>(ctx, at);
+            case scalar_e::U16: return scalar_any<u16_t>(ctx, at);
             case scalar_e::I32: return scalar_any<i32_t>(ctx, at);
             case scalar_e::U32: return scalar_any<u32_t>(ctx, at);
             case scalar_e::I64: return scalar_any<i64_t>(ctx, at);
@@ -147,10 +170,29 @@ namespace tau::serialization
             return {};
         }
 
+        // an integer target saturates (a float out of its range casts undefined)
         template <typename T, typename From>
         void store_cast(From value, void* out)
         {
-            const T cast = static_cast<T>(value);
+            T cast{};
+            if constexpr (std::is_integral_v<T> && std::is_floating_point_v<From>)
+            {
+                constexpr From lo = static_cast<From>(std::numeric_limits<T>::lowest());
+                constexpr From hi = static_cast<From>(std::numeric_limits<T>::max());
+                cast = !(value > lo)   ? std::numeric_limits<T>::lowest()
+                       : !(value < hi) ? std::numeric_limits<T>::max()
+                                       : static_cast<T>(value);
+            }
+            else if constexpr (std::is_integral_v<T> && std::is_integral_v<From>)
+            {
+                cast = std::in_range<T>(value)   ? static_cast<T>(value)
+                       : std::cmp_less(value, 0) ? std::numeric_limits<T>::lowest()
+                                                 : std::numeric_limits<T>::max();
+            }
+            else
+            {
+                cast = static_cast<T>(value);
+            }
             std::memcpy(out, &cast, sizeof(T));
         }
 
@@ -161,6 +203,10 @@ namespace tau::serialization
             {
             case scalar_e::NONE: return false;
             case scalar_e::BOOL: store_cast<u8_t>(value != From{} ? 1 : 0, out); return true;
+            case scalar_e::I8: store_cast<i8_t>(value, out); return true;
+            case scalar_e::U8: store_cast<u8_t>(value, out); return true;
+            case scalar_e::I16: store_cast<i16_t>(value, out); return true;
+            case scalar_e::U16: store_cast<u16_t>(value, out); return true;
             case scalar_e::I32: store_cast<i32_t>(value, out); return true;
             case scalar_e::U32: store_cast<u32_t>(value, out); return true;
             case scalar_e::I64: store_cast<i64_t>(value, out); return true;
@@ -186,6 +232,10 @@ namespace tau::serialization
             {
             case scalar_e::NONE: return false;
             case scalar_e::BOOL: return store_as<u8_t>(*at != 0 ? 1 : 0, to, out);
+            case scalar_e::I8: return store_as(load_scalar<i8_t>(at), to, out);
+            case scalar_e::U8: return store_as(load_scalar<u8_t>(at), to, out);
+            case scalar_e::I16: return store_as(load_scalar<i16_t>(at), to, out);
+            case scalar_e::U16: return store_as(load_scalar<u16_t>(at), to, out);
             case scalar_e::I32: return store_as(load_scalar<i32_t>(at), to, out);
             case scalar_e::U32: return store_as(load_scalar<u32_t>(at), to, out);
             case scalar_e::I64: return store_as(load_scalar<i64_t>(at), to, out);

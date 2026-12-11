@@ -226,7 +226,7 @@ namespace tau::editor::asset_editors
 
     void register_builtin(editor_context_t&)
     {
-        panels::add_slot_labels(hash_string(type_name<mesh_renderer_t>()), hash_string("materials"), &material_slots);
+        panels::add_slot_labels(reflection::type_hash<mesh_renderer_t>(), hash_string("materials"), &material_slots);
 
         add({
             .type_id = get_type_id<texture_t>(),

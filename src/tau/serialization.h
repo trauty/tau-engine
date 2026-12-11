@@ -28,7 +28,7 @@ namespace tau::serialization
     TAU_ENGINE_API void register_field_moves(u32_t data_hash, u32_t info_hash, std::span<const field_move_t> moves);
     template <typename T>
     void register_field_moves(std::span<const field_move_t> moves)
-    { register_field_moves(hash_string(type_name<T>()), entt::type_hash<T>::value(), moves); }
+    { register_field_moves(hash_string(type_key<T>()), entt::type_hash<T>::value(), moves); }
     // the type's moved flat fields regrouped in place (either key); false: nothing moved
     TAU_ENGINE_API bool migrate_fields(u32_t type_hash, std::vector<scene_property_t>& props);
 
@@ -39,7 +39,10 @@ namespace tau::serialization
 
     // a scene or prefab file as read: entities and members of the wrong JSON type dropped with a warning, so every
     // later reader may take the shape for granted; false: not an object
+    // then renames the keys of renamed types (rename_type_keys)
     TAU_ENGINE_API bool check_entities(nlohmann::json& doc, std::string_view source);
+    // components saved under a renamed type's earlier key, in entities and instance overrides, get its key now
+    TAU_ENGINE_API void rename_type_keys(nlohmann::json& doc);
 
     TAU_ENGINE_API scene_t scene_from_json(const nlohmann::json& scene_data);
     // a .tauscene image (asset_loader_t<scene_t>::load reads it back)

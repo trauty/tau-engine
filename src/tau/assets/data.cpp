@@ -144,6 +144,12 @@ namespace tau
         }
 
         apply_names(asset.fields, names);
+        // saved before its type was renamed
+        if (const std::optional<std::string> key = reflection::renamed_key(asset.type_name))
+        {
+            asset.type_name = *key;
+            asset.type_hash = hash_string(*key);
+        }
         // cooked before a regrouping of its type
         serialization::migrate_fields(asset.type_hash, asset.fields);
         asset.field_set = data::field_set_of(asset.fields);
@@ -174,16 +180,20 @@ namespace tau::data
 {
     namespace detail
     {
+        // the same type again (a reload) replaces its entry; another type on the hash is refused
         void add_type(const data_type_t& type)
         {
             std::scoped_lock lock(g_mutex);
             for (data_type_t& existing : g_types)
             {
-                if (existing.hash == type.hash)
+                if (existing.hash != type.hash) { continue; }
+                if (existing.name == type.name) { existing = type; }
+                else
                 {
-                    existing = type;
-                    return;
+                    TAU_LOG_ERROR("DATA", "The data type '{}' has the id {:08x} of '{}': not registered", type.name,
+                                  type.hash, existing.name);
                 }
+                return;
             }
             g_types.push_back(type);
         }
@@ -328,7 +338,9 @@ namespace tau::data
             return false;
         }
 
-        const std::string type_name = source["type"].get<std::string>();
+        // saved before its type was renamed: cooked as its key now
+        const std::string saved_type = source["type"].get<std::string>();
+        const std::string type_name = reflection::renamed_key(saved_type).value_or(saved_type);
         std::vector<scene_property_t> fields = parse_fields(source.value("fields", nlohmann::json::object()));
         serialization::migrate_fields(hash_string(type_name), fields);
 

@@ -5,6 +5,7 @@
 #include "tau/hash.h"
 #include "tau/log.h"
 #include "tau/os.h"
+#include "tau/reflection.h"
 #include "tau/serialization.h"
 
 #include <SDL3/SDL_iostream.h>
@@ -121,6 +122,8 @@ namespace tau
                     ok = false;
                     break;
                 }
+                // cooked before its type was renamed
+                comp.type_hash = reflection::current_key_hash(comp.type_hash);
 
                 comp.properties.reserve(std::min<u64_t>(prop_count, remaining(stream) / 5));
                 for (u32_t p = 0; p < prop_count && ok; p++)

@@ -20,7 +20,7 @@ namespace tau::assets
             .display_name = "Model",
             .cooked_extension = ".taumodel",
             .source_extensions = {".gltf", ".glb"},
-            .import_type = hash_string(type_name<model_import_t>()),
+            .import_type = hash_string(type_key<model_import_t>()),
             .has_sub_assets = true,
         });
         reg<mesh_t>({.display_name = "Mesh", .cooked_extension = ".taumesh", .sub_extension = ".mesh", .async = true});
@@ -36,7 +36,7 @@ namespace tau::assets
             .display_name = "Texture",
             .cooked_extension = ".ktx2",
             .source_extensions = {".png", ".jpg", ".jpeg", ".ktx2", ".hdr"},
-            .import_type = hash_string(type_name<texture_import_t>()),
+            .import_type = hash_string(type_key<texture_import_t>()),
             .async = true,
         });
         reg<lut_t>({.display_name = "LUT", .cooked_extension = ".ktx2", .source_extensions = {".cube"}, .async = true});

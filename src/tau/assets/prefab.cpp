@@ -4,6 +4,7 @@
 #include "tau/assets/scene_format.h"
 #include "tau/assets/value_io.h"
 #include "tau/log.h"
+#include "tau/serialization.h"
 
 #include <SDL3/SDL_iostream.h>
 #include <algorithm>
@@ -77,6 +78,8 @@ namespace tau
                 TAU_LOG_ERROR("PREFAB", "Its source is not readable, recook: {}", path);
                 return std::nullopt;
             }
+            // cooked before one of its types was renamed
+            serialization::rename_type_keys(prefab.source);
         }
         prefab.refs = serialization::load_prefab_refs(assets, nested);
         prefab.generation = prefab_t::next_generation();

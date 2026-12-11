@@ -271,8 +271,11 @@ namespace tau::serialization
                                                                                          : guid::from_json(parent);
 
             const nlohmann::json components = entity_json.value("components", nlohmann::json::object());
-            for (const auto& [type_key, props_json] : components.items())
+            for (const auto& [saved_key, props_json] : components.items())
             {
+                // saved before its type was renamed
+                const std::optional<std::string> renamed = tau::reflection::renamed_key(saved_key);
+                const std::string& type_key = renamed ? *renamed : saved_key;
                 scene_component_t& out_comp = out_entity.components.emplace_back();
                 out_comp.type_hash = key_to_hash(type_key);
                 if (!is_numeric_key(type_key)) { out_comp.type_name = type_key; }
@@ -426,6 +429,62 @@ namespace tau::serialization
         };
     } // namespace
 
+    namespace
+    {
+        void rename_keys(nlohmann::json& components)
+        {
+            if (!components.is_object()) { return; }
+            std::vector<std::pair<std::string, std::string>> renames;
+            for (const auto& [key, value] : components.items())
+            {
+                if (std::optional<std::string> to = tau::reflection::renamed_key(key))
+                {
+                    renames.emplace_back(key, *to);
+                }
+            }
+            for (auto& [from, to] : renames)
+            {
+                if (!components.contains(to)) { components[to] = std::move(components[from]); }
+                components.erase(from);
+            }
+        }
+    } // namespace
+
+    void rename_type_keys(nlohmann::json& doc)
+    {
+        const auto entities = doc.find("entities");
+        if (entities == doc.end() || !entities->is_array()) { return; }
+        for (nlohmann::json& entity : *entities)
+        {
+            if (!entity.is_object()) { continue; }
+            if (const auto components = entity.find("components"); components != entity.end())
+            {
+                rename_keys(*components);
+            }
+            // an instance's changes per prefab part: its components and the keys it removed
+            const auto overrides = entity.find("overrides");
+            if (overrides == entity.end() || !overrides->is_object()) { continue; }
+            for (nlohmann::json& part : *overrides)
+            {
+                if (!part.is_object()) { continue; }
+                if (const auto components = part.find("components"); components != part.end())
+                {
+                    rename_keys(*components);
+                }
+                const auto removed = part.find("removed");
+                if (removed == part.end() || !removed->is_array()) { continue; }
+                for (nlohmann::json& key : *removed)
+                {
+                    if (!key.is_string()) { continue; }
+                    if (std::optional<std::string> to = tau::reflection::renamed_key(key.get<std::string>()))
+                    {
+                        key = *to;
+                    }
+                }
+            }
+        }
+    }
+
     bool check_entities(nlohmann::json& doc, std::string_view source)
     {
         if (!doc.is_object())
@@ -480,6 +539,7 @@ namespace tau::serialization
             }
             it++;
         }
+        rename_type_keys(doc);
         return true;
     }
 

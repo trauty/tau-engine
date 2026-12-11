@@ -61,10 +61,6 @@ namespace tau
 
 namespace tau::data
 {
-    template <typename T>
-    constexpr u32_t type_hash()
-    { return hash_string(type_name<T>()); }
-
     // a field below its parent's path, 0 is the root
     constexpr u32_t path_hash(u32_t parent, u32_t field)
     {
@@ -110,11 +106,11 @@ namespace tau::data
     // decoded on first use, valid until the asset reloads or is edited, its type's library closes or collect()
     template <typename T>
     const T* get(asset_t<data_asset_t> asset)
-    { return static_cast<const T*>(detail::get(asset.handle, type_hash<T>())); }
+    { return static_cast<const T*>(detail::get(asset.handle, reflection::type_hash<T>())); }
 
     template <typename T>
     const T* get(data_ref_t<T> ref)
-    { return static_cast<const T*>(detail::get(ref.handle, type_hash<T>())); }
+    { return static_cast<const T*>(detail::get(ref.handle, reflection::type_hash<T>())); }
 
     // the field path is set in the file (partial types)
     TAU_ENGINE_API bool has_field(asset_handle_t asset, u32_t path);
@@ -150,7 +146,7 @@ namespace tau::reflection
     {
         static constexpr u64_t type_id = get_type_id<data_asset_t>();
         static constexpr bool is_list = false;
-        static constexpr u32_t data_type = data::type_hash<T>();
+        static constexpr u32_t data_type = type_hash<T>();
     };
 
     // a struct that data assets hold: fields as for structure<T>, no entity fields (a data asset lives in no world)
@@ -162,12 +158,13 @@ namespace tau::reflection
 
         data_type_builder_t(ctx_t& ctx, const char* label) : fields_t<T, data_type_builder_t<T>>(ctx, label)
         {
+            if (!this->registered()) { return; }
             factory<data_ref_t<T>>(ctx).template conv<asset_handle_t>();
             factory<asset_handle_t>(ctx).template conv<data_ref_t<T>>();
 
             m_type = {
-                .hash = data::type_hash<T>(),
-                .name = type_name<T>(),
+                .hash = type_hash<T>(),
+                .name = type_key<T>(),
                 .label = label,
                 .construct = []() -> void* { return new T(); },
                 .destroy = [](void* value) { delete static_cast<T*>(value); },
@@ -177,8 +174,16 @@ namespace tau::reflection
 
         data_type_builder_t& partial()
         {
+            if (!this->registered()) { return *this; }
             m_type.partial = true;
             data::detail::add_type(m_type);
+            return *this;
+        }
+
+        // data assets saved as old_key before: load as this type, save as its own key
+        data_type_builder_t& renamed_from(const char* old_key)
+        {
+            if (this->registered()) { add_key_alias(old_key, type_key<T>()); }
             return *this;
         }
 

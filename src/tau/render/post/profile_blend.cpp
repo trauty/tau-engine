@@ -146,7 +146,7 @@ namespace tau::renderer::profile_blend
             if (inputs.empty()) { return; }
 
             reflection::ctx_t& ctx = reflection::get_engine_context();
-            const reflection::type_t meta = reflection::resolve(ctx, data::type_hash<view_profile_t>());
+            const reflection::type_t meta = reflection::resolve(ctx, reflection::type_hash<view_profile_t>());
             if (!meta) { return; }
             reflection::any_t dst = meta.from_void(&result);
             for (const input_t& in : inputs)
