@@ -13,6 +13,7 @@
 #include "tau/guid.h"
 #include "tau/log.h"
 #include "tau/os.h"
+#include "tau/reflection_visit.h"
 
 #include "json/json.hpp"
 #include <algorithm>
@@ -129,12 +130,6 @@ namespace tau::editor::data_edit
             return numeric ? static_cast<u32_t>(std::stoul(key)) : hash_string(key);
         }
 
-        bool is_struct(const reflection::type_t& type)
-        {
-            return !type.is_enum() && !type.is_sequence_container() && !reflection::pod_tag(type) &&
-                   type.data().begin() != type.data().end();
-        }
-
         bool is_struct_value(const nlohmann::json& value)
         {
             return value.is_object() && value.value("ty", -1) == static_cast<i32>(scene_value_type_e::STRUCT) &&
@@ -152,7 +147,7 @@ namespace tau::editor::data_edit
                 const u32_t path = data::path_hash(parent, hash);
                 const reflection::data_t field = type.data(hash);
 
-                if (field && is_struct_value(value) && is_struct(field.type()))
+                if (field && is_struct_value(value) && reflection::is_struct(field))
                 {
                     const auto it = old.find(key);
                     const nlohmann::json old_fields =
@@ -193,7 +188,7 @@ namespace tau::editor::data_edit
                 const char* label = meta ? meta->label : "Unknown";
                 ImGui::PushID(static_cast<i32>(id));
 
-                if (is_struct(field.type()) && !(meta && meta->asset_type_hash != 0))
+                if (reflection::is_struct(field))
                 {
                     const bool open = ImGui::TreeNodeEx(label, ImGuiTreeNodeFlags_DefaultOpen);
                     const reflection::type_meta_t* type_meta = field.type().custom();

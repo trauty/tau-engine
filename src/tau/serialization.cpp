@@ -448,18 +448,44 @@ namespace tau::serialization
                 components.erase(from);
             }
         }
+
+        // the keys the types' migrations changed
+        void migrate_components(nlohmann::json& components, std::vector<std::string>& migrated)
+        {
+            if (!components.is_object()) { return; }
+            std::vector<std::string> keys;
+            for (const auto& [key, value] : components.items()) { keys.push_back(key); }
+            // a migration may add components: the keys as saved
+            for (const std::string& key : keys)
+            {
+                const tau::reflection::migrate_fn_t fn = tau::reflection::migration_of(key);
+                const auto own = components.find(key);
+                if (fn == nullptr || own == components.end() || !own->is_object() || !fn(&*own, &components))
+                {
+                    continue;
+                }
+                if (std::ranges::find(migrated, key) == migrated.end()) { migrated.push_back(key); }
+            }
+        }
+
+        void rename_and_migrate(nlohmann::json& components, std::vector<std::string>& migrated)
+        {
+            rename_keys(components);
+            migrate_components(components, migrated);
+        }
     } // namespace
 
-    void rename_type_keys(nlohmann::json& doc)
+    void migrate_entities(nlohmann::json& doc, std::string_view source)
     {
         const auto entities = doc.find("entities");
         if (entities == doc.end() || !entities->is_array()) { return; }
+        std::vector<std::string> migrated;
         for (nlohmann::json& entity : *entities)
         {
             if (!entity.is_object()) { continue; }
             if (const auto components = entity.find("components"); components != entity.end())
             {
-                rename_keys(*components);
+                rename_and_migrate(*components, migrated);
             }
             // an instance's changes per prefab part: its components and the keys it removed
             const auto overrides = entity.find("overrides");
@@ -469,7 +495,7 @@ namespace tau::serialization
                 if (!part.is_object()) { continue; }
                 if (const auto components = part.find("components"); components != part.end())
                 {
-                    rename_keys(*components);
+                    rename_and_migrate(*components, migrated);
                 }
                 const auto removed = part.find("removed");
                 if (removed == part.end() || !removed->is_array()) { continue; }
@@ -483,6 +509,11 @@ namespace tau::serialization
                 }
             }
         }
+        if (migrated.empty()) { return; }
+        std::string keys;
+        for (const std::string& key : migrated) { keys += (keys.empty() ? "" : ", ") + key; }
+        TAU_LOG_INFO("SCENE", "{}: {} saved in an earlier shape, migrated as read (a save writes the current one)", source,
+                     keys);
     }
 
     bool check_entities(nlohmann::json& doc, std::string_view source)
@@ -539,7 +570,7 @@ namespace tau::serialization
             }
             it++;
         }
-        rename_type_keys(doc);
+        migrate_entities(doc, source);
         return true;
     }
 

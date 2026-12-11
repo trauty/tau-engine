@@ -77,6 +77,7 @@ namespace tau
         // every reflection probe's box, not only the selected ones
         bool show_refl_probes = false;
         bool show_fog_volumes = false;
+        bool show_profile_volumes = false;
 
         std::string project_dir;
         std::string project_file;

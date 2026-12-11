@@ -78,8 +78,8 @@ namespace tau
                 TAU_LOG_ERROR("PREFAB", "Its source is not readable, recook: {}", path);
                 return std::nullopt;
             }
-            // cooked before one of its types was renamed
-            serialization::rename_type_keys(prefab.source);
+            // cooked before one of its types was renamed or migrated
+            serialization::migrate_entities(prefab.source, path);
         }
         prefab.refs = serialization::load_prefab_refs(assets, nested);
         prefab.generation = prefab_t::next_generation();

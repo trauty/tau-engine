@@ -3,6 +3,7 @@
 #include "tau/hash.h"
 
 #include <algorithm>
+#include <string>
 
 namespace tau::renderer::history
 {
@@ -33,7 +34,8 @@ namespace tau::renderer::history
         struct pair_state_t
         {
             u32_t base = 0;
-            const char* name = nullptr;
+            // a copy: a game library's literal goes with it
+            std::string name;
             u64_t last_frame = 0;
             bool valid = false;
             // this frame's image until commit; its writers ran (else the next frame has no previous)
@@ -149,9 +151,9 @@ namespace tau::renderer::history
                           if (p.last_frame == frame_number) { return false; }
                           for (u32_t parity = 0; parity < 2; parity++)
                           {
-                              if (graph::persistent_alive(g, p.name, p.base | parity))
+                              if (graph::persistent_alive(g, p.name.c_str(), p.base | parity))
                               {
-                                  graph::release_persistent(g, p.name, p.base | parity);
+                                  graph::release_persistent(g, p.name.c_str(), p.base | parity);
                               }
                           }
                           return true;

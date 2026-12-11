@@ -7,7 +7,7 @@
 namespace tau::renderer
 {
     struct render_scene_t;
-    struct scene_volume_t;
+    struct scene_profile_volume_t;
 } // namespace tau::renderer
 
 // a full view's profile: its base (the camera's, or the editor's with post off) and the scene's profile volumes at the
@@ -31,6 +31,6 @@ namespace tau::renderer::profile_blend
     const lut_mix_t& lut_mix(u32_t view_hash);
     void shutdown();
 
-    // 1 inside, falling to 0 over the blend distance outside; global: 1
-    f32 influence(const scene_volume_t& volume, const vec3& point);
+    // 1 inside the box, falling to 0 over the blend distance (metres) outside it; global: 1
+    f32 influence(const scene_profile_volume_t& volume, const vec3& point);
 } // namespace tau::renderer::profile_blend

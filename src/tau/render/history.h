@@ -57,8 +57,9 @@ namespace tau::renderer::history
         bool valid = false;
     };
     // the name labels both images and must outlive the graph's frame (a string literal); declared again in the same
-    // frame: the same pair. A frame that does not declare it frees it (end_frame)
-    pair_t persistent_pair(graph::graph_t& g, const history_t& h, const char* name, const graph::image_desc_t& desc);
+    // frame: the same pair. A frame that does not declare it frees it (end_frame). Game render features too
+    TAU_ENGINE_API pair_t persistent_pair(graph::graph_t& g, const history_t& h, const char* name,
+                                          const graph::image_desc_t& desc);
     // once per frame, after every pass is declared: the pairs not declared this frame are freed (a feature turned
     // off, another mode, a view not rendered); a later declaration starts empty
     void end_frame(graph::graph_t& g, u64_t frame_number);
@@ -69,16 +70,16 @@ namespace tau::renderer::history
     // not know are dropped
     void collect(u64_t frame_number);
     // a view begun and not forgotten
-    bool known(u32_t view_hash);
+    TAU_ENGINE_API bool known(u32_t view_hash);
 
     namespace detail
     {
         using prune_fn_t = void (*)(void* map);
-        void add_view_map(void* map, prune_fn_t prune);
-        void remove_view_map(void* map);
+        TAU_ENGINE_API void add_view_map(void* map, prune_fn_t prune);
+        TAU_ENGINE_API void remove_view_map(void* map);
     } // namespace detail
 
-    // a module's per-view state: an entry per view hash, made on first use, dropped at the frame's end once history
+    // a module's per-view state (a game library's too): an entry per view hash, made on first use, dropped at the frame's end once history
     // does not know the view (collect). References stay valid until then (other views' entries added meanwhile)
     template <typename T>
     struct view_map_t

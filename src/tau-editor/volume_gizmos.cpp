@@ -3,6 +3,7 @@
 #include "tau-editor/editor_context.h"
 #include "tau/components/fog_volume.h"
 #include "tau/components/irradiance_volume.h"
+#include "tau/components/profile_volume.h"
 #include "tau/components/reflection_probe.h"
 #include "tau/components/transform.h"
 #include "tau/ecs.h"
@@ -29,12 +30,27 @@ namespace tau::editor::volume_gizmos
         constexpr vec4 FOG_COLOR = {0.85f, 0.85f, 0.9f, 1.0f};
         // where the edge fade reaches full density
         constexpr vec4 FOG_EDGE_COLOR = {0.45f, 0.45f, 0.5f, 1.0f};
+        constexpr vec4 PROFILE_COLOR = {0.95f, 0.5f, 0.85f, 1.0f};
+        // where the blend ends
+        constexpr vec4 PROFILE_BAND_COLOR = {0.5f, 0.28f, 0.45f, 1.0f};
 
         vec3 point(const mat4& m, vec3 p)
         {
             return {m[0][0] * p.x + m[1][0] * p.y + m[2][0] * p.z + m[3][0],
                     m[0][1] * p.x + m[1][1] * p.y + m[2][1] * p.z + m[3][1],
                     m[0][2] * p.x + m[1][2] * p.y + m[2][2] * p.z + m[3][2]};
+        }
+
+        // metres out of each face, in the unit cube's space (the band's corners are round, drawn square)
+        vec3 band(const mat4& m, f32 metres)
+        {
+            vec3 out = {0.5f, 0.5f, 0.5f};
+            for (int k = 0; k < 3; k++)
+            {
+                const f32 len = length(m[k].xyz());
+                out[k] += len > 0.0f ? std::max(metres, 0.0f) / len : 0.0f;
+            }
+            return out;
         }
 
         // the 12 edges of the box +-half in the unit cube's space
@@ -97,18 +113,15 @@ namespace tau::editor::volume_gizmos
             if (!ctx.show_refl_probes && !ctx.selection.contains(guid_system::of(reg, entity))) { continue; }
             const mat4 m = transform_system::shown_world_matrix(reg, entity);
             box(out, m, {0.5f, 0.5f, 0.5f}, PROBE_COLOR);
-            // the fade in metres out of each face (its corners are round, drawn square)
-            vec3 band = {0.5f, 0.5f, 0.5f};
+            box(out, m, band(m, p.fade), PROBE_BAND_COLOR);
             vec3 capture = m[3].xyz();
             vec3 axes[3];
             for (int k = 0; k < 3; k++)
             {
                 const f32 len = length(m[k].xyz());
                 axes[k] = len > 0.0f ? m[k].xyz() * (1.0f / len) : vec3{};
-                band[k] += len > 0.0f ? std::max(p.fade, 0.0f) / len : 0.0f;
                 capture = capture + axes[k] * p.capture_offset[k];
             }
-            box(out, m, band, PROBE_BAND_COLOR);
             // the capture point: a cross along the box's axes
             constexpr f32 ARM = 0.25f;
             for (const vec3& a : axes) { out.push_back({capture - a * ARM, capture + a * ARM, CAPTURE_COLOR}); }
@@ -126,6 +139,15 @@ namespace tau::editor::volume_gizmos
             }
             box(out, m, {0.5f, 0.5f, 0.5f}, FOG_COLOR);
             if (f.edge > 0.0f) { box(out, m, {inner, inner, inner}, FOG_EDGE_COLOR); }
+        }
+        // a global one covers everything: nothing to draw
+        for (auto [entity, v, transform] : reg.view<profile_volume_t, transform_t>().each())
+        {
+            if (v.is_global) { continue; }
+            if (!ctx.show_profile_volumes && !ctx.selection.contains(guid_system::of(reg, entity))) { continue; }
+            const mat4 m = transform_system::shown_world_matrix(reg, entity);
+            box(out, m, {0.5f, 0.5f, 0.5f}, PROFILE_COLOR);
+            if (v.blend_distance > 0.0f) { box(out, m, band(m, v.blend_distance), PROFILE_BAND_COLOR); }
         }
         if (!out.empty()) { renderer::submit_overlay_lines(view_hash, out, 1.5f, renderer::overlay_depth_e::ON_TOP); }
     }

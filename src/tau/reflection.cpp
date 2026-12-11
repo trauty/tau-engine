@@ -348,6 +348,47 @@ namespace tau::reflection
 
     namespace
     {
+        struct migration_t
+        {
+            u32_t key_hash = 0;
+            migrate_fn_t fn = nullptr;
+            void* module = nullptr;
+        };
+
+        // read by loads on job threads
+        std::shared_mutex g_migration_mutex;
+        std::vector<migration_t> g_migrations;
+
+        u32_t remove_migrations_of(void* module_base)
+        {
+            std::unique_lock lock(g_migration_mutex);
+            return static_cast<u32_t>(
+                std::erase_if(g_migrations, [module_base](const migration_t& m) { return m.module == module_base; }));
+        }
+
+        const modules::unload_hook_registrar_t g_unload_migrations({"saved data migration(s)", &remove_migrations_of});
+    } // namespace
+
+    // never inlined: the return address names the registering module
+    TAU_NOINLINE void add_migration(std::string_view key, migrate_fn_t fn)
+    {
+        void* module = modules::base_of(TAU_CALLER_ADDRESS());
+        const u32_t key_hash = hash_string(key);
+        std::unique_lock lock(g_migration_mutex);
+        std::erase_if(g_migrations, [key_hash](const migration_t& m) { return m.key_hash == key_hash; });
+        g_migrations.push_back({key_hash, fn, module});
+    }
+
+    migrate_fn_t migration_of(std::string_view key)
+    {
+        const u32_t key_hash = hash_string(key);
+        std::shared_lock lock(g_migration_mutex);
+        const auto it = std::ranges::find(g_migrations, key_hash, &migration_t::key_hash);
+        return it != g_migrations.end() ? it->fn : nullptr;
+    }
+
+    namespace
+    {
         struct pod_entry_t
         {
             entt::id_type hash = 0;

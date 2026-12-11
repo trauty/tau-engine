@@ -78,7 +78,7 @@ namespace tau::renderer::post
         {
             samples.clear();
 
-            for (const scene_volume_t& volume : scene.volumes)
+            for (const scene_profile_volume_t& volume : scene.profile_volumes)
             {
                 const f32 w = profile_blend::influence(volume, view_pos) * volume.weight;
                 if (w <= 0.0f) { continue; }

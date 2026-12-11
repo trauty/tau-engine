@@ -46,16 +46,17 @@ namespace tau::renderer
         u64_t entity_key = 0;
     };
 
-    struct scene_volume_t
+    struct scene_profile_volume_t
     {
         data_ref_t<view_profile_t> profile;
         std::vector<asset_t<material_t>> effect_overrides;
         bool is_global = false;
-        vec3 extents;
+        // world to the box's [-1, 1]^3 (rows); metres per box unit along each axis
+        vec4 world_to_box[3];
+        vec3 half_size;
         f32 blend_distance = 0.0f;
         f32 weight = 1.0f;
         i32_t priority = 0;
-        vec3 position;
     };
 
     // the environment's directional light, else the brightest
@@ -293,7 +294,7 @@ namespace tau::renderer
         std::vector<u32_t> derive_ids;
 
         scene_camera_t camera;
-        std::vector<scene_volume_t> volumes;
+        std::vector<scene_profile_volume_t> profile_volumes;
         scene_dir_light_t dir_light;
         scene_environment_t environment;
 

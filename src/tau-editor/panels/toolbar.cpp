@@ -152,6 +152,14 @@ namespace tau::editor::panels
         }
 
         ImGui::SameLine();
+        ImGui::Checkbox("Profile Volumes", &ctx.show_profile_volumes);
+        if (ImGui::IsItemHovered())
+        {
+            ImGui::SetTooltip("Every local profile volume's box and where its blend ends; the selected ones show "
+                              "without it.");
+        }
+
+        ImGui::SameLine();
         ImGui::SetNextItemWidth(150.0f);
 
 #define TAU_DEBUG_VIEW_LABEL(name, value, label, key, kind, output) label,

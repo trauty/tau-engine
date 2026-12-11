@@ -38,11 +38,11 @@ namespace tau::serialization
     TAU_ENGINE_API std::vector<ecs::entity_t> deserialize_scene(tau::world_t& world, const nlohmann::json& scene_data);
 
     // a scene or prefab file as read: entities and members of the wrong JSON type dropped with a warning, so every
-    // later reader may take the shape for granted; false: not an object
-    // then renames the keys of renamed types (rename_type_keys)
+    // later reader may take the shape for granted; false: not an object. Then migrate_entities
     TAU_ENGINE_API bool check_entities(nlohmann::json& doc, std::string_view source);
-    // components saved under a renamed type's earlier key, in entities and instance overrides, get its key now
-    TAU_ENGINE_API void rename_type_keys(nlohmann::json& doc);
+    // saved entities to the current shape, in entities and instance overrides: components saved under a renamed type's
+    // earlier key get its key now, then the types' migrations run (reflection::component_t::migrate); logged once
+    TAU_ENGINE_API void migrate_entities(nlohmann::json& doc, std::string_view source);
 
     TAU_ENGINE_API scene_t scene_from_json(const nlohmann::json& scene_data);
     // a .tauscene image (asset_loader_t<scene_t>::load reads it back)

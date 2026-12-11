@@ -5,5 +5,5 @@
 
 namespace tau { struct editor_context_t; }
 
-// the irradiance volumes' and reflection probes' boxes
+// the irradiance volumes', reflection probes', fog and profile volumes' shapes
 namespace tau::editor::volume_gizmos { void draw(ecs::registry_t& reg, const editor_context_t& ctx, u32_t view_hash); }

@@ -56,6 +56,9 @@ namespace tau::reflection
 
     inline value_kind_e kind_of(const type_t& type, const field_meta_t* meta) { return classify(type, meta).kind; }
 
+    // a field holding a registered struct
+    inline bool is_struct(const data_t& data) { return kind_of(data.type(), meta_of(data)) == value_kind_e::STRUCT; }
+
     struct field_t
     {
         u32_t id = 0;

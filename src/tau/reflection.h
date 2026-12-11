@@ -272,6 +272,31 @@ namespace tau::reflection
     TAU_ENGINE_API u32_t current_key_hash(u32_t hash);
     TAU_ENGINE_API std::optional<std::string> renamed_key(std::string_view key);
 
+    // a component's saved fields of an earlier shape, fixed as a scene or prefab is read (component_t::migrate): own
+    // and components are nlohmann::json (the type's saved fields, the entity's or override part's components)
+    using migrate_fn_t = bool (*)(void* own, void* components);
+    TAU_ENGINE_API void add_migration(std::string_view key, migrate_fn_t fn);
+    // null: the key has none
+    TAU_ENGINE_API migrate_fn_t migration_of(std::string_view key);
+
+    namespace migrate_detail
+    {
+        template <typename F>
+        struct json_of;
+        template <typename J>
+        struct json_of<bool (*)(J&, J&)>
+        {
+            using type = J;
+        };
+
+        template <auto Fn>
+        bool call(void* own, void* components)
+        {
+            using json_t = typename json_of<decltype(Fn)>::type;
+            return Fn(*static_cast<json_t*>(own), *static_cast<json_t*>(components));
+        }
+    } // namespace migrate_detail
+
     namespace field_detail
     {
         template <typename F>
@@ -565,6 +590,16 @@ namespace tau::reflection
         component_t& renamed_from(const char* old_key)
         {
             if (this->registered()) { add_key_alias(old_key, type_key<T>()); }
+            return *this;
+        }
+
+        // a saved field that moved out of the type (into another component): bool Fn(nlohmann::json& own,
+        // nlohmann::json& components) moves it in the tagged JSON as read (after renamed_from), true when it changed
+        // anything; entities and instance overrides alike
+        template <auto Fn>
+        component_t& migrate()
+        {
+            if (this->registered()) { add_migration(type_key<T>(), &migrate_detail::call<Fn>); }
             return *this;
         }
     };

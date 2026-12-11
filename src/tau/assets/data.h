@@ -8,11 +8,17 @@
 #include "tau/reflection.h"
 
 #include "json/json.hpp"
+#include <atomic>
 #include <optional>
 #include <span>
 #include <string>
 #include <string_view>
 #include <vector>
+
+namespace tau::data::detail
+{
+    struct decoded_t;
+} // namespace tau::data::detail
 
 namespace tau
 {
@@ -28,10 +34,19 @@ namespace tau
         std::vector<u32_t> field_set;
         // assets the fields reference, kept loaded with it
         std::vector<asset_handle_t> refs;
-        // new on every load and edit, the decoded value follows it
+        // new on every load and edit
         u32_t version = 0;
-        // decoded value entry, owned by the data module
-        u32_t cache = UINT32_MAX;
+
+        // the decoded value, the data module's: published by the first read, dropped by an edit, a reload or its
+        // type's library closing. A move carries none (a load moves before any read, a reload after its unload)
+        struct decoded_ref_t
+        {
+            std::atomic<const data::detail::decoded_t*> ptr{nullptr};
+
+            decoded_ref_t() = default;
+            decoded_ref_t(decoded_ref_t&&) noexcept {}
+            decoded_ref_t& operator=(decoded_ref_t&&) noexcept { return *this; }
+        } decoded;
     };
 
     template <>
@@ -103,7 +118,9 @@ namespace tau::data
         TAU_ENGINE_API const void* get(asset_handle_t asset, u32_t type_hash);
     } // namespace detail
 
-    // decoded on first use, valid until the asset reloads or is edited, its type's library closes or collect()
+    // decoded on first use, valid until the asset reloads or is edited, its type's library closes or collect(); null
+    // while unset, loading, failed or of another type. A read takes no lock: edits, reloads and a library's close run
+    // on the main thread between stages
     template <typename T>
     const T* get(asset_t<data_asset_t> asset)
     { return static_cast<const T*>(detail::get(asset.handle, reflection::type_hash<T>())); }
@@ -111,6 +128,19 @@ namespace tau::data
     template <typename T>
     const T* get(data_ref_t<T> ref)
     { return static_cast<const T*>(detail::get(ref.handle, reflection::type_hash<T>())); }
+
+    // as get, T's defaults where it gives null (held by the calling library)
+    template <typename T>
+    const T& get_or_default(asset_t<data_asset_t> asset)
+    {
+        static const T defaults{};
+        const T* value = get<T>(asset);
+        return value ? *value : defaults;
+    }
+
+    template <typename T>
+    const T& get_or_default(data_ref_t<T> ref)
+    { return get_or_default<T>(asset_t<data_asset_t>{ref.handle}); }
 
     // the field path is set in the file (partial types)
     TAU_ENGINE_API bool has_field(asset_handle_t asset, u32_t path);

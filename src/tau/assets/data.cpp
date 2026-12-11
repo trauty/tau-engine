@@ -4,6 +4,7 @@
 #include "tau/log.h"
 #include "tau/modules.h"
 #include "tau/os.h"
+#include "tau/reflection_visit.h"
 #include "tau/serialization.h"
 #include "tau/serialization_detail.h"
 #include "tau/vfs.h"
@@ -18,6 +19,18 @@
 #include <unordered_map>
 #include <unordered_set>
 
+namespace tau::data::detail
+{
+    // a published value, freed when its asset drops it
+    struct decoded_t
+    {
+        void* value = nullptr;
+        void (*destroy)(void*) = nullptr;
+        u32_t type_hash = 0;
+        data_asset_t* owner = nullptr;
+    };
+} // namespace tau::data::detail
+
 namespace tau
 {
     namespace
@@ -25,30 +38,26 @@ namespace tau
         constexpr u32_t DATA_MAGIC = 0x54414454; // "TDAT"
         constexpr u32_t DATA_VERSION = 1;
 
-        struct entry_t
-        {
-            void* value = nullptr;
-            void (*destroy)(void*) = nullptr;
-            u32_t type_hash = 0;
-            u32_t version = 0;
-        };
-
         std::mutex g_mutex;
         std::vector<data::data_type_t> g_types;
-        std::vector<entry_t> g_entries;
-        std::vector<u32_t> g_free;
+        // every published value
+        std::vector<data::detail::decoded_t*> g_decoded;
         std::unordered_set<u64_t> g_warned;
         std::atomic<u32_t> g_version{1};
-
-        void drop_value(entry_t& entry)
-        {
-            if (entry.value != nullptr && entry.destroy != nullptr) { entry.destroy(entry.value); }
-            entry.value = nullptr;
-        }
 
         // once per asset and reason
         bool first_warning(asset_handle_t asset, u32_t reason)
         { return g_warned.insert(asset.guid ^ (static_cast<u64_t>(reason) << 32)).second; }
+
+        // locked
+        void drop_decoded(data_asset_t& asset)
+        {
+            const data::detail::decoded_t* d = asset.decoded.ptr.exchange(nullptr, std::memory_order_acq_rel);
+            if (d == nullptr) { return; }
+            std::erase(g_decoded, d);
+            if (d->destroy != nullptr) { d->destroy(d->value); }
+            delete d;
+        }
 
         void collect_paths(const std::vector<scene_property_t>& props, u32_t parent, std::vector<u32_t>& out)
         {
@@ -160,13 +169,9 @@ namespace tau
 
     void asset_loader_t<data_asset_t>::unload(data_asset_t& asset)
     {
-        if (asset.cache == UINT32_MAX) { return; }
-
+        if (asset.decoded.ptr.load(std::memory_order_acquire) == nullptr) { return; }
         std::scoped_lock lock(g_mutex);
-        drop_value(g_entries[asset.cache]);
-        g_entries[asset.cache] = {};
-        g_free.push_back(asset.cache);
-        asset.cache = UINT32_MAX;
+        drop_decoded(asset);
     }
 
     void asset_loader_t<data_asset_t>::deps(const data_asset_t& asset, std::vector<asset_handle_t>& out)
@@ -202,6 +207,10 @@ namespace tau::data
         {
             data_asset_t* asset = assets::get(asset_t<data_asset_t>{handle});
             if (asset == nullptr) { return nullptr; }
+            if (const decoded_t* d = asset->decoded.ptr.load(std::memory_order_acquire); d && d->type_hash == type_hash)
+            {
+                return d->value;
+            }
 
             std::scoped_lock lock(g_mutex);
             if (asset->type_hash != type_hash)
@@ -213,24 +222,8 @@ namespace tau::data
                 }
                 return nullptr;
             }
-
-            if (asset->cache == UINT32_MAX)
-            {
-                if (g_free.empty())
-                {
-                    asset->cache = static_cast<u32_t>(g_entries.size());
-                    g_entries.emplace_back();
-                }
-                else
-                {
-                    asset->cache = g_free.back();
-                    g_free.pop_back();
-                }
-            }
-
-            entry_t& entry = g_entries[asset->cache];
-            if (entry.value != nullptr && entry.version == asset->version) { return entry.value; }
-            drop_value(entry);
+            // another read published it meanwhile
+            if (const decoded_t* d = asset->decoded.ptr.load(std::memory_order_acquire)) { return d->value; }
 
             const auto type = std::ranges::find(g_types, type_hash, &data_type_t::hash);
             reflection::ctx_t& ctx = reflection::get_engine_context();
@@ -249,7 +242,9 @@ namespace tau::data
             reflection::any_t object = meta.from_void(value);
             serialization::detail::apply_fields(ctx, object, meta, asset->fields, {}, assets::path_of(handle));
 
-            entry = {value, type->destroy, type_hash, asset->version};
+            decoded_t* d = new decoded_t{value, type->destroy, type_hash, asset};
+            g_decoded.push_back(d);
+            asset->decoded.ptr.store(d, std::memory_order_release);
             return value;
         }
     } // namespace detail
@@ -291,13 +286,15 @@ namespace tau::data
         u32_t remove_types_of(void* module_base)
         {
             std::scoped_lock lock(g_mutex);
-            for (entry_t& entry : g_entries)
-            {
-                if (!from_module(entry.destroy, module_base)) { continue; }
-                if (entry.value != nullptr) { g_detached.push_back({module_base, entry.value, entry.destroy}); }
-                entry.value = nullptr;
-                entry.destroy = nullptr;
-            }
+            std::erase_if(g_decoded,
+                          [module_base](detail::decoded_t* d)
+                          {
+                              if (!from_module(d->destroy, module_base)) { return false; }
+                              d->owner->decoded.ptr.store(nullptr, std::memory_order_release);
+                              g_detached.push_back({module_base, d->value, d->destroy});
+                              delete d;
+                              return true;
+                          });
             return static_cast<u32_t>(std::erase_if(g_types, [module_base](const data_type_t& type)
                                                     { return from_module(type.destroy, module_base); }));
         }
@@ -401,12 +398,6 @@ namespace tau::data
 
     namespace
     {
-        bool is_struct(const reflection::type_t& type)
-        {
-            return !type.is_enum() && !type.is_sequence_container() && !reflection::pod_tag(type) &&
-                   type.data().begin() != type.data().end();
-        }
-
         void unknown_in(const reflection::type_t& type, const std::vector<scene_property_t>& fields,
                         const std::string& prefix, std::vector<std::string>& out)
         {
@@ -415,7 +406,7 @@ namespace tau::data
                 const std::string name = prop.prop_name.empty() ? std::to_string(prop.prop_hash) : prop.prop_name;
                 const reflection::data_t data = type.data(prop.prop_hash);
                 if (!data) { out.push_back(prefix + name); }
-                else if (prop.type == scene_value_type_e::STRUCT && is_struct(data.type()))
+                else if (prop.type == scene_value_type_e::STRUCT && reflection::is_struct(data))
                 {
                     unknown_in(data.type(), prop.children, prefix + name + ".", out);
                 }
@@ -440,6 +431,7 @@ namespace tau::data
         load_refs(fields, refs);
 
         std::scoped_lock lock(g_mutex);
+        drop_decoded(*asset);
         asset->field_set = field_set_of(fields);
         asset->fields = std::move(fields);
         asset->refs = std::move(refs);

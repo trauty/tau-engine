@@ -1070,13 +1070,29 @@ namespace tau::renderer::scene
                 s.camera.entity_key = u64_t(ecs::get_entity_id(cam)) + 1;
             }
 
-            s.volumes.clear();
-            auto volumes = reg.view<profile_volume_t, transform_t>();
-            for (const ecs::entity_t e : volumes)
+            // as the fog volumes' boxes; a local box without volume is left out
+            s.profile_volumes.clear();
+            for (auto [e, v, t] : reg.view<profile_volume_t, transform_t>().each())
             {
-                const profile_volume_t& v = volumes.get<profile_volume_t>(e);
-                s.volumes.push_back({v.profile, v.effect_overrides, v.is_global, v.extents, v.blend_distance, v.weight,
-                                     v.priority, transform_system::shown_world_position(reg, e)});
+                scene_profile_volume_t out = {.profile = v.profile,
+                                              .effect_overrides = v.effect_overrides,
+                                              .is_global = v.is_global,
+                                              .blend_distance = v.blend_distance,
+                                              .weight = v.weight,
+                                              .priority = v.priority};
+                if (!v.is_global)
+                {
+                    mat4 box = transform_system::shown_world_matrix(reg, e);
+                    for (int k = 0; k < 3; k++) { box[k] = box[k] * 0.5f; }
+                    if (std::abs(dot(box[0].xyz(), cross(box[1].xyz(), box[2].xyz()))) < 1e-12f) { continue; }
+                    const mat4 inv = inverse(box);
+                    for (int r = 0; r < 3; r++)
+                    {
+                        out.world_to_box[r] = {inv[0][r], inv[1][r], inv[2][r], inv[3][r]};
+                        out.half_size[r] = length(box[r].xyz());
+                    }
+                }
+                s.profile_volumes.push_back(std::move(out));
             }
         }
 

@@ -4,6 +4,7 @@
 #include "tau/assets/lut.h"
 #include "tau/profiling.h"
 #include "tau/reflection.h"
+#include "tau/reflection_visit.h"
 #include "tau/render/history.h"
 #include "tau/render/scene.h"
 
@@ -42,12 +43,6 @@ namespace tau::renderer::profile_blend
         bool is_type(const reflection::type_t& type)
         { return type.info().hash() == entt::type_hash<T>::value(); }
 
-        bool is_struct(const reflection::type_t& type)
-        {
-            return !type.is_enum() && !type.is_sequence_container() && !reflection::pod_tag(type) &&
-                   type.data().begin() != type.data().end();
-        }
-
         template <typename T>
         bool lerp_as(reflection::any_t& dst, const reflection::data_t& data, const reflection::any_t& from,
                      const reflection::any_t& to, f32 w)
@@ -69,7 +64,7 @@ namespace tau::renderer::profile_blend
                 const u32_t path = data::path_hash(parent, id);
                 const reflection::any_t mine = data.get(dst);
                 const reflection::any_t theirs = data.get(src);
-                if (is_struct(data.type()))
+                if (reflection::is_struct(data))
                 {
                     reflection::any_t nested = mine;
                     blend_fields(nested, theirs, asset, path, w);
@@ -161,13 +156,16 @@ namespace tau::renderer::profile_blend
 
     } // namespace
 
-    f32 influence(const scene_volume_t& volume, const vec3& point)
+    f32 influence(const scene_profile_volume_t& volume, const vec3& point)
     {
         if (volume.is_global) { return 1.0f; }
+        // metres outside each pair of faces
         f32 dist_sq = 0.0f;
-        for (int i = 0; i < 3; i++)
+        for (int k = 0; k < 3; k++)
         {
-            const f32 outside = std::abs(point[i] - volume.position[i]) - std::abs(volume.extents[i]);
+            const vec4& row = volume.world_to_box[k];
+            const f32 local = row.x * point.x + row.y * point.y + row.z * point.z + row.w;
+            const f32 outside = (std::abs(local) - 1.0f) * volume.half_size[k];
             if (outside > 0.0f) { dist_sq += outside * outside; }
         }
         if (dist_sq <= 0.0f) { return 1.0f; }
@@ -183,7 +181,7 @@ namespace tau::renderer::profile_blend
         g_inputs.clear();
         if (scene)
         {
-            for (const scene_volume_t& volume : scene->volumes)
+            for (const scene_profile_volume_t& volume : scene->profile_volumes)
             {
                 const asset_handle_t asset = volume.profile.handle;
                 const data_asset_t* data = assets::get(asset_t<data_asset_t>{asset});
