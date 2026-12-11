@@ -6,6 +6,13 @@
 
 namespace tau::reflection
 {
+    namespace
+    {
+        bool is_box(const collider_t& c) { return c.shape == collider_shape_e::BOX; }
+        bool is_round(const collider_t& c) { return c.shape != collider_shape_e::BOX; }
+        bool is_capsule(const collider_t& c) { return c.shape == collider_shape_e::CAPSULE; }
+    } // namespace
+
     void reflect_physics(types_t& types)
     {
         enumeration<body_type_e>(types);
@@ -23,17 +30,14 @@ namespace tau::reflection
             .field<&rigidbody_t::gravity_scale>()
             .field<&rigidbody_t::interpolate>();
 
-        component<box_collider_t>(types, tooltip("One collider per body, a rigidbody without one gets a unit box"))
-            .field<&box_collider_t::extents>(min(0.0), units::METRES, tooltip("Half the box's size along each axis"))
-            .field<&box_collider_t::offset>(units::METRES);
+        enumeration<collider_shape_e>(types);
 
-        component<sphere_collider_t>(types)
-            .field<&sphere_collider_t::radius>(min(0.0), units::METRES)
-            .field<&sphere_collider_t::offset>(units::METRES);
-
-        component<capsule_collider_t>(types)
-            .field<&capsule_collider_t::radius>(min(0.0), units::METRES)
-            .field<&capsule_collider_t::height>(min(0.0), units::METRES)
-            .field<&capsule_collider_t::offset>(units::METRES);
+        component<collider_t>(types, tooltip("One per body, a rigidbody without one gets a unit box"))
+            .field<&collider_t::shape>()
+            .field<&collider_t::size>(min(0.0), units::METRES, visible_if<&is_box>)
+            .field<&collider_t::radius>(min(0.0), units::METRES, visible_if<&is_round>)
+            .field<&collider_t::height>(min(0.0), units::METRES, tooltip("Along the local Y axis, the caps included"),
+                                        visible_if<&is_capsule>)
+            .field<&collider_t::offset>(units::METRES);
     }
 } // namespace tau::reflection

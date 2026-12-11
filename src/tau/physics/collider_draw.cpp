@@ -1,6 +1,8 @@
 #include "tau/components/physics.h"
 #include "tau/components/transform.h"
+#include "tau/ecs.h"
 #include "tau/physics/physics.h"
+#include "tau/physics/shape.h"
 #include "tau/render/overlay.h"
 #include "tau/systems/transform.h"
 
@@ -38,7 +40,7 @@ namespace tau::physics
             return srgb(255, 150, 50, 1.0f);
         }
 
-        // rotation + position without scale, physics scales the shape
+        // rotation + position without scale, the shape has it
         struct frame_t
         {
             vec3 origin;
@@ -90,13 +92,8 @@ namespace tau::physics
             { arc(center, radius, u, v, 0.0f, 2.0f * std::numbers::pi_v<f32>); }
         };
 
-        void add_box(lines_t& lines, const vec3& extents, const vec3& offset)
+        void add_box(lines_t& lines, const vec3& half, const vec3& center)
         {
-            const vec3 scale = lines.frame.scale;
-            const vec3 half = {std::abs(extents.x * scale.x), std::abs(extents.y * scale.y),
-                               std::abs(extents.z * scale.z)};
-            const vec3 center = offset * scale;
-
             auto corner = [&](u32 i)
             {
                 return center +
@@ -111,22 +108,15 @@ namespace tau::physics
             }
         }
 
-        void add_sphere(lines_t& lines, f32 radius, const vec3& offset)
+        void add_sphere(lines_t& lines, f32 r, const vec3& center)
         {
-            const vec3 scale = lines.frame.scale;
-            const f32 r = radius * std::max({std::abs(scale.x), std::abs(scale.y), std::abs(scale.z)});
-            const vec3 center = offset * scale;
             lines.circle(center, r, 0, 1);
             lines.circle(center, r, 0, 2);
             lines.circle(center, r, 1, 2);
         }
 
-        void add_capsule(lines_t& lines, f32 radius, f32 height, const vec3& offset)
+        void add_capsule(lines_t& lines, f32 r, f32 half, const vec3& center)
         {
-            const vec3 scale = lines.frame.scale;
-            const f32 r = radius * std::max(std::abs(scale.x), std::abs(scale.z));
-            const f32 half = std::max(height * std::abs(scale.y) * 0.5f - r, 0.0f);
-            const vec3 center = offset * scale;
             const vec3 top = center + vec3{0.0f, half, 0.0f};
             const vec3 bottom = center - vec3{0.0f, half, 0.0f};
             constexpr f32 pi = std::numbers::pi_v<f32>;
@@ -142,29 +132,33 @@ namespace tau::physics
             lines.line(top + vec3{0.0f, 0.0f, r}, bottom + vec3{0.0f, 0.0f, r});
             lines.line(top - vec3{0.0f, 0.0f, r}, bottom - vec3{0.0f, 0.0f, r});
         }
+
+        // the shape physics builds, in the shown pose
+        void add_collider(ecs::registry_t& reg, ecs::entity_t entity, std::vector<renderer::overlay_line_t>& out)
+        {
+            const frame_t frame = frame_of(transform_system::shown_world_matrix(reg, entity));
+            const detail::shape_t shape = detail::shape_of(reg, entity, frame.scale);
+            lines_t lines{out, frame, color_of(reg.try_get<rigidbody_t>(entity))};
+            switch (shape.kind)
+            {
+            case detail::shape_kind_e::BOX: add_box(lines, shape.half_extents, shape.offset); break;
+            case detail::shape_kind_e::SPHERE: add_sphere(lines, shape.radius, shape.offset); break;
+            case detail::shape_kind_e::CAPSULE:
+                add_capsule(lines, shape.radius, shape.half_height, shape.offset);
+                break;
+            case detail::shape_kind_e::EMPTY: break;
+            }
+        }
     } // namespace
 
     void draw_colliders(ecs::registry_t& reg, u32 view_hash)
     {
         std::vector<renderer::overlay_line_t> out;
-
-        for (const ecs::entity_t entity : reg.view<transform_t>())
+        for (const ecs::entity_t entity : reg.view<collider_t, transform_t>()) { add_collider(reg, entity, out); }
+        // a rigidbody without a collider: the unit box
+        for (const ecs::entity_t entity : reg.view<rigidbody_t, transform_t>(entt::exclude<collider_t>))
         {
-            const box_collider_t* box = reg.try_get<box_collider_t>(entity);
-            const sphere_collider_t* sphere = reg.try_get<sphere_collider_t>(entity);
-            const capsule_collider_t* capsule = reg.try_get<capsule_collider_t>(entity);
-            const rigidbody_t* rb = reg.try_get<rigidbody_t>(entity);
-            if (!box && !sphere && !capsule && !rb) { continue; }
-
-            const frame_t frame = frame_of(transform_system::shown_world_matrix(reg, entity));
-            lines_t lines{out, frame, color_of(rb)};
-            if (box) { add_box(lines, box->extents, box->offset); }
-            else if (sphere) { add_sphere(lines, sphere->radius, sphere->offset); }
-            else if (capsule) { add_capsule(lines, capsule->radius, capsule->height, capsule->offset); }
-            else
-            {
-                add_box(lines, box_collider_t{}.extents, {});
-            }
+            add_collider(reg, entity, out);
         }
 
         if (!out.empty()) { renderer::submit_overlay_lines(view_hash, out, 1.5f, renderer::overlay_depth_e::ON_TOP); }

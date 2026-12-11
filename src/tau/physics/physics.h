@@ -32,8 +32,10 @@ namespace tau::physics
         vec3 normal;
     };
 
-    // fixed update: previous step's contacts; update: this frame's steps
-    // destroyed body reports no END, entity may be gone when read
+    // one BEGIN when two entities start touching, one END when they stop, however many of their parts touch; falling
+    // asleep ends nothing; in a fixed order
+    // fixed update: the previous step's; update: this frame's steps
+    // an END for a destroyed body still names it: an entity may be gone when read
     TAU_ENGINE_API std::span<const contact_t> contacts(const world_t& world);
 
     struct query_filter_t

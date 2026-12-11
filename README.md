@@ -289,10 +289,12 @@ loads: the player, game state, a load screen. `TAU_ON_SCENE_LOADED()` and
 
 ### Physics
 
-An entity with a `rigidbody_t` and a box, sphere or capsule collider gets a
-Jolt body when Play starts. Dynamic bodies move their transform. Moving the
-transform yourself teleports a body, and a kinematic body moves there over the
-step, pushing what it hits. Jolt itself stays inside the engine.
+An entity with a `rigidbody_t` gets a Jolt body when Play starts, shaped by its
+`collider_t` (a box, sphere or capsule; a unit box without one). Dynamic bodies
+move their transform. Moving the transform yourself teleports a body (a static
+one also follows its parents) and wakes what rested on it; a kinematic body
+moves there over the step, pushing what it hits, so make moving platforms
+kinematic. Jolt itself stays inside the engine.
 `tau/physics/physics.h` is the game's side of it:
 
 ```cpp
@@ -316,7 +318,9 @@ TAU_SYSTEM(shoot, UPDATE);
 * **Velocities, forces and impulses** apply to dynamic bodies, and those given
   before the body exists, such as right after spawning, wait for it.
 * **Contacts** are seen once by every system: a fixed update system gets the
-  previous step's, an update system those of all steps this frame.
+  previous step's, an update system those of all steps this frame. Two
+  entities get one BEGIN when they start touching and one END when they stop;
+  a body falling asleep ends nothing.
 * **Queries** (`raycast`, `raycast_all`, `overlap_sphere`, `overlap_box`) skip
   sensors unless the filter asks for them, and see bodies only, so nothing
   before Play. The list queries refill a vector you keep.

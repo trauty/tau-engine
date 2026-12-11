@@ -28,22 +28,21 @@ namespace tau
         bool interpolate = true;
     };
 
-    struct TAU_ENGINE_API box_collider_t
+    enum class collider_shape_e : u8
     {
-        // half the size
-        vec3 extents = {0.5f, 0.5f, 0.5f};
-        vec3 offset = {0.0f, 0.0f, 0.0f};
+        BOX,
+        SPHERE,
+        CAPSULE
     };
 
-    struct TAU_ENGINE_API sphere_collider_t
+    struct TAU_ENGINE_API collider_t
     {
+        collider_shape_e shape = collider_shape_e::BOX;
+        // box, the full size
+        vec3 size = {1.0f, 1.0f, 1.0f};
+        // sphere, capsule
         f32 radius = 0.5f;
-        vec3 offset = {0.0f, 0.0f, 0.0f};
-    };
-
-    struct TAU_ENGINE_API capsule_collider_t
-    {
-        f32 radius = 0.5f;
+        // capsule, along local y, the caps included
         f32 height = 2.0f;
         vec3 offset = {0.0f, 0.0f, 0.0f};
     };
