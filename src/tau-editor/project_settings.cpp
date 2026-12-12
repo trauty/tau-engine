@@ -34,13 +34,6 @@ namespace tau::editor::project_settings
             g_dirty = false;
         }
 
-        void set_collide(u32 a, u32 b, bool collide)
-        {
-            u32* rows[2] = {&g_layers.collides[a], &g_layers.collides[b]};
-            const u32 bits[2] = {1u << b, 1u << a};
-            for (u32 i = 0; i < 2; i++) { *rows[i] = collide ? *rows[i] | bits[i] : *rows[i] & ~bits[i]; }
-        }
-
         bool draw_layer_names()
         {
             bool changed = false;
@@ -72,7 +65,7 @@ namespace tau::editor::project_settings
                         {
                             for (u32 other = 0; other < physics::MAX_LAYERS; other++)
                             {
-                                set_collide(slot, other, true);
+                                g_layers.set_collide(slot, other, true);
                             }
                         }
                         changed = true;
@@ -116,10 +109,10 @@ namespace tau::editor::project_settings
                     const u32 b = named[column];
                     ImGui::TableNextColumn();
                     ImGui::PushID(static_cast<i32>(a * physics::MAX_LAYERS + b));
-                    bool collide = ((g_layers.collides[a] >> b) & 1u) != 0;
+                    bool collide = g_layers.collide(a, b);
                     if (ImGui::Checkbox("##c", &collide))
                     {
-                        set_collide(a, b, collide);
+                        g_layers.set_collide(a, b, collide);
                         changed = true;
                     }
                     if (ImGui::IsItemHovered())

@@ -7,7 +7,6 @@
 #include "tau/systems/transform.h"
 
 #include <algorithm>
-#include <bit>
 #include <cmath>
 
 namespace tau::physics::detail
@@ -18,11 +17,6 @@ namespace tau::physics::detail
 
         // Jolt refuses a zero scale; the sign mirrors
         f32 nonzero(f32 s) { return std::copysign(std::max(std::abs(s), MIN_DIMENSION), s); }
-
-        bool same(f32 a, f32 b) { return std::bit_cast<u32>(a) == std::bit_cast<u32>(b); }
-        bool same(const vec3& a, const vec3& b) { return same(a.x, b.x) && same(a.y, b.y) && same(a.z, b.z); }
-        bool same(const quat& a, const quat& b)
-        { return same(a.x, b.x) && same(a.y, b.y) && same(a.z, b.z) && same(a.w, b.w); }
 
         part_t part(ecs::entity_t entity, const collider_t& collider, const mat4& in_body, body_type_e type)
         {
@@ -166,7 +160,7 @@ namespace tau::physics::detail
         for (size_t i = 0; i < a.size(); i++)
         {
             if (a[i].entity != b[i].entity || a[i].layer != b[i].layer || !same_shape(a[i].shape, b[i].shape) ||
-                !same(a[i].pose.position, b[i].pose.position) || !same(a[i].pose.rotation, b[i].pose.rotation))
+                !same(a[i].pose, b[i].pose))
             {
                 return false;
             }

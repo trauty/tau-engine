@@ -5,6 +5,8 @@
 #include "tau/math.h"
 #include "tau/systems/transform.h"
 
+#include <bit>
+#include <cstring>
 #include <span>
 #include <vector>
 
@@ -58,6 +60,15 @@ namespace tau::physics::detail
         vec3 position;
         quat rotation;
     };
+
+    // the same bits: what physics took or built against what is there now
+    inline bool same(f32 a, f32 b) { return std::bit_cast<u32>(a) == std::bit_cast<u32>(b); }
+    inline bool same(const vec3& a, const vec3& b) { return same(a.x, b.x) && same(a.y, b.y) && same(a.z, b.z); }
+    inline bool same(const quat& a, const quat& b)
+    { return same(a.x, b.x) && same(a.y, b.y) && same(a.z, b.z) && same(a.w, b.w); }
+    inline bool same(const mat4& a, const mat4& b) { return std::memcmp(&a, &b, sizeof(mat4)) == 0; }
+    inline bool same(const pose_t& a, const pose_t& b)
+    { return same(a.position, b.position) && same(a.rotation, b.rotation); }
 
     // a collider of a compound body
     struct part_t

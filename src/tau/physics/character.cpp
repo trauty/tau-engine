@@ -20,7 +20,6 @@ namespace tau::physics::detail
         constexpr u32 SLIDE_PASSES = 4;
         // a move this long wakes what sleeps around its path (a box resting on it), shorter ones don't
         constexpr f32 WAKE_SHIFT = 1.0e-3f;
-        constexpr f32 DEGREES_TO_RADIANS = 0.017453292519943295f;
 
         // kinematic, placed by its moves
         rigidbody_t inner_body(const character_t& character)
@@ -40,14 +39,12 @@ namespace tau::physics::detail
 
         void apply_settings(JPH::CharacterVirtual& character, const character_t& settings)
         {
-            character.SetMaxSlopeAngle(std::clamp(settings.max_slope, 0.0f, 90.0f) * DEGREES_TO_RADIANS);
+            character.SetMaxSlopeAngle(radians(std::clamp(settings.max_slope, 0.0f, 90.0f)));
             character.SetMass(std::max(settings.mass, 0.0f));
             character.SetMaxStrength(std::max(settings.strength, 0.0f));
         }
 
         vec3 up_of(const quat& rotation) { return normalize(rotate(rotation, {0.0f, 1.0f, 0.0f})); }
-
-        bool same_rotation(const quat& a, const quat& b) { return std::memcmp(&a, &b, sizeof(quat)) == 0; }
 
         // its moves collide on its layer and never with its inner body
         struct move_filters_t
@@ -79,17 +76,10 @@ namespace tau::physics::detail
         void place(state_t& state, ecs::registry_t& reg, const transform_system::links_view_t& hierarchy,
                    ecs::entity_t entity, const transform_t& transform, body_t& body, character_state_t& cs)
         {
-            const ecs::entity_t parent = transform_system::links(hierarchy, entity).parent;
-            mat4 parent_world;
-            bool moved = parent != cs.parent || !same(transform.local_position, cs.local);
-            if (parent != ecs::NULL_ENTITY)
-            {
-                parent_world = transform_system::world_matrix(reg, parent);
-                moved = moved || !same_matrix(parent_world, cs.parent_world);
-            }
-            const pose_t pose =
-                parent != ecs::NULL_ENTITY ? placement_under(parent_world, transform).pose : local_pose(transform);
-            const bool turned = !same_rotation(pose.rotation, cs.rotation);
+            const parent_frame_t parent = parent_frame(reg, transform_system::links(hierarchy, entity).parent);
+            const bool moved = !same(parent, cs.parent) || !same(transform.local_position, cs.local);
+            const pose_t pose = placement(parent, transform).pose;
+            const bool turned = !same(pose.rotation, cs.rotation);
 
             if (turned)
             {
@@ -108,7 +98,6 @@ namespace tau::physics::detail
                                                                   JPH::EActivation::DontActivate);
             }
             cs.parent = parent;
-            cs.parent_world = parent_world;
             cs.local = transform.local_position;
             cs.rotation = pose.rotation;
         }
@@ -189,9 +178,7 @@ namespace tau::physics::detail
                 first.b = other;
                 first.collider_a = own_collider(world.registry, entity, body);
                 first.collider_b = shape ? collider_of(world.registry, other, *shape, c.mSubShapeIDB) : other;
-                const JPH::RVec3 point = c.mPosition;
-                first.point = {static_cast<f32>(point.GetX()), static_cast<f32>(point.GetY()),
-                               static_cast<f32>(point.GetZ())};
+                first.point = from_jolt(c.mPosition);
                 // from the character towards the other
                 first.normal = -from_jolt(c.mContactNormal);
                 next.pair = pair_key(entity, other);
@@ -268,9 +255,7 @@ namespace tau::physics::detail
                 ground.collider.id =
                     collider_of(world.registry, owner, *lock.GetBody().GetShape(), character.GetGroundSubShapeID());
             }
-            const JPH::RVec3 point = character.GetGroundPosition();
-            ground.point = {static_cast<f32>(point.GetX()), static_cast<f32>(point.GetY()),
-                            static_cast<f32>(point.GetZ())};
+            ground.point = from_jolt(character.GetGroundPosition());
             ground.normal = from_jolt(character.GetGroundNormal());
             ground.velocity = from_jolt(character.GetGroundVelocity());
             return ground;
@@ -283,12 +268,7 @@ namespace tau::physics::detail
         body_t& body = reg.get_or_emplace<body_t>(entity);
         character_state_t& cs = reg.get_or_emplace<character_state_t>(entity);
         const transform_system::links_t links = transform_system::links(hierarchy, entity);
-        mat4 parent_world;
-        if (links.parent != ecs::NULL_ENTITY) { parent_world = transform_system::world_matrix(reg, links.parent); }
-        const placement_t at =
-            links.parent == ecs::NULL_ENTITY
-                ? placement_t{{transform.local_position, transform.local_rotation}, transform.local_scale}
-                : placement_under(parent_world, transform);
+        const placement_t at = placement_under(reg, links.parent, transform);
 
         // triangles refused as on a dynamic body: Jolt sweeps the character's shape
         const collider_t* own = reg.try_get<collider_t>(entity);
@@ -312,16 +292,13 @@ namespace tau::physics::detail
             JPH::CharacterVirtualSettings settings;
             settings.mShape = built;
             settings.mUp = to_jolt(up_of(at.pose.rotation));
-            settings.mMaxSlopeAngle = std::clamp(character.max_slope, 0.0f, 90.0f) * DEGREES_TO_RADIANS;
-            settings.mMass = std::max(character.mass, 0.0f);
-            settings.mMaxStrength = std::max(character.strength, 0.0f);
             cs.character = new JPH::CharacterVirtual(&settings, to_jolt(at.pose.position), to_jolt(at.pose.rotation),
                                                      user_data(entity), &state.system);
+            apply_settings(*cs.character, character);
             cs.settings = character;
             cs.local = transform.local_position;
             cs.rotation = at.pose.rotation;
-            cs.parent = links.parent;
-            cs.parent_world = parent_world;
+            cs.parent = parent_frame(reg, links.parent);
             cs.ground = {};
 
             // its inner body never sleeps: sensors keep seeing it
@@ -493,7 +470,7 @@ namespace tau::physics
         // the transform at once: later systems see it
         const vec3 position = detail::from_jolt(character.GetPosition());
         transform.local_position =
-            cs.parent != ecs::NULL_ENTITY ? transform_point(inverse(cs.parent_world), position) : position;
+            cs.parent.entity != ecs::NULL_ENTITY ? transform_point(inverse(cs.parent.world), position) : position;
         cs.local = transform.local_position;
         if (length(position - from) > detail::WAKE_SHIFT)
         {

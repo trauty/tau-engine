@@ -21,6 +21,11 @@ namespace tau::physics
 
         // "Default", everything collides
         TAU_ENGINE_API layers_t();
+
+        // the slot named so, MAX_LAYERS for none
+        TAU_ENGINE_API u32 find(std::string_view name) const;
+        bool collide(u32 a, u32 b) const { return ((collides[a] >> b) & 1u) != 0; }
+        TAU_ENGINE_API void set_collide(u32 a, u32 b, bool collide);
     };
 
     TAU_ENGINE_API const layers_t& project_layers();

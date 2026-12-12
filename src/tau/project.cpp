@@ -42,20 +42,13 @@ namespace tau
                                      key, physics::MAX_LAYERS - 1);
                         continue;
                     }
-                    layers.names[slot] = name.get<std::string>();
+                    // empty: unnamed, slot 0 keeps "Default"
+                    if (!name.get<std::string>().empty()) { layers.names[slot] = name.get<std::string>(); }
                 }
             }
-            if (layers.names[0].empty()) { layers.names[0] = "Default"; }
 
-            const auto slot_of = [&](const nlohmann::json& name) -> u32
-            {
-                if (!name.is_string()) { return physics::MAX_LAYERS; }
-                for (u32 slot = 0; slot < physics::MAX_LAYERS; slot++)
-                {
-                    if (!layers.names[slot].empty() && layers.names[slot] == name.get<std::string>()) { return slot; }
-                }
-                return physics::MAX_LAYERS;
-            };
+            const auto slot_of = [&](const nlohmann::json& name)
+            { return name.is_string() ? layers.find(name.get<std::string>()) : physics::MAX_LAYERS; };
             if (const auto it = data.find("no_collision"); it != data.end() && it->is_array())
             {
                 for (const nlohmann::json& pair : *it)
@@ -68,8 +61,7 @@ namespace tau
                                      pair.dump());
                         continue;
                     }
-                    layers.collides[a] &= ~(1u << b);
-                    layers.collides[b] &= ~(1u << a);
+                    layers.set_collide(a, b, false);
                 }
             }
             return layers;
@@ -85,7 +77,7 @@ namespace tau
                 names[std::to_string(a)] = layers.names[a];
                 for (u32 b = a; b < physics::MAX_LAYERS; b++)
                 {
-                    if (!layers.names[b].empty() && ((layers.collides[a] >> b) & 1u) == 0)
+                    if (!layers.names[b].empty() && !layers.collide(a, b))
                     {
                         pairs.push_back({layers.names[a], layers.names[b]});
                     }

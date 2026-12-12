@@ -18,8 +18,6 @@
 #include <Jolt/Physics/Collision/ContactListener.h>
 #include <Jolt/Physics/PhysicsSystem.h>
 #include <array>
-#include <bit>
-#include <cstring>
 #include <mutex>
 #include <span>
 #include <string>
@@ -36,6 +34,11 @@ namespace tau::physics::detail
     // around what moved, changed shape or went: sleeping bodies resting on it wake
     constexpr f32 WAKE_MARGIN = 0.05f;
     constexpr f32 MIN_MASS = 0.001f;
+
+    inline JPH::Vec3 to_jolt(const vec3& v) { return {v.x, v.y, v.z}; }
+    inline JPH::Quat to_jolt(const quat& q) { return JPH::Quat(q.x, q.y, q.z, q.w).Normalized(); }
+    inline vec3 from_jolt(JPH::Vec3Arg v) { return {v.GetX(), v.GetY(), v.GetZ()}; }
+    inline quat from_jolt(JPH::QuatArg q) { return {q.GetX(), q.GetY(), q.GetZ(), q.GetW()}; }
 
     inline JPH::ObjectLayer object_layer(u32 layer, bool moving)
     { return static_cast<JPH::ObjectLayer>((std::min(layer, MAX_LAYERS - 1) << 1) | (moving ? 1u : 0u)); }
@@ -100,15 +103,11 @@ namespace tau::physics::detail
                 a.GetUserData(),
                 b.GetUserData(),
                 {},
-                {}
+                from_jolt(manifold.mWorldSpaceNormal)
             };
-            const JPH::Vec3 normal = manifold.mWorldSpaceNormal;
-            contact.normal = {normal.GetX(), normal.GetY(), normal.GetZ()};
             if (!manifold.mRelativeContactPointsOn1.empty())
             {
-                const JPH::RVec3 point = manifold.GetWorldSpaceContactPointOn1(0);
-                contact.point = {static_cast<f32>(point.GetX()), static_cast<f32>(point.GetY()),
-                                 static_cast<f32>(point.GetZ())};
+                contact.point = from_jolt(manifold.GetWorldSpaceContactPointOn1(0));
             }
 
             std::scoped_lock lock(mutex);
@@ -213,6 +212,13 @@ namespace tau::physics::detail
         JPH::PhysicsSystem system;
     };
 
+    // the parent a body's locals are taken under and its world matrix; none: the world
+    struct parent_frame_t
+    {
+        ecs::entity_t entity = ecs::NULL_ENTITY;
+        mat4 world;
+    };
+
     // simulated side of a rigidbody, a character (its inner body) or a collider alone, not reflected
     struct body_t
     {
@@ -239,13 +245,11 @@ namespace tau::physics::detail
         pose_t previous;
         pose_t current;
 
-        // dynamic: the parent the locals were last taken under and its world matrix; a change above that physics
-        // didn't make carries the body along
-        ecs::entity_t parent = ecs::NULL_ENTITY;
+        // dynamic: the parent the locals were last taken under; a change above that physics didn't make carries the
+        // body along
+        parent_frame_t parent;
         // a compound's colliders, its sub-shape user data indexes them
         std::vector<part_t> parts;
-
-        mat4 parent_world;
     };
 
     // what a body was given before it exists (applied when it is made, a rebuild's velocities too) and accelerations
@@ -273,21 +277,14 @@ namespace tau::physics::detail
         JPH::Ref<JPH::CharacterVirtual> character;
         // what it was built from
         character_t settings;
-        // the local position it was last placed at and the parent it was under, with that parent's world matrix: a
-        // change since is a teleport
+        // the local position it was last placed at and the parent it was under: a change since is a teleport
         vec3 local;
         quat rotation;
-        ecs::entity_t parent = ecs::NULL_ENTITY;
-        mat4 parent_world;
+        parent_frame_t parent;
         // sorted by body and sub-shape
         std::vector<character_touch_t> touches;
         ground_t ground;
     };
-
-    inline JPH::Vec3 to_jolt(const vec3& v) { return {v.x, v.y, v.z}; }
-    inline JPH::Quat to_jolt(const quat& q) { return JPH::Quat(q.x, q.y, q.z, q.w).Normalized(); }
-    inline vec3 from_jolt(JPH::Vec3Arg v) { return {v.GetX(), v.GetY(), v.GetZ()}; }
-    inline quat from_jolt(JPH::QuatArg q) { return {q.GetX(), q.GetY(), q.GetZ(), q.GetW()}; }
 
     inline u64 user_data(ecs::entity_t entity) { return (1ull << 32) | static_cast<u64>(entt::to_integral(entity)); }
     inline ecs::entity_t entity_of(u64 data)
@@ -306,18 +303,13 @@ namespace tau::physics::detail
 
     inline state_t* state_of(const world_t& world) { return world_access_t::physics_state(world); }
 
-    inline bool same(f32 a, f32 b) { return std::bit_cast<u32>(a) == std::bit_cast<u32>(b); }
-    inline bool same(const vec3& a, const vec3& b) { return std::memcmp(&a, &b, sizeof(vec3)) == 0; }
-    inline bool same_matrix(const mat4& a, const mat4& b) { return std::memcmp(&a, &b, sizeof(mat4)) == 0; }
-
     inline pose_t local_pose(const transform_t& transform)
     { return {transform.local_position, transform.local_rotation}; }
 
-    inline bool same_pose(const pose_t& a, const pose_t& b)
-    {
-        return std::memcmp(&a.position, &b.position, sizeof(vec3)) == 0 &&
-               std::memcmp(&a.rotation, &b.rotation, sizeof(quat)) == 0;
-    }
+    parent_frame_t parent_frame(const ecs::registry_t& reg, ecs::entity_t parent);
+    // the same parent at the same place
+    inline bool same(const parent_frame_t& a, const parent_frame_t& b)
+    { return a.entity == b.entity && (a.entity == ecs::NULL_ENTITY || same(a.world, b.world)); }
 
     pose_t blend(const pose_t& from, const pose_t& to, f32 t);
 
@@ -328,8 +320,10 @@ namespace tau::physics::detail
         vec3 scale;
     };
 
-    placement_t placement_under(const mat4& parent_world, const transform_t& transform);
-    placement_t placement(ecs::registry_t& reg, ecs::entity_t entity, const transform_t& transform);
+    placement_t placement(const parent_frame_t& parent, const transform_t& transform);
+    // parent none: the locals; its world matrix read only when there is one
+    placement_t placement_under(const ecs::registry_t& reg, ecs::entity_t parent, const transform_t& transform);
+    placement_t placement(const ecs::registry_t& reg, ecs::entity_t entity, const transform_t& transform);
 
     JPH::AABox bounds(state_t& state, JPH::BodyID id);
     // sleeping bodies in or near the box
