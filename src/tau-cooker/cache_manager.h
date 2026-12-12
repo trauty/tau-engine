@@ -16,14 +16,6 @@ namespace tau::cooker
 {
     inline constexpr i32 COOKER_VERSION = 10;
 
-    // debug cooks keep debug info and skip optimisation, for RenderDoc
-    // part of the cook identity along with the Slang version
-#ifdef TAU_COOK_SHADER_DEBUG
-    inline constexpr bool COOK_SHADER_DEBUG = true;
-#else
-    inline constexpr bool COOK_SHADER_DEBUG = false;
-#endif
-
     inline u64 hash_file(const std::filesystem::path& path)
     {
         std::ifstream file(path, std::ios::binary);
@@ -91,6 +83,10 @@ namespace tau::cooker
                           const file_hashes_t* before = nullptr);
         // files the cook of out_path wrote besides it
         std::vector<std::string> outputs_of(const std::string& out_path) const;
+
+        // a cooked shader's milliseconds per kernel: the next cook's order, kept across identity changes
+        std::unordered_map<std::string, u32> kernel_ms(const std::string& out_path) const;
+        void set_kernel_ms(const std::string& out_path, const std::unordered_map<std::string, u32>& ms);
 
         // sources whose last cook read any of `files`, via the reverse of the recorded deps
         // outputs cooked before sources were recorded are missed until the next full cook

@@ -18,6 +18,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cstdint>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -59,6 +60,8 @@ namespace
         std::string report_path;
 
         std::string project_file;
+        // --jobs: at most this many cooks or shader workers side by side, 0: by cores and memory
+        u32 jobs = 0;
 
         std::vector<source_t> sources;
         std::vector<fs::path> changed_includes;
@@ -112,6 +115,10 @@ namespace
             else if (arg == "--file" && i + 1 < argc) { run.single_files.emplace_back(argv[++i]); }
             else if (arg == "--report" && i + 1 < argc) { run.report_path = argv[++i]; }
             else if (arg == "--project" && i + 1 < argc) { run.project_file = argv[++i]; }
+            else if (arg == "--jobs" && i + 1 < argc)
+            {
+                run.jobs = static_cast<u32>(std::strtoul(argv[++i], nullptr, 10));
+            }
         }
     }
 
@@ -482,6 +489,17 @@ namespace
         tau::cooker::file_hashes_t before;
     };
 
+    // a shader source of cook_all or a class pass: one batch cooks them all (shader_cooker.h)
+    struct shader_cook_t
+    {
+        // a source is recorded like the other types
+        cook_job_t asset;
+        // a class pass: the engine shader it stands in for
+        bool class_pass = false;
+        tau::asset_guid_t guid = 0;
+        std::string vfs_path;
+    };
+
     // a cook's result into the run and the cache, on the main thread
     void record(cook_run_t& run, tau::cooker::asset_cache_t& cache, cook_job_t& job)
     {
@@ -562,7 +580,8 @@ namespace
 
         tau::cooker::texture::init_encoder();
         const u32 cores = std::max(1u, std::thread::hardware_concurrency());
-        const u32 workers = std::min({cores, static_cast<u32>(jobs.size()), memory_bound_workers(run, jobs)});
+        const u32 workers = std::min({cores, static_cast<u32>(jobs.size()), memory_bound_workers(run, jobs),
+                                      run.jobs > 0 ? run.jobs : UINT32_MAX});
 
         std::atomic<size_t> next{0};
         auto work = [&]()
@@ -588,8 +607,8 @@ namespace
         for (std::thread& thread : threads) { thread.join(); }
     }
 
-    // pass two: cook, every reference resolves to a guid now
-    void cook_all(cook_run_t& run, tau::cooker::asset_cache_t& cache)
+    // pass two: cook, every reference resolves to a guid now; shaders go to the run's shader batch
+    void cook_all(cook_run_t& run, tau::cooker::asset_cache_t& cache, std::vector<shader_cook_t>& shaders)
     {
         fs::create_directories(run.output_dir);
 
@@ -604,7 +623,8 @@ namespace
             if (type == nullptr) { continue; }
 
             const tau::cooker::cooker_t cooker = tau::cooker::cooker_for(type->key);
-            if (cooker.cook == nullptr) { continue; }
+            const bool shader = type->id == tau::get_type_id<tau::shader_t>();
+            if (cooker.cook == nullptr && !shader) { continue; }
             const std::string identity = cooker.identity ? cooker.identity() : std::string{};
 
             // last cook produced nothing and nothing it reads changed
@@ -659,6 +679,11 @@ namespace
             }
 
             cook_job_t job{path, out, settings, identity, type, cooker, {}, std::move(before)};
+            if (shader)
+            {
+                shaders.push_back({std::move(job)});
+                continue;
+            }
             if (cooker.parallel)
             {
                 parallel.push_back(std::move(job));
@@ -674,14 +699,10 @@ namespace
 
     // engine shaders importing the class module, cooked against this run's classes into .classes/
     // checked in every run: the cache skips what did not change, the rest are known non-outputs
-    void cook_class_passes(cook_run_t& run, tau::cooker::asset_cache_t& cache)
+    void collect_class_passes(cook_run_t& run, tau::cooker::asset_cache_t& cache, std::vector<shader_cook_t>& shaders)
     {
         const tau::cooker::cooker_t shader_cooker = tau::cooker::cooker_for("shader");
         const std::string identity = shader_cooker.identity();
-
-        std::vector<std::string> dirs = run.env.input_dirs;
-        dirs.insert(dirs.end(), run.env.include_dirs.begin(), run.env.include_dirs.end());
-        dirs.push_back(run.env.generated_dir);
 
         for (const std::string& dir : run.env.include_dirs)
         {
@@ -694,7 +715,6 @@ namespace
 
                 const std::string source = it->path().generic_string();
                 const std::string rel = fs::relative(it->path(), dir, ec).generic_string();
-                const std::string vfs_path = tau::vfs::asset_path(tau::vfs::ENGINE_NS, rel);
                 // named like the engine's own cook of the pass, which this one stands in for
                 const tau::asset_guid_t guid = tau::asset_sources::find_or_create_guid(source);
                 const std::string name = tau::assets::cooked_name(tau::get_type_id<tau::shader_t>(), guid);
@@ -719,30 +739,105 @@ namespace
                     continue;
                 }
 
-                std::vector<fs::path> deps;
-                const tau::cooker::shader::cook_status_e status = tau::cooker::shader::cook_shader(
-                    source, out, dirs, deps, {.require_import = run.class_module, .classes = &run.env.class_order});
-                if (deps.empty()) { deps.emplace_back(source); }
+                shader_cook_t& pass = shaders.emplace_back();
+                pass.asset = {source, out, {}, identity, nullptr, shader_cooker, {}, std::move(before)};
+                pass.class_pass = true;
+                pass.guid = guid;
+                pass.vfs_path = tau::vfs::asset_path(tau::vfs::ENGINE_NS, rel);
+            }
+        }
+    }
 
-                switch (status)
-                {
-                case tau::cooker::shader::cook_status_e::FAILED:
-                    run.any_failed = true;
-                    run.expected_outputs.insert(out);
-                    break;
-                case tau::cooker::shader::cook_status_e::SKIPPED:
-                    cache.forget(out);
-                    cache.mark_non_output(source, deps, identity, &before);
-                    run.live_cache_keys.insert(source);
-                    break;
-                case tau::cooker::shader::cook_status_e::COOKED:
-                    cache.forget(source);
-                    cache.update_cache(out, deps, identity, source, {}, {}, &before);
-                    run.expected_outputs.insert(out);
-                    run.overrides.push_back(guid);
-                    run.reload.push_back(vfs_path);
-                    break;
-                }
+    // the class scan that built the class list and the compiler agree on a [MaterialClass] source
+    bool scan_agrees(const cook_run_t& run, const tau::cooker::shader::job_t& job)
+    {
+        std::error_code ec;
+        const auto listed = run.env.class_names.find(fs::weakly_canonical(job.input_path, ec).generic_string());
+        const tau::cooker::cook_env_t::scanned_class_t scanned =
+            listed != run.env.class_names.end() ? listed->second : tau::cooker::cook_env_t::scanned_class_t{};
+        if (scanned.name != job.class_name)
+        {
+            TAU_LOG_ERROR("SHADER_COOKER",
+                          "{}: the class scan found [MaterialClass] '{}', the compiler '{}'. Keep the attribute right "
+                          "before its struct, outside macros",
+                          job.input_path, scanned.name, job.class_name);
+            return false;
+        }
+        if (scanned.shaded != job.class_shaded)
+        {
+            TAU_LOG_ERROR("SHADER_COOKER",
+                          "{}: the class scan {} IShadedClass in '{}'s interface list, the compiler {}. Name it in the "
+                          "struct's own declaration",
+                          job.input_path, scanned.shaded ? "found" : "did not find", job.class_name,
+                          job.class_shaded ? "does implement it" : "does not");
+            return false;
+        }
+        return true;
+    }
+
+    // every shader of the run in one batch: a kernel pool across files, then each recorded like a serial cook
+    void cook_shaders(cook_run_t& run, tau::cooker::asset_cache_t& cache, std::vector<shader_cook_t>& shaders)
+    {
+        if (shaders.empty()) { return; }
+
+        tau::cooker::shader::batch_t batch;
+        batch.dirs = run.env.input_dirs;
+        batch.dirs.insert(batch.dirs.end(), run.env.include_dirs.begin(), run.env.include_dirs.end());
+        batch.dirs.push_back(run.env.generated_dir);
+        batch.classes = run.env.class_order;
+        batch.memory_budget = parallel_budget();
+        batch.max_workers = run.jobs;
+
+        std::vector<tau::cooker::shader::job_t> jobs(shaders.size());
+        for (size_t i = 0; i < shaders.size(); i++)
+        {
+            tau::cooker::shader::job_t& job = jobs[i];
+            job.input_path = shaders[i].asset.path;
+            job.output_path = shaders[i].asset.out;
+            if (shaders[i].class_pass) { job.require_import = run.class_module; }
+            job.last_ms = cache.kernel_ms(job.output_path);
+        }
+        if (!guarded("the shader batch", [&] { tau::cooker::shader::cook(batch, jobs); }))
+        {
+            for (tau::cooker::shader::job_t& job : jobs) { job.status = tau::cooker::shader::cook_status_e::FAILED; }
+        }
+
+        for (size_t i = 0; i < shaders.size(); i++)
+        {
+            shader_cook_t& s = shaders[i];
+            tau::cooker::shader::job_t& job = jobs[i];
+            std::vector<fs::path> deps = std::move(job.dependencies);
+            if (deps.empty()) { deps.emplace_back(job.input_path); }
+            const bool cooked = job.status == tau::cooker::shader::cook_status_e::COOKED;
+
+            if (!s.class_pass)
+            {
+                const bool ok = job.status != tau::cooker::shader::cook_status_e::FAILED && scan_agrees(run, job);
+                s.asset.result = {ok, cooked, std::move(deps), {}};
+                record(run, cache, s.asset);
+                if (ok && cooked) { cache.set_kernel_ms(job.output_path, job.kernel_ms); }
+                continue;
+            }
+
+            switch (job.status)
+            {
+            case tau::cooker::shader::cook_status_e::FAILED:
+                run.any_failed = true;
+                run.expected_outputs.insert(s.asset.out);
+                break;
+            case tau::cooker::shader::cook_status_e::SKIPPED:
+                cache.forget(s.asset.out);
+                cache.mark_non_output(s.asset.path, deps, s.asset.identity, &s.asset.before);
+                run.live_cache_keys.insert(s.asset.path);
+                break;
+            case tau::cooker::shader::cook_status_e::COOKED:
+                cache.forget(s.asset.path);
+                cache.update_cache(s.asset.out, deps, s.asset.identity, s.asset.path, {}, {}, &s.asset.before);
+                cache.set_kernel_ms(s.asset.out, job.kernel_ms);
+                run.expected_outputs.insert(s.asset.out);
+                run.overrides.push_back(s.guid);
+                run.reload.push_back(s.vfs_path);
+                break;
             }
         }
     }
@@ -865,7 +960,8 @@ int main(int argc, char** argv)
     if (run.env.input_dirs.empty() || run.env.name_space.empty())
     {
         TAU_LOG_ERROR("ASSET_COOKER", "usage: tau-cooker -i <cook_dir> [-I <include_dir>] -o <out_dir> "
-                                      "-n <namespace> [--project <file>] [--file <source> ...] [--report <json>]");
+                                      "-n <namespace> [--project <file>] [--file <source> ...] [--report <json>] "
+                                      "[--jobs <n>]");
         return finish(1);
     }
 
@@ -930,8 +1026,10 @@ int main(int argc, char** argv)
     }
 
     assign_guids(run);
-    cook_all(run, cache);
-    cook_class_passes(run, cache);
+    std::vector<shader_cook_t> shaders;
+    cook_all(run, cache, shaders);
+    collect_class_passes(run, cache, shaders);
+    cook_shaders(run, cache, shaders);
     write_class_list(run);
     if (run.full()) { sweep_orphans(run, cache); }
     if (!write_guid_map(run)) { run.any_failed = true; }

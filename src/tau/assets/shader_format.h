@@ -43,8 +43,9 @@ namespace tau
 
     constexpr u32 PIPELINE_MAX_COLOR_TARGETS = 8;
     constexpr u32 SHADER_NAME_MAX = 64;
-    // an entry's compile-time switches: its bool `let` parameters, one kernel per combination
-    constexpr u32 SHADER_SWITCHES_MAX = 8;
+    // an entry's compile-time switches: its bool `let` parameters, one kernel per combination (x the classes)
+    // 5: 32 combinations, a cold driver build per entry stays within seconds
+    constexpr u32 SHADER_SWITCHES_MAX = 5;
     constexpr u32 SHADER_SWITCH_NAMES_MAX = 128;
 
     // one pipeline: a compute entry, or a vertex or mesh entry with an optional fragment entry

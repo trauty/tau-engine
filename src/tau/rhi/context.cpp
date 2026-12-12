@@ -1,6 +1,5 @@
 #include "context.h"
 
-#include "tau/engine.h"
 #include "tau/os.h"
 #include "tau/rhi/bindless.h"
 #include "tau/rhi/deletion.h"
@@ -84,9 +83,8 @@ namespace tau::renderer
 
     namespace
     {
-        // a debug cooker writes unoptimised shaders: no pipeline of one build is ever a hit for the other
-        constexpr const char* PIPELINE_CACHE_FILE =
-            engine::DEBUG_BUILD ? "user://pipeline_cache_debug.bin" : "user://pipeline_cache.bin";
+        // one for every build: Debug and Release cookers write the same shaders
+        constexpr const char* PIPELINE_CACHE_FILE = "user://pipeline_cache.bin";
 
         // only save once pipeline creation has gone quiet: a scene load creates dozens in a row
         constexpr std::chrono::seconds PIPELINE_CACHE_SETTLE{2};

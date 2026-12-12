@@ -1,7 +1,5 @@
 #pragma once
 
-#include "tau/assets/shader.h"
-#include "tau/assets/shader_format.h"
 #include "tau/defines.h"
 
 #include <filesystem>
@@ -11,65 +9,52 @@
 
 namespace tau::cooker::shader
 {
-    // false if Slang cannot run the way the cooker relies on, then no shader cooks
-    bool init();
-
-    struct kernel_t
-    {
-        shader_kernel_header_t header;
-        std::vector<u32> vert;
-        std::vector<u32> frag;
-        std::vector<u32> comp;
-    };
-
-    struct slang_compilation_res_t
-    {
-        std::vector<kernel_t> kernels;
-        std::vector<shader_module_info_t> shader_types;
-
-        // a [MaterialClass] module: its layout only, no entry points
-        bool is_class = false;
-        // a [MaterialClass] struct implementing IShadedClass
-        bool class_shaded = false;
-        bool success = false;
-
-        // a .slang others import that draws nothing, not an error
-        bool no_entry_point = false;
-
-        // every file Slang read for this module, itself included: the real dependency set
-        std::vector<std::filesystem::path> dependencies;
-    };
-
-    // require_import: a file the module's import closure must hold, else it is skipped (no_entry_point)
-    // classes: the run's class structs in id order, what generic entries are specialised for
-    slang_compilation_res_t compile_slang_to_spirv(const std::string& module_name, const std::string& file_path,
-                                                   const std::string& source_code,
-                                                   const std::vector<std::string>& input_dirs,
-                                                   const std::string& require_import = {},
-                                                   const std::vector<std::string>& classes = {});
-    // false: logged, the old file kept
-    bool write_taushader(const std::string& output_path, const slang_compilation_res_t& res);
+    // what a cooked shader depends on besides its files: the format, the Slang version and its options
+    std::string identity();
 
     enum class cook_status_e
     {
+        FAILED,
         COOKED,
         SKIPPED, // import only module, no pipeline
-        FAILED,
     };
 
-    struct cook_options_t
+    // one shader file of a batch
+    struct job_t
     {
+        std::string input_path;
+        std::string output_path;
         // cook only if the module imports this file (an engine pass cooked against a project's classes)
         std::string require_import;
-        // a [MaterialClass] module: its struct's name
-        std::string* out_class = nullptr;
-        // and whether it implements IShadedClass
-        bool* out_shaded = nullptr;
-        // the run's class structs in id order
-        const std::vector<std::string>* classes = nullptr;
+        // each kernel's cook milliseconds from the last cook, by name<class>: the pool's order
+        std::unordered_map<std::string, u32> last_ms;
+
+        cook_status_e status = cook_status_e::FAILED;
+        // every file Slang read for this module, itself included: the real dependency set
+        std::vector<std::filesystem::path> dependencies;
+        // a [MaterialClass] module: its struct's name, and whether it implements IShadedClass
+        std::string class_name;
+        bool class_shaded = false;
+        // this cook's milliseconds per kernel
+        std::unordered_map<std::string, u32> kernel_ms;
     };
 
-    cook_status_e cook_shader(const std::string& input_path, const std::string& output_path,
-                              const std::vector<std::string>& input_dirs,
-                              std::vector<std::filesystem::path>& out_dependencies, const cook_options_t& options = {});
+    struct batch_t
+    {
+        // every input dir: they and each folder below holding a .slang are the search paths
+        std::vector<std::string> dirs;
+        // the run's class structs in id order: what generic entries are specialised for
+        std::vector<std::string> classes;
+        // bounds the workers, WORKER_BYTES each
+        u64 memory_budget = UINT64_MAX;
+        // at most this many workers, 0: by cores and memory
+        u32 max_workers = 0;
+    };
+
+    // one worker's Slang session at its peak (measured on the class passes)
+    inline constexpr u64 WORKER_BYTES = 1ull << 30;
+
+    // every file's front end on this thread, every kernel on workers with their own Slang sessions (this thread one of
+    // them), largest first by last_ms; each file written as a serial cook would write it
+    void cook(const batch_t& batch, std::vector<job_t>& jobs);
 } // namespace tau::cooker::shader

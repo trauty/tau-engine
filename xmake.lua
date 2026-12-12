@@ -162,10 +162,6 @@ target("tau-cooker")
 
     add_files("src/tau-cooker/**.cpp")
 
-    -- a debug cooker writes debuggable shaders: see COOK_SHADER_DEBUG in cache_manager.h
-    if is_mode("debug") then
-        add_defines("TAU_COOK_SHADER_DEBUG")
-    end
     add_files("lib/cgltf/cgltf.cpp", {warnings = "none"})
     add_files("lib/stb/*.cpp", {warnings = "none"})
     add_files("lib/meshoptimizer/*.cpp", {warnings = "none"})

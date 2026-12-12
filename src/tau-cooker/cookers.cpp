@@ -1,6 +1,5 @@
 #include "cookers.h"
 
-#include "slang-tag-version.h"
 #include "tau-cooker/cache_manager.h"
 #include "tau-cooker/material_cooker.h"
 #include "tau-cooker/model_cooker.h"
@@ -39,47 +38,6 @@ namespace tau::cooker
 
         // the engine's function, wrapped: a dll import is no constant for the template
         bool cook_data(const std::string& in, const std::string& out) { return data::cook(in, out); }
-
-        cook_result_t shader_asset(const cook_env_t& env, const std::string& in, const std::string& out)
-        {
-            std::vector<std::string> dirs = env.input_dirs;
-            dirs.insert(dirs.end(), env.include_dirs.begin(), env.include_dirs.end());
-            if (!env.generated_dir.empty()) { dirs.push_back(env.generated_dir); }
-
-            std::vector<fs::path> deps;
-            std::string class_name;
-            bool class_shaded = false;
-            shader::cook_status_e status = shader::cook_shader(
-                in, out, dirs, deps,
-                {.out_class = &class_name, .out_shaded = &class_shaded, .classes = &env.class_order});
-            if (deps.empty()) { deps.emplace_back(in); }
-
-            // the scan that built the class list and the compiler agree
-            std::error_code ec;
-            const auto listed = env.class_names.find(fs::weakly_canonical(in, ec).generic_string());
-            const cook_env_t::scanned_class_t scanned =
-                listed != env.class_names.end() ? listed->second : cook_env_t::scanned_class_t{};
-            if (status != shader::cook_status_e::FAILED && scanned.name != class_name)
-            {
-                TAU_LOG_ERROR("SHADER_COOKER",
-                              "{}: the class scan found [MaterialClass] '{}', the compiler '{}'. Keep the attribute "
-                              "right before its struct, outside macros",
-                              in, scanned.name, class_name);
-                status = shader::cook_status_e::FAILED;
-            }
-            else if (status != shader::cook_status_e::FAILED && scanned.shaded != class_shaded)
-            {
-                TAU_LOG_ERROR("SHADER_COOKER",
-                              "{}: the class scan {} IShadedClass in '{}'s interface list, the compiler {}. Name it "
-                              "in the struct's own declaration",
-                              in, scanned.shaded ? "found" : "did not find", class_name,
-                              class_shaded ? "does implement it" : "does not");
-                status = shader::cook_status_e::FAILED;
-            }
-
-            return {
-                status != shader::cook_status_e::FAILED, status == shader::cook_status_e::COOKED, std::move(deps), {}};
-        }
 
         // where a missing source would be: as a dep it hashes 0 until the file appears, which recooks the dependent
         fs::path expected_source(const cook_env_t& env, const std::string& vfs_path)
@@ -192,12 +150,6 @@ namespace tau::cooker
                                                 {});
         }
 
-        std::string shader_identity()
-        {
-            return "shader" + std::to_string(TAU_SHADER_VERSION) + (COOK_SHADER_DEBUG ? ".debug" : "") + ".slang-" +
-                   SLANG_TAG_VERSION;
-        }
-
         std::string texture_identity() { return "texture" + std::to_string(texture::COOK_VERSION); }
 
         std::string lut_identity() { return "lut" + std::to_string(texture::LUT_COOK_VERSION); }
@@ -231,7 +183,8 @@ namespace tau::cooker
         };
 
         constexpr entry_t COOKERS[] = {
-            {"shader",   {.cook = &shader_asset, .identity = &shader_identity}                      },
+            // cooked in one batch per run, see cook_shaders in main.cpp
+            {"shader",   {.identity = &shader::identity}                                            },
             {"model",
              {.cook = &model_asset,
               .prepare = &model_prepare,

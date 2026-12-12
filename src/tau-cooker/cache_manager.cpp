@@ -222,6 +222,27 @@ namespace tau::cooker
         return out;
     }
 
+    std::unordered_map<std::string, u32> asset_cache_t::kernel_ms(const std::string& out_path) const
+    {
+        std::unordered_map<std::string, u32> out;
+        const auto it = data.find(out_path);
+        if (it == data.end() || !it->is_object()) { return out; }
+        const auto ms = it->find("kernel_ms");
+        if (ms == it->end() || !ms->is_object()) { return out; }
+        for (const auto& [key, value] : ms->items())
+        {
+            if (value.is_number_unsigned()) { out[key] = value.get<u32>(); }
+        }
+        return out;
+    }
+
+    void asset_cache_t::set_kernel_ms(const std::string& out_path, const std::unordered_map<std::string, u32>& ms)
+    {
+        nlohmann::json object = nlohmann::json::object();
+        for (const auto& [key, value] : ms) { object[key] = value; }
+        data[out_path]["kernel_ms"] = std::move(object);
+    }
+
     void asset_cache_t::update_cache(const std::string& out_path, const std::vector<std::filesystem::path>& deps,
                                      const std::string& identity, const std::string& source_path,
                                      const std::string& settings, const std::vector<std::filesystem::path>& outputs,
