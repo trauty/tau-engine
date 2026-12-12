@@ -43,8 +43,8 @@ namespace tau::renderer::final_pass
             u32 view_hash;
         };
 
-        pipelines::pipeline_h g_final;
-        pipelines::pipeline_h g_final_lut;
+        // switch: the LUTs
+        pipelines::family_h g_final;
         pipelines::pipeline_h g_output;
 
         using m3 = f64[3][3];
@@ -187,7 +187,8 @@ namespace tau::renderer::final_pass
             gpu::FinalPassParams p = f.params;
             p.hdr = graph::sampled_id(*rc.graph, f.hdr);
             p.display = graph::storage_id(*rc.graph, f.display);
-            const pipelines::pipeline_h pipeline = (p.flags & TAU_FINAL_LUT) != 0u ? g_final_lut : g_final;
+            const pipelines::pipeline_h pipeline =
+                pipelines::kernel(g_final, (p.flags & TAU_FINAL_LUT) != 0u ? 1u : 0u);
             if (!pipelines::bind(rc, pipeline, frame::view_globals_offset(f.view_hash))) { return; }
             pipelines::push(rc.cmd, {upload_frame_data(&p, sizeof(p)), 0, 0, 0});
             const VkExtent2D extent = graph::extent(*rc.graph, f.display);
@@ -207,15 +208,13 @@ namespace tau::renderer::final_pass
 
     void init()
     {
-        g_final = pipelines::find(SHADER_PATH, "cs_final_pass");
-        g_final_lut = pipelines::find(SHADER_PATH, "cs_final_pass_lut");
+        g_final = pipelines::find_family(SHADER_PATH, "cs_final_pass", {"lut"});
         g_output = pipelines::find(SHADER_PATH, "fs_output");
     }
 
     void shutdown()
     {
         g_final = {};
-        g_final_lut = {};
         g_output = {};
     }
 

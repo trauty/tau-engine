@@ -22,7 +22,6 @@
 #include "tau/rhi/static_image.h"
 
 #include <bit>
-#include <string>
 #include <vector>
 
 namespace tau::renderer::lighting
@@ -31,13 +30,13 @@ namespace tau::renderer::lighting
     {
         constexpr const char* DIRECT_PATH = "engine://assets/shaders/direct_light.slang";
 
-        // by kernel(): area lights (1) x the medium (2) x dense volumes in the scene (4)
-        constexpr u32 KERNEL_COUNT = 8;
-        constexpr const char* KERNELS[KERNEL_COUNT] = {"",       "_area",       "_medium",       "_area_medium",
-                                                       "_dense", "_area_dense", "_medium_dense", "_area_medium_dense"};
-        pipelines::pipeline_h g_direct[KERNEL_COUNT];
+        // the switches: area lights (1), the medium (2), dense volumes in the scene (4)
+        constexpr u32 AREA = 1u;
+        constexpr u32 MEDIUM = 2u;
+        constexpr u32 DENSE = 4u;
+        pipelines::family_h g_direct;
         // a shaded class's pixels through its shade()
-        pipelines::class_pipelines_h g_shade[KERNEL_COUNT];
+        pipelines::family_h g_shade;
 
         static_image::image_t g_ltc;
 
@@ -58,8 +57,8 @@ namespace tau::renderer::lighting
             // invalid: none
             graph::image_h refl;
             u32 view_hash = 0;
-            // KERNELS: some slot holds an area light (1), some light reaches into the medium (2)
-            u32 kernel = 0;
+            // the switches: some slot holds an area light, some light reaches into the medium, dense volumes
+            u32 switches = 0;
             // DirectLight: the shaded classes' pixels are DirectShade's; DirectShade: this pass
             bool shade = false;
         };
@@ -76,13 +75,13 @@ namespace tau::renderer::lighting
         bool shades(u32 cls) { return classes::shaded(cls) && (materials::class_mask() >> cls & 1u) != 0; }
 
         // every shaded class in use has its kernel (else the plain pass lights their pixels); false: none in use
-        bool shade_ready(u32 class_count, u32 kernel)
+        bool shade_ready(u32 class_count, u32 switches)
         {
             bool any = false;
             for (u32 cls = 0; cls < class_count; cls++)
             {
                 if (!shades(cls)) { continue; }
-                if (pipelines::get(pipelines::variant(g_shade[kernel], cls)) == VK_NULL_HANDLE) { return false; }
+                if (pipelines::get(pipelines::kernel(g_shade, switches, cls)) == VK_NULL_HANDLE) { return false; }
                 any = true;
             }
             return any;
@@ -105,7 +104,7 @@ namespace tau::renderer::lighting
             };
             fill_common(g, d, p);
             const u32 globals = frame::view_globals_offset(d.view_hash);
-            if (!pipelines::bind(rc, g_direct[d.kernel], globals)) { return; }
+            if (!pipelines::bind(rc, pipelines::kernel(g_direct, d.switches), globals)) { return; }
             pipelines::push(rc.cmd, {upload_frame_data(&p, sizeof(p)), 0, 0, 0});
             const VkExtent2D extent = graph::extent(g, d.out);
             vkCmdDispatch(rc.cmd, (extent.width + 7) / 8, (extent.height + 7) / 8, 1);
@@ -139,7 +138,7 @@ namespace tau::renderer::lighting
             for (u32 cls = 0; cls < d.tiles.plain_list; cls++)
             {
                 if (!shades(cls)) { continue; }
-                if (!pipelines::bind(rc, pipelines::variant(g_shade[d.kernel], cls), globals)) { continue; }
+                if (!pipelines::bind(rc, pipelines::kernel(g_shade, d.switches, cls), globals)) { continue; }
                 for (u32 half = 0; half < (d.tiles.decal_lists ? 2u : 1u); half++)
                 {
                     p.list = cls;
@@ -179,21 +178,15 @@ namespace tau::renderer::lighting
 
     void init()
     {
-        for (u32 k = 0; k < KERNEL_COUNT; k++)
-        {
-            g_direct[k] = pipelines::find(DIRECT_PATH, (std::string("cs_direct_light") + KERNELS[k]).c_str());
-            g_shade[k] = pipelines::find_classes(DIRECT_PATH, (std::string("cs_direct_shade") + KERNELS[k]).c_str());
-        }
+        g_direct = pipelines::find_family(DIRECT_PATH, "cs_direct_light", {"area", "medium", "dense"});
+        g_shade = pipelines::find_family(DIRECT_PATH, "cs_direct_shade", {"area", "medium", "dense"});
         create_ltc();
     }
 
     void shutdown()
     {
-        for (u32 k = 0; k < KERNEL_COUNT; k++)
-        {
-            g_direct[k] = {};
-            g_shade[k] = {};
-        }
+        g_direct = {};
+        g_shade = {};
         static_image::destroy(g_ltc);
     }
 
@@ -205,8 +198,8 @@ namespace tau::renderer::lighting
         if (!t.gbuffer.albedo.valid() || !t.scene_color.valid()) { return false; }
         const bool area = (w.lights.flags & TAU_LIGHT_REFS_AREA) != 0u && w.lights.count > 0;
         const bool medium = w.lights.count > 0 && volumetrics::lights_in_medium();
-        const u32 kernel = (area ? 1u : 0u) | (medium ? 2u : 0u) | (volumetrics::dense_media() ? 4u : 0u);
-        const bool shade = t.vis_tiles.tiles.valid() && t.vis.valid() && shade_ready(t.vis_tiles.plain_list, kernel);
+        const u32 switches = (area ? AREA : 0u) | (medium ? MEDIUM : 0u) | (volumetrics::dense_media() ? DENSE : 0u);
+        const bool shade = t.vis_tiles.tiles.valid() && t.vis.valid() && shade_ready(t.vis_tiles.plain_list, switches);
         direct_pass_t data = {
             .gbuffer = t.gbuffer,
             .lights = w.lights,
@@ -220,7 +213,7 @@ namespace tau::renderer::lighting
             .gather = t.gi_screen,
             .refl = t.reflections.out,
             .view_hash = view_hash,
-            .kernel = kernel,
+            .switches = switches,
             .shade = shade,
         };
         const auto uses = [&](graph::pass_h pass)

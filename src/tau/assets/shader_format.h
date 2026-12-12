@@ -4,7 +4,7 @@
 namespace tau
 {
     constexpr u32 TAU_SHADER_MAGIC = 0x44485354; // "TSHD"
-    constexpr u32 TAU_SHADER_VERSION = 13;
+    constexpr u32 TAU_SHADER_VERSION = 14;
 
     // what a cooked shader is, from the attribute on its parameter struct
     enum class shader_kind_e : u32
@@ -43,12 +43,20 @@ namespace tau
 
     constexpr u32 PIPELINE_MAX_COLOR_TARGETS = 8;
     constexpr u32 SHADER_NAME_MAX = 64;
+    // an entry's compile-time switches: its bool `let` parameters, one kernel per combination
+    constexpr u32 SHADER_SWITCHES_MAX = 8;
+    constexpr u32 SHADER_SWITCH_NAMES_MAX = 128;
 
     // one pipeline: a compute entry, or a vertex or mesh entry with an optional fragment entry
     struct shader_kernel_header_t
     {
-        // the compute or fragment entry (the vertex / mesh entry for a depth-only pipeline); the pipeline's name
+        // the compute or fragment entry (the vertex / mesh entry for a depth-only pipeline)
         char entry[SHADER_NAME_MAX];
+        // the pipeline's name: the entry plus _switch for every switch on
+        char name[SHADER_NAME_MAX];
+        // the entry's switches in declaration order, lowercase, space-separated; bit i of `switches` is the i-th
+        char switch_names[SHADER_SWITCH_NAMES_MAX];
+        u32 switches;
         // the material class a generic entry was specialised for, empty: none
         char class_name[SHADER_NAME_MAX];
         // entry names inside the SPIR-V (specialised entries are renamed by the compiler)

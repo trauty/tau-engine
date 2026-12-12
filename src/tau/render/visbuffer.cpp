@@ -24,14 +24,13 @@ namespace tau::renderer::visbuffer
         constexpr const char* VIEW_PATH = "engine://assets/shaders/vis_view.slang";
         constexpr const char* RESOLVE_PATH = "engine://assets/shaders/vis_resolve.slang";
         pipelines::pipeline_h g_opaque;
-        pipelines::class_pipelines_h g_masked;
+        pipelines::family_h g_masked;
         pipelines::pipeline_h g_view;
         pipelines::pipeline_h g_classify;
         pipelines::pipeline_h g_tile_args;
-        pipelines::pipeline_h g_plain;
-        pipelines::class_pipelines_h g_resolve;
-        pipelines::class_pipelines_h g_resolve_decals;
-        pipelines::pipeline_h g_plain_decals;
+        // switch: the decals
+        pipelines::family_h g_plain;
+        pipelines::family_h g_resolve;
         pipelines::pipeline_h g_decal_view;
         pipelines::pipeline_h g_light_grid_view;
         pipelines::pipeline_h g_pick;
@@ -125,7 +124,7 @@ namespace tau::renderer::visbuffer
             {
                 if (p.capacity[b] == 0) { continue; }
                 const u32 kind = b % TAU_CULL_KINDS;
-                const pipelines::pipeline_h pipeline = kind == 0 ? g_opaque : pipelines::variant(g_masked, kind - 1);
+                const pipelines::pipeline_h pipeline = kind == 0 ? g_opaque : pipelines::kernel(g_masked, 0, kind - 1);
                 if (!(pipeline == bound))
                 {
                     if (!pipelines::bind(rc, pipeline, frame::view_globals_offset(p.view_hash))) { continue; }
@@ -192,9 +191,10 @@ namespace tau::renderer::visbuffer
             {
                 const u32 list = tile_list % lists;
                 const bool with_decals = tile_list >= lists;
-                const pipelines::pipeline_h pipeline =
-                    list < r.plain_list ? pipelines::variant(with_decals ? g_resolve_decals : g_resolve, list)
-                                        : (with_decals ? g_plain_decals : g_plain);
+                const u32 switches = with_decals ? 1u : 0u;
+                const pipelines::pipeline_h pipeline = list < r.plain_list
+                                                           ? pipelines::kernel(g_resolve, switches, list)
+                                                           : pipelines::kernel(g_plain, switches);
                 if (!pipelines::bind(rc, pipeline, globals)) { continue; }
                 p.list = list;
                 p.tile_list = tile_list;
@@ -371,16 +371,14 @@ namespace tau::renderer::visbuffer
     void init()
     {
         g_opaque = pipelines::find(PREPASS_PATH, "fs_vis");
-        g_masked = pipelines::find_classes(PREPASS_PATH, "fs_vis_masked");
+        g_masked = pipelines::find_family(PREPASS_PATH, "fs_vis_masked");
         g_view = pipelines::find(VIEW_PATH, "cs_vis_view");
         g_pick = pipelines::find(VIEW_PATH, "cs_vis_pick");
         g_gbuffer_view = pipelines::find(VIEW_PATH, "cs_gbuffer_view");
         g_classify = pipelines::find(RESOLVE_PATH, "cs_vis_classify");
         g_tile_args = pipelines::find(RESOLVE_PATH, "cs_vis_args");
-        g_plain = pipelines::find(RESOLVE_PATH, "cs_vis_resolve_plain");
-        g_resolve = pipelines::find_classes(RESOLVE_PATH, "cs_vis_resolve");
-        g_plain_decals = pipelines::find(RESOLVE_PATH, "cs_vis_resolve_plain_decals");
-        g_resolve_decals = pipelines::find_classes(RESOLVE_PATH, "cs_vis_resolve_decals");
+        g_plain = pipelines::find_family(RESOLVE_PATH, "cs_vis_resolve_plain", {"decals"});
+        g_resolve = pipelines::find_family(RESOLVE_PATH, "cs_vis_resolve", {"decals"});
         g_decal_view = pipelines::find(VIEW_PATH, "cs_vis_decal_view");
         g_light_grid_view = pipelines::find(VIEW_PATH, "cs_vis_light_grid_view");
         geometry_cull::init();
@@ -398,8 +396,6 @@ namespace tau::renderer::visbuffer
         g_tile_args = {};
         g_plain = {};
         g_resolve = {};
-        g_plain_decals = {};
-        g_resolve_decals = {};
         g_decal_view = {};
         g_light_grid_view = {};
     }

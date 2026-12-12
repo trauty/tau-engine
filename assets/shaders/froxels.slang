@@ -99,21 +99,11 @@ float3 local_in_medium<let NEAR : bool, let MEDIUM : int>(LightRefs r, float3 po
     return sum;
 }
 
+// switches: MEDIUM some light reaches into the medium, DENSE the scene holds dense volumes
 [shader("compute")]
 [numthreads(TAU_FROXEL_GROUP, TAU_FROXEL_GROUP, 1)]
-void cs_froxel_gi(uint3 tid: SV_DispatchThreadID) { froxel_gi<0, false>(tid); }
-
-[shader("compute")]
-[numthreads(TAU_FROXEL_GROUP, TAU_FROXEL_GROUP, 1)]
-void cs_froxel_gi_medium(uint3 tid: SV_DispatchThreadID) { froxel_gi<1, false>(tid); }
-
-[shader("compute")]
-[numthreads(TAU_FROXEL_GROUP, TAU_FROXEL_GROUP, 1)]
-void cs_froxel_gi_dense(uint3 tid: SV_DispatchThreadID) { froxel_gi<0, true>(tid); }
-
-[shader("compute")]
-[numthreads(TAU_FROXEL_GROUP, TAU_FROXEL_GROUP, 1)]
-void cs_froxel_gi_medium_dense(uint3 tid: SV_DispatchThreadID) { froxel_gi<2, true>(tid); }
+void cs_froxel_gi<let MEDIUM : bool, let DENSE : bool>(uint3 tid: SV_DispatchThreadID)
+{ froxel_gi<MEDIUM ? (DENSE ? 2 : 1) : 0, DENSE>(tid); }
 
 void froxel_gi<let MEDIUM : int, let DENSE : bool>(uint3 tid)
 {
@@ -169,37 +159,11 @@ void froxel_gi<let MEDIUM : int, let DENSE : bool>(uint3 tid)
     getStorageImage3D(p.source_out) [tid] = float4(J, 1.0f);
 }
 
+// switches: NEAR the near taps, MEDIUM and DENSE cs_froxel_gi's
 [shader("compute")]
 [numthreads(TAU_FROXEL_GROUP, TAU_FROXEL_GROUP, 1)]
-void cs_froxel_light(uint3 tid: SV_DispatchThreadID) { froxel_light<false, 0, false>(tid); }
-
-[shader("compute")]
-[numthreads(TAU_FROXEL_GROUP, TAU_FROXEL_GROUP, 1)]
-void cs_froxel_light_near(uint3 tid: SV_DispatchThreadID) { froxel_light<true, 0, false>(tid); }
-
-[shader("compute")]
-[numthreads(TAU_FROXEL_GROUP, TAU_FROXEL_GROUP, 1)]
-void cs_froxel_light_medium(uint3 tid: SV_DispatchThreadID) { froxel_light<false, 1, false>(tid); }
-
-[shader("compute")]
-[numthreads(TAU_FROXEL_GROUP, TAU_FROXEL_GROUP, 1)]
-void cs_froxel_light_near_medium(uint3 tid: SV_DispatchThreadID) { froxel_light<true, 1, false>(tid); }
-
-[shader("compute")]
-[numthreads(TAU_FROXEL_GROUP, TAU_FROXEL_GROUP, 1)]
-void cs_froxel_light_dense(uint3 tid: SV_DispatchThreadID) { froxel_light<false, 0, true>(tid); }
-
-[shader("compute")]
-[numthreads(TAU_FROXEL_GROUP, TAU_FROXEL_GROUP, 1)]
-void cs_froxel_light_near_dense(uint3 tid: SV_DispatchThreadID) { froxel_light<true, 0, true>(tid); }
-
-[shader("compute")]
-[numthreads(TAU_FROXEL_GROUP, TAU_FROXEL_GROUP, 1)]
-void cs_froxel_light_medium_dense(uint3 tid: SV_DispatchThreadID) { froxel_light<false, 2, true>(tid); }
-
-[shader("compute")]
-[numthreads(TAU_FROXEL_GROUP, TAU_FROXEL_GROUP, 1)]
-void cs_froxel_light_near_medium_dense(uint3 tid: SV_DispatchThreadID) { froxel_light<true, 2, true>(tid); }
+void cs_froxel_light<let NEAR : bool, let MEDIUM : bool, let DENSE : bool>(uint3 tid: SV_DispatchThreadID)
+{ froxel_light<NEAR, MEDIUM ? (DENSE ? 2 : 1) : 0, DENSE>(tid); }
 
 void froxel_light<let NEAR : bool, let MEDIUM : int, let DENSE : bool>(uint3 tid)
 {

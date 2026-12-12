@@ -5,7 +5,7 @@
 //     pixel of the class re-fetches its triangle, computes perspective-correct barycentrics and their screen
 //     derivatives analytically (tau_vis_surface.slang), runs the class's surface() with explicit uv gradients and
 //     writes the G-buffer; the albedo's alpha is 0 for a shaded class (its own pass lights it), else 1.
-//     The _decals entries blend the decals in after surface() (tau_decals.slang); the others carry no decal code
+//     The switch DECALS blends the decals in after surface() (tau_decals.slang); off, no decal code
 import tau_classes;
 import tau_vis_surface;
 import tau_gbuffer;
@@ -157,19 +157,10 @@ void resolve<E : ISurfaceEval, let DECALS : bool>(uint3 gid, uint3 ltid)
 
 [shader("compute")]
 [numthreads(8, 8, 1)]
-void cs_vis_resolve<C : IMaterialClass>(uint3 gid: SV_GroupID, uint3 ltid: SV_GroupThreadID)
-{ resolve<ClassEval<C>, false>(gid, ltid); }
+void cs_vis_resolve<C : IMaterialClass, let DECALS : bool>(uint3 gid: SV_GroupID, uint3 ltid: SV_GroupThreadID)
+{ resolve<ClassEval<C>, DECALS>(gid, ltid); }
 
 [shader("compute")]
 [numthreads(8, 8, 1)]
-void cs_vis_resolve_plain(uint3 gid: SV_GroupID, uint3 ltid: SV_GroupThreadID) { resolve<PlainEval, false>(gid, ltid); }
-
-[shader("compute")]
-[numthreads(8, 8, 1)]
-void cs_vis_resolve_decals<C : IMaterialClass>(uint3 gid: SV_GroupID, uint3 ltid: SV_GroupThreadID)
-{ resolve<ClassEval<C>, true>(gid, ltid); }
-
-[shader("compute")]
-[numthreads(8, 8, 1)]
-void cs_vis_resolve_plain_decals(uint3 gid: SV_GroupID, uint3 ltid: SV_GroupThreadID)
-{ resolve<PlainEval, true>(gid, ltid); }
+void cs_vis_resolve_plain<let DECALS : bool>(uint3 gid: SV_GroupID, uint3 ltid: SV_GroupThreadID)
+{ resolve<PlainEval, DECALS>(gid, ltid); }

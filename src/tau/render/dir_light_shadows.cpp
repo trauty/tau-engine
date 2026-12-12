@@ -22,7 +22,7 @@ namespace tau::renderer::dir_light_shadows
         pipelines::pipeline_h g_reduce;
         pipelines::pipeline_h g_fit;
         pipelines::pipeline_h g_opaque;
-        pipelines::class_pipelines_h g_masked;
+        pipelines::family_h g_masked;
         pipelines::pipeline_h g_view;
         pipelines::pipeline_h g_minmax;
 
@@ -171,7 +171,7 @@ namespace tau::renderer::dir_light_shadows
             {
                 if (d.capacity[b] == 0) { continue; }
                 const u32 kind = b % TAU_CULL_KINDS;
-                const pipelines::pipeline_h pipeline = kind == 0 ? g_opaque : pipelines::variant(g_masked, kind - 1);
+                const pipelines::pipeline_h pipeline = kind == 0 ? g_opaque : pipelines::kernel(g_masked, 0, kind - 1);
                 if (!(pipeline == bound))
                 {
                     if (!pipelines::bind(rc, pipeline, globals)) { continue; }
@@ -249,7 +249,7 @@ namespace tau::renderer::dir_light_shadows
         g_reduce = pipelines::find(SHADOWS_PATH, "cs_depth_reduce");
         g_fit = pipelines::find(SHADOWS_PATH, "cs_dir_light_fit");
         g_opaque = pipelines::find(SHADOWS_PATH, "ms_shadow");
-        g_masked = pipelines::find_classes(SHADOWS_PATH, "fs_shadow_masked");
+        g_masked = pipelines::find_family(SHADOWS_PATH, "fs_shadow_masked");
         g_view = pipelines::find(SHADOWS_PATH, "cs_cascade_view");
         g_minmax = pipelines::find("engine://assets/shaders/shadow_minmax.slang", "cs_shadow_minmax");
     }

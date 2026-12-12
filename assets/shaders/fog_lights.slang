@@ -135,15 +135,12 @@ bool clip_volumes(FogData* f, uint mask, uint dense, float3 d, inout float lo, i
     return a < b;
 }
 
+// switch DENSE: the scene holds dense volumes: the lights through their grids, the samples through them where the
+// march takes them (else their medium scatters here)
 [shader("compute")]
 [numthreads(TAU_FOG_LIGHTS_GROUP, TAU_FOG_LIGHTS_GROUP, 1)]
-void cs_fog_lights(uint3 tid: SV_DispatchThreadID, uint3 gtid: SV_GroupThreadID) { fog_lights<false>(tid, gtid); }
-
-// the scene holds dense volumes: the lights through their grids, the samples through them where the march takes them
-// (else their medium scatters here)
-[shader("compute")]
-[numthreads(TAU_FOG_LIGHTS_GROUP, TAU_FOG_LIGHTS_GROUP, 1)]
-void cs_fog_lights_dense(uint3 tid: SV_DispatchThreadID, uint3 gtid: SV_GroupThreadID) { fog_lights<true>(tid, gtid); }
+void cs_fog_lights<let DENSE : bool>(uint3 tid: SV_DispatchThreadID, uint3 gtid: SV_GroupThreadID)
+{ fog_lights<DENSE>(tid, gtid); }
 
 void fog_lights<let DENSE : bool>(uint3 tid, uint3 gtid)
 {

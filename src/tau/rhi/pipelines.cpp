@@ -42,24 +42,44 @@ namespace tau::renderer::pipelines
             VkPipelineBindPoint bind_point = VK_PIPELINE_BIND_POINT_GRAPHICS;
         };
 
-        // a generic entry: its kernels by class id, resolved against the class list's version
-        struct group_t
+        // what the cooked kernels say about an entry
+        struct entry_info_t
+        {
+            // its switches in declaration order: bit i of a kernel's switches
+            std::vector<std::string> switches;
+            bool classes = false;
+
+            bool operator==(const entry_info_t&) const = default;
+        };
+
+        // an entry's kernels by the caller's switch bits and class id, resolved against g_version
+        struct family_t
         {
             std::string path;
             std::string entry;
+            // the caller's switch names: its bit i is the file's bit to_file[i]
+            std::vector<std::string> names;
+            std::array<u8, SHADER_SWITCHES_MAX> to_file = {};
+            // the names matched the file's; else no kernels
+            bool matched = false;
+            bool classes = false;
             u64 version = 0;
-            std::array<u32, TAU_MATERIAL_CLASS_MAX> slots = {};
+            // by switches x class id, by switches for an entry without a class parameter
+            std::vector<u32> slots;
         };
 
-        // slot 0 unused, so a zero handle is none; the same for groups
+        // slot 0 unused, so a zero handle is none; the same for families
         std::mutex g_mutex;
         std::vector<slot_t> g_slots(1);
-        // path, entry and class name joined by '|'
+        // path, entry, switches and class name joined by '|'
         std::unordered_map<std::string, u32> g_by_key;
-        std::vector<group_t> g_groups(1);
-        std::unordered_map<std::string, u32> g_group_by_key;
+        // path and entry joined by '|'
+        std::unordered_map<std::string, entry_info_t> g_entries;
+        std::vector<family_t> g_families(1);
+        std::unordered_map<std::string, u32> g_family_by_key;
         std::vector<std::string> g_class_names;
-        u64 g_class_version = 1;
+        // the class list or an entry's switches changed: families resolve anew
+        u64 g_version = 1;
         VkPipelineLayout g_layout = VK_NULL_HANDLE;
         bool g_frozen = false;
         std::atomic<u32> g_late = 0;
@@ -67,22 +87,45 @@ namespace tau::renderer::pipelines
         f64 ms_since(steady_t::time_point start)
         { return std::chrono::duration<f64, std::milli>(steady_t::now() - start).count(); }
 
-        std::string key_of(std::string_view path, std::string_view entry, std::string_view class_name)
+        std::string entry_key(std::string_view path, std::string_view entry)
         {
             std::string key(path);
             key += '|';
             key += entry;
+            return key;
+        }
+
+        std::string key_of(std::string_view path, std::string_view entry, u32 switches, std::string_view class_name)
+        {
+            std::string key = entry_key(path, entry);
+            key += '|';
+            key += std::to_string(switches);
             key += '|';
             key += class_name;
             return key;
         }
 
+        std::string key_of(std::string_view path, const shader_kernel_header_t& h)
+        { return key_of(path, h.entry, h.switches, h.class_name); }
+
         // what the pipeline is named in logs and debug tools
         std::string display_name(std::string_view path, const shader_kernel_header_t& h)
         {
-            std::string name = std::string(path) + ":" + h.entry;
+            std::string name = std::string(path) + ":" + h.name;
             if (h.class_name[0] != '\0') { name += std::string("<") + h.class_name + ">"; }
             return name;
+        }
+
+        std::vector<std::string> split_names(std::string_view list)
+        {
+            std::vector<std::string> out;
+            for (size_t at = 0; at < list.size();)
+            {
+                const size_t end = std::min(list.find(' ', at), list.size());
+                if (end > at) { out.emplace_back(list.substr(at, end - at)); }
+                at = end + 1;
+            }
+            return out;
         }
 
         VkShaderModule create_module(const std::vector<u32>& code)
@@ -348,6 +391,85 @@ namespace tau::renderer::pipelines
             return it == g_by_key.end() ? 0 : it->second;
         }
 
+        // g_mutex held: the caller's names against the entry's switches, then the slots by them
+        // false: no kernel names the entry (yet)
+        bool resolve(family_t& f)
+        {
+            f.version = g_version;
+            f.matched = false;
+            f.slots.clear();
+            const auto it = g_entries.find(entry_key(f.path, f.entry));
+            if (it == g_entries.end()) { return false; }
+            const entry_info_t& info = it->second;
+            f.classes = info.classes;
+
+            u32 used = 0;
+            bool same = f.names.size() == info.switches.size();
+            for (size_t i = 0; same && i < f.names.size(); i++)
+            {
+                const auto at = std::find(info.switches.begin(), info.switches.end(), f.names[i]);
+                const u32 bit = static_cast<u32>(at - info.switches.begin());
+                same = at != info.switches.end() && !((used >> bit) & 1u);
+                used |= 1u << bit;
+                f.to_file[i] = static_cast<u8>(bit);
+            }
+            if (!same)
+            {
+                std::string asked;
+                for (const std::string& name : f.names) { asked += (asked.empty() ? "" : " ") + name; }
+                std::string has;
+                for (const std::string& name : info.switches) { has += (has.empty() ? "" : " ") + name; }
+                TAU_LOG_ERROR("PIPELINES", "{} entry '{}' has the switches '{}', its caller names '{}'", f.path,
+                              f.entry, has, asked);
+                return true;
+            }
+
+            f.matched = true;
+            const u32 combinations = 1u << f.names.size();
+            const u32 per = f.classes ? TAU_MATERIAL_CLASS_MAX : 1u;
+            f.slots.assign(static_cast<size_t>(combinations) * per, 0);
+            for (u32 bits = 0; bits < combinations; bits++)
+            {
+                u32 file_bits = 0;
+                for (size_t i = 0; i < f.names.size(); i++) { file_bits |= ((bits >> i) & 1u) << f.to_file[i]; }
+                if (!f.classes)
+                {
+                    f.slots[bits] = slot_of(key_of(f.path, f.entry, file_bits, {}));
+                    continue;
+                }
+                for (size_t c = 0; c < g_class_names.size() && c < per; c++)
+                {
+                    f.slots[bits * per + c] = slot_of(key_of(f.path, f.entry, file_bits, g_class_names[c]));
+                }
+            }
+            return true;
+        }
+
+        // g_mutex held: every slot found (a class without kernels counts as missing)
+        bool complete(const family_t& f)
+        {
+            if (!f.matched) { return true; }
+            const u32 per = f.classes ? TAU_MATERIAL_CLASS_MAX : 1u;
+            const size_t used = f.classes ? std::min<size_t>(g_class_names.size(), per) : 1;
+            for (size_t at = 0; at < f.slots.size(); at += per)
+            {
+                for (size_t c = 0; c < used; c++)
+                {
+                    if (f.slots[at + c] == 0) { return false; }
+                }
+            }
+            return true;
+        }
+
+        pipeline_h pick(const family_t& f, u32 switches, u32 class_id)
+        {
+            const u32 per = f.classes ? TAU_MATERIAL_CLASS_MAX : 1u;
+            const u32 c = f.classes ? class_id : 0u;
+            const size_t at = static_cast<size_t>(switches) * per + c;
+            if (!f.matched || c >= per || at >= f.slots.size()) { return {}; }
+            return {f.slots[at]};
+        }
+
         struct pending_t
         {
             std::string key;
@@ -357,12 +479,21 @@ namespace tau::renderer::pipelines
             VkPipeline pipeline = VK_NULL_HANDLE;
         };
 
-        // g_mutex held: the kernels of `file` that are new or changed
+        // g_mutex held: the kernels of `file` that are new or changed; its entries' switches noted
         void collect(const std::string& path, const shader_file_t& file, std::vector<pending_t>& out)
         {
             for (const shader_kernel_t& k : file.kernels)
             {
-                std::string key = key_of(path, k.header.entry, k.header.class_name);
+                const entry_info_t info = {.switches = split_names(k.header.switch_names),
+                                           .classes = k.header.class_name[0] != '\0'};
+                const auto [it, inserted] = g_entries.try_emplace(entry_key(path, k.header.entry), info);
+                if (!inserted && !(it->second == info))
+                {
+                    it->second = info;
+                    g_version++;
+                }
+
+                std::string key = key_of(path, k.header);
                 if (current(key, k.content_hash)) { continue; }
                 pending_t& p = out.emplace_back();
                 p.key = std::move(key);
@@ -549,12 +680,12 @@ namespace tau::renderer::pipelines
             break;
         }
         std::scoped_lock lock(g_mutex);
-        return {slot_of(key_of(path, first->header.entry, first->header.class_name))};
+        return {slot_of(key_of(path, first->header))};
     }
 
     pipeline_h find(std::string_view shader_path, std::string_view entry)
     {
-        const std::string key = key_of(shader_path, entry, {});
+        const std::string key = key_of(shader_path, entry, 0, {});
         {
             std::scoped_lock lock(g_mutex);
             if (const u32 slot = slot_of(key); slot != 0) { return {slot}; }
@@ -565,65 +696,80 @@ namespace tau::renderer::pipelines
         install_file(std::string(shader_path), file);
 
         std::scoped_lock lock(g_mutex);
+        const auto info = g_entries.find(entry_key(shader_path, entry));
+        if (info != g_entries.end() && (info->second.classes || !info->second.switches.empty()))
+        {
+            TAU_LOG_ERROR("PIPELINES", "{} entry '{}' has switches or a class parameter: find_family", shader_path,
+                          entry);
+            return {};
+        }
         const u32 slot = slot_of(key);
         if (slot == 0) { TAU_LOG_ERROR("PIPELINES", "{} has no entry '{}'", shader_path, entry); }
         return {slot};
     }
 
-    class_pipelines_h find_classes(std::string_view shader_path, std::string_view entry)
+    family_h find_family(std::string_view shader_path, std::string_view entry,
+                         std::initializer_list<std::string_view> switches)
     {
-        const std::string key = key_of(shader_path, entry, {});
-        std::scoped_lock lock(g_mutex);
-        if (const auto it = g_group_by_key.find(key); it != g_group_by_key.end()) { return {it->second}; }
+        std::string key = entry_key(shader_path, entry);
+        for (std::string_view name : switches)
+        {
+            key += '|';
+            key += name;
+        }
+        u32 index = 0;
+        {
+            std::scoped_lock lock(g_mutex);
+            if (const auto it = g_family_by_key.find(key); it != g_family_by_key.end()) { return {it->second}; }
+            if (switches.size() > SHADER_SWITCHES_MAX)
+            {
+                TAU_LOG_ERROR("PIPELINES", "{} entry '{}': {} switches, at most {}", shader_path, entry,
+                              switches.size(), SHADER_SWITCHES_MAX);
+                return {};
+            }
+            index = static_cast<u32>(g_families.size());
+            family_t& f = g_families.emplace_back();
+            f.path = std::string(shader_path);
+            f.entry = std::string(entry);
+            f.names.assign(switches.begin(), switches.end());
+            g_family_by_key.emplace(std::move(key), index);
+            // the names checked now, so a mismatch shows at init
+            if (resolve(f)) { return {index}; }
+        }
 
-        const u32 index = static_cast<u32>(g_groups.size());
-        group_t& g = g_groups.emplace_back();
-        g.path = std::string(shader_path);
-        g.entry = std::string(entry);
-        g_group_by_key.emplace(key, index);
+        shader_file_t file;
+        if (!read_cooked(shader_path, file)) { return {index}; }
+        install_file(std::string(shader_path), file);
+        std::scoped_lock lock(g_mutex);
+        if (!resolve(g_families[index])) { TAU_LOG_ERROR("PIPELINES", "{} has no entry '{}'", shader_path, entry); }
         return {index};
     }
 
-    pipeline_h variant(class_pipelines_h h, u32 class_id)
+    pipeline_h kernel(family_h h, u32 switches, u32 class_id)
     {
-        if (class_id >= TAU_MATERIAL_CLASS_MAX) { return {}; }
-        bool missing = false;
         std::string path;
         {
             std::scoped_lock lock(g_mutex);
-            if (h.index == 0 || h.index >= g_groups.size()) { return {}; }
-            group_t& g = g_groups[h.index];
-            if (g.version != g_class_version)
-            {
-                g.slots.fill(0);
-                for (size_t i = 0; i < g_class_names.size() && i < g.slots.size(); i++)
-                {
-                    g.slots[i] = slot_of(key_of(g.path, g.entry, g_class_names[i]));
-                    missing |= g.slots[i] == 0;
-                }
-                g.version = g_class_version;
-            }
-            if (!missing) { return {g.slots[class_id]}; }
-            path = g.path;
+            if (h.index == 0 || h.index >= g_families.size()) { return {}; }
+            family_t& f = g_families[h.index];
+            if (f.version == g_version || (resolve(f) && complete(f))) { return pick(f, switches, class_id); }
+            path = f.path;
         }
 
         // first use: the file's kernels were not built yet
         shader_file_t file;
         if (read_cooked(path, file)) { install_file(path, file); }
         std::scoped_lock lock(g_mutex);
-        group_t& g = g_groups[h.index];
-        for (size_t i = 0; i < g_class_names.size() && i < g.slots.size(); i++)
-        {
-            g.slots[i] = slot_of(key_of(g.path, g.entry, g_class_names[i]));
-        }
-        return {g.slots[class_id]};
+        family_t& f = g_families[h.index];
+        if (!resolve(f)) { TAU_LOG_ERROR("PIPELINES", "{} has no entry '{}'", f.path, f.entry); }
+        return pick(f, switches, class_id);
     }
 
     void set_class_names(std::span<const std::string> names)
     {
         std::scoped_lock lock(g_mutex);
         g_class_names.assign(names.begin(), names.end());
-        g_class_version++;
+        g_version++;
     }
 
     void refresh(std::string_view shader_path)
@@ -734,8 +880,10 @@ namespace tau::renderer::pipelines
         }
         g_slots.assign(1, {});
         g_by_key.clear();
-        g_groups.assign(1, {});
-        g_group_by_key.clear();
+        g_families.assign(1, {});
+        g_family_by_key.clear();
+        g_entries.clear();
+        g_version++;
         if (g_layout != VK_NULL_HANDLE) { vkDestroyPipelineLayout(ctx.device, g_layout, nullptr); }
         g_layout = VK_NULL_HANDLE;
         g_frozen = false;

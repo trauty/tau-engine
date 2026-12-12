@@ -63,9 +63,9 @@ namespace tau::renderer::gi
         pipelines::pipeline_h g_overlay_probes;
         pipelines::pipeline_h g_overlay_rays;
         pipelines::pipeline_h g_overlay_volume_probes;
-        pipelines::class_pipelines_h g_shade;
+        pipelines::family_h g_shade;
         // a shaded class's: its shade()
-        pipelines::class_pipelines_h g_shade_shaded;
+        pipelines::family_h g_shade_shaded;
 
         // the cascades around the main view and their update schedule
         struct cascades_t
@@ -426,7 +426,7 @@ namespace tau::renderer::gi
 
         // the class's cache kernel: its shade() for a shaded class
         pipelines::pipeline_h shade_kernel(u32 cls)
-        { return pipelines::variant(classes::shaded(cls) ? g_shade_shaded : g_shade, cls); }
+        { return pipelines::kernel(classes::shaded(cls) ? g_shade_shaded : g_shade, 0, cls); }
 
         // a class with its own shade kernel gets its own bin
         u32 class_bins()
@@ -722,8 +722,8 @@ namespace tau::renderer::gi
         g_trace = pipelines::find(PROBES_PATH, "cs_gi_probe_trace");
         g_args = pipelines::find(CACHE_PATH, "cs_gi_cache_args");
         g_bin = pipelines::find(CACHE_PATH, "cs_gi_cache_bin");
-        g_shade = pipelines::find_classes(CACHE_PATH, "cs_gi_cache_shade");
-        g_shade_shaded = pipelines::find_classes(CACHE_PATH, "cs_gi_cache_shade_shaded");
+        g_shade = pipelines::find_family(CACHE_PATH, "cs_gi_cache_shade");
+        g_shade_shaded = pipelines::find_family(CACHE_PATH, "cs_gi_cache_shade_shaded");
         g_shade_plain = pipelines::find(CACHE_PATH, "cs_gi_cache_shade_plain");
         g_view = pipelines::find(CACHE_PATH, "cs_gi_cache_view");
         g_update = pipelines::find(PROBES_PATH, "cs_gi_probe_update");

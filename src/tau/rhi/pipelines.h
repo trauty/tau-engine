@@ -5,6 +5,7 @@
 #include "tau/rhi/vulkan.h"
 
 #include <filesystem>
+#include <initializer_list>
 #include <span>
 #include <string>
 #include <string_view>
@@ -27,8 +28,9 @@ namespace tau::renderer::pipelines
         bool operator==(const pipeline_h&) const = default;
     };
 
-    // the kernels an entry generic over a material class was specialised into, looked up by class id
-    struct class_pipelines_h
+    // an entry's kernels: one per combination of its compile-time switches (bool `let` parameters), times the material
+    // classes for an entry generic over one
+    struct family_h
     {
         u32 index = 0;
 
@@ -51,12 +53,17 @@ namespace tau::renderer::pipelines
     // every kernel of every cooked shader: new ones built, changed ones (content hash) rebuilt; on job threads
     TAU_ENGINE_API void build_all();
 
-    // a kernel by source path and entry name, built now if missing (late after freeze); none: no such kernel
+    // a kernel by source path and entry name, built now if missing (late after freeze); none: no such kernel, or an
+    // entry with switches or a class parameter (find_family)
     TAU_ENGINE_API pipeline_h find(std::string_view shader_path, std::string_view entry);
-    // a generic entry's kernels; a class without one (added after the cook) gets none
-    TAU_ENGINE_API class_pipelines_h find_classes(std::string_view shader_path, std::string_view entry);
-    TAU_ENGINE_API pipeline_h variant(class_pipelines_h h, u32 class_id);
-    // the class list's structs in id order (render/classes on every load): variants resolve anew
+    // an entry with switches or a class parameter; `switches` names every switch of the entry (lowercase), bit i of
+    // kernel()'s `switches` is the i-th; a missing, extra or unknown name: logged, no kernels
+    TAU_ENGINE_API family_h find_family(std::string_view shader_path, std::string_view entry,
+                                        std::initializer_list<std::string_view> switches = {});
+    // the kernel for these switches and class (ignored by an entry without a class parameter); none: a class without
+    // one (added after the cook, or not meeting the entry's constraint)
+    TAU_ENGINE_API pipeline_h kernel(family_h h, u32 switches, u32 class_id = 0);
+    // the class list's structs in id order (render/classes on every load): families resolve anew
     TAU_ENGINE_API void set_class_names(std::span<const std::string> names);
 
     // rebuilds the file's changed kernels
@@ -96,7 +103,7 @@ namespace tau::renderer::pipelines
 
     struct named_t
     {
-        // path:entry<class>
+        // path:name<class>, the name with its switches (shader_kernel_header_t::name)
         std::string name;
         VkPipeline pipeline = VK_NULL_HANDLE;
     };

@@ -25,7 +25,6 @@
 #include <algorithm>
 #include <cmath>
 #include <span>
-#include <string>
 #include <utility>
 #include <vector>
 
@@ -35,12 +34,10 @@ namespace tau::renderer::transparency
     {
         constexpr const char* SHADER_PATH = "engine://assets/shaders/transparent.slang";
         // the instance and part tables are read by the mesh shader and the surface rebuild
-        // by kernel: plain, full (the local lights through the medium, dense volumes, per-pixel lights)
-        constexpr u32 KERNEL_COUNT = 2;
-        constexpr const char* KERNELS[KERNEL_COUNT] = {"", "_full"};
-        pipelines::pipeline_h g_plain[KERNEL_COUNT];
-        pipelines::class_pipelines_h g_class[KERNEL_COUNT];
-        pipelines::class_pipelines_h g_shaded[KERNEL_COUNT];
+        // switch: full (the local lights through the medium, dense volumes, per-pixel lights)
+        pipelines::family_h g_plain;
+        pipelines::family_h g_class;
+        pipelines::family_h g_shaded;
         u32 g_max_groups = 65535;
         history::view_map_t<stats_t> g_stats;
 
@@ -130,11 +127,10 @@ namespace tau::renderer::transparency
         }
 
         // the class's kernel, the plain one without a class; invalid: not built
-        pipelines::pipeline_h pipeline_of(u32 material_class, u32 kernel)
+        pipelines::pipeline_h pipeline_of(u32 material_class, u32 switches)
         {
-            if (material_class >= TAU_MATERIAL_CLASS_MAX) { return g_plain[kernel]; }
-            return pipelines::variant(classes::shaded(material_class) ? g_shaded[kernel] : g_class[kernel],
-                                      material_class);
+            if (material_class >= TAU_MATERIAL_CLASS_MAX) { return pipelines::kernel(g_plain, switches); }
+            return pipelines::kernel(classes::shaded(material_class) ? g_shaded : g_class, switches, material_class);
         }
 
         // inside every plane (the box's farthest corner along each normal)
@@ -152,7 +148,7 @@ namespace tau::renderer::transparency
         // the visible level-0 meshlets of the scene's transparent instances, far to near by their spheres' centres
         // (ties by slot and meshlet: the same order every run), each double-sided one's back faces before its front
         // faces, in runs of one instance and pipeline
-        void collect(render_scene_t& scene, const frame::render_view_t& view, u32 kernel)
+        void collect(render_scene_t& scene, const frame::render_view_t& view, u32 switches)
         {
             vec4 planes[6];
             frustum_planes(view.view_proj, planes);
@@ -182,7 +178,7 @@ namespace tau::renderer::transparency
                     hi[r] = c + e;
                 }
                 if (!box_visible(planes, lo, hi)) { continue; }
-                const pipelines::pipeline_h pipeline = pipeline_of(row.material_class, kernel);
+                const pipelines::pipeline_h pipeline = pipeline_of(row.material_class, switches);
                 if (pipelines::get(pipeline) == VK_NULL_HANDLE) { continue; }
 
                 // the spheres in world space (radius by the largest axis scale); none kept: the part's box
@@ -241,12 +237,9 @@ namespace tau::renderer::transparency
 
     void init()
     {
-        for (u32 k = 0; k < KERNEL_COUNT; k++)
-        {
-            g_plain[k] = pipelines::find(SHADER_PATH, std::string("fs_transparent_plain") + KERNELS[k]);
-            g_class[k] = pipelines::find_classes(SHADER_PATH, std::string("fs_transparent") + KERNELS[k]);
-            g_shaded[k] = pipelines::find_classes(SHADER_PATH, std::string("fs_transparent_shaded") + KERNELS[k]);
-        }
+        g_plain = pipelines::find_family(SHADER_PATH, "fs_transparent_plain", {"full"});
+        g_class = pipelines::find_family(SHADER_PATH, "fs_transparent", {"full"});
+        g_shaded = pipelines::find_family(SHADER_PATH, "fs_transparent_shaded", {"full"});
         VkPhysicalDeviceMeshShaderPropertiesEXT mesh = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MESH_SHADER_PROPERTIES_EXT};
         VkPhysicalDeviceProperties2 props = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, &mesh};
         vkGetPhysicalDeviceProperties2(ctx.physical_device, &props);
@@ -255,12 +248,9 @@ namespace tau::renderer::transparency
 
     void shutdown()
     {
-        for (u32 k = 0; k < KERNEL_COUNT; k++)
-        {
-            g_plain[k] = {};
-            g_class[k] = {};
-            g_shaded[k] = {};
-        }
+        g_plain = {};
+        g_class = {};
+        g_shaded = {};
         g_items = {};
         g_instances = {};
         g_entries = {};

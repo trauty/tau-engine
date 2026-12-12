@@ -155,37 +155,12 @@ void direct_light<let AREA : int, let MEDIUM : int, let DENSE : bool>(uint3 tid)
     out_hdr[tid.xy] = float4(radiance * globals.exposure + px.emission, 1.0f);
 }
 
+// switches: AREA some slot holds an area light, MEDIUM some light reaches into the medium, DENSE the scene holds
+// dense volumes
 [shader("compute")]
 [numthreads(8, 8, 1)]
-void cs_direct_light(uint3 tid: SV_DispatchThreadID) { direct_light<0, 0, false>(tid); }
-
-[shader("compute")]
-[numthreads(8, 8, 1)]
-void cs_direct_light_area(uint3 tid: SV_DispatchThreadID) { direct_light<1, 0, false>(tid); }
-
-[shader("compute")]
-[numthreads(8, 8, 1)]
-void cs_direct_light_medium(uint3 tid: SV_DispatchThreadID) { direct_light<0, 1, false>(tid); }
-
-[shader("compute")]
-[numthreads(8, 8, 1)]
-void cs_direct_light_area_medium(uint3 tid: SV_DispatchThreadID) { direct_light<1, 1, false>(tid); }
-
-[shader("compute")]
-[numthreads(8, 8, 1)]
-void cs_direct_light_dense(uint3 tid: SV_DispatchThreadID) { direct_light<0, 0, true>(tid); }
-
-[shader("compute")]
-[numthreads(8, 8, 1)]
-void cs_direct_light_area_dense(uint3 tid: SV_DispatchThreadID) { direct_light<1, 0, true>(tid); }
-
-[shader("compute")]
-[numthreads(8, 8, 1)]
-void cs_direct_light_medium_dense(uint3 tid: SV_DispatchThreadID) { direct_light<0, 2, true>(tid); }
-
-[shader("compute")]
-[numthreads(8, 8, 1)]
-void cs_direct_light_area_medium_dense(uint3 tid: SV_DispatchThreadID) { direct_light<1, 2, true>(tid); }
+void cs_direct_light<let AREA : bool, let MEDIUM : bool, let DENSE : bool>(uint3 tid: SV_DispatchThreadID)
+{ direct_light<AREA ? 1 : 0, MEDIUM ? (DENSE ? 2 : 1) : 0, DENSE>(tid); }
 
 // the light at a screen pixel for a shaded class: the same lights, shadows and ambient as the engine's model
 struct ScreenLight<let AREA : int, let MEDIUM : int, let DENSE : bool> : ILightContext
@@ -326,42 +301,9 @@ void direct_shade<C : IShadedClass, let AREA : int, let MEDIUM : int, let DENSE 
     getStorageImage(p.out_hdr) [px] = float4(radiance * globals.exposure + g.emission, 1.0f);
 }
 
+// switches: cs_direct_light's
 [shader("compute")]
 [numthreads(8, 8, 1)]
-void cs_direct_shade<C : IShadedClass>(uint3 gid: SV_GroupID, uint3 ltid: SV_GroupThreadID)
-{ direct_shade<C, 0, 0, false>(gid, ltid); }
-
-[shader("compute")]
-[numthreads(8, 8, 1)]
-void cs_direct_shade_area<C : IShadedClass>(uint3 gid: SV_GroupID, uint3 ltid: SV_GroupThreadID)
-{ direct_shade<C, 1, 0, false>(gid, ltid); }
-
-[shader("compute")]
-[numthreads(8, 8, 1)]
-void cs_direct_shade_medium<C : IShadedClass>(uint3 gid: SV_GroupID, uint3 ltid: SV_GroupThreadID)
-{ direct_shade<C, 0, 1, false>(gid, ltid); }
-
-[shader("compute")]
-[numthreads(8, 8, 1)]
-void cs_direct_shade_area_medium<C : IShadedClass>(uint3 gid: SV_GroupID, uint3 ltid: SV_GroupThreadID)
-{ direct_shade<C, 1, 1, false>(gid, ltid); }
-
-[shader("compute")]
-[numthreads(8, 8, 1)]
-void cs_direct_shade_dense<C : IShadedClass>(uint3 gid: SV_GroupID, uint3 ltid: SV_GroupThreadID)
-{ direct_shade<C, 0, 0, true>(gid, ltid); }
-
-[shader("compute")]
-[numthreads(8, 8, 1)]
-void cs_direct_shade_area_dense<C : IShadedClass>(uint3 gid: SV_GroupID, uint3 ltid: SV_GroupThreadID)
-{ direct_shade<C, 1, 0, true>(gid, ltid); }
-
-[shader("compute")]
-[numthreads(8, 8, 1)]
-void cs_direct_shade_medium_dense<C : IShadedClass>(uint3 gid: SV_GroupID, uint3 ltid: SV_GroupThreadID)
-{ direct_shade<C, 0, 2, true>(gid, ltid); }
-
-[shader("compute")]
-[numthreads(8, 8, 1)]
-void cs_direct_shade_area_medium_dense<C : IShadedClass>(uint3 gid: SV_GroupID, uint3 ltid: SV_GroupThreadID)
-{ direct_shade<C, 1, 2, true>(gid, ltid); }
+void cs_direct_shade<C : IShadedClass, let AREA : bool, let MEDIUM : bool, let DENSE : bool>(uint3 gid: SV_GroupID,
+                                                                                        uint3 ltid: SV_GroupThreadID)
+{ direct_shade<C, AREA ? 1 : 0, MEDIUM ? (DENSE ? 2 : 1) : 0, DENSE>(gid, ltid); }

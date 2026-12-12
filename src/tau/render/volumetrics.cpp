@@ -18,7 +18,6 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
-#include <string>
 #include <vector>
 
 namespace tau::renderer::volumetrics
@@ -51,13 +50,13 @@ namespace tau::renderer::volumetrics
         // the history's blend per frame at least: 50 frames
         constexpr f32 MIN_BLEND = 0.02f;
 
-        // by the medium (1 / 2: the local lights through it) and the dense volumes (2 / 4: the scene holds some); the
-        // light pass by the near-light taps (1) too
-        pipelines::pipeline_h g_gi[4];
-        pipelines::pipeline_h g_light[8];
+        // switches: the medium (the local lights through it) and the dense volumes (the scene holds some); the light
+        // pass by the near-light taps too
+        pipelines::family_h g_gi;
+        pipelines::family_h g_light;
         pipelines::pipeline_h g_integrate;
-        // without / with the march's dense volumes
-        pipelines::pipeline_h g_lights[2];
+        // switch: the march's dense volumes
+        pipelines::family_h g_lights;
         pipelines::pipeline_h g_apply;
         pipelines::pipeline_h g_bake;
         pipelines::pipeline_h g_bricks;
@@ -344,15 +343,15 @@ namespace tau::renderer::volumetrics
         void record_gi(const graph::record_ctx_t& rc, const void* data)
         {
             const pass_t& d = *static_cast<const pass_t*>(data);
-            dispatch(rc, g_gi[(d.medium ? 1 : 0) | (d.dense ? 2 : 0)], d, gi_dim(d.dims[0]), gi_dim(d.dims[1]),
-                     gi_dim(d.dims[2]));
+            dispatch(rc, pipelines::kernel(g_gi, (d.medium ? 1u : 0u) | (d.dense ? 2u : 0u)), d, gi_dim(d.dims[0]),
+                     gi_dim(d.dims[1]), gi_dim(d.dims[2]));
         }
 
         void record_light(const graph::record_ctx_t& rc, const void* data)
         {
             const pass_t& d = *static_cast<const pass_t*>(data);
-            const u32 k = (d.near_taps > 1 ? 1 : 0) | (d.medium ? 2 : 0) | (d.dense ? 4 : 0);
-            dispatch(rc, g_light[k], d, d.dims[0], d.dims[1], d.dims[2]);
+            const u32 switches = (d.near_taps > 1 ? 1u : 0u) | (d.medium ? 2u : 0u) | (d.dense ? 4u : 0u);
+            dispatch(rc, pipelines::kernel(g_light, switches), d, d.dims[0], d.dims[1], d.dims[2]);
         }
 
         void record_integrate(const graph::record_ctx_t& rc, const void* data)
@@ -400,7 +399,11 @@ namespace tau::renderer::volumetrics
             p.samples = d.samples;
             p.blend = d.blend;
             p.size = {d.size[0], d.size[1]};
-            if (!pipelines::bind(rc, g_lights[d.dense ? 1 : 0], frame::view_globals_offset(d.view_hash))) { return; }
+            if (!pipelines::bind(rc, pipelines::kernel(g_lights, d.dense ? 1u : 0u),
+                                 frame::view_globals_offset(d.view_hash)))
+            {
+                return;
+            }
             pipelines::push(rc.cmd, {upload_frame_data(&p, sizeof(p)), 0, 0, 0});
             vkCmdDispatch(rc.cmd, (d.size[0] + TAU_FOG_LIGHTS_GROUP - 1) / TAU_FOG_LIGHTS_GROUP,
                           (d.size[1] + TAU_FOG_LIGHTS_GROUP - 1) / TAU_FOG_LIGHTS_GROUP, 1);
@@ -765,19 +768,10 @@ namespace tau::renderer::volumetrics
 
     void init()
     {
-        g_gi[0] = pipelines::find(FROXELS, "cs_froxel_gi");
-        g_gi[1] = pipelines::find(FROXELS, "cs_froxel_gi_medium");
-        g_gi[2] = pipelines::find(FROXELS, "cs_froxel_gi_dense");
-        g_gi[3] = pipelines::find(FROXELS, "cs_froxel_gi_medium_dense");
-        for (u32 k = 0; k < 8; k++)
-        {
-            const std::string name = std::string("cs_froxel_light") + ((k & 1) ? "_near" : "") +
-                                     ((k & 2) ? "_medium" : "") + ((k & 4) ? "_dense" : "");
-            g_light[k] = pipelines::find(FROXELS, name.c_str());
-        }
+        g_gi = pipelines::find_family(FROXELS, "cs_froxel_gi", {"medium", "dense"});
+        g_light = pipelines::find_family(FROXELS, "cs_froxel_light", {"near", "medium", "dense"});
         g_integrate = pipelines::find(FROXELS, "cs_froxel_integrate");
-        g_lights[0] = pipelines::find(LIGHTS, "cs_fog_lights");
-        g_lights[1] = pipelines::find(LIGHTS, "cs_fog_lights_dense");
+        g_lights = pipelines::find_family(LIGHTS, "cs_fog_lights", {"dense"});
         g_apply = pipelines::find(APPLY, "cs_fog_apply");
         g_bake = pipelines::find(DENSE, "cs_dense_bake");
         g_bricks = pipelines::find(DENSE, "cs_dense_bricks");
@@ -787,10 +781,10 @@ namespace tau::renderer::volumetrics
 
     void shutdown()
     {
-        for (pipelines::pipeline_h& h : g_gi) { h = {}; }
-        for (pipelines::pipeline_h& h : g_light) { h = {}; }
+        g_gi = {};
+        g_light = {};
         g_integrate = {};
-        for (pipelines::pipeline_h& h : g_lights) { h = {}; }
+        g_lights = {};
         g_apply = {};
         g_bake = {};
         g_bricks = {};

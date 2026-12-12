@@ -149,6 +149,13 @@ namespace tau::cooker::shader
         return shader_member_type_e::UNKNOWN;
     }
 
+    std::string attribute_name(slang::UserAttribute* attr)
+    {
+        std::string name = attr && attr->getName() ? attr->getName() : "";
+        if (name.size() > 9 && name.compare(name.size() - 9, 9, "Attribute") == 0) { name.erase(name.size() - 9); }
+        return name;
+    }
+
     void read_member_attributes(slang::VariableReflection* var, shader_member_t& member, const std::string& full_name)
     {
         if (!var) { return; }
@@ -174,9 +181,7 @@ namespace tau::cooker::shader
             slang::UserAttribute* attr = var->getUserAttributeByIndex(i);
             if (!attr || !attr->getName()) { continue; }
 
-            std::string name = attr->getName();
-            if (name.size() > 9 && name.compare(name.size() - 9, 9, "Attribute") == 0) { name.erase(name.size() - 9); }
-
+            const std::string name = attribute_name(attr);
             if (name == "Hidden") { member.edit = shader_member_edit_e::HIDDEN; }
             else if (name == "Texture")
             {
@@ -348,13 +353,6 @@ namespace tau::cooker::shader
         gpu_sizes_ok = all_ok;
         if (all_ok) { TAU_LOG_INFO("SHADER_COOKER", "Shared struct sizes agree between C++ and Slang"); }
         return all_ok;
-    }
-
-    std::string attribute_name(slang::UserAttribute* attr)
-    {
-        std::string name = attr && attr->getName() ? attr->getName() : "";
-        if (name.size() > 9 && name.compare(name.size() - 9, 9, "Attribute") == 0) { name.erase(name.size() - 9); }
-        return name;
     }
 
     // finds the struct carrying [MaterialClass], [DecalClass], [HdrEffect] or [DisplayEffect] by walking declarations
@@ -576,9 +574,18 @@ namespace tau::cooker::shader
         bool generic = false;
         // the interface the class parameter must implement (IShadedClass: the shaded classes only), null: any class
         slang::TypeReflection* constraint = nullptr;
+        // compile-time switches: the bool `let` parameters after the class, lowercase; a kernel per combination
+        std::vector<std::string> switches;
         // generic, but no class of the run meets the constraint: no kernels
         bool skipped = false;
         raster_attr_t raster;
+    };
+
+    // one kernel of an entry: its class (empty: none) and switches (bit i: the i-th switch on)
+    struct variant_t
+    {
+        std::string cls;
+        u32 switches = 0;
     };
 
     slang::TypeReflection* class_constraint(slang::FunctionReflection* fn)
@@ -588,6 +595,61 @@ namespace tau::cooker::shader
         slang::VariableReflection* param = generic->getTypeParameter(0);
         if (generic->getTypeParameterConstraintCount(param) == 0) { return nullptr; }
         return generic->getTypeParameterConstraintType(param, 0);
+    }
+
+    // the class parameter first, then bool switches
+    bool read_generic_parameters(slang::FunctionReflection* fn, const std::string& file_path, entry_t& e)
+    {
+        slang::GenericReflection* generic = fn ? fn->getGenericContainer() : nullptr;
+        const u32 type_count = generic ? generic->getTypeParameterCount() : 0;
+        const u32 value_count = generic ? generic->getValueParameterCount() : 0;
+        if (type_count + value_count != static_cast<u32>(e.entry->getSpecializationParamCount()) || type_count > 1)
+        {
+            TAU_LOG_ERROR("SHADER_COOKER",
+                          "'{}' entry '{}': an entry is generic over one material class and bool switches only",
+                          file_path, e.name);
+            return false;
+        }
+        e.generic = type_count == 1;
+        e.constraint = e.generic ? class_constraint(fn) : nullptr;
+        for (u32 i = 0; i < value_count; i++)
+        {
+            slang::VariableReflection* param = generic->getValueParameter(i);
+            slang::TypeReflection* type = param ? param->getType() : nullptr;
+            const std::string name = param && param->getName() ? param->getName() : "";
+            if (!type || type->getKind() != slang::TypeReflection::Kind::Scalar ||
+                type->getScalarType() != slang::TypeReflection::ScalarType::Bool)
+            {
+                TAU_LOG_ERROR("SHADER_COOKER", "'{}' entry '{}': switch '{}' is not a bool", file_path, e.name, name);
+                return false;
+            }
+            std::string label = name;
+            std::transform(label.begin(), label.end(), label.begin(),
+                           [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+            e.switches.push_back(std::move(label));
+        }
+        if (e.switches.size() > SHADER_SWITCHES_MAX)
+        {
+            TAU_LOG_ERROR("SHADER_COOKER", "'{}' entry '{}': {} switches, at most {}", file_path, e.name,
+                          e.switches.size(), SHADER_SWITCHES_MAX);
+            return false;
+        }
+
+        // the longest name and the switch list fit the kernel header
+        size_t longest = e.name.size();
+        size_t names = 0;
+        for (const std::string& label : e.switches)
+        {
+            longest += 1 + label.size();
+            names += label.size() + 1;
+        }
+        if (longest >= SHADER_NAME_MAX || names >= SHADER_SWITCH_NAMES_MAX)
+        {
+            TAU_LOG_ERROR("SHADER_COOKER", "'{}' entry '{}': the name with every switch on passes {} characters",
+                          file_path, e.name, SHADER_NAME_MAX - 1);
+            return false;
+        }
+        return true;
     }
 
     bool parse_cull_mode(const std::string& name, cull_mode_e& out)
@@ -742,7 +804,7 @@ namespace tau::cooker::shader
     void copy_name(char (&dst)[SHADER_NAME_MAX], const std::string& src)
     { std::snprintf(dst, sizeof(dst), "%s", src.c_str()); }
 
-    // links entry points and emits their kernels, specialising generic ones per class
+    // links entry points and emits their kernels, specialising generic ones per class and switch combination
     struct kernel_builder_t
     {
         slang::ISession* session;
@@ -761,25 +823,37 @@ namespace tau::cooker::shader
             }
         }
 
-        // the entry as it is, or specialised for class `cls`
-        Slang::ComPtr<slang::IComponentType> variant(const entry_t& e, const std::string& cls)
+        // the entry as it is, or specialised for the variant's class and switches (those it has)
+        Slang::ComPtr<slang::IComponentType> specialise(const entry_t& e, const variant_t& v)
         {
             Slang::ComPtr<slang::IComponentType> out;
-            if (!e.generic)
+            if (!e.generic && e.switches.empty())
             {
                 out = e.entry;
                 return out;
             }
-            slang::TypeReflection* type = module->getLayout()->findTypeByName(cls.c_str());
-            if (!type)
+            std::vector<slang::SpecializationArg> args;
+            if (e.generic)
             {
-                TAU_LOG_ERROR("SHADER_COOKER", "'{}': entry '{}' is generic, but class '{}' is not visible to it",
-                              file_path, e.name, cls);
-                return out;
+                slang::TypeReflection* type = module->getLayout()->findTypeByName(v.cls.c_str());
+                if (!type)
+                {
+                    TAU_LOG_ERROR("SHADER_COOKER", "'{}': entry '{}' is generic, but class '{}' is not visible to it",
+                                  file_path, e.name, v.cls);
+                    return out;
+                }
+                args.push_back(slang::SpecializationArg::fromType(type));
             }
-            const slang::SpecializationArg arg = slang::SpecializationArg::fromType(type);
+            for (size_t i = 0; i < e.switches.size(); i++)
+            {
+                slang::SpecializationArg arg = {};
+                arg.kind = slang::SpecializationArg::Kind::Expr;
+                arg.expr = (v.switches >> i) & 1u ? "true" : "false";
+                args.push_back(arg);
+            }
             Slang::ComPtr<slang::IBlob> diag;
-            const SlangResult r = e.entry->specialize(&arg, 1, out.writeRef(), diag.writeRef());
+            const SlangResult r =
+                e.entry->specialize(args.data(), static_cast<SlangInt>(args.size()), out.writeRef(), diag.writeRef());
             log_diagnostics(diag, SLANG_FAILED(r));
             if (SLANG_FAILED(r)) { out = nullptr; }
             return out;
@@ -815,8 +889,8 @@ namespace tau::cooker::shader
             return true;
         }
 
-        // the variants an entry (or a pair) is built for: one, or one per class meeting its constraint
-        std::vector<std::string> variants(const entry_t& e)
+        // the classes an entry is built for: none, or every class meeting its constraint
+        std::vector<std::string> classes_of(const entry_t& e)
         {
             if (!e.generic) { return {std::string{}}; }
             if (!e.constraint) { return classes; }
@@ -830,9 +904,21 @@ namespace tau::cooker::shader
             return out;
         }
 
+        // the kernels of an entry (or a pair: `switched` names it, `classed` is the one generic over a class)
+        std::vector<variant_t> variants(const entry_t& switched, const entry_t& classed)
+        {
+            std::vector<variant_t> out;
+            const u32 combinations = 1u << switched.switches.size();
+            for (u32 bits = 0; bits < combinations; bits++)
+            {
+                for (const std::string& cls : classes_of(classed)) { out.push_back({cls, bits}); }
+            }
+            return out;
+        }
+
         bool find_stage(entry_t& e)
         {
-            const std::vector<std::string> v = variants(e);
+            const std::vector<variant_t> v = variants(e, e);
             if (v.empty() && !classes.empty())
             {
                 e.skipped = true;
@@ -844,7 +930,7 @@ namespace tau::cooker::shader
                               file_path, e.name);
                 return false;
             }
-            Slang::ComPtr<slang::IComponentType> c = variant(e, v[0]);
+            Slang::ComPtr<slang::IComponentType> c = specialise(e, v[0]);
             if (!c) { return false; }
             Slang::ComPtr<slang::IComponentType> linked = link({c.get()});
             if (!linked) { return false; }
@@ -852,25 +938,35 @@ namespace tau::cooker::shader
             return true;
         }
 
-        kernel_t& add(const entry_t& named, const std::string& cls, kernel_kind_e kind)
+        kernel_t& add(const entry_t& named, const variant_t& v, kernel_kind_e kind)
         {
             kernel_t& k = res.kernels.emplace_back();
             std::memset(&k.header, 0, sizeof(k.header));
+            std::string name = named.name;
+            std::string switch_names;
+            for (size_t i = 0; i < named.switches.size(); i++)
+            {
+                if ((v.switches >> i) & 1u) { name += "_" + named.switches[i]; }
+                switch_names += (i == 0 ? "" : " ") + named.switches[i];
+            }
             copy_name(k.header.entry, named.name);
-            copy_name(k.header.class_name, cls);
+            copy_name(k.header.name, name);
+            std::snprintf(k.header.switch_names, sizeof(k.header.switch_names), "%s", switch_names.c_str());
+            k.header.switches = v.switches;
+            copy_name(k.header.class_name, v.cls);
             k.header.kind = kind;
             return k;
         }
 
         bool compute(const entry_t& e)
         {
-            for (const std::string& cls : variants(e))
+            for (const variant_t& v : variants(e, e))
             {
-                Slang::ComPtr<slang::IComponentType> c = variant(e, cls);
+                Slang::ComPtr<slang::IComponentType> c = specialise(e, v);
                 if (!c) { return false; }
                 Slang::ComPtr<slang::IComponentType> linked = link({c.get()});
                 if (!linked) { return false; }
-                kernel_t& k = add(e, cls, kernel_kind_e::COMPUTE);
+                kernel_t& k = add(e, v, kernel_kind_e::COMPUTE);
                 if (!emit(linked, 0, k.comp)) { return false; }
                 copy_name(k.header.comp_name, spirv_entry_name(k.comp));
             }
@@ -878,21 +974,28 @@ namespace tau::cooker::shader
         }
 
         // reverse z; the state from the fragment entry's [Raster], else the vertex entry's (depth only)
+        // switches: the named entry's; a vertex entry beside a fragment one has none
         bool raster(const entry_t* vertex, const entry_t* fragment)
         {
             const entry_t& named = fragment ? *fragment : *vertex;
             const raster_attr_t& state = named.raster;
             const entry_t& generic = fragment && fragment->generic ? *fragment : *vertex;
-            for (const std::string& cls : variants(generic))
+            if (fragment && !vertex->switches.empty())
             {
-                Slang::ComPtr<slang::IComponentType> vs = variant(*vertex, cls);
+                TAU_LOG_ERROR("SHADER_COOKER", "'{}': vertex entry '{}' beside fragment entry '{}' has switches",
+                              file_path, vertex->name, fragment->name);
+                return false;
+            }
+            for (const variant_t& v : variants(named, generic))
+            {
+                Slang::ComPtr<slang::IComponentType> vs = specialise(*vertex, v);
                 Slang::ComPtr<slang::IComponentType> fs;
-                if (fragment) { fs = variant(*fragment, cls); }
+                if (fragment) { fs = specialise(*fragment, v); }
                 if (!vs || (fragment && !fs)) { return false; }
                 Slang::ComPtr<slang::IComponentType> linked = fragment ? link({vs.get(), fs.get()}) : link({vs.get()});
                 if (!linked) { return false; }
 
-                kernel_t& k = add(named, cls, kernel_kind_e::RASTER);
+                kernel_t& k = add(named, v, kernel_kind_e::RASTER);
                 shader_kernel_header_t& h = k.header;
                 h.mesh = vertex->stage == SLANG_STAGE_MESH ? 1u : 0u;
                 h.blend = state.blend;
@@ -1029,8 +1132,7 @@ namespace tau::cooker::shader
             if (SLANG_FAILED(module->getDefinedEntryPoint(i, e.entry.writeRef())) || !e.entry) { continue; }
             slang::FunctionReflection* fn = e.entry->getFunctionReflection();
             e.name = fn && fn->getName() ? fn->getName() : "";
-            e.generic = e.entry->getSpecializationParamCount() > 0;
-            e.constraint = e.generic ? class_constraint(fn) : nullptr;
+            if (!read_generic_parameters(fn, file_path, e)) { return res; }
             if (fn && !read_raster_attribute(fn, file_path, e)) { return res; }
             entries.push_back(std::move(e));
         }

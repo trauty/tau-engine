@@ -8,8 +8,8 @@
 //   ms_transparent: a workgroup per entry at pc.material_buffer (a level-0 meshlet of the instance pc.custom_data,
 //   | TAU_TRANSPARENT_BACK: its back faces, else its front faces; the other side culled here)
 //   fs_transparent<C>, fs_transparent_shaded<C> (shade() through TransparentLight), fs_transparent_plain (no class);
-//   each also _full: with the local lights through the medium, the dense volumes and the per-pixel lights' share, the
-//   plain ones where the view has none of them (any of the three costs the registers of all)
+//   each with the switch FULL: the local lights through the medium, the dense volumes and the per-pixel lights' share,
+//   off where the view has none of them (any of the three costs the registers of all)
 import tau_classes;
 import tau_fog;
 import tau_gbuffer;
@@ -271,30 +271,15 @@ TransparentOut transparent_main<G : ITransparentShade, let FULL : int>(Transpare
 
 [shader("fragment")]
 [Raster("ms_transparent", "TransparentDual", 1, 0, "Dynamic")]
-TransparentOut fs_transparent_plain(TransparentVertex v, uint id: SV_PrimitiveID)
-{ return transparent_main<PlainTransparent, 0>(v, id); }
+TransparentOut fs_transparent_plain<let FULL : bool>(TransparentVertex v, uint id: SV_PrimitiveID)
+{ return transparent_main<PlainTransparent, FULL ? 1 : 0>(v, id); }
 
 [shader("fragment")]
 [Raster("ms_transparent", "TransparentDual", 1, 0, "Dynamic")]
-TransparentOut fs_transparent<C : IMaterialClass>(TransparentVertex v, uint id: SV_PrimitiveID)
-{ return transparent_main<ClassTransparent<C>, 0>(v, id); }
+TransparentOut fs_transparent<C : IMaterialClass, let FULL : bool>(TransparentVertex v, uint id: SV_PrimitiveID)
+{ return transparent_main<ClassTransparent<C>, FULL ? 1 : 0>(v, id); }
 
 [shader("fragment")]
 [Raster("ms_transparent", "TransparentDual", 1, 0, "Dynamic")]
-TransparentOut fs_transparent_shaded<C : IShadedClass>(TransparentVertex v, uint id: SV_PrimitiveID)
-{ return transparent_main<ShadedTransparent<C>, 0>(v, id); }
-
-[shader("fragment")]
-[Raster("ms_transparent", "TransparentDual", 1, 0, "Dynamic")]
-TransparentOut fs_transparent_plain_full(TransparentVertex v, uint id: SV_PrimitiveID)
-{ return transparent_main<PlainTransparent, 1>(v, id); }
-
-[shader("fragment")]
-[Raster("ms_transparent", "TransparentDual", 1, 0, "Dynamic")]
-TransparentOut fs_transparent_full<C : IMaterialClass>(TransparentVertex v, uint id: SV_PrimitiveID)
-{ return transparent_main<ClassTransparent<C>, 1>(v, id); }
-
-[shader("fragment")]
-[Raster("ms_transparent", "TransparentDual", 1, 0, "Dynamic")]
-TransparentOut fs_transparent_shaded_full<C : IShadedClass>(TransparentVertex v, uint id: SV_PrimitiveID)
-{ return transparent_main<ShadedTransparent<C>, 1>(v, id); }
+TransparentOut fs_transparent_shaded<C : IShadedClass, let FULL : bool>(TransparentVertex v, uint id: SV_PrimitiveID)
+{ return transparent_main<ShadedTransparent<C>, FULL ? 1 : 0>(v, id); }

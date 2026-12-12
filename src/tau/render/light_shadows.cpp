@@ -184,7 +184,7 @@ namespace tau::renderer::light_shadows
         bool g_restart = false;
 
         pipelines::pipeline_h g_opaque;
-        pipelines::class_pipelines_h g_masked;
+        pipelines::family_h g_masked;
         pipelines::pipeline_h g_minmax;
         pipelines::pipeline_h g_view;
 
@@ -809,7 +809,7 @@ namespace tau::renderer::light_shadows
             {
                 if (d.capacity[b] == 0) { continue; }
                 const u32 kind = b % TAU_CULL_KINDS;
-                const pipelines::pipeline_h pipeline = kind == 0 ? g_opaque : pipelines::variant(g_masked, kind - 1);
+                const pipelines::pipeline_h pipeline = kind == 0 ? g_opaque : pipelines::kernel(g_masked, 0, kind - 1);
                 if (!(pipeline == bound))
                 {
                     if (!pipelines::bind(rc, pipeline, globals)) { continue; }
@@ -936,7 +936,7 @@ namespace tau::renderer::light_shadows
     void init()
     {
         g_opaque = pipelines::find(SHADER_PATH, "ms_light_shadow");
-        g_masked = pipelines::find_classes(SHADER_PATH, "fs_light_shadow_masked");
+        g_masked = pipelines::find_family(SHADER_PATH, "fs_light_shadow_masked");
         g_view = pipelines::find(SHADER_PATH, "cs_local_shadow_view");
         g_minmax = pipelines::find(MINMAX_PATH, "cs_shadow_minmax");
         g_state = {};

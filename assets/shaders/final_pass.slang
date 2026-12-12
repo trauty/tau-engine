@@ -79,13 +79,10 @@ void final_pass<let LUT : bool>(uint3 tid)
     display[tid.xy] = float4(to_10_bit(e), 1.0f);
 }
 
+// switch LUT: colour grading through the LUTs
 [shader("compute")]
 [numthreads(8, 8, 1)]
-void cs_final_pass(uint3 tid: SV_DispatchThreadID) { final_pass<false>(tid); }
-
-[shader("compute")]
-[numthreads(8, 8, 1)]
-void cs_final_pass_lut(uint3 tid: SV_DispatchThreadID) { final_pass<true>(tid); }
+void cs_final_pass<let LUT : bool>(uint3 tid: SV_DispatchThreadID) { final_pass<LUT>(tid); }
 
 struct OutputVertex
 {

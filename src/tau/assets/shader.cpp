@@ -80,11 +80,12 @@ namespace tau
             if (!r.ok) { break; }
             const u64 start = r.at;
             r.read(k.header);
-            for (char* name :
-                 {k.header.entry, k.header.class_name, k.header.vert_name, k.header.frag_name, k.header.comp_name})
+            for (char* name : {k.header.entry, k.header.name, k.header.class_name, k.header.vert_name,
+                               k.header.frag_name, k.header.comp_name})
             {
                 name[SHADER_NAME_MAX - 1] = '\0';
             }
+            k.header.switch_names[SHADER_SWITCH_NAMES_MAX - 1] = '\0';
             if (k.header.color_count > PIPELINE_MAX_COLOR_TARGETS) { r.fail(); }
             k.vert = r.array<u32>(k.header.vert_words);
             k.frag = r.array<u32>(k.header.frag_words);
