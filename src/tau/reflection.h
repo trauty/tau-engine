@@ -203,12 +203,28 @@ namespace tau::reflection
     struct visible_if_t
     { bool (*fn)(const void* owner) = nullptr; };
 
+    // an integer picked by name: name(value) for 0 .. count - 1, "" leaves a value out of the list
+    struct choices_t
+    {
+        const char* (*name)(u32 value) = nullptr;
+        u32 count = 0;
+    };
+
+    // an integer's bits by name: name(bit) for bits 0 .. count - 1, "" leaves a bit out
+    struct flags_t
+    {
+        const char* (*name)(u32 bit) = nullptr;
+        u32 count = 0;
+    };
+
     constexpr label_t label(const char* text) { return {text}; }
     constexpr tooltip_t tooltip(const char* text) { return {text}; }
     constexpr id_t id(const char* name) { return {name}; }
     constexpr range_t range(f64 lo, f64 hi) { return {lo, hi}; }
     constexpr min_t min(f64 lo) { return {lo}; }
     constexpr step_t step(f64 value) { return {value}; }
+    constexpr choices_t choices(const char* (*name)(u32 value), u32 count) { return {name, count}; }
+    constexpr flags_t flags(const char* (*name)(u32 bit), u32 count) { return {name, count}; }
     inline constexpr hidden_t hidden{};
     inline constexpr not_saved_t not_saved{};
     inline constexpr color_t color{};
@@ -1431,6 +1447,10 @@ namespace tau::reflection
         DRAG,
         SLIDER,
         COLOR,
+        // a list of names (choices)
+        CHOICE,
+        // a checkbox per named bit (flags)
+        FLAGS,
     };
 
     inline widget_e widget_of(const field_t* field, kind_e kind)
@@ -1439,6 +1459,10 @@ namespace tau::reflection
         if (kind == kind_e::BOOL) { return widget_e::CHECKBOX; }
         const bool vector = kind == kind_e::VEC3 || kind == kind_e::VEC4;
         if (field && field->color && vector) { return widget_e::COLOR; }
+        const bool integer =
+            is_numeric(kind) && kind != kind_e::F32 && kind != kind_e::F64 && layout_of(kind).count == 1;
+        if (field && integer && attr<choices_t>(*field)) { return widget_e::CHOICE; }
+        if (field && integer && attr<flags_t>(*field)) { return widget_e::FLAGS; }
         const bounds_t b = field ? bounds_of(*field) : bounds_t{};
         if (b.has_min && b.has_max) { return widget_e::SLIDER; }
         return widget_e::DRAG;

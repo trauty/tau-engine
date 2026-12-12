@@ -3,6 +3,10 @@
 #include "tau/components/physics.h"
 #include "tau/ecs_fwd.h"
 #include "tau/math.h"
+#include "tau/systems/transform.h"
+
+#include <span>
+#include <vector>
 
 namespace JPH { class Shape; }
 
@@ -41,9 +45,42 @@ namespace tau::physics::detail
         bool refused = false;
     };
 
+    // its collider_t is turned off itself
+    bool collider_off(const ecs::registry_t& reg, ecs::entity_t entity);
     // null collider: the unit box
     shape_t shape_of(const collider_t* collider, bool off, const vec3& scale, body_type_e type);
     shape_t shape_of(const ecs::registry_t& reg, ecs::entity_t entity, const vec3& scale, body_type_e type);
     // the same bits
     bool same_shape(const shape_t& a, const shape_t& b);
+
+    struct pose_t
+    {
+        vec3 position;
+        quat rotation;
+    };
+
+    // a collider of a compound body
+    struct part_t
+    {
+        ecs::entity_t entity;
+        // its world scale applied, the offset folded into the pose
+        shape_t shape;
+        // in the body's frame
+        pose_t pose;
+        u32 layer = 0;
+    };
+
+    // a character's shape without colliders: a capsule standing on its origin
+    const collider_t& character_capsule();
+
+    // the nearest rigidbody or character at or above the entity, null for none
+    ecs::entity_t owner_of(const ecs::registry_t& reg, const transform_system::links_view_t& hierarchy,
+                           ecs::entity_t entity);
+
+    // a body's compound: its own collider (when on), then the colliders below it down to the next owner, in
+    // hierarchy order; empty when nothing below has one (the body is its own collider's shape); scale: the owner's
+    // world scale, first_child: the owner's
+    void parts_of(const ecs::registry_t& reg, ecs::entity_t owner, ecs::entity_t first_child, const vec3& scale,
+                  body_type_e type, std::vector<part_t>& out);
+    bool same_parts(std::span<const part_t> a, std::span<const part_t> b);
 } // namespace tau::physics::detail

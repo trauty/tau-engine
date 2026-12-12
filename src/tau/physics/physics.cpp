@@ -1,33 +1,21 @@
 #include "tau/physics/physics.h"
 
-// clang-format off
-#include <Jolt/Jolt.h>
-// clang-format on
-#include "tau/components/physics.h"
 #include "tau/components/tag.h"
-#include "tau/components/transform.h"
-#include "tau/ecs.h"
 #include "tau/log.h"
-#include "tau/physics/jolt_job_system_int.h"
 #include "tau/physics/physics_internal.h"
-#include "tau/physics/shape.h"
+#include "tau/physics/state.h"
 #include "tau/render/overlay.h"
-#include "tau/systems/transform.h"
 #include "tau/world.h"
-#include "tau/world_internal.h"
 
 #include <Jolt/Core/Factory.h>
 #include <Jolt/Core/IssueReporting.h>
 #include <Jolt/Core/Memory.h>
-#include <Jolt/Core/TempAllocator.h>
-#include <Jolt/Physics/Body/BodyActivationListener.h>
 #include <Jolt/Physics/Body/BodyCreationSettings.h>
 #include <Jolt/Physics/Body/BodyInterface.h>
 #include <Jolt/Physics/Body/BodyLock.h>
 #include <Jolt/Physics/Collision/CastResult.h>
 #include <Jolt/Physics/Collision/CollideShape.h>
 #include <Jolt/Physics/Collision/CollisionCollectorImpl.h>
-#include <Jolt/Physics/Collision/ContactListener.h>
 #include <Jolt/Physics/Collision/RayCast.h>
 #include <Jolt/Physics/Collision/Shape/BoxShape.h>
 #include <Jolt/Physics/Collision/Shape/CapsuleShape.h>
@@ -35,222 +23,15 @@
 #include <Jolt/Physics/Collision/Shape/RotatedTranslatedShape.h>
 #include <Jolt/Physics/Collision/Shape/ScaledShape.h>
 #include <Jolt/Physics/Collision/Shape/SphereShape.h>
-#include <Jolt/Physics/PhysicsSystem.h>
+#include <Jolt/Physics/Collision/Shape/StaticCompoundShape.h>
 #include <Jolt/RegisterTypes.h>
 #include <algorithm>
-#include <array>
-#include <bit>
 #include <cmath>
 #include <cstdarg>
 #include <cstdio>
-#include <cstring>
-#include <mutex>
-#include <unordered_map>
 
 namespace tau::physics::detail
 {
-    // object layer: user layer << 1 | moving; broad phase layer: moving or not, static never meets static
-    constexpr JPH::BroadPhaseLayer BP_STATIC{0};
-    constexpr JPH::BroadPhaseLayer BP_MOVING{1};
-
-    // around what moved, changed shape or went: sleeping bodies resting on it wake
-    constexpr f32 WAKE_MARGIN = 0.05f;
-    constexpr f32 MIN_MASS = 0.001f;
-
-    JPH::ObjectLayer object_layer(u32 layer, bool moving)
-    { return static_cast<JPH::ObjectLayer>((std::min(layer, MAX_LAYERS - 1) << 1) | (moving ? 1u : 0u)); }
-    u32 user_layer(JPH::ObjectLayer layer) { return layer >> 1; }
-    bool is_moving(JPH::ObjectLayer layer) { return (layer & 1u) != 0; }
-
-    class bp_layers_t final : public JPH::BroadPhaseLayerInterface
-    {
-      public:
-        JPH::uint GetNumBroadPhaseLayers() const override { return 2; }
-        JPH::BroadPhaseLayer GetBroadPhaseLayer(JPH::ObjectLayer layer) const override
-        { return is_moving(layer) ? BP_MOVING : BP_STATIC; }
-#if defined(JPH_EXTERNAL_PROFILE) || defined(JPH_PROFILE_ENABLED)
-        const char* GetBroadPhaseLayerName(JPH::BroadPhaseLayer layer) const override
-        { return layer == BP_MOVING ? "MOVING" : "STATIC"; }
-#endif
-    };
-
-    class object_vs_bp_t final : public JPH::ObjectVsBroadPhaseLayerFilter
-    {
-      public:
-        bool ShouldCollide(JPH::ObjectLayer layer, JPH::BroadPhaseLayer bp) const override
-        { return is_moving(layer) || bp == BP_MOVING; }
-    };
-
-    class layer_pairs_t final : public JPH::ObjectLayerPairFilter
-    {
-      public:
-        std::array<u32, MAX_LAYERS> collides;
-
-        layer_pairs_t() { collides.fill(ALL_LAYERS); }
-
-        bool ShouldCollide(JPH::ObjectLayer a, JPH::ObjectLayer b) const override
-        {
-            if (!is_moving(a) && !is_moving(b)) { return false; }
-            return ((collides[user_layer(a)] >> user_layer(b)) & 1u) != 0;
-        }
-    };
-
-    struct added_t
-    {
-        JPH::SubShapeIDPair key;
-        u64 a;
-        u64 b;
-        vec3 point;
-        vec3 normal;
-    };
-
-    // per touching sub-shape pair, from Jolt's jobs; read after the update
-    class contact_listener_t final : public JPH::ContactListener
-    {
-      public:
-        std::mutex mutex;
-        std::vector<added_t> added;
-        std::vector<JPH::SubShapeIDPair> removed;
-
-        void OnContactAdded(const JPH::Body& a, const JPH::Body& b, const JPH::ContactManifold& manifold,
-                            JPH::ContactSettings&) override
-        {
-            added_t contact = {
-                {a.GetID(), manifold.mSubShapeID1, b.GetID(), manifold.mSubShapeID2},
-                a.GetUserData(),
-                b.GetUserData(),
-                {},
-                {}
-            };
-            const JPH::Vec3 normal = manifold.mWorldSpaceNormal;
-            contact.normal = {normal.GetX(), normal.GetY(), normal.GetZ()};
-            if (!manifold.mRelativeContactPointsOn1.empty())
-            {
-                const JPH::RVec3 point = manifold.GetWorldSpaceContactPointOn1(0);
-                contact.point = {static_cast<f32>(point.GetX()), static_cast<f32>(point.GetY()),
-                                 static_cast<f32>(point.GetZ())};
-            }
-
-            std::scoped_lock lock(mutex);
-            added.push_back(contact);
-        }
-
-        void OnContactRemoved(const JPH::SubShapeIDPair& pair) override
-        {
-            std::scoped_lock lock(mutex);
-            removed.push_back(pair);
-        }
-    };
-
-    // bodies that woke, from Jolt's jobs and from activating calls
-    class activation_listener_t final : public JPH::BodyActivationListener
-    {
-      public:
-        std::mutex mutex;
-        std::vector<JPH::BodyID> activated;
-
-        void OnBodyActivated(const JPH::BodyID& id, JPH::uint64) override
-        {
-            std::scoped_lock lock(mutex);
-            activated.push_back(id);
-        }
-
-        void OnBodyDeactivated(const JPH::BodyID&, JPH::uint64) override {}
-    };
-
-    // a touching sub-shape pair, one of its entity pair's touches
-    struct touch_t
-    {
-        u64 pair = 0;
-        // Jolt removed it when a body fell asleep: kept until that body was awake for a whole step
-        bool asleep = false;
-    };
-
-    // touching entities: BEGIN with the first touch, END with the last
-    struct pair_t
-    {
-        ecs::entity_t a = ecs::NULL_ENTITY;
-        ecs::entity_t b = ecs::NULL_ENTITY;
-        u32 touches = 0;
-        // this step's change: the touches before it, the BEGIN's contact
-        u32 before = 0;
-        bool changed = false;
-        vec3 point;
-        vec3 normal;
-    };
-
-    struct state_t
-    {
-        JPH::TempAllocatorImpl temp_allocator{16 * 1024 * 1024};
-        jolt_job_system_integration_t jobs;
-        bp_layers_t bp_layers;
-        object_vs_bp_t object_vs_bp;
-        layer_pairs_t layer_pairs;
-        contact_listener_t contact_listener;
-        activation_listener_t activation_listener;
-
-        std::unordered_map<JPH::SubShapeIDPair, touch_t> touches;
-        std::unordered_map<u64, pair_t> pairs;
-        // per moving body, its touches kept while it sleeps
-        std::unordered_map<JPH::BodyID, std::vector<JPH::SubShapeIDPair>> sleeping;
-        // since the last step's contacts
-        std::vector<JPH::BodyID> removed;
-        // woke during the last update: awake for a whole step after the next
-        std::vector<JPH::BodyID> woke;
-
-        std::vector<contact_t> step_contacts;
-        std::vector<contact_t> frame_contacts;
-        bool in_fixed_step = false;
-        // Stop removes every body: no waking
-        bool stopping = false;
-
-        bool warned_full = false;
-
-        // scratch, kept for its capacity
-        std::vector<ecs::entity_t> entities;
-        std::vector<added_t> added;
-        std::vector<JPH::SubShapeIDPair> separated;
-        std::vector<JPH::BodyID> awake;
-        std::vector<u64> changed;
-
-        JPH::PhysicsSystem system;
-    };
-
-    struct pose_t
-    {
-        vec3 position;
-        quat rotation;
-    };
-
-    // simulated side of a rigidbody, not reflected
-    struct body_t
-    {
-        JPH::BodyID id;
-        // what it was built from: other settings rebuild it, another shape replaces its shape
-        rigidbody_t settings;
-        shape_t shape;
-
-        // last pose physics took or wrote: world (static, kinematic), local (dynamic: physics writes the locals)
-        // transform differs: someone else moved it
-        vec3 position;
-        quat rotation;
-        bool was_active = false;
-        // has a shown_pose_t
-        bool shown = false;
-
-        pose_t previous;
-        pose_t current;
-
-        bool set_linear = false;
-        bool set_angular = false;
-        vec3 linear_velocity;
-        vec3 angular_velocity;
-        vec3 force;
-        vec3 torque;
-        vec3 impulse;
-        vec3 angular_impulse;
-    };
-
     namespace
     {
         std::mutex g_jolt_mutex;
@@ -291,28 +72,6 @@ namespace tau::physics::detail
 
     namespace
     {
-        JPH::Vec3 to_jolt(const vec3& v) { return {v.x, v.y, v.z}; }
-        JPH::Quat to_jolt(const quat& q) { return JPH::Quat(q.x, q.y, q.z, q.w).Normalized(); }
-        vec3 from_jolt(JPH::Vec3Arg v) { return {v.GetX(), v.GetY(), v.GetZ()}; }
-        quat from_jolt(JPH::QuatArg q) { return {q.GetX(), q.GetY(), q.GetZ(), q.GetW()}; }
-
-        u64 user_data(ecs::entity_t entity) { return (1ull << 32) | static_cast<u64>(entt::to_integral(entity)); }
-        ecs::entity_t entity_of(u64 data)
-        {
-            if ((data >> 32) != 1) { return ecs::NULL_ENTITY; }
-            return static_cast<ecs::entity_t>(static_cast<u32>(data));
-        }
-
-        // either order
-        u64 pair_key(ecs::entity_t a, ecs::entity_t b)
-        {
-            const u64 x = entt::to_integral(a);
-            const u64 y = entt::to_integral(b);
-            return x < y ? (x << 32) | y : (y << 32) | x;
-        }
-
-        state_t* state_of(const world_t& world) { return world_access_t::physics_state(world); }
-
         JPH::EMotionType motion_type(body_type_e type)
         {
             switch (type)
@@ -324,77 +83,96 @@ namespace tau::physics::detail
             return JPH::EMotionType::Dynamic;
         }
 
-        bool same(f32 a, f32 b) { return std::bit_cast<u32>(a) == std::bit_cast<u32>(b); }
+        JPH::EMotionQuality motion_quality(const rigidbody_t& rb)
+        { return rb.continuous ? JPH::EMotionQuality::LinearCast : JPH::EMotionQuality::Discrete; }
+
+        // the locks as Jolt's allowed axes; all six lock nothing (reported)
+        JPH::EAllowedDOFs allowed_dofs(const rigidbody_t& rb)
+        {
+            u32 locked = (rb.lock_position & 7u) | ((rb.lock_rotation & 7u) << 3);
+            if (locked == 0x3fu) { locked = 0; }
+            return static_cast<JPH::EAllowedDOFs>(0x3fu & ~locked);
+        }
+
+        bool all_locked(const rigidbody_t& rb)
+        { return rb.type == body_type_e::DYNAMIC && (rb.lock_position & 7u) == 7u && (rb.lock_rotation & 7u) == 7u; }
 
         // all but interpolate, which the body doesn't hold
         bool same_settings(const rigidbody_t& a, const rigidbody_t& b)
         {
-            return a.type == b.type && a.is_sensor == b.is_sensor && a.continuous == b.continuous &&
-                   a.layer == b.layer && same(a.mass, b.mass) && same(a.friction, b.friction) &&
-                   same(a.restitution, b.restitution) && same(a.linear_damping, b.linear_damping) &&
-                   same(a.angular_damping, b.angular_damping) && same(a.gravity_scale, b.gravity_scale);
+            return a.type == b.type && a.sensor == b.sensor && a.continuous == b.continuous && same(a.mass, b.mass) &&
+                   same(a.friction, b.friction) && same(a.restitution, b.restitution) &&
+                   same(a.linear_damping, b.linear_damping) && same(a.angular_damping, b.angular_damping) &&
+                   same(a.gravity_scale, b.gravity_scale) && a.lock_position == b.lock_position &&
+                   a.lock_rotation == b.lock_rotation;
         }
 
-        // the true world pose and scale, composed from the locals
-        struct placement_t
+        void report_locks(const ecs::registry_t& reg, ecs::entity_t entity, body_t& body, const rigidbody_t& rb)
         {
-            pose_t pose;
-            vec3 scale;
-        };
-
-        placement_t placement(ecs::registry_t& reg, ecs::entity_t entity, const transform_t& transform)
-        {
-            const ecs::entity_t parent = transform_system::parent(reg, entity);
-            if (parent == ecs::NULL_ENTITY)
+            const bool all = all_locked(rb);
+            if (all && !body.reported_locks)
             {
-                return {
-                    {transform.local_position, transform.local_rotation},
-                    transform.local_scale
-                };
+                TAU_LOG_ERROR("PHYSICS", "{}: every axis locked, the locks are ignored: make it kinematic or static",
+                              name_of(reg, entity));
             }
+            body.reported_locks = all;
+        }
 
-            const mat4 parent_world = transform_system::world_matrix(reg, parent);
+    } // namespace
+
+    placement_t placement_under(const mat4& parent_world, const transform_t& transform)
+    {
+        return {
+            {transform_point(parent_world, transform.local_position),
+             rotation_of(parent_world) * transform.local_rotation},
+            scale_of(parent_world) * transform.local_scale
+        };
+    }
+
+    placement_t placement(ecs::registry_t& reg, ecs::entity_t entity, const transform_t& transform)
+    {
+        const ecs::entity_t parent = transform_system::parent(reg, entity);
+        if (parent == ecs::NULL_ENTITY)
+        {
             return {
-                {transform_point(parent_world, transform.local_position),
-                 rotation_of(parent_world) * transform.local_rotation},
-                scale_of(parent_world) * transform.local_scale
+                {transform.local_position, transform.local_rotation},
+                transform.local_scale
             };
         }
+        return placement_under(transform_system::world_matrix(reg, parent), transform);
+    }
 
-        void set_local_pose(ecs::registry_t& reg, ecs::entity_t entity, transform_t& transform, const pose_t& world)
+    namespace
+    {
+
+        void set_local_pose_under(const mat4& parent_world, transform_t& transform, const pose_t& world)
         {
-            const ecs::entity_t parent = transform_system::parent(reg, entity);
-            if (parent == ecs::NULL_ENTITY)
-            {
-                transform.local_position = world.position;
-                transform.local_rotation = world.rotation;
-                return;
-            }
-
-            const mat4 parent_world = transform_system::world_matrix(reg, parent);
             transform.local_position = transform_point(inverse(parent_world), world.position);
             transform.local_rotation = normalize(inverse(rotation_of(parent_world)) * world.rotation);
         }
 
-        pose_t local_pose(const transform_t& transform) { return {transform.local_position, transform.local_rotation}; }
-
-        bool same_pose(const pose_t& a, const pose_t& b)
+        void set_local_pose(transform_t& transform, const pose_t& world)
         {
-            return std::memcmp(&a.position, &b.position, sizeof(vec3)) == 0 &&
-                   std::memcmp(&a.rotation, &b.rotation, sizeof(quat)) == 0;
+            transform.local_position = world.position;
+            transform.local_rotation = world.rotation;
         }
 
-        pose_t blend(const pose_t& from, const pose_t& to, f32 t)
-        {
-            const quat& q0 = from.rotation;
-            const quat& q1 = to.rotation;
+    } // namespace
 
-            const f32 sign = q0.x * q1.x + q0.y * q1.y + q0.z * q1.z + q0.w * q1.w < 0.0f ? -1.0f : 1.0f;
-            const f32 u = 1.0f - t;
-            const f32 v = t * sign;
-            const quat rotation = {q0.x * u + q1.x * v, q0.y * u + q1.y * v, q0.z * u + q1.z * v, q0.w * u + q1.w * v};
-            return {from.position + (to.position - from.position) * t, normalize(rotation)};
-        }
+    pose_t blend(const pose_t& from, const pose_t& to, f32 t)
+    {
+        const quat& q0 = from.rotation;
+        const quat& q1 = to.rotation;
+
+        const f32 sign = q0.x * q1.x + q0.y * q1.y + q0.z * q1.z + q0.w * q1.w < 0.0f ? -1.0f : 1.0f;
+        const f32 u = 1.0f - t;
+        const f32 v = t * sign;
+        const quat rotation = {q0.x * u + q1.x * v, q0.y * u + q1.y * v, q0.z * u + q1.z * v, q0.w * u + q1.w * v};
+        return {from.position + (to.position - from.position) * t, normalize(rotation)};
+    }
+
+    namespace
+    {
 
         // Jolt rounds a box's corners by it: at most its smallest half extent
         f32 convex_radius(const vec3& half)
@@ -429,24 +207,67 @@ namespace tau::physics::detail
             return built;
         }
 
-        JPH::AABox bounds(state_t& state, JPH::BodyID id)
-        { return state.system.GetBodyInterfaceNoLock().GetTransformedShape(id).GetWorldSpaceBounds(); }
-
-        void wake(state_t& state, JPH::AABox box)
+        // the parts' compound, sub-shape user data their index; one built part: its shape alone
+        JPH::RefConst<JPH::Shape> build_parts(std::span<const part_t> parts)
         {
-            box.ExpandBy(JPH::Vec3::sReplicate(WAKE_MARGIN));
-            state.system.GetBodyInterfaceNoLock().ActivateBodiesInAABox(box, {}, {});
+            JPH::StaticCompoundShapeSettings settings;
+            for (u32 i = 0; i < parts.size(); i++)
+            {
+                if (parts[i].shape.kind == shape_kind_e::EMPTY) { continue; }
+                settings.AddShape(to_jolt(parts[i].pose.position), to_jolt(parts[i].pose.rotation),
+                                  build_shape(parts[i].shape).GetPtr(), i);
+            }
+            if (settings.mSubShapes.empty()) { return new JPH::EmptyShape(); }
+
+            const JPH::ShapeSettings::ShapeResult result = settings.Create();
+            if (result.HasError())
+            {
+                TAU_LOG_ERROR("PHYSICS", "A compound of {} colliders failed, it collides as nothing: {}",
+                              settings.mSubShapes.size(), result.GetError());
+                return new JPH::EmptyShape();
+            }
+            return result.Get();
         }
 
-        // moved by someone else
-        void teleport(state_t& state, JPH::BodyID id, const pose_t& pose, JPH::EActivation activation)
+    } // namespace
+
+    JPH::RefConst<JPH::Shape> build_body_shape(const shape_t& shape, std::span<const part_t> parts)
+    { return parts.empty() ? build_shape(shape) : build_parts(parts); }
+
+    namespace
+    {
+
+        // no volume of their own: no mass either
+        bool has_triangles(const shape_t& shape, std::span<const part_t> parts)
         {
-            JPH::AABox box = bounds(state, id);
-            state.system.GetBodyInterfaceNoLock().SetPositionAndRotation(id, to_jolt(pose.position),
-                                                                         to_jolt(pose.rotation), activation);
-            box.Encapsulate(bounds(state, id));
-            wake(state, box);
+            if (parts.empty()) { return shape.kind == shape_kind_e::TRIANGLES; }
+            return std::any_of(parts.begin(), parts.end(),
+                               [](const part_t& part) { return part.shape.kind == shape_kind_e::TRIANGLES; });
         }
+
+    } // namespace
+
+    JPH::AABox bounds(state_t& state, JPH::BodyID id)
+    { return state.system.GetBodyInterfaceNoLock().GetTransformedShape(id).GetWorldSpaceBounds(); }
+
+    void wake(state_t& state, JPH::AABox box)
+    {
+        box.ExpandBy(JPH::Vec3::sReplicate(WAKE_MARGIN));
+        state.system.GetBodyInterfaceNoLock().ActivateBodiesInAABox(box, {}, {});
+    }
+
+    // moved by someone else
+    void teleport(state_t& state, JPH::BodyID id, const pose_t& pose, JPH::EActivation activation)
+    {
+        JPH::AABox box = bounds(state, id);
+        state.system.GetBodyInterfaceNoLock().SetPositionAndRotation(id, to_jolt(pose.position), to_jolt(pose.rotation),
+                                                                     activation);
+        box.Encapsulate(bounds(state, id));
+        wake(state, box);
+    }
+
+    namespace
+    {
 
         // its touches kept from a sleep end with the next step's contacts
         void remove_body(state_t& state, JPH::BodyID id)
@@ -470,112 +291,164 @@ namespace tau::physics::detail
             body.id = JPH::BodyID();
         }
 
-        void report_refused(const ecs::registry_t& reg, ecs::entity_t entity, const shape_t& shape)
+    } // namespace
+
+    std::string name_of(const ecs::registry_t& reg, ecs::entity_t entity)
+    {
+        const tag_t* tag = reg.try_get<tag_t>(entity);
+        return "'" + (tag ? tag->name : std::string{}) + "' (entity " + std::to_string(entt::to_integral(entity)) + ")";
+    }
+
+    // refused triangles, parts of other layers
+    void report_shape(const ecs::registry_t& reg, ecs::entity_t entity, body_t& body, const shape_t& shape,
+                      std::span<const part_t> parts, u32 layer)
+    {
+        const bool refused = parts.empty() ? shape.refused
+                                           : std::any_of(parts.begin(), parts.end(),
+                                                         [](const part_t& part) { return part.shape.refused; });
+        const bool mixed =
+            std::any_of(parts.begin(), parts.end(), [&](const part_t& part) { return part.layer != layer; });
+
+        if (refused && !body.reported_refused)
         {
-            if (!shape.refused) { return; }
-            const tag_t* tag = reg.try_get<tag_t>(entity);
-            TAU_LOG_ERROR("PHYSICS",
-                          "'{}' (entity {}): a dynamic body can't collide as triangles, it collides as nothing: import "
-                          "its model with Collision Convex",
-                          tag ? tag->name : std::string{}, entt::to_integral(entity));
+            const auto report = [&](ecs::entity_t collider)
+            {
+                TAU_LOG_ERROR("PHYSICS",
+                              "{}: a dynamic body can't collide as triangles, it collides as nothing: import its "
+                              "model with Collision Convex",
+                              name_of(reg, collider));
+            };
+            if (parts.empty()) { report(entity); }
+            for (const part_t& part : parts)
+            {
+                if (part.shape.refused) { report(part.entity); }
+            }
+        }
+        if (mixed && !body.reported_mixed)
+        {
+            TAU_LOG_WARN("PHYSICS", "{}: its colliders name other layers, the body collides on its own ({})",
+                         name_of(reg, entity), layer_name(layer));
+        }
+        body.reported_refused = refused;
+        body.reported_mixed = mixed;
+    }
+
+    void create_body(state_t& state, ecs::registry_t& reg, ecs::entity_t entity, const rigidbody_t& rb,
+                     const transform_t& transform, body_t& body, const placement_t& at, const shape_t& shape,
+                     std::span<const part_t> parts, u32 layer, JPH::RefConst<JPH::Shape> built, bool sleeps)
+    {
+        JPH::BodyInterface& bodies = state.system.GetBodyInterface();
+        const bool moving = rb.type != body_type_e::STATIC;
+        body.reported_refused = body.reported_mixed = body.reported_locks = false;
+        report_shape(reg, entity, body, shape, parts, layer);
+        report_locks(reg, entity, body, rb);
+
+        if (!built) { built = build_body_shape(shape, parts); }
+        JPH::BodyCreationSettings settings(built, to_jolt(at.pose.position), to_jolt(at.pose.rotation),
+                                           motion_type(rb.type), object_layer(layer, moving));
+        settings.mIsSensor = rb.sensor;
+        settings.mCollideKinematicVsNonDynamic = rb.sensor && rb.type == body_type_e::KINEMATIC;
+        settings.mMotionQuality = motion_quality(rb);
+        settings.mAllowSleeping = sleeps;
+        settings.mFriction = rb.friction;
+        settings.mRestitution = rb.restitution;
+        settings.mLinearDamping = rb.linear_damping;
+        settings.mAngularDamping = rb.angular_damping;
+        settings.mGravityFactor = rb.gravity_scale;
+        settings.mUserData = user_data(entity);
+        if (rb.type == body_type_e::DYNAMIC)
+        {
+            settings.mOverrideMassProperties = JPH::EOverrideMassProperties::CalculateInertia;
+            settings.mMassPropertiesOverride.mMass = std::max(rb.mass, MIN_MASS);
+            settings.mAllowedDOFs = allowed_dofs(rb);
+        }
+        else if (rb.type == body_type_e::KINEMATIC && has_triangles(shape, parts))
+        {
+            // triangles have no volume: the box around them
+            const JPH::Vec3 size =
+                JPH::Vec3::sMax(built->GetLocalBounds().GetSize(), JPH::Vec3::sReplicate(MIN_DIMENSION));
+            settings.mOverrideMassProperties = JPH::EOverrideMassProperties::MassAndInertiaProvided;
+            settings.mMassPropertiesOverride.SetMassAndInertiaOfSolidBox(size, 1.0f);
+            settings.mMassPropertiesOverride.ScaleToMass(std::max(rb.mass, MIN_MASS));
         }
 
-        void create_body(state_t& state, ecs::registry_t& reg, ecs::entity_t entity, const rigidbody_t& rb,
-                         const transform_t& transform, body_t& body, const placement_t& at)
+        body.id =
+            bodies.CreateAndAddBody(settings, moving ? JPH::EActivation::Activate : JPH::EActivation::DontActivate);
+        if (body.id.IsInvalid())
         {
-            JPH::BodyInterface& bodies = state.system.GetBodyInterface();
-            const bool moving = rb.type != body_type_e::STATIC;
-            const shape_t shape = shape_of(reg, entity, at.scale, rb.type);
-            report_refused(reg, entity, shape);
-
-            const JPH::RefConst<JPH::Shape> built = build_shape(shape);
-            JPH::BodyCreationSettings settings(built, to_jolt(at.pose.position), to_jolt(at.pose.rotation),
-                                               motion_type(rb.type), object_layer(rb.layer, moving));
-            settings.mIsSensor = rb.is_sensor;
-            settings.mCollideKinematicVsNonDynamic = rb.is_sensor && rb.type == body_type_e::KINEMATIC;
-            settings.mMotionQuality = rb.continuous ? JPH::EMotionQuality::LinearCast : JPH::EMotionQuality::Discrete;
-            settings.mFriction = rb.friction;
-            settings.mRestitution = rb.restitution;
-            settings.mLinearDamping = rb.linear_damping;
-            settings.mAngularDamping = rb.angular_damping;
-            settings.mGravityFactor = rb.gravity_scale;
-            settings.mUserData = user_data(entity);
-            if (rb.type == body_type_e::DYNAMIC)
+            if (!state.warned_full)
             {
-                settings.mOverrideMassProperties = JPH::EOverrideMassProperties::CalculateInertia;
-                settings.mMassPropertiesOverride.mMass = std::max(rb.mass, MIN_MASS);
+                TAU_LOG_ERROR("PHYSICS", "Out of bodies, {} exist", state.system.GetNumBodies());
+                state.warned_full = true;
             }
-            else if (rb.type == body_type_e::KINEMATIC && shape.kind == shape_kind_e::TRIANGLES)
-            {
-                // triangles have no volume: the box around them
-                const JPH::Vec3 size =
-                    JPH::Vec3::sMax(built->GetLocalBounds().GetSize(), JPH::Vec3::sReplicate(MIN_DIMENSION));
-                settings.mOverrideMassProperties = JPH::EOverrideMassProperties::MassAndInertiaProvided;
-                settings.mMassPropertiesOverride.SetMassAndInertiaOfSolidBox(size, 1.0f);
-                settings.mMassPropertiesOverride.ScaleToMass(std::max(rb.mass, MIN_MASS));
-            }
+            return;
+        }
 
-            body.id =
-                bodies.CreateAndAddBody(settings, moving ? JPH::EActivation::Activate : JPH::EActivation::DontActivate);
-            if (body.id.IsInvalid())
-            {
-                if (!state.warned_full)
-                {
-                    TAU_LOG_ERROR("PHYSICS", "Out of bodies, {} exist", state.system.GetNumBodies());
-                    state.warned_full = true;
-                }
-                return;
-            }
+        const bool dynamic = rb.type == body_type_e::DYNAMIC;
+        body.settings = rb;
+        body.shape = shape;
+        body.parts.assign(parts.begin(), parts.end());
+        body.layer = layer;
+        body.parent = dynamic ? transform_system::parent(reg, entity) : ecs::NULL_ENTITY;
+        if (body.parent != ecs::NULL_ENTITY) { body.parent_world = transform_system::world_matrix(reg, body.parent); }
+        body.position = dynamic ? transform.local_position : at.pose.position;
+        body.rotation = dynamic ? transform.local_rotation : at.pose.rotation;
+        body.was_active = moving;
+        body.previous = body.current = local_pose(transform);
 
-            const bool dynamic = rb.type == body_type_e::DYNAMIC;
-            body.settings = rb;
-            body.shape = shape;
-            body.position = dynamic ? transform.local_position : at.pose.position;
-            body.rotation = dynamic ? transform.local_rotation : at.pose.rotation;
-            body.was_active = moving;
-            body.previous = body.current = local_pose(transform);
-
+        // what it got before it existed; accelerations wait for the step
+        if (body_input_t* in = reg.try_get<body_input_t>(entity))
+        {
             if (dynamic)
             {
-                if (body.set_linear) { bodies.SetLinearVelocity(body.id, to_jolt(body.linear_velocity)); }
-                if (body.set_angular) { bodies.SetAngularVelocity(body.id, to_jolt(body.angular_velocity)); }
-                bodies.AddForceAndTorque(body.id, to_jolt(body.force), to_jolt(body.torque));
-                bodies.AddImpulse(body.id, to_jolt(body.impulse));
-                bodies.AddAngularImpulse(body.id, to_jolt(body.angular_impulse));
+                const vec3 linear = in->set_linear ? in->linear_velocity : vec3{};
+                const vec3 angular = in->set_angular ? in->angular_velocity : vec3{};
+                bodies.SetLinearAndAngularVelocity(body.id, to_jolt(linear + in->velocity_change),
+                                                   to_jolt(angular + in->angular_velocity_change));
+                bodies.AddForceAndTorque(body.id, to_jolt(in->force), to_jolt(in->torque));
+                bodies.AddImpulse(body.id, to_jolt(in->impulse));
+                bodies.AddAngularImpulse(body.id, to_jolt(in->angular_impulse));
             }
-            body.set_linear = body.set_angular = false;
-            body.force = body.torque = body.impulse = body.angular_impulse = {};
+            const vec3 acceleration = dynamic ? in->acceleration : vec3{};
+            const vec3 angular_acceleration = dynamic ? in->angular_acceleration : vec3{};
+            *in = {};
+            in->acceleration = acceleration;
+            in->angular_acceleration = angular_acceleration;
         }
+    }
 
-        void replace_shape(state_t& state, const rigidbody_t& rb, body_t& body, const shape_t& shape)
+    void replace_shape(state_t& state, const rigidbody_t& rb, body_t& body, const shape_t& shape,
+                       std::span<const part_t> parts, JPH::RefConst<JPH::Shape> built)
+    {
+        JPH::AABox box = bounds(state, body.id);
+        if (!built) { built = build_body_shape(shape, parts); }
+        // triangles have no mass of their own: a kinematic body keeps its last
+        state.system.GetBodyInterface().SetShape(body.id, built, !has_triangles(shape, parts),
+                                                 rb.type == body_type_e::STATIC ? JPH::EActivation::DontActivate
+                                                                                : JPH::EActivation::Activate);
+        body.shape = shape;
+        body.parts.assign(parts.begin(), parts.end());
+        box.Encapsulate(bounds(state, body.id));
+        wake(state, box);
+
+        // the new shape's own mass came with it: the rigidbody's again, its inertia scaled along
+        if (rb.type == body_type_e::DYNAMIC)
         {
-            JPH::AABox box = bounds(state, body.id);
-            // triangles have no mass of their own: a kinematic body keeps its last
-            state.system.GetBodyInterface().SetShape(body.id, build_shape(shape), shape.kind != shape_kind_e::TRIANGLES,
-                                                     rb.type == body_type_e::STATIC ? JPH::EActivation::DontActivate
-                                                                                    : JPH::EActivation::Activate);
-            body.shape = shape;
-            box.Encapsulate(bounds(state, body.id));
-            wake(state, box);
-
-            // the new shape's own mass came with it: the rigidbody's again, its inertia scaled along
-            if (rb.type == body_type_e::DYNAMIC)
-            {
-                const JPH::BodyLockWrite lock(state.system.GetBodyLockInterface(), body.id);
-                if (lock.Succeeded())
-                {
-                    lock.GetBody().GetMotionProperties()->ScaleToMass(std::max(rb.mass, MIN_MASS));
-                }
-            }
+            const JPH::BodyLockWrite lock(state.system.GetBodyLockInterface(), body.id);
+            if (lock.Succeeded()) { lock.GetBody().GetMotionProperties()->ScaleToMass(std::max(rb.mass, MIN_MASS)); }
         }
+    }
 
-        void note_change(state_t& state, u64 key, pair_t& pair)
-        {
-            if (pair.changed) { return; }
-            pair.changed = true;
-            pair.before = pair.touches;
-            state.changed.push_back(key);
-        }
+    void note_change(state_t& state, u64 key, pair_t& pair)
+    {
+        if (pair.changed) { return; }
+        pair.changed = true;
+        pair.before = pair.touches;
+        state.changed.push_back(key);
+    }
+
+    namespace
+    {
 
         void drop_touch(state_t& state, std::unordered_map<JPH::SubShapeIDPair, touch_t>::iterator touch)
         {
@@ -599,6 +472,32 @@ namespace tau::physics::detail
             }
             state.sleeping.erase(it);
         }
+
+    } // namespace
+
+    // the collider of the body's sub-shape: a part's, else the body's own
+    ecs::entity_t collider_of(const ecs::registry_t& reg, ecs::entity_t owner, const JPH::Shape& shape,
+                              const JPH::SubShapeID& sub_shape)
+    {
+        const body_t* body = owner != ecs::NULL_ENTITY ? reg.try_get<body_t>(owner) : nullptr;
+        if (!body || body->parts.empty()) { return owner; }
+        if (shape.GetType() == JPH::EShapeType::Compound)
+        {
+            const auto& compound = static_cast<const JPH::CompoundShape&>(shape);
+            JPH::SubShapeID rest;
+            const u32 part = compound.GetCompoundUserData(compound.GetSubShapeIndexFromID(sub_shape, rest));
+            return part < body->parts.size() ? body->parts[part].entity : owner;
+        }
+        // one part built: its shape alone
+        for (const part_t& part : body->parts)
+        {
+            if (part.shape.kind != shape_kind_e::EMPTY) { return part.entity; }
+        }
+        return owner;
+    }
+
+    namespace
+    {
 
         bool asleep(const JPH::BodyInterface& bodies, JPH::BodyID id)
         { return !bodies.IsActive(id) && bodies.GetMotionType(id) != JPH::EMotionType::Static; }
@@ -643,6 +542,7 @@ namespace tau::physics::detail
             state.separated.clear();
 
             for (const JPH::BodyID id : state.removed) { settle_sleeping(state, id); }
+            if (!state.removed.empty()) { drop_character_touches(state, world.registry, state.removed); }
             state.removed.clear();
 
             for (const added_t& add : state.added)
@@ -664,6 +564,10 @@ namespace tau::physics::detail
                 {
                     pair.a = a;
                     pair.b = b;
+                    pair.collider_a = collider_of(world.registry, a, *bodies.GetShape(add.key.GetBody1ID()),
+                                                  add.key.GetSubShapeID1());
+                    pair.collider_b = collider_of(world.registry, b, *bodies.GetShape(add.key.GetBody2ID()),
+                                                  add.key.GetSubShapeID2());
                     pair.point = add.point;
                     pair.normal = add.normal;
                 }
@@ -683,9 +587,13 @@ namespace tau::physics::detail
                 if (pair.before == 0 && pair.touches > 0)
                 {
                     state.step_contacts.push_back({
-                        {&world, pair.a},
-                        {&world, pair.b},
-                        contact_phase_e::BEGIN, pair.point, pair.normal
+                        {&world, pair.a         },
+                        {&world, pair.b         },
+                        {&world, pair.collider_a},
+                        {&world, pair.collider_b},
+                        contact_phase_e::BEGIN,
+                        pair.point,
+                        pair.normal
                     });
                 }
                 else if (pair.before > 0 && pair.touches == 0)
@@ -693,7 +601,10 @@ namespace tau::physics::detail
                     state.step_contacts.push_back({
                         {&world, pair.a},
                         {&world, pair.b},
-                        contact_phase_e::END, {},
+                        {&world, pair.collider_a},
+                        {&world, pair.collider_b},
+                        contact_phase_e::END,
+                        {},
                         {}
                     });
                 }
@@ -717,6 +628,15 @@ namespace tau::physics::detail
         {
             if (!state_of(world) || !world.registry.valid(entity)) { return nullptr; }
             return world.registry.try_get<body_t>(entity);
+        }
+
+        // the entity's own body, else the one it is a part of
+        const body_t* body_of(const world_t& world, ecs::entity_t entity)
+        {
+            if (const body_t* body = existing_body(world, entity)) { return body; }
+            if (!state_of(world) || !world.registry.valid(entity)) { return nullptr; }
+            const ecs::entity_t owner = owner_of(world.registry, transform_system::links_view(world.registry), entity);
+            return owner != ecs::NULL_ENTITY ? world.registry.try_get<body_t>(owner) : nullptr;
         }
 
         JPH::EBackFaceMode back_face_mode(const query_filter_t& filter)
@@ -746,7 +666,7 @@ namespace tau::physics::detail
           public:
             query_bodies_t(const world_t& world, const query_filter_t& filter) : m_sensors(filter.sensors)
             {
-                if (const body_t* body = existing_body(world, filter.ignore.id)) { m_ignore = body->id; }
+                if (const body_t* body = body_of(world, filter.ignore.id)) { m_ignore = body->id; }
             }
             bool ShouldCollide(const JPH::BodyID& id) const override { return id != m_ignore; }
             bool ShouldCollideLocked(const JPH::Body& body) const override { return m_sensors || !body.IsSensor(); }
@@ -772,7 +692,8 @@ namespace tau::physics::detail
                            const JPH::SubShapeID& sub_shape, f32 fraction, f32 max_distance)
         {
             ray_hit_t hit;
-            hit.entity.world = &world;
+            hit.body.world = &world;
+            hit.collider.world = &world;
             const JPH::RVec3 point = ray.GetPointOnRay(fraction);
             hit.point = from_jolt(point);
             hit.distance = fraction * max_distance;
@@ -781,13 +702,14 @@ namespace tau::physics::detail
             if (lock.Succeeded())
             {
                 const JPH::Body& body = lock.GetBody();
-                hit.entity.id = entity_of(body.GetUserData());
+                hit.body.id = entity_of(body.GetUserData());
+                hit.collider.id = collider_of(world.registry, hit.body.id, *body.GetShape(), sub_shape);
                 hit.normal = from_jolt(body.GetWorldSpaceSurfaceNormal(sub_shape, point));
             }
             return hit;
         }
 
-        void overlapping(world_t& world, const JPH::Shape& shape, JPH::RMat44Arg at, std::vector<entity_ref_t>& out,
+        void overlapping(world_t& world, const JPH::Shape& shape, JPH::RMat44Arg at, std::vector<overlap_t>& out,
                          const query_filter_t& filter)
         {
             out.clear();
@@ -802,15 +724,202 @@ namespace tau::physics::detail
             state->system.GetNarrowPhaseQuery().CollideShape(&shape, JPH::Vec3::sReplicate(1.0f), at, settings,
                                                              JPH::RVec3::sZero(), collector, {}, layers, bodies);
 
-            const JPH::BodyInterface& body_interface = state->system.GetBodyInterface();
             for (const JPH::CollideShapeResult& hit : collector.mHits)
             {
-                const entity_ref_t entity{&world, entity_of(body_interface.GetUserData(hit.mBodyID2))};
-                if (entity.id != ecs::NULL_ENTITY && std::find(out.begin(), out.end(), entity) == out.end())
+                const JPH::BodyLockRead lock(state->system.GetBodyLockInterface(), hit.mBodyID2);
+                if (!lock.Succeeded()) { continue; }
+                const JPH::Body& body = lock.GetBody();
+                const ecs::entity_t owner = entity_of(body.GetUserData());
+                if (owner == ecs::NULL_ENTITY) { continue; }
+
+                const overlap_t found{
+                    {&world, owner},
+                    {&world, collider_of(world.registry, owner, *body.GetShape(), hit.mSubShapeID2)}
+                };
+                if (std::none_of(out.begin(), out.end(),
+                                 [&](const overlap_t& o) { return o.collider == found.collider; }))
                 {
-                    out.push_back(entity);
+                    out.push_back(found);
                 }
             }
+        }
+
+        const rigidbody_t& implicit_static()
+        {
+            static const rigidbody_t rb = []
+            {
+                rigidbody_t r;
+                r.type = body_type_e::STATIC;
+                return r;
+            }();
+            return rb;
+        }
+
+        // a rigidbody's changed settings on its live body: it keeps its id, contacts and sleep; false: static <->
+        // moving, a rebuild
+        bool apply_settings(state_t& state, const ecs::registry_t& reg, ecs::entity_t entity, ecs::entity_t parent,
+                            const placement_t& at, const transform_t& transform, body_t& body, const rigidbody_t& rb)
+        {
+            const rigidbody_t& was = body.settings;
+            if ((was.type == body_type_e::STATIC) != (rb.type == body_type_e::STATIC)) { return false; }
+
+            JPH::BodyInterface& bodies = state.system.GetBodyInterface();
+            const bool dynamic = rb.type == body_type_e::DYNAMIC;
+            report_locks(reg, entity, body, rb);
+            {
+                const JPH::BodyLockWrite lock(state.system.GetBodyLockInterface(), body.id);
+                if (!lock.Succeeded()) { return false; }
+                JPH::Body& jolt = lock.GetBody();
+                jolt.SetIsSensor(rb.sensor);
+                jolt.SetCollideKinematicVsNonDynamic(rb.sensor && rb.type == body_type_e::KINEMATIC);
+                jolt.SetFriction(rb.friction);
+                jolt.SetRestitution(rb.restitution);
+                if (JPH::MotionProperties* motion = jolt.GetMotionPropertiesUnchecked())
+                {
+                    motion->SetLinearDamping(rb.linear_damping);
+                    motion->SetAngularDamping(rb.angular_damping);
+                    motion->SetGravityFactor(rb.gravity_scale);
+                    // a dynamic body's mass and locks from its shape, as at its creation
+                    if (dynamic && (was.type != rb.type || !same(was.mass, rb.mass) ||
+                                    was.lock_position != rb.lock_position || was.lock_rotation != rb.lock_rotation))
+                    {
+                        JPH::MassProperties mass = jolt.GetShape()->GetMassProperties();
+                        mass.ScaleToMass(std::max(rb.mass, MIN_MASS));
+                        motion->SetMassProperties(allowed_dofs(rb), mass);
+                        motion->SetLinearVelocityClamped(motion->GetLinearVelocity());
+                        motion->SetAngularVelocityClamped(motion->GetAngularVelocity());
+                    }
+                }
+            }
+            if (was.sensor != rb.sensor) { bodies.InvalidateContactCache(body.id); }
+            if (was.continuous != rb.continuous) { bodies.SetMotionQuality(body.id, motion_quality(rb)); }
+            if (was.type != rb.type)
+            {
+                bodies.SetMotionType(body.id, motion_type(rb.type), JPH::EActivation::Activate);
+                // dynamic keeps its locals under its parent, kinematic its world pose
+                body.parent = dynamic ? parent : ecs::NULL_ENTITY;
+                if (body.parent != ecs::NULL_ENTITY)
+                {
+                    body.parent_world = transform_system::world_matrix(reg, parent);
+                }
+                body.position = dynamic ? transform.local_position : at.pose.position;
+                body.rotation = dynamic ? transform.local_rotation : at.pose.rotation;
+                body.was_active = true;
+            }
+            // what rests on it or against it feels the change too
+            wake(state, bounds(state, body.id));
+            body.settings = rb;
+            return true;
+        }
+
+        // creates the body or brings it up to its rigidbody, colliders and parts; true: it has its own collider
+        bool refresh_body(state_t& state, ecs::registry_t& reg, const transform_system::links_view_t& hierarchy,
+                          ecs::entity_t entity, const rigidbody_t& rb, const transform_t& transform)
+        {
+            JPH::BodyInterface& bodies = state.system.GetBodyInterface();
+            body_t& body = reg.get_or_emplace<body_t>(entity);
+            const transform_system::links_t links = transform_system::links(hierarchy, entity);
+            const bool both = state.characters && reg.all_of<character_t>(entity);
+            if (both && !body.reported_both)
+            {
+                TAU_LOG_ERROR("PHYSICS", "{}: a rigidbody and a character, it moves as a rigidbody",
+                              name_of(reg, entity));
+            }
+            body.reported_both = both;
+            const placement_t at =
+                links.parent == ecs::NULL_ENTITY
+                    ? placement_t{{transform.local_position, transform.local_rotation}, transform.local_scale}
+                    : placement_under(transform_system::world_matrix(reg, links.parent), transform);
+
+            if (!body.id.IsInvalid() && !same_settings(body.settings, rb) &&
+                !apply_settings(state, reg, entity, links.parent, at, transform, body, rb))
+            {
+                body_input_t& in = reg.get_or_emplace<body_input_t>(entity);
+                if (!in.set_linear) { in.linear_velocity = from_jolt(bodies.GetLinearVelocity(body.id)); }
+                if (!in.set_angular) { in.angular_velocity = from_jolt(bodies.GetAngularVelocity(body.id)); }
+                in.set_linear = in.set_angular = true;
+                remove_body(state, body.id);
+                body.id = JPH::BodyID();
+            }
+
+            const collider_t* own = reg.try_get<collider_t>(entity);
+            std::vector<part_t>& parts = state.parts;
+            parts_of(reg, entity, links.first_child, at.scale, rb.type, parts);
+            const shape_t shape =
+                parts.empty() ? shape_of(own, !own && collider_off(reg, entity), at.scale, rb.type) : shape_t{};
+            const u32 layer = own ? own->layer : parts.empty() ? 0 : parts.front().layer;
+
+            if (body.id.IsInvalid())
+            {
+                create_body(state, reg, entity, rb, transform, body, at, shape, parts, layer);
+                return own != nullptr;
+            }
+
+            if (!same_shape(body.shape, shape) || !same_parts(body.parts, parts))
+            {
+                report_shape(reg, entity, body, shape, parts, layer);
+                replace_shape(state, rb, body, shape, parts);
+            }
+            if (layer != body.layer)
+            {
+                bodies.SetObjectLayer(body.id, object_layer(layer, rb.type != body_type_e::STATIC));
+                body.layer = layer;
+            }
+
+            body.previous = local_pose(transform);
+            return own != nullptr;
+        }
+
+        // a static body follows its transform and the ones above it
+        void follow(state_t& state, ecs::registry_t& reg, ecs::entity_t entity, const transform_t& transform,
+                    body_t& body)
+        {
+            const pose_t pose = placement(reg, entity, transform).pose;
+            if (!same_pose(pose, {body.position, body.rotation}))
+            {
+                teleport(state, body.id, pose, JPH::EActivation::DontActivate);
+                body.previous = local_pose(transform);
+            }
+            body.position = pose.position;
+            body.rotation = pose.rotation;
+        }
+
+        // parented dynamic bodies after the step, each after the bodies above it: a parent physics moved leaves them
+        // where they are
+        void take_in_parented(state_t& state, ecs::registry_t& reg, const transform_system::links_view_t& hierarchy)
+        {
+            const JPH::BodyInterface& bodies = state.system.GetBodyInterfaceNoLock();
+            for (auto& [depth, entity] : state.by_depth)
+            {
+                depth = 0;
+                for (ecs::entity_t e = entity; (e = transform_system::links(hierarchy, e).parent) != ecs::NULL_ENTITY;)
+                {
+                    depth++;
+                }
+            }
+            std::stable_sort(state.by_depth.begin(), state.by_depth.end(),
+                             [](const auto& a, const auto& b) { return a.first < b.first; });
+
+            for (const auto& [depth, entity] : state.by_depth)
+            {
+                transform_t& transform = reg.get<transform_t>(entity);
+                body_t& body = reg.get<body_t>(entity);
+                const mat4 parent_world = transform_system::world_matrix(reg, body.parent);
+                const bool active = bodies.IsActive(body.id);
+                if (active || body.was_active || !same_matrix(parent_world, body.parent_world))
+                {
+                    JPH::RVec3 position;
+                    JPH::Quat rotation;
+                    bodies.GetPositionAndRotation(body.id, position, rotation);
+                    set_local_pose_under(parent_world, transform, {from_jolt(position), from_jolt(rotation)});
+                    body.position = transform.local_position;
+                    body.rotation = transform.local_rotation;
+                }
+                body.parent_world = parent_world;
+                body.was_active = active;
+                body.current = local_pose(transform);
+            }
+            state.by_depth.clear();
         }
     } // namespace
 
@@ -827,6 +936,7 @@ namespace tau::physics::detail
         world_access_t::physics_state(world) = state;
         world.registry.ctx().emplace<state_t*>(state);
         world.registry.on_destroy<body_t>().connect<&on_body_destroyed>();
+        world.registry.on_destroy<character_state_t>().connect<&on_character_destroyed>();
     }
 
     void destroy(world_t& world)
@@ -836,11 +946,17 @@ namespace tau::physics::detail
 
         stop(world);
         world.registry.on_destroy<body_t>().disconnect<&on_body_destroyed>();
+        world.registry.on_destroy<character_state_t>().disconnect<&on_character_destroyed>();
         world.registry.ctx().erase<state_t*>();
         world_access_t::physics_state(world) = nullptr;
         delete state;
 
         release_jolt();
+    }
+
+    void begin_play(world_t& world)
+    {
+        if (state_t* state = state_of(world)) { state->layer_pairs.collides = project_layers().collides; }
     }
 
     void begin_step(world_t& world)
@@ -849,46 +965,63 @@ namespace tau::physics::detail
         if (!state) { return; }
 
         ecs::registry_t& reg = world.registry;
-        JPH::BodyInterface& bodies = state->system.GetBodyInterface();
+        const transform_system::links_view_t hierarchy = transform_system::links_view(reg);
 
-        // the rigidbody or transform went (removed, turned off)
+        // the rigidbody, collider or transform went (removed, turned off); a collider alone that a rigidbody above
+        // took in as a part
         std::vector<ecs::entity_t>& orphans = state->entities;
         orphans.clear();
+        state->characters = !reg.storage<character_t>().empty() || !reg.storage<character_state_t>().empty();
+        const bool characters = state->characters;
         for (const ecs::entity_t entity : reg.view<body_t>())
         {
-            if (!reg.all_of<rigidbody_t, transform_t>(entity)) { orphans.push_back(entity); }
-        }
-        reg.remove<body_t>(orphans.begin(), orphans.end());
-        reg.remove<shown_pose_t>(orphans.begin(), orphans.end());
-
-        for (auto [entity, rb, transform] : reg.view<rigidbody_t, transform_t>().each())
-        {
-            body_t& body = reg.get_or_emplace<body_t>(entity);
-            const placement_t at = placement(reg, entity, transform);
-
-            if (!body.id.IsInvalid() && !same_settings(body.settings, rb))
+            // made for what the entity is now: a rigidbody, a character (a rigidbody wins), a collider alone
+            if (reg.all_of<rigidbody_t, transform_t>(entity))
             {
-                if (!body.set_linear) { body.linear_velocity = from_jolt(bodies.GetLinearVelocity(body.id)); }
-                if (!body.set_angular) { body.angular_velocity = from_jolt(bodies.GetAngularVelocity(body.id)); }
-                body.set_linear = body.set_angular = true;
-                remove_body(*state, body.id);
-                body.id = JPH::BodyID();
-            }
-
-            if (body.id.IsInvalid())
-            {
-                create_body(*state, reg, entity, rb, transform, body, at);
+                if (characters && reg.all_of<character_state_t>(entity)) { orphans.push_back(entity); }
                 continue;
             }
-
-            const shape_t shape = shape_of(reg, entity, at.scale, rb.type);
-            if (!same_shape(body.shape, shape))
+            const bool character = characters && reg.all_of<character_state_t>(entity);
+            if (characters && reg.all_of<character_t, transform_t>(entity))
             {
-                report_refused(reg, entity, shape);
-                replace_shape(*state, rb, body, shape);
+                if (!character) { orphans.push_back(entity); }
+                continue;
             }
+            if (character || !reg.all_of<collider_t, transform_t>(entity) ||
+                owner_of(reg, hierarchy, entity) != ecs::NULL_ENTITY)
+            {
+                orphans.push_back(entity);
+            }
+        }
+        reg.remove<body_t>(orphans.begin(), orphans.end());
+        reg.remove<body_input_t>(orphans.begin(), orphans.end());
+        if (characters) { reg.remove<character_state_t>(orphans.begin(), orphans.end()); }
+        reg.remove<shown_pose_t>(orphans.begin(), orphans.end());
 
-            body.previous = local_pose(transform);
+        size_t own_colliders = 0;
+        for (auto [entity, rb, transform] : reg.view<rigidbody_t, transform_t>().each())
+        {
+            own_colliders += refresh_body(*state, reg, hierarchy, entity, rb, transform) ? 1 : 0;
+        }
+        if (characters)
+        {
+            for (auto [entity, character, transform] :
+                 reg.view<character_t, transform_t>(entt::exclude<rigidbody_t>).each())
+            {
+                own_colliders += refresh_character(*state, reg, hierarchy, entity, character, transform) ? 1 : 0;
+            }
+        }
+
+        // a collider with no rigidbody or character at or above it is a static body, one below them a part
+        state->implicit.clear();
+        if (reg.storage<collider_t>().size() > own_colliders)
+        {
+            for (const ecs::entity_t entity : reg.view<collider_t, transform_t>(entt::exclude<rigidbody_t>))
+            {
+                if (owner_of(reg, hierarchy, entity) != ecs::NULL_ENTITY) { continue; }
+                state->implicit.push_back(entity);
+                refresh_body(*state, reg, hierarchy, entity, implicit_static(), reg.get<transform_t>(entity));
+            }
         }
 
         state->in_fixed_step = true;
@@ -902,6 +1035,7 @@ namespace tau::physics::detail
 
         ecs::registry_t& reg = world.registry;
         JPH::BodyInterface& bodies = state->system.GetBodyInterfaceNoLock();
+        const transform_system::links_view_t hierarchy = transform_system::links_view(reg);
 
         for (auto [entity, rb, transform, body] : reg.view<rigidbody_t, transform_t, body_t>().each())
         {
@@ -909,33 +1043,71 @@ namespace tau::physics::detail
 
             if (rb.type == body_type_e::DYNAMIC)
             {
-                if (!same_pose(local_pose(transform), {body.position, body.rotation}))
+                // moved by someone else: its transform or one above it (moves physics made above it come after the
+                // update)
+                const ecs::entity_t parent = transform_system::links(hierarchy, entity).parent;
+                bool carried = parent != body.parent;
+                mat4 parent_world;
+                if (parent != ecs::NULL_ENTITY)
                 {
-                    teleport(*state, body.id, placement(reg, entity, transform).pose, JPH::EActivation::Activate);
+                    parent_world = transform_system::world_matrix(reg, parent);
+                    carried = carried || !same_matrix(parent_world, body.parent_world);
+                }
+                if (carried || !same_pose(local_pose(transform), {body.position, body.rotation}))
+                {
+                    const pose_t pose = parent != ecs::NULL_ENTITY ? placement_under(parent_world, transform).pose
+                                                                   : local_pose(transform);
+                    teleport(*state, body.id, pose, JPH::EActivation::Activate);
                     body.position = transform.local_position;
                     body.rotation = transform.local_rotation;
                     body.previous = local_pose(transform);
                 }
+                body.parent = parent;
+                if (parent != ecs::NULL_ENTITY) { body.parent_world = parent_world; }
+                continue;
+            }
+
+            if (rb.type == body_type_e::STATIC)
+            {
+                follow(*state, reg, entity, transform, body);
                 continue;
             }
 
             const pose_t pose = placement(reg, entity, transform).pose;
-            const bool moved = !same_pose(pose, {body.position, body.rotation});
-            if (rb.type == body_type_e::KINEMATIC)
+            if (!same_pose(pose, {body.position, body.rotation}) || bodies.IsActive(body.id))
             {
-                if (moved || bodies.IsActive(body.id))
-                {
-                    bodies.MoveKinematic(body.id, to_jolt(pose.position), to_jolt(pose.rotation), dt);
-                }
-            }
-            else if (moved)
-            {
-                teleport(*state, body.id, pose, JPH::EActivation::DontActivate);
-                body.previous = local_pose(transform);
+                bodies.MoveKinematic(body.id, to_jolt(pose.position), to_jolt(pose.rotation), dt);
             }
             body.position = pose.position;
             body.rotation = pose.rotation;
         }
+        // accelerations over this step; inputs of bodies that exist are spent
+        if (!reg.storage<body_input_t>().empty())
+        {
+            std::vector<ecs::entity_t>& spent = state->entities;
+            spent.clear();
+            for (auto [entity, in, body] : reg.view<body_input_t, body_t>().each())
+            {
+                if (body.id.IsInvalid()) { continue; }
+                if (bodies.GetMotionType(body.id) == JPH::EMotionType::Dynamic)
+                {
+                    bodies.AddLinearAndAngularVelocity(body.id, to_jolt(in.acceleration * dt),
+                                                       to_jolt(in.angular_acceleration * dt));
+                }
+                spent.push_back(entity);
+            }
+            reg.remove<body_input_t>(spent.begin(), spent.end());
+        }
+
+        // colliders alone: the fixed stage may have taken their transform or body since
+        for (const ecs::entity_t entity : state->implicit)
+        {
+            if (!reg.valid(entity) || reg.any_of<rigidbody_t, character_t>(entity)) { continue; }
+            const auto [transform, body] = reg.try_get<transform_t, body_t>(entity);
+            if (transform && body && !body->id.IsInvalid()) { follow(*state, reg, entity, *transform, *body); }
+        }
+
+        if (state->characters) { follow_characters(*state, reg, hierarchy); }
 
         // awake when the update starts: Jolt finds all their contacts in it
         {
@@ -952,18 +1124,23 @@ namespace tau::physics::detail
             state->woke.swap(state->activation_listener.activated);
         }
 
-        // where the step moved them (including bodies falling asleep)
+        // where the step moved them (including bodies falling asleep), parented ones after the others
         for (auto [entity, rb, transform, body] : reg.view<rigidbody_t, transform_t, body_t>().each())
         {
             if (!body.id.IsInvalid() && rb.type == body_type_e::DYNAMIC)
             {
+                if (body.parent != ecs::NULL_ENTITY)
+                {
+                    state->by_depth.emplace_back(0, entity);
+                    continue;
+                }
                 const bool active = bodies.IsActive(body.id);
                 if (active || body.was_active)
                 {
                     JPH::RVec3 position;
                     JPH::Quat rotation;
                     bodies.GetPositionAndRotation(body.id, position, rotation);
-                    set_local_pose(reg, entity, transform, {from_jolt(position), from_jolt(rotation)});
+                    set_local_pose(transform, {from_jolt(position), from_jolt(rotation)});
                     body.position = transform.local_position;
                     body.rotation = transform.local_rotation;
                 }
@@ -971,6 +1148,8 @@ namespace tau::physics::detail
             }
             body.current = local_pose(transform);
         }
+        if (!state->by_depth.empty()) { take_in_parented(*state, reg, hierarchy); }
+        if (state->characters) { end_characters_step(reg); }
 
         update_contacts(world, *state);
     }
@@ -1000,6 +1179,7 @@ namespace tau::physics::detail
             reg.emplace_or_replace<shown_pose_t>(entity, shown.position, shown.rotation);
             body.shown = true;
         }
+        if (state->characters) { interpolate_characters(reg, alpha, snapped); }
         reg.remove<shown_pose_t>(snapped.begin(), snapped.end());
     }
 
@@ -1014,14 +1194,17 @@ namespace tau::physics::detail
         if (!state) { return; }
 
         state->stopping = true;
+        world.registry.clear<character_state_t>();
         world.registry.clear<body_t>();
         state->stopping = false;
         world.registry.clear<shown_pose_t>();
+        world.registry.clear<body_input_t>();
         state->touches.clear();
         state->pairs.clear();
         state->sleeping.clear();
         state->removed.clear();
         state->woke.clear();
+        state->implicit.clear();
         state->step_contacts.clear();
         state->frame_contacts.clear();
         state->in_fixed_step = false;
@@ -1081,7 +1264,7 @@ namespace tau::physics
         }
     }
 
-    void overlap_sphere(world_t& world, const vec3& center, f32 radius, std::vector<entity_ref_t>& out,
+    void overlap_sphere(world_t& world, const vec3& center, f32 radius, std::vector<overlap_t>& out,
                         const query_filter_t& filter)
     {
         JPH::SphereShape sphere(std::max(radius, detail::MIN_DIMENSION));
@@ -1090,7 +1273,7 @@ namespace tau::physics
     }
 
     void overlap_box(world_t& world, const vec3& center, const vec3& half_extents, const quat& rotation,
-                     std::vector<entity_ref_t>& out, const query_filter_t& filter)
+                     std::vector<overlap_t>& out, const query_filter_t& filter)
     {
         const vec3 half = {std::max(std::abs(half_extents.x), detail::MIN_DIMENSION),
                            std::max(std::abs(half_extents.y), detail::MIN_DIMENSION),
@@ -1106,7 +1289,11 @@ namespace tau::physics
     {
         const body_t* body = ref.world ? detail::existing_body(*ref.world, ref.id) : nullptr;
         if (!body) { return {}; }
-        if (body->id.IsInvalid()) { return body->set_linear ? body->linear_velocity : vec3{}; }
+        if (body->id.IsInvalid())
+        {
+            const detail::body_input_t* in = ref.world->registry.try_get<detail::body_input_t>(ref.id);
+            return in && in->set_linear ? in->linear_velocity : vec3{};
+        }
         return detail::from_jolt(detail::state_of(*ref.world)->system.GetBodyInterface().GetLinearVelocity(body->id));
     }
 
@@ -1116,8 +1303,9 @@ namespace tau::physics
         if (!body) { return; }
         if (body->id.IsInvalid())
         {
-            body->linear_velocity = velocity;
-            body->set_linear = true;
+            detail::body_input_t& in = ref.world->registry.get_or_emplace<detail::body_input_t>(ref.id);
+            in.linear_velocity = velocity;
+            in.set_linear = true;
             return;
         }
         detail::state_of(*ref.world)->system.GetBodyInterface().SetLinearVelocity(body->id, detail::to_jolt(velocity));
@@ -1127,7 +1315,11 @@ namespace tau::physics
     {
         const body_t* body = ref.world ? detail::existing_body(*ref.world, ref.id) : nullptr;
         if (!body) { return {}; }
-        if (body->id.IsInvalid()) { return body->set_angular ? body->angular_velocity : vec3{}; }
+        if (body->id.IsInvalid())
+        {
+            const detail::body_input_t* in = ref.world->registry.try_get<detail::body_input_t>(ref.id);
+            return in && in->set_angular ? in->angular_velocity : vec3{};
+        }
         return detail::from_jolt(detail::state_of(*ref.world)->system.GetBodyInterface().GetAngularVelocity(body->id));
     }
 
@@ -1137,56 +1329,81 @@ namespace tau::physics
         if (!body) { return; }
         if (body->id.IsInvalid())
         {
-            body->angular_velocity = velocity;
-            body->set_angular = true;
+            detail::body_input_t& in = ref.world->registry.get_or_emplace<detail::body_input_t>(ref.id);
+            in.angular_velocity = velocity;
+            in.set_angular = true;
             return;
         }
         detail::state_of(*ref.world)->system.GetBodyInterface().SetAngularVelocity(body->id, detail::to_jolt(velocity));
     }
 
-    void add_force(entity_ref_t ref, const vec3& force)
+    void add_force(entity_ref_t ref, const vec3& force, force_e mode)
     {
         body_t* body = ref.world ? detail::dynamic_body(*ref.world, ref.id) : nullptr;
         if (!body) { return; }
-        if (body->id.IsInvalid()) { body->force += force; }
-        else
+        const bool live = !body->id.IsInvalid();
+        JPH::BodyInterface& bodies = detail::state_of(*ref.world)->system.GetBodyInterface();
+        const auto input = [&]() -> detail::body_input_t&
+        { return ref.world->registry.get_or_emplace<detail::body_input_t>(ref.id); };
+        switch (mode)
         {
-            detail::state_of(*ref.world)->system.GetBodyInterface().AddForce(body->id, detail::to_jolt(force));
+        case force_e::FORCE:
+            if (live) { bodies.AddForce(body->id, detail::to_jolt(force)); }
+            else
+            {
+                input().force += force;
+            }
+            break;
+        case force_e::ACCELERATION: input().acceleration += force; break;
+        case force_e::IMPULSE:
+            if (live) { bodies.AddImpulse(body->id, detail::to_jolt(force)); }
+            else
+            {
+                input().impulse += force;
+            }
+            break;
+        case force_e::VELOCITY_CHANGE:
+            if (live) { bodies.AddLinearVelocity(body->id, detail::to_jolt(force)); }
+            else
+            {
+                input().velocity_change += force;
+            }
+            break;
         }
     }
 
-    void add_torque(entity_ref_t ref, const vec3& torque)
+    void add_torque(entity_ref_t ref, const vec3& torque, force_e mode)
     {
         body_t* body = ref.world ? detail::dynamic_body(*ref.world, ref.id) : nullptr;
         if (!body) { return; }
-        if (body->id.IsInvalid()) { body->torque += torque; }
-        else
+        const bool live = !body->id.IsInvalid();
+        JPH::BodyInterface& bodies = detail::state_of(*ref.world)->system.GetBodyInterface();
+        const auto input = [&]() -> detail::body_input_t&
+        { return ref.world->registry.get_or_emplace<detail::body_input_t>(ref.id); };
+        switch (mode)
         {
-            detail::state_of(*ref.world)->system.GetBodyInterface().AddTorque(body->id, detail::to_jolt(torque));
-        }
-    }
-
-    void add_impulse(entity_ref_t ref, const vec3& impulse)
-    {
-        body_t* body = ref.world ? detail::dynamic_body(*ref.world, ref.id) : nullptr;
-        if (!body) { return; }
-        if (body->id.IsInvalid()) { body->impulse += impulse; }
-        else
-        {
-            detail::state_of(*ref.world)->system.GetBodyInterface().AddImpulse(body->id, detail::to_jolt(impulse));
-        }
-    }
-
-    void add_angular_impulse(entity_ref_t ref, const vec3& impulse)
-    {
-        body_t* body = ref.world ? detail::dynamic_body(*ref.world, ref.id) : nullptr;
-        if (!body) { return; }
-        if (body->id.IsInvalid()) { body->angular_impulse += impulse; }
-        else
-        {
-            detail::state_of(*ref.world)
-                ->system.GetBodyInterface()
-                .AddAngularImpulse(body->id, detail::to_jolt(impulse));
+        case force_e::FORCE:
+            if (live) { bodies.AddTorque(body->id, detail::to_jolt(torque)); }
+            else
+            {
+                input().torque += torque;
+            }
+            break;
+        case force_e::ACCELERATION: input().angular_acceleration += torque; break;
+        case force_e::IMPULSE:
+            if (live) { bodies.AddAngularImpulse(body->id, detail::to_jolt(torque)); }
+            else
+            {
+                input().angular_impulse += torque;
+            }
+            break;
+        case force_e::VELOCITY_CHANGE:
+            if (live) { bodies.AddLinearAndAngularVelocity(body->id, JPH::Vec3::sZero(), detail::to_jolt(torque)); }
+            else
+            {
+                input().angular_velocity_change += torque;
+            }
+            break;
         }
     }
 

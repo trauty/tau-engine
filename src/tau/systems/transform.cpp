@@ -859,6 +859,15 @@ namespace tau::transform_system
         return h ? h->first_root : ecs::NULL_ENTITY;
     }
 
+    links_view_t links_view(const ecs::registry_t& reg) { return {reg.ctx().find<hierarchy_t>()}; }
+
+    links_t links(const links_view_t& view, ecs::entity_t entity)
+    {
+        const node_t* n =
+            view.hierarchy ? find_node(*static_cast<const hierarchy_t*>(view.hierarchy), entity) : nullptr;
+        return n ? links_t{n->parent, n->first_child, n->next_sibling} : links_t{};
+    }
+
     ecs::entity_t parent(const ecs::registry_t& reg, ecs::entity_t entity)
     {
         const node_t* n = node_of(reg, entity);

@@ -313,6 +313,82 @@ namespace tau::editor::panels
             }
         }
 
+        i64 read_integer(scalar_e scalar, const void* data)
+        {
+            switch (scalar)
+            {
+            case scalar_e::I8: return *static_cast<const i8*>(data);
+            case scalar_e::U8: return *static_cast<const u8*>(data);
+            case scalar_e::I16: return *static_cast<const i16*>(data);
+            case scalar_e::U16: return *static_cast<const u16*>(data);
+            case scalar_e::I32: return *static_cast<const i32*>(data);
+            case scalar_e::U32: return *static_cast<const u32*>(data);
+            case scalar_e::I64: return *static_cast<const i64*>(data);
+            case scalar_e::U64: return static_cast<i64>(*static_cast<const u64*>(data));
+            default: return 0;
+            }
+        }
+
+        // a value's name, or its number when unnamed
+        std::string choice_label(const reflection::choices_t& choices, i64 value)
+        {
+            const char* name =
+                value >= 0 && value < static_cast<i64>(choices.count) ? choices.name(static_cast<u32>(value)) : "";
+            return name && *name ? std::string(name) : std::to_string(value);
+        }
+
+        bool draw_choice(const char* label, void* data, scalar_e scalar, const reflection::choices_t& choices)
+        {
+            const i64 current = read_integer(scalar, data);
+            bool changed = false;
+            if (ImGui::BeginCombo(label, choice_label(choices, current).c_str()))
+            {
+                for (u32 value = 0; value < choices.count; value++)
+                {
+                    const char* name = choices.name(value);
+                    if (!name || !*name) { continue; }
+                    const bool selected = static_cast<i64>(value) == current;
+                    if (ImGui::Selectable(name, selected))
+                    {
+                        write_bound(scalar, static_cast<f64>(value), data);
+                        changed = true;
+                    }
+                    if (selected) { ImGui::SetItemDefaultFocus(); }
+                }
+                ImGui::EndCombo();
+            }
+            return changed;
+        }
+
+        // a checkbox per named bit, the field's label after them
+        bool draw_flags(const char* label, void* data, scalar_e scalar, const reflection::flags_t& flags)
+        {
+            const u64 current = static_cast<u64>(read_integer(scalar, data));
+            u64 next = current;
+            ImGui::PushID(label);
+            bool first = true;
+            for (u32 bit = 0; bit < flags.count && bit < 64; bit++)
+            {
+                const char* name = flags.name(bit);
+                if (!name || !*name) { continue; }
+                if (!first) { ImGui::SameLine(); }
+                first = false;
+                bool on = ((current >> bit) & 1u) != 0;
+                if (ImGui::Checkbox(name, &on)) { next = on ? next | (1ull << bit) : next & ~(1ull << bit); }
+            }
+            ImGui::PopID();
+            const char* hidden = std::strstr(label, "##");
+            const char* end = hidden ? hidden : label + std::strlen(label);
+            if (end != label)
+            {
+                ImGui::SameLine(0.0f, ImGui::GetStyle().ItemInnerSpacing.x);
+                ImGui::TextUnformatted(label, end);
+            }
+            if (next == current) { return false; }
+            write_bound(scalar, static_cast<f64>(next), data);
+            return true;
+        }
+
         f64 largest_lane(scalar_e scalar, const void* data, u32 count)
         {
             f64 largest = 0.0;
@@ -349,6 +425,12 @@ namespace tau::editor::panels
             {
             case widget_e::NONE: return false;
             case widget_e::CHECKBOX: return ImGui::Checkbox(label, static_cast<bool*>(data));
+            case widget_e::CHOICE:
+                changed = draw_choice(label, data, layout.scalar, *reflection::attr<reflection::choices_t>(*field));
+                break;
+            case widget_e::FLAGS:
+                changed = draw_flags(label, data, layout.scalar, *reflection::attr<reflection::flags_t>(*field));
+                break;
             case widget_e::COLOR:
             {
                 ImGuiColorEditFlags flags = ImGuiColorEditFlags_Float;

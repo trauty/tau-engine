@@ -33,11 +33,12 @@ namespace tau::physics
             return {linear(r), linear(g), linear(b), a};
         }
 
-        vec4 color_of(const rigidbody_t* rb)
+        // null: a collider alone, a static body
+        vec4 color_of(const rigidbody_t* rb, bool character)
         {
-            if (!rb) { return srgb(160, 160, 160, 0.6f); }
-            if (rb->is_sensor) { return srgb(240, 220, 60, 1.0f); }
-            switch (rb->type)
+            if (character) { return srgb(200, 120, 255, 1.0f); }
+            if (rb && rb->sensor) { return srgb(240, 220, 60, 1.0f); }
+            switch (rb ? rb->type : body_type_e::STATIC)
             {
             case body_type_e::STATIC: return srgb(90, 220, 110, 1.0f);
             case body_type_e::KINEMATIC: return srgb(80, 160, 255, 1.0f);
@@ -221,14 +222,21 @@ namespace tau::physics
             }
         }
 
-        // the shape physics builds, in the shown pose
+        // the shape physics builds, in the shown pose, coloured by its body; a character without colliders: its
+        // capsule
         void add_collider(ecs::registry_t& reg, ecs::entity_t entity, std::vector<renderer::overlay_line_t>& out)
         {
             const frame_t frame = frame_of(transform_system::shown_world_matrix(reg, entity));
-            const rigidbody_t* rb = reg.try_get<rigidbody_t>(entity);
-            const detail::shape_t shape =
-                detail::shape_of(reg, entity, frame.scale, rb ? rb->type : body_type_e::STATIC);
-            lines_t lines{out, frame, color_of(rb)};
+            const ecs::entity_t owner = detail::owner_of(reg, transform_system::links_view(reg), entity);
+            const rigidbody_t* rb = owner != ecs::NULL_ENTITY ? reg.try_get<rigidbody_t>(owner) : nullptr;
+            const bool character = !rb && owner != ecs::NULL_ENTITY;
+            const body_type_e type = character ? body_type_e::DYNAMIC : rb ? rb->type : body_type_e::STATIC;
+            const collider_t* collider = reg.try_get<collider_t>(entity);
+            const detail::shape_t shape = collider
+                                              ? detail::shape_of(reg, entity, frame.scale, type)
+                                              : detail::shape_of(character ? &detail::character_capsule() : nullptr,
+                                                                 detail::collider_off(reg, entity), frame.scale, type);
+            lines_t lines{out, frame, color_of(rb, character)};
             switch (shape.kind)
             {
             case detail::shape_kind_e::BOX: add_box(lines, shape.half_extents, shape.offset); break;
@@ -249,10 +257,20 @@ namespace tau::physics
     {
         std::vector<renderer::overlay_line_t> out;
         for (const ecs::entity_t entity : reg.view<collider_t, transform_t>()) { add_collider(reg, entity, out); }
-        // a rigidbody without a collider: the unit box
-        for (const ecs::entity_t entity : reg.view<rigidbody_t, transform_t>(entt::exclude<collider_t>))
+        // a rigidbody without any collider: the unit box; a character: its capsule
+        std::vector<detail::part_t> parts;
+        for (auto [entity, rb, transform] : reg.view<rigidbody_t, transform_t>(entt::exclude<collider_t>).each())
         {
-            add_collider(reg, entity, out);
+            detail::parts_of(reg, entity, transform_system::first_child(reg, entity), transform.local_scale, rb.type,
+                             parts);
+            if (parts.empty()) { add_collider(reg, entity, out); }
+        }
+        for (auto [entity, character, transform] :
+             reg.view<character_t, transform_t>(entt::exclude<collider_t, rigidbody_t>).each())
+        {
+            detail::parts_of(reg, entity, transform_system::first_child(reg, entity), transform.local_scale,
+                             body_type_e::DYNAMIC, parts);
+            if (parts.empty()) { add_collider(reg, entity, out); }
         }
 
         if (!out.empty()) { renderer::submit_overlay_lines(view_hash, out, 1.5f, renderer::overlay_depth_e::ON_TOP); }

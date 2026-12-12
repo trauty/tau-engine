@@ -24,6 +24,81 @@ namespace
 
 namespace tau
 {
+    namespace
+    {
+        // {"layers": {"<slot>": "<name>"}, "no_collision": [["<name>", "<name>"]]}; unnamed slots collide with all
+        physics::layers_t layers_from_json(const nlohmann::json& data, const std::filesystem::path& file)
+        {
+            physics::layers_t layers;
+            if (const auto it = data.find("layers"); it != data.end() && it->is_object())
+            {
+                for (const auto& [key, name] : it->items())
+                {
+                    char* end = nullptr;
+                    const unsigned long slot = std::strtoul(key.c_str(), &end, 10);
+                    if (key.empty() || *end != '\0' || slot >= physics::MAX_LAYERS || !name.is_string())
+                    {
+                        TAU_LOG_WARN("PROJECT", "{}: physics layer '{}' is not a slot 0-{} with a name", file.string(),
+                                     key, physics::MAX_LAYERS - 1);
+                        continue;
+                    }
+                    layers.names[slot] = name.get<std::string>();
+                }
+            }
+            if (layers.names[0].empty()) { layers.names[0] = "Default"; }
+
+            const auto slot_of = [&](const nlohmann::json& name) -> u32
+            {
+                if (!name.is_string()) { return physics::MAX_LAYERS; }
+                for (u32 slot = 0; slot < physics::MAX_LAYERS; slot++)
+                {
+                    if (!layers.names[slot].empty() && layers.names[slot] == name.get<std::string>()) { return slot; }
+                }
+                return physics::MAX_LAYERS;
+            };
+            if (const auto it = data.find("no_collision"); it != data.end() && it->is_array())
+            {
+                for (const nlohmann::json& pair : *it)
+                {
+                    const u32 a = pair.is_array() && pair.size() == 2 ? slot_of(pair[0]) : physics::MAX_LAYERS;
+                    const u32 b = pair.is_array() && pair.size() == 2 ? slot_of(pair[1]) : physics::MAX_LAYERS;
+                    if (a >= physics::MAX_LAYERS || b >= physics::MAX_LAYERS)
+                    {
+                        TAU_LOG_WARN("PROJECT", "{}: no_collision {} does not name two layers", file.string(),
+                                     pair.dump());
+                        continue;
+                    }
+                    layers.collides[a] &= ~(1u << b);
+                    layers.collides[b] &= ~(1u << a);
+                }
+            }
+            return layers;
+        }
+
+        nlohmann::ordered_json layers_to_json(const physics::layers_t& layers)
+        {
+            nlohmann::ordered_json names = nlohmann::ordered_json::object();
+            nlohmann::ordered_json pairs = nlohmann::ordered_json::array();
+            for (u32 a = 0; a < physics::MAX_LAYERS; a++)
+            {
+                if (layers.names[a].empty()) { continue; }
+                names[std::to_string(a)] = layers.names[a];
+                for (u32 b = a; b < physics::MAX_LAYERS; b++)
+                {
+                    if (!layers.names[b].empty() && ((layers.collides[a] >> b) & 1u) == 0)
+                    {
+                        pairs.push_back({layers.names[a], layers.names[b]});
+                    }
+                }
+            }
+            nlohmann::ordered_json out = {
+                {"layers", names}
+            };
+            if (!pairs.empty()) { out["no_collision"] = pairs; }
+            return out;
+        }
+    } // namespace
+
     bool project_t::load(const std::filesystem::path& project_file, project_t& out)
     {
         std::error_code ec;
@@ -53,6 +128,10 @@ namespace tau
         if (const auto it = data.find("import_defaults"); it != data.end() && it->is_object())
         {
             p.import_defaults = *it;
+        }
+        if (const auto it = data.find("physics"); it != data.end() && it->is_object())
+        {
+            p.physics_layers = layers_from_json(*it, project_file);
         }
 
         if (data.contains("tauproject_version"))
@@ -142,10 +221,18 @@ namespace tau
                                });
     }
 
+    bool project_t::set_physics_layers(const std::filesystem::path& project_file, const physics::layers_t& layers)
+    {
+        return rewrite_project(project_file,
+                               [&](nlohmann::ordered_json& data) { data["physics"] = layers_to_json(layers); });
+    }
+
     namespace project
     {
         void mount(const project_t& project)
         {
+            physics::set_project_layers(project.physics_layers);
+
             const std::filesystem::path game = project.cooked_assets_dir / vfs::GAME_NS;
             vfs::mount(vfs::asset_prefix(vfs::GAME_NS), game.generic_string() + "/");
 

@@ -37,6 +37,18 @@ namespace tau::transform_system
     TAU_ENGINE_API ecs::entity_t first_child(const ecs::registry_t& reg, ecs::entity_t entity);
     TAU_ENGINE_API ecs::entity_t next_sibling(const ecs::registry_t& reg, ecs::entity_t entity);
 
+    // the same for a loop over many entities: the hierarchy looked up once, each call reads the links as they are
+    struct links_t
+    {
+        ecs::entity_t parent = ecs::NULL_ENTITY;
+        ecs::entity_t first_child = ecs::NULL_ENTITY;
+        ecs::entity_t next_sibling = ecs::NULL_ENTITY;
+    };
+    struct links_view_t
+    { const void* hierarchy = nullptr; };
+    TAU_ENGINE_API links_view_t links_view(const ecs::registry_t& reg);
+    TAU_ENGINE_API links_t links(const links_view_t& view, ecs::entity_t entity);
+
     // changes with every link change at or below the entity (a child added, moved, reordered or removed), 0 without
     // a transform: data derived from a subtree rebuilds when it differs
     TAU_ENGINE_API u32 subtree_version(const ecs::registry_t& reg, ecs::entity_t entity);

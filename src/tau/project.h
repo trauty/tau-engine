@@ -1,6 +1,7 @@
 #pragma once
 
 #include "defines.h"
+#include "physics/layers.h"
 
 #include "json/json.hpp"
 #include <filesystem>
@@ -31,6 +32,8 @@ namespace tau
         std::filesystem::path trigger_path;
 
         nlohmann::json import_defaults = nlohmann::json::object();
+        // "physics": the slots' names and the pairs that don't collide, by name
+        physics::layers_t physics_layers;
 
         TAU_ENGINE_API static bool load(const std::filesystem::path& project_file, project_t& out);
         // rewrites the file as the current schema, keeping its other fields and their order
@@ -39,11 +42,14 @@ namespace tau
 
         TAU_ENGINE_API static bool set_import_defaults(const std::filesystem::path& project_file,
                                                        const nlohmann::json& defaults);
+        TAU_ENGINE_API static bool set_physics_layers(const std::filesystem::path& project_file,
+                                                      const physics::layers_t& layers);
     };
 
     namespace project
     {
-        // game:// on the project's cooked tree and its guid map; engine:// stays on the engine's own tree
+        // game:// on the project's cooked tree and its guid map, the project's physics layers; engine:// stays on the
+        // engine's own tree
         TAU_ENGINE_API void mount(const project_t& project);
         // scene name (guid or path under game://assets/) -> vfs path
         TAU_ENGINE_API std::string scene_path(std::string_view ref);

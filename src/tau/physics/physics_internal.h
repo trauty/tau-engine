@@ -15,6 +15,8 @@ namespace tau::physics::detail
     void create(world_t& world);
     void destroy(world_t& world);
 
+    // each Play starts from the project's layers
+    void begin_play(world_t& world);
     // create/refresh bodies, contacts() = last step until step
     void begin_step(world_t& world);
     // transforms in, simulate, transforms and contacts out

@@ -85,6 +85,7 @@ namespace tau
         // game state: a Play starts at normal speed
         clock_scale = 1.0f;
         input::detail::begin_play();
+        physics::detail::begin_play(*this);
         game::run_hooks(game::hook_e::PLAY, *this);
         scene::detail::begin_play(*this);
     }

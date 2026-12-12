@@ -107,7 +107,7 @@ keeps exactly what saving the scene keeps:
   (`TAU_ASSET_ROOTS`) belong to the library: a reload removes the old code's
   and brings the new code's, with no registration call. `TAU_ON_PLAY()` and
   `TAU_ON_STOP()` run when Play starts and stops; set up game state and
-  per-world settings such as physics layers there.
+  per-world settings there.
 
 A game is its reflected types, its systems, its actions and these hooks,
 nothing else. Per
@@ -183,7 +183,7 @@ into a ray through the frame on screen, in the editor's Play viewport too:
 ```cpp
 if (auto ray = tau::camera_system::screen_ray(world, tau::input::mouse_position()))
 {
-    if (auto hit = tau::physics::raycast(world, *ray, 100.0f)) { /* hit->entity is under the mouse */ }
+    if (auto hit = tau::physics::raycast(world, *ray, 100.0f)) { /* hit->collider is under the mouse */ }
 }
 ```
 
@@ -290,21 +290,23 @@ loads: the player, game state, a load screen. `TAU_ON_SCENE_LOADED()` and
 ### Physics
 
 An entity with a `rigidbody_t` gets a Jolt body when Play starts, shaped by its
-`collider_t` (a box, sphere, capsule or mesh; a unit box without one). Dynamic bodies
-move their transform. Moving the transform yourself teleports a body (a static
-one also follows its parents) and wakes what rested on it; a kinematic body
-moves there over the step, pushing what it hits, so make moving platforms
+`collider_t` (a box, sphere, capsule or mesh) and the colliders below it down to
+the next rigidbody or character: one compound body. A rigidbody without any
+collider is a unit box; a collider with neither at or above it is a static body
+of its own. Changing a rigidbody's settings while playing changes the live body
+(it keeps its contacts); only static <-> moving rebuilds it. Dynamic bodies move their transform. Writing a transform yourself, a
+body's or one above it, teleports the body and wakes what rested on it; a
+parent that physics moves leaves another dynamic body where it is. A kinematic
+body moves there over the step, pushing what it hits, so make moving platforms
 kinematic. Jolt itself stays inside the engine.
 `tau/physics/physics.h` is the game's side of it:
 
 ```cpp
-TAU_ON_PLAY() { tau::physics::set_layers_collide(world, PLAYER, PICKUPS, false); }
-
 static void shoot(tau::world_t& world, const tau::tick_t&)
 {
     if (auto hit = tau::physics::raycast(world, {eye, forward}, 100.0f, {.ignore = player}))
     {
-        tau::physics::add_impulse(hit->entity, forward * 5.0f);
+        tau::physics::add_force(hit->body, forward * 5.0f, tau::physics::force_e::IMPULSE);
     }
 
     for (const tau::physics::contact_t& contact : tau::physics::contacts(world))
@@ -315,23 +317,62 @@ static void shoot(tau::world_t& world, const tau::tick_t&)
 TAU_SYSTEM(shoot, UPDATE);
 ```
 
-* **Velocities, forces and impulses** apply to dynamic bodies, and those given
-  before the body exists, such as right after spawning, wait for it.
+* **Velocities and forces** apply to dynamic bodies, and those given before the
+  body exists, such as right after spawning, wait for it. `add_force` and
+  `add_torque` take a mode: `FORCE` and `ACCELERATION` (whatever the mass) over
+  the next step, `IMPULSE` and `VELOCITY_CHANGE` (whatever the mass) at once.
+  `lock_position` / `lock_rotation` keep a dynamic body from moving along or
+  turning around world axes (an upright player capsule: lock its rotation).
 * **Contacts** are seen once by every system: a fixed update system gets the
   previous step's, an update system those of all steps this frame. Two
-  entities get one BEGIN when they start touching and one END when they stop;
-  a body falling asleep ends nothing.
+  bodies get one BEGIN when they start touching and one END when they stop,
+  however many of their colliders touch; it names the colliders that touched
+  first. A body falling asleep ends nothing.
+* **Layers** are the project's (**Project Settings > Physics Layers**): 32
+  slots with names and which pairs collide. A collider picks one; a body has
+  one layer, its own collider's, else its first part's. Each Play starts from
+  the project's; `set_layers_collide` changes a world's until Stop, and
+  `find_layer("Debris")` gives a slot for code and query filters.
 * **Mesh colliders** come from a model's **Collision** import setting: per
-  mesh a `.collision`, and its prefab's mesh entities get the collider.
-  Triangles suit static and kinematic bodies (the prefab adds a static
-  rigidbody; a dynamic body with triangles collides as nothing and logs an
-  error); Convex is the hull, at most 256 points, for any body. Triangles
-  collide from their front (counter-clockwise) side only, so a small fast body
-  can pass a floor within one step: make it `continuous`.
-* **Queries** (`raycast`, `raycast_all`, `overlap_sphere`, `overlap_box`) skip
-  sensors unless the filter asks for them, hit triangles from the front unless
-  it sets `back_faces`, and see bodies only, so nothing before Play. The list
-  queries refill a vector you keep.
+  mesh a `.collision`, and its prefab's mesh entities get the collider, static
+  bodies on their own or the parts of a rigidbody above them. Triangles suit
+  static and kinematic bodies (a dynamic body with triangles collides as
+  nothing and logs an error); Convex is the hull, at most 256 points, for any
+  body. Triangles collide from their front (counter-clockwise) side only, so a
+  small fast body can pass a floor within one step: make it `continuous`.
+* **Queries** (`raycast`, `raycast_all`, `overlap_sphere`, `overlap_box`) name
+  the body and the collider hit, skip sensors unless the filter asks for them,
+  hit triangles from the front unless it sets `back_faces`, and see bodies
+  only, so nothing before Play. The list queries refill a vector you keep.
+* **Characters**: an entity with a `character_t` is moved by the game, once per
+  fixed step, with `move_character(character, velocity)`. Its shape is its
+  colliders, as a rigidbody's (none: a 1.8 m capsule standing on its origin),
+  its up is its own Y axis, and the game owns its velocity and gravity:
+
+  ```cpp
+  static void walk(tau::world_t& world, const tau::tick_t& tick)
+  {
+      // standing: the keys set it; in the air it keeps what it had
+      vec3 velocity = player.velocity;
+      if (tau::physics::character_ground(me).state == tau::physics::ground_e::WALKABLE)
+      {
+          velocity = {keys.x * speed, jump ? jump_speed : 0.0f, -keys.y * speed};
+      }
+      velocity += tau::physics::gravity(world) * tick.dt;
+      player.velocity = tau::physics::move_character(me, velocity).velocity;
+  }
+  TAU_SYSTEM(walk, FIXED);
+  ```
+
+  The move slides along what it hits, climbs steps up to `step_height`, walks
+  slopes up to `max_slope` (steeper ones it slides down), follows the floor
+  down by `floor_snap`, pushes dynamic bodies (`mass`, `strength`) and rides
+  what it stands on. It returns the velocity after collisions (a wall takes
+  what goes into it, the ground the fall, a ceiling the rise) and the ground:
+  walkable, steep or none, with its body, normal and velocity. Its transform
+  changes at once, its rotation stays the game's, and a write on it or above
+  it teleports it. Queries hit it, sensors see it, and its contacts come with
+  the bodies'. tau-game's `walk_players` is a whole one.
 * The toolbar's **Colliders** toggle outlines every collider, in Edit and Play.
 
 ### Standalone (no editor)

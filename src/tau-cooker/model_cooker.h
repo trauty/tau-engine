@@ -11,8 +11,8 @@
 namespace tau::cooker::model
 {
     // the model cache key: bump when the import's output changes without a format change (2: glTF transmission into
-    // the pbr class)
-    inline constexpr u32 COOK_VERSION = 2;
+    // the pbr class, 3: no static rigidbody beside a Triangles collider)
+    inline constexpr u32 COOK_VERSION = 3;
 
     struct output_t
     {

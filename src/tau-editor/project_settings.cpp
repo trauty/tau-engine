@@ -7,25 +7,130 @@
 #include "tau/asset.h"
 #include "tau/assets/import_settings.h"
 #include "tau/log.h"
+#include "tau/physics/layers.h"
 #include "tau/project.h"
 #include "tau/reflection_json.h"
 
+#include <algorithm>
+#include <cstdio>
 #include <string>
+#include <vector>
 
 namespace tau::editor::project_settings
 {
     namespace
     {
-        // working copy of import_defaults while the window is open
+        // working copies while the window is open
         nlohmann::json g_import = nlohmann::json::object();
+        physics::layers_t g_layers;
         std::string g_loaded_for;
         bool g_dirty = false;
 
         void load(const editor_context_t& ctx)
         {
             g_import = import_edit::project_defaults();
+            g_layers = physics::project_layers();
             g_loaded_for = ctx.project_file;
             g_dirty = false;
+        }
+
+        void set_collide(u32 a, u32 b, bool collide)
+        {
+            u32* rows[2] = {&g_layers.collides[a], &g_layers.collides[b]};
+            const u32 bits[2] = {1u << b, 1u << a};
+            for (u32 i = 0; i < 2; i++) { *rows[i] = collide ? *rows[i] | bits[i] : *rows[i] & ~bits[i]; }
+        }
+
+        bool draw_layer_names()
+        {
+            bool changed = false;
+            bool offered_new = false;
+            for (u32 slot = 0; slot < physics::MAX_LAYERS; slot++)
+            {
+                std::string& name = g_layers.names[slot];
+                // the named slots and the first free one
+                if (name.empty())
+                {
+                    if (offered_new) { continue; }
+                    offered_new = true;
+                }
+
+                char buffer[64];
+                std::snprintf(buffer, sizeof(buffer), "%s", name.c_str());
+                ImGui::PushID(static_cast<i32>(slot));
+                ImGui::AlignTextToFramePadding();
+                ImGui::Text("%2u", slot);
+                ImGui::SameLine();
+                ImGui::SetNextItemWidth(-1.0f);
+                if (ImGui::InputTextWithHint("##name", name.empty() ? "New layer" : "", buffer, sizeof(buffer)))
+                {
+                    // slot 0 keeps a name; an unnamed slot collides with every layer
+                    if (slot != 0 || buffer[0] != '\0')
+                    {
+                        name = buffer;
+                        if (name.empty())
+                        {
+                            for (u32 other = 0; other < physics::MAX_LAYERS; other++)
+                            {
+                                set_collide(slot, other, true);
+                            }
+                        }
+                        changed = true;
+                    }
+                }
+                if (!name.empty() && std::count(g_layers.names.begin(), g_layers.names.end(), name) > 1)
+                {
+                    ImGui::TextColored(ImVec4(1.0f, 0.5f, 0.3f, 1.0f), "Another slot has this name");
+                }
+                ImGui::PopID();
+            }
+            return changed;
+        }
+
+        // the lower triangle over the named slots
+        bool draw_layer_matrix()
+        {
+            std::vector<u32> named;
+            for (u32 slot = 0; slot < physics::MAX_LAYERS; slot++)
+            {
+                if (!g_layers.names[slot].empty()) { named.push_back(slot); }
+            }
+
+            bool changed = false;
+            const ImGuiTableFlags flags =
+                ImGuiTableFlags_Borders | ImGuiTableFlags_ScrollX | ImGuiTableFlags_SizingFixedFit;
+            const ImVec2 size(0.0f, ImGui::GetFrameHeightWithSpacing() * (static_cast<f32>(named.size()) + 2.0f));
+            if (!ImGui::BeginTable("##collide", static_cast<i32>(named.size()) + 1, flags, size)) { return false; }
+
+            ImGui::TableSetupColumn("");
+            for (const u32 slot : named) { ImGui::TableSetupColumn(g_layers.names[slot].c_str()); }
+            ImGui::TableHeadersRow();
+            for (size_t row = 0; row < named.size(); row++)
+            {
+                const u32 a = named[row];
+                ImGui::TableNextRow();
+                ImGui::TableNextColumn();
+                ImGui::TextUnformatted(g_layers.names[a].c_str());
+                for (size_t column = 0; column <= row; column++)
+                {
+                    const u32 b = named[column];
+                    ImGui::TableNextColumn();
+                    ImGui::PushID(static_cast<i32>(a * physics::MAX_LAYERS + b));
+                    bool collide = ((g_layers.collides[a] >> b) & 1u) != 0;
+                    if (ImGui::Checkbox("##c", &collide))
+                    {
+                        set_collide(a, b, collide);
+                        changed = true;
+                    }
+                    if (ImGui::IsItemHovered())
+                    {
+                        ImGui::SetTooltip("%s / %s", g_layers.names[a].c_str(), g_layers.names[b].c_str());
+                    }
+                    ImGui::PopID();
+                }
+            }
+            ImGui::EndTable();
+            return changed;
         }
 
         void draw_import_defaults(world_t& world)
@@ -65,9 +170,14 @@ namespace tau::editor::project_settings
 
         void save(const editor_context_t& ctx)
         {
-            if (!project_t::set_import_defaults(ctx.project_file, g_import)) { return; }
+            if (!project_t::set_import_defaults(ctx.project_file, g_import) ||
+                !project_t::set_physics_layers(ctx.project_file, g_layers))
+            {
+                return;
+            }
 
             import_edit::set_project_defaults(g_import);
+            physics::set_project_layers(g_layers);
             g_dirty = false;
             TAU_LOG_INFO("PROJECT", "Saved the project settings of {}", ctx.project_file);
         }
@@ -99,6 +209,17 @@ namespace tau::editor::project_settings
             {
                 ImGui::BeginDisabled(!editing);
                 draw_import_defaults(world);
+                ImGui::EndDisabled();
+            }
+
+            if (ImGui::CollapsingHeader("Physics Layers"))
+            {
+                ImGui::TextDisabled("Colliders keep a slot's number; each Play starts from these.");
+                ImGui::BeginDisabled(!editing);
+                if (draw_layer_names()) { g_dirty = true; }
+                ImGui::Spacing();
+                ImGui::TextUnformatted("Collide");
+                if (draw_layer_matrix()) { g_dirty = true; }
                 ImGui::EndDisabled();
             }
         }

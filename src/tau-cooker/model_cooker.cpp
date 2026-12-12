@@ -405,18 +405,12 @@ namespace tau::cooker::model
                 }
                 if (collision && !collision->empty())
                 {
+                    // alone a static body, below a rigidbody a part of its body
                     out["collider_t"] = {
                         {"shape", enum_value("MESH", static_cast<i32>(collider_shape_e::MESH))},
                         {"mesh",
                          tagged(scene_value_type_e::ASSET_REF, sub_asset_ref(*collision, collision_mesh_t::type_key))},
                     };
-                    // until a collider alone is a static body
-                    if (plan.settings.collision == mesh_collision_e::TRIANGLES)
-                    {
-                        out["rigidbody_t"] = {
-                            {"type", enum_value("STATIC", static_cast<i32>(body_type_e::STATIC))}
-                        };
-                    }
                 }
                 return out;
             }
