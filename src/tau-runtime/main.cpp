@@ -63,9 +63,9 @@ int main(int argc, char* argv[])
         tau::project::mount(project);
         // the project's class passes
         tau::renderer::classes::load();
-        tau::renderer::pipelines::build_all();
     }
 
+    // every kernel of the mounted trees built once
     tau::renderer::pipelines::freeze();
 
     tau::world_t& world = tau::engine::get_active_world();

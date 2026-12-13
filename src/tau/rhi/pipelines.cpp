@@ -18,6 +18,8 @@
 #include <array>
 #include <atomic>
 #include <chrono>
+#include <condition_variable>
+#include <deque>
 #include <filesystem>
 #include <fstream>
 #include <memory>
@@ -25,6 +27,7 @@
 #include <string>
 #include <thread>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 namespace tau::renderer::pipelines
@@ -78,11 +81,15 @@ namespace tau::renderer::pipelines
         std::vector<family_t> g_families(1);
         std::unordered_map<std::string, u32> g_family_by_key;
         std::vector<std::string> g_class_names;
-        // the class list or an entry's switches changed: families resolve anew
+        // the class list, an entry or a slot changed: families resolve anew
         u64 g_version = 1;
         VkPipelineLayout g_layout = VK_NULL_HANDLE;
         bool g_frozen = false;
         std::atomic<u32> g_late = 0;
+        // the first build_all ran
+        bool g_built = false;
+        // find() before it: path and entry, checked by it
+        std::vector<std::pair<std::string, std::string>> g_declared;
 
         f64 ms_since(steady_t::time_point start)
         { return std::chrono::duration<f64, std::milli>(steady_t::now() - start).count(); }
@@ -362,6 +369,8 @@ namespace tau::renderer::pipelines
                 index = static_cast<u32>(g_slots.size());
                 g_slots.emplace_back();
                 g_by_key.emplace(key, index);
+                // a family resolved before may have missed it
+                g_version++;
             }
             else
             {
@@ -479,19 +488,24 @@ namespace tau::renderer::pipelines
             VkPipeline pipeline = VK_NULL_HANDLE;
         };
 
-        // g_mutex held: the kernels of `file` that are new or changed; its entries' switches noted
-        void collect(const std::string& path, const shader_file_t& file, std::vector<pending_t>& out)
+        // an entry's switches as its file says, noted when its kernels install
+        struct entry_note_t
+        {
+            std::string key;
+            entry_info_t info;
+        };
+
+        // g_mutex held: the kernels of `file` that are new or changed, and its entries
+        void collect(const std::string& path, const shader_file_t& file, std::vector<pending_t>& out,
+                     std::vector<entry_note_t>& entries)
         {
             for (const shader_kernel_t& k : file.kernels)
             {
-                const entry_info_t info = {.switches = split_names(k.header.switch_names),
-                                           .classes = k.header.class_name[0] != '\0'};
-                const auto [it, inserted] = g_entries.try_emplace(entry_key(path, k.header.entry), info);
-                if (!inserted && !(it->second == info))
-                {
-                    it->second = info;
-                    g_version++;
-                }
+                entries.push_back({
+                    .key = entry_key(path, k.header.entry),
+                    .info = {.switches = split_names(k.header.switch_names),
+                             .classes = k.header.class_name[0] != '\0'}
+                });
 
                 std::string key = key_of(path, k.header);
                 if (current(key, k.content_hash)) { continue; }
@@ -502,36 +516,36 @@ namespace tau::renderer::pipelines
             }
         }
 
-        // builds on job threads (cache and device are internally synced), installs under the lock
-        u32 build(std::vector<pending_t>& pending)
+        // g_mutex held
+        void note_entries(const std::vector<entry_note_t>& entries)
         {
-            for (pending_t& p : pending) { p.modules.create(*p.kernel); }
-            jobs::counter_t counter;
-            pending_t* items = pending.data();
-            jobs::dispatch(
-                static_cast<u32>(pending.size()), 1,
-                [items](u32 begin, u32 end)
+            for (const entry_note_t& e : entries)
+            {
+                const auto [it, inserted] = g_entries.try_emplace(e.key, e.info);
+                if (inserted) { g_version++; }
+                else if (!(it->second == e.info))
                 {
-                    for (u32 i = begin; i < end; i++)
-                    {
-                        items[i].pipeline = create_pipeline(items[i].kernel->header, items[i].modules, items[i].name);
-                    }
-                },
-                &counter);
-            jobs::wait(&counter);
+                    it->second = e.info;
+                    g_version++;
+                }
+            }
+        }
 
-            std::scoped_lock lock(g_mutex);
+        // g_mutex held: the built pipelines into their slots
+        u32 install_built(std::vector<pending_t>& pending)
+        {
             u32 built = 0;
             for (pending_t& p : pending)
             {
-                p.modules.destroy();
                 // another thread installed the same kernel meanwhile
                 if (current(p.key, p.kernel->content_hash))
                 {
                     if (p.pipeline != VK_NULL_HANDLE) { deletion::retire(deletion::pipeline(p.pipeline)); }
                     continue;
                 }
-                const bool rebuilt = g_by_key.contains(p.key);
+                // a slot find() reserved has no hash yet
+                const u32 slot = slot_of(p.key);
+                const bool rebuilt = slot != 0 && g_slots[slot].content_hash != 0;
                 install(p.key, p.name, *p.kernel, p.pipeline);
                 built++;
                 if (rebuilt) { TAU_LOG_INFO("PIPELINES", "Rebuilt the pipeline {}", p.name); }
@@ -539,20 +553,72 @@ namespace tau::renderer::pipelines
             return built;
         }
 
+        // builds on job threads (cache and device are internally synced), installs under the lock
+        u32 build(std::vector<pending_t>& pending, const std::vector<entry_note_t>& entries)
+        {
+            if (!pending.empty())
+            {
+                for (pending_t& p : pending) { p.modules.create(*p.kernel); }
+                jobs::counter_t counter;
+                pending_t* items = pending.data();
+                jobs::dispatch(
+                    static_cast<u32>(pending.size()), 1,
+                    [items](u32 begin, u32 end)
+                    {
+                        for (u32 i = begin; i < end; i++)
+                        {
+                            items[i].pipeline =
+                                create_pipeline(items[i].kernel->header, items[i].modules, items[i].name);
+                        }
+                    },
+                    &counter);
+                jobs::wait(&counter);
+                for (pending_t& p : pending) { p.modules.destroy(); }
+            }
+
+            std::scoped_lock lock(g_mutex);
+            note_entries(entries);
+            return install_built(pending);
+        }
+
+        // creates the pipelines on threads of its own, the frame's job workers stay free; stops early on `cancel`
+        void create_detached(std::vector<pending_t>& items, const std::atomic<bool>& cancel, std::atomic<u32>* done)
+        {
+            std::atomic<size_t> next = 0;
+            auto work = [&]()
+            {
+                for (size_t i = next++; i < items.size() && !cancel; i = next++)
+                {
+                    pending_t& p = items[i];
+                    p.modules.create(*p.kernel);
+                    p.pipeline = create_pipeline(p.kernel->header, p.modules, p.name);
+                    p.modules.destroy();
+                    if (done) { (*done)++; }
+                }
+            };
+
+            const u32 workers = std::max(1u, std::thread::hardware_concurrency() / 2);
+            std::vector<std::thread> threads;
+            for (u32 t = 1; t < workers && t < items.size(); t++) { threads.emplace_back(work); }
+            work();
+            for (std::thread& t : threads) { t.join(); }
+        }
+
         // installs every new or changed kernel of one file
         void install_file(const std::string& path, const shader_file_t& file)
         {
             std::vector<pending_t> pending;
+            std::vector<entry_note_t> entries;
             {
                 std::scoped_lock lock(g_mutex);
-                collect(path, file, pending);
+                collect(path, file, pending, entries);
                 if (!pending.empty() && g_frozen)
                 {
                     g_late.fetch_add(static_cast<u32>(pending.size()), std::memory_order_relaxed);
                     TAU_LOG_WARN("PIPELINES", "Building {} pipeline(s) of {} after startup", pending.size(), path);
                 }
             }
-            if (!pending.empty()) { build(pending); }
+            build(pending, entries);
         }
 
         bool read_cooked(std::string_view shader_path, shader_file_t& out)
@@ -590,35 +656,143 @@ namespace tau::renderer::pipelines
                 if (!bytes.empty() && parse_shader_file(p.path, bytes, p.file)) { parsed.push_back(std::move(p)); }
             }
 
-            std::vector<std::pair<const parsed_t*, const shader_kernel_t*>> kernels;
+            std::vector<pending_t> kernels;
             for (const parsed_t& p : parsed)
             {
-                for (const shader_kernel_t& k : p.file.kernels) { kernels.emplace_back(&p, &k); }
+                for (const shader_kernel_t& k : p.file.kernels)
+                {
+                    kernels.push_back({.name = display_name(p.path, k.header), .kernel = &k});
+                }
             }
             g_warm.total = static_cast<u32>(kernels.size());
 
-            std::atomic<size_t> next = 0;
-            auto work = [&]()
+            create_detached(kernels, g_warm.cancel, &g_warm.done);
+            for (const pending_t& k : kernels)
             {
-                for (size_t i = next++; i < kernels.size() && !g_warm.cancel; i = next++)
-                {
-                    const auto [file, kernel] = kernels[i];
-                    modules_t modules;
-                    modules.create(*kernel);
-                    const VkPipeline pipeline =
-                        create_pipeline(kernel->header, modules, display_name(file->path, kernel->header));
-                    if (pipeline != VK_NULL_HANDLE) { vkDestroyPipeline(ctx.device, pipeline, nullptr); }
-                    modules.destroy();
-                    g_warm.done++;
-                }
-            };
-
-            const u32 workers = std::max(1u, std::thread::hardware_concurrency() / 2);
-            std::vector<std::thread> threads;
-            for (u32 t = 1; t < workers && t < kernels.size(); t++) { threads.emplace_back(work); }
-            work();
-            for (std::thread& t : threads) { t.join(); }
+                if (k.pipeline != VK_NULL_HANDLE) { vkDestroyPipeline(ctx.device, k.pipeline, nullptr); }
+            }
             g_warm.running = false;
+        }
+
+        // hot reload rebuilds: one worker takes the batches in order, update() installs them at a frame start
+        struct batch_t
+        {
+            std::vector<std::string> paths;
+            std::function<void()> on_install;
+            // the worker's: read files, their new or changed kernels built
+            std::vector<std::pair<std::string, std::unique_ptr<shader_file_t>>> files;
+            std::vector<pending_t> pending;
+            std::vector<entry_note_t> entries;
+            f64 build_ms = 0.0;
+        };
+
+        struct refresh_t
+        {
+            std::thread thread;
+            std::condition_variable wake;
+            std::condition_variable idle;
+            // under g_mutex
+            std::deque<std::unique_ptr<batch_t>> queued;
+            std::vector<std::unique_ptr<batch_t>> ready;
+            bool building = false;
+            bool stop = false;
+            // a batch built across a cancel is dropped
+            u64 generation = 0;
+            // paths of queued, building and ready batches, by count: kernel() builds none of their kernels
+            std::unordered_map<std::string, u32> paths;
+            std::atomic<bool> cancel = false;
+        };
+
+        refresh_t g_refresh;
+
+        void destroy_unused(std::vector<pending_t>& pending)
+        {
+            for (pending_t& p : pending)
+            {
+                if (p.pipeline != VK_NULL_HANDLE) { vkDestroyPipeline(ctx.device, p.pipeline, nullptr); }
+                p.pipeline = VK_NULL_HANDLE;
+            }
+        }
+
+        void refresh_run()
+        {
+            std::unique_lock lock(g_mutex);
+            while (true)
+            {
+                g_refresh.wake.wait(lock, [] { return g_refresh.stop || !g_refresh.queued.empty(); });
+                if (g_refresh.stop) { return; }
+
+                std::unique_ptr<batch_t> batch = std::move(g_refresh.queued.front());
+                g_refresh.queued.pop_front();
+                g_refresh.building = true;
+                const u64 generation = g_refresh.generation;
+                lock.unlock();
+
+                const steady_t::time_point start = steady_t::now();
+                for (const std::string& path : batch->paths)
+                {
+                    auto file = std::make_unique<shader_file_t>();
+                    if (read_cooked(path, *file)) { batch->files.emplace_back(path, std::move(file)); }
+                }
+                lock.lock();
+                for (const auto& [path, file] : batch->files) { collect(path, *file, batch->pending, batch->entries); }
+                lock.unlock();
+
+                create_detached(batch->pending, g_refresh.cancel, nullptr);
+                batch->build_ms = ms_since(start);
+
+                lock.lock();
+                g_refresh.building = false;
+                g_refresh.idle.notify_all();
+                if (generation == g_refresh.generation)
+                {
+                    g_refresh.ready.push_back(std::move(batch));
+                    continue;
+                }
+                lock.unlock();
+                destroy_unused(batch->pending);
+                lock.lock();
+            }
+        }
+
+        // the queued, building and ready batches dropped; the worker stays
+        void cancel_refreshes()
+        {
+            std::vector<std::unique_ptr<batch_t>> dropped;
+            {
+                std::unique_lock lock(g_mutex);
+                g_refresh.generation++;
+                g_refresh.cancel = true;
+                for (std::unique_ptr<batch_t>& b : g_refresh.queued) { dropped.push_back(std::move(b)); }
+                for (std::unique_ptr<batch_t>& b : g_refresh.ready) { dropped.push_back(std::move(b)); }
+                g_refresh.queued.clear();
+                g_refresh.ready.clear();
+                g_refresh.paths.clear();
+                g_refresh.idle.wait(lock, [] { return !g_refresh.building; });
+                g_refresh.cancel = false;
+            }
+            for (std::unique_ptr<batch_t>& b : dropped) { destroy_unused(b->pending); }
+        }
+
+        // g_mutex held: handles asked for before the first build, now that it ran
+        void check_declared()
+        {
+            for (const auto& [path, entry] : g_declared)
+            {
+                const auto info = g_entries.find(entry_key(path, entry));
+                if (info == g_entries.end()) { TAU_LOG_ERROR("PIPELINES", "{} has no entry '{}'", path, entry); }
+                else if (info->second.classes || !info->second.switches.empty())
+                {
+                    TAU_LOG_ERROR("PIPELINES", "{} entry '{}' has switches or a class parameter: find_family", path,
+                                  entry);
+                }
+            }
+            g_declared.clear();
+            for (size_t i = 1; i < g_families.size(); i++)
+            {
+                family_t& f = g_families[i];
+                if (!resolve(f)) { TAU_LOG_ERROR("PIPELINES", "{} has no entry '{}'", f.path, f.entry); }
+            }
         }
     } // namespace
 
@@ -639,16 +813,16 @@ namespace tau::renderer::pipelines
         };
         VK_CHECK(vkCreatePipelineLayout(ctx.device, &info, nullptr, &g_layout));
         device::name(g_layout, VK_OBJECT_TYPE_PIPELINE_LAYOUT, "Pipeline layout");
-
-        build_all();
     }
 
     void build_all()
     {
+        cancel_refreshes();
         const steady_t::time_point start = steady_t::now();
 
         std::vector<std::unique_ptr<shader_file_t>> files;
         std::vector<pending_t> pending;
+        std::vector<entry_note_t> entries;
         for (const auto& [path, guid] : assets::locations())
         {
             if (!assets::path_is<shader_t>(path)) { continue; }
@@ -656,13 +830,45 @@ namespace tau::renderer::pipelines
             auto file = std::make_unique<shader_file_t>();
             if (!read_cooked(path, *file) || file->kernels.empty()) { continue; }
             std::scoped_lock lock(g_mutex);
-            collect(path, *file, pending);
+            collect(path, *file, pending, entries);
             files.push_back(std::move(file));
         }
-        if (pending.empty()) { return; }
 
-        const u32 built = build(pending);
-        TAU_LOG_INFO("PIPELINES", "Built {} pipelines in {:.1f} ms", built, ms_since(start));
+        const u32 built = build(pending, entries);
+        {
+            std::scoped_lock lock(g_mutex);
+            if (!g_built) { check_declared(); }
+            g_built = true;
+        }
+        if (built > 0) { TAU_LOG_INFO("PIPELINES", "Built {} pipelines in {:.1f} ms", built, ms_since(start)); }
+    }
+
+    void update()
+    {
+        std::vector<std::unique_ptr<batch_t>> ready;
+        bool first = false;
+        {
+            std::scoped_lock lock(g_mutex);
+            first = !g_built;
+            ready.swap(g_refresh.ready);
+        }
+        if (first) { build_all(); }
+
+        for (std::unique_ptr<batch_t>& batch : ready)
+        {
+            if (batch->on_install) { batch->on_install(); }
+
+            std::scoped_lock lock(g_mutex);
+            note_entries(batch->entries);
+            const u32 built = install_built(batch->pending);
+            for (const std::string& path : batch->paths)
+            {
+                const auto it = g_refresh.paths.find(path);
+                if (it != g_refresh.paths.end() && --it->second == 0) { g_refresh.paths.erase(it); }
+            }
+            TAU_LOG_INFO("PIPELINES", "Refreshed {} pipeline(s) of {} file(s), built in {:.1f} ms", built,
+                         batch->files.size(), batch->build_ms);
+        }
     }
 
     pipeline_h acquire(std::string_view shader_path, const shader_file_t& file)
@@ -689,6 +895,14 @@ namespace tau::renderer::pipelines
         {
             std::scoped_lock lock(g_mutex);
             if (const u32 slot = slot_of(key); slot != 0) { return {slot}; }
+            if (!g_built)
+            {
+                const u32 index = static_cast<u32>(g_slots.size());
+                g_slots.emplace_back();
+                g_by_key.emplace(key, index);
+                g_declared.emplace_back(shader_path, entry);
+                return {index};
+            }
         }
 
         shader_file_t file;
@@ -733,8 +947,8 @@ namespace tau::renderer::pipelines
             f.entry = std::string(entry);
             f.names.assign(switches.begin(), switches.end());
             g_family_by_key.emplace(std::move(key), index);
-            // the names checked now, so a mismatch shows at init
-            if (resolve(f)) { return {index}; }
+            // the names checked now, so a mismatch shows at init; before the first build by it
+            if (resolve(f) || !g_built) { return {index}; }
         }
 
         shader_file_t file;
@@ -753,6 +967,8 @@ namespace tau::renderer::pipelines
             if (h.index == 0 || h.index >= g_families.size()) { return {}; }
             family_t& f = g_families[h.index];
             if (f.version == g_version || (resolve(f) && complete(f))) { return pick(f, switches, class_id); }
+            // no build yet, or a refresh of the file on its way: none of its kernels built here
+            if (!g_built || g_refresh.paths.contains(f.path)) { return pick(f, switches, class_id); }
             path = f.path;
         }
 
@@ -772,10 +988,25 @@ namespace tau::renderer::pipelines
         g_version++;
     }
 
-    void refresh(std::string_view shader_path)
+    void refresh(std::vector<std::string> shader_paths, std::function<void()> on_install)
     {
-        shader_file_t file;
-        if (read_cooked(shader_path, file)) { install_file(std::string(shader_path), file); }
+        if (shader_paths.empty() && !on_install) { return; }
+
+        auto batch = std::make_unique<batch_t>();
+        batch->paths = std::move(shader_paths);
+        batch->on_install = std::move(on_install);
+
+        std::scoped_lock lock(g_mutex);
+        for (const std::string& path : batch->paths) { g_refresh.paths[path]++; }
+        g_refresh.queued.push_back(std::move(batch));
+        if (!g_refresh.thread.joinable()) { g_refresh.thread = std::thread(&refresh_run); }
+        g_refresh.wake.notify_one();
+    }
+
+    u32 refreshing()
+    {
+        std::scoped_lock lock(g_mutex);
+        return static_cast<u32>(g_refresh.queued.size() + g_refresh.ready.size()) + (g_refresh.building ? 1u : 0u);
     }
 
     VkPipeline get(pipeline_h h)
@@ -853,6 +1084,13 @@ namespace tau::renderer::pipelines
 
     void freeze()
     {
+        bool first = false;
+        {
+            std::scoped_lock lock(g_mutex);
+            first = !g_built;
+        }
+        if (first) { build_all(); }
+
         std::scoped_lock lock(g_mutex);
         g_frozen = true;
     }
@@ -873,7 +1111,18 @@ namespace tau::renderer::pipelines
     void shutdown()
     {
         warm_cancel(true);
+        cancel_refreshes();
+        {
+            std::scoped_lock lock(g_mutex);
+            g_refresh.stop = true;
+            g_refresh.wake.notify_all();
+        }
+        if (g_refresh.thread.joinable()) { g_refresh.thread.join(); }
+
         std::scoped_lock lock(g_mutex);
+        g_refresh.stop = false;
+        g_built = false;
+        g_declared.clear();
         for (const slot_t& slot : g_slots)
         {
             if (slot.pipeline != VK_NULL_HANDLE) { vkDestroyPipeline(ctx.device, slot.pipeline, nullptr); }

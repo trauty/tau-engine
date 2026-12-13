@@ -336,14 +336,30 @@ namespace tau::editor::asset_watch
             tau::world_t& world = tau::engine::get_active_world();
             const std::vector<history::held_t> held = history::hold_unsaved_assets(world);
 
-            // class ids and the mounted class-dependent passes before those passes are refreshed
-            if (outcome.classes_changed) { tau::renderer::classes::load(); }
+            // the shaders' kernels rebuild on background threads while the frames go on with the old ones; a class
+            // or the class list changed: the old list and kernels draw on (the changing classes' materials as the
+            // placeholder) until both switch at the frame start that installs the rebuilt passes
+            std::vector<std::string> shaders;
+            std::vector<tau::asset_guid_t> changing;
+            for (const std::string& vfs_name : outcome.reload)
+            {
+                if (!tau::assets::path_is<tau::shader_t>(vfs_name)) { continue; }
+                shaders.push_back(vfs_name);
+                const tau::asset_guid_t guid = tau::assets::guid_of(vfs_name);
+                if (guid != 0 && tau::renderer::classes::is_class(guid)) { changing.push_back(guid); }
+            }
+            if (outcome.classes_changed || !changing.empty())
+            {
+                tau::renderer::classes::prepare(changing);
+                tau::renderer::pipelines::refresh(std::move(shaders), [] { tau::renderer::classes::apply(); });
+            }
+            else
+            {
+                tau::renderer::pipelines::refresh(std::move(shaders));
+            }
 
             for (const std::string& vfs_name : outcome.reload)
             {
-                // engine passes hold a pipeline, no asset: swapped in their slot
-                if (tau::assets::path_is<tau::shader_t>(vfs_name)) { tau::renderer::pipelines::refresh(vfs_name); }
-
                 // would drop undo steps and only re read memory
                 if (outcome.saved.contains(vfs_name)) { continue; }
 

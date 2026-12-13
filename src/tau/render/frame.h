@@ -193,6 +193,7 @@ namespace tau::renderer::frame
         asset_t<mesh_t> mesh;
         asset_t<material_t> material;
         asset_t<material_t> default_material;
+        asset_t<material_t> pending_material;
     };
     const fallbacks_t& fallbacks();
 

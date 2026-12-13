@@ -5,6 +5,7 @@
 #include "tau/rhi/vulkan.h"
 
 #include <filesystem>
+#include <functional>
 #include <initializer_list>
 #include <span>
 #include <string>
@@ -15,8 +16,9 @@ namespace tau { struct shader_file_t; }
 
 namespace tau::renderer::graph { struct record_ctx_t; }
 
-// every pipeline in a table of stable slots, built before the first frame
-// a rebuild swaps the slot's pipeline at a frame boundary and retires the old one
+// every pipeline in a table of stable slots; one build before the first frame takes every cooked shader mounted by
+// then, handles asked for earlier are filled by it
+// a rebuild swaps the slot's pipeline at a frame start and retires the old one
 namespace tau::renderer::pipelines
 {
     // a slot, valid for the run; 0: none
@@ -46,18 +48,23 @@ namespace tau::renderer::pipelines
         TWO_SIDED,
     };
 
-    // the shared layout (set 0 bindless, set 1 frame globals, PushConstants on every stage), then build_all
+    // the shared layout (set 0 bindless, set 1 frame globals, PushConstants on every stage); builds nothing
     void init();
     void shutdown();
 
     // every kernel of every cooked shader: new ones built, changed ones (content hash) rebuilt; on job threads
+    // drops the queued refreshes; the first one also checks the handles asked for before it
     TAU_ENGINE_API void build_all();
+    // the first build if none ran (the first frame of a host that never freezes), then the finished refreshes
+    void update();
 
-    // a kernel by source path and entry name, built now if missing (late after freeze); none: no such kernel, or an
-    // entry with switches or a class parameter (find_family)
+    // a kernel by source path and entry name; before the first build a handle it fills, after it built now if missing
+    // (late after freeze); none, or logged by the build: no such kernel, or an entry with switches or a class
+    // parameter (find_family)
     TAU_ENGINE_API pipeline_h find(std::string_view shader_path, std::string_view entry);
     // an entry with switches or a class parameter; `switches` names every switch of the entry (lowercase), bit i of
-    // kernel()'s `switches` is the i-th; a missing, extra or unknown name: logged, no kernels
+    // kernel()'s `switches` is the i-th; a missing, extra or unknown name: logged (by the first build if asked for
+    // before it), no kernels
     TAU_ENGINE_API family_h find_family(std::string_view shader_path, std::string_view entry,
                                         std::initializer_list<std::string_view> switches = {});
     // the kernel for these switches and class (ignored by an entry without a class parameter); none: a class without
@@ -66,8 +73,11 @@ namespace tau::renderer::pipelines
     // the class list's structs in id order (render/classes on every load): families resolve anew
     TAU_ENGINE_API void set_class_names(std::span<const std::string> names);
 
-    // rebuilds the file's changed kernels
-    TAU_ENGINE_API void refresh(std::string_view shader_path);
+    // the files' changed kernels rebuilt on background threads, the frames go on with the old ones; installed together
+    // at a frame start, `on_install` first (on the main thread); batches install in order
+    TAU_ENGINE_API void refresh(std::vector<std::string> shader_paths, std::function<void()> on_install = {});
+    // batches queued, building or waiting for their frame start
+    TAU_ENGINE_API u32 refreshing();
     // the shader loader: installs the file it already read, returns its first raster kernel (else its first)
     pipeline_h acquire(std::string_view shader_path, const shader_file_t& file);
 
@@ -97,7 +107,7 @@ namespace tau::renderer::pipelines
     // stops after the pipelines in flight; `wait` joins
     TAU_ENGINE_API void warm_cancel(bool wait = false);
 
-    // later builds count as late
+    // the first build if none ran; later builds count as late
     TAU_ENGINE_API void freeze();
     TAU_ENGINE_API u32 late_count();
 

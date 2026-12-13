@@ -1,0 +1,8 @@
+{
+    "guid": "d1693ba4e2ebae22",
+    "shader": "engine://assets/shaders/pbr.slang",
+    "properties": {
+        "base_color": [0.0, 0.75, 0.75, 1.0],
+        "roughness": 1.0
+    }
+}

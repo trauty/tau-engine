@@ -25,6 +25,9 @@ namespace tau::renderer::materials
     TAU_ENGINE_API void remove(u32 row);
     // every live row's class again (the class list changed)
     void resolve_classes();
+    // the row of the material drawn in place of those whose class the applied list lacks or which is changing
+    // (classes::prepare); table::NO_SLOT: none, they shade as a plain surface
+    void set_placeholder(u32 row);
 
     // blocks of the changed rows, then the table; in the world graph before the instance table's build
     void build(graph::graph_t& g);

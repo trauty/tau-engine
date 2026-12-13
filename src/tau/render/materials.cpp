@@ -22,9 +22,12 @@ namespace tau::renderer::materials
         struct record_t
         {
             std::vector<u8> data;
+            // the material's own; written with the placeholder's class and block while `placeholder`
             gpu::MaterialRow row = {};
             material_heap::material_block_h block;
             asset_guid_t shader = 0;
+            // its class: not in the applied list, or changing
+            bool placeholder = false;
             bool dirty = false;
             bool live = false;
         };
@@ -35,6 +38,7 @@ namespace tau::renderer::materials
         std::vector<u32> g_dirty;
         change_log::change_log_t g_log;
         u32 g_class_mask = 0;
+        u32 g_placeholder = table::NO_SLOT;
 
         // g_mutex held
         void mark_dirty(u32 row)
@@ -46,18 +50,65 @@ namespace tau::renderer::materials
         }
 
         // g_mutex held
-        u32 class_of(asset_guid_t shader)
+        u32 class_of(asset_guid_t shader, bool& placeholder)
         {
             const u32 index = classes::index_of(shader);
+            placeholder = index == TAU_MATERIAL_CLASS_NONE || classes::changing(shader);
             static std::unordered_set<asset_guid_t> warned;
-            if (index == TAU_MATERIAL_CLASS_NONE && warned.insert(shader).second)
+            // a class of the prepared list is on its way
+            if (index == TAU_MATERIAL_CLASS_NONE && !classes::is_class(shader) && warned.insert(shader).second)
             {
                 TAU_LOG_WARN("MATERIALS",
                              "{} is no class of the cooked class list (recook the project): its materials "
-                             "shade as a plain surface",
+                             "draw as the placeholder",
                              assets::path_of(asset_handle_t{shader}));
             }
             return index;
+        }
+
+        // g_mutex held: the material drawn in place of the placeholder rows, if it has a class of its own
+        const record_t* placeholder_record()
+        {
+            if (g_placeholder >= g_records.size()) { return nullptr; }
+            const record_t& p = g_records[g_placeholder];
+            return p.live && !p.placeholder && p.row.material_class != TAU_MATERIAL_CLASS_NONE ? &p : nullptr;
+        }
+
+        // g_mutex held: what the GPU reads for the record
+        gpu::MaterialRow written(const record_t& r)
+        {
+            const record_t* p = r.placeholder ? placeholder_record() : nullptr;
+            if (!p) { return r.row; }
+            gpu::MaterialRow out = r.row;
+            out.material_class = p->row.material_class;
+            out.data = p->row.data;
+            return out;
+        }
+
+        // g_mutex held: a fresh block for a changed row, then the row
+        void write_row(u32 row)
+        {
+            record_t& r = g_records[row];
+            r.dirty = false;
+            if (!r.live) { return; }
+
+            material_heap::free(r.block);
+            r.block = r.data.empty() ? material_heap::material_block_h{}
+                                     : material_heap::allocate(r.data.data(), static_cast<u32>(r.data.size()));
+            r.row.data = r.block.offset;
+
+            const gpu::MaterialRow out = written(r);
+            table::write(g_rows, 0, row, &out);
+            change_log::push(g_log, row);
+        }
+
+        // g_mutex held
+        void mark_placeholder_rows()
+        {
+            for (u32 row = 0; row < g_records.size(); row++)
+            {
+                if (g_records[row].live && g_records[row].placeholder) { mark_dirty(row); }
+            }
         }
 
         // g_mutex held
@@ -71,8 +122,9 @@ namespace tau::renderer::materials
             r.row.alpha_cutoff = material.alpha_cutoff;
             r.shader = material.shader.guid();
             // decal classes are no surface classes
-            r.row.material_class =
-                material.domain == material_domain_e::DECAL ? TAU_MATERIAL_CLASS_NONE : class_of(r.shader);
+            r.placeholder = false;
+            r.row.material_class = material.domain == material_domain_e::DECAL ? TAU_MATERIAL_CLASS_NONE
+                                                                               : class_of(r.shader, r.placeholder);
             r.live = true;
             mark_dirty(row);
         }
@@ -134,11 +186,21 @@ namespace tau::renderer::materials
             record_t& r = g_records[row];
             if (!r.live || (r.row.flags & TAU_MATERIAL_DOMAIN_MASK) == TAU_MATERIAL_DOMAIN_DECAL) { continue; }
 
-            const u32 index = class_of(r.shader);
-            if (index == r.row.material_class) { continue; }
+            bool placeholder = false;
+            const u32 index = class_of(r.shader, placeholder);
+            if (index == r.row.material_class && placeholder == r.placeholder) { continue; }
             r.row.material_class = index;
+            r.placeholder = placeholder;
             mark_dirty(row);
         }
+    }
+
+    void set_placeholder(u32 row)
+    {
+        std::scoped_lock lock(g_mutex);
+        if (row == g_placeholder) { return; }
+        g_placeholder = row;
+        mark_placeholder_rows();
     }
 
     u32 class_mask()
@@ -151,29 +213,23 @@ namespace tau::renderer::materials
     {
         {
             std::scoped_lock lock(g_mutex);
+            // the placeholder's block moves with its rewrite: first, then the rows drawn as it
+            if (g_placeholder < g_records.size() && g_records[g_placeholder].dirty)
+            {
+                write_row(g_placeholder);
+                mark_placeholder_rows();
+            }
+
             g_class_mask = 0;
             for (const record_t& r : g_records)
             {
-                if (r.live && r.row.material_class < TAU_MATERIAL_CLASS_MAX)
-                {
-                    g_class_mask |= 1u << r.row.material_class;
-                }
+                const u32 c = r.live ? written(r).material_class : TAU_MATERIAL_CLASS_NONE;
+                if (c < TAU_MATERIAL_CLASS_MAX) { g_class_mask |= 1u << c; }
             }
             for (const u32 row : g_dirty)
             {
-                // removed and added again in one frame: listed twice
-                record_t& r = g_records[row];
-                if (!r.dirty) { continue; }
-                r.dirty = false;
-                if (!r.live) { continue; }
-
-                material_heap::free(r.block);
-                r.block = r.data.empty() ? material_heap::material_block_h{}
-                                         : material_heap::allocate(r.data.data(), static_cast<u32>(r.data.size()));
-                r.row.data = r.block.offset;
-
-                table::write(g_rows, 0, row, &r.row);
-                change_log::push(g_log, row);
+                // removed and added again in one frame, or written above: listed twice
+                if (g_records[row].dirty) { write_row(row); }
             }
             g_dirty.clear();
         }

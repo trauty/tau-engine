@@ -14,6 +14,7 @@
 #include "tau/render/scene.h"
 #include "tau/render/settings.h"
 #include "tau/rhi/context.h"
+#include "tau/rhi/pipelines.h"
 #include "tau/rhi/renderdoc.h"
 #include "tau/time.h"
 #include "tau/vfs.h"
@@ -100,7 +101,7 @@ namespace tau::engine
                 if (std::filesystem::exists(map, ec)) { tau::assets::read_guid_map(map.generic_string()); }
             }
         }
-        // before the pipelines: it mounts the class-dependent passes
+        // the engine's list; a project mounted later loads its own before the pipelines' first build
         tau::renderer::classes::load();
 
         tau::reflection::build();
@@ -214,8 +215,9 @@ namespace tau::engine
                 tau::input::detail::process(event, handled_by_user);
             }
 
-            // before game code: what finished loading is bound this frame
+            // before game code: what finished loading is bound this frame, rebuilt pipelines too
             tau::cpu_timers::set(stage_e::ASSETS);
+            tau::renderer::pipelines::update();
             tau::assets::update();
 
             tau::cpu_timers::set(stage_e::FIXED);

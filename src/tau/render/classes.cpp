@@ -9,6 +9,7 @@
 #include "tau/rhi/shader_shared.h"
 #include "tau/vfs.h"
 
+#include <algorithm>
 #include <mutex>
 #include <string>
 #include <vector>
@@ -25,7 +26,13 @@ namespace tau::renderer::classes
         };
 
         std::mutex g_mutex;
+        // the applied list: class ids
         std::vector<class_t> g_classes;
+        // read by prepare(), applied by apply()
+        std::vector<class_t> g_prepared;
+        bool g_have_prepared = false;
+        std::string g_prepared_from;
+        std::vector<asset_guid_t> g_changing;
         // cooked engine pass paths served from the list's folder
         std::vector<std::string> g_mounted;
 
@@ -71,6 +78,12 @@ namespace tau::renderer::classes
 
     void load()
     {
+        prepare();
+        apply();
+    }
+
+    void prepare(std::span<const asset_guid_t> changing)
+    {
         list_t list;
         std::string from;
         for (const std::string_view ns : {vfs::GAME_NS, vfs::ENGINE_NS})
@@ -95,16 +108,36 @@ namespace tau::renderer::classes
                 vfs::mount(alias, physical);
                 g_mounted.push_back(alias);
             }
-            g_classes = std::move(list.classes);
+            g_prepared = std::move(list.classes);
+            g_have_prepared = true;
+            g_prepared_from = from;
+            g_changing.assign(changing.begin(), changing.end());
+        }
+
+        // the changing classes' materials to the placeholder
+        if (!changing.empty()) { materials::resolve_classes(); }
+    }
+
+    void apply()
+    {
+        {
+            std::scoped_lock lock(g_mutex);
+            if (g_have_prepared)
+            {
+                g_classes = std::move(g_prepared);
+                g_prepared.clear();
+                g_have_prepared = false;
+            }
+            g_changing.clear();
 
             std::vector<std::string> names;
             for (const class_t& c : g_classes) { names.push_back(c.name); }
             pipelines::set_class_names(names);
 
-            if (!from.empty())
+            if (!g_prepared_from.empty())
             {
                 TAU_LOG_INFO("CLASSES", "{} material classes, {} passes cooked against them ({})", g_classes.size(),
-                             g_mounted.size(), from);
+                             g_mounted.size(), g_prepared_from);
             }
         }
 
@@ -117,6 +150,9 @@ namespace tau::renderer::classes
         for (const std::string& alias : g_mounted) { vfs::unmount(alias); }
         g_mounted.clear();
         g_classes.clear();
+        g_prepared.clear();
+        g_have_prepared = false;
+        g_changing.clear();
     }
 
     u32 index_of(asset_guid_t shader)
@@ -127,6 +163,20 @@ namespace tau::renderer::classes
             if (g_classes[i].guid == shader) { return i; }
         }
         return TAU_MATERIAL_CLASS_NONE;
+    }
+
+    bool is_class(asset_guid_t shader)
+    {
+        std::scoped_lock lock(g_mutex);
+        const auto has = [shader](const std::vector<class_t>& list)
+        { return std::ranges::any_of(list, [shader](const class_t& c) { return c.guid == shader; }); };
+        return has(g_classes) || (g_have_prepared && has(g_prepared));
+    }
+
+    bool changing(asset_guid_t shader)
+    {
+        std::scoped_lock lock(g_mutex);
+        return std::ranges::find(g_changing, shader) != g_changing.end();
     }
 
     u32 count()

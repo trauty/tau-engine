@@ -41,9 +41,8 @@ int main(int argc, char* argv[])
     }
     // engine:// stays on the engine's own tree, mounted by engine::init()
     tau::project::mount(project);
-    // the project's class passes
+    // the project's class passes, then every kernel built once
     tau::renderer::classes::load();
-    tau::renderer::pipelines::build_all();
     tau::renderer::pipelines::freeze();
 
     tau::world_t& world = tau::engine::get_active_world();

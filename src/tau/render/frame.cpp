@@ -594,6 +594,7 @@ namespace tau::renderer::frame
         g_fallbacks.mesh = assets::pin(assets::load<mesh_t>(FALLBACK_MESH_PATH));
         g_fallbacks.material = assets::pin(assets::load<material_t>(FALLBACK_MATERIAL_PATH));
         g_fallbacks.default_material = assets::pin(assets::load<material_t>(DEFAULT_MATERIAL_PATH));
+        g_fallbacks.pending_material = assets::pin(assets::load<material_t>(PENDING_MATERIAL_PATH));
 
         overlay::init();
         outline::init();
@@ -633,6 +634,7 @@ namespace tau::renderer::frame
         assets::unpin(g_fallbacks.mesh);
         assets::unpin(g_fallbacks.material);
         assets::unpin(g_fallbacks.default_material);
+        assets::unpin(g_fallbacks.pending_material);
     }
 
     void shutdown()
@@ -818,6 +820,8 @@ namespace tau::renderer::frame
             // instances (TLAS rows name BLASes and material rows)
             skinning::build(w);
             geometry::build(w);
+            const material_t* pending = assets::get(g_fallbacks.pending_material);
+            materials::set_placeholder(pending ? pending->row : table::NO_SLOT);
             materials::build(w);
             render_scene_t* rs = scene::of(world);
             if (rs)
