@@ -5,6 +5,7 @@
 // at their own depth (transparent.slang)
 import tau_fog;
 import tau_globals;
+import tau_view;
 
 #include "tau/rhi/shader_shared.h"
 

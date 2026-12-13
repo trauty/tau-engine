@@ -2,14 +2,7 @@
 // stream per pixel and sample
 module tau_sampling;
 
-static const float PI = 3.14159265358979f;
-
-public uint pcg_hash(uint v)
-{
-    const uint state = v * 747796405u + 2891336453u;
-    const uint word = ((state >> ((state >> 28u) + 4u)) ^ state) * 277803737u;
-    return (word >> 22u) ^ word;
-}
+import tau_math;
 
 public uint rng_seed(uint2 pixel, uint frame) { return pcg_hash(pixel.x + pcg_hash(pixel.y + pcg_hash(frame))); }
 
@@ -18,18 +11,6 @@ public float rng_next(inout uint state)
 {
     state = pcg_hash(state);
     return float(state >> 8) * (1.0f / 16777216.0f);
-}
-
-public float luminance(float3 c) { return dot(c, float3(0.2126f, 0.7152f, 0.0722f)); }
-
-// orthonormal basis around n (Duff et al. 2017)
-public void make_basis(float3 n, out float3 t, out float3 b)
-{
-    const float s = n.z >= 0.0f ? 1.0f : -1.0f;
-    const float a = -1.0f / (s + n.z);
-    const float bb = n.x * n.y * a;
-    t = float3(1.0f + s * n.x * n.x * a, s * bb, -s * n.x);
-    b = float3(bb, s + n.y * n.y * a, -n.y);
 }
 
 // cosine-weighted hemisphere around n; pdf = cos / pi
@@ -69,34 +50,4 @@ public void sample_sphere_light(float3 o, float3 c, float r, float2 u, out float
     // o + t dir meets the sphere at t = b - sqrt(b^2 - (d^2 - r^2))
     const float b = dot(dir, to);
     dist = b - sqrt(max(b * b - (d * d - r * r), 0.0f));
-}
-
-// GGX visible normals (Heitz 2018) in the frame (t, b, n), a = roughness^2; the half vector
-public float3 sample_ggx_vndf(float3 v_l, float a, float2 u)
-{
-    const float3 vh = normalize(float3(a * v_l.x, a * v_l.y, v_l.z));
-    const float lensq = vh.x * vh.x + vh.y * vh.y;
-    const float3 t1 = lensq > 0.0f ? float3(-vh.y, vh.x, 0.0f) * rsqrt(lensq) : float3(1.0f, 0.0f, 0.0f);
-    const float3 t2 = cross(vh, t1);
-    const float r = sqrt(u.x);
-    const float phi = 2.0f * PI * u.y;
-    const float p1 = r * cos(phi);
-    float p2 = r * sin(phi);
-    const float sv = 0.5f * (1.0f + vh.z);
-    p2 = (1.0f - sv) * sqrt(max(0.0f, 1.0f - p1 * p1)) + sv * p2;
-    const float3 nh = p1 * t1 + p2 * t2 + sqrt(max(0.0f, 1.0f - p1 * p1 - p2 * p2)) * vh;
-    return normalize(float3(a * nh.x, a * nh.y, max(0.0f, nh.z)));
-}
-
-// pdf of l = reflect(-v, h) under sample_ggx_vndf: D(h) G1(v) / (4 n.v)
-public float pdf_ggx_vndf(float3 n, float3 v, float3 l, float a)
-{
-    const float3 h = normalize(v + l);
-    const float nh = saturate(dot(n, h));
-    const float nv = max(dot(n, v), 1e-4f);
-    const float a2 = a * a;
-    const float dd = nh * nh * (a2 - 1.0f) + 1.0f;
-    const float d = a2 / (PI * dd * dd);
-    const float g1 = 2.0f * nv / (nv + sqrt(a2 + (1.0f - a2) * nv * nv));
-    return d * g1 / (4.0f * nv);
 }

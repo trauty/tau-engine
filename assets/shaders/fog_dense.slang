@@ -20,9 +20,11 @@
 import tau_fog;
 import tau_globals;
 import tau_lighting;
+import tau_lights;
 import tau_noise;
 import tau_sampling;
 import tau_sh;
+import tau_view;
 import tau_world_grid;
 
 #include "tau/rhi/shader_shared.h"
@@ -225,13 +227,11 @@ float3 dense_light(FogDenseParams p, FogData* f, LightMedium lm, float3 pos, flo
     if ((p.flags & (TAU_FROXEL_LOCAL | TAU_FROXEL_SKIP_LOCAL)) != TAU_FROXEL_LOCAL || r.count == 0u) { return L; }
     Light* lights = (Light*)r.lights;
     LightShape* shapes = (LightShape*)r.shapes;
-    uint* grid = (uint*)r.grid;
-    const uint cell = light_grid_cell(r, pos);
-    const uint count = world_grid_count(grid, cell);
+    const LightCell lc = light_cell_all_kinds(r, pos);
     const bool skip_pixel = (p.flags & TAU_FROXEL_SKIP_OPTED) != 0u;
-    for (uint k = 0; k < count; ++k)
+    for (uint k = 0; k < lc.listed; ++k)
     {
-        const uint id = world_grid_id(grid, cell, k);
+        const uint id = lc.id(k);
         const Light light = lights[id];
         if (skip_pixel && (light.flags & TAU_LIGHT_VOLUMETRIC_PIXEL) != 0u) { continue; }
         float3 l;
@@ -477,7 +477,7 @@ void cs_dense_march(uint3 tid: SV_DispatchThreadID, uint3 gtid: SV_GroupThreadID
                             mx = max(mx, v);
                         }
                     }
-                    hv.rgb *= globals.exposure / max(globals.prev_exposure, 1e-30f);
+                    hv.rgb *= history_scale();
                     o = lerp(clamp(hv, mn, mx), cur, p.blend);
                     // the depth moments blended by the extinction each side brings
                     const float wh = (1.0f - p.blend) * (1.0f - hv.a) * float(hd.g > 0.0f);

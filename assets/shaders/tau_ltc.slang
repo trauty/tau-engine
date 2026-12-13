@@ -1,38 +1,22 @@
 // area lights: one-sided rectangles and tubes, shaded with linearly transformed cosines (Heitz, Dupuy, Hill, Neubelt
-// 2016) through the table in globals.ltc_lut (ltc_data.h, fitted to tau_lighting.slang's GGX). A tube is shaded as the
+// 2016) through the table in globals.ltc_lut (ltc_data.h, fitted to tau_brdf.slang's GGX). A tube is shaded as the
 // rectangle through its axis that faces the shading point (2 r wide, its end caps folded into the length at equal
 // area): exact for the cylinder's silhouette seen from the side. Both have uniform radiance color/area, so `color` is
 // the intensity seen face-on, as a point light's
 module tau_ltc;
 
+import tau_brdf;
 import tau_globals;
-import tau_sampling;
+import tau_lights;
 
 #include "tau/rhi/shader_shared.h"
-
-public bool light_is_area(Light light) { return (light.flags & TAU_LIGHT_AREA) != 0u; }
-
-// the table's texel for a perceptual roughness and n.v; the amplitude half starts at u = 0.5
-float2 ltc_uv(float roughness, float nv)
-{
-    return (float2(saturate(roughness), sqrt(saturate(1.0 - nv))) * float(TAU_LTC_SIZE - 1) + 0.5) /
-           float2(2.0 * TAU_LTC_SIZE, TAU_LTC_SIZE);
-}
-
-// tau's GGX directional albedo with F = 1 and its Schlick part: integral of BRDF x cos = F0 x + (1 - F0) y
-public float2 ltc_amplitude(float roughness, float nv)
-{
-    return getTexture(globals.ltc_lut)
-        .SampleLevel(getSampler(TAU_SAMPLER_LINEAR_CLAMP), ltc_uv(roughness, nv) + float2(0.5, 0.0), 0.0)
-        .xy;
-}
 
 // the light's emitting quad as seen from pos: its half-edge vectors a, b (corners centre +- a +- b), the normal of its
 // side facing pos and its area; false when pos is behind a rectangle
 public bool area_light_quad(Light light, LightShape shape, float3 pos, out float3 a, out float3 b, out float3 nq,
                             out float area)
 {
-    area = light.spot_scale;
+    area = light_area(light);
     if ((light.flags & TAU_LIGHT_RECT) != 0u)
     {
         a = shape.axis;
@@ -53,14 +37,6 @@ public bool area_light_quad(Light light, LightShape shape, float3 pos, out float
     a = ah * (length(shape.axis) + 0.7853982 * r);
     b = cross(ah, nq) * r;
     return true;
-}
-
-// the point lights' range window (tau_lighting.slang local_light_incident) without the 1 / d^2
-public float range_window(float d2, float range)
-{
-    const float r4 = (d2 * d2) / (range * range * range * range);
-    const float w = saturate(1.0 - r4);
-    return w * w;
 }
 
 // a point uniform on the light's quad (the path tracer, exact in expectation): radiance x window x cos at the light /
@@ -109,7 +85,6 @@ public float ltc_quad(float3 l0, float3 l1, float3 l2, float3 l3)
     const uint config =
         (l0.z > 0.0 ? 1u : 0u) | (l1.z > 0.0 ? 2u : 0u) | (l2.z > 0.0 ? 4u : 0u) | (l3.z > 0.0 ? 8u : 0u);
     uint n = 0;
-    // clang-format off
     switch (config)
     {
     case 1:  n = 3; L[1] = -L[1].z * L[0] + L[0].z * L[1]; L[2] = -L[3].z * L[0] + L[0].z * L[3]; break;
@@ -129,7 +104,6 @@ public float ltc_quad(float3 l0, float3 l1, float3 l2, float3 l3)
     // 0: below the horizon; 5, 10: impossible for a planar quad
     default: n = 0; break;
     }
-    // clang-format on
     if (n == 0) { return 0.0; }
     if (n == 3) { L[3] = L[0]; }
     if (n == 4) { L[4] = L[0]; }
@@ -140,7 +114,7 @@ public float ltc_quad(float3 l0, float3 l1, float3 l2, float3 l3)
     return abs(sum);
 }
 
-// BRDF x cos integrated over the light (eval_any_brdf_cos: roughness < 0 = Lambert only), times its radiance and range
+// BRDF x cos integrated over the light (roughness < 0: Lambert only), times its radiance and range
 // window; ng: a light entirely below the geometric surface gives nothing
 public float3 area_light_shade(Light light, LightShape shape, float3 pos, float3 ng, float3 n, float3 v, float3 albedo,
                                float roughness, float metallic)
@@ -175,17 +149,17 @@ public float3 area_light_shade(Light light, LightShape shape, float3 pos, float3
 
     const float2 uv = ltc_uv(roughness, nv);
     const Texture2D lut = getTexture(globals.ltc_lut);
-    const SamplerState clamp = getSampler(TAU_SAMPLER_LINEAR_CLAMP);
+    const SamplerState clamp = getSampler(SAMPLER_LINEAR_CLAMP);
     const float4 m = lut.SampleLevel(clamp, uv, 0.0);
     const float2 amp = lut.SampleLevel(clamp, uv + float2(0.5, 0.0), 0.0).xy;
     const float3x3 minv = float3x3(m.x, 0.0, m.y, 0.0, 1.0, 0.0, m.z, 0.0, m.w);
     float spec = ltc_quad(mul(minv, p0), mul(minv, p1), mul(minv, p2), mul(minv, p3));
 
-    const float3 f0 = lerp(float3(0.04), albedo, metallic);
+    const float3 f0 = specular_f0(albedo, metallic);
     // the diffuse term's (1 - F) at the half vector towards the centre, as a point light's
     const float3 l = to * rsqrt(max(d2, 1e-12));
     const float vh = saturate(dot(v, normalize(v + l)));
-    const float3 f = f0 + (1.0 - f0) * pow(1.0 - vh, 5.0);
+    const float3 f = fresnel_schlick(f0, vh);
     // an emissive decal's light: no highlight where traced reflections show its glow (a sharp rectangle in a glossy
     // floor); rougher surfaces keep it, the only highlight they get
     if ((light.flags & TAU_LIGHT_DIFFUSE_ONLY) != 0u && globals.refl_rough_max > 0.0)
@@ -193,7 +167,7 @@ public float3 area_light_shade(Light light, LightShape shape, float3 pos, float3
         spec *= 1.0 -
                 saturate((globals.refl_rough_max - roughness) / max(globals.refl_fade * globals.refl_rough_max, 1e-4));
     }
-    return radiance * (albedo * (1.0 - metallic) * (1.0 - f) * diff + (f0 * amp.x + (1.0 - f0) * amp.y) * spec);
+    return radiance * (albedo * (1.0 - metallic) * (1.0 - f) * diff + specular_albedo(f0, amp) * spec);
 }
 
 // an area light as one direction (to its centre) for a shaded class: the illuminance a plane facing that direction gets
@@ -221,6 +195,6 @@ public bool area_light_facing(Light light, LightShape shape, float3 pos, float3 
     const float ff =
         ltc_quad(float3(dot(q0, t1), dot(q0, t2), dot(q0, l)), float3(dot(q1, t1), dot(q1, t2), dot(q1, l)),
                  float3(dot(q2, t1), dot(q2, t2), dot(q2, l)), float3(dot(q3, t1), dot(q3, t2), dot(q3, l)));
-    illuminance = light.color * (range_window(d2, light.range) / max(area, 1e-8) * 3.14159265 * ff);
+    illuminance = light.color * (range_window(d2, light.range) / max(area, 1e-8) * PI * ff);
     return any(illuminance > 0.0);
 }

@@ -11,12 +11,12 @@
 module tau_shadow;
 
 import tau_globals;
+import tau_lights;
 
 #include "tau/rhi/shader_shared.h"
 
 public DirLightCascade dir_light_cascade(uint c) { return ((DirLightCascades*)globals.dir_light_cascades).cascades[c]; }
 
-// clang-format off
 public static const float2 POISSON16[16] = {
     float2(-0.94201624f, -0.39906216f), float2(0.94558609f, -0.76890725f), float2(-0.09418410f, -0.92938870f),
     float2(0.34495938f, 0.29387760f),   float2(-0.91588581f, 0.45771432f), float2(-0.81544232f, -0.87912464f),
@@ -25,7 +25,6 @@ public static const float2 POISSON16[16] = {
     float2(-0.24188840f, 0.99706507f),  float2(-0.81409955f, 0.91437590f), float2(0.19984126f, 0.78641367f),
     float2(0.14383161f, -0.14100790f)
 };
-// clang-format on
 
 // the texels a disc of POISSON16 x r gathers reach from its centre: r x the longest tap + a gather's 1.5 texels
 static const float POISSON16_REACH = 1.24f;
@@ -142,8 +141,8 @@ bool shadow_minmax(uint minmax, uint cell, uint levels, float2 tc, float reach, 
     }
     Texture2D mm = getTexture(minmax);
     uint2 size;
-    uint levels;
-    mm.GetDimensions(level, size.x, size.y, levels);
+    uint mips;
+    mm.GetDimensions(level, size.x, size.y, mips);
     const int2 last = int2(size) - 1;
     const int2 c0 = clamp(int2(floor((tc - reach) / float(cell << level))), 0, last);
     const int2 c1 = min(c0 + 1, last);
@@ -174,7 +173,7 @@ public bool dir_light_shadow_pcss(float3 pos, float3 ng, float2 noise, uint minm
     if (ci < 0) { return false; }
     const uint c = uint(ci);
     const DirLightCascade sc = dir_light_cascade(c);
-    const float a = noise.x * 6.2831853f;
+    const float a = noise.x * (2.0f * PI);
     const float2x2 rot = float2x2(cos(a), -sin(a), sin(a), cos(a));
     Texture2D atlas = getTexture(globals.dir_light_atlas);
     SamplerState smp = getSampler(SAMPLER_LINEAR_CLAMP);
@@ -240,9 +239,7 @@ public bool dir_light_shadow_pcss(float3 pos, float3 ng, float2 noise, uint minm
 }
 
 // a light's faces: the cube faces of a point / tube / rect light (+x, -x, +y, -y, +z, -z), one face along a spot's
-// axis; rendering and lookups share these, so the basis only has to agree with itself
-public bool light_is_spot(Light light) { return (light.flags & TAU_LIGHT_SPOT) != 0u; }
-
+// axis; rendering and lookups share these (light_shadows.cpp face_basis / face_scale mirror them)
 public void light_face_basis(Light light, uint face, out float3 fwd, out float3 right, out float3 up)
 {
     if (light_is_spot(light)) { fwd = light.direction; }
@@ -251,7 +248,7 @@ public void light_face_basis(Light light, uint face, out float3 fwd, out float3 
         fwd = 0.0f;
         fwd[face >> 1] = (face & 1u) != 0u ? -1.0f : 1.0f;
     }
-    const float3 ref = abs(fwd.y) < 0.99f ? float3(0.0f, 1.0f, 0.0f) : float3(1.0f, 0.0f, 0.0f);
+    const float3 ref = abs(fwd.y) < TAU_LIGHT_FACE_REF_LIMIT ? float3(0.0f, 1.0f, 0.0f) : float3(1.0f, 0.0f, 0.0f);
     right = normalize(cross(ref, fwd));
     up = cross(fwd, right);
 }
@@ -262,8 +259,22 @@ public float light_face_scale(Light light)
     if (!light_is_spot(light)) { return globals.light_shadow_scale; }
     // cos of the outer cone angle
     const float c = -light.spot_offset / light.spot_scale;
-    const float t = sqrt(max(1.0f - c * c, 0.0f)) / max(c, 0.2f);
-    return min(t, 4.0f) * globals.light_shadow_scale;
+    const float t = sqrt(max(1.0f - c * c, 0.0f)) / max(c, TAU_LIGHT_FACE_COS_MIN);
+    return min(t, TAU_LIGHT_FACE_TAN_MAX) * globals.light_shadow_scale;
+}
+
+// the face a lookup towards d0 (from the light) reads: a spot's one, else the cube face of d0's major axis
+public uint light_face_towards(Light light, float3 d0)
+{
+    const float3 ad = abs(d0);
+    uint face = 0u;
+    if (!light_is_spot(light))
+    {
+        face = ad.x >= ad.y && ad.x >= ad.z ? (d0.x < 0.0f ? 1u : 0u)
+               : ad.y >= ad.z               ? (d0.y < 0.0f ? 3u : 2u)
+                                            : (d0.z < 0.0f ? 5u : 4u);
+    }
+    return face;
 }
 
 // a world point's clip position in a face (tile-local)
@@ -298,14 +309,7 @@ public bool local_shadow_map(Light light, float3 pos, float3 ng, out float vis)
     vis = 1.0f;
     if (light.shadow_tile == TAU_LIGHT_SHADOW_NONE || globals.light_shadow_atlas == 0u) { return false; }
     const float3 d0 = pos - light.position;
-    const float3 ad = abs(d0);
-    uint face = 0u;
-    if (!light_is_spot(light))
-    {
-        face = ad.x >= ad.y && ad.x >= ad.z ? (d0.x < 0.0f ? 1u : 0u)
-               : ad.y >= ad.z               ? (d0.y < 0.0f ? 3u : 2u)
-                                            : (d0.z < 0.0f ? 5u : 4u);
-    }
+    const uint face = light_face_towards(light, d0);
     float3 fwd, right, up;
     light_face_basis(light, face, fwd, right, up);
     const float s = light_face_scale(light);
@@ -387,14 +391,7 @@ public bool local_shadow_coarse(Light light, float3 pos, float3 ng, out float vi
     vis = 1.0f;
     if (light.shadow_tile == TAU_LIGHT_SHADOW_NONE || globals.light_shadow_atlas == 0u) { return false; }
     const float3 d0 = pos - light.position;
-    const float3 ad = abs(d0);
-    uint face = 0u;
-    if (!light_is_spot(light))
-    {
-        face = ad.x >= ad.y && ad.x >= ad.z ? (d0.x < 0.0f ? 1u : 0u)
-               : ad.y >= ad.z               ? (d0.y < 0.0f ? 3u : 2u)
-                                            : (d0.z < 0.0f ? 5u : 4u);
-    }
+    const uint face = light_face_towards(light, d0);
     float3 fwd, right, up;
     light_face_basis(light, face, fwd, right, up);
     const float s = light_face_scale(light);

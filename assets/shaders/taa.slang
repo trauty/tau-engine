@@ -6,6 +6,7 @@
 // (a bright sample does not dominate its edge); the history keeps the linear HDR, the sample count in alpha
 import tau_globals;
 import tau_noise;
+import tau_view;
 
 #include "tau/rhi/shader_shared.h"
 
@@ -27,20 +28,18 @@ static const float SHARP = 2.29f;
 groupshared float3 gs_color[TILE * TILE];
 groupshared float gs_depth[TILE * TILE];
 
-float luma(float3 c) { return dot(c, float3(0.2126f, 0.7152f, 0.0722f)); }
-
 float3 rgb_to_ycocg(float3 c)
 { return float3(0.25f * c.r + 0.5f * c.g + 0.25f * c.b, 0.5f * (c.r - c.b), 0.5f * c.g - 0.25f * (c.r + c.b)); }
 
 float3 ycocg_to_rgb(float3 c) { return float3(c.x + c.y - c.z, c.x + c.z, c.x - c.y - c.z); }
 
 // c / (1 + luma) in YCoCg, and back
-float3 weigh(float3 c) { return rgb_to_ycocg(c / (1.0f + luma(c))); }
+float3 weigh(float3 c) { return rgb_to_ycocg(c / (1.0f + luminance(c))); }
 
 float3 unweigh(float3 w)
 {
     const float3 c = max(ycocg_to_rgb(w), 0.0f);
-    return c / max(1.0f - luma(c), 1e-4f);
+    return c / max(1.0f - luminance(c), 1e-4f);
 }
 
 // a sample as the history may hold it: finite, not negative
@@ -157,8 +156,7 @@ void cs_taa(uint3 tid: SV_DispatchThreadID, uint3 gtid: SV_GroupThreadID, uint3 
         else
         {
             const float2 buv = (float2(bp) + 0.5f) * globals.inv_render_size;
-            const float4 w = mul(globals.inv_view_proj_rel, float4(buv * 2.0f - 1.0f, best_depth, 1.0f));
-            const float3 pos = globals.camera_pos.xyz + w.xyz / w.w;
+            const float3 pos = world_pos(buv, best_depth);
             const float4 pclip = mul(globals.prev_view_proj, float4(pos, 1.0f));
             const float2 cam = clip_motion(pclip, mul(globals.view_proj, float4(pos, 1.0f)));
             const bool mover = length((motion - cam) * float2(globals.render_size)) > 0.25f;
@@ -171,7 +169,7 @@ void cs_taa(uint3 tid: SV_DispatchThreadID, uint3 gtid: SV_GroupThreadID, uint3 
             float4 mid;
             const float4 h = catmull_rom(getTexture(p.history), prev_uv, float2(globals.render_size), mid);
             // in this frame's exposure
-            hist = sane(h.rgb) * (globals.exposure / max(globals.prev_exposure, 1e-30f));
+            hist = sane(h.rgb) * history_scale();
             n_prev = max(mid.a, 0.0f);
         }
     }
@@ -179,7 +177,7 @@ void cs_taa(uint3 tid: SV_DispatchThreadID, uint3 gtid: SV_GroupThreadID, uint3 
     if (p.accumulate != 0u && n_prev >= N_ACCUMULATE)
     {
         const float4 own = getTexture(p.history).Load(int3(tid.xy, 0));
-        getStorageImage(p.out)[tid.xy] = float4(own.rgb * (globals.exposure / max(globals.prev_exposure, 1e-30f)), own.a);
+        getStorageImage(p.out)[tid.xy] = float4(own.rgb * history_scale(), own.a);
         return;
     }
     const float n = p.accumulate != 0u ? n_prev + 1.0f : min(n_prev + 1.0f, N_MAX);

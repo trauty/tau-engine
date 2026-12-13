@@ -12,8 +12,10 @@
 import tau_fog;
 import tau_globals;
 import tau_lighting;
+import tau_lights;
 import tau_noise;
 import tau_sampling;
+import tau_view;
 
 #include "tau/rhi/shader_shared.h"
 
@@ -218,7 +220,7 @@ void fog_lights<let DENSE : bool>(uint3 tid, uint3 gtid)
         const float span = atan2(hi - tc, h) - th_a;
         if (span <= 1e-6f) { continue; }
         // the integrand over theta is the falloff flattened: what is left varies with the angle covered
-        const uint n = clamp(uint(ceil(float(p.samples) * span * (1.0f / 3.14159265f))), 1u, max(p.samples, 1u));
+        const uint n = clamp(uint(ceil(float(p.samples) * span * (1.0f / PI))), 1u, max(p.samples, 1u));
         const float inv_n = 1.0f / float(n);
         const float vol = shapes[slot].volumetric * inv_n;
         const float u0 = frac(jitter + float(i) * 0.6180340f);
@@ -309,7 +311,7 @@ void fog_lights<let DENSE : bool>(uint3 tid, uint3 gtid)
                             mx = max(mx, v);
                         }
                     }
-                    const float3 hc = clamp(hv.rgb * (globals.exposure / max(globals.prev_exposure, 1e-30f)), mn, mx);
+                    const float3 hc = clamp(hv.rgb * history_scale(), mn, mx);
                     o = lerp(hc, S, p.blend);
                     // the depth moments blended by the luminance each side brings
                     const float2 hd =

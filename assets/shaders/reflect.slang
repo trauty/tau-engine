@@ -10,6 +10,7 @@
 // 3. cs_reflect_temporal: reprojects the reflected point (the surface pushed back along the view ray by the hit
 //    distance), clipped to this frame's 5x5 range, over a short history.
 // The result is the BRDF-weighted mean reflected radiance, pre-exposed: the lighting takes it x the env BRDF
+import tau_brdf;
 import tau_classes;
 import tau_gbuffer;
 import tau_gi_screen;
@@ -24,25 +25,9 @@ import tau_sampling;
 import tau_screen_ambient;
 import tau_sky;
 import tau_trace;
+import tau_view;
 
 #include "tau/rhi/shader_shared.h"
-
-static const float PI = 3.14159265358979f;
-
-// the specular lobe D x Vis x cos, no Fresnel (the env BRDF applies it): the resolve's weight
-float spec_lobe(float3 n, float3 v, float3 l, float a)
-{
-    const float nl = dot(n, l);
-    if (nl <= 0.0f) { return 0.0f; }
-    const float nv = max(dot(n, v), 1e-4f);
-    const float nh = saturate(dot(n, normalize(v + l)));
-    const float a2 = a * a;
-    const float dd = nh * nh * (a2 - 1.0f) + 1.0f;
-    const float d = a2 / (PI * dd * dd);
-    const float gv = nl * sqrt(nv * nv * (1.0f - a2) + a2);
-    const float gl = nv * sqrt(nl * nl * (1.0f - a2) + a2);
-    return d * 0.5f / max(gv + gl, 1e-5f) * nl;
-}
 
 // the pixel of block q tracing this frame: it cycles through the block in an ordered-dither order (consecutive frames
 // far apart), shifted per block, so every pixel gets its own ray once per scale^2 frames (a curved mirror changes
@@ -65,12 +50,6 @@ float lobe_alpha(float roughness)
 {
     const float r = max(roughness, TAU_REFL_ALPHA_MIN);
     return r * r;
-}
-
-float3 world_pos(float2 uv, float depth)
-{
-    const float4 w = mul(globals.inv_view_proj_rel, float4(uv * 2.0f - 1.0f, depth, 1.0f));
-    return globals.camera_pos.xyz + w.xyz / w.w;
 }
 
 // the shading normal turned towards the viewer where it faces away
@@ -100,7 +79,7 @@ bool screen_lookup(ReflectParams p, float3 hit_pos, float3 hit_ng, out float3 ra
     const float2 prev_uv = uv + getStorageImage(p.motion)[px].xy;
     if (any(prev_uv <= 0.0f) || any(prev_uv >= 1.0f)) { return false; }
     const float4 c = getTexture(p.prev_color).Load(int3(int2(prev_uv * float2(globals.render_size)), 0));
-    radiance = c.rgb * (globals.exposure / max(globals.prev_exposure, 1e-30f));
+    radiance = c.rgb * history_scale();
     return all(c == c);
 }
 
@@ -205,7 +184,7 @@ bool ssr_radiance(ReflectParams p, int2 px, float3 hit_pos, out float3 radiance,
     moving = pclip.w <= 1e-4f || any(abs(cam_uv - prev_uv) * float2(globals.render_size) > 0.5f);
     if (any(prev_uv <= 0.0f) || any(prev_uv >= 1.0f)) { return false; }
     const float4 c = getTexture(p.prev_color).Load(int3(int2(prev_uv * float2(globals.render_size)), 0));
-    radiance = c.rgb * (globals.exposure / max(globals.prev_exposure, 1e-30f));
+    radiance = c.rgb * history_scale();
     return all(c == c);
 }
 
@@ -425,7 +404,8 @@ void cs_reflect_resolve(uint3 tid: SV_DispatchThreadID)
             // lobe / pdf: with a lobe this narrow the pdfs span orders of magnitude and one ray of a few takes all
             // the weight, another each frame; the doubled lobe only tests the fit, the rays already follow it
             const float3 l = rb.w >= TAU_REFL_MISS_T ? rb.xyz : normalize(qpos + rb.xyz * rb.w - pos);
-            const float w = we * (spec_lobe(n, v, l, a) + 1e-12f);
+            // the specular lobe without Fresnel (the env BRDF applies it)
+            const float w = we * (specular_lobe(n, v, l, a) + 1e-12f);
             sum += getStorageImage(p.ray_a)[q].rgb * w;
             sum_t += min(rb.w, TAU_REFL_MISS_T) * w;
             wsum += w;
@@ -514,7 +494,7 @@ void cs_reflect_temporal(uint3 tid: SV_DispatchThreadID)
         {
             hs /= hw;
             // last frame's exposure into this one's
-            const float3 prev = hs.rgb * (globals.exposure / max(globals.prev_exposure, 1e-30f));
+            const float3 prev = hs.rgb * history_scale();
             const float cnt_n = min(hs.a + 1.0f, n_cap);
             const float4 blended = float4(lerp(clamp(prev, lo, hi), cur.rgb, 1.0f / cnt_n), cnt_n);
             // one bad texel never spreads through the history

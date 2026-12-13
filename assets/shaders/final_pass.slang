@@ -5,6 +5,7 @@ import tau_color;
 import tau_globals;
 import tau_noise;
 import tau_sampling;
+import tau_view;
 
 #include "tau/rhi/shader_shared.h"
 
@@ -53,7 +54,7 @@ void final_pass<let LUT : bool>(uint3 tid)
     }
     if ((p.flags & TAU_FINAL_WHITE_BALANCE) != 0u) { c = max(mul(p.white_balance, float4(c, 0.0f)), 0.0f); }
     if ((p.flags & TAU_FINAL_CONTRAST) != 0u) { c = MIDDLE_GREY * pow(c / MIDDLE_GREY, p.contrast); }
-    if ((p.flags & TAU_FINAL_SATURATION) != 0u) { c = max(lerp(float3(luma_709(c)), c, p.saturation), 0.0f); }
+    if ((p.flags & TAU_FINAL_SATURATION) != 0u) { c = max(lerp(float3(luminance(c)), c, p.saturation), 0.0f); }
 
     float3 e = linear_to_srgb(tonemap(c, p.tonemap));
     if ((p.flags & TAU_FINAL_LGG) != 0u)
@@ -93,8 +94,7 @@ struct OutputVertex
 OutputVertex vs_output(uint vertex_id: SV_VertexID)
 {
     OutputVertex o;
-    const float2 uv = float2((vertex_id << 1) & 2, vertex_id & 2);
-    o.position = float4(uv * 2.0f - 1.0f, 0.0f, 1.0f);
+    o.position = fullscreen_position(vertex_id);
     return o;
 }
 

@@ -12,10 +12,10 @@ import tau_globals;
 import tau_irradiance;
 import tau_probes;
 import tau_sampling;
+import tau_view;
 
 #include "tau/rhi/shader_shared.h"
 
-static const float PI = 3.14159265358979f;
 static const float2 POISSON[4] = { float2(-0.49f, -0.71f), float2(0.83f, -0.28f), float2(-0.62f, 0.58f),
                                    float2(0.37f, 0.86f) };
 
@@ -33,8 +33,7 @@ void upscale_pixel<let FIXUP : int>(GiUpscaleParams p, int2 px)
         return;
     }
     const float2 uv = (float2(px) + 0.5f) * globals.inv_render_size;
-    const float4 w4 = mul(globals.inv_view_proj_rel, float4(uv * 2.0f - 1.0f, depth, 1.0f));
-    const float3 rel = w4.xyz / w4.w;
+    const float3 rel = world_rel(uv, depth);
     const float3 pos = globals.camera_pos.xyz + rel;
     const float3 v = normalize(-rel);
     const float4 nrm = getStorageImage(p.normal)[px];
@@ -158,7 +157,7 @@ void upscale_pixel<let FIXUP : int>(GiUpscaleParams p, int2 px)
             hist /= hw;
             hist_s /= hw;
             // last frame's exposure into this one's
-            hist.rgb *= globals.exposure / max(globals.prev_exposure, 1e-30f);
+            hist.rgb *= history_scale();
             dyn = lerp(hist_s.z, mv, 0.25f);
             // about a quarter of the rays on movers already gets the short history
             const float n_cap = mover ? p.n_dyn : lerp(p.n_max, min(p.n_dyn, p.n_max), saturate(dyn * 4.0f));

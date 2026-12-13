@@ -1,4 +1,6 @@
+import tau_color;
 import tau_globals;
+import tau_view;
 import tau_trace;
 import tau_classes;
 
@@ -14,17 +16,6 @@ struct RayHit
     uint instance;
     TraceHit trace;
 };
-
-float3 srgb_to_linear(float3 c) { return select(c <= 0.04045f, c / 12.92f, pow((c + 0.055f) / 1.055f, 2.4f)); }
-
-float3 instance_color(uint id)
-{
-    uint h = id * 0x9E3779B9u;
-    h ^= h >> 16;
-    h *= 0x85EBCA6Bu;
-    h ^= h >> 13;
-    return float3(h & 0xFFu, (h >> 8) & 0xFFu, (h >> 16) & 0xFFu) / 255.0f * 0.8f + 0.2f;
-}
 
 // the opaque mask, masked surfaces alpha tested
 RayHit trace_primary(float3 origin, float3 dir)
@@ -53,7 +44,7 @@ void ray_view(uint3 tid: SV_DispatchThreadID)
 
     // reverse z: any depth in (0, 1] lies on the ray
     const float2 uv = (float2(tid.xy) + 0.5f) / float2(size);
-    const float4 w = mul(globals.inv_view_proj_rel, float4(uv * 2.0f - 1.0f, 0.5f, 1.0f));
+    const float4 w = unproject_rel(uv, 0.5f);
     const float3 origin = globals.camera_pos.xyz;
     const float3 dir = normalize(w.xyz / w.w);
 
@@ -73,7 +64,7 @@ void ray_view(uint3 tid: SV_DispatchThreadID)
         {
         // log scale, white at 0.25 m, black past 250 m
         case TAU_DEBUG_VIEW_RAY_DISTANCE: c = 1.0f - saturate(log2(max(hit.t, 0.25f) / 0.25f) / log2(1e3f)); break;
-        case TAU_DEBUG_VIEW_RAY_INSTANCE: c = instance_color(hit.instance); break;
+        case TAU_DEBUG_VIEW_RAY_INSTANCE: c = hash_color(hit.instance); break;
         case TAU_DEBUG_VIEW_RAY_ALBEDO:
             c = m.albedo;
             linear = true;

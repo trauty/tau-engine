@@ -3,6 +3,7 @@
 module tau_sky;
 
 import tau_globals;
+import tau_view;
 
 #include "tau/rhi/shader_shared.h"
 
@@ -27,9 +28,8 @@ public float3 sky_background(uint2 pixel)
 {
     const float2 uv = (float2(pixel) + 0.5f) * globals.inv_render_size;
     // the pixel's ray and its neighbour's: its footprint
-    const float4 a = mul(globals.inv_view_proj_rel, float4(uv * 2.0f - 1.0f, 1.0f, 1.0f));
-    const float4 b = mul(globals.inv_view_proj_rel,
-                         float4((uv + float2(globals.inv_render_size.x, 0.0f)) * 2.0f - 1.0f, 1.0f, 1.0f));
+    const float4 a = unproject_rel(uv, 1.0f);
+    const float4 b = unproject_rel(uv + float2(globals.inv_render_size.x, 0.0f), 1.0f);
     const float3 d = normalize(a.xyz / a.w);
     return sky_radiance(d, length(normalize(b.xyz / b.w) - d));
 }

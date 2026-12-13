@@ -4,6 +4,7 @@
 // lighting's ambient and SSR's fallback where the screen doesn't know
 module tau_screen_ambient;
 
+import tau_brdf;
 import tau_gi_screen;
 import tau_globals;
 import tau_irradiance;

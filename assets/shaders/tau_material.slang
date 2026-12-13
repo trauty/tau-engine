@@ -3,6 +3,7 @@
 // (IShadedClass) also has its own lighting response, shade(), in place of the engine's model
 module tau_material;
 
+__exported import tau_brdf;
 __exported import tau_globals;
 
 #include "tau/rhi/shader_shared.h"

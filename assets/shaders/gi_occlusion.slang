@@ -10,19 +10,11 @@ import tau_gbuffer;
 import tau_gi_screen;
 import tau_globals;
 import tau_noise;
+import tau_view;
 
 #include "tau/rhi/shader_shared.h"
 
-static const float PI = 3.14159265358979f;
-
 float clamped_acos(float x) { return acos(clamp(x, -1.0f, 1.0f)); }
-
-// camera-relative position at a full-res uv and device depth
-float3 rel_pos(float2 uv, float d)
-{
-    const float4 w = mul(globals.inv_view_proj_rel, float4(uv * 2.0f - 1.0f, d, 1.0f));
-    return w.xyz / w.w;
-}
 
 int2 full_res_pixel(int2 q, uint scale) { return min(q * int(scale), int2(globals.render_size) - 1); }
 
@@ -44,7 +36,7 @@ void cs_gi_occlusion(uint3 tid: SV_DispatchThreadID)
         return;
     }
     const float2 uv = (float2(px) + 0.5f) * globals.inv_render_size;
-    const float3 pos = rel_pos(uv, depth);
+    const float3 pos = world_rel(uv, depth);
     const float3 n = oct_decode(nrm.xy);
     const float dist = length(pos);
     const float3 v = -pos / max(dist, 1e-6f);
@@ -65,7 +57,7 @@ void cs_gi_occlusion(uint3 tid: SV_DispatchThreadID)
         const float phi = (float(s) + u.x) * PI / float(p.slices);
         const float2 d2 = float2(cos(phi), sin(phi));
         // the slice's axis: the screen direction at this depth, orthogonal to the view vector
-        const float3 px1 = rel_pos(uv + d2 * globals.inv_render_size, depth) - pos;
+        const float3 px1 = world_rel(uv + d2 * globals.inv_render_size, depth) - pos;
         const float3 x = normalize(px1 - v * dot(px1, v));
         const float3 ax = cross(x, v);
         // the normal projected into the slice
@@ -86,7 +78,7 @@ void cs_gi_occlusion(uint3 tid: SV_DispatchThreadID)
                 if (any(sp < 0.0f) || any(sp >= float2(globals.render_size))) { break; }
                 const float sd = depth_tex.Load(int3(int2(sp), 0)).r;
                 if (sd <= 0.0f) { continue; }
-                const float3 h = rel_pos(sp * globals.inv_render_size, sd) - pos;
+                const float3 h = world_rel(sp * globals.inv_render_size, sd) - pos;
                 const float hl = length(h);
                 const float c = dot(h, v) / max(hl, 1e-6f);
                 const float w = saturate(2.0f - 2.0f * hl / TAU_GI_DO_RADIUS);
@@ -147,7 +139,7 @@ void cs_gi_occlusion_temporal(uint3 tid: SV_DispatchThreadID)
         // full precision for the reprojection
         const float depth = getTexture(p.depth).Load(int3(px, 0)).r;
         const float2 uv = (float2(px) + 0.5f) * globals.inv_render_size;
-        const float3 pos = globals.camera_pos.xyz + rel_pos(uv, depth);
+        const float3 pos = globals.camera_pos.xyz + world_rel(uv, depth);
         const float2 motion = getStorageImage(p.motion)[px].xy;
         const float4 pclip = mul(globals.prev_view_proj, float4(pos, 1.0f));
         const float expect = pclip.z / pclip.w;

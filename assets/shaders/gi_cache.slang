@@ -3,6 +3,7 @@
 // Lambert, the directional light and the local lights at coarse visibility, the probes' irradiance: last frame's,
 // multi-bounce), a shaded class's shade() in its place. The debug views read the cache, the probes and their atlas
 import tau_classes;
+import tau_color;
 import tau_decals;
 import tau_gbuffer;
 import tau_globals;
@@ -14,6 +15,7 @@ import tau_radiance_cache;
 import tau_rgb9e5;
 import tau_sampling;
 import tau_trace;
+import tau_view;
 
 #include "tau/rhi/shader_shared.h"
 
@@ -218,7 +220,7 @@ void cs_gi_cache_view(uint3 tid: SV_DispatchThreadID)
         return;
     }
     const float2 uv = (float2(tid.xy) + 0.5f) * globals.inv_render_size;
-    const float4 w = mul(globals.inv_view_proj_rel, float4(uv * 2.0f - 1.0f, d, 1.0f));
+    const float4 w = unproject_rel(uv, d);
     const float3 pos = globals.camera_pos.xyz + w.xyz / w.w;
     const float4 nrm = getStorageImage(p.normal)[tid.xy];
     if (p.view == TAU_DEBUG_VIEW_GI_IRRADIANCE || p.view == TAU_DEBUG_VIEW_GI_VOLUMES)
@@ -230,7 +232,7 @@ void cs_gi_cache_view(uint3 tid: SV_DispatchThreadID)
             float t;
             winning_volume(gi, pos, t);
             // the tint as bright as the irradiance, a floor where it is black
-            const float luma = max(dot(e, float3(0.2126f, 0.7152f, 0.0722f)), 0.05f);
+            const float luma = max(luminance(e), 0.05f);
             e = lerp(e, float3(0.1f, 0.9f, 0.2f) * (luma / 0.7f), 0.45f * t);
         }
         color[tid.xy] = float4(e, 1.0f);

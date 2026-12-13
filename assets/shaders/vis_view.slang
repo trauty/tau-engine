@@ -3,7 +3,10 @@ import tau_cull;
 import tau_gbuffer;
 import tau_decals;
 import tau_lighting;
+import tau_lights;
 import tau_trace;
+import tau_view;
+import tau_color;
 
 #include "tau/rhi/shader_shared.h"
 
@@ -59,15 +62,11 @@ void cs_vis_pick()
     // a transparent surface in front of the drawn one (or the sky): the camera's ray through the pixel, nearest wins
     if (p.transparent != 0u)
     {
-        const float2 ndc = (float2(p.x, p.y) + 0.5f) * globals.inv_render_size * 2.0f - 1.0f;
+        const float2 uv = (float2(p.x, p.y) + 0.5f) * globals.inv_render_size;
         const float depth = getTexture(p.depth).Load(int3(p.x, p.y, 0)).r;
-        const float4 mid = mul(globals.inv_view_proj_rel, float4(ndc, 0.5f, 1.0f));
+        const float4 mid = unproject_rel(uv, 0.5f);
         float tmax = 1e30f;
-        if (depth > 0.0f)
-        {
-            const float4 s = mul(globals.inv_view_proj_rel, float4(ndc, depth, 1.0f));
-            tmax = length(s.xyz / s.w);
-        }
+        if (depth > 0.0f) { tmax = length(world_rel(uv, depth)); }
         TraceHit hit;
         if (trace_closest(globals.camera_pos.xyz, normalize(mid.xyz / mid.w), tmax, TAU_RAY_MASK_TRANSPARENT, hit))
         {
@@ -132,8 +131,7 @@ void cs_gbuffer_view(uint3 tid: SV_DispatchThreadID)
         if (any(prev_uv < 0.0f) || any(prev_uv >= 1.0f)) { break; }
         const int2 prev_px = int2(prev_uv * float2(size));
         // static surfaces: the world position seen through last frame's camera
-        const float4 w = mul(globals.inv_view_proj_rel, float4(uv * 2.0f - 1.0f, d, 1.0f));
-        const float3 world = globals.camera_pos.xyz + w.xyz / w.w;
+        const float3 world = world_pos(uv, d);
         const float4 pc = mul(globals.prev_view_proj, float4(world, 1.0f));
         const float expected = pc.z / pc.w;
         const float prev_d = getTexture(p.prev_depth).Load(int3(prev_px, 0)).r;
@@ -180,8 +178,7 @@ void cs_vis_decal_view(uint3 tid: SV_DispatchThreadID, uint gi: SV_GroupIndex)
     if (d > 0.0f)
     {
         const float2 uv = (float2(tid.xy) + 0.5f) * globals.inv_render_size;
-        const float4 w = mul(globals.inv_view_proj_rel, float4(uv * 2.0f - 1.0f, d, 1.0f));
-        pos = globals.camera_pos.xyz + w.xyz / w.w;
+        pos = world_pos(uv, d);
         if (decals_touch(p.decals, pos, globals.camera_pos.xyz, TAU_DECAL_TOUCH_MARGIN)) { gs_touched = 1u; }
     }
     GroupMemoryBarrierWithGroupSync();
@@ -221,8 +218,7 @@ void cs_vis_light_grid_view(uint3 tid: SV_DispatchThreadID)
     if (d > 0.0f)
     {
         const float2 uv = (float2(tid.xy) + 0.5f) * globals.inv_render_size;
-        const float4 w = mul(globals.inv_view_proj_rel, float4(uv * 2.0f - 1.0f, d, 1.0f));
-        const float3 pos = globals.camera_pos.xyz + w.xyz / w.w;
+        const float3 pos = world_pos(uv, d);
         const float3 n = oct_decode(getStorageImage(p.normal)[tid.xy].xy) * 0.5f + 0.5f;
         c = dot(n, float3(0.3f, 0.5f, 0.2f)) * 0.35f;
         bool overflow;

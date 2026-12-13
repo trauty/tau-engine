@@ -24,14 +24,6 @@ public float3 oct_decode(float2 p)
     return normalize(n);
 }
 
-public float3 linear_to_srgb(float3 c)
-{
-    c = saturate(c);
-    return select(c <= 0.0031308f, c * 12.92f, 1.055f * pow(c, 1.0f / 2.4f) - 0.055f);
-}
-
-public float3 srgb_to_linear(float3 c) { return select(c <= 0.04045f, c / 12.92f, pow((c + 0.055f) / 1.055f, 2.4f)); }
-
 // the albedo's alpha: 1 a plain pixel, 2/3 one whose emission is mostly a light-backed decal's glow (its light reaches
 // the scene through the area light), 1/3 a shaded class's pixel with that glow, 0 a shaded class's
 public float albedo_alpha(bool shaded, bool glow)

@@ -1,5 +1,8 @@
+import tau_brdf;
 import tau_fog;
 import tau_globals;
+import tau_lights;
+import tau_view;
 import tau_trace;
 import tau_classes;
 import tau_decals;
@@ -23,7 +26,6 @@ import tau_world_grid;
 //   everywhere)
 // MEDIA: TAU_PT_KERNEL_* bits
 
-static const float PI = 3.14159265358979f;
 // straight-on events (glass passed) per path
 static const uint STRAIGHT_MAX = 32u;
 // the kernels' MEDIA bits
@@ -52,8 +54,7 @@ float transparent_fresnel(MaterialSample m, float3 d, bool diffuse_only)
 {
     if (diffuse_only) { return 0.0f; }
     const float nv = saturate(abs(dot(m.normal, d)));
-    const float3 f0 = lerp(float3(0.04f), m.albedo, m.metallic);
-    return luminance(f0 + (1.0f - f0) * pow(1.0f - nv, 5.0f));
+    return luminance(fresnel_schlick(specular_f0(m.albedo, m.metallic), nv));
 }
 
 // the shadow-casting transparent layers between o and o + d tmax, each one's (1 - alpha) + alpha t (1 - F) albedo
@@ -128,21 +129,14 @@ float3 vertex_light<let MEDIA : int>(PathTraceParams p, FogData* fog, Vertex x, 
     const LightRefs r = p.lights;
     Light* lights = (Light*)r.lights;
     LightShape* shapes = (LightShape*)r.shapes;
-    uint* grid = (uint*)r.grid;
-    const bool locals = r.count != 0u && (!medium || (p.flags & TAU_PT_FOG_LOCAL) != 0u);
-    const uint cell = !locals ? ~0u : light_grid_cell(r, x.pos);
-    // every slot where the cell lists only its most important
-    const bool every = world_grid_overflow(grid, cell);
-    const uint listed = !locals ? 0u : every ? r.count : world_grid_count(grid, cell);
-    // the point / spot lights first, the area lights listed last
-    const uint count = every ? listed : listed - min(world_grid_extra(grid, cell), listed);
+    const LightCell lc = light_cell_walk(r, x.pos, r.count != 0u && (!medium || (p.flags & TAU_PT_FOG_LOCAL) != 0u));
     const bool dir_light = (globals.dir_light_flags & TAU_DIR_LIGHT_VALID) != 0u &&
                            (medium ? (p.flags & TAU_PT_FOG_DIR_LIGHT) != 0u : dot(x.ng, sl) > 0.0f);
     const float3 origin = medium ? x.pos : offset_ray_origin(x.pos, x.ng);
 
     float3 sum = 0.0f;
     // 0: the directional light, then light j = k - 1 of the cell
-    for (uint k = 0u; k <= listed; ++k)
+    for (uint k = 0u; k <= lc.listed; ++k)
     {
         float3 l;
         float dist;
@@ -158,12 +152,12 @@ float3 vertex_light<let MEDIA : int>(PathTraceParams p, FogData* fog, Vertex x, 
         else
         {
             const uint j = k - 1u;
-            const uint id = every ? j : world_grid_id(grid, cell, j);
+            const uint id = lc.id(j);
             Light light = lights[id];
             const float2 u = frac(xi + float2(float(j) * 0.618034f, float(j) * 0.754878f));
-            if (!(every ? light_is_area(light) : j >= count))
+            if (!lc.is_area(j, light))
             {
-                light.radius = min(light.radius, 0.9f * ((float*)r.clearance)[id]);
+                light.radius = capped_light_radius(r, id, light.radius);
                 const float3 li = local_light_incident(light, x.pos, l, dist);
                 if (all(li <= 0.0f) || (!medium && dot(x.ng, l) <= 0.0f)) { continue; }
                 c = li * scatter(x, l);
@@ -192,7 +186,7 @@ float3 trace_path<let MEDIA : int>(PathTraceParams p, uint2 pixel, uint2 size)
     const float2 jitter = float2(rng_next(rng), rng_next(rng));
     // reverse z: any depth in (0, 1] lies on the ray
     const float2 uv = (float2(pixel) + jitter) / float2(size);
-    const float4 w = mul(globals.inv_view_proj_rel, float4(uv * 2.0f - 1.0f, 0.5f, 1.0f));
+    const float4 w = unproject_rel(uv, 0.5f);
     float3 origin = globals.camera_pos.xyz;
     float3 dir = normalize(w.xyz / w.w);
 
@@ -335,7 +329,7 @@ float3 trace_path<let MEDIA : int>(PathTraceParams p, uint2 pixel, uint2 size)
         {
             // the lobe by the expected weights: Fresnel at F0 against the diffuse albedo
             const float a = x.roughness * x.roughness;
-            const float3 f0 = lerp(float3(0.04f), x.albedo, x.metallic);
+            const float3 f0 = specular_f0(x.albedo, x.metallic);
             const float ws = luminance(f0) + 0.1f * (1.0f - x.roughness);
             const float wd = luminance(x.albedo * (1.0f - x.metallic));
             const float p_s = clamp(ws / max(ws + wd, 1e-4f), 0.1f, 0.9f);

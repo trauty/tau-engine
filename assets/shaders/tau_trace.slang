@@ -3,18 +3,9 @@ module tau_trace;
 import tau_globals;
 import tau_meshlet;
 import tau_classes;
+__exported import tau_hit_record;
 
 #include "tau/rhi/shader_shared.h"
-
-// the closest hit along a ray through the world's scene; instance is the instance slot, prim the triangle in its part
-public struct TraceHit
-{
-    public float t;
-    public uint instance;
-    public uint prim;
-    public float2 bary;
-    public bool front_face;
-}
 
 // tmin: past an earlier hit on the same ray (past_hit)
 public bool trace_closest(float3 origin, float3 dir, float tmax, uint mask, out TraceHit hit, float tmin = 0.0f)

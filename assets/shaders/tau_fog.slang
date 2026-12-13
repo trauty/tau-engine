@@ -11,10 +11,9 @@ import tau_globals;
 import tau_sampling;
 import tau_sh;
 import tau_sky;
+import tau_view;
 
 #include "tau/rhi/shader_shared.h"
-
-static const float PI = 3.14159265358979f;
 
 // null: no fog this frame
 public FogData* fog_data() { return (FogData*)globals.fog; }
@@ -658,7 +657,7 @@ public float froxel_slice(FogData* f, float d)
 float3 near_point(float2 uv, out float w)
 {
     // reverse Z: 1 = the near plane
-    const float4 p = mul(globals.inv_view_proj_rel, float4(uv * 2.0f - 1.0f, 1.0f, 1.0f));
+    const float4 p = unproject_rel(uv, 1.0f);
     w = view_depth(1.0f);
     return p.xyz / p.w;
 }

@@ -11,6 +11,8 @@ import tau_vis_surface;
 import tau_gbuffer;
 import tau_decals;
 import tau_globals;
+import tau_view;
+import tau_color;
 
 #include "tau/rhi/shader_shared.h"
 
@@ -30,7 +32,7 @@ uint pixel_list(VisResolveParams* p, uint id, out uint2 cluster)
 float2 sky_motion(uint2 px)
 {
     const float2 uv = (float2(px) + 0.5f) * globals.inv_render_size;
-    const float3 dir = mul(globals.inv_view_proj_rel, float4(uv * 2.0f - 1.0f, 0.0f, 1.0f)).xyz;
+    const float3 dir = unproject_rel(uv, 0.0f).xyz;
     return clip_motion(mul(globals.prev_view_proj, float4(dir, 0.0f)), mul(globals.view_proj, float4(dir, 0.0f)));
 }
 
@@ -69,8 +71,7 @@ void cs_vis_classify(uint3 tid: SV_DispatchThreadID, uint3 gid: SV_GroupID, uint
             {
                 const float d = getTexture(p.depth).Load(int3(tid.xy, 0)).r;
                 const float2 uv = (float2(tid.xy) + 0.5f) * globals.inv_render_size;
-                const float4 w = mul(globals.inv_view_proj_rel, float4(uv * 2.0f - 1.0f, d, 1.0f));
-                const float3 pos = globals.camera_pos.xyz + w.xyz / w.w;
+                const float3 pos = world_pos(uv, d);
                 decal = decals_touch(p.decals, pos, globals.camera_pos.xyz, TAU_DECAL_TOUCH_MARGIN);
             }
         }

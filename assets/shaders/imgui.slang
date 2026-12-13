@@ -1,4 +1,3 @@
-module tau_imgui;
 import tau_globals;
 
 // the editor's parameters, mirrored by imgui_backend.cpp

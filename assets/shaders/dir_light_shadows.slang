@@ -10,6 +10,8 @@ import tau_classes;
 import tau_meshlet;
 import tau_gbuffer;
 import tau_shadow;
+import tau_view;
+import tau_color;
 
 #include "tau/rhi/shader_shared.h"
 
@@ -223,17 +225,15 @@ struct ShadowPrimitive
 // the cluster a mesh group draws: false past the bucket's count
 bool shadow_cluster(VisParams* p, uint3 gid, out uint cluster, out Instance* inst, out MeshPart part, out Meshlet m)
 {
-    const uint bucket = pc.custom_data & 0xFFu;
-    uint* cc = (uint*)p.counters;
-    const CullBucket b = ((CullBucket*)p.buckets)[bucket];
-    const uint count = min(cc[TAU_CC_VISIBLE + bucket], b.capacity);
-    const uint index = gid.y * p.mesh_groups_x + gid.x;
-    cluster = b.offset + index;
     inst = nullptr;
     part = {};
     m = {};
-    if (index >= count) { return false; }
-    const uint2 e = ((uint2*)p.clusters)[cluster];
+    uint2 e;
+    if (!bucket_cluster(p.counters, p.buckets, p.clusters, p.mesh_groups_x, gid, pc.custom_data & 0xFFu, 0u,
+                        cluster, e))
+    {
+        return false;
+    }
     inst = (Instance*)globals.instances + e.x;
     part = getBufferAs<MeshPart>(globals.mesh_parts)[inst.part];
     m = ((Meshlet*)part.meshlets)[e.y & TAU_VIS_MESHLET_MASK];
@@ -242,20 +242,20 @@ bool shadow_cluster(VisParams* p, uint3 gid, out uint cluster, out Instance* ins
 
 float4 shadow_position(VisParams* p, Instance* inst, MeshPart part, uint v)
 {
-    float* positions = (float*)part.positions;
-    const float3 position = float3(positions[v * 3], positions[v * 3 + 1], positions[v * 3 + 2]);
+    const float3 position = part_position(part, v);
     const float4x4 vp = ((DirLightCascades*)globals.dir_light_cascades).cascades[p.cascade].view_proj;
     return mul(vp, float4(mul(inst.world, float4(position, 1.0f)), 1.0f));
 }
 
 // opaque casters: position only, no fragment work
 [shader("mesh")]
-[numthreads(64, 1, 1)]
+[numthreads(TAU_MESHLET_MAX_VERTICES, 1, 1)]
 [outputtopology("triangle")]
 [Raster("ms_shadow", "Opaque", 1, 1, "None")]
 [DepthState("LessEqual", 1)]
-void ms_shadow(uint lane: SV_GroupThreadID, uint3 gid: SV_GroupID, out vertices ShadowVertex verts[64],
-               out indices uint3 tris[124])
+void ms_shadow(uint lane: SV_GroupThreadID, uint3 gid: SV_GroupID,
+               out vertices ShadowVertex verts[TAU_MESHLET_MAX_VERTICES],
+               out indices uint3 tris[TAU_MESHLET_MAX_TRIANGLES])
 {
     VisParams* p = (VisParams*)pc.object_buffer;
     uint cluster;
@@ -276,15 +276,20 @@ void ms_shadow(uint lane: SV_GroupThreadID, uint3 gid: SV_GroupID, out vertices 
         o.position = shadow_position(p, inst, part, meshlet_vertex(part, m, lane));
         verts[lane] = o;
     }
-    for (uint t = lane; t < triangle_count; t += 64) { tris[t] = meshlet_local_triangle(part, m, t); }
+    for (uint t = lane; t < triangle_count; t += TAU_MESHLET_MAX_VERTICES)
+    {
+        tris[t] = meshlet_local_triangle(part, m, t);
+    }
 }
 
 // masked casters: the uv and the cluster for the alpha test
 [shader("mesh")]
-[numthreads(64, 1, 1)]
+[numthreads(TAU_MESHLET_MAX_VERTICES, 1, 1)]
 [outputtopology("triangle")]
-void ms_shadow_masked(uint lane: SV_GroupThreadID, uint3 gid: SV_GroupID, out vertices ShadowMaskedVertex verts[64],
-                      out indices uint3 tris[124], out primitives ShadowPrimitive prims[124])
+void ms_shadow_masked(uint lane: SV_GroupThreadID, uint3 gid: SV_GroupID,
+                      out vertices ShadowMaskedVertex verts[TAU_MESHLET_MAX_VERTICES],
+                      out indices uint3 tris[TAU_MESHLET_MAX_TRIANGLES],
+                      out primitives ShadowPrimitive prims[TAU_MESHLET_MAX_TRIANGLES])
 {
     VisParams* p = (VisParams*)pc.object_buffer;
     uint cluster;
@@ -307,7 +312,7 @@ void ms_shadow_masked(uint lane: SV_GroupThreadID, uint3 gid: SV_GroupID, out ve
         o.uv = getBufferAs<float2>(part.uvs)[v];
         verts[lane] = o;
     }
-    for (uint t = lane; t < triangle_count; t += 64)
+    for (uint t = lane; t < triangle_count; t += TAU_MESHLET_MAX_VERTICES)
     {
         tris[t] = meshlet_local_triangle(part, m, t);
         prims[t].id = cluster;
@@ -348,8 +353,7 @@ void cs_cascade_view(uint3 tid: SV_DispatchThreadID)
     if (d > 0.0f)
     {
         const float2 uv = (float2(tid.xy) + 0.5f) * globals.inv_render_size;
-        const float4 w = mul(globals.inv_view_proj_rel, float4(uv * 2.0f - 1.0f, d, 1.0f));
-        const float3 pos = globals.camera_pos.xyz + w.xyz / w.w;
+        const float3 pos = world_pos(uv, d);
         const float4 nrm = getStorageImage(p.normal)[tid.xy];
         const float3 ng = oct_decode(nrm.zw);
         const float shade = 0.35f + 0.65f * saturate(dot(oct_decode(nrm.xy), globals.dir_light_direction.xyz));

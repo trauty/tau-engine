@@ -5,7 +5,6 @@
 import tau_globals;
 import tau_probes;
 import tau_sampling;
-import tau_trace;
 
 #include "tau/rhi/shader_shared.h"
 

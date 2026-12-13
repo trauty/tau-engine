@@ -8,6 +8,7 @@ import tau_classes;
 import tau_meshlet;
 import tau_gbuffer;
 import tau_shadow;
+import tau_color;
 
 #include "tau/rhi/shader_shared.h"
 
@@ -33,18 +34,16 @@ struct FacePrimitive
 bool face_cluster(LightShadowDrawParams* p, uint3 gid, out uint cluster, out Instance* inst, out MeshPart part,
                   out Meshlet m, out LightFace face)
 {
-    const uint bucket = pc.custom_data & 0xFFu;
-    uint* cc = (uint*)p.counters;
-    const CullBucket b = ((CullBucket*)p.buckets)[bucket];
-    const uint count = min(cc[TAU_CC_VISIBLE + bucket], b.capacity);
-    const uint index = gid.y * p.mesh_groups_x + gid.x;
-    cluster = b.offset + index;
     inst = nullptr;
     part = {};
     m = {};
     face = {};
-    if (index >= count) { return false; }
-    const uint2 e = ((uint2*)p.clusters)[cluster];
+    uint2 e;
+    if (!bucket_cluster(p.counters, p.buckets, p.clusters, p.mesh_groups_x, gid, pc.custom_data & 0xFFu, 0u,
+                        cluster, e))
+    {
+        return false;
+    }
     inst = (Instance*)globals.instances + (e.x & TAU_LIGHT_FACE_INSTANCE_MASK);
     face = ((LightFace*)p.faces)[e.x >> TAU_LIGHT_FACE_SHIFT];
     part = getBufferAs<MeshPart>(globals.mesh_parts)[inst.part];
@@ -55,8 +54,7 @@ bool face_cluster(LightShadowDrawParams* p, uint3 gid, out uint cluster, out Ins
 // the face's tile-local clip position scaled into the atlas; the tile's edges as clip distances
 FaceVertex face_vertex(LightShadowDrawParams* p, Instance* inst, MeshPart part, LightFace face, uint v)
 {
-    float* positions = (float*)part.positions;
-    const float3 position = float3(positions[v * 3], positions[v * 3 + 1], positions[v * 3 + 2]);
+    const float3 position = part_position(part, v);
     const Light light = ((Light*)p.lights)[face.light];
     const float4 q = light_face_clip(light, face.face, mul(inst.world, float4(position, 1.0f)));
     const uint tiles_x = globals.light_shadow_tiles_x;
@@ -73,13 +71,14 @@ FaceVertex face_vertex(LightShadowDrawParams* p, Instance* inst, MeshPart part, 
 
 // opaque casters: position only, no fragment work
 [shader("mesh")]
-[numthreads(64, 1, 1)]
+[numthreads(TAU_MESHLET_MAX_VERTICES, 1, 1)]
 [outputtopology("triangle")]
 [Raster("ms_light_shadow", "Opaque", 1, 1, "None")]
 [DepthState("LessEqual", 0)]
 [DepthFormat("D16")]
-void ms_light_shadow(uint lane: SV_GroupThreadID, uint3 gid: SV_GroupID, out vertices FaceVertex verts[64],
-                     out indices uint3 tris[124])
+void ms_light_shadow(uint lane: SV_GroupThreadID, uint3 gid: SV_GroupID,
+                     out vertices FaceVertex verts[TAU_MESHLET_MAX_VERTICES],
+                     out indices uint3 tris[TAU_MESHLET_MAX_TRIANGLES])
 {
     LightShadowDrawParams* p = (LightShadowDrawParams*)pc.object_buffer;
     uint cluster;
@@ -96,15 +95,20 @@ void ms_light_shadow(uint lane: SV_GroupThreadID, uint3 gid: SV_GroupID, out ver
     const uint triangle_count = meshlet_triangle_count(m);
     SetMeshOutputCounts(vertex_count, triangle_count);
     if (lane < vertex_count) { verts[lane] = face_vertex(p, inst, part, face, meshlet_vertex(part, m, lane)); }
-    for (uint t = lane; t < triangle_count; t += 64) { tris[t] = meshlet_local_triangle(part, m, t); }
+    for (uint t = lane; t < triangle_count; t += TAU_MESHLET_MAX_VERTICES)
+    {
+        tris[t] = meshlet_local_triangle(part, m, t);
+    }
 }
 
 // masked casters: the uv and the cluster for the alpha test
 [shader("mesh")]
-[numthreads(64, 1, 1)]
+[numthreads(TAU_MESHLET_MAX_VERTICES, 1, 1)]
 [outputtopology("triangle")]
-void ms_light_shadow_masked(uint lane: SV_GroupThreadID, uint3 gid: SV_GroupID, out vertices FaceMaskedVertex verts[64],
-                            out indices uint3 tris[124], out primitives FacePrimitive prims[124])
+void ms_light_shadow_masked(uint lane: SV_GroupThreadID, uint3 gid: SV_GroupID,
+                            out vertices FaceMaskedVertex verts[TAU_MESHLET_MAX_VERTICES],
+                            out indices uint3 tris[TAU_MESHLET_MAX_TRIANGLES],
+                            out primitives FacePrimitive prims[TAU_MESHLET_MAX_TRIANGLES])
 {
     LightShadowDrawParams* p = (LightShadowDrawParams*)pc.object_buffer;
     uint cluster;
@@ -130,7 +134,7 @@ void ms_light_shadow_masked(uint lane: SV_GroupThreadID, uint3 gid: SV_GroupID, 
         o.uv = getBufferAs<float2>(part.uvs)[v];
         verts[lane] = o;
     }
-    for (uint t = lane; t < triangle_count; t += 64)
+    for (uint t = lane; t < triangle_count; t += TAU_MESHLET_MAX_VERTICES)
     {
         tris[t] = meshlet_local_triangle(part, m, t);
         prims[t].id = cluster;

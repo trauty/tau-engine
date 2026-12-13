@@ -159,18 +159,3 @@ public float3 lod_tint(uint lod)
     default: return float3(0.8f, 0.2f, 0.9f);
     }
 }
-
-public uint hash_u32(uint id)
-{
-    uint h = id * 0x9E3779B9u;
-    h ^= h >> 16;
-    h *= 0x85EBCA6Bu;
-    h ^= h >> 13;
-    return h;
-}
-
-public float3 hash_color(uint id)
-{
-    const uint h = hash_u32(id);
-    return float3(h & 0xFFu, (h >> 8) & 0xFFu, (h >> 16) & 0xFFu) / 255.0f * 0.8f + 0.2f;
-}

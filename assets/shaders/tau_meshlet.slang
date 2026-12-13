@@ -44,3 +44,26 @@ public uint3 primitive_triangle(MeshPart part, uint prim)
     const Meshlet m = part_meshlet(part, 0, index);
     return meshlet_triangle(part, m, prim - m.triangle_offset / 3u);
 }
+
+public float3 part_position(MeshPart part, uint v)
+{
+    float* p = (float*)part.positions;
+    return float3(p[v * 3], p[v * 3 + 1], p[v * 3 + 2]);
+}
+
+// a mesh workgroup's cluster: entry gid of bucket's visible list in phase 0, or in phase 1 (behind phase 0's
+// entries); entry: the cluster's (instance word, meshlet word); false past the list's end
+public bool bucket_cluster(uint64_t counters, uint64_t buckets, uint64_t clusters, uint groups_x, uint3 gid,
+                           uint bucket, uint phase, out uint cluster, out uint2 entry)
+{
+    uint* cc = (uint*)counters;
+    const CullBucket b = ((CullBucket*)buckets)[bucket];
+    const uint start = phase == 0u ? 0u : min(cc[TAU_CC_VISIBLE + bucket], b.capacity);
+    const uint count = min(cc[TAU_CC_VISIBLE + phase * TAU_CULL_BUCKETS + bucket], b.capacity - start);
+    const uint index = gid.y * groups_x + gid.x;
+    cluster = b.offset + start + index;
+    entry = uint2(0u);
+    if (index >= count) { return false; }
+    entry = ((uint2*)clusters)[cluster];
+    return true;
+}

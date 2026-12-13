@@ -536,24 +536,32 @@
 #define TAU_DIR_LIGHT_CULL_MARGIN 4.0f
 // PCSS: the blocker search covers the penumbrae of casters up to this far above the receiver (m)
 #define TAU_DIR_LIGHT_SHADOW_MAX_BLOCKER 10.0f
-// the atlas's min / max pyramid (PCSS's exact early-out): level l holds one texel per (CELL << l)^2 atlas texels; a
-// lookup reads the 2x2 cells of the finest level whose cell spans its footprint's diameter
-#define TAU_DIR_LIGHT_MINMAX_LEVELS 4u
-#define TAU_DIR_LIGHT_MINMAX_CELL 8u
-// one group reduces a tile of the coarsest cell
+// the min / max kernel (shadow_minmax.slang): its level l holds one texel per (BASE_CELL << l)^2 atlas texels, level 0
+// its 2x2 threads of 4x4 texels; one group reduces a tile of the coarsest cell
+#define TAU_SHADOW_MINMAX_BASE_CELL 8u
 #define TAU_SHADOW_MINMAX_TILE 64u
+// the atlas's min / max pyramid (PCSS's exact early-out), the kernel's levels from 0; a lookup reads the 2x2 cells of
+// the finest level whose cell spans its footprint's diameter
+#define TAU_DIR_LIGHT_MINMAX_LEVELS 4u
+#define TAU_DIR_LIGHT_MINMAX_CELL TAU_SHADOW_MINMAX_BASE_CELL
 // the local lights' shadow atlas (light_shadows.slang): square faces, 6 per group; a point, tube or rect light takes a
 // group (its cube faces: +x, -x, +y, -y, +z, -z), a spot one face of a group of spots. Perspective depth over
 // [NEAR, range], 0 at NEAR, linear in 1 / z
 #define TAU_LIGHT_SHADOW_NEAR 0.05f
+// a face's basis takes +y as its reference axis, +x where the face's |forward.y| reaches this
+#define TAU_LIGHT_FACE_REF_LIMIT 0.99f
+// a spot's face spans its cone: tan(outer angle) from the cosine held at COS_MIN, at most TAN_MAX
+#define TAU_LIGHT_FACE_COS_MIN 0.2f
+#define TAU_LIGHT_FACE_TAN_MAX 4.0f
 // texels of filter margin around a cube face's 90 degrees
 #define TAU_LIGHT_SHADOW_BORDER 6u
 // PCSS's filter radius cap in texels
 #define TAU_LIGHT_SHADOW_MAX_RADIUS 5.0f
 // texels the blocker search and the filter reach around a lookup (what the min / max early-out reads)
 #define TAU_LIGHT_SHADOW_REACH 8.0f
-// the atlas's min / max: one level, (min, max) per CELL^2 texels
-#define TAU_LIGHT_SHADOW_MINMAX_CELL 16u
+// the atlas's min / max: the kernel's one LEVEL, (min, max) per CELL^2 texels
+#define TAU_LIGHT_SHADOW_MINMAX_LEVEL 1u
+#define TAU_LIGHT_SHADOW_MINMAX_CELL (TAU_SHADOW_MINMAX_BASE_CELL << TAU_LIGHT_SHADOW_MINMAX_LEVEL)
 // faces drawn per frame at most: the face index of a pair, batch or cluster takes the instance word's top 8 bits
 #define TAU_LIGHT_SHADOW_MAX_FACES 256u
 #define TAU_LIGHT_FACE_SHIFT 24u

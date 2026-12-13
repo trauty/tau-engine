@@ -226,7 +226,8 @@ namespace tau::renderer::light_shadows
                 fwd = {};
                 fwd[face >> 1] = (face & 1u) != 0u ? -1.0f : 1.0f;
             }
-            const vec3 ref = std::abs(fwd.y) < 0.99f ? vec3{0.0f, 1.0f, 0.0f} : vec3{1.0f, 0.0f, 0.0f};
+            const vec3 ref =
+                std::abs(fwd.y) < TAU_LIGHT_FACE_REF_LIMIT ? vec3{0.0f, 1.0f, 0.0f} : vec3{1.0f, 0.0f, 0.0f};
             right = normalize(cross(ref, fwd));
             up = cross(fwd, right);
         }
@@ -235,8 +236,8 @@ namespace tau::renderer::light_shadows
         {
             if (!is_spot(l)) { return scale; }
             const f32 c = -l.spot_offset / l.spot_scale;
-            const f32 t = std::sqrt(std::max(1.0f - c * c, 0.0f)) / std::max(c, 0.2f);
-            return std::min(t, 4.0f) * scale;
+            const f32 t = std::sqrt(std::max(1.0f - c * c, 0.0f)) / std::max(c, TAU_LIGHT_FACE_COS_MIN);
+            return std::min(t, TAU_LIGHT_FACE_TAN_MAX) * scale;
         }
 
         // first tile: the cube's, or the spot's own
@@ -836,9 +837,8 @@ namespace tau::renderer::light_shadows
                 .blocks = m.blocks,
                 .atlas = graph::sampled_id(g, m.atlas),
                 .atlas_res = graph::extent(g, m.atlas).width,
-                // the 16-texel cells are the pyramid's level 1
-                .first_level = 1,
-                .levels = 2,
+                .first_level = TAU_LIGHT_SHADOW_MINMAX_LEVEL,
+                .levels = TAU_LIGHT_SHADOW_MINMAX_LEVEL + 1u,
             };
             p.out[0] = graph::storage_id(g, m.minmax);
             if (!pipelines::bind(rc, g_minmax, frame::view_globals_offset(m.view_hash))) { return; }

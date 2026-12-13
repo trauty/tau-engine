@@ -7,8 +7,6 @@ import tau_globals;
 
 groupshared uint gs_bins[TAU_EXPOSURE_BINS];
 
-float luminance(float3 c) { return dot(c, float3(0.2126f, 0.7152f, 0.0722f)); }
-
 // log2(nits x 100 / 12.5): the reflected-light meter at ISO 100
 float ev100_of(float nits) { return log2(nits) + 3.0f; }
 

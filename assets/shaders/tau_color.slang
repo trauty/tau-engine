@@ -4,19 +4,10 @@ module tau_color;
 public float3 linear_to_srgb(float3 c)
 {
     c = saturate(c);
-    const float3 lo = c * 12.92f;
-    const float3 hi = 1.055f * pow(c, 1.0f / 2.4f) - 0.055f;
-    return float3(c.x <= 0.0031308f ? lo.x : hi.x, c.y <= 0.0031308f ? lo.y : hi.y, c.z <= 0.0031308f ? lo.z : hi.z);
+    return select(c <= 0.0031308f, c * 12.92f, 1.055f * pow(c, 1.0f / 2.4f) - 0.055f);
 }
 
-public float3 srgb_to_linear(float3 c)
-{
-    const float3 lo = c / 12.92f;
-    const float3 hi = pow((c + 0.055f) / 1.055f, 2.4f);
-    return float3(c.x <= 0.04045f ? lo.x : hi.x, c.y <= 0.04045f ? lo.y : hi.y, c.z <= 0.04045f ? lo.z : hi.z);
-}
-
-public float luma_709(float3 c) { return dot(c, float3(0.2126f, 0.7152f, 0.0722f)); }
+public float3 srgb_to_linear(float3 c) { return select(c <= 0.04045f, c / 12.92f, pow((c + 0.055f) / 1.055f, 2.4f)); }
 
 // Narkowicz 2015, per channel
 public float3 tonemap_aces(float3 x) { return saturate((x * (2.51f * x + 0.03f)) / (x * (2.43f * x + 0.59f) + 0.14f)); }

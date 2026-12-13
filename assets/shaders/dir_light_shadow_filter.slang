@@ -7,11 +7,13 @@
 //   cs_dir_light_spatial (option): an edge-aware 16-tap disc whose radius is half the largest penumbra width nearby
 //   cs_dir_light_vis_view: the debug view
 import tau_globals;
+import tau_view;
 import tau_gbuffer;
 import tau_lighting;
 import tau_noise;
 import tau_shadow;
 import tau_trace;
+import tau_color;
 
 #include "tau/rhi/shader_shared.h"
 
@@ -21,8 +23,7 @@ static const float MAX_RADIUS_PX = 16.0f;
 float3 view_rel(uint2 px, float depth)
 {
     const float2 uv = (float2(px) + 0.5f) * globals.inv_render_size;
-    const float4 w = mul(globals.inv_view_proj_rel, float4(uv * 2.0f - 1.0f, depth, 1.0f));
-    return w.xyz / w.w;
+    return world_rel(uv, depth);
 }
 
 [shader("compute")]
@@ -180,7 +181,7 @@ void cs_dir_light_spatial(uint3 tid: SV_DispatchThreadID)
     float o = h;
     if (radius >= 0.5f)
     {
-        const float a = screen_noise(tid.xy, NOISE_SHADOW_SPATIAL).x * 6.2831853f;
+        const float a = screen_noise(tid.xy, NOISE_SHADOW_SPATIAL).x * (2.0f * PI);
         const float2x2 rot = float2x2(cos(a), -sin(a), sin(a), cos(a));
         float sum = h;
         float wsum = 1.0f;

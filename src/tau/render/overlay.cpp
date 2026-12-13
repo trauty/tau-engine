@@ -18,8 +18,7 @@ namespace tau::renderer
 {
     namespace
     {
-        constexpr const char* SCENE_SHADER_PATH = "engine://assets/shaders/overlay_scene.slang";
-        constexpr const char* TOP_SHADER_PATH = "engine://assets/shaders/overlay_top.slang";
+        constexpr const char* SHADER_PATH = "engine://assets/shaders/overlay.slang";
 
         enum class item_mode_e : u32
         {
@@ -249,10 +248,10 @@ namespace tau::renderer
     {
         void init()
         {
-            scene_pipelines = {pipelines::find(SCENE_SHADER_PATH, "fs_overlay_scene"),
-                               pipelines::find(SCENE_SHADER_PATH, "fs_overlay_scene_mesh")};
-            top_pipelines = {pipelines::find(TOP_SHADER_PATH, "fs_overlay_top"),
-                             pipelines::find(TOP_SHADER_PATH, "fs_overlay_top_mesh")};
+            scene_pipelines = {pipelines::find(SHADER_PATH, "fs_overlay_scene"),
+                               pipelines::find(SHADER_PATH, "fs_overlay_scene_mesh")};
+            top_pipelines = {pipelines::find(SHADER_PATH, "fs_overlay_top"),
+                             pipelines::find(SHADER_PATH, "fs_overlay_top_mesh")};
             frame::register_producer("Overlay"_h, FEATURE_ORDER_OVERLAY, &build);
         }
 

@@ -17,10 +17,9 @@ import tau_radiance_cache;
 import tau_sampling;
 import tau_sky;
 import tau_trace;
+import tau_view;
 
 #include "tau/rhi/shader_shared.h"
-
-static const float PI = 3.14159265358979f;
 
 // the hit is the visible surface at its pixel (depth within 2 %: reverse depth is ~1 / linear depth; the facing
 // geometric normals agree, or a surface just behind the visible one passes): last frame's lit image there, through the
@@ -42,7 +41,7 @@ bool screen_lookup(GiGatherParams p, float3 hit_pos, float3 hit_ng, out float3 r
     const float2 prev_uv = uv + getStorageImage(p.motion)[px].xy;
     if (any(prev_uv <= 0.0f) || any(prev_uv >= 1.0f)) { return false; }
     const float4 c = getTexture(p.prev_color).Load(int3(int2(prev_uv * float2(globals.render_size)), 0));
-    radiance = c.rgb * (globals.exposure / max(globals.prev_exposure, 1e-30f));
+    radiance = c.rgb * history_scale();
     return all(c == c);
 }
 
@@ -84,7 +83,7 @@ void blend_history(GiGatherParams p, int2 px, float2 uv, float3 pos, float3 ng, 
     const float n_full = getStorageImage(p.prev_gi)[int2(prev_uv * float2(globals.render_size))].a;
     const float w_cur = 1.0f / (clamp(n_full, 0.0f, n_cap - 1.0f) + 1.0f);
     // last frame's exposure into this one's
-    const float rescale = globals.exposure / max(globals.prev_exposure, 1e-30f);
+    const float rescale = history_scale();
     // one bad texel never spreads through the history
     const float4 bs = lerp(hs / hw * rescale, sh, w_cur);
     const float2 bl = lerp(hl / hw * rescale, l1, w_cur);
@@ -116,8 +115,7 @@ void cs_gi_gather(uint3 tid: SV_DispatchThreadID)
         return;
     }
     const float2 uv = (float2(px) + 0.5f) * globals.inv_render_size;
-    const float4 w4 = mul(globals.inv_view_proj_rel, float4(uv * 2.0f - 1.0f, depth, 1.0f));
-    const float3 pos = globals.camera_pos.xyz + w4.xyz / w4.w;
+    const float3 pos = world_pos(uv, depth);
     const float4 nrm = getStorageImage(p.normal)[px];
     const float3 n = oct_decode(nrm.xy);
     const float3 ng = oct_decode(nrm.zw);

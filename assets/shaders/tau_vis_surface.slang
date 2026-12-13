@@ -89,9 +89,9 @@ public VisSurface vis_surface(uint2 cluster, uint id, int2 px)
     const Meshlet m = ((Meshlet*)part.meshlets)[cluster.y & TAU_VIS_MESHLET_MASK];
     const uint3 tri = meshlet_triangle(part, m, id & ((1u << TAU_MESHLET_TRIANGLE_BITS) - 1u));
 
-    const float3 o0 = load3(part.positions, tri.x);
-    const float3 o1 = load3(part.positions, tri.y);
-    const float3 o2 = load3(part.positions, tri.z);
+    const float3 o0 = part_position(part, tri.x);
+    const float3 o1 = part_position(part, tri.y);
+    const float3 o2 = part_position(part, tri.z);
     const float3 w0 = mul(o.inst.world, float4(o0, 1.0f));
     const float3 w1 = mul(o.inst.world, float4(o1, 1.0f));
     const float3 w2 = mul(o.inst.world, float4(o2, 1.0f));
@@ -171,7 +171,7 @@ public VisSurface vis_surface(uint2 cluster, uint id, int2 px)
     if ((o.inst.flags & TAU_INSTANCE_DEFORMED) != 0u)
     {
         const uint3 pt = tri + o.inst.prev_vertex_offset;
-        prev_o = interp(b.l, load3(part.positions, pt.x), load3(part.positions, pt.y), load3(part.positions, pt.z));
+        prev_o = interp(b.l, part_position(part, pt.x), part_position(part, pt.y), part_position(part, pt.z));
     }
     const float4 prev_clip = mul(globals.prev_view_proj, float4(mul(o.inst.prev_world, float4(prev_o, 1.0f)), 1.0f));
     // against the same reconstructed point this frame, not the pixel centre: the barycentrics' error (large triangles

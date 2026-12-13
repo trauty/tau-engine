@@ -60,7 +60,7 @@ void cs_shadow_minmax(uint3 gid: SV_GroupID, uint3 gtid: SV_GroupThreadID, uint 
             if (l >= p.first_level)
             {
                 const uint2 cell =
-                    block * (TAU_SHADOW_MINMAX_TILE / (TAU_DIR_LIGHT_MINMAX_CELL << l)) + gtid.xy / (2u * step);
+                    block * (TAU_SHADOW_MINMAX_TILE / (TAU_SHADOW_MINMAX_BASE_CELL << l)) + gtid.xy / (2u * step);
                 getStorageImage(p.out[l - p.first_level])[cell] = float4(m, 0.0f, 0.0f);
             }
         }

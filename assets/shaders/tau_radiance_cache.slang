@@ -18,17 +18,6 @@ public struct CacheKey
     public float cell_size;
 };
 
-// the checksum's hash, independent of the slot's (lowbias32)
-uint hash_lowbias(uint x)
-{
-    x ^= x >> 16;
-    x *= 0x7feb352du;
-    x ^= x >> 15;
-    x *= 0x846ca68bu;
-    x ^= x >> 16;
-    return x;
-}
-
 public CacheKey cache_key(GiData* gi, float3 pos, float3 normal)
 {
     const float dist = length(pos - gi.center);

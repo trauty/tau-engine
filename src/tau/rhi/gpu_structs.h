@@ -1209,8 +1209,8 @@ namespace tau::gpu
         uint64_t blocks;   // else: the blocks, x | y << 16 in block units
         uint atlas;        // sampled id, depth
         uint atlas_res;
-        uint out[4]; // storage ids: out[k] is level first_level + k, (min, max) per TAU_DIR_LIGHT_MINMAX_CELL << level
-        uint all;    // directional light: every quadrant (a new pyramid)
+        uint out[4];      // storage ids: out[k] is level first_level + k (TAU_SHADOW_MINMAX_BASE_CELL << level texels)
+        uint all;         // directional light: every quadrant (a new pyramid)
         uint first_level; // levels below are reduced, not stored
         uint levels;      // reduced up to here
         uint _pad;

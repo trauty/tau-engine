@@ -20,15 +20,13 @@ import tau_refl_probes;
 import tau_rgb9e5;
 import tau_sampling;
 import tau_screen_ambient;
+import tau_sh;
 import tau_sky;
 import tau_trace;
+import tau_view;
 import tau_world_grid;
 
 #include "tau/rhi/shader_shared.h"
-
-static const float PI = 3.14159265358979f;
-static const float SH_Y0 = 0.282094792f;
-static const float SH_Y1 = 0.488602512f;
 
 [shader("compute")]
 [numthreads(TAU_REFL_PROBE_GROUP, TAU_REFL_PROBE_GROUP, 1)]
@@ -206,8 +204,7 @@ void cs_refl_probe_view(uint3 tid: SV_DispatchThreadID)
     if (depth > 0.0f)
     {
         const float2 uv = (float2(px) + 0.5f) * globals.inv_render_size;
-        const float4 w = mul(globals.inv_view_proj_rel, float4(uv * 2.0f - 1.0f, depth, 1.0f));
-        const float3 rel = w.xyz / w.w;
+        const float3 rel = world_rel(uv, depth);
         const float3 pos = globals.camera_pos.xyz + rel;
         const float3 v = normalize(-rel);
         const float4 nrm = getStorageImage(p.normal)[px];

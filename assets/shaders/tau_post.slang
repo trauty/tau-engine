@@ -4,6 +4,7 @@
 module tau_post;
 
 __exported import tau_globals;
+import tau_view;
 
 #include "tau/rhi/shader_shared.h"
 
@@ -18,8 +19,8 @@ public struct PostVertex
 public PostVertex post_vertex(uint vertex_id: SV_VertexID)
 {
     PostVertex o;
-    o.uv = float2((vertex_id << 1) & 2, vertex_id & 2);
-    o.position = float4(o.uv * 2.0f - 1.0f, 0.0f, 1.0f);
+    o.uv = fullscreen_uv(vertex_id);
+    o.position = fullscreen_position(vertex_id);
     return o;
 }
 

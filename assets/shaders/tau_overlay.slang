@@ -70,8 +70,7 @@ public OverlayMeshlet overlayMeshlet(uint group)
 public OverlayVertexOut overlayMeshletVertex(OverlayMeshlet o, uint local)
 {
     const uint v = meshlet_vertex(o.part, o.meshlet, local);
-    float* positions = (float*)o.part.positions;
-    const float3 position = float3(positions[v * 3], positions[v * 3 + 1], positions[v * 3 + 2]);
+    const float3 position = part_position(o.part, v);
     OverlayVertexOut out;
     out.position = mul(globals.view_proj, mul(o.item.model, float4(position, 1.0f)));
     out.color = o.item.color;

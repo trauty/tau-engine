@@ -24,27 +24,23 @@ struct VisOut
 };
 
 [shader("mesh")]
-[numthreads(64, 1, 1)]
+[numthreads(TAU_MESHLET_MAX_VERTICES, 1, 1)]
 [outputtopology("triangle")]
-void ms_vis(uint lane: SV_GroupThreadID, uint3 gid: SV_GroupID, out vertices VisVertex verts[64],
-            out indices uint3 tris[124], out primitives VisPrimitive prims[124])
+void ms_vis(uint lane: SV_GroupThreadID, uint3 gid: SV_GroupID,
+            out vertices VisVertex verts[TAU_MESHLET_MAX_VERTICES],
+            out indices uint3 tris[TAU_MESHLET_MAX_TRIANGLES],
+            out primitives VisPrimitive prims[TAU_MESHLET_MAX_TRIANGLES])
 {
     VisParams* p = (VisParams*)pc.object_buffer;
-    const uint bucket = pc.custom_data & 0xFFu;
-    const uint phase = pc.custom_data >> 8;
-    uint* cc = (uint*)p.counters;
-    const CullBucket b = ((CullBucket*)p.buckets)[bucket];
-    const uint start = phase == 0u ? 0u : min(cc[TAU_CC_VISIBLE + bucket], b.capacity);
-    const uint count = min(cc[TAU_CC_VISIBLE + phase * TAU_CULL_BUCKETS + bucket], b.capacity - start);
-    const uint index = gid.y * p.mesh_groups_x + gid.x;
-    if (index >= count)
+    uint cluster;
+    uint2 e;
+    if (!bucket_cluster(p.counters, p.buckets, p.clusters, p.mesh_groups_x, gid, pc.custom_data & 0xFFu,
+                        pc.custom_data >> 8, cluster, e))
     {
         SetMeshOutputCounts(0, 0);
         return;
     }
 
-    const uint cluster = b.offset + start + index;
-    const uint2 e = ((uint2*)p.clusters)[cluster];
     Instance* inst = (Instance*)globals.instances + e.x;
     const MeshPart part = getBufferAs<MeshPart>(globals.mesh_parts)[inst.part];
     const Meshlet m = ((Meshlet*)part.meshlets)[e.y & TAU_VIS_MESHLET_MASK];
@@ -55,14 +51,13 @@ void ms_vis(uint lane: SV_GroupThreadID, uint3 gid: SV_GroupID, out vertices Vis
     if (lane < vertex_count)
     {
         const uint v = meshlet_vertex(part, m, lane);
-        float* positions = (float*)part.positions;
-        const float3 position = float3(positions[v * 3], positions[v * 3 + 1], positions[v * 3 + 2]);
+        const float3 position = part_position(part, v);
         VisVertex o;
         o.position = mul(globals.view_proj, float4(mul(inst.world, float4(position, 1.0f)), 1.0f));
         o.uv = getBufferAs<float2>(part.uvs)[v];
         verts[lane] = o;
     }
-    for (uint t = lane; t < triangle_count; t += 64)
+    for (uint t = lane; t < triangle_count; t += TAU_MESHLET_MAX_VERTICES)
     {
         tris[t] = meshlet_local_triangle(part, m, t);
         prims[t].id = cluster << TAU_MESHLET_TRIANGLE_BITS | t;

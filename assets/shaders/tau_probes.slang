@@ -3,11 +3,9 @@
 module tau_probes;
 
 import tau_globals;
-import tau_trace;
+__exported import tau_hit_record;
 
 #include "tau/rhi/shader_shared.h"
-
-static const float PI = 3.14159265358979f;
 
 public GiData* gi_data() { return (GiData*)globals.gi; }
 
@@ -150,29 +148,6 @@ public float3 traced_ray_dir(GiData* gi, uint k, uint ray)
     if (traced_is_volume(gi, k)) { return fibonacci_ray_dir(gi_volume(gi, gi.volume_traced).rotation, gi.rays, ray); }
     return probe_ray_dir(gi.cascades[gi.trace_sets[k]], ray);
 }
-
-// outside: hit_from_outside
-public uint4 pack_hit(TraceHit h, bool hit, bool outside)
-{
-    if (!hit) { return uint4(0u, 0u, 0u, asuint(-1.0f)); }
-    const uint flags = h.front_face ? TAU_GI_HIT_FRONT_FACE : (outside ? TAU_GI_HIT_DOUBLE_SIDED : 0u);
-    return uint4((h.instance & 0xFFFFFFu) | ((h.prim >> 24) << 24), (h.prim & 0xFFFFFFu) | (flags << 24),
-                 packHalf2x16(h.bary), asuint(h.t));
-}
-
-// false: a miss
-public bool unpack_hit(uint4 r, out TraceHit h)
-{
-    h.t = asfloat(r.w);
-    h.instance = r.x & 0xFFFFFFu;
-    h.prim = ((r.x >> 24) << 24) | (r.y & 0xFFFFFFu);
-    h.bary = unpackHalf2x16ToFloat(r.z);
-    h.front_face = ((r.y >> 24) & TAU_GI_HIT_FRONT_FACE) != 0u;
-    return h.t >= 0.0f;
-}
-
-// a hit record's hit_from_outside
-public bool record_outside(uint4 r) { return ((r.y >> 24) & (TAU_GI_HIT_FRONT_FACE | TAU_GI_HIT_DOUBLE_SIDED)) != 0u; }
 
 // a probe traced this frame: its index = its set k x TAU_GI_PROBES_PER_CASCADE + its slot
 public uint traced_set_of(uint probe) { return probe / TAU_GI_PROBES_PER_CASCADE; }

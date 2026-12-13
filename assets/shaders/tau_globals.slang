@@ -1,6 +1,7 @@
 module tau_globals;
 
 __exported import tau_gpu;
+__exported import tau_math;
 
 #include "tau/rhi/shader_shared.h"
 
@@ -44,9 +45,6 @@ public float2 history_uv(float4 prev_clip)
 // texel holds what its pixel showed, so a still camera reads its own texel; resampling at the jitter's offset would
 // blur a history a little every frame (and bias it at edges)
 public float2 history_pixel(float2 uv, float2 motion) { return (uv + motion) * float2(globals.render_size) - 0.5f; }
-
-// the view depth (metres along the view axis) at reverse depth d > 0: the projection is infinite, d = near / depth
-public float view_depth(float d) { return globals.projection[2][3] / d; }
 
 // sampler_type_e
 public static const uint SAMPLER_LINEAR_REPEAT = TAU_SAMPLER_LINEAR_REPEAT;
@@ -92,16 +90,6 @@ public Buffer<T> getBufferAs<T>(uint64_t address)
     return b;
 }
 
-public struct Texture
-{
-    public uint tex;
-    public uint sampler;
-
-    public Texture2D tex2d() { return getTexture(tex); }
-    public SamplerState samplerState() { return getSampler(sampler); }
-    public float4 sample(float2 uv) { return getTexture(tex).Sample(getSampler(sampler), uv); }
-}
-
 [[vk::push_constant]]
 public ConstantBuffer<PushConstants> pc;
 
@@ -135,7 +123,7 @@ public struct DisplayEffectAttribute
 
 // a raster pipeline, on its fragment entry (or on a vertex entry: depth only)
 // vertex: the vertex entry's name, empty: the file's only vertex entry
-// blend: Opaque, TransparentAlpha, TransparentAdd, TransparentMult
+// blend: Opaque, TransparentAlpha, TransparentAdd, TransparentMult, TransparentDual
 // cull: None, Back, Front, Dynamic (set per draw); front faces are counter-clockwise
 // without the attribute a fragment entry pairs with the file's only vertex entry: opaque, no depth, no culling
 [__AttributeUsage(_AttributeTargets.Function)]

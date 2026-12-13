@@ -9,8 +9,6 @@ import tau_sky;
 
 #include "tau/rhi/shader_shared.h"
 
-static const float PI = 3.14159265358979f;
-
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void cs_sky_prefilter(uint3 tid: SV_DispatchThreadID)

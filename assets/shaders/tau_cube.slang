@@ -1,11 +1,10 @@
 // cube texels and their GGX prefilter: the sky's derived cube (sky.slang) and the reflection probes (refl_probe.slang)
 module tau_cube;
 
+import tau_brdf;
 import tau_globals;
 
 #include "tau/rhi/shader_shared.h"
-
-static const float PI = 3.14159265358979f;
 
 // a cube texel's direction, uv in [-1, 1] over the face; Vulkan's face order and orientation; not normalised
 public float3 face_dir(uint face, float2 uv)
@@ -25,16 +24,6 @@ public float2 texel_uv(uint2 t, uint size) { return (float2(t) + 0.5f) / float(s
 
 public float2 hammersley(uint i, uint n)
 { return float2((float(i) + 0.5f) / float(n), float(reversebits(i)) * 2.3283064365386963e-10f); }
-
-// an orthonormal basis around n (Duff et al. 2017)
-public void make_basis(float3 n, out float3 t, out float3 b)
-{
-    const float s = n.z >= 0.0f ? 1.0f : -1.0f;
-    const float a = -1.0f / (s + n.z);
-    const float c = n.x * n.y * a;
-    t = float3(1.0f + s * n.x * n.x * a, s * c, -s * n.x);
-    b = float3(c, s + n.y * n.y * a, -n.y);
-}
 
 // GGX (n = v = r, split sum) around n at this roughness with filtered importance sampling (Krivanek & Colbert 2008):
 // each sample reads the source's level matching its solid angle over a level-0 texel's (omega_p, at a face centre),
@@ -60,9 +49,8 @@ public float3 ggx_prefilter(TextureCube src, float3 n, float rough, uint samples
         const float3 l = 2.0f * dot(n, h) * h - n;
         const float nl = dot(n, l);
         if (nl <= 0.0f) { continue; }
-        const float dd = ct * ct * (a2 - 1.0f) + 1.0f;
         // D(h) (n.h) / (4 v.h) with v = n
-        const float pdf = a2 / (PI * dd * dd) * 0.25f;
+        const float pdf = ggx_d(ct, a2) * 0.25f;
         const float omega_s = 1.0f / (float(samples) * pdf + 1e-6f);
         const float lod = clamp(0.5f * log2(omega_s / omega_p) + lod_bias, 0.0f, max_lod);
         sum += src.SampleLevel(smp, l, lod).rgb * nl;

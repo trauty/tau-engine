@@ -5,6 +5,7 @@
 //   domain is not in the visibility buffer)
 //   vs_outline + fs_outline: full screen, blended onto the output where a flagged surface ends within 2 px
 import tau_meshlet;
+import tau_view;
 
 #include "tau/rhi/shader_shared.h"
 
@@ -19,10 +20,11 @@ struct MaskVertex
 };
 
 [shader("mesh")]
-[numthreads(64, 1, 1)]
+[numthreads(TAU_MESHLET_MAX_VERTICES, 1, 1)]
 [outputtopology("triangle")]
-void ms_outline_mask(uint lane: SV_GroupThreadID, uint3 gid: SV_GroupID, out vertices MaskVertex verts[64],
-                     out indices uint3 tris[124])
+void ms_outline_mask(uint lane: SV_GroupThreadID, uint3 gid: SV_GroupID,
+                     out vertices MaskVertex verts[TAU_MESHLET_MAX_VERTICES],
+                     out indices uint3 tris[TAU_MESHLET_MAX_TRIANGLES])
 {
     OutlineParams* p = params();
     const uint index = gid.y * p.groups_x + gid.x;
@@ -43,14 +45,16 @@ void ms_outline_mask(uint lane: SV_GroupThreadID, uint3 gid: SV_GroupID, out ver
     if (lane < vertex_count)
     {
         const uint v = meshlet_vertex(part, m, lane);
-        float* positions = (float*)part.positions;
-        const float3 position = float3(positions[v * 3], positions[v * 3 + 1], positions[v * 3 + 2]);
+        const float3 position = part_position(part, v);
         MaskVertex o;
         o.position = mul(globals.view_proj, float4(mul(inst.world, float4(position, 1.0f)), 1.0f));
         o.flag = e.y >> 31 | (transparent ? 2u : 0u);
         verts[lane] = o;
     }
-    for (uint t = lane; t < triangle_count; t += 64) { tris[t] = meshlet_local_triangle(part, m, t); }
+    for (uint t = lane; t < triangle_count; t += TAU_MESHLET_MAX_VERTICES)
+    {
+        tris[t] = meshlet_local_triangle(part, m, t);
+    }
 }
 
 [RenderTargetsConfig]
@@ -82,8 +86,7 @@ struct OutlineVertex
 OutlineVertex vs_outline(uint vertex_id: SV_VertexID)
 {
     OutlineVertex o;
-    const float2 uv = float2((vertex_id << 1) & 2, vertex_id & 2);
-    o.position = float4(uv * 2.0f - 1.0f, 0.0f, 1.0f);
+    o.position = fullscreen_position(vertex_id);
     return o;
 }
 

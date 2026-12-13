@@ -3,7 +3,9 @@
 // pre-exposed; ray shadows leave the drawn level.
 // cs_direct_shade<C> lights a shaded class's pixels (albedo_shaded) with its shade() instead, over the resolve's tile
 // lists; the plain entries leave them alone (skip_shaded)
+import tau_brdf;
 import tau_globals;
+import tau_view;
 import tau_gbuffer;
 import tau_gi_screen;
 import tau_irradiance;
@@ -91,8 +93,7 @@ float3 standard_radiance<let AREA : int, let MEDIUM : int, let DENSE : bool>(Dir
         radiance *= contact_shadow(p.depth, pos, ng);
     }
     radiance += eval_local_lights<AREA, MEDIUM>(p.lights, pos, ng, n, v, albedo, roughness, metallic, lod);
-    // eval_brdf_cos's diffuse (1 - F) over the ambient: about 1 - F0
-    const float3 kd = albedo * (1.0f - metallic) * (1.0f - lerp(float3(0.04f), albedo, metallic));
+    const float3 kd = ambient_diffuse_weight(albedo, albedo, metallic);
     float3 diffuse, env;
     ambient_light(p.ambient, p.depth, px, pos, ng, n, v, roughness, diffuse, env);
     // the traced reflections in its place below their threshold (they see their own occluders: no specular occlusion)
@@ -120,8 +121,7 @@ Pixel load_pixel(DirectLightParams p, uint2 px, float depth)
 {
     Pixel o;
     const float2 uv = (float2(px) + 0.5f) * globals.inv_render_size;
-    const float4 w = mul(globals.inv_view_proj_rel, float4(uv * 2.0f - 1.0f, depth, 1.0f));
-    const float3 rel = w.xyz / w.w;
+    const float3 rel = world_rel(uv, depth);
     o.pos = globals.camera_pos.xyz + rel;
     o.v = normalize(-rel);
     const float4 nrm = getStorageImage(p.normal)[px];

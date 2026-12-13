@@ -16,16 +16,16 @@ import tau_fog;
 import tau_globals;
 import tau_irradiance;
 import tau_lighting;
+import tau_lights;
 import tau_noise;
 import tau_probes;
 import tau_sampling;
 import tau_sh;
 import tau_sky;
+import tau_view;
 import tau_world_grid;
 
 #include "tau/rhi/shader_shared.h"
-
-static const float PI = 3.14159265358979f;
 
 // the directional light's illuminance scattered in the medium at pos (raw), 0 off; DENSE: through the dense volumes too
 float3 dir_light_in_medium<let DENSE : bool>(FogData* f, FroxelParams p, float3 pos)
@@ -52,9 +52,7 @@ float3 local_in_medium<let NEAR : bool, let MEDIUM : int>(LightRefs r, float3 po
     if (r.count == 0u) { return 0.0f; }
     Light* lights = (Light*)r.lights;
     LightShape* shapes = (LightShape*)r.shapes;
-    uint* grid = (uint*)r.grid;
-    const uint cell = light_grid_cell(r, pos);
-    const uint count = world_grid_count(grid, cell);
+    const LightCell lc = light_cell_all_kinds(r, pos);
     const bool phase = any(wo != 0.0f);
     LightMedium lm = no_light_medium();
     if (MEDIUM != 0) { lm = light_medium(); }
@@ -64,9 +62,9 @@ float3 local_in_medium<let NEAR : bool, let MEDIUM : int>(LightRefs r, float3 po
     const float3 mid = 0.5f * (seg_a + seg_b);
     const float t0 = len > 0.0f ? dot(pos - seg_a, seg_b - seg_a) / (len * len) : 0.0f;
     float3 sum = 0.0f;
-    for (uint k = 0; k < count; ++k)
+    for (uint k = 0; k < lc.listed; ++k)
     {
-        const uint id = world_grid_id(grid, cell, k);
+        const uint id = lc.id(k);
         const Light light = lights[id];
         if (skip_pixel && (light.flags & TAU_LIGHT_VOLUMETRIC_PIXEL) != 0u) { continue; }
         float3 l;
@@ -219,7 +217,7 @@ void froxel_light<let NEAR : bool, let MEDIUM : int, let DENSE : bool>(uint3 tid
             {
                 float4 h = getTexture3D(p.hist_in).SampleLevel(getSampler(SAMPLER_LINEAR_CLAMP),
                                                                clamp(pc3, 0.5f / dim, 1.0f - 0.5f / dim), 0.0f);
-                h.rgb *= globals.exposure / max(globals.prev_exposure, 1e-30f);
+                h.rgb *= history_scale();
                 if (all(isfinite(h))) { o = lerp(h, cur, p.blend); }
             }
         }
