@@ -24,13 +24,20 @@ public float range_window(float d2, float range)
     return w * w;
 }
 
-// unshadowed radiance arriving from one point/spot light, l and dist returned for the shadow ray
-public float3 local_light_incident(Light light, float3 pos, out float3 l, out float dist)
+// the unit direction and distance from pos to a light's centre; returns the squared distance
+public float light_towards(Light light, float3 pos, out float3 l, out float dist)
 {
     float3 to = light.position - pos;
     float d2 = dot(to, to);
     dist = sqrt(d2);
     l = to / max(dist, 1e-4);
+    return d2;
+}
+
+// unshadowed radiance arriving from one point/spot light, l and dist returned for the shadow ray
+public float3 local_light_incident(Light light, float3 pos, out float3 l, out float dist)
+{
+    const float d2 = light_towards(light, pos, l, dist);
     if (dist >= light.range) { return 0.0; }
     float atten = range_window(d2, light.range) / max(d2, 0.01);
     if ((light.flags & TAU_LIGHT_SPOT) != 0)

@@ -450,7 +450,7 @@
 #define TAU_FOG_SOURCE_PREV 8u
 // the grid read with a cubic B-spline across the screen; off: one linear tap
 #define TAU_FOG_SMOOTH 16u
-// the local lights dim through the medium on their way to the lit point (fog_light_transmittance)
+// the local lights dim through the medium on their way to the lit point (light_medium_transmittance)
 #define TAU_FOG_LIGHT_T 32u
 // the per-pixel lights' in-scatter (fog_lights.slang) holds this frame's: fog apply and the transparent surfaces add it
 #define TAU_FOG_PIXEL_LIGHTS 64u

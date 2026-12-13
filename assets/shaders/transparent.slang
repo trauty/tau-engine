@@ -153,7 +153,7 @@ struct TransparentLight<let FULL : int> : ILightContext
             }
             visitor.light(s);
         }
-        visit_local_lights<1, 0>(lights, pos, ng, n, no_drawn_lod(), ~0u, visitor);
+        visit_local_lights<1, 0, FULL != 0 ? 2 : 0>(lights, pos, ng, n, no_drawn_lod(), ~0u, visitor);
     }
 
     float3 diffuse_ambient(float3 dir) { return transparent_irradiance(pos, dir, v); }

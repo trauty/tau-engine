@@ -181,8 +181,8 @@ public float3 eval_local_lights<let AREA : int, let MEDIUM : int>(LightRefs r, f
 {
     if (r.count == 0u) { return 0.0f; }
     Light* lights = (Light*)r.lights;
-    // ALL_SLOTS is never set (the grid's no-culling mode replaced it at P19.3b): register ballast, the fogged
-    // DirectLight kernels hold 96 registers without spills with its branch, spill at 80 without (PLAN Open)
+    // ALL_SLOTS is never set (the grid's no-culling mode replaced it at P19.3b): register ballast, without its branch
+    // the area kernels drop to 72-80 registers and spill more (P21.2c, PLAN Open)
     const LightCell lc = light_cell_or_all_slots(r, pos);
 
     // the medium's reads once, MEDIUM = 0: none
@@ -221,23 +221,21 @@ public float3 eval_local_lights<let AREA : int, let MEDIUM : int>(LightRefs r, f
     sum += rest * ratio;
     if (AREA != 0 && (r.flags & TAU_LIGHT_REFS_AREA) != 0u)
     {
-        sum += eval_area_lights<0, MEDIUM>(r, lc, lc.every ? 0u : lc.count, lc.listed, pos, ng, n, v, albedo, roughness,
-                                           metallic, lod, ratio);
+        sum += eval_area_lights<0, MEDIUM>(r, lc, lm, lc.every ? 0u : lc.count, lc.listed, pos, ng, n, v, albedo,
+                                           roughness, metallic, lod, ratio);
     }
     return sum;
 }
 
 // the cell's area lights (k in [k0, k1); every slot: the others skipped), each tested like a point light at its
 // centre; ratio: the point/spot lights' visibility for an untested share; COARSE: local_light_visibility_coarse;
-// MEDIUM: through the medium
-float3 eval_area_lights<let COARSE : int, let MEDIUM : int>(LightRefs r, LightCell lc, uint k0, uint k1, float3 pos,
-                                                            float3 ng, float3 n, float3 v, float3 albedo,
+// MEDIUM: through the medium lm (the caller's)
+float3 eval_area_lights<let COARSE : int, let MEDIUM : int>(LightRefs r, LightCell lc, LightMedium lm, uint k0, uint k1,
+                                                            float3 pos, float3 ng, float3 n, float3 v, float3 albedo,
                                                             float roughness, float metallic, DrawnLod lod, float ratio)
 {
     Light* lights = (Light*)r.lights;
     LightShape* shapes = (LightShape*)r.shapes;
-    LightMedium lm = no_light_medium();
-    if (MEDIUM != 0) { lm = light_medium(); }
     float3 sum = 0.0;
     for (uint k = k0; k < k1; ++k)
     {
@@ -390,7 +388,8 @@ public float3 eval_local_lights_lambert<let AREA : int, let COARSE : int>(LightR
         for (uint k = 0; k < count; ++k)
         {
             const uint id = lc.id(k);
-            const Light light = lights[id];
+            Light light = lights[id];
+            light.radius = capped_light_radius(r, id, light.radius);
             float3 l;
             float dist;
             float3 c = point_light_shade(light, pos, ng, n, v, albedo, -1.0f, 0.0f, l, dist);
@@ -423,7 +422,8 @@ public float3 eval_local_lights_lambert<let AREA : int, let COARSE : int>(LightR
         for (uint k = 0; k < count; ++k)
         {
             const uint id = lc.id(k);
-            const Light light = lights[id];
+            Light light = lights[id];
+            light.radius = capped_light_radius(r, id, light.radius);
             float3 l;
             float dist;
             float3 c = point_light_shade(light, pos, ng, n, v, albedo, -1.0f, 0.0f, l, dist);
@@ -453,7 +453,8 @@ public float3 eval_local_lights_lambert<let AREA : int, let COARSE : int>(LightR
             const uint k = top[j] & TOPK_INDEX_MASK;
             const float lum = asfloat(top[j] & ~TOPK_INDEX_MASK);
             const uint id = lc.id(k);
-            const Light light = lights[id];
+            Light light = lights[id];
+            light.radius = capped_light_radius(r, id, light.radius);
             float3 l;
             float dist;
             const float3 c = point_light_shade(light, pos, ng, n, v, albedo, -1.0f, 0.0f, l, dist) *
@@ -469,8 +470,8 @@ public float3 eval_local_lights_lambert<let AREA : int, let COARSE : int>(LightR
     }
     if (AREA != 0 && (r.flags & TAU_LIGHT_REFS_AREA) != 0u)
     {
-        result += eval_area_lights<COARSE, 2>(r, lc, count, lc.listed, pos, ng, n, v, albedo, -1.0f, 0.0f, no_drawn_lod(),
-                                              ratio);
+        result += eval_area_lights<COARSE, 2>(r, lc, lm, count, lc.listed, pos, ng, n, v, albedo, -1.0f, 0.0f,
+                                              no_drawn_lod(), ratio);
     }
     return result;
 }
@@ -499,16 +500,17 @@ public bool dir_light_sample(float3 ng, out LightSample s)
     return (globals.dir_light_flags & TAU_DIR_LIGHT_VALID) != 0u;
 }
 
-// a point / spot light of the grid through the medium, unshadowed (visibility 0 below the geometric surface); false:
-// out of reach or an area light
-bool point_light_sample(LightRefs r, uint id, float3 pos, float3 ng, out Light light, out LightSample s)
+// the grid's light in slot id (loaded by the caller, its radius capped here) through the medium (MEDIUM: medium_t's),
+// unshadowed (visibility 0 below the geometric surface); false: out of reach or an area light. The medium read per
+// light: hoisted, it stays live across the class's inlined code and spills
+bool point_light_sample<let MEDIUM : int>(LightRefs r, uint id, float3 pos, float3 ng, inout Light light,
+                                          out LightSample s)
 {
-    light = ((Light*)r.lights)[id];
     light.radius = capped_light_radius(r, id, light.radius);
     float3 l = 0.0;
     float dist = 0.0;
     float3 li = light_is_area(light) ? float3(0.0) : local_light_incident(light, pos, l, dist);
-    if (any(li > 0.0)) { li *= fog_light_transmittance(pos, light, id); }
+    if (MEDIUM != 0 && any(li > 0.0)) { li *= medium_t<MEDIUM>(light_medium(), pos, light, id); }
     s = light_sample(l, li, dist, light.radius,
                      (light.flags & TAU_LIGHT_SPOT) != 0u ? LIGHT_KIND_SPOT : LIGHT_KIND_POINT, false);
     if (dot(ng, l) <= 0.0) { s.visibility = 0.0; }
@@ -518,18 +520,21 @@ bool point_light_sample(LightRefs r, uint id, float3 pos, float3 ng, out Light l
 // a ray hit's point / spot lights with more shadowed lights than shadow_max: the brightest shadow_max (unshadowed,
 // Lambert weighted) tested, the rest at their visibility ratio (eval_local_lights_lambert's split); NO_SHADOW and
 // below-surface ones as they are. Returns the ratio
-float visit_top_lights<let COARSE : int, V : ILightVisitor>(LightRefs r, LightCell lc, float3 pos, float3 ng, float3 n,
-                                                            DrawnLod lod, uint shadow_max, inout V v)
+float visit_top_lights<let COARSE : int, let MEDIUM : int, V : ILightVisitor>(LightRefs r, LightCell lc, float3 pos,
+                                                                              float3 ng, float3 n, DrawnLod lod,
+                                                                              uint shadow_max, inout V v)
 {
+    Light* lights = (Light*)r.lights;
     const uint count = lc.count;
     const uint k_max = min(shadow_max, TAU_GI_SHADOW_TOPK);
     uint top[TAU_GI_SHADOW_TOPK] = {};
     uint n_top = 0u;
     for (uint k = 0; k < count; ++k)
     {
-        Light light;
+        const uint id = lc.id(k);
+        Light light = lights[id];
         LightSample s;
-        if (!point_light_sample(r, lc.id(k), pos, ng, light, s)) { continue; }
+        if (!point_light_sample<MEDIUM>(r, id, pos, ng, light, s)) { continue; }
         if (s.visibility <= 0.0 || (light.flags & TAU_LIGHT_NO_SHADOW) != 0u)
         {
             v.light(s);
@@ -545,29 +550,33 @@ float visit_top_lights<let COARSE : int, V : ILightVisitor>(LightRefs r, LightCe
         top[j] = key;
     }
 
+    // the K tested: only the direction for their test
     float top_vis[TAU_GI_SHADOW_TOPK];
     VisRatio vr = VisRatio();
     for (uint j = 0; j < n_top; ++j)
     {
         const uint k = top[j] & TOPK_INDEX_MASK;
         const float lum = asfloat(top[j] & ~TOPK_INDEX_MASK);
-        Light light;
-        LightSample s;
-        point_light_sample(r, lc.id(k), pos, ng, light, s);
-        const float fd = light.shadow_fade;
-        top_vis[j] = local_light_visibility_lod<COARSE>(light, pos, ng, lod, s.l, s.distance);
-        // in place: add_share's argument would load top_vis[j] ahead of the sum
-        vr.all_lum += lum * fd;
-        vr.vis_lum += lum * top_vis[j] * fd;
+        const uint id = lc.id(k);
+        Light light = lights[id];
+        light.radius = capped_light_radius(r, id, light.radius);
+        float3 l;
+        float dist;
+        light_towards(light, pos, l, dist);
+        const float vis = local_light_visibility_lod<COARSE>(light, pos, ng, lod, l, dist);
+        top_vis[j] = vis;
+        vr.add_share(lum, vis, light.shadow_fade);
     }
     const float ratio = vr.ratio();
 
     for (uint k = 0; k < count; ++k)
     {
-        Light light;
+        const uint id = lc.id(k);
+        Light light = lights[id];
+        // emitted by the first pass
+        if ((light.flags & TAU_LIGHT_NO_SHADOW) != 0u) { continue; }
         LightSample s;
-        if (!point_light_sample(r, lc.id(k), pos, ng, light, s)) { continue; }
-        if (s.visibility <= 0.0 || (light.flags & TAU_LIGHT_NO_SHADOW) != 0u) { continue; }
+        if (!point_light_sample<MEDIUM>(r, id, pos, ng, light, s) || s.visibility <= 0.0) { continue; }
         s.visibility = ratio;
         for (uint j = 0; j < n_top; ++j)
         {
@@ -583,19 +592,20 @@ float visit_top_lights<let COARSE : int, V : ILightVisitor>(LightRefs r, LightCe
 // eval_local_lights' lights and visibility for a shaded class. A light's untested share (fading, or without atlas
 // tiles) takes the tested lights' visibility ratio, weighted by Lambert here (the class's response is unknown): those
 // lights wait for a second loop, the area lights come last. shadow_max: the shadowed point / spot lights tested (~0u
-// on screen: all), COARSE: the GI's visibility (the radiance cache), else the screen's filter
-public void visit_local_lights<let AREA : int, let COARSE : int, V : ILightVisitor>(LightRefs r, float3 pos, float3 ng,
-                                                                                   float3 n, DrawnLod lod,
-                                                                                   uint shadow_max, inout V v)
+// on screen: all), COARSE: the GI's visibility (the radiance cache), else the screen's filter; MEDIUM: medium_t's (0:
+// no light reaches into the medium)
+public void visit_local_lights<let AREA : int, let COARSE : int, let MEDIUM : int, V : ILightVisitor>(
+    LightRefs r, float3 pos, float3 ng, float3 n, DrawnLod lod, uint shadow_max, inout V v)
 {
     if (r.count == 0u) { return; }
+    Light* lights = (Light*)r.lights;
     const LightCell lc = light_cell(r, pos);
     const uint count = lc.count;
 
     float ratio = 1.0;
     if (shadow_max < count)
     {
-        ratio = visit_top_lights<COARSE>(r, lc, pos, ng, n, lod, shadow_max, v);
+        ratio = visit_top_lights<COARSE, MEDIUM>(r, lc, pos, ng, n, lod, shadow_max, v);
     }
     else
     {
@@ -604,9 +614,9 @@ public void visit_local_lights<let AREA : int, let COARSE : int, V : ILightVisit
         for (uint k = 0; k < count; ++k)
         {
             const uint id = lc.id(k);
-            Light light;
+            Light light = lights[id];
             LightSample s;
-            if (!point_light_sample(r, id, pos, ng, light, s)) { continue; }
+            if (!point_light_sample<MEDIUM>(r, id, pos, ng, light, s)) { continue; }
             if (s.visibility <= 0.0 || (light.flags & TAU_LIGHT_NO_SHADOW) != 0u)
             {
                 v.light(s);
@@ -632,11 +642,12 @@ public void visit_local_lights<let AREA : int, let COARSE : int, V : ILightVisit
             for (uint k = 0; k < count; ++k)
             {
                 const uint id = lc.id(k);
-                Light light;
-                LightSample s;
-                if (!point_light_sample(r, id, pos, ng, light, s)) { continue; }
+                Light light = lights[id];
                 const float fd = light.shadow_fade;
-                if (s.visibility <= 0.0 || (light.flags & TAU_LIGHT_NO_SHADOW) != 0u || fd >= 1.0) { continue; }
+                // emitted by the first loop: the flags before the sample
+                if ((light.flags & TAU_LIGHT_NO_SHADOW) != 0u || fd >= 1.0) { continue; }
+                LightSample s;
+                if (!point_light_sample<MEDIUM>(r, id, pos, ng, light, s) || s.visibility <= 0.0) { continue; }
                 const float vis =
                     fd > 0.0 ? local_light_visibility_lod<COARSE>(light, pos, ng, lod, s.l, s.distance) : 1.0;
                 s.visibility = vis * fd + (1.0 - fd) * ratio;
@@ -646,7 +657,6 @@ public void visit_local_lights<let AREA : int, let COARSE : int, V : ILightVisit
     }
     if (AREA == 0 || (r.flags & TAU_LIGHT_REFS_AREA) == 0u) { return; }
 
-    Light* lights = (Light*)r.lights;
     LightShape* shapes = (LightShape*)r.shapes;
     for (uint k = count; k < lc.listed; ++k)
     {
@@ -656,7 +666,7 @@ public void visit_local_lights<let AREA : int, let COARSE : int, V : ILightVisit
         float dist;
         bool below;
         if (!area_light_facing(light, shapes[id], pos, ng, l, dist, li, below)) { continue; }
-        li *= fog_light_transmittance(pos, light, id);
+        if (MEDIUM != 0) { li *= medium_t<MEDIUM>(light_medium(), pos, light, id); }
         // the disc of the same area
         LightSample s = light_sample(l, li, dist, sqrt(light_area(light) / PI), LIGHT_KIND_AREA,
                                      (light.flags & TAU_LIGHT_DIFFUSE_ONLY) != 0u);

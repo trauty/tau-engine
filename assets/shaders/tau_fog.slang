@@ -1,7 +1,7 @@
 // volumetric fog (volumetrics.h): the medium (the environment's height fog and the fog volumes; coefficients per metre,
 // emission as radiance per metre, raw) and the froxel grid's lookups. froxels.slang lights and integrates the grid,
 // fog_apply.slang puts it over the lit image; the light reaching a surface dims through the medium
-// (fog_dir_light_transmittance, fog_light_transmittance) and the GI's rays through it are attenuated and take its
+// (fog_dir_light_transmittance, light_medium_transmittance) and the GI's rays through it are attenuated and take its
 // light (froxel_ray); the path tracer tracks it unbiased (fog_majorant, fog_scatterer, sample_hg, fog_transmittance).
 // Dense volumes (fog_dense.slang) read their density from a texture and their lights' transmittance from grids of
 // their own (one fetch where a segment enters the box); the march's result (fog_dense_at, fog_dense_front)
@@ -513,6 +513,7 @@ public float fog_optical_depth(FogData* f, float3 o, float3 d, float t)
 public struct LightMedium
 {
     public uint64_t masks; // FogData.light_media, 0: no volumes
+    public uint64_t dense; // FogData.light_dense, 0: no dense volume reaches a light
     public float height;   // the height fog's density
     public bool on;        // some light may reach into the medium
 };
@@ -522,6 +523,7 @@ public LightMedium no_light_medium()
 {
     LightMedium m;
     m.masks = 0u;
+    m.dense = 0u;
     m.height = 0.0f;
     m.on = false;
     return m;
@@ -534,6 +536,7 @@ public LightMedium light_medium()
     if (f == nullptr) { return m; }
     if ((f.flags & TAU_FOG_LIGHT_T) == 0u) { return m; }
     m.masks = f.light_media;
+    m.dense = f.light_dense;
     m.height = f.density;
     m.on = m.masks != 0u || m.height > 0.0f;
     return m;
@@ -605,21 +608,15 @@ public float light_medium_transmittance_dense(LightMedium m, float3 p, Light lig
 {
     const float3 light_pos = light.position;
     const float T = light_medium_transmittance(m, p, light_pos, slot);
-    FogData* f = fog_data();
-    if (f == nullptr) { return T; }
-    if ((f.flags & TAU_FOG_LIGHT_T) == 0u || f.light_dense == 0u) { return T; }
-    const uint dense = ((uint*)f.light_dense)[slot];
+    if (m.dense == 0u) { return T; }
+    const uint dense = ((uint*)m.dense)[slot];
     if (dense == 0u) { return T; }
     const float3 to = light_pos - p;
     const float dist = length(to);
     const float reach = dist - TAU_FOG_LIGHT_CAP * light.radius;
     if (reach <= 1e-4f) { return T; }
-    return T * dense_light_transmittance(f, dense, p, to / dist, reach, slot);
+    return T * dense_light_transmittance(fog_data(), dense, p, to / dist, reach, slot);
 }
-
-// light_medium_transmittance_dense for a single light
-public float fog_light_transmittance(float3 p, Light light, uint slot)
-{ return light_medium_transmittance_dense(light_medium(), p, light, slot); }
 
 // the transmittance along o + s d, s in [0, t], unbiased: the height fog analytically, the volumes by ratio tracking
 // (Russian roulette on the estimate below 0.05)

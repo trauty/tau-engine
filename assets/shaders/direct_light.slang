@@ -202,7 +202,7 @@ struct ScreenLight<let AREA : int, let MEDIUM : int, let DENSE : bool> : ILightC
             }
             visitor.light(s);
         }
-        visit_local_lights<AREA, 0>(p.lights, pos, ng, n, lod, ~0u, visitor);
+        visit_local_lights<AREA, 0, MEDIUM>(p.lights, pos, ng, n, lod, ~0u, visitor);
     }
 
     // the screen GI turned towards dir by the probes: x their luminance towards dir over at n, bounded as the spec
