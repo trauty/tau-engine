@@ -9,6 +9,7 @@
 #include "tau-editor/events.h"
 #include "tau-editor/file_tree.h"
 #include "tau-editor/history.h"
+#include "tau-editor/multi_select.h"
 #include "tau-editor/panels/hierarchy.h"
 #include "tau-editor/prefab_edit.h"
 #include "tau-editor/prefab_stage.h"
@@ -27,6 +28,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cfloat>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
@@ -101,26 +103,32 @@ namespace tau::editor::panels
             u32 data_type = 0;
         };
 
+        constexpr f32 TILE_MIN = 48.0f;
+        constexpr f32 TILE_MAX = 160.0f;
+
         struct state_t
         {
             root_e root = root_e::GAME;
             std::string dir;
 
             std::vector<item_t> items;
+            // by rel, views of the items' own
+            std::unordered_map<std::string_view, i32> index;
             folder_t game_tree;
             folder_t engine_tree;
             // the file tree's, at the listing
             u64 listed_generation = 0;
             bool stale = true;
 
-            std::vector<std::string> selection;
-            std::string anchor;
-            std::string pending_click;
-            bool dragged = false;
+            // rels; the primary is the clicked or keyboard-moved tile, the inspector shows it
+            selection_t<std::string> selection;
+            multi_select::anchor_t<std::string> anchor;
+            // the tile with the keyboard focus this frame
+            i32 focused = -1;
+            // takes the keyboard focus when drawn: the tile after a delete, the folder left by a step up
+            std::string focus;
             // a tile being dragged: drawn while scrolled away, its drag keeps its preview
             std::string drag_source;
-            // inspector switches on release, a press may become a drag
-            std::string inspect_on_release;
 
             std::string renaming;
             bool rename_focus = false;
@@ -128,6 +136,8 @@ namespace tau::editor::panels
 
             char search[128] = {};
             f32 tile = 76.0f;
+            // Ctrl + wheel, applied by whole notches
+            f32 zoom_wheel = 0.0f;
 
             // models whose band is open, by rel
             std::unordered_set<std::string> open_models;
@@ -257,6 +267,7 @@ namespace tau::editor::panels
             g.listed_generation = tree ? tree->generation : 0;
             const file_tree::root_t* root = tree_root(tree.get(), root_dir(ctx, g.root));
 
+            g.index.clear();
             g.items.clear();
             auto add = [&](const file_tree::entry_t& entry)
             {
@@ -311,9 +322,10 @@ namespace tau::editor::panels
                 i += parts.size();
             }
 
-            std::unordered_set<std::string_view> present;
-            for (const item_t& item : g.items) { present.insert(item.rel); }
-            std::erase_if(g.selection, [&](const std::string& rel) { return !present.contains(rel); });
+            g.index.reserve(g.items.size());
+            for (size_t i = 0; i < g.items.size(); i++) { g.index.emplace(g.items[i].rel, static_cast<i32>(i)); }
+            g.selection.remove_if([](const std::string& rel) { return !g.index.contains(rel); });
+            g.anchor.list_changed = true;
 
             g.game_tree.name = "Assets";
             build_tree(tree_root(tree.get(), root_dir(ctx, root_e::GAME)), g.game_tree);
@@ -330,13 +342,21 @@ namespace tau::editor::panels
             g.search[0] = '\0';
             g.selection.clear();
             g.renaming.clear();
+            g.focus.clear();
             g.stale = true;
         }
 
-        const item_t* find_item(const std::string& rel)
+        // -1 when not listed
+        i32 item_index(std::string_view rel)
         {
-            const auto it = std::find_if(g.items.begin(), g.items.end(), [&](const item_t& i) { return i.rel == rel; });
-            return it != g.items.end() ? &*it : nullptr;
+            const auto it = g.index.find(rel);
+            return it != g.index.end() ? it->second : -1;
+        }
+
+        const item_t* find_item(std::string_view rel)
+        {
+            const i32 i = item_index(rel);
+            return i >= 0 ? &g.items[static_cast<size_t>(i)] : nullptr;
         }
 
         void inspect(editor_context_t& ctx, const std::string& rel)
@@ -346,48 +366,6 @@ namespace tau::editor::panels
 
             ctx.inspected_asset = vfs_of(g.root, rel);
             ctx.selection.clear();
-        }
-
-        void on_press(const std::string& rel, bool selected)
-        {
-            const ImGuiIO& io = ImGui::GetIO();
-            g.dragged = false;
-
-            if (io.KeyShift && !g.anchor.empty())
-            {
-                const auto a =
-                    std::find_if(g.items.begin(), g.items.end(), [](const item_t& i) { return i.rel == g.anchor; });
-                const auto b =
-                    std::find_if(g.items.begin(), g.items.end(), [&](const item_t& i) { return i.rel == rel; });
-                if (a != g.items.end() && b != g.items.end())
-                {
-                    g.selection.clear();
-                    for (auto it = std::min(a, b); it <= std::max(a, b); ++it)
-                    {
-                        if (it->rel != rel) { g.selection.push_back(it->rel); }
-                    }
-                    g.selection.push_back(rel);
-                    g.inspect_on_release = rel;
-                    return;
-                }
-            }
-
-            if (io.KeyCtrl)
-            {
-                const auto it = std::find(g.selection.begin(), g.selection.end(), rel);
-                if (it != g.selection.end()) { g.selection.erase(it); }
-                else
-                {
-                    g.selection.push_back(rel);
-                }
-            }
-            else if (!selected) { g.selection = {rel}; }
-            else
-            {
-                g.pending_click = rel;
-            }
-            g.anchor = rel;
-            g.inspect_on_release = rel;
         }
 
         void start_rename(const std::string& rel)
@@ -401,26 +379,33 @@ namespace tau::editor::panels
             g.rename_focus = true;
         }
 
-        std::vector<std::string> dragged_rels(const std::string& vfs)
+        // the selection in listing order when the tile is in it, else the tile
+        std::string drag_payload(const item_t& tile, bool selected)
         {
-            const std::string rel = asset_files::rel_of(vfs);
-            if (rel.empty()) { return {}; }
-
-            if (std::find(g.selection.begin(), g.selection.end(), rel) != g.selection.end()) { return g.selection; }
-            return {rel};
+            std::string data;
+            for (const item_t& item : g.items)
+            {
+                if (selected ? g.selection.contains(item.rel) : &item == &tile)
+                {
+                    data += item.vfs;
+                    data += '\0';
+                }
+            }
+            return data;
         }
 
         // call between Begin/EndDragDropTarget
         void accept_drops(const std::string& dir)
         {
-            const ImGuiPayload* peek = ImGui::GetDragDropPayload();
-            if (peek && peek->IsDataType(ASSET_PAYLOAD) &&
-                !asset_files::rel_of(static_cast<const char*>(peek->Data)).empty())
+            // the project's assets: the engine's stay
+            std::vector<std::string> rels;
+            for (const std::string& path : payload_paths(ImGui::GetDragDropPayload()))
             {
-                if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload(ASSET_PAYLOAD))
-                {
-                    g.action = {action_kind_e::MOVE, dir, dragged_rels(static_cast<const char*>(payload->Data))};
-                }
+                if (std::string rel = asset_files::rel_of(path); !rel.empty()) { rels.push_back(std::move(rel)); }
+            }
+            if (!rels.empty() && ImGui::AcceptDragDropPayload(ASSET_PAYLOAD))
+            {
+                g.action = {action_kind_e::MOVE, dir, std::move(rels)};
             }
 
             if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload(ENTITY_PAYLOAD))
@@ -592,6 +577,10 @@ namespace tau::editor::panels
         {
             if (!ImGui::BeginPopupContextItem()) { return; }
 
+            using commands::command_e;
+            commands::menu_item(ctx, {.command = command_e::OPEN_ASSET, .path = item.rel});
+            ImGui::Separator();
+
             const bool editing = ctx.mode == editor_mode_e::EDIT;
             const history::doc_t doc = history::asset_doc(item.vfs);
             if (ImGui::MenuItem("Save", nullptr, false, editing && unsaved(item))) { history::save_asset(doc); }
@@ -613,7 +602,6 @@ namespace tau::editor::panels
                 ImGui::Separator();
             }
             // the right click selected the item
-            using commands::command_e;
             ImGui::BeginDisabled(item.sub);
             commands::menu_item(ctx, {.command = command_e::RENAME_ASSET, .path = item.rel});
             ImGui::BeginDisabled(item.is_dir);
@@ -637,41 +625,113 @@ namespace tau::editor::panels
             g.stale = true;
         }
 
-        void draw_tile(world_t& world, editor_context_t& ctx, item_t& item, bool selected)
+        // a folder entered, a model's parts shown or hidden, else the asset's editor
+        void open_item(world_t& world, editor_context_t& ctx, const item_t& item)
+        {
+            if (item.is_dir) { navigate(g.root, item.rel); }
+            else if (item.type && item.type->has_sub_assets) { toggle_band(item.rel); }
+            else if (const asset_editors::asset_editor_t* editor =
+                         item.type ? asset_editors::of(item.type->id) : nullptr;
+                     editor && editor->open)
+            {
+                editor->open(world, ctx, item.vfs);
+            }
+        }
+
+        // the folder left keeps the selection and the keyboard
+        void go_up()
+        {
+            const std::string left = g.dir;
+            const size_t slash = left.rfind('/');
+            navigate(g.root, slash == std::string::npos ? std::string() : left.substr(0, slash));
+            g.selection.set(left);
+            g.focus = left;
+        }
+
+        // ImGui's rule: the first tile after the primary that stays, else the last one before it
+        std::string after_removal()
+        {
+            const i32 from = item_index(g.selection.primary());
+            if (from < 0) { return {}; }
+
+            // selected, or inside a selected folder or model
+            const auto goes = [](const item_t& item)
+            {
+                for (size_t end = item.rel.find('/'); end != std::string::npos; end = item.rel.find('/', end + 1))
+                {
+                    if (g.selection.contains(item.rel.substr(0, end))) { return true; }
+                }
+                return g.selection.contains(item.rel);
+            };
+            const i32 count = static_cast<i32>(g.items.size());
+            for (i32 i = from + 1; i < count; i++)
+            {
+                if (!goes(g.items[static_cast<size_t>(i)])) { return g.items[static_cast<size_t>(i)].rel; }
+            }
+            for (i32 i = from - 1; i >= 0; i--)
+            {
+                if (!goes(g.items[static_cast<size_t>(i)])) { return g.items[static_cast<size_t>(i)].rel; }
+            }
+            return {};
+        }
+
+        void draw_tile(world_t& world, editor_context_t& ctx, item_t& item, i32 index, ImVec2 pos)
         {
             const f32 text_h = ImGui::GetTextLineHeightWithSpacing();
-            const ImVec2 pos = ImGui::GetCursorScreenPos();
+            const ImVec2 size(g.tile, g.tile + text_h);
+            const ImVec2 max(pos.x + size.x, pos.y + size.y);
             const bool renaming = g.renaming == item.rel;
-
             const bool model = item.type && item.type->has_sub_assets;
+            bool selected = g.selection.contains(item.rel);
 
             ImGui::PushID(item.rel.c_str());
-            if (renaming || model) { ImGui::SetNextItemAllowOverlap(); }
-            ImGui::InvisibleButton("##tile", ImVec2(g.tile, g.tile + text_h));
+            ImGui::SetCursorScreenPos(pos);
+            ImGui::SetNextItemSelectionUserData(index);
+            // the highlight is drawn below, rounded; the gaps stay empty for box selection
+            ImGuiSelectableFlags flags = ImGuiSelectableFlags_NoPadWithHalfSpacing;
+            if (renaming || model) { flags |= ImGuiSelectableFlags_AllowOverlap; }
+            for (const ImGuiCol col : {ImGuiCol_Header, ImGuiCol_HeaderHovered, ImGuiCol_HeaderActive})
+            {
+                ImGui::PushStyleColor(col, IM_COL32(0, 0, 0, 0));
+            }
+            ImGui::Selectable("##tile", selected, flags, size);
+            ImGui::PopStyleColor(3);
+            if (ImGui::IsItemToggledSelection()) { selected = !selected; }
             const bool hovered = ImGui::IsItemHovered();
-
-            ImDrawList* draw = ImGui::GetWindowDrawList();
-            if (item.sub)
+            if (ImGui::IsItemFocused()) { g.focused = index; }
+            if (g.focus == item.rel)
             {
-                draw->AddRectFilled(ImVec2(pos.x - 2.0f, pos.y), ImVec2(pos.x + g.tile + 2.0f, pos.y + g.tile + text_h),
-                                    ImGui::GetColorU32(ImGuiCol_FrameBg), 0.0f);
-            }
-            if (selected || hovered)
-            {
-                draw->AddRectFilled(pos, ImVec2(pos.x + g.tile, pos.y + g.tile + text_h),
-                                    ImGui::GetColorU32(selected ? ImGuiCol_Header : ImGuiCol_HeaderHovered), 4.0f);
+                ImGui::SetKeyboardFocusHere(-1);
+                g.focus.clear();
             }
 
-            const f32 pad = g.tile * 0.12f;
-            draw_icon(draw, item, ImVec2(pos.x + pad, pos.y + pad), ImVec2(pos.x + g.tile - pad, pos.y + g.tile - pad));
-
-            if (!renaming)
+            // box selection submits rows out of view: no drawing, no thumbnail requests there
+            if (ImGui::IsRectVisible(pos, max))
             {
-                const char* mark = unsaved(item) ? "*" : "";
-                const std::string name = fitted(item, g.tile - 4.0f - ImGui::CalcTextSize(mark).x) + mark;
-                const f32 w = ImGui::CalcTextSize(name.c_str()).x;
-                draw->AddText(ImVec2(pos.x + (g.tile - w) * 0.5f, pos.y + g.tile), ImGui::GetColorU32(ImGuiCol_Text),
-                              name.c_str());
+                ImDrawList* draw = ImGui::GetWindowDrawList();
+                if (item.sub)
+                {
+                    draw->AddRectFilled(ImVec2(pos.x - 2.0f, pos.y), ImVec2(max.x + 2.0f, max.y),
+                                        ImGui::GetColorU32(ImGuiCol_FrameBg), 0.0f);
+                }
+                if (selected || hovered)
+                {
+                    draw->AddRectFilled(pos, max,
+                                        ImGui::GetColorU32(selected ? ImGuiCol_Header : ImGuiCol_HeaderHovered), 4.0f);
+                }
+
+                const f32 pad = g.tile * 0.12f;
+                draw_icon(draw, item, ImVec2(pos.x + pad, pos.y + pad),
+                          ImVec2(pos.x + g.tile - pad, pos.y + g.tile - pad));
+
+                if (!renaming)
+                {
+                    const char* mark = unsaved(item) ? "*" : "";
+                    const std::string name = fitted(item, g.tile - 4.0f - ImGui::CalcTextSize(mark).x) + mark;
+                    const f32 w = ImGui::CalcTextSize(name.c_str()).x;
+                    draw->AddText(ImVec2(pos.x + (g.tile - w) * 0.5f, pos.y + g.tile),
+                                  ImGui::GetColorU32(ImGuiCol_Text), name.c_str());
+                }
             }
 
             if (hovered && !ImGui::IsMouseDragging(ImGuiMouseButton_Left))
@@ -681,33 +741,20 @@ namespace tau::editor::panels
                                   : item.type ? item.type->display_name.data()
                                               : "Not an asset");
             }
-
-            if (ImGui::IsItemClicked(ImGuiMouseButton_Left)) { on_press(item.rel, selected); }
-            if (ImGui::IsItemClicked(ImGuiMouseButton_Right) && !selected)
-            {
-                g.selection = {item.rel};
-                g.anchor = item.rel;
-                inspect(ctx, item.rel);
-            }
-            if (hovered && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left))
-            {
-                if (item.is_dir) { navigate(g.root, item.rel); }
-                else if (model) { toggle_band(item.rel); }
-                else if (const asset_editors::asset_editor_t* editor =
-                             item.type ? asset_editors::of(item.type->id) : nullptr;
-                         editor && editor->open)
-                {
-                    editor->open(world, ctx, item.vfs);
-                }
-            }
+            if (hovered && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) { open_item(world, ctx, item); }
 
             if (ImGui::BeginDragDropSource())
             {
-                g.dragged = true;
                 g.drag_source = item.rel;
-                ImGui::SetDragDropPayload(ASSET_PAYLOAD, item.vfs.c_str(), item.vfs.size() + 1);
-                const size_t count = selected ? g.selection.size() : 1;
-                if (count > 1) { ImGui::Text("%zu items", count); }
+                if (!ImGui::GetDragDropPayload())
+                {
+                    const std::string data = drag_payload(item, selected);
+                    ImGui::SetDragDropPayload(ASSET_PAYLOAD, data.data(), data.size());
+                }
+                const ImGuiPayload* payload = ImGui::GetDragDropPayload();
+                const char* data = static_cast<const char*>(payload->Data);
+                const auto count = std::count(data, data + payload->DataSize, '\0');
+                if (count > 1) { ImGui::Text("%d items", static_cast<i32>(count)); }
                 else
                 {
                     ImGui::TextUnformatted(item.name.c_str());
@@ -728,9 +775,9 @@ namespace tau::editor::panels
                     g.rename_focus = false;
                 }
 
-                constexpr ImGuiInputTextFlags flags =
+                constexpr ImGuiInputTextFlags input_flags =
                     ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_AutoSelectAll;
-                const bool commit = ImGui::InputText("##rename", g.rename_buf, sizeof(g.rename_buf), flags);
+                const bool commit = ImGui::InputText("##rename", g.rename_buf, sizeof(g.rename_buf), input_flags);
                 if (commit || ImGui::IsItemDeactivated())
                 {
                     if (commit || !ImGui::IsKeyPressed(ImGuiKey_Escape, false))
@@ -739,62 +786,108 @@ namespace tau::editor::panels
                     }
                     g.renaming.clear();
                 }
-
-                ImGui::SetCursorScreenPos(pos);
-                ImGui::Dummy(ImVec2(g.tile, g.tile + text_h));
             }
 
             // the chevron opens the model's parts in a band beside it
             if (model)
             {
-                const f32 size = ImGui::GetFrameHeight();
-                ImGui::SetCursorScreenPos(ImVec2(pos.x + g.tile - size, pos.y + (g.tile - size) * 0.5f));
+                const f32 arrow = ImGui::GetFrameHeight();
+                ImGui::SetCursorScreenPos(ImVec2(pos.x + g.tile - arrow, pos.y + (g.tile - arrow) * 0.5f));
                 const bool open = g.open_models.contains(item.rel);
+                ImGui::PushItemFlag(ImGuiItemFlags_NoNav, true);
                 if (ImGui::ArrowButton("##parts", open ? ImGuiDir_Left : ImGuiDir_Right)) { toggle_band(item.rel); }
+                ImGui::PopItemFlag();
                 if (ImGui::IsItemHovered())
                 {
                     ImGui::SetTooltip(open ? "Hide the model's parts" : "Show the model's parts");
                 }
-                ImGui::SetCursorScreenPos(pos);
-                ImGui::Dummy(ImVec2(g.tile, g.tile + text_h));
             }
 
             ImGui::PopID();
         }
 
+        // Ctrl + wheel: the tile size, the tile under the mouse kept under it
+        void zoom_tiles(ImVec2 start, ImVec2 step, i32 columns, f32 avail)
+        {
+            const ImGuiIO& io = ImGui::GetIO();
+            if (ImGui::IsWindowAppearing()) { g.zoom_wheel = 0.0f; }
+            if (!io.KeyCtrl || io.MouseWheel == 0.0f || !ImGui::IsWindowHovered() || ImGui::IsAnyItemActive())
+            {
+                return;
+            }
+
+            g.zoom_wheel += io.MouseWheel;
+            const f32 notches = std::trunc(g.zoom_wheel);
+            if (notches == 0.0f) { return; }
+            g.zoom_wheel -= notches;
+
+            const f32 tile = std::clamp(std::round(g.tile * std::pow(1.1f, notches)), TILE_MIN, TILE_MAX);
+            if (tile == g.tile) { return; }
+            g.tile = tile;
+
+            const f32 nx = (io.MousePos.x - start.x) / step.x;
+            const f32 ny = (io.MousePos.y - start.y) / step.y;
+            const i32 count = static_cast<i32>(g.items.size());
+            if (nx < 0.0f || ny < 0.0f || count == 0) { return; }
+            const i32 under =
+                std::min(static_cast<i32>(ny) * columns + std::min(static_cast<i32>(nx), columns - 1), count - 1);
+
+            // next frame's layout
+            const f32 gap = ImGui::GetStyle().ItemSpacing.x;
+            const f32 step_x = tile + gap;
+            const f32 step_y = tile + ImGui::GetTextLineHeightWithSpacing() + gap;
+            const i32 next_columns = std::max(1, static_cast<i32>((avail + gap) / step_x));
+            const f32 y = (static_cast<f32>(under / next_columns) + (ny - std::floor(ny))) * step_y;
+            const f32 start_content = start.y - ImGui::GetWindowPos().y + ImGui::GetScrollY();
+            ImGui::SetScrollY(start_content + y - (io.MousePos.y - ImGui::GetWindowPos().y));
+        }
+
         void draw_grid(world_t& world, editor_context_t& ctx)
         {
-            const f32 spacing = ImGui::GetStyle().ItemSpacing.x;
+            const f32 gap = ImGui::GetStyle().ItemSpacing.x;
+            const ImVec2 step(g.tile + gap, g.tile + ImGui::GetTextLineHeightWithSpacing() + gap);
             const f32 avail = ImGui::GetContentRegionAvail().x;
-            const i32 columns = std::max(1, static_cast<i32>((avail + spacing) / (g.tile + spacing)));
+            const i32 columns = std::max(1, static_cast<i32>((avail + gap) / step.x));
             const i32 count = static_cast<i32>(g.items.size());
+            const ImVec2 start = ImGui::GetCursorScreenPos();
 
-            // owns its strings: a click while drawing replaces the selection
-            const std::unordered_set<std::string> selected(g.selection.begin(), g.selection.end());
             if (!ImGui::GetDragDropPayload()) { g.drag_source.clear(); }
 
-            // by rows, the tiles in view; a tile being renamed or dragged keeps its widgets alive off screen
+            // selected on release: a drag from a tile moves it, a box selection starts from the gaps and below
+            constexpr ImGuiMultiSelectFlags ms_flags =
+                ImGuiMultiSelectFlags_ClearOnEscape | ImGuiMultiSelectFlags_ClearOnClickVoid |
+                ImGuiMultiSelectFlags_BoxSelect2d | ImGuiMultiSelectFlags_SelectOnClickRelease |
+                ImGuiMultiSelectFlags_NavWrapX;
+            const auto rel_at = [](i32 i) -> const std::string& { return g.items[static_cast<size_t>(i)].rel; };
+            g.focused = -1;
+            multi_select::restore(g.anchor, g.selection, &item_index);
+            ImGuiMultiSelectIO* io = ImGui::BeginMultiSelect(ms_flags, static_cast<int>(g.selection.size()), count);
+            multi_select::apply(io, g.selection, count, g.focused, rel_at);
+
+            // by rows, the tiles in view; drawn wherever they are: the range's source, the renamed, the dragged and
+            // the one taking the keyboard
             ImGuiListClipper clipper;
-            clipper.Begin((count + columns - 1) / columns);
-            for (const std::string* kept : {&g.renaming, &g.drag_source})
+            clipper.Begin((count + columns - 1) / columns, step.y);
+            if (io->RangeSrcItem >= 0 && io->RangeSrcItem < count)
             {
-                if (kept->empty()) { continue; }
-                const auto it =
-                    std::find_if(g.items.begin(), g.items.end(), [&](const item_t& item) { return item.rel == *kept; });
-                if (it != g.items.end())
+                clipper.IncludeItemByIndex(static_cast<i32>(io->RangeSrcItem) / columns);
+            }
+            for (const std::string* kept : {&g.renaming, &g.drag_source, &g.focus})
+            {
+                if (const i32 i = kept->empty() ? -1 : item_index(*kept); i >= 0)
                 {
-                    clipper.IncludeItemByIndex(static_cast<i32>(it - g.items.begin()) / columns);
+                    clipper.IncludeItemByIndex(i / columns);
                 }
             }
             while (clipper.Step())
             {
                 for (i32 row = clipper.DisplayStart; row < clipper.DisplayEnd; row++)
                 {
-                    for (i32 i = row * columns; i < std::min(count, (row + 1) * columns); i++)
+                    for (i32 col = 0, i = row * columns; col < columns && i < count; col++, i++)
                     {
-                        if (i != row * columns) { ImGui::SameLine(); }
-                        item_t& item = g.items[static_cast<size_t>(i)];
-                        draw_tile(world, ctx, item, selected.contains(item.rel));
+                        const ImVec2 pos(start.x + static_cast<f32>(col) * step.x,
+                                         start.y + static_cast<f32>(row) * step.y);
+                        draw_tile(world, ctx, g.items[static_cast<size_t>(i)], i, pos);
                     }
                 }
             }
@@ -802,15 +895,27 @@ namespace tau::editor::panels
 
             if (g.items.empty()) { ImGui::TextDisabled(g.search[0] != '\0' ? "Nothing matches" : "Empty folder"); }
 
+            // reserves the space without an item: a click there clears, a box selection starts there
             const ImVec2 rest = ImGui::GetContentRegionAvail();
-            ImGui::InvisibleButton("##empty", ImVec2(std::max(rest.x, 1.0f), std::max(rest.y, 24.0f)));
-            if (ImGui::IsItemClicked(ImGuiMouseButton_Left)) { g.selection.clear(); }
-            if (ImGui::BeginPopupContextItem("##empty_menu"))
+            ImGui::Dummy(ImVec2(std::max(rest.x, 1.0f), std::max(rest.y, 24.0f)));
+            if (ImGui::BeginPopupContextWindow("##grid_menu",
+                                               ImGuiPopupFlags_MouseButtonRight | ImGuiPopupFlags_NoOpenOverItems))
             {
                 new_menu_items(ctx);
                 ImGui::EndPopup();
             }
+
+            io = ImGui::EndMultiSelect();
+            const bool changed = multi_select::apply(io, g.selection, count, g.focused, rel_at);
+            multi_select::keep(g.anchor, g.selection, count, rel_at);
+            // the clicked or keyboard-moved tile
+            if (changed && g.focused >= 0 && g.selection.primary() == rel_at(g.focused))
+            {
+                inspect(ctx, g.selection.primary());
+            }
+
             if (g.root == root_e::GAME && g.search[0] == '\0') { grid_drop_target(ctx); }
+            zoom_tiles(start, step, columns, avail);
         }
 
         // the folders an action wrote into, listed again before the browser relists
@@ -833,16 +938,16 @@ namespace tau::editor::panels
         {
             const action_t action = std::move(g.action);
             g.action = {};
-            if (ctx.mode != editor_mode_e::EDIT) { return; }
+            if (action.kind == action_kind_e::NONE || ctx.mode != editor_mode_e::EDIT) { return; }
             // a remove clears it
-            const std::vector<std::string> touched = g.selection;
+            const std::vector<std::string> touched(g.selection.keys().begin(), g.selection.keys().end());
 
             // a model's parts are no files: no rename, duplicate, delete or move
             const auto is_part = [](const std::string& rel)
             { return assets::split_sub_asset(vfs_of(g.root, rel)).has_value(); };
             if (action.kind != action_kind_e::EXTRACT)
             {
-                std::erase_if(g.selection, is_part);
+                g.selection.remove_if(is_part);
                 if (!action.rel.empty() && is_part(action.rel) && action.kind != action_kind_e::MOVE) { return; }
             }
 
@@ -867,8 +972,8 @@ namespace tau::editor::panels
                 break;
             case action_kind_e::DUPLICATE:
             {
-                const std::vector<std::string> copies = asset_files::duplicate(world, g.selection);
-                if (!copies.empty()) { g.selection = copies; }
+                const std::vector<std::string> copies = asset_files::duplicate(world, g.selection.keys());
+                if (!copies.empty()) { g.selection.assign(copies); }
                 break;
             }
             case action_kind_e::REMOVE:
@@ -876,7 +981,7 @@ namespace tau::editor::panels
                 {
                     // the open prefab or a folder holding it
                     const std::string open = assets::path_of(prefab_stage::prefab().handle);
-                    const bool inside = std::any_of(g.selection.begin(), g.selection.end(),
+                    const bool inside = std::any_of(g.selection.keys().begin(), g.selection.keys().end(),
                                                     [&](const std::string& rel)
                                                     {
                                                         const std::string vfs = vfs_of(g.root, rel);
@@ -884,9 +989,20 @@ namespace tau::editor::panels
                                                     });
                     if (inside) { prefab_stage::close(world, ctx); }
                 }
-                asset_files::remove(world, g.selection);
-                g.selection.clear();
-                break;
+                {
+                    // the keyboard moves on to the next tile, as file managers do
+                    const std::string next = after_removal();
+                    if (asset_files::remove(world, g.selection.keys()))
+                    {
+                        g.selection.clear();
+                        if (!next.empty())
+                        {
+                            g.selection.set(next);
+                            g.focus = next;
+                        }
+                    }
+                    break;
+                }
             case action_kind_e::MOVE:
             {
                 std::vector<std::string> rels = action.rels;
@@ -909,21 +1025,21 @@ namespace tau::editor::panels
                     const std::string made_prefab = prefab_edit::create(world, entity, action.rel);
                     sync_folders(ctx, action, touched);
                     relist(ctx);
-                    if (!made_prefab.empty()) { g.selection = {made_prefab}; }
+                    if (!made_prefab.empty()) { g.selection.set(made_prefab); }
                 }
                 return;
             }
             }
 
             std::vector<std::string> written = touched;
-            written.insert(written.end(), g.selection.begin(), g.selection.end());
+            written.insert(written.end(), g.selection.keys().begin(), g.selection.keys().end());
             if (!made.empty()) { written.push_back(made); }
             sync_folders(ctx, action, written);
             relist(ctx);
 
             if (!made.empty() && find_item(made))
             {
-                g.selection = {made};
+                g.selection.set(made);
                 start_rename(made);
             }
         }
@@ -931,13 +1047,29 @@ namespace tau::editor::panels
         // a command at the frame's start: right away, on the request's asset, else the selection
         void run_on(world_t& world, editor_context_t& ctx, const commands::request_t& request, action_kind_e kind)
         {
-            if (!request.path.empty()) { g.selection = {request.path}; }
+            if (!request.path.empty()) { g.selection.set(request.path); }
             if (g.selection.empty()) { return; }
 
-            g.action = {kind, kind == action_kind_e::RENAME ? g.selection.back() : std::string()};
+            g.action = {kind, kind == action_kind_e::RENAME ? g.selection.primary() : std::string()};
             run_action(world, ctx);
         }
     } // namespace
+
+    std::vector<std::string> payload_paths(const ImGuiPayload* payload)
+    {
+        std::vector<std::string> paths;
+        if (!payload || !payload->IsDataType(ASSET_PAYLOAD)) { return paths; }
+
+        const char* data = static_cast<const char*>(payload->Data);
+        const char* end = data + payload->DataSize;
+        while (data < end)
+        {
+            const size_t length = strnlen(data, static_cast<size_t>(end - data));
+            if (length > 0) { paths.emplace_back(data, length); }
+            data += length + 1;
+        }
+        return paths;
+    }
 
     void init_asset_browser(editor_context_t&)
     {
@@ -969,6 +1101,30 @@ namespace tau::editor::panels
                        .enabled = &can_edit_assets,
                        .run = [](world_t& world, editor_context_t& ctx, const request_t& request)
                        { run_on(world, ctx, request, action_kind_e::REMOVE); }});
+        commands::set(command_e::OPEN_ASSET,
+                      {
+                          .id = "open_asset",
+                          .label = "Open",
+                          .keys = {ImGuiKey_Enter, ImGuiKey_KeypadEnter},
+                          .scope = ASSETS,
+                          .enabled = [](const editor_context_t&) { return !g.selection.empty() && g.renaming.empty(); },
+                          .run =
+                              [](world_t& world, editor_context_t& ctx, const request_t& request)
+                          {
+                              const item_t* item =
+                                  find_item(request.path.empty() ? g.selection.primary() : request.path);
+                              if (item) { open_item(world, ctx, *item); }
+                                   }
+        });
+        commands::set(command_e::PARENT_FOLDER,
+                      {
+                          .id = "parent_folder",
+                          .label = "Parent Folder",
+                          .keys = {ImGuiKey_Backspace, ImGuiMod_Alt | ImGuiKey_UpArrow},
+                          .scope = ASSETS,
+                          .enabled = [](const editor_context_t&) { return !g.dir.empty() && g.renaming.empty(); },
+                          .run = [](world_t&, editor_context_t&, const request_t&) { go_up(); }
+        });
 
         events::on(events::event_e::PROJECT_OPENED,
                    [](world_t&, editor_context_t&)
@@ -1006,7 +1162,8 @@ namespace tau::editor::panels
             if (ImGui::InputTextWithHint("##search", "search", g.search, sizeof(g.search))) { g.stale = true; }
             ImGui::SameLine();
             ImGui::SetNextItemWidth(-FLT_MIN);
-            ImGui::SliderFloat("##tile", &g.tile, 48.0f, 160.0f, "%.0f px");
+            ImGui::SliderFloat("##tile", &g.tile, TILE_MIN, TILE_MAX, "%.0f px");
+            if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal)) { ImGui::SetTooltip("Tile size (Ctrl + wheel)"); }
 
             ImGui::BeginChild("##folders", ImVec2(180.0f, 0.0f), ImGuiChildFlags_ResizeX | ImGuiChildFlags_Borders);
             draw_folder(ctx, root_e::GAME, g.game_tree);
@@ -1015,24 +1172,15 @@ namespace tau::editor::panels
 
             if (g.stale) { relist(ctx); }
 
+            // the multi-select's scope (box selection, a click on nothing) is this child
             ImGui::SameLine();
             ImGui::BeginChild("##grid", ImVec2(0.0f, 0.0f));
             draw_grid(world, ctx);
             const bool grid_focused = ImGui::IsWindowFocused();
             ImGui::EndChild();
 
-            if (ImGui::IsMouseReleased(ImGuiMouseButton_Left))
-            {
-                if (!g.dragged && !g.pending_click.empty()) { g.selection = {g.pending_click}; }
-                if (!g.dragged && !g.inspect_on_release.empty()) { inspect(ctx, g.inspect_on_release); }
-                g.pending_click.clear();
-                g.inspect_on_release.clear();
-            }
-
-            if (grid_focused || ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows))
-            {
-                commands::set_focus(commands::scope_e::ASSETS);
-            }
+            // the browser's keys act on the grid's selection: not while the folders have the keyboard
+            if (grid_focused || ImGui::IsWindowFocused()) { commands::set_focus(commands::scope_e::ASSETS); }
         }
 
         ImGui::End();

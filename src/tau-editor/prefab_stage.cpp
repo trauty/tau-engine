@@ -41,7 +41,7 @@ namespace tau::editor::prefab_stage
 
             nlohmann::json scene;
             std::vector<asset_handle_t> scene_assets;
-            selection_t selection;
+            selection_t<u64> selection;
             editor_camera_t camera;
         };
 

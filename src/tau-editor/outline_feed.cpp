@@ -59,7 +59,7 @@ namespace tau::editor::outline_feed
         if (!renderer::scene::of(world)) { return; }
         ecs::registry_t& reg = world.registry;
 
-        for (const u64 guid : ctx.selection.guids())
+        for (const u64 guid : ctx.selection.keys())
         {
             const ecs::entity_t root = guid_system::find(reg, guid);
             // its subtree is walked from the selected one above

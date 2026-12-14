@@ -62,6 +62,9 @@ namespace tau::editor::commands
         RENAME_ASSET,
         DUPLICATE_ASSETS,
         DELETE_ASSETS,
+        // the primary: a folder entered, a model's parts shown, else its editor; path: the asset instead
+        OPEN_ASSET,
+        PARENT_FOLDER,
 
         // value: the debug view
         DEBUG_VIEW,

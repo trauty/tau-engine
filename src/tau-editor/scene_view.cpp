@@ -32,6 +32,7 @@
 #include <cmath>
 #include <cstdio>
 #include <string>
+#include <vector>
 
 namespace tau::editor::scene_view
 {
@@ -255,12 +256,12 @@ namespace tau::editor::scene_view
             bool material_drag = false;
             if (ctx.mode == editor_mode_e::EDIT && ImGui::BeginDragDropTarget())
             {
-                const ImGuiPayload* peek = ImGui::GetDragDropPayload();
-                const char* path =
-                    peek && peek->IsDataType(panels::ASSET_PAYLOAD) ? static_cast<const char*>(peek->Data) : "";
-                const asset_editors::asset_editor_t* editor = asset_editors::of_path(path);
+                const std::vector<std::string> paths = panels::payload_paths(ImGui::GetDragDropPayload());
+                // one material: onto the submesh under the cursor
+                const asset_editors::asset_editor_t* single =
+                    paths.size() == 1 ? asset_editors::of_path(paths.front()) : nullptr;
                 const vec2 mouse = mouse_pixel(g_view);
-                if (editor && editor->type_id == get_type_id<material_t>())
+                if (single && single->type_id == get_type_id<material_t>())
                 {
                     // picked a few frames behind
                     material_drag = true;
@@ -268,17 +269,16 @@ namespace tau::editor::scene_view
                     const bool all = ImGui::GetIO().KeyShift;
                     const drop_target_t target = material_target(world);
                     if (target.guid != 0) { outline_feed::highlight(target.guid, target.submesh, all); }
-                    if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload(panels::ASSET_PAYLOAD))
+                    if (ImGui::AcceptDragDropPayload(panels::ASSET_PAYLOAD))
                     {
-                        drop_material(world, static_cast<const char*>(payload->Data), target, all);
+                        drop_material(world, paths.front(), target, all);
                     }
                 }
-                else if (editor && editor->drop_in_viewport)
+                else if (asset_editors::can_drop_in_viewport(paths))
                 {
-                    if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload(panels::ASSET_PAYLOAD))
+                    if (ImGui::AcceptDragDropPayload(panels::ASSET_PAYLOAD))
                     {
-                        editor->drop_in_viewport(world, ctx, static_cast<const char*>(payload->Data),
-                                                 drop_point(g_view, mouse));
+                        asset_editors::drop_in_viewport(world, ctx, paths, drop_point(g_view, mouse));
                     }
                 }
                 ImGui::EndDragDropTarget();

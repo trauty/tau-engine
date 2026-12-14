@@ -48,8 +48,8 @@ namespace tau::editor::history
             std::string label;
             u64 serial = 0;
             std::vector<change_t> changes;
-            selection_t selection_before;
-            selection_t selection_after;
+            selection_t<u64> selection_before;
+            selection_t<u64> selection_after;
         };
 
         struct doc_entry_t
@@ -82,6 +82,8 @@ namespace tau::editor::history
 
         std::optional<step_t> open;
         bool open_in_place = false;
+        // begin / end inside a group add to its one step
+        std::optional<std::string> group;
         std::vector<pending_t> pending;
 
         // undo / redo walk a step while file ops inside it drop docs: drops wait for the walk
@@ -360,16 +362,20 @@ namespace tau::editor::history
         docs.clear();
         open.reset();
         open_in_place = false;
+        group.reset();
         pending.clear();
     }
 
     void begin(world_t& world, std::string_view label, std::span<const target_t> targets)
     {
         if (!editing() && (targets.empty() || !std::all_of(targets.begin(), targets.end(), &records))) { return; }
-        if (open) { commit(world); }
+        if (open && (!group || open_in_place)) { commit(world); }
 
-        open = step_t{.label = std::string(label), .selection_before = g_ctx->selection};
-        open_in_place = false;
+        if (!open)
+        {
+            open = step_t{.label = group ? *group : std::string(label), .selection_before = g_ctx->selection};
+            open_in_place = false;
+        }
 
         for (const target_t& target : targets)
         {
@@ -379,7 +385,15 @@ namespace tau::editor::history
 
     void end(world_t& world)
     {
-        if (open && !open_in_place) { commit(world); }
+        if (open && !open_in_place && !group) { commit(world); }
+    }
+
+    void begin_group(std::string_view label) { group = std::string(label); }
+
+    void end_group(world_t& world)
+    {
+        group.reset();
+        end(world);
     }
 
     void cancel(world_t& world)

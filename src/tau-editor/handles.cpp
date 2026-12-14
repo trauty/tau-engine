@@ -496,7 +496,7 @@ namespace tau::editor::handles
             else
             {
                 std::vector<history::target_t> undo_targets;
-                for (const u64 guid : ctx.selection.guids())
+                for (const u64 guid : ctx.selection.keys())
                 {
                     const ecs::entity_t entity = guid_system::find(world.registry, guid);
                     if (entity == ecs::NULL_ENTITY || !world.registry.all_of<transform_t>(entity)) { continue; }

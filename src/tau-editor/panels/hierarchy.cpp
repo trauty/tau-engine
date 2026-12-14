@@ -7,6 +7,7 @@
 #include "tau-editor/editor_camera.h"
 #include "tau-editor/handles.h"
 #include "tau-editor/history.h"
+#include "tau-editor/multi_select.h"
 #include "tau-editor/panels/asset_browser.h"
 #include "tau-editor/prefab_edit.h"
 #include "tau-editor/prefab_stage.h"
@@ -85,6 +86,7 @@ namespace tau::editor::panels
 
             // the row with the keyboard focus, the primary after a selection request
             i32 focused_row = -1;
+            multi_select::anchor_t<u64> anchor;
 
             u64 renaming = 0;
             bool rename_focus = false;
@@ -104,7 +106,7 @@ namespace tau::editor::panels
             // started at the next draw: the double click's row
             ecs::entity_t rename = ecs::NULL_ENTITY;
             std::optional<drop_t> drop;
-            std::optional<std::pair<std::string, ecs::entity_t>> asset_drop;
+            std::optional<std::pair<std::vector<std::string>, ecs::entity_t>> asset_drop;
             std::optional<std::pair<u64, bool>> enable;
             std::vector<std::pair<u64, bool>> toggled_open;
         };
@@ -153,6 +155,7 @@ namespace tau::editor::panels
 
         void rebuild_rows(ecs::registry_t& reg, const hierarchy_loose_t& loose)
         {
+            g.anchor.list_changed = true;
             g.rows.clear();
             g.row_of.clear();
             const auto add = [&](ecs::entity_t entity, u32 depth, bool parent)
@@ -330,53 +333,14 @@ namespace tau::editor::panels
             history::end(world);
         }
 
-        // ---- the selection through ImGui's multi-select: rows by index
-
-        void apply_requests(const ImGuiMultiSelectIO* io, editor_context_t& ctx)
-        {
-            if (!io || io->Requests.Size == 0) { return; }
-            const u64 primary = ctx.selection.primary();
-            for (const ImGuiSelectionRequest& r : io->Requests)
-            {
-                if (r.Type == ImGuiSelectionRequestType_SetAll)
-                {
-                    ctx.selection.clear();
-                    if (r.Selected)
-                    {
-                        for (const row_t& row : g.rows) { ctx.selection.add(row.guid); }
-                    }
-                }
-                else if (r.Type == ImGuiSelectionRequestType_SetRange)
-                {
-                    const i64 last = std::min<i64>(r.RangeLastItem, static_cast<i64>(g.rows.size()) - 1);
-                    for (i64 i = std::max<i64>(r.RangeFirstItem, 0); i <= last; i++)
-                    {
-                        r.Selected ? ctx.selection.add(g.rows[i].guid) : ctx.selection.remove(g.rows[i].guid);
-                    }
-                }
-            }
-            // the clicked or keyboard-moved row leads (the inspector shows the primary), else the one before stays
-            if (g.focused_row >= 0 && g.focused_row < static_cast<i32>(g.rows.size()) &&
-                ctx.selection.contains(g.rows[g.focused_row].guid))
-            {
-                ctx.selection.add(g.rows[g.focused_row].guid);
-            }
-            else if (ctx.selection.contains(primary)) { ctx.selection.add(primary); }
-        }
-
         // ---- drawing
 
         void accept_asset(ecs::entity_t parent)
         {
-            const ImGuiPayload* peek = ImGui::GetDragDropPayload();
-            if (!peek || !peek->IsDataType(ASSET_PAYLOAD)) { return; }
-
-            const asset_editors::asset_editor_t* editor = asset_editors::of_path(static_cast<const char*>(peek->Data));
-            if (!editor || !editor->drop_on_entity) { return; }
-
+            if (!asset_editors::can_drop_on_entity(payload_paths(ImGui::GetDragDropPayload()))) { return; }
             if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload(ASSET_PAYLOAD))
             {
-                g.asset_drop = std::make_pair(std::string(static_cast<const char*>(payload->Data)), parent);
+                g.asset_drop = std::make_pair(payload_paths(payload), parent);
             }
         }
 
@@ -631,8 +595,10 @@ namespace tau::editor::panels
                 ImGuiMultiSelectFlags_BoxSelect1d | ImGuiMultiSelectFlags_SelectOnClickRelease;
             const i32 count = static_cast<i32>(g.rows.size());
             g.focused_row = -1;
+            const auto guid_of = [](i32 i) { return g.rows[static_cast<size_t>(i)].guid; };
+            multi_select::restore(g.anchor, ctx.selection, &row_index);
             ImGuiMultiSelectIO* io = ImGui::BeginMultiSelect(ms_flags, static_cast<int>(ctx.selection.size()), count);
-            apply_requests(io, ctx);
+            multi_select::apply(io, ctx.selection, count, g.focused_row, guid_of);
 
             ImGuiListClipper clipper;
             clipper.Begin(count);
@@ -660,7 +626,8 @@ namespace tau::editor::panels
             draw_empty_space(world, ctx);
 
             io = ImGui::EndMultiSelect();
-            apply_requests(io, ctx);
+            multi_select::apply(io, ctx.selection, count, g.focused_row, guid_of);
+            multi_select::keep(g.anchor, ctx.selection, count, guid_of);
 
             for (const auto& [guid, open] : g.toggled_open)
             {
@@ -719,10 +686,7 @@ namespace tau::editor::panels
             if (!ImGui::IsDragDropActive()) { g.drag_guid = 0; }
             if (g.asset_drop)
             {
-                if (const asset_editors::asset_editor_t* editor = asset_editors::of_path(g.asset_drop->first))
-                {
-                    editor->drop_on_entity(world, ctx, g.asset_drop->first, g.asset_drop->second);
-                }
+                asset_editors::drop_on_entity(world, ctx, g.asset_drop->first, g.asset_drop->second);
                 g.asset_drop.reset();
             }
             if (g.drop)

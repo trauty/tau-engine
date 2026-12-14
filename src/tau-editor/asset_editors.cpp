@@ -30,6 +30,8 @@
 
 #include <algorithm>
 #include <filesystem>
+#include <string>
+#include <utility>
 #include <vector>
 
 namespace tau::editor::asset_editors
@@ -214,7 +216,63 @@ namespace tau::editor::asset_editors
         {
             if (!asset_files::rel_of(vfs).empty() && ImGui::Button("Open Scene")) { open_scene(world, ctx, vfs); }
         }
+
+        // the paths whose editor has the hook
+        template <typename Hook>
+        std::vector<std::pair<const std::string*, Hook>> with_hook(std::span<const std::string> paths,
+                                                                   Hook asset_editor_t::* hook)
+        {
+            std::vector<std::pair<const std::string*, Hook>> out;
+            for (const std::string& path : paths)
+            {
+                const asset_editor_t* editor = of_path(path);
+                if (editor && editor->*hook) { out.emplace_back(&path, editor->*hook); }
+            }
+            return out;
+        }
+
+        // each drop selects what it made
+        template <typename Drop>
+        void drop_all(world_t& world, editor_context_t& ctx, size_t count, Drop&& drop)
+        {
+            if (count <= 1)
+            {
+                if (count == 1) { drop(0); }
+                return;
+            }
+            history::begin_group("Drop " + std::to_string(count) + " Assets");
+            std::vector<u64> made;
+            for (size_t i = 0; i < count; i++)
+            {
+                const u64 version = ctx.selection.version();
+                drop(i);
+                if (ctx.selection.version() != version && ctx.selection.primary() != 0)
+                {
+                    made.push_back(ctx.selection.primary());
+                }
+            }
+            if (!made.empty()) { ctx.selection.assign(made); }
+            history::end_group(world);
+        }
     } // namespace
+
+    bool can_drop_in_viewport(std::span<const std::string> paths)
+    { return !with_hook(paths, &asset_editor_t::drop_in_viewport).empty(); }
+
+    void drop_in_viewport(world_t& world, editor_context_t& ctx, std::span<const std::string> paths, const vec3& at)
+    {
+        const auto drops = with_hook(paths, &asset_editor_t::drop_in_viewport);
+        drop_all(world, ctx, drops.size(), [&](size_t i) { drops[i].second(world, ctx, *drops[i].first, at); });
+    }
+
+    bool can_drop_on_entity(std::span<const std::string> paths)
+    { return !with_hook(paths, &asset_editor_t::drop_on_entity).empty(); }
+
+    void drop_on_entity(world_t& world, editor_context_t& ctx, std::span<const std::string> paths, ecs::entity_t parent)
+    {
+        const auto drops = with_hook(paths, &asset_editor_t::drop_on_entity);
+        drop_all(world, ctx, drops.size(), [&](size_t i) { drops[i].second(world, ctx, *drops[i].first, parent); });
+    }
 
     void add(const asset_editor_t& editor)
     {

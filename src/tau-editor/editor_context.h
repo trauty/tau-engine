@@ -18,7 +18,7 @@ namespace tau
         // changes through the PLAY and STOP commands only
         editor_mode_e mode = editor_mode_e::EDIT;
 
-        tau::editor::selection_t selection;
+        tau::editor::selection_t<u64> selection;
 
         std::string inspected_asset;
         // set through scene_io::set_path

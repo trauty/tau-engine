@@ -8,68 +8,101 @@
 
 namespace tau::editor
 {
-    // guids: survive reload and Play/Stop. In selection order, the primary last; contains() by hash
+    // keys (entity guids, asset paths): in selection order, the primary last; contains() by hash; K{} is no key
+    template <typename K>
     struct selection_t
     {
-        bool empty() const { return m_guids.empty(); }
-        size_t size() const { return m_guids.size(); }
-        u64 primary() const { return m_guids.empty() ? 0 : m_guids.back(); }
-        bool contains(u64 guid) const { return m_set.contains(guid); }
-        std::span<const u64> guids() const { return m_guids; }
+        bool empty() const { return m_keys.empty(); }
+        size_t size() const { return m_keys.size(); }
+        const K& primary() const
+        {
+            static const K NONE{};
+            return m_keys.empty() ? NONE : m_keys.back();
+        }
+        bool contains(const K& key) const { return m_set.contains(key); }
+        std::span<const K> keys() const { return m_keys; }
+        // changes with every edit, also across copies: a panel tells others' edits from its own
+        u64 version() const { return m_version; }
 
         void clear()
         {
-            m_guids.clear();
+            m_keys.clear();
             m_set.clear();
+            touch();
         }
 
-        void set(u64 guid)
+        void set(const K& key)
         {
             clear();
-            add(guid);
+            add(key);
         }
 
         // already selected: it becomes the primary
-        void add(u64 guid)
+        void add(const K& key)
         {
-            if (guid == 0) { return; }
-            if (!m_set.insert(guid).second) { std::erase(m_guids, guid); }
-            m_guids.push_back(guid);
+            if (key == K{}) { return; }
+            if (!m_set.insert(key).second) { std::erase(m_keys, key); }
+            m_keys.push_back(key);
+            touch();
         }
 
-        void toggle(u64 guid)
+        // already selected: stays where it is
+        void insert(const K& key)
         {
-            if (contains(guid)) { remove(guid); }
-            else
+            if (key != K{} && m_set.insert(key).second)
             {
-                add(guid);
+                m_keys.push_back(key);
+                touch();
             }
         }
 
-        void remove(u64 guid)
+        void toggle(const K& key)
         {
-            if (m_set.erase(guid) != 0) { std::erase(m_guids, guid); }
+            if (contains(key)) { remove(key); }
+            else
+            {
+                add(key);
+            }
         }
 
-        // the last one the primary; repeats and 0 skipped
-        void assign(std::span<const u64> guids)
+        void remove(const K& key)
+        {
+            if (m_set.erase(key) != 0)
+            {
+                std::erase(m_keys, key);
+                touch();
+            }
+        }
+
+        // the last one the primary; repeats and K{} skipped
+        void assign(std::span<const K> keys)
         {
             clear();
-            m_guids.reserve(guids.size());
-            for (const u64 guid : guids)
+            m_keys.reserve(keys.size());
+            for (const K& key : keys)
             {
-                if (guid != 0 && m_set.insert(guid).second) { m_guids.push_back(guid); }
+                if (key != K{} && m_set.insert(key).second) { m_keys.push_back(key); }
             }
         }
 
         template <typename F>
         void remove_if(F&& pred)
         {
-            std::erase_if(m_guids, [&](u64 guid) { return pred(guid) && m_set.erase(guid) != 0; });
+            if (std::erase_if(m_keys, [&](const K& key) { return pred(key) && m_set.erase(key) != 0; }) != 0)
+            {
+                touch();
+            }
         }
 
       private:
-        std::vector<u64> m_guids;
-        std::unordered_set<u64> m_set;
+        void touch()
+        {
+            static u64 s_versions = 0;
+            m_version = ++s_versions;
+        }
+
+        std::vector<K> m_keys;
+        std::unordered_set<K> m_set;
+        u64 m_version = 0;
     };
 } // namespace tau::editor

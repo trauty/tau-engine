@@ -77,6 +77,9 @@ namespace tau::editor::history
     void begin(world_t& world, std::string_view label, std::span<const target_t> targets);
     void end(world_t& world);
     void cancel(world_t& world);
+    // the steps begun until end_group are one, under the group's label (several assets dropped at once)
+    void begin_group(std::string_view label);
+    void end_group(world_t& world);
 
     // Play records asset and import targets only
     bool records(target_t target);

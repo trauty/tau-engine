@@ -207,13 +207,13 @@ namespace tau::editor::widgets
 
         if (ImGui::BeginDragDropTarget())
         {
-            const ImGuiPayload* peek = ImGui::GetDragDropPayload();
-            if (peek && peek->IsDataType(ASSET_PAYLOAD) &&
-                fits(static_cast<const char*>(peek->Data), asset_type_hash, data_type))
+            // a field holds one asset
+            const std::vector<std::string> paths = panels::payload_paths(ImGui::GetDragDropPayload());
+            if (paths.size() == 1 && fits(paths.front(), asset_type_hash, data_type))
             {
-                if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload(ASSET_PAYLOAD))
+                if (ImGui::AcceptDragDropPayload(ASSET_PAYLOAD))
                 {
-                    out_handle = assets::load(asset_type_hash, static_cast<const char*>(payload->Data));
+                    out_handle = assets::load(asset_type_hash, paths.front());
                     modified = true;
                 }
             }

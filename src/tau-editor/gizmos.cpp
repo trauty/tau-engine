@@ -271,7 +271,7 @@ namespace tau::editor::gizmos
     void draw(ecs::registry_t& reg, const editor_context_t& ctx, u32 view_hash)
     {
         g_selected.clear();
-        for (const u64 guid : ctx.selection.guids())
+        for (const u64 guid : ctx.selection.keys())
         {
             const ecs::entity_t entity = guid_system::find(reg, guid);
             if (entity != ecs::NULL_ENTITY) { g_selected.push_back(entity); }

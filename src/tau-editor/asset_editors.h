@@ -63,6 +63,13 @@ namespace tau::editor::asset_editors
     const asset_editor_t* of_path(std::string_view path);
     std::span<const asset_editor_t> all();
 
+    // assets dropped together, each through its editor's hook: one undo step, the made entities selected
+    bool can_drop_in_viewport(std::span<const std::string> paths);
+    void drop_in_viewport(world_t& world, editor_context_t& ctx, std::span<const std::string> paths, const vec3& at);
+    bool can_drop_on_entity(std::span<const std::string> paths);
+    void drop_on_entity(world_t& world, editor_context_t& ctx, std::span<const std::string> paths,
+                        ecs::entity_t parent);
+
     // texture, mesh, model, skeleton, clip, shader, scene; material, prefab and data register from their own modules
     void register_builtin(editor_context_t& ctx);
 } // namespace tau::editor::asset_editors

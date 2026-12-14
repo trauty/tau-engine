@@ -292,7 +292,7 @@ namespace tau::editor::scene_edit
         const ecs::registry_t& reg = world.registry;
         std::vector<ecs::entity_t> roots;
         std::vector<ecs::entity_t> flat;
-        for (const u64 guid : ctx.selection.guids())
+        for (const u64 guid : ctx.selection.keys())
         {
             const ecs::entity_t entity = guid_system::find(reg, guid);
             if (entity == ecs::NULL_ENTITY) { continue; }
