@@ -8,11 +8,11 @@
 #include <vector>
 
 // graphics settings in layers: struct defaults <- the preset's chain of partial assets <- the user layer (set(),
-// load_user()) <- command line --set. The debug switches (render_debug_t): struct defaults <- --set debug.<path>, then
-// set_debug(). Passes read both through their view's view_settings_t (the main view's: the world data), a module built
-// from a value compares at the frame boundary. Each resolve clamps every field to its range (the reflected metadata,
-// then sanitize's rules across fields, logged): readers use the values as given. What a setting does: its tooltip in
-// settings.cpp
+// load_user()) <- command line --set. The debug switches (render_debug_t): struct defaults <- the user's (set_debug(),
+// load_debug()) <- --set debug.<path>. Passes read both through their view's view_settings_t (the main view's: the
+// world data), a module built from a value compares at the frame boundary. Each resolve clamps every field to its range
+// (the reflected metadata, then sanitize's rules across fields, logged): readers use the values as given. What a
+// setting does: its tooltip in settings.cpp
 namespace tau::renderer
 {
     struct renderer_settings_t
@@ -276,6 +276,15 @@ namespace tau::renderer::settings
         std::vector<std::string> overrides;
     };
 
+    // a leaf the command line's --set holds at its value
+    struct pin_t
+    {
+        // reflection::path_hash from the settings struct (render_debug_t's: without debug.)
+        u32 path = 0;
+        // as given: "shadows.split_lambda=0.5"
+        std::string text;
+    };
+
     // --preset=NAME, --set PATH=VALUE, --set=PATH=VALUE; i moves past what it took
     TAU_ENGINE_API bool take_arg(i32 argc, char** argv, i32& i, args_t& out);
 
@@ -296,8 +305,8 @@ namespace tau::renderer::settings
     TAU_ENGINE_API std::span<const u32> overrides();
     TAU_ENGINE_API void reset_override(u32 path);
     TAU_ENGINE_API void reset_overrides();
-    // leaf paths the command line's --set pins, sorted
-    TAU_ENGINE_API std::span<const u32> pinned();
+    // the graphics leaves --set pins, sorted by path
+    TAU_ENGINE_API std::span<const pin_t> pinned();
 
     // the preset picked and the user layer as JSON text, {"preset": ..., "values": {...}}: the game picks the file
     TAU_ENGINE_API std::string save_user();
@@ -306,7 +315,15 @@ namespace tau::renderer::settings
     TAU_ENGINE_API bool load_user(std::string_view text);
 
     TAU_ENGINE_API const render_debug_t& debug();
+    // the user's switches become value; a field --set pins keeps the user's
     TAU_ENGINE_API void set_debug(const render_debug_t& value);
+    // the debug leaves --set debug.<path> pins, sorted by path
+    TAU_ENGINE_API std::span<const pin_t> debug_pinned();
+    // the user's switches as JSON text, their difference from the defaults
+    TAU_ENGINE_API std::string save_debug();
+    // as save_debug wrote it, over the defaults; false: not JSON or a rejected value, each logged, the rest still
+    // applies
+    TAU_ENGINE_API bool load_debug(std::string_view text);
     // the settings and switches at a view's level
     TAU_ENGINE_API view_settings_t for_view(view_level_e level);
 

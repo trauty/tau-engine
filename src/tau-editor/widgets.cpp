@@ -1,6 +1,7 @@
 #include "widgets.h"
 
 #include "imgui.h"
+#include "imgui_internal.h"
 #include "tau-editor/asset_editors.h"
 #include "tau-editor/asset_files.h"
 #include "tau-editor/history.h"
@@ -11,6 +12,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cmath>
 #include <optional>
 #include <string>
 #include <vector>
@@ -18,6 +20,15 @@
 namespace tau::editor::widgets
 {
     using panels::ASSET_PAYLOAD;
+
+    namespace
+    {
+        // HDR values past 1 follow the curve on
+        f32 to_srgb(f32 linear)
+        { return linear <= 0.0031308f ? linear * 12.92f : 1.055f * std::pow(linear, 1.0f / 2.4f) - 0.055f; }
+
+        f32 to_linear(f32 srgb) { return srgb <= 0.04045f ? srgb / 12.92f : std::pow((srgb + 0.055f) / 1.055f, 2.4f); }
+    } // namespace
 
     std::string_view asset_file_name(std::string_view path)
     {
@@ -247,4 +258,49 @@ namespace tau::editor::widgets
         return modified;
     }
 
+    bool color_edit(const char* label, f32* value, u32 count, ImGuiColorEditFlags flags)
+    {
+        const ImGuiStyle& style = ImGui::GetStyle();
+        const f32 square = ImGui::GetFrameHeight();
+        const ImGuiColorEditFlags alpha =
+            count == 3 ? ImGuiColorEditFlags_NoAlpha : ImGuiColorEditFlags_AlphaPreviewHalf;
+        bool changed = false;
+
+        ImGui::PushID(label);
+        ImGui::BeginGroup();
+
+        ImGui::SetNextItemWidth(std::max(1.0f, ImGui::CalcItemWidth() - square - style.ItemInnerSpacing.x));
+        const ImGuiColorEditFlags edit = flags | ImGuiColorEditFlags_NoSmallPreview | ImGuiColorEditFlags_NoLabel;
+        changed |= count == 3 ? ImGui::ColorEdit3("##edit", value, edit) : ImGui::ColorEdit4("##edit", value, edit);
+
+        f32 shown[4] = {to_srgb(value[0]), to_srgb(value[1]), to_srgb(value[2]), count == 4 ? value[3] : 1.0f};
+        ImGui::SameLine(0.0f, style.ItemInnerSpacing.x);
+        if (ImGui::ColorButton("##swatch", ImVec4(shown[0], shown[1], shown[2], shown[3]),
+                               alpha | ImGuiColorEditFlags_NoDragDrop))
+        {
+            ImGui::OpenPopup("##picker");
+        }
+        if (ImGui::BeginPopup("##picker"))
+        {
+            const ImGuiColorEditFlags pick = (flags & ImGuiColorEditFlags_HDR) | alpha | ImGuiColorEditFlags_NoInputs;
+            if (count == 3 ? ImGui::ColorPicker3("##pick", shown, pick) : ImGui::ColorPicker4("##pick", shown, pick))
+            {
+                for (u32 i = 0; i < 3; i++) { value[i] = to_linear(shown[i]); }
+                if (count == 4) { value[3] = shown[3]; }
+                changed = true;
+            }
+            ImGui::EndPopup();
+        }
+
+        const char* end = ImGui::FindRenderedTextEnd(label);
+        if (end != label)
+        {
+            ImGui::SameLine(0.0f, style.ItemInnerSpacing.x);
+            ImGui::TextUnformatted(label, end);
+        }
+
+        ImGui::EndGroup();
+        ImGui::PopID();
+        return changed;
+    }
 } // namespace tau::editor::widgets

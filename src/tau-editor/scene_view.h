@@ -62,7 +62,11 @@ namespace tau::editor::scene_view
 
     view_t& get();
     const options_t& options();
+    // the saved ones (settings.cpp)
+    void set_options(const options_t& options);
     bool shows(gizmo_e gizmo);
+    // the settings file's name for it
+    const char* gizmo_id(gizmo_e gizmo);
 
     // pixels count from the image's top left corner
     ray_t ray_through(const view_t& view, vec2 pixel);

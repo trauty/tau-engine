@@ -7,13 +7,13 @@
 #include "tau-editor/events.h"
 #include "tau-editor/history.h"
 #include "tau-editor/panels/inspector.h"
+#include "tau-editor/panels/override_fields.h"
 #include "tau/asset.h"
 #include "tau/asset_sources.h"
 #include "tau/assets/data.h"
 #include "tau/guid.h"
 #include "tau/log.h"
 #include "tau/os.h"
-#include "tau/reflection_visit.h"
 
 #include "json/json.hpp"
 #include <algorithm>
@@ -21,6 +21,7 @@
 #include <format>
 #include <fstream>
 #include <map>
+#include <optional>
 #include <unordered_map>
 
 namespace tau::editor::data_edit
@@ -166,78 +167,6 @@ namespace tau::editor::data_edit
             return out;
         }
 
-        constexpr ImVec4 SET_COLOR = {0.45f, 0.72f, 1.0f, 1.0f};
-
-        // partial types: every leaf editable, an edit sets it, a set leaf has a reset button
-        bool draw_partial(world_t& world, reflection::ref_t instance, u32 parent, std::vector<u32>& set)
-        {
-            bool changed = false;
-            for (const reflection::field_t& field : instance.type->fields)
-            {
-                if (field.hidden || field.not_saved || field.accessor()) { continue; }
-                if (!reflection::visible(field, instance.data)) { continue; }
-
-                const u32 path = reflection::path_hash(parent, field.id);
-                ImGui::PushID(static_cast<i32>(field.id));
-
-                if (field.type->kind == reflection::kind_e::STRUCT)
-                {
-                    const bool open = ImGui::TreeNodeEx(field.label, ImGuiTreeNodeFlags_DefaultOpen);
-                    const char* tooltip = reflection::tooltip_of(field);
-                    if (!tooltip) { tooltip = reflection::tooltip_of(*field.type); }
-                    if (tooltip && ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip))
-                    {
-                        ImGui::SetTooltip("%s", tooltip);
-                    }
-                    if (open)
-                    {
-                        if (draw_partial(world, instance.field(field), path, set)) { changed = true; }
-                        ImGui::TreePop();
-                    }
-                }
-                else if (ImGui::BeginTable("##leaf", 2))
-                {
-                    const auto at = std::ranges::lower_bound(set, path);
-                    const bool is_set = at != set.end() && *at == path;
-
-                    ImGui::TableSetupColumn("value", ImGuiTableColumnFlags_WidthStretch);
-                    ImGui::TableSetupColumn("reset", ImGuiTableColumnFlags_WidthFixed, ImGui::GetFrameHeight());
-                    ImGui::TableNextRow();
-                    ImGui::TableNextColumn();
-
-                    if (is_set)
-                    {
-                        const ImVec2 pos = ImGui::GetCursorScreenPos();
-                        ImGui::GetWindowDrawList()->AddRectFilled(
-                            ImVec2(pos.x - 6.0f, pos.y + 1.0f),
-                            ImVec2(pos.x - 3.0f, pos.y + ImGui::GetFrameHeight() - 1.0f),
-                            ImGui::GetColorU32(SET_COLOR));
-                    }
-
-                    if (panels::draw_field(world, instance, field))
-                    {
-                        if (!is_set) { set.insert(at, path); }
-                        changed = true;
-                    }
-
-                    ImGui::TableNextColumn();
-                    if (is_set)
-                    {
-                        if (ImGui::Button("x", ImVec2(ImGui::GetFrameHeight(), 0.0f)))
-                        {
-                            set.erase(std::ranges::find(set, path));
-                            changed = true;
-                        }
-                        if (ImGui::IsItemHovered()) { ImGui::SetTooltip("Reset to the default"); }
-                    }
-                    ImGui::EndTable();
-                }
-
-                ImGui::PopID();
-            }
-            return changed;
-        }
-
         void draw_inspector(world_t& world, editor_context_t&, const std::string& vfs, asset_handle_t handle)
         {
             const data_asset_t* asset = asset_of(handle);
@@ -274,14 +203,25 @@ namespace tau::editor::data_edit
             history::watch(world, target);
 
             std::vector<u32> set = asset->field_set;
-            const bool changed = partial ? draw_partial(world, object, 0, set) : panels::draw_fields(world, object);
+            bool changed = false;
+            bool reset = false;
+            if (!partial) { changed = panels::draw_fields(world, object); }
+            else if (const std::optional<panels::override_edit_t> edit = panels::draw_overrides(world, object, set))
+            {
+                const auto at = std::ranges::lower_bound(set, edit->path);
+                const bool is_set = at != set.end() && *at == edit->path;
+                if (edit->reset && is_set) { set.erase(at); }
+                if (!edit->reset && !is_set) { set.insert(at, edit->path); }
+                changed = true;
+                reset = edit->reset;
+            }
             if (changed)
             {
                 set_held(handle, *held,
                          merge(data::encode(asset->type_hash, object.data), held->fields, *type, 0,
                                partial ? &set : nullptr));
-                // the panel's own edit: its object is what the new fields decode to
-                g_shown.version = asset->version;
+                // the panel's own edit: its object is what the new fields decode to; a reset decodes again
+                if (!reset) { g_shown.version = asset->version; }
                 history::edited(world, target, "Edit Data");
             }
         }

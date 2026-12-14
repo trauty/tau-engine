@@ -345,14 +345,8 @@ namespace tau::editor::material_edit
                 }
                 case shader_member_edit_e::COLOR:
                 {
-                    if (member->type == shader_member_type_e::FLOAT4)
-                    {
-                        member_changed = ImGui::ColorEdit4(label, static_cast<f32*>(slot));
-                    }
-                    else
-                    {
-                        member_changed = ImGui::ColorEdit3(label, static_cast<f32*>(slot));
-                    }
+                    member_changed = widgets::color_edit(label, static_cast<f32*>(slot),
+                                                         member->type == shader_member_type_e::FLOAT4 ? 4 : 3);
                     draw_member_tooltip(*member);
                     break;
                 }

@@ -49,7 +49,8 @@ namespace tau::renderer::settings
         std::string g_args_preset;
         std::vector<nlohmann::json> g_set_layers;
         std::vector<nlohmann::json> g_set_debug_layers;
-        std::vector<u32> g_pinned;
+        std::vector<pin_t> g_pinned;
+        std::vector<pin_t> g_debug_pinned;
 
         // the user's pick, empty: the table's default
         std::string g_user_preset;
@@ -64,6 +65,8 @@ namespace tau::renderer::settings
         std::vector<u32> g_user_paths;
 
         graphics_settings_t g_settings;
+        // the user's switches, and with --set over them
+        render_debug_t g_debug_user;
         render_debug_t g_debug;
         u32 g_version = 1;
         bool g_clean = true;
@@ -77,8 +80,12 @@ namespace tau::renderer::settings
         }
 
         const reflection::type_t& settings_type() { return *reflection::type_of<graphics_settings_t>(); }
+        const reflection::type_t& debug_type() { return *reflection::type_of<render_debug_t>(); }
 
         bool contains(std::span<const u32> sorted, u32 path) { return std::ranges::binary_search(sorted, path); }
+
+        bool contains(std::span<const pin_t> sorted, u32 path)
+        { return std::ranges::binary_search(sorted, path, {}, &pin_t::path); }
 
         void sort_unique(std::vector<u32>& paths)
         {
@@ -88,13 +95,16 @@ namespace tau::renderer::settings
         }
 
         // the leaves are numbers, bools and enums: compared and copied as bytes
-        const u8* leaf_of(const reflection::leaf_t& leaf, const graphics_settings_t& value)
+        template <typename T>
+        const u8* leaf_of(const reflection::leaf_t& leaf, const T& value)
         { return reinterpret_cast<const u8*>(&value) + leaf.offset; }
 
-        bool leaf_equal(const reflection::leaf_t& leaf, const graphics_settings_t& a, const graphics_settings_t& b)
+        template <typename T>
+        bool leaf_equal(const reflection::leaf_t& leaf, const T& a, const T& b)
         { return std::memcmp(leaf_of(leaf, a), leaf_of(leaf, b), leaf.field->type->size) == 0; }
 
-        void copy_leaf(const reflection::leaf_t& leaf, graphics_settings_t& to, const graphics_settings_t& from)
+        template <typename T>
+        void copy_leaf(const reflection::leaf_t& leaf, T& to, const T& from)
         { std::memcpy(reinterpret_cast<u8*>(&to) + leaf.offset, leaf_of(leaf, from), leaf.field->type->size); }
 
         bool equal(const graphics_settings_t& a, const graphics_settings_t& b)
@@ -103,9 +113,9 @@ namespace tau::renderer::settings
                                        [&](const reflection::leaf_t& leaf) { return leaf_equal(leaf, a, b); });
         }
 
-        // the leaf paths a plain JSON layer sets
-        void collect_paths(const reflection::type_t& type, const nlohmann::json& layer, u32 parent,
-                           std::vector<u32>& out)
+        // the leaves a plain JSON layer sets, pinned by text
+        void collect_pins(const reflection::type_t& type, const nlohmann::json& layer, u32 parent,
+                          const std::string& text, std::vector<pin_t>& out)
         {
             for (const reflection::field_t& field : type.fields)
             {
@@ -114,13 +124,29 @@ namespace tau::renderer::settings
                 const u32 path = reflection::path_hash(parent, field.id);
                 if (field.type->kind == reflection::kind_e::STRUCT && at->is_object())
                 {
-                    collect_paths(*field.type, *at, path, out);
+                    collect_pins(*field.type, *at, path, text, out);
                 }
                 else
                 {
-                    out.push_back(path);
+                    out.push_back({path, text});
                 }
             }
+        }
+
+        // by path; a later --set of the same leaf wins, as its layer does
+        void sort_pins(std::vector<pin_t>& pins)
+        {
+            std::ranges::stable_sort(pins, {}, &pin_t::path);
+            std::vector<pin_t> out;
+            for (pin_t& pin : pins)
+            {
+                if (!out.empty() && out.back().path == pin.path) { out.back() = std::move(pin); }
+                else
+                {
+                    out.push_back(std::move(pin));
+                }
+            }
+            pins = std::move(out);
         }
 
         // the user layer as plain JSON, nested as the struct
@@ -189,6 +215,7 @@ namespace tau::renderer::settings
             g_set_layers.clear();
             g_set_debug_layers.clear();
             g_pinned.clear();
+            g_debug_pinned.clear();
             bool ok = true;
             for (const std::string& text : overrides)
             {
@@ -210,14 +237,19 @@ namespace tau::renderer::settings
                     ok = false;
                     continue;
                 }
-                if (debug) { g_set_debug_layers.push_back(std::move(layer)); }
+                if (debug)
+                {
+                    collect_pins(debug_type(), layer, 0, text, g_debug_pinned);
+                    g_set_debug_layers.push_back(std::move(layer));
+                }
                 else
                 {
-                    collect_paths(settings_type(), layer, 0, g_pinned);
+                    collect_pins(settings_type(), layer, 0, text, g_pinned);
                     g_set_layers.push_back(std::move(layer));
                 }
             }
-            sort_unique(g_pinned);
+            sort_pins(g_pinned);
+            sort_pins(g_debug_pinned);
             return ok;
         }
 
@@ -385,11 +417,23 @@ namespace tau::renderer::settings
             if (report) { pass.report(); }
         }
 
-        void sanitize(render_debug_t& d)
+        void sanitize(render_debug_t& d, bool report)
         {
             pass_t pass;
             pass.ranges(d, "debug.");
-            pass.report();
+            if (report) { pass.report(); }
+        }
+
+        // user <- --set
+        void finish_debug()
+        {
+            sanitize(g_debug_user, false);
+            g_debug = g_debug_user;
+            for (const nlohmann::json& layer : g_set_debug_layers)
+            {
+                reflection_json::apply(reflection::ref_of(g_debug), layer);
+            }
+            sanitize(g_debug, true);
         }
 
         // preset <- user <- --set
@@ -451,12 +495,8 @@ namespace tau::renderer::settings
         g_user_paths.clear();
         g_clean = parse_overrides(args.overrides);
 
-        g_debug = {};
-        for (const nlohmann::json& layer : g_set_debug_layers)
-        {
-            reflection_json::apply(reflection::ref_of(g_debug), layer);
-        }
-        sanitize(g_debug);
+        g_debug_user = {};
+        finish_debug();
 
         g_table_path.clear();
         const bool ok = use_presets({});
@@ -527,7 +567,7 @@ namespace tau::renderer::settings
         finish();
     }
 
-    std::span<const u32> pinned() { return g_pinned; }
+    std::span<const pin_t> pinned() { return g_pinned; }
 
     std::string save_user()
     {
@@ -578,8 +618,34 @@ namespace tau::renderer::settings
 
     void set_debug(const render_debug_t& value)
     {
-        g_debug = value;
-        sanitize(g_debug);
+        for (const reflection::leaf_t& leaf : debug_type().leaves)
+        {
+            if (!contains(g_debug_pinned, leaf.path)) { copy_leaf(leaf, g_debug_user, value); }
+        }
+        finish_debug();
+    }
+
+    std::span<const pin_t> debug_pinned() { return g_debug_pinned; }
+
+    std::string save_debug()
+    {
+        static const render_debug_t defaults;
+        return reflection_json::diff(reflection::cref_of(g_debug_user), reflection::cref_of(defaults)).dump(4);
+    }
+
+    bool load_debug(std::string_view text)
+    {
+        const nlohmann::json data = nlohmann::json::parse(text, nullptr, false);
+        if (!data.is_object())
+        {
+            TAU_LOG_ERROR("SETTINGS", "Debug switches: not a JSON object, nothing taken");
+            return false;
+        }
+
+        g_debug_user = {};
+        const bool ok = apply_layer(reflection::ref_of(g_debug_user), data, "Debug switches");
+        finish_debug();
+        return ok;
     }
 
     view_settings_t for_view(view_level_e level)

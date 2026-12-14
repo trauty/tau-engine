@@ -4,14 +4,21 @@
 #include "imgui_internal.h"
 #include "tau-editor/commands.h"
 #include "tau-editor/editor_camera.h"
+#include "tau-editor/editor_context.h"
+#include "tau-editor/events.h"
 #include "tau-editor/handles.h"
 #include "tau-editor/project_manager.h"
+#include "tau-editor/scene_view.h"
 #include "tau/log.h"
 #include "tau/os.h"
+#include "tau/reflection.h"
+#include "tau/render/frame.h"
+#include "tau/render/settings.h"
 
 #include <algorithm>
 #include <cfloat>
 #include <cmath>
+#include <filesystem>
 #include <fstream>
 #include <json/json.hpp>
 #include <optional>
@@ -54,6 +61,16 @@ namespace tau::editor::settings
         bool g_open = false;
         bool g_focus = false;
 
+        // each project's graphics (renderer::settings::save_user()) by its .tauproject path
+        nlohmann::json g_graphics = nlohmann::json::object();
+        // the open one's key, empty: none
+        std::string g_project;
+        // its graphics wait for the types: a project switch builds them in game_code::start, after PROJECT_OPENED
+        bool g_load_pending = false;
+        // Play's graphics are the game's: the editor's come back at Stop, only theirs are saved
+        bool g_playing = false;
+        std::string g_edit_graphics;
+
         constexpr size_t COMMAND_COUNT = static_cast<size_t>(command_e::COUNT);
 
         constexpr const char* SCOPE_NAMES[] = {"Everywhere", "Scene view and Hierarchy", "Assets"};
@@ -66,6 +83,62 @@ namespace tau::editor::settings
         std::string settings_path() { return project_manager::user_dir() + "editor_settings.json"; }
 
         f64 tidy(f32 value) { return std::round(static_cast<f64>(value) * 1e6) / 1e6; }
+
+        std::string project_key(const std::string& file)
+        {
+            std::error_code ec;
+            const std::filesystem::path path = std::filesystem::weakly_canonical(file, ec);
+            return (ec ? std::filesystem::path(file) : path).generic_string();
+        }
+
+        nlohmann::json parse_object(const std::string& text)
+        {
+            nlohmann::json json = nlohmann::json::parse(text, nullptr, false);
+            return json.is_object() ? json : nlohmann::json::object();
+        }
+
+        void load_graphics()
+        {
+            const auto at = g_graphics.find(g_project);
+            const bool stored = !g_project.empty() && at != g_graphics.end() && at->is_object();
+            renderer::settings::load_user(stored ? at->dump() : "{}");
+        }
+
+        nlohmann::json save_scene_view()
+        {
+            const scene_view::options_t& options = scene_view::options();
+            nlohmann::json gizmos = nlohmann::json::array();
+            for (u32 i = 0; i < static_cast<u32>(scene_view::gizmo_e::COUNT); i++)
+            {
+                const auto gizmo = static_cast<scene_view::gizmo_e>(i);
+                if (scene_view::shows(gizmo)) { gizmos.push_back(scene_view::gizmo_id(gizmo)); }
+            }
+            return {
+                {"debug_view",      renderer::frame::debug_view_info(options.debug_view).key},
+                {"post_processing", options.post_processing                                 },
+                {"stats",           options.stats                                           },
+                {"gizmos",          std::move(gizmos)                                       },
+            };
+        }
+
+        void load_scene_view(const nlohmann::json& data)
+        {
+            scene_view::options_t options;
+            if (data.is_object())
+            {
+                const std::string key = data.value("debug_view", std::string{});
+                options.debug_view = renderer::frame::find_debug_view(key).value_or(options.debug_view);
+                options.post_processing = data.value("post_processing", options.post_processing);
+                options.stats = data.value("stats", options.stats);
+                const nlohmann::json gizmos = data.value("gizmos", nlohmann::json::array());
+                for (u32 i = 0; i < static_cast<u32>(scene_view::gizmo_e::COUNT); i++)
+                {
+                    const char* id = scene_view::gizmo_id(static_cast<scene_view::gizmo_e>(i));
+                    if (std::ranges::find(gizmos, nlohmann::json(id)) != gizmos.end()) { options.gizmos |= 1u << i; }
+                }
+            }
+            scene_view::set_options(options);
+        }
 
         void apply_look()
         {
@@ -270,6 +343,27 @@ namespace tau::editor::settings
                                                 g_open = !g_open;
                                                 g_focus = g_open;
                                             }});
+
+        events::on(events::event_e::PROJECT_OPENED,
+                   [](world_t&, editor_context_t& ctx)
+                   {
+                       g_playing = false;
+                       g_project = project_key(ctx.project.file);
+                       g_load_pending = true;
+                   });
+        events::on(events::event_e::PLAY_STARTING,
+                   [](world_t&, editor_context_t&)
+                   {
+                       g_edit_graphics = renderer::settings::save_user();
+                       if (!g_project.empty()) { g_graphics[g_project] = parse_object(g_edit_graphics); }
+                       g_playing = true;
+                   });
+        events::on(events::event_e::PLAY_STOPPED,
+                   [](world_t&, editor_context_t&)
+                   {
+                       g_playing = false;
+                       renderer::settings::load_user(g_edit_graphics);
+                   });
     }
 
     void load()
@@ -314,6 +408,12 @@ namespace tau::editor::settings
             snaps.rotate_deg = snap.value("rotate_deg", snaps.rotate_deg);
             snaps.scale = snap.value("scale", snaps.scale);
             editor_camera::set_fly_speed(data.value("fly_speed", editor_camera::fly_speed()));
+
+            const nlohmann::json graphics = data.value("graphics", nlohmann::json::object());
+            g_graphics = graphics.is_object() ? graphics : nlohmann::json::object();
+            const nlohmann::json debug = data.value("debug", nlohmann::json::object());
+            renderer::settings::load_debug(debug.is_object() ? debug.dump() : "{}");
+            load_scene_view(data.value("scene_view", nlohmann::json::object()));
         }
         else
         {
@@ -342,12 +442,20 @@ namespace tau::editor::settings
             {"rotate_deg", tidy(snaps.rotate_deg)},
             {"scale",      tidy(snaps.scale)     },
         };
+        if (!g_project.empty() && !g_playing && !g_load_pending)
+        {
+            g_graphics[g_project] = parse_object(renderer::settings::save_user());
+        }
+
         const nlohmann::json data = {
-            {"keymap",    std::move(bindings)                       },
-            {"theme",     THEME_IDS[static_cast<size_t>(look.theme)]},
-            {"ui_scale",  tidy(look.ui_scale)                       },
-            {"snap",      std::move(snap)                           },
-            {"fly_speed", tidy(editor_camera::fly_speed())          },
+            {"keymap",     std::move(bindings)                           },
+            {"theme",      THEME_IDS[static_cast<size_t>(look.theme)]    },
+            {"ui_scale",   tidy(look.ui_scale)                           },
+            {"snap",       std::move(snap)                               },
+            {"fly_speed",  tidy(editor_camera::fly_speed())              },
+            {"scene_view", save_scene_view()                             },
+            {"debug",      parse_object(renderer::settings::save_debug())},
+            {"graphics",   g_graphics                                    },
         };
 
         os::write_file_atomic(settings_path(), data.dump(4) + '\n');
@@ -355,6 +463,12 @@ namespace tau::editor::settings
 
     void draw()
     {
+        if (g_load_pending && reflection::type_of<renderer::graphics_settings_t>())
+        {
+            g_load_pending = false;
+            load_graphics();
+        }
+
         bool changed = false;
 
         if (g_open)

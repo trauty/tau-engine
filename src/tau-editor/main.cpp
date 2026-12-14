@@ -248,7 +248,7 @@ static void update_editor_ui(tau::editor_context_t& ctx)
     tau::editor::panels::draw_asset_browser(world, ctx);
 
     tau::editor::project_settings::draw(world, ctx);
-    tau::editor::graphics_settings::draw(world);
+    tau::editor::graphics_settings::draw(world, ctx);
     // one modal at a time: a waiting command cancels the switch, then asks
     tau::editor::project_open::draw_gate(ctx);
     if (!tau::editor::project_open::busy()) { tau::editor::commands::draw_unsaved_prompt(ctx); }
@@ -278,10 +278,11 @@ int main(int argc, char** argv)
     // before anything else logs, so the console opens with the whole session
     tau::log::set_history_capacity(4096);
 
-    // tau-editor [project] [--renderdoc]
+    // tau-editor [project] [--renderdoc] [--preset=NAME] [--set PATH=VALUE]...
     std::filesystem::path startup_project;
     bool have_startup_project = false;
     bool load_renderdoc = false;
+    tau::renderer::settings::args_t graphics_args;
     for (i32 i = 1; i < argc; i++)
     {
         const std::string_view arg = argv[i];
@@ -290,6 +291,7 @@ int main(int argc, char** argv)
             load_renderdoc = true;
             continue;
         }
+        if (tau::renderer::settings::take_arg(argc, argv, i, graphics_args)) { continue; }
 
         std::string resolved;
         have_startup_project = tau::editor::project_manager::resolve_project_arg(argv[i], resolved);
@@ -307,8 +309,10 @@ int main(int argc, char** argv)
     const std::string user_dir = tau::editor::project_manager::user_dir();
     tau::vfs::mount("user://", user_dir);
 
-    if (!tau::engine::init(
-            {.name = "tau-editor", .renderdoc = load_renderdoc, .log_level = tau::log::level_e::LOG_DEBUG}))
+    if (!tau::engine::init({.name = "tau-editor",
+                            .renderdoc = load_renderdoc,
+                            .settings = graphics_args,
+                            .log_level = tau::log::level_e::LOG_DEBUG}))
     {
         return -1;
     }

@@ -1,3 +1,4 @@
+import tau_color;
 import tau_globals;
 
 // the editor's parameters, mirrored by imgui_backend.cpp
@@ -55,7 +56,8 @@ FragmentOut fs_imgui(ImGuiVertexOut input)
 
     FragmentOut out;
     float4 tex_color = getTexture(texture_id).Sample(getSampler(sampler_id), input.uv);
-    out.color = input.col * tex_color;
+    // ImGui's colours are sRGB, interpolated as such; the swapchain is an sRGB format
+    out.color = float4(srgb_to_linear(input.col.rgb), input.col.a) * tex_color;
 
     return out;
 }

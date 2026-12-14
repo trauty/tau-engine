@@ -397,8 +397,15 @@ settings::load_user(text);
 
 A switch at runtime compiles nothing (every kernel is built before the first frame); what the old settings
 needed is freed 8 frames after the settings stop changing, so memory matches a start with the new ones.
-`--preset=NAME` and `--set PATH=VALUE` (`shadows.split_lambda=0.5`, `debug.gi.freeze=true`) work in the runtime
-and the runner; the runner's `--switch-preset=FRAME,NAME` switches during a run.
+`--preset=NAME` and `--set PATH=VALUE` (`shadows.split_lambda=0.5`, `debug.gi.freeze=true`) work in the runtime,
+the runner and the editor; a `--set` field stays at its value (`pinned()`, `debug_pinned()`) and out of the saved
+layers. The runner's `--switch-preset=FRAME,NAME` switches during a run. The debug switches (`render_debug_t`) have
+their own user layer: `set_debug()`, `save_debug()` / `load_debug()`.
+
+The editor keeps its graphics per project in `user/editor_settings.json` (Graphics Settings: overrides marked with a
+reset, `--set` fields disabled); edits made in Play are the game's and revert at Stop. The debug switches, the
+scene view's debug view, Post, Stats and gizmos are saved there too; "Debug: N" over the scene view counts the
+switches off their defaults.
 
 ### Standalone (no editor)
 

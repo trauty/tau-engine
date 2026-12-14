@@ -4,6 +4,7 @@
 #include "tau-editor/asset_editors.h"
 #include "tau-editor/commands.h"
 #include "tau-editor/editor_context.h"
+#include "tau-editor/graphics_settings.h"
 #include "tau-editor/handle_math.h"
 #include "tau-editor/handles.h"
 #include "tau-editor/history.h"
@@ -11,6 +12,7 @@
 #include "tau-editor/panels/asset_browser.h"
 #include "tau-editor/picking.h"
 #include "tau-editor/prefab_stage.h"
+#include "tau-editor/settings.h"
 #include "tau/asset.h"
 #include "tau/assets/material.h"
 #include "tau/assets/mesh.h"
@@ -40,23 +42,26 @@ namespace tau::editor::scene_view
 
         struct gizmo_info_t
         {
+            const char* id;
             const char* label;
             const char* tooltip;
         };
 
         constexpr std::array<gizmo_info_t, static_cast<size_t>(gizmo_e::COUNT)> GIZMOS = {
             {
-             {"Colliders", "Outline colliders: static green, kinematic blue, dynamic orange, sensors yellow,\n"
-                              "gray without a rigidbody."},
-             {"Lights", "Every light's shape; the selected ones show without it."},
-             {"Decals", "Every decal's box; the selected ones show without it."},
-             {"GI Volumes",
+             {"colliders", "Colliders",
+                 "Outline colliders: static green, kinematic blue, dynamic orange, sensors yellow,\n"
+                 "gray without a rigidbody."},
+             {"lights", "Lights", "Every light's shape; the selected ones show without it."},
+             {"decals", "Decals", "Every decal's box; the selected ones show without it."},
+             {"gi_volumes", "GI Volumes",
                  "Every irradiance volume's box and where its blend ends; the selected ones show without it."},
-             {"Reflection Probes", "Every reflection probe's box, where its fade ends and its capture point; the "
-                                      "selected ones show without it."},
-             {"Fog Volumes",
+             {"reflection_probes", "Reflection Probes",
+                 "Every reflection probe's box, where its fade ends and its capture point; the "
+                 "selected ones show without it."},
+             {"fog_volumes", "Fog Volumes",
                  "Every fog volume's shape and where its edge fade starts; the selected ones show without it."},
-             {"Profile Volumes",
+             {"profile_volumes", "Profile Volumes",
                  "Every local profile volume's box and where its blend ends; the selected ones show without it."},
              }
         };
@@ -114,11 +119,32 @@ namespace tau::editor::scene_view
             constexpr const char* POST_LABEL = "Post";
             constexpr const char* STATS_LABEL = "Stats";
 
+            std::string changes;
+            const u32 debug_count = graphics_settings::debug_changes(&changes);
+            char debug_label[32] = {};
+            std::snprintf(debug_label, sizeof(debug_label), "Debug: %u", debug_count);
+
             const ImGuiStyle& style = ImGui::GetStyle();
             const f32 view_w = debug_view_width();
-            const f32 width = combo_width(GIZMOS_LABEL) + view_w + checkbox_width(POST_LABEL) +
+            const f32 debug_w =
+                debug_count > 0 ? ImGui::CalcTextSize(debug_label).x + style.FramePadding.x * 2.0f + style.ItemSpacing.x
+                                : 0.0f;
+            const f32 width = debug_w + combo_width(GIZMOS_LABEL) + view_w + checkbox_width(POST_LABEL) +
                               checkbox_width(STATS_LABEL) + style.ItemSpacing.x * 3.0f;
             ImGui::SetCursorPos(ImVec2(std::max(ImGui::GetWindowWidth() - width - 6.0f, 6.0f), y));
+
+            // the view is not what the renderer draws by default
+            if (debug_count > 0)
+            {
+                ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 0.6f, 0.2f, 1.0f));
+                if (ImGui::Button(debug_label)) { graphics_settings::open_debug(); }
+                ImGui::PopStyleColor();
+                if (ImGui::IsItemHovered())
+                {
+                    ImGui::SetTooltip("Render Debug switches off their defaults:\n%s", changes.c_str());
+                }
+                ImGui::SameLine();
+            }
 
             ImGui::SetNextItemWidth(combo_width(GIZMOS_LABEL));
             if (ImGui::BeginCombo("##gizmos", GIZMOS_LABEL))
@@ -361,6 +387,7 @@ namespace tau::editor::scene_view
                                                   if (request.value < DEBUG_VIEW_COUNT)
                                                   {
                                                       g_options.debug_view = static_cast<debug_view_e>(request.value);
+                                                      settings::save();
                                                   }
                                               }});
         commands::set(command_e::GIZMO,
@@ -370,26 +397,50 @@ namespace tau::editor::scene_view
                        .run =
                            [](world_t&, editor_context_t&, const request_t& request)
                        {
-                           if (request.value < GIZMOS.size()) { g_options.gizmos ^= gizmo_bit(request.value); }
+                           if (request.value < GIZMOS.size())
+                           {
+                               g_options.gizmos ^= gizmo_bit(request.value);
+                               settings::save();
+                           }
                        }});
         commands::set(command_e::POST_PROCESSING,
                       {.id = "post_processing",
                        .label = "Post",
                        .checked = [](const editor_context_t&, u32) { return g_options.post_processing; },
-                       .run = [](world_t&, editor_context_t&, const request_t&)
-                       { g_options.post_processing = !g_options.post_processing; }});
+                       .run =
+                           [](world_t&, editor_context_t&, const request_t&)
+                       {
+                           g_options.post_processing = !g_options.post_processing;
+                           settings::save();
+                       }});
         commands::set(command_e::STATS, {.id = "stats",
                                          .label = "Renderer Stats",
                                          .checked = [](const editor_context_t&, u32) { return g_options.stats; },
-                                         .run = [](world_t&, editor_context_t&, const request_t&)
-                                         { g_options.stats = !g_options.stats; }});
+                                         .run =
+                                             [](world_t&, editor_context_t&, const request_t&)
+                                         {
+                                             g_options.stats = !g_options.stats;
+                                             settings::save();
+                                         }});
     }
 
     view_t& get() { return g_view; }
 
     const options_t& options() { return g_options; }
 
+    void set_options(const options_t& options)
+    {
+        g_options = options;
+        if (static_cast<u32>(g_options.debug_view) >= DEBUG_VIEW_COUNT)
+        {
+            g_options.debug_view = renderer::frame::DEFAULT_DEBUG_VIEW;
+        }
+        g_options.gizmos &= gizmo_bit(static_cast<u32>(gizmo_e::COUNT)) - 1;
+    }
+
     bool shows(gizmo_e gizmo) { return (g_options.gizmos & gizmo_bit(static_cast<u32>(gizmo))) != 0; }
+
+    const char* gizmo_id(gizmo_e gizmo) { return GIZMOS[static_cast<size_t>(gizmo)].id; }
 
     ray_t ray_through(const view_t& view, vec2 pixel)
     { return camera_system::screen_ray({view.view, view.projection, view.view_proj}, pixel, view.size); }
