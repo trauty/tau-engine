@@ -1,9 +1,12 @@
 // debug views of the visibility buffer into the colour output (raw values, no post)
 import tau_cull;
 import tau_gbuffer;
+import tau_gi_screen;
+import tau_history;
 import tau_decals;
 import tau_lighting;
 import tau_lights;
+import tau_shadow;
 import tau_trace;
 import tau_view;
 import tau_color;
@@ -114,32 +117,33 @@ void cs_gbuffer_view(uint3 tid: SV_DispatchThreadID)
         linear = true;
         break;
     }
-    // green: the pixel reprojects (through its motion) onto a surface last frame's depth and normal agree with;
-    // red: disoccluded or off screen; magenta: no history; black: nothing drawn
-    case TAU_DEBUG_VIEW_HISTORY_CHECK:
+    // the full-res GI's and the directional light visibility's histories by their passes' own tests
+    // (history_check_color), black: nothing drawn
+    case TAU_DEBUG_VIEW_GI_HISTORY:
+    case TAU_DEBUG_VIEW_DIR_LIGHT_HISTORY:
     {
         const float d = getTexture(p.depth).Load(int3(tid.xy, 0)).r;
         if (d <= 0.0f) { break; }
-        if (p.history_valid == 0u)
+        HistoryWeight r = { 0.0f };
+        if (p.history_valid != 0u)
         {
-            c = float3(1.0f, 0.0f, 1.0f);
-            break;
+            const float2 uv = (float2(tid.xy) + 0.5f) * globals.inv_render_size;
+            const float3 pos = globals.camera_pos.xyz + world_rel(uv, d);
+            const float3 ng = oct_decode(getStorageImage(p.normal)[tid.xy].zw);
+            const float2 motion = getStorageImage(p.motion)[tid.xy].xy;
+            const float2 pp = history_pixel(uv, motion);
+            if (p.view == TAU_DEBUG_VIEW_GI_HISTORY)
+            {
+                history_fetch(gi_history_guide(p.prev_depth, p.prev_normal, gi_history(pos, motion), ng), r, pp,
+                              int2(globals.render_size));
+            }
+            else
+            {
+                history_fetch(dir_light_history_guide(p.prev_depth, p.prev_normal, pos, ng), r, pp,
+                              int2(globals.render_size));
+            }
         }
-        const float2 uv = (float2(tid.xy) + 0.5f) / float2(size);
-        const float2 prev_uv = uv + getStorageImage(p.motion)[tid.xy].xy;
-        c = float3(1.0f, 0.1f, 0.05f);
-        if (any(prev_uv < 0.0f) || any(prev_uv >= 1.0f)) { break; }
-        const int2 prev_px = int2(prev_uv * float2(size));
-        // static surfaces: the world position seen through last frame's camera
-        const float3 world = world_pos(uv, d);
-        const float4 pc = mul(globals.prev_view_proj, float4(world, 1.0f));
-        const float expected = pc.z / pc.w;
-        const float prev_d = getTexture(p.prev_depth).Load(int3(prev_px, 0)).r;
-        const float3 n = oct_decode(getStorageImage(p.normal)[tid.xy].xy);
-        const float4 pn = getStorageImage(p.prev_normal)[prev_px];
-        const bool depth_ok = prev_d > 0.0f && abs(expected / prev_d - 1.0f) < 0.01f;
-        const bool normal_ok = dot(oct_decode(pn.xy), n) > 0.906f;
-        if (depth_ok && normal_ok) { c = float3(0.1f, 0.85f, 0.2f); }
+        c = history_check_color(p.history_valid != 0u, r.hw);
         break;
     }
     // uv offset x 50, 0.5 is still

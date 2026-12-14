@@ -1,0 +1,137 @@
+// last frame's images: where a point was, a history texel's acceptance and the 2x2 bilinear fetch over them, a ray
+// hit's radiance from last frame's lit image, the history check views' colours
+module tau_history;
+
+import tau_gbuffer;
+import tau_globals;
+import tau_view;
+
+#include "tau/rhi/shader_shared.h"
+
+// the jitter-free uv offset to last frame (the G-buffer's motion) of a point at these clip positions, last frame's
+// (prev_view_proj) and this frame's
+public float2 clip_motion(float4 prev_clip, float4 clip)
+{
+    return (prev_clip.xy / prev_clip.w - clip.xy / clip.w) * 0.5f -
+           (globals.prev_jitter - globals.jitter) * globals.inv_render_size;
+}
+
+// where a history finds a point at prev_clip last frame (prev_view_proj): as uv + motion of the pixel showing it now
+public float2 history_uv(float4 prev_clip)
+{
+    return prev_clip.xy / prev_clip.w * 0.5f + 0.5f - (globals.prev_jitter - globals.jitter) * globals.inv_render_size;
+}
+
+// where a history read finds the surface of the pixel at uv, in last frame's pixels (centres on integers): a history
+// texel holds what its pixel showed, so a still camera reads its own texel; resampling at the jitter's offset would
+// blur a history a little every frame (and bias it at edges)
+public float2 history_pixel(float2 uv, float2 motion) { return (uv + motion) * float2(globals.render_size) - 0.5f; }
+
+// last frame's texel (device depth pd, normal pn) shows the surface expected at device depth expect: within tol
+// (relative: reverse depth is ~1 / distance), facing within min_cos of n
+public bool history_accept(float pd, float3 pn, float expect, float tol, float3 n, float min_cos)
+{ return pd > 0.0f && abs(pd - expect) <= tol * expect && dot(pn, n) >= min_cos; }
+
+// a bilinear tap's weight, i in 0..3 over (0,0) (1,0) (0,1) (1,1)
+public float bilinear_weight(uint i, float2 fr)
+{ return ((i & 1u) != 0u ? fr.x : 1.0f - fr.x) * ((i >> 1u) != 0u ? fr.y : 1.0f - fr.y); }
+
+// a pass's test of last frame's texel q against its surface
+public interface IHistoryGuide
+{
+    bool accept(int2 q);
+}
+
+// a pass's history read: texel q at bilinear weight w
+public interface IHistoryRead
+{
+    [mutating]
+    void add(int2 q, float w);
+}
+
+// last frame's depth (sampled) and G-buffer normal: the geometric (zw) or, SHADING, the shading normal (xy)
+public struct GBufferGuide<let SHADING : bool> : IHistoryGuide
+{
+    public Texture2D depth;
+    public RWTexture2D<float4> normal;
+    public float expect;
+    public float tol;
+    public float3 n;
+    public float min_cos;
+
+    public bool accept(int2 q)
+    {
+        const float pd = depth.Load(int3(q, 0)).r;
+        return history_accept(pd, oct_decode(SHADING ? normal[q].xy : normal[q].zw), expect, tol, n, min_cos);
+    }
+}
+
+// the 2x2 bilinear footprint at pp (last frame's texels, centres on integers) inside [0, size): each texel the guide
+// accepts, read at its bilinear weight
+public void history_fetch<G : IHistoryGuide, R : IHistoryRead>(G guide, inout R read, float2 pp, int2 size)
+{
+    const int2 p0 = int2(floor(pp));
+    const float2 fr = pp - float2(p0);
+    for (uint i = 0; i < 4; ++i)
+    {
+        const int2 q = p0 + int2(i & 1u, i >> 1u);
+        if (any(q < 0) || any(q >= size)) { continue; }
+        if (!guide.accept(q)) { continue; }
+        read.add(q, bilinear_weight(i, fr));
+    }
+}
+
+// a pass's accepted weight alone: the history check views
+public struct HistoryWeight : IHistoryRead
+{
+    public float hw;
+
+    [mutating]
+    public void add(int2 q, float w) { hw += w; }
+}
+
+// a history check view's colour at accepted weight hw: green every tap, yellow some (an edge: the pass reads the
+// accepted ones), red none (disoccluded, off screen); has_history false: magenta (a cut, the first frame)
+public float3 history_check_color(bool has_history, float hw)
+{
+    if (!has_history) { return float3(1.0f, 0.0f, 1.0f); }
+    if (hw > 0.999f) { return float3(0.1f, 0.85f, 0.2f); }
+    return hw > 1e-3f ? float3(1.0f, 0.8f, 0.1f) : float3(1.0f, 0.1f, 0.05f);
+}
+
+// last frame's lit image (pre-exposed at its exposure) at prev_uv, in this frame's exposure; false: off last frame's
+// screen or not a number
+public bool prev_color_at(uint prev_color, float2 prev_uv, out float3 radiance)
+{
+    radiance = 0.0f;
+    if (any(prev_uv <= 0.0f) || any(prev_uv >= 1.0f)) { return false; }
+    const float4 c = getTexture(prev_color).Load(int3(int2(prev_uv * float2(globals.render_size)), 0));
+    radiance = c.rgb * history_scale();
+    return all(c == c);
+}
+
+// a ray's hit at hit_pos (geometric normal hit_ng, facing the ray) from last frame's lit image, where the hit is the
+// visible surface at its pixel: depth within 2 % (reverse depth is ~1 / distance), within ~3 pixels of it (a mirror
+// shows it directly: not the floor just in front of a hidden contact), the facing geometric normals agree. Through the
+// pixel's motion. albedo (the G-buffer's; 0: shown) skips a light-backed decal's glow; footprint measures the 3 pixels
+// on the hit's surface, longer where the camera sees it at a grazing angle (a diffuse bounce takes any point of the
+// pixel's strip there; a mirror needs the point itself)
+public bool screen_reuse(uint depth, uint normal, uint motion, uint prev_color, uint albedo, bool footprint,
+                         float3 hit_pos, float3 hit_ng, out float3 radiance)
+{
+    radiance = 0.0f;
+    const float4 clip = mul(globals.view_proj, float4(hit_pos, 1.0f));
+    if (clip.w <= 1e-4f) { return false; }
+    const float3 ndc = clip.xyz / clip.w;
+    const float2 uv = ndc.xy * 0.5f + 0.5f;
+    if (any(uv <= 0.0f) || any(uv >= 1.0f)) { return false; }
+    const int2 px = int2(uv * float2(globals.render_size));
+    const float d = getTexture(depth).Load(int3(px, 0)).r;
+    if (d <= 0.0f || abs(d - ndc.z) > 0.02f * ndc.z) { return false; }
+    const float3 vis_pos = world_pos((float2(px) + 0.5f) * globals.inv_render_size, d);
+    const float facing = footprint ? max(abs(dot(hit_ng, normalize(hit_pos - globals.camera_pos.xyz))), 0.1f) : 1.0f;
+    if (length(vis_pos - hit_pos) > 3.0f * globals.pixel_spread * clip.w / facing + 0.01f) { return false; }
+    if (dot(oct_decode(getStorageImage(normal)[px].zw), hit_ng) < 0.9f) { return false; }
+    if (albedo != 0u && albedo_glow(getTexture(albedo).Load(int3(px, 0)).a)) { return false; }
+    return prev_color_at(prev_color, uv + getStorageImage(motion)[px].xy, radiance);
+}

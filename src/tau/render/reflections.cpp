@@ -64,7 +64,6 @@ namespace tau::renderer::reflections
             f32 ssr_thickness = 0.0f;
             f32 rough_max = 0.0f;
             f32 n_max = 1.0f;
-            f32 pixel_spread = 0.0f;
             u32 shadowed_lights = 0;
             u32 view = 0;
             u32 view_hash = 0;
@@ -96,7 +95,6 @@ namespace tau::renderer::reflections
                 .flags = d.flags,
                 .rough_max = d.rough_max,
                 .n_max = d.n_max,
-                .pixel_spread = d.pixel_spread,
                 .shadowed_lights = d.shadowed_lights,
                 .view = d.view,
                 .out = storage_or_none(g, d.out),
@@ -231,7 +229,6 @@ namespace tau::renderer::reflections
             .rough_max = s.rough_max,
             // the history's seconds as frames at this frame rate
             .n_max = std::clamp(s.history / frame::history_dt(), 1.0f, TAU_REFL_HISTORY_MAX),
-            .pixel_spread = 2.0f / (std::fabs(view.projection[1][1]) * static_cast<f32>(extent.height)),
             .shadowed_lights = t.settings->graphics.gi.cache_shadowed_lights,
             .view_hash = view.name_hash,
         };
@@ -314,7 +311,10 @@ namespace tau::renderer::reflections
     namespace
     {
         bool is_view(frame::debug_view_e view)
-        { return view == frame::debug_view_e::REFLECTIONS || view == frame::debug_view_e::REFLECTION_SOURCE; }
+        {
+            using e = frame::debug_view_e;
+            return view == e::REFLECTIONS || view == e::REFLECTION_SOURCE || view == e::REFLECTION_HISTORY;
+        }
     } // namespace
 
     void view(graph::graph_t& g, frame::view_targets_t& t)
@@ -349,6 +349,21 @@ namespace tau::renderer::reflections
         for (const graph::image_h im : {d.ray_a, d.ray_b, d.hist_out})
         {
             graph::use(g, pass, im, access_e::STORAGE_READ);
+        }
+        // the temporal's history test
+        if (view == frame::debug_view_e::REFLECTION_HISTORY)
+        {
+            graph::use(g, pass, t.scene_depth, access_e::SAMPLED);
+            for (const graph::image_h im : {t.gbuffer.normal, t.gbuffer.motion, d.resolved})
+            {
+                graph::use(g, pass, im, access_e::STORAGE_READ);
+            }
+            if (d.hist_in.valid())
+            {
+                graph::use(g, pass, d.prev_depth, access_e::SAMPLED);
+                graph::use(g, pass, d.prev_normal, access_e::STORAGE_READ);
+                graph::use(g, pass, d.hist_in, access_e::STORAGE_READ);
+            }
         }
         graph::use(g, pass, color, access_e::STORAGE_WRITE);
     }

@@ -7,6 +7,7 @@
 //   cs_dir_light_spatial (option): an edge-aware 16-tap disc whose radius is half the largest penumbra width nearby
 //   cs_dir_light_vis_view: the debug view
 import tau_globals;
+import tau_history;
 import tau_view;
 import tau_gbuffer;
 import tau_lighting;
@@ -54,6 +55,27 @@ void cs_dir_light_vis(uint3 tid: SV_DispatchThreadID)
         }
     }
     getStorageImage(p.raw)[tid.xy] = float4(o, 0.0f, 0.0f);
+}
+
+// last frame's visibility and frame count; a texel the directional light did not reach (V < 0) is not averaged in
+struct ShadowHistory : IHistoryRead
+{
+    RWTexture2D<float4> hist;
+    float hv;
+    float hvw;
+    float hn;
+    float hw;
+
+    [mutating]
+    void add(int2 q, float w)
+    {
+        const float2 h = hist[q].xy;
+        const float cw = h.x >= 0.0f ? w : 0.0f;
+        hv += h.x * cw;
+        hvw += cw;
+        hn += h.y * w;
+        hw += w;
+    }
 }
 
 [shader("compute")]
@@ -104,40 +126,15 @@ void cs_dir_light_temporal(uint3 tid: SV_DispatchThreadID)
     const float3 pos = globals.camera_pos.xyz + view_rel(tid.xy, depth);
     const float3 ng = oct_decode(getStorageImage(p.normal)[px].zw);
     const float2 motion = getStorageImage(p.motion)[px].xy;
-    const float4 pclip = mul(globals.prev_view_proj, float4(pos, 1.0f));
-    const float expect = pclip.z / pclip.w;
     // jitter-free: a still camera reads its own pixel's history
-    const float2 pp = (uv + motion) * float2(globals.render_size) - 0.5f;
-    const int2 p0 = int2(floor(pp));
-    const float2 fr = pp - float2(p0);
-    Texture2D prev_depth = getTexture(p.prev_depth);
-    RWTexture2D<float4> prev_normal = getStorageImage(p.prev_normal);
-    RWTexture2D<float4> hist = getStorageImage(p.hist_in);
-    // a texel the directional light did not reach (V < 0) is not averaged in
-    float hv = 0.0f;
-    float hvw = 0.0f;
-    float hn = 0.0f;
-    float hw = 0.0f;
-    for (uint i = 0; i < 4; i++)
-    {
-        const int2 q = p0 + int2(i & 1u, i >> 1u);
-        if (any(q < 0) || any(q > last)) { continue; }
-        const float pd = prev_depth.Load(int3(q, 0)).r;
-        const float3 pn = oct_decode(prev_normal[q].zw);
-        if (pd <= 0.0f || abs(pd - expect) > 0.03f * expect || dot(pn, ng) < 0.8f) { continue; }
-        const float2 h = hist[q].xy;
-        const float w = ((i & 1u) != 0u ? fr.x : 1.0f - fr.x) * ((i >> 1u) != 0u ? fr.y : 1.0f - fr.y);
-        const float cw = h.x >= 0.0f ? w : 0.0f;
-        hv += h.x * cw;
-        hvw += cw;
-        hn += h.y * w;
-        hw += w;
-    }
+    ShadowHistory r = { getStorageImage(p.hist_in), 0.0f, 0.0f, 0.0f, 0.0f };
+    history_fetch(dir_light_history_guide(p.prev_depth, p.prev_normal, pos, ng), r, history_pixel(uv, motion),
+                  last + 1);
     float2 o = float2(v, 1.0f);
-    if (hw > 1e-3f)
+    if (r.hw > 1e-3f)
     {
-        const float n = min(hn / hw + 1.0f, p.n_max);
-        if (hvw > 1e-3f) { o.x = lerp(clamp(hv / hvw, lo, hi), v, 1.0f / n); }
+        const float n = min(r.hn / r.hw + 1.0f, p.n_max);
+        if (r.hvw > 1e-3f) { o.x = lerp(clamp(r.hv / r.hvw, lo, hi), v, 1.0f / n); }
         o.y = n;
     }
     out[px] = float4(o, 0.0f, 0.0f);
@@ -164,7 +161,7 @@ void cs_dir_light_spatial(uint3 tid: SV_DispatchThreadID)
     RWTexture2D<float4> normals = getStorageImage(p.normal);
     const float3 ng = oct_decode(normals[px].zw);
     // metres per pixel here
-    const float px_size = length(view_rel(tid.xy, depth)) * p.pixel_spread;
+    const float px_size = length(view_rel(tid.xy, depth)) * globals.pixel_spread;
 
     // the largest penumbra width around (the centre + a sparse ring at 8 px): occluded samples carry one; where this
     // frame's samples there agree with the history (fully lit or shadowed) there is nothing to filter

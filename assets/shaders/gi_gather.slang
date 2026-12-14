@@ -2,13 +2,14 @@
 // radiance, in order: last frame's lit image where the hit is the visible surface there (up to SCREEN_MAX m), the
 // radiance cache (hits from outside, lookup only), the hit's material at a coarse texture level x the probes (a hit
 // from outside the cache misses; inside geometry stays black); past RAY_MAX m the far field there, a miss that far
-// field blended into the sky. Projected into the luma SH pair and blended into last frame's denoised pair, pre-exposed. The views read the
-// raw gather's nearest texel at each pixel, or the full-res GI
+// field blended into the sky. Projected into the luma SH pair and blended into last frame's denoised pair,
+// pre-exposed. The views read the raw gather's nearest texel at each pixel, or the full-res GI
 import tau_classes;
 import tau_fog;
 import tau_gbuffer;
 import tau_gi_screen;
 import tau_globals;
+import tau_history;
 import tau_irradiance;
 import tau_lighting;
 import tau_noise;
@@ -21,28 +22,22 @@ import tau_view;
 
 #include "tau/rhi/shader_shared.h"
 
-// the hit is the visible surface at its pixel (depth within 2 %: reverse depth is ~1 / linear depth; the facing
-// geometric normals agree, or a surface just behind the visible one passes): last frame's lit image there, through the
-// motion vectors. A light-backed decal's glow is skipped (its light reaches the scene through the area light; the
-// cache, which leaves that emission out, answers)
-bool screen_lookup(GiGatherParams p, float3 hit_pos, float3 hit_ng, out float3 radiance)
+// last frame's denoised pair at its picks
+struct GatherHistory : IHistoryRead
 {
-    radiance = 0.0f;
-    const float4 clip = mul(globals.view_proj, float4(hit_pos, 1.0f));
-    if (clip.w <= 1e-4f) { return false; }
-    const float3 ndc = clip.xyz / clip.w;
-    const float2 uv = ndc.xy * 0.5f + 0.5f;
-    if (any(uv <= 0.0f) || any(uv >= 1.0f)) { return false; }
-    const int2 px = int2(uv * float2(globals.render_size));
-    const float depth = getTexture(p.depth).Load(int3(px, 0)).r;
-    if (depth <= 0.0f || abs(depth - ndc.z) > 0.02f * ndc.z) { return false; }
-    if (dot(oct_decode(getStorageImage(p.normal)[px].zw), hit_ng) < 0.9f) { return false; }
-    if (albedo_glow(getTexture(p.albedo).Load(int3(px, 0)).a)) { return false; }
-    const float2 prev_uv = uv + getStorageImage(p.motion)[px].xy;
-    if (any(prev_uv <= 0.0f) || any(prev_uv >= 1.0f)) { return false; }
-    const float4 c = getTexture(p.prev_color).Load(int3(int2(prev_uv * float2(globals.render_size)), 0));
-    radiance = c.rgb * history_scale();
-    return all(c == c);
+    uint sh;
+    uint l1;
+    float4 hs;
+    float2 hl;
+    float hw;
+
+    [mutating]
+    void add(int2 q, float w)
+    {
+        hs += getStorageImage(sh)[q] * w;
+        hl += getStorageImage(l1)[q].xy * w;
+        hw += w;
+    }
 }
 
 // last frame's denoised pair, reprojected (bilinear over last frame's picks, each texel tested against its guide),
@@ -53,40 +48,22 @@ void blend_history(GiGatherParams p, int2 px, float2 uv, float3 pos, float3 ng, 
 {
     const float2 motion = getStorageImage(p.motion)[px].xy;
     const float2 prev_uv = uv + motion;
-    // where this surface was in last frame's depth (if it stood still)
-    const float4 pclip = mul(globals.prev_view_proj, float4(pos, 1.0f));
-    const float expect = pclip.z / pclip.w;
-    const bool mover = gi_on_mover(pos, pclip, motion);
-    const float tol = mover ? 0.1f : 0.03f;
+    const GiHistory last = gi_history(pos, motion);
     // last frame's texels hold its picks
     const float2 pixel = history_pixel(uv, motion);
     const float2 pp = (pixel - float2(gather_pick(p.scale, p.prev_noise_frame))) / float(p.scale);
-    const int2 p0 = int2(floor(pp));
-    const float2 fr = pp - float2(p0);
-    const int2 gsize = int2(gather_size(p.scale));
-    float4 hs = 0.0f;
-    float2 hl = 0.0f;
-    float hw = 0.0f;
-    for (uint i = 0; i < 4; ++i)
-    {
-        const int2 q = p0 + int2(i & 1u, i >> 1u);
-        if (any(q < 0) || any(q >= gsize)) { continue; }
-        const uint g = getStorageImageUint(p.prev_guide)[q];
-        if (!gi_history_match(guide_depth(g), guide_normal(g), expect, tol, ng)) { continue; }
-        const float w = bilinear_weight(i, fr);
-        hs += getStorageImage(p.prev_sh)[q] * w;
-        hl += getStorageImage(p.prev_l1)[q].xy * w;
-        hw += w;
-    }
-    if (hw <= 1e-3f || any(prev_uv <= 0.0f) || any(prev_uv >= 1.0f)) { return; }
-    const float n_cap = mover || dyn_ray ? min(p.n_dyn, p.n_max) : p.n_max;
+    const GuideHistory guide = { getStorageImageUint(p.prev_guide), last.expect, last.tol, ng };
+    GatherHistory r = { p.prev_sh, p.prev_l1, 0.0f, 0.0f, 0.0f };
+    history_fetch(guide, r, pp, int2(gather_size(p.scale)));
+    if (r.hw <= 1e-3f || any(prev_uv <= 0.0f) || any(prev_uv >= 1.0f)) { return; }
+    const float n_cap = last.mover || dyn_ray ? min(p.n_dyn, p.n_max) : p.n_max;
     const float n_full = getStorageImage(p.prev_gi)[int2(prev_uv * float2(globals.render_size))].a;
     const float w_cur = 1.0f / (clamp(n_full, 0.0f, n_cap - 1.0f) + 1.0f);
     // last frame's exposure into this one's
     const float rescale = history_scale();
     // one bad texel never spreads through the history
-    const float4 bs = lerp(hs / hw * rescale, sh, w_cur);
-    const float2 bl = lerp(hl / hw * rescale, l1, w_cur);
+    const float4 bs = lerp(r.hs / r.hw * rescale, sh, w_cur);
+    const float2 bl = lerp(r.hl / r.hw * rescale, l1, w_cur);
     if (all(isfinite(bs))) { sh = bs; }
     if (all(isfinite(bl))) { l1 = bl; }
 }
@@ -169,7 +146,8 @@ void cs_gi_gather(uint3 tid: SV_DispatchThreadID)
         if (dot(hit_ng, dir) > 0.0f) { hit_ng = -hit_ng; }
         changed = (inst.flags & TAU_INSTANCE_MOVING) != 0u ||
                   (gi.region_count > 0u && region_weight(gi, hit_pos, 0.0f) > 0.0f);
-        if (p.prev_color != 0u && hit.t <= TAU_GI_GATHER_SCREEN_MAX && screen_lookup(p, hit_pos, hit_ng, radiance))
+        if (p.prev_color != 0u && hit.t <= TAU_GI_GATHER_SCREEN_MAX &&
+            screen_reuse(p.depth, p.normal, p.motion, p.prev_color, p.albedo, true, hit_pos, hit_ng, radiance))
         {
             src = TAU_GI_SRC_SCREEN;
         }

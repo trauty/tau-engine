@@ -47,8 +47,6 @@ namespace tau::renderer::dir_light_shadow_filter
             visbuffer::drawn_lod_t lod;
             u32 flags = 0;
             f32 n_max = 1.0f;
-            // |projection[1][1]|: the pixel footprint
-            f32 proj_y = 1.0f;
             u32 view_hash = 0;
             kind_e kind = kind_e::VIS;
         };
@@ -84,7 +82,6 @@ namespace tau::renderer::dir_light_shadow_filter
                 .minmax = f.minmax.valid() ? graph::sampled_id(g, f.minmax) : 0u,
                 .flags = f.flags,
                 .n_max = f.n_max,
-                .pixel_spread = 2.0f / (f.proj_y * static_cast<f32>(extent.height)),
                 .vis = visbuffer::drawn_lod_vis(g, f.lod),
                 .clusters = visbuffer::drawn_lod_clusters(g, f.lod),
             };
@@ -137,7 +134,6 @@ namespace tau::renderer::dir_light_shadow_filter
             f.minmax = t.dir_light.minmax;
             f.flags = s.pcss_spatial ? TAU_DIR_LIGHT_VIS_WIDTH : 0u;
             f.n_max = std::clamp(s.pcss_history / frame::history_dt(), 1.0f, 64.0f);
-            f.proj_y = std::fabs(view.projection[1][1]);
             f.view_hash = view.name_hash;
             f.lod = visbuffer::drawn_lod(t);
             if (hist.valid)

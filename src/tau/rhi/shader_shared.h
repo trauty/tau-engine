@@ -44,11 +44,11 @@
     X(GBUFFER_METALLIC, 19, "G-buffer metallic", "gb_metallic", UNLIT, RAW)                                            \
     X(GBUFFER_EMISSION, 20, "G-buffer emission", "gb_emission", UNLIT, RAW)                                            \
     X(GBUFFER_MOTION, 21, "G-buffer motion", "gb_motion", UNLIT, RAW)                                                  \
-    X(HISTORY_CHECK, 22, "History check", "history_check", UNLIT, RAW)                                                 \
-    X(VIS_DECALS, 23, "Vis decals", "vis_decals", UNLIT, RAW)                                                          \
-    X(LIGHT_GRID, 24, "Light grid", "light_grid", UNLIT, RAW)                                                          \
-    X(SHADOW_CASCADES, 25, "Shadow cascades", "shadow_cascades", UNLIT, RAW)                                           \
-    X(DIR_LIGHT_VISIBILITY, 26, "Directional light visibility", "dir_light_visibility", UNLIT, RAW)                    \
+    X(VIS_DECALS, 22, "Vis decals", "vis_decals", UNLIT, RAW)                                                          \
+    X(LIGHT_GRID, 23, "Light grid", "light_grid", UNLIT, RAW)                                                          \
+    X(SHADOW_CASCADES, 24, "Shadow cascades", "shadow_cascades", UNLIT, RAW)                                           \
+    X(DIR_LIGHT_VISIBILITY, 25, "Directional light visibility", "dir_light_visibility", UNLIT, RAW)                    \
+    X(DIR_LIGHT_HISTORY, 26, "Directional light history check", "dir_light_history", UNLIT, RAW)                       \
     X(LOCAL_SHADOWS, 27, "Local shadow atlas", "local_shadows", UNLIT, RAW)                                            \
     X(LUMINANCE, 28, "Luminance (EV100)", "luminance", SHADED, RAW)                                                    \
     X(PATH_TRACED, 29, "Path traced", "pt", SHADED, HDR)                                                               \
@@ -62,11 +62,13 @@
     X(GI_GATHER, 37, "GI gather", "gi_gather", LIT, HDR)                                                               \
     X(GI_GATHER_SOURCE, 38, "GI gather source", "gi_gather_source", LIT, RAW)                                          \
     X(GI_OCCLUSION, 39, "GI occlusion", "gi_occlusion", LIT, RAW)                                                      \
-    X(REFLECTIONS, 40, "Reflections", "reflections", LIT, HDR)                                                         \
-    X(REFLECTION_SOURCE, 41, "Reflection source", "reflection_source", LIT, RAW)                                       \
-    X(REFLECTION_PROBES, 42, "Reflection probes", "reflection_probes", LIT, HDR)                                       \
-    X(FOG_INSCATTER, 43, "Fog in-scatter", "fog_inscatter", LIT, HDR)                                                  \
-    X(FOG_TRANSMITTANCE, 44, "Fog transmittance", "fog_transmittance", LIT, RAW)
+    X(GI_HISTORY, 40, "GI history check", "gi_history", UNLIT, RAW)                                                    \
+    X(REFLECTIONS, 41, "Reflections", "reflections", LIT, HDR)                                                         \
+    X(REFLECTION_SOURCE, 42, "Reflection source", "reflection_source", LIT, RAW)                                       \
+    X(REFLECTION_HISTORY, 43, "Reflection history check", "reflection_history", LIT, RAW)                              \
+    X(REFLECTION_PROBES, 44, "Reflection probes", "reflection_probes", LIT, HDR)                                       \
+    X(FOG_INSCATTER, 45, "Fog in-scatter", "fog_inscatter", LIT, HDR)                                                  \
+    X(FOG_TRANSMITTANCE, 46, "Fog transmittance", "fog_transmittance", LIT, RAW)
 
 #define TAU_DEBUG_VIEW_OFF 0u
 #define TAU_DEBUG_VIEW_RAY_DISTANCE 1u
@@ -90,11 +92,11 @@
 #define TAU_DEBUG_VIEW_GBUFFER_METALLIC 19u
 #define TAU_DEBUG_VIEW_GBUFFER_EMISSION 20u
 #define TAU_DEBUG_VIEW_GBUFFER_MOTION 21u
-#define TAU_DEBUG_VIEW_HISTORY_CHECK 22u
-#define TAU_DEBUG_VIEW_VIS_DECALS 23u
-#define TAU_DEBUG_VIEW_LIGHT_GRID 24u
-#define TAU_DEBUG_VIEW_SHADOW_CASCADES 25u
-#define TAU_DEBUG_VIEW_DIR_LIGHT_VISIBILITY 26u
+#define TAU_DEBUG_VIEW_VIS_DECALS 22u
+#define TAU_DEBUG_VIEW_LIGHT_GRID 23u
+#define TAU_DEBUG_VIEW_SHADOW_CASCADES 24u
+#define TAU_DEBUG_VIEW_DIR_LIGHT_VISIBILITY 25u
+#define TAU_DEBUG_VIEW_DIR_LIGHT_HISTORY 26u
 #define TAU_DEBUG_VIEW_LOCAL_SHADOWS 27u
 #define TAU_DEBUG_VIEW_LUMINANCE 28u
 #define TAU_DEBUG_VIEW_PATH_TRACED 29u
@@ -108,11 +110,13 @@
 #define TAU_DEBUG_VIEW_GI_GATHER 37u
 #define TAU_DEBUG_VIEW_GI_GATHER_SOURCE 38u
 #define TAU_DEBUG_VIEW_GI_OCCLUSION 39u
-#define TAU_DEBUG_VIEW_REFLECTIONS 40u
-#define TAU_DEBUG_VIEW_REFLECTION_SOURCE 41u
-#define TAU_DEBUG_VIEW_REFLECTION_PROBES 42u
-#define TAU_DEBUG_VIEW_FOG_INSCATTER 43u
-#define TAU_DEBUG_VIEW_FOG_TRANSMITTANCE 44u
+#define TAU_DEBUG_VIEW_GI_HISTORY 40u
+#define TAU_DEBUG_VIEW_REFLECTIONS 41u
+#define TAU_DEBUG_VIEW_REFLECTION_SOURCE 42u
+#define TAU_DEBUG_VIEW_REFLECTION_HISTORY 43u
+#define TAU_DEBUG_VIEW_REFLECTION_PROBES 44u
+#define TAU_DEBUG_VIEW_FOG_INSCATTER 45u
+#define TAU_DEBUG_VIEW_FOG_TRANSMITTANCE 46u
 
 // meshlets (mesh_format.h): a triangle is named meshlet << TAU_MESHLET_TRIANGLE_BITS | triangle
 #define TAU_MESHLET_MAX_VERTICES 64u

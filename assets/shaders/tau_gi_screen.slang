@@ -4,6 +4,7 @@ module tau_gi_screen;
 __exported import tau_sh;
 import tau_gbuffer;
 import tau_globals;
+import tau_history;
 
 #include "tau/rhi/shader_shared.h"
 
@@ -84,14 +85,49 @@ public bool gi_on_mover(float3 pos, float4 pclip, float2 motion)
     return length((motion - cam) * float2(globals.render_size)) > 0.25f;
 }
 
-// last frame's history texel q of a surface at expect (last frame's device depth) with geometric normal ng: depth
-// within tol (relative), normals within ~37 deg
-public bool gi_history_match(float pd, float3 pn, float expect, float tol, float3 ng)
-{ return pd > 0.0f && abs(pd - expect) <= tol * expect && dot(pn, ng) >= 0.8f; }
+// last frame's view of the surface at pos with this frame's motion: its device depth there had it stood still, whether
+// it moves, the depth tolerance (looser on a mover)
+public struct GiHistory
+{
+    public float expect;
+    public bool mover;
+    public float tol;
+};
 
-// a bilinear tap's weight, i in 0..3 over (0,0) (1,0) (0,1) (1,1)
-public float bilinear_weight(uint i, float2 fr)
-{ return ((i & 1u) != 0u ? fr.x : 1.0f - fr.x) * ((i >> 1u) != 0u ? fr.y : 1.0f - fr.y); }
+public GiHistory gi_history(float3 pos, float2 motion)
+{
+    const float4 pclip = mul(globals.prev_view_proj, float4(pos, 1.0f));
+    GiHistory h;
+    h.expect = pclip.z / pclip.w;
+    h.mover = gi_on_mover(pos, pclip, motion);
+    h.tol = h.mover ? 0.1f : 0.03f;
+    return h;
+}
+
+// last frame's full-res G-buffer as the full-res GI's guide (the upscale's history): depth within last.tol of
+// last.expect, geometric normals within ~37 deg of ng
+public GBufferGuide<false> gi_history_guide(uint prev_depth, uint prev_normal, GiHistory last, float3 ng)
+{
+    const GBufferGuide<false> g = { getTexture(prev_depth), getStorageImage(prev_normal), last.expect, last.tol, ng,
+                                    0.8f };
+    return g;
+}
+
+// last frame's guide image (guide_pack, 0: sky, no match): its texels' depth within tol of expect, geometric normals
+// within ~37 deg of ng
+public struct GuideHistory : IHistoryGuide
+{
+    public RWTexture2D<uint> guide;
+    public float expect;
+    public float tol;
+    public float3 ng;
+
+    public bool accept(int2 q)
+    {
+        const uint g = guide[q];
+        return history_accept(guide_depth(g), guide_normal(g), expect, tol, ng, 0.8f);
+    }
+}
 
 // the directional occlusion's texels (gi_occlusion.h) at 1 / scale resolution: texel q holds full-res pixel q x scale
 public uint2 occlusion_size(uint scale) { return (globals.render_size + scale - 1u) / scale; }

@@ -12,9 +12,11 @@
 // The result is the BRDF-weighted mean reflected radiance, pre-exposed: the lighting takes it x the env BRDF
 import tau_brdf;
 import tau_classes;
+import tau_color;
 import tau_gbuffer;
 import tau_gi_screen;
 import tau_globals;
+import tau_history;
 import tau_irradiance;
 import tau_lighting;
 import tau_noise;
@@ -57,30 +59,6 @@ float3 facing_normal(float3 n, float3 ng, float3 v)
 {
     const float nv = dot(n, v);
     return nv < 1e-3f ? normalize(n + ng * (1e-3f - nv)) : n;
-}
-
-// the hit is the visible surface at its pixel (depth within 2 %, within ~3 pixels of it, the geometric normals
-// agree): last frame's lit image there, through the motion vectors, in this frame's exposure. A mirror shows it
-// directly: not the floor just in front of a hidden contact
-bool screen_lookup(ReflectParams p, float3 hit_pos, float3 hit_ng, out float3 radiance)
-{
-    radiance = 0.0f;
-    const float4 clip = mul(globals.view_proj, float4(hit_pos, 1.0f));
-    if (clip.w <= 1e-4f) { return false; }
-    const float3 ndc = clip.xyz / clip.w;
-    const float2 uv = ndc.xy * 0.5f + 0.5f;
-    if (any(uv <= 0.0f) || any(uv >= 1.0f)) { return false; }
-    const int2 px = int2(uv * float2(globals.render_size));
-    const float depth = getTexture(p.depth).Load(int3(px, 0)).r;
-    if (depth <= 0.0f || abs(depth - ndc.z) > 0.02f * ndc.z) { return false; }
-    const float3 vis_pos = world_pos((float2(px) + 0.5f) * globals.inv_render_size, depth);
-    if (length(vis_pos - hit_pos) > 3.0f * p.pixel_spread * clip.w + 0.01f) { return false; }
-    if (dot(oct_decode(getStorageImage(p.normal)[px].zw), hit_ng) < 0.9f) { return false; }
-    const float2 prev_uv = uv + getStorageImage(p.motion)[px].xy;
-    if (any(prev_uv <= 0.0f) || any(prev_uv >= 1.0f)) { return false; }
-    const float4 c = getTexture(p.prev_color).Load(int3(int2(prev_uv * float2(globals.render_size)), 0));
-    radiance = c.rgb * history_scale();
-    return all(c == c);
 }
 
 // the closest-depth pyramid's level: 0 the depth itself, level >= 1 the pyramid's mip level - 1 (sizes rounding up)
@@ -176,16 +154,12 @@ float ssr_march(ReflectParams p, float3 pos, float3 l, out int2 hit_px, out floa
 // disagrees with the camera's reprojection); false: off last frame's screen
 bool ssr_radiance(ReflectParams p, int2 px, float3 hit_pos, out float3 radiance, out bool moving)
 {
-    radiance = 0.0f;
     const float2 uv = (float2(px) + 0.5f) * globals.inv_render_size;
     const float2 prev_uv = uv + getStorageImage(p.motion)[px].xy;
     const float4 pclip = mul(globals.prev_view_proj, float4(hit_pos, 1.0f));
     const float2 cam_uv = history_uv(pclip);
     moving = pclip.w <= 1e-4f || any(abs(cam_uv - prev_uv) * float2(globals.render_size) > 0.5f);
-    if (any(prev_uv <= 0.0f) || any(prev_uv >= 1.0f)) { return false; }
-    const float4 c = getTexture(p.prev_color).Load(int3(int2(prev_uv * float2(globals.render_size)), 0));
-    radiance = c.rgb * history_scale();
-    return all(c == c);
+    return prev_color_at(p.prev_color, prev_uv, radiance);
 }
 
 struct RayResult
@@ -224,7 +198,8 @@ RayResult trace_reflection(ReflectParams p, float3 pos, float3 origin, float3 l,
     if (dot(hit_ng, l) > 0.0f) { hit_ng = -hit_ng; }
 
     r.src = TAU_REFL_SRC_SCREEN;
-    if ((p.flags & TAU_REFL_NO_SCREEN) != 0u || p.prev_color == 0u || !screen_lookup(p, hit_pos, hit_ng, r.radiance))
+    if ((p.flags & TAU_REFL_NO_SCREEN) != 0u || p.prev_color == 0u ||
+        !screen_reuse(p.depth, p.normal, p.motion, p.prev_color, 0u, false, hit_pos, hit_ng, r.radiance))
     {
         const float footprint = length(pos - globals.camera_pos.xyz) * spread + hit.t * (spread + 2.0f * a);
         if ((p.flags & TAU_REFL_NO_CACHE) == 0u && globals.gi != 0)
@@ -284,7 +259,7 @@ void reflect_trace<let MODE : int>(uint3 tid)
 
     const float3 origin = offset_ray_origin(pos, ng, drawn_lod(p.clusters, getStorageImageUint(p.vis)[px]));
     // the pixel's cone (at ray resolution) plus the lobe's spread: radians, and metres at the hit
-    const float spread = p.pixel_spread * float(p.scale);
+    const float spread = globals.pixel_spread * float(p.scale);
 
     // the march first: a hit away from the screen's edges needs no ray
     float conf = 0.0f;
@@ -397,7 +372,8 @@ void cs_reflect_resolve(uint3 tid: SV_DispatchThreadID)
             const float3 qn = oct_decode(getStorageImage(p.normal)[qp].xy);
             const float3 qpos = world_pos((float2(qp) + 0.5f) * globals.inv_render_size, qd);
             // the same surface: on the pixel's tangent plane (within ~2 pixels of depth), facing the same way
-            const float plane = abs(dot(qpos - pos, n)) / max(dist * p.pixel_spread * float(p.scale) * 2.0f, 1e-4f);
+            const float plane =
+                abs(dot(qpos - pos, n)) / max(dist * globals.pixel_spread * float(p.scale) * 2.0f, 1e-4f);
             const float we = saturate(1.0f - plane) * pow(saturate(dot(n, qn)), 32.0f);
             if (we <= 0.0f) { continue; }
             // that ray's hit seen from here (a miss: its direction), weighted by its fit to this pixel's lobe. Not
@@ -412,6 +388,64 @@ void cs_reflect_resolve(uint3 tid: SV_DispatchThreadID)
         }
     }
     getStorageImage(p.resolved)[px] = wsum > 0.0f ? float4(sum / wsum, sum_t / wsum) : float4(0.0f, 0.0f, 0.0f, -1.0f);
+}
+
+// last frame's reflections; a texel without one (rough there, nothing drawn) is not read
+struct ReflectionHistory : IHistoryRead
+{
+    RWTexture2D<float4> hist;
+    float4 hs;
+    float hw;
+
+    [mutating]
+    void add(int2 q, float w)
+    {
+        const float4 hq = hist[q];
+        if (hq.a <= 0.0f) { return; }
+        hs += hq * w;
+        hw += w;
+    }
+}
+
+// last frame's reflections at pixel px (surface pos, towards the viewer v) whose reflection lies t behind it. A still
+// surface: the reflected point V (the surface pushed back along the view ray by t) where last frame's camera C saw it,
+// expecting the mirror plane's depth there: depth(V) / s, the plane at s = dot(pos - C, ng) / dot(V - C, ng) of the way
+// from C to V; C behind the plane (s outside (0, 1]) or V behind C: none. A moving surface (its motion disagrees with
+// the camera's reprojection: moving) follows its motion at its own depth, at the GI's mover tolerance (none where it
+// was behind C). A still camera reads its own pixel (history_pixel: resampling at the jitter offset blurred a chrome
+// sphere rough). Texels on this surface only: depth, the shading normal within ~25 deg
+ReflectionHistory reflect_history(ReflectParams p, int2 px, float2 uv, float3 pos, float3 v, float t, out bool moving)
+{
+    ReflectionHistory r = { getStorageImage(p.hist_in), 0.0f, 0.0f };
+    const float4 nrm = getStorageImage(p.normal)[px];
+    const float2 motion = getStorageImage(p.motion)[px].xy;
+    // where the surface was had only the camera moved, and where it was
+    const float4 sclip = mul(globals.prev_view_proj, float4(pos, 1.0f));
+    moving = sclip.w <= 1e-4f || any(abs(history_uv(sclip) - (uv + motion)) * float2(globals.render_size) > 0.5f);
+    float2 pp = history_pixel(uv, motion);
+    float expect = sclip.z / sclip.w;
+    float tol = 0.1f;
+    if (moving)
+    {
+        if (sclip.w <= 1e-4f) { return r; }
+    }
+    else
+    {
+        const float4 vclip = mul(globals.prev_view_proj, float4(pos - v * t, 1.0f));
+        // camera-relative
+        const float3 rel = pos - globals.camera_pos.xyz;
+        const float3 c = globals.prev_camera_rel;
+        const float3 ng = oct_decode(nrm.zw);
+        const float s = dot(rel - c, ng) / dot(rel - v * t - c, ng);
+        if (vclip.w <= 1e-4f || !(s > 0.0f && s <= 1.0f)) { return r; }
+        pp = history_uv(vclip) * float2(globals.render_size) - 0.5f;
+        expect = vclip.z / vclip.w / s;
+        tol = 0.03f;
+    }
+    const GBufferGuide<true> guide = { getTexture(p.prev_depth), getStorageImage(p.prev_normal), expect, tol,
+                                       oct_decode(nrm.xy), 0.9f };
+    history_fetch(guide, r, pp, int2(globals.render_size));
+    return r;
 }
 
 [shader("compute")]
@@ -434,79 +468,51 @@ void cs_reflect_temporal(uint3 tid: SV_DispatchThreadID)
         out[px] = float4(cur.rgb, 1.0f);
         return;
     }
-    // this frame's 5x5 (valid texels): mean +- 3 sigma (variance clipping)
-    const int2 last = int2(globals.render_size) - 1;
-    float3 m1 = 0.0f, m2 = 0.0f;
-    float cnt = 0.0f;
-    for (int y = -2; y <= 2; ++y)
-    {
-        for (int x = -2; x <= 2; ++x)
-        {
-            const float4 r = resolved[clamp(px + int2(x, y), int2(0), last)];
-            if (r.a < 0.0f) { continue; }
-            m1 += r.rgb;
-            m2 += r.rgb * r.rgb;
-            cnt += 1.0f;
-        }
-    }
-    m1 /= cnt;
-    const float3 sigma = sqrt(max(m2 / cnt - m1 * m1, 0.0f));
-    const float3 lo = m1 - 3.0f * sigma, hi = m1 + 3.0f * sigma;
-
     const float depth = getTexture(p.depth).Load(int3(px, 0)).r;
     const float2 uv = (float2(px) + 0.5f) * globals.inv_render_size;
     const float3 pos = world_pos(uv, depth);
     const float3 v = normalize(globals.camera_pos.xyz - pos);
-    const float3 n = oct_decode(getStorageImage(p.normal)[px].xy);
-    // the reflected point as the mirror shows it: behind the surface along the view ray. A moving surface follows its
-    // motion instead, and it or a moving object in the reflection keeps a few frames. A still camera reads its own
-    // pixel (history_pixel: resampling at the jitter offset blurred a chrome sphere rough)
-    const float4 sclip = mul(globals.prev_view_proj, float4(pos, 1.0f));
-    // where the surface was had only the camera moved, and where it was
-    const float2 s_uv = history_uv(sclip);
-    const float2 m_uv = uv + getStorageImage(p.motion)[px].xy;
-    const bool surf_mv = sclip.w <= 1e-4f || any(abs(s_uv - m_uv) * float2(globals.render_size) > 0.5f);
+    bool surf_mv;
+    const ReflectionHistory r = reflect_history(p, px, uv, pos, v, cur.a, surf_mv);
+    // it or a moving object in the reflection keeps a few frames
     const bool hit_mv = (uint(getStorageImage(p.ray_a)[int2(tid.xy / p.scale)].a + 0.5f) & 1u) != 0u;
     const float n_cap = surf_mv || hit_mv ? min(p.n_max, TAU_REFL_DYN_FRAMES) : p.n_max;
-    const float3 virt = pos - v * cur.a;
-    const float4 pclip = mul(globals.prev_view_proj, float4(virt, 1.0f));
     float4 o = float4(cur.rgb, 1.0f);
-    if (surf_mv || pclip.w > 1e-4f)
+    if (r.hw > 1e-3f)
     {
-        const float2 pp = (surf_mv ? m_uv : history_uv(pclip)) * float2(globals.render_size) - 0.5f;
-        const int2 p0 = int2(floor(pp));
-        const float2 fr = pp - float2(p0);
-        float4 hs = 0.0f;
-        float hw = 0.0f;
-        for (uint i = 0; i < 4; ++i)
+        // this frame's 5x5 (valid texels): mean +- 3 sigma (variance clipping)
+        const int2 last = int2(globals.render_size) - 1;
+        float3 m1 = 0.0f, m2 = 0.0f;
+        float cnt = 0.0f;
+        for (int y = -2; y <= 2; ++y)
         {
-            const int2 q = p0 + int2(i & 1u, i >> 1u);
-            if (any(q < 0) || any(q > last)) { continue; }
-            const float pd = getTexture(p.prev_depth).Load(int3(q, 0)).r;
-            const float3 pn = oct_decode(getStorageImage(p.prev_normal)[q].xy);
-            const float4 hq = getStorageImage(p.hist_in)[q];
-            if (pd <= 0.0f || dot(pn, n) < 0.9f || hq.a <= 0.0f) { continue; }
-            const float w = bilinear_weight(i, fr);
-            hs += hq * w;
-            hw += w;
+            for (int x = -2; x <= 2; ++x)
+            {
+                const float4 q = resolved[clamp(px + int2(x, y), int2(0), last)];
+                if (q.a < 0.0f) { continue; }
+                m1 += q.rgb;
+                m2 += q.rgb * q.rgb;
+                cnt += 1.0f;
+            }
         }
-        if (hw > 1e-3f)
-        {
-            hs /= hw;
-            // last frame's exposure into this one's
-            const float3 prev = hs.rgb * history_scale();
-            const float cnt_n = min(hs.a + 1.0f, n_cap);
-            const float4 blended = float4(lerp(clamp(prev, lo, hi), cur.rgb, 1.0f / cnt_n), cnt_n);
-            // one bad texel never spreads through the history
-            if (all(isfinite(blended))) { o = blended; }
-        }
+        m1 /= cnt;
+        const float3 sigma = sqrt(max(m2 / cnt - m1 * m1, 0.0f));
+        const float3 lo = m1 - 3.0f * sigma, hi = m1 + 3.0f * sigma;
+        const float4 hs = r.hs / r.hw;
+        // last frame's exposure into this one's
+        const float3 prev = hs.rgb * history_scale();
+        const float cnt_n = min(hs.a + 1.0f, n_cap);
+        const float4 blended = float4(lerp(clamp(prev, lo, hi), cur.rgb, 1.0f / cnt_n), cnt_n);
+        // one bad texel never spreads through the history
+        if (all(isfinite(blended))) { o = blended; }
     }
     out[px] = o;
 }
 
 // Reflections: the reflected radiance (pre-exposed), black without it; Reflection source: the ray of the pixel's
 // block as display colours (sky blue, screen green, cache yellow, shaded white, SSR cyan, SSR's fallback magenta, back
-// face red, no ray black)
+// face red, no ray black); Reflection history check: the temporal's history by its own test (history_check_color),
+// black without a reflection
 [shader("compute")]
 [numthreads(TAU_REFL_GROUP, TAU_REFL_GROUP, 1)]
 void cs_reflect_view(uint3 tid: SV_DispatchThreadID)
@@ -519,6 +525,24 @@ void cs_reflect_view(uint3 tid: SV_DispatchThreadID)
     {
         const float4 h = getStorageImage(p.hist_out)[px];
         if (h.a > 0.0f) { c = h.rgb; }
+    }
+    else if (p.view == TAU_DEBUG_VIEW_REFLECTION_HISTORY)
+    {
+        const float t = getStorageImage(p.resolved)[px].a;
+        const float depth = getTexture(p.depth).Load(int3(px, 0)).r;
+        if (t >= 0.0f && depth > 0.0f)
+        {
+            const bool has_history = (p.flags & TAU_REFL_TEMPORAL) != 0u && p.hist_in != 0u;
+            float hw = 0.0f;
+            if (has_history)
+            {
+                const float2 uv = (float2(px) + 0.5f) * globals.inv_render_size;
+                const float3 pos = world_pos(uv, depth);
+                bool moving;
+                hw = reflect_history(p, px, uv, pos, normalize(globals.camera_pos.xyz - pos), t, moving).hw;
+            }
+            c = srgb_to_linear(history_check_color(has_history, hw));
+        }
     }
     else
     {

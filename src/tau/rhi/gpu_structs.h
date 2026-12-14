@@ -134,8 +134,11 @@ namespace tau::gpu
         uint64_t gi;          // GiData, 0: no GI this frame
         uint64_t refl_probes; // ReflProbeData, 0: no probe ready this frame
         uint64_t fog;         // FogData, 0: no fog this frame
-        // to a multiple of 16 bytes (a uniform buffer)
         uint _pad[2];
+        // last frame's camera position relative to this frame's (this frame's on its first)
+        float3 prev_camera_rel;
+        // metres per pixel at 1 m along the view axis
+        float pixel_spread;
     };
 
     struct OverlayItem
@@ -599,7 +602,6 @@ namespace tau::gpu
         uint flags; // TAU_REFL_*
         float rough_max;
         float n_max;          // the history's frame count cap
-        float pixel_spread;   // metres per pixel at 1 m
         uint shadowed_lights; // a hit's local lights with a shadow test at most (the brightest)
         uint view;            // cs_reflect_view: the debug view
         uint out;             // cs_reflect_view: RGBA16F
@@ -610,6 +612,7 @@ namespace tau::gpu
         float ssr_thickness;
         // SSR's fallback: the ambient's specular light at the ray's pixel
         ScreenAmbientRefs ambient;
+        uint _pad;
     };
 
     // a ready reflection probe (tau_refl_probes.slang), in blend order: the smallest box first
@@ -1115,7 +1118,7 @@ namespace tau::gpu
         uint emissive;
         uint motion;
         uint color;
-        uint view;        // TAU_DEBUG_VIEW_GBUFFER_*, TAU_DEBUG_VIEW_HISTORY_CHECK
+        uint view;        // TAU_DEBUG_VIEW_GBUFFER_*, the GI's and directional light's history checks
         uint depth;       // sampled id
         uint prev_depth;  // sampled id
         uint prev_normal; // storage id
@@ -1282,14 +1285,14 @@ namespace tau::gpu
         uint minmax; // sampled id: the atlas's min / max pyramid (TAU_DIR_LIGHT_MINMAX_LEVELS mips), 0: no early-out
         uint flags;  // TAU_DIR_LIGHT_VIS_*
         float n_max; // the history's frame count cap
-        float pixel_spread; // metres per pixel at 1 m
-        uint vis;           // the visibility buffer: its rays leave the drawn level (clusters 0: none)
+        uint vis;    // the visibility buffer: its rays leave the drawn level (clusters 0: none)
+        uint _pad;
         uint64_t clusters;
     };
 
 #define TAU_GPU_STRUCT_SIZES(X)                                                                                        \
     X(PushConstants, 24)                                                                                               \
-    X(GlobalData, 608)                                                                                                 \
+    X(GlobalData, 624)                                                                                                 \
     X(OverlayItem, 112)                                                                                                \
     X(OverlayLine, 48)                                                                                                 \
     X(MeshLod, 16)                                                                                                     \

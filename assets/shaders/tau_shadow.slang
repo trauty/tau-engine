@@ -11,6 +11,7 @@
 module tau_shadow;
 
 import tau_globals;
+import tau_history;
 import tau_lights;
 
 #include "tau/rhi/shader_shared.h"
@@ -413,4 +414,14 @@ public bool local_shadow_coarse(Light light, float3 pos, float3 ng, out float vi
     for (uint k = 0; k < 4; ++k) { lit += light_linear_depth(dd[k], light.range) >= z_r ? 0.25f : 0.0f; }
     vis = lit;
     return true;
+}
+
+// last frame's G-buffer as the directional light visibility history's guide at pos (geometric normal ng): depth within
+// 3 % of where it was had it stood still, normals within ~37 deg
+public GBufferGuide<false> dir_light_history_guide(uint prev_depth, uint prev_normal, float3 pos, float3 ng)
+{
+    const float4 pclip = mul(globals.prev_view_proj, float4(pos, 1.0f));
+    const GBufferGuide<false> g = { getTexture(prev_depth), getStorageImage(prev_normal), pclip.z / pclip.w, 0.03f, ng,
+                                    0.8f };
+    return g;
 }

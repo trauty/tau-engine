@@ -3,6 +3,7 @@
 module tau_vis_surface;
 
 __exported import tau_material;
+import tau_history;
 import tau_meshlet;
 
 #include "tau/rhi/shader_shared.h"

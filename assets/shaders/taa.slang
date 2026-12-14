@@ -5,6 +5,7 @@
 // last frame's screen or where last frame's depth shows another surface. Colours weigh 1 / (1 + luma) throughout
 // (a bright sample does not dominate its edge); the history keeps the linear HDR, the sample count in alpha
 import tau_globals;
+import tau_history;
 import tau_noise;
 import tau_view;
 

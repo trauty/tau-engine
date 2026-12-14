@@ -9,6 +9,7 @@
 import tau_gbuffer;
 import tau_gi_screen;
 import tau_globals;
+import tau_history;
 import tau_noise;
 import tau_view;
 
@@ -98,6 +99,24 @@ void cs_gi_occlusion(uint3 tid: SV_DispatchThreadID)
     raw[tid.xy] = max(vis / float(p.slices), 0.0f);
 }
 
+// last frame's visibility and frame count
+struct OcclusionHistory : IHistoryRead
+{
+    RWTexture2D<float4> hist;
+    float hv;
+    float hn;
+    float hw;
+
+    [mutating]
+    void add(int2 q, float w)
+    {
+        const float2 h = hist[q].xy;
+        hv += h.x * w;
+        hn += h.y * w;
+        hw += w;
+    }
+}
+
 [shader("compute")]
 [numthreads(TAU_GI_DO_GROUP, TAU_GI_DO_GROUP, 1)]
 void cs_gi_occlusion_temporal(uint3 tid: SV_DispatchThreadID)
@@ -145,33 +164,13 @@ void cs_gi_occlusion_temporal(uint3 tid: SV_DispatchThreadID)
         const float expect = pclip.z / pclip.w;
         // texel q holds pixel q x scale (centre q x scale + 0.5): a still camera reads its own texel
         const float2 hp = history_pixel(uv, motion) / float(p.scale);
-        const int2 h0 = int2(floor(hp));
-        const float2 fr = hp - float2(h0);
-        RWTexture2D<uint> prev_guide = getStorageImageUint(p.prev_guide);
-        RWTexture2D<float4> hist_in = getStorageImage(p.hist_in);
-        float hv = 0.0f;
-        float hn = 0.0f;
-        float hw = 0.0f;
-        for (uint i = 0; i < 4; ++i)
+        const GuideHistory guide = { getStorageImageUint(p.prev_guide), expect, TAU_GI_DO_DEPTH_REL, ng };
+        OcclusionHistory r = { getStorageImage(p.hist_in), 0.0f, 0.0f, 0.0f };
+        history_fetch(guide, r, hp, size);
+        if (r.hw > 1e-3f)
         {
-            const int2 hq = h0 + int2(i & 1u, i >> 1u);
-            if (any(hq < 0) || any(hq >= size)) { continue; }
-            // the surface last frame's texel saw (0: sky, no match)
-            const uint pg = prev_guide[hq];
-            if (!gi_history_match(guide_depth(pg), guide_normal(pg), expect, TAU_GI_DO_DEPTH_REL, ng))
-            {
-                continue;
-            }
-            const float w = bilinear_weight(i, fr);
-            const float2 h = hist_in[hq].xy;
-            hv += h.x * w;
-            hn += h.y * w;
-            hw += w;
-        }
-        if (hw > 1e-3f)
-        {
-            n = min(hn / hw + 1.0f, p.n_max);
-            vis = lerp(hv / hw, vis, 1.0f / (1.0f + n));
+            n = min(r.hn / r.hw + 1.0f, p.n_max);
+            vis = lerp(r.hv / r.hw, vis, 1.0f / (1.0f + n));
         }
     }
     hist_out[q] = float4(vis, n, 0.0f, 0.0f);

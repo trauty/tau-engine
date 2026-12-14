@@ -451,7 +451,8 @@ namespace tau::renderer::visbuffer
             case frame::debug_view_e::GBUFFER_METALLIC:
             case frame::debug_view_e::GBUFFER_EMISSION:
             case frame::debug_view_e::GBUFFER_MOTION:
-            case frame::debug_view_e::HISTORY_CHECK:
+            case frame::debug_view_e::DIR_LIGHT_HISTORY:
+            case frame::debug_view_e::GI_HISTORY:
             case frame::debug_view_e::VIS_DECALS:
             case frame::debug_view_e::LIGHT_GRID: return true;
             default: return false;
@@ -503,7 +504,8 @@ namespace tau::renderer::visbuffer
             data.depth = t.scene_depth;
             data.prev_depth = t.prev.depth;
             data.prev_normal = t.prev.normal;
-            data.history = t.history.valid && view == frame::debug_view_e::HISTORY_CHECK;
+            data.history = t.history.valid &&
+                           (view == frame::debug_view_e::DIR_LIGHT_HISTORY || view == frame::debug_view_e::GI_HISTORY);
             data.decals = dv;
             data.lights = w.lights;
             data.color = t.scene_color;

@@ -9,6 +9,7 @@
 import tau_gbuffer;
 import tau_gi_screen;
 import tau_globals;
+import tau_history;
 import tau_irradiance;
 import tau_probes;
 import tau_sampling;
@@ -18,6 +19,26 @@ import tau_view;
 
 static const float2 POISSON[4] = { float2(-0.49f, -0.71f), float2(0.83f, -0.28f), float2(-0.62f, 0.58f),
                                    float2(0.37f, 0.86f) };
+
+// last frame's full-res GI and its side word
+struct UpscaleHistory : IHistoryRead
+{
+    RWTexture2D<float4> gi;
+    RWTexture2D<uint> side;
+    float4 hist;
+    // spec ratio, obscurance, moving share
+    float3 hist_s;
+    float hw;
+
+    [mutating]
+    void add(int2 q, float w)
+    {
+        hist += gi[q] * w;
+        const GiSide s = gi_side_unpack(side[q]);
+        hist_s += float3(s.spec_ratio, s.ao, s.dyn) * w;
+        hw += w;
+    }
+}
 
 // FIXUP 0: a pixel without a matching tap goes to the list; 1: it takes the probes
 void upscale_pixel<let FIXUP : int>(GiUpscaleParams p, int2 px)
@@ -122,45 +143,19 @@ void upscale_pixel<let FIXUP : int>(GiUpscaleParams p, int2 px)
     if (p.gi_in != 0u)
     {
         const float2 motion = getStorageImage(p.motion)[px].xy;
-        // where this surface was in last frame's depth (if it stood still)
-        const float4 pclip = mul(globals.prev_view_proj, float4(pos, 1.0f));
-        const float expect = pclip.z / pclip.w;
-        const bool mover = gi_on_mover(pos, pclip, motion);
-        const float tol = mover ? 0.1f : 0.03f;
+        const GiHistory last = gi_history(pos, motion);
         const float2 pp = history_pixel(uv, motion);
-        const int2 p0 = int2(floor(pp));
-        const float2 fr = pp - float2(p0);
-        Texture2D prev_depth = getTexture(p.prev_depth);
-        RWTexture2D<float4> prev_normal = getStorageImage(p.prev_normal);
-        RWTexture2D<float4> gi_in = getStorageImage(p.gi_in);
-        RWTexture2D<uint> side_in = getStorageImageUint(p.side_in);
-        float4 hist = 0.0f;
-        // spec ratio, obscurance, moving share
-        float3 hist_s = 0.0f;
-        float hw = 0.0f;
-        for (uint i = 0; i < 4; ++i)
+        UpscaleHistory r = { getStorageImage(p.gi_in), getStorageImageUint(p.side_in), 0.0f, 0.0f, 0.0f };
+        history_fetch(gi_history_guide(p.prev_depth, p.prev_normal, last, ng), r, pp, int2(globals.render_size));
+        if (r.hw > 1e-3f)
         {
-            const int2 q = p0 + int2(i & 1u, i >> 1u);
-            if (any(q < 0) || any(q >= int2(globals.render_size))) { continue; }
-            if (!gi_history_match(prev_depth.Load(int3(q, 0)).r, oct_decode(prev_normal[q].zw), expect, tol, ng))
-            {
-                continue;
-            }
-            const float w = bilinear_weight(i, fr);
-            hist += gi_in[q] * w;
-            const GiSide s = gi_side_unpack(side_in[q]);
-            hist_s += float3(s.spec_ratio, s.ao, s.dyn) * w;
-            hw += w;
-        }
-        if (hw > 1e-3f)
-        {
-            hist /= hw;
-            hist_s /= hw;
+            float4 hist = r.hist / r.hw;
+            const float3 hist_s = r.hist_s / r.hw;
             // last frame's exposure into this one's
             hist.rgb *= history_scale();
             dyn = lerp(hist_s.z, mv, 0.25f);
             // about a quarter of the rays on movers already gets the short history
-            const float n_cap = mover ? p.n_dyn : lerp(p.n_max, min(p.n_dyn, p.n_max), saturate(dyn * 4.0f));
+            const float n_cap = last.mover ? p.n_dyn : lerp(p.n_max, min(p.n_dyn, p.n_max), saturate(dyn * 4.0f));
             const float n_prev = clamp(hist.a, 0.0f, n_cap - 1.0f);
             // fast image motion takes more of this frame
             const float2 mv_px = motion * float2(globals.render_size);

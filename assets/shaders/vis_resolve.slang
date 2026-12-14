@@ -11,6 +11,7 @@ import tau_vis_surface;
 import tau_gbuffer;
 import tau_decals;
 import tau_globals;
+import tau_history;
 import tau_view;
 import tau_color;
 

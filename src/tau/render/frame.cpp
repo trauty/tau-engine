@@ -136,6 +136,7 @@ namespace tau::renderer::frame
             bool valid = false;
             mat4 view_proj;
             vec2 jitter;
+            vec3 position;
             bool scene_lit = false;
         };
         history::view_map_t<prev_view_t> g_prev_views;
@@ -359,9 +360,11 @@ namespace tau::renderer::frame
             prev_view_t& prev = g_prev_views.get(view.name_hash);
             globals.prev_view_proj = prev.valid ? prev.view_proj : final_view_proj;
             globals.prev_jitter = prev.valid ? prev.jitter : view.jitter;
+            globals.prev_camera_rel = prev.valid ? prev.position - view.position : vec3();
             prev.valid = true;
             prev.view_proj = final_view_proj;
             prev.jitter = view.jitter;
+            prev.position = view.position;
 
             // the rotation alone: the camera at the origin
             mat4 view_rot = view.view;
@@ -372,6 +375,9 @@ namespace tau::renderer::frame
             globals.inv_render_size = vec2(view.extent.width ? 1.0f / static_cast<f32>(view.extent.width) : 0.0f,
                                            view.extent.height ? 1.0f / static_cast<f32>(view.extent.height) : 0.0f);
             globals.camera_pos = vec4(view.position, 0.0f);
+            globals.pixel_spread =
+                view.extent.height ? 2.0f / (std::fabs(view.projection[1][1]) * static_cast<f32>(view.extent.height))
+                                   : 0.0f;
         }
 
         // a jittered view's globals as filled, the projection without the jitter
