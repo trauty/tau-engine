@@ -1,6 +1,7 @@
 #include "outline_feed.h"
 
 #include "tau-editor/editor_context.h"
+#include "tau-editor/scene_edit.h"
 #include "tau/asset.h"
 #include "tau/assets/mesh.h"
 #include "tau/components/renderer.h"
@@ -58,10 +59,11 @@ namespace tau::editor::outline_feed
         if (!renderer::scene::of(world)) { return; }
         ecs::registry_t& reg = world.registry;
 
-        for (const u64 guid : ctx.selection.guids)
+        for (const u64 guid : ctx.selection.guids())
         {
             const ecs::entity_t root = guid_system::find(reg, guid);
-            if (!reg.valid(root)) { continue; }
+            // its subtree is walked from the selected one above
+            if (!reg.valid(root) || scene_edit::selected_above(world, ctx, root)) { continue; }
             g_stack.assign(1, root);
             while (!g_stack.empty())
             {

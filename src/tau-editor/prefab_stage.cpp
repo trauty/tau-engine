@@ -253,8 +253,7 @@ namespace tau::editor::prefab_stage
         load_entities(world, g.base);
         history::drop(doc());
         g.base_state = history::doc_state(doc());
-        std::erase_if(ctx.selection.guids,
-                      [&](u64 guid) { return guid_system::find(world.registry, guid) == ecs::NULL_ENTITY; });
+        ctx.selection.remove_if([&](u64 guid) { return guid_system::find(world.registry, guid) == ecs::NULL_ENTITY; });
 
         TAU_LOG_INFO("PREFAB", "Reloaded the open prefab {}", vfs_path);
         return true;

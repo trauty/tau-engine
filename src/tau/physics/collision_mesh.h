@@ -3,6 +3,7 @@
 #include "tau/asset.h"
 #include "tau/defines.h"
 #include "tau/math.h"
+#include "tau/render/overlay.h"
 
 #include <optional>
 #include <span>
@@ -32,8 +33,8 @@ namespace tau
         collision_kind_e kind = collision_kind_e::TRIANGLES;
         // physics' own: Jolt's shape, one reference held
         const JPH::Shape* shape = nullptr;
-        // the overlay's, built at its first draw: line end points in pairs
-        std::vector<vec3> edges;
+        // the overlay's, made at its first draw: each edge once, in mesh space
+        renderer::overlay_shape_h edges;
 
         collision_mesh_t() = default;
         ~collision_mesh_t();

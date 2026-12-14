@@ -20,7 +20,10 @@
 #include "tau/systems/transform.h"
 #include "tau/world.h"
 
+#include <algorithm>
 #include <unordered_map>
+#include <unordered_set>
+#include <utility>
 
 namespace tau::editor::scene_edit
 {
@@ -29,15 +32,50 @@ namespace tau::editor::scene_edit
         using commands::command_e;
         using commands::request_t;
 
-        std::vector<ecs::entity_t> tree_order(const world_t& world)
+        // by the sibling indices down their paths; each parent on a path has its children walked once
+        void sort_tree_order(const ecs::registry_t& reg, std::vector<ecs::entity_t>& entities)
         {
-            std::vector<ecs::entity_t> order;
-            for (ecs::entity_t root = transform_system::first_root(world.registry); root != ecs::NULL_ENTITY;
-                 root = transform_system::next_sibling(world.registry, root))
+            if (entities.size() < 2) { return; }
+
+            // null: the top level
+            std::unordered_set<ecs::entity_t> parents;
+            std::unordered_set<ecs::entity_t> on_path;
+            for (const ecs::entity_t entity : entities)
             {
-                append_subtree(world, root, order);
+                for (ecs::entity_t e = entity; e != ecs::NULL_ENTITY; e = transform_system::parent(reg, e))
+                {
+                    on_path.insert(e);
+                    // its ancestors are in from the first time
+                    if (!parents.insert(transform_system::parent(reg, e)).second) { break; }
+                }
             }
-            return order;
+
+            std::unordered_map<ecs::entity_t, u32> index;
+            for (const ecs::entity_t parent : parents)
+            {
+                u32 i = 0;
+                for (ecs::entity_t c = parent != ecs::NULL_ENTITY ? transform_system::first_child(reg, parent)
+                                                                  : transform_system::first_root(reg);
+                     c != ecs::NULL_ENTITY; c = transform_system::next_sibling(reg, c), i++)
+                {
+                    if (on_path.contains(c)) { index.emplace(c, i); }
+                }
+            }
+
+            std::vector<std::pair<std::vector<u32>, ecs::entity_t>> keyed;
+            keyed.reserve(entities.size());
+            for (const ecs::entity_t entity : entities)
+            {
+                std::vector<u32> key;
+                for (ecs::entity_t e = entity; e != ecs::NULL_ENTITY; e = transform_system::parent(reg, e))
+                {
+                    key.push_back(index.at(e));
+                }
+                std::reverse(key.begin(), key.end());
+                keyed.emplace_back(std::move(key), entity);
+            }
+            std::sort(keyed.begin(), keyed.end());
+            for (size_t i = 0; i < keyed.size(); i++) { entities[i] = keyed[i].second; }
         }
 
         ecs::entity_t primary(const world_t& world, const editor_context_t& ctx)
@@ -136,7 +174,7 @@ namespace tau::editor::scene_edit
             ctx.selection.clear();
             for (const ecs::entity_t root : roots)
             {
-                ctx.selection.guids.push_back(new_guids.at(guid_system::of(world.registry, root)));
+                ctx.selection.add(new_guids.at(guid_system::of(world.registry, root)));
             }
 
             history::end(world);
@@ -238,26 +276,33 @@ namespace tau::editor::scene_edit
         }
     }
 
+    bool selected_above(const world_t& world, const editor_context_t& ctx, ecs::entity_t entity)
+    {
+        const ecs::registry_t& reg = world.registry;
+        for (ecs::entity_t p = transform_system::parent(reg, entity); p != ecs::NULL_ENTITY;
+             p = transform_system::parent(reg, p))
+        {
+            if (ctx.selection.contains(guid_system::of(reg, p))) { return true; }
+        }
+        return false;
+    }
+
     std::vector<ecs::entity_t> selected_roots(world_t& world, const editor_context_t& ctx)
     {
+        const ecs::registry_t& reg = world.registry;
         std::vector<ecs::entity_t> roots;
-        auto add = [&](ecs::entity_t entity)
+        std::vector<ecs::entity_t> flat;
+        for (const u64 guid : ctx.selection.guids())
         {
-            if (!ctx.selection.contains(guid_system::of(world.registry, entity))) { return; }
-            for (ecs::entity_t p = transform_system::parent(world.registry, entity); p != ecs::NULL_ENTITY;
-                 p = transform_system::parent(world.registry, p))
-            {
-                if (ctx.selection.contains(guid_system::of(world.registry, p))) { return; }
-            }
-            roots.push_back(entity);
-        };
-
-        for (const ecs::entity_t entity : tree_order(world)) { add(entity); }
-        for (const ecs::entity_t entity : world.registry.view<ecs::entity_t>())
-        {
-            if (!world.registry.all_of<transform_t>(entity)) { add(entity); }
+            const ecs::entity_t entity = guid_system::find(reg, guid);
+            if (entity == ecs::NULL_ENTITY) { continue; }
+            if (!reg.all_of<transform_t>(entity)) { flat.push_back(entity); }
+            else if (!selected_above(world, ctx, entity)) { roots.push_back(entity); }
         }
 
+        sort_tree_order(reg, roots);
+        std::sort(flat.begin(), flat.end());
+        roots.insert(roots.end(), flat.begin(), flat.end());
         std::erase(roots, prefab_stage::root(world));
         return roots;
     }

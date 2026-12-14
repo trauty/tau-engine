@@ -14,15 +14,12 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
-#include <numbers>
 #include <vector>
 
 namespace tau::physics
 {
     namespace
     {
-        constexpr u32 CIRCLE_SEGMENTS = 32;
-
         vec4 srgb(f32 r, f32 g, f32 b, f32 a)
         {
             auto linear = [](f32 c)
@@ -50,94 +47,34 @@ namespace tau::physics
         // rotation + position without scale, the shape has it
         struct frame_t
         {
-            vec3 origin;
-            vec3 axes[3];
+            mat4 rigid;
             vec3 scale;
-
-            vec3 at(const vec3& p) const { return origin + axes[0] * p.x + axes[1] * p.y + axes[2] * p.z; }
         };
 
         frame_t frame_of(const mat4& world)
         {
             frame_t frame;
-            frame.origin = translation_of(world);
+            frame.rigid = world;
             for (u32 i = 0; i < 3; i++)
             {
                 const vec3 column = world[i].xyz();
                 const f32 length = tau::length(column);
-                frame.axes[i] = length > 0.0f ? column * (1.0f / length) : vec3{};
+                const vec3 axis = length > 0.0f ? column * (1.0f / length) : vec3{};
+                frame.rigid[i] = {axis.x, axis.y, axis.z, 0.0f};
                 (&frame.scale.x)[i] = length;
             }
             return frame;
         }
 
-        struct lines_t
+        // the frame's space: x, y, z columns scaled, at origin
+        mat4 place(const frame_t& frame, const vec3& origin, const vec3& x, const vec3& y, const vec3& z)
         {
-            std::vector<renderer::overlay_line_t>& out;
-            const frame_t& frame;
-            vec4 color;
-
-            void line(const vec3& a, const vec3& b) { out.push_back({frame.at(a), frame.at(b), color}); }
-
-            void arc(const vec3& center, f32 radius, u32 u, u32 v, f32 from, f32 to)
-            {
-                const u32 segments =
-                    std::max(1u, static_cast<u32>(CIRCLE_SEGMENTS * (to - from) / (2.0f * std::numbers::pi_v<f32>)));
-                vec3 previous;
-                for (u32 i = 0; i <= segments; i++)
-                {
-                    const f32 angle = from + (to - from) * static_cast<f32>(i) / static_cast<f32>(segments);
-                    vec3 point = center;
-                    (&point.x)[u] += std::cos(angle) * radius;
-                    (&point.x)[v] += std::sin(angle) * radius;
-                    if (i > 0) { line(previous, point); }
-                    previous = point;
-                }
-            }
-
-            void circle(const vec3& center, f32 radius, u32 u, u32 v)
-            { arc(center, radius, u, v, 0.0f, 2.0f * std::numbers::pi_v<f32>); }
-        };
-
-        void add_box(lines_t& lines, const vec3& half, const vec3& center)
-        {
-            auto corner = [&](u32 i)
-            {
-                return center +
-                       vec3{(i & 1) ? half.x : -half.x, (i & 2) ? half.y : -half.y, (i & 4) ? half.z : -half.z};
-            };
-            for (u32 i = 0; i < 8; i++)
-            {
-                for (u32 bit = 1; bit < 8; bit <<= 1)
-                {
-                    if (!(i & bit)) { lines.line(corner(i), corner(i | bit)); }
-                }
-            }
-        }
-
-        void add_sphere(lines_t& lines, f32 r, const vec3& center)
-        {
-            lines.circle(center, r, 0, 1);
-            lines.circle(center, r, 0, 2);
-            lines.circle(center, r, 1, 2);
-        }
-
-        void add_capsule(lines_t& lines, f32 r, f32 half, const vec3& center)
-        {
-            const vec3 top = center + vec3{0.0f, half, 0.0f};
-            const vec3 bottom = center - vec3{0.0f, half, 0.0f};
-            constexpr f32 pi = std::numbers::pi_v<f32>;
-
-            lines.circle(top, r, 0, 2);
-            lines.circle(bottom, r, 0, 2);
-            lines.arc(top, r, 0, 1, 0.0f, pi);
-            lines.arc(bottom, r, 0, 1, pi, 2.0f * pi);
-            lines.arc(top, r, 2, 1, 0.0f, pi);
-            lines.arc(bottom, r, 2, 1, pi, 2.0f * pi);
-            lines.line(top + vec3{r, 0.0f, 0.0f}, bottom + vec3{r, 0.0f, 0.0f});
-            lines.line(top - vec3{r, 0.0f, 0.0f}, bottom - vec3{r, 0.0f, 0.0f});
-            lines.line(top + vec3{0.0f, 0.0f, r}, bottom + vec3{0.0f, 0.0f, r});
-            lines.line(top - vec3{0.0f, 0.0f, r}, bottom - vec3{0.0f, 0.0f, r});
+            mat4 m;
+            m[0] = {x.x, x.y, x.z, 0.0f};
+            m[1] = {y.x, y.y, y.z, 0.0f};
+            m[2] = {z.x, z.y, z.z, 0.0f};
+            m[3] = {origin.x, origin.y, origin.z, 1.0f};
+            return frame.rigid * m;
         }
 
         struct edge_t
@@ -149,7 +86,7 @@ namespace tau::physics
         bool before(const vec3& a, const vec3& b) { return std::memcmp(&a, &b, sizeof(vec3)) < 0; }
 
         // mesh space, each edge once: a hull's faces, else every triangle
-        void build_edges(collision_mesh_t& mesh)
+        renderer::overlay_shape_h build_edges(const collision_mesh_t& mesh)
         {
             std::vector<edge_t> all;
             const auto add = [&](const vec3& a, const vec3& b)
@@ -201,31 +138,40 @@ namespace tau::physics
                       [](const edge_t& x, const edge_t& y) { return std::memcmp(&x, &y, sizeof(edge_t)) < 0; });
             const auto last = std::unique(all.begin(), all.end(), [](const edge_t& x, const edge_t& y)
                                           { return std::memcmp(&x, &y, sizeof(edge_t)) == 0; });
-            mesh.edges.clear();
-            mesh.edges.reserve(static_cast<size_t>(last - all.begin()) * 2);
-            for (auto it = all.begin(); it != last; ++it)
-            {
-                mesh.edges.push_back(it->a);
-                mesh.edges.push_back(it->b);
-            }
+            std::vector<renderer::overlay_line_t> lines;
+            lines.reserve(static_cast<size_t>(last - all.begin()));
+            for (auto it = all.begin(); it != last; ++it) { lines.push_back({it->a, it->b}); }
+            return renderer::create_overlay_shape(lines, "collision mesh edges");
         }
 
-        void add_mesh(lines_t& lines, const collider_t& collider, const vec3& scale, const vec3& offset)
+        void add_capsule(renderer::overlay_batch_t& batch, const frame_t& f, vec4 color, f32 r, f32 half,
+                         const vec3& center)
         {
-            collision_mesh_t* mesh = assets::get(collider.mesh);
-            if (!mesh || !mesh->shape) { return; }
-            if (mesh->edges.empty()) { build_edges(*mesh); }
-            lines.out.reserve(lines.out.size() + mesh->edges.size() / 2);
-            for (size_t i = 0; i + 1 < mesh->edges.size(); i += 2)
+            using renderer::overlay_shape_e;
+            const vec3 top = center + vec3{0.0f, half, 0.0f};
+            const vec3 bottom = center - vec3{0.0f, half, 0.0f};
+            const vec3 x = {r, 0.0f, 0.0f};
+            const vec3 y = {0.0f, r, 0.0f};
+            const vec3 z = {0.0f, 0.0f, r};
+
+            // the rings in XZ, the caps' arcs in XY and ZY (the bottom ones turned half round)
+            batch.add(overlay_shape_e::CIRCLE, place(f, top, x, z, y), color);
+            batch.add(overlay_shape_e::CIRCLE, place(f, bottom, x, z, y), color);
+            batch.add(overlay_shape_e::HALF_CIRCLE, place(f, top, x, y, z), color);
+            batch.add(overlay_shape_e::HALF_CIRCLE, place(f, bottom, -x, -y, z), color);
+            batch.add(overlay_shape_e::HALF_CIRCLE, place(f, top, z, y, x), color);
+            batch.add(overlay_shape_e::HALF_CIRCLE, place(f, bottom, -z, -y, x), color);
+            for (const vec3 side : {x, -x, z, -z})
             {
-                lines.line(mesh->edges[i] * scale + offset, mesh->edges[i + 1] * scale + offset);
+                batch.line(transform_point(f.rigid, top + side), transform_point(f.rigid, bottom + side), color);
             }
         }
 
         // the shape physics builds, in the shown pose, coloured by its body; a character without colliders: its
         // capsule
-        void add_collider(ecs::registry_t& reg, ecs::entity_t entity, std::vector<renderer::overlay_line_t>& out)
+        void add_collider(ecs::registry_t& reg, ecs::entity_t entity, renderer::overlay_batch_t& batch)
         {
+            using renderer::overlay_shape_e;
             const frame_t frame = frame_of(transform_system::shown_world_matrix(reg, entity));
             const ecs::entity_t owner = detail::owner_of(reg, transform_system::links_view(reg), entity);
             const rigidbody_t* rb = owner != ecs::NULL_ENTITY ? reg.try_get<rigidbody_t>(owner) : nullptr;
@@ -236,26 +182,48 @@ namespace tau::physics
                                               ? detail::shape_of(reg, entity, frame.scale, type)
                                               : detail::shape_of(character ? &detail::character_capsule() : nullptr,
                                                                  detail::collider_off(reg, entity), frame.scale, type);
-            lines_t lines{out, frame, color_of(rb, character)};
+            const vec4 color = color_of(rb, character);
             switch (shape.kind)
             {
-            case detail::shape_kind_e::BOX: add_box(lines, shape.half_extents, shape.offset); break;
-            case detail::shape_kind_e::SPHERE: add_sphere(lines, shape.radius, shape.offset); break;
+            case detail::shape_kind_e::BOX:
+            {
+                const vec3 h = shape.half_extents;
+                batch.add(overlay_shape_e::BOX,
+                          place(frame, shape.offset, {h.x, 0.0f, 0.0f}, {0.0f, h.y, 0.0f}, {0.0f, 0.0f, h.z}), color);
+                break;
+            }
+            case detail::shape_kind_e::SPHERE:
+            {
+                const f32 r = shape.radius;
+                batch.add(overlay_shape_e::SPHERE,
+                          place(frame, shape.offset, {r, 0.0f, 0.0f}, {0.0f, r, 0.0f}, {0.0f, 0.0f, r}), color);
+                break;
+            }
             case detail::shape_kind_e::CAPSULE:
-                add_capsule(lines, shape.radius, shape.half_height, shape.offset);
+                add_capsule(batch, frame, color, shape.radius, shape.half_height, shape.offset);
                 break;
             case detail::shape_kind_e::TRIANGLES:
             case detail::shape_kind_e::CONVEX:
-                add_mesh(lines, reg.get<collider_t>(entity), shape.scale, shape.offset);
+            {
+                collision_mesh_t* mesh = assets::get(reg.get<collider_t>(entity).mesh);
+                if (!mesh || !mesh->shape) { break; }
+                if (!mesh->edges.valid()) { mesh->edges = build_edges(*mesh); }
+                const vec3 k = shape.scale;
+                batch.add(mesh->edges,
+                          place(frame, shape.offset, {k.x, 0.0f, 0.0f}, {0.0f, k.y, 0.0f}, {0.0f, 0.0f, k.z}), color);
                 break;
+            }
             case detail::shape_kind_e::EMPTY: break;
             }
         }
+
+        // one batch for every call: its runs and capacity kept
+        renderer::overlay_batch_t g_batch;
     } // namespace
 
     void draw_colliders(ecs::registry_t& reg, u32 view_hash)
     {
-        std::vector<renderer::overlay_line_t> out;
+        renderer::overlay_batch_t& out = g_batch;
         for (const ecs::entity_t entity : reg.view<collider_t, transform_t>()) { add_collider(reg, entity, out); }
         // a rigidbody without any collider: the unit box; a character: its capsule
         std::vector<detail::part_t> parts;
@@ -272,12 +240,12 @@ namespace tau::physics
                              body_type_e::DYNAMIC, parts);
             if (parts.empty()) { add_collider(reg, entity, out); }
         }
-        if (!out.empty()) { renderer::submit_overlay_lines(view_hash, out, 1.5f, renderer::overlay_depth_e::ON_TOP); }
+        out.submit(view_hash);
     }
 
     void draw_colliders(ecs::registry_t& reg, u32 view_hash, std::span<const ecs::entity_t> entities)
     {
-        std::vector<renderer::overlay_line_t> out;
+        renderer::overlay_batch_t& out = g_batch;
         std::vector<detail::part_t> parts;
         for (const ecs::entity_t entity : entities)
         {
@@ -296,6 +264,6 @@ namespace tau::physics
             for (const detail::part_t& part : parts) { add_collider(reg, part.entity, out); }
             if (parts.empty()) { add_collider(reg, entity, out); }
         }
-        if (!out.empty()) { renderer::submit_overlay_lines(view_hash, out, 1.5f, renderer::overlay_depth_e::ON_TOP); }
+        out.submit(view_hash);
     }
 } // namespace tau::physics

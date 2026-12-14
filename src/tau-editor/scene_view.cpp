@@ -466,7 +466,8 @@ namespace tau::editor::scene_view
         g_view.focused = false;
 
         ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2{0, 0});
-        if (ImGui::Begin("Scene Viewport"))
+        // its keys are the camera's and the game's, never the navigation's
+        if (ImGui::Begin("Scene Viewport", nullptr, ImGuiWindowFlags_NoNavInputs))
         {
             g_view.hovered = ImGui::IsWindowHovered();
             g_view.focused = ImGui::IsWindowFocused();

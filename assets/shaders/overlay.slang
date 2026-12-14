@@ -4,14 +4,13 @@ import tau_overlay;
 #include "tau/rhi/shader_shared.h"
 
 [shader("vertex")]
-OverlayVertexOut vs_overlay(uint vertex_id: SV_VertexID, uint instance_id: SV_InstanceID,
-                            uint base_instance: SV_StartInstanceLocation)
-{ return overlayVertex(vertex_id, instance_id, base_instance); }
+OverlayVertexOut vs_overlay(uint vertex_id: SV_VertexID, uint instance_id: SV_InstanceID)
+{ return overlayVertex(vertex_id, instance_id); }
 
 [shader("mesh")]
 [numthreads(TAU_MESHLET_MAX_VERTICES, 1, 1)]
 [outputtopology("triangle")]
-void ms_overlay(uint lane: SV_GroupThreadID, uint group: SV_GroupID,
+void ms_overlay(uint lane: SV_GroupThreadID, uint2 group: SV_GroupID,
                 out vertices OverlayVertexOut verts[TAU_MESHLET_MAX_VERTICES],
                 out indices uint3 tris[TAU_MESHLET_MAX_TRIANGLES])
 {

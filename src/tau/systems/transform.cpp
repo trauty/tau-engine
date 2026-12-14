@@ -255,6 +255,8 @@ namespace tau::transform_system
             n.has_shown = reg.all_of<shown_pose_t>(entity);
 
             link(h, entity, n, ecs::NULL_ENTITY, ecs::NULL_ENTITY);
+            // a new root: the tree's version, not a subtree's
+            touch(h, ecs::NULL_ENTITY);
             mark_pending(reg, entity);
         }
 
@@ -851,6 +853,12 @@ namespace tau::transform_system
     {
         const hierarchy_t* h = reg.ctx().find<hierarchy_t>();
         return h && find_node(*h, entity) ? h->subtree_versions[entt::to_entity(entity)] : 0;
+    }
+
+    u32 version(const ecs::registry_t& reg)
+    {
+        const hierarchy_t* h = reg.ctx().find<hierarchy_t>();
+        return h ? h->version : 0;
     }
 
     ecs::entity_t first_root(const ecs::registry_t& reg)

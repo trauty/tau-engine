@@ -7,15 +7,14 @@
 #include "tau-editor/asset_watch.h"
 #include "tau-editor/commands.h"
 #include "tau-editor/data_edit.h"
-#include "tau-editor/decal_gizmos.h"
 #include "tau-editor/editor_context.h"
 #include "tau-editor/events.h"
 #include "tau-editor/game_code.h"
+#include "tau-editor/gizmos.h"
 #include "tau-editor/graphics_settings.h"
 #include "tau-editor/handles.h"
 #include "tau-editor/history.h"
 #include "tau-editor/import_edit.h"
-#include "tau-editor/light_gizmos.h"
 #include "tau-editor/material_edit.h"
 #include "tau-editor/outline_feed.h"
 #include "tau-editor/panels/asset_browser.h"
@@ -38,17 +37,13 @@
 #include "tau-editor/scene_view.h"
 #include "tau-editor/settings.h"
 #include "tau-editor/thumbnails.h"
-#include "tau-editor/volume_gizmos.h"
 #include "tau/asset.h"
 #include "tau/engine.h"
-#include "tau/hash.h"
 #include "tau/log.h"
-#include "tau/physics/physics.h"
 #include "tau/render/frame.h"
 #include "tau/rhi/context.h"
 #include "tau/rhi/renderdoc.h"
 #include "tau/rhi/vulkan.h"
-#include "tau/systems/guid.h"
 #include "tau/vfs.h"
 #include "tau/window.h"
 #include "tau/world.h"
@@ -60,8 +55,6 @@
 #include <filesystem>
 #include <string>
 #include <vector>
-
-using tau::operator""_h;
 
 static bool process_editor_event(const SDL_Event& event, tau::editor_context_t& ctx)
 {
@@ -336,12 +329,16 @@ int main(int argc, char** argv)
     io.IniFilename = ini_file.c_str();
     io.ConfigFlags |= ImGuiConfigFlags_DockingEnable;
     io.ConfigFlags |= ImGuiConfigFlags_ViewportsEnable;
+    // arrows, Space and Enter in the panels; the keyboard stays the game's in Play (WantCaptureKeyboard only for text)
+    io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
+    io.ConfigNavCaptureKeyboard = false;
     load_fonts();
     ImGui_ImplSDL3_InitForVulkan(tau::window::get_window());
     tau::editor::imgui::init();
 
     static tau::editor_context_t editor_ctx;
     tau::editor::handles::init(editor_ctx);
+    tau::editor::gizmos::init(editor_ctx);
     tau::editor::scene_view::init();
     tau::editor::scene_edit::init(editor_ctx);
     tau::editor::panels::init_hierarchy(editor_ctx);
@@ -378,57 +375,6 @@ int main(int argc, char** argv)
                                 .discards = tau::editor::commands::discards_e::EVERYTHING,
                                 .run = [](tau::world_t&, tau::editor_context_t&,
                                           const tau::editor::commands::request_t&) { tau::engine::exit(); }});
-    // after the transform update, before the overlay; the main view's
-    tau::renderer::frame::register_producer(
-        "EditorColliders"_h, tau::renderer::FEATURE_ORDER_OVERLAY - 1,
-        [](tau::renderer::graph::graph_t&, const tau::renderer::frame::world_targets_t&,
-           const tau::renderer::frame::view_targets_t& v, tau::ecs::registry_t& reg)
-        {
-            if (!v.main) { return; }
-            // every one with the switch, else the selected
-            if (tau::editor::scene_view::shows(tau::editor::scene_view::gizmo_e::COLLIDERS))
-            {
-                tau::physics::draw_colliders(reg, v.view.name_hash);
-                return;
-            }
-            std::vector<tau::ecs::entity_t> selected;
-            for (const u64 guid : editor_ctx.selection.guids)
-            {
-                const tau::ecs::entity_t entity = tau::guid_system::find(reg, guid);
-                if (entity != tau::ecs::NULL_ENTITY) { selected.push_back(entity); }
-            }
-            if (!selected.empty()) { tau::physics::draw_colliders(reg, v.view.name_hash, selected); }
-        });
-    tau::renderer::frame::register_producer("EditorLights"_h, tau::renderer::FEATURE_ORDER_OVERLAY - 1,
-                                            [](tau::renderer::graph::graph_t&,
-                                               const tau::renderer::frame::world_targets_t&,
-                                               const tau::renderer::frame::view_targets_t& v, tau::ecs::registry_t& reg)
-                                            {
-                                                if (v.main)
-                                                {
-                                                    tau::editor::light_gizmos::draw(reg, editor_ctx, v.view.name_hash);
-                                                }
-                                            });
-    tau::renderer::frame::register_producer("EditorDecals"_h, tau::renderer::FEATURE_ORDER_OVERLAY - 1,
-                                            [](tau::renderer::graph::graph_t&,
-                                               const tau::renderer::frame::world_targets_t&,
-                                               const tau::renderer::frame::view_targets_t& v, tau::ecs::registry_t& reg)
-                                            {
-                                                if (v.main)
-                                                {
-                                                    tau::editor::decal_gizmos::draw(reg, editor_ctx, v.view.name_hash);
-                                                }
-                                            });
-    tau::renderer::frame::register_producer("EditorGiVolumes"_h, tau::renderer::FEATURE_ORDER_OVERLAY - 1,
-                                            [](tau::renderer::graph::graph_t&,
-                                               const tau::renderer::frame::world_targets_t&,
-                                               const tau::renderer::frame::view_targets_t& v, tau::ecs::registry_t& reg)
-                                            {
-                                                if (v.main)
-                                                {
-                                                    tau::editor::volume_gizmos::draw(reg, editor_ctx, v.view.name_hash);
-                                                }
-                                            });
     tau::editor::settings::load();
 
     if (have_startup_project) { tau::editor::project_open::request(startup_project, editor_ctx); }

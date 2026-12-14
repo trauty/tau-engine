@@ -144,16 +144,12 @@ namespace tau::gpu
         float pixel_spread;
     };
 
-    struct OverlayItem
+    // a draw's instances at pc.object_buffer; lines at pc.material_buffer with the width's bits in pc.custom_data,
+    // a mesh's part slot in pc.custom_data
+    struct OverlayInstance
     {
         float4x4 model;
         float4 color;
-        uint64_t vertices; // lines: OverlayLine per segment
-        uint part;         // mesh: the part slot, drawn from its level-0 meshlets
-        uint _pad;
-        uint mode; // 0 mesh, 1 lines
-        float line_width;
-        float2 viewport_size;
     };
 
     struct OverlayLine
@@ -1317,7 +1313,7 @@ namespace tau::gpu
 #define TAU_GPU_STRUCT_SIZES(X)                                                                                        \
     X(PushConstants, 24)                                                                                               \
     X(GlobalData, 624)                                                                                                 \
-    X(OverlayItem, 112)                                                                                                \
+    X(OverlayInstance, 80)                                                                                             \
     X(OverlayLine, 48)                                                                                                 \
     X(MeshLod, 16)                                                                                                     \
     X(Meshlet, 32)                                                                                                     \

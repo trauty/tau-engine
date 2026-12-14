@@ -140,10 +140,14 @@ namespace tau
         }
     } // namespace
 
-    collision_mesh_t::~collision_mesh_t() { release(shape); }
+    collision_mesh_t::~collision_mesh_t()
+    {
+        release(shape);
+        renderer::destroy_overlay_shape(edges);
+    }
 
     collision_mesh_t::collision_mesh_t(collision_mesh_t&& other) noexcept
-        : kind(other.kind), shape(std::exchange(other.shape, nullptr)), edges(std::move(other.edges))
+        : kind(other.kind), shape(std::exchange(other.shape, nullptr)), edges(std::exchange(other.edges, {}))
     {
     }
 
@@ -151,9 +155,10 @@ namespace tau
     {
         if (this == &other) { return *this; }
         release(shape);
+        renderer::destroy_overlay_shape(edges);
         kind = other.kind;
         shape = std::exchange(other.shape, nullptr);
-        edges = std::move(other.edges);
+        edges = std::exchange(other.edges, {});
         return *this;
     }
 

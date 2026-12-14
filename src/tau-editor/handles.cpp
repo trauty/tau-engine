@@ -8,6 +8,7 @@
 #include "tau-editor/handle_math.h"
 #include "tau-editor/history.h"
 #include "tau-editor/points.h"
+#include "tau-editor/scene_edit.h"
 #include "tau-editor/scene_view.h"
 #include "tau/asset.h"
 #include "tau/assets/mesh.h"
@@ -177,6 +178,17 @@ namespace tau::editor::handles
             out[2] = frame.axes[(axis + 1) % 3];
         }
 
+        void submit_mesh(asset_t<mesh_t> mesh, const mat4& world, vec4 color)
+        {
+            const renderer::overlay_instance_t instance{world, color};
+            renderer::submit_overlay(renderer::overlay_mesh_desc_t{
+                .view_hash = VIEW,
+                .mesh = mesh,
+                .instances = {&instance, 1},
+                .depth = renderer::overlay_depth_e::ON_TOP
+            });
+        }
+
         mat4 model_matrix(vec3 origin, const vec3 columns[3], f32 scale)
         {
             mat4 m;
@@ -190,16 +202,6 @@ namespace tau::editor::handles
             m[3][1] = origin.y;
             m[3][2] = origin.z;
             return m;
-        }
-
-        bool selected_ancestor(world_t& world, const editor_context_t& ctx, ecs::entity_t entity)
-        {
-            for (ecs::entity_t p = transform_system::parent(world.registry, entity); p != ecs::NULL_ENTITY;
-                 p = transform_system::parent(world.registry, p))
-            {
-                if (ctx.selection.contains(guid_system::of(world.registry, p))) { return true; }
-            }
-            return false;
         }
 
         bool build_frame(ecs::registry_t& reg, const editor_context_t& ctx, frame_t& out)
@@ -285,8 +287,7 @@ namespace tau::editor::handles
                     {0.0f, 0.0f, 1.0f}
                 };
                 const vec4 color = g_hovered_dot == p.id ? HOT_COLOR : DOT_COLOR;
-                renderer::submit_overlay_mesh(VIEW, meshes.dot, model_matrix(p.world, columns, size), color,
-                                              renderer::overlay_depth_e::ON_TOP);
+                submit_mesh(meshes.dot, model_matrix(p.world, columns, size), color);
             }
         }
 
@@ -399,14 +400,13 @@ namespace tau::editor::handles
 
                     vec3 columns[3];
                     axis_columns(frame, axis, columns);
-                    renderer::submit_overlay_mesh(VIEW, axis_mesh, model_matrix(frame.origin, columns, frame.size),
-                                                  color_for(axis_part(axis), AXIS_COLORS[axis], alpha),
-                                                  overlay_depth_e::ON_TOP);
+                    submit_mesh(axis_mesh, model_matrix(frame.origin, columns, frame.size),
+                                color_for(axis_part(axis), AXIS_COLORS[axis], alpha));
                 }
 
                 const vec3 identity[3] = {frame.axes[0], frame.axes[1], frame.axes[2]};
-                renderer::submit_overlay_mesh(VIEW, meshes.center, model_matrix(frame.origin, identity, frame.size),
-                                              color_for(part_e::CENTER, NEUTRAL_COLOR, 1.0f), overlay_depth_e::ON_TOP);
+                submit_mesh(meshes.center, model_matrix(frame.origin, identity, frame.size),
+                            color_for(part_e::CENTER, NEUTRAL_COLOR, 1.0f));
             }
 
             if (shown_tool() == tool_e::MOVE)
@@ -418,9 +418,8 @@ namespace tau::editor::handles
 
                     vec3 columns[3];
                     axis_columns(frame, normal, columns);
-                    renderer::submit_overlay_mesh(VIEW, meshes.plane, model_matrix(frame.origin, columns, frame.size),
-                                                  color_for(plane_part(normal), AXIS_COLORS[normal], alpha),
-                                                  overlay_depth_e::ON_TOP);
+                    submit_mesh(meshes.plane, model_matrix(frame.origin, columns, frame.size),
+                                color_for(plane_part(normal), AXIS_COLORS[normal], alpha));
                 }
             }
 
@@ -431,18 +430,16 @@ namespace tau::editor::handles
                 {
                     vec3 columns[3];
                     axis_columns(frame, axis, columns);
-                    renderer::submit_overlay_mesh(VIEW, ring, model_matrix(frame.origin, columns, frame.size),
-                                                  color_for(axis_part(axis), AXIS_COLORS[axis], 1.0f),
-                                                  overlay_depth_e::ON_TOP);
+                    submit_mesh(ring, model_matrix(frame.origin, columns, frame.size),
+                                color_for(axis_part(axis), AXIS_COLORS[axis], 1.0f));
                 }
 
                 const vec3 up = normalize(frame.view_dir * -1.0f);
                 const vec3 right = normalize(cross(up, tau::up(scene_view::get().camera.rotation)));
                 const vec3 forward = cross(right, up);
                 const vec3 columns[3] = {right, up, forward};
-                renderer::submit_overlay_mesh(
-                    VIEW, ring, model_matrix(frame.origin, columns, frame.size * VIEW_RING_RADIUS / RING_RADIUS),
-                    color_for(part_e::VIEW_RING, NEUTRAL_COLOR, 1.0f), overlay_depth_e::ON_TOP);
+                submit_mesh(ring, model_matrix(frame.origin, columns, frame.size * VIEW_RING_RADIUS / RING_RADIUS),
+                            color_for(part_e::VIEW_RING, NEUTRAL_COLOR, 1.0f));
             }
         }
 
@@ -499,11 +496,11 @@ namespace tau::editor::handles
             else
             {
                 std::vector<history::target_t> undo_targets;
-                for (const u64 guid : ctx.selection.guids)
+                for (const u64 guid : ctx.selection.guids())
                 {
                     const ecs::entity_t entity = guid_system::find(world.registry, guid);
                     if (entity == ecs::NULL_ENTITY || !world.registry.all_of<transform_t>(entity)) { continue; }
-                    if (selected_ancestor(world, ctx, entity)) { continue; }
+                    if (scene_edit::selected_above(world, ctx, entity)) { continue; }
 
                     d.targets.push_back({entity, transform_system::world_position(world.registry, entity),
                                          transform_system::world_rotation(world.registry, entity),

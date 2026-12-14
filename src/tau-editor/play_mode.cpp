@@ -44,8 +44,8 @@ namespace tau::editor::play_mode
 
             ctx.mode = editor_mode_e::EDIT;
             // entities made during Play are gone
-            std::erase_if(ctx.selection.guids,
-                          [&](u64 guid) { return guid_system::find(world.registry, guid) == ecs::NULL_ENTITY; });
+            ctx.selection.remove_if([&](u64 guid)
+                                    { return guid_system::find(world.registry, guid) == ecs::NULL_ENTITY; });
             events::emit(events::event_e::PLAY_STOPPED, world, ctx);
         }
     } // namespace
