@@ -412,6 +412,16 @@ namespace tau::runner
                 if (opts.stability.frames > 0) { noise::before_frame(frame); }
             }
 
+            if (phase == phase_e::RUNNING)
+            {
+                for (const preset_switch_t& s : opts.preset_switches)
+                {
+                    if (s.frame != frame) { continue; }
+                    TAU_LOG_INFO("RUNNER", "Frame {}: preset '{}'", frame, s.preset);
+                    ok = renderer::settings::select_preset(s.preset) && ok;
+                }
+            }
+
             if (phase == phase_e::RUNNING && frame + 1 == opts.capture_frame)
             {
                 renderer::renderdoc::capture_next_frame();
@@ -508,25 +518,16 @@ namespace tau::runner
 
         bool take_view(std::string_view v, options_t& o)
         {
-            using renderer::frame::debug_view_e;
-            struct view_key_t
+            if (const auto view = renderer::frame::find_debug_view(v))
             {
-                std::string_view key;
-                debug_view_e view;
-            };
-#define TAU_DEBUG_VIEW_KEY(name, value, label, key, kind, output) {key, debug_view_e::name},
-            static constexpr view_key_t VIEWS[] = {TAU_DEBUG_VIEW_LIST(TAU_DEBUG_VIEW_KEY)};
-#undef TAU_DEBUG_VIEW_KEY
+                o.view = *view;
+                o.has_view = true;
+                return true;
+            }
             std::string keys;
-            for (const view_key_t& k : VIEWS)
+            for (const renderer::frame::debug_view_info_t& info : renderer::frame::DEBUG_VIEW_INFO)
             {
-                if (k.key == v)
-                {
-                    o.view = k.view;
-                    o.has_view = true;
-                    return true;
-                }
-                keys += (keys.empty() ? "" : " ") + std::string(k.key);
+                keys += (keys.empty() ? "" : " ") + std::string(info.key);
             }
             TAU_LOG_ERROR("RUNNER", "--view: no view '{}' ({})", v, keys);
             return false;
@@ -699,6 +700,20 @@ namespace tau::runner
              }},
             {"--capture-frame", value_e::REQUIRED, "N",
              [](std::string_view v, options_t& o) { return parse_number(v, o.capture_frame) && o.capture_frame > 0; }},
+            {"--switch-preset", value_e::REQUIRED, "FRAME,NAME",
+             [](std::string_view v, options_t& o)
+             {
+                 const size_t comma = v.find(',');
+                 preset_switch_t s;
+                 if (comma == std::string_view::npos || comma + 1 == v.size() ||
+                     !parse_number(v.substr(0, comma), s.frame))
+                 {
+                     return false;
+                 }
+                 s.preset = v.substr(comma + 1);
+                 o.preset_switches.push_back(std::move(s));
+                 return true;
+             }},
         };
     } // namespace
 

@@ -7,6 +7,7 @@
     },
     "startup_scene": "scenes/main.scene",
     "fixed_update_hz": 60,
+    "graphics_presets": "",
     "paths": {
         "bin_dir": "bin",
         "assets_dir": "assets",

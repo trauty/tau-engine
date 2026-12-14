@@ -151,6 +151,24 @@ namespace tau::renderer::frame
         u32 acquired_index = 0;
         bool g_acquire_failed_reported = false;
 
+        // a settings change frees what the old settings needed once they hold still: memory as at a start with them
+        constexpr u32 TRIM_QUIET_FRAMES = 8;
+        // 0: no frame yet (the first frame's settings are a start's)
+        u32 g_settings_version = 0;
+        u32 g_trim_countdown = 0;
+
+        void trim_after_settings_change()
+        {
+            const u32 version = settings::version();
+            if (version != g_settings_version)
+            {
+                g_trim_countdown = g_settings_version != 0 ? TRIM_QUIET_FRAMES : 0;
+                g_settings_version = version;
+                return;
+            }
+            if (g_trim_countdown > 0 && --g_trim_countdown == 0) { graph::trim(g_cache, TRIM_QUIET_FRAMES); }
+        }
+
         // per view globals: MAX_VIEWS_PER_FRAME slots per frame in flight
         u32 g_globals_stride = 0;
         // frames rendered, for the views' history
@@ -545,6 +563,8 @@ namespace tau::renderer::frame
 #endif
         g_cache = graph::create_cache();
         graph::set_profiler(g_cache, tracy);
+        g_settings_version = 0;
+        g_trim_countdown = 0;
 
         auto create_mapped_buffer = [](const char* name, VkDeviceSize size, VkBufferUsageFlags usage, VkBuffer& buffer,
                                        VmaAllocation& alloc, void*& mapped_mem)
@@ -996,6 +1016,7 @@ namespace tau::renderer::frame
         {
             cpu_timers::set(cpu_timers::stage_e::GRAPH_BUILD);
             graph::begin_frame(g_cache);
+            trim_after_settings_change();
             ecs::registry_t& reg = world.registry;
             const render_scene_t* rs = scene::of(world);
             const render_view_t* main = frame_views.empty() ? nullptr : &frame_views[0];

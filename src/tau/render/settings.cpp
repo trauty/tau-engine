@@ -11,13 +11,15 @@
 #include "json/json.hpp"
 #include <algorithm>
 #include <bit>
+#include <cstring>
 
 namespace tau::renderer
 {
     struct graphics_preset_ref_t
     {
         std::string name;
-        data_ref_t<graphics_settings_t> layer;
+        // over the struct defaults in order: [the engine's high, a game's tweak]
+        std::vector<data_ref_t<graphics_settings_t>> layers;
     };
 
     struct graphics_presets_t
@@ -31,17 +33,39 @@ namespace tau::renderer::settings
 {
     namespace
     {
-        asset_t<data_asset_t> g_table;
-        // what the last resolve read, a change resolves again
-        u32 g_table_version = 0;
-        u32 g_layer_version = 0;
-        asset_handle_t g_layer;
+        // an asset the last resolve read: a new version resolves again
+        struct watched_t
+        {
+            asset_handle_t handle;
+            u32 version = 0;
+        };
 
+        asset_t<data_asset_t> g_table;
+        std::string g_table_path;
+        std::vector<watched_t> g_watched;
         std::vector<std::string> g_names;
+
+        // the command line's: --preset until a select_preset, --set for good
+        std::string g_args_preset;
+        std::vector<nlohmann::json> g_set_layers;
+        std::vector<nlohmann::json> g_set_debug_layers;
+        std::vector<u32> g_pinned;
+
+        // the user's pick, empty: the table's default
+        std::string g_user_preset;
+        // the one in effect
+        std::string g_preset;
+
+        // defaults <- the preset's chain, as decoded and sanitized (quietly): what the user layer differs from
+        graphics_settings_t g_preset_value;
+        graphics_settings_t g_base;
+        // the user layer: its values at its paths
+        graphics_settings_t g_user;
+        std::vector<u32> g_user_paths;
+
         graphics_settings_t g_settings;
         render_debug_t g_debug;
-        std::string g_preset;
-        std::vector<std::string> g_overrides;
+        u32 g_version = 1;
         bool g_clean = true;
         // fields logged out of range, quiet until they are valid again
         std::vector<std::string> g_reported;
@@ -50,6 +74,72 @@ namespace tau::renderer::settings
         {
             const data_asset_t* asset = assets::get(asset_t<data_asset_t>{handle});
             return asset ? asset->version : 0;
+        }
+
+        const reflection::type_t& settings_type() { return *reflection::type_of<graphics_settings_t>(); }
+
+        bool contains(std::span<const u32> sorted, u32 path) { return std::ranges::binary_search(sorted, path); }
+
+        void sort_unique(std::vector<u32>& paths)
+        {
+            std::ranges::sort(paths);
+            const auto [first, last] = std::ranges::unique(paths);
+            paths.erase(first, last);
+        }
+
+        // the leaves are numbers, bools and enums: compared and copied as bytes
+        const u8* leaf_of(const reflection::leaf_t& leaf, const graphics_settings_t& value)
+        { return reinterpret_cast<const u8*>(&value) + leaf.offset; }
+
+        bool leaf_equal(const reflection::leaf_t& leaf, const graphics_settings_t& a, const graphics_settings_t& b)
+        { return std::memcmp(leaf_of(leaf, a), leaf_of(leaf, b), leaf.field->type->size) == 0; }
+
+        void copy_leaf(const reflection::leaf_t& leaf, graphics_settings_t& to, const graphics_settings_t& from)
+        { std::memcpy(reinterpret_cast<u8*>(&to) + leaf.offset, leaf_of(leaf, from), leaf.field->type->size); }
+
+        bool equal(const graphics_settings_t& a, const graphics_settings_t& b)
+        {
+            return std::ranges::all_of(settings_type().leaves,
+                                       [&](const reflection::leaf_t& leaf) { return leaf_equal(leaf, a, b); });
+        }
+
+        // the leaf paths a plain JSON layer sets
+        void collect_paths(const reflection::type_t& type, const nlohmann::json& layer, u32 parent,
+                           std::vector<u32>& out)
+        {
+            for (const reflection::field_t& field : type.fields)
+            {
+                const auto at = layer.find(field.name);
+                if (at == layer.end()) { continue; }
+                const u32 path = reflection::path_hash(parent, field.id);
+                if (field.type->kind == reflection::kind_e::STRUCT && at->is_object())
+                {
+                    collect_paths(*field.type, *at, path, out);
+                }
+                else
+                {
+                    out.push_back(path);
+                }
+            }
+        }
+
+        // the user layer as plain JSON, nested as the struct
+        void encode_user(const reflection::type_t& type, const u8* data, u32 parent, nlohmann::json& out)
+        {
+            for (const reflection::field_t& field : type.fields)
+            {
+                const u32 path = reflection::path_hash(parent, field.id);
+                if (field.type->kind == reflection::kind_e::STRUCT)
+                {
+                    nlohmann::json inner = nlohmann::json::object();
+                    encode_user(*field.type, data + field.offset, path, inner);
+                    if (!inner.empty()) { out[field.key()] = std::move(inner); }
+                }
+                else if (contains(g_user_paths, path))
+                {
+                    out[field.key()] = reflection_json::to_json({field.type, data + field.offset});
+                }
+            }
         }
 
         // "shadows.split_lambda=0.5" -> {"shadows": {"split_lambda": 0.5}}
@@ -91,43 +181,113 @@ namespace tau::renderer::settings
             return rejected.empty();
         }
 
-        // a preset applies only the fields its file sets
+        constexpr std::string_view DEBUG_PREFIX = "debug.";
+
+        // each --set checked once: the accepted ones kept as layers (debug: those under debug., the prefix dropped)
+        bool parse_overrides(const std::vector<std::string>& overrides)
+        {
+            g_set_layers.clear();
+            g_set_debug_layers.clear();
+            g_pinned.clear();
+            bool ok = true;
+            for (const std::string& text : overrides)
+            {
+                const bool debug = std::string_view(text).starts_with(DEBUG_PREFIX);
+                nlohmann::json layer;
+                if (!override_layer(std::string_view(text).substr(debug ? DEBUG_PREFIX.size() : 0), layer))
+                {
+                    TAU_LOG_ERROR("SETTINGS", "--set {}: expected struct.field=value", text);
+                    ok = false;
+                    continue;
+                }
+
+                graphics_settings_t graphics;
+                render_debug_t debug_value;
+                const reflection::ref_t scratch =
+                    debug ? reflection::ref_of(debug_value) : reflection::ref_of(graphics);
+                if (!apply_layer(scratch, layer, "--set " + text))
+                {
+                    ok = false;
+                    continue;
+                }
+                if (debug) { g_set_debug_layers.push_back(std::move(layer)); }
+                else
+                {
+                    collect_paths(settings_type(), layer, 0, g_pinned);
+                    g_set_layers.push_back(std::move(layer));
+                }
+            }
+            sort_unique(g_pinned);
+            return ok;
+        }
+
+        // the table's rows, the preset's chain over value; every asset it read watched
         bool apply_preset(graphics_settings_t& value)
         {
-            const graphics_presets_t* table = data::get<graphics_presets_t>(g_table);
-            g_table_version = version_of(g_table);
-            g_layer = {};
-            g_layer_version = 0;
+            g_watched = {
+                {g_table.handle, version_of(g_table.handle)}
+            };
             g_names.clear();
+            const graphics_presets_t* table = data::get<graphics_presets_t>(g_table);
             if (table == nullptr)
             {
-                TAU_LOG_ERROR("SETTINGS", "No preset table at {}, using the struct defaults", PRESETS_PATH);
+                TAU_LOG_ERROR("SETTINGS", "No preset table at {}, using the struct defaults", g_table_path);
+                g_preset.clear();
                 return false;
             }
 
             for (const graphics_preset_ref_t& row : table->presets) { g_names.push_back(row.name); }
-            if (g_preset.empty()) { g_preset = table->default_preset; }
 
-            auto row = std::ranges::find(table->presets, g_preset, &graphics_preset_ref_t::name);
+            const std::string& asked = !g_args_preset.empty() ? g_args_preset : g_user_preset;
+            const std::string& wanted = asked.empty() ? table->default_preset : asked;
+            auto row = std::ranges::find(table->presets, wanted, &graphics_preset_ref_t::name);
             bool ok = true;
             if (row == table->presets.end())
             {
-                TAU_LOG_ERROR("SETTINGS", "Unknown preset '{}', using '{}'", g_preset, table->default_preset);
-                g_preset = table->default_preset;
-                row = std::ranges::find(table->presets, g_preset, &graphics_preset_ref_t::name);
+                TAU_LOG_WARN("SETTINGS", "No preset '{}' in {}, using '{}'", wanted, g_table_path,
+                             table->default_preset);
+                row = std::ranges::find(table->presets, table->default_preset, &graphics_preset_ref_t::name);
                 ok = false;
-                if (row == table->presets.end()) { return false; }
+                if (row == table->presets.end())
+                {
+                    TAU_LOG_ERROR("SETTINGS", "{}: no default preset '{}'", g_table_path, table->default_preset);
+                    g_preset.clear();
+                    return false;
+                }
             }
 
-            g_layer = row->layer.handle;
-            g_layer_version = version_of(g_layer);
-            const data_asset_t* layer = assets::get(asset_t<data_asset_t>{g_layer});
-            if (layer == nullptr || layer->type_hash != reflection::type_hash<graphics_settings_t>())
+            g_preset = row->name;
+            for (const data_ref_t<graphics_settings_t>& ref : row->layers)
             {
-                TAU_LOG_ERROR("SETTINGS", "Preset '{}' names no graphics settings asset", g_preset);
-                return false;
+                const data_asset_t* layer = assets::get(asset_t<data_asset_t>{ref.handle});
+                g_watched.push_back({ref.handle, layer ? layer->version : 0});
+                if (layer == nullptr || layer->type_hash != reflection::type_hash<graphics_settings_t>())
+                {
+                    TAU_LOG_ERROR("SETTINGS", "Preset '{}': a layer names no graphics settings asset", g_preset);
+                    ok = false;
+                    continue;
+                }
+                ok &= data::decode(layer->type_hash, &value, layer->fields, assets::path_of(ref.handle));
             }
-            return data::decode(layer->type_hash, &value, layer->fields, assets::path_of(g_layer)) && ok;
+            return ok;
+        }
+
+        // the leaf paths any preset of the table sets
+        std::vector<u32> preset_paths()
+        {
+            std::vector<u32> out;
+            const graphics_presets_t* table = data::get<graphics_presets_t>(g_table);
+            if (table == nullptr) { return out; }
+            for (const graphics_preset_ref_t& row : table->presets)
+            {
+                for (const data_ref_t<graphics_settings_t>& layer : row.layers)
+                {
+                    const std::span<const u32> set = data::field_set(layer.handle);
+                    out.insert(out.end(), set.begin(), set.end());
+                }
+            }
+            sort_unique(out);
+            return out;
         }
 
         // one sanitize pass: what each field it visited was and became; a change logs once, quiet until the field is
@@ -199,7 +359,7 @@ namespace tau::renderer::settings
         };
 
         // every field within what its readers take: they use the values as given
-        void sanitize(graphics_settings_t& s)
+        void sanitize(graphics_settings_t& s, bool report)
         {
             pass_t pass;
             pass.ranges(s, "");
@@ -222,7 +382,7 @@ namespace tau::renderer::settings
             pass.fix(gi.gather_scale, std::bit_ceil(gi.gather_scale), "gi.gather_scale");
             // the ray's pixel cycles through Bayer orders: power-of-two blocks only
             pass.fix(s.reflections.scale, std::bit_ceil(s.reflections.scale), "reflections.scale");
-            pass.report();
+            if (report) { pass.report(); }
         }
 
         void sanitize(render_debug_t& d)
@@ -232,36 +392,31 @@ namespace tau::renderer::settings
             pass.report();
         }
 
-        constexpr std::string_view DEBUG_PREFIX = "debug.";
-
-        // the command line's overrides of one layer (debug: those under debug., the prefix dropped)
-        template <typename T>
-        bool apply_overrides(T& out, bool debug)
+        // preset <- user <- --set
+        void finish()
         {
-            bool ok = true;
-            const reflection::ref_t value = reflection::ref_of(out);
-            for (const std::string& text : g_overrides)
+            graphics_settings_t value = g_preset_value;
+            for (const reflection::leaf_t& leaf : settings_type().leaves)
             {
-                if (std::string_view(text).starts_with(DEBUG_PREFIX) != debug) { continue; }
-                nlohmann::json layer;
-                if (!override_layer(std::string_view(text).substr(debug ? DEBUG_PREFIX.size() : 0), layer))
-                {
-                    TAU_LOG_ERROR("SETTINGS", "--set {}: expected struct.field=value", text);
-                    ok = false;
-                    continue;
-                }
-                ok &= apply_layer(value, layer, "--set " + text);
+                if (contains(g_user_paths, leaf.path)) { copy_leaf(leaf, value, g_user); }
             }
-            return ok;
+            for (const nlohmann::json& layer : g_set_layers)
+            {
+                reflection_json::apply(reflection::ref_of(value), layer);
+            }
+            sanitize(value, true);
+            if (!equal(value, g_settings)) { g_version++; }
+            g_settings = value;
         }
 
         bool resolve()
         {
-            graphics_settings_t resolved;
-            bool ok = apply_preset(resolved);
-            ok &= apply_overrides(resolved, false);
-            g_settings = resolved;
-            sanitize(g_settings);
+            graphics_settings_t value;
+            const bool ok = apply_preset(value);
+            g_preset_value = value;
+            g_base = value;
+            sanitize(g_base, false);
+            finish();
             g_clean = g_clean && ok;
             return ok;
         }
@@ -290,29 +445,138 @@ namespace tau::renderer::settings
 
     bool init(const args_t& args)
     {
-        g_table = assets::pin(assets::load<data_asset_t>(PRESETS_PATH));
-        g_preset = args.preset;
-        g_overrides = args.overrides;
+        g_args_preset = args.preset;
+        g_user_preset.clear();
+        g_user = {};
+        g_user_paths.clear();
+        g_clean = parse_overrides(args.overrides);
+
         g_debug = {};
-        const bool debug_ok = apply_overrides(g_debug, true);
+        for (const nlohmann::json& layer : g_set_debug_layers)
+        {
+            reflection_json::apply(reflection::ref_of(g_debug), layer);
+        }
         sanitize(g_debug);
-        g_clean = debug_ok;
-        const bool ok = resolve() && debug_ok;
-        TAU_LOG_INFO("SETTINGS", "Preset '{}', {} override(s)", g_preset, g_overrides.size());
+
+        g_table_path.clear();
+        const bool ok = use_presets({});
+        TAU_LOG_INFO("SETTINGS", "Preset '{}', {} override(s)", g_preset, args.overrides.size());
+        return ok && g_clean;
+    }
+
+    bool use_presets(std::string_view table_path)
+    {
+        const std::string path(table_path.empty() ? ENGINE_PRESETS_PATH : table_path);
+        if (path == g_table_path) { return true; }
+
+        const asset_t<data_asset_t> previous = g_table;
+        g_table = assets::pin(assets::load<data_asset_t>(path));
+        if (previous) { assets::unpin(previous.handle); }
+        g_table_path = path;
+
+        const bool ok = resolve();
+        if (g_table_path != ENGINE_PRESETS_PATH)
+        {
+            TAU_LOG_INFO("SETTINGS", "Preset table {}: preset '{}'", g_table_path, g_preset);
+        }
         return ok;
     }
+
+    void refresh()
+    {
+        const bool changed = std::ranges::any_of(g_watched, [](const watched_t& w)
+                                                 { return w.handle && version_of(w.handle) != w.version; });
+        if (changed) { resolve(); }
+    }
+
+    u32 version() { return g_version; }
 
     const graphics_settings_t& get() { return g_settings; }
 
     void set(const graphics_settings_t& value)
     {
-        g_settings = value;
-        sanitize(g_settings);
+        std::vector<u32> paths;
+        for (const reflection::leaf_t& leaf : settings_type().leaves)
+        {
+            // what the command line pins stays as the user had it
+            if (contains(g_pinned, leaf.path))
+            {
+                if (contains(g_user_paths, leaf.path)) { paths.push_back(leaf.path); }
+                continue;
+            }
+            if (leaf_equal(leaf, value, g_base)) { continue; }
+            copy_leaf(leaf, g_user, value);
+            paths.push_back(leaf.path);
+        }
+        sort_unique(paths);
+        g_user_paths = std::move(paths);
+        finish();
+    }
+
+    std::span<const u32> overrides() { return g_user_paths; }
+
+    void reset_override(u32 path)
+    {
+        std::erase(g_user_paths, path);
+        finish();
+    }
+
+    void reset_overrides()
+    {
+        g_user_paths.clear();
+        finish();
+    }
+
+    std::span<const u32> pinned() { return g_pinned; }
+
+    std::string save_user()
+    {
+        nlohmann::json values = nlohmann::json::object();
+        encode_user(settings_type(), reinterpret_cast<const u8*>(&g_user), 0, values);
+        nlohmann::json out = {
+            {"values", std::move(values)}
+        };
+        if (!g_user_preset.empty()) { out["preset"] = g_user_preset; }
+        return out.dump(4);
+    }
+
+    bool load_user(std::string_view text)
+    {
+        const nlohmann::json data = nlohmann::json::parse(text, nullptr, false);
+        if (!data.is_object())
+        {
+            TAU_LOG_ERROR("SETTINGS", "User settings: not a JSON object, nothing taken");
+            return false;
+        }
+
+        const auto preset = data.find("preset");
+        g_user_preset = preset != data.end() && preset->is_string() ? preset->get<std::string>() : std::string{};
+        if (!g_args_preset.empty() && g_user_preset != g_args_preset)
+        {
+            TAU_LOG_INFO("SETTINGS", "--preset={} over the user's '{}'", g_args_preset, g_user_preset);
+        }
+
+        // the user layer stays out of the preset's resolve: its values come from the file
+        g_user_paths.clear();
+        bool ok = resolve();
+
+        graphics_settings_t value = g_preset_value;
+        const auto values = data.find("values");
+        if (values != data.end()) { ok &= apply_layer(reflection::ref_of(value), *values, "User settings"); }
+        for (const reflection::leaf_t& leaf : settings_type().leaves)
+        {
+            if (leaf_equal(leaf, value, g_preset_value)) { continue; }
+            copy_leaf(leaf, g_user, value);
+            g_user_paths.push_back(leaf.path);
+        }
+        sort_unique(g_user_paths);
+        finish();
+        return ok;
     }
 
     const render_debug_t& debug() { return g_debug; }
 
-    void set(const render_debug_t& value)
+    void set_debug(const render_debug_t& value)
     {
         g_debug = value;
         sanitize(g_debug);
@@ -333,14 +597,6 @@ namespace tau::renderer::settings
         return v;
     }
 
-    void refresh()
-    {
-        if (version_of(g_table) != g_table_version || (g_layer && version_of(g_layer) != g_layer_version))
-        {
-            resolve();
-        }
-    }
-
     std::span<const std::string> presets() { return g_names; }
 
     std::string_view preset() { return g_preset; }
@@ -352,7 +608,10 @@ namespace tau::renderer::settings
             TAU_LOG_ERROR("SETTINGS", "Unknown preset '{}'", name);
             return false;
         }
-        g_preset = name;
+        g_args_preset.clear();
+        g_user_preset = name;
+        const std::vector<u32> preset_set = preset_paths();
+        std::erase_if(g_user_paths, [&](u32 path) { return contains(preset_set, path); });
         return resolve();
     }
 
@@ -695,7 +954,8 @@ namespace tau::reflection
 
         structure<renderer::graphics_preset_ref_t>(types, label("Graphics Preset"))
             .field<&renderer::graphics_preset_ref_t::name>()
-            .field<&renderer::graphics_preset_ref_t::layer>();
+            .field<&renderer::graphics_preset_ref_t::layers>(
+                tooltip("Partial graphics settings over the struct defaults, in order (a later one wins)"));
         data_type<renderer::graphics_presets_t>(types)
             .field<&renderer::graphics_presets_t::presets>()
             .field<&renderer::graphics_presets_t::default_preset>();

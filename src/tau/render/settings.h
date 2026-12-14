@@ -7,11 +7,12 @@
 #include <string_view>
 #include <vector>
 
-// graphics settings: struct defaults <- preset (a partial data asset) <- command line --set; the debug switches
-// (render_debug_t): struct defaults <- --set debug.<path>, then the editor's edits. Passes read both through their
-// view's view_settings_t (the main view's: the world data), a module built from a value compares at the frame boundary.
-// resolve / set clamp each field to its range (the reflected metadata, then sanitize's rules across fields, logged):
-// readers use the values as given. What a setting does: its tooltip in settings.cpp
+// graphics settings in layers: struct defaults <- the preset's chain of partial assets <- the user layer (set(),
+// load_user()) <- command line --set. The debug switches (render_debug_t): struct defaults <- --set debug.<path>, then
+// set_debug(). Passes read both through their view's view_settings_t (the main view's: the world data), a module built
+// from a value compares at the frame boundary. Each resolve clamps every field to its range (the reflected metadata,
+// then sanitize's rules across fields, logged): readers use the values as given. What a setting does: its tooltip in
+// settings.cpp
 namespace tau::renderer
 {
     struct renderer_settings_t
@@ -264,8 +265,8 @@ namespace tau::renderer
 
 namespace tau::renderer::settings
 {
-    // the preset table: named partial graphics_settings_t assets, in menu order
-    constexpr std::string_view PRESETS_PATH = "engine://assets/settings/graphics_presets.data";
+    // the engine's preset table: named chains of partial graphics_settings_t assets, in menu order
+    constexpr std::string_view ENGINE_PRESETS_PATH = "engine://assets/settings/graphics_presets.data";
 
     struct args_t
     {
@@ -280,22 +281,41 @@ namespace tau::renderer::settings
 
     // false: no preset table, an unknown preset or a rejected override, each logged; the rest still applies
     bool init(const args_t& args);
-    // resolves again when the table or the selected preset changed (an edit, a reload); once per frame
+    // a project's table (its chains may name the engine's layers), empty: the engine's. Resolves again; the preset
+    // asked for stays asked for when this table lacks it (the default meanwhile)
+    TAU_ENGINE_API bool use_presets(std::string_view table_path);
+    // resolves again when the table or a layer of the preset changed (an edit, a reload); once per frame
     void refresh();
+    // changes whenever the resolved settings do
+    TAU_ENGINE_API u32 version();
 
     TAU_ENGINE_API const graphics_settings_t& get();
+    // the user layer becomes value's difference from defaults <- preset; a field --set pins keeps the layer's value
     TAU_ENGINE_API void set(const graphics_settings_t& value);
+    // leaf paths the user layer sets, sorted (reflection::path_hash)
+    TAU_ENGINE_API std::span<const u32> overrides();
+    TAU_ENGINE_API void reset_override(u32 path);
+    TAU_ENGINE_API void reset_overrides();
+    // leaf paths the command line's --set pins, sorted
+    TAU_ENGINE_API std::span<const u32> pinned();
+
+    // the preset picked and the user layer as JSON text, {"preset": ..., "values": {...}}: the game picks the file
+    TAU_ENGINE_API std::string save_user();
+    // as save_user wrote it; replaces both (a --preset on the command line still wins); false: not JSON, an unknown
+    // preset or a rejected value, each logged, the rest still applies
+    TAU_ENGINE_API bool load_user(std::string_view text);
+
     TAU_ENGINE_API const render_debug_t& debug();
-    TAU_ENGINE_API void set(const render_debug_t& value);
+    TAU_ENGINE_API void set_debug(const render_debug_t& value);
     // the settings and switches at a view's level
     TAU_ENGINE_API view_settings_t for_view(view_level_e level);
 
     // names in the table's order
     TAU_ENGINE_API std::span<const std::string> presets();
     TAU_ENGINE_API std::string_view preset();
-    // resolves defaults <- preset <- the command line again (the debug switches stay as they are)
+    // drops the user layer's fields any preset of the table sets (the rest stay: VSync, the AA mode) and a --preset
     TAU_ENGINE_API bool select_preset(std::string_view name);
 
-    // init and every later select took every value
+    // init, use_presets and every later select took every value
     TAU_ENGINE_API bool clean();
 } // namespace tau::renderer::settings

@@ -104,7 +104,7 @@ namespace tau::editor::project_open
 
         fs::path startup_scene_source(const project_t& project)
         {
-            const std::string rel = asset_files::rel_of(project::scene_path(project.settings.startup_scene));
+            const std::string rel = asset_files::rel_of(project::asset_path(project.settings.startup_scene));
             return rel.empty() ? fs::path{} : project.assets_dir / rel;
         }
 

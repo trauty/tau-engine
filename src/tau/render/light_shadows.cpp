@@ -1064,8 +1064,8 @@ namespace tau::renderer::light_shadows
                                      .width = cells,
                                      .height = cells,
                                      .usage = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT});
-        // kept while no face renders
-        graph::keep_persistent(g, STATIC_NAME);
+        // kept while no face renders, as long as a light's static tile holds its casters (a reset empties them all)
+        if (st.static_used) { graph::keep_persistent(g, STATIC_NAME); }
 
         if (!st.work.empty())
         {

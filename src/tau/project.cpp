@@ -5,6 +5,7 @@
 #include "tau/log.h"
 #include "tau/os.h"
 #include "tau/reflection.h"
+#include "tau/render/settings.h"
 #include "tau/vfs.h"
 
 #include "json/json.hpp"
@@ -99,6 +100,7 @@ namespace tau
         {
             project_settings_t s;
             s.startup_scene = data.value("startup_scene", "");
+            s.graphics_presets = data.value("graphics_presets", "");
             if (const auto it = data.find("fixed_update_hz"); it != data.end())
             {
                 if (it->is_number_unsigned()) { s.fixed_update_hz = it->get<u32>(); }
@@ -123,6 +125,7 @@ namespace tau
         {
             data["startup_scene"] = s.startup_scene;
             data["fixed_update_hz"] = s.fixed_update_hz;
+            data["graphics_presets"] = s.graphics_presets;
         }
 
         // what a game runs with, the same keys in both files
@@ -311,6 +314,7 @@ namespace tau
         {
             physics::set_project_layers(project.physics_layers);
             g_applied = project.settings;
+            renderer::settings::use_presets(asset_path(g_applied.graphics_presets));
             const auto named =
                 std::ranges::count_if(project.physics_layers.names, [](const std::string& n) { return !n.empty(); });
             TAU_LOG_INFO("PROJECT", "{}: fixed update {} Hz, {} physics layer(s), startup scene '{}'",
@@ -321,8 +325,6 @@ namespace tau
 
         void mount(const project_t& project)
         {
-            apply(project);
-
             const std::filesystem::path game = project.cooked_assets_dir / vfs::GAME_NS;
             vfs::mount(vfs::asset_prefix(vfs::GAME_NS), game.generic_string() + "/");
 
@@ -332,9 +334,12 @@ namespace tau
                 assets::remove_location(path);
             }
             assets::read_guid_map((game / assets::GUID_MAP_FILE).generic_string());
+
+            // the preset table loads from the tree
+            apply(project);
         }
 
-        std::string scene_path(std::string_view ref)
+        std::string asset_path(std::string_view ref)
         {
             if (ref.empty() || !vfs::split_protocol(ref).protocol.empty()) { return std::string(ref); }
 
@@ -384,6 +389,10 @@ namespace tau::reflection
                 range(project_settings_t::FIXED_UPDATE_HZ_MIN, project_settings_t::FIXED_UPDATE_HZ_MAX), logarithmic,
                 units::HERTZ,
                 tooltip("Fixed steps per game second: the physics and the FIXED stage. A change applies at the next "
-                        "Play"));
+                        "Play"))
+            .field<&project_settings_t::graphics_presets>(
+                tooltip("The graphics preset table (a data asset): a path under the project's assets or a guid. Its "
+                        "rows may chain the engine's layers (engine://assets/settings/presets). Empty: the engine's "
+                        "table"));
     }
 } // namespace tau::reflection

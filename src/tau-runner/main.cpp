@@ -58,7 +58,7 @@ int main(int argc, char* argv[])
     tau::reflection::build();
 
     const std::string scene_path =
-        tau::project::scene_path(options.scene.empty() ? project.settings.startup_scene : options.scene);
+        tau::project::asset_path(options.scene.empty() ? project.settings.startup_scene : options.scene);
     const auto load_start = std::chrono::steady_clock::now();
     tau::scene::load(world, scene_path);
     const bool loaded = tau::scene::detail::complete(world, 600000);

@@ -221,6 +221,9 @@ namespace tau::renderer::graph
 
     // once a frame, before its graphs' begin: ages and frees unused persistent resources, resets the stats
     TAU_ENGINE_API void begin_frame(graph_cache_t* cache);
+    // after a change of what frames need (a settings switch): each slot's transient heaps fit its next frame (and grow
+    // again as at a start), persistent resources no frame used for unused_frames are retired now
+    TAU_ENGINE_API void trim(graph_cache_t* cache, u64 unused_frames);
     // frame_slot: the frame in flight, transients of one slot alias only among themselves. The frame's graphs each
     // have their own transient heaps; persistent resources and imported buffers are shared, their access state handed
     // from graph to graph in compile order
@@ -359,7 +362,8 @@ namespace tau::renderer::graph
         u32 culled = 0;
         u32 barriers = 0;
         u32 transient_images = 0;
-        // bytes the transients would take unaliased, and the heaps they took (the frame's graphs together)
+        // bytes the transients would take unaliased, and the heaps they took (the frame's graphs together, this frame
+        // slot's: the other slots hold as much again)
         VkDeviceSize transient_bytes = 0;
         VkDeviceSize heap_bytes = 0;
         u32 images_created = 0;

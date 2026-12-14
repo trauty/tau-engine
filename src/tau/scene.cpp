@@ -319,7 +319,7 @@ namespace tau::scene
     scene_id_t load(world_t& world, std::string_view path, const scene_load_desc_t& desc)
     {
         state_t& s = state_of(world);
-        slot_t& slot = add_slot(s, project::scene_path(path), scene_state_e::LOADING);
+        slot_t& slot = add_slot(s, project::asset_path(path), scene_state_e::LOADING);
         slot.desc = desc;
         const scene_id_t id = slot.id;
 

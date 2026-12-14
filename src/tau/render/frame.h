@@ -12,7 +12,10 @@
 #include "tau/rhi/graph.h"
 #include "tau/rhi/shader_shared.h"
 
+#include <iterator>
+#include <optional>
 #include <span>
+#include <string_view>
 
 namespace tau
 {
@@ -71,16 +74,28 @@ namespace tau::renderer::frame
     {
         debug_view_kind_e kind;
         debug_view_output_e output;
+        // the command line's and saved files' name (the runner's --view)
+        std::string_view key;
     };
 
 #define TAU_DEBUG_VIEW_INFO(name, value, label, key, kind, output)                                                     \
-    debug_view_info_t{debug_view_kind_e::kind, debug_view_output_e::output},
+    debug_view_info_t{debug_view_kind_e::kind, debug_view_output_e::output, key},
 
     inline constexpr debug_view_info_t DEBUG_VIEW_INFO[] = {TAU_DEBUG_VIEW_LIST(TAU_DEBUG_VIEW_INFO)};
 
 #undef TAU_DEBUG_VIEW_INFO
 
     constexpr debug_view_info_t debug_view_info(debug_view_e v) { return DEBUG_VIEW_INFO[static_cast<u32>(v)]; }
+
+    // by its key, nullopt: no such view
+    constexpr std::optional<debug_view_e> find_debug_view(std::string_view key)
+    {
+        for (u32 i = 0; i < std::size(DEBUG_VIEW_INFO); i++)
+        {
+            if (DEBUG_VIEW_INFO[i].key == key) { return static_cast<debug_view_e>(i); }
+        }
+        return std::nullopt;
+    }
 
     // display colours: no exposure, tone mapping, anti-aliasing or effects
     constexpr bool debug_view_raw(debug_view_e v) { return debug_view_info(v).output == debug_view_output_e::RAW; }

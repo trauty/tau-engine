@@ -24,6 +24,8 @@ namespace tau
         std::string startup_scene;
         // fixed steps per game second (physics, the FIXED stage); a change applies at the next Play
         u32 fixed_update_hz = 60;
+        // a graphics preset table under game://assets/ by path or guid, empty: the engine's
+        std::string graphics_presets;
     };
 
     struct project_t
@@ -71,14 +73,14 @@ namespace tau
         // in the cooked game tree, beside its guid map
         inline constexpr std::string_view RUNTIME_FILE = "project.json";
 
-        // the physics layers now, the settings from the next Play
+        // the physics layers and the preset table now, the fixed update rate from the next Play
         TAU_ENGINE_API void apply(const project_t& project);
         // what apply last took; the defaults without a project
         TAU_ENGINE_API const project_settings_t& settings();
         // game:// on the project's cooked tree and its guid map, then apply; engine:// stays on the engine's own tree
         TAU_ENGINE_API void mount(const project_t& project);
-        // scene name (guid or path under game://assets/) -> vfs path
-        TAU_ENGINE_API std::string scene_path(std::string_view ref);
+        // an asset by guid or path under game://assets/ (a scene, the preset table) -> vfs path
+        TAU_ENGINE_API std::string asset_path(std::string_view ref);
     } // namespace project
 
     // "0.1.3" -> "0.1"

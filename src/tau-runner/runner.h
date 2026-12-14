@@ -8,12 +8,20 @@
 #include "tau/render/settings.h"
 
 #include <string>
+#include <vector>
 
 namespace tau { struct world_t; }
 
 // measurement runs: fixed size, frame count, HDR dump, pass and stage timings, shader statistics
 namespace tau::runner
 {
+    // --switch-preset=FRAME,NAME: select_preset at that counted frame (0: the first)
+    struct preset_switch_t
+    {
+        u32 frame = 0;
+        std::string preset;
+    };
+
     struct options_t
     {
         std::string scene;
@@ -67,6 +75,7 @@ namespace tau::runner
         stress::config_t stress;
         // --preset, --set
         renderer::settings::args_t settings;
+        std::vector<preset_switch_t> preset_switches;
     };
 
     bool parse(i32 argc, char** argv, i32 first, options_t& out);

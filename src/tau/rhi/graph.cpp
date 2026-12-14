@@ -14,6 +14,7 @@
 #include <mutex>
 #include <string>
 #include <string_view>
+#include <utility>
 
 #ifdef TAU_ENABLE_PROFILING
     #include <tracy/TracyVulkan.hpp>
@@ -90,6 +91,8 @@ namespace tau::renderer::graph
         {
             heap_t image_heap;
             heap_t buffer_heap;
+            // trim: heaps larger than the next frame's peak are allocated again at its size
+            bool refit = false;
             std::vector<cached_image_t> images;
             std::vector<cached_buffer_t> buffers;
         };
@@ -725,13 +728,18 @@ namespace tau::renderer::graph
 
             // a heap allocated again takes what was bound to it along, also when the other one then fails
             const u32 image_gen = slot.image_heap.generation;
+            const u32 buffer_gen = slot.buffer_heap.generation;
+            if (std::exchange(slot.refit, false))
+            {
+                if (slot.image_heap.size > image_peak) { free_heap(slot.image_heap); }
+                if (slot.buffer_heap.size > buffer_peak) { free_heap(slot.buffer_heap); }
+            }
             const bool image_heap = ensure_heap(slot.image_heap, image_peak, image_align, image_bits);
             if (slot.image_heap.generation != image_gen)
             {
                 for (cached_image_t& c : slot.images) { destroy_cached(c); }
                 slot.images.clear();
             }
-            const u32 buffer_gen = slot.buffer_heap.generation;
             const bool buffer_heap =
                 image_heap && ensure_heap(slot.buffer_heap, buffer_peak, buffer_align, buffer_bits);
             if (slot.buffer_heap.generation != buffer_gen)
@@ -954,13 +962,13 @@ namespace tau::renderer::graph
             p->last_used = g.cache->frame;
         }
 
-        // unused for PERSISTENT_UNUSED_FRAMES: retired through the deletion queue
-        void sweep_persistent(graph_cache_t& c)
+        // unused for longer than unused_frames: retired through the deletion queue
+        void sweep_persistent(graph_cache_t& c, u64 unused_frames)
         {
             for (size_t i = 0; i < c.persistent_images.size();)
             {
                 persistent_image_t& p = c.persistent_images[i];
-                if (p.image != VK_NULL_HANDLE && p.last_used + PERSISTENT_UNUSED_FRAMES >= c.frame)
+                if (p.image != VK_NULL_HANDLE && p.last_used + unused_frames >= c.frame)
                 {
                     i++;
                     continue;
@@ -972,7 +980,7 @@ namespace tau::renderer::graph
             for (size_t i = 0; i < c.persistent_buffers.size();)
             {
                 persistent_buffer_t& p = c.persistent_buffers[i];
-                if (p.buffer != VK_NULL_HANDLE && p.last_used + PERSISTENT_UNUSED_FRAMES >= c.frame)
+                if (p.buffer != VK_NULL_HANDLE && p.last_used + unused_frames >= c.frame)
                 {
                     i++;
                     continue;
@@ -1107,8 +1115,17 @@ namespace tau::renderer::graph
     void begin_frame(graph_cache_t* cache)
     {
         cache->frame++;
-        sweep_persistent(*cache);
+        sweep_persistent(*cache, PERSISTENT_UNUSED_FRAMES);
         cache->stats = {};
+    }
+
+    void trim(graph_cache_t* cache, u64 unused_frames)
+    {
+        for (transients_t& t : cache->transients)
+        {
+            for (slot_t& slot : t.slots) { slot.refit = true; }
+        }
+        sweep_persistent(*cache, unused_frames);
     }
 
     void begin(graph_t& g, graph_cache_t* cache, u32 frame_slot)

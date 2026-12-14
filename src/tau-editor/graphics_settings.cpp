@@ -45,7 +45,7 @@ namespace tau::editor::graphics_settings
                     }
                     ImGui::EndCombo();
                 }
-                ImGui::TextDisabled("Field edits last until the preset changes.");
+                ImGui::TextDisabled("Edits stay over the preset; a pick resets the fields presets set.");
                 ImGui::Separator();
 
                 renderer::graphics_settings_t value = renderer::settings::get();
@@ -62,7 +62,7 @@ namespace tau::editor::graphics_settings
             if (ImGui::Begin("Render Debug", &g_debug.open))
             {
                 renderer::render_debug_t value = renderer::settings::debug();
-                if (panels::draw_fields(world, reflection::ref_of(value))) { renderer::settings::set(value); }
+                if (panels::draw_fields(world, reflection::ref_of(value))) { renderer::settings::set_debug(value); }
             }
             ImGui::End();
         }
@@ -92,7 +92,7 @@ namespace tau::editor::graphics_settings
                                                   {
                                                       renderer::render_debug_t debug = renderer::settings::debug();
                                                       debug.geometry.freeze = !debug.geometry.freeze;
-                                                      renderer::settings::set(debug);
+                                                      renderer::settings::set_debug(debug);
                                                   }});
     }
 

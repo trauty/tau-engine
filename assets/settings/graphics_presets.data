@@ -12,11 +12,15 @@
                             "ty": 4,
                             "v": "low"
                         },
-                        "layer": {
-                            "ty": 6,
+                        "layers": {
+                            "ty": 7,
                             "v": {
-                                "g": "e73407605a2fb6a6",
-                                "p": "engine://assets/settings/presets/low.data",
+                                "e": [
+                                    {
+                                        "g": "e73407605a2fb6a6",
+                                        "p": "engine://assets/settings/presets/low.data"
+                                    }
+                                ],
                                 "t": "data"
                             }
                         }
@@ -29,11 +33,15 @@
                             "ty": 4,
                             "v": "medium"
                         },
-                        "layer": {
-                            "ty": 6,
+                        "layers": {
+                            "ty": 7,
                             "v": {
-                                "g": "a98eeea9e7a7f5e8",
-                                "p": "engine://assets/settings/presets/medium.data",
+                                "e": [
+                                    {
+                                        "g": "a98eeea9e7a7f5e8",
+                                        "p": "engine://assets/settings/presets/medium.data"
+                                    }
+                                ],
                                 "t": "data"
                             }
                         }
@@ -46,11 +54,15 @@
                             "ty": 4,
                             "v": "high"
                         },
-                        "layer": {
-                            "ty": 6,
+                        "layers": {
+                            "ty": 7,
                             "v": {
-                                "g": "c987a5a5cbf3622a",
-                                "p": "engine://assets/settings/presets/high.data",
+                                "e": [
+                                    {
+                                        "g": "c987a5a5cbf3622a",
+                                        "p": "engine://assets/settings/presets/high.data"
+                                    }
+                                ],
                                 "t": "data"
                             }
                         }

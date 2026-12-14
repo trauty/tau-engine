@@ -377,6 +377,29 @@ TAU_SYSTEM(shoot, UPDATE);
   the bodies'. tau-game's `walk_players` is a whole one.
 * **Colliders** in the scene view's **Gizmos** menu outlines every collider, in Edit and Play.
 
+### Graphics settings
+
+`tau::renderer::settings` (`tau/render/settings.h`) resolves the graphics settings in layers, a later one winning:
+the struct defaults, the preset's chain of partial `graphics_settings_t` data assets, the user layer, then the
+command line's `--set`. The engine's preset table (`engine://assets/settings/graphics_presets.data`) has
+`low` / `medium` / `high`; a project names its own in Project Settings (`graphics_presets`, shipped in the cooked
+`project.json`), whose rows may chain the engine's layers with its own (`[engine high, game tweak]`).
+
+```cpp
+namespace settings = tau::renderer::settings;
+settings::select_preset("medium");             // drops the user's values of fields any preset sets
+auto value = settings::get();
+value.renderer.vsync = false;
+settings::set(value);                           // the user layer: the minimal difference from the preset
+std::string text = settings::save_user();       // {"preset": ..., "values": {...}}: the game picks the file
+settings::load_user(text);
+```
+
+A switch at runtime compiles nothing (every kernel is built before the first frame); what the old settings
+needed is freed 8 frames after the settings stop changing, so memory matches a start with the new ones.
+`--preset=NAME` and `--set PATH=VALUE` (`shadows.split_lambda=0.5`, `debug.gi.freeze=true`) work in the runtime
+and the runner; the runner's `--switch-preset=FRAME,NAME` switches during a run.
+
 ### Standalone (no editor)
 
 Links the static engine, your game code and the runtime entry point into one

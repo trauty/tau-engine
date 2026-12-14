@@ -100,7 +100,7 @@ int main(int argc, char* argv[])
     // game types first, else its components are dropped
     tau::reflection::build();
 
-    const std::string scene_path = tau::project::scene_path(project.settings.startup_scene);
+    const std::string scene_path = tau::project::asset_path(project.settings.startup_scene);
 
     if (!scene_path.empty())
     {
