@@ -45,8 +45,29 @@ public float3 fog_dense_local(FogDenseVolume* v, float3 p)
                   dot(v.world_to_local[2].xyz, p) + v.world_to_local[2].w);
 }
 
-float3 dense_local_dir(FogDenseVolume* v, float3 d)
+public float3 dense_local_dir(FogDenseVolume* v, float3 d)
 { return float3(dot(v.world_to_local[0].xyz, d), dot(v.world_to_local[1].xyz, d), dot(v.world_to_local[2].xyz, d)); }
+
+// o + t d, t in [t0, t1], through a box it reaches the planes of at ta (the low corner's) and tb (the high corner's):
+// (entry, exit), crossing where entry <= exit
+float2 box_span(float3 ta, float3 tb, float t0, float t1)
+{
+    const float3 mn = min(ta, tb);
+    const float3 mx = max(ta, tb);
+    return float2(max(max(mn.x, mn.y), max(mn.z, t0)), min(min(mx.x, mx.y), min(mx.z, t1)));
+}
+
+// through the box [lo, hi] (inv = 1 / d)
+public float2 ray_box(float3 lo, float3 hi, float3 o, float3 inv, float t0, float t1)
+{ return box_span((lo - o) * inv, (hi - o) * inv, t0, t1); }
+
+// through a dense volume's box, its corners loaded in turn (the lighting kernels' code shape)
+public float2 ray_box(FogDenseVolume* v, float3 o, float3 inv, float t0, float t1)
+{
+    const float3 ta = (v.aabb_lo - o) * inv;
+    const float3 tb = (v.aabb_hi - o) * inv;
+    return box_span(ta, tb, t0, t1);
+}
 
 // a dense volume's texture (density, a transmittance grid) at local q in [-1, 1]^3
 public float fog_dense_tex(uint tex, float3 q)
@@ -71,11 +92,8 @@ public bool fog_dense_chord(FogDenseVolume* v, float3 o, float3 d, float t0, flo
     en = 0.0f;
     ex = 0.0f;
     const float3 inv = 1.0f / select(abs(d) < 1e-8f, float3(1e-8f), d);
-    const float3 ta = (v.aabb_lo - o) * inv;
-    const float3 tb = (v.aabb_hi - o) * inv;
-    const float3 lo = min(ta, tb);
-    const float3 hi = max(ta, tb);
-    if (max(max(lo.x, lo.y), max(lo.z, t0)) > min(min(hi.x, hi.y), min(hi.z, t1))) { return false; }
+    const float2 box = ray_box(v, o, inv, t0, t1);
+    if (box.x > box.y) { return false; }
     ol = fog_dense_local(v, o);
     dl = dense_local_dir(v, d);
     const float3 il = 1.0f / select(abs(dl) < 1e-12f, float3(1e-12f), dl);
@@ -296,20 +314,14 @@ float fog_volumes_majorant(FogData* f, float3 o, float3 d, float t0, float t1)
     for (uint i = 0; i < f.volume_count; ++i)
     {
         const FogVolume v = fog_volume(f, i);
-        const float3 ta = (v.aabb_lo - o) * inv;
-        const float3 tb = (v.aabb_hi - o) * inv;
-        const float3 lo = min(ta, tb);
-        const float3 hi = max(ta, tb);
-        if (max(max(lo.x, lo.y), max(lo.z, t0)) <= min(min(hi.x, hi.y), min(hi.z, t1))) { mu += v.density; }
+        const float2 box = ray_box(v.aabb_lo, v.aabb_hi, o, inv, t0, t1);
+        if (box.x <= box.y) { mu += v.density; }
     }
     for (uint i = 0; i < f.dense_count; ++i)
     {
         FogDenseVolume* v = fog_dense(f, i);
-        const float3 ta = (v.aabb_lo - o) * inv;
-        const float3 tb = (v.aabb_hi - o) * inv;
-        const float3 lo = min(ta, tb);
-        const float3 hi = max(ta, tb);
-        if (max(max(lo.x, lo.y), max(lo.z, t0)) <= min(min(hi.x, hi.y), min(hi.z, t1))) { mu += v.density; }
+        const float2 box = ray_box(v, o, inv, t0, t1);
+        if (box.x <= box.y) { mu += v.density; }
     }
     return mu;
 }
@@ -365,11 +377,8 @@ bool fog_volume_chord(FogVolume v, float3 o, float3 d, float t0, float t1, out f
     ex = 0.0f;
     // world bounds first: most volumes miss
     const float3 inv = 1.0f / select(abs(d) < 1e-8f, float3(1e-8f), d);
-    const float3 ta = (v.aabb_lo - o) * inv;
-    const float3 tb = (v.aabb_hi - o) * inv;
-    const float3 lo = min(ta, tb);
-    const float3 hi = max(ta, tb);
-    if (max(max(lo.x, lo.y), max(lo.z, t0)) > min(min(hi.x, hi.y), min(hi.z, t1))) { return false; }
+    const float2 box = ray_box(v.aabb_lo, v.aabb_hi, o, inv, t0, t1);
+    if (box.x > box.y) { return false; }
     ol = fog_local(v, o);
     dl = float3(dot(v.world_to_local[0].xyz, d), dot(v.world_to_local[1].xyz, d), dot(v.world_to_local[2].xyz, d));
     if (v.shape == TAU_FOG_SHAPE_ELLIPSOID)
@@ -757,18 +766,75 @@ public float4 froxel_fog_tap(FogData* f, float2 uv, float d)
     return s < 1.0f ? lerp(float4(0.0f, 0.0f, 0.0f, 1.0f), v, s) : v;
 }
 
-// the march's (fog_dense.slang) (in-scatter x exposure less the grid's in-scatter it hides, the dense volumes'
-// transmittance) from the camera to the surface at full-res pixel px, view depth d (0: the sky): the 4 nearest texels
-// bilinearly, those whose block's surface lies at d only (none: the texel of its block); (0, 0, 0, 1) without it
-public float4 fog_dense_at(FogData* f, uint2 px, float d)
+// the half-res passes (fog_dense.slang, fog_lights.slang): texel q covers the full-res pixels q x scale ..
+// (q + 1) x scale - 1, its block, and keeps the view depth of their nearest surface (the guide) beside its value
+public struct FogBlock
 {
-    if (f == nullptr) { return float4(0.0f, 0.0f, 0.0f, 1.0f); }
-    if ((f.flags & TAU_FOG_DENSE_MARCH) == 0u) { return float4(0.0f, 0.0f, 0.0f, 1.0f); }
-    Texture2D tex = getTexture(f.dense_scatter);
-    Texture2D dep = getTexture(f.dense_depth);
-    const uint s = f.dense_scale;
-    const int2 last = int2((globals.render_size + s - 1u) / s) - 1;
-    const float2 q = (float2(px) + 0.5f) / float(s) - 0.5f;
+    public float guide;     // the block's nearest surface (reverse depth: the largest) as a view depth, 0: the sky
+    public float2 uv;       // the block's centre
+    public float ray_scale; // ray length per metre of view depth at uv
+    public float3 d;        // the ray through the centre from the camera, unit: t = view depth x ray_scale
+    public float t_end;     // the surface along it (TAU_FOG_FAR: the sky)
+};
+
+// the block from full-res pixel base on
+public FogBlock fog_block(uint depth, uint2 base, uint scale)
+{
+    FogBlock b;
+    const uint2 last = globals.render_size - 1u;
+    float dev = 0.0f;
+    for (uint y = 0u; y < scale; ++y)
+    {
+        for (uint x = 0u; x < scale; ++x)
+        {
+            const float v = getTexture(depth).Load(int3(min(base + uint2(x, y), last), 0)).r;
+            if (v > dev) { dev = v; }
+        }
+    }
+    b.guide = dev > 0.0f ? view_depth(dev) : 0.0f;
+    b.uv = min(float2(base) + 0.5f * float(scale), float2(globals.render_size) - 0.5f) * globals.inv_render_size;
+    b.ray_scale = froxel_ray_scale(b.uv);
+    b.d = normalize(froxel_world(b.uv, 1.0f) - globals.camera_pos.xyz);
+    b.t_end = b.guide > 0.0f ? b.guide * b.ray_scale : TAU_FOG_FAR;
+    return b;
+}
+
+// guide g lies on another surface than guide ref (0: the sky)
+public bool fog_block_other(float ref, float g)
+{ return ref > 0.0f ? abs(g - ref) > TAU_FOG_BLOCK_DEPTH_REL * ref : g > 0.0f; }
+
+// last frame's texel of block b in a size-texel history, at the view depth mean (what the texel holds lies there, not
+// on the surface behind; 0: none) as uv; prev_guide: the block's surface where last frame saw it (0: the sky). False:
+// off last frame's screen
+public bool fog_block_history(FogBlock b, float mean, uint scale, uint2 size, out float2 huv, out float prev_guide)
+{
+    huv = 0.0f;
+    const float3 cam = globals.camera_pos.xyz;
+    const float t_rep = mean > 0.0f ? mean * b.ray_scale : (b.guide > 0.0f ? b.t_end : 100.0f);
+    const float4 pc_rep = mul(globals.prev_view_proj, float4(cam + b.d * t_rep, 1.0f));
+    prev_guide = b.guide > 0.0f ? mul(globals.prev_view_proj, float4(cam + b.d * b.t_end, 1.0f)).w : 0.0f;
+    bool on = false;
+    if (pc_rep.w > 1e-4f)
+    {
+        const float2 puv = pc_rep.xy / pc_rep.w * 0.5f + 0.5f;
+        if (all(puv >= 0.0f) && all(puv <= 1.0f))
+        {
+            huv = puv * float2(globals.render_size) / (float(scale) * float2(size));
+            on = true;
+        }
+    }
+    return on;
+}
+
+// a half-res pass at full-res pixel px, view depth d (0: the sky): its 4 nearest texels bilinearly, those whose
+// block's surface lies at d only (none: the texel of its block). The guide in the value's alpha (GUIDE_A) or in
+// guide's red channel
+float4 fog_block_upsample<let GUIDE_A : bool>(uint value, uint guide, uint scale, uint2 px, float d)
+{
+    Texture2D tex = getTexture(value);
+    Texture2D gt = getTexture(guide);
+    const int2 last = int2((globals.render_size + scale - 1u) / scale) - 1;
+    const float2 q = (float2(px) + 0.5f) / float(scale) - 0.5f;
     const int2 q0 = int2(floor(q));
     const float2 fr = q - float2(q0);
     float4 sum = 0.0f;
@@ -778,17 +844,29 @@ public float4 fog_dense_at(FogData* f, uint2 px, float d)
         const float w = ((i & 1u) != 0u ? fr.x : 1.0f - fr.x) * ((i >> 1u) != 0u ? fr.y : 1.0f - fr.y);
         if (w <= 0.0f) { continue; }
         const int3 c = int3(clamp(q0 + int2(int(i & 1u), int(i >> 1u)), 0, last), 0);
-        const float g = dep.Load(c).r;
-        if (d > 0.0f ? abs(g - d) > TAU_FOG_LIGHTS_DEPTH_REL * d : g > 0.0f) { continue; }
+        if (fog_block_other(d, GUIDE_A ? tex.Load(c).a : gt.Load(c).r)) { continue; }
         sum += tex.Load(c) * w;
         wsum += w;
     }
-    return wsum > 1e-3f ? sum / wsum : tex.Load(int3(clamp(int2(px / s), 0, last), 0));
+    return wsum > 1e-3f ? sum / wsum : tex.Load(int3(clamp(int2(px / scale), 0, last), 0));
 }
 
-// the march's share in front of view depth d at screen uv (a transparent surface, a per-pixel light's sample): linear
-// over the dense extinction's mean view depth +- sqrt(3) x its spread; (in-scatter x exposure less what it hides x
-// the share, the transmittance ^ the share), (0, 0, 0, 1) without it
+// the share of a half-res pass's in-scatter in front of view depth d: linear over its mean view depth m.x +- sqrt(3) x
+// its spread m.y (exact for an even chord; several sources weighted by theirs)
+float fog_front_share(float2 m, float d)
+{ return m.y > 0.0f ? saturate(0.5f + (d - m.x) / (3.4641016f * m.y)) : (d >= m.x ? 1.0f : 0.0f); }
+
+// the march's (in-scatter x exposure less the grid's in-scatter it hides, the dense volumes' transmittance) from the
+// camera to the surface at full-res pixel px, view depth d (0: the sky); (0, 0, 0, 1) without it
+public float4 fog_dense_at(FogData* f, uint2 px, float d)
+{
+    if (f == nullptr) { return float4(0.0f, 0.0f, 0.0f, 1.0f); }
+    if ((f.flags & TAU_FOG_DENSE_MARCH) == 0u) { return float4(0.0f, 0.0f, 0.0f, 1.0f); }
+    return fog_block_upsample<false>(f.dense_scatter, f.dense_depth, f.dense_scale, px, d);
+}
+
+// the march's share in front of view depth d at screen uv (a transparent surface, a per-pixel light's sample):
+// (in-scatter x exposure less what it hides x the share, the transmittance ^ the share), (0, 0, 0, 1) without it
 public float4 fog_dense_front(FogData* f, float2 uv, float d)
 {
     if (f == nullptr) { return float4(0.0f, 0.0f, 0.0f, 1.0f); }
@@ -798,44 +876,24 @@ public float4 fog_dense_front(FogData* f, float2 uv, float d)
     const float2 px = uv * float2(globals.render_size);
     const float2 m = getTexture(f.dense_depth).Load(int3(min(uint2(px) / s, size - 1u), 0)).gb;
     if (m.x <= 0.0f) { return float4(0.0f, 0.0f, 0.0f, 1.0f); }
-    const float share = m.y > 0.0f ? saturate(0.5f + (d - m.x) / (3.4641016f * m.y)) : (d >= m.x ? 1.0f : 0.0f);
+    const float share = fog_front_share(m, d);
     if (share <= 0.0f) { return float4(0.0f, 0.0f, 0.0f, 1.0f); }
     const float4 v = getTexture(f.dense_scatter)
                          .SampleLevel(getSampler(SAMPLER_LINEAR_CLAMP), px / (float(s) * float2(size)), 0.0f);
     return float4(v.rgb * share, pow(max(v.a, 0.0f), share));
 }
 
-// the per-pixel lights' (fog_lights.slang) in-scatter x exposure in front of the surface at full-res pixel px, view
-// depth d (0: the sky): the 4 nearest texels bilinearly, those whose block's surface lies at d only (none: the texel of
-// its block); 0 without them
+// the per-pixel lights' in-scatter x exposure in front of the surface at full-res pixel px, view depth d (0: the sky);
+// 0 without them
 public float3 fog_pixel_lights(FogData* f, uint2 px, float d)
 {
     if (f == nullptr) { return 0.0f; }
     if ((f.flags & TAU_FOG_PIXEL_LIGHTS) == 0u) { return 0.0f; }
-    Texture2D tex = getTexture(f.lights_inscatter);
-    const uint s = f.lights_scale;
-    const int2 last = int2((globals.render_size + s - 1u) / s) - 1;
-    const float2 q = (float2(px) + 0.5f) / float(s) - 0.5f;
-    const int2 q0 = int2(floor(q));
-    const float2 fr = q - float2(q0);
-    float3 sum = 0.0f;
-    float wsum = 0.0f;
-    for (uint i = 0; i < 4u; ++i)
-    {
-        const float w = ((i & 1u) != 0u ? fr.x : 1.0f - fr.x) * ((i >> 1u) != 0u ? fr.y : 1.0f - fr.y);
-        if (w <= 0.0f) { continue; }
-        const float4 v = tex.Load(int3(clamp(q0 + int2(int(i & 1u), int(i >> 1u)), 0, last), 0));
-        if (d > 0.0f ? abs(v.a - d) > TAU_FOG_LIGHTS_DEPTH_REL * d : v.a > 0.0f) { continue; }
-        sum += v.rgb * w;
-        wsum += w;
-    }
-    return wsum > 1e-3f ? sum / wsum : tex.Load(int3(clamp(int2(px / s), 0, last), 0)).rgb;
+    return fog_block_upsample<true>(f.lights_inscatter, f.lights_inscatter, f.lights_scale, px, d).rgb;
 }
 
 // the per-pixel lights' in-scatter in front of a transparent surface at screen uv, view depth d (the image behind it
-// holds all of it, which the surface's blend dims): the texel's x the share accumulated before d, linear over the
-// in-scatter's mean depth +- sqrt(3) x its spread (exact for an even chord; lights at several depths weighted by
-// theirs), its block's
+// holds all of it, which the surface's blend dims): the texel's x its share in front of d, its block's
 public float3 fog_pixel_lights_front(FogData* f, float2 uv, float d)
 {
     if (f == nullptr) { return 0.0f; }
@@ -845,7 +903,7 @@ public float3 fog_pixel_lights_front(FogData* f, float2 uv, float d)
     const float2 px = uv * float2(globals.render_size);
     const float2 m = getTexture(f.lights_depth).Load(int3(min(uint2(px) / s, size - 1u), 0)).rg;
     if (m.x <= 0.0f) { return 0.0f; }
-    const float share = m.y > 0.0f ? saturate(0.5f + (d - m.x) / (3.4641016f * m.y)) : (d >= m.x ? 1.0f : 0.0f);
+    const float share = fog_front_share(m, d);
     if (share <= 0.0f) { return 0.0f; }
     return getTexture(f.lights_inscatter)
                .SampleLevel(getSampler(SAMPLER_LINEAR_CLAMP), px / (float(s) * float2(size)), 0.0f)

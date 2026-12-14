@@ -499,8 +499,9 @@
 // own floor)
 #define TAU_FOG_LIGHTS_GROUP 8u
 #define TAU_FOG_LIGHTS_MIN_DIST 0.1f
-// a texel whose block's surface lies within this share of a pixel's view depth: the same surface (upsample, history)
-#define TAU_FOG_LIGHTS_DEPTH_REL 0.1f
+// the per-pixel lights' and the march's texels (tau_fog.slang fog_block_same): a block's surface within this share of
+// a view depth is the same surface (upsample, history)
+#define TAU_FOG_BLOCK_DEPTH_REL 0.1f
 
 // the visibility buffer's clear value
 #define TAU_VIS_NONE 0xFFFFFFFFu

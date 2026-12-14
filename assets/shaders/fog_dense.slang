@@ -274,35 +274,13 @@ void cs_dense_march(uint3 tid: SV_DispatchThreadID, uint3 gtid: SV_GroupThreadID
     const FogDenseParams p = march_params();
     FogData* f = fog_data();
     const bool valid = all(tid.xy < p.size);
-    const uint2 last = globals.render_size - 1u;
-    const uint2 base = min(tid.xy, p.size - 1u) * p.scale;
-
-    // the block's nearest surface (reverse depth: the largest), its view depth (0: the sky)
-    float dev = 0.0f;
-    uint2 dpx = min(base, last);
-    for (uint y = 0u; y < p.scale; ++y)
-    {
-        for (uint x = 0u; x < p.scale; ++x)
-        {
-            const uint2 q = min(base + uint2(x, y), last);
-            const float v = getTexture(p.depth).Load(int3(q, 0)).r;
-            if (v > dev)
-            {
-                dev = v;
-                dpx = q;
-            }
-        }
-    }
-    const float guide = dev > 0.0f ? view_depth(dev) : 0.0f;
-
-    // the ray through the block's centre: t = view depth x scale
-    const float2 uv = min(float2(base) + 0.5f * float(p.scale), float2(globals.render_size) - 0.5f) *
-                      globals.inv_render_size;
-    const float scale = froxel_ray_scale(uv);
+    const FogBlock b = fog_block(p.depth, min(tid.xy, p.size - 1u) * p.scale, p.scale);
+    const float2 uv = b.uv;
+    const float ray_scale = b.ray_scale;
     const float3 cam = globals.camera_pos.xyz;
-    const float3 d = normalize(froxel_world(uv, 1.0f) - cam);
+    const float3 d = b.d;
     const float3 wo = -d;
-    const float t_end = guide > 0.0f ? guide * scale : TAU_FOG_FAR;
+    const float t_end = b.t_end;
 
     // the dense volumes the ray crosses and the hull of their chords
     uint mask = 0u;
@@ -331,7 +309,7 @@ void cs_dense_march(uint3 tid: SV_DispatchThreadID, uint3 gtid: SV_GroupThreadID
         const float step = max(voxel, (t1 - t0) / float(max(p.steps, 1u)));
         const float jitter = screen_noise(tid.xy, NOISE_FOG_DENSE).x;
         const LightMedium lm = light_medium();
-        float4 grid_prev = froxel_fog_tap(f, uv, t0 / scale);
+        float4 grid_prev = froxel_fog_tap(f, uv, t0 / ray_scale);
         float3 lit = 0.0f;
         uint since = 4u;
         float ts = t0;
@@ -353,8 +331,7 @@ void cs_dense_march(uint3 tid: SV_DispatchThreadID, uint3 gtid: SV_GroupThreadID
                 m &= m - 1u;
                 FogDenseVolume* v = fog_dense(f, i);
                 const float3 q = fog_dense_local(v, pos);
-                const float3 dl = float3(dot(v.world_to_local[0].xyz, d), dot(v.world_to_local[1].xyz, d),
-                                         dot(v.world_to_local[2].xyz, d));
+                const float3 dl = dense_local_dir(v, d);
                 if (any(abs(q) >= 1.0f))
                 {
                     float3 ol2, dl2;
@@ -379,13 +356,13 @@ void cs_dense_march(uint3 tid: SV_DispatchThreadID, uint3 gtid: SV_GroupThreadID
             {
                 // nothing to march until there: the grid behind what is hidden so far
                 ts = min(tm + max(skip, 1e-3f), t1);
-                const float4 grid_cur = froxel_fog_tap(f, uv, ts / scale);
+                const float4 grid_cur = froxel_fog_tap(f, uv, ts / ray_scale);
                 H += (1.0f - T) * (grid_cur.rgb - grid_prev.rgb);
                 grid_prev = grid_cur;
                 continue;
             }
             const float te = ts + len;
-            const float4 grid_cur = froxel_fog_tap(f, uv, te / scale);
+            const float4 grid_cur = froxel_fog_tap(f, uv, te / ray_scale);
             if (sigma > 0.0f)
             {
                 // the light at every step while bright, every 2nd / 4th as the transmittance falls
@@ -414,7 +391,7 @@ void cs_dense_march(uint3 tid: SV_DispatchThreadID, uint3 gtid: SV_GroupThreadID
                 const float tmid = T * exp(-0.5f * sigma * len);
                 H += (1.0f - tmid) * (grid_cur.rgb - grid_prev.rgb);
                 const float w = T - T * ts_;
-                const float z = tm / scale;
+                const float z = tm / ray_scale;
                 mom += w * float3(1.0f, z, z * z);
                 T *= ts_;
             }
@@ -424,7 +401,7 @@ void cs_dense_march(uint3 tid: SV_DispatchThreadID, uint3 gtid: SV_GroupThreadID
             if (T < 0.01f) { break; }
         }
         // behind the dense volumes up to the surface
-        const float4 grid_end = froxel_fog_tap(f, uv, t_end / scale);
+        const float4 grid_end = froxel_fog_tap(f, uv, t_end / ray_scale);
         H += (1.0f - T) * (grid_end.rgb - grid_prev.rgb);
     }
     float4 cur = float4(S - H, T);
@@ -443,50 +420,40 @@ void cs_dense_march(uint3 tid: SV_DispatchThreadID, uint3 gtid: SV_GroupThreadID
     if (!valid) { return; }
     float4 o = cur;
     float2 od = dm;
+    // last frame's at the medium's depth (the billows lie in the volume, not on the surface behind)
     if (p.hist_in != 0u && p.blend < 1.0f)
     {
-        // last frame's at the medium's depth (the billows lie in the volume, not on the surface behind)
-        const float t_rep = dm.x > 0.0f ? dm.x * scale : (guide > 0.0f ? t_end : 100.0f);
-        const float4 pc_rep = mul(globals.prev_view_proj, float4(cam + d * t_rep, 1.0f));
-        // the surface behind the ray, where last frame saw it
-        const float prev_guide = guide > 0.0f ? mul(globals.prev_view_proj, float4(cam + d * t_end, 1.0f)).w : 0.0f;
-        if (pc_rep.w > 1e-4f)
+        float2 huv;
+        float prev_guide;
+        if (fog_block_history(b, dm.x, p.scale, p.size, huv, prev_guide))
         {
-            const float2 puv = pc_rep.xy / pc_rep.w * 0.5f + 0.5f;
-            if (all(puv >= 0.0f) && all(puv <= 1.0f))
+            const float4 hd = getTexture(p.hist_depth_in).SampleLevel(getSampler(SAMPLER_LINEAR_CLAMP), huv, 0.0f);
+            float4 hv = getTexture(p.hist_in).SampleLevel(getSampler(SAMPLER_LINEAR_CLAMP), huv, 0.0f);
+            if (!fog_block_other(prev_guide, hd.r) && all(isfinite(hv)) && all(isfinite(hd)))
             {
-                const float2 huv = puv * float2(globals.render_size) / (float(p.scale) * float2(p.size));
-                const float4 hd =
-                    getTexture(p.hist_depth_in).SampleLevel(getSampler(SAMPLER_LINEAR_CLAMP), huv, 0.0f);
-                const bool same = prev_guide > 0.0f ? abs(hd.r - prev_guide) <= TAU_FOG_LIGHTS_DEPTH_REL * prev_guide
-                                                    : hd.r <= 0.0f;
-                float4 hv = getTexture(p.hist_in).SampleLevel(getSampler(SAMPLER_LINEAR_CLAMP), huv, 0.0f);
-                if (same && all(isfinite(hv)) && all(isfinite(hd)))
+                float4 mn = cur;
+                float4 mx = cur;
+                for (int y = -1; y <= 1; ++y)
                 {
-                    float4 mn = cur;
-                    float4 mx = cur;
-                    for (int y = -1; y <= 1; ++y)
+                    for (int x = -1; x <= 1; ++x)
                     {
-                        for (int x = -1; x <= 1; ++x)
-                        {
-                            const int2 q = int2(gtid.xy) + int2(x, y);
-                            if (any(q < 0) || any(q >= int(TAU_FOG_DENSE_GROUP))) { continue; }
-                            if (any(uint2(int2(tid.xy) + int2(x, y)) >= p.size)) { continue; }
-                            const float4 v = g_cur[uint(q.y) * TAU_FOG_DENSE_GROUP + uint(q.x)];
-                            mn = min(mn, v);
-                            mx = max(mx, v);
-                        }
+                        const int2 q = int2(gtid.xy) + int2(x, y);
+                        if (any(q < 0) || any(q >= int(TAU_FOG_DENSE_GROUP))) { continue; }
+                        if (any(uint2(int2(tid.xy) + int2(x, y)) >= p.size)) { continue; }
+                        const float4 v = g_cur[uint(q.y) * TAU_FOG_DENSE_GROUP + uint(q.x)];
+                        mn = min(mn, v);
+                        mx = max(mx, v);
                     }
-                    hv.rgb *= history_scale();
-                    o = lerp(clamp(hv, mn, mx), cur, p.blend);
-                    // the depth moments blended by the extinction each side brings
-                    const float wh = (1.0f - p.blend) * (1.0f - hv.a) * float(hd.g > 0.0f);
-                    const float wc = p.blend * (1.0f - cur.a) * float(dm.x > 0.0f);
-                    if (wh + wc > 0.0f) { od = (hd.gb * wh + dm * wc) / (wh + wc); }
                 }
+                hv.rgb *= history_scale();
+                o = lerp(clamp(hv, mn, mx), cur, p.blend);
+                // the depth moments blended by the extinction each side brings
+                const float wh = (1.0f - p.blend) * (1.0f - hv.a) * float(hd.g > 0.0f);
+                const float wc = p.blend * (1.0f - cur.a) * float(dm.x > 0.0f);
+                if (wh + wc > 0.0f) { od = (hd.gb * wh + dm * wc) / (wh + wc); }
             }
         }
     }
     getStorageImage(p.out)[tid.xy] = all(isfinite(o)) ? o : float4(0.0f, 0.0f, 0.0f, 1.0f);
-    getStorageImage(p.depth_out)[tid.xy] = float4(guide, all(isfinite(od)) ? od : 0.0f, 0.0f);
+    getStorageImage(p.depth_out)[tid.xy] = float4(b.guide, all(isfinite(od)) ? od : 0.0f, 0.0f);
 }

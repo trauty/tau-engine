@@ -101,14 +101,11 @@ bool clip_volumes(FogData* f, uint mask, uint dense, float3 d, inout float lo, i
         const uint i = firstbitlow(dense);
         dense &= dense - 1u;
         FogDenseVolume* v = fog_dense(f, i);
-        const float3 t0 = (v.aabb_lo - globals.camera_pos.xyz) * inv;
-        const float3 t1 = (v.aabb_hi - globals.camera_pos.xyz) * inv;
-        const float e = max(max(max(min(t0.x, t1.x), min(t0.y, t1.y)), min(t0.z, t1.z)), lo);
-        const float x = min(min(min(max(t0.x, t1.x), max(t0.y, t1.y)), max(t0.z, t1.z)), hi);
-        if (e < x)
+        const float2 box = ray_box(v, globals.camera_pos.xyz, inv, lo, hi);
+        if (box.x < box.y)
         {
-            a = min(a, e);
-            b = max(b, x);
+            a = min(a, box.x);
+            b = max(b, box.y);
         }
     }
     while (mask != 0u)
@@ -119,16 +116,11 @@ bool clip_volumes(FogData* f, uint mask, uint dense, float3 d, inout float lo, i
         for (uint k = i; k < (i < 31u ? i + 1u : f.volume_count); ++k)
         {
             const FogVolume v = fog_volume(f, k);
-            const float3 t0 = (v.aabb_lo - globals.camera_pos.xyz) * inv;
-            const float3 t1 = (v.aabb_hi - globals.camera_pos.xyz) * inv;
-            const float3 mn = min(t0, t1);
-            const float3 mx = max(t0, t1);
-            const float e = max(max(max(mn.x, mn.y), mn.z), lo);
-            const float x = min(min(min(mx.x, mx.y), mx.z), hi);
-            if (e < x)
+            const float2 box = ray_box(v.aabb_lo, v.aabb_hi, globals.camera_pos.xyz, inv, lo, hi);
+            if (box.x < box.y)
             {
-                a = min(a, e);
-                b = max(b, x);
+                a = min(a, box.x);
+                b = max(b, box.y);
             }
         }
     }
@@ -149,33 +141,9 @@ void fog_lights<let DENSE : bool>(uint3 tid, uint3 gtid)
     const FogLightsParams p = params();
     FogData* f = fog_data();
     const bool valid = all(tid.xy < p.size);
-    const uint2 last = globals.render_size - 1u;
-    const uint2 base = min(tid.xy, p.size - 1u) * p.scale;
-
-    // the block's nearest surface (reverse depth: the largest), its view depth (0: the sky)
-    float dev = 0.0f;
-    uint2 dpx = min(base, last);
-    for (uint y = 0u; y < p.scale; ++y)
-    {
-        for (uint x = 0u; x < p.scale; ++x)
-        {
-            const uint2 q = min(base + uint2(x, y), last);
-            const float v = getTexture(p.depth).Load(int3(q, 0)).r;
-            if (v > dev)
-            {
-                dev = v;
-                dpx = q;
-            }
-        }
-    }
-    const float guide = dev > 0.0f ? view_depth(dev) : 0.0f;
-
-    // the ray through the block's centre, camera relative: t = view depth x scale
-    const float2 uv = min(float2(base) + 0.5f * float(p.scale), float2(globals.render_size) - 0.5f) *
-                      globals.inv_render_size;
-    const float scale = froxel_ray_scale(uv);
-    const float3 d = normalize(froxel_world(uv, 1.0f) - globals.camera_pos.xyz);
-    const float t_end = guide > 0.0f ? guide * scale : TAU_FOG_FAR;
+    const FogBlock b = fog_block(p.depth, min(tid.xy, p.size - 1u) * p.scale, p.scale);
+    // camera relative: t = view depth x b.ray_scale
+    const float3 d = b.d;
 
     Light* lights = (Light*)p.lights;
     LightShape* shapes = (LightShape*)p.shapes;
@@ -198,7 +166,7 @@ void fog_lights<let DENSE : bool>(uint3 tid, uint3 gtid)
         if (h2 >= r2) { continue; }
         const float half_chord = sqrt(r2 - h2);
         float lo = max(tc - half_chord, 0.0f);
-        float hi = min(tc + half_chord, t_end);
+        float hi = min(tc + half_chord, b.t_end);
         if (lo >= hi) { continue; }
         // a spot's outer cone (below 90 degrees)
         if ((light.flags & TAU_LIGHT_SPOT) != 0u)
@@ -253,7 +221,7 @@ void fog_lights<let DENSE : bool>(uint3 tid, uint3 gtid)
             if (vis <= 0.0f) { continue; }
             const float lt = DENSE ? light_medium_transmittance_dense(lm, pos, light, slot)
                                    : light_medium_transmittance(lm, pos, light.position, slot);
-            float w = hg_phase(dot(l, d), m.g) * vis * lt * froxel_transmittance(f, uv, t / scale) *
+            float w = hg_phase(dot(l, d), m.g) * vis * lt * froxel_transmittance(f, b.uv, t / b.ray_scale) *
                       (span * h / (ct * ct));
             if (march) { w *= exp(-tau_d); }
             const float3 c = m.sigma_s * li * (w * vol);
@@ -269,7 +237,7 @@ void fog_lights<let DENSE : bool>(uint3 tid, uint3 gtid)
     if (mom.x > 0.0f && all(isfinite(mom)))
     {
         const float mu = mom.y / mom.x;
-        dm = float2(mu, sqrt(max(mom.z / mom.x - mu * mu, 0.0f))) / scale;
+        dm = float2(mu, sqrt(max(mom.z / mom.x - mu * mu, 0.0f))) / b.ray_scale;
     }
 
     // this frame's neighbourhood: the history clamped to it
@@ -278,51 +246,41 @@ void fog_lights<let DENSE : bool>(uint3 tid, uint3 gtid)
     if (!valid) { return; }
     float3 o = S;
     float2 od = dm;
+    // last frame's at the in-scatter's depth (the glow lies in the cone, not on the surface behind)
     if (p.hist_in != 0u && p.blend < 1.0f)
     {
-        // last frame's at the in-scatter's depth (the glow lies in the cone, not on the surface behind)
-        const float t_rep = dm.x > 0.0f ? dm.x * scale : (guide > 0.0f ? t_end : 100.0f);
-        const float4 pc_rep = mul(globals.prev_view_proj, float4(globals.camera_pos.xyz + d * t_rep, 1.0f));
-        // the surface behind the ray, where last frame saw it
-        const float prev_guide =
-            guide > 0.0f ? mul(globals.prev_view_proj, float4(globals.camera_pos.xyz + d * t_end, 1.0f)).w : 0.0f;
-        if (pc_rep.w > 1e-4f)
+        float2 huv;
+        float prev_guide;
+        if (fog_block_history(b, dm.x, p.scale, p.size, huv, prev_guide))
         {
-            const float2 puv = pc_rep.xy / pc_rep.w * 0.5f + 0.5f;
-            if (all(puv >= 0.0f) && all(puv <= 1.0f))
+            const float4 hv = getTexture(p.hist_in).SampleLevel(getSampler(SAMPLER_LINEAR_CLAMP), huv, 0.0f);
+            if (!fog_block_other(prev_guide, hv.a) && all(isfinite(hv)))
             {
-                const float2 huv = puv * float2(globals.render_size) / (float(p.scale) * float2(p.size));
-                float4 hv = getTexture(p.hist_in).SampleLevel(getSampler(SAMPLER_LINEAR_CLAMP), huv, 0.0f);
-                const bool same = prev_guide > 0.0f ? abs(hv.a - prev_guide) <= TAU_FOG_LIGHTS_DEPTH_REL * prev_guide
-                                                    : hv.a <= 0.0f;
-                if (same && all(isfinite(hv)))
+                float3 mn = S;
+                float3 mx = S;
+                for (int y = -1; y <= 1; ++y)
                 {
-                    float3 mn = S;
-                    float3 mx = S;
-                    for (int y = -1; y <= 1; ++y)
+                    for (int x = -1; x <= 1; ++x)
                     {
-                        for (int x = -1; x <= 1; ++x)
-                        {
-                            const int2 q = int2(gtid.xy) + int2(x, y);
-                            if (any(q < 0) || any(q >= int(TAU_FOG_LIGHTS_GROUP))) { continue; }
-                            if (any(uint2(int2(tid.xy) + int2(x, y)) >= p.size)) { continue; }
-                            const float3 v = g_cur[uint(q.y) * TAU_FOG_LIGHTS_GROUP + uint(q.x)];
-                            mn = min(mn, v);
-                            mx = max(mx, v);
-                        }
+                        const int2 q = int2(gtid.xy) + int2(x, y);
+                        if (any(q < 0) || any(q >= int(TAU_FOG_LIGHTS_GROUP))) { continue; }
+                        if (any(uint2(int2(tid.xy) + int2(x, y)) >= p.size)) { continue; }
+                        const float3 v = g_cur[uint(q.y) * TAU_FOG_LIGHTS_GROUP + uint(q.x)];
+                        mn = min(mn, v);
+                        mx = max(mx, v);
                     }
-                    const float3 hc = clamp(hv.rgb * history_scale(), mn, mx);
-                    o = lerp(hc, S, p.blend);
-                    // the depth moments blended by the luminance each side brings
-                    const float2 hd =
-                        getTexture(p.hist_depth_in).SampleLevel(getSampler(SAMPLER_LINEAR_CLAMP), huv, 0.0f).rg;
-                    const float wh = (1.0f - p.blend) * luminance(hc) * float(hd.x > 0.0f);
-                    const float wc = p.blend * luminance(S) * float(dm.x > 0.0f);
-                    if (wh + wc > 0.0f && all(isfinite(hd))) { od = (hd * wh + dm * wc) / (wh + wc); }
                 }
+                const float3 hc = clamp(hv.rgb * history_scale(), mn, mx);
+                o = lerp(hc, S, p.blend);
+                // the depth moments blended by the luminance each side brings
+                const float2 hd =
+                    getTexture(p.hist_depth_in).SampleLevel(getSampler(SAMPLER_LINEAR_CLAMP), huv, 0.0f).rg;
+                const float wh = (1.0f - p.blend) * luminance(hc) * float(hd.x > 0.0f);
+                const float wc = p.blend * luminance(S) * float(dm.x > 0.0f);
+                if (wh + wc > 0.0f && all(isfinite(hd))) { od = (hd * wh + dm * wc) / (wh + wc); }
             }
         }
     }
-    getStorageImage(p.out)[tid.xy] = float4(all(isfinite(o)) ? o : 0.0f, guide);
+    getStorageImage(p.out)[tid.xy] = float4(all(isfinite(o)) ? o : 0.0f, b.guide);
     getStorageImage(p.depth_out)[tid.xy] = float4(all(isfinite(od)) ? od : 0.0f, 0.0f, 0.0f);
 }
