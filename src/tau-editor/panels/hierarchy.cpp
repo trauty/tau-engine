@@ -3,21 +3,16 @@
 #include "imgui.h"
 #include "tau-editor/asset_editors.h"
 #include "tau-editor/commands.h"
+#include "tau-editor/editor_camera.h"
 #include "tau-editor/history.h"
-#include "tau-editor/keymap.h"
 #include "tau-editor/panels/asset_browser.h"
 #include "tau-editor/prefab_edit.h"
 #include "tau-editor/prefab_stage.h"
-#include "tau/asset.h"
-#include "tau/assets/prefab.h"
+#include "tau-editor/scene_edit.h"
 #include "tau/components/prefab.h"
 #include "tau/components/tag.h"
 #include "tau/components/transform.h"
 #include "tau/ecs_fwd.h"
-#include "tau/entity.h"
-#include "tau/guid.h"
-#include "tau/prefab.h"
-#include "tau/serialization.h"
 #include "tau/systems/enabled.h"
 #include "tau/systems/guid.h"
 #include "tau/systems/transform.h"
@@ -28,8 +23,8 @@
 #include <cstring>
 #include <optional>
 #include <string>
-#include <unordered_map>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 
 namespace tau::editor::panels
@@ -42,21 +37,6 @@ namespace tau::editor::panels
             BEFORE,
             INTO,
             AFTER,
-        };
-
-        enum class action_kind_e : u8
-        {
-            NONE,
-            CREATE,
-            REMOVE,
-            DUPLICATE,
-            RENAME,
-        };
-
-        struct action_t
-        {
-            action_kind_e kind = action_kind_e::NONE;
-            ecs::entity_t entity = ecs::NULL_ENTITY;
         };
 
         struct drop_t
@@ -78,23 +58,20 @@ namespace tau::editor::panels
 
             u64 renaming = 0;
             bool rename_focus = false;
+            // the tab to the front and focused, for a rename from elsewhere
+            bool focus_window = false;
             char rename_buf[256] = {};
 
             std::unordered_set<u64> reveal;
 
             // applied after drawing, the tree must not change mid loop
-            action_t action;
+            // started at the next draw: the double click's row
+            ecs::entity_t rename = ecs::NULL_ENTITY;
             std::optional<drop_t> drop;
             std::optional<std::pair<std::string, ecs::entity_t>> asset_drop;
         };
 
         state_t g;
-
-        std::string display_name(const world_t& world, ecs::entity_t entity)
-        {
-            const tag_t* tag = world.registry.try_get<tag_t>(entity);
-            return tag ? tag->name : "Entity " + std::to_string(ecs::get_entity_id(entity));
-        }
 
         ecs::entity_t parent_of(const world_t& world, ecs::entity_t entity)
         { return transform_system::parent(world.registry, entity); }
@@ -108,139 +85,9 @@ namespace tau::editor::panels
             return false;
         }
 
-        void append_subtree(const world_t& world, ecs::entity_t root, std::vector<ecs::entity_t>& out)
-        {
-            out.push_back(root);
-            for (ecs::entity_t child = transform_system::first_child(world.registry, root); child != ecs::NULL_ENTITY;
-                 child = transform_system::next_sibling(world.registry, child))
-            {
-                append_subtree(world, child, out);
-            }
-        }
-
-        std::vector<ecs::entity_t> tree_order(const world_t& world)
-        {
-            std::vector<ecs::entity_t> order;
-            for (ecs::entity_t root = transform_system::first_root(world.registry); root != ecs::NULL_ENTITY;
-                 root = transform_system::next_sibling(world.registry, root))
-            {
-                append_subtree(world, root, order);
-            }
-            return order;
-        }
-
-        std::vector<ecs::entity_t> selected_roots(world_t& world, const editor_context_t& ctx)
-        {
-            std::vector<ecs::entity_t> roots;
-            auto add = [&](ecs::entity_t entity)
-            {
-                if (!ctx.selection.contains(guid_system::of(world.registry, entity))) { return; }
-                for (ecs::entity_t p = parent_of(world, entity); p != ecs::NULL_ENTITY; p = parent_of(world, p))
-                {
-                    if (ctx.selection.contains(guid_system::of(world.registry, p))) { return; }
-                }
-                roots.push_back(entity);
-            };
-
-            for (const ecs::entity_t entity : tree_order(world)) { add(entity); }
-            for (const ecs::entity_t entity : world.registry.view<ecs::entity_t>())
-            {
-                if (!world.registry.all_of<transform_t>(entity)) { add(entity); }
-            }
-
-            std::erase(roots, prefab_stage::root(world));
-            return roots;
-        }
-
-        std::string count_label(const char* verb, const world_t& world, const std::vector<ecs::entity_t>& entities)
-        {
-            if (entities.size() == 1) { return std::string(verb) + " " + display_name(world, entities.front()); }
-            return std::string(verb) + " " + std::to_string(entities.size()) + " Entities";
-        }
-
-        void create_entity(world_t& world, editor_context_t& ctx, ecs::entity_t parent)
-        {
-            if (parent == ecs::NULL_ENTITY) { parent = prefab_stage::root(world); }
-
-            const u64 guid = guid::generate();
-            const history::target_t target = history::entity_target(guid);
-            history::begin(world, "Create Entity", {&target, 1});
-
-            const entity_ref_t entity = entity::create(world, "New Entity", guid);
-            if (entity.other(parent).has<transform_t>())
-            {
-                entity.set_parent(entity.other(parent));
-                g.reveal.insert(guid_system::of(world.registry, parent));
-            }
-            ctx.selection.set(guid);
-            g.anchor = guid;
-
-            history::end(world);
-        }
-
-        // children go along, referrers are in the step for undo
-        void delete_selection(world_t& world, editor_context_t& ctx)
-        {
-            const std::vector<ecs::entity_t> roots = selected_roots(world, ctx);
-            if (roots.empty()) { return; }
-
-            std::vector<ecs::entity_t> doomed;
-            for (const ecs::entity_t root : roots) { append_subtree(world, root, doomed); }
-            // an instance's parts without a transform go with its root: in the step too
-            prefab::append_loose_parts(world, roots, doomed);
-
-            std::vector<history::target_t> targets;
-            for (const ecs::entity_t entity : doomed)
-            {
-                targets.push_back(history::entity_target(guid_system::ensure(world.registry, entity)));
-            }
-            for (const ecs::entity_t entity : serialization::find_referrers(world, doomed))
-            {
-                targets.push_back(history::entity_target(guid_system::ensure(world.registry, entity)));
-            }
-
-            history::begin(world, count_label("Delete", world, roots), targets);
-
-            entity::destroy_now(world, roots);
-            ctx.selection.clear();
-
-            history::end(world);
-        }
-
-        void duplicate_selection(world_t& world, editor_context_t& ctx)
-        {
-            const std::vector<ecs::entity_t> roots = selected_roots(world, ctx);
-            if (roots.empty()) { return; }
-
-            std::vector<ecs::entity_t> entities;
-            for (const ecs::entity_t root : roots) { append_subtree(world, root, entities); }
-            prefab::append_loose_parts(world, roots, entities);
-
-            std::unordered_map<u64, u64> new_guids;
-            std::vector<history::target_t> targets;
-            for (const ecs::entity_t entity : entities)
-            {
-                const u64 copy = guid::generate();
-                new_guids.emplace(guid_system::ensure(world.registry, entity), copy);
-                targets.push_back(history::entity_target(copy));
-            }
-
-            history::begin(world, count_label("Duplicate", world, roots), targets);
-            serialization::duplicate_entities(world, entities, new_guids);
-
-            ctx.selection.clear();
-            for (const ecs::entity_t root : roots)
-            {
-                ctx.selection.guids.push_back(new_guids.at(guid_system::of(world.registry, root)));
-            }
-            g.anchor = ctx.selection.primary();
-
-            history::end(world);
-        }
-
         void start_rename(world_t& world, ecs::entity_t entity)
         {
-            const std::string name = display_name(world, entity);
+            const std::string name = scene_edit::display_name(world, entity);
             std::snprintf(g.rename_buf, sizeof(g.rename_buf), "%s", name.c_str());
 
             g.renaming = guid_system::ensure(world.registry, entity);
@@ -255,7 +102,10 @@ namespace tau::editor::panels
         {
             const ecs::entity_t entity = guid_system::find(world.registry, g.renaming);
             g.renaming = 0;
-            if (!apply || entity == ecs::NULL_ENTITY || display_name(world, entity) == g.rename_buf) { return; }
+            if (!apply || entity == ecs::NULL_ENTITY || scene_edit::display_name(world, entity) == g.rename_buf)
+            {
+                return;
+            }
 
             const history::target_t target = history::entity_target(guid_system::of(world.registry, entity));
             history::begin(world, "Rename", {&target, 1});
@@ -266,7 +116,7 @@ namespace tau::editor::panels
         std::vector<ecs::entity_t> dragged_entities(world_t& world, const editor_context_t& ctx, u64 guid)
         {
             std::vector<ecs::entity_t> moved;
-            if (ctx.selection.contains(guid)) { moved = selected_roots(world, ctx); }
+            if (ctx.selection.contains(guid)) { moved = scene_edit::selected_roots(world, ctx); }
             else if (const ecs::entity_t entity = guid_system::find(world.registry, guid); entity != ecs::NULL_ENTITY)
             {
                 moved.push_back(entity);
@@ -301,7 +151,8 @@ namespace tau::editor::panels
 
             const bool same_parent = std::all_of(drop.moved.begin(), drop.moved.end(),
                                                  [&](ecs::entity_t e) { return parent_of(world, e) == drop.parent; });
-            history::begin(world, count_label(same_parent ? "Reorder" : "Reparent", world, drop.moved), targets);
+            history::begin(world, scene_edit::count_label(same_parent ? "Reorder" : "Reparent", world, drop.moved),
+                           targets);
             for (const ecs::entity_t entity : drop.moved)
             {
                 transform_system::set_parent_keep_world(world.registry, entity, drop.parent, drop.before);
@@ -316,9 +167,10 @@ namespace tau::editor::panels
             const ImGuiIO& io = ImGui::GetIO();
             g.dragged = false;
 
-            if (io.KeyShift && g.anchor != 0)
+            const u64 anchor = ctx.selection.contains(g.anchor) ? g.anchor : ctx.selection.primary();
+            if (io.KeyShift && anchor != 0)
             {
-                const auto a = std::find(g.last_rows.begin(), g.last_rows.end(), g.anchor);
+                const auto a = std::find(g.last_rows.begin(), g.last_rows.end(), anchor);
                 const auto b = std::find(g.last_rows.begin(), g.last_rows.end(), guid);
                 if (a != g.last_rows.end() && b != g.last_rows.end())
                 {
@@ -420,7 +272,7 @@ namespace tau::editor::panels
             if (renaming) { flags |= ImGuiTreeNodeFlags_AllowOverlap; }
             if (g.reveal.contains(guid)) { ImGui::SetNextItemOpen(true); }
 
-            const std::string name = display_name(world, entity);
+            const std::string name = scene_edit::display_name(world, entity);
             const bool part = world.registry.all_of<prefab_part_t>(entity);
             const bool off = !enabled_system::enabled_in_hierarchy(world.registry, entity);
             if (part || off)
@@ -447,10 +299,7 @@ namespace tau::editor::panels
                     ctx.selection.set(guid);
                     g.anchor = guid;
                 }
-                if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left))
-                {
-                    g.action = {action_kind_e::RENAME, entity};
-                }
+                if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) { g.rename = entity; }
 
                 if (transform && ImGui::BeginDragDropSource())
                 {
@@ -466,24 +315,16 @@ namespace tau::editor::panels
                 }
                 if (transform) { draw_drop_target(world, ctx, entity); }
 
+                // the right click selected the row
                 if (ImGui::BeginPopupContextItem())
                 {
-                    if (ImGui::MenuItem("Create Child", nullptr, false, transform))
-                    {
-                        g.action = {action_kind_e::CREATE, entity};
-                    }
-                    if (ImGui::MenuItem("Duplicate", keymap::label(keymap::action_e::DUPLICATE).c_str()))
-                    {
-                        g.action = {action_kind_e::DUPLICATE, entity};
-                    }
-                    if (ImGui::MenuItem("Rename", keymap::label(keymap::action_e::RENAME).c_str()))
-                    {
-                        g.action = {action_kind_e::RENAME, entity};
-                    }
-                    if (ImGui::MenuItem("Delete", keymap::label(keymap::action_e::DELETE_SELECTION).c_str()))
-                    {
-                        g.action = {action_kind_e::REMOVE, entity};
-                    }
+                    ImGui::BeginDisabled(!transform);
+                    commands::menu_item(ctx, {.command = commands::command_e::CREATE_ENTITY, .guid = guid},
+                                        "Create Child");
+                    ImGui::EndDisabled();
+                    commands::menu_item(ctx, commands::command_e::DUPLICATE_ENTITIES);
+                    commands::menu_item(ctx, {.command = commands::command_e::RENAME_ENTITY, .guid = guid});
+                    commands::menu_item(ctx, commands::command_e::DELETE_ENTITIES);
                     if (const ecs::entity_t root = prefab_edit::instance_root(world, entity); root != ecs::NULL_ENTITY)
                     {
                         ImGui::Separator();
@@ -564,34 +405,44 @@ namespace tau::editor::panels
 
             if (ImGui::BeginPopupContextItem("##hierarchy_empty_menu"))
             {
-                if (ImGui::MenuItem("Create Entity")) { g.action = {action_kind_e::CREATE, ecs::NULL_ENTITY}; }
+                commands::menu_item(ctx, commands::command_e::CREATE_ENTITY);
                 ImGui::EndPopup();
             }
         }
 
-        void run_action(world_t& world, editor_context_t& ctx)
+        void run_rename(world_t& world)
         {
-            const action_t action = g.action;
-            g.action = {};
-
-            switch (action.kind)
-            {
-            case action_kind_e::NONE: break;
-            case action_kind_e::CREATE: create_entity(world, ctx, action.entity); break;
-            case action_kind_e::REMOVE: delete_selection(world, ctx); break;
-            case action_kind_e::DUPLICATE: duplicate_selection(world, ctx); break;
-            case action_kind_e::RENAME:
-                if (world.registry.valid(action.entity)) { start_rename(world, action.entity); }
-                break;
-            }
+            const ecs::entity_t entity = std::exchange(g.rename, ecs::NULL_ENTITY);
+            if (world.registry.valid(entity)) { start_rename(world, entity); }
         }
     } // namespace
 
+    void init_hierarchy(editor_context_t&)
+    {
+        commands::set(commands::command_e::RENAME_ENTITY,
+                      {.id = "rename",
+                       .label = "Rename",
+                       .keys = {ImGuiKey_F2},
+                       .scope = commands::scope_e::SCENE,
+                       .enabled = [](const editor_context_t& ctx)
+                       { return ctx.selection.primary() != 0 && !ctx.handle_dragging; },
+                       .run =
+                           [](world_t& world, editor_context_t& ctx, const commands::request_t& request)
+                       {
+                           const u64 guid = request.guid != 0 ? request.guid : ctx.selection.primary();
+                           const ecs::entity_t entity = guid_system::find(world.registry, guid);
+                           if (entity == ecs::NULL_ENTITY) { return; }
+                           start_rename(world, entity);
+                           g.focus_window = true;
+                       }});
+    }
+
     void draw_hierarchy(world_t& world, editor_context_t& ctx)
     {
+        if (std::exchange(g.focus_window, false)) { ImGui::SetNextWindowFocus(); }
         if (ImGui::Begin("Hierarchy"))
         {
-            if (ImGui::Button("+ Create Entity")) { g.action = {action_kind_e::CREATE, ecs::NULL_ENTITY}; }
+            commands::button(ctx, commands::command_e::CREATE_ENTITY, "+ Create Entity");
 
             ImGui::Separator();
 
@@ -627,19 +478,9 @@ namespace tau::editor::panels
                 g.pending_click = 0;
             }
 
-            // keys also work from the viewport, focus decides
-            const bool in_scope =
-                ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) || ctx.is_viewport_focused;
-            if (in_scope && g.renaming == 0 && !ctx.handle_dragging)
+            if (ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) && !editor_camera::flying())
             {
-                const ecs::entity_t primary = guid_system::find(world.registry, ctx.selection.primary());
-                if (keymap::pressed(keymap::action_e::DELETE_SELECTION)) { g.action = {action_kind_e::REMOVE}; }
-                if (keymap::pressed(keymap::action_e::DUPLICATE)) { g.action = {action_kind_e::DUPLICATE}; }
-                if (keymap::pressed(keymap::action_e::RENAME) && primary != ecs::NULL_ENTITY)
-                {
-                    g.action = {action_kind_e::RENAME, primary};
-                    ImGui::SetWindowFocus();
-                }
+                commands::set_focus(commands::scope_e::SCENE);
             }
 
             if (g.asset_drop)
@@ -655,7 +496,7 @@ namespace tau::editor::panels
                 move_entities(world, *g.drop);
                 g.drop.reset();
             }
-            run_action(world, ctx);
+            run_rename(world);
         }
 
         ImGui::End();

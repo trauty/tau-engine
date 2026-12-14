@@ -19,8 +19,8 @@ namespace tau::editor::viewport_input
     bool to_pixel(const editor_context_t& ctx, vec3 world, vec2& out);
     bool mouse_ray(const editor_context_t& ctx, ray_t& out);
 
-    // RMB: camera, LMB: handles, then selection
-    void update(world_t& world, editor_context_t& ctx);
+    // a left click in the viewport without a drag: a pick
+    void update(editor_context_t& ctx);
 
     void frame_selection(world_t& world, editor_context_t& ctx);
     void frame_entities(world_t& world, editor_context_t& ctx, std::span<const ecs::entity_t> entities);

@@ -1,6 +1,7 @@
 #include "light_gizmos.h"
 
 #include "tau-editor/editor_context.h"
+#include "tau-editor/scene_view.h"
 #include "tau/components/light.h"
 #include "tau/components/transform.h"
 #include "tau/ecs.h"
@@ -115,7 +116,11 @@ namespace tau::editor::light_gizmos
         for (const ecs::entity_t entity : view)
         {
             const light_t& light = view.get<light_t>(entity);
-            if (!ctx.show_lights && !ctx.selection.contains(guid_system::of(reg, entity))) { continue; }
+            if (!scene_view::shows(scene_view::gizmo_e::LIGHTS) &&
+                !ctx.selection.contains(guid_system::of(reg, entity)))
+            {
+                continue;
+            }
 
             const frame_t f = frame_of(transform_system::shown_world_matrix(reg, entity));
             switch (light.type)

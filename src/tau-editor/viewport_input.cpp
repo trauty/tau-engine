@@ -3,7 +3,6 @@
 #include "imgui.h"
 #include "tau-editor/editor_context.h"
 #include "tau-editor/handle_math.h"
-#include "tau-editor/keymap.h"
 #include "tau/asset.h"
 #include "tau/assets/mesh.h"
 #include "tau/components/renderer.h"
@@ -126,24 +125,12 @@ namespace tau::editor::viewport_input
         if (entity != ecs::NULL_ENTITY) { frame_entities(world, ctx, {&entity, 1}); }
     }
 
-    void update(world_t& world, editor_context_t& ctx)
+    void update(editor_context_t& ctx)
     {
         if (ctx.cur_mode != editor_mode_e::EDIT) { return; }
 
-        ImGuiIO& io = ImGui::GetIO();
+        const ImGuiIO& io = ImGui::GetIO();
         const bool flying = editor_camera::flying();
-        const bool over_viewport = ctx.is_viewport_hovered || ctx.is_viewport_focused;
-
-        if (over_viewport && !flying && !io.WantTextInput && !ctx.handle_dragging)
-        {
-            using keymap::action_e;
-            if (keymap::pressed(action_e::SELECT_TOOL)) { ctx.handle_mode = handle_mode_e::NONE; }
-            if (keymap::pressed(action_e::MOVE_TOOL)) { ctx.handle_mode = handle_mode_e::MOVE; }
-            if (keymap::pressed(action_e::ROTATE_TOOL)) { ctx.handle_mode = handle_mode_e::ROTATE; }
-            if (keymap::pressed(action_e::SCALE_TOOL)) { ctx.handle_mode = handle_mode_e::SCALE; }
-            if (keymap::pressed(action_e::FRAME_SELECTION)) { frame_selection(world, ctx); }
-            if (keymap::pressed(action_e::DESELECT)) { ctx.selection.clear(); }
-        }
 
         // press in the viewport, release within the slop: a click
         const vec2 pixel = mouse_in_viewport(ctx);

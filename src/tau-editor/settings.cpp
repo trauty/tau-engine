@@ -2,8 +2,8 @@
 
 #include "imgui.h"
 #include "imgui_internal.h"
+#include "tau-editor/commands.h"
 #include "tau-editor/editor_context.h"
-#include "tau-editor/keymap.h"
 #include "tau-editor/project_manager.h"
 #include "tau/log.h"
 #include "tau/os.h"
@@ -15,6 +15,7 @@
 #include <json/json.hpp>
 #include <optional>
 #include <string>
+#include <utility>
 
 namespace tau::editor::settings
 {
@@ -39,15 +40,27 @@ namespace tau::editor::settings
 
         look_t look;
 
+        using commands::command_e;
+        using commands::scope_e;
+
         struct capture_t
         {
-            keymap::action_e action;
+            command_e command;
             bool secondary = false;
         };
 
         std::optional<capture_t> capture;
+        bool g_open = false;
+        bool g_focus = false;
 
-        constexpr size_t ACTION_COUNT = static_cast<size_t>(keymap::action_e::COUNT);
+        constexpr size_t COMMAND_COUNT = static_cast<size_t>(command_e::COUNT);
+
+        constexpr const char* SCOPE_NAMES[] = {"Everywhere", "Scene view and Hierarchy", "Assets"};
+
+        bool bindable(command_e command) { return commands::get(command).id[0] != '\0'; }
+
+        // keys of different panels never meet
+        bool scopes_meet(scope_e a, scope_e b) { return a == b || a == scope_e::ANY || b == scope_e::ANY; }
 
         std::string settings_path() { return project_manager::user_dir() + "editor_settings.json"; }
 
@@ -69,35 +82,39 @@ namespace tau::editor::settings
             style.FontScaleMain = look.ui_scale;
         }
 
-        const char* clash(keymap::action_e action, ImGuiKeyChord chord)
+        const char* clash(command_e command, ImGuiKeyChord chord)
         {
-            for (size_t i = 0; i < ACTION_COUNT; i++)
+            const scope_e scope = commands::get(command).scope;
+            for (size_t i = 0; i < COMMAND_COUNT; i++)
             {
-                const auto other = static_cast<keymap::action_e>(i);
-                if (other == action) { continue; }
+                const auto other = static_cast<command_e>(i);
+                if (other == command || !bindable(other) || !scopes_meet(scope, commands::get(other).scope))
+                {
+                    continue;
+                }
 
-                const keymap::binding_t& binding = keymap::get(other);
-                if (binding.primary == chord || binding.secondary == chord) { return binding.name; }
+                const keymap::keys_t& keys = commands::keys(other);
+                if (keys.primary == chord || keys.secondary == chord) { return commands::get(other).label; }
             }
             return nullptr;
         }
 
-        bool binding_button(keymap::action_e action, bool secondary)
+        bool binding_button(command_e command, bool secondary)
         {
-            const keymap::binding_t& binding = keymap::get(action);
-            const ImGuiKeyChord chord = secondary ? binding.secondary : binding.primary;
-            const bool capturing = capture && capture->action == action && capture->secondary == secondary;
+            const keymap::keys_t& keys = commands::keys(command);
+            const ImGuiKeyChord chord = secondary ? keys.secondary : keys.primary;
+            const bool capturing = capture && capture->command == command && capture->secondary == secondary;
             bool changed = false;
 
             ImGui::PushID(secondary ? 1 : 0);
 
-            const char* other = chord != 0 ? clash(action, chord) : nullptr;
+            const char* other = chord != 0 ? clash(command, chord) : nullptr;
             if (other) { ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 0.6f, 0.2f, 1.0f)); }
 
             const std::string text = capturing ? "Press keys..." : chord != 0 ? keymap::chord_name(chord) : "-";
             if (ImGui::Button((text + "##bind").c_str(), ImVec2(-FLT_MIN, 0.0f)))
             {
-                capture = capture_t{action, secondary};
+                capture = capture_t{command, secondary};
             }
 
             if (other)
@@ -108,7 +125,7 @@ namespace tau::editor::settings
 
             if (ImGui::IsItemClicked(ImGuiMouseButton_Right))
             {
-                keymap::set(action, secondary ? binding.primary : 0, secondary ? 0 : binding.secondary);
+                commands::bind(command, {secondary ? keys.primary : 0, secondary ? 0 : keys.secondary});
                 capture.reset();
                 changed = true;
             }
@@ -124,7 +141,7 @@ namespace tau::editor::settings
                     }
 
                     const ImGuiKeyChord pressed = key | ImGui::GetIO().KeyMods;
-                    keymap::set(action, secondary ? binding.primary : pressed, secondary ? pressed : binding.secondary);
+                    commands::bind(command, {secondary ? keys.primary : pressed, secondary ? pressed : keys.secondary});
                     capture.reset();
                     changed = true;
                     break;
@@ -144,51 +161,57 @@ namespace tau::editor::settings
             bool changed = false;
             ImGui::TextDisabled("Click a shortcut and press the keys, right click clears it.");
 
-            constexpr ImGuiTableFlags flags = ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerV;
-            if (ImGui::BeginTable("##keymap", 4, flags))
+            for (size_t scope = 0; scope < static_cast<size_t>(scope_e::COUNT); scope++)
             {
-                ImGui::TableSetupColumn("Action", ImGuiTableColumnFlags_WidthStretch, 1.2f);
-                ImGui::TableSetupColumn("Shortcut", ImGuiTableColumnFlags_WidthStretch, 1.0f);
-                ImGui::TableSetupColumn("Alternative", ImGuiTableColumnFlags_WidthStretch, 1.0f);
-                ImGui::TableSetupColumn("", ImGuiTableColumnFlags_WidthFixed);
-                ImGui::TableHeadersRow();
+                ImGui::SeparatorText(SCOPE_NAMES[scope]);
+                ImGui::PushID(static_cast<i32>(scope));
 
-                for (size_t i = 0; i < ACTION_COUNT; i++)
+                constexpr ImGuiTableFlags flags = ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerV;
+                if (ImGui::BeginTable("##keymap", 4, flags))
                 {
-                    const auto action = static_cast<keymap::action_e>(i);
-                    const keymap::binding_t& binding = keymap::get(action);
-                    const keymap::binding_t& fallback = keymap::get_default(action);
+                    ImGui::TableSetupColumn("Command", ImGuiTableColumnFlags_WidthStretch, 1.2f);
+                    ImGui::TableSetupColumn("Shortcut", ImGuiTableColumnFlags_WidthStretch, 1.0f);
+                    ImGui::TableSetupColumn("Alternative", ImGuiTableColumnFlags_WidthStretch, 1.0f);
+                    ImGui::TableSetupColumn("", ImGuiTableColumnFlags_WidthFixed);
+                    if (scope == 0) { ImGui::TableHeadersRow(); }
 
-                    ImGui::TableNextRow();
-                    ImGui::PushID(static_cast<i32>(i));
-
-                    ImGui::TableNextColumn();
-                    ImGui::AlignTextToFramePadding();
-                    ImGui::TextUnformatted(binding.name);
-
-                    ImGui::TableNextColumn();
-                    changed |= binding_button(action, false);
-                    ImGui::TableNextColumn();
-                    changed |= binding_button(action, true);
-
-                    ImGui::TableNextColumn();
-                    ImGui::BeginDisabled(binding.primary == fallback.primary &&
-                                         binding.secondary == fallback.secondary);
-                    if (ImGui::SmallButton("Reset"))
+                    for (size_t i = 0; i < COMMAND_COUNT; i++)
                     {
-                        keymap::set(action, fallback.primary, fallback.secondary);
-                        changed = true;
-                    }
-                    ImGui::EndDisabled();
+                        const auto command = static_cast<command_e>(i);
+                        const commands::command_t& def = commands::get(command);
+                        if (!bindable(command) || static_cast<size_t>(def.scope) != scope) { continue; }
 
-                    ImGui::PopID();
+                        ImGui::TableNextRow();
+                        ImGui::PushID(static_cast<i32>(i));
+
+                        ImGui::TableNextColumn();
+                        ImGui::AlignTextToFramePadding();
+                        ImGui::TextUnformatted(def.label);
+
+                        ImGui::TableNextColumn();
+                        changed |= binding_button(command, false);
+                        ImGui::TableNextColumn();
+                        changed |= binding_button(command, true);
+
+                        ImGui::TableNextColumn();
+                        ImGui::BeginDisabled(commands::keys(command) == def.keys);
+                        if (ImGui::SmallButton("Reset"))
+                        {
+                            commands::bind(command, def.keys);
+                            changed = true;
+                        }
+                        ImGui::EndDisabled();
+
+                        ImGui::PopID();
+                    }
+                    ImGui::EndTable();
                 }
-                ImGui::EndTable();
+                ImGui::PopID();
             }
 
             if (ImGui::Button("Reset All"))
             {
-                keymap::reset_defaults();
+                commands::reset_keys();
                 capture.reset();
                 changed = true;
             }
@@ -229,9 +252,22 @@ namespace tau::editor::settings
         }
     } // namespace
 
+    void init()
+    {
+        commands::set(command_e::SETTINGS, {.id = "settings",
+                                            .label = "Settings",
+                                            .checked = [](const editor_context_t&, u32) { return g_open; },
+                                            .run =
+                                                [](world_t&, editor_context_t&, const commands::request_t&)
+                                            {
+                                                g_open = !g_open;
+                                                g_focus = g_open;
+                                            }});
+    }
+
     void load(editor_context_t& ctx)
     {
-        keymap::reset_defaults();
+        commands::reset_keys();
         look = {};
 
         std::ifstream file(settings_path());
@@ -242,10 +278,11 @@ namespace tau::editor::settings
         {
             // stores only diffs from defaults
             const nlohmann::json bindings = data.value("keymap", nlohmann::json::object());
-            for (size_t i = 0; i < ACTION_COUNT; i++)
+            for (size_t i = 0; i < COMMAND_COUNT; i++)
             {
-                const auto action = static_cast<keymap::action_e>(i);
-                const nlohmann::json entry = bindings.value(keymap::get_default(action).id, nlohmann::json{});
+                const auto command = static_cast<command_e>(i);
+                if (!bindable(command)) { continue; }
+                const nlohmann::json entry = bindings.value(commands::get(command).id, nlohmann::json{});
                 if (!entry.is_array()) { continue; }
 
                 auto chord_at = [&](size_t index)
@@ -254,7 +291,7 @@ namespace tau::editor::settings
                                ? keymap::parse_chord(entry[index].get<std::string>())
                                : 0;
                 };
-                keymap::set(action, chord_at(0), chord_at(1));
+                commands::bind(command, {chord_at(0), chord_at(1)});
             }
 
             const std::string theme = data.value("theme", std::string(THEME_IDS[0]));
@@ -281,14 +318,14 @@ namespace tau::editor::settings
     void save(const editor_context_t& ctx)
     {
         nlohmann::json bindings = nlohmann::json::object();
-        for (size_t i = 0; i < ACTION_COUNT; i++)
+        for (size_t i = 0; i < COMMAND_COUNT; i++)
         {
-            const auto action = static_cast<keymap::action_e>(i);
-            const keymap::binding_t& binding = keymap::get(action);
-            const keymap::binding_t& fallback = keymap::get_default(action);
-            if (binding.primary == fallback.primary && binding.secondary == fallback.secondary) { continue; }
+            const auto command = static_cast<command_e>(i);
+            const keymap::keys_t& keys = commands::keys(command);
+            if (!bindable(command) || keys == commands::get(command).keys) { continue; }
 
-            bindings[fallback.id] = {keymap::chord_name(binding.primary), keymap::chord_name(binding.secondary)};
+            bindings[commands::get(command).id] = {keymap::chord_name(keys.primary),
+                                                   keymap::chord_name(keys.secondary)};
         }
 
         const nlohmann::json data = {
@@ -309,10 +346,11 @@ namespace tau::editor::settings
     {
         bool changed = false;
 
-        if (ctx.show_settings)
+        if (g_open)
         {
             ImGui::SetNextWindowSize(ImVec2(560.0f, 440.0f), ImGuiCond_FirstUseEver);
-            if (ImGui::Begin("Settings", &ctx.show_settings))
+            if (std::exchange(g_focus, false)) { ImGui::SetNextWindowFocus(); }
+            if (ImGui::Begin("Settings", &g_open))
             {
                 if (ImGui::BeginTabBar("##settings_tabs"))
                 {
@@ -337,7 +375,7 @@ namespace tau::editor::settings
             ImGui::End();
         }
 
-        if (!ctx.show_settings) { capture.reset(); }
+        if (!g_open) { capture.reset(); }
         keymap::set_capturing(capture.has_value());
 
         if (changed) { save(ctx); }

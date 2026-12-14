@@ -1,0 +1,258 @@
+#include "scene_edit.h"
+
+#include "tau-editor/commands.h"
+#include "tau-editor/editor_context.h"
+#include "tau-editor/history.h"
+#include "tau-editor/prefab_edit.h"
+#include "tau-editor/prefab_stage.h"
+#include "tau-editor/viewport_input.h"
+#include "tau/asset.h"
+#include "tau/components/tag.h"
+#include "tau/components/transform.h"
+#include "tau/engine.h"
+#include "tau/entity.h"
+#include "tau/guid.h"
+#include "tau/prefab.h"
+#include "tau/serialization.h"
+#include "tau/systems/guid.h"
+#include "tau/systems/transform.h"
+#include "tau/world.h"
+
+#include <unordered_map>
+
+namespace tau::editor::scene_edit
+{
+    namespace
+    {
+        using commands::command_e;
+        using commands::request_t;
+
+        std::vector<ecs::entity_t> tree_order(const world_t& world)
+        {
+            std::vector<ecs::entity_t> order;
+            for (ecs::entity_t root = transform_system::first_root(world.registry); root != ecs::NULL_ENTITY;
+                 root = transform_system::next_sibling(world.registry, root))
+            {
+                append_subtree(world, root, order);
+            }
+            return order;
+        }
+
+        ecs::entity_t primary(const world_t& world, const editor_context_t& ctx)
+        { return guid_system::find(world.registry, ctx.selection.primary()); }
+
+        bool editing(const editor_context_t& ctx) { return ctx.cur_mode == editor_mode_e::EDIT; }
+
+        bool has_selection(const editor_context_t& ctx) { return !ctx.selection.empty() && !ctx.handle_dragging; }
+
+        // the request's instance root, else the primary selection's
+        ecs::entity_t instance_of(world_t& world, const editor_context_t& ctx, u64 guid)
+        {
+            const ecs::entity_t entity = guid != 0 ? guid_system::find(world.registry, guid) : primary(world, ctx);
+            return entity != ecs::NULL_ENTITY ? prefab_edit::instance_root(world, entity) : ecs::NULL_ENTITY;
+        }
+
+        bool can_edit_instance(const editor_context_t& ctx)
+        { return editing(ctx) && instance_of(engine::get_active_world(), ctx, 0) != ecs::NULL_ENTITY; }
+
+        // a model's prefab is read-only, an instance inside the open prefab applies through the stage
+        bool can_apply(const editor_context_t& ctx)
+        {
+            if (!can_edit_instance(ctx) || prefab_stage::is_open()) { return false; }
+            world_t& world = engine::get_active_world();
+            const std::string path = prefab_edit::prefab_path(world, instance_of(world, ctx, 0));
+            return !path.empty() && !assets::split_sub_asset(path).has_value();
+        }
+
+        void create_entity(world_t& world, editor_context_t& ctx, u64 parent_guid)
+        {
+            ecs::entity_t parent = parent_guid != 0 ? guid_system::find(world.registry, parent_guid) : ecs::NULL_ENTITY;
+            if (parent == ecs::NULL_ENTITY) { parent = prefab_stage::root(world); }
+
+            const u64 guid = guid::generate();
+            const history::target_t target = history::entity_target(guid);
+            history::begin(world, "Create Entity", {&target, 1});
+
+            const entity_ref_t entity = entity::create(world, "New Entity", guid);
+            if (entity.other(parent).has<transform_t>()) { entity.set_parent(entity.other(parent)); }
+            ctx.selection.set(guid);
+            ctx.scroll_to_selection = true;
+
+            history::end(world);
+        }
+
+        // children go along, referrers are in the step for undo
+        void delete_selection(world_t& world, editor_context_t& ctx)
+        {
+            const std::vector<ecs::entity_t> roots = selected_roots(world, ctx);
+            if (roots.empty()) { return; }
+
+            std::vector<ecs::entity_t> doomed;
+            for (const ecs::entity_t root : roots) { append_subtree(world, root, doomed); }
+            // an instance's parts without a transform go with its root: in the step too
+            prefab::append_loose_parts(world, roots, doomed);
+
+            std::vector<history::target_t> targets;
+            for (const ecs::entity_t entity : doomed)
+            {
+                targets.push_back(history::entity_target(guid_system::ensure(world.registry, entity)));
+            }
+            for (const ecs::entity_t entity : serialization::find_referrers(world, doomed))
+            {
+                targets.push_back(history::entity_target(guid_system::ensure(world.registry, entity)));
+            }
+
+            history::begin(world, count_label("Delete", world, roots), targets);
+
+            entity::destroy_now(world, roots);
+            ctx.selection.clear();
+
+            history::end(world);
+        }
+
+        void duplicate_selection(world_t& world, editor_context_t& ctx)
+        {
+            const std::vector<ecs::entity_t> roots = selected_roots(world, ctx);
+            if (roots.empty()) { return; }
+
+            std::vector<ecs::entity_t> entities;
+            for (const ecs::entity_t root : roots) { append_subtree(world, root, entities); }
+            prefab::append_loose_parts(world, roots, entities);
+
+            std::unordered_map<u64, u64> new_guids;
+            std::vector<history::target_t> targets;
+            for (const ecs::entity_t entity : entities)
+            {
+                const u64 copy = guid::generate();
+                new_guids.emplace(guid_system::ensure(world.registry, entity), copy);
+                targets.push_back(history::entity_target(copy));
+            }
+
+            history::begin(world, count_label("Duplicate", world, roots), targets);
+            serialization::duplicate_entities(world, entities, new_guids);
+
+            ctx.selection.clear();
+            for (const ecs::entity_t root : roots)
+            {
+                ctx.selection.guids.push_back(new_guids.at(guid_system::of(world.registry, root)));
+            }
+
+            history::end(world);
+        }
+    } // namespace
+
+    void init(editor_context_t&)
+    {
+        constexpr commands::scope_e SCENE = commands::scope_e::SCENE;
+
+        commands::set(command_e::CREATE_ENTITY,
+                      {.id = "create_entity",
+                       .label = "Create Entity",
+                       .enabled = [](const editor_context_t& ctx) { return ctx.project_loaded; },
+                       .run = [](world_t& world, editor_context_t& ctx, const request_t& request)
+                       { create_entity(world, ctx, request.guid); }});
+        commands::set(command_e::DUPLICATE_ENTITIES, {.id = "duplicate",
+                                                      .label = "Duplicate",
+                                                      .keys = {ImGuiMod_Ctrl | ImGuiKey_D},
+                                                      .scope = SCENE,
+                                                      .enabled = &has_selection,
+                                                      .run = [](world_t& world, editor_context_t& ctx, const request_t&)
+                                                      { duplicate_selection(world, ctx); }});
+        commands::set(command_e::DELETE_ENTITIES, {.id = "delete",
+                                                   .label = "Delete",
+                                                   .keys = {ImGuiKey_Delete},
+                                                   .scope = SCENE,
+                                                   .enabled = &has_selection,
+                                                   .run = [](world_t& world, editor_context_t& ctx, const request_t&)
+                                                   { delete_selection(world, ctx); }});
+        commands::set(command_e::FRAME_SELECTION,
+                      {.id = "frame_selection",
+                       .label = "Frame Selection",
+                       .keys = {ImGuiKey_F},
+                       .scope = SCENE,
+                       .enabled = [](const editor_context_t& ctx) { return editing(ctx) && !ctx.selection.empty(); },
+                       .run = [](world_t& world, editor_context_t& ctx, const request_t&)
+                       { viewport_input::frame_selection(world, ctx); }});
+        commands::set(command_e::DESELECT,
+                      {.id = "deselect",
+                       .label = "Deselect",
+                       .keys = {ImGuiKey_Escape},
+                       .scope = SCENE,
+                       .enabled = &has_selection,
+                       .run = [](world_t&, editor_context_t& ctx, const request_t&) { ctx.selection.clear(); }});
+
+        commands::set(command_e::REVERT_PREFAB,
+                      {.id = "revert_prefab",
+                       .label = "Revert Prefab",
+                       .enabled = &can_edit_instance,
+                       .run = [](world_t& world, editor_context_t& ctx, const request_t& request)
+                       {
+                           const ecs::entity_t root = instance_of(world, ctx, request.guid);
+                           if (root != ecs::NULL_ENTITY) { prefab_edit::revert(world, root); }
+                       }});
+        commands::set(command_e::APPLY_PREFAB,
+                      {.id = "apply_prefab",
+                       .label = "Apply Prefab",
+                       .enabled = &can_apply,
+                       .run = [](world_t& world, editor_context_t& ctx, const request_t& request)
+                       {
+                           const ecs::entity_t root = instance_of(world, ctx, request.guid);
+                           if (root != ecs::NULL_ENTITY) { prefab_edit::apply(world, root); }
+                       }});
+        commands::set(command_e::UNPACK_PREFAB,
+                      {.id = "unpack_prefab",
+                       .label = "Unpack Prefab",
+                       .enabled = &can_edit_instance,
+                       .run = [](world_t& world, editor_context_t& ctx, const request_t& request)
+                       {
+                           const ecs::entity_t root = instance_of(world, ctx, request.guid);
+                           if (root != ecs::NULL_ENTITY) { prefab_edit::unpack(world, root); }
+                       }});
+    }
+
+    std::string display_name(const world_t& world, ecs::entity_t entity)
+    {
+        const tag_t* tag = world.registry.try_get<tag_t>(entity);
+        return tag ? tag->name : "Entity " + std::to_string(ecs::get_entity_id(entity));
+    }
+
+    void append_subtree(const world_t& world, ecs::entity_t root, std::vector<ecs::entity_t>& out)
+    {
+        out.push_back(root);
+        for (ecs::entity_t child = transform_system::first_child(world.registry, root); child != ecs::NULL_ENTITY;
+             child = transform_system::next_sibling(world.registry, child))
+        {
+            append_subtree(world, child, out);
+        }
+    }
+
+    std::vector<ecs::entity_t> selected_roots(world_t& world, const editor_context_t& ctx)
+    {
+        std::vector<ecs::entity_t> roots;
+        auto add = [&](ecs::entity_t entity)
+        {
+            if (!ctx.selection.contains(guid_system::of(world.registry, entity))) { return; }
+            for (ecs::entity_t p = transform_system::parent(world.registry, entity); p != ecs::NULL_ENTITY;
+                 p = transform_system::parent(world.registry, p))
+            {
+                if (ctx.selection.contains(guid_system::of(world.registry, p))) { return; }
+            }
+            roots.push_back(entity);
+        };
+
+        for (const ecs::entity_t entity : tree_order(world)) { add(entity); }
+        for (const ecs::entity_t entity : world.registry.view<ecs::entity_t>())
+        {
+            if (!world.registry.all_of<transform_t>(entity)) { add(entity); }
+        }
+
+        std::erase(roots, prefab_stage::root(world));
+        return roots;
+    }
+
+    std::string count_label(const char* verb, const world_t& world, const std::vector<ecs::entity_t>& entities)
+    {
+        if (entities.size() == 1) { return std::string(verb) + " " + display_name(world, entities.front()); }
+        return std::string(verb) + " " + std::to_string(entities.size()) + " Entities";
+    }
+} // namespace tau::editor::scene_edit

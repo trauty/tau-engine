@@ -11,7 +11,7 @@ namespace tau
     struct editor_context_t;
 } // namespace tau
 
-// everything that changes what the editor has open
+// every editor action: menus, buttons, shortcuts and code push requests, the next frame's start runs them
 namespace tau::editor::commands
 {
     enum class command_e : u8
@@ -31,10 +31,61 @@ namespace tau::editor::commands
         OPEN_PREFAB,
         CLOSE_PREFAB,
         OPEN_PROJECT,
+        PROJECT_MANAGER,
         QUIT,
         RECOMPILE,
         CANCEL_BUILD,
+        REPLAY_ON_RELOAD,
+
+        UNDO,
+        REDO,
+
+        // the selection; guid: the parent, the entity or the instance root instead
+        CREATE_ENTITY,
+        DUPLICATE_ENTITIES,
+        RENAME_ENTITY,
+        DELETE_ENTITIES,
+        FRAME_SELECTION,
+        DESELECT,
+        REVERT_PREFAB,
+        APPLY_PREFAB,
+        UNPACK_PREFAB,
+
+        SELECT_TOOL,
+        MOVE_TOOL,
+        ROTATE_TOOL,
+        SCALE_TOOL,
+        // handle axes: local or world
+        HANDLE_SPACE,
+
+        // the asset browser's selection; path: the asset instead
+        RENAME_ASSET,
+        DUPLICATE_ASSETS,
+        DELETE_ASSETS,
+
+        // value: the debug view
+        DEBUG_VIEW,
+        // value: scene_view::gizmo_e
+        GIZMO,
+        POST_PROCESSING,
+        STATS,
+
+        SETTINGS,
+        PROJECT_SETTINGS,
+        GRAPHICS_SETTINGS,
+        RENDER_DEBUG,
+        FREEZE_CULLING,
         CAPTURE_GPU_FRAME,
+        COUNT,
+    };
+
+    // where a command's keys work: ANY everywhere, the others while their panel has focus (the scene view also
+    // while hovered, unless another scope has focus)
+    enum class scope_e : u8
+    {
+        ANY,
+        SCENE,
+        ASSETS,
         COUNT,
     };
 
@@ -59,21 +110,38 @@ namespace tau::editor::commands
         command_e command = command_e::COUNT;
         std::string path;
         u64 guid = 0;
+        u32 value = 0;
         answer_e answer = answer_e::NONE;
     };
 
     struct command_t
     {
+        // the binding's key in the editor settings; empty: no keys (it needs a path or value)
+        const char* id = "";
         const char* label = "";
-        keymap::action_e shortcut = keymap::action_e::COUNT;
+        keymap::keys_t keys;
+        scope_e scope = scope_e::ANY;
+        // fires again while held
+        bool repeat = false;
         discards_e discards = discards_e::NOTHING;
 
         bool (*enabled)(const editor_context_t& ctx) = nullptr;
+        // a toggle's state, ticked in menus
+        bool (*checked)(const editor_context_t& ctx, u32 value) = nullptr;
         void (*run)(world_t& world, editor_context_t& ctx, const request_t& request) = nullptr;
     };
 
+    // binds its keys as the default
     void set(command_e command, const command_t& def);
+    const command_t& get(command_e command);
     bool enabled(const editor_context_t& ctx, command_e command);
+    bool checked(const editor_context_t& ctx, command_e command, u32 value = 0);
+
+    const keymap::keys_t& keys(command_e command);
+    void bind(command_e command, const keymap::keys_t& keys);
+    void reset_keys();
+    // the primary chord's name, empty without one
+    std::string shortcut(command_e command);
 
     // any thread, file dialogs answer from theirs
     void push(request_t request);
@@ -81,12 +149,21 @@ namespace tau::editor::commands
 
     // start of the frame
     void run_pending(world_t& world, editor_context_t& ctx);
-    // pushes the commands whose shortcut was pressed
+
+    // this frame, while drawing: the panel owning the scope has focus, or (the scene view) the mouse
+    void set_focus(scope_e scope);
+    void set_hover(scope_e scope);
+    // after the panels: pushes the commands whose keys were pressed in an active scope
     void poll_shortcuts(const editor_context_t& ctx);
 
-    // label, shortcut and enabled state from the command, push on click
+    // label, shortcut, tick and enabled state from the command, push on click
+    void menu_item(const editor_context_t& ctx, const request_t& request, const char* label = nullptr);
     void menu_item(const editor_context_t& ctx, command_e command, const char* label = nullptr);
+    // a ticked toggle draws pressed
     bool button(const editor_context_t& ctx, command_e command, const char* label = nullptr, bool small = false);
+    void checkbox(const editor_context_t& ctx, command_e command, const char* label = nullptr);
+    // the hovered item's tooltip, with the shortcut
+    void tooltip(command_e command, const char* text);
 
     // modal for a command waiting on unsaved changes, after the panels
     void draw_unsaved_prompt(const editor_context_t& ctx);

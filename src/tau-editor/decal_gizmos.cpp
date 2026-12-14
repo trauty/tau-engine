@@ -1,6 +1,7 @@
 #include "decal_gizmos.h"
 
 #include "tau-editor/editor_context.h"
+#include "tau-editor/scene_view.h"
 #include "tau/components/decal.h"
 #include "tau/components/transform.h"
 #include "tau/ecs.h"
@@ -30,7 +31,11 @@ namespace tau::editor::decal_gizmos
         auto view = reg.view<decal_t, transform_t>();
         for (const ecs::entity_t entity : view)
         {
-            if (!ctx.show_decals && !ctx.selection.contains(guid_system::of(reg, entity))) { continue; }
+            if (!scene_view::shows(scene_view::gizmo_e::DECALS) &&
+                !ctx.selection.contains(guid_system::of(reg, entity)))
+            {
+                continue;
+            }
             const mat4 m = transform_system::shown_world_matrix(reg, entity);
             // the box's 12 edges
             for (u32 i = 0; i < 8; i++)

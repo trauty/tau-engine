@@ -4,10 +4,10 @@
 #include "imgui_internal.h"
 #include "tau-editor/asset_editors.h"
 #include "tau-editor/asset_files.h"
+#include "tau-editor/commands.h"
 #include "tau-editor/data_edit.h"
 #include "tau-editor/events.h"
 #include "tau-editor/history.h"
-#include "tau-editor/keymap.h"
 #include "tau-editor/panels/hierarchy.h"
 #include "tau-editor/prefab_edit.h"
 #include "tau-editor/prefab_stage.h"
@@ -136,6 +136,8 @@ namespace tau::editor::panels
 
         bool editable(const editor_context_t& ctx)
         { return g.root == root_e::GAME && ctx.cur_mode == editor_mode_e::EDIT && !ctx.project_assets_dir.empty(); }
+
+        bool can_edit_assets(const editor_context_t& ctx) { return editable(ctx) && g.renaming.empty(); }
 
         // percent-encoded; a drive letter goes after a third slash (file:///C:/...)
         std::string file_url(const fs::path& path)
@@ -555,7 +557,6 @@ namespace tau::editor::panels
             if (ImGui::MenuItem("Revert", nullptr, false, editing && unsaved(item))) { history::revert_asset(doc); }
             ImGui::Separator();
 
-            const bool can = editable(ctx) && !item.sub;
             const asset_editors::asset_editor_t* editor = item.type ? asset_editors::of(item.type->id) : nullptr;
             if (item.sub && editor && editor->extract)
             {
@@ -570,19 +571,15 @@ namespace tau::editor::panels
                 }
                 ImGui::Separator();
             }
-            if (ImGui::MenuItem("Rename", keymap::label(keymap::action_e::RENAME).c_str(), false, can))
-            {
-                g.action = {action_kind_e::RENAME, item.rel};
-            }
-            if (ImGui::MenuItem("Duplicate", keymap::label(keymap::action_e::DUPLICATE).c_str(), false,
-                                can && !item.is_dir))
-            {
-                g.action = {action_kind_e::DUPLICATE};
-            }
-            if (ImGui::MenuItem("Delete", keymap::label(keymap::action_e::DELETE_SELECTION).c_str(), false, can))
-            {
-                g.action = {action_kind_e::REMOVE};
-            }
+            // the right click selected the item
+            using commands::command_e;
+            ImGui::BeginDisabled(item.sub);
+            commands::menu_item(ctx, {.command = command_e::RENAME_ASSET, .path = item.rel});
+            ImGui::BeginDisabled(item.is_dir);
+            commands::menu_item(ctx, command_e::DUPLICATE_ASSETS);
+            ImGui::EndDisabled();
+            commands::menu_item(ctx, command_e::DELETE_ASSETS);
+            ImGui::EndDisabled();
             ImGui::Separator();
             if (ImGui::MenuItem("Show in File Manager"))
             {
@@ -843,10 +840,49 @@ namespace tau::editor::panels
                 start_rename(made);
             }
         }
+
+        // a command at the frame's start: right away, on the request's asset, else the selection
+        void run_on(world_t& world, editor_context_t& ctx, const commands::request_t& request, action_kind_e kind)
+        {
+            if (!request.path.empty()) { g.selection = {request.path}; }
+            if (g.selection.empty()) { return; }
+
+            g.action = {kind, kind == action_kind_e::RENAME ? g.selection.back() : std::string()};
+            run_action(world, ctx);
+        }
     } // namespace
 
     void init_asset_browser(editor_context_t&)
     {
+        using commands::command_e;
+        using commands::request_t;
+        constexpr commands::scope_e ASSETS = commands::scope_e::ASSETS;
+
+        commands::set(command_e::RENAME_ASSET,
+                      {.id = "rename_asset",
+                       .label = "Rename",
+                       .keys = {ImGuiKey_F2},
+                       .scope = ASSETS,
+                       .enabled = &can_edit_assets,
+                       .run = [](world_t& world, editor_context_t& ctx, const request_t& request)
+                       { run_on(world, ctx, request, action_kind_e::RENAME); }});
+        commands::set(command_e::DUPLICATE_ASSETS,
+                      {.id = "duplicate_assets",
+                       .label = "Duplicate",
+                       .keys = {ImGuiMod_Ctrl | ImGuiKey_D},
+                       .scope = ASSETS,
+                       .enabled = &can_edit_assets,
+                       .run = [](world_t& world, editor_context_t& ctx, const request_t& request)
+                       { run_on(world, ctx, request, action_kind_e::DUPLICATE); }});
+        commands::set(command_e::DELETE_ASSETS,
+                      {.id = "delete_assets",
+                       .label = "Delete",
+                       .keys = {ImGuiKey_Delete},
+                       .scope = ASSETS,
+                       .enabled = &can_edit_assets,
+                       .run = [](world_t& world, editor_context_t& ctx, const request_t& request)
+                       { run_on(world, ctx, request, action_kind_e::REMOVE); }});
+
         // thumbnails are keyed by vfs path: a same-named file of the next project would show the old image
         events::on(events::event_e::PROJECT_OPENED,
                    [](world_t&, editor_context_t&)
@@ -908,15 +944,9 @@ namespace tau::editor::panels
                 g.inspect_on_release.clear();
             }
 
-            const bool focused = grid_focused || ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows);
-            if (focused && editable(ctx) && g.renaming.empty() && !g.selection.empty())
+            if (grid_focused || ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows))
             {
-                if (keymap::pressed(keymap::action_e::RENAME))
-                {
-                    g.action = {action_kind_e::RENAME, g.selection.back()};
-                }
-                if (keymap::pressed(keymap::action_e::DUPLICATE)) { g.action = {action_kind_e::DUPLICATE}; }
-                if (keymap::pressed(keymap::action_e::DELETE_SELECTION)) { g.action = {action_kind_e::REMOVE}; }
+                commands::set_focus(commands::scope_e::ASSETS);
             }
         }
 

@@ -7,7 +7,6 @@
 #include "tau-editor/events.h"
 #include "tau-editor/handle_math.h"
 #include "tau-editor/history.h"
-#include "tau-editor/keymap.h"
 #include "tau-editor/prefab_edit.h"
 #include "tau-editor/viewport_input.h"
 #include "tau/asset.h"
@@ -102,8 +101,8 @@ namespace tau::editor::prefab_stage
                        { open(world, ctx, request.path, request.guid); }});
         commands::set(
             commands::command_e::CLOSE_PREFAB,
-            {.label = "Close Prefab",
-             .shortcut = keymap::action_e::CLOSE_PREFAB,
+            {.id = "close_prefab",
+             .label = "Close Prefab",
              .enabled = [](const editor_context_t& ctx) { return editing(ctx) && g.open; },
              .run = [](world_t& world, editor_context_t& ctx, const commands::request_t&) { close(world, ctx); }});
     }
@@ -271,22 +270,14 @@ namespace tau::editor::prefab_stage
             frame(world, ctx);
         }
 
-        ImGui::SetCursorPos(ImVec2(ImGui::GetCursorPosX() + 6.0f, ImGui::GetCursorPosY() + 4.0f));
-        commands::button(ctx, commands::command_e::CLOSE_PREFAB, "< Scene", true);
-        if (ImGui::IsItemHovered())
-        {
-            const std::string key = keymap::label(keymap::action_e::CLOSE_PREFAB);
-            ImGui::SetTooltip(key.empty() ? "Back to the scene, the edits stay as an unsaved prefab"
-                                          : "Back to the scene, the edits stay as an unsaved prefab (%s)",
-                              key.c_str());
-        }
+        commands::button(ctx, commands::command_e::CLOSE_PREFAB, "< Scene");
+        commands::tooltip(commands::command_e::CLOSE_PREFAB, "Back to the scene, the edits stay as an unsaved prefab");
 
         ImGui::SameLine();
         ImGui::TextDisabled(">");
         ImGui::SameLine();
         ImGui::TextUnformatted((file_name() + (is_dirty() ? "*" : "")).c_str());
         if (ImGui::IsItemHovered()) { ImGui::SetTooltip("%s", assets::path_of(g.prefab).c_str()); }
-
-        ImGui::SetCursorPosY(ImGui::GetCursorPosY() + 4.0f);
+        ImGui::SameLine();
     }
 } // namespace tau::editor::prefab_stage

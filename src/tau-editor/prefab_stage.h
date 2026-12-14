@@ -29,5 +29,6 @@ namespace tau::editor::prefab_stage
 
     bool on_disk_change(world_t& world, const std::string& vfs_path);
 
+    // the way back to the scene and the prefab's name, on the scene view strip's line
     void draw_bar(world_t& world, editor_context_t& ctx);
 } // namespace tau::editor::prefab_stage

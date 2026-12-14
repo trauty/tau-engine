@@ -202,7 +202,8 @@ namespace tau::editor::game_code
         using commands::request_t;
 
         commands::set(command_e::RECOMPILE,
-                      {.label = "Recompile",
+                      {.id = "recompile",
+                       .label = "Recompile",
                        .enabled = [](const editor_context_t& ctx) { return ctx.project_loaded && !ctx.recompiling; },
                        .run =
                            [](world_t&, editor_context_t& ctx, const request_t&)
@@ -212,7 +213,8 @@ namespace tau::editor::game_code
                            g_recompile = start_build(ctx.project_file);
                        }});
         commands::set(command_e::CANCEL_BUILD,
-                      {.label = "Cancel",
+                      {.id = "cancel_build",
+                       .label = "Cancel",
                        .enabled = [](const editor_context_t& ctx) { return ctx.recompiling && !ctx.build_cancelling; },
                        .run =
                            [](world_t&, editor_context_t& ctx, const request_t&)
@@ -220,6 +222,12 @@ namespace tau::editor::game_code
                            ctx.build_cancelling = true;
                            cancel_build(g_recompile);
                        }});
+        commands::set(command_e::REPLAY_ON_RELOAD,
+                      {.id = "replay_on_reload",
+                       .label = "Replay on reload",
+                       .checked = [](const editor_context_t& ctx, u32) { return ctx.replay_on_reload; },
+                       .run = [](world_t&, editor_context_t& ctx, const request_t&)
+                       { ctx.replay_on_reload = !ctx.replay_on_reload; }});
     }
 
     build_t start_build(const std::filesystem::path& project_file)

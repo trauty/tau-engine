@@ -34,7 +34,9 @@
 #include "tau-editor/project_manager.h"
 #include "tau-editor/project_open.h"
 #include "tau-editor/project_settings.h"
+#include "tau-editor/scene_edit.h"
 #include "tau-editor/scene_io.h"
+#include "tau-editor/scene_view.h"
 #include "tau-editor/settings.h"
 #include "tau-editor/viewport_input.h"
 #include "tau-editor/volume_gizmos.h"
@@ -238,7 +240,6 @@ static void update_editor_ui(tau::editor_context_t& ctx)
     static const ImGuiID dockspace_id = default_dock_layout();
     ImGui::DockSpaceOverViewport(dockspace_id, ImGui::GetMainViewport(), ImGuiDockNodeFlags_None);
 
-    tau::editor::commands::poll_shortcuts(ctx);
     ctx.slot_highlight = {};
 
     tau::editor::panels::draw_main_menu_bar(world, ctx);
@@ -252,16 +253,18 @@ static void update_editor_ui(tau::editor_context_t& ctx)
     tau::editor::panels::draw_asset_browser(world, ctx);
 
     tau::editor::project_settings::draw(world, ctx);
-    tau::editor::graphics_settings::draw(world, ctx);
+    tau::editor::graphics_settings::draw(world);
     // one modal at a time: a waiting command cancels the switch, then asks
     tau::editor::project_open::draw_gate(ctx);
     if (!tau::editor::project_open::busy()) { tau::editor::commands::draw_unsaved_prompt(ctx); }
 
     tau::editor::handles::update(world, ctx);
-    tau::editor::viewport_input::update(world, ctx);
-    tau::editor::history::update(world, ctx);
+    tau::editor::viewport_input::update(ctx);
+    tau::editor::history::update(world);
     tau::editor::outline_feed::submit(world, ctx);
-    // after shortcuts: a key captured for a binding must not also fire the old one
+    // after the panels, which report their focus; before the settings, so a key captured for a binding does not
+    // also fire the old one
+    tau::editor::commands::poll_shortcuts(ctx);
     tau::editor::settings::draw(ctx);
     tau::editor::project_open::draw_manager(ctx);
 
@@ -271,8 +274,9 @@ static void update_editor_ui(tau::editor_context_t& ctx)
     const VkExtent2D viewport = {ctx.viewport_width, ctx.viewport_height};
     tau::renderer::frame::submit_output_target("EditorViewport"_h, viewport);
 
-    tau::renderer::frame::set_view_debug_view(tau::renderer::frame::MAIN_VIEW, ctx.debug_view);
-    tau::renderer::frame::set_view_post_processing(tau::renderer::frame::MAIN_VIEW, ctx.post_processing);
+    const tau::editor::scene_view::options_t& view = tau::editor::scene_view::options();
+    tau::renderer::frame::set_view_debug_view(tau::renderer::frame::MAIN_VIEW, view.debug_view);
+    tau::renderer::frame::set_view_post_processing(tau::renderer::frame::MAIN_VIEW, view.post_processing);
 
     if (ctx.cur_mode == tau::editor_mode_e::EDIT)
     {
@@ -342,6 +346,9 @@ int main(int argc, char** argv)
 
     static tau::editor_context_t editor_ctx;
     tau::editor::handles::init(editor_ctx);
+    tau::editor::scene_view::init(editor_ctx);
+    tau::editor::scene_edit::init(editor_ctx);
+    tau::editor::panels::init_hierarchy(editor_ctx);
     tau::editor::picking::init(editor_ctx);
     tau::editor::editor_camera::init(editor_ctx);
     tau::editor::history::init(editor_ctx);
@@ -357,28 +364,33 @@ int main(int argc, char** argv)
     tau::editor::play_mode::init(editor_ctx);
     tau::editor::game_code::init();
     tau::editor::project_open::init(editor_ctx);
+    tau::editor::project_settings::init();
+    tau::editor::graphics_settings::init();
+    tau::editor::settings::init();
     tau::editor::commands::set(
         tau::editor::commands::command_e::CAPTURE_GPU_FRAME,
-        {.label = "Capture GPU Frame",
+        {.id = "capture_gpu_frame",
+         .label = "Capture GPU Frame",
          .enabled = [](const tau::editor_context_t&) { return tau::renderer::renderdoc::active(); },
          .run = [](tau::world_t&, tau::editor_context_t&, const tau::editor::commands::request_t&)
          { tau::renderer::renderdoc::capture_next_frame(); }});
     tau::editor::commands::set(tau::editor::commands::command_e::QUIT,
-                               {.label = "Quit",
+                               {.id = "quit",
+                                .label = "Quit",
                                 .discards = tau::editor::commands::discards_e::EVERYTHING,
                                 .run = [](tau::world_t&, tau::editor_context_t&,
                                           const tau::editor::commands::request_t&) { tau::engine::exit(); }});
     // after the transform update, before the overlay; the main view's
-    tau::renderer::frame::register_producer("EditorColliders"_h, tau::renderer::FEATURE_ORDER_OVERLAY - 1,
-                                            [](tau::renderer::graph::graph_t&,
-                                               const tau::renderer::frame::world_targets_t&,
-                                               const tau::renderer::frame::view_targets_t& v, tau::ecs::registry_t& reg)
-                                            {
-                                                if (v.main && editor_ctx.show_colliders)
-                                                {
-                                                    tau::physics::draw_colliders(reg, v.view.name_hash);
-                                                }
-                                            });
+    tau::renderer::frame::register_producer(
+        "EditorColliders"_h, tau::renderer::FEATURE_ORDER_OVERLAY - 1,
+        [](tau::renderer::graph::graph_t&, const tau::renderer::frame::world_targets_t&,
+           const tau::renderer::frame::view_targets_t& v, tau::ecs::registry_t& reg)
+        {
+            if (v.main && tau::editor::scene_view::shows(tau::editor::scene_view::gizmo_e::COLLIDERS))
+            {
+                tau::physics::draw_colliders(reg, v.view.name_hash);
+            }
+        });
     tau::renderer::frame::register_producer("EditorLights"_h, tau::renderer::FEATURE_ORDER_OVERLAY - 1,
                                             [](tau::renderer::graph::graph_t&,
                                                const tau::renderer::frame::world_targets_t&,

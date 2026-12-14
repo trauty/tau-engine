@@ -373,7 +373,7 @@ TAU_SYSTEM(shoot, UPDATE);
   changes at once, its rotation stays the game's, and a write on it or above
   it teleports it. Queries hit it, sensors see it, and its contacts come with
   the bodies'. tau-game's `walk_players` is a whole one.
-* The toolbar's **Colliders** toggle outlines every collider, in Edit and Play.
+* **Colliders** in the scene view's **Gizmos** menu outlines every collider, in Edit and Play.
 
 ### Standalone (no editor)
 

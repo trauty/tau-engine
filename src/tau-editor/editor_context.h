@@ -64,21 +64,6 @@ namespace tau
         bool click_additive = false;
         bool scroll_to_selection = false;
 
-        tau::renderer::frame::debug_view_e debug_view = tau::renderer::frame::DEFAULT_DEBUG_VIEW;
-
-        bool post_processing = true;
-        bool show_colliders = false;
-        // every light's shape, not only the selected ones
-        bool show_lights = false;
-        // every decal's box, not only the selected ones
-        bool show_decals = false;
-        // every irradiance volume's box, not only the selected ones
-        bool show_gi_volumes = false;
-        // every reflection probe's box, not only the selected ones
-        bool show_refl_probes = false;
-        bool show_fog_volumes = false;
-        bool show_profile_volumes = false;
-
         std::string project_dir;
         std::string project_file;
         std::string project_assets_dir;
@@ -97,13 +82,6 @@ namespace tau
         bool recompiling = false;
         bool build_cancelling = false;
 
-        bool show_project_manager = false;
-        bool show_settings = false;
-        bool show_project_settings = false;
-        bool show_graphics_settings = false;
-        bool show_render_debug = false;
-        // the renderer's stats over the scene view
-        bool show_stats = false;
         // this frame's highlighted submesh (an inspector slot hovered, a material dragged over it); reset every frame
         struct slot_highlight_t
         {

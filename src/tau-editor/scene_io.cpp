@@ -90,12 +90,14 @@ namespace tau::editor::scene_io
         using commands::command_e;
         using commands::discards_e;
 
-        commands::set(command_e::NEW_SCENE, {.label = "New Scene",
+        commands::set(command_e::NEW_SCENE, {.id = "new_scene",
+                                             .label = "New Scene",
                                              .discards = discards_e::SCENE,
                                              .enabled = &editing,
                                              .run = [](world_t& world, editor_context_t& ctx,
                                                        const commands::request_t&) { clear(world, ctx); }});
-        commands::set(command_e::OPEN_SCENE, {.label = "Open Scene...",
+        commands::set(command_e::OPEN_SCENE, {.id = "open_scene",
+                                              .label = "Open Scene...",
                                               .enabled = &editing,
                                               .run = [](world_t&, editor_context_t& ctx, const commands::request_t&)
                                               {
@@ -109,13 +111,15 @@ namespace tau::editor::scene_io
                        .enabled = &editing,
                        .run = [](world_t& world, editor_context_t& ctx, const commands::request_t& request)
                        { load(world, ctx, request.path); }});
-        commands::set(command_e::SAVE, {.label = "Save",
-                                        .shortcut = keymap::action_e::SAVE,
+        commands::set(command_e::SAVE, {.id = "save",
+                                        .label = "Save",
+                                        .keys = {ImGuiMod_Ctrl | ImGuiKey_S},
                                         .enabled = &editing,
                                         .run = [](world_t& world, editor_context_t& ctx, const commands::request_t&)
                                         { save_all(world, ctx); }});
         commands::set(command_e::SAVE_SCENE_AS,
-                      {.label = "Save Scene As...",
+                      {.id = "save_scene_as",
+                       .label = "Save Scene As...",
                        .enabled = [](const editor_context_t& ctx) { return editing(ctx) && !prefab_stage::is_open(); },
                        .run = [](world_t&, editor_context_t& ctx, const commands::request_t&) { save_as(ctx); }});
         commands::set(command_e::SAVE_SCENE_TO,

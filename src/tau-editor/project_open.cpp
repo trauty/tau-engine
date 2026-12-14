@@ -51,6 +51,7 @@ namespace tau::editor::project_open
         os::process_cancel_t g_cook_cancel;
         std::future<bool> g_cook;
         bool g_warm_cancelled = false;
+        bool g_manager_open = false;
 
         bool ready(const std::future<bool>& future)
         { return future.valid() && future.wait_for(std::chrono::seconds(0)) == std::future_status::ready; }
@@ -65,7 +66,7 @@ namespace tau::editor::project_open
         void report_failure(editor_context_t& ctx, const std::string& status)
         {
             project_manager::report_status(status);
-            if (ctx.project_loaded) { ctx.show_project_manager = true; }
+            if (ctx.project_loaded) { g_manager_open = true; }
         }
 
         void finish(editor_context_t& ctx, const std::string& status, bool failed)
@@ -321,6 +322,12 @@ namespace tau::editor::project_open
                        .enabled = [](const editor_context_t&) { return !busy(); },
                        .run = [](world_t&, editor_context_t& ctx, const commands::request_t& request)
                        { project_open::request(request.path, ctx); }});
+        commands::set(
+            commands::command_e::PROJECT_MANAGER,
+            {.id = "project_manager",
+             .label = "Project Manager",
+             .checked = [](const editor_context_t&, u32) { return g_manager_open; },
+             .run = [](world_t&, editor_context_t&, const commands::request_t&) { g_manager_open = !g_manager_open; }});
     }
 
     // a project opens only in an editor of the engine version it is made for
@@ -398,12 +405,12 @@ namespace tau::editor::project_open
 
     void draw_manager(editor_context_t& ctx)
     {
-        if (!ctx.show_project_manager) { return; }
+        if (!g_manager_open) { return; }
 
         std::string chosen;
-        if (project_manager::draw(ctx, chosen, &ctx.show_project_manager))
+        if (project_manager::draw(ctx, chosen, &g_manager_open))
         {
-            ctx.show_project_manager = false;
+            g_manager_open = false;
             commands::push(commands::command_e::OPEN_PROJECT, chosen);
         }
     }

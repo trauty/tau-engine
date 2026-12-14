@@ -4,9 +4,9 @@
 #include "imgui_internal.h"
 #include "tau-editor/asset_files.h"
 #include "tau-editor/asset_watch.h"
+#include "tau-editor/commands.h"
 #include "tau-editor/editor_context.h"
 #include "tau-editor/events.h"
-#include "tau-editor/keymap.h"
 #include "tau/asset.h"
 #include "tau/hash.h"
 #include "tau/log.h"
@@ -326,6 +326,27 @@ namespace tau::editor::history
                        if (open) { commit(world); }
                        pending.clear();
                    });
+
+        // a step still open (a drag) blocks both: checked again when they run
+        using commands::command_e;
+        commands::set(
+            command_e::UNDO,
+            {.id = "undo",
+             .label = "Undo",
+             .keys = {ImGuiMod_Ctrl | ImGuiKey_Z},
+             .repeat = true,
+             .enabled = [](const editor_context_t& ctx) { return editing() && can_undo() && !ctx.handle_dragging; },
+             .run = [](world_t& world, editor_context_t& ctx, const commands::request_t&) { undo(world, ctx); }});
+        commands::set(
+            command_e::REDO,
+            {
+                .id = "redo",
+                .label = "Redo",
+                .keys = {ImGuiMod_Ctrl | ImGuiKey_Y, ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_Z},
+                .repeat = true,
+                .enabled = [](const editor_context_t& ctx) { return editing() && can_redo() && !ctx.handle_dragging; },
+                .run = [](world_t& world, editor_context_t& ctx, const commands::request_t&) { redo(world, ctx); }
+        });
     }
 
     void clear()
@@ -407,19 +428,13 @@ namespace tau::editor::history
         pending.erase(it);
     }
 
-    void update(world_t& world, editor_context_t& ctx)
+    void update(world_t& world)
     {
         if (!g_ctx) { return; }
 
         const bool interacting = ImGui::IsAnyItemActive();
         if (open && open_in_place && !interacting) { commit(world); }
         if (!interacting) { pending.clear(); }
-
-        // undo and redo in Edit only
-        if (!editing() || ImGui::GetIO().WantTextInput || open || ctx.handle_dragging) { return; }
-
-        if (keymap::pressed(keymap::action_e::UNDO, true)) { undo(world, ctx); }
-        else if (keymap::pressed(keymap::action_e::REDO, true)) { redo(world, ctx); }
     }
 
     namespace

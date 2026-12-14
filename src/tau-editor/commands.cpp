@@ -20,6 +20,7 @@ namespace tau::editor::commands
         constexpr size_t COUNT = static_cast<size_t>(command_e::COUNT);
 
         std::array<command_t, COUNT> g_defs;
+        std::array<keymap::keys_t, COUNT> g_keys;
 
         std::mutex g_queue_mutex;
         std::vector<request_t> g_queue;
@@ -27,7 +28,13 @@ namespace tau::editor::commands
         // waits on the unsaved prompt
         std::optional<request_t> g_parked;
 
+        // scope bits of this frame
+        u32 g_focus = 0;
+        u32 g_hover = 0;
+
         const command_t& def_of(command_e command) { return g_defs[static_cast<size_t>(command)]; }
+
+        u32 scope_bit(scope_e scope) { return 1u << static_cast<u32>(scope); }
 
         bool has_unsaved(discards_e discards)
         {
@@ -105,7 +112,15 @@ namespace tau::editor::commands
 
     void set(command_e command, const command_t& def)
     {
-        if (command < command_e::COUNT) { g_defs[static_cast<size_t>(command)] = def; }
+        if (command >= command_e::COUNT) { return; }
+        g_defs[static_cast<size_t>(command)] = def;
+        g_keys[static_cast<size_t>(command)] = def.keys;
+    }
+
+    const command_t& get(command_e command)
+    {
+        static const command_t NONE;
+        return command < command_e::COUNT ? def_of(command) : NONE;
     }
 
     bool enabled(const editor_context_t& ctx, command_e command)
@@ -114,6 +129,31 @@ namespace tau::editor::commands
         const command_t& def = def_of(command);
         return def.run && (!def.enabled || def.enabled(ctx));
     }
+
+    bool checked(const editor_context_t& ctx, command_e command, u32 value)
+    {
+        if (command >= command_e::COUNT) { return false; }
+        const command_t& def = def_of(command);
+        return def.checked && def.checked(ctx, value);
+    }
+
+    const keymap::keys_t& keys(command_e command)
+    {
+        static const keymap::keys_t NONE;
+        return command < command_e::COUNT ? g_keys[static_cast<size_t>(command)] : NONE;
+    }
+
+    void bind(command_e command, const keymap::keys_t& keys)
+    {
+        if (command < command_e::COUNT) { g_keys[static_cast<size_t>(command)] = keys; }
+    }
+
+    void reset_keys()
+    {
+        for (size_t i = 0; i < COUNT; i++) { g_keys[i] = g_defs[i].keys; }
+    }
+
+    std::string shortcut(command_e command) { return keymap::chord_name(keys(command).primary); }
 
     void push(request_t request)
     {
@@ -134,39 +174,71 @@ namespace tau::editor::commands
         for (const request_t& request : batch) { run_one(world, ctx, request); }
     }
 
+    void set_focus(scope_e scope) { g_focus |= scope_bit(scope); }
+
+    void set_hover(scope_e scope) { g_hover |= scope_bit(scope); }
+
     void poll_shortcuts(const editor_context_t& ctx)
     {
+        // a focused panel's keys win over the hovered scene view's
+        const u32 active = (g_focus != 0 ? g_focus : g_hover) | scope_bit(scope_e::ANY);
+        g_focus = 0;
+        g_hover = 0;
+
         for (size_t i = 0; i < COUNT; i++)
         {
             const command_e command = static_cast<command_e>(i);
             const command_t& def = g_defs[i];
-            if (def.shortcut != keymap::action_e::COUNT && enabled(ctx, command) && keymap::pressed(def.shortcut))
-            {
-                push(command);
-            }
+            if (def.id[0] == '\0' || (active & scope_bit(def.scope)) == 0) { continue; }
+            if (keymap::pressed(g_keys[i], def.repeat) && enabled(ctx, command)) { push(command); }
+        }
+    }
+
+    void menu_item(const editor_context_t& ctx, const request_t& request, const char* label)
+    {
+        const command_t& def = get(request.command);
+        const std::string keys = def.id[0] != '\0' ? shortcut(request.command) : "";
+        if (ImGui::MenuItem(label ? label : def.label, keys.empty() ? nullptr : keys.c_str(),
+                            checked(ctx, request.command, request.value), enabled(ctx, request.command)))
+        {
+            push(request);
         }
     }
 
     void menu_item(const editor_context_t& ctx, command_e command, const char* label)
-    {
-        const command_t& def = def_of(command);
-        const std::string shortcut = def.shortcut != keymap::action_e::COUNT ? keymap::label(def.shortcut) : "";
-        if (ImGui::MenuItem(label ? label : def.label, shortcut.empty() ? nullptr : shortcut.c_str(), false,
-                            enabled(ctx, command)))
-        {
-            push(command);
-        }
-    }
+    { menu_item(ctx, request_t{.command = command}, label); }
 
     bool button(const editor_context_t& ctx, command_e command, const char* label, bool small)
     {
-        const char* text = label ? label : def_of(command).label;
+        const char* text = label ? label : get(command).label;
+        const bool on = checked(ctx, command);
+        if (on) { ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_ButtonActive)); }
         ImGui::BeginDisabled(!enabled(ctx, command));
         const bool clicked = small ? ImGui::SmallButton(text) : ImGui::Button(text);
         ImGui::EndDisabled();
+        if (on) { ImGui::PopStyleColor(); }
 
         if (clicked) { push(command); }
         return clicked;
+    }
+
+    void checkbox(const editor_context_t& ctx, command_e command, const char* label)
+    {
+        bool on = checked(ctx, command);
+        ImGui::BeginDisabled(!enabled(ctx, command));
+        if (ImGui::Checkbox(label ? label : get(command).label, &on)) { push(command); }
+        ImGui::EndDisabled();
+    }
+
+    void tooltip(command_e command, const char* text)
+    {
+        if (!ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) { return; }
+        const std::string keys = shortcut(command);
+        if (keys.empty()) { ImGui::SetTooltip("%s", text); }
+        else
+        {
+            ImGui::SetTooltip("%s (%s)", text, keys.c_str());
+        }
     }
 
     bool waiting() { return g_parked.has_value(); }

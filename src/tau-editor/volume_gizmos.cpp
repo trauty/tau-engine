@@ -1,6 +1,7 @@
 #include "volume_gizmos.h"
 
 #include "tau-editor/editor_context.h"
+#include "tau-editor/scene_view.h"
 #include "tau/components/fog_volume.h"
 #include "tau/components/irradiance_volume.h"
 #include "tau/components/profile_volume.h"
@@ -94,10 +95,14 @@ namespace tau::editor::volume_gizmos
 
     void draw(ecs::registry_t& reg, const editor_context_t& ctx, u32 view_hash)
     {
+        // every one with the switch, else the selected
+        const auto shown = [&](scene_view::gizmo_e gizmo, ecs::entity_t entity)
+        { return scene_view::shows(gizmo) || ctx.selection.contains(guid_system::of(reg, entity)); };
+
         std::vector<renderer::overlay_line_t> out;
         for (auto [entity, v, transform] : reg.view<irradiance_volume_t, transform_t>().each())
         {
-            if (!ctx.show_gi_volumes && !ctx.selection.contains(guid_system::of(reg, entity))) { continue; }
+            if (!shown(scene_view::gizmo_e::GI_VOLUMES, entity)) { continue; }
             const mat4 m = transform_system::shown_world_matrix(reg, entity);
             box(out, m, {0.5f, 0.5f, 0.5f}, COLOR);
             // one grid step out per axis
@@ -110,7 +115,7 @@ namespace tau::editor::volume_gizmos
         }
         for (auto [entity, p, transform] : reg.view<reflection_probe_t, transform_t>().each())
         {
-            if (!ctx.show_refl_probes && !ctx.selection.contains(guid_system::of(reg, entity))) { continue; }
+            if (!shown(scene_view::gizmo_e::REFLECTION_PROBES, entity)) { continue; }
             const mat4 m = transform_system::shown_world_matrix(reg, entity);
             box(out, m, {0.5f, 0.5f, 0.5f}, PROBE_COLOR);
             box(out, m, band(m, p.fade), PROBE_BAND_COLOR);
@@ -128,7 +133,7 @@ namespace tau::editor::volume_gizmos
         }
         for (auto [entity, f, transform] : reg.view<fog_volume_t, transform_t>().each())
         {
-            if (!ctx.show_fog_volumes && !ctx.selection.contains(guid_system::of(reg, entity))) { continue; }
+            if (!shown(scene_view::gizmo_e::FOG_VOLUMES, entity)) { continue; }
             const mat4 m = transform_system::shown_world_matrix(reg, entity);
             const f32 inner = 0.5f * std::clamp(1.0f - f.edge, 0.0f, 1.0f);
             if (f.shape == fog_shape_e::ELLIPSOID)
@@ -144,7 +149,7 @@ namespace tau::editor::volume_gizmos
         for (auto [entity, v, transform] : reg.view<profile_volume_t, transform_t>().each())
         {
             if (v.is_global) { continue; }
-            if (!ctx.show_profile_volumes && !ctx.selection.contains(guid_system::of(reg, entity))) { continue; }
+            if (!shown(scene_view::gizmo_e::PROFILE_VOLUMES, entity)) { continue; }
             const mat4 m = transform_system::shown_world_matrix(reg, entity);
             box(out, m, {0.5f, 0.5f, 0.5f}, PROFILE_COLOR);
             if (v.blend_distance > 0.0f) { box(out, m, band(m, v.blend_distance), PROFILE_BAND_COLOR); }

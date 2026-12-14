@@ -2,12 +2,15 @@
 
 #include "imgui.h"
 #include "tau-editor/asset_editors.h"
+#include "tau-editor/commands.h"
+#include "tau-editor/editor_camera.h"
 #include "tau-editor/handle_math.h"
 #include "tau-editor/history.h"
 #include "tau-editor/panels/asset_browser.h"
 #include "tau-editor/picking.h"
 #include "tau-editor/prefab_edit.h"
 #include "tau-editor/prefab_stage.h"
+#include "tau-editor/scene_view.h"
 #include "tau-editor/viewport_input.h"
 #include "tau/asset.h"
 #include "tau/assets/material.h"
@@ -183,8 +186,9 @@ namespace tau::editor::panels
 
     void draw_viewport(world_t& world, editor_context_t& ctx)
     {
+        const scene_view::options_t& options = scene_view::options();
         // GPU counters only while someone reads them
-        renderer::stats::enable(ctx.show_stats);
+        renderer::stats::enable(options.stats);
         // a tab docked over the viewport hides it
         ctx.is_viewport_hovered = false;
         ctx.is_viewport_focused = false;
@@ -195,9 +199,21 @@ namespace tau::editor::panels
             ctx.is_viewport_hovered = ImGui::IsWindowHovered();
             ctx.is_viewport_focused = ImGui::IsWindowFocused();
 
+            // the strip: the open prefab's way back on the left, the view's menus on the right
+            const f32 strip_y = ImGui::GetCursorPosY() + 4.0f;
+            ImGui::SetCursorPos(ImVec2(6.0f, strip_y));
             prefab_stage::draw_bar(world, ctx);
+            scene_view::draw_menus(ctx, strip_y);
+            ImGui::SetCursorPosY(ImGui::GetCursorPosY() + 4.0f);
 
             if (ImGui::GetMousePos().y < ImGui::GetCursorScreenPos().y) { ctx.is_viewport_hovered = false; }
+
+            // in Play the keys over the view are the game's
+            if (ctx.cur_mode == editor_mode_e::EDIT && !editor_camera::flying())
+            {
+                if (ctx.is_viewport_focused) { commands::set_focus(commands::scope_e::SCENE); }
+                if (ctx.is_viewport_hovered) { commands::set_hover(commands::scope_e::SCENE); }
+            }
 
             ImVec2 viewport_size = ImGui::GetContentRegionAvail();
             ImVec2 viewport_pos = ImGui::GetCursorScreenPos();
@@ -220,8 +236,8 @@ namespace tau::editor::panels
             if (tex_id != tau::renderer::BINDLESS_NONE)
             {
                 ImGui::Image((ImTextureID)(intptr_t)(tex_id), viewport_size);
-                if (ctx.show_stats) { draw_stats(viewport_pos); }
-                if (ctx.debug_view == renderer::frame::debug_view_e::PATH_TRACED)
+                if (options.stats) { draw_stats(viewport_pos); }
+                if (options.debug_view == renderer::frame::debug_view_e::PATH_TRACED)
                 {
                     draw_path_trace_label(viewport_pos, viewport_size);
                 }

@@ -1,6 +1,7 @@
 #include "project_settings.h"
 
 #include "imgui.h"
+#include "tau-editor/commands.h"
 #include "tau-editor/editor_context.h"
 #include "tau-editor/import_edit.h"
 #include "tau-editor/panels/inspector.h"
@@ -14,6 +15,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace tau::editor::project_settings
@@ -25,6 +27,8 @@ namespace tau::editor::project_settings
         physics::layers_t g_layers;
         std::string g_loaded_for;
         bool g_dirty = false;
+        bool g_open = false;
+        bool g_focus = false;
 
         void load(const editor_context_t& ctx)
         {
@@ -176,19 +180,35 @@ namespace tau::editor::project_settings
         }
     } // namespace
 
+    void init()
+    {
+        commands::set(commands::command_e::PROJECT_SETTINGS,
+                      {.id = "project_settings",
+                       .label = "Project Settings",
+                       .enabled = [](const editor_context_t& ctx) { return ctx.project_loaded; },
+                       .checked = [](const editor_context_t&, u32) { return g_open; },
+                       .run =
+                           [](world_t&, editor_context_t&, const commands::request_t&)
+                       {
+                           g_open = !g_open;
+                           g_focus = g_open;
+                       }});
+    }
+
     void draw(world_t& world, editor_context_t& ctx)
     {
-        if (!ctx.show_project_settings) { return; }
+        if (!g_open) { return; }
         if (!ctx.project_loaded)
         {
-            ctx.show_project_settings = false;
+            g_open = false;
             return;
         }
         if (g_loaded_for != ctx.project_file) { load(ctx); }
 
         ImGui::SetNextWindowSize(ImVec2(420.0f, 360.0f), ImGuiCond_FirstUseEver);
         const std::string title = std::string("Project Settings") + (g_dirty ? "*" : "") + "###project_settings";
-        if (ImGui::Begin(title.c_str(), &ctx.show_project_settings))
+        if (std::exchange(g_focus, false)) { ImGui::SetNextWindowFocus(); }
+        if (ImGui::Begin(title.c_str(), &g_open))
         {
             const bool editing = ctx.cur_mode == editor_mode_e::EDIT;
 

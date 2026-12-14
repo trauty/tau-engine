@@ -86,8 +86,8 @@ namespace tau::editor::history
     void watch(world_t& world, target_t target);
     void edited(world_t& world, target_t target, std::string_view label);
 
-    // after the panels: ends in place steps, handles undo/redo keys
-    void update(world_t& world, editor_context_t& ctx);
+    // after the panels: ends in place steps
+    void update(world_t& world);
 
     bool can_undo();
     bool can_redo();

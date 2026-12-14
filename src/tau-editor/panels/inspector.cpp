@@ -823,22 +823,6 @@ namespace tau::editor::panels
             ImGui::EndDisabled();
         }
 
-        enum class prefab_action_e : u8
-        {
-            NONE,
-            REVERT,
-            APPLY,
-            UNPACK,
-        };
-
-        struct pending_prefab_t
-        {
-            prefab_action_e action = prefab_action_e::NONE;
-            u64 root = 0;
-        };
-
-        pending_prefab_t pending_prefab;
-
         void draw_prefab_header(tau::world_t& world, editor_context_t& ctx, ecs::entity_t root, u64 source)
         {
             const std::string path = prefab_edit::prefab_path(world, root);
@@ -871,43 +855,26 @@ namespace tau::editor::panels
             {
                 ImGui::SetTooltip("%s", from_model ? model_note : "Edit the prefab on its own, its instances follow");
             }
+            using commands::command_e;
             ImGui::SameLine();
-            if (ImGui::SmallButton("Revert")) { pending_prefab = {prefab_action_e::REVERT, root_guid}; }
-            if (ImGui::IsItemHovered()) { ImGui::SetTooltip("Back to the prefab, the root keeps its placement"); }
+            if (ImGui::SmallButton("Revert")) { commands::push(command_e::REVERT_PREFAB, {}, root_guid); }
+            commands::tooltip(command_e::REVERT_PREFAB, "Back to the prefab, the root keeps its placement");
             ImGui::SameLine();
-            ImGui::BeginDisabled(prefab_stage::is_open() || from_model);
-            if (ImGui::SmallButton("Apply")) { pending_prefab = {prefab_action_e::APPLY, root_guid}; }
+            ImGui::BeginDisabled(!commands::enabled(ctx, command_e::APPLY_PREFAB));
+            if (ImGui::SmallButton("Apply")) { commands::push(command_e::APPLY_PREFAB, {}, root_guid); }
             ImGui::EndDisabled();
-            if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
-            {
-                ImGui::SetTooltip("%s", from_model ? model_note
-                                        : prefab_stage::is_open()
-                                            ? "Not inside an open prefab, Open edits this one"
-                                            : "The prefab becomes this instance, its other instances follow");
-            }
+            commands::tooltip(command_e::APPLY_PREFAB,
+                              from_model ? model_note
+                              : prefab_stage::is_open()
+                                  ? "Not inside an open prefab, Open edits this one"
+                                  : "The prefab becomes this instance, its other instances follow");
             ImGui::SameLine();
-            if (ImGui::SmallButton("Unpack")) { pending_prefab = {prefab_action_e::UNPACK, root_guid}; }
-            if (ImGui::IsItemHovered()) { ImGui::SetTooltip("Plain entities, no longer linked to the prefab"); }
+            if (ImGui::SmallButton("Unpack")) { commands::push(command_e::UNPACK_PREFAB, {}, root_guid); }
+            commands::tooltip(command_e::UNPACK_PREFAB, "Plain entities, no longer linked to the prefab");
             ImGui::EndDisabled();
             ImGui::Separator();
         }
 
-        void run_prefab_action(tau::world_t& world)
-        {
-            const pending_prefab_t pending = pending_prefab;
-            pending_prefab = {};
-
-            const ecs::entity_t root = guid_system::find(world.registry, pending.root);
-            if (root == ecs::NULL_ENTITY) { return; }
-
-            switch (pending.action)
-            {
-            case prefab_action_e::NONE: break;
-            case prefab_action_e::REVERT: prefab_edit::revert(world, root); break;
-            case prefab_action_e::APPLY: prefab_edit::apply(world, root); break;
-            case prefab_action_e::UNPACK: prefab_edit::unpack(world, root); break;
-            }
-        }
         // what the kept data holds, one line each: parsed again only when it changes
         const std::vector<std::string>& unresolved_lines(const unresolved_components_t& kept)
         {
@@ -1128,6 +1095,5 @@ namespace tau::editor::panels
         }
 
         ImGui::End();
-        run_prefab_action(world);
     }
 } // namespace tau::editor::panels

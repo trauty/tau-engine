@@ -57,12 +57,14 @@ namespace tau::editor::play_mode
 
         commands::set(
             command_e::PLAY,
-            {.label = "Play",
+            {.id = "play",
+             .label = "Play",
              .enabled = [](const editor_context_t& ctx)
              { return ctx.project_loaded && ctx.cur_mode == editor_mode_e::EDIT && !prefab_stage::is_open(); },
              .run = [](world_t& world, editor_context_t& ctx, const request_t&) { start(world, ctx); }});
         commands::set(command_e::STOP,
-                      {.label = "Stop",
+                      {.id = "stop",
+                       .label = "Stop",
                        .enabled = [](const editor_context_t& ctx) { return ctx.cur_mode != editor_mode_e::EDIT; },
                        .run = [](world_t& world, editor_context_t& ctx, const request_t&) { stop(world, ctx); }});
 

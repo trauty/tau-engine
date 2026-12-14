@@ -1,6 +1,7 @@
 #include "handles.h"
 
 #include "imgui.h"
+#include "tau-editor/commands.h"
 #include "tau-editor/editor_context.h"
 #include "tau-editor/events.h"
 #include "tau-editor/handle_math.h"
@@ -595,11 +596,35 @@ namespace tau::editor::handles
             frame_t frame;
             if (build_frame(reg, *g_ctx, frame)) { draw(*g_ctx, frame); }
         }
+
+        template <handle_mode_e MODE>
+        void set_tool(commands::command_e command, const char* id, const char* label, ImGuiKey key)
+        {
+            commands::set(command, {.id = id,
+                                    .label = label,
+                                    .keys = {key},
+                                    .scope = commands::scope_e::SCENE,
+                                    .enabled = [](const editor_context_t& ctx) { return !ctx.handle_dragging; },
+                                    .checked = [](const editor_context_t& ctx, u32) { return ctx.handle_mode == MODE; },
+                                    .run = [](world_t&, editor_context_t& ctx, const commands::request_t&)
+                                    { ctx.handle_mode = MODE; }});
+        }
     } // namespace
 
     void init(editor_context_t& ctx)
     {
         g_ctx = &ctx;
+
+        using commands::command_e;
+        set_tool<handle_mode_e::NONE>(command_e::SELECT_TOOL, "select_tool", "Select", ImGuiKey_Q);
+        set_tool<handle_mode_e::MOVE>(command_e::MOVE_TOOL, "move_tool", "Move", ImGuiKey_W);
+        set_tool<handle_mode_e::ROTATE>(command_e::ROTATE_TOOL, "rotate_tool", "Rotate", ImGuiKey_E);
+        set_tool<handle_mode_e::SCALE>(command_e::SCALE_TOOL, "scale_tool", "Scale", ImGuiKey_R);
+        commands::set(command_e::HANDLE_SPACE, {.id = "handle_space",
+                                                .label = "Handle Space",
+                                                .run = [](world_t&, editor_context_t& ctx, const commands::request_t&)
+                                                { ctx.handles_local = !ctx.handles_local; }});
+
         events::on(events::event_e::PLAY_STARTING,
                    [](world_t& world, editor_context_t&)
                    {
