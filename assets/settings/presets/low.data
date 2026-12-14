@@ -24,6 +24,10 @@
                 "local_face_budget": {
                     "ty": 1,
                     "v": 12
+                },
+                "untested_rays": {
+                    "ty": 1,
+                    "v": 1
                 }
             }
         },

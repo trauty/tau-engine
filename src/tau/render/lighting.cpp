@@ -30,10 +30,12 @@ namespace tau::renderer::lighting
     {
         constexpr const char* DIRECT_PATH = "engine://assets/shaders/direct_light.slang";
 
-        // the switches: area lights (1), the medium (2), dense volumes in the scene (4)
+        // the switches: area lights (1), the medium (2), dense volumes in the scene (4), untested lights around the
+        // view (8)
         constexpr u32 AREA = 1u;
         constexpr u32 MEDIUM = 2u;
         constexpr u32 DENSE = 4u;
+        constexpr u32 UNTESTED = 8u;
         pipelines::family_h g_direct;
         // a shaded class's pixels through its shade()
         pipelines::family_h g_shade;
@@ -178,8 +180,8 @@ namespace tau::renderer::lighting
 
     void init()
     {
-        g_direct = pipelines::find_family(DIRECT_PATH, "cs_direct_light", {"area", "medium", "dense"});
-        g_shade = pipelines::find_family(DIRECT_PATH, "cs_direct_shade", {"area", "medium", "dense"});
+        g_direct = pipelines::find_family(DIRECT_PATH, "cs_direct_light", {"area", "medium", "dense", "untested"});
+        g_shade = pipelines::find_family(DIRECT_PATH, "cs_direct_shade", {"area", "medium", "dense", "untested"});
         create_ltc();
     }
 
@@ -198,7 +200,8 @@ namespace tau::renderer::lighting
         if (!t.gbuffer.albedo.valid() || !t.scene_color.valid()) { return false; }
         const bool area = (w.lights.flags & TAU_LIGHT_REFS_AREA) != 0u && w.lights.count > 0;
         const bool medium = w.lights.count > 0 && volumetrics::lights_in_medium();
-        const u32 switches = (area ? AREA : 0u) | (medium ? MEDIUM : 0u) | (volumetrics::dense_media() ? DENSE : 0u);
+        const u32 switches = (area ? AREA : 0u) | (medium ? MEDIUM : 0u) | (volumetrics::dense_media() ? DENSE : 0u) |
+                             (light_shadows::untested_in_view(w, view_hash) ? UNTESTED : 0u);
         const bool shade = t.vis_tiles.tiles.valid() && t.vis.valid() && shade_ready(t.vis_tiles.plain_list, switches);
         direct_pass_t data = {
             .gbuffer = t.gbuffer,

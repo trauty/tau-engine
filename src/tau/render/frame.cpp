@@ -324,6 +324,7 @@ namespace tau::renderer::frame
             in.light_grid_culling = d.light_grid_culling;
             in.ambient_scale = s.graphics.lighting.ambient_scale;
             in.shadowed_lights = s.graphics.gi.cache_shadowed_lights;
+            in.untested_rays = s.graphics.shadows.untested_rays;
             in.version = g_lighting.version;
             if (!(in == g_lighting)) { in.version++; }
             g_lighting = in;
@@ -417,7 +418,8 @@ namespace tau::renderer::frame
         if (a == b) { return 0.0f; }
         if (a.dir_light != b.dir_light || a.dir_light_shadows != b.dir_light_shadows ||
             a.sky_version != b.sky_version || a.local_lights != b.local_lights || a.decal_lights != b.decal_lights ||
-            a.light_grid_culling != b.light_grid_culling || a.shadowed_lights != b.shadowed_lights)
+            a.light_grid_culling != b.light_grid_culling || a.shadowed_lights != b.shadowed_lights ||
+            a.untested_rays != b.untested_rays)
         {
             return 1.0f;
         }

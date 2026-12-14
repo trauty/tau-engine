@@ -239,6 +239,11 @@ TAU_SHARED_CHECK(TAU_CULL_BUCKETS + 1u <= TAU_CULL_GROUP);
 // LightRefs.flags
 #define TAU_LIGHT_REFS_ALL_SLOTS 1u // never set: eval_local_lights' register ballast (tau_lighting.slang)
 #define TAU_LIGHT_REFS_AREA 2u      // some slot holds an area light: the grid lists them (after the others)
+// a shadowed light has an untested share (no atlas faces, or fading) and untested_rays > 0: a hit's shadow budget takes
+// lights without faces (a ray each)
+#define TAU_LIGHT_REFS_UNTESTED 4u
+// LightRefs.untested_rays at most: the screen's brightest untested shares per pixel, a ray each (tau_lighting.slang)
+#define TAU_LIGHT_UNTESTED_RAYS_MAX 4u
 // LightGridParams.flags
 #define TAU_LIGHT_GRID_NO_CULLING 1u // every live light in every cell, up to the cap (checks the culling)
 #define TAU_DECAL_TOUCH_MARGIN 0.01f // box sizes: the classification's slack around a decal

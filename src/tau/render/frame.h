@@ -218,6 +218,9 @@ namespace tau::renderer::frame
         f32 ambient_scale = 0.0f;
         // lights per hit shade with a shadow test (gi.cache_shadowed_lights)
         u32 shadowed_lights = 0;
+        // the screen's untested shares a ray per pixel (shadows.untested_rays); > 0: a hit's budget takes lights
+        // without faces
+        u32 untested_rays = 0;
         // changes with any field above
         u64 version = 0;
 
@@ -256,6 +259,8 @@ namespace tau::renderer::frame
             vec3 center;
             u32 count = 0;
             u32 flags = 0;
+            // LightRefs.untested_rays
+            u32 untested_rays = 0;
         } lights;
         // the local lights' shadow atlas (light_shadows.h): invalid while no light reads it
         struct local_shadows_t

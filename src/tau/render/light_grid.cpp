@@ -1,6 +1,7 @@
 #include "light_grid.h"
 
 #include "tau/log.h"
+#include "tau/render/light_shadows.h"
 #include "tau/render/scene.h"
 #include "tau/render/world_grid.h"
 #include "tau/rhi/frame_upload.h"
@@ -116,6 +117,8 @@ namespace tau::renderer::light_grid
         w.lights.center = center;
         w.lights.count = slots;
         w.lights.flags = scene::area_lights(*scene) > 0 ? TAU_LIGHT_REFS_AREA : 0u;
+        w.lights.untested_rays = in.untested_rays;
+        if (in.untested_rays > 0 && light_shadows::untested()) { w.lights.flags |= TAU_LIGHT_REFS_UNTESTED; }
 
         const graph::buffer_h counters = world_grid::begin_stats(g, world_grid::grid_e::LIGHTS);
 
@@ -148,6 +151,7 @@ namespace tau::renderer::light_grid
         r.center = l.center;
         r.count = l.count;
         r.flags = l.flags;
+        r.untested_rays = l.untested_rays;
         return r;
     }
 

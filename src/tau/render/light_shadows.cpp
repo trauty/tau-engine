@@ -62,6 +62,8 @@ namespace tau::renderer::light_shadows
             u8 statics = 0;
             u8 direct = 0;
             bool selected = false;
+            // its sphere touches the view's frustum (lights the view)
+            bool candidate = false;
             // the share of its shadow that applies (Light.shadow_fade)
             f32 fade = 0.0f;
             f32 score = 0.0f;
@@ -176,6 +178,9 @@ namespace tau::renderer::light_shadows
             u32 first_pass = 0;
             u32 end_pass = 0;
             bool instance_limit_reported = false;
+            // shadowed lights with an untested share (Light.shadow_fade < 1) as published: anywhere, around the view
+            u32 untested = 0;
+            u32 untested_view = 0;
 
             stats_t stats;
         };
@@ -463,6 +468,7 @@ namespace tau::renderer::light_shadows
             {
                 light_state_t& ls = st.lights[slot];
                 ls.selected = false;
+                ls.candidate = false;
                 const gpu::Light& l = light(slot);
                 if (l.range <= 0.0f || (l.flags & TAU_LIGHT_NO_SHADOW) != 0u) { continue; }
                 bool inside = true;
@@ -474,6 +480,7 @@ namespace tau::renderer::light_shadows
                 const f32 dist = std::max(length(l.position - view.position), 0.5f);
                 ls.score = lum * l.range * l.range / (dist * dist);
                 if (ls.group != NONE) { ls.score *= KEEP; }
+                ls.candidate = true;
                 st.order.push_back(slot);
             }
             std::sort(st.order.begin(), st.order.end(),
@@ -623,10 +630,13 @@ namespace tau::renderer::light_shadows
             if (++st.updates > 240) { st.stats.pending_max = std::max(st.stats.pending_max, st.stats.pending); }
         }
 
-        // Light.shadow_tile / shadow_fade: the first tile once every face was rendered, else none with fade 0 (the
-        // tested lights' ratio); without the atlas none with fade 1 (a ray)
+        // Light.shadow_tile / shadow_fade: the first tile once every face was rendered, else none with fade 0
+        // (untested: a ray or the tested lights' ratio); without the atlas none with fade 1 (a ray)
         void publish(render_scene_t& s, bool active)
         {
+            state_t& st = g_state;
+            st.untested = 0;
+            st.untested_view = 0;
             const rows_t lights = table::lock(s.lights);
             for (u32 slot = 0; slot < lights.slots(); slot++)
             {
@@ -636,13 +646,18 @@ namespace tau::renderer::light_shadows
                 f32 fade = 1.0f;
                 if (active)
                 {
-                    const light_state_t& ls = g_state.lights[slot];
+                    const light_state_t& ls = st.lights[slot];
                     const u8 full = face_mask(*l);
                     fade = 0.0f;
                     if (ls.group != NONE && (ls.valid & full) == full)
                     {
                         tile = first_tile(ls);
                         fade = ls.fade;
+                    }
+                    if (fade < 1.0f)
+                    {
+                        st.untested++;
+                        if (ls.candidate) { st.untested_view++; }
                     }
                 }
                 if (l->shadow_tile == tile && l->shadow_fade == fade) { continue; }
@@ -1012,6 +1027,8 @@ namespace tau::renderer::light_shadows
         build_pairs(s);
 
         st.stats.valid = true;
+        st.stats.untested = st.untested_view;
+        st.stats.untested_world = st.untested;
         st.stats.groups = st.groups;
         st.stats.faces = static_cast<u32>(st.work.size());
         st.stats.moving = static_cast<u32>(st.moving.size());
@@ -1210,13 +1227,22 @@ namespace tau::renderer::light_shadows
 
     stats_t stats() { return g_state.stats; }
 
+    bool untested() { return g_state.untested > 0; }
+
+    bool untested_in_view(const frame::world_targets_t& w, u32 view_hash)
+    {
+        if ((w.lights.flags & TAU_LIGHT_REFS_UNTESTED) == 0u) { return false; }
+        return view_hash != w.main_view || g_state.untested_view > 0;
+    }
+
     void write_stats(u32, stats::sink_t& out)
     {
         const stats_t& s = g_state.stats;
         if (!s.valid) { return; }
         out.line(
-            "local shadows: {} lights shadowed of {} candidates (atlas holds {} groups), {} faces rendered last frame, "
-            "oldest pending light {} frames now, {} at most, {} moving casters",
-            s.shadowed, s.candidates, s.groups, s.faces, s.pending, s.pending_max, s.moving);
+            "local shadows: {} lights shadowed of {} candidates (atlas holds {} groups), {} untested ({} anywhere), {} "
+            "faces rendered last frame, oldest pending light {} frames now, {} at most, {} moving casters",
+            s.shadowed, s.candidates, s.groups, s.untested, s.untested_world, s.faces, s.pending, s.pending_max,
+            s.moving);
     }
 } // namespace tau::renderer::light_shadows

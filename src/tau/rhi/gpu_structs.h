@@ -229,7 +229,7 @@ namespace tau::gpu
         float spot_offset;
         float radius;      // the emitting sphere (area lights: of the same area): shadow penumbrae
         uint shadow_tile;  // its first atlas tile (a spot's only one), TAU_LIGHT_SHADOW_NONE: no maps
-        float shadow_fade; // the share of its visibility that is tested; the rest takes the tested lights' ratio
+        float shadow_fade; // the share of its visibility its faces test; the rest a ray or the tested lights' ratio
     };
 
     // an atlas face drawn this frame (light_shadows.slang)
@@ -280,7 +280,8 @@ namespace tau::gpu
         float3 center;
         uint count; // slots, 0: no local lights
         uint flags; // TAU_LIGHT_REFS_*
-        uint _pad;
+        // the screen's untested shares tested by a ray per pixel, the brightest (shadows.untested_rays)
+        uint untested_rays;
         // float per slot: the distance from the light's centre to the nearest geometry; a point / spot light's sphere
         // is capped at 0.9 x it (no sphere overlaps a surface)
         uint64_t clearance;

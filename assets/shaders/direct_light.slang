@@ -65,9 +65,9 @@ float4 traced_reflection(DirectLightParams p, uint2 px, float roughness)
 // lights and the ambient: the screen GI (the diffuse's light x the directional occlusion's factor, x the spec ratio the
 // specular's under the specular occlusion), the raw gather under its view (its light for both), else the probes; raw
 // radiance
-float3 standard_radiance<let AREA : int, let MEDIUM : int, let DENSE : bool>(DirectLightParams p, uint2 px, float3 pos,
-                                                                           float3 ng, float3 n, float3 v, float3 albedo,
-                                                                           float roughness, float metallic)
+float3 standard_radiance<let AREA : int, let MEDIUM : int, let DENSE : bool, let UNTESTED : bool>(
+    DirectLightParams p, uint2 px, float3 pos, float3 ng, float3 n, float3 v, float3 albedo, float roughness,
+    float metallic)
 {
     const DrawnLod lod = pixel_lod(p, px);
     float3 radiance;
@@ -92,7 +92,7 @@ float3 standard_radiance<let AREA : int, let MEDIUM : int, let DENSE : bool>(Dir
     {
         radiance *= contact_shadow(p.depth, pos, ng);
     }
-    radiance += eval_local_lights<AREA, MEDIUM>(p.lights, pos, ng, n, v, albedo, roughness, metallic, lod);
+    radiance += eval_local_lights<AREA, MEDIUM, UNTESTED>(p.lights, pos, ng, n, v, albedo, roughness, metallic, lod);
     const float3 kd = ambient_diffuse_weight(albedo, albedo, metallic);
     float3 diffuse, env;
     ambient_light(p.ambient, p.depth, px, pos, ng, n, v, roughness, diffuse, env);
@@ -135,8 +135,8 @@ Pixel load_pixel(DirectLightParams p, uint2 px, float depth)
 
 // AREA = 0: no slot holds an area light, the LTC code compiled out; MEDIUM = 0: no light reaches into the medium, its
 // transmittance compiled out, 2: the dense volumes too; DENSE: the scene holds dense volumes (the directional light
-// through them)
-void direct_light<let AREA : int, let MEDIUM : int, let DENSE : bool>(uint3 tid)
+// through them); UNTESTED: the brightest untested lights a ray each (UNTESTED_RAYS)
+void direct_light<let AREA : int, let MEDIUM : int, let DENSE : bool, let UNTESTED : bool>(uint3 tid)
 {
     const DirectLightParams p = getBufferAs<DirectLightParams>(pc.object_buffer)[0];
     if (any(tid.xy >= globals.render_size)) { return; }
@@ -151,19 +151,21 @@ void direct_light<let AREA : int, let MEDIUM : int, let DENSE : bool>(uint3 tid)
     if (p.skip_shaded != 0u && albedo_shaded(getTexture(p.albedo).Load(int3(tid.xy, 0)).a)) { return; }
     const Pixel px = load_pixel(p, tid.xy, depth);
     const float3 radiance =
-        standard_radiance<AREA, MEDIUM, DENSE>(p, tid.xy, px.pos, px.ng, px.n, px.v, px.albedo, px.mat.x, px.mat.y);
+        standard_radiance<AREA, MEDIUM, DENSE, UNTESTED>(p, tid.xy, px.pos, px.ng, px.n, px.v, px.albedo, px.mat.x,
+                                                         px.mat.y);
     out_hdr[tid.xy] = float4(radiance * globals.exposure + px.emission, 1.0f);
 }
 
 // switches: AREA some slot holds an area light, MEDIUM some light reaches into the medium, DENSE the scene holds
-// dense volumes
+// dense volumes, UNTESTED a shadowed light around the view has an untested share
 [shader("compute")]
 [numthreads(8, 8, 1)]
-void cs_direct_light<let AREA : bool, let MEDIUM : bool, let DENSE : bool>(uint3 tid: SV_DispatchThreadID)
-{ direct_light<AREA ? 1 : 0, MEDIUM ? (DENSE ? 2 : 1) : 0, DENSE>(tid); }
+void cs_direct_light<let AREA : bool, let MEDIUM : bool, let DENSE : bool, let UNTESTED : bool>(
+    uint3 tid: SV_DispatchThreadID)
+{ direct_light<AREA ? 1 : 0, MEDIUM ? (DENSE ? 2 : 1) : 0, DENSE, UNTESTED>(tid); }
 
 // the light at a screen pixel for a shaded class: the same lights, shadows and ambient as the engine's model
-struct ScreenLight<let AREA : int, let MEDIUM : int, let DENSE : bool> : ILightContext
+struct ScreenLight<let AREA : int, let MEDIUM : int, let DENSE : bool, let UNTESTED : bool> : ILightContext
 {
     DirectLightParams p;
     uint2 px;
@@ -202,7 +204,8 @@ struct ScreenLight<let AREA : int, let MEDIUM : int, let DENSE : bool> : ILightC
             }
             visitor.light(s);
         }
-        visit_local_lights<AREA, 0, MEDIUM>(p.lights, pos, ng, n, lod, ~0u, visitor);
+        visit_local_lights<AREA, 0, MEDIUM, UNTESTED ? UNTESTED_RAYS : UNTESTED_RATIO>(p.lights, pos, ng, n, lod, ~0u,
+                                                                                      visitor);
     }
 
     // the screen GI turned towards dir by the probes: x their luminance towards dir over at n, bounded as the spec
@@ -264,14 +267,18 @@ struct ScreenLight<let AREA : int, let MEDIUM : int, let DENSE : bool> : ILightC
     }
 
     float3 standard(MaterialSample m)
-    { return standard_radiance<AREA, MEDIUM, DENSE>(p, px, pos, ng, m.normal, v, m.albedo, m.roughness, m.metallic); }
+    {
+        return standard_radiance<AREA, MEDIUM, DENSE, UNTESTED>(p, px, pos, ng, m.normal, v, m.albedo, m.roughness,
+                                                                m.metallic);
+    }
 
     float exposure() { return globals.exposure; }
 }
 
 // a workgroup per tile of the class's list (both halves: one dispatch each); each of the class's pixels rebuilds its
 // surface from the visibility buffer and takes the G-buffer's sample (decals and specular AA applied)
-void direct_shade<C : IShadedClass, let AREA : int, let MEDIUM : int, let DENSE : bool>(uint3 gid, uint3 ltid)
+void direct_shade<C : IShadedClass, let AREA : int, let MEDIUM : int, let DENSE : bool, let UNTESTED : bool>(
+    uint3 gid, uint3 ltid)
 {
     const DirectLightParams p = getBufferAs<DirectLightParams>(pc.object_buffer)[0];
     uint* t = (uint*)p.tiles;
@@ -296,7 +303,7 @@ void direct_shade<C : IShadedClass, let AREA : int, let MEDIUM : int, let DENSE 
     m.metallic = g.mat.y;
     m.normal = g.n;
     m.emission = g.emission / max(globals.exposure, 1e-30f);
-    ScreenLight<AREA, MEDIUM, DENSE> light = { p, px, g.pos, g.ng, g.n, g.v, pixel_lod(p, px) };
+    ScreenLight<AREA, MEDIUM, DENSE, UNTESTED> light = { p, px, g.pos, g.ng, g.n, g.v, pixel_lod(p, px) };
     const float3 radiance = load_material<C>(vs.block).shade(vs.s, m, vs.tex, light);
     getStorageImage(p.out_hdr) [px] = float4(radiance * globals.exposure + g.emission, 1.0f);
 }
@@ -304,6 +311,6 @@ void direct_shade<C : IShadedClass, let AREA : int, let MEDIUM : int, let DENSE 
 // switches: cs_direct_light's
 [shader("compute")]
 [numthreads(8, 8, 1)]
-void cs_direct_shade<C : IShadedClass, let AREA : bool, let MEDIUM : bool, let DENSE : bool>(uint3 gid: SV_GroupID,
-                                                                                        uint3 ltid: SV_GroupThreadID)
-{ direct_shade<C, AREA ? 1 : 0, MEDIUM ? (DENSE ? 2 : 1) : 0, DENSE>(gid, ltid); }
+void cs_direct_shade<C : IShadedClass, let AREA : bool, let MEDIUM : bool, let DENSE : bool, let UNTESTED : bool>(
+    uint3 gid: SV_GroupID, uint3 ltid: SV_GroupThreadID)
+{ direct_shade<C, AREA ? 1 : 0, MEDIUM ? (DENSE ? 2 : 1) : 0, DENSE, UNTESTED>(gid, ltid); }

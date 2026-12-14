@@ -15,7 +15,8 @@ namespace tau::renderer { struct render_scene_t; }
 // preset's budget per frame. While something moves (for MOVING_S after it last moved) a face starts from its tile in a
 // second atlas that holds the static casters alone and the moving ones are drawn over the copy; while nothing moves
 // the static casters go straight into the atlas. A light reads its faces once all were rendered, fading in; a dropped
-// one fades out before its tiles go. Lights without faces take the tested lights' visibility ratio
+// one fades out before its tiles go. A light's untested share (no faces, or fading) takes the tested lights' visibility
+// ratio, or a ray (shadows.untested_rays: the screen's brightest few per pixel, a hit's shadow budget)
 namespace tau::renderer::light_shadows
 {
     void init();
@@ -46,8 +47,11 @@ namespace tau::renderer::light_shadows
         // lights reading their faces, lights the atlas holds (all cube lights)
         u32 shadowed = 0;
         u32 groups = 0;
-        // candidates around the view
+        // candidates around the view, those with an untested share (no faces, or fading), shadowed lights with one
+        // anywhere (out of view: the hits')
         u32 candidates = 0;
+        u32 untested = 0;
+        u32 untested_world = 0;
         u32 faces = 0;
         // frames the longest-waiting light has been missing current faces; the most since the scene (after its
         // first 240 updates)
@@ -57,6 +61,11 @@ namespace tau::renderer::light_shadows
         u32 moving = 0;
     };
     stats_t stats();
+    // after update: a shadowed light has an untested share (Light.shadow_fade < 1)
+    bool untested();
+    // the screen passes' untested switch for a view: TAU_LIGHT_REFS_UNTESTED and an untested light around it (the
+    // main view's candidates; another view: any)
+    bool untested_in_view(const frame::world_targets_t& w, u32 view_hash);
     // stats provider
     void write_stats(u32 view_hash, stats::sink_t& out);
 } // namespace tau::renderer::light_shadows

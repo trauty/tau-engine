@@ -411,7 +411,11 @@ namespace tau::reflection
                                            tooltip("A face's side: 256, 128 or 64. A light takes 6 faces, a spot one"))
             .field<&shadows_t::local_face_budget>(
                 range(0, TAU_LIGHT_SHADOW_MAX_FACES),
-                tooltip("Faces rendered per frame at most: the rest wait (a moving light's shadow lags)"));
+                tooltip("Faces rendered per frame at most: the rest wait (a moving light's shadow lags)"))
+            .field<&shadows_t::untested_rays>(
+                range(0, TAU_LIGHT_UNTESTED_RAYS_MAX),
+                tooltip("Lights without atlas faces (more than it holds, or not rendered yet): a ray each for the "
+                        "brightest this many per pixel, the rest scaled by the tested lights' visibility. 0: none"));
 
         using geometry_t = renderer::geometry_settings_t;
         structure<geometry_t>(types, label("Geometry"))

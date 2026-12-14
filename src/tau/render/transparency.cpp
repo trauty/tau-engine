@@ -34,7 +34,8 @@ namespace tau::renderer::transparency
     {
         constexpr const char* SHADER_PATH = "engine://assets/shaders/transparent.slang";
         // the instance and part tables are read by the mesh shader and the surface rebuild
-        // switch: full (the local lights through the medium, dense volumes, per-pixel lights)
+        // switches: full (the local lights through the medium, dense volumes, per-pixel lights), untested (untested
+        // lights around the view a ray each)
         pipelines::family_h g_plain;
         pipelines::family_h g_class;
         pipelines::family_h g_shaded;
@@ -237,9 +238,9 @@ namespace tau::renderer::transparency
 
     void init()
     {
-        g_plain = pipelines::find_family(SHADER_PATH, "fs_transparent_plain", {"full"});
-        g_class = pipelines::find_family(SHADER_PATH, "fs_transparent", {"full"});
-        g_shaded = pipelines::find_family(SHADER_PATH, "fs_transparent_shaded", {"full"});
+        g_plain = pipelines::find_family(SHADER_PATH, "fs_transparent_plain", {"full", "untested"});
+        g_class = pipelines::find_family(SHADER_PATH, "fs_transparent", {"full", "untested"});
+        g_shaded = pipelines::find_family(SHADER_PATH, "fs_transparent_shaded", {"full", "untested"});
         VkPhysicalDeviceMeshShaderPropertiesEXT mesh = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MESH_SHADER_PROPERTIES_EXT};
         VkPhysicalDeviceProperties2 props = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, &mesh};
         vkGetPhysicalDeviceProperties2(ctx.physical_device, &props);
@@ -275,7 +276,8 @@ namespace tau::renderer::transparency
         ZoneScoped;
         const bool full = (w.lights.count > 0 && volumetrics::lights_in_medium()) || volumetrics::dense_media() ||
                           t.fog.lights.valid();
-        collect(*scene, view, full ? 1u : 0u);
+        const bool untested = light_shadows::untested_in_view(w, view.name_hash);
+        collect(*scene, view, (full ? 1u : 0u) | (untested ? 2u : 0u));
         if (g_runs.empty()) { return; }
 
         // the lit image stays the reuse source

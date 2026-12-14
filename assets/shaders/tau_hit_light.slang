@@ -114,7 +114,7 @@ public struct HitLight<let COARSE : int> : ILightContext
             if (s.visibility > 0.0f && any(s.illuminance > 0.0f)) { s.visibility = dir_light_visibility_hit(); }
             visitor.light(s);
         }
-        visit_local_lights<1, COARSE, 2>(lights, pos, ng, n, no_drawn_lod(), shadow_max, visitor);
+        visit_local_lights<1, COARSE, 2, UNTESTED_BUDGET>(lights, pos, ng, n, no_drawn_lod(), shadow_max, visitor);
     }
 
     // the probes' irradiance towards d (a cell: the bounce's, 0 without it); GI off the sky x ambient_scale

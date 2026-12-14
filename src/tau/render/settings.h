@@ -38,6 +38,7 @@ namespace tau::renderer
         u32 local_resolution = 4096;
         u32 local_tile = 256;
         u32 local_face_budget = 48;
+        u32 untested_rays = 4;
     };
 
     struct lighting_settings_t
