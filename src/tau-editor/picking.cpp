@@ -2,6 +2,7 @@
 
 #include "tau-editor/editor_context.h"
 #include "tau-editor/events.h"
+#include "tau-editor/panels/hierarchy.h"
 #include "tau/engine.h"
 #include "tau/hash.h"
 #include "tau/render/frame.h"
@@ -12,6 +13,7 @@
 #include "tau/world.h"
 
 #include <cstring>
+#include <utility>
 #include <vector>
 
 namespace tau::editor::picking
@@ -34,8 +36,10 @@ namespace tau::editor::picking
             pick_t pick;
         };
 
-        editor_context_t* g_ctx = nullptr;
         std::vector<pick_t> g_picks;
+        bool g_click_requested = false;
+        vec2 g_click_pixel;
+        bool g_click_additive = false;
         bool g_hover_requested = false;
         vec2 g_hover_pixel;
         hover_t g_hover;
@@ -73,30 +77,35 @@ namespace tau::editor::picking
             renderer::graph::use(g, pass, ids, renderer::graph::access_e::TRANSFER_SRC);
         }
 
-        // in the main view; a pick the frame cannot answer (no visibility buffer, outside the image) is dropped
+        // in the main view, the frame of the request (made in Edit only); a pick the frame cannot answer (no
+        // visibility buffer, outside the image) is dropped
         void build_pick(renderer::graph::graph_t& g, const renderer::frame::world_targets_t& w,
                         const renderer::frame::view_targets_t& t, ecs::registry_t&)
         {
-            if (!g_ctx || !t.main) { return; }
-            const bool click = g_ctx->click_pending;
-            const bool hover = g_hover_requested;
-            g_ctx->click_pending = false;
-            g_hover_requested = false;
+            if (!t.main) { return; }
+            const bool click = std::exchange(g_click_requested, false);
+            const bool hover = std::exchange(g_hover_requested, false);
 
             const world_t& world = engine::get_active_world();
-            if (g_ctx->cur_mode != editor_mode_e::EDIT || !renderer::scene::of(world)) { return; }
-            if (click) { add_request(g, w, t, world, g_ctx->click_pos, false, g_ctx->click_additive); }
+            if (!renderer::scene::of(world)) { return; }
+            if (click) { add_request(g, w, t, world, g_click_pixel, false, g_click_additive); }
             if (hover) { add_request(g, w, t, world, g_hover_pixel, true, false); }
         }
     } // namespace
 
-    void init(editor_context_t& ctx)
+    void init()
     {
-        g_ctx = &ctx;
         renderer::frame::register_producer("EditorPicking"_h, renderer::FEATURE_ORDER_AFTER_POST, &build_pick);
         // the hover holds an entity id of the old world
         events::on(events::event_e::PROJECT_OPENED, [](world_t&, editor_context_t&) { clear_hover(); });
         events::on(events::event_e::WORLD_REPLACED, [](world_t&, editor_context_t&) { clear_hover(); });
+    }
+
+    void request_click(vec2 pixel, bool additive)
+    {
+        g_click_requested = true;
+        g_click_pixel = pixel;
+        g_click_additive = additive;
     }
 
     void request_hover(vec2 pixel)
@@ -123,7 +132,7 @@ namespace tau::editor::picking
             it = g_picks.erase(it);
 
             // slots are reassigned by a load; a hot reload's world has other entities
-            if (ctx.cur_mode != editor_mode_e::EDIT || pick.world != &world || !renderer::scene::of(world) ||
+            if (ctx.mode != editor_mode_e::EDIT || pick.world != &world || !renderer::scene::of(world) ||
                 renderer::scene::of(world)->generation != pick.scene || bytes.size() < sizeof(u32))
             {
                 continue;
@@ -143,7 +152,7 @@ namespace tau::editor::picking
             const u64 guid = valid ? guid_system::ensure(world.registry, owner.entity) : 0;
             if (!pick.additive) { ctx.selection.set(guid); }
             else if (guid != 0) { ctx.selection.toggle(guid); }
-            ctx.scroll_to_selection = guid != 0;
+            if (guid != 0) { panels::reveal_selection(); }
         }
     }
 } // namespace tau::editor::picking

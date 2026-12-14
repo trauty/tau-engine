@@ -111,7 +111,7 @@ namespace tau::editor::import_edit
             g_assets_dir.clear();
 
             project_t project;
-            if (ctx.project_file.empty() || !project_t::load(ctx.project_file, project)) { return; }
+            if (ctx.project.file.empty() || !project_t::load(ctx.project.file, project)) { return; }
 
             g_defaults = std::move(project.import_defaults);
             g_assets_dir = project.assets_dir;

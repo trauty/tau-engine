@@ -3,6 +3,7 @@
 #include "tau-editor/commands.h"
 #include "tau-editor/editor_context.h"
 #include "tau-editor/events.h"
+#include "tau-editor/handles.h"
 #include "tau-editor/project_manager.h"
 #include "tau-editor/scene_io.h"
 #include "tau/engine.h"
@@ -33,8 +34,15 @@ namespace tau::editor::game_code
         build_t g_build;
         build_t g_recompile;
 
+        // a rebuilt library waits for Edit, unless replay on reload stops Play for it and starts it again
+        bool g_reload_pending = false;
+        bool g_replay_on_reload = false;
         // a rebuild stopped Play to reload, so Play starts again after it
         bool g_replay_after_reload = false;
+
+        // the Recompile's
+        bool g_building = false;
+        bool g_cancelling = false;
 
         // runs xmake from the project's own directory
         bool run_xmake(const std::string& project_dir, const std::vector<std::string>& args, const char* what,
@@ -204,31 +212,37 @@ namespace tau::editor::game_code
         commands::set(command_e::RECOMPILE,
                       {.id = "recompile",
                        .label = "Recompile",
-                       .enabled = [](const editor_context_t& ctx) { return ctx.project_loaded && !ctx.recompiling; },
+                       .enabled = [](const editor_context_t& ctx) { return ctx.project.loaded && !g_building; },
                        .run =
                            [](world_t&, editor_context_t& ctx, const request_t&)
                        {
-                           ctx.recompiling = true;
-                           ctx.build_cancelling = false;
-                           g_recompile = start_build(ctx.project_file);
+                           g_building = true;
+                           g_cancelling = false;
+                           g_recompile = start_build(ctx.project.file);
                        }});
         commands::set(command_e::CANCEL_BUILD,
                       {.id = "cancel_build",
                        .label = "Cancel",
-                       .enabled = [](const editor_context_t& ctx) { return ctx.recompiling && !ctx.build_cancelling; },
+                       .enabled = [](const editor_context_t&) { return g_building && !g_cancelling; },
                        .run =
-                           [](world_t&, editor_context_t& ctx, const request_t&)
+                           [](world_t&, editor_context_t&, const request_t&)
                        {
-                           ctx.build_cancelling = true;
+                           g_cancelling = true;
                            cancel_build(g_recompile);
                        }});
-        commands::set(command_e::REPLAY_ON_RELOAD,
-                      {.id = "replay_on_reload",
-                       .label = "Replay on reload",
-                       .checked = [](const editor_context_t& ctx, u32) { return ctx.replay_on_reload; },
-                       .run = [](world_t&, editor_context_t& ctx, const request_t&)
-                       { ctx.replay_on_reload = !ctx.replay_on_reload; }});
+        commands::set(
+            command_e::REPLAY_ON_RELOAD,
+            {.id = "replay_on_reload",
+             .label = "Replay on reload",
+             .checked = [](const editor_context_t&, u32) { return g_replay_on_reload; },
+             .run = [](world_t&, editor_context_t&, const request_t&) { g_replay_on_reload = !g_replay_on_reload; }});
     }
+
+    bool building() { return g_building; }
+
+    bool cancelling() { return g_cancelling; }
+
+    bool reload_pending() { return g_reload_pending; }
 
     build_t start_build(const std::filesystem::path& project_file)
     {
@@ -276,7 +290,7 @@ namespace tau::editor::game_code
             reflection::shutdown();
             release();
         }
-        ctx.reload_pending = false;
+        g_reload_pending = false;
         g_replay_after_reload = false;
     }
 
@@ -318,10 +332,10 @@ namespace tau::editor::game_code
             std::error_code ec;
             const fs::file_time_type trigger_time = fs::last_write_time(g_lib.trigger, ec);
 
-            if (!ec && trigger_time > g_lib.trigger_time && !ctx.reload_pending)
+            if (!ec && trigger_time > g_lib.trigger_time && !g_reload_pending)
             {
-                ctx.reload_pending = true;
-                if (ctx.cur_mode != editor_mode_e::EDIT && !ctx.replay_on_reload)
+                g_reload_pending = true;
+                if (ctx.mode != editor_mode_e::EDIT && !g_replay_on_reload)
                 {
                     TAU_LOG_INFO("EDITOR", "Game library rebuilt, it reloads when Play stops");
                 }
@@ -329,11 +343,11 @@ namespace tau::editor::game_code
         }
 
         // a handle drag holds entity ids of this world: the reload waits for its release
-        if (ctx.reload_pending && g_lib.lib.handle && !ctx.handle_dragging)
+        if (g_reload_pending && g_lib.lib.handle && !handles::dragging())
         {
-            if (ctx.cur_mode == editor_mode_e::EDIT)
+            if (ctx.mode == editor_mode_e::EDIT)
             {
-                ctx.reload_pending = false;
+                g_reload_pending = false;
                 reload(ctx);
 
                 if (g_replay_after_reload)
@@ -342,20 +356,20 @@ namespace tau::editor::game_code
                     commands::push(commands::command_e::PLAY);
                 }
             }
-            else if (ctx.replay_on_reload && !g_replay_after_reload)
+            else if (g_replay_on_reload && !g_replay_after_reload)
             {
                 g_replay_after_reload = true;
                 commands::push(commands::command_e::STOP);
             }
         }
 
-        if (ctx.recompiling && build_finished(g_recompile))
+        if (g_building && build_finished(g_recompile))
         {
             const bool ok = g_recompile.done.get();
-            ctx.recompiling = false;
+            g_building = false;
             if (build_cancelled(g_recompile)) { TAU_LOG_WARN("EDITOR", "Recompile cancelled"); }
             else if (!ok) { TAU_LOG_ERROR("EDITOR", "Recompile failed, see console output"); }
-            ctx.build_cancelling = false;
+            g_cancelling = false;
         }
     }
 } // namespace tau::editor::game_code

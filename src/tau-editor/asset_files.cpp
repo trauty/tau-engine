@@ -53,9 +53,9 @@ namespace tau::editor::asset_files
         // the registry's locations differ from guid_map.json: written by the watcher between cooks
         bool g_map_dirty = false;
 
-        fs::path source_root() { return fs::path(g_ctx->project_assets_dir); }
-        fs::path cooked_root() { return fs::path(g_ctx->project_cooked_dir) / "game"; }
-        fs::path trash_root() { return fs::path(g_ctx->project_cooked_dir) / "trash"; }
+        fs::path source_root() { return fs::path(g_ctx->project.assets_dir); }
+        fs::path cooked_root() { return fs::path(g_ctx->project.cooked_dir) / "game"; }
+        fs::path trash_root() { return fs::path(g_ctx->project.cooked_dir) / "trash"; }
         fs::path trash_of(u64 entry) { return trash_root() / std::to_string(entry); }
 
         std::string name_of(const std::string& rel)
@@ -172,7 +172,7 @@ namespace tau::editor::asset_files
             return true;
         }
 
-        fs::path cook_lock() { return fs::path(g_ctx->project_cooked_dir) / "cook.lock"; }
+        fs::path cook_lock() { return fs::path(g_ctx->project.cooked_dir) / "cook.lock"; }
 
         // (path, guid) of each asset at or under rel
         std::vector<std::pair<std::string, asset_guid_t>> forget_assets(const std::string& rel)
@@ -283,10 +283,10 @@ namespace tau::editor::asset_files
 
         std::string open_scene_rel()
         {
-            if (g_ctx->current_scene_path.empty()) { return {}; }
+            if (g_ctx->scene_path.empty()) { return {}; }
 
             std::error_code ec;
-            const std::string rel = fs::relative(g_ctx->current_scene_path, source_root(), ec).generic_string();
+            const std::string rel = fs::relative(g_ctx->scene_path, source_root(), ec).generic_string();
             return ec ? std::string{} : rel;
         }
 
@@ -428,7 +428,7 @@ namespace tau::editor::asset_files
 
     bool write_pending_map(bool wait)
     {
-        if (!g_map_dirty || !g_ctx || g_ctx->project_cooked_dir.empty()) { return true; }
+        if (!g_map_dirty || !g_ctx || g_ctx->project.cooked_dir.empty()) { return true; }
 
         os::file_lock_t lock;
         if (os::lock_file(cook_lock(), wait, lock) == os::lock_result_e::BUSY) { return false; }
@@ -453,7 +453,7 @@ namespace tau::editor::asset_files
         g_map_dirty = false;
 
         std::error_code ec;
-        if (g_ctx && !g_ctx->project_cooked_dir.empty()) { fs::remove_all(trash_root(), ec); }
+        if (g_ctx && !g_ctx->project.cooked_dir.empty()) { fs::remove_all(trash_root(), ec); }
     }
 
     fs::path source_path(const std::string& rel) { return source_root() / rel; }

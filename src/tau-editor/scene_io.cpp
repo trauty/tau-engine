@@ -60,7 +60,7 @@ namespace tau::editor::scene_io
         }
 
         const char* dialog_dir(const editor_context_t& ctx)
-        { return ctx.project_dir.empty() ? nullptr : ctx.project_dir.c_str(); }
+        { return ctx.project.dir.empty() ? nullptr : ctx.project.dir.c_str(); }
 
         void save_all(world_t& world, editor_context_t& ctx)
         {
@@ -71,11 +71,11 @@ namespace tau::editor::scene_io
                 prefab_stage::save(world);
                 return;
             }
-            if (!ctx.current_scene_path.empty()) { save(world, ctx, ctx.current_scene_path); }
+            if (!ctx.scene_path.empty()) { save(world, ctx, ctx.scene_path); }
             else if (history::is_dirty(history::OPEN_SCENE)) { commands::push(commands::command_e::SAVE_SCENE_AS); }
         }
 
-        bool editing(const editor_context_t& ctx) { return ctx.project_loaded && ctx.cur_mode == editor_mode_e::EDIT; }
+        bool editing(const editor_context_t& ctx) { return ctx.project.loaded && ctx.mode == editor_mode_e::EDIT; }
 
         // games compare scene::path with what they load: the asset path through the file's guid
         void name_active_scene(world_t& world, const std::string& file_path, asset_guid_t guid)
@@ -138,7 +138,7 @@ namespace tau::editor::scene_io
     void set_path(editor_context_t& ctx, const std::string& path)
     {
         g_path_changes++;
-        ctx.current_scene_path = path;
+        ctx.scene_path = path;
         asset_watch::set_open_scene(path);
     }
 
@@ -226,7 +226,7 @@ namespace tau::editor::scene_io
     void report_unknown_keys(const editor_context_t& ctx)
     {
         namespace fs = std::filesystem;
-        if (ctx.project_assets_dir.empty()) { return; }
+        if (ctx.project.assets_dir.empty()) { return; }
 
         std::vector<std::string_view> extensions;
         for (const u64 type_id : {get_type_id<scene_t>(), get_type_id<prefab_t>()})
@@ -237,7 +237,7 @@ namespace tau::editor::scene_io
             }
         }
 
-        const fs::path root = ctx.project_assets_dir;
+        const fs::path root = ctx.project.assets_dir;
         const prefab_data::lookup_t lookup = prefab_data::asset_lookup();
         std::map<std::tuple<std::string, std::string, std::string>, std::vector<std::string>> files_of;
 

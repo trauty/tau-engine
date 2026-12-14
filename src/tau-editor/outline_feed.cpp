@@ -12,12 +12,21 @@
 #include "tau/systems/transform.h"
 #include "tau/world.h"
 
+#include <utility>
 #include <vector>
 
 namespace tau::editor::outline_feed
 {
     namespace
     {
+        struct highlight_t
+        {
+            u64 guid = 0;
+            u32 submesh = 0;
+            bool all = false;
+        };
+
+        highlight_t g_highlight;
         std::vector<u32> g_selected;
         std::vector<u32> g_highlighted;
         std::vector<ecs::entity_t> g_stack;
@@ -39,10 +48,13 @@ namespace tau::editor::outline_feed
         }
     } // namespace
 
-    void submit(world_t& world, editor_context_t& ctx)
+    void highlight(u64 guid, u32 submesh, bool all) { g_highlight = {guid, submesh, all}; }
+
+    void submit(world_t& world, const editor_context_t& ctx)
     {
         g_selected.clear();
         g_highlighted.clear();
+        const highlight_t h = std::exchange(g_highlight, {});
         if (!renderer::scene::of(world)) { return; }
         ecs::registry_t& reg = world.registry;
 
@@ -64,7 +76,6 @@ namespace tau::editor::outline_feed
             }
         }
 
-        const editor_context_t::slot_highlight_t& h = ctx.slot_highlight;
         if (h.guid != 0)
         {
             const ecs::entity_t e = guid_system::find(reg, h.guid);

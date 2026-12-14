@@ -2,11 +2,12 @@
 
 #include "imgui.h"
 #include "tau-editor/commands.h"
+#include "tau-editor/editor_camera.h"
 #include "tau-editor/editor_context.h"
 #include "tau-editor/events.h"
 #include "tau-editor/handle_math.h"
 #include "tau-editor/history.h"
-#include "tau-editor/viewport_input.h"
+#include "tau-editor/scene_view.h"
 #include "tau/asset.h"
 #include "tau/assets/mesh.h"
 #include "tau/components/transform.h"
@@ -100,7 +101,7 @@ namespace tau::editor::handles
         struct drag_t
         {
             part_e part;
-            handle_mode_e mode;
+            tool_e mode;
             frame_t frame;
             f32 start_t = 0.0f;
             vec3 start_hit;
@@ -125,7 +126,14 @@ namespace tau::editor::handles
         editor_context_t* g_ctx = nullptr;
         meshes_t meshes;
         std::optional<drag_t> drag;
-        part_e hovered = part_e::NONE;
+        part_e hovered_part = part_e::NONE;
+
+        tool_e g_tool = tool_e::MOVE;
+        bool g_local = true;
+        snaps_t g_snaps;
+        // this frame's
+        bool g_hovered = false;
+        bool g_dragging = false;
 
         // 0 hidden: the axis points at the camera, or the plane is seen edge on
         f32 axis_visibility(const frame_t& frame, u32 axis)
@@ -173,7 +181,7 @@ namespace tau::editor::handles
 
             out.origin = transform_system::world_position(reg, primary);
 
-            if (ctx.handles_local || ctx.handle_mode == handle_mode_e::SCALE)
+            if (g_local || g_tool == tool_e::SCALE)
             {
                 const quat rot = transform_system::world_rotation(reg, primary);
                 out.axes[0] = normalize(tau::right(rot));
@@ -187,17 +195,17 @@ namespace tau::editor::handles
                 out.axes[2] = {0.0f, 0.0f, 1.0f};
             }
 
-            const editor_camera_t& cam = ctx.editor_camera;
-            const vec3 to_origin = out.origin - cam.position;
+            const scene_view::view_t& view = scene_view::get();
+            const vec3 to_origin = out.origin - view.camera.position;
             const f32 distance = std::sqrt(dot(to_origin, to_origin));
-            if (distance < 1e-4f || ctx.viewport_screen_size.y <= 0.0f) { return false; }
+            if (distance < 1e-4f || view.size.y <= 0.0f) { return false; }
 
             out.view_dir = to_origin * (1.0f / distance);
-            out.size = distance * std::tan(radians(cam.fov_deg) * 0.5f) * 2.0f * HANDLE_PX / ctx.viewport_screen_size.y;
+            out.size = distance * std::tan(radians(view.camera.fov_deg) * 0.5f) * 2.0f * HANDLE_PX / view.size.y;
             return true;
         }
 
-        part_e hit_test(const editor_context_t& ctx, const frame_t& frame, vec2 mouse, const ray_t& ray)
+        part_e hit_test(const scene_view::view_t& view, const frame_t& frame, vec2 mouse, const ray_t& ray)
         {
             part_e best = part_e::NONE;
             f32 best_dist = HIT_PX;
@@ -210,34 +218,26 @@ namespace tau::editor::handles
                 }
             };
 
-            vec2 origin_px;
-            const bool origin_visible = viewport_input::to_pixel(ctx, frame.origin, origin_px);
+            const std::optional<vec2> origin_px = scene_view::to_pixel(view, frame.origin);
 
-            if (ctx.handle_mode == handle_mode_e::MOVE || ctx.handle_mode == handle_mode_e::SCALE)
+            if (g_tool == tool_e::MOVE || g_tool == tool_e::SCALE)
             {
-                const f32 end = ctx.handle_mode == handle_mode_e::MOVE ? MOVE_END : SCALE_END;
+                const f32 end = g_tool == tool_e::MOVE ? MOVE_END : SCALE_END;
                 for (u32 axis = 0; axis < 3; axis++)
                 {
                     if (axis_visibility(frame, axis) < 0.5f) { continue; }
 
-                    vec2 a;
-                    vec2 b;
-                    if (viewport_input::to_pixel(ctx, frame.origin + frame.axes[axis] * (frame.size * AXIS_START), a) &&
-                        viewport_input::to_pixel(ctx, frame.origin + frame.axes[axis] * (frame.size * end), b))
-                    {
-                        consider(axis_part(axis), segment_distance(mouse, a, b));
-                    }
+                    const std::optional<vec2> a =
+                        scene_view::to_pixel(view, frame.origin + frame.axes[axis] * (frame.size * AXIS_START));
+                    const std::optional<vec2> b =
+                        scene_view::to_pixel(view, frame.origin + frame.axes[axis] * (frame.size * end));
+                    if (a && b) { consider(axis_part(axis), segment_distance(mouse, *a, *b)); }
                 }
 
-                if (origin_visible)
-                {
-                    const f32 dx = mouse.x - origin_px.x;
-                    const f32 dy = mouse.y - origin_px.y;
-                    consider(part_e::CENTER, std::sqrt(dx * dx + dy * dy) - 2.0f);
-                }
+                if (origin_px) { consider(part_e::CENTER, length(mouse - *origin_px) - 2.0f); }
             }
 
-            if (ctx.handle_mode == handle_mode_e::MOVE)
+            if (g_tool == tool_e::MOVE)
             {
                 for (u32 normal = 0; normal < 3; normal++)
                 {
@@ -256,37 +256,34 @@ namespace tau::editor::handles
                 }
             }
 
-            if (ctx.handle_mode == handle_mode_e::ROTATE)
+            if (g_tool == tool_e::ROTATE)
             {
                 for (u32 axis = 0; axis < 3; axis++)
                 {
                     const vec3 u = frame.axes[(axis + 1) % 3];
                     const vec3 v = frame.axes[(axis + 2) % 3];
 
-                    vec2 prev;
-                    bool prev_ok = false;
+                    std::optional<vec2> prev;
                     for (u32 i = 0; i <= RING_SEGMENTS; i++)
                     {
                         const f32 angle = static_cast<f32>(i) / RING_SEGMENTS * 6.2831853f;
                         const vec3 point =
                             frame.origin + (u * std::cos(angle) + v * std::sin(angle)) * (frame.size * RING_RADIUS);
 
-                        vec2 px;
-                        const bool ok = viewport_input::to_pixel(ctx, point, px);
-                        if (ok && prev_ok) { consider(axis_part(axis), segment_distance(mouse, prev, px)); }
+                        const std::optional<vec2> px = scene_view::to_pixel(view, point);
+                        if (px && prev) { consider(axis_part(axis), segment_distance(mouse, *prev, *px)); }
                         prev = px;
-                        prev_ok = ok;
                     }
                 }
 
-                if (origin_visible)
+                if (origin_px)
                 {
-                    vec2 rim;
-                    const vec3 side = normalize(cross(frame.view_dir, tau::up(ctx.editor_camera.rotation)));
-                    if (viewport_input::to_pixel(ctx, frame.origin + side * (frame.size * VIEW_RING_RADIUS), rim))
+                    const vec3 side = normalize(cross(frame.view_dir, tau::up(view.camera.rotation)));
+                    if (const std::optional<vec2> rim =
+                            scene_view::to_pixel(view, frame.origin + side * (frame.size * VIEW_RING_RADIUS)))
                     {
-                        const f32 radius = std::hypot(rim.x - origin_px.x, rim.y - origin_px.y);
-                        const f32 dist = std::hypot(mouse.x - origin_px.x, mouse.y - origin_px.y);
+                        const f32 radius = length(*rim - *origin_px);
+                        const f32 dist = length(mouse - *origin_px);
                         consider(part_e::VIEW_RING, std::fabs(dist - radius));
                     }
                 }
@@ -297,19 +294,19 @@ namespace tau::editor::handles
 
         vec4 color_for(part_e part, vec4 base, f32 alpha)
         {
-            const bool hot = drag ? drag->part == part : hovered == part;
+            const bool hot = drag ? drag->part == part : hovered_part == part;
             vec4 color = hot ? HOT_COLOR : base;
             color.w *= alpha;
             return color;
         }
 
-        void draw(const editor_context_t& ctx, const frame_t& frame)
+        void draw(const frame_t& frame)
         {
             using renderer::overlay_depth_e;
 
-            if (ctx.handle_mode == handle_mode_e::MOVE || ctx.handle_mode == handle_mode_e::SCALE)
+            if (g_tool == tool_e::MOVE || g_tool == tool_e::SCALE)
             {
-                const asset_t<mesh_t> axis_mesh = ctx.handle_mode == handle_mode_e::MOVE ? meshes.move : meshes.scale;
+                const asset_t<mesh_t> axis_mesh = g_tool == tool_e::MOVE ? meshes.move : meshes.scale;
                 for (u32 axis = 0; axis < 3; axis++)
                 {
                     const f32 alpha = axis_visibility(frame, axis);
@@ -327,7 +324,7 @@ namespace tau::editor::handles
                                               color_for(part_e::CENTER, NEUTRAL_COLOR, 1.0f), overlay_depth_e::ON_TOP);
             }
 
-            if (ctx.handle_mode == handle_mode_e::MOVE)
+            if (g_tool == tool_e::MOVE)
             {
                 for (u32 normal = 0; normal < 3; normal++)
                 {
@@ -342,7 +339,7 @@ namespace tau::editor::handles
                 }
             }
 
-            if (ctx.handle_mode == handle_mode_e::ROTATE)
+            if (g_tool == tool_e::ROTATE)
             {
                 const asset_t<mesh_t> ring = meshes.rotate;
                 for (u32 axis = 0; axis < 3; axis++)
@@ -355,7 +352,7 @@ namespace tau::editor::handles
                 }
 
                 const vec3 up = normalize(frame.view_dir * -1.0f);
-                const vec3 right = normalize(cross(up, tau::up(ctx.editor_camera.rotation)));
+                const vec3 right = normalize(cross(up, tau::up(scene_view::get().camera.rotation)));
                 const vec3 forward = cross(right, up);
                 const vec3 columns[3] = {right, up, forward};
                 renderer::submit_overlay_mesh(
@@ -365,7 +362,7 @@ namespace tau::editor::handles
         }
 
         // screen dir of a positive turn at the ring point nearest the mouse
-        vec2 ring_tangent(const editor_context_t& ctx, const frame_t& frame, u32 axis, vec2 mouse)
+        vec2 ring_tangent(const scene_view::view_t& view, const frame_t& frame, u32 axis, vec2 mouse)
         {
             const vec3 u = frame.axes[(axis + 1) % 3];
             const vec3 v = frame.axes[(axis + 2) % 3];
@@ -378,10 +375,10 @@ namespace tau::editor::handles
                 const vec3 point =
                     frame.origin + (u * std::cos(angle) + v * std::sin(angle)) * (frame.size * RING_RADIUS);
 
-                vec2 px;
-                if (!viewport_input::to_pixel(ctx, point, px)) { continue; }
+                const std::optional<vec2> px = scene_view::to_pixel(view, point);
+                if (!px) { continue; }
 
-                const f32 dist = std::hypot(px.x - mouse.x, px.y - mouse.y);
+                const f32 dist = length(*px - mouse);
                 if (dist < nearest_dist)
                 {
                     nearest_dist = dist;
@@ -390,24 +387,21 @@ namespace tau::editor::handles
             }
 
             const vec3 tangent = normalize(cross(frame.axes[axis], nearest - frame.origin));
-            vec2 a;
-            vec2 b;
-            if (!viewport_input::to_pixel(ctx, nearest, a) ||
-                !viewport_input::to_pixel(ctx, nearest + tangent * (frame.size * 0.1f), b))
-            {
-                return {1.0f, 0.0f};
-            }
+            const std::optional<vec2> a = scene_view::to_pixel(view, nearest);
+            const std::optional<vec2> b = scene_view::to_pixel(view, nearest + tangent * (frame.size * 0.1f));
+            if (!a || !b) { return {1.0f, 0.0f}; }
 
-            const f32 len = std::hypot(b.x - a.x, b.y - a.y);
-            return len > 1e-4f ? vec2{(b.x - a.x) / len, (b.y - a.y) / len} : vec2{1.0f, 0.0f};
+            const vec2 along = *b - *a;
+            const f32 len = length(along);
+            return len > 1e-4f ? along * (1.0f / len) : vec2{1.0f, 0.0f};
         }
 
-        void begin_drag(world_t& world, editor_context_t& ctx, const frame_t& frame, part_e part, const ray_t& ray,
-                        vec2 mouse)
+        void begin_drag(world_t& world, const editor_context_t& ctx, const scene_view::view_t& view,
+                        const frame_t& frame, part_e part, const ray_t& ray, vec2 mouse)
         {
             drag_t d;
             d.part = part;
-            d.mode = ctx.handle_mode;
+            d.mode = g_tool;
             d.frame = frame;
             d.start_pixel = mouse;
 
@@ -427,7 +421,7 @@ namespace tau::editor::handles
             constexpr const char* LABELS[] = {"", "Move", "Rotate", "Scale"};
             history::begin(world, LABELS[static_cast<u32>(d.mode)], undo_targets);
 
-            if (is_axis(part) && d.mode != handle_mode_e::ROTATE)
+            if (is_axis(part) && d.mode != tool_e::ROTATE)
             {
                 ray_line_param(ray.origin, ray.direction, frame.origin, frame.axes[axis_of(part)], d.start_t);
             }
@@ -435,7 +429,7 @@ namespace tau::editor::handles
             {
                 ray_plane(ray.origin, ray.direction, frame.origin, frame.axes[axis_of(part)], d.start_hit);
             }
-            else if (part == part_e::CENTER && d.mode == handle_mode_e::MOVE)
+            else if (part == part_e::CENTER && d.mode == tool_e::MOVE)
             {
                 ray_plane(ray.origin, ray.direction, frame.origin, frame.view_dir, d.start_hit);
             }
@@ -444,13 +438,12 @@ namespace tau::editor::handles
                 const vec3 axis = frame.axes[axis_of(part)];
                 d.ring_tangent = std::fabs(dot(axis, frame.view_dir)) < 0.25f ||
                                  !ray_plane(ray.origin, ray.direction, frame.origin, axis, d.start_hit);
-                if (d.ring_tangent) { d.tangent_px = ring_tangent(ctx, frame, axis_of(part), mouse); }
+                if (d.ring_tangent) { d.tangent_px = ring_tangent(view, frame, axis_of(part), mouse); }
             }
 
-            vec2 origin_px;
-            if (viewport_input::to_pixel(ctx, frame.origin, origin_px))
+            if (const std::optional<vec2> origin_px = scene_view::to_pixel(view, frame.origin))
             {
-                d.start_screen_angle = std::atan2(mouse.y - origin_px.y, mouse.x - origin_px.x);
+                d.start_screen_angle = std::atan2(mouse.y - origin_px->y, mouse.x - origin_px->x);
             }
 
             drag = std::move(d);
@@ -487,12 +480,12 @@ namespace tau::editor::handles
             }
         }
 
-        void update_drag(world_t& world, const editor_context_t& ctx, const ray_t& ray, vec2 mouse)
+        void update_drag(world_t& world, const scene_view::view_t& view, const ray_t& ray, vec2 mouse)
         {
             const frame_t& frame = drag->frame;
             const bool snapping = ImGui::GetIO().KeyCtrl;
 
-            if (drag->mode == handle_mode_e::MOVE)
+            if (drag->mode == tool_e::MOVE)
             {
                 vec3 delta = {0.0f, 0.0f, 0.0f};
                 if (is_axis(drag->part))
@@ -501,7 +494,7 @@ namespace tau::editor::handles
                     f32 t = 0.0f;
                     if (!ray_line_param(ray.origin, ray.direction, frame.origin, axis, t)) { return; }
 
-                    const f32 along = snapping ? snap(t - drag->start_t, ctx.snap_move) : t - drag->start_t;
+                    const f32 along = snapping ? snap(t - drag->start_t, g_snaps.move) : t - drag->start_t;
                     delta = axis * along;
                 }
                 else
@@ -515,22 +508,21 @@ namespace tau::editor::handles
                     {
                         const vec3 u = frame.axes[(axis_of(drag->part) + 2) % 3];
                         const vec3 v = frame.axes[(axis_of(drag->part) + 1) % 3];
-                        delta = u * snap(dot(delta, u), ctx.snap_move) + v * snap(dot(delta, v), ctx.snap_move);
+                        delta = u * snap(dot(delta, u), g_snaps.move) + v * snap(dot(delta, v), g_snaps.move);
                     }
                 }
                 apply_move(world, delta);
             }
-            else if (drag->mode == handle_mode_e::ROTATE)
+            else if (drag->mode == tool_e::ROTATE)
             {
                 vec3 axis = frame.view_dir;
                 f32 angle = drag->last_angle;
 
                 if (drag->part == part_e::VIEW_RING)
                 {
-                    vec2 origin_px;
-                    if (viewport_input::to_pixel(ctx, frame.origin, origin_px))
+                    if (const std::optional<vec2> origin_px = scene_view::to_pixel(view, frame.origin))
                     {
-                        angle = drag->start_screen_angle - std::atan2(mouse.y - origin_px.y, mouse.x - origin_px.x);
+                        angle = drag->start_screen_angle - std::atan2(mouse.y - origin_px->y, mouse.x - origin_px->x);
                     }
                 }
                 else if (drag->ring_tangent)
@@ -550,10 +542,10 @@ namespace tau::editor::handles
                 }
 
                 drag->last_angle = angle;
-                if (snapping) { angle = snap(angle, radians(ctx.snap_rotate_deg)); }
+                if (snapping) { angle = snap(angle, radians(g_snaps.rotate_deg)); }
                 apply_rotation(world, axis, angle);
             }
-            else if (drag->mode == handle_mode_e::SCALE)
+            else if (drag->mode == tool_e::SCALE)
             {
                 vec3 factor = {1.0f, 1.0f, 1.0f};
                 if (is_axis(drag->part))
@@ -563,13 +555,13 @@ namespace tau::editor::handles
                     if (!ray_line_param(ray.origin, ray.direction, frame.origin, frame.axes[axis], t)) { return; }
 
                     f32 amount = (t - drag->start_t) / frame.size;
-                    if (snapping) { amount = snap(amount, ctx.snap_scale); }
+                    if (snapping) { amount = snap(amount, g_snaps.scale); }
                     (&factor.x)[axis] = std::max(1.0f + amount, 0.001f);
                 }
                 else
                 {
                     f32 amount = ((mouse.x - drag->start_pixel.x) - (mouse.y - drag->start_pixel.y)) / HANDLE_PX;
-                    if (snapping) { amount = snap(amount, ctx.snap_scale); }
+                    if (snapping) { amount = snap(amount, g_snaps.scale); }
                     const f32 uniform = std::max(1.0f + amount, 0.001f);
                     factor = {uniform, uniform, uniform};
                 }
@@ -587,27 +579,23 @@ namespace tau::editor::handles
         void build_handles(renderer::graph::graph_t&, const renderer::frame::world_targets_t&,
                            const renderer::frame::view_targets_t& v, ecs::registry_t& reg)
         {
-            if (!v.main || !g_ctx || g_ctx->cur_mode != editor_mode_e::EDIT ||
-                g_ctx->handle_mode == handle_mode_e::NONE)
-            {
-                return;
-            }
+            if (!v.main || !g_ctx || g_ctx->mode != editor_mode_e::EDIT || g_tool == tool_e::SELECT) { return; }
 
             frame_t frame;
-            if (build_frame(reg, *g_ctx, frame)) { draw(*g_ctx, frame); }
+            if (build_frame(reg, *g_ctx, frame)) { draw(frame); }
         }
 
-        template <handle_mode_e MODE>
+        template <tool_e TOOL>
         void set_tool(commands::command_e command, const char* id, const char* label, ImGuiKey key)
         {
-            commands::set(command, {.id = id,
-                                    .label = label,
-                                    .keys = {key},
-                                    .scope = commands::scope_e::SCENE,
-                                    .enabled = [](const editor_context_t& ctx) { return !ctx.handle_dragging; },
-                                    .checked = [](const editor_context_t& ctx, u32) { return ctx.handle_mode == MODE; },
-                                    .run = [](world_t&, editor_context_t& ctx, const commands::request_t&)
-                                    { ctx.handle_mode = MODE; }});
+            commands::set(command,
+                          {.id = id,
+                           .label = label,
+                           .keys = {key},
+                           .scope = commands::scope_e::SCENE,
+                           .enabled = [](const editor_context_t&) { return !g_dragging; },
+                           .checked = [](const editor_context_t&, u32) { return g_tool == TOOL; },
+                           .run = [](world_t&, editor_context_t&, const commands::request_t&) { g_tool = TOOL; }});
         }
     } // namespace
 
@@ -616,14 +604,14 @@ namespace tau::editor::handles
         g_ctx = &ctx;
 
         using commands::command_e;
-        set_tool<handle_mode_e::NONE>(command_e::SELECT_TOOL, "select_tool", "Select", ImGuiKey_Q);
-        set_tool<handle_mode_e::MOVE>(command_e::MOVE_TOOL, "move_tool", "Move", ImGuiKey_W);
-        set_tool<handle_mode_e::ROTATE>(command_e::ROTATE_TOOL, "rotate_tool", "Rotate", ImGuiKey_E);
-        set_tool<handle_mode_e::SCALE>(command_e::SCALE_TOOL, "scale_tool", "Scale", ImGuiKey_R);
-        commands::set(command_e::HANDLE_SPACE, {.id = "handle_space",
-                                                .label = "Handle Space",
-                                                .run = [](world_t&, editor_context_t& ctx, const commands::request_t&)
-                                                { ctx.handles_local = !ctx.handles_local; }});
+        set_tool<tool_e::SELECT>(command_e::SELECT_TOOL, "select_tool", "Select", ImGuiKey_Q);
+        set_tool<tool_e::MOVE>(command_e::MOVE_TOOL, "move_tool", "Move", ImGuiKey_W);
+        set_tool<tool_e::ROTATE>(command_e::ROTATE_TOOL, "rotate_tool", "Rotate", ImGuiKey_E);
+        set_tool<tool_e::SCALE>(command_e::SCALE_TOOL, "scale_tool", "Scale", ImGuiKey_R);
+        commands::set(command_e::HANDLE_SPACE,
+                      {.id = "handle_space",
+                       .label = "Handle Space",
+                       .run = [](world_t&, editor_context_t&, const commands::request_t&) { g_local = !g_local; }});
 
         events::on(events::event_e::PLAY_STARTING,
                    [](world_t& world, editor_context_t&)
@@ -639,51 +627,61 @@ namespace tau::editor::handles
         meshes.plane = assets::pin(assets::load<mesh_t>("engine://assets/models/plane.glb/plane.mesh"));
     }
 
+    tool_e tool() { return g_tool; }
+
+    bool local() { return g_local; }
+
+    snaps_t& snaps() { return g_snaps; }
+
+    bool hovered() { return g_hovered; }
+
+    bool dragging() { return g_dragging; }
+
     void update(world_t& world, editor_context_t& ctx)
     {
-        ctx.handle_hovered = false;
-        ctx.handle_dragging = false;
+        g_hovered = false;
+        g_dragging = false;
 
         frame_t frame;
-        const bool active = ctx.cur_mode == editor_mode_e::EDIT && ctx.handle_mode != handle_mode_e::NONE &&
-                            build_frame(world.registry, ctx, frame);
+        const bool active =
+            ctx.mode == editor_mode_e::EDIT && g_tool != tool_e::SELECT && build_frame(world.registry, ctx, frame);
         if (!active)
         {
             if (drag) { end_drag(world); }
-            hovered = part_e::NONE;
+            hovered_part = part_e::NONE;
             return;
         }
 
-        const bool flying = editor_camera::flying();
-        vec2 mouse;
-        const bool in_viewport = viewport_input::mouse_pixel(ctx, mouse);
-        ray_t ray;
-        const bool has_ray = in_viewport && viewport_input::mouse_ray(ctx, ray);
+        const scene_view::view_t& view = scene_view::get();
+        const vec2 mouse = scene_view::mouse_pixel(view);
+        const ray_t ray = scene_view::ray_through(view, mouse);
 
         if (drag)
         {
+            // the cancelling frame still counts as a drag: its Escape is not also a deselect
             if (ImGui::IsKeyPressed(ImGuiKey_Escape, false))
             {
                 history::cancel(world);
                 drag.reset();
-                ctx.handle_dragging = true;
+                g_dragging = true;
             }
             else if (!ImGui::IsMouseDown(ImGuiMouseButton_Left)) { end_drag(world); }
             else
             {
-                ctx.handle_dragging = true;
-                update_drag(world, ctx, viewport_input::ray_through(ctx, mouse), mouse);
+                g_dragging = true;
+                update_drag(world, view, ray, mouse);
             }
         }
         else
         {
-            hovered = (has_ray && ctx.is_viewport_hovered && !flying) ? hit_test(ctx, frame, mouse, ray) : part_e::NONE;
-            ctx.handle_hovered = hovered != part_e::NONE;
+            const bool pointing = scene_view::inside(view, mouse) && view.hovered && !editor_camera::flying();
+            hovered_part = pointing ? hit_test(view, frame, mouse, ray) : part_e::NONE;
+            g_hovered = hovered_part != part_e::NONE;
 
-            if (ctx.handle_hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Left))
+            if (g_hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Left))
             {
-                begin_drag(world, ctx, frame, hovered, ray, mouse);
-                ctx.handle_dragging = true;
+                begin_drag(world, ctx, view, frame, hovered_part, ray, mouse);
+                g_dragging = true;
             }
         }
     }

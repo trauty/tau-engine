@@ -4,6 +4,7 @@
 #include "tau-editor/asset_editors.h"
 #include "tau-editor/commands.h"
 #include "tau-editor/editor_camera.h"
+#include "tau-editor/handles.h"
 #include "tau-editor/history.h"
 #include "tau-editor/panels/asset_browser.h"
 #include "tau-editor/prefab_edit.h"
@@ -63,6 +64,7 @@ namespace tau::editor::panels
             char rename_buf[256] = {};
 
             std::unordered_set<u64> reveal;
+            bool reveal_selection = false;
 
             // applied after drawing, the tree must not change mid loop
             // started at the next draw: the double click's row
@@ -286,7 +288,7 @@ namespace tau::editor::panels
                                                 renaming ? "" : name.c_str());
             if (part || off) { ImGui::PopStyleColor(); }
 
-            if (ctx.scroll_to_selection && guid == ctx.selection.primary()) { ImGui::SetScrollHereY(0.5f); }
+            if (g.reveal_selection && guid == ctx.selection.primary()) { ImGui::SetScrollHereY(0.5f); }
 
             if (!renaming)
             {
@@ -425,7 +427,7 @@ namespace tau::editor::panels
                        .keys = {ImGuiKey_F2},
                        .scope = commands::scope_e::SCENE,
                        .enabled = [](const editor_context_t& ctx)
-                       { return ctx.selection.primary() != 0 && !ctx.handle_dragging; },
+                       { return ctx.selection.primary() != 0 && !handles::dragging(); },
                        .run =
                            [](world_t& world, editor_context_t& ctx, const commands::request_t& request)
                        {
@@ -437,6 +439,8 @@ namespace tau::editor::panels
                        }});
     }
 
+    void reveal_selection() { g.reveal_selection = true; }
+
     void draw_hierarchy(world_t& world, editor_context_t& ctx)
     {
         if (std::exchange(g.focus_window, false)) { ImGui::SetNextWindowFocus(); }
@@ -446,7 +450,7 @@ namespace tau::editor::panels
 
             ImGui::Separator();
 
-            if (ctx.scroll_to_selection)
+            if (g.reveal_selection)
             {
                 const ecs::entity_t primary = guid_system::find(world.registry, ctx.selection.primary());
                 for (ecs::entity_t p = parent_of(world, primary); p != ecs::NULL_ENTITY; p = parent_of(world, p))
@@ -468,7 +472,7 @@ namespace tau::editor::panels
             }
             draw_empty_space(world, ctx);
 
-            ctx.scroll_to_selection = false;
+            g.reveal_selection = false;
             g.reveal.clear();
             g.last_rows.swap(g.rows);
 

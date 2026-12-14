@@ -1,12 +1,35 @@
 #include "scene_view.h"
 
 #include "imgui.h"
+#include "tau-editor/asset_editors.h"
 #include "tau-editor/commands.h"
 #include "tau-editor/editor_context.h"
+#include "tau-editor/handle_math.h"
+#include "tau-editor/handles.h"
+#include "tau-editor/history.h"
+#include "tau-editor/outline_feed.h"
+#include "tau-editor/panels/asset_browser.h"
+#include "tau-editor/picking.h"
+#include "tau-editor/prefab_stage.h"
+#include "tau/asset.h"
+#include "tau/assets/material.h"
+#include "tau/assets/mesh.h"
+#include "tau/components/renderer.h"
+#include "tau/hash.h"
+#include "tau/input.h"
+#include "tau/render/path_trace.h"
+#include "tau/render/post/exposure.h"
+#include "tau/render/stats.h"
 #include "tau/rhi/shader_shared.h"
+#include "tau/systems/camera.h"
+#include "tau/systems/guid.h"
+#include "tau/world.h"
 
 #include <algorithm>
 #include <array>
+#include <cmath>
+#include <cstdio>
+#include <string>
 
 namespace tau::editor::scene_view
 {
@@ -55,7 +78,16 @@ namespace tau::editor::scene_view
             {debug_view_kind_e::UNLIT,  "Buffers"       },
         };
 
+        constexpr f32 CLICK_SLOP_PX = 4.0f;
+        constexpr f32 MAX_GROUND_DISTANCE = 500.0f;
+
         options_t g_options;
+        view_t g_view;
+
+        // a left press in the view, for the click on its release
+        bool g_pressed = false;
+        vec2 g_press_pixel;
+        bool g_was_material_drag = false;
 
         u32 gizmo_bit(u32 gizmo) { return 1u << gizmo; }
 
@@ -72,9 +104,250 @@ namespace tau::editor::scene_view
             for (const char* label : DEBUG_VIEW_LABELS) { widest = std::max(widest, ImGui::CalcTextSize(label).x); }
             return widest + ImGui::GetStyle().FramePadding.x * 2.0f + ImGui::GetFrameHeight();
         }
+
+        // the view strip's right side, on the strip's line at y (window coordinates)
+        void draw_menus(const editor_context_t& ctx, f32 y)
+        {
+            using commands::command_e;
+
+            constexpr const char* GIZMOS_LABEL = "Gizmos";
+            constexpr const char* POST_LABEL = "Post";
+            constexpr const char* STATS_LABEL = "Stats";
+
+            const ImGuiStyle& style = ImGui::GetStyle();
+            const f32 view_w = debug_view_width();
+            const f32 width = combo_width(GIZMOS_LABEL) + view_w + checkbox_width(POST_LABEL) +
+                              checkbox_width(STATS_LABEL) + style.ItemSpacing.x * 3.0f;
+            ImGui::SetCursorPos(ImVec2(std::max(ImGui::GetWindowWidth() - width - 6.0f, 6.0f), y));
+
+            ImGui::SetNextItemWidth(combo_width(GIZMOS_LABEL));
+            if (ImGui::BeginCombo("##gizmos", GIZMOS_LABEL))
+            {
+                // several switches in one visit
+                ImGui::PushItemFlag(ImGuiItemFlags_AutoClosePopups, false);
+                for (u32 i = 0; i < GIZMOS.size(); i++)
+                {
+                    commands::menu_item(ctx, {.command = command_e::GIZMO, .value = i}, GIZMOS[i].label);
+                    if (ImGui::IsItemHovered()) { ImGui::SetTooltip("%s", GIZMOS[i].tooltip); }
+                }
+                ImGui::PopItemFlag();
+                ImGui::EndCombo();
+            }
+            if (ImGui::IsItemHovered())
+            {
+                ImGui::SetTooltip("Which gizmos show for every entity, not only the selected");
+            }
+
+            ImGui::SameLine();
+            ImGui::SetNextItemWidth(view_w);
+            const u32 current = static_cast<u32>(g_options.debug_view);
+            if (ImGui::BeginCombo("##debug_view", DEBUG_VIEW_LABELS[current], ImGuiComboFlags_HeightLargest))
+            {
+                for (const kind_group_t& group : KINDS)
+                {
+                    ImGui::SeparatorText(group.heading);
+                    for (u32 i = 0; i < DEBUG_VIEW_COUNT; i++)
+                    {
+                        if (renderer::frame::DEBUG_VIEW_INFO[i].kind != group.kind) { continue; }
+                        commands::menu_item(ctx, {.command = command_e::DEBUG_VIEW, .value = i}, DEBUG_VIEW_LABELS[i]);
+                    }
+                }
+                ImGui::EndCombo();
+            }
+            if (ImGui::IsItemHovered()) { ImGui::SetTooltip("Debug view"); }
+
+            ImGui::SameLine();
+            commands::checkbox(ctx, command_e::POST_PROCESSING, POST_LABEL);
+            commands::tooltip(command_e::POST_PROCESSING,
+                              "Run the camera's post-process stack and volumes in the "
+                              "viewport.\nOff still tonemaps, so the scene stays viewable.");
+
+            ImGui::SameLine();
+            commands::checkbox(ctx, command_e::STATS, STATS_LABEL);
+            commands::tooltip(command_e::STATS, "The renderer's stats over the scene view");
+        }
     } // namespace
 
-    void init(editor_context_t&)
+    namespace
+    {
+        // the ground plane under the pixel, near enough; else a point in front of the camera
+        vec3 drop_point(const view_t& view, vec2 pixel)
+        {
+            const ray_t ray = ray_through(view, pixel);
+            vec3 at = ray.origin + ray.direction * 5.0f;
+
+            vec3 hit;
+            if (handle_math::ray_plane(ray.origin, ray.direction, {0.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f}, hit))
+            {
+                const vec3 to_hit = hit - ray.origin;
+                if (dot(to_hit, to_hit) < MAX_GROUND_DISTANCE * MAX_GROUND_DISTANCE) { at = hit; }
+            }
+            return at;
+        }
+
+        struct drop_target_t
+        {
+            u64 guid = 0;
+            ecs::entity_t entity = ecs::NULL_ENTITY;
+            u32 submesh = 0;
+        };
+
+        // the hover pick's renderer and the submesh of its part
+        drop_target_t material_target(world_t& world)
+        {
+            const picking::hover_t h = picking::hover();
+            if (!h.valid || !world.registry.valid(h.entity)) { return {}; }
+            const mesh_renderer_t* mr = world.registry.try_get<mesh_renderer_t>(h.entity);
+            const mesh_t* mesh = mr ? assets::get(mr->mesh) : nullptr;
+            if (!mesh || h.part >= mesh->parts.size()) { return {}; }
+            return {guid_system::ensure(world.registry, h.entity), h.entity, mesh->parts[h.part].submesh};
+        }
+
+        // one undo step; on a prefab instance an override like any inspector edit
+        void drop_material(world_t& world, const std::string& vfs, const drop_target_t& target, bool all)
+        {
+            if (target.guid == 0 || !world.registry.valid(target.entity)) { return; }
+            mesh_renderer_t* mr = world.registry.try_get<mesh_renderer_t>(target.entity);
+            const mesh_t* mesh = mr ? assets::get(mr->mesh) : nullptr;
+            if (!mesh) { return; }
+            const history::target_t undo = history::entity_target(target.guid);
+            history::begin(world, all ? "Drop material on every slot" : "Drop material", {&undo, 1});
+            const asset_t<material_t> material = assets::load<material_t>(vfs);
+            if (all) { mr->materials.assign(mesh->submeshes.size(), material); }
+            else
+            {
+                if (mr->materials.size() <= target.submesh) { mr->materials.resize(target.submesh + 1); }
+                mr->materials[target.submesh] = material;
+            }
+            history::end(world);
+        }
+
+        // assets dropped on the image: a material on the submesh under the cursor, outlined until the drop; others
+        // through their editor's drop_in_viewport
+        void accept_drops(world_t& world, editor_context_t& ctx)
+        {
+            bool material_drag = false;
+            if (ctx.mode == editor_mode_e::EDIT && ImGui::BeginDragDropTarget())
+            {
+                const ImGuiPayload* peek = ImGui::GetDragDropPayload();
+                const char* path =
+                    peek && peek->IsDataType(panels::ASSET_PAYLOAD) ? static_cast<const char*>(peek->Data) : "";
+                const asset_editors::asset_editor_t* editor = asset_editors::of_path(path);
+                const vec2 mouse = mouse_pixel(g_view);
+                if (editor && editor->type_id == get_type_id<material_t>())
+                {
+                    // picked a few frames behind
+                    material_drag = true;
+                    picking::request_hover(mouse);
+                    const bool all = ImGui::GetIO().KeyShift;
+                    const drop_target_t target = material_target(world);
+                    if (target.guid != 0) { outline_feed::highlight(target.guid, target.submesh, all); }
+                    if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload(panels::ASSET_PAYLOAD))
+                    {
+                        drop_material(world, static_cast<const char*>(payload->Data), target, all);
+                    }
+                }
+                else if (editor && editor->drop_in_viewport)
+                {
+                    if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload(panels::ASSET_PAYLOAD))
+                    {
+                        editor->drop_in_viewport(world, ctx, static_cast<const char*>(payload->Data),
+                                                 drop_point(g_view, mouse));
+                    }
+                }
+                ImGui::EndDragDropTarget();
+            }
+            // a later drag starts without an old answer
+            if (g_was_material_drag && !material_drag) { picking::clear_hover(); }
+            g_was_material_drag = material_drag;
+        }
+    } // namespace
+
+    namespace
+    {
+        // the main view's luminance histogram over EV100: the metered band brighter, the auto range's ends grey, the
+        // metered EV yellow, the adapted one white
+        void draw_exposure_histogram(ImDrawList* draw, ImVec2 at, const renderer::exposure::stats_t& e)
+        {
+            constexpr f32 WIDTH = 256.0f;
+            constexpr f32 HEIGHT = 56.0f;
+            const auto x_of = [&](f32 ev)
+            {
+                const f32 t = (ev - TAU_EXPOSURE_MIN_EV100) / TAU_EXPOSURE_EV_RANGE;
+                return at.x + std::clamp(t, 0.0f, 1.0f) * WIDTH;
+            };
+            draw->AddRectFilled({at.x - 4.0f, at.y - 2.0f}, {at.x + WIDTH + 4.0f, at.y + HEIGHT + 14.0f},
+                                IM_COL32(0, 0, 0, 160), 3.0f);
+            u32 most = 1;
+            for (const u32 b : e.bins) { most = std::max(most, b); }
+            const f32 low = e.meter_low * static_cast<f32>(e.samples);
+            const f32 high = e.meter_high * static_cast<f32>(e.samples);
+            f32 below = 0.0f;
+            const f32 bar = WIDTH / static_cast<f32>(TAU_EXPOSURE_BINS);
+            for (u32 i = 0; i < TAU_EXPOSURE_BINS; i++)
+            {
+                const f32 c = static_cast<f32>(e.bins[i]);
+                const bool metered = below + c > low && below < high;
+                below += c;
+                if (e.bins[i] == 0) { continue; }
+                // square root: the few bright pixels stay visible next to a full bin
+                const f32 h = std::sqrt(c / static_cast<f32>(most)) * HEIGHT;
+                const f32 x = at.x + static_cast<f32>(i) * bar;
+                draw->AddRectFilled({x, at.y + HEIGHT - h}, {x + bar, at.y + HEIGHT},
+                                    metered ? IM_COL32(120, 190, 255, 230) : IM_COL32(90, 110, 140, 200));
+            }
+            for (const f32 ev : {e.min_ev100, e.max_ev100})
+            {
+                draw->AddLine({x_of(ev), at.y}, {x_of(ev), at.y + HEIGHT}, IM_COL32(150, 150, 150, 200));
+            }
+            draw->AddLine({x_of(e.target), at.y}, {x_of(e.target), at.y + HEIGHT}, IM_COL32(255, 210, 60, 255), 2.0f);
+            draw->AddLine({x_of(e.ev100), at.y}, {x_of(e.ev100), at.y + HEIGHT}, IM_COL32(255, 255, 255, 255));
+            char label[64];
+            std::snprintf(label, sizeof(label), "EV100 %.0f", TAU_EXPOSURE_MIN_EV100);
+            draw->AddText({at.x, at.y + HEIGHT}, IM_COL32(200, 200, 200, 200), label);
+            std::snprintf(label, sizeof(label), "%.0f", TAU_EXPOSURE_MIN_EV100 + TAU_EXPOSURE_EV_RANGE);
+            draw->AddText({at.x + WIDTH - ImGui::CalcTextSize(label).x, at.y + HEIGHT}, IM_COL32(200, 200, 200, 200),
+                          label);
+        }
+
+        // the renderer's stats lines for the scene view, top left, the exposure histogram under them
+        void draw_stats(ImVec2 at)
+        {
+            renderer::stats::sink_t lines;
+            renderer::stats::write(renderer::frame::MAIN_VIEW, lines);
+            if (!lines.text.empty() && lines.text.back() == '\n') { lines.text.pop_back(); }
+            const char* text = lines.text.c_str();
+            ImDrawList* draw = ImGui::GetWindowDrawList();
+            const ImVec2 pos = {at.x + 8.0f, at.y + 8.0f};
+            const ImVec2 size = ImGui::CalcTextSize(text);
+            draw->AddRectFilled({pos.x - 4.0f, pos.y - 2.0f}, {pos.x + size.x + 4.0f, pos.y + size.y + 2.0f},
+                                IM_COL32(0, 0, 0, 160), 3.0f);
+            draw->AddText(pos, IM_COL32(255, 255, 255, 230), text);
+            const renderer::exposure::stats_t ex = renderer::exposure::stats(renderer::frame::MAIN_VIEW);
+            if (ex.valid && ex.is_auto && ex.samples > 0)
+            {
+                draw_exposure_histogram(draw, {pos.x, pos.y + size.y + 10.0f}, ex);
+            }
+        }
+
+        // the path tracer's progress, bottom left of the scene view
+        void draw_path_trace_label(ImVec2 at, ImVec2 size)
+        {
+            const renderer::path_trace::stats_t s = renderer::path_trace::stats();
+            if (!s.valid) { return; }
+            char text[96];
+            std::snprintf(text, sizeof(text), "path traced  %u / %u spp%s", s.samples, s.max_samples,
+                          s.samples >= s.max_samples ? "  (done)" : "");
+            ImDrawList* draw = ImGui::GetWindowDrawList();
+            const ImVec2 extent = ImGui::CalcTextSize(text);
+            const ImVec2 pos = {at.x + 8.0f, at.y + size.y - extent.y - 8.0f};
+            draw->AddRectFilled({pos.x - 4.0f, pos.y - 2.0f}, {pos.x + extent.x + 4.0f, pos.y + extent.y + 2.0f},
+                                IM_COL32(0, 0, 0, 160), 3.0f);
+            draw->AddText(pos, IM_COL32(255, 255, 255, 230), text);
+        }
+    } // namespace
+
+    void init()
     {
         using commands::command_e;
         using commands::request_t;
@@ -112,64 +385,135 @@ namespace tau::editor::scene_view
                                          { g_options.stats = !g_options.stats; }});
     }
 
+    view_t& get() { return g_view; }
+
     const options_t& options() { return g_options; }
 
     bool shows(gizmo_e gizmo) { return (g_options.gizmos & gizmo_bit(static_cast<u32>(gizmo))) != 0; }
 
-    void draw_menus(const editor_context_t& ctx, f32 y)
+    ray_t ray_through(const view_t& view, vec2 pixel)
+    { return camera_system::screen_ray({view.view, view.projection, view.view_proj}, pixel, view.size); }
+
+    std::optional<vec2> to_pixel(const view_t& view, vec3 world)
+    { return camera_system::world_to_screen({view.view, view.projection, view.view_proj}, world, view.size); }
+
+    vec2 mouse_pixel(const view_t& view)
     {
-        using commands::command_e;
+        const ImVec2 mouse = ImGui::GetMousePos();
+        return {mouse.x - view.pos.x, mouse.y - view.pos.y};
+    }
 
-        constexpr const char* GIZMOS_LABEL = "Gizmos";
-        constexpr const char* POST_LABEL = "Post";
-        constexpr const char* STATS_LABEL = "Stats";
+    bool inside(const view_t& view, vec2 pixel)
+    { return pixel.x >= 0.0f && pixel.y >= 0.0f && pixel.x < view.size.x && pixel.y < view.size.y; }
 
-        const ImGuiStyle& style = ImGui::GetStyle();
-        const f32 view_w = debug_view_width();
-        const f32 width = combo_width(GIZMOS_LABEL) + view_w + checkbox_width(POST_LABEL) +
-                          checkbox_width(STATS_LABEL) + style.ItemSpacing.x * 3.0f;
-        ImGui::SetCursorPos(ImVec2(std::max(ImGui::GetWindowWidth() - width - 6.0f, 6.0f), y));
+    void draw(world_t& world, editor_context_t& ctx)
+    {
+        // GPU counters only while someone reads them
+        renderer::stats::enable(g_options.stats);
+        // a tab docked over the view hides it
+        g_view.hovered = false;
+        g_view.focused = false;
 
-        ImGui::SetNextItemWidth(combo_width(GIZMOS_LABEL));
-        if (ImGui::BeginCombo("##gizmos", GIZMOS_LABEL))
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2{0, 0});
+        if (ImGui::Begin("Scene Viewport"))
         {
-            // several switches in one visit
-            ImGui::PushItemFlag(ImGuiItemFlags_AutoClosePopups, false);
-            for (u32 i = 0; i < GIZMOS.size(); i++)
-            {
-                commands::menu_item(ctx, {.command = command_e::GIZMO, .value = i}, GIZMOS[i].label);
-                if (ImGui::IsItemHovered()) { ImGui::SetTooltip("%s", GIZMOS[i].tooltip); }
-            }
-            ImGui::PopItemFlag();
-            ImGui::EndCombo();
-        }
-        if (ImGui::IsItemHovered()) { ImGui::SetTooltip("Which gizmos show for every entity, not only the selected"); }
+            g_view.hovered = ImGui::IsWindowHovered();
+            g_view.focused = ImGui::IsWindowFocused();
 
-        ImGui::SameLine();
-        ImGui::SetNextItemWidth(view_w);
-        const u32 current = static_cast<u32>(g_options.debug_view);
-        if (ImGui::BeginCombo("##debug_view", DEBUG_VIEW_LABELS[current], ImGuiComboFlags_HeightLargest))
+            // the strip: the open prefab's way back on the left, the view's menus on the right
+            const f32 strip_y = ImGui::GetCursorPosY() + 4.0f;
+            ImGui::SetCursorPos(ImVec2(6.0f, strip_y));
+            prefab_stage::draw_bar(world, ctx);
+            draw_menus(ctx, strip_y);
+            ImGui::SetCursorPosY(ImGui::GetCursorPosY() + 4.0f);
+
+            if (ImGui::GetMousePos().y < ImGui::GetCursorScreenPos().y) { g_view.hovered = false; }
+
+            // in Play the keys over the view are the game's
+            if (ctx.mode == editor_mode_e::EDIT && !editor_camera::flying())
+            {
+                if (g_view.focused) { commands::set_focus(commands::scope_e::SCENE); }
+                if (g_view.hovered) { commands::set_hover(commands::scope_e::SCENE); }
+            }
+
+            const ImVec2 size = ImGui::GetContentRegionAvail();
+            const ImVec2 pos = ImGui::GetCursorScreenPos();
+            if (size.x > 0.0f && size.y > 0.0f)
+            {
+                g_view.width = static_cast<u32>(size.x);
+                g_view.height = static_cast<u32>(size.y);
+            }
+            g_view.pos = {pos.x, pos.y};
+            g_view.size = {size.x, size.y};
+
+            // mouse events count from the hosting window's corner, ImGui from the desktop's
+            const ImVec2 host = ImGui::GetWindowViewport()->Pos;
+            input::detail::set_view_rect({pos.x - host.x, pos.y - host.y}, g_view.size);
+
+            const u32 tex_id = renderer::frame::get_target_texture_id("EditorViewport"_h);
+            if (tex_id != renderer::BINDLESS_NONE)
+            {
+                ImGui::Image((ImTextureID)(intptr_t)(tex_id), size);
+                if (g_options.stats) { draw_stats(pos); }
+                if (g_options.debug_view == debug_view_e::PATH_TRACED) { draw_path_trace_label(pos, size); }
+                accept_drops(world, ctx);
+            }
+        }
+
+        ImGui::End();
+        ImGui::PopStyleVar();
+    }
+
+    void update(const editor_context_t& ctx)
+    {
+        if (ctx.mode != editor_mode_e::EDIT) { return; }
+
+        const vec2 pixel = mouse_pixel(g_view);
+        if (ImGui::IsMouseClicked(ImGuiMouseButton_Left) && g_view.hovered && !editor_camera::flying() &&
+            !handles::hovered() && inside(g_view, pixel))
         {
-            for (const kind_group_t& group : KINDS)
-            {
-                ImGui::SeparatorText(group.heading);
-                for (u32 i = 0; i < DEBUG_VIEW_COUNT; i++)
-                {
-                    if (renderer::frame::DEBUG_VIEW_INFO[i].kind != group.kind) { continue; }
-                    commands::menu_item(ctx, {.command = command_e::DEBUG_VIEW, .value = i}, DEBUG_VIEW_LABELS[i]);
-                }
-            }
-            ImGui::EndCombo();
+            g_pressed = true;
+            g_press_pixel = pixel;
         }
-        if (ImGui::IsItemHovered()) { ImGui::SetTooltip("Debug view"); }
 
-        ImGui::SameLine();
-        commands::checkbox(ctx, command_e::POST_PROCESSING, POST_LABEL);
-        commands::tooltip(command_e::POST_PROCESSING, "Run the camera's post-process stack and volumes in the "
-                                                      "viewport.\nOff still tonemaps, so the scene stays viewable.");
+        if (g_pressed && ImGui::IsMouseReleased(ImGuiMouseButton_Left))
+        {
+            g_pressed = false;
 
-        ImGui::SameLine();
-        commands::checkbox(ctx, command_e::STATS, STATS_LABEL);
-        commands::tooltip(command_e::STATS, "The renderer's stats over the scene view");
+            const vec2 moved = pixel - g_press_pixel;
+            if (dot(moved, moved) <= CLICK_SLOP_PX * CLICK_SLOP_PX)
+            {
+                picking::request_click(g_press_pixel, ImGui::GetIO().KeyCtrl);
+            }
+        }
+    }
+
+    void submit(const editor_context_t& ctx)
+    {
+        // {0, 0}: the swapchain's
+        renderer::frame::submit_output_target("EditorViewport"_h, {g_view.width, g_view.height});
+
+        renderer::frame::set_view_debug_view(renderer::frame::MAIN_VIEW, g_options.debug_view);
+        renderer::frame::set_view_post_processing(renderer::frame::MAIN_VIEW, g_options.post_processing);
+
+        // in Play the game's camera is the main view
+        if (ctx.mode != editor_mode_e::EDIT) { return; }
+
+        // no view size yet: the output's last
+        VkExtent2D extent = {g_view.width, g_view.height};
+        if (extent.width == 0 || extent.height == 0) { extent = renderer::frame::logical_extent(); }
+        const editor_camera_t& cam = g_view.camera;
+        const f32 aspect = extent.height ? static_cast<f32>(extent.width) / static_cast<f32>(extent.height) : 1.0f;
+        const vec3 forward = tau::forward(cam.rotation);
+        const vec3 up = tau::up(cam.rotation);
+        const camera_system::camera_matrices_t m =
+            camera_system::matrices(cam.position, forward, up, cam.fov_deg, aspect, cam.near_plane);
+        g_view.view = m.view;
+        g_view.projection = m.projection;
+        g_view.view_proj = m.view_proj;
+
+        renderer::frame::submit_view(
+            renderer::frame::MAIN_VIEW,
+            {.position = cam.position, .forward = forward, .up = up, .fov_deg = cam.fov_deg, .z_near = cam.near_plane});
     }
 } // namespace tau::editor::scene_view

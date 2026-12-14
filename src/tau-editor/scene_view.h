@@ -1,11 +1,20 @@
 #pragma once
 
+#include "tau-editor/editor_camera.h"
 #include "tau/defines.h"
+#include "tau/math.h"
 #include "tau/render/frame.h"
 
-namespace tau { struct editor_context_t; }
+#include <optional>
 
-// the scene view's options: debug view, post-processing, the renderer stats and which gizmos show everywhere
+namespace tau
+{
+    struct world_t;
+    struct editor_context_t;
+} // namespace tau
+
+// the scene view: its window, the editor camera's view of the world, and its options (debug view, post-processing, the
+// renderer stats, which gizmos show everywhere)
 namespace tau::editor::scene_view
 {
     // the selected ones show without their switch
@@ -30,11 +39,41 @@ namespace tau::editor::scene_view
         u32 gizmos = 0;
     };
 
-    void init(editor_context_t& ctx);
+    struct view_t
+    {
+        // the image's corner and size in ImGui's desktop coordinates
+        vec2 pos;
+        vec2 size;
+        // the output target's: the last non-empty size, 0 before the first
+        u32 width = 0;
+        u32 height = 0;
+        // this frame's; a tab docked over the view clears both
+        bool hovered = false;
+        bool focused = false;
 
+        editor_camera_t camera;
+        // the camera's at the output's aspect, from the last submit in Edit
+        mat4 view;
+        mat4 projection;
+        mat4 view_proj;
+    };
+
+    void init();
+
+    view_t& get();
     const options_t& options();
     bool shows(gizmo_e gizmo);
 
-    // the view strip's right side, on the strip's line at y (window coordinates)
-    void draw_menus(const editor_context_t& ctx, f32 y);
+    // pixels count from the image's top left corner
+    ray_t ray_through(const view_t& view, vec2 pixel);
+    std::optional<vec2> to_pixel(const view_t& view, vec3 world);
+    vec2 mouse_pixel(const view_t& view);
+    bool inside(const view_t& view, vec2 pixel);
+
+    // the window
+    void draw(world_t& world, editor_context_t& ctx);
+    // after the handles, which take the left button while hovered: a click without a drag asks for a pick
+    void update(const editor_context_t& ctx);
+    // the output target, the options, and in Edit the camera's view
+    void submit(const editor_context_t& ctx);
 } // namespace tau::editor::scene_view

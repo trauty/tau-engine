@@ -52,4 +52,10 @@ namespace tau::editor::game_code
     void start(editor_context_t& ctx, const library_t& library);
 
     void update(editor_context_t& ctx);
+
+    // the Recompile command's build, and its cancel
+    bool building();
+    bool cancelling();
+    // a rebuilt library waiting for Edit to load
+    bool reload_pending();
 } // namespace tau::editor::game_code

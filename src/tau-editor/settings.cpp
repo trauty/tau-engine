@@ -3,7 +3,8 @@
 #include "imgui.h"
 #include "imgui_internal.h"
 #include "tau-editor/commands.h"
-#include "tau-editor/editor_context.h"
+#include "tau-editor/editor_camera.h"
+#include "tau-editor/handles.h"
 #include "tau-editor/project_manager.h"
 #include "tau/log.h"
 #include "tau/os.h"
@@ -236,16 +237,17 @@ namespace tau::editor::settings
             return changed;
         }
 
-        bool draw_editing(editor_context_t& ctx)
+        bool draw_editing()
         {
             bool changed = false;
 
+            handles::snaps_t& snaps = handles::snaps();
             ImGui::SeparatorText("Snapping, while Ctrl is held");
-            ImGui::DragFloat("Move", &ctx.snap_move, 0.05f, 0.001f, 1000.0f, "%.3f");
+            ImGui::DragFloat("Move", &snaps.move, 0.05f, 0.001f, 1000.0f, "%.3f");
             changed |= ImGui::IsItemDeactivatedAfterEdit();
-            ImGui::DragFloat("Rotate", &ctx.snap_rotate_deg, 0.5f, 0.1f, 180.0f, "%.1f deg");
+            ImGui::DragFloat("Rotate", &snaps.rotate_deg, 0.5f, 0.1f, 180.0f, "%.1f deg");
             changed |= ImGui::IsItemDeactivatedAfterEdit();
-            ImGui::DragFloat("Scale", &ctx.snap_scale, 0.01f, 0.001f, 10.0f, "%.3f");
+            ImGui::DragFloat("Scale", &snaps.scale, 0.01f, 0.001f, 10.0f, "%.3f");
             changed |= ImGui::IsItemDeactivatedAfterEdit();
 
             return changed;
@@ -265,7 +267,7 @@ namespace tau::editor::settings
                                             }});
     }
 
-    void load(editor_context_t& ctx)
+    void load()
     {
         commands::reset_keys();
         look = {};
@@ -302,10 +304,11 @@ namespace tau::editor::settings
             look.ui_scale = std::clamp(data.value("ui_scale", 1.0f), 0.75f, 2.0f);
 
             const nlohmann::json snap = data.value("snap", nlohmann::json::object());
-            ctx.snap_move = snap.value("move", ctx.snap_move);
-            ctx.snap_rotate_deg = snap.value("rotate_deg", ctx.snap_rotate_deg);
-            ctx.snap_scale = snap.value("scale", ctx.snap_scale);
-            ctx.fly_speed = std::clamp(data.value("fly_speed", ctx.fly_speed), 0.1f, 1000.0f);
+            handles::snaps_t& snaps = handles::snaps();
+            snaps.move = snap.value("move", snaps.move);
+            snaps.rotate_deg = snap.value("rotate_deg", snaps.rotate_deg);
+            snaps.scale = snap.value("scale", snaps.scale);
+            editor_camera::set_fly_speed(data.value("fly_speed", editor_camera::fly_speed()));
         }
         else
         {
@@ -315,8 +318,9 @@ namespace tau::editor::settings
         apply_look();
     }
 
-    void save(const editor_context_t& ctx)
+    void save()
     {
+        const handles::snaps_t& snaps = handles::snaps();
         nlohmann::json bindings = nlohmann::json::object();
         for (size_t i = 0; i < COMMAND_COUNT; i++)
         {
@@ -328,21 +332,23 @@ namespace tau::editor::settings
                                                    keymap::chord_name(keys.secondary)};
         }
 
+        nlohmann::json snap = {
+            {"move",       tidy(snaps.move)      },
+            {"rotate_deg", tidy(snaps.rotate_deg)},
+            {"scale",      tidy(snaps.scale)     },
+        };
         const nlohmann::json data = {
             {"keymap",    std::move(bindings)                       },
             {"theme",     THEME_IDS[static_cast<size_t>(look.theme)]},
             {"ui_scale",  tidy(look.ui_scale)                       },
-            {"snap",
-             {{"move", tidy(ctx.snap_move)},
-              {"rotate_deg", tidy(ctx.snap_rotate_deg)},
-              {"scale", tidy(ctx.snap_scale)}}                      },
-            {"fly_speed", tidy(ctx.fly_speed)                       },
+            {"snap",      std::move(snap)                           },
+            {"fly_speed", tidy(editor_camera::fly_speed())          },
         };
 
         os::write_file_atomic(settings_path(), data.dump(4) + '\n');
     }
 
-    void draw(editor_context_t& ctx)
+    void draw()
     {
         bool changed = false;
 
@@ -366,7 +372,7 @@ namespace tau::editor::settings
                     }
                     if (ImGui::BeginTabItem("Editing"))
                     {
-                        changed |= draw_editing(ctx);
+                        changed |= draw_editing();
                         ImGui::EndTabItem();
                     }
                     ImGui::EndTabBar();
@@ -378,6 +384,6 @@ namespace tau::editor::settings
         if (!g_open) { capture.reset(); }
         keymap::set_capturing(capture.has_value());
 
-        if (changed) { save(ctx); }
+        if (changed) { save(); }
     }
 } // namespace tau::editor::settings

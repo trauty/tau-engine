@@ -2,10 +2,12 @@
 
 #include "tau-editor/commands.h"
 #include "tau-editor/editor_context.h"
+#include "tau-editor/handles.h"
 #include "tau-editor/history.h"
+#include "tau-editor/panels/hierarchy.h"
 #include "tau-editor/prefab_edit.h"
 #include "tau-editor/prefab_stage.h"
-#include "tau-editor/viewport_input.h"
+#include "tau-editor/scene_view.h"
 #include "tau/asset.h"
 #include "tau/components/tag.h"
 #include "tau/components/transform.h"
@@ -41,9 +43,9 @@ namespace tau::editor::scene_edit
         ecs::entity_t primary(const world_t& world, const editor_context_t& ctx)
         { return guid_system::find(world.registry, ctx.selection.primary()); }
 
-        bool editing(const editor_context_t& ctx) { return ctx.cur_mode == editor_mode_e::EDIT; }
+        bool editing(const editor_context_t& ctx) { return ctx.mode == editor_mode_e::EDIT; }
 
-        bool has_selection(const editor_context_t& ctx) { return !ctx.selection.empty() && !ctx.handle_dragging; }
+        bool has_selection(const editor_context_t& ctx) { return !ctx.selection.empty() && !handles::dragging(); }
 
         // the request's instance root, else the primary selection's
         ecs::entity_t instance_of(world_t& world, const editor_context_t& ctx, u64 guid)
@@ -76,7 +78,7 @@ namespace tau::editor::scene_edit
             const entity_ref_t entity = entity::create(world, "New Entity", guid);
             if (entity.other(parent).has<transform_t>()) { entity.set_parent(entity.other(parent)); }
             ctx.selection.set(guid);
-            ctx.scroll_to_selection = true;
+            panels::reveal_selection();
 
             history::end(world);
         }
@@ -148,7 +150,7 @@ namespace tau::editor::scene_edit
         commands::set(command_e::CREATE_ENTITY,
                       {.id = "create_entity",
                        .label = "Create Entity",
-                       .enabled = [](const editor_context_t& ctx) { return ctx.project_loaded; },
+                       .enabled = [](const editor_context_t& ctx) { return ctx.project.loaded; },
                        .run = [](world_t& world, editor_context_t& ctx, const request_t& request)
                        { create_entity(world, ctx, request.guid); }});
         commands::set(command_e::DUPLICATE_ENTITIES, {.id = "duplicate",
@@ -171,8 +173,15 @@ namespace tau::editor::scene_edit
                        .keys = {ImGuiKey_F},
                        .scope = SCENE,
                        .enabled = [](const editor_context_t& ctx) { return editing(ctx) && !ctx.selection.empty(); },
-                       .run = [](world_t& world, editor_context_t& ctx, const request_t&)
-                       { viewport_input::frame_selection(world, ctx); }});
+                       .run =
+                           [](world_t& world, editor_context_t& ctx, const request_t&)
+                       {
+                           const ecs::entity_t entity = guid_system::find(world.registry, ctx.selection.primary());
+                           if (entity != ecs::NULL_ENTITY)
+                           {
+                               editor_camera::frame(world, scene_view::get().camera, {&entity, 1});
+                           }
+                       }});
         commands::set(command_e::DESELECT,
                       {.id = "deselect",
                        .label = "Deselect",

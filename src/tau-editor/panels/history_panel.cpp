@@ -22,7 +22,7 @@ namespace tau::editor::panels
             size_t jump = applied;
 
             // click a row: undo/redo up to it
-            ImGui::BeginDisabled(ctx.cur_mode != editor_mode_e::EDIT);
+            ImGui::BeginDisabled(ctx.mode != editor_mode_e::EDIT);
 
             ImGui::BeginDisabled(history::floor() > 0);
             if (ImGui::Selectable("Start", applied == 0)) { jump = 0; }

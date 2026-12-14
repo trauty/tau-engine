@@ -27,7 +27,7 @@ namespace tau::editor::play_mode
             g_backup = snapshot::capture(world);
             g_backup_path = scene::path(world, scene::active(world));
             world.begin_play();
-            ctx.cur_mode = editor_mode_e::PLAY;
+            ctx.mode = editor_mode_e::PLAY;
         }
 
         void stop(world_t& world, editor_context_t& ctx)
@@ -42,7 +42,7 @@ namespace tau::editor::play_mode
             snapshot::release(g_backup);
             assets::collect();
 
-            ctx.cur_mode = editor_mode_e::EDIT;
+            ctx.mode = editor_mode_e::EDIT;
             // entities made during Play are gone
             std::erase_if(ctx.selection.guids,
                           [&](u64 guid) { return guid_system::find(world.registry, guid) == ecs::NULL_ENTITY; });
@@ -55,24 +55,23 @@ namespace tau::editor::play_mode
         using commands::command_e;
         using commands::request_t;
 
-        commands::set(
-            command_e::PLAY,
-            {.id = "play",
-             .label = "Play",
-             .enabled = [](const editor_context_t& ctx)
-             { return ctx.project_loaded && ctx.cur_mode == editor_mode_e::EDIT && !prefab_stage::is_open(); },
-             .run = [](world_t& world, editor_context_t& ctx, const request_t&) { start(world, ctx); }});
+        commands::set(command_e::PLAY,
+                      {.id = "play",
+                       .label = "Play",
+                       .enabled = [](const editor_context_t& ctx)
+                       { return ctx.project.loaded && ctx.mode == editor_mode_e::EDIT && !prefab_stage::is_open(); },
+                       .run = [](world_t& world, editor_context_t& ctx, const request_t&) { start(world, ctx); }});
         commands::set(command_e::STOP,
                       {.id = "stop",
                        .label = "Stop",
-                       .enabled = [](const editor_context_t& ctx) { return ctx.cur_mode != editor_mode_e::EDIT; },
+                       .enabled = [](const editor_context_t& ctx) { return ctx.mode != editor_mode_e::EDIT; },
                        .run = [](world_t& world, editor_context_t& ctx, const request_t&) { stop(world, ctx); }});
 
         // the old world went with its project, nothing to restore
         events::on(events::event_e::PROJECT_OPENED,
                    [](world_t&, editor_context_t& ctx)
                    {
-                       ctx.cur_mode = editor_mode_e::EDIT;
+                       ctx.mode = editor_mode_e::EDIT;
                        snapshot::release(g_backup);
                    });
     }

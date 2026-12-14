@@ -14,11 +14,12 @@ namespace tau
 // for every frame it is wanted, a few frames behind) names the renderer part under the cursor
 namespace tau::editor::picking
 {
-    void init(editor_context_t& ctx);
+    void init();
     // before the commands run: a load or a new world since the pick drops it
     void update(world_t& world, editor_context_t& ctx);
 
-    // this frame: pick under the viewport pixel
+    // this frame, pixels of the scene view: a click selects (additive toggles), a hover names the part under it
+    void request_click(vec2 pixel, bool additive);
     void request_hover(vec2 pixel);
     struct hover_t
     {

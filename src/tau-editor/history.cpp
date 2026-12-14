@@ -7,6 +7,7 @@
 #include "tau-editor/commands.h"
 #include "tau-editor/editor_context.h"
 #include "tau-editor/events.h"
+#include "tau-editor/handles.h"
 #include "tau/asset.h"
 #include "tau/hash.h"
 #include "tau/log.h"
@@ -87,7 +88,7 @@ namespace tau::editor::history
         bool g_walking = false;
         std::vector<doc_t> g_walk_drops;
 
-        bool editing() { return g_ctx && g_ctx->cur_mode == editor_mode_e::EDIT; }
+        bool editing() { return g_ctx && g_ctx->mode == editor_mode_e::EDIT; }
 
         doc_entry_t* find_doc(doc_t doc)
         {
@@ -335,7 +336,7 @@ namespace tau::editor::history
              .label = "Undo",
              .keys = {ImGuiMod_Ctrl | ImGuiKey_Z},
              .repeat = true,
-             .enabled = [](const editor_context_t& ctx) { return editing() && can_undo() && !ctx.handle_dragging; },
+             .enabled = [](const editor_context_t&) { return editing() && can_undo() && !handles::dragging(); },
              .run = [](world_t& world, editor_context_t& ctx, const commands::request_t&) { undo(world, ctx); }});
         commands::set(
             command_e::REDO,
@@ -344,7 +345,7 @@ namespace tau::editor::history
                 .label = "Redo",
                 .keys = {ImGuiMod_Ctrl | ImGuiKey_Y, ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_Z},
                 .repeat = true,
-                .enabled = [](const editor_context_t& ctx) { return editing() && can_redo() && !ctx.handle_dragging; },
+                .enabled = [](const editor_context_t&) { return editing() && can_redo() && !handles::dragging(); },
                 .run = [](world_t& world, editor_context_t& ctx, const commands::request_t&) { redo(world, ctx); }
         });
     }

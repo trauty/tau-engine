@@ -3,6 +3,8 @@
 #include "imgui.h"
 #include "imgui_internal.h"
 #include "tau-editor/commands.h"
+#include "tau-editor/game_code.h"
+#include "tau-editor/handles.h"
 #include "tau-editor/prefab_stage.h"
 #include "tau-editor/settings.h"
 
@@ -36,7 +38,7 @@ namespace tau::editor::panels
         tool_button(ctx, command_e::ROTATE_TOOL, "Rotate");
         tool_button(ctx, command_e::SCALE_TOOL, "Scale");
 
-        commands::button(ctx, command_e::HANDLE_SPACE, ctx.handles_local ? "Local" : "World");
+        commands::button(ctx, command_e::HANDLE_SPACE, handles::local() ? "Local" : "World");
         commands::tooltip(command_e::HANDLE_SPACE, "Handle axes: the entity's own, or the world's");
 
         ImGui::SameLine();
@@ -45,17 +47,18 @@ namespace tau::editor::panels
         if (ImGui::BeginPopup("SnapSettings"))
         {
             bool edited = false;
+            handles::snaps_t& snaps = handles::snaps();
             ImGui::SetNextItemWidth(120.0f);
-            ImGui::DragFloat("Move", &ctx.snap_move, 0.05f, 0.001f, 1000.0f, "%.3f");
+            ImGui::DragFloat("Move", &snaps.move, 0.05f, 0.001f, 1000.0f, "%.3f");
             edited |= ImGui::IsItemDeactivatedAfterEdit();
             ImGui::SetNextItemWidth(120.0f);
-            ImGui::DragFloat("Rotate", &ctx.snap_rotate_deg, 0.5f, 0.1f, 180.0f, "%.1f deg");
+            ImGui::DragFloat("Rotate", &snaps.rotate_deg, 0.5f, 0.1f, 180.0f, "%.1f deg");
             edited |= ImGui::IsItemDeactivatedAfterEdit();
             ImGui::SetNextItemWidth(120.0f);
-            ImGui::DragFloat("Scale", &ctx.snap_scale, 0.01f, 0.001f, 10.0f, "%.3f");
+            ImGui::DragFloat("Scale", &snaps.scale, 0.01f, 0.001f, 10.0f, "%.3f");
             edited |= ImGui::IsItemDeactivatedAfterEdit();
             ImGui::TextDisabled("Hold Ctrl while dragging");
-            if (edited) { settings::save(ctx); }
+            if (edited) { settings::save(); }
             ImGui::EndPopup();
         }
 
@@ -63,7 +66,7 @@ namespace tau::editor::panels
         ImGui::TextDisabled("|");
         ImGui::SameLine();
 
-        if (ctx.cur_mode == editor_mode_e::EDIT)
+        if (ctx.mode == editor_mode_e::EDIT)
         {
             commands::button(ctx, command_e::PLAY);
             if (prefab_stage::is_open() && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
@@ -75,7 +78,7 @@ namespace tau::editor::panels
         {
             commands::button(ctx, command_e::STOP);
 
-            if (ctx.reload_pending)
+            if (game_code::reload_pending())
             {
                 ImGui::SameLine();
                 ImGui::TextColored(ImVec4(1.0f, 0.75f, 0.3f, 1.0f), "Reload pending");

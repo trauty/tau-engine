@@ -3,6 +3,7 @@
 #include "imgui.h"
 #include "imgui_internal.h"
 #include "tau-editor/commands.h"
+#include "tau-editor/game_code.h"
 #include "tau/log.h"
 
 #include <cstring>
@@ -138,11 +139,11 @@ namespace tau::editor::panels
 
         commands::button(ctx, commands::command_e::RECOMPILE);
 
-        if (ctx.recompiling)
+        if (game_code::building())
         {
             ImGui::SameLine();
             ImGui::ProgressBar(-1.0f * (float)ImGui::GetTime(), ImVec2(160.0f, 0.0f),
-                               ctx.build_cancelling ? "cancelling..." : "building...");
+                               game_code::cancelling() ? "cancelling..." : "building...");
 
             ImGui::SameLine();
             commands::button(ctx, commands::command_e::CANCEL_BUILD);

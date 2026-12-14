@@ -7,6 +7,7 @@
 #include "tau-editor/commands.h"
 #include "tau-editor/history.h"
 #include "tau-editor/import_edit.h"
+#include "tau-editor/outline_feed.h"
 #include "tau-editor/panels/asset_browser.h"
 #include "tau-editor/prefab_edit.h"
 #include "tau-editor/prefab_stage.h"
@@ -791,7 +792,7 @@ namespace tau::editor::panels
             ImGui::TextUnformatted((std::string(widgets::asset_file_name(path)) + (unsaved ? "*" : "")).c_str());
             if (ImGui::BeginPopupContextItem("##asset_menu"))
             {
-                const bool editing = ctx.cur_mode == editor_mode_e::EDIT;
+                const bool editing = ctx.mode == editor_mode_e::EDIT;
                 if (ImGui::MenuItem("Save", nullptr, false, unsaved && editing))
                 {
                     if (asset_unsaved) { history::save_asset(doc); }
@@ -837,7 +838,7 @@ namespace tau::editor::panels
             if (ImGui::IsItemHovered() && !path.empty()) { ImGui::SetTooltip("%s", path.c_str()); }
 
             const u64 root_guid = guid_system::of(world.registry, root);
-            ImGui::BeginDisabled(ctx.cur_mode != editor_mode_e::EDIT || path.empty());
+            ImGui::BeginDisabled(ctx.mode != editor_mode_e::EDIT || path.empty());
             if (ImGui::SmallButton("Select"))
             {
                 ctx.inspected_asset = path;
@@ -1091,7 +1092,7 @@ namespace tau::editor::panels
         // the hovered material slot's submesh outlined in the viewport
         if (g_hovered_slot >= 0 && selected_entity != ecs::NULL_ENTITY)
         {
-            ctx.slot_highlight = {ctx.selection.primary(), static_cast<u32>(g_hovered_slot), false};
+            outline_feed::highlight(ctx.selection.primary(), static_cast<u32>(g_hovered_slot), false);
         }
 
         ImGui::End();

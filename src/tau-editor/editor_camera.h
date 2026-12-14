@@ -1,8 +1,11 @@
 #pragma once
 
+#include "tau/ecs_fwd.h"
 #include "tau/math.h"
 
-namespace tau { struct editor_context_t; }
+#include <span>
+
+namespace tau { struct world_t; }
 
 namespace tau::editor
 {
@@ -16,12 +19,19 @@ namespace tau::editor
         f32 near_plane = 0.1f;
     };
 
-    // flies while the right button, pressed over the viewport, is held
+    // flies a camera while the right button, pressed over its view, is held
     namespace editor_camera
     {
-        void init(editor_context_t& ctx);
+        void init();
         // in Edit, after the panels
-        void update(editor_context_t& ctx);
+        void update(editor_camera_t& camera, bool view_hovered);
         bool flying();
+
+        // m/s, the scroll wheel scales it while flying; saved with the editor settings
+        f32 fly_speed();
+        void set_fly_speed(f32 speed);
+
+        // the entities' bounds in view, or their positions without a mesh
+        void frame(world_t& world, editor_camera_t& camera, std::span<const ecs::entity_t> entities);
     } // namespace editor_camera
 } // namespace tau::editor

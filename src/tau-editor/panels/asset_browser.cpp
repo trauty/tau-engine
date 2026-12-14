@@ -126,7 +126,7 @@ namespace tau::editor::panels
         constexpr f64 RELIST_SECONDS = 1.0;
 
         fs::path root_dir(const editor_context_t& ctx, root_e root)
-        { return root == root_e::GAME ? fs::path(ctx.project_assets_dir) : project_manager::engine_layout().assets; }
+        { return root == root_e::GAME ? fs::path(ctx.project.assets_dir) : project_manager::engine_layout().assets; }
 
         std::string vfs_of(root_e root, const std::string& rel)
         { return vfs::asset_path(root == root_e::GAME ? vfs::GAME_NS : vfs::ENGINE_NS, rel); }
@@ -135,7 +135,7 @@ namespace tau::editor::panels
         { return dir.empty() ? name : dir + "/" + name; }
 
         bool editable(const editor_context_t& ctx)
-        { return g.root == root_e::GAME && ctx.cur_mode == editor_mode_e::EDIT && !ctx.project_assets_dir.empty(); }
+        { return g.root == root_e::GAME && ctx.mode == editor_mode_e::EDIT && !ctx.project.assets_dir.empty(); }
 
         bool can_edit_assets(const editor_context_t& ctx) { return editable(ctx) && g.renaming.empty(); }
 
@@ -551,7 +551,7 @@ namespace tau::editor::panels
         {
             if (!ImGui::BeginPopupContextItem()) { return; }
 
-            const bool editing = ctx.cur_mode == editor_mode_e::EDIT;
+            const bool editing = ctx.mode == editor_mode_e::EDIT;
             const history::doc_t doc = history::asset_doc(vfs_of(g.root, item.rel));
             if (ImGui::MenuItem("Save", nullptr, false, editing && unsaved(item))) { history::save_asset(doc); }
             if (ImGui::MenuItem("Revert", nullptr, false, editing && unsaved(item))) { history::revert_asset(doc); }
@@ -753,7 +753,7 @@ namespace tau::editor::panels
         {
             const action_t action = std::move(g.action);
             g.action = {};
-            if (ctx.cur_mode != editor_mode_e::EDIT) { return; }
+            if (ctx.mode != editor_mode_e::EDIT) { return; }
 
             // a model's parts are no files: no rename, duplicate, delete or move
             const auto is_part = [](const std::string& rel)

@@ -5,10 +5,10 @@
 #include "tau-editor/commands.h"
 #include "tau-editor/editor_context.h"
 #include "tau-editor/events.h"
-#include "tau-editor/handle_math.h"
 #include "tau-editor/history.h"
+#include "tau-editor/panels/hierarchy.h"
 #include "tau-editor/prefab_edit.h"
-#include "tau-editor/viewport_input.h"
+#include "tau-editor/scene_view.h"
 #include "tau/asset.h"
 #include "tau/assets/prefab.h"
 #include "tau/guid.h"
@@ -76,16 +76,16 @@ namespace tau::editor::prefab_stage
             g.root = guid::from_json(data["entities"][0]["id"]);
         }
 
-        void frame(world_t& world, editor_context_t& ctx)
+        void frame(world_t& world)
         {
             std::vector<ecs::entity_t> all;
             for (const ecs::entity_t entity : world.registry.view<ecs::entity_t>()) { all.push_back(entity); }
-            viewport_input::frame_entities(world, ctx, all);
+            editor_camera::frame(world, scene_view::get().camera, all);
         }
 
         void reset() { g = {}; }
 
-        bool editing(const editor_context_t& ctx) { return ctx.project_loaded && ctx.cur_mode == editor_mode_e::EDIT; }
+        bool editing(const editor_context_t& ctx) { return ctx.project.loaded && ctx.mode == editor_mode_e::EDIT; }
     } // namespace
 
     void init(editor_context_t& ctx)
@@ -143,7 +143,7 @@ namespace tau::editor::prefab_stage
         g.scene_assets.clear();
         serialization::collect_asset_refs(world, g.scene_assets);
         g.selection = ctx.selection;
-        g.camera = ctx.editor_camera;
+        g.camera = scene_view::get().camera;
 
         g.open = true;
         g.prefab = handle;
@@ -160,7 +160,7 @@ namespace tau::editor::prefab_stage
         g.frame_pending = true;
         ctx.selection.set(select != 0 && guid_system::find(world.registry, select) != ecs::NULL_ENTITY ? select
                                                                                                        : g.root);
-        ctx.scroll_to_selection = true;
+        panels::reveal_selection();
 
         TAU_LOG_INFO("PREFAB", "Opened {}", vfs_path);
         return true;
@@ -189,7 +189,7 @@ namespace tau::editor::prefab_stage
         history::set_floor(false);
         history::set_entity_doc(history::OPEN_SCENE);
         ctx.selection = g.selection;
-        ctx.editor_camera = g.camera;
+        scene_view::get().camera = g.camera;
 
         const asset_t<prefab_t> handle = g.prefab;
         const nlohmann::json written = std::move(g.written);
@@ -267,7 +267,7 @@ namespace tau::editor::prefab_stage
         if (g.frame_pending)
         {
             g.frame_pending = false;
-            frame(world, ctx);
+            frame(world);
         }
 
         commands::button(ctx, commands::command_e::CLOSE_PREFAB, "< Scene");

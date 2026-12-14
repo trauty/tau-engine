@@ -59,7 +59,7 @@ namespace tau::editor::commands
             bool ok = discards != discards_e::EVERYTHING || history::save_assets();
             if (history::is_dirty(history::OPEN_SCENE))
             {
-                if (ctx.current_scene_path.empty())
+                if (ctx.scene_path.empty())
                 {
                     // re-checked after the dialog: asks again for whatever is left
                     request_t then = request;
@@ -67,7 +67,7 @@ namespace tau::editor::commands
                     scene_io::save_as(ctx, std::move(then));
                     return false;
                 }
-                ok = scene_io::save(world, ctx, ctx.current_scene_path) && ok;
+                ok = scene_io::save(world, ctx, ctx.scene_path) && ok;
             }
 
             if (!ok) { park(request); }
@@ -89,7 +89,7 @@ namespace tau::editor::commands
                 }
 
                 // saved or discarded is the Edit world; the stage's edits stay an unsaved prefab
-                if (ctx.cur_mode != editor_mode_e::EDIT && enabled(ctx, command_e::STOP))
+                if (ctx.mode != editor_mode_e::EDIT && enabled(ctx, command_e::STOP))
                 {
                     def_of(command_e::STOP).run(world, ctx, {});
                 }
@@ -105,8 +105,8 @@ namespace tau::editor::commands
             if (doc.kind == history::doc_kind_e::ASSET) { return history::asset_path(doc); }
             if (doc.kind == history::doc_kind_e::IMPORT) { return history::asset_path(doc) + " (import settings)"; }
             if (doc.kind == history::doc_kind_e::STAGE) { return history::asset_path(doc) + " (open prefab)"; }
-            return ctx.current_scene_path.empty() ? "Untitled scene"
-                                                  : std::filesystem::path(ctx.current_scene_path).filename().string();
+            return ctx.scene_path.empty() ? "Untitled scene"
+                                          : std::filesystem::path(ctx.scene_path).filename().string();
         }
     } // namespace
 
@@ -283,7 +283,7 @@ namespace tau::editor::commands
         group("Scene", scene, nullptr);
         group("Project assets", project_assets, nullptr);
         group("Engine assets", engine_assets, "Saving writes into the engine's own assets folder.");
-        if (ctx.cur_mode != editor_mode_e::EDIT)
+        if (ctx.mode != editor_mode_e::EDIT)
         {
             ImGui::Spacing();
             ImGui::TextDisabled("Play stops first: the scene is saved as it was before Play.");

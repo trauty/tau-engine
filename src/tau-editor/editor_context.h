@@ -1,14 +1,8 @@
 #pragma once
 
-#include "tau-editor/editor_camera.h"
 #include "tau-editor/selection.h"
-#include "tau/ecs_fwd.h"
-#include "tau/math.h"
-#include "tau/render/frame.h"
-#include "tau/rhi/context.h"
 
-#include <json/json.hpp>
-#include <vector>
+#include <string>
 
 namespace tau
 {
@@ -18,77 +12,25 @@ namespace tau
         PLAY,
     };
 
-    enum class handle_mode_e
-    {
-        NONE,
-        MOVE,
-        ROTATE,
-        SCALE,
-    };
-
+    // the state every editor module shares; a module's own state lives in the module
     struct editor_context_t
     {
         // changes through the PLAY and STOP commands only
-        editor_mode_e cur_mode = editor_mode_e::EDIT;
-
-        tau::editor::editor_camera_t editor_camera;
+        editor_mode_e mode = editor_mode_e::EDIT;
 
         tau::editor::selection_t selection;
 
-        bool is_viewport_hovered = false;
-        bool is_viewport_focused = false;
-
-        u32 viewport_width = 0;
-        u32 viewport_height = 0;
-
-        vec2 viewport_screen_pos;
-        vec2 viewport_screen_size;
-        // the editor camera's
-        mat4 view;
-        mat4 projection;
-        mat4 view_proj;
-
-        handle_mode_e handle_mode = handle_mode_e::MOVE;
-        bool handles_local = true;
-        // the left button goes to the handles while either is set
-        bool handle_hovered = false;
-        bool handle_dragging = false;
-        f32 snap_move = 0.5f;
-        f32 snap_rotate_deg = 15.0f;
-        f32 snap_scale = 0.1f;
-        // m/s, the scroll wheel scales it while flying
-        f32 fly_speed = 10.0f;
-
-        bool click_pending = false;
-        vec2 click_pos;
-        bool click_additive = false;
-        bool scroll_to_selection = false;
-
-        std::string project_dir;
-        std::string project_file;
-        std::string project_assets_dir;
-        std::string project_cooked_dir;
-
         std::string inspected_asset;
         // set through scene_io::set_path
-        std::string current_scene_path;
+        std::string scene_path;
 
-        bool project_loaded = false;
-
-        // a rebuilt game library waits for Edit, unless replay_on_reload stops Play for it and starts it again
-        bool reload_pending = false;
-        bool replay_on_reload = false;
-
-        bool recompiling = false;
-        bool build_cancelling = false;
-
-        // this frame's highlighted submesh (an inspector slot hovered, a material dragged over it); reset every frame
-        struct slot_highlight_t
+        struct project_t
         {
-            u64 guid = 0;
-            u32 submesh = 0;
-            // every slot of the renderer
-            bool all = false;
-        } slot_highlight;
+            bool loaded = false;
+            std::string file;
+            std::string dir;
+            std::string assets_dir;
+            std::string cooked_dir;
+        } project;
     };
 } // namespace tau

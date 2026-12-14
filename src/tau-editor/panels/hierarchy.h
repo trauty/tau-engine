@@ -11,4 +11,6 @@ namespace tau::editor::panels
     // the Rename command: the hierarchy's inline edit
     void init_hierarchy(editor_context_t& ctx);
     void draw_hierarchy(world_t& world, editor_context_t& ctx);
+    // opens the primary's parents and scrolls to it, the next time the hierarchy shows
+    void reveal_selection();
 } // namespace tau::editor::panels

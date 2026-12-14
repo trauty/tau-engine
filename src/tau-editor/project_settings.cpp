@@ -34,7 +34,7 @@ namespace tau::editor::project_settings
         {
             g_import = import_edit::project_defaults();
             g_layers = physics::project_layers();
-            g_loaded_for = ctx.project_file;
+            g_loaded_for = ctx.project.file;
             g_dirty = false;
         }
 
@@ -167,8 +167,8 @@ namespace tau::editor::project_settings
 
         void save(const editor_context_t& ctx)
         {
-            if (!project_t::set_import_defaults(ctx.project_file, g_import) ||
-                !project_t::set_physics_layers(ctx.project_file, g_layers))
+            if (!project_t::set_import_defaults(ctx.project.file, g_import) ||
+                !project_t::set_physics_layers(ctx.project.file, g_layers))
             {
                 return;
             }
@@ -176,7 +176,7 @@ namespace tau::editor::project_settings
             import_edit::set_project_defaults(g_import);
             physics::set_project_layers(g_layers);
             g_dirty = false;
-            TAU_LOG_INFO("PROJECT", "Saved the project settings of {}", ctx.project_file);
+            TAU_LOG_INFO("PROJECT", "Saved the project settings of {}", ctx.project.file);
         }
     } // namespace
 
@@ -185,7 +185,7 @@ namespace tau::editor::project_settings
         commands::set(commands::command_e::PROJECT_SETTINGS,
                       {.id = "project_settings",
                        .label = "Project Settings",
-                       .enabled = [](const editor_context_t& ctx) { return ctx.project_loaded; },
+                       .enabled = [](const editor_context_t& ctx) { return ctx.project.loaded; },
                        .checked = [](const editor_context_t&, u32) { return g_open; },
                        .run =
                            [](world_t&, editor_context_t&, const commands::request_t&)
@@ -198,19 +198,19 @@ namespace tau::editor::project_settings
     void draw(world_t& world, editor_context_t& ctx)
     {
         if (!g_open) { return; }
-        if (!ctx.project_loaded)
+        if (!ctx.project.loaded)
         {
             g_open = false;
             return;
         }
-        if (g_loaded_for != ctx.project_file) { load(ctx); }
+        if (g_loaded_for != ctx.project.file) { load(ctx); }
 
         ImGui::SetNextWindowSize(ImVec2(420.0f, 360.0f), ImGuiCond_FirstUseEver);
         const std::string title = std::string("Project Settings") + (g_dirty ? "*" : "") + "###project_settings";
         if (std::exchange(g_focus, false)) { ImGui::SetNextWindowFocus(); }
         if (ImGui::Begin(title.c_str(), &g_open))
         {
-            const bool editing = ctx.cur_mode == editor_mode_e::EDIT;
+            const bool editing = ctx.mode == editor_mode_e::EDIT;
 
             ImGui::BeginDisabled(!g_dirty || !editing);
             if (ImGui::Button("Save")) { save(ctx); }

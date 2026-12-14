@@ -8,7 +8,6 @@
 #include "tau-editor/commands.h"
 #include "tau-editor/data_edit.h"
 #include "tau-editor/decal_gizmos.h"
-#include "tau-editor/editor_camera.h"
 #include "tau-editor/editor_context.h"
 #include "tau-editor/events.h"
 #include "tau-editor/game_code.h"
@@ -26,7 +25,6 @@
 #include "tau-editor/panels/inspector.h"
 #include "tau-editor/panels/main_menu_bar.h"
 #include "tau-editor/panels/toolbar.h"
-#include "tau-editor/panels/viewport.h"
 #include "tau-editor/picking.h"
 #include "tau-editor/play_mode.h"
 #include "tau-editor/prefab_edit.h"
@@ -38,7 +36,6 @@
 #include "tau-editor/scene_io.h"
 #include "tau-editor/scene_view.h"
 #include "tau-editor/settings.h"
-#include "tau-editor/viewport_input.h"
 #include "tau-editor/volume_gizmos.h"
 #include "tau/asset.h"
 #include "tau/engine.h"
@@ -49,7 +46,6 @@
 #include "tau/rhi/context.h"
 #include "tau/rhi/renderdoc.h"
 #include "tau/rhi/vulkan.h"
-#include "tau/systems/camera.h"
 #include "tau/vfs.h"
 #include "tau/window.h"
 #include "tau/world.h"
@@ -76,10 +72,10 @@ static bool process_editor_event(const SDL_Event& event, tau::editor_context_t& 
         return true;
     }
 
-    if (ctx.cur_mode == tau::editor_mode_e::EDIT) { return false; }
+    if (ctx.mode == tau::editor_mode_e::EDIT) { return false; }
 
     // the game view is an ImGui window too: over it the mouse is the game's (last frame's hover)
-    bool ignore_mouse = io.WantCaptureMouse && !ctx.is_viewport_hovered &&
+    bool ignore_mouse = io.WantCaptureMouse && !tau::editor::scene_view::get().hovered &&
                         (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN || event.type == SDL_EVENT_MOUSE_BUTTON_UP ||
                          event.type == SDL_EVENT_MOUSE_MOTION || event.type == SDL_EVENT_MOUSE_WHEEL);
 
@@ -94,9 +90,8 @@ static void update_window_title(const tau::editor_context_t& ctx)
 {
     static std::string current;
 
-    std::string scene = ctx.current_scene_path.empty()
-                            ? std::string("Untitled")
-                            : std::filesystem::path(ctx.current_scene_path).filename().string();
+    std::string scene =
+        ctx.scene_path.empty() ? std::string("Untitled") : std::filesystem::path(ctx.scene_path).filename().string();
     if (tau::editor::prefab_stage::is_open())
     {
         scene = std::filesystem::path(tau::assets::path_of(tau::editor::prefab_stage::prefab())).filename().string() +
@@ -152,26 +147,6 @@ static ImGuiID default_dock_layout()
     return dockspace_id;
 }
 
-// the editor camera is the main view outside Play
-static void submit_editor_view(tau::editor_context_t& ctx, VkExtent2D extent)
-{
-    // no viewport size yet: the output's last
-    if (extent.width == 0 || extent.height == 0) { extent = tau::renderer::frame::logical_extent(); }
-    const auto& ecam = ctx.editor_camera;
-    const f32 aspect = extent.height ? (f32)extent.width / (f32)extent.height : 1.0f;
-    const tau::vec3 forward = tau::forward(ecam.rotation);
-    const tau::vec3 up = tau::up(ecam.rotation);
-    const tau::camera_system::camera_matrices_t m =
-        tau::camera_system::matrices(ecam.position, forward, up, ecam.fov_deg, aspect, ecam.near_plane);
-    ctx.view = m.view;
-    ctx.projection = m.projection;
-    ctx.view_proj = m.view_proj;
-
-    tau::renderer::frame::submit_view(
-        tau::renderer::frame::MAIN_VIEW,
-        {.position = ecam.position, .forward = forward, .up = up, .fov_deg = ecam.fov_deg, .z_near = ecam.near_plane});
-}
-
 // XWayland reports zero-size monitors while every monitor is off, and ImGui asserts on them
 static void new_imgui_frame()
 {
@@ -205,7 +180,7 @@ static void update_editor_ui(tau::editor_context_t& ctx)
     // opening replaces the world: before anything holds it
     tau::editor::project_open::update(ctx);
 
-    if (!ctx.project_loaded)
+    if (!ctx.project.loaded)
     {
         tau::editor::commands::run_pending(tau::engine::get_active_world(), ctx);
 
@@ -214,10 +189,7 @@ static void update_editor_ui(tau::editor_context_t& ctx)
         ImGui::Render();
         tau::editor::imgui::submit(ImGui::GetDrawData());
 
-        // {0, 0}: the swapchain's
-        const VkExtent2D extent = {ctx.viewport_width, ctx.viewport_height};
-        tau::renderer::frame::submit_output_target("EditorViewport"_h, extent);
-        submit_editor_view(ctx, extent);
+        tau::editor::scene_view::submit(ctx);
         return;
     }
 
@@ -240,10 +212,8 @@ static void update_editor_ui(tau::editor_context_t& ctx)
     static const ImGuiID dockspace_id = default_dock_layout();
     ImGui::DockSpaceOverViewport(dockspace_id, ImGui::GetMainViewport(), ImGuiDockNodeFlags_None);
 
-    ctx.slot_highlight = {};
-
     tau::editor::panels::draw_main_menu_bar(world, ctx);
-    tau::editor::panels::draw_viewport(world, ctx);
+    tau::editor::scene_view::draw(world, ctx);
     tau::editor::panels::draw_hierarchy(world, ctx);
     tau::editor::panels::draw_history(world, ctx);
     tau::editor::panels::draw_inspector(world, ctx);
@@ -259,30 +229,21 @@ static void update_editor_ui(tau::editor_context_t& ctx)
     if (!tau::editor::project_open::busy()) { tau::editor::commands::draw_unsaved_prompt(ctx); }
 
     tau::editor::handles::update(world, ctx);
-    tau::editor::viewport_input::update(ctx);
+    tau::editor::scene_view::update(ctx);
     tau::editor::history::update(world);
     tau::editor::outline_feed::submit(world, ctx);
     // after the panels, which report their focus; before the settings, so a key captured for a binding does not
     // also fire the old one
     tau::editor::commands::poll_shortcuts(ctx);
-    tau::editor::settings::draw(ctx);
+    tau::editor::settings::draw();
     tau::editor::project_open::draw_manager(ctx);
 
     ImGui::Render();
     tau::editor::imgui::submit(ImGui::GetDrawData());
 
-    const VkExtent2D viewport = {ctx.viewport_width, ctx.viewport_height};
-    tau::renderer::frame::submit_output_target("EditorViewport"_h, viewport);
-
-    const tau::editor::scene_view::options_t& view = tau::editor::scene_view::options();
-    tau::renderer::frame::set_view_debug_view(tau::renderer::frame::MAIN_VIEW, view.debug_view);
-    tau::renderer::frame::set_view_post_processing(tau::renderer::frame::MAIN_VIEW, view.post_processing);
-
-    if (ctx.cur_mode == tau::editor_mode_e::EDIT)
-    {
-        tau::editor::editor_camera::update(ctx);
-        submit_editor_view(ctx, viewport);
-    }
+    tau::editor::scene_view::view_t& view = tau::editor::scene_view::get();
+    if (ctx.mode == tau::editor_mode_e::EDIT) { tau::editor::editor_camera::update(view.camera, view.hovered); }
+    tau::editor::scene_view::submit(ctx);
 }
 
 int main(int argc, char** argv)
@@ -346,11 +307,11 @@ int main(int argc, char** argv)
 
     static tau::editor_context_t editor_ctx;
     tau::editor::handles::init(editor_ctx);
-    tau::editor::scene_view::init(editor_ctx);
+    tau::editor::scene_view::init();
     tau::editor::scene_edit::init(editor_ctx);
     tau::editor::panels::init_hierarchy(editor_ctx);
-    tau::editor::picking::init(editor_ctx);
-    tau::editor::editor_camera::init(editor_ctx);
+    tau::editor::picking::init();
+    tau::editor::editor_camera::init();
     tau::editor::history::init(editor_ctx);
     tau::editor::asset_editors::register_builtin(editor_ctx);
     tau::editor::material_edit::init(editor_ctx);
@@ -421,7 +382,7 @@ int main(int argc, char** argv)
                                                     tau::editor::volume_gizmos::draw(reg, editor_ctx, v.view.name_hash);
                                                 }
                                             });
-    tau::editor::settings::load(editor_ctx);
+    tau::editor::settings::load();
 
     if (have_startup_project) { tau::editor::project_open::request(startup_project, editor_ctx); }
 
