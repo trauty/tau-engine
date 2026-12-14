@@ -228,7 +228,7 @@ void cs_dir_light_vis_view(uint3 tid: SV_DispatchThreadID)
         else
         {
             const float border =
-                (p.albedo != TAU_BINDLESS_NONE ? TAU_DIR_LIGHT_SHADOW_MAX_RADIUS + 2.0f : 4.0f) / float(globals.dir_light_shadow_res);
+                (p.albedo != TAU_BINDLESS_NONE ? TAU_DIR_LIGHT_SHADOW_REACH : 4.0f) / float(globals.dir_light_shadow_res);
             float4 q;
             const bool mapped =
                 (globals.dir_light_flags & TAU_DIR_LIGHT_MAPS) != 0u && dir_light_cascade_at(pos, ng, border, q) >= 0;

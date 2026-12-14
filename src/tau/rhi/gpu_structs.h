@@ -1147,22 +1147,19 @@ namespace tau::gpu
     // outline.slang's parameters
     struct OutlineParams
     {
-        uint64_t entries;       // uint2 (instance slot, level-0 meshlet | 1 << 31 for the highlight) per mask workgroup
-        uint64_t selected_bits; // a bit per instance slot, 0: none
-        uint64_t highlight_bits; // a bit per instance slot, 0: none
-        uint64_t clusters;       // the visibility buffer's clusters
-        float4 selected_color;   // linear
+        uint64_t entries;      // uint2 (instance slot, level-0 meshlet | 1 << 31 for the highlight) per mask workgroup
+        uint64_t clusters;     // the visibility buffer's clusters
+        float4 selected_color; // linear
         float4 highlight_color;
         uint vis;  // storage id
         uint mask; // storage id
-        uint slot_count;
         uint entry_count;
         uint groups_x;
-        float hidden_alpha;
         float2 scale; // output pixel -> render pixel
         float2 render_size;
-        uint depth; // sampled id: a transparent instance's pixels in front of it count as visible
-        uint _pad;
+        float hidden_alpha;
+        uint depth; // sampled id: a mask fragment in front of it is visible
+        uint _pad[2];
     };
 
     // one directional light cascade as fitted (dir_light_shadows.slang cs_dir_light_fit)
@@ -1334,7 +1331,7 @@ namespace tau::gpu
     X(ScreenAmbientRefs, 32)                                                                                           \
     X(DirectLightParams, 160)                                                                                          \
     X(TransparentParams, 64)                                                                                           \
-    X(OutlineParams, 112)                                                                                              \
+    X(OutlineParams, 96)                                                                                               \
     X(DirLightCascade, 112)                                                                                            \
     X(DirLightCascades, 496)                                                                                           \
     X(DirLightFitParams, 160)                                                                                          \

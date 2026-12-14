@@ -1,6 +1,7 @@
 // post effects ([HdrEffect] / [DisplayEffect], post.h): an effect is its parameter struct and one fragment entry taking
 // a PostVertex; the engine draws the fullscreen triangle (post_vertex, made each effect's vertex entry by the cooker)
-// and hands the effect its input through post_*()
+// and hands the effect its input through post_*(). The globals match the input: jitter-free where the anti-aliasing
+// resolved it (HDR effects under TAA, display effects)
 module tau_post;
 
 __exported import tau_globals;
@@ -40,7 +41,8 @@ public float4 post_load(int2 px)
 
 public float4 post_sample(float2 uv) { return post_input().SampleLevel(getSampler(SAMPLER_LINEAR_CLAMP), uv, 0.0f); }
 
-// the scene's device depth at a pixel (reverse z: 0 is the far plane)
+// the scene's device depth at a pixel (reverse z: 0 is the far plane): this frame's raster, under TAA / T2x shifted by
+// its jitter (up to half a pixel) against a resolved input
 public float post_depth(int2 px)
 {
     const int2 last = int2(post_size()) - 1;

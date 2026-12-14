@@ -27,9 +27,6 @@ public static const float2 POISSON16[16] = {
     float2(0.14383161f, -0.14100790f)
 };
 
-// the texels a disc of POISSON16 x r gathers reach from its centre: r x the longest tap + a gather's 1.5 texels
-static const float POISSON16_REACH = 1.24f;
-
 // the receiver plane's depth slope in cascade clip space, dz = dot(grad, d_clip.xy): each tap compares against the
 // plane at its own offset (a wide kernel on a sloped receiver otherwise finds the receiver itself)
 float2 receiver_plane_grad(float4x4 m, float3 ng, float max_grad)
@@ -170,7 +167,7 @@ public bool dir_light_shadow_pcss(float3 pos, float3 ng, float2 noise, uint minm
     const float texel_uv = 0.5f / res;
     const float texel_ndc = 2.0f / res;
     float4 q;
-    const int ci = dir_light_cascade_at(pos, ng, (TAU_DIR_LIGHT_SHADOW_MAX_RADIUS + 2.0f) / res, q);
+    const int ci = dir_light_cascade_at(pos, ng, TAU_DIR_LIGHT_SHADOW_REACH / res, q);
     if (ci < 0) { return false; }
     const uint c = uint(ci);
     const DirLightCascade sc = dir_light_cascade(c);
@@ -193,16 +190,17 @@ public bool dir_light_shadow_pcss(float3 pos, float3 ng, float2 noise, uint minm
     {
         const float2 tc = base * (2.0f * res);
         const float g = abs(grad.x) + abs(grad.y);
-        const float reach_s = search * POISSON16_REACH + 1.5f;
+        // a disc of POISSON16 x r gathers r x the longest tap + a gather's 1.5 texels around its centre
+        const float reach_s = search * TAU_POISSON16_REACH + 1.5f;
         float lo, hi;
         if (shadow_minmax(minmax, TAU_DIR_LIGHT_MINMAX_CELL, TAU_DIR_LIGHT_MINMAX_LEVELS, tc, reach_s, lo, hi) &&
             lo >= z + g * reach_s)
         {
             return true;
         }
-        const float reach_f = TAU_DIR_LIGHT_SHADOW_MAX_RADIUS * POISSON16_REACH + 1.5f;
-        if (shadow_minmax(minmax, TAU_DIR_LIGHT_MINMAX_CELL, TAU_DIR_LIGHT_MINMAX_LEVELS, tc, reach_f, lo, hi) &&
-            hi < z - g * reach_f)
+        if (shadow_minmax(minmax, TAU_DIR_LIGHT_MINMAX_CELL, TAU_DIR_LIGHT_MINMAX_LEVELS, tc, TAU_DIR_LIGHT_SHADOW_REACH,
+                          lo, hi) &&
+            hi < z - g * TAU_DIR_LIGHT_SHADOW_REACH)
         {
             vis = 0.0f;
             if (!need_width) { return true; }

@@ -1,6 +1,7 @@
 // SMAA T2x (render/post/smaa.h) in one pass: this frame's neighbourhood blending with the speed in alpha (kept for
 // next frame as RGBA8), resolved with last frame's blend, reprojected by the motion and weighted down where the speed
-// changed (SMAAResolvePS). Edges and weights: smaa.slang
+// changed (SMAAResolvePS), both mixes in linear light. Edges and weights: smaa.slang
+import tau_color;
 import tau_globals;
 
 #include "tau/rhi/shader_shared.h"
@@ -19,19 +20,20 @@ void cs_smaa_t2x(uint3 tid: SV_DispatchThreadID)
     SMAANeighborhoodBlendingVS(uv, offset);
     // this frame's blend, its speed (the blended velocity) in alpha: next frame's previous, at 8 bits (last frame's
     // weighs at most half: <= 0.25 LSB of the 8-bit output before its dither); the speed as stored
-    const float4 c = SMAANeighborhoodBlendingPS(uv, offset, p.color, p.weights, p.motion);
+    const float4 c = smaa_blend(uv, offset, p.color, p.weights, p.motion);
     const float a = round(saturate(c.a) * 255.0f) / 255.0f;
     getStorageImage(p.out)[tid.xy] = float4(floor(saturate(c.rgb) * 255.0f + 0.5f) / 255.0f, a);
     const float3 current = smaa_to_10_bit(c.rgb);
     float3 resolved = current;
     if (p.prev != TAU_BINDLESS_NONE)
     {
-        // as SMAAResolvePS: last frame's blend where the pixel was, weighted down where the speed changed
+        // as SMAAResolvePS: last frame's blend where the pixel was (its nearest texel: SMAA's point sample), weighted
+        // down where the speed changed
         const float2 velocity = -SMAA_DECODE_VELOCITY(SMAASamplePoint(p.motion, uv));
-        const float4 previous = SMAASamplePoint(p.prev, uv + velocity);
+        const float4 previous = smaa_load_linear(p.prev, int2(floor((uv + velocity) * p.rt_metrics.zw)));
         const float delta = abs(a * a - previous.a * previous.a) / 5.0f;
         const float weight = 0.5f * saturate(1.0f - sqrt(delta) * SMAA_REPROJECTION_WEIGHT_SCALE);
-        resolved = smaa_to_10_bit(lerp(current, previous.rgb, weight));
+        resolved = smaa_to_10_bit(linear_to_srgb(lerp(srgb_to_linear(current), previous.rgb, weight)));
     }
     getStorageImage(p.resolved)[tid.xy] = float4(resolved, 1.0f);
 }

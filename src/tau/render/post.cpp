@@ -161,6 +161,8 @@ namespace tau::renderer::post
             graph::image_h depth;
             graph::image_h motion;
             u32 view_hash;
+            // the input is the anti-aliasing's resolve: the jitter-free globals
+            bool resolved;
         };
 
         void record_fullscreen(const graph::record_ctx_t& rc, const void* data)
@@ -177,7 +179,9 @@ namespace tau::renderer::post
 
             const shader_t* shader = assets::get(material->shader);
             // no such view this frame (no camera): the frame's first globals
-            if (!shader || !pipelines::bind(rc, shader->pipeline, frame::view_globals_offset(f.view_hash))) { return; }
+            u32 globals = frame::view_globals_offset(f.view_hash);
+            if (f.resolved) { frame::find_overlay_globals_offset(f.view_hash, globals); }
+            if (!shader || !pipelines::bind(rc, shader->pipeline, globals)) { return; }
 
             // this frame's values: the inputs and the profile change every frame
             pipelines::push(
@@ -188,10 +192,11 @@ namespace tau::renderer::post
         }
 
         void add_fullscreen(graph::graph_t& g, const char* name, material_t* material, graph::image_h input,
-                            graph::image_h depth, graph::image_h motion, graph::image_h output, u32 view_hash)
+                            graph::image_h depth, graph::image_h motion, graph::image_h output, u32 view_hash,
+                            bool resolved)
         {
-            const graph::pass_h p =
-                graph::add_pass(g, name, &record_fullscreen, fullscreen_t{material, input, depth, motion, view_hash});
+            const graph::pass_h p = graph::add_pass(g, name, &record_fullscreen,
+                                                    fullscreen_t{material, input, depth, motion, view_hash, resolved});
             graph::use(g, p, input, graph::access_e::SAMPLED);
             if (depth.valid() && depth.index != input.index) { graph::use(g, p, depth, graph::access_e::SAMPLED); }
             if (motion.valid()) { graph::use(g, p, motion, graph::access_e::SAMPLED); }
@@ -250,10 +255,12 @@ namespace tau::renderer::post
         const view_profile_t& profile = *view.profile;
 
         // one chain per stage: the HDR before the final pass, the encoded display image after it; each effect in the
-        // camera's order within its stage, a ping-pong pair only where a stage has effects
+        // camera's order within its stage, a ping-pong pair only where a stage has effects; jitter-free after TAA, the
+        // display stage after T2x too
         auto run_stage = [&](shader_kind_e stage, graph::image_h src, VkFormat format)
         {
             if (!camera) { return src; }
+            const bool resolved = stage == shader_kind_e::DISPLAY_EFFECT || view.aa.mode == aa_mode_e::TAA;
             graph::image_h ping, pong;
             const VkExtent2D extent = graph::extent(g, src);
             const graph::image_desc_t desc = {.format = format, .width = extent.width, .height = extent.height};
@@ -273,7 +280,7 @@ namespace tau::renderer::post
                 }
                 const graph::image_h dst = src.index == ping.index ? pong : ping;
                 add_fullscreen(g, effect_label(stage, *shader), effect, src, t.scene_depth, view.aa.motion, dst,
-                               view_hash);
+                               view_hash, resolved);
                 src = dst;
             }
             return src;

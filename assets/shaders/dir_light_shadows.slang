@@ -153,7 +153,7 @@ void cs_dir_light_fit()
             slice_hi = max(slice_hi, l);
         }
         // the slice left what was drawn (a stale far cascade while turning): out of turn
-        const float pad = (TAU_DIR_LIGHT_SHADOW_MAX_RADIUS + 2.0f) * cas.info.x;
+        const float pad = TAU_DIR_LIGHT_SHADOW_REACH * cas.info.x;
         const bool escaped = cas.cast_rect.x + pad > slice_lo.x || cas.cast_rect.y + pad > slice_lo.y ||
                              cas.cast_rect.z - pad < slice_hi.x || cas.cast_rect.w - pad < slice_hi.y;
         if (!(all_render || escaped || p.frame % interval[c] == phase[c])) { continue; }
@@ -180,7 +180,7 @@ void cs_dir_light_fit()
         const float4x4 lv = look_at(center + to_light * h, center, up);
         const float4x4 vp = mul(ortho(-r, r, -r, r, 0.0f, h + r), lv);
         // the drawn rect in the cascade's light view: the map and the sphere stay, only what is drawn changes
-        const float margin = 0.1f * r + (TAU_DIR_LIGHT_SHADOW_MAX_RADIUS + 2.0f) * texel;
+        const float margin = 0.1f * r + TAU_DIR_LIGHT_SHADOW_REACH * texel;
         const float2 rlo = max(slice_lo - margin - cl.xy, -r);
         const float2 rhi = min(slice_hi + margin - cl.xy, r);
         const float4 cast_rect = float4(cl.xy + rlo, cl.xy + rhi);

@@ -1,8 +1,9 @@
-// the editor's selection outline: visible edges at full strength from the visibility buffer, edges behind geometry
-// dimmed from a mask the outlined instances are drawn into without depth test
+// the editor's selection outline, drawn after the anti-aliasing: visible edges at full strength, edges behind geometry
+// dimmed, both from a mask the outlined instances are drawn into without depth test and without the jitter
 //   ms_outline_mask + fs_outline_mask: a workgroup per outlined level-0 meshlet into an RGBA8 mask (r selected,
-//   g highlight; b, a the same for a transparent instance in front of the opaque depth: the transparent
-//   domain is not in the visibility buffer)
+//   g highlight; b, a the same where the instance is visible: its own surface in the visibility buffer, or in front of
+//   the scene's depth there (a silhouette pixel the jittered raster missed; the transparent domain); a masked
+//   material's alpha test from its row's [RayAlpha] values
 //   vs_outline + fs_outline: full screen, blended onto the output where a flagged surface ends within 2 px
 import tau_meshlet;
 import tau_view;
@@ -16,7 +17,11 @@ OutlineParams* params() { return (OutlineParams*)pc.object_buffer; }
 struct MaskVertex
 {
     float4 position : SV_Position;
+    float2 uv : TEXCOORD0;
+    // bit 0 the highlight, bit 1 the masked domain
     nointerpolation uint flag : FLAG;
+    nointerpolation uint slot : SLOT;
+    nointerpolation uint material : MATERIAL;
 };
 
 [shader("mesh")]
@@ -39,8 +44,8 @@ void ms_outline_mask(uint lane: SV_GroupThreadID, uint3 gid: SV_GroupID,
     const Meshlet m = part_meshlet(part, 0, e.y & 0x7FFFFFFFu);
     const uint vertex_count = meshlet_vertex_count(m);
     const uint triangle_count = meshlet_triangle_count(m);
-    const bool transparent = (getBufferAs<MaterialRow>(globals.material_rows)[inst.material].flags &
-                              TAU_MATERIAL_DOMAIN_MASK) == TAU_MATERIAL_DOMAIN_TRANSPARENT;
+    const bool masked = (getBufferAs<MaterialRow>(globals.material_rows)[inst.material].flags &
+                         TAU_MATERIAL_DOMAIN_MASK) == TAU_MATERIAL_DOMAIN_MASKED;
     SetMeshOutputCounts(vertex_count, triangle_count);
     if (lane < vertex_count)
     {
@@ -48,7 +53,10 @@ void ms_outline_mask(uint lane: SV_GroupThreadID, uint3 gid: SV_GroupID,
         const float3 position = part_position(part, v);
         MaskVertex o;
         o.position = mul(globals.view_proj, float4(mul(inst.world, float4(position, 1.0f)), 1.0f));
-        o.flag = e.y >> 31 | (transparent ? 2u : 0u);
+        o.uv = masked ? getBufferAs<float2>(part.uvs)[v] : float2(0.0f);
+        o.flag = e.y >> 31 | (masked ? 2u : 0u);
+        o.slot = e.x;
+        o.material = inst.material;
         verts[lane] = o;
     }
     for (uint t = lane; t < triangle_count; t += TAU_MESHLET_MAX_VERTICES)
@@ -68,11 +76,22 @@ struct MaskOut
 [Raster("ms_outline_mask", "TransparentAdd", 0, 0, "None")]
 MaskOut fs_outline_mask(MaskVertex v)
 {
-    MaskOut o;
+    OutlineParams* p = params();
+    if ((v.flag & 2u) != 0u)
+    {
+        const MaterialRow row = getBufferAs<MaterialRow>(globals.material_rows)[v.material];
+        const float a = row.alpha_tex == TAU_BINDLESS_NONE
+                            ? 1.0f
+                            : getTexture(row.alpha_tex).Sample(getSampler(row.alpha_sampler), v.uv).a;
+        if (a * row.alpha_scale < row.alpha_cutoff) { discard; }
+    }
+    const int2 q = int2(v.position.xy);
+    const uint id = getStorageImageUint(p.vis)[q];
+    // reverse z: in front of what the scene shows there
+    const bool shown = (id != TAU_VIS_NONE && ((uint2*)p.clusters)[id >> TAU_MESHLET_TRIANGLE_BITS].x == v.slot) ||
+                       v.position.z >= getTexture(p.depth).Load(int3(q, 0)).r;
     const float2 bit = (v.flag & 1u) == 0u ? float2(1.0f, 0.0f) : float2(0.0f, 1.0f);
-    // reverse z: in front of the opaque surface
-    const bool shown =
-        (v.flag & 2u) != 0u && v.position.z >= getTexture(params().depth).Load(int3(int2(v.position.xy), 0)).r;
+    MaskOut o;
     o.mask = float4(bit, shown ? bit : float2(0.0f));
     return o;
 }
@@ -97,26 +116,11 @@ struct OutlineOut
     float4 color : SV_Target0;
 };
 
-bool slot_bit(uint64_t bits, uint slot)
-{ return bits != 0 && ((((uint*)bits)[slot >> 5] >> (slot & 31u)) & 1u) != 0u; }
-
-// bit 0 selected, bit 1 highlight: the visible surface at a pixel, flagged transparent ones in front of it
-uint visible_flags(OutlineParams* p, int2 q)
-{
-    const float2 g = getStorageImage(p.mask)[q].ba;
-    const uint front = (g.x > 0.0f ? 1u : 0u) | (g.y > 0.0f ? 2u : 0u);
-    const uint id = getStorageImageUint(p.vis)[q];
-    if (id == TAU_VIS_NONE) { return front; }
-    const uint slot = ((uint2*)p.clusters)[id >> TAU_MESHLET_TRIANGLE_BITS].x;
-    if (slot >= p.slot_count) { return front; }
-    return front | (slot_bit(p.selected_bits, slot) ? 1u : 0u) | (slot_bit(p.highlight_bits, slot) ? 2u : 0u);
-}
-
-// every flagged surface at a pixel, hidden ones included
+// bits 0, 1 every flagged surface at a pixel (selected, highlight), hidden ones included; bits 2, 3 the visible ones
 uint mask_flags(OutlineParams* p, int2 q)
 {
-    const float2 m = getStorageImage(p.mask)[q].rg;
-    return (m.r > 0.0f ? 1u : 0u) | (m.g > 0.0f ? 2u : 0u);
+    const float4 m = getStorageImage(p.mask)[q];
+    return (m.r > 0.0f ? 1u : 0u) | (m.g > 0.0f ? 2u : 0u) | (m.b > 0.0f ? 4u : 0u) | (m.a > 0.0f ? 8u : 0u);
 }
 
 [shader("fragment")]
@@ -127,33 +131,21 @@ OutlineOut fs_outline(OutlineVertex v)
     const int2 size = int2(p.render_size);
     const int2 px = clamp(int2(v.position.xy * p.scale), int2(0), size - 1);
 
-    // the mask holds every flagged pixel: nothing near, nothing to do
-    uint mask_or = 0u;
+    uint near = 0u;
     for (int dy = -RADIUS; dy <= RADIUS; dy++)
     {
         for (int dx = -RADIUS; dx <= RADIUS; dx++)
         {
             if (dx * dx + dy * dy > RADIUS * RADIUS + 1) { continue; }
-            mask_or |= mask_flags(p, clamp(px + int2(dx, dy), int2(0), size - 1));
+            near |= mask_flags(p, clamp(px + int2(dx, dy), int2(0), size - 1));
         }
     }
-    if (mask_or == 0u) { discard; }
-
-    const uint mask_center = mask_flags(p, px);
-    const uint vis_center = visible_flags(p, px);
-    uint vis_or = 0u;
-    for (int dy = -RADIUS; dy <= RADIUS; dy++)
-    {
-        for (int dx = -RADIUS; dx <= RADIUS; dx++)
-        {
-            if (dx * dx + dy * dy > RADIUS * RADIUS + 1) { continue; }
-            vis_or |= visible_flags(p, clamp(px + int2(dx, dy), int2(0), size - 1));
-        }
-    }
+    if (near == 0u) { discard; }
 
     // visible edges full, hidden ones dimmed; the highlight above the selection
-    const uint strong = vis_or & ~vis_center;
-    const uint dim = mask_or & ~mask_center;
+    const uint center = mask_flags(p, px);
+    const uint strong = (near & ~center) >> 2;
+    const uint dim = near & ~center & 3u;
     OutlineOut o = {};
     if ((strong & 2u) != 0u) { o.color = float4(p.highlight_color.rgb, 1.0f); }
     else if ((strong & 1u) != 0u) { o.color = float4(p.selected_color.rgb, 1.0f); }

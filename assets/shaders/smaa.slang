@@ -1,5 +1,6 @@
 // SMAA 1x on the display image (render/post/smaa.h): luma edges on the encoded image, the blending weights along
-// them, the neighbourhood blending; T2x's blend and resolve: smaa_t2x.slang
+// them, the neighbourhood blending in linear light; T2x's blend and resolve: smaa_t2x.slang
+import tau_color;
 import tau_globals;
 
 #include "tau/rhi/shader_shared.h"
@@ -42,6 +43,6 @@ void cs_smaa_blend(uint3 tid: SV_DispatchThreadID)
     if (!smaa_begin(tid.xy, p, uv)) { return; }
     float4 offset;
     SMAANeighborhoodBlendingVS(uv, offset);
-    const float4 c = SMAANeighborhoodBlendingPS(uv, offset, p.color, p.weights);
+    const float4 c = smaa_blend(uv, offset, p.color, p.weights, TAU_BINDLESS_NONE);
     getStorageImage(p.out)[tid.xy] = float4(smaa_to_10_bit(c.rgb), 1.0f);
 }

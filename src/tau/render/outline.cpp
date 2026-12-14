@@ -33,11 +33,6 @@ namespace tau::renderer::outline
         // what submit() gathered for this frame
         render_scene_t* g_scene = nullptr;
         std::vector<u32> g_entries; // uint2 pairs
-        std::vector<u32> g_selected_bits;
-        std::vector<u32> g_highlight_bits;
-        u32 g_slot_count = 0;
-        bool g_any_selected = false;
-        bool g_any_highlight = false;
 
         struct pass_t
         {
@@ -64,7 +59,10 @@ namespace tau::renderer::outline
         {
             const pass_t& p = *static_cast<const pass_t*>(data);
             const gpu::OutlineParams params = resolve(*rc.graph, p);
-            if (!pipelines::bind(rc, g_mask, frame::view_globals_offset(p.view_hash))) { return; }
+            // drawn after the anti-aliasing: without the jitter
+            u32 globals = frame::view_globals_offset(p.view_hash);
+            frame::find_overlay_globals_offset(p.view_hash, globals);
+            if (!pipelines::bind(rc, g_mask, globals)) { return; }
             pipelines::push(rc.cmd, {upload_frame_data(&params, sizeof(params)), 0, 0, 0});
             vkCmdDrawMeshTasksEXT(rc.cmd, params.groups_x, p.groups_y, 1);
         }
@@ -82,11 +80,6 @@ namespace tau::renderer::outline
         {
             g_scene = nullptr;
             g_entries.clear();
-            g_selected_bits.clear();
-            g_highlight_bits.clear();
-            g_slot_count = 0;
-            g_any_selected = false;
-            g_any_highlight = false;
         }
 
         // the main view's
@@ -111,13 +104,8 @@ namespace tau::renderer::outline
             p.vis = t.vis;
             p.depth = t.scene_depth;
             p.params.entries = upload_frame_data(g_entries.data(), g_entries.size() * sizeof(u32));
-            p.params.selected_bits =
-                g_any_selected ? upload_frame_data(g_selected_bits.data(), g_selected_bits.size() * sizeof(u32)) : 0;
-            p.params.highlight_bits =
-                g_any_highlight ? upload_frame_data(g_highlight_bits.data(), g_highlight_bits.size() * sizeof(u32)) : 0;
             p.params.selected_color = SELECTED_COLOR;
             p.params.highlight_color = HIGHLIGHT_COLOR;
-            p.params.slot_count = g_slot_count;
             p.params.entry_count = entries;
             p.params.groups_x = std::min(entries, g_max_groups);
             p.params.hidden_alpha = HIDDEN_ALPHA;
@@ -132,16 +120,16 @@ namespace tau::renderer::outline
             graph::use(g, pass, p.mask, graph::access_e::COLOR_WRITE, graph::load_e::CLEAR);
             frame::use_tables(g, pass, w);
             graph::use(g, pass, t.scene_depth, graph::access_e::SAMPLED);
+            graph::use(g, pass, t.vis, graph::access_e::STORAGE_READ);
+            graph::use(g, pass, t.vis_clusters, graph::access_e::STORAGE_READ);
 
             pass = graph::add_pass(g, "Outline", &record_composite, p);
             graph::use(g, pass, t.final_output, graph::access_e::COLOR_READ_WRITE);
             graph::use(g, pass, p.mask, graph::access_e::STORAGE_READ);
-            graph::use(g, pass, t.vis, graph::access_e::STORAGE_READ);
-            graph::use(g, pass, t.vis_clusters, graph::access_e::STORAGE_READ);
             clear_frame();
         }
 
-        void add(render_scene_t& scene, std::span<const u32> slots, std::vector<u32>& bits, u32 flag)
+        void add(render_scene_t& scene, std::span<const u32> slots, u32 flag)
         {
             const auto instances = table::lock(std::as_const(scene.instances));
             const geometry::parts_lock_t parts = geometry::lock_parts();
@@ -149,7 +137,6 @@ namespace tau::renderer::outline
             for (const u32 slot : slots)
             {
                 if (slot >= total) { continue; }
-                bits[slot >> 5] |= 1u << (slot & 31u);
                 const gpu::Instance& inst = *instances.row<gpu::Instance>(0, slot);
                 if ((inst.flags & TAU_INSTANCE_REMOVED) != 0) { continue; }
                 const u32 meshlets = parts.cull(inst.part).level0_meshlets;
@@ -186,13 +173,7 @@ namespace tau::renderer::outline
         render_scene_t* scene = scene::of(world);
         if (!scene || (selected.empty() && highlighted.empty())) { return; }
         g_scene = scene;
-        g_slot_count = scene->instances.slots;
-        const size_t words = (g_slot_count + 31) / 32;
-        g_selected_bits.assign(words, 0u);
-        g_highlight_bits.assign(words, 0u);
-        add(*scene, selected, g_selected_bits, 0);
-        add(*scene, highlighted, g_highlight_bits, 1);
-        g_any_selected = !selected.empty();
-        g_any_highlight = !highlighted.empty();
+        add(*scene, selected, 0);
+        add(*scene, highlighted, 1);
     }
 } // namespace tau::renderer::outline

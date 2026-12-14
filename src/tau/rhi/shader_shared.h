@@ -580,11 +580,13 @@ TAU_SHARED_CHECK(((TAU_GI_TRACE_SETS + 1u) * TAU_GI_PROBES_PER_CASCADE) <=
 // towards the directional light
 #define TAU_DIR_LIGHT_CASCADES 4u
 #define TAU_DIR_LIGHT_SPLIT_NEAR 0.05f
-// filter radius cap in cascade texels: the caster margin and the escape test keep it inside the drawn rect
+// filter radius cap in cascade texels
 #define TAU_DIR_LIGHT_SHADOW_MAX_RADIUS 16.0f
-// texels beyond the drawn rect the cascade cull keeps casters for: a PCSS lookup (inset by MAX_RADIUS + 2) reaches
-// MAX_RADIUS x 1.24 + a gather's 1.5 texels
-#define TAU_DIR_LIGHT_CULL_MARGIN 4.0f
+// the longest of the shadow filters' Poisson taps (tau_shadow.slang POISSON16)
+#define TAU_POISSON16_REACH 1.24f
+// texels a PCSS lookup reads around its centre (rotated taps + a gather's 1.5): lookups stay this far inside the drawn
+// rect, which reaches this far past the view's slice
+#define TAU_DIR_LIGHT_SHADOW_REACH (TAU_DIR_LIGHT_SHADOW_MAX_RADIUS * TAU_POISSON16_REACH + 1.5f)
 // PCSS: the blocker search covers the penumbrae of casters up to this far above the receiver (m)
 #define TAU_DIR_LIGHT_SHADOW_MAX_BLOCKER 10.0f
 // the min / max kernel (shadow_minmax.slang): its level l holds one texel per (BASE_CELL << l)^2 atlas texels, level 0
@@ -604,8 +606,9 @@ TAU_SHARED_CHECK(((TAU_GI_TRACE_SETS + 1u) * TAU_GI_PROBES_PER_CASCADE) <=
 // a spot's face spans its cone: tan(outer angle) from the cosine held at COS_MIN, at most TAN_MAX
 #define TAU_LIGHT_FACE_COS_MIN 0.2f
 #define TAU_LIGHT_FACE_TAN_MAX 4.0f
-// texels of filter margin around a cube face's 90 degrees
-#define TAU_LIGHT_SHADOW_BORDER 6u
+// texels of filter margin around a cube face's 90 degrees: the filter's reach along an axis (unrotated taps:
+// MAX_RADIUS x 0.975 + a gather's 0.5) + the normal offset's shift at a face's edge (1.5 x sqrt 2)
+#define TAU_LIGHT_SHADOW_BORDER 8u
 // PCSS's filter radius cap in texels
 #define TAU_LIGHT_SHADOW_MAX_RADIUS 5.0f
 // texels the blocker search and the filter reach around a lookup (what the min / max early-out reads)
