@@ -104,7 +104,7 @@ namespace tau::editor::project_open
 
         fs::path startup_scene_source(const project_t& project)
         {
-            const std::string rel = asset_files::rel_of(project::scene_path(project.startup_scene));
+            const std::string rel = asset_files::rel_of(project::scene_path(project.settings.startup_scene));
             return rel.empty() ? fs::path{} : project.assets_dir / rel;
         }
 
@@ -158,7 +158,7 @@ namespace tau::editor::project_open
 
             game_code::start(ctx, library);
 
-            if (!project.startup_scene.empty())
+            if (!project.settings.startup_scene.empty())
             {
                 const fs::path scene = startup_scene_source(project);
                 if (!scene.empty() && fs::is_regular_file(scene))

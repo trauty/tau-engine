@@ -37,13 +37,6 @@ on_load(function(target)
             target:set("policy", "build.optimization.lto", true)
         end
 
-        if proj and proj.startup_scene and proj.startup_scene ~= "" then
-            target:add("defines", "TAU_STARTUP_SCENE=\"" .. proj.startup_scene .. "\"")
-        end
-        if proj and proj.project_name and proj.project_name ~= "" then
-            target:add("defines", "TAU_GAME_NAME=\"" .. proj.project_name .. "\"")
-        end
-
         local bindir = path.join(os.projectdir(), "bin")
         os.tryrm(path.join(bindir, "lib" .. target:basename() .. ".so"))
         os.tryrm(path.join(bindir, target:basename() .. ".dll"))

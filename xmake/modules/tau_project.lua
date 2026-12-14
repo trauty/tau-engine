@@ -15,7 +15,6 @@ function load(projectdir)
     return {
         file                = files[1],
         project_name        = data.project_name or "tau-game",
-        startup_scene       = data.startup_scene or "",
         engine_version      = engine_version and engine_version:match("^(%d+%.%d+)") or engine_version,
         tauproject_version  = data.tauproject_version,
         bin_dir             = path.join(projectdir, paths.bin_dir or "bin"),

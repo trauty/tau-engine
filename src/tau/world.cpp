@@ -8,6 +8,7 @@
 #include "tau/physics/physics_internal.h"
 #include "tau/prefab.h"
 #include "tau/profiling.h"
+#include "tau/project.h"
 #include "tau/render/scene.h"
 #include "tau/scene_internal.h"
 #include "tau/serialization.h"
@@ -54,6 +55,7 @@ namespace tau
 
         physics::detail::create(*this);
         scene::detail::create(*this);
+        fixed_step = 1.0 / static_cast<f64>(project::settings().fixed_update_hz);
 
         g_live_worlds.push_back(this);
         assets::add_roots(&asset_roots);
@@ -80,6 +82,7 @@ namespace tau
         is_simulating = true;
         frame_tick = {};
         step_tick = {};
+        fixed_step = 1.0 / static_cast<f64>(project::settings().fixed_update_hz);
         accumulator = 0.0;
         frames = 0;
         // game state: a Play starts at normal speed
@@ -111,24 +114,24 @@ namespace tau
         accumulator += dt;
 
         // FIXED: the step's time from its index, repeatable
-        step_tick.dt = static_cast<f32>(FIXED_DT);
+        step_tick.dt = static_cast<f32>(fixed_step);
         step_tick.real_dt = static_cast<f32>(real_dt);
         step_tick.fixed_alpha = 0.0f;
-        while (accumulator >= FIXED_DT)
+        while (accumulator >= fixed_step)
         {
             ZoneScopedN("Fixed step");
-            step_tick.time = static_cast<f64>(step_tick.step) * FIXED_DT;
+            step_tick.time = static_cast<f64>(step_tick.step) * fixed_step;
             in_fixed_step = true;
             physics::detail::begin_step(*this);
             run_stage(*this, game::stage_e::FIXED, step_tick);
             apply_pending();
             // the step's systems saw what happened since the last step
             input::detail::end_step();
-            physics::detail::step(*this, static_cast<f32>(FIXED_DT));
+            physics::detail::step(*this, static_cast<f32>(fixed_step));
             in_fixed_step = false;
 
             step_tick.step++;
-            accumulator -= FIXED_DT;
+            accumulator -= fixed_step;
         }
 
         start_frame(dt, real_dt);
@@ -140,8 +143,8 @@ namespace tau
         frame_tick.dt = static_cast<f32>(dt);
         frame_tick.real_dt = static_cast<f32>(real_dt);
         frame_tick.step = step_tick.step;
-        frame_tick.time = static_cast<f64>(step_tick.step) * FIXED_DT + accumulator;
-        frame_tick.fixed_alpha = static_cast<f32>(accumulator / FIXED_DT);
+        frame_tick.time = static_cast<f64>(step_tick.step) * fixed_step + accumulator;
+        frame_tick.fixed_alpha = static_cast<f32>(accumulator / fixed_step);
         step_tick.frame = frame_tick.frame;
         frame_started = true;
     }

@@ -18,4 +18,5 @@ namespace tau::reflection
     void reflect_mesh_renderer(types_t& types);
     void reflect_skinning(types_t& types);
     void reflect_graphics_settings(types_t& types);
+    void reflect_project(types_t& types);
 } // namespace tau::reflection

@@ -6,6 +6,7 @@
         "version": "${ENGINE_VERSION}"
     },
     "startup_scene": "scenes/main.scene",
+    "fixed_update_hz": 60,
     "paths": {
         "bin_dir": "bin",
         "assets_dir": "assets",

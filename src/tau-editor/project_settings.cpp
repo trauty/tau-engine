@@ -23,6 +23,7 @@ namespace tau::editor::project_settings
     namespace
     {
         // working copies while the window is open
+        project_settings_t g_settings;
         nlohmann::json g_import = nlohmann::json::object();
         physics::layers_t g_layers;
         std::string g_loaded_for;
@@ -32,6 +33,8 @@ namespace tau::editor::project_settings
 
         void load(const editor_context_t& ctx)
         {
+            project_t project;
+            g_settings = project_t::load(ctx.project.file, project) ? project.settings : project_settings_t{};
             g_import = import_edit::project_defaults();
             g_layers = physics::project_layers();
             g_loaded_for = ctx.project.file;
@@ -167,14 +170,17 @@ namespace tau::editor::project_settings
 
         void save(const editor_context_t& ctx)
         {
-            if (!project_t::set_import_defaults(ctx.project.file, g_import) ||
+            if (!project_t::set_settings(ctx.project.file, g_settings) ||
+                !project_t::set_import_defaults(ctx.project.file, g_import) ||
                 !project_t::set_physics_layers(ctx.project.file, g_layers))
             {
                 return;
             }
 
+            // the file as written: what a Play and the next cook see
+            project_t project;
+            if (project_t::load(ctx.project.file, project)) { project::apply(project); }
             import_edit::set_project_defaults(g_import);
-            physics::set_project_layers(g_layers);
             g_dirty = false;
             TAU_LOG_INFO("PROJECT", "Saved the project settings of {}", ctx.project.file);
         }
@@ -217,6 +223,14 @@ namespace tau::editor::project_settings
             ImGui::SameLine();
             if (ImGui::Button("Revert")) { load(ctx); }
             ImGui::EndDisabled();
+
+            if (ImGui::CollapsingHeader("Runtime", ImGuiTreeNodeFlags_DefaultOpen))
+            {
+                ImGui::TextDisabled("What the game runs with; standalone builds take them from the cook.");
+                ImGui::BeginDisabled(!editing);
+                if (panels::draw_fields(world, reflection::ref_of(g_settings))) { g_dirty = true; }
+                ImGui::EndDisabled();
+            }
 
             if (ImGui::CollapsingHeader("Import Defaults", ImGuiTreeNodeFlags_DefaultOpen))
             {

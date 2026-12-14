@@ -1159,7 +1159,9 @@ namespace tau::physics::detail
         state->awake.insert(state->awake.end(), state->woke.begin(), state->woke.end());
         state->woke.clear();
 
-        state->system.Update(dt, 1, &state->temp_allocator, &state->jobs);
+        // Jolt's rule: a collision step per 1/60 s or part of it (a slower fixed rate stays stable)
+        const i32 collision_steps = std::max(1, static_cast<i32>(std::ceil(dt * 60.0f - 1e-3f)));
+        state->system.Update(dt, collision_steps, &state->temp_allocator, &state->jobs);
 
         {
             std::scoped_lock lock(state->activation_listener.mutex);

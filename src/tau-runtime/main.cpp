@@ -1,11 +1,13 @@
 #include "tau/asset.h"
 #include "tau/engine.h"
 #include "tau/log.h"
+#include "tau/os.h"
 #include "tau/project.h"
 #include "tau/reflection.h"
 #include "tau/render/classes.h"
 #include "tau/rhi/pipelines.h"
 #include "tau/scene_internal.h"
+#include "tau/vfs.h"
 #include "tau/world.h"
 
 #include <SDL3/SDL_main.h>
@@ -17,26 +19,25 @@
 int main(int argc, char* argv[])
 {
     tau::project_t project;
-    bool have_project = argc >= 2 && tau::project_t::load(argv[1], project);
-
-#ifndef TAU_STATIC_LINK
+#ifdef TAU_STATIC_LINK
+    // a standalone game: no project file or argument, the cook put the project's runtime part beside its assets
+    const std::filesystem::path runtime_file =
+        tau::os::executable_dir() / "assets" / tau::vfs::GAME_NS / tau::project::RUNTIME_FILE;
+    const bool have_project = tau::project_t::load_runtime(runtime_file, project);
+    const i32 first_arg = 1;
+#else
+    const bool have_project = argc >= 2 && tau::project_t::load(argv[1], project);
     if (argc >= 2 && !have_project)
     {
         TAU_LOG_FATAL("ENGINE", "Failed to load project file: {}", argv[1]);
         return -1;
     }
+    const i32 first_arg = have_project ? 2 : 1;
 #endif
 
-    // a standalone game has no project file, its name is baked in instead: it names the window and user:// folder
-#ifdef TAU_GAME_NAME
-    const char* fallback_name = TAU_GAME_NAME;
-#else
-    const char* fallback_name = "tau";
-#endif
-    const char* window_name = have_project ? project.project_name.c_str() : fallback_name;
-    tau::engine::engine_config_t config{.name = window_name};
-    // a standalone game has no project argument
-    for (i32 i = have_project ? 2 : 1; i < argc; i++)
+    // names the window and the user:// folder
+    tau::engine::engine_config_t config{.name = have_project ? project.project_name : "tau"};
+    for (i32 i = first_arg; i < argc; i++)
     {
         const std::string_view arg = argv[i];
         constexpr std::string_view level_arg = "--log-level=";
@@ -57,6 +58,14 @@ int main(int argc, char* argv[])
     if (!tau::engine::init(config)) { return -1; }
 
     // engine::init() already mounted the cooked trees beside the binary and read their guid maps
+#ifdef TAU_STATIC_LINK
+    if (have_project) { tau::project::apply(project); }
+    else
+    {
+        TAU_LOG_ERROR("ENGINE", "No {} beside the game's assets: running with the default project settings",
+                      runtime_file.string());
+    }
+#else
     // a project adds its game tree; engine:// stays on the engine's own
     if (have_project)
     {
@@ -64,6 +73,7 @@ int main(int argc, char* argv[])
         // the project's class passes
         tau::renderer::classes::load();
     }
+#endif
 
     // every kernel of the mounted trees built once
     tau::renderer::pipelines::freeze();
@@ -90,13 +100,7 @@ int main(int argc, char* argv[])
     // game types first, else its components are dropped
     tau::reflection::build();
 
-#ifdef TAU_STARTUP_SCENE
-    const std::string baked_startup_scene = TAU_STARTUP_SCENE;
-#else
-    const std::string baked_startup_scene;
-#endif
-    const std::string scene_path = tau::project::scene_path(
-        (have_project && !project.startup_scene.empty()) ? project.startup_scene : baked_startup_scene);
+    const std::string scene_path = tau::project::scene_path(project.settings.startup_scene);
 
     if (!scene_path.empty())
     {

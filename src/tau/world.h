@@ -45,7 +45,6 @@ namespace tau
     {
         // a frame counts for at most this much game time (a hitch, a load)
         static constexpr f64 MAX_FRAME_DT = 0.25;
-        static constexpr f64 FIXED_DT = 1.0 / 60.0;
 
         std::string name;
         ecs::registry_t registry;
@@ -56,6 +55,8 @@ namespace tau
         ~world_t();
 
         bool simulating() const { return is_simulating; }
+        // game seconds per fixed step: the project's rate, taken at construction and at each Play
+        f64 fixed_dt() const { return fixed_step; }
         // the running stage's: in FIXED the step's, else the frame's
         const tick_t& tick() const { return in_fixed_step ? step_tick : frame_tick; }
 
@@ -91,6 +92,7 @@ namespace tau
 
         tick_t frame_tick;
         tick_t step_tick;
+        f64 fixed_step = 1.0 / 60.0;
         f64 accumulator = 0.0;
         u64 frames = 0;
         f32 clock_scale = 1.0f;

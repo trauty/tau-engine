@@ -50,6 +50,7 @@ namespace tau
         inline constexpr unit_t NITS{"nits"};
         inline constexpr unit_t PER_METRE{"1/m"};
         inline constexpr unit_t PER_SECOND{"1/s"};
+        inline constexpr unit_t HERTZ{"Hz"};
         inline constexpr unit_t METRES_PER_SECOND{"m/s"};
         inline constexpr unit_t NITS_PER_METRE{"nits/m"};
         inline constexpr unit_t KILOGRAMS{"kg"};

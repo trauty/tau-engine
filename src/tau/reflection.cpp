@@ -249,6 +249,7 @@ namespace tau::reflection
             reflect_skinning(types);
             reflect_import_settings(types);
             reflect_graphics_settings(types);
+            reflect_project(types);
         }
     } // namespace
 

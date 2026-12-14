@@ -13,6 +13,19 @@ namespace tau
     // 2: "engine" holds only the version the project is made for, no path
     constexpr i32 TAU_PROJECT_VERSION = 2;
 
+    // what a game runs with, top-level keys of the .tauproject; a standalone build reads them from the cooked tree
+    // (project::RUNTIME_FILE)
+    struct project_settings_t
+    {
+        static constexpr u32 FIXED_UPDATE_HZ_MIN = 10;
+        static constexpr u32 FIXED_UPDATE_HZ_MAX = 1000;
+
+        // a scene under game://assets/ by path or guid
+        std::string startup_scene;
+        // fixed steps per game second (physics, the FIXED stage); a change applies at the next Play
+        u32 fixed_update_hz = 60;
+    };
+
     struct project_t
     {
         // also the game library's and the standalone binary's name (tau.game sets it)
@@ -20,9 +33,10 @@ namespace tau
 
         i32 project_version = 0;
 
-        std::string startup_scene;
         // major.minor
         std::string engine_version;
+
+        project_settings_t settings;
 
         std::filesystem::path project_dir;
         std::filesystem::path bin_dir;
@@ -36,6 +50,10 @@ namespace tau
         physics::layers_t physics_layers;
 
         TAU_ENGINE_API static bool load(const std::filesystem::path& project_file, project_t& out);
+        // the runtime part alone (name, settings, physics layers), as write_runtime wrote it; no paths
+        TAU_ENGINE_API static bool load_runtime(const std::filesystem::path& file, project_t& out);
+        // the cooker, into the cooked game tree
+        TAU_ENGINE_API static bool write_runtime(const std::filesystem::path& file, const project_t& project);
         // rewrites the file as the current schema, keeping its other fields and their order
         TAU_ENGINE_API static bool set_engine_version(const std::filesystem::path& project_file,
                                                       const std::string& version);
@@ -44,12 +62,20 @@ namespace tau
                                                        const nlohmann::json& defaults);
         TAU_ENGINE_API static bool set_physics_layers(const std::filesystem::path& project_file,
                                                       const physics::layers_t& layers);
+        TAU_ENGINE_API static bool set_settings(const std::filesystem::path& project_file,
+                                                const project_settings_t& settings);
     };
 
     namespace project
     {
-        // game:// on the project's cooked tree and its guid map, the project's physics layers; engine:// stays on the
-        // engine's own tree
+        // in the cooked game tree, beside its guid map
+        inline constexpr std::string_view RUNTIME_FILE = "project.json";
+
+        // the physics layers now, the settings from the next Play
+        TAU_ENGINE_API void apply(const project_t& project);
+        // what apply last took; the defaults without a project
+        TAU_ENGINE_API const project_settings_t& settings();
+        // game:// on the project's cooked tree and its guid map, then apply; engine:// stays on the engine's own tree
         TAU_ENGINE_API void mount(const project_t& project);
         // scene name (guid or path under game://assets/) -> vfs path
         TAU_ENGINE_API std::string scene_path(std::string_view ref);

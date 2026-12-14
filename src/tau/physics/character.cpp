@@ -463,7 +463,7 @@ namespace tau::physics
         update.mStickToFloorStepDown = detail::to_jolt(up * -std::max(settings.floor_snap, 0.0f));
         update.mWalkStairsStepUp = detail::to_jolt(up * std::max(settings.step_height, 0.0f));
         const detail::move_filters_t filters(*state, body.layer, body.id);
-        character.ExtendedUpdate(static_cast<f32>(world_t::FIXED_DT), state->system.GetGravity(), update,
+        character.ExtendedUpdate(static_cast<f32>(world.fixed_dt()), state->system.GetGravity(), update,
                                  filters.broad_phase, filters.layers, filters.bodies, filters.shapes,
                                  state->temp_allocator);
 

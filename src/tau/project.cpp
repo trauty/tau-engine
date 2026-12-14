@@ -1,14 +1,18 @@
 #include "tau/project.h"
 
 #include "tau/asset.h"
+#include "tau/components/reflect.h"
 #include "tau/log.h"
 #include "tau/os.h"
+#include "tau/reflection.h"
 #include "tau/vfs.h"
 
 #include "json/json.hpp"
+#include <algorithm>
 #include <cstdlib>
 #include <fstream>
 #include <functional>
+#include <iterator>
 #include <utility>
 
 namespace
@@ -89,41 +93,87 @@ namespace tau
             if (!pairs.empty()) { out["no_collision"] = pairs; }
             return out;
         }
+
+        // before engine::init (the runtimes read the project first): by key, not through reflection
+        project_settings_t settings_from_json(const nlohmann::json& data, const std::filesystem::path& file)
+        {
+            project_settings_t s;
+            s.startup_scene = data.value("startup_scene", "");
+            if (const auto it = data.find("fixed_update_hz"); it != data.end())
+            {
+                if (it->is_number_unsigned()) { s.fixed_update_hz = it->get<u32>(); }
+                else
+                {
+                    TAU_LOG_WARN("PROJECT", "{}: fixed_update_hz {} is not a whole number, using {}", file.string(),
+                                 it->dump(), s.fixed_update_hz);
+                }
+            }
+            const u32 hz = std::clamp(s.fixed_update_hz, project_settings_t::FIXED_UPDATE_HZ_MIN,
+                                      project_settings_t::FIXED_UPDATE_HZ_MAX);
+            if (hz != s.fixed_update_hz)
+            {
+                TAU_LOG_WARN("PROJECT", "{}: fixed_update_hz {} -> {}", file.string(), s.fixed_update_hz, hz);
+                s.fixed_update_hz = hz;
+            }
+            return s;
+        }
+
+        // an ordered rewrite keeps the keys the file has where they are
+        void settings_to_json(const project_settings_t& s, nlohmann::ordered_json& data)
+        {
+            data["startup_scene"] = s.startup_scene;
+            data["fixed_update_hz"] = s.fixed_update_hz;
+        }
+
+        // what a game runs with, the same keys in both files
+        void read_runtime(const nlohmann::json& data, const std::filesystem::path& file, project_t& p)
+        {
+            p.project_name = data.value("project_name", "tau-game");
+            p.settings = settings_from_json(data, file);
+            if (const auto it = data.find("physics"); it != data.end() && it->is_object())
+            {
+                p.physics_layers = layers_from_json(*it, file);
+            }
+        }
+
+        bool read_json(const std::filesystem::path& file_path, nlohmann::json& out)
+        {
+            std::error_code ec;
+            if (!std::filesystem::is_regular_file(file_path, ec))
+            {
+                TAU_LOG_ERROR("PROJECT", "Not a project file: {}", file_path.string());
+                return false;
+            }
+
+            std::ifstream file(file_path);
+            if (!file.is_open())
+            {
+                TAU_LOG_ERROR("PROJECT", "Could not open project file: {}", file_path.string());
+                return false;
+            }
+
+            out = nlohmann::json::parse(file, nullptr, false);
+            if (out.is_discarded() || !out.is_object())
+            {
+                TAU_LOG_ERROR("PROJECT", "Project file is not valid: {}", file_path.string());
+                return false;
+            }
+            return true;
+        }
+
+        project_settings_t g_applied;
     } // namespace
 
     bool project_t::load(const std::filesystem::path& project_file, project_t& out)
     {
-        std::error_code ec;
-        if (!std::filesystem::is_regular_file(project_file, ec))
-        {
-            TAU_LOG_ERROR("PROJECT", "Not a project file: {}", project_file.string());
-            return false;
-        }
-
-        std::ifstream file(project_file);
-        if (!file.is_open())
-        {
-            TAU_LOG_ERROR("PROJECT", "Could not open project file: {}", project_file.string());
-            return false;
-        }
-
-        nlohmann::json data = nlohmann::json::parse(file, nullptr, false);
-        if (data.is_discarded())
-        {
-            TAU_LOG_ERROR("PROJECT", "Project file is not valid: {}", project_file.string());
-            return false;
-        }
+        nlohmann::json data;
+        if (!read_json(project_file, data)) { return false; }
 
         project_t p;
-        p.project_name = data.value("project_name", "tau-game");
-        p.startup_scene = data.value("startup_scene", "");
+        read_runtime(data, project_file, p);
         if (const auto it = data.find("import_defaults"); it != data.end() && it->is_object())
         {
             p.import_defaults = *it;
-        }
-        if (const auto it = data.find("physics"); it != data.end() && it->is_object())
-        {
-            p.physics_layers = layers_from_json(*it, project_file);
         }
 
         if (data.contains("tauproject_version"))
@@ -162,6 +212,37 @@ namespace tau
 
         out = std::move(p);
         return true;
+    }
+
+    bool project_t::load_runtime(const std::filesystem::path& file, project_t& out)
+    {
+        nlohmann::json data;
+        if (!read_json(file, data)) { return false; }
+
+        project_t p;
+        read_runtime(data, file, p);
+        out = std::move(p);
+        return true;
+    }
+
+    bool project_t::write_runtime(const std::filesystem::path& file, const project_t& project)
+    {
+        nlohmann::ordered_json data = {
+            {"project_name", project.project_name}
+        };
+        settings_to_json(project.settings, data);
+        data["physics"] = layers_to_json(project.physics_layers);
+        const std::string text = data.dump(4) + "\n";
+
+        // every cook writes it: an unchanged file keeps its time
+        std::ifstream existing(file, std::ios::binary);
+        if (existing.is_open() &&
+            std::string(std::istreambuf_iterator<char>(existing), std::istreambuf_iterator<char>()) == text)
+        {
+            return true;
+        }
+        existing.close();
+        return os::write_file_atomic(file, text);
     }
 
     namespace
@@ -219,11 +300,28 @@ namespace tau
                                [&](nlohmann::ordered_json& data) { data["physics"] = layers_to_json(layers); });
     }
 
+    bool project_t::set_settings(const std::filesystem::path& project_file, const project_settings_t& settings)
+    {
+        return rewrite_project(project_file, [&](nlohmann::ordered_json& data) { settings_to_json(settings, data); });
+    }
+
     namespace project
     {
-        void mount(const project_t& project)
+        void apply(const project_t& project)
         {
             physics::set_project_layers(project.physics_layers);
+            g_applied = project.settings;
+            const auto named =
+                std::ranges::count_if(project.physics_layers.names, [](const std::string& n) { return !n.empty(); });
+            TAU_LOG_INFO("PROJECT", "{}: fixed update {} Hz, {} physics layer(s), startup scene '{}'",
+                         project.project_name, g_applied.fixed_update_hz, named, g_applied.startup_scene);
+        }
+
+        const project_settings_t& settings() { return g_applied; }
+
+        void mount(const project_t& project)
+        {
+            apply(project);
 
             const std::filesystem::path game = project.cooked_assets_dir / vfs::GAME_NS;
             vfs::mount(vfs::asset_prefix(vfs::GAME_NS), game.generic_string() + "/");
@@ -273,3 +371,19 @@ namespace tau
         return 0;
     }
 } // namespace tau
+
+namespace tau::reflection
+{
+    void reflect_project(types_t& types)
+    {
+        structure<project_settings_t>(types, label("Project Settings"))
+            .field<&project_settings_t::startup_scene>(
+                tooltip("The scene a game starts with: a path under the project's assets or a guid"))
+            .field<&project_settings_t::fixed_update_hz>(
+                label("Fixed Update Rate"),
+                range(project_settings_t::FIXED_UPDATE_HZ_MIN, project_settings_t::FIXED_UPDATE_HZ_MAX), logarithmic,
+                units::HERTZ,
+                tooltip("Fixed steps per game second: the physics and the FIXED stage. A change applies at the next "
+                        "Play"));
+    }
+} // namespace tau::reflection

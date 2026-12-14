@@ -60,6 +60,8 @@ namespace
         std::string report_path;
 
         std::string project_file;
+        // --project's, its runtime part written beside the guid map
+        std::optional<tau::project_t> project;
         // --jobs: at most this many cooks or shader workers side by side, 0: by cores and memory
         u32 jobs = 0;
 
@@ -970,6 +972,7 @@ int main(int argc, char** argv)
         tau::project_t project;
         if (!tau::project_t::load(run.project_file, project)) { return finish(1); }
         run.env.import_defaults = std::move(project.import_defaults);
+        run.project = std::move(project);
     }
 
     canonicalize_dirs(run);
@@ -1031,6 +1034,13 @@ int main(int argc, char** argv)
     collect_class_passes(run, cache, shaders);
     cook_shaders(run, cache, shaders);
     write_class_list(run);
+    // a standalone build reads it beside its binary
+    if (run.project)
+    {
+        const fs::path runtime_file = fs::path(run.output_dir) / tau::project::RUNTIME_FILE;
+        if (!tau::project_t::write_runtime(runtime_file, *run.project)) { run.any_failed = true; }
+        run.expected_outputs.insert(runtime_file.generic_string());
+    }
     if (run.full()) { sweep_orphans(run, cache); }
     if (!write_guid_map(run)) { run.any_failed = true; }
     if (!cache.save()) { run.any_failed = true; }

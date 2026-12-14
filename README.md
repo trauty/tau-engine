@@ -115,7 +115,9 @@ frame logic goes in systems, declared with `TAU_SYSTEM` after the function;
 they belong to the library, so a reload brings the new code's without any
 registration call. Systems run only during Play, in one of three stages:
 
-* `FIXED`: every fixed step (60 Hz), before the physics step.
+* `FIXED`: every fixed step, before the physics step, at the project's rate
+  (**Project Settings > Runtime**, 60 Hz by default; a change applies at the next
+  Play): `world.fixed_dt()` seconds each.
 * `UPDATE`: every frame, before animation and the transform update.
 * `LATE`: every frame, after the transform update (camera rigs, attachments);
   what it moves is shown the same frame.
@@ -403,7 +405,9 @@ is named by its asset's guid (`<guid>.<ext>`), and the tree's `guid_map.json` ma
 source paths to guids, so renaming or moving a source only changes the map. The
 editor, the runtime and the runner read the engine's tree beside their binary and
 the project's tree from the project; a standalone build copies both beside its
-binary.
+binary. A game's cook also writes what the game runs with (its name, the startup
+scene, the fixed update rate, the physics layers) into its tree as `project.json`:
+a standalone build has no project file and reads that.
 
 The two stay in separate vfs namespaces, `engine://assets/...` and
 `game://assets/...`, so the engine can address its own assets by absolute path
