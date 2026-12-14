@@ -6,10 +6,13 @@ import tau_material;
 public struct Unlit : IShadedClass
 {
     [Color]
+    [RayAlpha]
     float4 color = float4(1.0f, 1.0f, 1.0f, 1.0f);
     [Texture]
+    [RayAlpha]
     uint color_tex;
     [Sampler]
+    [RayAlpha]
     uint tex_sampler;
 
     [Enum("Flat, Emits")]

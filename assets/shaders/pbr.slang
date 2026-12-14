@@ -5,8 +5,10 @@ import tau_material;
 public struct Pbr : IMaterialClass
 {
     [Color]
+    [RayAlpha]
     float4 base_color = float4(1.0f, 1.0f, 1.0f, 1.0f);
     [Texture]
+    [RayAlpha]
     uint base_color_tex;
     // g roughness, b metallic
     [Texture]
@@ -19,6 +21,7 @@ public struct Pbr : IMaterialClass
     [Texture]
     uint transmission_tex;
     [Sampler]
+    [RayAlpha]
     uint tex_sampler;
 
     [Range(0.0, 1.0)]

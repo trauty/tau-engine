@@ -135,7 +135,8 @@ public float3 apply_normal_map(SurfaceInput s, float3 tn)
 public interface IMaterialClass
 {
     MaterialSample surface<L : ITexLookup>(SurfaceInput s, L tex);
-    // the masked domain's test, cheap: no normal, no lighting
+    // the masked domain's test on raster (the prepass, shadow maps), cheap: no normal, no lighting; rays run no class
+    // code and test the fields marked [RayAlpha] instead, which should give the same value
     float alpha<L : ITexLookup>(float2 uv, L tex);
 }
 

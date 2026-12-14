@@ -2,7 +2,7 @@ module tau_trace;
 
 import tau_globals;
 import tau_meshlet;
-import tau_classes;
+import tau_material;
 __exported import tau_hit_record;
 
 #include "tau/rhi/shader_shared.h"
@@ -175,12 +175,14 @@ public SurfaceInput hit_surface(TraceHit hit, float3 dir, bool normal_map)
     return s;
 }
 
-// ray queries have no any-hit shader: the masked domain's test, at the top mip
+// ray queries have no any-hit shader: the masked domain's test on the row's [RayAlpha] values (no class code), at the
+// top mip
 bool alpha_test(uint instance, uint prim, float2 bary)
 {
     const HitTriangle h = hit_triangle(instance, prim, bary);
     const MaterialRow row = getBufferAs<MaterialRow>(globals.material_rows)[h.inst.material];
-    return any_alpha(row.material_class, row.data, interp_uv(h), FixedLod(0.0f)) >= row.alpha_cutoff;
+    return sample_or(FixedLod(0.0f), row.alpha_tex, row.alpha_sampler, interp_uv(h), 1.0f).a * row.alpha_scale >=
+           row.alpha_cutoff;
 }
 
 public MaterialRow hit_row(uint instance)
@@ -193,10 +195,3 @@ public MaterialRow hit_row(uint instance)
 // otherwise: the ray started inside geometry); the row is read for back faces only
 public bool hit_from_outside(TraceHit hit)
 { return hit.front_face || (hit_row(hit.instance).flags & TAU_MATERIAL_DOUBLE_SIDED) != 0u; }
-
-// the hit's material, any class
-public MaterialSample hit_material<L : ITexLookup>(uint instance, SurfaceInput s, L tex)
-{
-    const MaterialRow row = hit_row(instance);
-    return any_surface(row.material_class, row.data, s, tex);
-}

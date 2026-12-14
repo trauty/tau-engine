@@ -58,7 +58,12 @@ namespace tau
             shader_module_header_t mod_header = r.read<shader_module_header_t>();
             terminate(mod_header.name);
 
-            out.module = {.name = mod_header.name, .size = mod_header.size, .kind = mod_header.kind};
+            out.module = {.name = mod_header.name,
+                          .size = mod_header.size,
+                          .ray_alpha_texture = mod_header.ray_alpha_texture,
+                          .ray_alpha_sampler = mod_header.ray_alpha_sampler,
+                          .ray_alpha_scale = mod_header.ray_alpha_scale,
+                          .kind = mod_header.kind};
             for (u32 j = 0; j < mod_header.member_count && r.ok; j++)
             {
                 shader_member_header_t m = r.read<shader_member_header_t>();

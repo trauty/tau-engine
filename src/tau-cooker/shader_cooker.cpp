@@ -18,6 +18,7 @@
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
+#include <format>
 #include <fstream>
 #include <iterator>
 #include <memory>
@@ -191,7 +192,9 @@ namespace tau::cooker::shader
         return name;
     }
 
-    void read_member_attributes(slang::VariableReflection* var, shader_member_t& member, const std::string& full_name)
+    // ray_alpha: set by [RayAlpha]
+    void read_member_attributes(slang::VariableReflection* var, shader_member_t& member, const std::string& full_name,
+                                bool& ray_alpha)
     {
         if (!var) { return; }
 
@@ -218,6 +221,7 @@ namespace tau::cooker::shader
 
             const std::string name = attribute_name(attr);
             if (name == "Hidden") { member.edit = shader_member_edit_e::HIDDEN; }
+            else if (name == "RayAlpha") { ray_alpha = true; }
             else if (name == "Texture")
             {
                 set_edit(shader_member_edit_e::TEXTURE, "Texture", is_scalar_uint, "a uint");
@@ -293,8 +297,10 @@ namespace tau::cooker::shader
         std::memcpy(defaults.data() + member.offset, blob->getBufferPointer(), member.size);
     }
 
+    // ray_alpha: the [RayAlpha] members' name hashes
     void flatten_members(slang::TypeLayoutReflection* type_layout, const std::string& prefix, u32 base_offset,
-                         tau::flat_map_t<shader_member_t>& members, std::vector<u8>& defaults)
+                         tau::flat_map_t<shader_member_t>& members, std::vector<u8>& defaults,
+                         std::vector<u32>& ray_alpha)
     {
         u32 field_count = type_layout->getFieldCount();
         for (u32 i = 0; i < field_count; i++)
@@ -307,7 +313,7 @@ namespace tau::cooker::shader
 
             if (field_type_layout->getType()->getKind() == slang::TypeReflection::Kind::Struct)
             {
-                flatten_members(field_type_layout, full_name, field_offset, members, defaults);
+                flatten_members(field_type_layout, full_name, field_offset, members, defaults, ray_alpha);
             }
             else
             {
@@ -316,11 +322,72 @@ namespace tau::cooker::shader
                 member.offset = field_offset;
                 member.size = static_cast<u32>(field_type_layout->getSize());
                 member.type = classify_member(field_type_layout->getType());
-                read_member_attributes(field->getVariable(), member, full_name);
+                bool marked = false;
+                read_member_attributes(field->getVariable(), member, full_name, marked);
                 read_default(field->getVariable(), member, defaults);
-                members[tau::hash_string(full_name)] = member;
+                const u32 hash = tau::hash_string(full_name);
+                members[hash] = member;
+                if (marked) { ray_alpha.push_back(hash); }
             }
         }
+    }
+
+    // the [RayAlpha] marks into the module's three offsets; false on a misplaced mark
+    bool resolve_ray_alpha(shader_module_info_t& info, const std::vector<u32>& marks)
+    {
+        bool ok = true;
+        auto fail = [&](const std::string& why)
+        {
+            TAU_LOG_ERROR("SHADER_COOKER", "'{}': {}", info.name, why);
+            ok = false;
+        };
+        if (!marks.empty() && info.kind != shader_kind_e::MATERIAL_CLASS)
+        {
+            fail("[RayAlpha] marks a material class's fields only");
+            return false;
+        }
+
+        auto take = [&](u32& slot, const shader_member_t& member, u32 offset, const char* what)
+        {
+            if (slot != SHADER_NO_FIELD) { fail(std::format("a second [RayAlpha] {} ('{}')", what, member.name)); }
+            slot = offset;
+        };
+        bool has_sampler_field = false;
+        for (auto [hash, member] : info.members) { has_sampler_field |= member.edit == shader_member_edit_e::SAMPLER; }
+        for (const u32 hash : marks)
+        {
+            const shader_member_t& member = *info.members.find(hash);
+            if (member.edit == shader_member_edit_e::TEXTURE)
+            {
+                take(info.ray_alpha_texture, member, member.offset, "texture");
+            }
+            else if (member.edit == shader_member_edit_e::SAMPLER)
+            {
+                take(info.ray_alpha_sampler, member, member.offset, "sampler");
+            }
+            else if (member.type == shader_member_type_e::FLOAT)
+            {
+                take(info.ray_alpha_scale, member, member.offset, "scale");
+            }
+            else if (member.type == shader_member_type_e::FLOAT4)
+            {
+                take(info.ray_alpha_scale, member, member.offset + 12, "scale");
+            }
+            else
+            {
+                fail(std::format("[RayAlpha] on '{}': mark a [Texture], a [Sampler], a float or a float4 (its alpha)",
+                                 member.name));
+            }
+        }
+        if (info.ray_alpha_sampler != SHADER_NO_FIELD && info.ray_alpha_texture == SHADER_NO_FIELD)
+        {
+            fail("a [RayAlpha] sampler without a [RayAlpha] texture");
+        }
+        if (info.ray_alpha_texture != SHADER_NO_FIELD && info.ray_alpha_sampler == SHADER_NO_FIELD && has_sampler_field)
+        {
+            fail("a [RayAlpha] texture without its sampler: mark its [Sampler] [RayAlpha] too");
+        }
+        return ok;
     }
 
     // gpu_structs.h sizes: C++ static_asserts, Slang checked here
@@ -442,7 +509,9 @@ namespace tau::cooker::shader
             }
             info.size = static_cast<u32>(struct_layout->getSize());
             info.defaults.assign(info.size, 0);
-            flatten_members(struct_layout, "", 0, info.members, info.defaults);
+            std::vector<u32> ray_alpha;
+            flatten_members(struct_layout, "", 0, info.members, info.defaults, ray_alpha);
+            if (!resolve_ray_alpha(info, ray_alpha)) { out_valid = false; }
             // texture ids exist at run time only: a [Texture] field starts as none
             for (auto [name_hash, member] : info.members)
             {
@@ -1478,6 +1547,9 @@ namespace tau::cooker::shader
             mod_header.kind = module.kind;
             mod_header.size = module.size;
             mod_header.member_count = static_cast<u32>(module.members.size());
+            mod_header.ray_alpha_texture = module.ray_alpha_texture;
+            mod_header.ray_alpha_sampler = module.ray_alpha_sampler;
+            mod_header.ray_alpha_scale = module.ray_alpha_scale;
             out.write(mod_header);
 
             for (auto [name_hash, member] : module.members)

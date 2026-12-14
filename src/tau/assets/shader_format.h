@@ -4,7 +4,7 @@
 namespace tau
 {
     constexpr u32 TAU_SHADER_MAGIC = 0x44485354; // "TSHD"
-    constexpr u32 TAU_SHADER_VERSION = 14;
+    constexpr u32 TAU_SHADER_VERSION = 15;
 
     // what a cooked shader is, from the attribute on its parameter struct
     enum class shader_kind_e : u32
@@ -91,12 +91,19 @@ namespace tau
         u32 kernel_count;
     };
 
+    // a parameter field's offset that names no field
+    constexpr u32 SHADER_NO_FIELD = ~0u;
+
     struct shader_module_header_t
     {
         char name[64];
         u32 size;
         shader_kind_e kind;
         u32 member_count;
+        // the [RayAlpha] fields' offsets (a float4's: its alpha), SHADER_NO_FIELD: none
+        u32 ray_alpha_texture;
+        u32 ray_alpha_sampler;
+        u32 ray_alpha_scale;
     };
 
     enum class shader_member_type_e : u32

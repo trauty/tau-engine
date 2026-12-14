@@ -4,7 +4,7 @@ import tau_globals;
 import tau_lights;
 import tau_view;
 import tau_trace;
-import tau_classes;
+import tau_hit_material;
 import tau_decals;
 import tau_lighting;
 import tau_ltc;

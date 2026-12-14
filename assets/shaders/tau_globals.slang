@@ -77,7 +77,8 @@ public ConstantBuffer<PushConstants> pc;
 // a pass's parameter struct at pc.material_buffer + byte_offset
 public T getMaterial<T>(uint byte_offset) { return getBufferAs<T>(pc.material_buffer).load_at(byte_offset); }
 
-// a material class: its fields are the material's parameters, surface() / alpha() run wherever a material is shaded
+// a material class: its fields are the material's parameters, surface() runs wherever a material is shaded, alpha() in
+// the raster's alpha test (rays read its [RayAlpha] fields)
 [__AttributeUsage(_AttributeTargets.Struct)]
 public struct MaterialClassAttribute
 {
@@ -160,6 +161,14 @@ public struct SamplerAttribute
 
 [__AttributeUsage(_AttributeTargets.Var)]
 public struct ColorAttribute
+{
+};
+
+// a material class's alpha on rays (shadow, GI, reflection, path-traced), which run no class code: the marked
+// [Texture]'s alpha (1 without one) sampled with the marked [Sampler], x the marked float or float4's alpha; the
+// masked domain tests it against the cutoff, as the raster tests the class's alpha()
+[__AttributeUsage(_AttributeTargets.Var)]
+public struct RayAlphaAttribute
 {
 };
 

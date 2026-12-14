@@ -323,6 +323,14 @@ namespace tau
             return std::nullopt;
         }
 
+        const shader_module_info_t& module = assets::get(shader)->module;
+        if (mat.domain == material_domain_e::MASKED && module.ray_alpha_texture == SHADER_NO_FIELD &&
+            module.ray_alpha_scale == SHADER_NO_FIELD)
+        {
+            TAU_LOG_WARN("MATERIAL", "{} is masked, but its class {} marks no [RayAlpha] field: rays see it opaque",
+                         path, module.name);
+        }
+
         // scene materials only: instances name them by row
         if (is_class(mat)) { mat.row = renderer::materials::add(mat); }
         return mat;

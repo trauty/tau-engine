@@ -24,7 +24,7 @@ namespace tau
     enum class material_domain_e : u8
     {
         OPAQUE,
-        // opaque with an alpha test against alpha_cutoff (the class's alpha())
+        // opaque with an alpha test against alpha_cutoff (the class's alpha(), its [RayAlpha] fields on rays)
         MASKED,
         TRANSPARENT,
         DECAL,

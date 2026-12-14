@@ -307,10 +307,16 @@ namespace tau::gpu
     // a material asset's row
     struct MaterialRow
     {
-        uint flags; // TAU_MATERIAL_DOMAIN_*
-        float alpha_cutoff;
+        uint flags;          // TAU_MATERIAL_DOMAIN_*
         uint material_class; // index in the project's class list
         uint data;           // the parameter block, bytes into GlobalData.material_heap
+        uint _pad;
+        // the masked domain's test on rays, from the class's [RayAlpha] fields: alpha_tex's alpha (1 without one) x
+        // alpha_scale against alpha_cutoff (the raster tests the class's alpha() against it)
+        uint alpha_tex;
+        uint alpha_sampler;
+        float alpha_scale;
+        float alpha_cutoff;
     };
 
     // a decal (tau_decals.slang): the box maps to [0, 1]^3, xy the image (v down), z out of the surface it sticks to
@@ -1308,7 +1314,7 @@ namespace tau::gpu
     X(LightShape, 32)                                                                                                  \
     X(LightRefs, 56)                                                                                                   \
     X(LightGridParams, 72)                                                                                             \
-    X(MaterialRow, 16)                                                                                                 \
+    X(MaterialRow, 32)                                                                                                 \
     X(DecalRecord, 80)                                                                                                 \
     X(DecalRefs, 32)                                                                                                   \
     X(RayViewParams, 8)                                                                                                \

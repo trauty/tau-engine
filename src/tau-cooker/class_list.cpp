@@ -179,8 +179,6 @@ namespace tau::cooker::classes
         text += "\n// the material's class at `block`, bytes into the material heap\n";
         text += "public MaterialSample any_surface<L : ITexLookup>(uint cls, uint block, SurfaceInput s, L tex)\n{\n" +
                 cases("surface(s, tex)", "material_sample(s)") + "}\n";
-        text += "\npublic float any_alpha<L : ITexLookup>(uint cls, uint block, float2 uv, L tex)\n{\n" +
-                cases("alpha(uv, tex)", "1.0f") + "}\n";
 
         text += "\npublic bool class_shaded(uint cls)\n{ return cls < 32u && ((MATERIAL_CLASS_SHADED >> cls) & 1u) != "
                 "0u; }\n";

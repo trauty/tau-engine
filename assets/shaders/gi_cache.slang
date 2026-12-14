@@ -8,6 +8,7 @@ import tau_decals;
 import tau_gbuffer;
 import tau_globals;
 import tau_hit_light;
+import tau_hit_material;
 import tau_irradiance;
 import tau_lighting;
 import tau_probes;

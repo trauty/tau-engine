@@ -1,6 +1,7 @@
 #include "materials.h"
 
 #include "tau/assets/material.h"
+#include "tau/assets/shader.h"
 #include "tau/log.h"
 #include "tau/render/change_log.h"
 #include "tau/render/classes.h"
@@ -8,6 +9,7 @@
 #include "tau/rhi/material_heap.h"
 #include "tau/rhi/shader_shared.h"
 
+#include <cstring>
 #include <mutex>
 #include <unordered_set>
 #include <vector>
@@ -82,6 +84,9 @@ namespace tau::renderer::materials
             gpu::MaterialRow out = r.row;
             out.material_class = p->row.material_class;
             out.data = p->row.data;
+            out.alpha_tex = p->row.alpha_tex;
+            out.alpha_sampler = p->row.alpha_sampler;
+            out.alpha_scale = p->row.alpha_scale;
             return out;
         }
 
@@ -111,8 +116,32 @@ namespace tau::renderer::materials
             }
         }
 
+        // the values rays test from the class's [RayAlpha] fields; read outside g_mutex (the asset lookup)
+        struct ray_alpha_t
+        {
+            u32 tex = TAU_BINDLESS_NONE;
+            u32 sampler = TAU_SAMPLER_LINEAR_REPEAT;
+            f32 scale = 1.0f;
+        };
+
+        ray_alpha_t ray_alpha_of(const material_t& material)
+        {
+            ray_alpha_t out;
+            const shader_t* layout = assets::get(material.shader);
+            if (!layout) { return out; }
+            auto field = [&](u32 offset, auto& value)
+            {
+                if (offset == SHADER_NO_FIELD || offset + sizeof(value) > material.data.size()) { return; }
+                std::memcpy(&value, material.data.data() + offset, sizeof(value));
+            };
+            field(layout->module.ray_alpha_texture, out.tex);
+            field(layout->module.ray_alpha_sampler, out.sampler);
+            field(layout->module.ray_alpha_scale, out.scale);
+            return out;
+        }
+
         // g_mutex held
-        void take(u32 row, const material_t& material)
+        void take(u32 row, const material_t& material, const ray_alpha_t& alpha)
         {
             if (row >= g_records.size()) { g_records.resize(row + 1); }
             record_t& r = g_records[row];
@@ -120,6 +149,9 @@ namespace tau::renderer::materials
             r.row.flags = (static_cast<u32>(material.domain) & TAU_MATERIAL_DOMAIN_MASK) |
                           (material.double_sided ? TAU_MATERIAL_DOUBLE_SIDED : 0u);
             r.row.alpha_cutoff = material.alpha_cutoff;
+            r.row.alpha_tex = alpha.tex;
+            r.row.alpha_sampler = alpha.sampler;
+            r.row.alpha_scale = alpha.scale;
             r.shader = material.shader.guid();
             // decal classes are no surface classes
             r.placeholder = false;
@@ -151,16 +183,18 @@ namespace tau::renderer::materials
     u32 add(const material_t& material)
     {
         const u32 row = table::alloc(g_rows, 1);
+        const ray_alpha_t alpha = ray_alpha_of(material);
         std::scoped_lock lock(g_mutex);
-        take(row, material);
+        take(row, material, alpha);
         return row;
     }
 
     void update(u32 row, const material_t& material)
     {
         if (row == table::NO_SLOT) { return; }
+        const ray_alpha_t alpha = ray_alpha_of(material);
         std::scoped_lock lock(g_mutex);
-        take(row, material);
+        take(row, material, alpha);
     }
 
     void remove(u32 row)

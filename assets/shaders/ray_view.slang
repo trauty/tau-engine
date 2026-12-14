@@ -2,7 +2,7 @@ import tau_color;
 import tau_globals;
 import tau_view;
 import tau_trace;
-import tau_classes;
+import tau_hit_material;
 
 #include "tau/rhi/shader_shared.h"
 

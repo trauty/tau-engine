@@ -4,12 +4,12 @@
 // from outside the cache misses; inside geometry stays black); past RAY_MAX m the far field there, a miss that far
 // field blended into the sky. Projected into the luma SH pair and blended into last frame's denoised pair,
 // pre-exposed. The views read the raw gather's nearest texel at each pixel, or the full-res GI
-import tau_classes;
 import tau_fog;
 import tau_gbuffer;
 import tau_gi_screen;
 import tau_globals;
 import tau_history;
+import tau_hit_material;
 import tau_irradiance;
 import tau_lighting;
 import tau_noise;

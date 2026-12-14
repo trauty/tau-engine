@@ -39,6 +39,10 @@ namespace tau
         flat_map_t<shader_member_t> members;
         // the fields' initialisers in the shader, `size` bytes; a new material starts from them
         std::vector<u8> defaults;
+        // a material class's [RayAlpha] fields, bytes into the block (a float4's alpha), SHADER_NO_FIELD: none
+        u32 ray_alpha_texture = SHADER_NO_FIELD;
+        u32 ray_alpha_sampler = SHADER_NO_FIELD;
+        u32 ray_alpha_scale = SHADER_NO_FIELD;
 
         shader_kind_e kind = shader_kind_e::PASS;
     };
