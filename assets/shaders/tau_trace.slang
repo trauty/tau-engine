@@ -175,6 +175,38 @@ public SurfaceInput hit_surface(TraceHit hit, float3 dir, bool normal_map)
     return s;
 }
 
+// a ray cone `width` m wide at the hit as its texture lookup (Akenine-Moller et al. 2021, "Improved Shader and Texture
+// Level of Detail Using Ray Cones"): the cone's ellipse on the triangle's plane, its axes (world, out) into uv
+// gradients, so each texture takes its level and anisotropy by its own size; dir: the ray's, unit
+public GradLod hit_cone_lod(TraceHit hit, float3 dir, float width, out float3 axis_x, out float3 axis_y)
+{
+    const HitTriangle h = hit_triangle(hit.instance, hit.prim, hit.bary);
+    const Buffer<float3> positions = getBufferAs<float3>(h.part.positions);
+    const Buffer<float2> uvs = getBufferAs<float2>(h.part.uvs);
+    const float3 p0 = positions[h.v.x];
+    const float3 e1 = mul(h.inst.world, float4(positions[h.v.y] - p0, 0.0f));
+    const float3 e2 = mul(h.inst.world, float4(positions[h.v.z] - p0, 0.0f));
+    const float3 c = cross(e1, e2);
+    const float c2 = dot(c, c);
+    axis_x = 0.0f;
+    axis_y = 0.0f;
+    if (!(c2 > 1e-24f)) { return GradLod(float2(0.0f), float2(0.0f)); }
+    const float3 f = c * rsqrt(c2);
+    // the major axis along the ray's projection, stretched by 1 / cos (held below 64), the minor across it
+    const float cos_t = max(abs(dot(f, dir)), 1.0f / 64.0f);
+    const float3 along = dir - f * dot(f, dir);
+    const float3 a = abs(f.y) < 0.9f ? float3(0.0f, 1.0f, 0.0f) : float3(1.0f, 0.0f, 0.0f);
+    const float3 t = dot(along, along) > 1e-8f ? normalize(along) : normalize(cross(a, f));
+    axis_x = t * (width / cos_t);
+    axis_y = cross(f, t) * width;
+    // a world offset's barycentric weights: dot with these
+    const float3 g1 = cross(e2, c) / c2;
+    const float3 g2 = cross(c, e1) / c2;
+    const float2 d1 = uvs[h.v.y] - uvs[h.v.x];
+    const float2 d2 = uvs[h.v.z] - uvs[h.v.x];
+    return GradLod(d1 * dot(axis_x, g1) + d2 * dot(axis_x, g2), d1 * dot(axis_y, g1) + d2 * dot(axis_y, g2));
+}
+
 // ray queries have no any-hit shader: the masked domain's test on the row's [RayAlpha] values (no class code), at the
 // top mip
 bool alpha_test(uint instance, uint prim, float2 bary)

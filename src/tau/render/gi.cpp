@@ -1203,6 +1203,21 @@ namespace tau::renderer::gi
 
     f32 world_exposure() { return g_frame.valid ? g_frame.world_exposure : 0.0f; }
 
+    u32 cascade_at(const vec3& pos)
+    {
+        if (!g_frame.valid) { return TAU_GI_CASCADES; }
+        const cascades_t& c = g_state.c;
+        for (u32 i = 0; i < c.count; i++)
+        {
+            const gpu::GiCascade& gc = c.cascades[i];
+            const vec3 p = pos / gc.spacing - vec3(static_cast<f32>(gc.origin.x), static_cast<f32>(gc.origin.y),
+                                                   static_cast<f32>(gc.origin.z));
+            const f32 lo = 1.0f, hi = static_cast<f32>(TAU_GI_PROBE_DIM - 1);
+            if (p.x >= lo && p.y >= lo && p.z >= lo && p.x <= hi && p.y <= hi && p.z <= hi) { return i; }
+        }
+        return TAU_GI_CASCADES;
+    }
+
     void use(graph::graph_t& g, graph::pass_h pass, const frame::world_targets_t& w)
     {
         // the sky fallback: outside the cascades, while they fade in, the GI off

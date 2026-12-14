@@ -9,7 +9,7 @@
 namespace tau::renderer { struct render_scene_t; }
 
 // the world light grid (light_grid.slang): the point/spot lights binned into camera-centred cascades around the main
-// view, rebuilt every frame
+// view, rebuilt every frame; a probe capture's around its point (build_at)
 namespace tau::renderer::light_grid
 {
     void init();
@@ -18,6 +18,8 @@ namespace tau::renderer::light_grid
     // after the scene's tables, before any reader: into w.lights around center (count 0: no local lights, the
     // readers skip them)
     void build(graph::graph_t& g, frame::world_targets_t& w, const render_scene_t* scene, const vec3& center);
+    // after build: w.lights in a grid around another centre (a probe capture's point), the records shared; no stats
+    frame::world_targets_t::lights_t build_at(graph::graph_t& g, const frame::world_targets_t& w, const vec3& center);
 
     // at record time
     gpu::LightRefs refs(const graph::graph_t& g, const frame::world_targets_t::lights_t& l);

@@ -480,7 +480,7 @@ namespace tau::renderer::visbuffer
         geometry_cull::cull(g, c, 1);
         add_prepass(g, t, c, 1);
         geometry_cull::finish(g, c);
-        const decals::view_t dv = decals::build(g, *scene, view_hash);
+        const decals::view_t dv = decals::build(g, *scene, view_hash, t.view.position);
         t.decals = dv;
         add_resolve(g, t, c, dv, extent);
 

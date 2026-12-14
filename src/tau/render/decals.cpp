@@ -111,6 +111,7 @@ namespace tau::renderer::decals
         {
             view_t view;
             graph::buffer_h counters;
+            vec3 center;
             u32 view_hash = 0;
         };
 
@@ -120,6 +121,7 @@ namespace tau::renderer::decals
             const gpu::DecalGridParams params = {
                 .decals = refs(*rc.graph, p.view),
                 .counters = graph::address(*rc.graph, p.counters),
+                .center = p.center,
             };
             if (!pipelines::bind(rc, g_grid, frame::view_globals_offset(p.view_hash))) { return; }
             pipelines::push(rc.cmd, {upload_frame_data(&params, sizeof(params)), 0, 0, 0});
@@ -309,7 +311,7 @@ namespace tau::renderer::decals
         }
     }
 
-    view_t build(graph::graph_t& g, const render_scene_t& s, u32 view_hash)
+    view_t build(graph::graph_t& g, const render_scene_t& s, u32 view_hash, const vec3& center)
     {
         view_t v;
         if (s.decal_count == 0 || s.decal_first == table::NO_SLOT)
@@ -324,13 +326,30 @@ namespace tau::renderer::decals
         v.grid = graph::create_buffer(g, "DecalGrid", {world_grid::bytes(TAU_DECAL_GRID_CELL_WORDS)});
 
         const graph::buffer_h counters = world_grid::begin_stats(g, world_grid::grid_e::DECALS);
-        const grid_pass_t data = {v, counters, view_hash};
+        const grid_pass_t data = {v, counters, center, view_hash};
         const graph::pass_h pass = graph::add_pass(g, "DecalGrid", &record_grid, data);
         graph::use(g, pass, v.records, graph::access_e::STORAGE_READ);
         graph::use(g, pass, v.bounds, graph::access_e::STORAGE_READ);
         graph::use(g, pass, v.grid, graph::access_e::STORAGE_WRITE);
         graph::use(g, pass, counters, graph::access_e::STORAGE_READ_WRITE);
         world_grid::end_stats(g, world_grid::grid_e::DECALS, counters);
+        return v;
+    }
+
+    view_t build_at(graph::graph_t& g, const view_t& view, u32 view_hash, const vec3& center)
+    {
+        if (view.count == 0) { return view; }
+        view_t v = view;
+        v.grid = graph::create_buffer(g, "DecalGridAt", {world_grid::bytes(TAU_DECAL_GRID_CELL_WORDS)});
+        // the kernel counts into them: nothing reads them back
+        const graph::buffer_h counters =
+            graph::create_buffer(g, "DecalGridAtStats", {TAU_WORLD_GRID_STAT_WORDS * sizeof(u32)});
+        const grid_pass_t data = {v, counters, center, view_hash};
+        const graph::pass_h pass = graph::add_pass(g, "DecalGridAt", &record_grid, data);
+        graph::use(g, pass, v.records, graph::access_e::STORAGE_READ);
+        graph::use(g, pass, v.bounds, graph::access_e::STORAGE_READ);
+        graph::use(g, pass, v.grid, graph::access_e::STORAGE_WRITE);
+        graph::use(g, pass, counters, graph::access_e::STORAGE_WRITE);
         return v;
     }
 

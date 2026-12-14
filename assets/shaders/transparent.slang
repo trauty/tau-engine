@@ -154,9 +154,8 @@ struct TransparentLight<let FULL : int, let UNTESTED : bool> : ILightContext
             }
             visitor.light(s);
         }
-        visit_local_lights<1, 0, FULL != 0 ? 2 : 0, UNTESTED ? UNTESTED_RAYS : UNTESTED_RATIO>(lights, pos, ng, n,
-                                                                                              no_drawn_lod(), ~0u,
-                                                                                              visitor);
+        visit_local_lights<1, VIS_FILTER, FULL != 0 ? 2 : 0, UNTESTED ? UNTESTED_RAYS : UNTESTED_RATIO>(
+            lights, pos, ng, n, no_drawn_lod(), ~0u, visitor);
     }
 
     float3 diffuse_ambient(float3 dir) { return transparent_irradiance(pos, dir, v); }

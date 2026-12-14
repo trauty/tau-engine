@@ -1,8 +1,8 @@
 // reflection probes (reflection_probes.h): capture and filtering; the lookup is tau_refl_probes.slang
 // 1. cs_probe_capture: a ray per texel of a cube face from the capture point into the staging cube's level 0 (x the
 //    capture's exposure): the radiance cache where the texel's footprint is wider than a cache cell, else the hit
-//    shaded with a directional light ray (tau_reflection_hit.slang: the capture doesn't follow the view); the sky for a
-//    miss, black inside geometry (a back face, not double-sided)
+//    shaded with rays for its shadows and the light / decal grids around the capture point (tau_reflection_hit.slang:
+//    the capture doesn't follow the view); the sky for a miss, black inside geometry (a back face, not double-sided)
 // 2. cs_probe_downsample: the staging cube's chain (2x2 box), the prefilter's source; cs_probe_sh: its level
 //    TAU_REFL_PROBE_SH_MIP as L1 SH of the radiance (raw), blended into the probe's: the refit's irradiance
 // 3. cs_probe_prefilter: the staging cube GGX-prefiltered (tau_cube.slang) into the probe's cube (RGB9E5), level m at
@@ -13,6 +13,7 @@ import tau_cube;
 import tau_gbuffer;
 import tau_globals;
 import tau_irradiance;
+import tau_lighting;
 import tau_probes;
 import tau_radiance_cache;
 import tau_reflection_hit;
@@ -65,8 +66,8 @@ void cs_probe_capture(uint3 tid: SV_DispatchThreadID)
         }
         if (!cached)
         {
-            radiance =
-                shade_reflection_hit(hit, dir, footprint, p.lights, p.shadowed_lights, p.decals, p.exposure, true);
+            radiance = shade_reflection_hit<VIS_RAYS>(hit, dir, footprint, p.lights, p.shadowed_lights, p.decals,
+                                                      p.capture_pos, p.exposure);
         }
     }
     if (any(isnan(radiance)) || any(isinf(radiance))) { radiance = 0.0f; }

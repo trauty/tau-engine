@@ -45,6 +45,9 @@ namespace tau::renderer::gi
     void use(graph::graph_t& g, graph::pass_h pass, const frame::world_targets_t& w);
     // this frame's world exposure (the world data holds radiance x it), 0 without GI this frame; after build
     f32 world_exposure();
+    // the finest cascade whose window holds pos a probe in from its faces, TAU_GI_CASCADES outside them or without GI
+    // this frame; after build
+    u32 cascade_at(const vec3& pos);
 
     // the next build starts the world data over as at a load, its ray rotations from measure's seed and its schedule
     // from the start (measure::start)

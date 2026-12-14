@@ -35,8 +35,8 @@ void cs_decal_grid(uint3 gid: SV_GroupID, uint3 ltid: SV_GroupThreadID, uint lin
 {
     const DecalGridParams p = params();
     const DecalRefs r = p.decals;
-    const WorldGridCell cell = world_grid_build_cell(gid, ltid, globals.camera_pos.xyz, TAU_DECAL_GRID_BASE_CELL,
-                                                     TAU_DECAL_GRID_CELL_WORDS);
+    const WorldGridCell cell =
+        world_grid_build_cell(gid, ltid, p.center, TAU_DECAL_GRID_BASE_CELL, TAU_DECAL_GRID_CELL_WORDS);
     float4* bounds = (float4*)r.bounds;
     uint* grid = (uint*)r.grid;
 

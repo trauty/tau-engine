@@ -140,6 +140,24 @@ namespace tau::renderer::light_grid
         world_grid::end_stats(g, world_grid::grid_e::LIGHTS, counters);
     }
 
+    frame::world_targets_t::lights_t build_at(graph::graph_t& g, const frame::world_targets_t& w, const vec3& center)
+    {
+        frame::world_targets_t::lights_t l = w.lights;
+        if (l.count == 0) { return l; }
+        l.grid = graph::create_buffer(g, "LightGridAt", {world_grid::bytes(TAU_LIGHT_GRID_CELL_WORDS)});
+        l.center = center;
+        // the kernel counts into them: nothing reads them back
+        const graph::buffer_h counters =
+            graph::create_buffer(g, "LightGridAtStats", {TAU_WORLD_GRID_STAT_WORDS * sizeof(u32)});
+        const grid_pass_t data = {l, counters, w.lighting->light_grid_culling ? 0u : TAU_LIGHT_GRID_NO_CULLING,
+                                  w.main_view};
+        const graph::pass_h pass = graph::add_pass(g, "LightGridAt", &record_grid, data);
+        graph::use(g, pass, l.records, graph::access_e::STORAGE_READ);
+        graph::use(g, pass, l.grid, graph::access_e::STORAGE_WRITE);
+        graph::use(g, pass, counters, graph::access_e::STORAGE_WRITE);
+        return l;
+    }
+
     gpu::LightRefs refs(const graph::graph_t& g, const frame::world_targets_t::lights_t& l)
     {
         gpu::LightRefs r = {};

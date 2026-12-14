@@ -349,7 +349,8 @@ namespace tau::gpu
     {
         DecalRefs decals;
         uint64_t counters; // TAU_WORLD_GRID_STAT_WORDS uint
-        uint64_t _pad;
+        float3 center;     // the cascades' (the view's camera, a probe capture's point)
+        uint _pad;
     };
 
     // ray_view.slang's parameters, by address in PushConstants.object_buffer
@@ -1374,7 +1375,7 @@ namespace tau::gpu
     X(PostEffectInput, 24)                                                                                             \
     X(SmaaParams, 80)                                                                                                  \
     X(TaaParams, 32)                                                                                                   \
-    X(DecalGridParams, 48)                                                                                             \
+    X(DecalGridParams, 56)                                                                                             \
     X(ReflProbeGridParams, 16)
 
 #ifdef __cplusplus

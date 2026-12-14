@@ -94,18 +94,19 @@ float2 decal_parallax(uint tex, uint sampler, float depth_q, float2 uv, float3 v
 
 // blends every decal covering s.position into o, in draw order; s.instance names the surface's instance, receive its
 // group (decal_receive), | TAU_DECAL_CONTEXT_GI in a GI context. Texture gradients: the surface's world footprint
-// (dpdx / dpdy) onto the box's axes; contexts without one (zero: ray hits) get an isotropic footprint of the lookup's
-// width and no parallax
+// (dpdx / dpdy) onto the box's axes; contexts without one (zero) get an isotropic footprint of the lookup's width and
+// no parallax. camera: the decal grid's centre, the parallax's eye; parallax false: none (a ray's footprint)
 public void apply_decals<L : ITexLookup>(DecalRefs r, float3 camera, SurfaceInput s, float3 dpdx_in, float3 dpdy_in,
-                                         uint receive, L tex, inout MaterialSample o)
+                                         uint receive, L tex, inout MaterialSample o, bool parallax = true)
 {
     float glow = 0.0f;
-    apply_decals(r, camera, s, dpdx_in, dpdy_in, receive, tex, o, glow);
+    apply_decals(r, camera, s, dpdx_in, dpdy_in, receive, tex, o, glow, parallax);
 }
 
 // apply_decals, and glow: the share of the emission a light-backed decal's glow holds (blended like the emission)
 public void apply_decals<L : ITexLookup>(DecalRefs r, float3 camera, SurfaceInput s, float3 dpdx_in, float3 dpdy_in,
-                                         uint receive, L tex, inout MaterialSample o, inout float glow)
+                                         uint receive, L tex, inout MaterialSample o, inout float glow,
+                                         bool parallax = true)
 {
     if (r.count == 0u) { return; }
     const uint cell = decal_grid_cell(s.position, camera);
@@ -115,8 +116,8 @@ public void apply_decals<L : ITexLookup>(DecalRefs r, float3 camera, SurfaceInpu
 
     float3 dpdx = dpdx_in;
     float3 dpdy = dpdy_in;
-    const bool screen = any(dpdx_in != 0.0f);
-    if (!screen && all(dpdy_in == 0.0f))
+    const bool screen = parallax && any(dpdx_in != 0.0f);
+    if (all(dpdx_in == 0.0f) && all(dpdy_in == 0.0f))
     {
         const float w = tex.uv_width(s.uv).x;
         const float3 a = abs(s.geo_normal.y) < 0.9f ? float3(0.0f, 1.0f, 0.0f) : float3(1.0f, 0.0f, 0.0f);
