@@ -17,7 +17,7 @@ public float3 sky_dir(float3 d)
 // along d, over a footprint `angle` radians wide (its mip)
 public float3 sky_radiance(float3 d, float angle)
 {
-    if (globals.sky_cube == 0u) { return globals.sky_radiance.rgb; }
+    if (globals.sky_cube == TAU_BINDLESS_NONE) { return globals.sky_radiance.rgb; }
     const float lod = max(log2(max(angle, 1e-8f) / globals.sky_texel_angle), 0.0f);
     return getTextureCube(globals.sky_cube).SampleLevel(getSampler(SAMPLER_LINEAR_CLAMP), sky_dir(d), lod).rgb *
            globals.sky_radiance.rgb;
@@ -37,7 +37,7 @@ public float3 sky_background(uint2 pixel)
 // E(n) / pi: x albedo is the diffuse light the sky gives a surface facing n
 public float3 sky_irradiance_over_pi(float3 n)
 {
-    if (globals.sky_cube == 0u) { return globals.sky_radiance.rgb; }
+    if (globals.sky_cube == TAU_BINDLESS_NONE) { return globals.sky_radiance.rgb; }
     const SkySH sh = getBufferAs<SkySH>(globals.sky_sh)[0];
     const float3 d = sky_dir(n);
     float3 e = sh.c[0].rgb * 0.282095f;
@@ -52,7 +52,7 @@ public float3 sky_irradiance_over_pi(float3 n)
 // through a GGX lobe of this roughness around d (the split sum's prefiltered light)
 public float3 sky_specular(float3 d, float roughness)
 {
-    if (globals.sky_cube == 0u) { return globals.sky_radiance.rgb; }
+    if (globals.sky_cube == TAU_BINDLESS_NONE) { return globals.sky_radiance.rgb; }
     const float lod = saturate(roughness) * float(TAU_SKY_SPECULAR_MIPS - 1u);
     return getTextureCube(globals.sky_specular).SampleLevel(getSampler(SAMPLER_LINEAR_CLAMP), sky_dir(d), lod).rgb *
            globals.sky_radiance.rgb;

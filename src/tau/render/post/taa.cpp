@@ -24,19 +24,16 @@ namespace tau::renderer::taa
             graph::image_h color, depth, motion, prev_depth, history, out;
         };
 
-        u32 sampled(const graph::graph_t& g, graph::image_h h)
-        { return h.valid() ? graph::sampled_id(g, h) : BINDLESS_NULL_HANDLE; }
-
         void record(const graph::record_ctx_t& rc, const void* data)
         {
             const pass_t& p = *static_cast<const pass_t*>(data);
             const graph::graph_t& g = *rc.graph;
             const gpu::TaaParams params = {
-                .color = sampled(g, p.color),
-                .depth = sampled(g, p.depth),
-                .motion = sampled(g, p.motion),
-                .prev_depth = sampled(g, p.prev_depth),
-                .history = sampled(g, p.history),
+                .color = graph::sampled_id(g, p.color),
+                .depth = graph::sampled_id(g, p.depth),
+                .motion = graph::sampled_id(g, p.motion),
+                .prev_depth = graph::sampled_id(g, p.prev_depth),
+                .history = graph::sampled_id(g, p.history),
                 .out = graph::storage_id(g, p.out),
                 .accumulate = p.accumulate ? 1u : 0u,
             };

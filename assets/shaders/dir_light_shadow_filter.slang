@@ -46,7 +46,7 @@ void cs_dir_light_vis(uint3 tid: SV_DispatchThreadID)
             const float2 noise = screen_noise(tid.xy, NOISE_SHADOW);
             if (!dir_light_shadow_pcss(pos, ng, noise, p.minmax, (p.flags & TAU_DIR_LIGHT_VIS_WIDTH) != 0u, vis, width))
             {
-                const uint id = p.vis != 0u ? getStorageImageUint(p.vis)[tid.xy] : TAU_VIS_NONE;
+                const uint id = p.vis != TAU_BINDLESS_NONE ? getStorageImageUint(p.vis)[tid.xy] : TAU_VIS_NONE;
                 const float3 origin = offset_ray_origin(pos, ng, drawn_lod(p.clusters, id));
                 vis = trace_visible(origin, globals.dir_light_direction.xyz, 1e5f, TAU_RAY_MASK_SHADOW) ? 1.0f : 0.0f;
                 width = 0.0f;
@@ -220,15 +220,15 @@ void cs_dir_light_vis_view(uint3 tid: SV_DispatchThreadID)
         const float3 ng = oct_decode(getStorageImage(p.normal)[tid.xy].zw);
         const bool reached =
             (globals.dir_light_flags & TAU_DIR_LIGHT_VALID) != 0u && dot(ng, globals.dir_light_direction.xyz) > 0.0f;
-        const DrawnLod lod = drawn_lod(p.clusters, p.vis != 0u ? getStorageImageUint(p.vis)[tid.xy] : TAU_VIS_NONE);
-        const float v = p.albedo != 0u ? getStorageImage(p.albedo)[tid.xy].x
+        const DrawnLod lod = drawn_lod(p.clusters, p.vis != TAU_BINDLESS_NONE ? getStorageImageUint(p.vis)[tid.xy] : TAU_VIS_NONE);
+        const float v = p.albedo != TAU_BINDLESS_NONE ? getStorageImage(p.albedo)[tid.xy].x
                       : reached         ? dir_light_visibility(pos, ng, lod)
                                         : -1.0f;
         if (v < 0.0f) { c = float3(0.25f, 0.0f, 0.0f); }
         else
         {
             const float border =
-                (p.albedo != 0u ? TAU_DIR_LIGHT_SHADOW_MAX_RADIUS + 2.0f : 4.0f) / float(globals.dir_light_shadow_res);
+                (p.albedo != TAU_BINDLESS_NONE ? TAU_DIR_LIGHT_SHADOW_MAX_RADIUS + 2.0f : 4.0f) / float(globals.dir_light_shadow_res);
             float4 q;
             const bool mapped =
                 (globals.dir_light_flags & TAU_DIR_LIGHT_MAPS) != 0u && dir_light_cascade_at(pos, ng, border, q) >= 0;

@@ -10,7 +10,7 @@ __exported import tau_hit_record;
 // tmin: past an earlier hit on the same ray (past_hit)
 public bool trace_closest(float3 origin, float3 dir, float tmax, uint mask, out TraceHit hit, float tmin = 0.0f)
 {
-    hit = { tmax, 0xFFFFFFFFu, 0u, float2(0.0f), true };
+    hit = { tmax, TAU_INSTANCE_NONE, 0u, float2(0.0f), true };
     if (globals.tlas == 0) { return false; }
 
     RayDesc ray;

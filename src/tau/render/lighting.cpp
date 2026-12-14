@@ -67,7 +67,7 @@ namespace tau::renderer::lighting
         {
             p.vis = visbuffer::drawn_lod_vis(g, d.lod);
             p.clusters = visbuffer::drawn_lod_clusters(g, d.lod);
-            p.refl = d.refl.valid() ? graph::storage_id(g, d.refl) : 0u;
+            p.refl = graph::storage_id(g, d.refl);
             p.ambient = gi_screen::ambient_refs(g, d.gather);
         }
 
@@ -98,7 +98,7 @@ namespace tau::renderer::lighting
                 .emissive = graph::storage_id(g, d.gbuffer.emissive),
                 .depth = graph::sampled_id(g, d.depth),
                 .out_hdr = graph::storage_id(g, d.out),
-                .dir_light_vis = d.dir_light_vis.valid() ? graph::storage_id(g, d.dir_light_vis) : 0u,
+                .dir_light_vis = graph::storage_id(g, d.dir_light_vis),
                 .skip_shaded = d.shade ? 1u : 0u,
                 .lights = light_grid::refs(g, d.lights),
             };
@@ -122,7 +122,7 @@ namespace tau::renderer::lighting
                 .emissive = graph::storage_id(g, d.gbuffer.emissive),
                 .depth = graph::sampled_id(g, d.depth),
                 .out_hdr = graph::storage_id(g, d.out),
-                .dir_light_vis = d.dir_light_vis.valid() ? graph::storage_id(g, d.dir_light_vis) : 0u,
+                .dir_light_vis = graph::storage_id(g, d.dir_light_vis),
                 .skip_shaded = 1u,
                 .lights = light_grid::refs(g, d.lights),
                 .tiles = graph::address(g, d.tiles.tiles),

@@ -16,8 +16,6 @@
 
 namespace tau::renderer::visbuffer
 {
-    static_assert(TAU_VIS_TILES_HEADER == TAU_VIS_TILES_ARGS + 3 * TAU_VIS_LISTS, "the tile lists follow the args");
-
     namespace
     {
         constexpr const char* PREPASS_PATH = "engine://assets/shaders/vis_prepass.slang";
@@ -432,8 +430,7 @@ namespace tau::renderer::visbuffer
         return {t.vis, t.vis_clusters};
     }
 
-    u32 drawn_lod_vis(const graph::graph_t& g, const drawn_lod_t& d)
-    { return d.vis.valid() ? graph::storage_id(g, d.vis) : 0u; }
+    u32 drawn_lod_vis(const graph::graph_t& g, const drawn_lod_t& d) { return graph::storage_id(g, d.vis); }
 
     u64 drawn_lod_clusters(const graph::graph_t& g, const drawn_lod_t& d)
     { return d.clusters.valid() ? graph::address(g, d.clusters) : 0ull; }

@@ -8,7 +8,7 @@ public struct Unlit : IShadedClass
     [Color]
     float4 color = float4(1.0f, 1.0f, 1.0f, 1.0f);
     [Texture]
-    uint color_tex = 0xffffffffu;
+    uint color_tex;
     [Sampler]
     uint tex_sampler;
 

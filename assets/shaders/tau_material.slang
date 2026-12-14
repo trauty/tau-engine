@@ -8,8 +8,10 @@ __exported import tau_globals;
 
 #include "tau/rhi/shader_shared.h"
 
-// a texture slot holding nothing
-public static const uint NULL_HANDLE = TAU_NULL_HANDLE;
+// a texture slot holding nothing: a [Texture] field's default (no initialiser), sample_or gives the class's value
+public static const uint BINDLESS_NONE = TAU_BINDLESS_NONE;
+// SurfaceInput.instance where the context does not know it
+public static const uint INSTANCE_NONE = TAU_INSTANCE_NONE;
 
 // texture filtering of the calling context
 public interface ITexLookup
@@ -56,7 +58,7 @@ public T load_material<T>(uint block) { return getBufferAs<T>(globals.material_h
 
 // a texture slot that may hold nothing: the class's default then
 public float4 sample_or<L : ITexLookup>(L lookup, uint tex, uint sampler, float2 uv, float4 fallback)
-{ return tex == NULL_HANDLE ? fallback : lookup.sample(tex, sampler, uv); }
+{ return tex == BINDLESS_NONE ? fallback : lookup.sample(tex, sampler, uv); }
 
 public struct SurfaceInput
 {
@@ -71,7 +73,7 @@ public struct SurfaceInput
     public float2 uv;
     // unit, towards the viewer (the camera, a ray's origin)
     public float3 view;
-    // the instance at the surface, ~0 where the context does not know it
+    // the instance at the surface, INSTANCE_NONE where the context does not know it
     public uint instance;
 };
 
@@ -86,7 +88,7 @@ public SurfaceInput surface_input(float3 position, float3 normal, float3 geo_nor
     s.normal_map = false;
     s.uv = uv;
     s.view = view;
-    s.instance = NULL_HANDLE;
+    s.instance = INSTANCE_NONE;
     return s;
 }
 

@@ -256,10 +256,24 @@ namespace tau::renderer::frame
         gpu::GlobalData* view_globals(u32 view_index)
         { return reinterpret_cast<gpu::GlobalData*>(g_globals_mapped + view_globals_offset_at(view_index)); }
 
-#define TAU_DEBUG_VIEW_CHECK(name, value, label, key, kind, output)                                                    \
-    static_assert(TAU_DEBUG_VIEW_##name == value && value < std::size(DEBUG_VIEW_INFO));
+#define TAU_DEBUG_VIEW_CHECK(name, value, label, key, kind, output) static_assert(TAU_DEBUG_VIEW_##name == value);
         TAU_DEBUG_VIEW_LIST(TAU_DEBUG_VIEW_CHECK)
 #undef TAU_DEBUG_VIEW_CHECK
+
+#define TAU_DEBUG_VIEW_VALUE(name, value, label, key, kind, output) value,
+        constexpr u32 DEBUG_VIEW_VALUES[] = {TAU_DEBUG_VIEW_LIST(TAU_DEBUG_VIEW_VALUE)};
+#undef TAU_DEBUG_VIEW_VALUE
+
+        // DEBUG_VIEW_INFO and the dropdown index by value
+        constexpr bool debug_view_values_in_order()
+        {
+            for (u32 i = 0; i < std::size(DEBUG_VIEW_VALUES); i++)
+            {
+                if (DEBUG_VIEW_VALUES[i] != i) { return false; }
+            }
+            return true;
+        }
+        static_assert(debug_view_values_in_order(), "the debug view list's values are its positions");
 
         debug_view_e view_debug_view(u32 name_hash)
         {
@@ -1396,7 +1410,7 @@ namespace tau::renderer::frame
     u32 get_target_texture_id(u32 name_hash)
     {
         const u32* id = g_output_texture_ids.find(name_hash);
-        return id ? *id : BINDLESS_NULL_HANDLE;
+        return id ? *id : BINDLESS_NONE;
     }
 
     void set_view_debug_view(u32 view_name_hash, debug_view_e debug_view)

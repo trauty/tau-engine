@@ -318,7 +318,7 @@ public float local_light_visibility_volume(Light light, float3 pos)
 {
     if ((light.flags & TAU_LIGHT_NO_SHADOW) != 0u) { return 1.0f; }
     const float3 d0 = pos - light.position;
-    if (globals.light_shadow_atlas == 0u)
+    if (globals.light_shadow_atlas == TAU_BINDLESS_NONE)
     {
         const float dist = length(d0);
         return trace_visible(pos, -d0 / max(dist, 1e-4f), max(dist - 0.01f, 0.0f), TAU_RAY_MASK_SHADOW) ? 1.0f : 0.0f;

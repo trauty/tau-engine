@@ -61,7 +61,7 @@ void cs_vis_pick()
 {
     const VisPickParams p = getBufferAs<VisPickParams>(pc.object_buffer)[0];
     const uint id = getStorageImageUint(p.vis)[uint2(p.x, p.y)];
-    uint slot = id == TAU_VIS_NONE ? 0xFFFFFFFFu : getBufferAs<uint2>(p.clusters)[id >> TAU_MESHLET_TRIANGLE_BITS].x;
+    uint slot = id == TAU_VIS_NONE ? TAU_INSTANCE_NONE : getBufferAs<uint2>(p.clusters)[id >> TAU_MESHLET_TRIANGLE_BITS].x;
     // a transparent surface in front of the drawn one (or the sky): the camera's ray through the pixel, nearest wins
     if (p.transparent != 0u)
     {

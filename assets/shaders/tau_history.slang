@@ -132,6 +132,6 @@ public bool screen_reuse(uint depth, uint normal, uint motion, uint prev_color, 
     const float facing = footprint ? max(abs(dot(hit_ng, normalize(hit_pos - globals.camera_pos.xyz))), 0.1f) : 1.0f;
     if (length(vis_pos - hit_pos) > 3.0f * globals.pixel_spread * clip.w / facing + 0.01f) { return false; }
     if (dot(oct_decode(getStorageImage(normal)[px].zw), hit_ng) < 0.9f) { return false; }
-    if (albedo != 0u && albedo_glow(getTexture(albedo).Load(int3(px, 0)).a)) { return false; }
+    if (albedo != TAU_BINDLESS_NONE && albedo_glow(getTexture(albedo).Load(int3(px, 0)).a)) { return false; }
     return prev_color_at(prev_color, uv + getStorageImage(motion)[px].xy, radiance);
 }

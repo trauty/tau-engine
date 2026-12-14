@@ -1,6 +1,7 @@
 #pragma once
 
 #include "tau/defines.h"
+#include "tau/rhi/renderer_constants.h"
 #include "tau/rhi/vulkan.h"
 
 #include <cstring>
@@ -136,9 +137,9 @@ namespace tau::renderer::graph
             bool failed = false;
             VkImage image = VK_NULL_HANDLE;
             VkImageView view = VK_NULL_HANDLE;
-            u32 sampled_id = NONE;
+            u32 sampled_id = BINDLESS_NONE;
             // mip 0's storage slot; with several levels every level's at first_mip_storage in mip_storage_ids
-            u32 storage_id = NONE;
+            u32 storage_id = BINDLESS_NONE;
             u32 first_mip_storage = NONE;
             VkImageLayout initial_layout = VK_IMAGE_LAYOUT_UNDEFINED;
             VkImageLayout final_layout = VK_IMAGE_LAYOUT_UNDEFINED;
@@ -235,7 +236,7 @@ namespace tau::renderer::graph
     // final_layout UNDEFINED: left as the last pass used it; set: reached even when no pass uses the image
     TAU_ENGINE_API image_h import_image(graph_t& g, const char* name, VkImage image, VkImageView view,
                                         const image_desc_t& desc, VkImageLayout layout, VkImageLayout final_layout,
-                                        u32 sampled_id = NONE);
+                                        u32 sampled_id = BINDLESS_NONE);
 
     TAU_ENGINE_API buffer_h create_buffer(graph_t& g, const char* name, const buffer_desc_t& desc);
     // key as persistent_image's; created with every buffer usage, so only a changed size starts it over
@@ -334,6 +335,7 @@ namespace tau::renderer::graph
     TAU_ENGINE_API VkImageView view(const graph_t& g, image_h h);
     TAU_ENGINE_API VkExtent2D extent(const graph_t& g, image_h h);
     TAU_ENGINE_API VkFormat format(const graph_t& g, image_h h);
+    // bindless ids; BINDLESS_NONE for an invalid handle
     TAU_ENGINE_API u32 sampled_id(const graph_t& g, image_h h);
     TAU_ENGINE_API u32 storage_id(const graph_t& g, image_h h);
     // one level of a storage image (several levels: a storage view each)

@@ -33,7 +33,7 @@ public float3 screen_gi(ScreenAmbientRefs a, uint2 px, out GiSide side)
 public float screen_visibility(ScreenAmbientRefs a, uint depth_id, uint2 px, float3 ng, GiSide side,
                                out bool has_diffuse)
 {
-    has_diffuse = a.occlusion != 0u;
+    has_diffuse = a.occlusion != TAU_BINDLESS_NONE;
     if (!has_diffuse) { return side.ao; }
     const float depth = getTexture(depth_id).Load(int3(px, 0)).r;
     return occlusion_at(a.occlusion, a.occlusion_guide, a.occlusion_scale, px, depth, ng);
@@ -50,12 +50,12 @@ public void ambient_light(ScreenAmbientRefs a, uint depth_id, uint2 px, float3 p
     const float3 spec_dir = specular_dominant_dir(n, v, roughness);
     // the specular's occlusion
     float so = 1.0f;
-    if (a.gather_sh != 0u)
+    if (a.gather_sh != TAU_BINDLESS_NONE)
     {
         diffuse = gather_ambient(a, px, n);
         env = diffuse;
     }
-    else if (a.gi != 0u)
+    else if (a.gi != TAU_BINDLESS_NONE)
     {
         GiSide side;
         const float3 e = screen_gi(a, px, side);

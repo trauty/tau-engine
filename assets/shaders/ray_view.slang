@@ -22,7 +22,7 @@ RayHit trace_primary(float3 origin, float3 dir)
 {
     RayHit hit = {};
     hit.t = -1.0f;
-    hit.instance = 0xFFFFFFFFu;
+    hit.instance = TAU_INSTANCE_NONE;
     if (!trace_closest(origin, dir, 1e30f, TAU_RAY_MASK_OPAQUE, hit.trace)) { return hit; }
 
     const SurfaceInput s = hit_surface(hit.trace, dir, false);

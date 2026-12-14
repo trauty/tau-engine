@@ -61,9 +61,6 @@ namespace tau::renderer::dir_light_shadow_filter
             u32 view_hash = 0;
         };
 
-        u32 storage_or_none(const graph::graph_t& g, graph::image_h h)
-        { return h.valid() ? graph::storage_id(g, h) : 0u; }
-
         void record_filter(const graph::record_ctx_t& rc, const void* data)
         {
             const filter_pass_t& f = *static_cast<const filter_pass_t*>(data);
@@ -72,14 +69,14 @@ namespace tau::renderer::dir_light_shadow_filter
             gpu::DirLightVisParams p = {
                 .depth = graph::sampled_id(g, f.depth),
                 .normal = graph::storage_id(g, f.normal),
-                .motion = storage_or_none(g, f.motion),
-                .prev_depth = f.prev_depth.valid() ? graph::sampled_id(g, f.prev_depth) : 0u,
-                .prev_normal = storage_or_none(g, f.prev_normal),
+                .motion = graph::storage_id(g, f.motion),
+                .prev_depth = graph::sampled_id(g, f.prev_depth),
+                .prev_normal = graph::storage_id(g, f.prev_normal),
                 .raw = graph::storage_id(g, f.raw),
-                .hist_in = storage_or_none(g, f.hist_in),
-                .hist_out = storage_or_none(g, f.hist_out),
-                .out = storage_or_none(g, f.out),
-                .minmax = f.minmax.valid() ? graph::sampled_id(g, f.minmax) : 0u,
+                .hist_in = graph::storage_id(g, f.hist_in),
+                .hist_out = graph::storage_id(g, f.hist_out),
+                .out = graph::storage_id(g, f.out),
+                .minmax = graph::sampled_id(g, f.minmax),
                 .flags = f.flags,
                 .n_max = f.n_max,
                 .vis = visbuffer::drawn_lod_vis(g, f.lod),
@@ -98,7 +95,7 @@ namespace tau::renderer::dir_light_shadow_filter
             const view_pass_t& v = *static_cast<const view_pass_t*>(data);
             const graph::graph_t& g = *rc.graph;
             gpu::GbufferViewParams p = {};
-            p.albedo = v.vis.valid() ? graph::storage_id(g, v.vis) : 0u;
+            p.albedo = graph::storage_id(g, v.vis);
             p.normal = graph::storage_id(g, v.normal);
             p.color = graph::storage_id(g, v.color);
             p.view = TAU_DEBUG_VIEW_DIR_LIGHT_VISIBILITY;

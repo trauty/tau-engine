@@ -81,8 +81,8 @@ bool load_job(GiData* gi, uint bin, uint index, out CacheJob job)
     job.slot = j.x;
     job.first = (j.y & TAU_GI_JOB_FIRST) != 0u;
     job.age = (j.y >> TAU_GI_JOB_AGE_SHIFT) & TAU_GI_JOB_AGE_MAX;
-    const uint probe = (j.y & TAU_GI_JOB_PROBE_MASK) >> 6;
-    const uint ray = j.y & 63u;
+    const uint probe = (j.y & TAU_GI_JOB_PROBE_MASK) >> TAU_GI_JOB_RAY_BITS;
+    const uint ray = j.y & TAU_GI_JOB_RAY_MASK;
     if (!unpack_hit(hit_records(gi)[probe * gi.rays + ray], job.hit)) { return false; }
     job.dir = traced_ray_dir(gi, traced_set_of(probe), ray);
     job.lod = clamp(log2(max(job.hit.t, 1e-3f) * 0.01f * 1024.0f), 0.0f, 10.0f);

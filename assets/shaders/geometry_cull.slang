@@ -16,7 +16,7 @@ import tau_shadow;
 
 #include "tau/rhi/shader_shared.h"
 
-static const uint GROUP = 64;
+static const uint GROUP = TAU_CULL_GROUP;
 
 uint* counters(CullParams* p) { return (uint*)p.counters; }
 
@@ -278,7 +278,7 @@ void view_instances(CullParams* p, uint lane)
 
 // phase 0: one thread per slot; phase 1: one per waiting instance; light faces: one per pair
 [shader("compute")]
-[numthreads(64, 1, 1)]
+[numthreads(TAU_CULL_GROUP, 1, 1)]
 void cs_cull_instances(uint3 tid: SV_DispatchThreadID, uint3 gid: SV_GroupID, uint lane: SV_GroupIndex)
 {
     CullParams* p = cull_params();
@@ -341,7 +341,7 @@ void store_cluster(CullParams* p, uint bucket, uint index, uint2 entry)
 
 // one workgroup per batch, a thread per meshlet
 [shader("compute")]
-[numthreads(64, 1, 1)]
+[numthreads(TAU_CULL_GROUP, 1, 1)]
 void cs_cull_clusters(uint3 gid: SV_GroupID, uint lane: SV_GroupIndex)
 {
     CullParams* p = cull_params();
@@ -489,7 +489,7 @@ groupshared uint gs_bucket[GROUP];
 
 // phase 1: the clusters phase 0's Hi-Z rejected, against this frame's; after phase 1's batches in each bucket
 [shader("compute")]
-[numthreads(64, 1, 1)]
+[numthreads(TAU_CULL_GROUP, 1, 1)]
 void cs_cull_occluded(uint3 gid: SV_GroupID, uint lane: SV_GroupIndex)
 {
     CullParams* p = cull_params();
@@ -550,7 +550,7 @@ void write_groups(uint* args, uint n, uint max_x)
 // indirect arguments between the steps; pc.custom_data: 0 after phase 0's instances, 1 after its clusters,
 // 2 after phase 1's instances, 3 after its clusters
 [shader("compute")]
-[numthreads(64, 1, 1)]
+[numthreads(TAU_CULL_GROUP, 1, 1)]
 void cs_cull_args(uint lane: SV_GroupIndex)
 {
     CullParams* p = cull_params();

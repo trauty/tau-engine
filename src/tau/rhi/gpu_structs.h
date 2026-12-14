@@ -4,6 +4,9 @@
 // Slang: included only by tau_gpu.slang (a second include = distinct types)
 // scalar layout: equal sizes on both sides pin the offsets
 // row-major, shaders write mul(M, v)
+// arrays sized by the shared defines
+
+#include "tau/rhi/shader_shared.h"
 
 #ifdef __cplusplus
     #include "tau/math.h"
@@ -193,7 +196,7 @@ namespace tau::gpu
         uint64_t primitive_meshlets; // u16 per level-0 triangle (BLAS primitive): its meshlet
         uint vertex_count;
         uint lod_count;
-        MeshLod lods[8];
+        MeshLod lods[TAU_MESH_MAX_LODS];
         float3 aabb_min;
         float _pad0;
         float3 aabb_max;
@@ -381,15 +384,15 @@ namespace tau::gpu
     // the GI's world side this frame (gi.h), by address in GlobalData.gi
     struct GiData
     {
-        GiCascade cascades[6]; // TAU_GI_CASCADES
-        int4 prev_origin[6];   // last frame's windows: probes outside them start over
-        uint64_t probe_state;  // uint per probe, cascade-major (TAU_GI_PROBE_*)
-        uint64_t hits;         // uint4 hit record per ray traced this frame
-        uint64_t cache;        // uint4 per entry, TAU_GI_CACHE_ENTRIES
-        uint64_t counters;     // TAU_GI_COUNTER_WORDS
-        uint64_t jobs;         // uint2 (entry, job word) per shading job
-        uint64_t job_bin;      // bin << 24 | index in the bin, per job
-        uint64_t job_order;    // jobs grouped by bin
+        GiCascade cascades[TAU_GI_CASCADES];
+        int4 prev_origin[TAU_GI_CASCADES]; // last frame's windows: probes outside them start over
+        uint64_t probe_state;              // uint per probe, cascade-major (TAU_GI_PROBE_*)
+        uint64_t hits;                     // uint4 hit record per ray traced this frame
+        uint64_t cache;                    // uint4 per entry, TAU_GI_CACHE_ENTRIES
+        uint64_t counters;                 // TAU_GI_COUNTER_WORDS
+        uint64_t jobs;                     // uint2 (entry, job word) per shading job
+        uint64_t job_bin;                  // bin << 24 | index in the bin, per job
+        uint64_t job_order;                // jobs grouped by bin
         // the world data holds radiance x this: a power of two near the main view's exposure (gi.h)
         float world_exposure;
         uint _pad0;
@@ -401,7 +404,7 @@ namespace tau::gpu
         uint shadowed_lights; // the shading's lights with a shadow test at most (the brightest)
         uint flags;           // TAU_GI_BOUNCE
         uint rays;            // per probe this frame: the hit records' stride
-        uint trace_sets[2];   // TAU_GI_TRACE_SETS
+        uint trace_sets[TAU_GI_TRACE_SETS];
         uint trace_count;
         uint class_bins; // a bit per class whose jobs go to its own kernel (the rest to the plain bin)
         uint decal_gi;   // light-backed decal emission left out (their area lights carry it)
@@ -418,8 +421,8 @@ namespace tau::gpu
         uint _pad1;
         // TAU_GI_REGIONS boxes: lo.w the weight (1 at the change, 0 after the boost frames), hi.w the cache frame of
         // the change (asfloat)
-        float4 region_lo[8];
-        float4 region_hi[8];
+        float4 region_lo[TAU_GI_REGIONS];
+        float4 region_hi[TAU_GI_REGIONS];
         uint64_t volumes; // GiVolume per local irradiance volume
         uint volume_count;
         uint volume_traced; // the volume traced this frame (trace set trace_count), ~0u: none
@@ -725,8 +728,8 @@ namespace tau::gpu
         uint dir_light_t;
         // the local lights with a grid of their own (~0u: none) and its sampled id: each texel's mean extinction along
         // the segment towards the light inside this volume (smooth up to a light inside it)
-        uint light_slots[4]; // TAU_FOG_DENSE_LIGHT_GRIDS
-        uint light_t[4];
+        uint light_slots[TAU_FOG_DENSE_LIGHT_GRIDS];
+        uint light_t[TAU_FOG_DENSE_LIGHT_GRIDS];
         float voxel; // the voxels' largest edge in metres
         uint _pad[3];
     };
@@ -822,7 +825,7 @@ namespace tau::gpu
         uint input; // sampled id: the stage's image so far
         uint depth; // sampled id: the scene's depth
         uint2 size;
-        uint motion; // sampled id: the G-buffer's motion (last frame's uv = uv + motion), TAU_NULL_HANDLE without
+        uint motion; // sampled id: the G-buffer's motion (last frame's uv = uv + motion), none without
         uint _pad;
     };
 
@@ -868,8 +871,9 @@ namespace tau::gpu
         uint search;       // SearchTex, R8
         uint out;      // storage: RGB10A2, the blended image (T2x: RGBA8 kept for next frame, sqrt(5 |velocity|) in a)
         uint motion;   // the G-buffer's uv offset to last frame
-        uint prev;     // T2x: last frame's out; TAU_NULL_HANDLE: nothing to resolve with
+        uint prev;     // T2x: last frame's out; none: nothing to resolve with
         uint resolved; // T2x storage: RGB10A2, out resolved with prev
+        uint _pad[3];
     };
 
     // taa.slang
@@ -879,7 +883,7 @@ namespace tau::gpu
         uint depth;      // sampled: reverse Z
         uint motion;     // sampled: the G-buffer's uv offset to last frame (jitter-free)
         uint prev_depth; // sampled: last frame's depth
-        uint history;    // sampled: last frame's out; TAU_NULL_HANDLE: nothing to reproject
+        uint history;    // sampled: last frame's out; none: nothing to reproject
         uint out;        // storage: RGBA16F the resolved HDR, the sample count in a (next frame's history)
         uint accumulate; // a measurement switch: every frame weighs 1 / n, no clip (measure.h)
         uint _pad;
@@ -1166,9 +1170,9 @@ namespace tau::gpu
     // the fit's output and its state across frames, in a renderer-owned buffer
     struct DirLightCascades
     {
-        DirLightCascade cascades[4]; // TAU_DIR_LIGHT_CASCADES
+        DirLightCascade cascades[TAU_DIR_LIGHT_CASCADES];
         // per cascade non-zero when it renders this frame: the conditional-rendering predicate of its quadrant's clear
-        uint renders[4];
+        uint renders[TAU_DIR_LIGHT_CASCADES];
         float4 direction; // as fitted; w 1 once fitted
         float split_near;
         float split_far;
@@ -1229,7 +1233,7 @@ namespace tau::gpu
         float target; // metered, clamped into the auto range; ev100 without a measurement
         uint samples; // in the histogram this frame
         uint _pad[3];
-        uint bins[256]; // TAU_EXPOSURE_BINS
+        uint bins[TAU_EXPOSURE_BINS];
     };
 
     // exposure.slang
@@ -1360,7 +1364,11 @@ namespace tau::gpu
     X(FogApplyParams, 16)                                                                                              \
     X(FinalPassParams, 160)                                                                                            \
     X(OutputPassParams, 16)                                                                                            \
-    X(PostEffectInput, 24)
+    X(PostEffectInput, 24)                                                                                             \
+    X(SmaaParams, 80)                                                                                                  \
+    X(TaaParams, 32)                                                                                                   \
+    X(DecalGridParams, 48)                                                                                             \
+    X(ReflProbeGridParams, 16)
 
 #ifdef __cplusplus
     #define TAU_GPU_SIZE_CHECK(T, n)                                                                                   \

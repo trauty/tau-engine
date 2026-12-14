@@ -9,9 +9,9 @@ namespace tau::renderer
     // shaders read the index; the generation catches a handle kept past its remove()
     struct bindless_h
     {
-        u32 index = BINDLESS_NULL_HANDLE;
+        u32 index = BINDLESS_NONE;
         u32 generation = 0;
-        bool valid() const { return index != BINDLESS_NULL_HANDLE; }
+        bool valid() const { return index != BINDLESS_NONE; }
     };
 } // namespace tau::renderer
 
@@ -38,6 +38,8 @@ namespace tau::renderer::bindless
 
     // any thread
     TAU_ENGINE_API bindless_h add_sampled(VkImageView view);
+    // sampled slot 0 (TAU_BINDLESS_NONE): the context's 1x1 zero image
+    void set_none_image(VkImageView view);
     TAU_ENGINE_API bindless_h add_storage(VkImageView view);
     // the id is reused once the GPU finished the frame being recorded
     TAU_ENGINE_API void remove(bindless_h h);

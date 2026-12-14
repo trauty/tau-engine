@@ -28,7 +28,7 @@ namespace tau::renderer::geometry_cull
     namespace
     {
         constexpr const char* SHADER_PATH = "engine://assets/shaders/geometry_cull.slang";
-        constexpr u32 GROUP = 64;
+        constexpr u32 GROUP = TAU_CULL_GROUP;
         // the visibility id keeps 25 bits for the cluster
         constexpr u32 MAX_CLUSTERS = 1u << (32 - TAU_MESHLET_TRIANGLE_BITS);
         // the counters' head (batches, waiting lists, dispatch args, stats), read back for the stats
@@ -172,7 +172,7 @@ namespace tau::renderer::geometry_cull
             p.occluded_clusters = address(d.buffers.occluded_clusters);
             p.clusters = address(d.buffers.clusters);
             p.lods = address(d.buffers.lods);
-            p.hiz = d.buffers.hiz.valid() ? graph::sampled_id(g, d.buffers.hiz) : 0;
+            p.hiz = graph::sampled_id(g, d.buffers.hiz);
             p.lights = address(d.buffers.lights);
             p.order = address(d.buffers.order);
             p.cascade = d.cascade;

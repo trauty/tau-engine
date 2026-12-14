@@ -510,7 +510,7 @@ namespace tau::editor::panels
                 auto [it, inserted] = g.thumbs.try_emplace(vfs);
                 if (inserted) { it->second = assets::pin(editor->preview_load(vfs)); }
 
-                if (const u32 image = editor->preview_image(it->second); image != renderer::BINDLESS_NULL_HANDLE)
+                if (const u32 image = editor->preview_image(it->second); image != renderer::BINDLESS_NONE)
                 {
                     draw->AddImage((ImTextureID)(intptr_t)image, min, max);
                     return;

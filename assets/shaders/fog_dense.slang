@@ -421,7 +421,7 @@ void cs_dense_march(uint3 tid: SV_DispatchThreadID, uint3 gtid: SV_GroupThreadID
     float4 o = cur;
     float2 od = dm;
     // last frame's at the medium's depth (the billows lie in the volume, not on the surface behind)
-    if (p.hist_in != 0u && p.blend < 1.0f)
+    if (p.hist_in != TAU_BINDLESS_NONE && p.blend < 1.0f)
     {
         float2 huv;
         float prev_guide;

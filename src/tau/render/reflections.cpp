@@ -69,9 +69,6 @@ namespace tau::renderer::reflections
             u32 view_hash = 0;
         };
 
-        u32 storage_or_none(const graph::graph_t& g, graph::image_h im)
-        { return im.valid() ? graph::storage_id(g, im) : 0u; }
-
         gpu::ReflectParams params(const graph::graph_t& g, const pass_t& d)
         {
             return {
@@ -83,22 +80,22 @@ namespace tau::renderer::reflections
                 .material = graph::storage_id(g, d.material),
                 .motion = graph::storage_id(g, d.motion),
                 .vis = visbuffer::drawn_lod_vis(g, d.lod),
-                .prev_color = d.prev_color.valid() ? graph::sampled_id(g, d.prev_color) : 0u,
-                .prev_depth = d.prev_depth.valid() ? graph::sampled_id(g, d.prev_depth) : 0u,
-                .prev_normal = storage_or_none(g, d.prev_normal),
+                .prev_color = graph::sampled_id(g, d.prev_color),
+                .prev_depth = graph::sampled_id(g, d.prev_depth),
+                .prev_normal = graph::storage_id(g, d.prev_normal),
                 .ray_a = graph::storage_id(g, d.ray_a),
                 .ray_b = graph::storage_id(g, d.ray_b),
-                .resolved = storage_or_none(g, d.resolved),
-                .hist_in = storage_or_none(g, d.hist_in),
-                .hist_out = storage_or_none(g, d.hist_out),
+                .resolved = graph::storage_id(g, d.resolved),
+                .hist_in = graph::storage_id(g, d.hist_in),
+                .hist_out = graph::storage_id(g, d.hist_out),
                 .scale = d.scale,
                 .flags = d.flags,
                 .rough_max = d.rough_max,
                 .n_max = d.n_max,
                 .shadowed_lights = d.shadowed_lights,
                 .view = d.view,
-                .out = storage_or_none(g, d.out),
-                .hiz = d.hiz.valid() ? graph::sampled_id(g, d.hiz) : 0u,
+                .out = graph::storage_id(g, d.out),
+                .hiz = graph::sampled_id(g, d.hiz),
                 .hiz_mips = d.hiz_mips,
                 .ssr_thickness = d.ssr_thickness,
                 .ambient = d.has_ambient ? gi_screen::ambient_refs(g, d.ambient) : gpu::ScreenAmbientRefs{},

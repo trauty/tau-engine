@@ -140,7 +140,7 @@ void upscale_pixel<let FIXUP : int>(GiUpscaleParams p, int2 px)
     float count = 1.0f;
     float dyn = mv;
     float ao_res = wsum > 1e-3f ? ao : 1.0f;
-    if (p.gi_in != 0u)
+    if (p.gi_in != TAU_BINDLESS_NONE)
     {
         const float2 motion = getStorageImage(p.motion)[px].xy;
         const GiHistory last = gi_history(pos, motion);

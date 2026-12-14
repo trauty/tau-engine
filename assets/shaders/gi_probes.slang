@@ -99,7 +99,7 @@ void cs_gi_probe_trace(uint3 tid: SV_DispatchThreadID)
         if (dot(n, dir) > 0.0f) { n = -n; }
         const uint cls = hit_row(hit.instance).material_class;
         const uint bin = cls < TAU_MATERIAL_CLASS_MAX && (gi.class_bins >> cls & 1u) != 0u ? cls : TAU_GI_PLAIN_BIN;
-        cache_insert_and_request(gi, origin + dir * hit.t, n, (probe << 6) | ray, bin);
+        cache_insert_and_request(gi, origin + dir * hit.t, n, (probe << TAU_GI_JOB_RAY_BITS) | ray, bin);
     }
     // updates since the probe was exposed
     if (ray == 0u) { *state = buried ? 1u : min(ps + 1u, 0xFFFFu); }

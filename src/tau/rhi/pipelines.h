@@ -47,6 +47,9 @@ namespace tau::renderer::pipelines
         CULL_CW,
         TWO_SIDED,
     };
+    // a cull bucket per mode, TWO_SIDED the last
+    static_assert(static_cast<u32>(raster_mode_e::TWO_SIDED) == TAU_CULL_TWO_SIDED_MODE &&
+                  TAU_CULL_TWO_SIDED_MODE + 1u == TAU_CULL_MODES);
 
     // the shared layout (set 0 bindless, set 1 frame globals, PushConstants on every stage); builds nothing
     void init();

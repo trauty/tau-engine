@@ -189,7 +189,7 @@ public bool dir_light_shadow_pcss(float3 pos, float3 ng, float2 noise, uint minm
     // every texel in reach in front of the receiver (each tap's plane depth included): no blocker; every texel up to
     // the widest filter behind it: every tap blocked
     bool shadowed = false;
-    if (minmax != 0u)
+    if (minmax != TAU_BINDLESS_NONE)
     {
         const float2 tc = base * (2.0f * res);
         const float g = abs(grad.x) + abs(grad.y);
@@ -308,7 +308,7 @@ float light_stored_depth(float z, float range)
 public bool local_shadow_map(Light light, float3 pos, float3 ng, out float vis)
 {
     vis = 1.0f;
-    if (light.shadow_tile == TAU_LIGHT_SHADOW_NONE || globals.light_shadow_atlas == 0u) { return false; }
+    if (light.shadow_tile == TAU_LIGHT_SHADOW_NONE || globals.light_shadow_atlas == TAU_BINDLESS_NONE) { return false; }
     const float3 d0 = pos - light.position;
     const uint face = light_face_towards(light, d0);
     float3 fwd, right, up;
@@ -344,7 +344,7 @@ public bool local_shadow_map(Light light, float3 pos, float3 ng, out float vis)
     // blockers are tested in stored depth, only their mean is linearised
     const float d_r = light_stored_depth(z_r, light.range);
     // every texel in reach in front of the receiver's plane: lit; every one behind it: every tap blocked
-    if (globals.light_shadow_minmax != 0u)
+    if (globals.light_shadow_minmax != TAU_BINDLESS_NONE)
     {
         const float2 tc = base * (t * tx);
         float lo, hi;
@@ -390,7 +390,7 @@ public bool local_shadow_map(Light light, float3 pos, float3 ng, out float vis)
 public bool local_shadow_coarse(Light light, float3 pos, float3 ng, out float vis)
 {
     vis = 1.0f;
-    if (light.shadow_tile == TAU_LIGHT_SHADOW_NONE || globals.light_shadow_atlas == 0u) { return false; }
+    if (light.shadow_tile == TAU_LIGHT_SHADOW_NONE || globals.light_shadow_atlas == TAU_BINDLESS_NONE) { return false; }
     const float3 d0 = pos - light.position;
     const uint face = light_face_towards(light, d0);
     float3 fwd, right, up;

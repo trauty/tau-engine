@@ -24,7 +24,7 @@ void cs_smaa_t2x(uint3 tid: SV_DispatchThreadID)
     getStorageImage(p.out)[tid.xy] = float4(floor(saturate(c.rgb) * 255.0f + 0.5f) / 255.0f, a);
     const float3 current = smaa_to_10_bit(c.rgb);
     float3 resolved = current;
-    if (p.prev != TAU_NULL_HANDLE)
+    if (p.prev != TAU_BINDLESS_NONE)
     {
         // as SMAAResolvePS: last frame's blend where the pixel was, weighted down where the speed changed
         const float2 velocity = -SMAA_DECODE_VELOCITY(SMAASamplePoint(p.motion, uv));

@@ -198,7 +198,7 @@ RayResult trace_reflection(ReflectParams p, float3 pos, float3 origin, float3 l,
     if (dot(hit_ng, l) > 0.0f) { hit_ng = -hit_ng; }
 
     r.src = TAU_REFL_SRC_SCREEN;
-    if ((p.flags & TAU_REFL_NO_SCREEN) != 0u || p.prev_color == 0u ||
+    if ((p.flags & TAU_REFL_NO_SCREEN) != 0u || p.prev_color == TAU_BINDLESS_NONE ||
         !screen_reuse(p.depth, p.normal, p.motion, p.prev_color, 0u, false, hit_pos, hit_ng, r.radiance))
     {
         const float footprint = length(pos - globals.camera_pos.xyz) * spread + hit.t * (spread + 2.0f * a);
@@ -268,7 +268,7 @@ void reflect_trace<let MODE : int>(uint3 tid)
     ssr.src = TAU_REFL_SRC_SSR;
     ssr.moving = false;
     ssr.t = TAU_REFL_MISS_T;
-    if (MODE != TAU_REFL_MODE_RAYS && p.prev_color != 0u)
+    if (MODE != TAU_REFL_MODE_RAYS && p.prev_color != TAU_BINDLESS_NONE)
     {
         int2 hit_px;
         float3 hit_pos;
@@ -463,7 +463,7 @@ void cs_reflect_temporal(uint3 tid: SV_DispatchThreadID)
         out[px] = 0.0f;
         return;
     }
-    if ((p.flags & TAU_REFL_TEMPORAL) == 0u || p.hist_in == 0u)
+    if ((p.flags & TAU_REFL_TEMPORAL) == 0u || p.hist_in == TAU_BINDLESS_NONE)
     {
         out[px] = float4(cur.rgb, 1.0f);
         return;
@@ -532,7 +532,7 @@ void cs_reflect_view(uint3 tid: SV_DispatchThreadID)
         const float depth = getTexture(p.depth).Load(int3(px, 0)).r;
         if (t >= 0.0f && depth > 0.0f)
         {
-            const bool has_history = (p.flags & TAU_REFL_TEMPORAL) != 0u && p.hist_in != 0u;
+            const bool has_history = (p.flags & TAU_REFL_TEMPORAL) != 0u && p.hist_in != TAU_BINDLESS_NONE;
             float hw = 0.0f;
             if (has_history)
             {

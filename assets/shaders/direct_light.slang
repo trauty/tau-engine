@@ -47,13 +47,13 @@ float contact_shadow(uint depth_id, float3 pos, float3 ng)
 
 // the pixel's drawn level: its rays leave from past that level's error
 DrawnLod pixel_lod(DirectLightParams p, uint2 px)
-{ return drawn_lod(p.clusters, p.vis != 0u ? getStorageImageUint(p.vis)[px] : TAU_VIS_NONE); }
+{ return drawn_lod(p.clusters, p.vis != TAU_BINDLESS_NONE ? getStorageImageUint(p.vis)[px] : TAU_VIS_NONE); }
 
 // the traced reflections at the pixel (raw radiance) and their weight: 1 below the threshold's top `fade`, fading to 0
 // at it; 0 without them
 float4 traced_reflection(DirectLightParams p, uint2 px, float roughness)
 {
-    if (p.refl == 0u || roughness >= globals.refl_rough_max) { return 0.0f; }
+    if (p.refl == TAU_BINDLESS_NONE || roughness >= globals.refl_rough_max) { return 0.0f; }
     const float4 r = getStorageImage(p.refl)[px];
     if (!(r.a > 0.0f)) { return 0.0f; }
     const float w =
@@ -71,7 +71,7 @@ float3 standard_radiance<let AREA : int, let MEDIUM : int, let DENSE : bool>(Dir
 {
     const DrawnLod lod = pixel_lod(p, px);
     float3 radiance;
-    if (p.dir_light_vis != 0u)
+    if (p.dir_light_vis != TAU_BINDLESS_NONE)
     {
         const float sv = getStorageImage(p.dir_light_vis)[px].x;
         const float vis = sv >= 0.0f ? sv : 1.0f;
@@ -181,7 +181,7 @@ struct ScreenLight<let AREA : int, let MEDIUM : int, let DENSE : bool> : ILightC
         {
             if (s.visibility > 0.0f && any(s.illuminance > 0.0f))
             {
-                if (p.dir_light_vis != 0u)
+                if (p.dir_light_vis != TAU_BINDLESS_NONE)
                 {
                     const float sv = getStorageImage(p.dir_light_vis)[px].x;
                     s.visibility = sv >= 0.0f ? sv : 1.0f;
@@ -220,8 +220,8 @@ struct ScreenLight<let AREA : int, let MEDIUM : int, let DENSE : bool> : ILightC
     float3 diffuse_ambient(float3 dir)
     {
         if ((globals.flags & TAU_GLOBAL_NO_SURFACE_GI) != 0u) { return 0.0f; }
-        if (p.ambient.gather_sh != 0u) { return gather_ambient(p.ambient, px, dir); }
-        if (p.ambient.gi != 0u) { return screen_towards(dir); }
+        if (p.ambient.gather_sh != TAU_BINDLESS_NONE) { return gather_ambient(p.ambient, px, dir); }
+        if (p.ambient.gi != TAU_BINDLESS_NONE) { return screen_towards(dir); }
         if (globals.gi == 0u) { return sky_irradiance_over_pi(dir) * globals.ambient_scale; }
         GiData* gi = (GiData*)globals.gi;
         return sample_irradiance_towards(gi, pos, n, dir, v) / gi_world_exposure(gi);
@@ -234,8 +234,8 @@ struct ScreenLight<let AREA : int, let MEDIUM : int, let DENSE : bool> : ILightC
         if ((globals.flags & TAU_GLOBAL_NO_SURFACE_GI) != 0u) { return 0.0f; }
         float3 env;
         float so = 1.0f;
-        if (p.ambient.gather_sh != 0u) { env = gather_ambient(p.ambient, px, dir); }
-        else if (p.ambient.gi != 0u)
+        if (p.ambient.gather_sh != TAU_BINDLESS_NONE) { env = gather_ambient(p.ambient, px, dir); }
+        else if (p.ambient.gi != TAU_BINDLESS_NONE)
         {
             const GiSide side = gi_side_unpack(getStorageImageUint(p.ambient.gi_side)[px]);
             bool has_diffuse;
@@ -257,7 +257,7 @@ struct ScreenLight<let AREA : int, let MEDIUM : int, let DENSE : bool> : ILightC
     // the directional occlusion's factor on the screen GI's diffuse
     float occlusion()
     {
-        if (p.ambient.gi == 0u || p.ambient.occlusion == 0u) { return 1.0f; }
+        if (p.ambient.gi == TAU_BINDLESS_NONE || p.ambient.occlusion == TAU_BINDLESS_NONE) { return 1.0f; }
         const GiSide side = gi_side_unpack(getStorageImageUint(p.ambient.gi_side)[px]);
         bool has_diffuse;
         return occlusion_diffuse(screen_visibility(p.ambient, p.depth, px, ng, side, has_diffuse));

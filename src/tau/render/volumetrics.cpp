@@ -324,7 +324,7 @@ namespace tau::renderer::volumetrics
             const graph::graph_t& g = *rc.graph;
             gpu::FroxelParams p = {};
             if (d.lights.count > 0) { p.lights = light_grid::refs(g, d.lights); }
-            p.hist_in = d.hist_in.valid() ? graph::sampled_id(g, d.hist_in) : 0u;
+            p.hist_in = graph::sampled_id(g, d.hist_in);
             p.hist_out = graph::storage_id(g, d.lit);
             // the passes share these: one a view culls has no id
             const auto id = [&g](graph::image_h h) { return graph::realized(g, h) ? graph::storage_id(g, h) : 0u; };
@@ -421,7 +421,7 @@ namespace tau::renderer::volumetrics
         void set_half_res(P& p, const graph::graph_t& g, const half_res_t& h)
         {
             p.depth = graph::sampled_id(g, h.depth);
-            p.hist_in = h.hist_in.valid() ? graph::sampled_id(g, h.hist_in) : 0u;
+            p.hist_in = graph::sampled_id(g, h.hist_in);
             p.hist_depth_in = h.hist_in.valid() ? graph::sampled_id(g, h.hist_depth_in) : 0u;
             p.out = graph::storage_id(g, h.out);
             p.depth_out = graph::storage_id(g, h.depth_out);
@@ -505,7 +505,7 @@ namespace tau::renderer::volumetrics
             {
                 gpu::FogDenseBakeParams p = job.params;
                 p.out = graph::storage_id(g, job.out);
-                p.density = job.in.valid() ? graph::sampled_id(g, job.in) : 0u;
+                p.density = graph::sampled_id(g, job.in);
                 pipelines::push(rc.cmd, {upload_frame_data(&p, sizeof(p)), 0, 0, 0});
                 const gpu::uint3 n = d.kind == dense_job_e::BAKE ? p.dims : p.out_dims;
                 constexpr u32 G = TAU_FOG_DENSE_BAKE_GROUP;
@@ -1085,10 +1085,10 @@ namespace tau::renderer::volumetrics
                     const dense_images_t& im = g_frame.dense_images[i];
                     v.density_tex = graph::sampled_id(g, im.density);
                     v.bricks = graph::sampled_id(g, im.bricks);
-                    v.dir_light_t = im.dir_t.valid() ? graph::sampled_id(g, im.dir_t) : 0u;
+                    v.dir_light_t = graph::sampled_id(g, im.dir_t);
                     for (u32 k = 0; k < TAU_FOG_DENSE_LIGHT_GRIDS; k++)
                     {
-                        v.light_t[k] = im.light_t[k].valid() ? graph::sampled_id(g, im.light_t[k]) : 0u;
+                        v.light_t[k] = graph::sampled_id(g, im.light_t[k]);
                     }
                 }
                 base.dense =

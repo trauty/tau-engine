@@ -10,7 +10,8 @@ namespace tau::renderer
     constexpr u32 MAX_STORAGE_TEXTURES = 8192;
     constexpr u32 MAX_SAMPLERS = 32;
 
-    constexpr u32 BINDLESS_NULL_HANDLE = 0xffffffff;
+    // an image id holding nothing (shader_shared.h)
+    constexpr u32 BINDLESS_NONE = TAU_BINDLESS_NONE;
 
     constexpr u32 MAX_FRAMES_IN_FLIGHT = 2;
 } // namespace tau::renderer

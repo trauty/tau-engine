@@ -207,8 +207,8 @@ namespace tau::renderer::exposure
             const graph::graph_t& g = *rc.graph;
             gpu::ExposureParams p = c.params;
             p.state = graph::address(g, c.state);
-            p.hdr = c.hdr.valid() ? graph::sampled_id(g, c.hdr) : 0u;
-            p.out = c.out.valid() ? graph::storage_id(g, c.out) : 0u;
+            p.hdr = graph::sampled_id(g, c.hdr);
+            p.out = graph::storage_id(g, c.out);
             pipelines::pipeline_h pipeline = g_adapt;
             switch (c.kind)
             {

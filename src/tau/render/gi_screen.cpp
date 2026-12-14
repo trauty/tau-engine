@@ -70,9 +70,6 @@ namespace tau::renderer::gi_screen
             u32 young = 0;
         };
 
-        u32 storage_or_none(const graph::graph_t& g, graph::image_h im)
-        { return im.valid() ? graph::storage_id(g, im) : 0u; }
-
         void record_gather(const graph::record_ctx_t& rc, const void* data)
         {
             const gather_pass_t& d = *static_cast<const gather_pass_t*>(data);
@@ -84,17 +81,17 @@ namespace tau::renderer::gi_screen
                 .albedo = graph::sampled_id(g, d.albedo),
                 .motion = graph::storage_id(g, d.motion),
                 .vis = visbuffer::drawn_lod_vis(g, d.lod),
-                .prev_color = d.prev_color.valid() ? graph::sampled_id(g, d.prev_color) : 0u,
+                .prev_color = graph::sampled_id(g, d.prev_color),
                 .sh = graph::storage_id(g, d.out.sh),
                 .l1 = graph::storage_id(g, d.out.l1),
                 .aux = graph::storage_id(g, d.out.aux),
                 .guide = graph::storage_id(g, d.out.guide),
                 .scale = d.out.scale,
                 .young = d.young,
-                .prev_sh = storage_or_none(g, d.prev_sh),
-                .prev_l1 = storage_or_none(g, d.prev_l1),
-                .prev_guide = storage_or_none(g, d.prev_guide),
-                .prev_gi = storage_or_none(g, d.prev_gi),
+                .prev_sh = graph::storage_id(g, d.prev_sh),
+                .prev_l1 = graph::storage_id(g, d.prev_l1),
+                .prev_guide = graph::storage_id(g, d.prev_guide),
+                .prev_gi = graph::storage_id(g, d.prev_gi),
                 .prev_noise_frame = d.prev_noise_frame,
                 .n_max = d.n_max,
                 .n_dyn = d.n_dyn,
@@ -184,9 +181,9 @@ namespace tau::renderer::gi_screen
                 .motion = graph::storage_id(g, d.motion),
                 .prev_depth = history ? graph::sampled_id(g, d.prev_depth) : 0u,
                 .prev_normal = history ? graph::storage_id(g, d.prev_normal) : 0u,
-                .gi_in = storage_or_none(g, d.gi_in),
+                .gi_in = graph::storage_id(g, d.gi_in),
                 .gi_out = graph::storage_id(g, d.gi_out),
-                .side_in = storage_or_none(g, d.side_in),
+                .side_in = graph::storage_id(g, d.side_in),
                 .side_out = graph::storage_id(g, d.side_out),
                 .scale = d.scale,
                 .n_max = d.n_max,
@@ -251,9 +248,9 @@ namespace tau::renderer::gi_screen
                 .normal = graph::storage_id(g, d.normal),
                 .depth = graph::sampled_id(g, d.depth),
                 .view = d.view,
-                .gi = storage_or_none(g, d.gi),
-                .occlusion = storage_or_none(g, d.occlusion),
-                .occlusion_guide = storage_or_none(g, d.occlusion_guide),
+                .gi = graph::storage_id(g, d.gi),
+                .occlusion = graph::storage_id(g, d.occlusion),
+                .occlusion_guide = graph::storage_id(g, d.occlusion_guide),
                 .occlusion_scale = d.occlusion_scale,
             };
             if (!pipelines::bind(rc, g_view, frame::view_globals_offset(d.view_hash))) { return; }

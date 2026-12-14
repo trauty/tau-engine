@@ -13,7 +13,7 @@ namespace tau
 {
     constexpr u32 TAU_MESH_MAGIC = 0x48534d54; // "TMSH"
     constexpr u32 TAU_MESH_VERSION = 6;
-    constexpr u32 MESH_MAX_LODS = 8;
+    constexpr u32 MESH_MAX_LODS = TAU_MESH_MAX_LODS;
     constexpr u32 MESHLET_MAX_VERTICES = TAU_MESHLET_MAX_VERTICES;
     constexpr u32 MESHLET_MAX_TRIANGLES = TAU_MESHLET_MAX_TRIANGLES;
     // a visibility id names a triangle meshlet << 7 | triangle; a BLAS numbers level 0's in meshlet order

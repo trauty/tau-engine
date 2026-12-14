@@ -217,7 +217,7 @@ namespace tau::editor::panels
                                               ctx.viewport_screen_size);
 
             u32 tex_id = tau::renderer::frame::get_target_texture_id("EditorViewport"_h);
-            if (tex_id != tau::renderer::BINDLESS_NULL_HANDLE)
+            if (tex_id != tau::renderer::BINDLESS_NONE)
             {
                 ImGui::Image((ImTextureID)(intptr_t)(tex_id), viewport_size);
                 if (ctx.show_stats) { draw_stats(viewport_pos); }

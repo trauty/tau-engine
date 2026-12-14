@@ -152,7 +152,7 @@ void cs_gi_occlusion_temporal(uint3 tid: SV_DispatchThreadID)
     float vis = vsum / wsum;
     // frames behind this one (0: a new surface)
     float n = 0.0f;
-    if (p.hist_in != 0u)
+    if (p.hist_in != TAU_BINDLESS_NONE)
     {
         const int2 px = full_res_pixel(q, p.scale);
         // full precision for the reprojection

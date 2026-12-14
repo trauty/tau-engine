@@ -10,15 +10,15 @@ public struct Decal
     public float4 color = float4(1.0f, 1.0f, 1.0f, 1.0f);
     // rgb x colour, a x opacity
     [Texture]
-    public uint albedo_tex = 0xffffffffu;
+    public uint albedo_tex;
     // tangent space along the box's x / -y axes
     [Texture]
-    public uint normal_tex = 0xffffffffu;
+    public uint normal_tex;
     // g roughness, b metallic
     [Texture]
-    public uint orm_tex = 0xffffffffu;
+    public uint orm_tex;
     [Texture]
-    public uint emission_tex = 0xffffffffu;
+    public uint emission_tex;
     [Sampler]
     public uint tex_sampler;
 
@@ -39,13 +39,13 @@ public struct Decal
 
     [Tooltip("r: 1 the surface, 0 the parallax depth below it")]
     [Texture]
-    public uint height_tex = 0xffffffffu;
+    public uint height_tex;
     [Tooltip("Depth of the height map, metres; marched in screen contexts only")]
     public float parallax_depth = 0.0f;
 
     [Tooltip("A tiling normal map added to the decal's normal")]
     [Texture]
-    public uint detail_tex = 0xffffffffu;
+    public uint detail_tex;
     [Tooltip("Detail tiles per metre")]
     public float detail_scale = 1.0f;
     public float detail_strength = 1.0f;

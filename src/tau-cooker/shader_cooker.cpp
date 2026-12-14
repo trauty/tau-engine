@@ -443,6 +443,19 @@ namespace tau::cooker::shader
             info.size = static_cast<u32>(struct_layout->getSize());
             info.defaults.assign(info.size, 0);
             flatten_members(struct_layout, "", 0, info.members, info.defaults);
+            // texture ids exist at run time only: a [Texture] field starts as none
+            for (auto [name_hash, member] : info.members)
+            {
+                if (member.edit != shader_member_edit_e::TEXTURE) { continue; }
+                u32 value = 0;
+                std::memcpy(&value, info.defaults.data() + member.offset, sizeof(value));
+                if (value == TAU_BINDLESS_NONE) { continue; }
+                TAU_LOG_ERROR("SHADER_COOKER",
+                              "'{}': [Texture] field '{}' has an initialiser ({:#x}), drop it: a texture "
+                              "starts as none",
+                              info.name, member.name, value);
+                out_valid = false;
+            }
 
             TAU_LOG_DEBUG("SHADER_COOKER", "Discovered parameter struct: {} (size: {} bytes)", info.name, info.size);
             res.push_back(info);

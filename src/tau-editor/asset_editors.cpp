@@ -87,7 +87,7 @@ namespace tau::editor::asset_editors
         u32 texture_preview_image(asset_handle_t handle)
         {
             const texture_t* tex = assets::get(asset_t<texture_t>{handle});
-            return tex && tex->width > 0 ? tex->bindless_id : renderer::BINDLESS_NULL_HANDLE;
+            return tex && tex->width > 0 ? tex->bindless_id : renderer::BINDLESS_NONE;
         }
 
         // mesh

@@ -206,7 +206,7 @@ void froxel_light<let NEAR : bool, let MEDIUM : int, let DENSE : bool>(uint3 tid
     const float4 cur = float4(L, m.sigma_t);
     // last frame's value at the same world point (the unjittered froxel centre)
     float4 o = cur;
-    if (p.hist_in != 0u && p.blend < 1.0f)
+    if (p.hist_in != TAU_BINDLESS_NONE && p.blend < 1.0f)
     {
         const float3 cpos = froxel_world((float2(tid.xy) + 0.5f) / dim.xy, froxel_depth(f, float(tid.z) + 0.5f));
         const float4 pclip = mul(globals.prev_view_proj, float4(cpos, 1.0f));

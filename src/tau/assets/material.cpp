@@ -168,7 +168,7 @@ namespace tau
         if (!textures.find(name_hash)) { return; }
 
         textures.erase(name_hash);
-        set_if_present<u32>(name_hash, renderer::BINDLESS_NULL_HANDLE);
+        set_if_present<u32>(name_hash, renderer::BINDLESS_NONE);
     }
 
     void material_t::refresh_texture(u32 name_hash)
@@ -179,7 +179,7 @@ namespace tau
         const texture_t* tex = assets::get(*bound);
         if (!tex) { tex = assets::get(assets::load<texture_t>(FALLBACK_TEXTURE_PATH)); }
 
-        set<u32>(name_hash, tex ? tex->bindless_id : renderer::BINDLESS_NULL_HANDLE);
+        set<u32>(name_hash, tex ? tex->bindless_id : renderer::BINDLESS_NONE);
     }
 
     void material_t::set_domain(material_domain_e new_domain, f32 cutoff)

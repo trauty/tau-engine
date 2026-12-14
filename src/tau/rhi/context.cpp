@@ -8,6 +8,7 @@
 #include "tau/rhi/material_heap.h"
 #include "tau/rhi/pipelines.h"
 #include "tau/rhi/readback.h"
+#include "tau/rhi/static_image.h"
 #include "tau/rhi/swapchain.h"
 #include "tau/rhi/transfer.h"
 #include "tau/vfs.h"
@@ -35,6 +36,8 @@ namespace tau::renderer
     namespace
     {
         bool frame_slot_ready = false;
+        // in sampled slot 0 (TAU_BINDLESS_NONE): an unchecked 2D read of none is black
+        static_image::image_t g_none_image;
 
         VkFormat find_depth_format()
         {
@@ -246,6 +249,10 @@ namespace tau::renderer
                         config.bindless_limits.max_storage_images});
         material_heap::init(config.bindless_limits.material_heap_size);
         transfer::init();
+        constexpr u8 ZERO[4] = {};
+        g_none_image = static_image::create({.name = "Bindless none", .format = VK_FORMAT_R8G8B8A8_UNORM}, ZERO);
+        if (!g_none_image.valid()) { return false; }
+        bindless::set_none_image(g_none_image.view);
 
         ctx.depth_format = find_depth_format();
         swapchain::init(config.vsync);
@@ -287,6 +294,7 @@ namespace tau::renderer
             ctx.pipeline_cache = VK_NULL_HANDLE;
         }
 
+        static_image::destroy(g_none_image);
         deletion::flush();
 
         if (ctx.timeline_semaphore != VK_NULL_HANDLE)

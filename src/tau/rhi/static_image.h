@@ -30,7 +30,7 @@ namespace tau::renderer::static_image
         bindless_h bindless;
 
         bool valid() const { return image != VK_NULL_HANDLE; }
-        // sampled id (getTexture / getTexture3D); BINDLESS_NULL_HANDLE when invalid
+        // sampled id (getTexture / getTexture3D); BINDLESS_NONE when invalid
         u32 id() const { return bindless.index; }
     };
 

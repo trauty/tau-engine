@@ -157,7 +157,7 @@ public void apply_decals<L : ITexLookup>(DecalRefs r, float3 camera, SurfaceInpu
         const float2 dy = float2(dot(dpdy, r0.xyz), -dot(dpdy, r1.xyz));
         const uint height_tex = m.height_tex;
         const float parallax = m.parallax_depth;
-        if (screen && height_tex != NULL_HANDLE && parallax > 0.0f)
+        if (screen && height_tex != BINDLESS_NONE && parallax > 0.0f)
         {
             // metres into box depths: the box is 1 / |row 2| deep
             const float3 v = camera - s.position;
@@ -169,7 +169,7 @@ public void apply_decals<L : ITexLookup>(DecalRefs r, float3 camera, SurfaceInpu
 
         float3 albedo = m.color.rgb;
         const uint albedo_tex = m.albedo_tex;
-        if (albedo_tex != NULL_HANDLE)
+        if (albedo_tex != BINDLESS_NONE)
         {
             const float4 a = decal_sample(albedo_tex, sampler, uv, dx, dy);
             albedo *= a.rgb;
@@ -181,8 +181,8 @@ public void apply_decals<L : ITexLookup>(DecalRefs r, float3 camera, SurfaceInpu
 
         const uint normal_tex = m.normal_tex;
         const uint detail_tex = m.detail_tex;
-        const bool has_normal = normal_tex != NULL_HANDLE;
-        const bool has_detail = detail_tex != NULL_HANDLE && m.detail_strength > 0.0f;
+        const bool has_normal = normal_tex != BINDLESS_NONE;
+        const bool has_detail = detail_tex != BINDLESS_NONE && m.detail_strength > 0.0f;
         if ((has_normal || has_detail) && weights.y > 0.0f)
         {
             // the decal's tangent frame on this surface: its x axis made perpendicular to the normal, the box's -y
@@ -209,7 +209,7 @@ public void apply_decals<L : ITexLookup>(DecalRefs r, float3 camera, SurfaceInpu
         float rough = m.roughness;
         float metal = m.metallic;
         const uint orm_tex = m.orm_tex;
-        if (orm_tex != NULL_HANDLE)
+        if (orm_tex != BINDLESS_NONE)
         {
             const float4 mr = decal_sample(orm_tex, sampler, uv, dx, dy);
             rough *= mr.g;
@@ -227,7 +227,7 @@ public void apply_decals<L : ITexLookup>(DecalRefs r, float3 camera, SurfaceInpu
         {
             float3 em = emission;
             const uint emission_tex = m.emission_tex;
-            if (emission_tex != NULL_HANDLE) { em *= decal_sample(emission_tex, sampler, uv, dx, dy).rgb; }
+            if (emission_tex != BINDLESS_NONE) { em *= decal_sample(emission_tex, sampler, uv, dx, dy).rgb; }
             o.emission = lerp(o.emission, em, alpha * weights.w);
             glow = lerp(glow, (flags & TAU_DECAL_LIGHT) != 0u && any(em > 0.0f) ? 1.0f : 0.0f, alpha * weights.w);
         }

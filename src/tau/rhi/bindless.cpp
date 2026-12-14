@@ -23,7 +23,7 @@ namespace tau::renderer::bindless
         struct pool_t
         {
             u32 capacity = 0;
-            // slot 0 never handed out: pass parameters use 0 for "none"
+            // slot 0 never handed out: TAU_BINDLESS_NONE
             u32 next_unused = 1;
             u32 in_use = 0;
             // logged full, until an add succeeds again
@@ -73,31 +73,9 @@ namespace tau::renderer::bindless
             return s;
         }
 
-        bindless_h add(kind_e kind, VkImageView view)
+        // the set is externally synchronised: under g_mutex
+        void write(kind_e kind, u32 index, VkImageView view)
         {
-            std::scoped_lock lock(g_mutex);
-            pool_t& pool = g_pools[static_cast<u32>(kind)];
-
-            u32 index = BINDLESS_NULL_HANDLE;
-            if (!pool.free.empty())
-            {
-                index = pool.free.back();
-                pool.free.pop_back();
-            }
-            else if (pool.next_unused < pool.capacity) { index = pool.next_unused++; }
-            if (index == BINDLESS_NULL_HANDLE)
-            {
-                if (!pool.full)
-                {
-                    TAU_LOG_ERROR("VULKAN", "Bindless {} table full ({})",
-                                  kind == kind_e::SAMPLED ? "sampled" : "storage", pool.capacity);
-                }
-                pool.full = true;
-                return {};
-            }
-            pool.full = false;
-            pool.in_use++;
-
             const bool storage = kind == kind_e::STORAGE;
             const VkDescriptorImageInfo info = {
                 .imageView = view,
@@ -112,8 +90,34 @@ namespace tau::renderer::bindless
                 .descriptorType = storage ? VK_DESCRIPTOR_TYPE_STORAGE_IMAGE : VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,
                 .pImageInfo = &info,
             };
-            // the set is externally synchronised: writes stay under the lock
             vkUpdateDescriptorSets(ctx.device, 1, &write, 0, nullptr);
+        }
+
+        bindless_h add(kind_e kind, VkImageView view)
+        {
+            std::scoped_lock lock(g_mutex);
+            pool_t& pool = g_pools[static_cast<u32>(kind)];
+
+            u32 index = BINDLESS_NONE;
+            if (!pool.free.empty())
+            {
+                index = pool.free.back();
+                pool.free.pop_back();
+            }
+            else if (pool.next_unused < pool.capacity) { index = pool.next_unused++; }
+            if (index == BINDLESS_NONE)
+            {
+                if (!pool.full)
+                {
+                    TAU_LOG_ERROR("VULKAN", "Bindless {} table full ({})",
+                                  kind == kind_e::SAMPLED ? "sampled" : "storage", pool.capacity);
+                }
+                pool.full = true;
+                return {};
+            }
+            pool.full = false;
+            pool.in_use++;
+            write(kind, index, view);
             return {index, pool.generation[index]};
         }
     } // namespace
@@ -256,6 +260,12 @@ namespace tau::renderer::bindless
 
     bindless_h add_sampled(VkImageView view) { return add(kind_e::SAMPLED, view); }
     bindless_h add_storage(VkImageView view) { return add(kind_e::STORAGE, view); }
+
+    void set_none_image(VkImageView view)
+    {
+        std::scoped_lock lock(g_mutex);
+        write(kind_e::SAMPLED, BINDLESS_NONE, view);
+    }
 
     void remove(bindless_h h)
     {

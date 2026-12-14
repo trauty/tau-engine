@@ -170,8 +170,8 @@ namespace tau::renderer::post
 
             gpu::PostEffectInput input = {};
             input.input = graph::sampled_id(*rc.graph, f.input);
-            input.depth = f.depth.valid() ? graph::sampled_id(*rc.graph, f.depth) : renderer::BINDLESS_NULL_HANDLE;
-            input.motion = f.motion.valid() ? graph::sampled_id(*rc.graph, f.motion) : renderer::BINDLESS_NULL_HANDLE;
+            input.depth = graph::sampled_id(*rc.graph, f.depth);
+            input.motion = graph::sampled_id(*rc.graph, f.motion);
             const VkExtent2D size = graph::extent(*rc.graph, f.input);
             input.size = {size.width, size.height};
 

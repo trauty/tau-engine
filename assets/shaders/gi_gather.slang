@@ -103,7 +103,7 @@ void cs_gi_gather(uint3 tid: SV_DispatchThreadID)
     {
         const float2 prev_uv = uv + getStorageImage(p.motion)[px].xy;
         age = 0.0f;
-        if (p.prev_gi != 0u && all(prev_uv > 0.0f) && all(prev_uv < 1.0f))
+        if (p.prev_gi != TAU_BINDLESS_NONE && all(prev_uv > 0.0f) && all(prev_uv < 1.0f))
         {
             age = getStorageImage(p.prev_gi)[int2(prev_uv * float2(globals.render_size))].a;
         }
@@ -146,7 +146,7 @@ void cs_gi_gather(uint3 tid: SV_DispatchThreadID)
         if (dot(hit_ng, dir) > 0.0f) { hit_ng = -hit_ng; }
         changed = (inst.flags & TAU_INSTANCE_MOVING) != 0u ||
                   (gi.region_count > 0u && region_weight(gi, hit_pos, 0.0f) > 0.0f);
-        if (p.prev_color != 0u && hit.t <= TAU_GI_GATHER_SCREEN_MAX &&
+        if (p.prev_color != TAU_BINDLESS_NONE && hit.t <= TAU_GI_GATHER_SCREEN_MAX &&
             screen_reuse(p.depth, p.normal, p.motion, p.prev_color, p.albedo, true, hit_pos, hit_ng, radiance))
         {
             src = TAU_GI_SRC_SCREEN;
@@ -176,7 +176,7 @@ void cs_gi_gather(uint3 tid: SV_DispatchThreadID)
     FogData* fog = fog_data();
     if (fog != nullptr)
     {
-        const float3 prev = p.prev_gi != 0u ? max(getStorageImage(p.prev_gi)[px].rgb, 0.0f) : 0.0f;
+        const float3 prev = p.prev_gi != TAU_BINDLESS_NONE ? max(getStorageImage(p.prev_gi)[px].rgb, 0.0f) : 0.0f;
         radiance = froxel_ray(fog, pos, dir, hit_t >= 0.0f ? hit_t : TAU_FOG_FAR, radiance,
                               fog_source(fog, pos, prev, globals.exposure), 1.0f);
     }
@@ -187,7 +187,7 @@ void cs_gi_gather(uint3 tid: SV_DispatchThreadID)
     float4 sh;
     float2 l1;
     sh_luma_project(dir, radiance, w, sh, l1);
-    if (p.prev_sh != 0u) { blend_history(p, px, uv, pos, ng, changed, sh, l1); }
+    if (p.prev_sh != TAU_BINDLESS_NONE) { blend_history(p, px, uv, pos, ng, changed, sh, l1); }
     write_out(p, gp, sh, l1, hit_t, src + (changed ? TAU_GI_SRC_MOVING : 0u), age);
 }
 
@@ -216,7 +216,7 @@ void cs_gi_screen_view(uint3 tid: SV_DispatchThreadID)
         return;
     }
     float vis = 1.0f;
-    if (d > 0.0f && p.occlusion != 0u)
+    if (d > 0.0f && p.occlusion != TAU_BINDLESS_NONE)
     {
         const float3 ng = oct_decode(getStorageImage(p.normal)[tid.xy].zw);
         vis = occlusion_at(p.occlusion, p.occlusion_guide, p.occlusion_scale, tid.xy, d, ng);

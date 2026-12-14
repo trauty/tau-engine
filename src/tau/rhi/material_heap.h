@@ -11,13 +11,16 @@ namespace tau::renderer::material_heap
     void init(u32 initial_size);
     void shutdown();
 
+    // offset 0 is a block
+    constexpr u32 NO_BLOCK = ~0u;
+
     // a block: its offset (what a material row stores) and its size class
     struct material_block_h
     {
-        u32 offset = BINDLESS_NULL_HANDLE;
+        u32 offset = NO_BLOCK;
         u32 size_class = 0;
 
-        bool valid() const { return offset != BINDLESS_NULL_HANDLE; }
+        bool valid() const { return offset != NO_BLOCK; }
     };
 
     // any thread: a new block holding `data`, never written again (a change takes a new block, the GPU may still read

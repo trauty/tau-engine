@@ -52,7 +52,7 @@ public float post_depth(int2 px)
 public float2 post_motion(int2 px)
 {
     const uint motion = post_context().motion;
-    if (motion == TAU_NULL_HANDLE) { return float2(0.0f); }
+    if (motion == TAU_BINDLESS_NONE) { return float2(0.0f); }
     const int2 last = int2(post_size()) - 1;
     return getTexture(motion).Load(int3(clamp(px, int2(0), last), 0)).xy;
 }

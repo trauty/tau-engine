@@ -472,7 +472,7 @@ public float fog_dir_light_transmittance_dense(float3 p)
     for (uint i = 0; i < f.dense_count; ++i)
     {
         FogDenseVolume* v = fog_dense(f, i);
-        if (v.dir_light_t != 0u)
+        if (v.dir_light_t != TAU_BINDLESS_NONE)
         {
             const uint3 n = fog_dense_grid_dims(v, TAU_FOG_DENSE_DIR_DIV, TAU_FOG_DENSE_DIR_TEXELS);
             Td *= fog_dense_grid(v, v.dir_light_t, n, p, l, TAU_FOG_FAR);
@@ -589,12 +589,12 @@ float dense_light_transmittance(FogData* f, uint mask, float3 p, float3 d, float
         const uint i = firstbitlow(mask);
         mask &= mask - 1u;
         FogDenseVolume* v = fog_dense(f, i);
-        uint grid = 0u;
+        uint grid = TAU_BINDLESS_NONE;
         for (uint k = 0; k < TAU_FOG_DENSE_LIGHT_GRIDS; ++k)
         {
             if (v.light_slots[k] == slot) { grid = v.light_t[k]; }
         }
-        if (grid != 0u)
+        if (grid != TAU_BINDLESS_NONE)
         {
             float3 ol, dl;
             float en, ex;
@@ -975,7 +975,7 @@ public float sh_phase_inscatter(float4 c, float3 wo, float g)
 public bool froxel_source(FogData* f, float3 q, out float3 J)
 {
     J = 0.0f;
-    if ((f.flags & TAU_FOG_GRID) == 0u || f.source == 0u) { return false; }
+    if ((f.flags & TAU_FOG_GRID) == 0u || f.source == TAU_BINDLESS_NONE) { return false; }
     const bool prev = (f.flags & TAU_FOG_SOURCE_PREV) != 0u;
     float3 c;
     if (!froxel_coord(f, prev ? globals.prev_view_proj : globals.view_proj, q, c)) { return false; }

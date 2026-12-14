@@ -1847,25 +1847,25 @@ namespace tau::renderer::graph
 
     u32 sampled_id(const graph_t& g, image_h h)
     {
-        if (!h.valid()) { return NONE; }
+        if (!h.valid()) { return BINDLESS_NONE; }
         check_realized(g, g.images[h.index]);
         return g.images[h.index].sampled_id;
     }
 
     u32 storage_id(const graph_t& g, image_h h)
     {
-        if (!h.valid()) { return NONE; }
+        if (!h.valid()) { return BINDLESS_NONE; }
         check_realized(g, g.images[h.index]);
         return g.images[h.index].storage_id;
     }
 
     u32 storage_id(const graph_t& g, image_h h, u32 mip)
     {
-        if (!h.valid()) { return NONE; }
+        if (!h.valid()) { return BINDLESS_NONE; }
         const graph_t::image_t& img = g.images[h.index];
         check_realized(g, img);
-        if (img.first_mip_storage == NONE) { return mip == 0 ? img.storage_id : NONE; }
-        return mip < img.desc.mips ? g.mip_storage_ids[img.first_mip_storage + mip] : NONE;
+        if (img.first_mip_storage == NONE) { return mip == 0 ? img.storage_id : BINDLESS_NONE; }
+        return mip < img.desc.mips ? g.mip_storage_ids[img.first_mip_storage + mip] : BINDLESS_NONE;
     }
     VkBuffer buffer(const graph_t& g, buffer_h h) { return h.valid() ? g.buffers[h.index].buffer : VK_NULL_HANDLE; }
 

@@ -39,7 +39,7 @@ namespace tau::editor::asset_editors
         // a model's read-only part as an editable file beside the model, the model remapped to it; Edit only
         bool (*extract)(world_t& world, const std::string& vfs) = nullptr;
 
-        // tile preview: what to load once, then its image (bindless id, BINDLESS_NULL_HANDLE while not ready)
+        // tile preview: what to load once, then its image (bindless id, BINDLESS_NONE while not ready)
         asset_handle_t (*preview_load)(const std::string& vfs) = nullptr;
         u32 (*preview_image)(asset_handle_t handle) = nullptr;
 

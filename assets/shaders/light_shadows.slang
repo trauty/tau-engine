@@ -174,7 +174,7 @@ void cs_local_shadow_view(uint3 tid: SV_DispatchThreadID)
     const float2 origin = (float2(size) - side) * 0.5f;
     const float2 uv = (float2(tid.xy) + 0.5f - origin) / side;
     float3 c = 0.0f;
-    if (globals.light_shadow_atlas != 0u && all(uv >= 0.0f) && all(uv < 1.0f))
+    if (globals.light_shadow_atlas != TAU_BINDLESS_NONE && all(uv >= 0.0f) && all(uv < 1.0f))
     {
         Texture2D atlas = getTexture(globals.light_shadow_atlas);
         uint2 res;

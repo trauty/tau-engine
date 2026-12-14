@@ -2,8 +2,22 @@
 
 // definitions the renderer and its shaders both need, stated once
 // included from C++ and Slang under the same path, the cooker passes the engine's header root as an include dir
-// preprocessor defines only, the subset both languages agree on, each side wraps them in its own idiom
+// preprocessor defines, the subset both languages agree on, each side wraps them in its own idiom; TAU_SHARED_CHECK
+// rules between them are checked by C++ only
 // Slang expands macros only where used, so the X macro lists may carry C++ only text like VkFormat names
+// derived values are expressions of the ones they follow from
+
+// a rule the defines must keep (beside the defines it ties): a static_assert in C++, nothing in Slang
+#ifdef __cplusplus
+    #define TAU_SHARED_CHECK(cond) static_assert(cond, #cond)
+#else
+    #define TAU_SHARED_CHECK(cond)
+#endif
+#define TAU_ALIGN_UP(x, a) (((x) + (a) - 1u) / (a) * (a))
+
+// a bindless image id holding nothing: slot 0 of the sampled and storage tables is never handed out, so a zero-filled
+// parameter struct means none; sampled slot 0 holds a 1x1 zero image (an unchecked read of none is black)
+#define TAU_BINDLESS_NONE 0u
 
 // bindless sampler slots: indices into the global sampler array
 // C++ builds the samplers in this order, shaders ask for them by the same number
@@ -122,14 +136,26 @@
 #define TAU_MESHLET_MAX_VERTICES 64u
 #define TAU_MESHLET_MAX_TRIANGLES 124u
 #define TAU_MESHLET_TRIANGLE_BITS 7u
+// a mesh part's levels of detail (MeshPart.lods, mesh_format.h)
+#define TAU_MESH_MAX_LODS 8u
 // the transparent pass's draw entries (transparency.h): a level-0 meshlet, | this bit for its back faces
 #define TAU_TRANSPARENT_BACK 0x80000000u
 
+// MaterialRow.material_class: an index in the project's class list, NONE: not in it (a plain surface); the cull
+// buckets, the resolve's tile lists and the GI's job bins follow the cap
+#define TAU_MATERIAL_CLASS_MAX 16u
+#define TAU_MATERIAL_CLASS_NONE 0xFFFFFFFFu
+
 // geometry culling: a bucket per raster mode (pipelines::raster_mode_e) x (opaque, masked per class)
-#define TAU_CULL_KINDS 17u // 1 + TAU_MATERIAL_CLASS_MAX
-#define TAU_CULL_BUCKETS 51u
+#define TAU_CULL_MODES 3u
+#define TAU_CULL_KINDS (1u + TAU_MATERIAL_CLASS_MAX)
+#define TAU_CULL_BUCKETS (TAU_CULL_MODES * TAU_CULL_KINDS)
 #define TAU_CULL_BUCKET_NONE 0xFFFFFFFFu
 #define TAU_CULL_TWO_SIDED_MODE 2u
+// the cull kernels' workgroup: the draw args step takes a lane per bucket, the ordered appends a counter per bucket
+// with a range + 1
+#define TAU_CULL_GROUP 64u
+TAU_SHARED_CHECK(TAU_CULL_BUCKETS + 1u <= TAU_CULL_GROUP);
 // CullRecord.flags
 #define TAU_CULL_DEFORMED 1u    // rest-pose meshlet bounds do not hold: instance box only
 #define TAU_CULL_NON_UNIFORM 2u // no normal cone test
@@ -168,23 +194,25 @@
 #define TAU_CC_STAT_WAITS 23u
 #define TAU_CC_STAT_WAIT_MAX 24u
 #define TAU_CC_VISIBLE 25u // [phase][bucket]
-#define TAU_CC_DRAWS 128u  // [phase][bucket] x, y, z
+// [phase][bucket] x, y, z; the draw args and the tickets start on 16 bytes
+#define TAU_CC_DRAWS TAU_ALIGN_UP(TAU_CC_VISIBLE + 2u * TAU_CULL_BUCKETS, 4u)
 // TAU_CULL_ORDERED: the dispatches' workgroup tickets [TAU_CC_SITE_*], phase 1's waiting clusters per bucket (added
 // to phase 1's visible count by the last args step)
-#define TAU_CC_TICKETS 436u
+#define TAU_CC_TICKETS TAU_ALIGN_UP(TAU_CC_DRAWS + 2u * 3u * TAU_CULL_BUCKETS, 4u)
 #define TAU_CC_SITE_INSTANCES 0u // [phase]
 #define TAU_CC_SITE_CLUSTERS 2u  // [phase]
 #define TAU_CC_SITE_WAITING 4u
-#define TAU_CC_WAITING 441u // [bucket]
-#define TAU_CC_WORDS 492u
+#define TAU_CC_SITES 5u
+#define TAU_CC_WAITING (TAU_CC_TICKETS + TAU_CC_SITES) // [bucket]
+#define TAU_CC_WORDS (TAU_CC_WAITING + TAU_CULL_BUCKETS)
 
 // the resolve's tile lists (u32 words): per list its tile count, its indirect args, then the lists
 // lists: per class + the classless one, then the same again for the tiles a decal touches
 #define TAU_VIS_TILE 8u
-#define TAU_VIS_TILES_COUNT 0u    // [list]
-#define TAU_VIS_TILES_ARGS 34u    // [list] x, y, z
-#define TAU_VIS_TILES_HEADER 136u // [list][max_tiles] x | y << 16
-#define TAU_VIS_LISTS 34u         // 2 x (TAU_MATERIAL_CLASS_MAX classes + the classless list)
+#define TAU_VIS_LISTS (2u * (TAU_MATERIAL_CLASS_MAX + 1u))
+#define TAU_VIS_TILES_COUNT 0u                                         // [list]
+#define TAU_VIS_TILES_ARGS (TAU_VIS_TILES_COUNT + TAU_VIS_LISTS)       // [list] x, y, z
+#define TAU_VIS_TILES_HEADER (TAU_VIS_TILES_ARGS + 3u * TAU_VIS_LISTS) // [list][max_tiles] x | y << 16
 
 // world grids (tau_world_grid.slang): camera-centred cascades of DIM^3 cells, cascade c's cells BASE_CELL x 2^c metres;
 // a cell is CELL_WORDS u32 words of u16s: the header (count | OVERFLOW | extra << 8), then up to MAX_PER_CELL ids (at
@@ -242,7 +270,7 @@
 // (toroidal: probes keep their data while the camera scrolls)
 #define TAU_GI_CASCADES 6u
 #define TAU_GI_PROBE_DIM 24
-#define TAU_GI_PROBES_PER_CASCADE 13824u
+#define TAU_GI_PROBES_PER_CASCADE (1u * TAU_GI_PROBE_DIM * TAU_GI_PROBE_DIM * TAU_GI_PROBE_DIM)
 #define TAU_GI_PROBE_MAX_RAYS 64u
 #define TAU_GI_PROBE_RAY_DIST 1000.0f
 #define TAU_GI_TRACE_GROUP 64u
@@ -262,11 +290,13 @@
 // (seamless bilinear), ATLAS_PROBES_X tiles across, cascade c from tile row c x ROWS_PER_CASCADE; irradiance E / pi x
 // the world exposure (R32_UINT RGB9E5, sampled as E5B9G9R9), visibility RG16F mean distance and its square
 #define TAU_GI_PROBE_OCT 8u
-#define TAU_GI_PROBE_TILE 10u
+#define TAU_GI_PROBE_TILE (TAU_GI_PROBE_OCT + 2u)
 #define TAU_GI_ATLAS_PROBES_X 256u
-#define TAU_GI_ATLAS_ROWS_PER_CASCADE 54u
-#define TAU_GI_ATLAS_WIDTH 2560u
-#define TAU_GI_ATLAS_HEIGHT 3240u
+#define TAU_GI_ATLAS_ROWS_PER_CASCADE ((TAU_GI_PROBES_PER_CASCADE + TAU_GI_ATLAS_PROBES_X - 1u) / TAU_GI_ATLAS_PROBES_X)
+#define TAU_GI_ATLAS_WIDTH (TAU_GI_ATLAS_PROBES_X * TAU_GI_PROBE_TILE)
+#define TAU_GI_ATLAS_HEIGHT (TAU_GI_CASCADES * TAU_GI_ATLAS_ROWS_PER_CASCADE * TAU_GI_PROBE_TILE)
+// the probe update: a thread per octahedral texel, each reading one ray's record
+TAU_SHARED_CHECK(TAU_GI_PROBE_MAX_RAYS <= TAU_GI_PROBE_OCT * TAU_GI_PROBE_OCT);
 // visibility distances clamp to this many spacings
 #define TAU_GI_PROBE_VIS_MAX_SPACINGS 4.0f
 // per cascade-0 update (every other frame): cascades updated less often blend more per update; a boost eases
@@ -281,6 +311,8 @@
 // grid steps. Each volume has its own state and atlas (VOLUME_TILES_X tiles across, the cascades' tile layout)
 #define TAU_GI_VOLUME_MIN_DIM 2u
 #define TAU_GI_VOLUME_MAX_DIM 24u
+// the traced volume takes a trace set's hit records
+TAU_SHARED_CHECK(TAU_GI_VOLUME_MAX_DIM * TAU_GI_VOLUME_MAX_DIM * TAU_GI_VOLUME_MAX_DIM <= TAU_GI_PROBES_PER_CASCADE);
 #define TAU_GI_VOLUME_TILES_X 32u
 #define TAU_GI_VOLUME_BLEND_BAND 1.0f
 // the probe overlay (gi_settings_t.overlay): probe dots, ray hits, misses (of every RAY_STRIDE-th probe, hashed)
@@ -303,19 +335,26 @@
 #define TAU_GI_CACHE_GROUP 64u
 // world boxes where something changed lately (gi.h): probes and cache entries in them follow faster
 #define TAU_GI_REGIONS 8u
-// a shading job: (entry, FIRST | age << AGE_SHIFT | probe << 6 | ray), probe this frame's traced index
+// a shading job: (entry, FIRST | age << AGE_SHIFT | probe << RAY_BITS | ray), probe this frame's traced index
 #define TAU_GI_JOB_FIRST 0x80000000u
 #define TAU_GI_JOB_AGE_SHIFT 23u
 #define TAU_GI_JOB_AGE_MAX 255u
-#define TAU_GI_JOB_PROBE_MASK 0x7FFFFFu
+#define TAU_GI_JOB_PROBE_MASK ((1u << TAU_GI_JOB_AGE_SHIFT) - 1u) // probe and ray
+#define TAU_GI_JOB_RAY_BITS 6u
+#define TAU_GI_JOB_RAY_MASK ((1u << TAU_GI_JOB_RAY_BITS) - 1u)
+TAU_SHARED_CHECK(((TAU_GI_JOB_AGE_MAX << TAU_GI_JOB_AGE_SHIFT) & TAU_GI_JOB_FIRST) == 0u);
+TAU_SHARED_CHECK(TAU_GI_PROBE_MAX_RAYS <= TAU_GI_JOB_RAY_MASK + 1u);
+// the traced cascades' sets, then the traced volume
+TAU_SHARED_CHECK(((TAU_GI_TRACE_SETS + 1u) * TAU_GI_PROBES_PER_CASCADE) <=
+                 (TAU_GI_JOB_PROBE_MASK >> TAU_GI_JOB_RAY_BITS) + 1u);
 // jobs are shaded per class: a bin per class of the list + the plain bin (classes without a kernel, classless rows)
-#define TAU_GI_PLAIN_BIN 16u // TAU_MATERIAL_CLASS_MAX
-#define TAU_GI_BINS 17u
+#define TAU_GI_PLAIN_BIN TAU_MATERIAL_CLASS_MAX
+#define TAU_GI_BINS (TAU_MATERIAL_CLASS_MAX + 1u)
 // GiData.counters: [0] jobs, [1..3] the bin scatter's dispatch, then per bin BIN_WORDS: [0..2] its shade's dispatch,
 // [3] its jobs, [4] its first index in the job order
 #define TAU_GI_BIN_FIRST 8u
 #define TAU_GI_BIN_WORDS 8u
-#define TAU_GI_COUNTER_WORDS 144u
+#define TAU_GI_COUNTER_WORDS (TAU_GI_BIN_FIRST + TAU_GI_BINS * TAU_GI_BIN_WORDS)
 // GiData.flags
 #define TAU_GI_BOUNCE 1u // the cache shading adds the probes' irradiance (last frame's): multi-bounce
 // the shading's top-K: the brightest shadowed lights tested at most
@@ -621,6 +660,8 @@
 #define TAU_DIR_LIGHT_FIT_RESET 1u           // the atlas and the fit state hold nothing: every cascade renders
 #define TAU_DIR_LIGHT_FIT_CASTERS_CHANGED 2u // a caster moved, came or went: no cascade is skipped as unchanged
 
+// an instance index naming none (a ray's miss, a surface whose instance the context does not know)
+#define TAU_INSTANCE_NONE 0xFFFFFFFFu
 // Instance.flags
 #define TAU_INSTANCE_MOVING 1u   // moved, added or re-materialed lately: no history on it (two frames)
 #define TAU_INSTANCE_REMOVED 2u  // the slot holds no live instance: stored hits that name it are stale
@@ -649,10 +690,7 @@
 #define TAU_MATERIAL_DOMAIN_TRANSPARENT 2u
 #define TAU_MATERIAL_DOMAIN_DECAL 3u
 #define TAU_MATERIAL_DOUBLE_SIDED 4u
-
-// MaterialRow.material_class: an index in the project's class list, NONE: not in it (a plain surface)
-#define TAU_MATERIAL_CLASS_MAX 16u
-#define TAU_MATERIAL_CLASS_NONE 0xFFFFFFFFu
+// MaterialRow.material_class: TAU_MATERIAL_CLASS_* (with the cull buckets)
 
 // render target format aliases accepted by [RenderTarget("...")], the cooker expands this into its alias lookup
 #define TAU_RENDER_TARGET_FORMATS(X)                                                                                   \
@@ -665,6 +703,3 @@
     X(RG8_UNORM, VK_FORMAT_R8G8_UNORM)                                                                                 \
     X(R8_UNORM, VK_FORMAT_R8_UNORM)                                                                                    \
     X(R32_UINT, VK_FORMAT_R32_UINT)
-
-// a texture or block slot holding nothing (renderer_constants.h BINDLESS_NULL_HANDLE)
-#define TAU_NULL_HANDLE 0xffffffffu

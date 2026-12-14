@@ -247,7 +247,7 @@ void fog_lights<let DENSE : bool>(uint3 tid, uint3 gtid)
     float3 o = S;
     float2 od = dm;
     // last frame's at the in-scatter's depth (the glow lies in the cone, not on the surface behind)
-    if (p.hist_in != 0u && p.blend < 1.0f)
+    if (p.hist_in != TAU_BINDLESS_NONE && p.blend < 1.0f)
     {
         float2 huv;
         float prev_guide;

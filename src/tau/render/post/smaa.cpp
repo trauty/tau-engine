@@ -36,25 +36,20 @@ namespace tau::renderer::smaa
             graph::image_h color, edges, weights, out, motion, prev, resolved;
         };
 
-        u32 sampled(const graph::graph_t& g, graph::image_h h)
-        { return h.valid() ? graph::sampled_id(g, h) : BINDLESS_NULL_HANDLE; }
-
-        u32 storage(const graph::graph_t& g, graph::image_h h)
-        { return h.valid() ? graph::storage_id(g, h) : BINDLESS_NULL_HANDLE; }
-
         void record(const graph::record_ctx_t& rc, const void* data)
         {
             const pass_t& p = *static_cast<const pass_t*>(data);
             const graph::graph_t& g = *rc.graph;
             gpu::SmaaParams params = p.params;
-            params.color = sampled(g, p.color);
+            params.color = graph::sampled_id(g, p.color);
             // the pass that writes the edges or the weights holds them as storage
-            params.edges = p.out.index == p.edges.index ? storage(g, p.edges) : sampled(g, p.edges);
-            params.weights = p.out.index == p.weights.index ? storage(g, p.weights) : sampled(g, p.weights);
-            params.out = storage(g, p.out);
-            params.motion = sampled(g, p.motion);
-            params.prev = sampled(g, p.prev);
-            params.resolved = storage(g, p.resolved);
+            params.edges = p.out.index == p.edges.index ? graph::storage_id(g, p.edges) : graph::sampled_id(g, p.edges);
+            params.weights =
+                p.out.index == p.weights.index ? graph::storage_id(g, p.weights) : graph::sampled_id(g, p.weights);
+            params.out = graph::storage_id(g, p.out);
+            params.motion = graph::sampled_id(g, p.motion);
+            params.prev = graph::sampled_id(g, p.prev);
+            params.resolved = graph::storage_id(g, p.resolved);
             if (!pipelines::bind(rc, p.pipeline, frame::view_globals_offset(p.view_hash))) { return; }
             pipelines::push(rc.cmd, {upload_frame_data(&params, sizeof(params)), 0, 0, 0});
             const VkExtent2D extent = graph::extent(g, p.out);

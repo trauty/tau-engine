@@ -7,17 +7,17 @@ public struct Pbr : IMaterialClass
     [Color]
     float4 base_color = float4(1.0f, 1.0f, 1.0f, 1.0f);
     [Texture]
-    uint base_color_tex = 0xffffffffu;
+    uint base_color_tex;
     // g roughness, b metallic
     [Texture]
-    uint metal_rough_tex = 0xffffffffu;
+    uint metal_rough_tex;
     [Texture]
-    uint normal_tex = 0xffffffffu;
+    uint normal_tex;
     [Texture]
-    uint emission_tex = 0xffffffffu;
+    uint emission_tex;
     // r: transmission
     [Texture]
-    uint transmission_tex = 0xffffffffu;
+    uint transmission_tex;
     [Sampler]
     uint tex_sampler;
 
@@ -42,7 +42,7 @@ public struct Pbr : IMaterialClass
         o.albedo = bc.rgb;
         o.alpha = bc.a;
 
-        if (s.normal_map && normal_tex != NULL_HANDLE)
+        if (s.normal_map && normal_tex != BINDLESS_NONE)
         {
             float3 tn = tex.sample(normal_tex, tex_sampler, s.uv).xyz * 2.0f - 1.0f;
             o.normal_len = length(tn);

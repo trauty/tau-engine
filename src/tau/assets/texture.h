@@ -30,7 +30,7 @@ namespace tau
         // a cube: its +X face, as every 2D reader sees it
         VkImageView view = VK_NULL_HANDLE;
         VmaAllocation allocation = VK_NULL_HANDLE;
-        u32 bindless_id = renderer::BINDLESS_NULL_HANDLE;
+        u32 bindless_id = renderer::BINDLESS_NONE;
         renderer::bindless_h bindless;
 
         // an HDRI: six faces (+X, -X, +Y, -Y, +Z, -Z), sampled through cube_id
@@ -38,7 +38,7 @@ namespace tau
         u32 mips = 1;
         VkImageView cube_view = VK_NULL_HANDLE;
         renderer::bindless_h cube_bindless;
-        u32 cube_id = renderer::BINDLESS_NULL_HANDLE;
+        u32 cube_id = renderer::BINDLESS_NONE;
         // the other faces' 2D views (previews), [0] is view
         std::array<VkImageView, 6> face_views = {};
         std::array<renderer::bindless_h, 6> face_bindless = {};

@@ -136,7 +136,7 @@ void cs_taa(uint3 tid: SV_DispatchThreadID, uint3 gtid: SV_GroupThreadID, uint3 
 
     float3 hist = 0.0f;
     float n_prev = 0.0f;
-    if (p.history != TAU_NULL_HANDLE && all(prev_uv > 0.0f) && all(prev_uv < 1.0f))
+    if (p.history != TAU_BINDLESS_NONE && all(prev_uv > 0.0f) && all(prev_uv < 1.0f))
     {
         // last frame's depth in the 3x3 around where the surface was (its jittered samples): it must bracket the
         // surface's there (a still one; a mover has no expected depth, the colour clip guards it)
