@@ -3,6 +3,7 @@
 #include "tau-editor/asset_cook.h"
 #include "tau-editor/asset_editors.h"
 #include "tau-editor/asset_files.h"
+#include "tau-editor/file_tree.h"
 #include "tau-editor/history.h"
 #include "tau-editor/prefab_edit.h"
 #include "tau-editor/prefab_stage.h"
@@ -36,7 +37,8 @@ namespace tau::editor::asset_watch
     {
         using clock_t = std::chrono::steady_clock;
 
-        constexpr auto POLL_INTERVAL = std::chrono::milliseconds(250);
+        // how often the queue of moved files is read; the file tree's thread gathers them
+        constexpr auto POLL_INTERVAL = std::chrono::milliseconds(50);
 
         // how long a file must hold still to count as written
         // tools save in stages, and cooking on the first movement cooks half a file
@@ -61,53 +63,7 @@ namespace tau::editor::asset_watch
             fs::path dir;
             std::string vfs_prefix;
             bool is_engine = false;
-            std::unordered_map<std::string, stamp_t> seen;
-            bool primed = false;
         };
-
-        // nominates paths whose mtime / size moved (the stat in tick decides) and lists the gone ones
-        // gone by the walk's exact names: a stat would find a case-only rename's old spelling on a case-insensitive
-        // disk
-        void collect_changes(root_t& root, std::vector<fs::path>& out, std::vector<fs::path>& gone)
-        {
-            std::error_code ec;
-            std::unordered_set<std::string> present;
-
-            for (fs::recursive_directory_iterator it(root.dir, ec), end; it != end; it.increment(ec))
-            {
-                if (ec || !it->is_regular_file(ec)) { continue; }
-
-                const std::string key = it->path().generic_string();
-                present.insert(key);
-
-                const stamp_t stamp = {it->last_write_time(ec).time_since_epoch().count(),
-                                       static_cast<u64>(it->file_size(ec))};
-                if (ec) { continue; }
-
-                stamp_t& known = root.seen[key];
-                if (known == stamp) { continue; }
-
-                known = stamp;
-
-                // the first walk defines unchanged, it is not a set of edits
-                if (root.primed) { out.push_back(it->path()); }
-            }
-
-            for (auto it = root.seen.begin(); it != root.seen.end();)
-            {
-                if (present.count(it->first) == 0)
-                {
-                    gone.emplace_back(it->first);
-                    it = root.seen.erase(it);
-                }
-                else
-                {
-                    it++;
-                }
-            }
-
-            root.primed = true;
-        }
 
         // reloads include a partly failed batch, whatever cooked is newer than what is loaded
         struct cook_outcome_t
@@ -418,6 +374,11 @@ namespace tau::editor::asset_watch
 
         g_state.running = !g_state.roots.empty();
         g_state.last_poll = clock_t::now();
+
+        // their files as they are now count as unchanged
+        std::vector<fs::path> dirs;
+        for (const root_t& root : g_state.roots) { dirs.push_back(root.dir); }
+        if (g_state.running) { file_tree::start(dirs); }
     }
 
     void stop()
@@ -436,6 +397,7 @@ namespace tau::editor::asset_watch
         }
         asset_files::write_pending_map(true);
 
+        file_tree::stop();
         g_state = {};
     }
 
@@ -625,9 +587,11 @@ namespace tau::editor::asset_watch
         if (now - g_state.last_poll < POLL_INTERVAL) { return; }
         g_state.last_poll = now;
 
+        // nominated: the stat below decides; gone by exact names (a stat would find a case-only rename's old spelling
+        // on a case-insensitive disk)
         g_candidates.clear();
         g_gone.clear();
-        for (root_t& root : g_state.roots) { collect_changes(root, g_candidates, g_gone); }
+        file_tree::take_changes(g_candidates, g_gone);
 
         for (const fs::path& path : g_gone)
         {

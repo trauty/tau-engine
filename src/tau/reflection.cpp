@@ -299,6 +299,60 @@ namespace tau::reflection
         return types ? types->generation : 0;
     }
 
+    u64 keys_hash()
+    {
+        const types_t* types = current();
+        if (!types) { return 0; }
+
+        u64 h = hash_string64("reflection keys");
+        const auto add = [&](const auto& value) { h = hash_bytes64(h, &value, sizeof(value)); };
+        const auto key_of = [](const type_t* type) { return type ? type->hash : 0u; };
+        for (const type_t* type : types->order)
+        {
+            add(type->hash);
+            add(type->kind);
+            add(type->defined);
+            add(type->data_asset);
+            add(type->component != nullptr);
+            add(key_of(type->element));
+            add(type->asset_type);
+            add(type->data_type);
+            for (const field_t& field : type->fields)
+            {
+                add(field.id);
+                add(key_of(field.type));
+                add(field.not_saved);
+            }
+            for (const enumerator_t& e : type->enumerators)
+            {
+                add(e.id);
+                add(e.value);
+            }
+            add(~0u);
+        }
+        for (const key_alias_t& a : types->aliases)
+        {
+            add(a.from_hash);
+            add(a.to_hash);
+        }
+        for (const migration_t& m : types->migrations) { add(m.key_hash); }
+        // a map: summed, its order does not count
+        u64 moves = 0;
+        for (const auto& [type_hash, list] : types->moves)
+        {
+            u64 m = hash_bytes64(hash_string64("moves"), &type_hash, sizeof(type_hash));
+            for (const stored_move_t& move : list)
+            {
+                m = hash_bytes64(m, &move.from_hash, sizeof(move.from_hash));
+                m = hash_bytes64(hash_bytes64(m, move.group.data(), move.group.size()), "|", 1);
+                m = hash_bytes64(m, move.to.data(), move.to.size());
+            }
+            moves += m;
+        }
+        add(moves);
+        return h;
+    }
+
     u32 current_key_hash(u32 hash)
     {
         const types_t* types = current();

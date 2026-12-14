@@ -29,6 +29,8 @@ namespace tau::editor::game_code
         namespace fs = std::filesystem;
 
         library_t g_lib;
+        // reflection::keys_hash() at the last unknown-key report
+        u64 g_reported_keys = 0;
 
         // newest build (Recompile or open gate), and the Recompile's
         build_t g_build;
@@ -158,8 +160,9 @@ namespace tau::editor::game_code
             g_lib.copy.clear();
         }
 
-        // the active world must be new: the library's types, then the scene
-        void run(editor_context_t& ctx, const library_t& lib, const nlohmann::json* scene)
+        // the active world must be new: the library's types, then the scene; reload: the files are reported again only
+        // when a saved key changed meaning (they can name no new unknown key otherwise)
+        void run(editor_context_t& ctx, const library_t& lib, const nlohmann::json* scene, bool reload)
         {
             g_lib = lib;
 
@@ -168,7 +171,9 @@ namespace tau::editor::game_code
 
             if (scene) { serialization::deserialize_scene(world, *scene); }
 
-            scene_io::report_unknown_keys(ctx);
+            const u64 keys = reflection::keys_hash();
+            if (!reload || keys != g_reported_keys) { scene_io::report_unknown_keys(ctx); }
+            g_reported_keys = keys;
         }
 
         // in Edit only: a reload keeps what saving the scene keeps
@@ -195,7 +200,7 @@ namespace tau::editor::game_code
             reflection::shutdown();
             release();
 
-            run(ctx, lib, &scene);
+            run(ctx, lib, &scene, true);
             world_t& world = engine::get_active_world();
             scene::detail::set_path(world, scene::active(world), scene_path);
             events::emit(events::event_e::WORLD_REPLACED, engine::get_active_world(), ctx);
@@ -314,7 +319,7 @@ namespace tau::editor::game_code
 
     void start(editor_context_t& ctx, const library_t& library)
     {
-        run(ctx, library, nullptr);
+        run(ctx, library, nullptr, false);
         TAU_LOG_INFO("EDITOR", "Successfully loaded game lib");
     }
 

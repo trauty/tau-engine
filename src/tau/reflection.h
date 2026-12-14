@@ -527,6 +527,9 @@ namespace tau::reflection
     TAU_ENGINE_API std::span<const type_t* const> all();
     // new with every build: what keeps type pointers checks it
     TAU_ENGINE_API u32 generation();
+    // what saved data is read by: each type's key, kind and fields (id, type, saved or not), enumerators, aliases, the
+    // keys with a migration (not what it does) and moved fields; builds with the same hash find the same unknown keys
+    TAU_ENGINE_API u64 keys_hash();
 
     namespace detail
     {

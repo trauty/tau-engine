@@ -7,6 +7,7 @@
 #include "tau-editor/commands.h"
 #include "tau-editor/data_edit.h"
 #include "tau-editor/events.h"
+#include "tau-editor/file_tree.h"
 #include "tau-editor/history.h"
 #include "tau-editor/panels/hierarchy.h"
 #include "tau-editor/prefab_edit.h"
@@ -54,6 +55,17 @@ namespace tau::editor::panels
             const asset_type_t* type = nullptr;
             // part of a model, shown in its band: read-only, rel is <model rel>/<name>
             bool sub = false;
+
+            // made at the listing
+            std::string vfs;
+            // the stem, a folder's name
+            std::string label;
+            // the type's key in capitals
+            std::string type_label;
+            // the label cut to fitted_width at fitted_font
+            std::string fitted;
+            f32 fitted_width = -1.0f;
+            f32 fitted_font = 0.0f;
         };
 
         struct folder_t
@@ -97,14 +109,16 @@ namespace tau::editor::panels
             std::vector<item_t> items;
             folder_t game_tree;
             folder_t engine_tree;
-            f64 listed_at = -1.0;
+            // the file tree's, at the listing
+            u64 listed_generation = 0;
             bool stale = true;
-            std::string listed_for;
 
             std::vector<std::string> selection;
             std::string anchor;
             std::string pending_click;
             bool dragged = false;
+            // a tile being dragged: drawn while scrolled away, its drag keeps its preview
+            std::string drag_source;
             // inspector switches on release, a press may become a drag
             std::string inspect_on_release;
 
@@ -122,8 +136,6 @@ namespace tau::editor::panels
         };
 
         state_t g;
-
-        constexpr f64 RELIST_SECONDS = 1.0;
 
         fs::path root_dir(const editor_context_t& ctx, root_e root)
         { return root == root_e::GAME ? fs::path(ctx.project.assets_dir) : project_manager::engine_layout().assets; }
@@ -167,62 +179,108 @@ namespace tau::editor::panels
                                [&](char a, char b) { return lower(a) == lower(b); }) != haystack.end();
         }
 
-        bool listed(const fs::path& path)
+        // not hidden, not a sidecar
+        bool listed(std::string_view name) { return !name.empty() && name.front() != '.' && !name.ends_with(".meta"); }
+
+        // no hidden folder on the way
+        bool listed_path(std::string_view rel)
         {
-            const std::string name = path.filename().string();
-            return !name.empty() && name.front() != '.' && path.extension() != ".meta";
+            for (size_t start = 0; start <= rel.size();)
+            {
+                const size_t slash = std::min(rel.find('/', start), rel.size());
+                if (!listed(rel.substr(start, slash - start))) { return false; }
+                start = slash + 1;
+            }
+            return true;
         }
 
-        void build_tree(const fs::path& root, folder_t& folder)
+        std::string_view name_of(std::string_view rel)
+        {
+            const size_t slash = rel.rfind('/');
+            return slash == std::string_view::npos ? rel : rel.substr(slash + 1);
+        }
+
+        const file_tree::root_t* tree_root(const file_tree::tree_t* tree, const fs::path& dir)
+        {
+            if (!tree || dir.empty()) { return nullptr; }
+            for (const file_tree::root_t& root : tree->roots)
+            {
+                if (root.dir == dir) { return &root; }
+            }
+            return nullptr;
+        }
+
+        void build_tree(const file_tree::root_t* root, folder_t& folder)
         {
             folder.children.clear();
-            std::error_code ec;
-            for (fs::directory_iterator it(root / folder.rel, ec), end; it != end; it.increment(ec))
-            {
-                if (ec || !it->is_directory(ec) || !listed(it->path())) { continue; }
-
-                folder_t child;
-                child.name = it->path().filename().string();
-                child.rel = join(folder.rel, child.name);
-                build_tree(root, child);
-                folder.children.push_back(std::move(child));
-            }
-            std::sort(folder.children.begin(), folder.children.end(),
-                      [](const folder_t& a, const folder_t& b) { return a.name < b.name; });
+            if (!root) { return; }
+            file_tree::for_children(root->entries, folder.rel,
+                                    [&](const file_tree::entry_t& entry)
+                                    {
+                                        const std::string_view name = name_of(entry.rel);
+                                        if (!entry.is_dir || !listed(name)) { return; }
+                                        folder_t& child = folder.children.emplace_back();
+                                        child.name = name;
+                                        child.rel = entry.rel;
+                                    });
+            for (folder_t& child : folder.children) { build_tree(root, child); }
         }
 
+        std::string type_label(const item_t& item)
+        {
+            if (item.is_dir) { return {}; }
+            if (!item.type) { return "FILE"; }
+
+            std::string label(item.type->key);
+            std::transform(label.begin(), label.end(), label.begin(), [](unsigned char c) { return std::toupper(c); });
+            return label;
+        }
+
+        item_t make_item(std::string rel, bool is_dir, const asset_type_t* type, bool sub)
+        {
+            item_t item;
+            item.name = name_of(rel);
+            item.rel = std::move(rel);
+            item.is_dir = is_dir;
+            item.type = type;
+            item.sub = sub;
+            item.vfs = vfs_of(g.root, item.rel);
+            item.label = is_dir ? item.name : fs::path(item.name).stem().string();
+            item.type_label = type_label(item);
+            return item;
+        }
+
+        // from the file tree, no disk access
         void relist(const editor_context_t& ctx)
         {
-            const fs::path root = root_dir(ctx, g.root);
-            g.listed_for = std::to_string(static_cast<i32>(g.root)) + "|" + g.dir + "|" + g.search;
+            const std::shared_ptr<const file_tree::tree_t> tree = file_tree::tree();
+            g.listed_generation = tree ? tree->generation : 0;
+            const file_tree::root_t* root = tree_root(tree.get(), root_dir(ctx, g.root));
 
             g.items.clear();
-            auto add = [&](const fs::directory_entry& entry)
+            auto add = [&](const file_tree::entry_t& entry)
             {
-                std::error_code ec;
-                item_t item;
-                item.name = entry.path().filename().string();
-                item.rel = fs::relative(entry.path(), root, ec).generic_string();
-                item.is_dir = entry.is_directory(ec);
-                if (!item.is_dir) { item.type = assets::type_by_path(item.name); }
-                g.items.push_back(std::move(item));
+                const asset_type_t* type = entry.is_dir ? nullptr : assets::type_by_path(name_of(entry.rel));
+                g.items.push_back(make_item(entry.rel, entry.is_dir, type, false));
             };
 
-            std::error_code ec;
-            if (g.search[0] != '\0')
+            if (root && g.search[0] != '\0')
             {
-                for (fs::recursive_directory_iterator it(root, ec), end; it != end; it.increment(ec))
+                for (const file_tree::entry_t& entry : root->entries)
                 {
-                    if (ec || !listed(it->path()) || it->is_directory(ec)) { continue; }
-                    if (contains_ci(it->path().filename().string(), g.search)) { add(*it); }
+                    if (!entry.is_dir && contains_ci(name_of(entry.rel), g.search) && listed_path(entry.rel))
+                    {
+                        add(entry);
+                    }
                 }
             }
-            else
+            else if (root)
             {
-                for (fs::directory_iterator it(root / g.dir, ec), end; it != end; it.increment(ec))
-                {
-                    if (!ec && listed(it->path())) { add(*it); }
-                }
+                file_tree::for_children(root->entries, g.dir,
+                                        [&](const file_tree::entry_t& entry)
+                                        {
+                                            if (listed(name_of(entry.rel))) { add(entry); }
+                                        });
             }
 
             std::sort(g.items.begin(), g.items.end(),
@@ -236,38 +294,32 @@ namespace tau::editor::panels
 
             for (size_t i = 0; i < g.items.size(); i++)
             {
-                const item_t model = g.items[i];
+                const item_t& model = g.items[i];
                 if (!model.type || !model.type->has_sub_assets || !g.open_models.contains(model.rel)) { continue; }
 
-                const model_t* manifest = assets::get(assets::load<model_t>(vfs_of(g.root, model.rel)));
+                const model_t* manifest = assets::get(assets::load<model_t>(model.vfs));
                 if (!manifest) { continue; }
 
                 std::vector<item_t> parts;
                 for (const model_sub_asset_t& sub : manifest->sub_assets)
                 {
                     parts.push_back(
-                        {sub.name, model.rel + "/" + sub.name, false, assets::type_by_id(sub.type_id), true});
+                        make_item(model.rel + "/" + sub.name, false, assets::type_by_id(sub.type_id), true));
                 }
-                g.items.insert(g.items.begin() + static_cast<std::ptrdiff_t>(i) + 1, parts.begin(), parts.end());
+                g.items.insert(g.items.begin() + static_cast<std::ptrdiff_t>(i) + 1,
+                               std::make_move_iterator(parts.begin()), std::make_move_iterator(parts.end()));
                 i += parts.size();
             }
 
-            std::erase_if(g.selection,
-                          [](const std::string& rel)
-                          {
-                              return std::none_of(g.items.begin(), g.items.end(),
-                                                  [&](const item_t& item) { return item.rel == rel; });
-                          });
+            std::unordered_set<std::string_view> present;
+            for (const item_t& item : g.items) { present.insert(item.rel); }
+            std::erase_if(g.selection, [&](const std::string& rel) { return !present.contains(rel); });
 
             g.game_tree.name = "Assets";
-            build_tree(root_dir(ctx, root_e::GAME), g.game_tree);
+            build_tree(tree_root(tree.get(), root_dir(ctx, root_e::GAME)), g.game_tree);
             g.engine_tree.name = "Engine";
-            if (!project_manager::engine_layout().assets.empty())
-            {
-                build_tree(project_manager::engine_layout().assets, g.engine_tree);
-            }
+            build_tree(tree_root(tree.get(), root_dir(ctx, root_e::ENGINE)), g.engine_tree);
 
-            g.listed_at = ImGui::GetTime();
             g.stale = false;
         }
 
@@ -473,23 +525,27 @@ namespace tau::editor::panels
             return editor ? editor->color : IM_COL32(150, 150, 150, 255);
         }
 
-        std::string type_label(const item_t& item)
-        {
-            if (item.is_dir) { return {}; }
-            if (!item.type) { return "FILE"; }
-
-            std::string label(item.type->key);
-            std::transform(label.begin(), label.end(), label.begin(), [](unsigned char c) { return std::toupper(c); });
-            return label;
-        }
-
-        std::string fitted(const std::string& text, f32 width)
+        // cut with an ellipsis to width, at a character's start
+        std::string fit(const std::string& text, f32 width)
         {
             if (ImGui::CalcTextSize(text.c_str()).x <= width) { return text; }
 
-            std::string cut = text;
-            while (!cut.empty() && ImGui::CalcTextSize((cut + "...").c_str()).x > width) { cut.pop_back(); }
-            return cut + "...";
+            const f32 room = std::max(width - ImGui::CalcTextSize("...").x, 0.0f);
+            const char* end = text.c_str();
+            ImGui::GetFont()->CalcTextSizeA(ImGui::GetFontSize(), room, 0.0f, text.c_str(), text.c_str() + text.size(),
+                                            &end);
+            return std::string(text.c_str(), end) + "...";
+        }
+
+        const std::string& fitted(item_t& item, f32 width)
+        {
+            if (item.fitted_width != width || item.fitted_font != ImGui::GetFontSize())
+            {
+                item.fitted = fit(item.label, width);
+                item.fitted_width = width;
+                item.fitted_font = ImGui::GetFontSize();
+            }
+            return item.fitted;
         }
 
         void draw_icon(ImDrawList* draw, const item_t& item, ImVec2 min, ImVec2 max)
@@ -497,7 +553,7 @@ namespace tau::editor::panels
             const asset_editors::asset_editor_t* editor = item.type ? asset_editors::of(item.type->id) : nullptr;
             if (editor && editor->subject)
             {
-                if (const std::optional<thumbnails::tile_t> tile = thumbnails::request(vfs_of(g.root, item.rel)))
+                if (const std::optional<thumbnails::tile_t> tile = thumbnails::request(item.vfs))
                 {
                     draw->AddImage((ImTextureID)(intptr_t)tile->image, min, max, ImVec2(tile->uv0.x, tile->uv0.y),
                                    ImVec2(tile->uv1.x, tile->uv1.y));
@@ -519,18 +575,17 @@ namespace tau::editor::panels
             draw->AddRectFilled(min, max, color & IM_COL32(255, 255, 255, 90), 4.0f);
             draw->AddRect(min, max, color, 4.0f, 0, 2.0f);
 
-            const std::string label = type_label(item);
-            const ImVec2 size = ImGui::CalcTextSize(label.c_str());
+            const ImVec2 size = ImGui::CalcTextSize(item.type_label.c_str());
             draw->AddText(ImVec2((min.x + max.x - size.x) * 0.5f, (min.y + max.y - size.y) * 0.5f),
-                          ImGui::GetColorU32(ImGuiCol_Text), label.c_str());
+                          ImGui::GetColorU32(ImGuiCol_Text), item.type_label.c_str());
         }
 
         bool unsaved(const item_t& item)
         {
             if (item.is_dir || !item.type) { return false; }
-            const std::string vfs = vfs_of(g.root, item.rel);
             const asset_editors::asset_editor_t* editor = asset_editors::of(item.type->id);
-            return history::is_dirty(history::asset_doc(vfs)) || (editor && editor->unsaved && editor->unsaved(vfs));
+            return history::is_dirty(history::asset_doc(item.vfs)) ||
+                   (editor && editor->unsaved && editor->unsaved(item.vfs));
         }
 
         void item_context_menu(const editor_context_t& ctx, const item_t& item)
@@ -538,7 +593,7 @@ namespace tau::editor::panels
             if (!ImGui::BeginPopupContextItem()) { return; }
 
             const bool editing = ctx.mode == editor_mode_e::EDIT;
-            const history::doc_t doc = history::asset_doc(vfs_of(g.root, item.rel));
+            const history::doc_t doc = history::asset_doc(item.vfs);
             if (ImGui::MenuItem("Save", nullptr, false, editing && unsaved(item))) { history::save_asset(doc); }
             if (ImGui::MenuItem("Revert", nullptr, false, editing && unsaved(item))) { history::revert_asset(doc); }
             ImGui::Separator();
@@ -582,11 +637,10 @@ namespace tau::editor::panels
             g.stale = true;
         }
 
-        void draw_tile(world_t& world, editor_context_t& ctx, const item_t& item)
+        void draw_tile(world_t& world, editor_context_t& ctx, item_t& item, bool selected)
         {
             const f32 text_h = ImGui::GetTextLineHeightWithSpacing();
             const ImVec2 pos = ImGui::GetCursorScreenPos();
-            const bool selected = std::find(g.selection.begin(), g.selection.end(), item.rel) != g.selection.end();
             const bool renaming = g.renaming == item.rel;
 
             const bool model = item.type && item.type->has_sub_assets;
@@ -613,10 +667,8 @@ namespace tau::editor::panels
 
             if (!renaming)
             {
-                const std::string mark = unsaved(item) ? "*" : "";
-                const std::string name = fitted(item.is_dir ? item.name : fs::path(item.name).stem().string(),
-                                                g.tile - 4.0f - ImGui::CalcTextSize(mark.c_str()).x) +
-                                         mark;
+                const char* mark = unsaved(item) ? "*" : "";
+                const std::string name = fitted(item, g.tile - 4.0f - ImGui::CalcTextSize(mark).x) + mark;
                 const f32 w = ImGui::CalcTextSize(name.c_str()).x;
                 draw->AddText(ImVec2(pos.x + (g.tile - w) * 0.5f, pos.y + g.tile), ImGui::GetColorU32(ImGuiCol_Text),
                               name.c_str());
@@ -645,15 +697,15 @@ namespace tau::editor::panels
                              item.type ? asset_editors::of(item.type->id) : nullptr;
                          editor && editor->open)
                 {
-                    editor->open(world, ctx, vfs_of(g.root, item.rel));
+                    editor->open(world, ctx, item.vfs);
                 }
             }
 
             if (ImGui::BeginDragDropSource())
             {
                 g.dragged = true;
-                const std::string vfs = vfs_of(g.root, item.rel);
-                ImGui::SetDragDropPayload(ASSET_PAYLOAD, vfs.c_str(), vfs.size() + 1);
+                g.drag_source = item.rel;
+                ImGui::SetDragDropPayload(ASSET_PAYLOAD, item.vfs.c_str(), item.vfs.size() + 1);
                 const size_t count = selected ? g.selection.size() : 1;
                 if (count > 1) { ImGui::Text("%zu items", count); }
                 else
@@ -715,12 +767,38 @@ namespace tau::editor::panels
             const f32 spacing = ImGui::GetStyle().ItemSpacing.x;
             const f32 avail = ImGui::GetContentRegionAvail().x;
             const i32 columns = std::max(1, static_cast<i32>((avail + spacing) / (g.tile + spacing)));
+            const i32 count = static_cast<i32>(g.items.size());
 
-            for (size_t i = 0; i < g.items.size(); i++)
+            // owns its strings: a click while drawing replaces the selection
+            const std::unordered_set<std::string> selected(g.selection.begin(), g.selection.end());
+            if (!ImGui::GetDragDropPayload()) { g.drag_source.clear(); }
+
+            // by rows, the tiles in view; a tile being renamed or dragged keeps its widgets alive off screen
+            ImGuiListClipper clipper;
+            clipper.Begin((count + columns - 1) / columns);
+            for (const std::string* kept : {&g.renaming, &g.drag_source})
             {
-                if (i % static_cast<size_t>(columns) != 0) { ImGui::SameLine(); }
-                draw_tile(world, ctx, g.items[i]);
+                if (kept->empty()) { continue; }
+                const auto it =
+                    std::find_if(g.items.begin(), g.items.end(), [&](const item_t& item) { return item.rel == *kept; });
+                if (it != g.items.end())
+                {
+                    clipper.IncludeItemByIndex(static_cast<i32>(it - g.items.begin()) / columns);
+                }
             }
+            while (clipper.Step())
+            {
+                for (i32 row = clipper.DisplayStart; row < clipper.DisplayEnd; row++)
+                {
+                    for (i32 i = row * columns; i < std::min(count, (row + 1) * columns); i++)
+                    {
+                        if (i != row * columns) { ImGui::SameLine(); }
+                        item_t& item = g.items[static_cast<size_t>(i)];
+                        draw_tile(world, ctx, item, selected.contains(item.rel));
+                    }
+                }
+            }
+            clipper.End();
 
             if (g.items.empty()) { ImGui::TextDisabled(g.search[0] != '\0' ? "Nothing matches" : "Empty folder"); }
 
@@ -735,11 +813,29 @@ namespace tau::editor::panels
             if (g.root == root_e::GAME && g.search[0] == '\0') { grid_drop_target(ctx); }
         }
 
+        // the folders an action wrote into, listed again before the browser relists
+        void sync_folders(const editor_context_t& ctx, const action_t& action, const std::vector<std::string>& rels)
+        {
+            const fs::path root = root_dir(ctx, g.root);
+            std::vector<fs::path> dirs = {root / g.dir};
+            const auto parent = [&](const std::string& rel) { dirs.push_back((root / rel).parent_path()); };
+            parent(action.rel);
+            for (const std::string& rel : action.rels) { parent(rel); }
+            for (const std::string& rel : rels) { parent(rel); }
+            if (action.kind == action_kind_e::MOVE || action.kind == action_kind_e::MAKE_PREFAB)
+            {
+                dirs.push_back(root / action.rel);
+            }
+            file_tree::sync(dirs);
+        }
+
         void run_action(world_t& world, editor_context_t& ctx)
         {
             const action_t action = std::move(g.action);
             g.action = {};
             if (ctx.mode != editor_mode_e::EDIT) { return; }
+            // a remove clears it
+            const std::vector<std::string> touched = g.selection;
 
             // a model's parts are no files: no rename, duplicate, delete or move
             const auto is_part = [](const std::string& rel)
@@ -811,6 +907,7 @@ namespace tau::editor::panels
                 if (entity != ecs::NULL_ENTITY)
                 {
                     const std::string made_prefab = prefab_edit::create(world, entity, action.rel);
+                    sync_folders(ctx, action, touched);
                     relist(ctx);
                     if (!made_prefab.empty()) { g.selection = {made_prefab}; }
                 }
@@ -818,6 +915,10 @@ namespace tau::editor::panels
             }
             }
 
+            std::vector<std::string> written = touched;
+            written.insert(written.end(), g.selection.begin(), g.selection.end());
+            if (!made.empty()) { written.push_back(made); }
+            sync_folders(ctx, action, written);
             relist(ctx);
 
             if (!made.empty() && find_item(made))
@@ -882,8 +983,8 @@ namespace tau::editor::panels
     {
         if (ImGui::Begin("Assets"))
         {
-            const f64 now = ImGui::GetTime();
-            if (g.stale || now - g.listed_at > RELIST_SECONDS) { relist(ctx); }
+            const std::shared_ptr<const file_tree::tree_t> tree = file_tree::tree();
+            if (g.stale || (tree ? tree->generation : 0) != g.listed_generation) { relist(ctx); }
 
             ImGui::BeginDisabled(!editable(ctx));
             if (ImGui::Button("+ New")) { ImGui::OpenPopup("##new_asset"); }
