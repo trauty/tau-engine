@@ -11,7 +11,6 @@
 #include "tau/rhi/gpu_structs.h"
 #include "tau/rhi/graph.h"
 #include "tau/rhi/shader_shared.h"
-#include "tau/rhi/swapchain.h"
 #include "tau/vfs.h"
 
 #include <algorithm>
@@ -259,7 +258,7 @@ namespace tau::renderer::pipelines
                 for (u32 i = 0; i < d.color_count; i++)
                 {
                     const VkFormat f = static_cast<VkFormat>(d.color_formats[i]);
-                    color_formats[i] = f == VK_FORMAT_UNDEFINED ? swapchain::state().format : f;
+                    color_formats[i] = f == VK_FORMAT_UNDEFINED ? ctx.surface_format.format : f;
                 }
                 const VkPipelineRenderingCreateInfo rendering = {
                     .sType = VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO,

@@ -147,6 +147,31 @@ static ImGuiID default_dock_layout()
     return dockspace_id;
 }
 
+// Inter for the UI, Noto Sans CJK merged in for what Inter lacks (both SIL OFL, lib/fonts); glyphs bake when first
+// drawn; ImGui's own font without the files
+static void load_fonts()
+{
+    constexpr f32 SIZE = 15.0f;
+    ImGuiIO& io = ImGui::GetIO();
+    const std::filesystem::path dir = tau::editor::project_manager::engine_layout().root / "lib" / "fonts";
+    const std::string ui = (dir / "inter" / "Inter-Regular.ttf").string();
+    const std::string cjk = (dir / "noto-cjk" / "NotoSansCJKsc-Regular.otf").string();
+
+    std::error_code ec;
+    if (!std::filesystem::is_regular_file(ui, ec) || !io.Fonts->AddFontFromFileTTF(ui.c_str(), SIZE))
+    {
+        TAU_LOG_WARN("EDITOR", "No UI font at {}: ImGui's own", ui);
+        io.Fonts->AddFontDefaultVector();
+        return;
+    }
+    ImFontConfig merge;
+    merge.MergeMode = true;
+    if (!std::filesystem::is_regular_file(cjk, ec) || !io.Fonts->AddFontFromFileTTF(cjk.c_str(), SIZE, &merge))
+    {
+        TAU_LOG_WARN("EDITOR", "No CJK font at {}: those characters show as '?'", cjk);
+    }
+}
+
 // XWayland reports zero-size monitors while every monitor is off, and ImGui asserts on them
 static void new_imgui_frame()
 {
@@ -300,10 +325,9 @@ int main(int argc, char** argv)
     io.IniFilename = ini_file.c_str();
     io.ConfigFlags |= ImGuiConfigFlags_DockingEnable;
     io.ConfigFlags |= ImGuiConfigFlags_ViewportsEnable;
-    io.Fonts->AddFontDefaultVector();
+    load_fonts();
     ImGui_ImplSDL3_InitForVulkan(tau::window::get_window());
     tau::editor::imgui::init();
-    tau::editor::imgui::init_multiviewport();
 
     static tau::editor_context_t editor_ctx;
     tau::editor::handles::init(editor_ctx);

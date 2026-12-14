@@ -7,7 +7,6 @@
 #include "tau/log.h"
 #include "tau/rhi/context.h"
 #include "tau/rhi/pipelines.h"
-#include "tau/rhi/swapchain.h"
 #include "tau/vfs.h"
 
 #include <cstring>
@@ -123,7 +122,7 @@ namespace tau
             for (u32 i = 0; i < k.header.color_count; i++)
             {
                 const VkFormat f = static_cast<VkFormat>(k.header.color_formats[i]);
-                shader.target_formats.push_back(f == VK_FORMAT_UNDEFINED ? renderer::swapchain::state().format : f);
+                shader.target_formats.push_back(f == VK_FORMAT_UNDEFINED ? renderer::ctx.surface_format.format : f);
             }
             break;
         }

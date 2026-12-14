@@ -79,6 +79,9 @@ namespace tau::renderer
         device::device_caps_t caps;
 
         VkFormat depth_format = VK_FORMAT_UNDEFINED;
+        // chosen at init from the window's surface, also when minimised; every swapchain and the pipelines that target
+        // one use it; headless: B8G8R8A8_SRGB
+        VkSurfaceFormatKHR surface_format = {VK_FORMAT_UNDEFINED, VK_COLOR_SPACE_SRGB_NONLINEAR_KHR};
 
         frame_slot_t frames[MAX_FRAMES_IN_FLIGHT];
         u32 cur_frame = 0;
@@ -110,12 +113,13 @@ namespace tau::renderer
         bool shader_stats = false;
         std::vector<const char*> required_instance_exts;
         bindless_limits_t bindless_limits = {};
-        bool vsync = true;
     };
 
-    // device, bindless, material heap, transfer, swapchain, frame slots, timeline, pipelines
+    // device, bindless, material heap, transfer, surface format, frame slots, timeline, pipelines
     bool init_context(const context_config_t& config, SDL_Window* window);
     void shutdown_context();
+    // after VK_ERROR_SURFACE_LOST_KHR, once the window's swapchain is destroyed; false: no surface
+    bool recreate_surface();
 
     // until the GPU finished the slot's previous frame; once per frame
     void wait_for_frame();

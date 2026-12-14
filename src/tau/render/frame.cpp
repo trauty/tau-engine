@@ -65,6 +65,7 @@
 #include "tau/systems/camera.h"
 #include "tau/systems/transform.h"
 #include "tau/time.h"
+#include "tau/window.h"
 #include "tau/world.h"
 
 #include <algorithm>
@@ -144,10 +145,10 @@ namespace tau::renderer::frame
 
         VkExtent2D g_logical_extent = {0, 0};
 
+        // the window's; none headless
+        swapchain::swapchain_t g_swapchain;
         bool image_acquired = false;
         u32 acquired_index = 0;
-        // a window resize, vsync change or SUBOPTIMAL / OUT_OF_DATE: rebuilt once no image is held
-        bool g_rebuild = false;
         bool g_acquire_failed_reported = false;
 
         // per view globals: MAX_VIEWS_PER_FRAME slots per frame in flight
@@ -179,18 +180,26 @@ namespace tau::renderer::frame
         TracyVkCtx tracy_vk_ctx = nullptr;
 #endif
 
-        void resize_swapchain()
+        void build_swapchain()
         {
-            g_rebuild = false;
-            swapchain::resize();
+            i32 w = 0, h = 0;
+            tau::window::get_window_size(&w, &h);
+            swapchain::build(g_swapchain, {static_cast<u32>(std::max(w, 0)), static_cast<u32>(std::max(h, 0))});
+        }
+
+        // the swapchain and its retired ones go before their surface; the next acquire builds a new one
+        void replace_surface()
+        {
+            swapchain::destroy(g_swapchain);
+            g_swapchain.surface = recreate_surface() ? ctx.surface : VK_NULL_HANDLE;
         }
 
         // false: no image this tick
         bool acquire(u32* image_index)
         {
-            if (swapchain::state().handle == VK_NULL_HANDLE && !ctx.caps.headless)
+            if (g_swapchain.handle == VK_NULL_HANDLE && !ctx.caps.headless)
             {
-                g_rebuild = true;
+                g_swapchain.rebuild = true;
                 return false;
             }
 
@@ -201,19 +210,14 @@ namespace tau::renderer::frame
             else
             {
                 // SUBOPTIMAL acquired the image: render and present it, rebuild after
-                const VkResult res = swapchain::acquire(slot.acquire_semaphore, image_index);
-                if (res == VK_SUBOPTIMAL_KHR) { g_rebuild = true; }
-                else if (res == VK_ERROR_OUT_OF_DATE_KHR)
+                const VkResult res = swapchain::acquire(g_swapchain, slot.acquire_semaphore, image_index);
+                if (res == VK_ERROR_OUT_OF_DATE_KHR) { return false; }
+                if (res == VK_ERROR_SURFACE_LOST_KHR)
                 {
-                    g_rebuild = true;
+                    replace_surface();
                     return false;
                 }
-                else if (res == VK_ERROR_SURFACE_LOST_KHR)
-                {
-                    swapchain::recreate_surface();
-                    return false;
-                }
-                else if (res != VK_SUCCESS)
+                if (res != VK_SUCCESS && res != VK_SUBOPTIMAL_KHR)
                 {
                     if (!g_acquire_failed_reported)
                     {
@@ -239,15 +243,13 @@ namespace tau::renderer::frame
                 .prologue = frame_data.prologue,
                 .wait = ctx.caps.headless ? VK_NULL_HANDLE : frame_data.acquire_semaphore,
                 .wait_stage = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
-                .signal = ctx.caps.headless ? VK_NULL_HANDLE : swapchain::state().release_semaphores[image_index],
+                .signal = ctx.caps.headless ? VK_NULL_HANDLE : g_swapchain.release_semaphores[image_index],
                 .render_value = value,
             });
             frame_data.target_timeline_value = value;
             if (ctx.caps.headless) { return; }
 
-            const VkResult res = swapchain::present(image_index);
-            if (res == VK_ERROR_SURFACE_LOST_KHR) { swapchain::recreate_surface(); }
-            else if (res == VK_SUBOPTIMAL_KHR || res == VK_ERROR_OUT_OF_DATE_KHR) { g_rebuild = true; }
+            if (swapchain::present(g_swapchain, image_index) == VK_ERROR_SURFACE_LOST_KHR) { replace_surface(); }
         }
 
         u32 view_globals_offset_at(u32 view_index)
@@ -506,7 +508,14 @@ namespace tau::renderer::frame
 
     void init()
     {
-        if (!ctx.caps.headless) { g_logical_extent = swapchain::state().logical_extent; }
+        if (!ctx.caps.headless)
+        {
+            g_swapchain.surface = ctx.surface;
+            g_swapchain.present =
+                settings::get().renderer.vsync ? swapchain::present_e::VSYNC : swapchain::present_e::UNCAPPED;
+            build_swapchain();
+            g_logical_extent = g_swapchain.logical_extent;
+        }
 
         void* tracy = nullptr;
 #ifdef TAU_ENABLE_PROFILING
@@ -670,6 +679,7 @@ namespace tau::renderer::frame
 
         if (g_globals_buffer != VK_NULL_HANDLE) { vmaDestroyBuffer(ctx.allocator, g_globals_buffer, g_globals_alloc); }
         g_globals_buffer = VK_NULL_HANDLE;
+        swapchain::destroy(g_swapchain);
 
 #ifdef TAU_ENABLE_PROFILING
         if (tracy_vk_ctx) { TracyVkDestroy(tracy_vk_ctx); }
@@ -679,11 +689,11 @@ namespace tau::renderer::frame
 
     void begin()
     {
-        if (image_acquired || (swapchain::state().handle == VK_NULL_HANDLE && !ctx.caps.headless)) { return; }
+        if (image_acquired || (g_swapchain.handle == VK_NULL_HANDLE && !ctx.caps.headless)) { return; }
         image_acquired = acquire(&acquired_index);
     }
 
-    void on_window_resized() { g_rebuild = true; }
+    void on_window_resized() { g_swapchain.rebuild = true; }
 
     namespace
     {
@@ -726,7 +736,7 @@ namespace tau::renderer::frame
         {
             if (out.target_hash == "Swapchain"_h && swapchain.valid()) { return swapchain; }
             return graph::persistent_image(g, "OutputTarget",
-                                           {.format = swapchain::state().format,
+                                           {.format = ctx.surface_format.format,
                                             .width = out.extent.width,
                                             .height = out.extent.height,
                                             .clear = OUTPUT_CLEAR,
@@ -812,7 +822,7 @@ namespace tau::renderer::frame
             };
             const VkRenderingInfo rendering = {
                 .sType = VK_STRUCTURE_TYPE_RENDERING_INFO,
-                .renderArea = {{0, 0}, swapchain::state().extent},
+                .renderArea = {{0, 0}, g_swapchain.extent},
                 .layerCount = 1,
                 .colorAttachmentCount = 1,
                 .pColorAttachments = &color,
@@ -1062,14 +1072,15 @@ namespace tau::renderer::frame
             }
 
             for (view_frame_t& f : g_view_frames) { declare_scene(g, f.t); }
-            const swapchain::swapchain_t& sc = swapchain::state();
             graph::image_h swapchain_image;
             if (in.swapchain != VK_NULL_HANDLE)
             {
-                swapchain_image = graph::import_image(
-                    g, "Swapchain", in.swapchain, in.swapchain_view,
-                    {.format = sc.format, .width = sc.extent.width, .height = sc.extent.height, .clear = OUTPUT_CLEAR},
-                    VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
+                swapchain_image = graph::import_image(g, "Swapchain", in.swapchain, in.swapchain_view,
+                                                      {.format = ctx.surface_format.format,
+                                                       .width = g_swapchain.extent.width,
+                                                       .height = g_swapchain.extent.height,
+                                                       .clear = OUTPUT_CLEAR},
+                                                      VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
             }
             for (u32 i = 0; i < view_count; i++)
             {
@@ -1188,7 +1199,7 @@ namespace tau::renderer::frame
                 output_target_t o = frame_outputs[i];
                 if (o.target_hash == "Swapchain"_h || o.extent.width == 0 || o.extent.height == 0)
                 {
-                    o.extent = swapchain::state().extent;
+                    o.extent = g_swapchain.extent;
                 }
                 if (o.extent.width == 0 || o.extent.height == 0) { continue; }
                 const bool taken =
@@ -1279,14 +1290,15 @@ namespace tau::renderer::frame
         g_dt_smooth = g_dt_smooth > 0.0f ? g_dt_smooth + (dt - g_dt_smooth) * 0.05f : dt;
 
         settings::refresh();
-        const bool vsync = settings::get().renderer.vsync;
-        if (vsync != swapchain::vsync() && !ctx.caps.headless)
+        const swapchain::present_e present =
+            settings::get().renderer.vsync ? swapchain::present_e::VSYNC : swapchain::present_e::UNCAPPED;
+        if (present != g_swapchain.present && !ctx.caps.headless)
         {
-            swapchain::set_vsync(vsync);
-            g_rebuild = true;
+            g_swapchain.present = present;
+            g_swapchain.rebuild = true;
         }
         // a held image is presented first
-        if (g_rebuild && !image_acquired) { resize_swapchain(); }
+        if (g_swapchain.rebuild && !image_acquired) { build_swapchain(); }
 
         u64 completed_frame = 0;
         vkGetSemaphoreCounterValue(ctx.device, ctx.timeline_semaphore, &completed_frame);
@@ -1298,7 +1310,7 @@ namespace tau::renderer::frame
         u32 index = acquired_index;
         if (!image_acquired && !acquire(&index))
         {
-            if (g_rebuild) { resize_swapchain(); }
+            if (g_swapchain.rebuild) { build_swapchain(); }
             return;
         }
 
@@ -1318,7 +1330,7 @@ namespace tau::renderer::frame
 #endif
         gpu_timers::begin_frame(cmd, ctx.cur_frame);
 
-        g_pre_rotation = swapchain::pre_rotation();
+        g_pre_rotation = swapchain::pre_rotation(g_swapchain);
 
         const bool has_main =
             std::ranges::any_of(pending_views, [](const pending_view_t& p) { return p.name_hash == MAIN_VIEW; });
@@ -1344,7 +1356,7 @@ namespace tau::renderer::frame
         for (const output_target_t& out : frame_outputs)
         {
             if (out.view_hash != MAIN_VIEW) { continue; }
-            g_logical_extent = out.target_hash == "Swapchain"_h ? swapchain::state().logical_extent : out.extent;
+            g_logical_extent = out.target_hash == "Swapchain"_h ? g_swapchain.logical_extent : out.extent;
         }
 
         flat_map_t<u32>& overlay_offsets = g_overlay_offsets[ctx.cur_frame];
@@ -1377,8 +1389,8 @@ namespace tau::renderer::frame
         inputs_t inputs;
         if (!ctx.caps.headless)
         {
-            inputs.swapchain = swapchain::state().images[index];
-            inputs.swapchain_view = swapchain::state().views[index];
+            inputs.swapchain = g_swapchain.images[index];
+            inputs.swapchain_view = g_swapchain.views[index];
         }
         record_graph(cmd, world, inputs);
 
@@ -1396,7 +1408,7 @@ namespace tau::renderer::frame
         g_noise_frame++;
         image_acquired = false;
 
-        if (g_rebuild) { resize_swapchain(); }
+        if (g_swapchain.rebuild) { build_swapchain(); }
     }
 
     void use_tables(graph::graph_t& g, graph::pass_h pass, const world_targets_t& w)

@@ -6,14 +6,36 @@
 
 #include <vector>
 
-// the window's swapchain; headless keeps only the format
+// a window's swapchain as a value: the main window's (frame) and the editor's platform windows are instances; every
+// swapchain uses ctx.surface_format; main thread only
 namespace tau::renderer::swapchain
 {
-    struct swapchain_t
+    enum class present_e : u8
+    {
+        // FIFO
+        VSYNC,
+        // IMMEDIATE, else MAILBOX, else FIFO: timing runs
+        UNCAPPED,
+        // MAILBOX, else IMMEDIATE, else FIFO: never waits for a vblank
+        LATEST,
+    };
+
+    // an old swapchain after a rebuild: freed once the render timeline passed its value (its presents are behind it)
+    struct retired_t
     {
         VkSwapchainKHR handle = VK_NULL_HANDLE;
-        // chosen at init, also without a swapchain (minimised)
-        VkFormat format = VK_FORMAT_UNDEFINED;
+        std::vector<VkImageView> views;
+        std::vector<VkSemaphore> release_semaphores;
+        u64 value = 0;
+    };
+
+    struct swapchain_t
+    {
+        // not owned
+        VkSurfaceKHR surface = VK_NULL_HANDLE;
+        present_e present = present_e::VSYNC;
+
+        VkSwapchainKHR handle = VK_NULL_HANDLE;
         // physical, rotated with the surface
         VkExtent2D extent = {0, 0};
         // as the window sees it
@@ -22,26 +44,31 @@ namespace tau::renderer::swapchain
 
         std::vector<VkImage> images;
         std::vector<VkImageView> views;
+        // per image: signalled by the submit that draws it, waited by its present
         std::vector<VkSemaphore> release_semaphores;
+
+        // a resize, a present mode change, SUBOPTIMAL or OUT_OF_DATE: build() once no image is held
+        bool rebuild = false;
+        std::vector<retired_t> retired;
     };
 
-    // vsync off: IMMEDIATE, else MAILBOX, for timing runs; false: nothing created (no surface, minimised)
-    bool init(bool vsync);
-    bool vsync();
-    // takes effect at the next resize
-    void set_vsync(bool vsync);
-    void shutdown();
-    // false: nothing created
-    bool resize();
-    // after VK_ERROR_SURFACE_LOST_KHR, waits for the graphics queue; the next acquire reports out of date
-    void recreate_surface();
+    // 8-bit sRGB with SRGB_NONLINEAR, else the first (logged); {} without formats
+    TAU_ENGINE_API VkSurfaceFormatKHR choose_format(VkSurfaceKHR surface);
+    TAU_ENGINE_API bool supports(VkSurfaceKHR surface, VkSurfaceFormatKHR format);
 
-    // SUBOPTIMAL: acquired (signal pending), present it, then resize; OUT_OF_DATE without a swapchain
-    VkResult acquire(VkSemaphore signal, u32* index);
-    // waits on the image's release semaphore
-    VkResult present(u32 index);
+    // at the surface's extent, window_extent where the surface leaves it to the swapchain; the old one retired;
+    // false: no surface or a zero extent (minimised), nothing changed and rebuild kept
+    TAU_ENGINE_API bool build(swapchain_t& sc, VkExtent2D window_extent);
+    // waits for the graphics queue (fences and the timeline miss presents), then frees it and its retired ones; before
+    // the surface and its window go; the surface and present mode stay
+    TAU_ENGINE_API void destroy(swapchain_t& sc);
 
-    TAU_ENGINE_API const swapchain_t& state();
+    // SUBOPTIMAL: acquired (signal pending), present it, rebuild after; OUT_OF_DATE without a swapchain; both set
+    // rebuild
+    TAU_ENGINE_API VkResult acquire(swapchain_t& sc, VkSemaphore signal, u32* index);
+    // waits on the image's release semaphore; SUBOPTIMAL / OUT_OF_DATE set rebuild
+    TAU_ENGINE_API VkResult present(swapchain_t& sc, u32 index);
+
     // colour views are pre multiplied by it
-    mat4 pre_rotation();
+    mat4 pre_rotation(const swapchain_t& sc);
 } // namespace tau::renderer::swapchain

@@ -22,7 +22,9 @@ namespace tau::editor::panels
 
     void draw_toolbar(world_t&, editor_context_t& ctx)
     {
-        ImGui::SetNextWindowSizeConstraints(ImVec2(0.0f, 32.0f), ImVec2(FLT_MAX, 32.0f));
+        // one row of buttons at any UI scale
+        const f32 height = ImGui::GetFrameHeight() + ImGui::GetStyle().WindowPadding.y * 2.0f;
+        ImGui::SetNextWindowSizeConstraints(ImVec2(0.0f, height), ImVec2(FLT_MAX, height));
 
         ImGuiWindowClass window_class;
         window_class.DockNodeFlagsOverrideSet =
@@ -31,6 +33,11 @@ namespace tau::editor::panels
 
         ImGuiWindowFlags flags = ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoScrollbar;
         ImGui::Begin("Toolbar", nullptr, flags);
+        // docking ignores size constraints: the node takes the height, the central node the rest
+        if (ImGuiDockNode* node = ImGui::GetWindowDockNode(); node && node->SizeRef.y != height)
+        {
+            ImGui::DockBuilderSetNodeSize(node->ID, ImVec2(node->Size.x, height));
+        }
 
         using commands::command_e;
         tool_button(ctx, command_e::SELECT_TOOL, "Select only");

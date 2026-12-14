@@ -162,7 +162,6 @@ namespace tau::engine
             .headless = config.headless,
             .shader_stats = config.shader_stats,
             .required_instance_exts = std::move(extensions),
-            .vsync = tau::renderer::settings::get().renderer.vsync,
         };
 
         if (!tau::renderer::init_context(renderer_config, window))

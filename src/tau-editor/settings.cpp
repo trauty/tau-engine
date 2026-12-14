@@ -69,7 +69,11 @@ namespace tau::editor::settings
 
         void apply_look()
         {
+            // from the defaults: sizes scale once
             ImGuiStyle& style = ImGui::GetStyle();
+            const f32 font_size = style.FontSizeBase;
+            style = ImGuiStyle();
+            style.FontSizeBase = font_size;
             switch (look.theme)
             {
             case theme_e::LIGHT: ImGui::StyleColorsLight(&style); break;
@@ -80,6 +84,7 @@ namespace tau::editor::settings
             // keeps platform windows looking like the main one
             style.WindowRounding = 0.0f;
             style.Colors[ImGuiCol_WindowBg].w = 1.0f;
+            style.ScaleAllSizes(look.ui_scale);
             style.FontScaleMain = look.ui_scale;
         }
 

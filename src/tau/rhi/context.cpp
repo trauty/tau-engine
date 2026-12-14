@@ -12,7 +12,9 @@
 #include "tau/rhi/swapchain.h"
 #include "tau/rhi/transfer.h"
 #include "tau/vfs.h"
+#include "tau/window.h"
 
+#include <SDL3/SDL_vulkan.h>
 #include <chrono>
 #include <cstring>
 #include <filesystem>
@@ -255,7 +257,9 @@ namespace tau::renderer
         bindless::set_none_image(g_none_image.view);
 
         ctx.depth_format = find_depth_format();
-        swapchain::init(config.vsync);
+        // before any swapchain: a minimised start still builds the swapchain pipelines for the right format
+        if (ctx.caps.headless) { ctx.surface_format = {VK_FORMAT_B8G8R8A8_SRGB, VK_COLOR_SPACE_SRGB_NONLINEAR_KHR}; }
+        else if (ctx.surface != VK_NULL_HANDLE) { ctx.surface_format = swapchain::choose_format(ctx.surface); }
 
         for (frame_slot_t& slot : ctx.frames) { init_slot(slot); }
 
@@ -309,9 +313,30 @@ namespace tau::renderer
         transfer::shutdown();
         material_heap::shutdown();
         bindless::shutdown();
-        swapchain::shutdown();
 
         device::destroy();
+    }
+
+    bool recreate_surface()
+    {
+        if (ctx.surface != VK_NULL_HANDLE)
+        {
+            vkDestroySurfaceKHR(ctx.instance, ctx.surface, nullptr);
+            ctx.surface = VK_NULL_HANDLE;
+        }
+        if (!SDL_Vulkan_CreateSurface(tau::window::get_window(), ctx.instance, nullptr, &ctx.surface))
+        {
+            TAU_LOG_WARN("VULKAN", "Failed to recreate Vulkan surface on resume");
+            return false;
+        }
+        // the pipelines keep the format they were built for
+        if (!swapchain::supports(ctx.surface, ctx.surface_format))
+        {
+            TAU_LOG_ERROR("VULKAN", "The recreated surface lacks format {}: the swapchain pipelines do not match",
+                          static_cast<i32>(ctx.surface_format.format));
+            ctx.surface_format = swapchain::choose_format(ctx.surface);
+        }
+        return true;
     }
 
     void wait_for_frame()
