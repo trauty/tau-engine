@@ -7,6 +7,7 @@
 #include "tau-editor/events.h"
 #include "tau-editor/handle_math.h"
 #include "tau-editor/history.h"
+#include "tau-editor/points.h"
 #include "tau-editor/scene_view.h"
 #include "tau/asset.h"
 #include "tau/assets/mesh.h"
@@ -23,6 +24,7 @@
 
 #include <cmath>
 #include <optional>
+#include <span>
 #include <vector>
 
 namespace tau::editor::handles
@@ -35,6 +37,9 @@ namespace tau::editor::handles
 
         constexpr f32 HANDLE_PX = 110.0f;
         constexpr f32 HIT_PX = 8.0f;
+        // a point's dot: its radius, and how far a click reaches
+        constexpr f32 DOT_PX = 6.0f;
+        constexpr f32 DOT_HIT_PX = 9.0f;
 
         constexpr f32 AXIS_START = 0.1f;
         constexpr f32 MOVE_END = 1.0f;
@@ -58,6 +63,7 @@ namespace tau::editor::handles
         const vec4 AXIS_COLORS[3] = {srgb(240, 70, 80), srgb(130, 205, 40), srgb(50, 135, 245)};
         const vec4 HOT_COLOR = srgb(255, 210, 50);
         const vec4 NEUTRAL_COLOR = srgb(220, 220, 220);
+        const vec4 DOT_COLOR = srgb(245, 245, 245);
 
         enum class part_e : u8
         {
@@ -112,6 +118,8 @@ namespace tau::editor::handles
             bool ring_tangent = false;
             vec2 tangent_px;
             std::vector<target_t> targets;
+            // a point moves instead of the targets
+            std::optional<points::id_t> point;
         };
 
         struct meshes_t
@@ -121,6 +129,7 @@ namespace tau::editor::handles
             asset_t<mesh_t> scale;
             asset_t<mesh_t> center;
             asset_t<mesh_t> plane;
+            asset_t<mesh_t> dot;
         };
 
         editor_context_t* g_ctx = nullptr;
@@ -134,6 +143,25 @@ namespace tau::editor::handles
         // this frame's
         bool g_hovered = false;
         bool g_dragging = false;
+
+        // the clicked point: the move handle sits on it
+        std::optional<points::id_t> g_point;
+        std::optional<points::id_t> g_hovered_dot;
+        // the primary selection's
+        std::vector<points::point_t> g_dots;
+
+        // a point has a position only: the move handle
+        tool_e shown_tool() { return g_point ? tool_e::MOVE : g_tool; }
+
+        // the world size of px pixels at the position
+        f32 pixel_size(vec3 position, f32 px)
+        {
+            const scene_view::view_t& view = scene_view::get();
+            const vec3 to = position - view.camera.position;
+            const f32 distance = std::sqrt(dot(to, to));
+            if (distance < 1e-4f || view.size.y <= 0.0f) { return 0.0f; }
+            return distance * std::tan(radians(view.camera.fov_deg) * 0.5f) * 2.0f * px / view.size.y;
+        }
 
         // 0 hidden: the axis points at the camera, or the plane is seen edge on
         f32 axis_visibility(const frame_t& frame, u32 axis)
@@ -176,33 +204,90 @@ namespace tau::editor::handles
 
         bool build_frame(ecs::registry_t& reg, const editor_context_t& ctx, frame_t& out)
         {
-            const ecs::entity_t primary = guid_system::find(reg, ctx.selection.primary());
-            if (primary == ecs::NULL_ENTITY || !reg.all_of<transform_t>(primary)) { return false; }
-
-            out.origin = transform_system::world_position(reg, primary);
-
-            if (g_local || g_tool == tool_e::SCALE)
+            out.axes[0] = {1.0f, 0.0f, 0.0f};
+            out.axes[1] = {0.0f, 1.0f, 0.0f};
+            out.axes[2] = {0.0f, 0.0f, 1.0f};
+            if (g_point)
             {
-                const quat rot = transform_system::world_rotation(reg, primary);
-                out.axes[0] = normalize(tau::right(rot));
-                out.axes[1] = normalize(tau::up(rot));
-                out.axes[2] = normalize(rotate(rot, {0.0f, 0.0f, 1.0f}));
+                const std::optional<points::point_t> point = points::find(reg, *g_point);
+                if (!point) { return false; }
+
+                out.origin = point->world;
+                if (g_local) { std::copy(std::begin(point->axes), std::end(point->axes), out.axes); }
             }
             else
             {
-                out.axes[0] = {1.0f, 0.0f, 0.0f};
-                out.axes[1] = {0.0f, 1.0f, 0.0f};
-                out.axes[2] = {0.0f, 0.0f, 1.0f};
+                const ecs::entity_t primary = guid_system::find(reg, ctx.selection.primary());
+                if (primary == ecs::NULL_ENTITY || !reg.all_of<transform_t>(primary)) { return false; }
+
+                out.origin = transform_system::world_position(reg, primary);
+                if (g_local || g_tool == tool_e::SCALE)
+                {
+                    const quat rot = transform_system::world_rotation(reg, primary);
+                    out.axes[0] = normalize(tau::right(rot));
+                    out.axes[1] = normalize(tau::up(rot));
+                    out.axes[2] = normalize(rotate(rot, {0.0f, 0.0f, 1.0f}));
+                }
             }
 
-            const scene_view::view_t& view = scene_view::get();
-            const vec3 to_origin = out.origin - view.camera.position;
+            const vec3 to_origin = out.origin - scene_view::get().camera.position;
             const f32 distance = std::sqrt(dot(to_origin, to_origin));
-            if (distance < 1e-4f || view.size.y <= 0.0f) { return false; }
+            out.size = pixel_size(out.origin, HANDLE_PX);
+            if (out.size <= 0.0f) { return false; }
 
             out.view_dir = to_origin * (1.0f / distance);
-            out.size = distance * std::tan(radians(view.camera.fov_deg) * 0.5f) * 2.0f * HANDLE_PX / view.size.y;
             return true;
+        }
+
+        // the primary selection's points, the clicked one left out (its handle's centre is there)
+        void collect_dots(ecs::registry_t& reg, const editor_context_t& ctx, std::vector<points::point_t>& out)
+        {
+            out.clear();
+            const ecs::entity_t primary = guid_system::find(reg, ctx.selection.primary());
+            if (primary == ecs::NULL_ENTITY) { return; }
+
+            points::collect(reg, primary, out);
+            if (g_point)
+            {
+                std::erase_if(out, [](const points::point_t& p) { return p.id == *g_point; });
+            }
+        }
+
+        std::optional<points::id_t> hit_dot(const scene_view::view_t& view, vec2 mouse)
+        {
+            std::optional<points::id_t> best;
+            f32 best_dist = DOT_HIT_PX;
+            for (const points::point_t& p : g_dots)
+            {
+                const std::optional<vec2> px = scene_view::to_pixel(view, p.world);
+                if (!px) { continue; }
+
+                const f32 dist = length(mouse - *px);
+                if (dist < best_dist)
+                {
+                    best_dist = dist;
+                    best = p.id;
+                }
+            }
+            return best;
+        }
+
+        void draw_dots(std::span<const points::point_t> dots)
+        {
+            for (const points::point_t& p : dots)
+            {
+                const f32 size = pixel_size(p.world, DOT_PX * 2.0f);
+                if (size <= 0.0f) { continue; }
+
+                const vec3 columns[3] = {
+                    {1.0f, 0.0f, 0.0f},
+                    {0.0f, 1.0f, 0.0f},
+                    {0.0f, 0.0f, 1.0f}
+                };
+                const vec4 color = g_hovered_dot == p.id ? HOT_COLOR : DOT_COLOR;
+                renderer::submit_overlay_mesh(VIEW, meshes.dot, model_matrix(p.world, columns, size), color,
+                                              renderer::overlay_depth_e::ON_TOP);
+            }
         }
 
         part_e hit_test(const scene_view::view_t& view, const frame_t& frame, vec2 mouse, const ray_t& ray)
@@ -220,9 +305,9 @@ namespace tau::editor::handles
 
             const std::optional<vec2> origin_px = scene_view::to_pixel(view, frame.origin);
 
-            if (g_tool == tool_e::MOVE || g_tool == tool_e::SCALE)
+            if (shown_tool() == tool_e::MOVE || shown_tool() == tool_e::SCALE)
             {
-                const f32 end = g_tool == tool_e::MOVE ? MOVE_END : SCALE_END;
+                const f32 end = shown_tool() == tool_e::MOVE ? MOVE_END : SCALE_END;
                 for (u32 axis = 0; axis < 3; axis++)
                 {
                     if (axis_visibility(frame, axis) < 0.5f) { continue; }
@@ -237,7 +322,7 @@ namespace tau::editor::handles
                 if (origin_px) { consider(part_e::CENTER, length(mouse - *origin_px) - 2.0f); }
             }
 
-            if (g_tool == tool_e::MOVE)
+            if (shown_tool() == tool_e::MOVE)
             {
                 for (u32 normal = 0; normal < 3; normal++)
                 {
@@ -256,7 +341,7 @@ namespace tau::editor::handles
                 }
             }
 
-            if (g_tool == tool_e::ROTATE)
+            if (shown_tool() == tool_e::ROTATE)
             {
                 for (u32 axis = 0; axis < 3; axis++)
                 {
@@ -304,9 +389,9 @@ namespace tau::editor::handles
         {
             using renderer::overlay_depth_e;
 
-            if (g_tool == tool_e::MOVE || g_tool == tool_e::SCALE)
+            if (shown_tool() == tool_e::MOVE || shown_tool() == tool_e::SCALE)
             {
-                const asset_t<mesh_t> axis_mesh = g_tool == tool_e::MOVE ? meshes.move : meshes.scale;
+                const asset_t<mesh_t> axis_mesh = shown_tool() == tool_e::MOVE ? meshes.move : meshes.scale;
                 for (u32 axis = 0; axis < 3; axis++)
                 {
                     const f32 alpha = axis_visibility(frame, axis);
@@ -324,7 +409,7 @@ namespace tau::editor::handles
                                               color_for(part_e::CENTER, NEUTRAL_COLOR, 1.0f), overlay_depth_e::ON_TOP);
             }
 
-            if (g_tool == tool_e::MOVE)
+            if (shown_tool() == tool_e::MOVE)
             {
                 for (u32 normal = 0; normal < 3; normal++)
                 {
@@ -339,7 +424,7 @@ namespace tau::editor::handles
                 }
             }
 
-            if (g_tool == tool_e::ROTATE)
+            if (shown_tool() == tool_e::ROTATE)
             {
                 const asset_t<mesh_t> ring = meshes.rotate;
                 for (u32 axis = 0; axis < 3; axis++)
@@ -401,25 +486,34 @@ namespace tau::editor::handles
         {
             drag_t d;
             d.part = part;
-            d.mode = g_tool;
+            d.mode = shown_tool();
             d.frame = frame;
             d.start_pixel = mouse;
 
-            std::vector<history::target_t> undo_targets;
-            for (const u64 guid : ctx.selection.guids)
+            if (g_point)
             {
-                const ecs::entity_t entity = guid_system::find(world.registry, guid);
-                if (entity == ecs::NULL_ENTITY || !world.registry.all_of<transform_t>(entity)) { continue; }
-                if (selected_ancestor(world, ctx, entity)) { continue; }
-
-                d.targets.push_back({entity, transform_system::world_position(world.registry, entity),
-                                     transform_system::world_rotation(world.registry, entity),
-                                     world.registry.get<transform_t>(entity).local_scale});
-                undo_targets.push_back(history::entity_target(guid));
+                d.point = g_point;
+                const history::target_t target = history::entity_target(g_point->entity);
+                history::begin(world, "Move " + points::label(*g_point), {&target, 1});
             }
+            else
+            {
+                std::vector<history::target_t> undo_targets;
+                for (const u64 guid : ctx.selection.guids)
+                {
+                    const ecs::entity_t entity = guid_system::find(world.registry, guid);
+                    if (entity == ecs::NULL_ENTITY || !world.registry.all_of<transform_t>(entity)) { continue; }
+                    if (selected_ancestor(world, ctx, entity)) { continue; }
 
-            constexpr const char* LABELS[] = {"", "Move", "Rotate", "Scale"};
-            history::begin(world, LABELS[static_cast<u32>(d.mode)], undo_targets);
+                    d.targets.push_back({entity, transform_system::world_position(world.registry, entity),
+                                         transform_system::world_rotation(world.registry, entity),
+                                         world.registry.get<transform_t>(entity).local_scale});
+                    undo_targets.push_back(history::entity_target(guid));
+                }
+
+                constexpr const char* LABELS[] = {"", "Move", "Rotate", "Scale"};
+                history::begin(world, LABELS[static_cast<u32>(d.mode)], undo_targets);
+            }
 
             if (is_axis(part) && d.mode != tool_e::ROTATE)
             {
@@ -451,6 +545,7 @@ namespace tau::editor::handles
 
         void apply_move(world_t& world, vec3 delta)
         {
+            if (drag->point) { points::set_world(world, *drag->point, drag->frame.origin + delta); }
             for (const target_t& t : drag->targets)
             {
                 transform_system::set_world_position(world.registry, t.entity, t.world_pos + delta);
@@ -579,23 +674,31 @@ namespace tau::editor::handles
         void build_handles(renderer::graph::graph_t&, const renderer::frame::world_targets_t&,
                            const renderer::frame::view_targets_t& v, ecs::registry_t& reg)
         {
-            if (!v.main || !g_ctx || g_ctx->mode != editor_mode_e::EDIT || g_tool == tool_e::SELECT) { return; }
+            if (!v.main || !g_ctx || g_ctx->mode != editor_mode_e::EDIT) { return; }
 
+            // after the transform update: its own list
+            static std::vector<points::point_t> dots;
+            collect_dots(reg, *g_ctx, dots);
+            draw_dots(dots);
             frame_t frame;
-            if (build_frame(reg, *g_ctx, frame)) { draw(frame); }
+            if (shown_tool() != tool_e::SELECT && build_frame(reg, *g_ctx, frame)) { draw(frame); }
         }
 
         template <tool_e TOOL>
         void set_tool(commands::command_e command, const char* id, const char* label, ImGuiKey key)
         {
-            commands::set(command,
-                          {.id = id,
-                           .label = label,
-                           .keys = {key},
-                           .scope = commands::scope_e::SCENE,
-                           .enabled = [](const editor_context_t&) { return !g_dragging; },
-                           .checked = [](const editor_context_t&, u32) { return g_tool == TOOL; },
-                           .run = [](world_t&, editor_context_t&, const commands::request_t&) { g_tool = TOOL; }});
+            commands::set(command, {.id = id,
+                                    .label = label,
+                                    .keys = {key},
+                                    .scope = commands::scope_e::SCENE,
+                                    .enabled = [](const editor_context_t&) { return !g_dragging; },
+                                    .checked = [](const editor_context_t&, u32) { return g_tool == TOOL; },
+                                    .run =
+                                        [](world_t&, editor_context_t&, const commands::request_t&)
+                                    {
+                                        g_tool = TOOL;
+                                        g_point.reset();
+                                    }});
         }
     } // namespace
 
@@ -617,6 +720,7 @@ namespace tau::editor::handles
                    [](world_t& world, editor_context_t&)
                    {
                        if (drag) { end_drag(world); }
+                       g_point.reset();
                    });
         renderer::frame::register_producer("EditorHandles"_h, renderer::FEATURE_ORDER_OVERLAY - 1, &build_handles);
 
@@ -625,6 +729,7 @@ namespace tau::editor::handles
         meshes.scale = assets::pin(assets::load<mesh_t>("engine://assets/models/scale.glb/scale.mesh"));
         meshes.center = assets::pin(assets::load<mesh_t>("engine://assets/models/center.glb/center.mesh"));
         meshes.plane = assets::pin(assets::load<mesh_t>("engine://assets/models/plane.glb/plane.mesh"));
+        meshes.dot = assets::pin(assets::load<mesh_t>("engine://assets/models/sphere.glb/sphere.mesh"));
     }
 
     tool_e tool() { return g_tool; }
@@ -637,20 +742,36 @@ namespace tau::editor::handles
 
     bool dragging() { return g_dragging; }
 
+    bool drop_point()
+    {
+        if (!g_point || drag) { return false; }
+        g_point.reset();
+        return true;
+    }
+
     void update(world_t& world, editor_context_t& ctx)
     {
         g_hovered = false;
         g_dragging = false;
+        g_hovered_dot.reset();
 
-        frame_t frame;
-        const bool active =
-            ctx.mode == editor_mode_e::EDIT && g_tool != tool_e::SELECT && build_frame(world.registry, ctx, frame);
-        if (!active)
+        const bool editing = ctx.mode == editor_mode_e::EDIT;
+        // the clicked point goes with its entity's selection, its component or its field
+        if (g_point &&
+            (!editing || g_point->entity != ctx.selection.primary() || !points::find(world.registry, *g_point)))
         {
             if (drag) { end_drag(world); }
-            hovered_part = part_e::NONE;
-            return;
+            g_point.reset();
         }
+
+        g_dots.clear();
+        if (editing) { collect_dots(world.registry, ctx, g_dots); }
+
+        frame_t frame;
+        const bool shown = editing && shown_tool() != tool_e::SELECT && build_frame(world.registry, ctx, frame);
+        if (!shown && drag) { end_drag(world); }
+        hovered_part = part_e::NONE;
+        if (!editing) { return; }
 
         const scene_view::view_t& view = scene_view::get();
         const vec2 mouse = scene_view::mouse_pixel(view);
@@ -671,18 +792,24 @@ namespace tau::editor::handles
                 g_dragging = true;
                 update_drag(world, view, ray, mouse);
             }
+            return;
         }
-        else
-        {
-            const bool pointing = scene_view::inside(view, mouse) && view.hovered && !editor_camera::flying();
-            hovered_part = pointing ? hit_test(view, frame, mouse, ray) : part_e::NONE;
-            g_hovered = hovered_part != part_e::NONE;
 
-            if (g_hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Left))
-            {
-                begin_drag(world, ctx, view, frame, hovered_part, ray, mouse);
-                g_dragging = true;
-            }
+        // a dot over the handle: the handle's centre can sit on a point
+        const bool pointing = scene_view::inside(view, mouse) && view.hovered && !editor_camera::flying();
+        if (pointing) { g_hovered_dot = hit_dot(view, mouse); }
+        if (pointing && shown && !g_hovered_dot) { hovered_part = hit_test(view, frame, mouse, ray); }
+        g_hovered = g_hovered_dot || hovered_part != part_e::NONE;
+
+        if (g_hovered_dot)
+        {
+            ImGui::SetTooltip("%s", points::label(*g_hovered_dot).c_str());
+            if (ImGui::IsMouseClicked(ImGuiMouseButton_Left)) { g_point = g_hovered_dot; }
+        }
+        else if (g_hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Left))
+        {
+            begin_drag(world, ctx, view, frame, hovered_part, ray, mouse);
+            g_dragging = true;
         }
     }
 } // namespace tau::editor::handles

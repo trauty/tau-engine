@@ -272,7 +272,30 @@ namespace tau::physics
                              body_type_e::DYNAMIC, parts);
             if (parts.empty()) { add_collider(reg, entity, out); }
         }
+        if (!out.empty()) { renderer::submit_overlay_lines(view_hash, out, 1.5f, renderer::overlay_depth_e::ON_TOP); }
+    }
 
+    void draw_colliders(ecs::registry_t& reg, u32 view_hash, std::span<const ecs::entity_t> entities)
+    {
+        std::vector<renderer::overlay_line_t> out;
+        std::vector<detail::part_t> parts;
+        for (const ecs::entity_t entity : entities)
+        {
+            if (!reg.valid(entity) || !reg.all_of<transform_t>(entity)) { continue; }
+
+            if (!reg.any_of<rigidbody_t, character_t>(entity))
+            {
+                if (reg.all_of<collider_t>(entity)) { add_collider(reg, entity, out); }
+                continue;
+            }
+
+            // a body: its own and the parts below it; none below: its own or its default shape
+            const rigidbody_t* rb = reg.try_get<rigidbody_t>(entity);
+            detail::parts_of(reg, entity, transform_system::first_child(reg, entity),
+                             reg.get<transform_t>(entity).local_scale, rb ? rb->type : body_type_e::DYNAMIC, parts);
+            for (const detail::part_t& part : parts) { add_collider(reg, part.entity, out); }
+            if (parts.empty()) { add_collider(reg, entity, out); }
+        }
         if (!out.empty()) { renderer::submit_overlay_lines(view_hash, out, 1.5f, renderer::overlay_depth_e::ON_TOP); }
     }
 } // namespace tau::physics

@@ -8,7 +8,7 @@ namespace tau
     struct editor_context_t;
 } // namespace tau
 
-// the move / rotate / scale handles over the selection in the scene view
+// the move / rotate / scale handles over the selection in the scene view; the primary selection's points as dots
 namespace tau::editor::handles
 {
     // the toolbar's tools; SELECT shows no handles
@@ -38,7 +38,11 @@ namespace tau::editor::handles
     bool local();
     snaps_t& snaps();
 
-    // this frame's: the left button goes to the handles while either is set
+    // this frame's: the left button goes to the handles while either is set (a point's dot counts as hovered)
     bool hovered();
     bool dragging();
+
+    // a clicked point (a component field reflected with point()) holds the move handle until dropped; false: none
+    // held (or it is being dragged)
+    bool drop_point();
 } // namespace tau::editor::handles

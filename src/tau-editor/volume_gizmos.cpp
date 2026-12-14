@@ -1,6 +1,7 @@
 #include "volume_gizmos.h"
 
 #include "tau-editor/editor_context.h"
+#include "tau-editor/points.h"
 #include "tau-editor/scene_view.h"
 #include "tau/components/fog_volume.h"
 #include "tau/components/irradiance_volume.h"
@@ -8,6 +9,7 @@
 #include "tau/components/reflection_probe.h"
 #include "tau/components/transform.h"
 #include "tau/ecs.h"
+#include "tau/reflection.h"
 #include "tau/render/overlay.h"
 #include "tau/rhi/shader_shared.h"
 #include "tau/systems/guid.h"
@@ -35,13 +37,6 @@ namespace tau::editor::volume_gizmos
         // where the blend ends
         constexpr vec4 PROFILE_BAND_COLOR = {0.5f, 0.28f, 0.45f, 1.0f};
 
-        vec3 point(const mat4& m, vec3 p)
-        {
-            return {m[0][0] * p.x + m[1][0] * p.y + m[2][0] * p.z + m[3][0],
-                    m[0][1] * p.x + m[1][1] * p.y + m[2][1] * p.z + m[3][1],
-                    m[0][2] * p.x + m[1][2] * p.y + m[2][2] * p.z + m[3][2]};
-        }
-
         // metres out of each face, in the unit cube's space (the band's corners are round, drawn square)
         vec3 band(const mat4& m, f32 metres)
         {
@@ -65,7 +60,7 @@ namespace tau::editor::volume_gizmos
                     if (i & bit) { continue; }
                     const u32 j = i | bit;
                     const vec3 b = {j & 1 ? half.x : -half.x, j & 2 ? half.y : -half.y, j & 4 ? half.z : -half.z};
-                    out.push_back({point(m, a), point(m, b), color});
+                    out.push_back({transform_point(m, a), transform_point(m, b), color});
                 }
             }
         }
@@ -85,7 +80,7 @@ namespace tau::editor::volume_gizmos
                     vec3 p = {};
                     p[a] = std::cos(t) * r;
                     p[b] = std::sin(t) * r;
-                    const vec3 w = point(m, p);
+                    const vec3 w = transform_point(m, p);
                     if (i > 0) { out.push_back({prev, w, color}); }
                     prev = w;
                 }
@@ -119,17 +114,15 @@ namespace tau::editor::volume_gizmos
             const mat4 m = transform_system::shown_world_matrix(reg, entity);
             box(out, m, {0.5f, 0.5f, 0.5f}, PROBE_COLOR);
             box(out, m, band(m, p.fade), PROBE_BAND_COLOR);
-            vec3 capture = m[3].xyz();
-            vec3 axes[3];
+            // the capture point: a cross along the box's axes
+            const mat4 space = points::space_matrix(reg, entity, reflection::point_space_e::LOCAL_UNSCALED);
+            const vec3 capture = transform_point(space, p.capture_offset);
+            constexpr f32 ARM = 0.25f;
             for (i32 k = 0; k < 3; k++)
             {
-                const f32 len = length(m[k].xyz());
-                axes[k] = len > 0.0f ? m[k].xyz() * (1.0f / len) : vec3{};
-                capture = capture + axes[k] * p.capture_offset[k];
+                const vec3 a = space[k].xyz() * ARM;
+                out.push_back({capture - a, capture + a, CAPTURE_COLOR});
             }
-            // the capture point: a cross along the box's axes
-            constexpr f32 ARM = 0.25f;
-            for (const vec3& a : axes) { out.push_back({capture - a * ARM, capture + a * ARM, CAPTURE_COLOR}); }
         }
         for (auto [entity, f, transform] : reg.view<fog_volume_t, transform_t>().each())
         {

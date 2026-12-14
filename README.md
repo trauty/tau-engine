@@ -230,10 +230,12 @@ as "Wait Time"). A field or a type takes its hints for the inspector as
 arguments: `tooltip("...")`, `range(lo, hi)` (a slider) or `min(lo)` (a drag
 with a floor; edits clamp, loads keep what they read), `step(s)`,
 `logarithmic`, `color`, a unit (`units::SECONDS`), `unit_of<&fn>`,
-`visible_if<&fn>`, `hidden`, `label("...")`, `id("saved_name")`. A hint the
-field's type has no use for (a range on a string) does not compile. Write
-`TAU_REFLECT` outside any namespace: its body sees the reflection names without
-a prefix.
+`visible_if<&fn>`, `hidden`, `label("...")`, `id("saved_name")`,
+`point(point_space_e::LOCAL)` (a `vec3` the editor drags in the scene view as a
+point of its entity; also `LOCAL_UNSCALED` and `WORLD`; not inside lists). A
+hint the field's type has no use for (a range on a string) does not compile.
+Write `TAU_REFLECT` outside any namespace: its body sees the reflection names
+without a prefix.
 
 ```cpp
 struct waypoint_t { tau::vec3 pos; f32 wait_time = 0.0f; };

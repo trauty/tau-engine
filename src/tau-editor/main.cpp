@@ -48,6 +48,7 @@
 #include "tau/rhi/context.h"
 #include "tau/rhi/renderdoc.h"
 #include "tau/rhi/vulkan.h"
+#include "tau/systems/guid.h"
 #include "tau/vfs.h"
 #include "tau/window.h"
 #include "tau/world.h"
@@ -58,6 +59,7 @@
 #include <algorithm>
 #include <filesystem>
 #include <string>
+#include <vector>
 
 using tau::operator""_h;
 
@@ -382,10 +384,20 @@ int main(int argc, char** argv)
         [](tau::renderer::graph::graph_t&, const tau::renderer::frame::world_targets_t&,
            const tau::renderer::frame::view_targets_t& v, tau::ecs::registry_t& reg)
         {
-            if (v.main && tau::editor::scene_view::shows(tau::editor::scene_view::gizmo_e::COLLIDERS))
+            if (!v.main) { return; }
+            // every one with the switch, else the selected
+            if (tau::editor::scene_view::shows(tau::editor::scene_view::gizmo_e::COLLIDERS))
             {
                 tau::physics::draw_colliders(reg, v.view.name_hash);
+                return;
             }
+            std::vector<tau::ecs::entity_t> selected;
+            for (const u64 guid : editor_ctx.selection.guids)
+            {
+                const tau::ecs::entity_t entity = tau::guid_system::find(reg, guid);
+                if (entity != tau::ecs::NULL_ENTITY) { selected.push_back(entity); }
+            }
+            if (!selected.empty()) { tau::physics::draw_colliders(reg, v.view.name_hash, selected); }
         });
     tau::renderer::frame::register_producer("EditorLights"_h, tau::renderer::FEATURE_ORDER_OVERLAY - 1,
                                             [](tau::renderer::graph::graph_t&,

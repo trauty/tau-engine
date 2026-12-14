@@ -151,5 +151,7 @@ namespace tau::physics
     TAU_ENGINE_API void set_gravity(world_t& world, const vec3& gravity);
     TAU_ENGINE_API vec3 gravity(const world_t& world);
 
+    // every collider, or those of the entities (a body's parts below it too)
     TAU_ENGINE_API void draw_colliders(ecs::registry_t& reg, u32 view_hash);
+    TAU_ENGINE_API void draw_colliders(ecs::registry_t& reg, u32 view_hash, std::span<const ecs::entity_t> entities);
 } // namespace tau::physics

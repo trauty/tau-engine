@@ -182,13 +182,16 @@ namespace tau::editor::scene_edit
                                editor_camera::frame(world, scene_view::get().camera, {&entity, 1});
                            }
                        }});
-        commands::set(command_e::DESELECT,
-                      {.id = "deselect",
-                       .label = "Deselect",
-                       .keys = {ImGuiKey_Escape},
-                       .scope = SCENE,
-                       .enabled = &has_selection,
-                       .run = [](world_t&, editor_context_t& ctx, const request_t&) { ctx.selection.clear(); }});
+        commands::set(command_e::DESELECT, {.id = "deselect",
+                                            .label = "Deselect",
+                                            .keys = {ImGuiKey_Escape},
+                                            .scope = SCENE,
+                                            .enabled = &has_selection,
+                                            // a clicked point first
+                                            .run = [](world_t&, editor_context_t& ctx, const request_t&)
+                                            {
+                                                if (!handles::drop_point()) { ctx.selection.clear(); }
+                                            }});
 
         commands::set(command_e::REVERT_PREFAB,
                       {.id = "revert_prefab",

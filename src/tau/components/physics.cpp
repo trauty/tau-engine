@@ -65,7 +65,8 @@ namespace tau::reflection
             .field<&collider_t::mesh>(tooltip("A model's .collision, cooked with its Collision import setting: "
                                               "triangles for static and kinematic bodies, convex for any"),
                                       visible_if<&is_mesh>)
-            .field<&collider_t::offset>(units::METRES)
+            .field<&collider_t::offset>(units::METRES, point(point_space_e::LOCAL),
+                                        tooltip("In the entity's space, scaled with it"))
             .field<&collider_t::layer>(range(0, physics::MAX_LAYERS - 1),
                                        choices(&physics::layer_name, physics::MAX_LAYERS),
                                        tooltip("A project layer (Project Settings); a body has one, its own "

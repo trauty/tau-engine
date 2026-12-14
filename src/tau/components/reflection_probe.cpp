@@ -14,7 +14,7 @@ namespace tau::reflection
                     "replaces the specular ambient, outside it fades out over the fade distance; overlapping "
                     "probes: the smaller box wins"))
             .field<&reflection_probe_t::capture_offset>(
-                units::METRES,
+                units::METRES, point(point_space_e::LOCAL_UNSCALED),
                 tooltip("From the box's centre along its axes (not scaled with it); must be in open space"))
             .field<&reflection_probe_t::fade>(min(0.0), units::METRES);
     }

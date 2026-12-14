@@ -534,6 +534,7 @@ namespace tau::editor::scene_view
             const vec2 moved = pixel - g_press_pixel;
             if (dot(moved, moved) <= CLICK_SLOP_PX * CLICK_SLOP_PX)
             {
+                handles::drop_point();
                 picking::request_click(g_press_pixel, ImGui::GetIO().KeyCtrl);
             }
         }

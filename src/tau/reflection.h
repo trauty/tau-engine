@@ -218,6 +218,20 @@ namespace tau::reflection
         u32 count = 0;
     };
 
+    // the space a point field is stored in
+    enum class point_space_e : u8
+    {
+        // the entity's, scaled with it
+        LOCAL,
+        // from the entity's origin along its axes, not scaled with it
+        LOCAL_UNSCALED,
+        WORLD,
+    };
+
+    // a vec3 the editor drags in the scene view as a point of its entity
+    struct point_t
+    { point_space_e space = point_space_e::LOCAL; };
+
     constexpr label_t label(const char* text) { return {text}; }
     constexpr tooltip_t tooltip(const char* text) { return {text}; }
     constexpr id_t id(const char* name) { return {name}; }
@@ -226,6 +240,7 @@ namespace tau::reflection
     constexpr step_t step(f64 value) { return {value}; }
     constexpr choices_t choices(const char* (*name)(u32 value), u32 count) { return {name, count}; }
     constexpr flags_t flags(const char* (*name)(u32 bit), u32 count) { return {name, count}; }
+    constexpr point_t point(point_space_e space) { return {space}; }
     inline constexpr hidden_t hidden{};
     inline constexpr not_saved_t not_saved{};
     inline constexpr color_t color{};
@@ -919,6 +934,7 @@ namespace tau::reflection
                 return is_numeric(kind);
             }
             else if constexpr (std::is_same_v<A, color_t>) { return kind == kind_e::VEC3 || kind == kind_e::VEC4; }
+            else if constexpr (std::is_same_v<A, point_t>) { return kind == kind_e::VEC3; }
             else if constexpr (std::is_same_v<A, partial_t>) { return false; }
             else
             {
@@ -932,7 +948,7 @@ namespace tau::reflection
             return !(std::is_same_v<A, range_t> || std::is_same_v<A, min_t> || std::is_same_v<A, step_t> ||
                      std::is_same_v<A, logarithmic_t> || std::is_same_v<A, unit_t> || std::is_same_v<A, unit_of_t> ||
                      std::is_same_v<A, color_t> || std::is_same_v<A, not_saved_t> || std::is_same_v<A, id_t> ||
-                     std::is_same_v<A, visible_if_t>);
+                     std::is_same_v<A, visible_if_t> || std::is_same_v<A, point_t>);
         }
 
         template <typename T>
@@ -1197,7 +1213,7 @@ namespace tau::reflection
                           "a data asset lives in no world, it cannot name an entity");
             static_assert((attr_fits<A, F>() && ...),
                           "an attribute the field's type has no use for: a range, min, step, log scale or unit needs a "
-                          "number or a vector, a colour a vec3 or vec4");
+                          "number or a vector, a colour a vec3 or vec4, a point a vec3");
         }
 
         template <auto M, bool NoEntities, typename... A>

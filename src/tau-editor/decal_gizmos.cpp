@@ -13,17 +13,7 @@
 
 namespace tau::editor::decal_gizmos
 {
-    namespace
-    {
-        constexpr vec4 COLOR = {0.45f, 0.85f, 1.0f, 1.0f};
-
-        vec3 point(const mat4& m, vec3 p)
-        {
-            return {m[0][0] * p.x + m[1][0] * p.y + m[2][0] * p.z + m[3][0],
-                    m[0][1] * p.x + m[1][1] * p.y + m[2][1] * p.z + m[3][1],
-                    m[0][2] * p.x + m[1][2] * p.y + m[2][2] * p.z + m[3][2]};
-        }
-    } // namespace
+    namespace { constexpr vec4 COLOR = {0.45f, 0.85f, 1.0f, 1.0f}; } // namespace
 
     void draw(ecs::registry_t& reg, const editor_context_t& ctx, u32 view_hash)
     {
@@ -46,15 +36,15 @@ namespace tau::editor::decal_gizmos
                     if (i & bit) { continue; }
                     const u32 j = i | bit;
                     const vec3 b = {j & 1 ? 0.5f : -0.5f, j & 2 ? 0.5f : -0.5f, j & 4 ? 0.5f : -0.5f};
-                    out.push_back({point(m, a), point(m, b), COLOR});
+                    out.push_back({transform_point(m, a), transform_point(m, b), COLOR});
                 }
             }
             // the projection direction (-Z) with a head
-            const vec3 from = point(m, {0.0f, 0.0f, 0.5f});
-            const vec3 to = point(m, {0.0f, 0.0f, -0.5f});
+            const vec3 from = transform_point(m, {0.0f, 0.0f, 0.5f});
+            const vec3 to = transform_point(m, {0.0f, 0.0f, -0.5f});
             out.push_back({from, to, COLOR});
-            out.push_back({to, point(m, {0.1f, 0.0f, -0.35f}), COLOR});
-            out.push_back({to, point(m, {-0.1f, 0.0f, -0.35f}), COLOR});
+            out.push_back({to, transform_point(m, {0.1f, 0.0f, -0.35f}), COLOR});
+            out.push_back({to, transform_point(m, {-0.1f, 0.0f, -0.35f}), COLOR});
         }
         if (!out.empty()) { renderer::submit_overlay_lines(view_hash, out, 1.5f, renderer::overlay_depth_e::ON_TOP); }
     }
