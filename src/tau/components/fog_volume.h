@@ -17,7 +17,8 @@ namespace tau
         DENSE,
     };
 
-    // analytic volumes are seen through the froxels around the main view, dense ones are ray-marched per pixel
+    // analytic volumes are seen through the froxels around the main view (past their far end analytically), dense ones
+    // are ray-marched per pixel
     struct TAU_ENGINE_API fog_volume_t
     {
         fog_shape_e shape = fog_shape_e::BOX;

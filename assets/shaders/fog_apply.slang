@@ -1,17 +1,18 @@
 // the volumetric fog over the lit image (volumetrics.h): colour x transmittance + in-scattered radiance at each pixel's
-// view depth (the sky at the grid's far end), the height fog beyond the grid behind it (tau_fog.slang fog_at), the
-// dense volumes' march over the grid (fog_dense.slang: its in-scatter less the grid's it hides, its transmittance),
-// the per-pixel lights' in-scatter (fog_lights.slang); the transparent surfaces are drawn over the result and fogged
-// at their own depth (transparent.slang)
+// view depth (the sky at the grid's far end), the height fog and the volumes beyond the grid behind it (tau_fog.slang
+// fog_beyond), the dense volumes' march over the grid (fog_dense.slang: its in-scatter less the grid's it hides, its
+// transmittance), the per-pixel lights' in-scatter (fog_lights.slang); the transparent surfaces are drawn over the
+// result and fogged at their own depth (transparent.slang)
 import tau_fog;
 import tau_globals;
 import tau_view;
 
 #include "tau/rhi/shader_shared.h"
 
+// VOLUMES: some volume reaches past the grid (TAU_FOG_BEYOND_VOLUMES)
 [shader("compute")]
 [numthreads(8, 8, 1)]
-void cs_fog_apply(uint3 tid: SV_DispatchThreadID)
+void cs_fog_apply<let VOLUMES : bool>(uint3 tid: SV_DispatchThreadID)
 {
     const FogApplyParams p = getBufferAs<FogApplyParams>(pc.object_buffer)[0];
     if (any(tid.xy >= globals.render_size)) { return; }
@@ -23,14 +24,14 @@ void cs_fog_apply(uint3 tid: SV_DispatchThreadID)
     float4 fog;
     if (f != nullptr && (f.flags & TAU_FOG_DENSE_MARCH) != 0u)
     {
-        // the grid, the march inside it, the height fog beyond both
+        // the grid, the march inside it, the medium beyond both
         const float4 near = froxel_fog(f, uv, d);
         const float4 dense = fog_dense_at(f, tid.xy, d);
-        const float4 beyond = fog_beyond(f, uv, d);
+        const float4 beyond = fog_beyond<VOLUMES>(f, uv, d);
         const float t = near.a * dense.a;
         fog = float4(near.rgb + dense.rgb + t * beyond.rgb, t * beyond.a);
     }
-    else { fog = fog_at(f, uv, d); }
+    else { fog = fog_at<VOLUMES>(f, uv, d); }
     fog.rgb += fog_pixel_lights(f, tid.xy, d);
     float4 o;
     if (p.view == TAU_DEBUG_VIEW_FOG_INSCATTER) { o = float4(fog.rgb, 1.0f); }

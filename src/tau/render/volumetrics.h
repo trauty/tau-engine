@@ -13,7 +13,8 @@ namespace tau::renderer { struct render_scene_t; }
 // fog volumes; where the scene has one, a froxel grid around the main view (the settings' cell count per slice split
 // by the aspect, slices exponential to the environment's fog distance) is lit by the directional light, the local
 // lights and the GI each frame at jittered points and blended over seconds, then integrated front to back and put over
-// the lit image in a target of its own (the lit image stays the next frame's screen reuse source). The directional
+// the lit image in a target of its own (the lit image stays the next frame's screen reuse source); past its far end the
+// height fog and the volumes are taken analytically (unshadowed, the sky's mean radiance). The directional
 // light and the local lights reaching a surface or a ray hit dim through the medium, the GI's rays through it are
 // attenuated and take its light. The lights set to scatter per pixel (volumetrics.per_pixel) leave the grid's light
 // pass: their in-scatter along each pixel's ray (fog_lights.slang, at 1 / per_pixel_scale resolution with its own

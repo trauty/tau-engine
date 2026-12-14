@@ -911,39 +911,82 @@ public float3 fog_pixel_lights_front(FogData* f, float2 uv, float d)
            share;
 }
 
-// the height fog behind the grid's far end along the pixel's ray, to view depth d (d <= 0: the sky): (in-scattered
+// the sky's mean radiance over the up and down hemispheres: the medium's light beyond the grid
+float3 fog_sky_mean()
+{ return 0.5f * (sky_irradiance_over_pi(float3(0.0f, 1.0f, 0.0f)) + sky_irradiance_over_pi(float3(0.0f, -1.0f, 0.0f))); }
+
+// the medium behind the grid's far end along the pixel's ray, to view depth d (d <= 0: the sky): (in-scattered
 // radiance x exposure, transmittance) from the far end on, lit by the unshadowed directional light through the medium
-// and the sky's mean radiance; (0, 0, 0, 1) where nothing lies beyond
-public float4 fog_beyond(FogData* f, float2 uv, float d)
+// and the sky's mean radiance; the height fog analytically, with VOLUMES each volume too (flags &
+// TAU_FOG_BEYOND_VOLUMES) by its chord, dimmed by the height fog in front of it, lit through the height fog and its own
+// chord towards the light (not the other volumes'); (0, 0, 0, 1) where nothing lies beyond
+public float4 fog_beyond<let VOLUMES : bool>(FogData* f, float2 uv, float d)
 {
     if (f == nullptr) { return float4(0.0f, 0.0f, 0.0f, 1.0f); }
-    if ((f.flags & TAU_FOG_BEYOND) == 0u || f.density <= 0.0f) { return float4(0.0f, 0.0f, 0.0f, 1.0f); }
+    const bool volumes = VOLUMES && (f.flags & TAU_FOG_BEYOND_VOLUMES) != 0u;
+    if ((f.flags & TAU_FOG_BEYOND) == 0u || (f.density <= 0.0f && !volumes)) { return float4(0.0f, 0.0f, 0.0f, 1.0f); }
     if (d > 0.0f && d <= f.far) { return float4(0.0f, 0.0f, 0.0f, 1.0f); }
     const float3 o = froxel_world(uv, f.far);
     const float3 dir = normalize(o - globals.camera_pos.xyz);
     const float t = d > 0.0f ? (d - f.far) * froxel_ray_scale(uv) : TAU_FOG_FAR;
+    const bool dir_light = (globals.dir_light_flags & TAU_DIR_LIGHT_VALID) != 0u;
+    const float3 l = globals.dir_light_direction.xyz;
+    float4 r = float4(0.0f, 0.0f, 0.0f, 1.0f);
     const float T = exp(-fog_height_segment_depth(f, o, dir, t));
-    if (T >= 1.0f) { return float4(0.0f, 0.0f, 0.0f, 1.0f); }
-    // the medium's light where the fog along the segment is (weighted to its start: the density falls with height)
-    const float3 p = o + dir * min(0.5f * t, 2.0f / max(f.falloff, 1e-3f));
-    float3 L = 0.0f;
-    if ((globals.dir_light_flags & TAU_DIR_LIGHT_VALID) != 0u)
+    if (T < 1.0f)
     {
-        const float3 l = globals.dir_light_direction.xyz;
-        const float ts = exp(-fog_height_optical_depth(f, p, l));
-        L += globals.dir_light_illuminance.xyz * hg_phase(dot(l, dir), f.anisotropy) * ts * f.dir_light_volumetric;
+        // the medium's light where the fog along the segment is (weighted to its start: the density falls with height)
+        const float3 p = o + dir * min(0.5f * t, 2.0f / max(f.falloff, 1e-3f));
+        float3 L = 0.0f;
+        if (dir_light)
+        {
+            const float ts = exp(-fog_height_optical_depth(f, p, l));
+            L += globals.dir_light_illuminance.xyz * hg_phase(dot(l, dir), f.anisotropy) * ts * f.dir_light_volumetric;
+        }
+        L += fog_sky_mean();
+        const float3 J = f.albedo * L + f.emission / f.density;
+        r = float4(J * globals.exposure * (1.0f - T), T);
     }
-    L += 0.5f * (sky_irradiance_over_pi(float3(0.0f, 1.0f, 0.0f)) + sky_irradiance_over_pi(float3(0.0f, -1.0f, 0.0f)));
-    const float3 J = f.albedo * L + f.emission / f.density;
-    return float4(J * globals.exposure * (1.0f - T), T);
+    if (!volumes) { return r; }
+    for (uint i = 0; i < f.volume_count; ++i)
+    {
+        const FogVolume v = fog_volume(f, i);
+        float3 ol, dl;
+        float en, ex;
+        if (!fog_volume_chord(v, o, dir, 0.0f, t, ol, dl, en, ex)) { continue; }
+        const float dt = (ex - en) / float(TAU_FOG_CHORD_STEPS);
+        float tau = 0.0f;
+        for (uint k = 0; k < TAU_FOG_CHORD_STEPS; ++k)
+        {
+            tau += fog_volume_density(v, o + dir * (en + (float(k) + 0.5f) * dt));
+        }
+        tau *= dt;
+        if (tau <= 0.0f) { continue; }
+        // its light a mean free path into the chord, at most at its middle
+        const float3 p = o + dir * (en + min(0.5f, 1.0f / tau) * (ex - en));
+        float3 L = 0.0f;
+        if (dir_light)
+        {
+            const float ts = (f.density > 0.0f ? fog_height_optical_depth(f, p, l) : 0.0f) +
+                             fog_volume_light_depth(v, p, l, TAU_FOG_FAR);
+            L += globals.dir_light_illuminance.xyz * hg_phase(dot(l, dir), v.anisotropy) * exp(-ts) *
+                 f.dir_light_volumetric;
+        }
+        L += fog_sky_mean();
+        const float3 J = v.albedo * L + v.emission / v.density;
+        const float Tv = exp(-tau);
+        r.rgb += J * globals.exposure * (1.0f - Tv) * exp(-fog_height_segment_depth(f, o, dir, en));
+        r.a *= Tv;
+    }
+    return r;
 }
 
-// the whole fog between the camera and view depth d at screen uv (d <= 0: the sky): the grid, the height fog beyond it
-// behind; (in-scattered radiance x exposure, transmittance), apply as colour x a + rgb
-public float4 fog_at(FogData* f, float2 uv, float d)
+// the whole fog between the camera and view depth d at screen uv (d <= 0: the sky): the grid, the medium beyond it
+// behind (VOLUMES: fog_beyond's); (in-scattered radiance x exposure, transmittance), apply as colour x a + rgb
+public float4 fog_at<let VOLUMES : bool>(FogData* f, float2 uv, float d)
 {
     const float4 near = froxel_fog(f, uv, d);
-    const float4 beyond = fog_beyond(f, uv, d);
+    const float4 beyond = fog_beyond<VOLUMES>(f, uv, d);
     return float4(near.rgb + near.a * beyond.rgb, near.a * beyond.a);
 }
 

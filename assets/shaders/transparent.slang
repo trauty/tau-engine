@@ -182,8 +182,8 @@ float3 transparent_standard<let FULL : int>(TransparentLight<FULL> c, MaterialSa
     float3 radiance =
         FULL != 0 ? eval_dir_light_in<true>(c.pos, c.ng, m.normal, c.v, alb, m.roughness, m.metallic, no_drawn_lod())
                   : eval_dir_light_in<false>(c.pos, c.ng, m.normal, c.v, alb, m.roughness, m.metallic, no_drawn_lod());
-    radiance += eval_local_lights<1, FULL>(c.lights, c.pos, c.ng, m.normal, c.v, alb, m.roughness, m.metallic,
-                                           no_drawn_lod());
+    radiance += eval_local_lights<1, FULL != 0 ? 2 : 0>(c.lights, c.pos, c.ng, m.normal, c.v, alb, m.roughness,
+                                                        m.metallic, no_drawn_lod());
     if ((globals.flags & TAU_GLOBAL_NO_SURFACE_GI) != 0u) { return radiance; }
     float3 gi, li;
     transparent_irradiance2(c.pos, c.v, m.normal, reflect(-c.v, m.normal), gi, li);
@@ -248,7 +248,8 @@ TransparentOut transparent_main<G : ITransparentShade, let FULL : int>(Transpare
     {
         const float d = view_depth(vtx.position.z);
         const float2 uv = vtx.position.xy * globals.inv_render_size;
-        float4 fog = fog_at(fog_data(), uv, d);
+        // past the grid the height fog only (registers; a volume in front of a surface that far is rare)
+        float4 fog = fog_at<false>(fog_data(), uv, d);
         // the march's share in front of d (the dense volumes)
         if (FULL != 0 && (fog_data().flags & TAU_FOG_DENSE_MARCH) != 0u)
         {

@@ -488,7 +488,7 @@ TAU_SHARED_CHECK(((TAU_GI_TRACE_SETS + 1u) * TAU_GI_PROBES_PER_CASCADE) <=
 // FogData.flags
 #define TAU_FOG_GRID 1u   // the froxels hold this frame's fog
 #define TAU_FOG_RAYS 2u   // the GI's rays through it: attenuated, its light added
-#define TAU_FOG_BEYOND 4u // the height fog past the grid's far end, analytically
+#define TAU_FOG_BEYOND 4u // the medium past the grid's far end, analytically
 // source holds last frame's (x prev_exposure) until this frame's froxels write it: what the GI's world passes read
 #define TAU_FOG_SOURCE_PREV 8u
 // the grid read with a cubic B-spline across the screen; off: one linear tap
@@ -501,6 +501,8 @@ TAU_SHARED_CHECK(((TAU_GI_TRACE_SETS + 1u) * TAU_GI_PROBES_PER_CASCADE) <=
 #define TAU_FOG_DENSE_GRID 128u
 // the march (fog_dense.slang) holds this frame's: fog apply, the transparent surfaces and the per-pixel lights take it
 #define TAU_FOG_DENSE_MARCH 256u
+// with TAU_FOG_BEYOND: some volume reaches past the grid's far end (fog_beyond takes their chords there)
+#define TAU_FOG_BEYOND_VOLUMES 512u
 // a ray to the sky
 #define TAU_FOG_FAR 1e5f
 // dense volumes: at most this many (the lights' masks are 32 bits), voxels per axis at most, a brick's voxels per

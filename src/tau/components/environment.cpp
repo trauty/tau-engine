@@ -45,7 +45,7 @@ namespace tau::reflection
             .field<&environment_t::fog_distance>(
                 min(0.0), units::METRES,
                 tooltip("How far the volumetric fog is resolved (the froxels' far end), x the preset's distance scale; "
-                        "the height fog continues past it analytically, fog volumes end there"))
+                        "the height fog and the fog volumes continue past it analytically, without shadows"))
             .field<&environment_t::dir_light>(label("Directional Light"), tooltip("None: the brightest one"));
     }
 } // namespace tau::reflection

@@ -57,7 +57,8 @@ namespace tau::renderer::volumetrics
         pipelines::pipeline_h g_integrate;
         // switch: the march's dense volumes
         pipelines::family_h g_lights;
-        pipelines::pipeline_h g_apply;
+        // switch: the volumes past the grid (TAU_FOG_BEYOND_VOLUMES)
+        pipelines::family_h g_apply;
         pipelines::pipeline_h g_bake;
         pipelines::pipeline_h g_bricks;
         pipelines::pipeline_h g_grid;
@@ -191,6 +192,25 @@ namespace tau::renderer::volumetrics
                 if (dot(p.xyz(), c) + p.w < -r * length(p.xyz())) { return false; }
             }
             return true;
+        }
+
+        // some volume in the view reaches farther than far from its camera (its box's farthest corner: the view
+        // depth lies below the distance)
+        bool beyond_far(const std::vector<gpu::FogVolume>& volumes, const frame::render_view_t& view, f32 far)
+        {
+            for (const gpu::FogVolume& v : volumes)
+            {
+                const vec3 c = (v.aabb_lo + v.aabb_hi) * 0.5f;
+                const vec3 h = (v.aabb_hi - v.aabb_lo) * 0.5f;
+                f32 d2 = 0.0f;
+                for (i32 a = 0; a < 3; a++)
+                {
+                    const f32 d = std::abs(c[a] - view.position[a]) + h[a];
+                    d2 += d * d;
+                }
+                if (d2 > far * far && seen(&view, c, length(h))) { return true; }
+            }
+            return false;
         }
 
         // the squared distance from p to the box lo..hi
@@ -473,6 +493,7 @@ namespace tau::renderer::volumetrics
             u32 view = 0;
             VkExtent2D extent{};
             u32 view_hash = 0;
+            bool volumes = false;
         };
 
         void record_apply(const graph::record_ctx_t& rc, const void* data)
@@ -483,7 +504,11 @@ namespace tau::renderer::volumetrics
                                            .out_color = graph::storage_id(g, d.out),
                                            .depth = graph::sampled_id(g, d.depth),
                                            .view = d.view};
-            if (!pipelines::bind(rc, g_apply, frame::view_globals_offset(d.view_hash))) { return; }
+            if (!pipelines::bind(rc, pipelines::kernel(g_apply, d.volumes ? 1u : 0u),
+                                 frame::view_globals_offset(d.view_hash)))
+            {
+                return;
+            }
             pipelines::push(rc.cmd, {upload_frame_data(&p, sizeof(p)), 0, 0, 0});
             vkCmdDispatch(rc.cmd, (d.extent.width + 7) / 8, (d.extent.height + 7) / 8, 1);
         }
@@ -828,7 +853,7 @@ namespace tau::renderer::volumetrics
         g_light = pipelines::find_family(FROXELS, "cs_froxel_light", {"near", "medium", "dense"});
         g_integrate = pipelines::find(FROXELS, "cs_froxel_integrate");
         g_lights = pipelines::find_family(LIGHTS, "cs_fog_lights", {"dense"});
-        g_apply = pipelines::find(APPLY, "cs_fog_apply");
+        g_apply = pipelines::find_family(APPLY, "cs_fog_apply", {"volumes"});
         g_bake = pipelines::find(DENSE, "cs_dense_bake");
         g_bricks = pipelines::find(DENSE, "cs_dense_bricks");
         g_grid = pipelines::find(DENSE, "cs_dense_grid");
@@ -957,6 +982,7 @@ namespace tau::renderer::volumetrics
         d.dims = {x, y, z};
         d.near = TAU_FROXEL_NEAR;
         d.far = std::max(env.fog_distance * s.distance_scale, 2.0f * TAU_FROXEL_NEAR);
+        if (s.beyond && beyond_far(g_frame.volumes, *view, d.far)) { d.flags |= TAU_FOG_BEYOND_VOLUMES; }
 
         g_state.history_frames = g_frame.hist_in.valid() ? g_state.history_frames + 1 : 0;
         g_state.view_hash = view->name_hash;
@@ -1325,6 +1351,7 @@ namespace tau::renderer::volumetrics
         d.view = is_view(view) ? static_cast<u32>(view) : 0u;
         d.extent = extent;
         d.view_hash = view_hash;
+        d.volumes = (g_frame.data.flags & TAU_FOG_BEYOND_VOLUMES) != 0u;
         const graph::pass_h pass = graph::add_pass(g, "FogApply", &record_apply, d);
         graph::use(g, pass, t.scene_color, access_e::STORAGE_READ);
         graph::use(g, pass, t.scene_depth, access_e::SAMPLED);
