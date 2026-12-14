@@ -84,10 +84,10 @@ namespace tau::renderer::light_grid
         w.lights = {};
         const frame::lighting_inputs_t& in = *w.lighting;
         u32 slots = scene && in.local_lights ? scene::light_slots(*scene) : 0u;
-        g_slots = slots;
+        if (w.main) { g_slots = slots; }
         if (slots == 0)
         {
-            world_grid::skip_stats(world_grid::grid_e::LIGHTS);
+            if (w.main) { world_grid::skip_stats(world_grid::grid_e::LIGHTS); }
             return;
         }
         if (slots > TAU_LIGHT_GRID_MAX_SLOTS)
@@ -98,7 +98,7 @@ namespace tau::renderer::light_grid
                              TAU_LIGHT_GRID_MAX_SLOTS);
             }
             slots = TAU_LIGHT_GRID_MAX_SLOTS;
-            g_slots = slots;
+            if (w.main) { g_slots = slots; }
         }
 
         // each off period once
@@ -118,9 +118,16 @@ namespace tau::renderer::light_grid
         w.lights.count = slots;
         w.lights.flags = scene::area_lights(*scene) > 0 ? TAU_LIGHT_REFS_AREA : 0u;
         w.lights.untested_rays = in.untested_rays;
-        if (in.untested_rays > 0 && light_shadows::untested()) { w.lights.flags |= TAU_LIGHT_REFS_UNTESTED; }
+        // another world has no shadow maps: each light untested
+        if (in.untested_rays > 0 && (!w.main || light_shadows::untested()))
+        {
+            w.lights.flags |= TAU_LIGHT_REFS_UNTESTED;
+        }
 
-        const graph::buffer_h counters = world_grid::begin_stats(g, world_grid::grid_e::LIGHTS);
+        // the stats are the frame's world's; the kernel counts another world's into a buffer nothing reads
+        const graph::buffer_h counters =
+            w.main ? world_grid::begin_stats(g, world_grid::grid_e::LIGHTS)
+                   : graph::create_buffer(g, "LightGridStats", {TAU_WORLD_GRID_STAT_WORDS * sizeof(u32)});
 
         // each light's distance to the nearest geometry, this frame's TLAS
         w.lights.clearance = graph::create_buffer(g, "LightClearance", {u64(slots) * 4});
@@ -136,8 +143,8 @@ namespace tau::renderer::light_grid
         pass = graph::add_pass(g, "LightGrid", &record_grid, data);
         graph::use(g, pass, w.lights.records, graph::access_e::STORAGE_READ);
         graph::use(g, pass, w.lights.grid, graph::access_e::STORAGE_WRITE);
-        graph::use(g, pass, counters, graph::access_e::STORAGE_READ_WRITE);
-        world_grid::end_stats(g, world_grid::grid_e::LIGHTS, counters);
+        graph::use(g, pass, counters, w.main ? graph::access_e::STORAGE_READ_WRITE : graph::access_e::STORAGE_WRITE);
+        if (w.main) { world_grid::end_stats(g, world_grid::grid_e::LIGHTS, counters); }
     }
 
     frame::world_targets_t::lights_t build_at(graph::graph_t& g, const frame::world_targets_t& w, const vec3& center)

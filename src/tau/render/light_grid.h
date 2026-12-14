@@ -9,7 +9,7 @@
 namespace tau::renderer { struct render_scene_t; }
 
 // the world light grid (light_grid.slang): the point/spot lights binned into camera-centred cascades around the main
-// view, rebuilt every frame; a probe capture's around its point (build_at)
+// view (another world's: its first view), rebuilt every frame; a probe capture's around its point (build_at)
 namespace tau::renderer::light_grid
 {
     void init();

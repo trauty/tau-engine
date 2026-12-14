@@ -249,8 +249,9 @@ namespace tau::renderer
     {
         // everything the settings ask for
         FULL,
-        // direct light and the sky: no anti-aliasing, GI, reflections, probes or fog, one ray towards the directional
-        // light instead of cascades, no screen-sized histories (its scene colour and depth transient)
+        // direct light and the sky: no GI, reflections, probes or fog, one ray towards the directional light instead of
+        // cascades, SMAA 1x for any anti-aliasing mode, no screen-sized histories (its scene colour and depth
+        // transient). Another world's views run at it
         PREVIEW,
     };
 

@@ -653,7 +653,8 @@ namespace tau::renderer::settings
         view_settings_t v = {.level = level, .graphics = g_settings, .debug = g_debug};
         if (level == view_level_e::FULL) { return v; }
         graphics_settings_t& s = v.graphics;
-        s.aa.mode = aa_mode_e::OFF;
+        // no history
+        if (s.aa.mode != aa_mode_e::OFF) { s.aa.mode = aa_mode_e::SMAA; }
         s.shadows.dir_light_maps = false;
         s.shadows.contact_length = 0.0f;
         s.gi.enabled = false;

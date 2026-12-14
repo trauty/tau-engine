@@ -102,7 +102,7 @@ namespace tau::renderer::frame
 
     // the view that drives the camera-centred world data (the GI, the light grid, the probes, the local shadows'
     // faces, the world exposure); the engine fills it from the scene's active camera unless it is submitted. A frame
-    // without it: its first view
+    // without it: the first view of the frame's world
     constexpr u32 MAIN_VIEW = "MainView"_h;
 
     // a view to render: the camera's pose and lens; the renderer builds the matrices (camera_system::matrices) and
@@ -115,6 +115,9 @@ namespace tau::renderer::frame
         // vertical, degrees
         f32 fov_deg = 45.0f;
         f32 z_near = 0.1f;
+        // the world it shows, null: the frame's (render's). Another world's view runs at the PREVIEW level (the GI,
+        // probes, local shadow maps and fog are the frame's world's data); MAIN_VIEW always shows the frame's world
+        world_t* world = nullptr;
     };
 
     // a view as this frame renders it
@@ -248,12 +251,15 @@ namespace tau::renderer::frame
     // version: any change at all)
     f32 lighting_change(const lighting_inputs_t& a, const lighting_inputs_t& b);
 
-    // the frame's world data, around the main view: written by the world passes before the views read it
+    // a world's data this frame, around its first view: written by the world passes before its views read them. The
+    // frame's world (main) has all of it; another world has its tables, sky and light grid, the rest invalid
     struct world_targets_t
     {
-        // the view whose globals the world passes bind
+        // the view whose globals the world passes bind: the main view, another world's first view
         u32 main_view = 0;
-        // the main view's settings (a frame without views: the FULL level's)
+        // the frame's world (render's)
+        bool main = false;
+        // that view's settings (a frame without views: the FULL level's)
         const view_settings_t* settings = nullptr;
         const lighting_inputs_t* lighting = nullptr;
         // the scene tables after their builds, instances invalid without a scene (use_tables)
@@ -291,6 +297,10 @@ namespace tau::renderer::frame
             graph::image_h specular;
             // SkySH
             graph::buffer_h sh;
+            // the HDRI cube's sampled id and face size, (cos, sin) of its rotation
+            u32 cube_id = 0;
+            u32 size = 0;
+            vec2 rotation = {1.0f, 0.0f};
         } sky;
         // the GI's world data (gi.h): invalid without it this frame (GI off, no scene)
         struct gi_t
@@ -321,10 +331,12 @@ namespace tau::renderer::frame
     struct view_targets_t
     {
         render_view_t view;
+        // the world it shows: its registry is the producers'
+        world_t* world = nullptr;
         // what the view renders with this frame: read these, not settings::get()
         const view_settings_t* settings = nullptr;
         debug_view_e debug_view = DEFAULT_DEBUG_VIEW;
-        // the main view (MAIN_VIEW, or the frame's first)
+        // the main view (MAIN_VIEW, or the frame's world's first)
         bool main = false;
         // drawn, overlays over it: the swapchain or the output target
         graph::image_h final_output;

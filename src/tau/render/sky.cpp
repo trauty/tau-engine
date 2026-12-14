@@ -31,15 +31,6 @@ namespace tau::renderer::sky
             u32 view_hash = 0;
         };
 
-        // this frame's
-        struct frame_sky_t
-        {
-            bool valid = false;
-            u32 cube_id = 0;
-            u32 size = 0;
-            vec2 rotation = {1.0f, 0.0f};
-        };
-
         struct background_pass_t
         {
             graph::image_h target;
@@ -49,24 +40,15 @@ namespace tau::renderer::sky
         pipelines::pipeline_h g_prefilter;
         pipelines::pipeline_h g_sh;
         pipelines::pipeline_h g_background;
-        // the source image each persistent pair (by key) was derived from
-        std::unordered_map<u32, VkImage> g_derived;
-        // this frame's derive: its key and passes
-        u32 g_derive_key = 0;
-        graph::pass_h g_derive_passes[2];
-        frame_sky_t g_frame;
-        stats_t g_stats;
-
-        // the frame's HDRI as resolve picked it (texture null: the constant sky)
-        struct source_t
+        // what each persistent pair (by key) was derived from, and the frame that derived it (another world showing
+        // the same HDRI in that frame reads it as written)
+        struct derived_t
         {
-            const texture_t* texture = nullptr;
-            u64 guid = 0;
             VkImage image = VK_NULL_HANDLE;
+            u64 frame = 0;
         };
-        source_t g_source;
-        // a new source, or data its readers saw unwritten
-        u64 g_version = 1;
+        std::unordered_map<u32, derived_t> g_derived;
+        stats_t g_stats;
 
         u32 key_of(u64 guid) { return static_cast<u32>(guid ^ (guid >> 32)) | 1u; }
 
@@ -125,17 +107,16 @@ namespace tau::renderer::sky
         g_sh = {};
         g_background = {};
         g_derived.clear();
-        g_derive_key = 0;
-        g_frame = {};
         g_stats = {};
-        g_source = {};
-        g_version++;
     }
 
-    void resolve(const render_scene_t* rs)
+    void resolve(state_t& s, const render_scene_t* rs)
     {
-        const source_t last = g_source;
-        g_source = {};
+        const u64 last_guid = s.guid;
+        const VkImage last_image = s.image;
+        s.texture = nullptr;
+        s.guid = 0;
+        s.image = VK_NULL_HANDLE;
         const texture_t* tex = rs && rs->environment.sky_texture ? assets::get(rs->environment.sky_texture) : nullptr;
         // loading, or failed: the constant sky
         if (tex && tex->image != VK_NULL_HANDLE)
@@ -152,31 +133,32 @@ namespace tau::renderer::sky
                 }
             }
             // derived already, or derivable now (still building: the constant sky until both run)
-            else if ((derived != g_derived.end() && derived->second == tex->image) ||
+            else if ((derived != g_derived.end() && derived->second.image == tex->image) ||
                      (pipelines::get(g_prefilter) != VK_NULL_HANDLE && pipelines::get(g_sh) != VK_NULL_HANDLE))
             {
-                g_source = {tex, guid, tex->image};
+                s.texture = tex;
+                s.guid = guid;
+                s.image = tex->image;
             }
         }
-        if (g_source.guid != last.guid || g_source.image != last.image) { g_version++; }
+        if (s.guid != last_guid || s.image != last_image) { s.version++; }
     }
 
-    void build(graph::graph_t& g, frame::world_targets_t& w, const render_scene_t* rs)
+    void build(graph::graph_t& g, frame::world_targets_t& w, state_t& s, const render_scene_t* rs)
     {
-        g_frame = {};
-        g_derive_key = 0;
+        s.derive_key = 0;
         w.sky = {};
-        g_stats.hdri = false;
-        if (!rs || !g_source.texture) { return; }
-        const texture_t* tex = g_source.texture;
-        const u32 key = key_of(g_source.guid);
+        if (w.main) { g_stats.hdri = false; }
+        if (!rs || !s.texture) { return; }
+        const texture_t* tex = s.texture;
+        const u32 key = key_of(s.guid);
         const bool alive = graph::persistent_alive(g, SPECULAR_NAME, key) && graph::persistent_alive(g, SH_NAME, key);
-        VkImage& derived = g_derived[key];
-        const bool derive = !alive || derived != tex->image;
+        derived_t& derived = g_derived[key];
+        const bool derive = derived.image != tex->image || (!alive && derived.frame != frame::frame_number());
         // lost while the kernels rebuild: the constant sky, next frame's resolve too (a new version)
         if (derive && (pipelines::get(g_prefilter) == VK_NULL_HANDLE || pipelines::get(g_sh) == VK_NULL_HANDLE))
         {
-            derived = VK_NULL_HANDLE;
+            derived = {};
             return;
         }
         // every usage up front (a new one recreates the image empty): storage on frames that only sample it, transfer
@@ -195,38 +177,38 @@ namespace tau::renderer::sky
 
         if (derive)
         {
-            derived = tex->image;
+            derived = {tex->image, frame::frame_number()};
             g_stats.derives++;
             const derive_pass_t d = {w.sky.specular, w.sky.sh,   tex->cube_id, static_cast<u32>(tex->width),
                                      tex->mips,      w.main_view};
             // nothing may read them this frame (a debug view): never culled
-            g_derive_key = key;
-            g_derive_passes[0] = graph::add_pass(g, "SkyPrefilter", &record_prefilter, d, graph::PASS_SIDE_EFFECT);
-            graph::use(g, g_derive_passes[0], w.sky.specular, graph::access_e::STORAGE_WRITE, graph::load_e::DONT_CARE);
-            g_derive_passes[1] = graph::add_pass(g, "SkySH", &record_sh, d, graph::PASS_SIDE_EFFECT);
-            graph::use(g, g_derive_passes[1], w.sky.sh, graph::access_e::STORAGE_WRITE);
+            s.derive_key = key;
+            s.derive_passes[0] = graph::add_pass(g, "SkyPrefilter", &record_prefilter, d, graph::PASS_SIDE_EFFECT);
+            graph::use(g, s.derive_passes[0], w.sky.specular, graph::access_e::STORAGE_WRITE, graph::load_e::DONT_CARE);
+            s.derive_passes[1] = graph::add_pass(g, "SkySH", &record_sh, d, graph::PASS_SIDE_EFFECT);
+            graph::use(g, s.derive_passes[1], w.sky.sh, graph::access_e::STORAGE_WRITE);
         }
 
-        g_frame = {
-            .valid = true,
-            .cube_id = tex->cube_id,
-            .size = static_cast<u32>(tex->width),
-            .rotation = {std::cos(rs->environment.sky_rotation), std::sin(rs->environment.sky_rotation)}
-        };
-        g_stats.hdri = true;
-        g_stats.source_size = g_frame.size;
+        w.sky.cube_id = tex->cube_id;
+        w.sky.size = static_cast<u32>(tex->width);
+        w.sky.rotation = {std::cos(rs->environment.sky_rotation), std::sin(rs->environment.sky_rotation)};
+        if (w.main)
+        {
+            g_stats.hdri = true;
+            g_stats.source_size = w.sky.size;
+        }
     }
 
-    void commit(const graph::graph_t& g)
+    void commit(const graph::graph_t& g, state_t& s)
     {
-        if (g_derive_key == 0) { return; }
+        if (s.derive_key == 0) { return; }
         // derived again next frame; its readers saw it unwritten
-        if (graph::failed(g, g_derive_passes[0]) || graph::failed(g, g_derive_passes[1]))
+        if (graph::failed(g, s.derive_passes[0]) || graph::failed(g, s.derive_passes[1]))
         {
-            g_derived.erase(g_derive_key);
-            g_version++;
+            g_derived.erase(s.derive_key);
+            s.version++;
         }
-        g_derive_key = 0;
+        s.derive_key = 0;
     }
 
     void use(graph::graph_t& g, graph::pass_h pass, const frame::world_targets_t::sky_t& sky)
@@ -251,16 +233,14 @@ namespace tau::renderer::sky
         globals.sky_sh = 0;
         globals.sky_rotation = {1.0f, 0.0f};
         globals.sky_texel_angle = 1.0f;
-        if (!g_frame.valid || !w.sky.specular.valid()) { return; }
-        globals.sky_cube = g_frame.cube_id;
+        if (!w.sky.specular.valid()) { return; }
+        globals.sky_cube = w.sky.cube_id;
         globals.sky_specular = graph::sampled_id(g, w.sky.specular);
         globals.sky_sh = graph::address(g, w.sky.sh);
-        globals.sky_rotation = g_frame.rotation;
+        globals.sky_rotation = w.sky.rotation;
         // a face spans 2 at distance 1
-        globals.sky_texel_angle = 2.0f / static_cast<f32>(g_frame.size);
+        globals.sky_texel_angle = 2.0f / static_cast<f32>(w.sky.size);
     }
-
-    u64 version() { return g_version; }
 
     stats_t stats() { return g_stats; }
 

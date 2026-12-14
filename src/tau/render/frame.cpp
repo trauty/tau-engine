@@ -117,11 +117,16 @@ namespace tau::renderer::frame
         };
         std::vector<pending_view_t> submitted_views;
         std::vector<pending_view_t> pending_views;
-        // this frame's views, the main view first, the output each is drawn into and its settings (same index)
+        // this frame's views, the main view first, then the frame's world's, then other worlds'; the output each is
+        // drawn into, its settings and its world (same index)
         std::vector<render_view_t> frame_views;
         std::vector<output_target_t> view_outputs;
         std::vector<view_settings_t> view_settings;
-        // the settings of a frame without views (FULL)
+        std::vector<world_t*> view_worlds;
+        // frame_views[0] is the main view (the frame's world has a view)
+        bool g_has_main = false;
+        bool g_main_world_reported = false;
+        // the settings of a frame without a main view (FULL)
         view_settings_t g_world_settings;
         std::vector<output_target_t> submitted_outputs;
         std::vector<output_target_t> frame_outputs;
@@ -307,21 +312,54 @@ namespace tau::renderer::frame
             return set ? *set : view_level_e::FULL;
         }
 
-        // only the main view is anti-aliased; raw and path-traced views show exact pixels
+        // the main view and preview views (SMAA 1x) are anti-aliased; raw and path-traced views show exact pixels
         aa_mode_e view_aa_mode(u32 name_hash, const view_settings_t& s)
         {
-            if (name_hash != MAIN_VIEW) { return aa_mode_e::OFF; }
+            if (name_hash != MAIN_VIEW && s.level != view_level_e::PREVIEW) { return aa_mode_e::OFF; }
             const debug_view_e v = view_debug_view(name_hash);
             if (v == debug_view_e::PATH_TRACED || debug_view_raw(v)) { return aa_mode_e::OFF; }
             return s.graphics.aa.mode;
         }
 
-        const view_settings_t& world_settings() { return view_settings.empty() ? g_world_settings : view_settings[0]; }
+        const view_settings_t& world_settings() { return g_has_main ? view_settings[0] : g_world_settings; }
 
-        lighting_inputs_t g_lighting;
+        // what the frame keeps of a world it draws between frames
+        struct world_state_t
+        {
+            lighting_inputs_t lighting;
+            sky::state_t sky;
+        };
+        // the frame's world's, whichever world render() gets (the GI and probes compare its lighting across a load)
+        world_state_t g_main_state;
+        // other worlds', dropped once a frame does not draw them
+        struct other_state_t
+        {
+            const world_t* world = nullptr;
+            u64 frame = 0;
+            world_state_t state;
+        };
+        std::vector<other_state_t> g_other_states;
+
+        // a world this frame draws: the frame's first (with or without a view), then the worlds other views show
+        struct frame_world_t
+        {
+            world_t* world = nullptr;
+            render_scene_t* scene = nullptr;
+            world_state_t* state = nullptr;
+            // another world's first view in frame_views
+            u32 first_view = 0;
+            world_targets_t targets;
+        };
+        std::vector<frame_world_t> g_worlds;
+        // each view's world in g_worlds (frame_views' index)
+        std::vector<u32> view_world_index;
+
+        // the frame's world's: the main view's; another's: its first view's
+        const view_settings_t& settings_of(u32 world_index)
+        { return world_index == 0 ? world_settings() : view_settings[g_worlds[world_index].first_view]; }
 
         // after sky::resolve, before the world graph
-        void resolve_lighting(const render_scene_t* rs, const view_settings_t& s)
+        void resolve_lighting(world_state_t& state, const render_scene_t* rs, const view_settings_t& s)
         {
             const lighting_debug_t& d = s.debug.lighting;
             lighting_inputs_t in;
@@ -338,16 +376,16 @@ namespace tau::renderer::frame
                 in.sky_radiance = rs->environment.sky_radiance;
                 in.sky_rotation = rs->environment.sky_rotation;
             }
-            in.sky_version = sky::version();
+            in.sky_version = state.sky.version;
             in.local_lights = d.local_lights;
             in.decal_lights = d.decal_lights;
             in.light_grid_culling = d.light_grid_culling;
             in.ambient_scale = s.graphics.lighting.ambient_scale;
             in.shadowed_lights = s.graphics.gi.cache_shadowed_lights;
             in.untested_rays = s.graphics.shadows.untested_rays;
-            in.version = g_lighting.version;
-            if (!(in == g_lighting)) { in.version++; }
-            g_lighting = in;
+            in.version = state.lighting.version;
+            if (!(in == state.lighting)) { in.version++; }
+            state.lighting = in;
         }
 
         render_view_t build_view(const pending_view_t& p, VkExtent2D extent, const view_settings_t& s)
@@ -675,6 +713,9 @@ namespace tau::renderer::frame
         transparency::shutdown();
         exposure::shutdown();
         sky::shutdown();
+        // its readers see a new sky
+        g_main_state.sky = {.version = g_main_state.sky.version + 1};
+        g_other_states.clear();
         profile_blend::shutdown();
         noise::shutdown();
         outline::shutdown();
@@ -773,10 +814,9 @@ namespace tau::renderer::frame
         }
 
         // exposure, sky and directional light; zero without a scene
-        void fill_view_lighting(gpu::GlobalData& globals, const render_scene_t* rs, const exposure::values_t& ex,
-                                const view_settings_t& s)
+        void fill_view_lighting(gpu::GlobalData& globals, const render_scene_t* rs, const lighting_inputs_t& l,
+                                const exposure::values_t& ex, const view_settings_t& s)
         {
-            const lighting_inputs_t& l = g_lighting;
             globals.exposure = ex.exposure;
             globals.prev_exposure = ex.prev_exposure;
             globals.ambient_scale = s.graphics.lighting.ambient_scale;
@@ -864,23 +904,27 @@ namespace tau::renderer::frame
         }
 
         // false: it did not compile, the frame records only the fallback
-        bool record_world(VkCommandBuffer cmd, world_t& world, const render_view_t* main)
+        bool record_world(VkCommandBuffer cmd, const render_view_t* main)
         {
             graph::graph_t& w = g_world_graph;
             graph::begin(w, g_cache, ctx.cur_frame);
-            // deformed copies (their BLASes refit after), parts (and BLAS work), materials, then the world's
+            // deformed copies (their BLASes refit after), parts (and BLAS work), materials, then each world's
             // instances (TLAS rows name BLASes and material rows)
             skinning::build(w);
             geometry::build(w);
             const material_t* pending = assets::get(g_fallbacks.pending_material);
             materials::set_placeholder(pending ? pending->row : table::NO_SLOT);
             materials::build(w);
-            render_scene_t* rs = scene::of(world);
-            if (rs)
+            for (u32 i = 0; i < g_worlds.size(); i++)
             {
-                scene::derive(*rs, world_settings());
-                // publishes its lights' tiles into their rows
-                light_shadows::update(w, *rs, world_settings(), g_lighting, main, frame_dt());
+                render_scene_t* rs = g_worlds[i].scene;
+                if (!rs) { continue; }
+                scene::derive(*rs, settings_of(i));
+                // publishes its lights' tiles into their rows; another world has no shadow maps
+                if (i == 0)
+                {
+                    light_shadows::update(w, *rs, world_settings(), g_main_state.lighting, main, frame_dt());
+                }
                 scene::build(*rs, w);
             }
 
@@ -891,7 +935,10 @@ namespace tau::renderer::frame
             skinning::commit(w);
             geometry::commit(w);
             materials::commit(w);
-            if (rs) { scene::commit(*rs, w); }
+            for (const frame_world_t& fw : g_worlds)
+            {
+                if (fw.scene) { scene::commit(*fw.scene, w); }
+            }
             return compiled;
         }
 
@@ -901,7 +948,7 @@ namespace tau::renderer::frame
         {
             light_shadows::commit(g);
             dir_light_shadows::commit(g);
-            sky::commit(g);
+            for (frame_world_t& fw : g_worlds) { sky::commit(g, fw.state->sky); }
             geometry_cull::commit(g);
             volumetrics::commit(g);
             gi::commit(g);
@@ -1012,18 +1059,23 @@ namespace tau::renderer::frame
             run_producers(g, w, v, reg, next, std::numeric_limits<i32>::max());
         }
 
-        void record_graph(VkCommandBuffer cmd, world_t& world, const inputs_t& in)
+        void record_graph(VkCommandBuffer cmd, const inputs_t& in)
         {
             cpu_timers::set(cpu_timers::stage_e::GRAPH_BUILD);
             graph::begin_frame(g_cache);
             trim_after_settings_change();
+            world_t& world = *g_worlds[0].world;
             ecs::registry_t& reg = world.registry;
-            const render_scene_t* rs = scene::of(world);
-            const render_view_t* main = frame_views.empty() ? nullptr : &frame_views[0];
-            sky::resolve(rs);
-            resolve_lighting(rs, world_settings());
+            const render_scene_t* rs = g_worlds[0].scene;
+            const render_view_t* main = g_has_main ? &frame_views[0] : nullptr;
+            for (u32 i = 0; i < g_worlds.size(); i++)
+            {
+                frame_world_t& fw = g_worlds[i];
+                sky::resolve(fw.state->sky, fw.scene);
+                resolve_lighting(*fw.state, fw.scene, settings_of(i));
+            }
 
-            if (!record_world(cmd, world, main))
+            if (!record_world(cmd, main))
             {
                 report_failure("world");
                 record_fallback(cmd, in);
@@ -1039,12 +1091,20 @@ namespace tau::renderer::frame
             // the world graph's tables as this graph's resources
             geometry::import(g);
             materials::import(g);
-            if (rs) { scene::import(*scene::of(world), g); }
-            world_targets_t w;
-            w.main_view = main ? main->name_hash : MAIN_VIEW;
-            w.settings = &world_settings();
-            w.lighting = &g_lighting;
-            w.tables = {rs ? scene::instances(*rs) : graph::buffer_h{}, geometry::parts(g), materials::rows(g)};
+            for (u32 i = 0; i < g_worlds.size(); i++)
+            {
+                frame_world_t& fw = g_worlds[i];
+                if (fw.scene) { scene::import(*fw.scene, g); }
+                world_targets_t& t = fw.targets;
+                t = {};
+                t.main = i == 0;
+                t.main_view = i > 0 ? frame_views[fw.first_view].name_hash : main ? main->name_hash : MAIN_VIEW;
+                t.settings = &settings_of(i);
+                t.lighting = &fw.state->lighting;
+                t.tables = {fw.scene ? scene::instances(*fw.scene) : graph::buffer_h{}, geometry::parts(g),
+                            materials::rows(g)};
+            }
+            world_targets_t& w = g_worlds[0].targets;
 
             // each view's history, post profile and exposure, before any pass reads them
             const u32 view_count = static_cast<u32>(frame_views.size());
@@ -1052,43 +1112,54 @@ namespace tau::renderer::frame
             for (u32 i = 0; i < view_count; i++)
             {
                 const render_view_t& view = frame_views[i];
+                const frame_world_t& fw = g_worlds[view_world_index[i]];
+                const render_scene_t* vrs = fw.scene;
                 view_frame_t& f = g_view_frames[i];
                 f = {};
                 f.t.view = view;
+                f.t.world = fw.world;
                 f.t.settings = &view_settings[i];
                 f.t.debug_view = view_debug_view(view.name_hash);
-                f.t.main = i == 0;
+                f.t.main = i == 0 && g_has_main;
                 f.t.history = history::begin({.view_hash = view.name_hash,
                                               .extent = view.extent,
                                               .position = view.position,
                                               .forward = -vec3(view.view[0][2], view.view[1][2], view.view[2][2]),
                                               .camera_key = view.camera_key,
-                                              .scene = rs ? rs->generation : 0},
+                                              .scene = vrs ? vrs->generation : 0},
                                              g_frame_number);
                 const bool* post_flag = view_post_processing.find(view.name_hash);
                 f.post_enabled = post_flag == nullptr || *post_flag;
-                f.profile =
-                    &profile_blend::resolve(view.name_hash, post::base_profile(rs, f.post_enabled), rs, view.position);
+                f.profile = &profile_blend::resolve(view.name_hash, post::base_profile(vrs, f.post_enabled), vrs,
+                                                    view.position);
                 // its globals and its overlays' copy: the view graph's first passes write them
                 u32 offsets[2] = {view_globals_offset_at(i), 0};
                 const u32* overlay = g_overlay_offsets[ctx.cur_frame].find(view.name_hash);
                 if (overlay) { offsets[1] = *overlay; }
-                const bool exposure_restart = f.t.history.restart || (rs && rs->exposure_restart);
+                const bool exposure_restart = f.t.history.restart || (vrs && vrs->exposure_restart);
                 f.exposure = exposure::begin(g, view.name_hash, f.t.main, *f.profile, exposure_restart,
                                              g_globals_buffer, {offsets, overlay ? 2u : 1u});
             }
-            if (main) { sky::build(g, w, rs); }
+            if (main) { sky::build(g, w, g_main_state.sky, rs); }
+            for (u32 i = 1; i < g_worlds.size(); i++)
+            {
+                frame_world_t& fw = g_worlds[i];
+                sky::build(g, fw.targets, fw.state->sky, fw.scene);
+            }
 
             // the addresses as built (a table may have grown), before the GPU reads any view's globals
             for (u32 i = 0; i < std::max(view_count, 1u); i++)
             {
+                const frame_world_t& fw = g_worlds[i < view_count ? view_world_index[i] : 0];
+                const render_scene_t* vrs = fw.scene;
                 gpu::GlobalData* globals = view_globals(i);
-                globals->tlas = rs ? scene::tlas_address(*rs) : 0;
-                globals->instances = rs ? table::address(rs->instances, 0) : 0;
+                globals->tlas = vrs ? scene::tlas_address(*vrs) : 0;
+                globals->instances = vrs ? table::address(vrs->instances, 0) : 0;
                 globals->mesh_parts = geometry::parts_address();
                 globals->material_rows = materials::rows_address();
                 globals->material_heap = material_heap::address();
-                fill_view_lighting(*globals, rs, i < view_count ? g_view_frames[i].exposure : exposure::values_t{},
+                fill_view_lighting(*globals, vrs, fw.state->lighting,
+                                   i < view_count ? g_view_frames[i].exposure : exposure::values_t{},
                                    i < view_count ? view_settings[i] : world_settings());
             }
 
@@ -1129,10 +1200,16 @@ namespace tau::renderer::frame
                 if (!w.gi.cache.valid()) { gi_screen::release(g); }
                 record_shading(g, w, m, world);
             }
-            for (u32 i = 1; i < view_count; i++)
+            // the frame's world's other views, then other worlds' (each world's light grid around its first view)
+            for (u32 i = main ? 1u : 0u; i < view_count; i++)
             {
-                record_geometry(g, w, g_view_frames[i], rs);
-                record_shading(g, w, g_view_frames[i], world);
+                frame_world_t& fw = g_worlds[view_world_index[i]];
+                if (view_world_index[i] != 0 && i == fw.first_view)
+                {
+                    light_grid::build(g, fw.targets, fw.scene, frame_views[i].position);
+                }
+                record_geometry(g, fw.targets, g_view_frames[i], fw.scene);
+                record_shading(g, fw.targets, g_view_frames[i], *fw.world);
             }
 
             // every output is drawn: the ones whose view is not rendered are cleared
@@ -1174,16 +1251,17 @@ namespace tau::renderer::frame
             for (u32 i = 0; i < view_count; i++)
             {
                 const view_frame_t& f = g_view_frames[i];
+                const world_targets_t& vw = g_worlds[view_world_index[i]].targets;
                 g_prev_views.get(f.t.view.name_hash).scene_lit = f.lit || f.sky_only;
                 // the cascades' addresses and slots exist once compiled
                 gpu::GlobalData& globals = *view_globals(i);
                 dir_light_shadows::fill_globals(g, f.t, globals);
-                light_shadows::fill_globals(g, w, globals);
-                sky::fill_globals(g, w, globals);
+                light_shadows::fill_globals(g, vw, globals);
+                sky::fill_globals(g, vw, globals);
                 const graphics_settings_t& set = f.t.settings->graphics;
-                if (set.gi.enabled) { gi::fill_globals(g, w, g_view_frames[0].t, globals); }
+                if (set.gi.enabled) { gi::fill_globals(g, vw, g_view_frames[0].t, globals); }
                 reflections::fill_globals(f.t, globals);
-                if (set.probes.enabled) { reflection_probes::fill_globals(g, w, globals); }
+                if (set.probes.enabled) { reflection_probes::fill_globals(g, vw, globals); }
                 volumetrics::fill_globals(g, f.t, globals);
                 // the overlays' copy of a jittered view, once it is complete
                 const u32* overlay = g_overlay_offsets[ctx.cur_frame].find(f.t.view.name_hash);
@@ -1241,14 +1319,17 @@ namespace tau::renderer::frame
             frame_outputs.resize(kept);
         }
 
-        // the submitted views an output shows, at its extent, the main view first (MAIN_VIEW, else the first); views
-        // past the globals slots are dropped
-        void resolve_views()
+        // the submitted views an output shows, at its extent: the main view first (MAIN_VIEW, else the frame's world's
+        // first), then the frame's world's, then other worlds' (at PREVIEW); views past the globals slots are dropped
+        void resolve_views(world_t& frame_world)
         {
             frame_views.clear();
             view_outputs.clear();
             view_settings.clear();
+            view_worlds.clear();
             g_world_settings = settings::for_view(view_level_e::FULL);
+            // the frame's world's views so far: other worlds' go after them
+            size_t own = 0;
             for (const pending_view_t& p : pending_views)
             {
                 const auto out = std::ranges::find(frame_outputs, p.name_hash, &output_target_t::view_hash);
@@ -1266,10 +1347,23 @@ namespace tau::renderer::frame
                     continue;
                 }
                 const bool main = p.name_hash == MAIN_VIEW;
-                const view_settings_t s = settings::for_view(view_level(p.name_hash));
-                frame_views.insert(main ? frame_views.begin() : frame_views.end(), build_view(p, out->extent, s));
-                view_outputs.insert(main ? view_outputs.begin() : view_outputs.end(), *out);
-                view_settings.insert(main ? view_settings.begin() : view_settings.end(), s);
+                world_t* world = p.desc.world ? p.desc.world : &frame_world;
+                if (main && world != &frame_world)
+                {
+                    if (!std::exchange(g_main_world_reported, true))
+                    {
+                        TAU_LOG_ERROR("RENDERER", "The main view names another world: it shows the frame's world");
+                    }
+                    world = &frame_world;
+                }
+                const bool other = world != &frame_world;
+                const view_settings_t s = settings::for_view(other ? view_level_e::PREVIEW : view_level(p.name_hash));
+                const size_t at = main ? 0 : other ? frame_views.size() : own;
+                frame_views.insert(frame_views.begin() + at, build_view(p, out->extent, s));
+                view_outputs.insert(view_outputs.begin() + at, *out);
+                view_settings.insert(view_settings.begin() + at, s);
+                view_worlds.insert(view_worlds.begin() + at, world);
+                if (!other) { own++; }
             }
 
             // a jittered view takes a second slot (its overlays' unjittered globals)
@@ -1291,6 +1385,38 @@ namespace tau::renderer::frame
             frame_views.resize(kept);
             view_outputs.resize(kept);
             view_settings.resize(kept);
+            view_worlds.resize(kept);
+            g_has_main = !view_worlds.empty() && view_worlds[0] == &frame_world;
+        }
+
+        // the frame's world, then the worlds other views show, each with its kept state
+        void resolve_worlds(world_t& frame_world)
+        {
+            g_worlds.clear();
+            view_world_index.assign(frame_views.size(), 0);
+            g_worlds.push_back({.world = &frame_world, .scene = scene::of(frame_world), .state = &g_main_state});
+            for (u32 i = 0; i < frame_views.size(); i++)
+            {
+                world_t* world = view_worlds[i];
+                if (world == &frame_world) { continue; }
+                const auto known = std::ranges::find(g_worlds, world, &frame_world_t::world);
+                if (known != g_worlds.end())
+                {
+                    view_world_index[i] = static_cast<u32>(known - g_worlds.begin());
+                    continue;
+                }
+                view_world_index[i] = static_cast<u32>(g_worlds.size());
+                g_worlds.push_back({.world = world, .scene = scene::of(*world), .first_view = i});
+                auto kept = std::ranges::find(g_other_states, world, &other_state_t::world);
+                if (kept == g_other_states.end()) { kept = g_other_states.insert(kept, {.world = world}); }
+                kept->frame = g_frame_number;
+            }
+            // before the pointers into it are taken
+            std::erase_if(g_other_states, [](const other_state_t& o) { return o.frame != g_frame_number; });
+            for (size_t i = 1; i < g_worlds.size(); i++)
+            {
+                g_worlds[i].state = &std::ranges::find(g_other_states, g_worlds[i].world, &other_state_t::world)->state;
+            }
         }
     } // namespace
 
@@ -1372,7 +1498,8 @@ namespace tau::renderer::frame
             }
         }
         resolve_outputs();
-        resolve_views();
+        resolve_views(world);
+        resolve_worlds(world);
         // the scene cameras' aspect next frame
         for (const output_target_t& out : frame_outputs)
         {
@@ -1413,7 +1540,7 @@ namespace tau::renderer::frame
             inputs.swapchain = g_swapchain.images[index];
             inputs.swapchain_view = g_swapchain.views[index];
         }
-        record_graph(cmd, world, inputs);
+        record_graph(cmd, inputs);
 
         cpu_timers::set(cpu_timers::stage_e::SUBMIT);
         gpu_timers::end_frame(cmd);

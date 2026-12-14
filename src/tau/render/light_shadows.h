@@ -64,7 +64,7 @@ namespace tau::renderer::light_shadows
     // after update: a shadowed light has an untested share (Light.shadow_fade < 1)
     bool untested();
     // the screen passes' untested switch for a view: TAU_LIGHT_REFS_UNTESTED and an untested light around it (the
-    // main view's candidates; another view: any)
+    // main view's candidates; another view: any; another world's view: all of them)
     bool untested_in_view(const frame::world_targets_t& w, u32 view_hash);
     // stats provider
     void write_stats(u32 view_hash, stats::sink_t& out);

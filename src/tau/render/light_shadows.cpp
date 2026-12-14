@@ -1232,7 +1232,7 @@ namespace tau::renderer::light_shadows
     bool untested_in_view(const frame::world_targets_t& w, u32 view_hash)
     {
         if ((w.lights.flags & TAU_LIGHT_REFS_UNTESTED) == 0u) { return false; }
-        return view_hash != w.main_view || g_state.untested_view > 0;
+        return !w.main || view_hash != w.main_view || g_state.untested_view > 0;
     }
 
     void write_stats(u32, stats::sink_t& out)
