@@ -9,6 +9,7 @@
 #include "tau-editor/events.h"
 #include "tau-editor/history.h"
 #include "tau-editor/prefab_stage.h"
+#include "tau-editor/preview.h"
 #include "tau/asset.h"
 #include "tau/assets/prefab.h"
 #include "tau/components/prefab.h"
@@ -434,6 +435,8 @@ namespace tau::editor::prefab_edit
             .color = IM_COL32(90, 180, 230, 255),
             .open = [](world_t&, editor_context_t&, const std::string& vfs)
             { commands::push(commands::command_e::OPEN_PREFAB, vfs); },
+            .subject = [](const std::string& vfs) -> preview::subject_t
+            { return {.asset = assets::load_async<prefab_t>(vfs).handle, .spawn = &preview::spawn_prefab}; },
             .drop_in_viewport = [](world_t& world, editor_context_t& ctx, const std::string& vfs, const vec3& at)
             { instantiate(world, ctx, vfs, ecs::NULL_ENTITY, &at); },
             .drop_on_entity = [](world_t& world, editor_context_t& ctx, const std::string& vfs, ecs::entity_t parent)

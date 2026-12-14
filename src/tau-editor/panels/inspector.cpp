@@ -11,6 +11,7 @@
 #include "tau-editor/panels/asset_browser.h"
 #include "tau-editor/prefab_edit.h"
 #include "tau-editor/prefab_stage.h"
+#include "tau-editor/preview.h"
 #include "tau-editor/widgets.h"
 #include "tau/asset.h"
 #include "tau/assets/material.h"
@@ -821,6 +822,8 @@ namespace tau::editor::panels
             ImGui::BeginDisabled(sub_asset);
             if (editor && editor->draw_inspector) { editor->draw_inspector(world, ctx, path, inspected.handle); }
             ImGui::EndDisabled();
+
+            if (editor && editor->subject) { preview::draw_live(path); }
         }
 
         void draw_prefab_header(tau::world_t& world, editor_context_t& ctx, ecs::entity_t root, u64 source)

@@ -1034,6 +1034,21 @@ namespace tau::gpu
         uint2 dst_size[6];
     };
 
+    // thumbnail.slang: one tile of the editor's thumbnail atlas
+    struct ThumbnailParams
+    {
+        uint src;   // sampled id: the view's output, a 2D texture or a cube
+        uint depth; // TAU_THUMB_VIEW: the view's depth, alpha where something was drawn; BINDLESS_NONE: opaque
+        uint dst;   // the atlas' storage id (8-bit UNORM, written sRGB-encoded)
+        uint mode;  // TAU_THUMB_*
+        uint2 dst_offset;
+        uint2 src_size; // texels; a cube's face
+        uint tile;      // texels per side
+        float lod;      // textures: the level sampled
+        float scale;    // textures: the colour's scale before the encode
+        uint tonemap;   // textures: x / (1 + x) after the scale (HDR)
+    };
+
     // vis_prepass.slang's parameters; PushConstants.custom_data = bucket | phase << 8
     struct VisParams
     {

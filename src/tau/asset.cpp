@@ -1183,35 +1183,61 @@ namespace tau::assets
 
     void unpin(std::span<const asset_handle_t> handles) { unpin_all(handles); }
 
+    namespace
+    {
+        // locked: every slot the handles reach, each once, the given ones first; a slot's deps once it has loaded
+        template <typename Fn>
+        void walk_locked(std::span<const asset_handle_t> handles, Fn&& fn)
+        {
+            std::unordered_set<u32> seen;
+            std::vector<u32> work;
+            const auto visit = [&](asset_handle_t handle)
+            {
+                const u32 index = index_of(handle);
+                if (index != NO_SLOT && seen.insert(index).second) { work.push_back(index); }
+            };
+            for (auto it = handles.rbegin(); it != handles.rend(); ++it) { visit(*it); }
+
+            std::vector<asset_handle_t> deps;
+            while (!work.empty())
+            {
+                const u32 index = work.back();
+                const slot_t* slot = slot_at(index);
+                work.pop_back();
+
+                const slot_state_e state = slot->state.load(std::memory_order_acquire);
+                fn(index, *slot, state);
+                if (!slot->type->deps || (state != slot_state_e::READY && state != slot_state_e::UPLOADING))
+                {
+                    continue;
+                }
+
+                deps.clear();
+                slot->type->deps(slot->data, deps);
+                for (auto it = deps.rbegin(); it != deps.rend(); ++it) { visit(*it); }
+            }
+        }
+    } // namespace
+
     settled_t settled(std::span<const asset_handle_t> handles)
     {
         settled_t out;
         std::scoped_lock lock(g_mutex);
+        walk_locked(handles,
+                    [&](u32, const slot_t&, slot_state_e state)
+                    {
+                        out.total++;
+                        if (state != slot_state_e::UPLOADING && !in_flight_state(state)) { out.done++; }
+                    });
+        return out;
+    }
 
-        std::unordered_set<u32> seen;
-        std::vector<u32> work;
-        const auto visit = [&](asset_handle_t handle)
-        {
-            const u32 index = index_of(handle);
-            if (index != NO_SLOT && seen.insert(index).second) { work.push_back(index); }
-        };
-        for (const asset_handle_t& handle : handles) { visit(handle); }
-
-        std::vector<asset_handle_t> deps;
-        while (!work.empty())
-        {
-            const slot_t* slot = slot_at(work.back());
-            work.pop_back();
-
-            out.total++;
-            const slot_state_e state = slot->state.load(std::memory_order_acquire);
-            if (state != slot_state_e::UPLOADING && !in_flight_state(state)) { out.done++; }
-            if (!slot->type->deps || (state != slot_state_e::READY && state != slot_state_e::UPLOADING)) { continue; }
-
-            deps.clear();
-            slot->type->deps(slot->data, deps);
-            for (const asset_handle_t& dep : deps) { visit(dep); }
-        }
+    std::vector<asset_handle_t> closure(std::span<const asset_handle_t> handles)
+    {
+        std::vector<asset_handle_t> out;
+        std::scoped_lock lock(g_mutex);
+        walk_locked(handles, [&](u32 index, const slot_t& slot, slot_state_e)
+                    { out.push_back({slot.guid.load(std::memory_order_relaxed), index}); });
         return out;
     }
 

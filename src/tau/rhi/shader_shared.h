@@ -558,6 +558,11 @@ TAU_SHARED_CHECK(((TAU_GI_TRACE_SETS + 1u) * TAU_GI_PROBES_PER_CASCADE) <=
 #define TAU_HIZ_MAX_MIPS 16u
 #define TAU_HIZ_PASS_MIPS 5u // levels per Hi-Z dispatch: a 16x16 tile down to 1x1 in groupshared
 
+// thumbnail.slang's sources (ThumbnailParams.mode)
+#define TAU_THUMB_VIEW 0u    // a view's output, 2x2 texels per texel
+#define TAU_THUMB_TEXTURE 1u // a 2D texture, letterboxed
+#define TAU_THUMB_CUBE 2u    // a cube as its 2:1 panorama
+
 // area lights' LTC table (ltc_data.h): TAU_LTC_SIZE^2 entries, the inverse matrix on the left half of the texture, the
 // amplitude on the right
 #define TAU_LTC_SIZE 64u

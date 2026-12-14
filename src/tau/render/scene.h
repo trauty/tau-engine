@@ -390,5 +390,8 @@ namespace tau::renderer
             u64 tlas_refits = 0;
         };
         TAU_ENGINE_API stats_t stats(const world_t& world);
+        // every renderer resolved (meshes and materials loaded) and every instance's BLAS built, as of the last sync: a
+        // view of the world now shows its content complete, shadow rays included; false before the first sync
+        TAU_ENGINE_API bool ready(const world_t& world);
     } // namespace scene
 } // namespace tau::renderer

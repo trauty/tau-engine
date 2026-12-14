@@ -29,6 +29,7 @@
 #include "tau-editor/play_mode.h"
 #include "tau-editor/prefab_edit.h"
 #include "tau-editor/prefab_stage.h"
+#include "tau-editor/preview.h"
 #include "tau-editor/project_manager.h"
 #include "tau-editor/project_open.h"
 #include "tau-editor/project_settings.h"
@@ -36,6 +37,7 @@
 #include "tau-editor/scene_io.h"
 #include "tau-editor/scene_view.h"
 #include "tau-editor/settings.h"
+#include "tau-editor/thumbnails.h"
 #include "tau-editor/volume_gizmos.h"
 #include "tau/asset.h"
 #include "tau/engine.h"
@@ -269,6 +271,9 @@ static void update_editor_ui(tau::editor_context_t& ctx)
     tau::editor::scene_view::view_t& view = tau::editor::scene_view::get();
     if (ctx.mode == tau::editor_mode_e::EDIT) { tau::editor::editor_camera::update(view.camera, view.hovered); }
     tau::editor::scene_view::submit(ctx);
+    // other worlds: after the panels asked for them
+    tau::editor::preview::update_live(ctx);
+    tau::editor::thumbnails::update(ctx);
 }
 
 int main(int argc, char** argv)
@@ -342,6 +347,8 @@ int main(int argc, char** argv)
     tau::editor::editor_camera::init();
     tau::editor::history::init(editor_ctx);
     tau::editor::asset_editors::register_builtin(editor_ctx);
+    tau::editor::preview::init();
+    tau::editor::thumbnails::init(editor_ctx);
     tau::editor::material_edit::init(editor_ctx);
     tau::editor::data_edit::init(editor_ctx);
     tau::editor::import_edit::init(editor_ctx);
@@ -441,6 +448,8 @@ int main(int argc, char** argv)
 
     tau::editor::events::emit(tau::editor::events::event_e::TYPES_UNLOADING, tau::engine::get_active_world(),
                               editor_ctx);
+    tau::editor::thumbnails::shutdown();
+    tau::editor::preview::shutdown();
     tau::editor::imgui::shutdown();
     ImGui_ImplSDL3_Shutdown();
     ImGui::DestroyContext();

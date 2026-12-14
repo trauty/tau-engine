@@ -6,6 +6,7 @@
 #include "tau-editor/editor_context.h"
 #include "tau-editor/history.h"
 #include "tau-editor/import_edit.h"
+#include "tau-editor/preview.h"
 #include "tau-editor/widgets.h"
 #include "tau/asset.h"
 #include "tau/asset_sources.h"
@@ -592,6 +593,8 @@ namespace tau::editor::material_edit
             .draw_inspector = &draw_inspector,
             .draw_inline = &edit_properties,
             .extract = &extract,
+            .subject = [](const std::string& vfs) -> preview::subject_t
+            { return {.asset = assets::load_async<material_t>(vfs).handle, .spawn = &preview::spawn_material}; },
         });
     }
 } // namespace tau::editor::material_edit

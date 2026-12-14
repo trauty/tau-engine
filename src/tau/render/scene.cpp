@@ -1575,4 +1575,29 @@ namespace tau::renderer::scene
         out.tlas_refits = s->tlas.refits;
         return out;
     }
+
+    bool ready(const world_t& world)
+    {
+        const render_scene_t* s = of(world);
+        if (!s || s->syncs == 0) { return false; }
+        for (const render_scene_t::renderer_hot_t& h : s->renderer_hot)
+        {
+            if (h.pending) { return false; }
+        }
+
+        const geometry::parts_lock_t parts = geometry::lock_parts();
+        for (const render_scene_t::renderer_t& r : s->renderers)
+        {
+            if (r.first == table::NO_SLOT) { continue; }
+            for (u32 slot = r.first; slot < r.first + r.count; slot++)
+            {
+                const u32 part = s->links[slot].part;
+                if (part != table::NO_SLOT && parts.cull(part).meshlets > 0 && parts.blas_address(part) == 0)
+                {
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
 } // namespace tau::renderer::scene

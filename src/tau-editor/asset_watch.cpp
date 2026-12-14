@@ -6,6 +6,7 @@
 #include "tau-editor/history.h"
 #include "tau-editor/prefab_edit.h"
 #include "tau-editor/prefab_stage.h"
+#include "tau-editor/thumbnails.h"
 #include "tau/asset.h"
 #include "tau/assets/prefab.h"
 #include "tau/assets/shader.h"
@@ -332,6 +333,8 @@ namespace tau::editor::asset_watch
 
         void apply_reloads(const cook_outcome_t& outcome)
         {
+            thumbnails::cooked(outcome.reload);
+
             // unsaved edits survive reloads of their deps
             tau::world_t& world = tau::engine::get_active_world();
             const std::vector<history::held_t> held = history::hold_unsaved_assets(world);

@@ -12,6 +12,7 @@
 #include "tau-editor/prefab_edit.h"
 #include "tau-editor/prefab_stage.h"
 #include "tau-editor/project_manager.h"
+#include "tau-editor/thumbnails.h"
 #include "tau/asset.h"
 #include "tau/assets/model.h"
 #include "tau/assets/texture.h"
@@ -114,7 +115,6 @@ namespace tau::editor::panels
             char search[128] = {};
             f32 tile = 76.0f;
 
-            std::unordered_map<std::string, asset_handle_t> thumbs;
             // models whose band is open, by rel
             std::unordered_set<std::string> open_models;
 
@@ -191,21 +191,10 @@ namespace tau::editor::panels
                       [](const folder_t& a, const folder_t& b) { return a.name < b.name; });
         }
 
-        void release_thumbs()
-        {
-            if (g.thumbs.empty()) { return; }
-
-            for (auto& [path, texture] : g.thumbs) { assets::unpin(texture); }
-            g.thumbs.clear();
-            assets::collect();
-        }
-
         void relist(const editor_context_t& ctx)
         {
             const fs::path root = root_dir(ctx, g.root);
-            const std::string key = std::to_string(static_cast<i32>(g.root)) + "|" + g.dir + "|" + g.search;
-            if (key != g.listed_for) { release_thumbs(); }
-            g.listed_for = key;
+            g.listed_for = std::to_string(static_cast<i32>(g.root)) + "|" + g.dir + "|" + g.search;
 
             g.items.clear();
             auto add = [&](const fs::directory_entry& entry)
@@ -506,15 +495,12 @@ namespace tau::editor::panels
         void draw_icon(ImDrawList* draw, const item_t& item, ImVec2 min, ImVec2 max)
         {
             const asset_editors::asset_editor_t* editor = item.type ? asset_editors::of(item.type->id) : nullptr;
-            if (editor && editor->preview_load && editor->preview_image)
+            if (editor && editor->subject)
             {
-                const std::string vfs = vfs_of(g.root, item.rel);
-                auto [it, inserted] = g.thumbs.try_emplace(vfs);
-                if (inserted) { it->second = assets::pin(editor->preview_load(vfs)); }
-
-                if (const u32 image = editor->preview_image(it->second); image != renderer::BINDLESS_NONE)
+                if (const std::optional<thumbnails::tile_t> tile = thumbnails::request(vfs_of(g.root, item.rel)))
                 {
-                    draw->AddImage((ImTextureID)(intptr_t)image, min, max);
+                    draw->AddImage((ImTextureID)(intptr_t)tile->image, min, max, ImVec2(tile->uv0.x, tile->uv0.y),
+                                   ImVec2(tile->uv1.x, tile->uv1.y));
                     return;
                 }
             }
@@ -883,11 +869,9 @@ namespace tau::editor::panels
                        .run = [](world_t& world, editor_context_t& ctx, const request_t& request)
                        { run_on(world, ctx, request, action_kind_e::REMOVE); }});
 
-        // thumbnails are keyed by vfs path: a same-named file of the next project would show the old image
         events::on(events::event_e::PROJECT_OPENED,
                    [](world_t&, editor_context_t&)
                    {
-                       release_thumbs();
                        const f32 tile = g.tile;
                        g = {};
                        g.tile = tile;

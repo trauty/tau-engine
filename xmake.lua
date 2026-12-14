@@ -223,4 +223,6 @@ target("tau-editor")
     end
     
     add_files("lib/imgui/**.cpp", {warnings = "none"})
+    -- thumbnails: PNG files
+    add_files("lib/stb/stb_image.cpp", "lib/stb/stb_image_write.cpp", {warnings = "none"})
 target_end()

@@ -14,6 +14,8 @@ namespace tau
     struct editor_context_t;
 } // namespace tau
 
+namespace tau::editor::preview { struct subject_t; } // namespace tau::editor::preview
+
 namespace tau::editor::asset_editors
 {
     struct asset_editor_t
@@ -39,9 +41,8 @@ namespace tau::editor::asset_editors
         // a model's read-only part as an editable file beside the model, the model remapped to it; Edit only
         bool (*extract)(world_t& world, const std::string& vfs) = nullptr;
 
-        // tile preview: what to load once, then its image (bindless id, BINDLESS_NONE while not ready)
-        asset_handle_t (*preview_load)(const std::string& vfs) = nullptr;
-        u32 (*preview_image)(asset_handle_t handle) = nullptr;
+        // what the inspector's live preview and the tile's thumbnail show (preview.h); null: neither
+        preview::subject_t (*subject)(const std::string& vfs) = nullptr;
 
         // dragged into the viewport at a world point, or onto an entity in the hierarchy (null: none)
         void (*drop_in_viewport)(world_t& world, editor_context_t& ctx, const std::string& vfs,

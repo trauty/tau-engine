@@ -8,6 +8,7 @@
 #include "tau-editor/panels/inspector.h"
 #include "tau-editor/prefab_edit.h"
 #include "tau-editor/prefab_stage.h"
+#include "tau-editor/preview.h"
 #include "tau/assets/clip.h"
 #include "tau/assets/material.h"
 #include "tau/assets/mesh.h"
@@ -82,15 +83,19 @@ namespace tau::editor::asset_editors
             }
         }
 
-        asset_handle_t texture_preview_load(const std::string& vfs) { return assets::load_async<texture_t>(vfs); }
-
-        u32 texture_preview_image(asset_handle_t handle)
+        const texture_t* texture_image(asset_handle_t handle)
         {
             const texture_t* tex = assets::get(asset_t<texture_t>{handle});
-            return tex && tex->width > 0 ? tex->bindless_id : renderer::BINDLESS_NONE;
+            return tex && tex->width > 0 ? tex : nullptr;
         }
 
+        preview::subject_t texture_subject(const std::string& vfs)
+        { return {.asset = assets::load_async<texture_t>(vfs).handle, .image = &texture_image}; }
+
         // mesh
+
+        preview::subject_t mesh_subject(const std::string& vfs)
+        { return {.asset = assets::load_async<mesh_t>(vfs).handle, .spawn = &preview::spawn_mesh}; }
 
         void place_mesh(world_t& world, editor_context_t& ctx, const std::string& vfs, const vec3& at)
         {
@@ -134,6 +139,19 @@ namespace tau::editor::asset_editors
             for (const model_sub_asset_t& sub : model->sub_assets)
             {
                 if (sub.type_id == get_type_id<prefab_t>()) { return vfs + "/" + sub.name; }
+            }
+            return {};
+        }
+
+        // its prefab part, found without loading the model
+        preview::subject_t model_subject(const std::string& vfs)
+        {
+            for (const auto& [path, guid] : assets::locations(vfs + "/"))
+            {
+                if (assets::path_is(path, get_type_id<prefab_t>()))
+                {
+                    return {.asset = assets::load_async<prefab_t>(path).handle, .spawn = &preview::spawn_prefab};
+                }
             }
             return {};
         }
@@ -233,17 +251,18 @@ namespace tau::editor::asset_editors
             .color = IM_COL32(90, 150, 210, 255),
             .load_when_inspected = true,
             .draw_inspector = &texture_inspector,
-            .preview_load = &texture_preview_load,
-            .preview_image = &texture_preview_image,
+            .subject = &texture_subject,
         });
         add({
             .type_id = get_type_id<mesh_t>(),
             .color = IM_COL32(120, 190, 110, 255),
+            .subject = &mesh_subject,
             .drop_in_viewport = &place_mesh,
         });
         add({
             .type_id = get_type_id<model_t>(),
             .color = IM_COL32(150, 200, 120, 255),
+            .subject = &model_subject,
             .drop_in_viewport = &place_model,
             .drop_on_entity = &drop_model_on,
             .reload = &reload_model,
