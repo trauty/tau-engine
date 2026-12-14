@@ -301,6 +301,11 @@ namespace tau::renderer
         // process-wide, new when the scene is made and at every load: what per-scene state keys on (an address and
         // a load count could repeat in the next world)
         u64 generation = 0;
+        // a load's assets still stream (bounded by LOAD_STREAM_SECONDS): every view's exposure restarts each frame,
+        // and once more on the complete content
+        bool load_streaming = false;
+        bool exposure_restart = false;
+        f64 load_time = 0.0;
         // the world simulates: moves make instances dynamic
         bool simulating = false;
         // the registry the signals are connected to

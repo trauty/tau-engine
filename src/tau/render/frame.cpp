@@ -1042,7 +1042,8 @@ namespace tau::renderer::frame
                 u32 offsets[2] = {view_globals_offset_at(i), 0};
                 const u32* overlay = g_overlay_offsets[ctx.cur_frame].find(view.name_hash);
                 if (overlay) { offsets[1] = *overlay; }
-                f.exposure = exposure::begin(g, view.name_hash, f.t.main, *f.profile, f.t.history.restart,
+                const bool exposure_restart = f.t.history.restart || (rs && rs->exposure_restart);
+                f.exposure = exposure::begin(g, view.name_hash, f.t.main, *f.profile, exposure_restart,
                                              g_globals_buffer, {offsets, overlay ? 2u : 1u});
             }
             if (main) { sky::build(g, w, rs); }

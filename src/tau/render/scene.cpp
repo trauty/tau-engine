@@ -1,5 +1,6 @@
 #include "scene.h"
 
+#include "tau/asset.h"
 #include "tau/assets/material.h"
 #include "tau/assets/mesh.h"
 #include "tau/components/camera.h"
@@ -27,6 +28,7 @@
 #include "tau/systems/camera.h"
 #include "tau/systems/guid.h"
 #include "tau/systems/transform.h"
+#include "tau/time.h"
 #include "tau/world.h"
 #include "tau/world_internal.h"
 
@@ -47,6 +49,8 @@ namespace tau::renderer::scene
         constexpr u32 MOVING_FRAMES = 2;
         // a removed slot stays REMOVED a frame longer than the frames in flight: histories name it a frame late
         constexpr u32 REMOVED_EXTRA_FRAMES = 1;
+        // a load's exposure restarts end here even while loads stream on (a game streaming its world)
+        constexpr f64 LOAD_STREAM_SECONDS = 10.0;
         // a released slot's moving frames run out before the slot comes back
         static_assert(MOVING_FRAMES <= MAX_FRAMES_IN_FLIGHT + REMOVED_EXTRA_FRAMES);
         // the last render_scene_t::generation handed out
@@ -1354,6 +1358,14 @@ namespace tau::renderer::scene
             clear(s);
             s.generation = ++g_generation;
             s.rescan = true;
+            s.load_streaming = true;
+            s.load_time = time::get_time();
+        }
+        // the frame that sees no load in flight restarts too: the meter on the complete content
+        s.exposure_restart = s.load_streaming;
+        if (s.load_streaming && (assets::in_flight() == 0 || time::get_time() - s.load_time > LOAD_STREAM_SECONDS))
+        {
+            s.load_streaming = false;
         }
         if (s.rescan)
         {
