@@ -664,14 +664,29 @@ namespace tau::cooker::shader
         return nullptr;
     }
 
-    // a twin's tau_tier values: a one-line module linked beside its entries
-    slang::IModule* tier_module(slang::ISession* session, u32 bit)
+    // an `import tau_tier;` line of the file's own (not one through another module)
+    bool imports_tier(std::string_view source)
+    {
+        constexpr std::string_view IMPORT = "import tau_tier;";
+        for (size_t at = source.find(IMPORT); at != std::string_view::npos; at = source.find(IMPORT, at + 1))
+        {
+            const size_t line = source.rfind('\n', at);
+            const size_t from = line == std::string_view::npos ? 0 : line + 1;
+            if (source.substr(from, at - from).find_first_not_of(" \t") == std::string_view::npos) { return true; }
+        }
+        return false;
+    }
+
+    // a twin's tau_tier values: a one-line module linked beside its entries; off: the same shape with the default
+    // value, a full kernel built to compare its twin against (the same debug sections, so the same ids)
+    slang::IModule* tier_module(slang::ISession* session, u32 bit, bool on = true)
     {
         const bool rays = bit == SHADER_TIER_SOFTWARE_RAYS;
-        const std::string name = rays ? "tau_tier_software_rays" : "tau_tier_vertex_raster";
+        const std::string name =
+            std::string(rays ? "tau_tier_software_rays" : "tau_tier_vertex_raster") + (on ? "" : "_off");
         if (slang::IModule* loaded = find_loaded_module_by_name(session, name)) { return loaded; }
-        const std::string source =
-            std::format("export static const bool {} = true;\n", rays ? "TAU_SOFTWARE_RAYS" : "TAU_VERTEX_RASTER");
+        const std::string source = std::format("export static const bool {} = {};\n",
+                                               rays ? "TAU_SOFTWARE_RAYS" : "TAU_VERTEX_RASTER", on ? "true" : "false");
         Slang::ComPtr<slang::IBlob> diag;
         slang::IModule* module = session->loadModuleFromSourceString(name.c_str(), (name + ".slang").c_str(),
                                                                      source.c_str(), diag.writeRef());
@@ -959,6 +974,38 @@ namespace tau::cooker::shader
         words.insert(words.begin() + static_cast<std::ptrdiff_t>(after_capabilities), ext.begin(), ext.end());
     }
 
+    // a fragment behind a vertex entry whose PrimitiveId input its tier folded away keeps Slang's Geometry capability:
+    // dropped when no builtin needing it is left
+    void drop_unused_geometry(std::vector<u32>& words)
+    {
+        constexpr u32 OP_CAPABILITY = 17;
+        constexpr u32 OP_DECORATE = 71;
+        constexpr u32 OP_MEMBER_DECORATE = 72;
+        constexpr u32 CAP_GEOMETRY = 2;
+        constexpr u32 DECORATION_BUILT_IN = 11;
+        constexpr u32 BUILT_INS[] = {7, 9, 10}; // PrimitiveId, Layer, ViewportIndex
+        size_t capability = 0;
+        for (size_t i = 5; i < words.size();)
+        {
+            const u32 count = words[i] >> 16;
+            const u32 op = words[i] & 0xffffu;
+            if (count == 0 || i + count > words.size()) { return; }
+            if (op == OP_CAPABILITY && count == 2 && words[i + 1] == CAP_GEOMETRY) { capability = i; }
+            const size_t at = op == OP_DECORATE ? 2 : op == OP_MEMBER_DECORATE ? 3 : 0;
+            if (at != 0 && count > at + 1 && words[i + at] == DECORATION_BUILT_IN &&
+                std::find(std::begin(BUILT_INS), std::end(BUILT_INS), words[i + at + 1]) != std::end(BUILT_INS))
+            {
+                return;
+            }
+            i += count;
+        }
+        if (capability != 0)
+        {
+            words.erase(words.begin() + static_cast<std::ptrdiff_t>(capability),
+                        words.begin() + static_cast<std::ptrdiff_t>(capability) + 2);
+        }
+    }
+
     void copy_name(char (&dst)[SHADER_NAME_MAX], const std::string& src)
     { std::snprintf(dst, sizeof(dst), "%s", src.c_str()); }
 
@@ -1158,6 +1205,8 @@ namespace tau::cooker::shader
         std::vector<u8> built;
         // imports tau_trace: each kernel reserves a software-rays twin
         bool traces = false;
+        // imports tau_tier itself: each compute kernel gets a vertex-raster twin, kept where the tier changes its code
+        bool tiered = false;
         std::atomic<bool> failed = false;
     };
 
@@ -1281,7 +1330,11 @@ namespace tau::cooker::shader
 
         void compute(const entry_t& e)
         {
-            for (const variant_t& v : variants(e, e)) { add(e, v, kernel_kind_e::COMPUTE, e, nullptr, 0); }
+            for (const variant_t& v : variants(e, e))
+            {
+                add(e, v, kernel_kind_e::COMPUTE, e, nullptr, 0);
+                if (file.tiered) { add(e, v, kernel_kind_e::COMPUTE, e, nullptr, SHADER_TIER_VERTEX_RASTER); }
+            }
         }
 
         void set_state(u32 slot, bool mesh, const raster_attr_t& state)
@@ -1376,6 +1429,7 @@ namespace tau::cooker::shader
         }
         f.traces = std::any_of(job.dependencies.begin(), job.dependencies.end(),
                                [](const std::filesystem::path& dep) { return dep.filename() == "tau_trace.slang"; });
+        f.tiered = imports_tier(f.source);
 
         if (!job.require_import.empty() &&
             std::none_of(job.dependencies.begin(), job.dependencies.end(), [&](const std::filesystem::path& dep)
@@ -1553,9 +1607,44 @@ namespace tau::cooker::shader
         return !p.failed;
     }
 
-    // one kernel on a session: specialise, link, emit, and what only the linked program tells
-    bool build(builder_t& b, const task_t& t)
+    // two kernels' code without the debug strings (two builds linking differently named modules of one shape)
+    bool same_code(const std::vector<u32>& a, const std::vector<u32>& b)
     {
+        constexpr u32 SKIP[] = {3, 7, 330}; // OpSource, OpString, OpModuleProcessed
+        if (a.size() < 5 || b.size() < 5 || !std::equal(a.begin(), a.begin() + 5, b.begin())) { return false; }
+        size_t i = 5;
+        size_t j = 5;
+        for (;;)
+        {
+            const auto next = [&](const std::vector<u32>& w, size_t& at)
+            {
+                while (at < w.size() && (w[at] >> 16) != 0 &&
+                       std::find(std::begin(SKIP), std::end(SKIP), w[at] & 0xffffu) != std::end(SKIP))
+                {
+                    at += w[at] >> 16;
+                }
+            };
+            next(a, i);
+            next(b, j);
+            if (i >= a.size() || j >= b.size()) { return i >= a.size() && j >= b.size(); }
+            const u32 count = a[i] >> 16;
+            if (count == 0 || a[i] != b[j] || i + count > a.size() || j + count > b.size() ||
+                !std::equal(a.begin() + static_cast<std::ptrdiff_t>(i),
+                            a.begin() + static_cast<std::ptrdiff_t>(i + count),
+                            b.begin() + static_cast<std::ptrdiff_t>(j)))
+            {
+                return false;
+            }
+            i += count;
+            j += count;
+        }
+    }
+
+    // one kernel on a session: specialise, link, emit, and what only the linked program tells; unchanged: a compute
+    // kernel's vertex-raster twin whose tier changes nothing (not built)
+    bool build(builder_t& b, const task_t& t, bool& unchanged)
+    {
+        unchanged = false;
         kernel_t& k = t.file->res.kernels[t.slot];
         shader_kernel_header_t& h = k.header;
 
@@ -1589,6 +1678,13 @@ namespace tau::cooker::shader
         {
             if (!b.emit(linked, 0, k.comp)) { return false; }
             copy_name(h.comp_name, spirv_entry_name(k.comp));
+            if ((t.tier & SHADER_TIER_VERTEX_RASTER) == 0) { return true; }
+            // a compute kernel's vertex-raster twin (the module the last part): kept where the tier changes the code
+            parts.back() = tier_module(b.session, SHADER_TIER_VERTEX_RASTER, false);
+            const Slang::ComPtr<slang::IComponentType> off = parts.back() ? b.link(parts) : nullptr;
+            std::vector<u32> full;
+            if (!off || !b.emit(off, 0, full)) { return false; }
+            unchanged = same_code(full, k.comp);
             return true;
         }
         if (!b.emit(linked, 0, k.vert)) { return false; }
@@ -1596,6 +1692,10 @@ namespace tau::cooker::shader
         if (!t.fragment) { return true; }
         if (!b.emit(linked, 1, k.frag)) { return false; }
         if (h.mesh) { primitive_id_through_mesh(k.frag); }
+        else
+        {
+            drop_unused_geometry(k.frag);
+        }
         copy_name(h.frag_name, spirv_entry_name(k.frag));
         return b.read_target_formats(linked->getLayout()->getEntryPointByIndex(1), h);
     }
@@ -1664,6 +1764,7 @@ namespace tau::cooker::shader
             {
                 file_t& f = *t.file;
                 std::optional<task_t> twin;
+                bool unchanged = false;
                 if (f.failed)
                 {
                     done(twin);
@@ -1686,7 +1787,7 @@ namespace tau::cooker::shader
                         }
                     }
                     builder_t b{session, module, f.job->input_path, false};
-                    ok = module && build(b, t);
+                    ok = module && build(b, t, unchanged);
                 }
                 catch (const std::exception& e)
                 {
@@ -1700,7 +1801,7 @@ namespace tau::cooker::shader
                     std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start)
                         .count());
                 if (!ok) { f.failed = true; }
-                else
+                else if (!unchanged)
                 {
                     f.built[t.slot] = 1;
                     if (t.twin != NO_TWIN && declares(f.res.kernels[t.slot], CAP_RAY_QUERY))
@@ -1842,8 +1943,8 @@ namespace tau::cooker::shader
         f.ms.resize(out);
     }
 
-    // each device tier's kernel of an entry, switch set and class: the one it can run with the fewest fallbacks, else
-    // the full one (the device skips it)
+    // each device tier's kernel of an entry, switch set and class: of those it can run, the one made for the most of
+    // its fallbacks (a twin exists only where its tier changes the code), else the full one (the device skips it)
     void assign_tiers(std::vector<kernel_t>& kernels)
     {
         std::unordered_map<std::string, std::vector<size_t>> bases;
@@ -1867,7 +1968,7 @@ namespace tau::cooker::shader
                     const bool rays = (d & SHADER_TIER_SOFTWARE_RAYS) != 0 && declares(kernels[i], CAP_RAY_QUERY);
                     const bool mesh = (d & SHADER_TIER_VERTEX_RASTER) != 0 && h.mesh != 0;
                     if (rays || mesh || (h.tier & ~d) != 0) { continue; }
-                    if (!runnable || std::popcount(h.tier) < std::popcount(kernels[pick].header.tier)) { pick = i; }
+                    if (!runnable || std::popcount(h.tier) > std::popcount(kernels[pick].header.tier)) { pick = i; }
                     runnable = true;
                 }
                 if (!runnable)

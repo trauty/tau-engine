@@ -67,3 +67,37 @@ public bool bucket_cluster(uint64_t counters, uint64_t buckets, uint64_t cluster
     entry = ((uint2*)clusters)[cluster];
     return true;
 }
+
+// the vertex path (no mesh shaders): a bucket's draw gives each cluster of its list TAU_MESHLET_SLOT_VERTICES vertices
+// from the list's first (the draw's first vertex); vertex vid is corner vid % 3 of triangle slot (vid / 3) % 128
+public struct SlotCorner
+{
+    public uint cluster;
+    public uint triangle;
+    public uint corner;
+    // the cluster's (instance word, meshlet word)
+    public uint2 entry;
+};
+
+public SlotCorner slot_corner(uint64_t clusters, uint vid)
+{
+    SlotCorner s;
+    s.cluster = vid / TAU_MESHLET_SLOT_VERTICES;
+    const uint k = vid - s.cluster * TAU_MESHLET_SLOT_VERTICES;
+    s.triangle = k / 3u;
+    s.corner = k - s.triangle * 3u;
+    s.entry = ((uint2*)clusters)[s.cluster];
+    return s;
+}
+
+// the corner's part-local vertex; false: a slot past the meshlet's triangles
+public bool slot_vertex(MeshPart part, Meshlet m, SlotCorner s, out uint v)
+{
+    v = 0u;
+    if (s.triangle >= meshlet_triangle_count(m)) { return false; }
+    v = meshlet_vertex(part, m, meshlet_local_triangle(part, m, s.triangle)[s.corner]);
+    return true;
+}
+
+// an empty slot's corners: outside the clip volume, its triangle is dropped
+public static const float4 SLOT_CULLED = float4(2.0f, 2.0f, 0.0f, 1.0f);

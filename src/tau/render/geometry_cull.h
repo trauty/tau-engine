@@ -3,6 +3,7 @@
 #include "tau/defines.h"
 #include "tau/rhi/gpu_structs.h"
 #include "tau/rhi/graph.h"
+#include "tau/rhi/pipelines.h"
 #include "tau/rhi/shader_shared.h"
 
 namespace tau::renderer
@@ -94,9 +95,22 @@ namespace tau::renderer::geometry_cull
     // after execute (also when the view graph did not run): a Hi-Z or LOD history not written is not read next frame
     void commit(const graph::graph_t& g);
 
-    // a phase's bucket draw arguments (VkDrawMeshTasksIndirectCommandEXT) at this byte offset in the counters
-    inline VkDeviceSize draw_args_offset(u32 phase, u32 bucket)
-    { return (TAU_CC_DRAWS + (phase * TAU_CULL_BUCKETS + bucket) * 3) * 4; }
+    // a pass's draws of a phase's buckets: each bucket with a range through its kind's kernel (opaque, or the masked
+    // one of its class), pushing params and bucket | phase << 8
+    struct bucket_draws_t
+    {
+        pipelines::pipeline_h opaque;
+        pipelines::family_h masked;
+        graph::buffer_h counters;
+        VkDeviceAddress params = 0;
+        const u32* capacity = nullptr;
+        u32 phase = 0;
+        u32 globals = 0;
+        // the bucket's raster mode set per draw (dynamic cull)
+        bool raster_modes = false;
+    };
+    // mesh shaders: a workgroup per cluster; without: each cluster's triangle slots (TAU_MESHLET_SLOT_VERTICES)
+    void draw_buckets(const graph::record_ctx_t& rc, const bucket_draws_t& d);
 
     // the view's counters from the newest completed frame (stats provider)
     void write_stats(u32 view_hash, stats::sink_t& out);

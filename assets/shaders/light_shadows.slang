@@ -9,6 +9,7 @@ import tau_meshlet;
 import tau_gbuffer;
 import tau_shadow;
 import tau_color;
+import tau_tier;
 
 #include "tau/rhi/shader_shared.h"
 
@@ -23,6 +24,16 @@ struct FaceMaskedVertex
     float4 position : SV_Position;
     float clip[4] : SV_ClipDistance;
     float2 uv : TEXCOORD0;
+};
+
+// the masked fragment's input: the vertex path adds the cluster (the mesh path's comes as SV_PrimitiveID); last, so
+// the shared fields keep their locations in a kernel that drops it
+struct FaceMaskedInput
+{
+    float4 position : SV_Position;
+    float clip[4] : SV_ClipDistance;
+    float2 uv : TEXCOORD0;
+    nointerpolation uint cluster : TEXCOORD1;
 };
 
 struct FacePrimitive
@@ -76,6 +87,7 @@ FaceVertex face_vertex(LightShadowDrawParams* p, Instance* inst, MeshPart part, 
 [Raster("ms_light_shadow", "Opaque", 1, 1, "None")]
 [DepthState("LessEqual", 0)]
 [DepthFormat("D16")]
+[VertexFallback("vs_light_shadow")]
 void ms_light_shadow(uint lane: SV_GroupThreadID, uint3 gid: SV_GroupID,
                      out vertices FaceVertex verts[TAU_MESHLET_MAX_VERTICES],
                      out indices uint3 tris[TAU_MESHLET_MAX_TRIANGLES])
@@ -105,6 +117,7 @@ void ms_light_shadow(uint lane: SV_GroupThreadID, uint3 gid: SV_GroupID,
 [shader("mesh")]
 [numthreads(TAU_MESHLET_MAX_VERTICES, 1, 1)]
 [outputtopology("triangle")]
+[VertexFallback("vs_light_shadow_masked")]
 void ms_light_shadow_masked(uint lane: SV_GroupThreadID, uint3 gid: SV_GroupID,
                             out vertices FaceMaskedVertex verts[TAU_MESHLET_MAX_VERTICES],
                             out indices uint3 tris[TAU_MESHLET_MAX_TRIANGLES],
@@ -141,15 +154,68 @@ void ms_light_shadow_masked(uint lane: SV_GroupThreadID, uint3 gid: SV_GroupID,
     }
 }
 
+// the vertex path: a corner of the cluster's triangle slots (tau_meshlet) and its face; false: an empty slot
+bool face_corner(LightShadowDrawParams* p, uint vid, out SlotCorner s, out Instance* inst, out MeshPart part,
+                 out LightFace face, out uint v)
+{
+    s = slot_corner(p.clusters, vid);
+    inst = (Instance*)globals.instances + (s.entry.x & TAU_LIGHT_FACE_INSTANCE_MASK);
+    face = ((LightFace*)p.faces)[s.entry.x >> TAU_LIGHT_FACE_SHIFT];
+    part = getBufferAs<MeshPart>(globals.mesh_parts)[inst.part];
+    const Meshlet m = ((Meshlet*)part.meshlets)[s.entry.y & TAU_VIS_MESHLET_MASK];
+    return slot_vertex(part, m, s, v);
+}
+
+// an empty slot's corner: outside the clip volume and every tile edge
+FaceVertex empty_face_vertex()
+{
+    FaceVertex o;
+    o.position = SLOT_CULLED;
+    o.clip = { -1.0f, -1.0f, -1.0f, -1.0f };
+    return o;
+}
+
+[shader("vertex")]
+FaceVertex vs_light_shadow(uint vid: SV_VulkanVertexID)
+{
+    LightShadowDrawParams* p = (LightShadowDrawParams*)pc.object_buffer;
+    SlotCorner s;
+    Instance* inst;
+    MeshPart part;
+    LightFace face;
+    uint v;
+    if (!face_corner(p, vid, s, inst, part, face, v)) { return empty_face_vertex(); }
+    return face_vertex(p, inst, part, face, v);
+}
+
+[shader("vertex")]
+FaceMaskedInput vs_light_shadow_masked(uint vid: SV_VulkanVertexID)
+{
+    LightShadowDrawParams* p = (LightShadowDrawParams*)pc.object_buffer;
+    SlotCorner s;
+    Instance* inst;
+    MeshPart part;
+    LightFace face;
+    uint v;
+    const bool filled = face_corner(p, vid, s, inst, part, face, v);
+    const FaceVertex f = filled ? face_vertex(p, inst, part, face, v) : empty_face_vertex();
+    FaceMaskedInput o;
+    o.position = f.position;
+    o.clip = f.clip;
+    o.uv = filled ? getBufferAs<float2>(part.uvs)[v] : float2(0.0f);
+    o.cluster = s.cluster;
+    return o;
+}
+
 // the class's alpha test at mip 0, like the traced one (a coarse mip's averaged alpha thins foliage)
 [shader("fragment")]
 [Raster("ms_light_shadow_masked", "Opaque", 1, 1, "None")]
 [DepthState("LessEqual", 0)]
 [DepthFormat("D16")]
-void fs_light_shadow_masked<C : IMaterialClass>(FaceMaskedVertex v, uint cluster: SV_PrimitiveID)
+void fs_light_shadow_masked<C : IMaterialClass>(FaceMaskedInput v, uint cluster: SV_PrimitiveID)
 {
     LightShadowDrawParams* p = (LightShadowDrawParams*)pc.object_buffer;
-    const uint instance = ((uint2*)p.clusters)[cluster].x & TAU_LIGHT_FACE_INSTANCE_MASK;
+    const uint instance = ((uint2*)p.clusters)[TAU_VERTEX_RASTER ? v.cluster : cluster].x & TAU_LIGHT_FACE_INSTANCE_MASK;
     Instance* inst = (Instance*)globals.instances + instance;
     const MaterialRow row = getBufferAs<MaterialRow>(globals.material_rows)[inst.material];
     if (load_material<C>(row.data).alpha(v.uv, FixedLod(0.0f)) < row.alpha_cutoff) { discard; }

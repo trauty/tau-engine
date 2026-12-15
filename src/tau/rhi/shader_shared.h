@@ -136,6 +136,8 @@
 #define TAU_MESHLET_MAX_VERTICES 64u
 #define TAU_MESHLET_MAX_TRIANGLES 124u
 #define TAU_MESHLET_TRIANGLE_BITS 7u
+// no mesh shaders: a bucket's draw gives each listed cluster a corner per triangle slot (tau_meshlet's slot_corner)
+#define TAU_MESHLET_SLOT_VERTICES (3u << TAU_MESHLET_TRIANGLE_BITS)
 // a mesh part's levels of detail (MeshPart.lods, mesh_format.h)
 #define TAU_MESH_MAX_LODS 8u
 // the transparent pass's draw entries (transparency.h): a level-0 meshlet, | this bit for its back faces
@@ -204,7 +206,9 @@ TAU_SHARED_CHECK(TAU_CULL_BUCKETS + 1u <= TAU_CULL_GROUP);
 #define TAU_CC_SITE_WAITING 4u
 #define TAU_CC_SITES 5u
 #define TAU_CC_WAITING (TAU_CC_TICKETS + TAU_CC_SITES) // [bucket]
-#define TAU_CC_WORDS (TAU_CC_WAITING + TAU_CULL_BUCKETS)
+// no mesh shaders: [phase][bucket] VkDrawIndirectCommand (vertex count, 1, first vertex, 0)
+#define TAU_CC_VERTEX_DRAWS TAU_ALIGN_UP(TAU_CC_WAITING + TAU_CULL_BUCKETS, 4u)
+#define TAU_CC_WORDS (TAU_CC_VERTEX_DRAWS + 2u * 4u * TAU_CULL_BUCKETS)
 
 // the resolve's tile lists (u32 words): per list its tile count, its indirect args, then the lists
 // lists: per class + the classless one, then the same again for the tiles a decal touches

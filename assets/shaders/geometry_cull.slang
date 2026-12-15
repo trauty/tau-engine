@@ -13,6 +13,7 @@
 // write depth only and append in any order
 import tau_cull;
 import tau_shadow;
+import tau_tier;
 
 #include "tau/rhi/shader_shared.h"
 
@@ -583,6 +584,18 @@ void cs_cull_args(uint lane: SV_GroupIndex)
         const CullBucket b = ((CullBucket*)p.buckets)[lane];
         const uint start = phase_start(p, lane, phase);
         const uint n = min(cc[TAU_CC_VISIBLE + phase * TAU_CULL_BUCKETS + lane], b.capacity - start);
-        write_groups(cc + TAU_CC_DRAWS + (phase * TAU_CULL_BUCKETS + lane) * 3u, n, p.max_mesh_groups);
+        if (TAU_VERTEX_RASTER)
+        {
+            // the list's triangle slots, its first cluster's first (tau_meshlet's slot_corner)
+            uint* args = cc + TAU_CC_VERTEX_DRAWS + (phase * TAU_CULL_BUCKETS + lane) * 4u;
+            args[0] = n * TAU_MESHLET_SLOT_VERTICES;
+            args[1] = 1u;
+            args[2] = (b.offset + start) * TAU_MESHLET_SLOT_VERTICES;
+            args[3] = 0u;
+        }
+        else
+        {
+            write_groups(cc + TAU_CC_DRAWS + (phase * TAU_CULL_BUCKETS + lane) * 3u, n, p.max_mesh_groups);
+        }
     }
 }

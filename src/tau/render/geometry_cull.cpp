@@ -696,6 +696,37 @@ namespace tau::renderer::geometry_cull
             });
     }
 
+    void draw_buckets(const graph::record_ctx_t& rc, const bucket_draws_t& d)
+    {
+        const VkBuffer args = graph::buffer(*rc.graph, d.counters);
+        pipelines::pipeline_h bound;
+        for (u32 b = 0; b < TAU_CULL_BUCKETS; b++)
+        {
+            if (d.capacity[b] == 0) { continue; }
+            const u32 kind = b % TAU_CULL_KINDS;
+            const pipelines::pipeline_h pipeline = kind == 0 ? d.opaque : pipelines::kernel(d.masked, 0, kind - 1);
+            if (!(pipeline == bound))
+            {
+                if (!pipelines::bind(rc, pipeline, d.globals)) { continue; }
+                bound = pipeline;
+            }
+            if (d.raster_modes)
+            {
+                pipelines::set_raster(rc.cmd, static_cast<pipelines::raster_mode_e>(b / TAU_CULL_KINDS));
+            }
+            pipelines::push(rc.cmd, {d.params, 0, b | d.phase << 8, 0});
+            const VkDeviceSize slot = d.phase * TAU_CULL_BUCKETS + b;
+            if (ctx.caps.mesh_shader)
+            {
+                vkCmdDrawMeshTasksIndirectEXT(rc.cmd, args, (TAU_CC_DRAWS + slot * 3) * 4, 1, 12);
+            }
+            else
+            {
+                vkCmdDrawIndirect(rc.cmd, args, (TAU_CC_VERTEX_DRAWS + slot * 4) * 4, 1, 16);
+            }
+        }
+    }
+
     void write_stats(u32 view_hash, stats::sink_t& out)
     {
         const view_state_t* vs = g_views.find(view_hash);

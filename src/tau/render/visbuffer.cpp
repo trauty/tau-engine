@@ -116,22 +116,16 @@ namespace tau::renderer::visbuffer
                 .mesh_groups_x = p.mesh_groups_x,
             };
             const VkDeviceAddress params_address = upload_frame_data(&params, sizeof(params));
-            const VkBuffer args = graph::buffer(g, p.counters);
-            pipelines::pipeline_h bound;
-            for (u32 b = 0; b < TAU_CULL_BUCKETS; b++)
-            {
-                if (p.capacity[b] == 0) { continue; }
-                const u32 kind = b % TAU_CULL_KINDS;
-                const pipelines::pipeline_h pipeline = kind == 0 ? g_opaque : pipelines::kernel(g_masked, 0, kind - 1);
-                if (!(pipeline == bound))
-                {
-                    if (!pipelines::bind(rc, pipeline, frame::view_globals_offset(p.view_hash))) { continue; }
-                    bound = pipeline;
-                }
-                pipelines::set_raster(rc.cmd, static_cast<pipelines::raster_mode_e>(b / TAU_CULL_KINDS));
-                pipelines::push(rc.cmd, {params_address, 0, b | p.phase << 8, 0});
-                vkCmdDrawMeshTasksIndirectEXT(rc.cmd, args, geometry_cull::draw_args_offset(p.phase, b), 1, 12);
-            }
+            geometry_cull::draw_buckets(rc, {
+                                                .opaque = g_opaque,
+                                                .masked = g_masked,
+                                                .counters = p.counters,
+                                                .params = params_address,
+                                                .capacity = p.capacity,
+                                                .phase = p.phase,
+                                                .globals = frame::view_globals_offset(p.view_hash),
+                                                .raster_modes = true,
+                                            });
         }
 
         void record_view(const graph::record_ctx_t& rc, const void* data)

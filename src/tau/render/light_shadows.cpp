@@ -819,21 +819,14 @@ namespace tau::renderer::light_shadows
                 .mesh_groups_x = d.mesh_groups_x,
             };
             const VkDeviceAddress params_address = upload_frame_data(&params, sizeof(params));
-            const VkBuffer args = graph::buffer(g, d.counters);
-            pipelines::pipeline_h bound;
-            for (u32 b = 0; b < TAU_CULL_BUCKETS; b++)
-            {
-                if (d.capacity[b] == 0) { continue; }
-                const u32 kind = b % TAU_CULL_KINDS;
-                const pipelines::pipeline_h pipeline = kind == 0 ? g_opaque : pipelines::kernel(g_masked, 0, kind - 1);
-                if (!(pipeline == bound))
-                {
-                    if (!pipelines::bind(rc, pipeline, globals)) { continue; }
-                    bound = pipeline;
-                }
-                pipelines::push(rc.cmd, {params_address, 0, b, 0});
-                vkCmdDrawMeshTasksIndirectEXT(rc.cmd, args, geometry_cull::draw_args_offset(0, b), 1, 12);
-            }
+            geometry_cull::draw_buckets(rc, {
+                                                .opaque = g_opaque,
+                                                .masked = g_masked,
+                                                .counters = d.counters,
+                                                .params = params_address,
+                                                .capacity = d.capacity,
+                                                .globals = globals,
+                                            });
         }
 
         void record_copy(const graph::record_ctx_t& rc, const void* data)

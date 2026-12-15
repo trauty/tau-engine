@@ -1,7 +1,9 @@
 // the visibility buffer: depth and, per pixel, `visible cluster << 7 | triangle`; a mesh shader workgroup per visible
-// cluster of one bucket (pc.custom_data = bucket | phase << 8), no material work besides the masked alpha test
+// cluster of one bucket (pc.custom_data = bucket | phase << 8), no material work besides the masked alpha test;
+// without mesh shaders vs_vis draws each cluster's triangle slots (tau_meshlet)
 import tau_classes;
 import tau_meshlet;
+import tau_tier;
 
 #include "tau/rhi/shader_shared.h"
 
@@ -9,6 +11,15 @@ struct VisVertex
 {
     float4 position : SV_Position;
     float2 uv : TEXCOORD0;
+};
+
+// the fragments' input: the vertex path adds the id (the mesh path's comes as SV_PrimitiveID); last, so the shared
+// fields keep their locations in a kernel that drops it
+struct VisInput
+{
+    float4 position : SV_Position;
+    float2 uv : TEXCOORD0;
+    nointerpolation uint id : TEXCOORD1;
 };
 
 struct VisPrimitive
@@ -26,6 +37,7 @@ struct VisOut
 [shader("mesh")]
 [numthreads(TAU_MESHLET_MAX_VERTICES, 1, 1)]
 [outputtopology("triangle")]
+[VertexFallback("vs_vis")]
 void ms_vis(uint lane: SV_GroupThreadID, uint3 gid: SV_GroupID,
             out vertices VisVertex verts[TAU_MESHLET_MAX_VERTICES],
             out indices uint3 tris[TAU_MESHLET_MAX_TRIANGLES],
@@ -64,26 +76,49 @@ void ms_vis(uint lane: SV_GroupThreadID, uint3 gid: SV_GroupID,
     }
 }
 
+[shader("vertex")]
+VisInput vs_vis(uint vid: SV_VulkanVertexID)
+{
+    VisParams* p = (VisParams*)pc.object_buffer;
+    const SlotCorner s = slot_corner(p.clusters, vid);
+    Instance* inst = (Instance*)globals.instances + s.entry.x;
+    const MeshPart part = getBufferAs<MeshPart>(globals.mesh_parts)[inst.part];
+    const Meshlet m = ((Meshlet*)part.meshlets)[s.entry.y & TAU_VIS_MESHLET_MASK];
+    VisInput o;
+    o.position = SLOT_CULLED;
+    o.uv = float2(0.0f);
+    o.id = s.cluster << TAU_MESHLET_TRIANGLE_BITS | s.triangle;
+    uint v;
+    if (slot_vertex(part, m, s, v))
+    {
+        const float3 position = part_position(part, v);
+        o.position = mul(globals.view_proj, float4(mul(inst.world, float4(position, 1.0f)), 1.0f));
+        o.uv = getBufferAs<float2>(part.uvs)[v];
+    }
+    return o;
+}
+
 [shader("fragment")]
 [Raster("ms_vis", "Opaque", 1, 1, "Dynamic")]
-VisOut fs_vis(VisVertex v, uint id: SV_PrimitiveID)
+VisOut fs_vis(VisInput v, uint id: SV_PrimitiveID)
 {
     VisOut o;
-    o.id = id;
+    o.id = TAU_VERTEX_RASTER ? v.id : id;
     return o;
 }
 
 // masked: the class's alpha test; the material from the cluster's instance
 [shader("fragment")]
 [Raster("ms_vis", "Opaque", 1, 1, "Dynamic")]
-VisOut fs_vis_masked<C : IMaterialClass>(VisVertex v, uint id: SV_PrimitiveID)
+VisOut fs_vis_masked<C : IMaterialClass>(VisInput v, uint id: SV_PrimitiveID)
 {
     VisParams* p = (VisParams*)pc.object_buffer;
-    const uint instance = ((uint2*)p.clusters)[id >> TAU_MESHLET_TRIANGLE_BITS].x;
+    // the id read after the list's address, as before the vertex path
+    const uint instance = ((uint2*)p.clusters)[(TAU_VERTEX_RASTER ? v.id : id) >> TAU_MESHLET_TRIANGLE_BITS].x;
     Instance* inst = (Instance*)globals.instances + instance;
     const MaterialRow row = getBufferAs<MaterialRow>(globals.material_rows)[inst.material];
     if (load_material<C>(row.data).alpha(v.uv, ImplicitLod()) < row.alpha_cutoff) { discard; }
     VisOut o;
-    o.id = id;
+    o.id = TAU_VERTEX_RASTER ? v.id : id;
     return o;
 }

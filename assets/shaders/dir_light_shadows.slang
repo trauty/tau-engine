@@ -12,6 +12,7 @@ import tau_gbuffer;
 import tau_shadow;
 import tau_view;
 import tau_color;
+import tau_tier;
 
 #include "tau/rhi/shader_shared.h"
 
@@ -217,6 +218,15 @@ struct ShadowMaskedVertex
     float2 uv : TEXCOORD0;
 };
 
+// the masked fragment's input: the vertex path adds the cluster (the mesh path's comes as SV_PrimitiveID); last, so
+// the shared fields keep their locations in a kernel that drops it
+struct ShadowMaskedInput
+{
+    float4 position : SV_Position;
+    float2 uv : TEXCOORD0;
+    nointerpolation uint cluster : TEXCOORD1;
+};
+
 struct ShadowPrimitive
 {
     uint id : SV_PrimitiveID;
@@ -253,6 +263,7 @@ float4 shadow_position(VisParams* p, Instance* inst, MeshPart part, uint v)
 [outputtopology("triangle")]
 [Raster("ms_shadow", "Opaque", 1, 1, "None")]
 [DepthState("LessEqual", 1)]
+[VertexFallback("vs_shadow")]
 void ms_shadow(uint lane: SV_GroupThreadID, uint3 gid: SV_GroupID,
                out vertices ShadowVertex verts[TAU_MESHLET_MAX_VERTICES],
                out indices uint3 tris[TAU_MESHLET_MAX_TRIANGLES])
@@ -286,6 +297,7 @@ void ms_shadow(uint lane: SV_GroupThreadID, uint3 gid: SV_GroupID,
 [shader("mesh")]
 [numthreads(TAU_MESHLET_MAX_VERTICES, 1, 1)]
 [outputtopology("triangle")]
+[VertexFallback("vs_shadow_masked")]
 void ms_shadow_masked(uint lane: SV_GroupThreadID, uint3 gid: SV_GroupID,
                       out vertices ShadowMaskedVertex verts[TAU_MESHLET_MAX_VERTICES],
                       out indices uint3 tris[TAU_MESHLET_MAX_TRIANGLES],
@@ -319,15 +331,60 @@ void ms_shadow_masked(uint lane: SV_GroupThreadID, uint3 gid: SV_GroupID,
     }
 }
 
+// the vertex path: a corner of the cluster's triangle slots (tau_meshlet); false: an empty slot
+bool shadow_corner(VisParams* p, uint vid, out SlotCorner s, out Instance* inst, out MeshPart part, out uint v)
+{
+    s = slot_corner(p.clusters, vid);
+    inst = (Instance*)globals.instances + s.entry.x;
+    part = getBufferAs<MeshPart>(globals.mesh_parts)[inst.part];
+    const Meshlet m = ((Meshlet*)part.meshlets)[s.entry.y & TAU_VIS_MESHLET_MASK];
+    return slot_vertex(part, m, s, v);
+}
+
+[shader("vertex")]
+ShadowVertex vs_shadow(uint vid: SV_VulkanVertexID)
+{
+    VisParams* p = (VisParams*)pc.object_buffer;
+    SlotCorner s;
+    Instance* inst;
+    MeshPart part;
+    uint v;
+    ShadowVertex o;
+    o.position = SLOT_CULLED;
+    if (shadow_corner(p, vid, s, inst, part, v)) { o.position = shadow_position(p, inst, part, v); }
+    return o;
+}
+
+[shader("vertex")]
+ShadowMaskedInput vs_shadow_masked(uint vid: SV_VulkanVertexID)
+{
+    VisParams* p = (VisParams*)pc.object_buffer;
+    SlotCorner s;
+    Instance* inst;
+    MeshPart part;
+    uint v;
+    const bool filled = shadow_corner(p, vid, s, inst, part, v);
+    ShadowMaskedInput o;
+    o.position = SLOT_CULLED;
+    o.uv = float2(0.0f);
+    o.cluster = s.cluster;
+    if (filled)
+    {
+        o.position = shadow_position(p, inst, part, v);
+        o.uv = getBufferAs<float2>(part.uvs)[v];
+    }
+    return o;
+}
+
 // the class's alpha test at mip 0, like the traced one: a shadow texel spans many texels, a coarse mip's averaged alpha
 // drops below the cutoff and thins foliage
 [shader("fragment")]
 [Raster("ms_shadow_masked", "Opaque", 1, 1, "None")]
 [DepthState("LessEqual", 1)]
-void fs_shadow_masked<C : IMaterialClass>(ShadowMaskedVertex v, uint cluster: SV_PrimitiveID)
+void fs_shadow_masked<C : IMaterialClass>(ShadowMaskedInput v, uint cluster: SV_PrimitiveID)
 {
     VisParams* p = (VisParams*)pc.object_buffer;
-    const uint instance = ((uint2*)p.clusters)[cluster].x;
+    const uint instance = ((uint2*)p.clusters)[TAU_VERTEX_RASTER ? v.cluster : cluster].x;
     Instance* inst = (Instance*)globals.instances + instance;
     const MaterialRow row = getBufferAs<MaterialRow>(globals.material_rows)[inst.material];
     if (load_material<C>(row.data).alpha(v.uv, FixedLod(0.0f)) < row.alpha_cutoff) { discard; }
