@@ -59,10 +59,9 @@ namespace tau::renderer::skinning
         {
             if (!pipelines::bind(rc, g.pipeline, frame::view_globals_offset(0))) { return; }
 
-            constexpr VkPipelineStageFlags2 BUILD = VK_PIPELINE_STAGE_2_ACCELERATION_STRUCTURE_BUILD_BIT_KHR;
+            const VkAccessFlags2 as_read = ctx.caps.ray_query ? VK_ACCESS_2_ACCELERATION_STRUCTURE_READ_BIT_KHR : 0;
             // last frame's readers of the copies (vertex fetch, ray hits, refits) before the overwrite
-            graph::memory_barrier(rc.cmd, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
-                                  VK_ACCESS_2_SHADER_READ_BIT | VK_ACCESS_2_ACCELERATION_STRUCTURE_READ_BIT_KHR,
+            graph::memory_barrier(rc.cmd, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, VK_ACCESS_2_SHADER_READ_BIT | as_read,
                                   VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_WRITE_BIT);
 
             for (size_t i = 0; i < g.params.size(); i++)
@@ -73,7 +72,7 @@ namespace tau::renderer::skinning
 
             // the new poses for the BLAS work (build input) and every later reader
             graph::memory_barrier(rc.cmd, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_WRITE_BIT,
-                                  BUILD | VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, VK_ACCESS_2_SHADER_READ_BIT);
+                                  VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, VK_ACCESS_2_SHADER_READ_BIT);
         }
     } // namespace
 
@@ -100,7 +99,7 @@ namespace tau::renderer::skinning
             .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
             .size = size,
             .usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT |
-                     VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR,
+                     device::as_input_usage(),
         };
         const VmaAllocationCreateInfo alloc = {.usage = VMA_MEMORY_USAGE_AUTO};
         if (device::create_buffer(info, alloc, {device::memory_category::SKINNING, "skinned copies"}, out.buffer,

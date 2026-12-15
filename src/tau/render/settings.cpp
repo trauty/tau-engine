@@ -6,6 +6,7 @@
 #include "tau/log.h"
 #include "tau/reflection.h"
 #include "tau/reflection_json.h"
+#include "tau/rhi/context.h"
 #include "tau/rhi/shader_shared.h"
 
 #include "json/json.hpp"
@@ -26,6 +27,8 @@ namespace tau::renderer
     {
         std::vector<graphics_preset_ref_t> presets;
         std::string default_preset = "high";
+        // a device on either fallback; empty: default_preset
+        std::string compat_default_preset;
     };
 } // namespace tau::renderer
 
@@ -271,7 +274,9 @@ namespace tau::renderer::settings
             for (const graphics_preset_ref_t& row : table->presets) { g_names.push_back(row.name); }
 
             const std::string& asked = !g_args_preset.empty() ? g_args_preset : g_user_preset;
-            const std::string& wanted = asked.empty() ? table->default_preset : asked;
+            const bool compat = ctx.caps.compat() && !table->compat_default_preset.empty();
+            const std::string& wanted =
+                !asked.empty() ? asked : (compat ? table->compat_default_preset : table->default_preset);
             auto row = std::ranges::find(table->presets, wanted, &graphics_preset_ref_t::name);
             bool ok = true;
             if (row == table->presets.end())
@@ -1033,6 +1038,7 @@ namespace tau::reflection
                 tooltip("Partial graphics settings over the struct defaults, in order (a later one wins)"));
         data_type<renderer::graphics_presets_t>(types)
             .field<&renderer::graphics_presets_t::presets>()
-            .field<&renderer::graphics_presets_t::default_preset>();
+            .field<&renderer::graphics_presets_t::default_preset>()
+            .field<&renderer::graphics_presets_t::compat_default_preset>();
     }
 } // namespace tau::reflection

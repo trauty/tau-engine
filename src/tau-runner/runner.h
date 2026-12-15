@@ -3,9 +3,9 @@
 #include "tau-runner/noise.h"
 #include "tau-runner/stress.h"
 #include "tau/defines.h"
+#include "tau/engine.h"
 #include "tau/render/frame.h"
 #include "tau/render/measure.h"
-#include "tau/render/settings.h"
 
 #include <string>
 #include <vector>
@@ -73,8 +73,8 @@ namespace tau::runner
         u32 capture_frame = 0;
         // --churn=N, --movers=M[,AMPLITUDE], --animate-lights, --dir-light-turn=DEG_PER_S[,START_DEG[,SECONDS]]
         stress::config_t stress;
-        // --preset, --set
-        renderer::settings::args_t settings;
+        // --preset, --set, --no-ray-query, --no-mesh-shader, --compat
+        engine::args_t args;
         std::vector<preset_switch_t> preset_switches;
     };
 

@@ -262,11 +262,11 @@ int main(int argc, char** argv)
     // before anything else logs, so the console opens with the whole session
     tau::log::set_history_capacity(4096);
 
-    // tau-editor [project] [--renderdoc] [--preset=NAME] [--set PATH=VALUE]...
+    // tau-editor [project] [--renderdoc] [engine::args_usage()]
     std::filesystem::path startup_project;
     bool have_startup_project = false;
     bool load_renderdoc = false;
-    tau::renderer::settings::args_t graphics_args;
+    tau::engine::args_t engine_args;
     for (i32 i = 1; i < argc; i++)
     {
         const std::string_view arg = argv[i];
@@ -275,7 +275,7 @@ int main(int argc, char** argv)
             load_renderdoc = true;
             continue;
         }
-        if (tau::renderer::settings::take_arg(argc, argv, i, graphics_args)) { continue; }
+        if (tau::engine::take_arg(argc, argv, i, engine_args)) { continue; }
 
         std::string resolved;
         have_startup_project = tau::editor::project_manager::resolve_project_arg(argv[i], resolved);
@@ -296,7 +296,7 @@ int main(int argc, char** argv)
     if (!tau::engine::init({.name = "tau-editor",
                             .custom_title_bar = !tau::editor::settings::system_title_bar(),
                             .renderdoc = load_renderdoc,
-                            .settings = graphics_args,
+                            .args = engine_args,
                             .log_level = tau::log::level_e::LOG_DEBUG}))
     {
         return -1;

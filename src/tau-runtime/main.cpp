@@ -49,7 +49,7 @@ int main(int argc, char* argv[])
             }
             continue;
         }
-        if (!tau::renderer::settings::take_arg(argc, argv, i, config.settings))
+        if (!tau::engine::take_arg(argc, argv, i, config.args))
         {
             TAU_LOG_WARN("ENGINE", "Unknown argument: {}", argv[i]);
         }

@@ -241,10 +241,7 @@ namespace tau::renderer::transparency
         g_plain = pipelines::find_family(SHADER_PATH, "fs_transparent_plain", {"full", "untested"});
         g_class = pipelines::find_family(SHADER_PATH, "fs_transparent", {"full", "untested"});
         g_shaded = pipelines::find_family(SHADER_PATH, "fs_transparent_shaded", {"full", "untested"});
-        VkPhysicalDeviceMeshShaderPropertiesEXT mesh = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MESH_SHADER_PROPERTIES_EXT};
-        VkPhysicalDeviceProperties2 props = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, &mesh};
-        vkGetPhysicalDeviceProperties2(ctx.physical_device, &props);
-        g_max_groups = std::max(std::min(mesh.maxMeshWorkGroupCount[0], mesh.maxMeshWorkGroupTotalCount), 1u);
+        g_max_groups = std::max(ctx.caps.max_mesh_groups, 1u);
     }
 
     void shutdown()

@@ -408,7 +408,8 @@ namespace tau::renderer::transfer
         const u32 transfer_family = ctx.queue_fam_indices.transfer_family.value();
         const u32 graphics_family = ctx.queue_fam_indices.graphics_family.value();
         const bool same_family = transfer_family == graphics_family;
-        const VkAccessFlags reads = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_ACCELERATION_STRUCTURE_READ_BIT_KHR;
+        const VkAccessFlags reads =
+            VK_ACCESS_SHADER_READ_BIT | (ctx.caps.ray_query ? VK_ACCESS_ACCELERATION_STRUCTURE_READ_BIT_KHR : 0);
         // one family: a plain barrier; two: the release here, the acquire at the next graphics submit
         VkBufferMemoryBarrier barrier = {
             .sType = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER,

@@ -58,6 +58,18 @@ namespace tau::engine
         }
     } // namespace
 
+    bool take_arg(i32 argc, char** argv, i32& i, args_t& out)
+    {
+        const std::string_view arg = argv[i];
+        if (arg == "--no-ray-query" || arg == "--compat") { out.gpu.ray_query = false; }
+        if (arg == "--no-mesh-shader" || arg == "--compat") { out.gpu.mesh_shader = false; }
+        if (arg == "--no-ray-query" || arg == "--no-mesh-shader" || arg == "--compat") { return true; }
+        return renderer::settings::take_arg(argc, argv, i, out.settings);
+    }
+
+    const char* args_usage()
+    { return "[--preset=NAME] [--set PATH=VALUE] [--no-ray-query] [--no-mesh-shader] [--compat]"; }
+
     bool init(const engine_config_t& config)
     {
         game_name = config.name;
@@ -106,7 +118,6 @@ namespace tau::engine
 
         tau::reflection::build();
         tau::jobs::init();
-        tau::renderer::settings::init(config.settings);
 
         // before SDL video and the Vulkan instance
         // RenderDoc's layer has no Wayland surface: X11 (XWayland), SDL_VIDEODRIVER still wins
@@ -162,6 +173,8 @@ namespace tau::engine
             .validation = config.validation,
             .headless = config.headless,
             .shader_stats = config.shader_stats,
+            .ray_query = config.args.gpu.ray_query,
+            .mesh_shader = config.args.gpu.mesh_shader,
             .required_instance_exts = std::move(extensions),
         };
 
@@ -170,6 +183,8 @@ namespace tau::engine
             TAU_LOG_FATAL("ENGINE", "Failed to initialize renderer, aborting...");
             return init_failed(window);
         }
+        // the preset default depends on the device's tier
+        tau::renderer::settings::init(config.args.settings);
         tau::renderer::frame::init();
 
         active_world = std::make_unique<world_t>();

@@ -166,6 +166,7 @@ namespace tau::renderer::tlas
     {
         t.update = update_e::SKIP;
         t.pass = {};
+        if (!ctx.caps.ray_query) { return; }
         ZoneScopedN("TLAS");
 
         if (count > t.capacity || t.as == VK_NULL_HANDLE)

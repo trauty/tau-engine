@@ -734,10 +734,10 @@ namespace tau::runner
     bool parse(i32 argc, char** argv, i32 first, options_t& out)
     {
         // measurements compare unjittered images: anti-aliasing only when a --set asks for it (later overrides win)
-        out.settings.overrides.push_back("aa.mode=OFF");
+        out.args.settings.overrides.push_back("aa.mode=OFF");
         for (i32 i = first; i < argc; i++)
         {
-            if (renderer::settings::take_arg(argc, argv, i, out.settings)) { continue; }
+            if (engine::take_arg(argc, argv, i, out.args)) { continue; }
 
             const std::string_view arg = argv[i];
             const size_t eq = arg.find('=');
@@ -792,7 +792,7 @@ namespace tau::runner
             if (f.value == value_e::OPTIONAL) { out += "[=" + std::string(f.help) + "]"; }
             out += "]";
         }
-        return out + " [--preset=NAME] [--set PATH=VALUE]";
+        return out + " " + engine::args_usage();
     }
 
     bool select_camera(world_t& world, const std::string& name)
@@ -842,7 +842,9 @@ namespace tau::runner
             ok = false;
         }
         renderer::measure::set(opts.measure);
-        std::printf("runner: GPU %s%s\n", renderer::ctx.properties.deviceName,
+        std::printf("runner: GPU %s%s%s%s\n", renderer::ctx.properties.deviceName,
+                    renderer::ctx.caps.ray_query ? "" : " (software rays)",
+                    renderer::ctx.caps.mesh_shader ? "" : " (vertex raster)",
                     renderer::ctx.caps.headless ? " (headless)" : "");
 
         engine::set_ui_callback(&before_frame);

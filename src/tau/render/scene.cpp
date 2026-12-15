@@ -255,8 +255,7 @@ namespace tau::renderer::scene
             table::create(s->instances, "Instances",
                           {
                               {"Instances", sizeof(gpu::Instance)},
-                              {"TlasInstances", sizeof(VkAccelerationStructureInstanceKHR),
-                               VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR},
+                              {"TlasInstances", sizeof(VkAccelerationStructureInstanceKHR), device::as_input_usage()},
                               {"CullRecords", sizeof(gpu::CullRecord)},
             },
                           INITIAL_INSTANCES);
@@ -1592,10 +1591,7 @@ namespace tau::renderer::scene
             for (u32 slot = r.first; slot < r.first + r.count; slot++)
             {
                 const u32 part = s->links[slot].part;
-                if (part != table::NO_SLOT && parts.cull(part).meshlets > 0 && parts.blas_address(part) == 0)
-                {
-                    return false;
-                }
+                if (part != table::NO_SLOT && !parts.traceable(part)) { return false; }
             }
         }
         return true;

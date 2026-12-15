@@ -19,6 +19,9 @@ namespace tau::renderer::device
         bool headless = false;
         // pipelines capture their compiler statistics (VK_KHR_pipeline_executable_properties)
         bool shader_stats = false;
+        // off: the fallback on any GPU
+        bool ray_query = true;
+        bool mesh_shader = true;
         std::vector<const char*> instance_exts;
     };
 
@@ -32,6 +35,15 @@ namespace tau::renderer::device
         bool debug_utils = false;
         // VK_EXT_memory_budget: the driver's per-process budget in memory_totals()
         bool memory_budget = false;
+        // hardware rays (BLAS / TLAS), else software rays
+        bool ray_query = false;
+        // the mesh raster path, else the vertex path
+        bool mesh_shader = false;
+        // vkCmdDrawMeshTasksEXT's x; 0 without mesh shaders
+        u32 max_mesh_groups = 0;
+
+        // either fallback
+        bool compat() const { return !ray_query || !mesh_shader; }
     };
 
     // window null when headless
@@ -39,6 +51,11 @@ namespace tau::renderer::device
     void destroy();
 
     TAU_ENGINE_API u32 validation_errors();
+
+    // a SPIR-V capability the device was created without: what it lacks; nullptr: supported (or not feature-gated)
+    TAU_ENGINE_API const char* unsupported_capability(u32 capability);
+    // a buffer acceleration structure builds read; 0 without ray queries
+    TAU_ENGINE_API VkBufferUsageFlags as_input_usage();
 
     // what an allocation counts as: its category (a budget row: Textures, GI, Graph transients) and a group inside it
     // (a resource's name, not one object's: VMA keeps it as the allocation's name)

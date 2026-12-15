@@ -10,11 +10,15 @@ import tau_view;
 #include "tau/rhi/shader_shared.h"
 
 static const uint TILE = TAU_GI_DENOISE_GROUP + 2u * TAU_GI_DENOISE_MAX_RADIUS;
-groupshared half4 gs_sh[TILE];
-groupshared half2 gs_l1[TILE];
+// FP16 pairs (packHalf2x16: no 16-bit types)
+groupshared uint2 gs_sh[TILE];
+groupshared uint gs_l1[TILE];
 // the texel's pick, camera-relative | its linear depth (0: none, or past the screen's edge)
 groupshared float4 gs_pos[TILE];
-groupshared half3 gs_normal[TILE];
+groupshared uint2 gs_normal[TILE];
+
+uint2 pack4(float4 v) { return uint2(packHalf2x16(v.xy), packHalf2x16(v.zw)); }
+float4 unpack4(uint2 v) { return float4(unpackHalf2x16ToFloat(v.x), unpackHalf2x16ToFloat(v.y)); }
 
 int2 to_texel(uint axis, uint along, uint across) { return axis == 0u ? int2(along, across) : int2(across, along); }
 
@@ -35,8 +39,8 @@ void cs_gi_denoise(uint3 gid: SV_GroupID, uint3 gtid: SV_GroupThreadID)
     {
         const int a = clamp(base + int(i), 0, int(length) - 1);
         const int2 gp = to_texel(p.axis, uint(a), across);
-        gs_sh[i] = half4(getStorageImage(p.in_sh)[gp]);
-        gs_l1[i] = half2(getStorageImage(p.in_l1)[gp].xy);
+        gs_sh[i] = pack4(getStorageImage(p.in_sh)[gp]);
+        gs_l1[i] = packHalf2x16(getStorageImage(p.in_l1)[gp].xy);
         const uint guide = getStorageImageUint(p.guide)[gp];
         const float d = guide_depth(guide);
         // taps past the screen's edge are left out, not copies of the edge texel: a copy gave a just-revealed edge
@@ -49,7 +53,7 @@ void cs_gi_denoise(uint3 gid: SV_GroupID, uint3 gtid: SV_GroupThreadID)
             pos = float4(world_rel(uv, d), view_depth(d));
         }
         gs_pos[i] = pos;
-        gs_normal[i] = half3(guide_normal(guide));
+        gs_normal[i] = pack4(float4(guide_normal(guide), 0.0f));
     }
     GroupMemoryBarrierWithGroupSync();
 
@@ -64,7 +68,7 @@ void cs_gi_denoise(uint3 gid: SV_GroupID, uint3 gtid: SV_GroupThreadID)
         getStorageImage(p.out_l1)[out_p] = 0.0f;
         return;
     }
-    const float3 n0 = float3(gs_normal[ci]);
+    const float3 n0 = unpack4(gs_normal[ci]).xyz;
     float sigma = max(0.5f, float(radius) * TAU_GI_DENOISE_SIGMA);
     const float age = aux_age(getStorageImageUint(p.aux)[out_p]);
     // a texel with little history has few samples behind it: the full width for now
@@ -89,17 +93,17 @@ void cs_gi_denoise(uint3 gid: SV_GroupID, uint3 gtid: SV_GroupThreadID)
         const float4 pj = gs_pos[j];
         if (pj.w <= 0.0f) { continue; }
         const float wd = exp2(-abs(dot(n0, pj.xyz - c0.xyz)) * plane_k);
-        const float wn = normal_test ? pow(saturate(dot(n0, float3(gs_normal[j]))), normal_exp) : 1.0f;
+        const float wn = normal_test ? pow(saturate(dot(n0, unpack4(gs_normal[j]).xyz)), normal_exp) : 1.0f;
         // the floor only for taps on the centre's plane
         const float wt = max(exp(-0.5f * float(k * k) / (sigma * sigma)) * wn, TAU_GI_DENOISE_FLOOR) * wd;
-        const float4 s0 = float4(gs_sh[j]);
-        const float2 s1 = float2(gs_l1[j]);
+        const float4 s0 = unpack4(gs_sh[j]);
+        const float2 s1 = unpackHalf2x16ToFloat(gs_l1[j]);
         // FP16 overflow or a bad sample: skipped, not spread
         if (!all(isfinite(s0)) || !all(isfinite(s1))) { continue; }
         sum_sh += s0 * wt;
         sum_l1 += s1 * wt;
         wsum += wt;
     }
-    getStorageImage(p.out_sh)[out_p] = wsum > 0.0f ? sum_sh / wsum : float4(gs_sh[ci]);
-    getStorageImage(p.out_l1)[out_p] = float4(wsum > 0.0f ? sum_l1 / wsum : float2(gs_l1[ci]), 0.0f, 0.0f);
+    getStorageImage(p.out_sh)[out_p] = wsum > 0.0f ? sum_sh / wsum : unpack4(gs_sh[ci]);
+    getStorageImage(p.out_l1)[out_p] = float4(wsum > 0.0f ? sum_l1 / wsum : unpackHalf2x16ToFloat(gs_l1[ci]), 0.0f, 0.0f);
 }

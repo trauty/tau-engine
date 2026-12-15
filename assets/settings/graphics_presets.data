@@ -10,6 +10,31 @@
                     "v": {
                         "name": {
                             "ty": 4,
+                            "v": "compat"
+                        },
+                        "layers": {
+                            "ty": 7,
+                            "v": {
+                                "e": [
+                                    {
+                                        "g": "e73407605a2fb6a6",
+                                        "p": "engine://assets/settings/presets/low.data"
+                                    },
+                                    {
+                                        "g": "54c4a7c641e11fad",
+                                        "p": "engine://assets/settings/presets/compat.data"
+                                    }
+                                ],
+                                "t": "data"
+                            }
+                        }
+                    }
+                },
+                {
+                    "ty": 9,
+                    "v": {
+                        "name": {
+                            "ty": 4,
                             "v": "low"
                         },
                         "layers": {
@@ -73,6 +98,10 @@
         "default_preset": {
             "ty": 4,
             "v": "high"
+        },
+        "compat_default_preset": {
+            "ty": 4,
+            "v": "compat"
         }
     }
 }

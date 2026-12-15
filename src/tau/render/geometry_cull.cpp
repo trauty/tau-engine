@@ -345,11 +345,8 @@ namespace tau::renderer::geometry_cull
         g_occluded = pipelines::find(SHADER_PATH, "cs_cull_occluded");
         g_args = pipelines::find(SHADER_PATH, "cs_cull_args");
 
-        VkPhysicalDeviceMeshShaderPropertiesEXT mesh = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MESH_SHADER_PROPERTIES_EXT};
-        VkPhysicalDeviceProperties2 props = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, &mesh};
-        vkGetPhysicalDeviceProperties2(ctx.physical_device, &props);
-        g_max_dispatch = std::max(props.properties.limits.maxComputeWorkGroupCount[0], 1u);
-        g_max_mesh_groups = std::max(std::min(mesh.maxMeshWorkGroupCount[0], mesh.maxMeshWorkGroupTotalCount), 1u);
+        g_max_dispatch = std::max(ctx.properties.limits.maxComputeWorkGroupCount[0], 1u);
+        g_max_mesh_groups = std::max(ctx.caps.max_mesh_groups, 1u);
     }
 
     void shutdown()

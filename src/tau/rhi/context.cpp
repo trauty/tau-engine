@@ -227,6 +227,8 @@ namespace tau::renderer
             .validation = config.validation,
             .headless = config.headless,
             .shader_stats = config.shader_stats,
+            .ray_query = config.ray_query,
+            .mesh_shader = config.mesh_shader,
             .instance_exts = config.required_instance_exts,
         };
         if (!device::create(device_config, window)) { return false; }

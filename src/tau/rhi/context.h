@@ -111,6 +111,9 @@ namespace tau::renderer
         bool headless = false;
         // pipelines capture their compiler statistics, see measure::shader_stats
         bool shader_stats = false;
+        // off: the fallback on any GPU
+        bool ray_query = true;
+        bool mesh_shader = true;
         std::vector<const char*> required_instance_exts;
         bindless_limits_t bindless_limits = {};
     };

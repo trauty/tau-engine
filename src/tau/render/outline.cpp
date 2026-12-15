@@ -153,10 +153,7 @@ namespace tau::renderer::outline
     {
         g_mask = pipelines::find(SHADER_PATH, "fs_outline_mask");
         g_composite = pipelines::find(SHADER_PATH, "fs_outline");
-        VkPhysicalDeviceMeshShaderPropertiesEXT mesh = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MESH_SHADER_PROPERTIES_EXT};
-        VkPhysicalDeviceProperties2 props = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, &mesh};
-        vkGetPhysicalDeviceProperties2(ctx.physical_device, &props);
-        g_max_groups = std::max(std::min(mesh.maxMeshWorkGroupCount[0], mesh.maxMeshWorkGroupTotalCount), 1u);
+        g_max_groups = std::max(ctx.caps.max_mesh_groups, 1u);
         frame::register_producer("Outline", FEATURE_ORDER_OUTLINE, &build);
     }
 

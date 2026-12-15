@@ -697,7 +697,7 @@ namespace tau::renderer::geometry
             {
                 b.cull.meshlets = std::max(b.cull.meshlets, parts[i].lods[l].meshlet_count);
             }
-            if (b.triangles > 0)
+            if (b.triangles > 0 && ctx.caps.ray_query)
             {
                 b.state = blas_state_e::QUEUED;
                 g.queue.push_back({first + i, b.generation});
@@ -752,6 +752,9 @@ namespace tau::renderer::geometry
         const blas_t& b = g.blas[part_slot];
         return b.state == blas_state_e::BUILT || b.state == blas_state_e::COMPACTED ? b.address : 0;
     }
+
+    bool parts_lock_t::traceable(u32 part_slot) const
+    { return !ctx.caps.ray_query || blas_address(part_slot) != 0 || cull(part_slot).meshlets == 0; }
 
     part_cull_t parts_lock_t::cull(u32 part_slot) const
     { return part_slot < g.blas.size() ? g.blas[part_slot].cull : part_cull_t{}; }

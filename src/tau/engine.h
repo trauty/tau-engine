@@ -20,6 +20,24 @@ namespace tau::engine
     inline constexpr bool DEBUG_BUILD = true;
 #endif
 
+    // used where the GPU has it; off: the fallback on any GPU
+    struct gpu_features_t
+    {
+        bool ray_query = true;
+        bool mesh_shader = true;
+    };
+
+    // the flags every host reads
+    struct args_t
+    {
+        renderer::settings::args_t settings;
+        gpu_features_t gpu;
+    };
+    // --preset=NAME, --set PATH=VALUE, --no-ray-query, --no-mesh-shader, --compat (both); i moves past what it took
+    TAU_ENGINE_API bool take_arg(i32 argc, char** argv, i32& i, args_t& out);
+    // for a host's usage line
+    TAU_ENGINE_API const char* args_usage();
+
     struct engine_config_t
     {
         // window title, user:// folder
@@ -36,8 +54,8 @@ namespace tau::engine
         bool renderdoc = false;
         // pipelines capture their compiler statistics, uncached (measurement runs), see measure::shader_stats
         bool shader_stats = false;
-        // --preset / --set from the command line
-        renderer::settings::args_t settings;
+        // take_arg's
+        args_t args;
         // release games: INFO; tools ask for debug
         log::level_e log_level = DEBUG_BUILD ? log::level_e::LOG_DEBUG : log::level_e::LOG_INFO;
     };

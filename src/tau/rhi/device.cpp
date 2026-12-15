@@ -9,6 +9,7 @@
 #include <atomic>
 #include <cstring>
 #include <mutex>
+#include <span>
 #include <string>
 #include <utility>
 #include <vector>
@@ -18,11 +19,13 @@ namespace tau::renderer::device
     namespace
     {
         constexpr const char* VALIDATION_LAYER = "VK_LAYER_KHRONOS_validation";
-        // the minimum spec: ray queries, mesh shaders, conditional rendering (GPU-driven clears)
-        constexpr const char* RT_EXTENSIONS[] = {
-            VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME, VK_KHR_RAY_QUERY_EXTENSION_NAME,
-            VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME, VK_EXT_MESH_SHADER_EXTENSION_NAME,
-            VK_EXT_CONDITIONAL_RENDERING_EXTENSION_NAME};
+        // GPU-driven clears and skipped dispatches
+        constexpr const char* REQUIRED_EXTENSIONS[] = {VK_EXT_CONDITIONAL_RENDERING_EXTENSION_NAME};
+        // each set whole, or its fallback
+        constexpr const char* RAY_QUERY_EXTENSIONS[] = {VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME,
+                                                        VK_KHR_RAY_QUERY_EXTENSION_NAME,
+                                                        VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME};
+        constexpr const char* MESH_SHADER_EXTENSIONS[] = {VK_EXT_MESH_SHADER_EXTENSION_NAME};
 
         std::atomic<u32> error_count = 0;
 
@@ -72,7 +75,7 @@ namespace tau::renderer::device
                                { return std::strcmp(e.extensionName, name) == 0; });
         }
 
-        // base + ray query features
+        // base + extension features
         struct features_t
         {
             VkPhysicalDeviceFeatures2 f10 = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2};
@@ -88,29 +91,27 @@ namespace tau::renderer::device
             VkPhysicalDevicePipelineExecutablePropertiesFeaturesKHR pe = {
                 VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PIPELINE_EXECUTABLE_PROPERTIES_FEATURES_KHR};
 
-            // chained in place: don't move
-            void chain(bool rt, bool shader_stats)
+            // chained in place: don't move; an extension's struct only when the device has it
+            void chain(bool conditional, bool ray_query, bool mesh_shader, bool shader_stats)
             {
                 f10.pNext = &f11;
                 f11.pNext = &f12;
                 f12.pNext = &f13;
                 void** tail = &f13.pNext;
+                const auto add = [&tail](auto& s)
+                {
+                    *tail = &s;
+                    tail = &s.pNext;
+                };
+                if (conditional) { add(cr); }
+                if (ray_query)
+                {
+                    add(as);
+                    add(rq);
+                }
+                if (mesh_shader) { add(ms); }
+                if (shader_stats) { add(pe); }
                 *tail = nullptr;
-                // only chained when the device has the extensions
-                if (rt)
-                {
-                    *tail = &as;
-                    as.pNext = &rq;
-                    rq.pNext = &ms;
-                    ms.pNext = &cr;
-                    tail = &cr.pNext;
-                    *tail = nullptr;
-                }
-                if (shader_stats)
-                {
-                    *tail = &pe;
-                    pe.pNext = nullptr;
-                }
             }
         };
 
@@ -125,14 +126,10 @@ namespace tau::renderer::device
     X(fragmentStoresAndAtomics)                                                                                        \
     X(depthClamp)                                                                                                      \
     X(dualSrcBlend)                                                                                                    \
-    X(shaderClipDistance)                                                                                              \
-    X(shaderInt16)
-#define TAU_FEATURES_11(X) X(shaderDrawParameters) X(storageBuffer16BitAccess)
+    X(shaderClipDistance)
+#define TAU_FEATURES_11(X) X(shaderDrawParameters)
 #define TAU_FEATURES_12(X)                                                                                             \
     X(drawIndirectCount)                                                                                               \
-    X(storageBuffer8BitAccess)                                                                                         \
-    X(shaderFloat16)                                                                                                   \
-    X(shaderInt8)                                                                                                      \
     X(descriptorIndexing)                                                                                              \
     X(shaderSampledImageArrayNonUniformIndexing)                                                                       \
     X(shaderStorageBufferArrayNonUniformIndexing)                                                                      \
@@ -148,8 +145,24 @@ namespace tau::renderer::device
     X(bufferDeviceAddress)
 // Slang lowers discard to demote
 #define TAU_FEATURES_13(X) X(synchronization2) X(dynamicRendering) X(maintenance4) X(shaderDemoteToHelperInvocation)
+// no engine kernel uses them: enabled where present, a kernel that does runs only there
+#define TAU_OPTIONAL_10(X) X(shaderInt16)
+#define TAU_OPTIONAL_11(X) X(storageBuffer16BitAccess)
+#define TAU_OPTIONAL_12(X) X(storageBuffer8BitAccess) X(shaderFloat16) X(shaderInt8)
 
-        features_t wanted(bool shader_stats)
+        struct optional_t
+        {
+#define TAU_FIELD(field) bool field = false;
+            TAU_OPTIONAL_10(TAU_FIELD)
+            TAU_OPTIONAL_11(TAU_FIELD)
+            TAU_OPTIONAL_12(TAU_FIELD)
+#undef TAU_FIELD
+        };
+
+        // the device's, for unsupported_capability
+        optional_t g_optional;
+
+        features_t wanted(const optional_t& optional, bool ray_query, bool mesh_shader, bool shader_stats)
         {
             features_t f;
 #define TAU_SET(field) f.f10.features.field = VK_TRUE;
@@ -164,16 +177,25 @@ namespace tau::renderer::device
 #define TAU_SET(field) f.f13.field = VK_TRUE;
             TAU_FEATURES_13(TAU_SET)
 #undef TAU_SET
+#define TAU_SET(field) f.f10.features.field = optional.field ? VK_TRUE : VK_FALSE;
+            TAU_OPTIONAL_10(TAU_SET)
+#undef TAU_SET
+#define TAU_SET(field) f.f11.field = optional.field ? VK_TRUE : VK_FALSE;
+            TAU_OPTIONAL_11(TAU_SET)
+#undef TAU_SET
+#define TAU_SET(field) f.f12.field = optional.field ? VK_TRUE : VK_FALSE;
+            TAU_OPTIONAL_12(TAU_SET)
+#undef TAU_SET
+            f.cr.conditionalRendering = VK_TRUE;
             f.as.accelerationStructure = VK_TRUE;
             f.rq.rayQuery = VK_TRUE;
             f.ms.meshShader = VK_TRUE;
-            f.cr.conditionalRendering = VK_TRUE;
             f.pe.pipelineExecutableInfo = shader_stats ? VK_TRUE : VK_FALSE;
-            f.chain(true, shader_stats);
+            f.chain(true, ray_query, mesh_shader, shader_stats);
             return f;
         }
 
-        void missing_features(const features_t& have, std::vector<std::string>& out)
+        void missing_features(const features_t& have, bool conditional, std::vector<std::string>& out)
         {
 #define TAU_CHECK(field)                                                                                               \
     if (!have.f10.features.field) { out.push_back(#field); }
@@ -191,10 +213,7 @@ namespace tau::renderer::device
     if (!have.f13.field) { out.push_back(#field); }
             TAU_FEATURES_13(TAU_CHECK)
 #undef TAU_CHECK
-            if (!have.as.accelerationStructure) { out.push_back("accelerationStructure"); }
-            if (!have.rq.rayQuery) { out.push_back("rayQuery"); }
-            if (!have.ms.meshShader) { out.push_back("meshShader"); }
-            if (!have.cr.conditionalRendering) { out.push_back("conditionalRendering"); }
+            if (conditional && !have.cr.conditionalRendering) { out.push_back("conditionalRendering"); }
         }
 
         struct candidate_t
@@ -205,6 +224,13 @@ namespace tau::renderer::device
             bool shader_stats = false;
             // the driver's per-process budget (VMA reads it)
             bool memory_budget = false;
+            // the hardware tiers the GPU has, and those used (unless forced off)
+            bool has_ray_query = false;
+            bool has_mesh_shader = false;
+            bool ray_query = false;
+            bool mesh_shader = false;
+            u32 max_mesh_groups = 0;
+            optional_t optional;
             std::vector<std::string> missing;
         };
 
@@ -268,35 +294,58 @@ namespace tau::renderer::device
                 c.missing.push_back(VK_KHR_SWAPCHAIN_EXTENSION_NAME);
             }
 
-            bool rt_exts = true;
-            for (const char* ext : RT_EXTENSIONS)
+            for (const char* ext : REQUIRED_EXTENSIONS)
             {
-                if (!has_extension(exts, ext))
-                {
-                    c.missing.push_back(ext);
-                    rt_exts = false;
-                }
+                if (!has_extension(exts, ext)) { c.missing.push_back(ext); }
             }
+            const auto has_all = [&exts](std::span<const char* const> set)
+            { return std::ranges::all_of(set, [&exts](const char* e) { return has_extension(exts, e); }); };
+            const bool conditional = has_extension(exts, VK_EXT_CONDITIONAL_RENDERING_EXTENSION_NAME);
+            const bool rq_exts = has_all(RAY_QUERY_EXTENSIONS);
+            const bool ms_exts = has_all(MESH_SHADER_EXTENSIONS);
 
             features_t have;
             const bool pe_ext = has_extension(exts, VK_KHR_PIPELINE_EXECUTABLE_PROPERTIES_EXTENSION_NAME);
-            have.chain(rt_exts, pe_ext);
+            have.chain(conditional, rq_exts, ms_exts, pe_ext);
             vkGetPhysicalDeviceFeatures2(physical, &have.f10);
 
-            missing_features(have, c.missing);
+            missing_features(have, conditional, c.missing);
+#define TAU_GET(field) c.optional.field = have.f10.features.field == VK_TRUE;
+            TAU_OPTIONAL_10(TAU_GET)
+#undef TAU_GET
+#define TAU_GET(field) c.optional.field = have.f11.field == VK_TRUE;
+            TAU_OPTIONAL_11(TAU_GET)
+#undef TAU_GET
+#define TAU_GET(field) c.optional.field = have.f12.field == VK_TRUE;
+            TAU_OPTIONAL_12(TAU_GET)
+#undef TAU_GET
+
+            c.has_ray_query = rq_exts && have.as.accelerationStructure && have.rq.rayQuery;
+            c.has_mesh_shader = ms_exts && have.ms.meshShader;
+            c.ray_query = c.has_ray_query && config.ray_query;
+            c.mesh_shader = c.has_mesh_shader && config.mesh_shader;
+            if (c.mesh_shader)
+            {
+                VkPhysicalDeviceMeshShaderPropertiesEXT mesh = {
+                    VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MESH_SHADER_PROPERTIES_EXT};
+                VkPhysicalDeviceProperties2 props = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, &mesh};
+                vkGetPhysicalDeviceProperties2(physical, &props);
+                c.max_mesh_groups =
+                    std::max(std::min(mesh.maxMeshWorkGroupCount[0], mesh.maxMeshWorkGroupTotalCount), 1u);
+            }
 
             c.shader_stats = config.shader_stats && pe_ext && have.pe.pipelineExecutableInfo;
             c.memory_budget = has_extension(exts, VK_EXT_MEMORY_BUDGET_EXTENSION_NAME);
             return c;
         }
 
-        // discrete > integrated
+        // discrete > integrated, then the hardware tiers
         i32 score(const candidate_t& c)
         {
             if (!c.missing.empty()) { return -1; }
-            i32 s = 0;
-            if (c.props.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU) { s += 4; }
-            else if (c.props.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU) { s += 2; }
+            i32 s = (c.has_ray_query ? 1 : 0) + (c.has_mesh_shader ? 1 : 0);
+            if (c.props.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU) { s += 8; }
+            else if (c.props.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU) { s += 4; }
             return s;
         }
 
@@ -389,7 +438,7 @@ namespace tau::renderer::device
                 for (const std::string& m : c.missing) { missing += (missing.empty() ? "" : ", ") + m; }
                 TAU_LOG_ERROR("VULKAN", "{} is missing: {}", c.props.deviceName, missing);
             }
-            TAU_LOG_FATAL("VULKAN", "No GPU has what tau needs (Vulkan 1.3 with ray queries)");
+            TAU_LOG_FATAL("VULKAN", "No GPU has what tau needs (Vulkan 1.3)");
             return false;
         }
         const candidate_t& chosen = *best;
@@ -399,6 +448,10 @@ namespace tau::renderer::device
         ctx.queue_fam_indices = chosen.families;
         ctx.caps.shader_stats = chosen.shader_stats;
         ctx.caps.memory_budget = chosen.memory_budget;
+        ctx.caps.ray_query = chosen.ray_query;
+        ctx.caps.mesh_shader = chosen.mesh_shader;
+        ctx.caps.max_mesh_groups = chosen.max_mesh_groups;
+        g_optional = chosen.optional;
         const u32 graphics = chosen.families.graphics_family.value();
         const u32 transfer = chosen.families.transfer_family.value();
         const u32 transfer_index = chosen.families.transfer_index;
@@ -418,11 +471,19 @@ namespace tau::renderer::device
 
         std::vector<const char*> exts;
         if (!ctx.caps.headless) { exts.push_back(VK_KHR_SWAPCHAIN_EXTENSION_NAME); }
-        exts.insert(exts.end(), std::begin(RT_EXTENSIONS), std::end(RT_EXTENSIONS));
+        exts.insert(exts.end(), std::begin(REQUIRED_EXTENSIONS), std::end(REQUIRED_EXTENSIONS));
+        if (chosen.ray_query)
+        {
+            exts.insert(exts.end(), std::begin(RAY_QUERY_EXTENSIONS), std::end(RAY_QUERY_EXTENSIONS));
+        }
+        if (chosen.mesh_shader)
+        {
+            exts.insert(exts.end(), std::begin(MESH_SHADER_EXTENSIONS), std::end(MESH_SHADER_EXTENSIONS));
+        }
         if (chosen.shader_stats) { exts.push_back(VK_KHR_PIPELINE_EXECUTABLE_PROPERTIES_EXTENSION_NAME); }
         if (chosen.memory_budget) { exts.push_back(VK_EXT_MEMORY_BUDGET_EXTENSION_NAME); }
 
-        features_t features = wanted(chosen.shader_stats);
+        features_t features = wanted(chosen.optional, chosen.ray_query, chosen.mesh_shader, chosen.shader_stats);
 
         VkDeviceCreateInfo device_info = {VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO};
         device_info.pNext = &features.f10;
@@ -462,7 +523,13 @@ namespace tau::renderer::device
         const char* uploads = transfer == graphics                                       ? "second graphics queue"
                               : transfer == chosen.families.compute_family.value_or(~0u) ? "compute family"
                                                                                          : "transfer family";
-        TAU_LOG_INFO("VULKAN", "GPU: {} (ray query{}{}{}, uploads on the {})", ctx.properties.deviceName,
+        const char* rays = chosen.ray_query       ? "ray queries"
+                           : chosen.has_ray_query ? "software rays (forced)"
+                                                  : "software rays";
+        const char* raster = chosen.mesh_shader       ? "mesh shaders"
+                             : chosen.has_mesh_shader ? "vertex raster (forced)"
+                                                      : "vertex raster";
+        TAU_LOG_INFO("VULKAN", "GPU: {} ({}, {}{}{}{}, uploads on the {})", ctx.properties.deviceName, rays, raster,
                      chosen.shader_stats ? ", shader statistics" : "", ctx.caps.headless ? ", headless" : "",
                      ctx.caps.validation ? ", validation + sync" : "", uploads);
         return true;
@@ -510,6 +577,43 @@ namespace tau::renderer::device
     }
 
     u32 validation_errors() { return error_count.load(std::memory_order_relaxed); }
+
+    const char* unsupported_capability(u32 capability)
+    {
+        constexpr u32 FLOAT16 = 9;
+        constexpr u32 INT16 = 22;
+        constexpr u32 INT8 = 39;
+        constexpr u32 STORAGE_BUFFER_16BIT = 4433;
+        constexpr u32 UNIFORM_AND_STORAGE_16BIT = 4434;
+        constexpr u32 STORAGE_PUSH_CONSTANT_16 = 4435;
+        constexpr u32 STORAGE_INPUT_OUTPUT_16 = 4436;
+        constexpr u32 STORAGE_BUFFER_8BIT = 4448;
+        constexpr u32 UNIFORM_AND_STORAGE_8BIT = 4449;
+        constexpr u32 STORAGE_PUSH_CONSTANT_8 = 4450;
+        constexpr u32 RAY_QUERY = 4472;
+        constexpr u32 RAY_TRACING = 4479;
+        constexpr u32 MESH_SHADING_EXT = 5283;
+        switch (capability)
+        {
+        case FLOAT16: return g_optional.shaderFloat16 ? nullptr : "shaderFloat16";
+        case INT16: return g_optional.shaderInt16 ? nullptr : "shaderInt16";
+        case INT8: return g_optional.shaderInt8 ? nullptr : "shaderInt8";
+        case STORAGE_BUFFER_16BIT: return g_optional.storageBuffer16BitAccess ? nullptr : "storageBuffer16BitAccess";
+        case STORAGE_BUFFER_8BIT: return g_optional.storageBuffer8BitAccess ? nullptr : "storageBuffer8BitAccess";
+        case UNIFORM_AND_STORAGE_16BIT: return "uniformAndStorageBuffer16BitAccess";
+        case STORAGE_PUSH_CONSTANT_16: return "storagePushConstant16";
+        case STORAGE_INPUT_OUTPUT_16: return "storageInputOutput16";
+        case UNIFORM_AND_STORAGE_8BIT: return "uniformAndStorageBuffer8BitAccess";
+        case STORAGE_PUSH_CONSTANT_8: return "storagePushConstant8";
+        case RAY_QUERY: return ctx.caps.ray_query ? nullptr : "ray queries";
+        case RAY_TRACING: return "ray tracing pipelines";
+        case MESH_SHADING_EXT: return ctx.caps.mesh_shader ? nullptr : "mesh shaders";
+        default: return nullptr;
+        }
+    }
+
+    VkBufferUsageFlags as_input_usage()
+    { return ctx.caps.ray_query ? VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR : 0; }
 
     namespace
     {

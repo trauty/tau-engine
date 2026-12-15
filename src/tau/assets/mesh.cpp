@@ -226,8 +226,7 @@ namespace tau
             .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
             .size = total_size,
             .usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT |
-                     VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT |
-                     VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR,
+                     VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT | renderer::device::as_input_usage(),
         };
         const VmaAllocationCreateInfo alloc_info = {.usage = VMA_MEMORY_USAGE_AUTO};
         if (renderer::device::create_buffer(buffer_info, alloc_info,

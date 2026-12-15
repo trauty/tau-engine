@@ -3,6 +3,10 @@ module tau_math;
 
 public static const float PI = 3.14159265358979f;
 
+// a float's half bits in the low 16 and back, without 16-bit types (f32tof16 needs Float16 + Int16)
+public uint half_bits(float x) { return packHalf2x16(float2(x, 0.0f)); }
+public float half_value(uint bits) { return unpackHalf2x16ToFloat(bits).x; }
+
 // Rec. 709 / linear sRGB weights
 public float luminance(float3 c) { return dot(c, float3(0.2126f, 0.7152f, 0.0722f)); }
 

@@ -69,6 +69,8 @@ namespace tau::renderer::geometry
 
         // the part's BLAS as this frame's work leaves it, 0: none
         VkDeviceAddress blas_address(u32 part_slot) const;
+        // rays see it (hardware: its BLAS built; software: always until its BVH exists); nothing to trace counts
+        bool traceable(u32 part_slot) const;
         part_cull_t cull(u32 part_slot) const;
         // the level-0 meshlet spheres as add_parts got them (empty: none), valid while locked
         std::span<const vec4> spheres(u32 part_slot) const;

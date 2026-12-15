@@ -173,6 +173,23 @@ namespace tau::renderer::pipelines
             }
         };
 
+        // capabilities lead a module: the first the device was created without, nullptr: none
+        const char* unsupported(const shader_kernel_t& k)
+        {
+            constexpr u32 OP_CAPABILITY = 17;
+            for (const std::vector<u32>* code : {&k.vert, &k.frag, &k.comp})
+            {
+                for (size_t i = 5; i + 1 < code->size();)
+                {
+                    const u32 count = (*code)[i] >> 16;
+                    if (count == 0 || ((*code)[i] & 0xffffu) != OP_CAPABILITY) { break; }
+                    if (const char* missing = device::unsupported_capability((*code)[i + 1])) { return missing; }
+                    i += count;
+                }
+            }
+            return nullptr;
+        }
+
         VkCullModeFlags cull_flags(cull_mode_e cull)
         {
             switch (cull)
@@ -485,7 +502,29 @@ namespace tau::renderer::pipelines
             const shader_kernel_t* kernel = nullptr;
             modules_t modules;
             VkPipeline pipeline = VK_NULL_HANDLE;
+            // needs what the device lacks: installed without a pipeline
+            const char* unsupported = nullptr;
         };
+
+        // marks them and logs how many per missing feature, each at debug
+        void mark_unsupported(std::vector<pending_t>& pending, bool log)
+        {
+            std::vector<std::pair<const char*, u32>> counts;
+            for (pending_t& p : pending)
+            {
+                p.unsupported = unsupported(*p.kernel);
+                if (p.unsupported == nullptr || !log) { continue; }
+                TAU_LOG_DEBUG("PIPELINES", "{} needs {}: not built", p.name, p.unsupported);
+                auto it = std::ranges::find(counts, p.unsupported, &std::pair<const char*, u32>::first);
+                if (it == counts.end()) { it = counts.insert(it, {p.unsupported, 0}); }
+                it->second++;
+            }
+            for (const auto& [missing, count] : counts)
+            {
+                TAU_LOG_WARN("PIPELINES", "{} kernel(s) need {}, which the device was created without: not built",
+                             count, missing);
+            }
+        }
 
         // an entry's switches as its file says, noted when its kernels install
         struct entry_note_t
@@ -557,7 +596,11 @@ namespace tau::renderer::pipelines
         {
             if (!pending.empty())
             {
-                for (pending_t& p : pending) { p.modules.create(*p.kernel); }
+                mark_unsupported(pending, true);
+                for (pending_t& p : pending)
+                {
+                    if (!p.unsupported) { p.modules.create(*p.kernel); }
+                }
                 jobs::counter_t counter;
                 pending_t* items = pending.data();
                 jobs::dispatch(
@@ -566,6 +609,7 @@ namespace tau::renderer::pipelines
                     {
                         for (u32 i = begin; i < end; i++)
                         {
+                            if (items[i].unsupported) { continue; }
                             items[i].pipeline =
                                 create_pipeline(items[i].kernel->header, items[i].modules, items[i].name);
                         }
@@ -583,12 +627,18 @@ namespace tau::renderer::pipelines
         // creates the pipelines on threads of its own, the frame's job workers stay free; stops early on `cancel`
         void create_detached(std::vector<pending_t>& items, const std::atomic<bool>& cancel, std::atomic<u32>* done)
         {
+            mark_unsupported(items, false);
             std::atomic<size_t> next = 0;
             auto work = [&]()
             {
                 for (size_t i = next++; i < items.size() && !cancel; i = next++)
                 {
                     pending_t& p = items[i];
+                    if (p.unsupported)
+                    {
+                        if (done) { (*done)++; }
+                        continue;
+                    }
                     p.modules.create(*p.kernel);
                     p.pipeline = create_pipeline(p.kernel->header, p.modules, p.name);
                     p.modules.destroy();

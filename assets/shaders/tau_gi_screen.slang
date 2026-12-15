@@ -31,19 +31,19 @@ public uint2 gather_texel(uint2 px, uint scale) { return min(px / scale, gather_
 public uint guide_pack(float depth, float3 ng)
 {
     const uint2 o = uint2(round(saturate(oct_encode(ng) * 0.5f + 0.5f) * 255.0f));
-    return (f32tof16(depth) & 0xFFFFu) | (o.x << 16) | (o.y << 24);
+    return half_bits(depth) | (o.x << 16) | (o.y << 24);
 }
 
-public float guide_depth(uint g) { return f16tof32(g & 0xFFFFu); }
+public float guide_depth(uint g) { return half_value(g); }
 
 public float3 guide_normal(uint g)
 { return oct_decode(float2(float((g >> 16) & 0xFFu), float(g >> 24)) / 255.0f * 2.0f - 1.0f); }
 
 // f16 hit distance (< 0: none) | TAU_GI_SRC_* << 16 | age << 24
 public uint aux_pack(float hit_t, uint src, float age)
-{ return (f32tof16(hit_t) & 0xFFFFu) | (src << 16) | (uint(clamp(age, 0.0f, 255.0f) + 0.5f) << 24); }
+{ return half_bits(hit_t) | (src << 16) | (uint(clamp(age, 0.0f, 255.0f) + 0.5f) << 24); }
 
-public float aux_hit_t(uint a) { return f16tof32(a & 0xFFFFu); }
+public float aux_hit_t(uint a) { return half_value(a); }
 public uint aux_src(uint a) { return (a >> 16) & 0xFFu; }
 public float aux_age(uint a) { return float(a >> 24); }
 
@@ -65,13 +65,13 @@ public uint gi_side_pack(GiSide s)
     const uint a = uint(round(saturate(s.ao) * 255.0f));
     // truncated: rounded, the upscale's x 0.75 decay sticks at 1 / 255 and keeps the history below n_max
     const uint d = uint(saturate(s.dyn) * 255.0f);
-    return (f32tof16(clamp(s.spec_ratio, 0.0f, 2.0f)) & 0xFFFFu) | (a << 16) | (d << 24);
+    return half_bits(clamp(s.spec_ratio, 0.0f, 2.0f)) | (a << 16) | (d << 24);
 }
 
 public GiSide gi_side_unpack(uint v)
 {
     GiSide s;
-    s.spec_ratio = f16tof32(v & 0xFFFFu);
+    s.spec_ratio = half_value(v);
     s.ao = float((v >> 16) & 0xFFu) / 255.0f;
     s.dyn = float(v >> 24) / 255.0f;
     return s;

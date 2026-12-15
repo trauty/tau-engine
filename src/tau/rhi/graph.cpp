@@ -187,9 +187,9 @@ namespace tau::renderer::graph
         // shader stages default to the pass kind
         access_info_t info_of(access_e a, bool raster, VkPipelineStageFlags2 stages)
         {
+            const VkPipelineStageFlags2 mesh = ctx.caps.mesh_shader ? VK_PIPELINE_STAGE_2_MESH_SHADER_BIT_EXT : 0;
             const VkPipelineStageFlags2 shader =
-                raster ? (VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_2_MESH_SHADER_BIT_EXT |
-                          VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT)
+                raster ? (VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT | mesh | VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT)
                        : VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
             const VkPipelineStageFlags2 tests =
                 VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT;
