@@ -4,7 +4,7 @@
 namespace tau
 {
     constexpr u32 TAU_SHADER_MAGIC = 0x44485354; // "TSHD"
-    constexpr u32 TAU_SHADER_VERSION = 15;
+    constexpr u32 TAU_SHADER_VERSION = 16;
 
     // what a cooked shader is, from the attribute on its parameter struct
     enum class shader_kind_e : u32
@@ -48,6 +48,11 @@ namespace tau
     constexpr u32 SHADER_SWITCHES_MAX = 5;
     constexpr u32 SHADER_SWITCH_NAMES_MAX = 128;
 
+    // the fallbacks a kernel is cooked for (tau_tier.slang); a device's tier: the ones it needs
+    constexpr u32 SHADER_TIER_SOFTWARE_RAYS = 1;
+    constexpr u32 SHADER_TIER_VERTEX_RASTER = 2;
+    constexpr u32 SHADER_TIER_COUNT = 4;
+
     // one pipeline: a compute entry, or a vertex or mesh entry with an optional fragment entry
     struct shader_kernel_header_t
     {
@@ -67,6 +72,10 @@ namespace tau
         kernel_kind_e kind;
         // raster: the geometry stage (vert_name, vert_words) is a mesh shader
         u32 mesh;
+        // SHADER_TIER_* bits
+        u32 tier;
+        // bit d: its entry, switches and class take this kernel on a device of tier d
+        u32 tiers;
         u32 color_count;
         u32 color_formats[PIPELINE_MAX_COLOR_TARGETS];
         blend_mode_e blend; // the same for every colour target

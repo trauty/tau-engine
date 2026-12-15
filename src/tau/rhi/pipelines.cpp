@@ -173,6 +173,16 @@ namespace tau::renderer::pipelines
             }
         };
 
+        // the fallbacks the device needs (SHADER_TIER_*)
+        u32 device_tier()
+        {
+            return (ctx.caps.ray_query ? 0u : SHADER_TIER_SOFTWARE_RAYS) |
+                   (ctx.caps.mesh_shader ? 0u : SHADER_TIER_VERTEX_RASTER);
+        }
+
+        // the kernel its entry, switches and class take on this device
+        bool on_device(const shader_kernel_header_t& h) { return ((h.tiers >> device_tier()) & 1u) != 0; }
+
         // capabilities lead a module: the first the device was created without, nullptr: none
         const char* unsupported(const shader_kernel_t& k)
         {
@@ -544,6 +554,7 @@ namespace tau::renderer::pipelines
                     .info = {.switches = split_names(k.header.switch_names),
                              .classes = k.header.class_name[0] != '\0'}
                 });
+                if (!on_device(k.header)) { continue; }
 
                 std::string key = key_of(path, k.header);
                 if (current(key, k.content_hash)) { continue; }
@@ -710,7 +721,10 @@ namespace tau::renderer::pipelines
             {
                 for (const shader_kernel_t& k : p.file.kernels)
                 {
-                    kernels.push_back({.name = display_name(p.path, k.header), .kernel = &k});
+                    if (on_device(k.header))
+                    {
+                        kernels.push_back({.name = display_name(p.path, k.header), .kernel = &k});
+                    }
                 }
             }
             g_warm.total = static_cast<u32>(kernels.size());
@@ -927,13 +941,16 @@ namespace tau::renderer::pipelines
         const std::string path(shader_path);
         install_file(path, file);
 
-        const shader_kernel_t* first = &file.kernels[0];
+        const shader_kernel_t* first = nullptr;
         for (const shader_kernel_t& k : file.kernels)
         {
+            if (!on_device(k.header)) { continue; }
+            if (!first) { first = &k; }
             if (k.header.kind != kernel_kind_e::RASTER) { continue; }
             first = &k;
             break;
         }
+        if (!first) { return {}; }
         std::scoped_lock lock(g_mutex);
         return {slot_of(key_of(path, first->header))};
     }

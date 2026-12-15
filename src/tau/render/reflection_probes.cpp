@@ -483,7 +483,7 @@ namespace tau::renderer::reflection_probes
             g_state.active = false;
             return;
         }
-        if (scene::tlas_address(*scene) == 0) { return; }
+        if (!scene::traceable(*scene)) { return; }
         ZoneScoped;
 
         // another scene, a load, probes back on or a measurement's start: everything starts over, inside a fade-in

@@ -64,7 +64,7 @@ namespace tau::renderer::ray_view
     {
         const u32 view_hash = t.view.name_hash;
         const frame::debug_view_e view = t.debug_view;
-        if (!scene || scene::tlas_address(*scene) == 0 || !is_ray_view(view) || !t.scene_color.valid()) { return; }
+        if (!scene || !scene::traceable(*scene) || !is_ray_view(view) || !t.scene_color.valid()) { return; }
 
         const pass_t data = {t.scene_color, view_hash, static_cast<u32>(view)};
         const graph::pass_h pass = graph::add_pass(g, "RayView", &record, data);

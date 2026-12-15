@@ -12,8 +12,10 @@
 
 #include <algorithm>
 #include <atomic>
+#include <bit>
 #include <cctype>
 #include <chrono>
+#include <condition_variable>
 #include <cstddef>
 #include <cstdio>
 #include <cstring>
@@ -22,6 +24,7 @@
 #include <fstream>
 #include <iterator>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <slang-com-ptr.h>
 #include <slang.h>
@@ -661,6 +664,21 @@ namespace tau::cooker::shader
         return nullptr;
     }
 
+    // a twin's tau_tier values: a one-line module linked beside its entries
+    slang::IModule* tier_module(slang::ISession* session, u32 bit)
+    {
+        const bool rays = bit == SHADER_TIER_SOFTWARE_RAYS;
+        const std::string name = rays ? "tau_tier_software_rays" : "tau_tier_vertex_raster";
+        if (slang::IModule* loaded = find_loaded_module_by_name(session, name)) { return loaded; }
+        const std::string source =
+            std::format("export static const bool {} = true;\n", rays ? "TAU_SOFTWARE_RAYS" : "TAU_VERTEX_RASTER");
+        Slang::ComPtr<slang::IBlob> diag;
+        slang::IModule* module = session->loadModuleFromSourceString(name.c_str(), (name + ".slang").c_str(),
+                                                                     source.c_str(), diag.writeRef());
+        if (!module) { TAU_LOG_ERROR("SHADER_COOKER", "The tier module {} failed to load", name); }
+        return module;
+    }
+
     // a [shader(...)] function of the module and its [Raster] state
     struct raster_attr_t
     {
@@ -694,6 +712,9 @@ namespace tau::cooker::shader
         // generic, but no class of the run meets the constraint: no kernels
         bool skipped = false;
         raster_attr_t raster;
+        // [VertexFallback] on a mesh entry: the vertex entry of its twins
+        std::string fallback;
+        const entry_t* fallback_entry = nullptr;
     };
 
     // one kernel of an entry: its class (empty: none) and switches (bit i: the i-th switch on)
@@ -811,6 +832,11 @@ namespace tau::cooker::shader
                 }
                 continue;
             }
+            if (attribute_name(attr) == "VertexFallback")
+            {
+                e.fallback = attribute_string(attr, 0);
+                continue;
+            }
             if (attribute_name(attr) == "DepthFormat")
             {
                 const std::string format = attribute_string(attr, 0);
@@ -875,6 +901,23 @@ namespace tau::cooker::shader
         return {};
     }
 
+    // the OpCapability words leading a module
+    std::vector<u32> spirv_capabilities(const std::vector<u32>& words)
+    {
+        constexpr u32 OP_CAPABILITY = 17;
+        std::vector<u32> out;
+        for (size_t i = 5; i + 1 < words.size();)
+        {
+            const u32 count = words[i] >> 16;
+            if (count == 0 || (words[i] & 0xffffu) != OP_CAPABILITY) { break; }
+            out.push_back(words[i + 1]);
+            i += count;
+        }
+        return out;
+    }
+
+    constexpr u32 CAP_RAY_QUERY = 4472;
+
     // a fragment kernel behind a mesh entry reads SV_PrimitiveID through MeshShadingEXT (SPIR-V allows either),
     // Slang always declares Geometry for it: no geometryShader feature needed
     void primitive_id_through_mesh(std::vector<u32>& words)
@@ -918,6 +961,16 @@ namespace tau::cooker::shader
 
     void copy_name(char (&dst)[SHADER_NAME_MAX], const std::string& src)
     { std::snprintf(dst, sizeof(dst), "%s", src.c_str()); }
+
+    // false: the name would not fit
+    bool append_tag(char (&name)[SHADER_NAME_MAX], std::string_view tag)
+    {
+        const size_t length = strnlen(name, SHADER_NAME_MAX);
+        if (length + tag.size() >= SHADER_NAME_MAX) { return false; }
+        std::memcpy(name + length, tag.data(), tag.size());
+        name[length + tag.size()] = '\0';
+        return true;
+    }
 
     // a kernel in last_ms / kernel_ms: name<class>
     std::string kernel_key(const shader_kernel_header_t& header)
@@ -982,7 +1035,7 @@ namespace tau::cooker::shader
             return out;
         }
 
-        Slang::ComPtr<slang::IComponentType> link(std::initializer_list<slang::IComponentType*> parts)
+        Slang::ComPtr<slang::IComponentType> link(const std::vector<slang::IComponentType*>& parts)
         {
             std::vector<slang::IComponentType*> components = {module};
             components.insert(components.end(), parts.begin(), parts.end());
@@ -1070,6 +1123,8 @@ namespace tau::cooker::shader
 
     struct file_t;
 
+    constexpr u32 NO_TWIN = UINT32_MAX;
+
     // one kernel to build: its slot in the file's kernels, the entries it links and its variant
     struct task_t
     {
@@ -1082,6 +1137,10 @@ namespace tau::cooker::shader
         variant_t variant;
         // the last cook's milliseconds, unknown first
         u32 estimate = UINT32_MAX;
+        // SHADER_TIER_* bits
+        u32 tier = 0;
+        // the reserved slot of its software-rays twin, built when this kernel declares ray queries
+        u32 twin = NO_TWIN;
     };
 
     // a file of the batch: planned on the main thread, its kernels built into their slots by the workers
@@ -1095,6 +1154,10 @@ namespace tau::cooker::shader
         slang_compilation_res_t res;
         // each kernel's milliseconds
         std::vector<u32> ms;
+        // each slot built: reserved twins stay 0 unless their kernel traces
+        std::vector<u8> built;
+        // imports tau_trace: each kernel reserves a software-rays twin
+        bool traces = false;
         std::atomic<bool> failed = false;
     };
 
@@ -1168,9 +1231,10 @@ namespace tau::cooker::shader
             return true;
         }
 
-        // a slot named after the entry and its switches, and its task
+        // a slot named after the entry, its switches and tier, and its task; a software-rays twin's slot reserved after
+        // it in a file importing tau_trace
         u32 add(const entry_t& named, const variant_t& v, kernel_kind_e kind, const entry_t& first,
-                const entry_t* fragment)
+                const entry_t* fragment, u32 tier)
         {
             kernel_t& k = file.res.kernels.emplace_back();
             std::memset(&k.header, 0, sizeof(k.header));
@@ -1187,6 +1251,13 @@ namespace tau::cooker::shader
             k.header.switches = v.switches;
             copy_name(k.header.class_name, v.cls);
             k.header.kind = kind;
+            k.header.tier = tier;
+            if ((tier & SHADER_TIER_VERTEX_RASTER) != 0 && !append_tag(k.header.name, "+vertex"))
+            {
+                TAU_LOG_ERROR("SHADER_COOKER", "'{}': the vertex twin of '{}' passes {} characters", b.file_path, name,
+                              SHADER_NAME_MAX - 1);
+                failed = true;
+            }
 
             const u32 slot = static_cast<u32>(file.res.kernels.size() - 1);
             task_t& t = tasks.emplace_back();
@@ -1195,16 +1266,36 @@ namespace tau::cooker::shader
             t.first = &first;
             t.fragment = fragment;
             t.variant = v;
+            t.tier = tier;
             if (const auto it = file.job->last_ms.find(kernel_key(k.header)); it != file.job->last_ms.end())
             {
                 t.estimate = it->second;
+            }
+            if (file.traces)
+            {
+                t.twin = static_cast<u32>(file.res.kernels.size());
+                file.res.kernels.emplace_back();
             }
             return slot;
         }
 
         void compute(const entry_t& e)
         {
-            for (const variant_t& v : variants(e, e)) { add(e, v, kernel_kind_e::COMPUTE, e, nullptr); }
+            for (const variant_t& v : variants(e, e)) { add(e, v, kernel_kind_e::COMPUTE, e, nullptr, 0); }
+        }
+
+        void set_state(u32 slot, bool mesh, const raster_attr_t& state)
+        {
+            shader_kernel_header_t& h = file.res.kernels[slot].header;
+            h.mesh = mesh ? 1u : 0u;
+            h.blend = state.blend;
+            h.depth_test = state.depth_test;
+            h.depth_write = state.depth_write;
+            h.depth_attachment = state.depth_test || state.depth_write;
+            h.depth_compare = state.depth_compare;
+            h.depth_clamp = state.depth_clamp ? 1u : 0u;
+            h.depth_format = state.depth_format;
+            h.cull = state.cull;
         }
 
         // reverse z; the state from the fragment entry's [Raster], else the vertex entry's (depth only)
@@ -1222,20 +1313,37 @@ namespace tau::cooker::shader
             }
             for (const variant_t& v : variants(named, generic))
             {
-                const u32 slot = add(named, v, kernel_kind_e::RASTER, *vertex, fragment);
-                shader_kernel_header_t& h = file.res.kernels[slot].header;
-                h.mesh = vertex->stage == SLANG_STAGE_MESH ? 1u : 0u;
-                h.blend = state.blend;
-                h.depth_test = state.depth_test;
-                h.depth_write = state.depth_write;
-                h.depth_attachment = state.depth_test || state.depth_write;
-                h.depth_compare = state.depth_compare;
-                h.depth_clamp = state.depth_clamp ? 1u : 0u;
-                h.depth_format = state.depth_format;
-                h.cull = state.cull;
+                set_state(add(named, v, kernel_kind_e::RASTER, *vertex, fragment, 0), vertex->stage == SLANG_STAGE_MESH,
+                          state);
+                if (!vertex->fallback_entry) { continue; }
+                set_state(
+                    add(named, v, kernel_kind_e::RASTER, *vertex->fallback_entry, fragment, SHADER_TIER_VERTEX_RASTER),
+                    false, state);
             }
             return true;
         }
+
+        // the reserved twins' headers: their kernel's as planned, tagged
+        void plan_twins(size_t first_task)
+        {
+            for (size_t i = first_task; i < tasks.size(); i++)
+            {
+                const task_t& t = tasks[i];
+                if (t.twin == NO_TWIN) { continue; }
+                shader_kernel_header_t& h = file.res.kernels[t.twin].header;
+                h = file.res.kernels[t.slot].header;
+                h.tier |= SHADER_TIER_SOFTWARE_RAYS;
+                if (!append_tag(h.name, "+swrays"))
+                {
+                    TAU_LOG_ERROR("SHADER_COOKER", "'{}': the software-rays twin of '{}' passes {} characters",
+                                  b.file_path, file.res.kernels[t.slot].header.name, SHADER_NAME_MAX - 1);
+                    failed = true;
+                }
+            }
+        }
+
+        // a name too long for its tags
+        bool failed = false;
     };
 
     // the front end and every rule on the main session; false: failed, logged
@@ -1266,6 +1374,8 @@ namespace tau::cooker::shader
             const char* dep = module->getDependencyFilePath(i);
             if (dep != nullptr) { job.dependencies.emplace_back(dep); }
         }
+        f.traces = std::any_of(job.dependencies.begin(), job.dependencies.end(),
+                               [](const std::filesystem::path& dep) { return dep.filename() == "tau_trace.slang"; });
 
         if (!job.require_import.empty() &&
             std::none_of(job.dependencies.begin(), job.dependencies.end(), [&](const std::filesystem::path& dep)
@@ -1342,6 +1452,7 @@ namespace tau::cooker::shader
         }
 
         // tasks point into the entries from here on
+        const size_t first_task = tasks.size();
         planner_t p{
             {session, module, file_path, true},
             f, classes, tasks
@@ -1351,6 +1462,35 @@ namespace tau::cooker::shader
             if (!p.find_stage(e)) { return false; }
         }
 
+        // a [VertexFallback] names a vertex entry shaped like its mesh entry
+        std::vector<const entry_t*> fallbacks;
+        for (entry_t& e : entries)
+        {
+            if (e.fallback.empty()) { continue; }
+            const auto v = std::find_if(entries.begin(), entries.end(), [&](const entry_t& c)
+                                        { return c.name == e.fallback && c.stage == SLANG_STAGE_VERTEX; });
+            if (e.stage != SLANG_STAGE_MESH || v == entries.end())
+            {
+                TAU_LOG_ERROR("SHADER_COOKER",
+                              "'{}': [VertexFallback(\"{}\")] on '{}': put it on a mesh entry, naming a "
+                              "vertex entry of the file",
+                              file_path, e.fallback, e.name);
+                return false;
+            }
+            if (v->generic != e.generic || v->switches != e.switches)
+            {
+                TAU_LOG_ERROR("SHADER_COOKER",
+                              "'{}': '{}' and its vertex fallback '{}' differ in class parameter or "
+                              "switches",
+                              file_path, e.name, v->name);
+                return false;
+            }
+            e.fallback_entry = &*v;
+            fallbacks.push_back(&*v);
+        }
+        const auto is_fallback = [&](const entry_t& e)
+        { return std::find(fallbacks.begin(), fallbacks.end(), &e) != fallbacks.end(); };
+
         const entry_t* only_vertex = nullptr;
         u32 vertex_count = 0;
         // the geometry stage of a raster pipeline: a vertex or a mesh entry
@@ -1358,7 +1498,7 @@ namespace tau::cooker::shader
         { return e.stage == SLANG_STAGE_VERTEX || e.stage == SLANG_STAGE_MESH; };
         for (const entry_t& e : entries)
         {
-            if (!is_geometry(e)) { continue; }
+            if (!is_geometry(e) || is_fallback(e)) { continue; }
             only_vertex = &e;
             vertex_count++;
         }
@@ -1405,11 +1545,12 @@ namespace tau::cooker::shader
         // a vertex / mesh entry with its own [Raster] and no fragment entry naming it: depth only
         for (const entry_t& e : entries)
         {
-            if (!is_geometry(e) || !e.raster.present) { continue; }
+            if (!is_geometry(e) || !e.raster.present || is_fallback(e)) { continue; }
             if (std::find(paired.begin(), paired.end(), &e) != paired.end()) { continue; }
             if (!p.raster(&e, nullptr)) { return false; }
         }
-        return true;
+        p.plan_twins(first_task);
+        return !p.failed;
     }
 
     // one kernel on a session: specialise, link, emit, and what only the linked program tells
@@ -1432,8 +1573,16 @@ namespace tau::cooker::shader
         Slang::ComPtr<slang::IComponentType> c1;
         if (t.fragment) { c1 = b.specialise(fragment, *t.fragment, t.variant); }
         if (!c0 || (t.fragment && !c1)) { return false; }
-        const Slang::ComPtr<slang::IComponentType> linked =
-            t.fragment ? b.link({c0.get(), c1.get()}) : b.link({c0.get()});
+        std::vector<slang::IComponentType*> parts = {c0.get()};
+        if (t.fragment) { parts.push_back(c1.get()); }
+        for (const u32 bit : {SHADER_TIER_SOFTWARE_RAYS, SHADER_TIER_VERTEX_RASTER})
+        {
+            if ((t.tier & bit) == 0) { continue; }
+            slang::IModule* tier = tier_module(b.session, bit);
+            if (!tier) { return false; }
+            parts.push_back(tier);
+        }
+        const Slang::ComPtr<slang::IComponentType> linked = b.link(parts);
         if (!linked) { return false; }
 
         if (h.kind == kernel_kind_e::COMPUTE)
@@ -1451,20 +1600,75 @@ namespace tau::cooker::shader
         return b.read_target_formats(linked->getLayout()->getEntryPointByIndex(1), h);
     }
 
-    // the tasks in order across the workers, each with its own Slang session; this thread works on the main one
+    // a kernel's code declares the capability
+    bool declares(const kernel_t& k, u32 capability)
+    {
+        for (const std::vector<u32>* code : {&k.vert, &k.frag, &k.comp})
+        {
+            const std::vector<u32> caps = spirv_capabilities(*code);
+            if (std::find(caps.begin(), caps.end(), capability) != caps.end()) { return true; }
+        }
+        return false;
+    }
+
+    // the tasks largest first across the workers, each with its own Slang session (this thread works on the main
+    // one); a kernel declaring ray queries queues its software-rays twin
     void run_pool(slang::ISession* main_session, const std::vector<std::string>& search_paths,
                   const std::vector<task_t>& tasks, u32 workers)
     {
-        std::atomic<size_t> next = 0;
+        std::mutex mutex;
+        std::condition_variable wake;
+        size_t next = 0;
+        u32 busy = 0;
+        // queued twins, a heap by estimate
+        std::vector<task_t> twins;
+        const auto smaller = [](const task_t& a, const task_t& b) { return a.estimate < b.estimate; };
+
+        // false: nothing left, and nothing building that could queue more
+        const auto take = [&](task_t& out)
+        {
+            std::unique_lock lock(mutex);
+            wake.wait(lock, [&] { return next < tasks.size() || !twins.empty() || busy == 0; });
+            if (!twins.empty() && (next == tasks.size() || twins.front().estimate >= tasks[next].estimate))
+            {
+                std::pop_heap(twins.begin(), twins.end(), smaller);
+                out = twins.back();
+                twins.pop_back();
+            }
+            else if (next < tasks.size()) { out = tasks[next++]; }
+            else
+            {
+                return false;
+            }
+            busy++;
+            return true;
+        };
+        const auto done = [&](const std::optional<task_t>& twin)
+        {
+            std::scoped_lock lock(mutex);
+            if (twin)
+            {
+                twins.push_back(*twin);
+                std::push_heap(twins.begin(), twins.end(), smaller);
+            }
+            busy--;
+            wake.notify_all();
+        };
+
         const auto work = [&](slang::ISession* session)
         {
             // each file's module in this session, loaded at its first kernel here
             std::unordered_map<const file_t*, slang::IModule*> modules;
-            for (size_t i = next++; i < tasks.size(); i = next++)
+            task_t t;
+            while (take(t))
             {
-                const task_t& t = tasks[i];
                 file_t& f = *t.file;
-                if (f.failed) { continue; }
+                std::optional<task_t> twin;
+                if (f.failed)
+                {
+                    done(twin);
+                    continue;
+                }
 
                 const std::chrono::steady_clock::time_point start = std::chrono::steady_clock::now();
                 bool ok = false;
@@ -1488,10 +1692,28 @@ namespace tau::cooker::shader
                 {
                     TAU_LOG_ERROR("SHADER_COOKER", "'{}': {}", f.job->input_path, e.what());
                 }
+                catch (...)
+                {
+                    TAU_LOG_ERROR("SHADER_COOKER", "'{}': an unknown exception", f.job->input_path);
+                }
                 f.ms[t.slot] = static_cast<u32>(
                     std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start)
                         .count());
                 if (!ok) { f.failed = true; }
+                else
+                {
+                    f.built[t.slot] = 1;
+                    if (t.twin != NO_TWIN && declares(f.res.kernels[t.slot], CAP_RAY_QUERY))
+                    {
+                        twin = t;
+                        twin->slot = t.twin;
+                        twin->twin = NO_TWIN;
+                        twin->tier |= SHADER_TIER_SOFTWARE_RAYS;
+                        const auto it = f.job->last_ms.find(kernel_key(f.res.kernels[t.twin].header));
+                        twin->estimate = it != f.job->last_ms.end() ? it->second : f.ms[t.slot];
+                    }
+                }
+                done(twin);
             }
         };
 
@@ -1602,6 +1824,99 @@ namespace tau::cooker::shader
         return std::filesystem::path(input_path).stem().string();
     }
 
+    // the reserved twins their kernel did not need dropped
+    void keep_built(file_t& f)
+    {
+        size_t out = 0;
+        for (size_t i = 0; i < f.res.kernels.size(); i++)
+        {
+            if (!f.built[i]) { continue; }
+            if (out != i)
+            {
+                f.res.kernels[out] = std::move(f.res.kernels[i]);
+                f.ms[out] = f.ms[i];
+            }
+            out++;
+        }
+        f.res.kernels.resize(out);
+        f.ms.resize(out);
+    }
+
+    // each device tier's kernel of an entry, switch set and class: the one it can run with the fewest fallbacks, else
+    // the full one (the device skips it)
+    void assign_tiers(std::vector<kernel_t>& kernels)
+    {
+        std::unordered_map<std::string, std::vector<size_t>> bases;
+        for (size_t i = 0; i < kernels.size(); i++)
+        {
+            const shader_kernel_header_t& h = kernels[i].header;
+            std::string key(h.entry, strnlen(h.entry, SHADER_NAME_MAX));
+            key += "|" + std::to_string(h.switches) + "|";
+            key.append(h.class_name, strnlen(h.class_name, SHADER_NAME_MAX));
+            bases[key].push_back(i);
+        }
+        for (const auto& [key, members] : bases)
+        {
+            for (u32 d = 0; d < SHADER_TIER_COUNT; d++)
+            {
+                size_t pick = members[0];
+                bool runnable = false;
+                for (const size_t i : members)
+                {
+                    const shader_kernel_header_t& h = kernels[i].header;
+                    const bool rays = (d & SHADER_TIER_SOFTWARE_RAYS) != 0 && declares(kernels[i], CAP_RAY_QUERY);
+                    const bool mesh = (d & SHADER_TIER_VERTEX_RASTER) != 0 && h.mesh != 0;
+                    if (rays || mesh || (h.tier & ~d) != 0) { continue; }
+                    if (!runnable || std::popcount(h.tier) < std::popcount(kernels[pick].header.tier)) { pick = i; }
+                    runnable = true;
+                }
+                if (!runnable)
+                {
+                    for (const size_t i : members)
+                    {
+                        if (kernels[i].header.tier == 0) { pick = i; }
+                    }
+                }
+                kernels[pick].header.tiers |= 1u << d;
+            }
+        }
+    }
+
+    // a kernel needing an optional device feature: devices without it skip it
+    void warn_optional(const std::string& path, const std::vector<kernel_t>& kernels)
+    {
+        struct feature_t
+        {
+            u32 capability;
+            const char* name;
+        };
+        constexpr feature_t FEATURES[] = {
+            {9,    "shaderFloat16"                     },
+            {22,   "shaderInt16"                       },
+            {39,   "shaderInt8"                        },
+            {4433, "storageBuffer16BitAccess"          },
+            {4434, "uniformAndStorageBuffer16BitAccess"},
+            {4435, "storagePushConstant16"             },
+            {4436, "storageInputOutput16"              },
+            {4448, "storageBuffer8BitAccess"           },
+            {4449, "uniformAndStorageBuffer8BitAccess" },
+            {4450, "storagePushConstant8"              },
+        };
+        for (const feature_t& feature : FEATURES)
+        {
+            u32 count = 0;
+            std::string first;
+            for (const kernel_t& k : kernels)
+            {
+                if (!declares(k, feature.capability)) { continue; }
+                if (count++ == 0) { first = kernel_key(k.header); }
+            }
+            if (count == 0) { continue; }
+            TAU_LOG_WARN("SHADER_COOKER", "'{}': {} kernel(s) need {} ({}{}), GPUs without it skip them", path, count,
+                         feature.name, first, count > 1 ? ", ..." : "");
+        }
+    }
+
     // a planned file's result: the effect stage's format, then the file as a serial cook writes it
     void finish(file_t& f)
     {
@@ -1616,6 +1931,12 @@ namespace tau::cooker::shader
         {
             job.status = cook_status_e::SKIPPED;
             return;
+        }
+        if (!f.failed)
+        {
+            keep_built(f);
+            assign_tiers(res.kernels);
+            warn_optional(job.input_path, res.kernels);
         }
 
         // an effect's stage sets its target: the HDR chain's RGBA16F, the display chain's RGB10A2
@@ -1694,6 +2015,7 @@ namespace tau::cooker::shader
             f.source.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
             if (!plan(f, session, batch.classes, tasks)) { f.failed = true; }
             f.ms.assign(f.res.kernels.size(), 0);
+            f.built.assign(f.res.kernels.size(), 0);
         }
         const f64 plan_seconds = seconds_since(start);
 
@@ -1707,8 +2029,22 @@ namespace tau::cooker::shader
         const std::chrono::steady_clock::time_point built = std::chrono::steady_clock::now();
         if (!tasks.empty()) { run_pool(session, search_paths, tasks, workers); }
 
-        for (const std::unique_ptr<file_t>& f : files) { finish(*f); }
-        TAU_LOG_INFO("SHADER_COOKER", "{} shaders, {} kernels, {} workers: front ends {:.1f} s, kernels {:.1f} s",
-                     files.size(), tasks.size(), workers, plan_seconds, seconds_since(built));
+        u32 kernels = 0;
+        u32 rays = 0;
+        u32 vertex = 0;
+        for (const std::unique_ptr<file_t>& f : files)
+        {
+            finish(*f);
+            for (const kernel_t& k : f->res.kernels)
+            {
+                kernels++;
+                rays += (k.header.tier & SHADER_TIER_SOFTWARE_RAYS) != 0 ? 1 : 0;
+                vertex += (k.header.tier & SHADER_TIER_VERTEX_RASTER) != 0 ? 1 : 0;
+            }
+        }
+        TAU_LOG_INFO("SHADER_COOKER",
+                     "{} shaders, {} kernels ({} software-rays, {} vertex twins), {} workers: front ends {:.1f} s, "
+                     "kernels {:.1f} s",
+                     files.size(), kernels, rays, vertex, workers, plan_seconds, seconds_since(built));
     }
 } // namespace tau::cooker::shader

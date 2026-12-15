@@ -118,6 +118,14 @@ public struct RasterAttribute
     public string cull;
 };
 
+// on a mesh entry: the vertex entry drawing in its place without mesh shaders (same class parameter and switches);
+// each kernel of the mesh entry gets a twin with it, its fragment entry seeing TAU_VERTEX_RASTER
+[__AttributeUsage(_AttributeTargets.Function)]
+public struct VertexFallbackAttribute
+{
+    public string vertex;
+};
+
 // beside [Raster]: compare GreaterEqual (the default, reverse z), LessEqual or Always; clamp 1: depth clamp
 [__AttributeUsage(_AttributeTargets.Function)]
 public struct DepthStateAttribute

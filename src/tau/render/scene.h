@@ -357,6 +357,8 @@ namespace tau::renderer
         TAU_ENGINE_API graph::buffer_h decal_bounds(const render_scene_t& scene);
         // 0 until built
         TAU_ENGINE_API VkDeviceAddress tlas_address(const render_scene_t& scene);
+        // the trace functions have a top level to walk
+        TAU_ENGINE_API bool traceable(const render_scene_t& scene);
 
         // the entity whose mesh renderer holds an instance slot, and which of its parts; NULL_ENTITY when none does
         struct owner_t

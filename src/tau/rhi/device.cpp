@@ -145,8 +145,8 @@ namespace tau::renderer::device
     X(bufferDeviceAddress)
 // Slang lowers discard to demote
 #define TAU_FEATURES_13(X) X(synchronization2) X(dynamicRendering) X(maintenance4) X(shaderDemoteToHelperInvocation)
-// no engine kernel uses them: enabled where present, a kernel that does runs only there
-#define TAU_OPTIONAL_10(X) X(shaderInt16)
+// enabled where present, a kernel needing one runs only there; geometryShader: SV_PrimitiveID behind a vertex entry
+#define TAU_OPTIONAL_10(X) X(shaderInt16) X(geometryShader)
 #define TAU_OPTIONAL_11(X) X(storageBuffer16BitAccess)
 #define TAU_OPTIONAL_12(X) X(storageBuffer8BitAccess) X(shaderFloat16) X(shaderInt8)
 
@@ -580,6 +580,7 @@ namespace tau::renderer::device
 
     const char* unsupported_capability(u32 capability)
     {
+        constexpr u32 GEOMETRY = 2;
         constexpr u32 FLOAT16 = 9;
         constexpr u32 INT16 = 22;
         constexpr u32 INT8 = 39;
@@ -595,6 +596,7 @@ namespace tau::renderer::device
         constexpr u32 MESH_SHADING_EXT = 5283;
         switch (capability)
         {
+        case GEOMETRY: return g_optional.geometryShader ? nullptr : "geometryShader";
         case FLOAT16: return g_optional.shaderFloat16 ? nullptr : "shaderFloat16";
         case INT16: return g_optional.shaderInt16 ? nullptr : "shaderInt16";
         case INT8: return g_optional.shaderInt8 ? nullptr : "shaderInt8";

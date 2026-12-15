@@ -781,7 +781,7 @@ namespace tau::renderer::gi
             for (u32 i = 0; i < g_state.volumes.size(); i++) { release_volume(g, i); }
             g_state.volumes.clear();
         }
-        if (!scene || !s.enabled || scene::tlas_address(*scene) == 0)
+        if (!scene || !s.enabled || !scene::traceable(*scene))
         {
             g_state.active = false;
             return;

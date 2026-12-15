@@ -3,6 +3,8 @@ module tau_trace;
 import tau_globals;
 import tau_meshlet;
 import tau_material;
+import tau_software_trace;
+import tau_tier;
 __exported import tau_hit_record;
 
 #include "tau/rhi/shader_shared.h"
@@ -12,6 +14,7 @@ public bool trace_closest(float3 origin, float3 dir, float tmax, uint mask, out 
 {
     hit = { tmax, TAU_INSTANCE_NONE, 0u, float2(0.0f), true };
     if (globals.tlas == 0) { return false; }
+    if (TAU_SOFTWARE_RAYS) { return software_trace_closest(origin, dir, tmax, mask, tmin, hit); }
 
     RayDesc ray;
     ray.Origin = origin;
@@ -47,6 +50,7 @@ public float past_hit(float t) { return t + 1e-5f * t + 1e-5f; }
 public bool trace_visible(float3 origin, float3 dir, float tmax, uint mask)
 {
     if (globals.tlas == 0) { return true; }
+    if (TAU_SOFTWARE_RAYS) { return software_trace_visible(origin, dir, tmax, mask); }
 
     RayDesc ray;
     ray.Origin = origin;
@@ -105,6 +109,7 @@ public bool trace_occluder(float3 origin, float3 dir, float tmax, uint mask, out
 {
     t = tmax;
     if (globals.tlas == 0) { return false; }
+    if (TAU_SOFTWARE_RAYS) { return software_trace_occluder(origin, dir, tmax, mask, t); }
 
     RayDesc ray;
     ray.Origin = origin;
