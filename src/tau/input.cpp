@@ -558,7 +558,7 @@ namespace tau::input
     vec2 view_size()
     {
         if (g_state.view_size.x > 0.0f && g_state.view_size.y > 0.0f) { return g_state.view_size; }
-        if (SDL_Window* window = window::get_window())
+        if (SDL_Window* window = window::handle())
         {
             int w = 0, h = 0;
             SDL_GetWindowSize(window, &w, &h);
@@ -582,7 +582,7 @@ namespace tau::input
 
     void set_relative_mouse(bool relative)
     {
-        if (SDL_Window* window = window::get_window()) { SDL_SetWindowRelativeMouseMode(window, relative); }
+        if (SDL_Window* window = window::handle()) { SDL_SetWindowRelativeMouseMode(window, relative); }
     }
 
     namespace detail

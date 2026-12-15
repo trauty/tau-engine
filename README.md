@@ -16,7 +16,7 @@
 * volk 1.4.335
 * vulkan-headers 1.4.335
 * libktx v4.4.2
-* SDL 3.4.12
+* SDL 3.4.22 (patched, lib/SDL3/patches)
 * slang v2026.19
 * tracy v0.13.1
 * renderdoc_app.h (RenderDoc in-application API 1.7)

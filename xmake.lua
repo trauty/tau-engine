@@ -109,7 +109,7 @@ target(is_static and "tau-engine-static" or "tau-engine")
         add_defines("KHRONOS_STATIC", {public = true})
         add_syslinks("user32", "gdi32", "winmm", "imm32", "ole32", "oleaut32",
                      "version", "uuid", "advapi32", "setupapi", "shell32",
-                     "cfgmgr32", "kernel32", {public = true})
+                     "cfgmgr32", "kernel32", "dwmapi", {public = true})
     end
 
     add_sysincludedirs("include", {public = true})

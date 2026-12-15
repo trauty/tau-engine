@@ -22,7 +22,7 @@
 #include "tau-editor/panels/hierarchy.h"
 #include "tau-editor/panels/history_panel.h"
 #include "tau-editor/panels/inspector.h"
-#include "tau-editor/panels/main_menu_bar.h"
+#include "tau-editor/panels/title_bar.h"
 #include "tau-editor/panels/toolbar.h"
 #include "tau-editor/picking.h"
 #include "tau-editor/play_mode.h"
@@ -64,7 +64,7 @@ static bool process_editor_event(const SDL_Event& event, tau::editor_context_t& 
 
     // window close asks when unsaved, signal quit does not
     // a floating panel's close is imgui's
-    if (event.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED && SDL_GetWindowFromEvent(&event) == tau::window::get_window())
+    if (event.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED && SDL_GetWindowFromEvent(&event) == tau::window::handle())
     {
         tau::editor::commands::push(tau::editor::commands::command_e::QUIT);
         return true;
@@ -82,24 +82,6 @@ static bool process_editor_event(const SDL_Event& event, tau::editor_context_t& 
         (event.type == SDL_EVENT_KEY_DOWN || event.type == SDL_EVENT_KEY_UP || event.type == SDL_EVENT_TEXT_INPUT);
 
     return ignore_mouse || ignore_keyboard;
-}
-
-static void update_window_title(const tau::editor_context_t& ctx)
-{
-    static std::string current;
-
-    std::string scene =
-        ctx.scene_path.empty() ? std::string("Untitled") : std::filesystem::path(ctx.scene_path).filename().string();
-    if (tau::editor::prefab_stage::is_open())
-    {
-        scene = std::filesystem::path(tau::assets::path_of(tau::editor::prefab_stage::prefab())).filename().string() +
-                " in " + scene;
-    }
-    const std::string title = scene + (tau::editor::history::any_dirty() ? "*" : "") + " - tau editor";
-    if (title == current) { return; }
-
-    current = title;
-    SDL_SetWindowTitle(tau::window::get_window(), title.c_str());
 }
 
 static ImGuiID default_dock_layout()
@@ -185,8 +167,8 @@ static void new_imgui_frame()
     if (monitors.empty())
     {
         int x = 0, y = 0, w = 0, h = 0;
-        SDL_GetWindowPosition(tau::window::get_window(), &x, &y);
-        SDL_GetWindowSize(tau::window::get_window(), &w, &h);
+        SDL_GetWindowPosition(tau::window::handle(), &x, &y);
+        SDL_GetWindowSize(tau::window::handle(), &w, &h);
 
         ImGuiPlatformMonitor monitor;
         monitor.MainPos = monitor.WorkPos = ImVec2(static_cast<float>(x), static_cast<float>(y));
@@ -208,8 +190,10 @@ static void update_editor_ui(tau::editor_context_t& ctx)
         tau::editor::commands::run_pending(tau::engine::get_active_world(), ctx);
 
         new_imgui_frame();
+        tau::editor::panels::draw_title_bar(tau::engine::get_active_world(), ctx);
         tau::editor::project_open::draw_gate(ctx);
         ImGui::Render();
+        tau::editor::panels::publish_title_bar();
         tau::editor::imgui::submit(ImGui::GetDrawData());
 
         tau::editor::scene_view::submit(ctx);
@@ -226,8 +210,6 @@ static void update_editor_ui(tau::editor_context_t& ctx)
     tau::editor::commands::run_pending(world, ctx);
     tau::editor::panels::update_asset_browser(world, ctx);
 
-    update_window_title(ctx);
-
     if (!tau::editor::project_open::busy()) { tau::editor::asset_watch::tick(); }
 
     new_imgui_frame();
@@ -235,7 +217,7 @@ static void update_editor_ui(tau::editor_context_t& ctx)
     static const ImGuiID dockspace_id = default_dock_layout();
     ImGui::DockSpaceOverViewport(dockspace_id, ImGui::GetMainViewport(), ImGuiDockNodeFlags_None);
 
-    tau::editor::panels::draw_main_menu_bar(world, ctx);
+    tau::editor::panels::draw_title_bar(world, ctx);
     tau::editor::scene_view::draw(world, ctx);
     tau::editor::panels::draw_hierarchy(world, ctx);
     tau::editor::panels::draw_history(world, ctx);
@@ -263,6 +245,7 @@ static void update_editor_ui(tau::editor_context_t& ctx)
     tau::editor::project_open::draw_manager(ctx);
 
     ImGui::Render();
+    tau::editor::panels::publish_title_bar();
     tau::editor::imgui::submit(ImGui::GetDrawData());
 
     tau::editor::scene_view::view_t& view = tau::editor::scene_view::get();
@@ -312,6 +295,7 @@ int main(int argc, char** argv)
     tau::vfs::mount("user://", user_dir);
 
     if (!tau::engine::init({.name = "tau-editor",
+                            .custom_title_bar = !tau::editor::settings::system_title_bar(),
                             .renderdoc = load_renderdoc,
                             .settings = graphics_args,
                             .log_level = tau::log::level_e::LOG_DEBUG}))
@@ -335,7 +319,7 @@ int main(int argc, char** argv)
     io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
     io.ConfigNavCaptureKeyboard = false;
     load_fonts();
-    ImGui_ImplSDL3_InitForVulkan(tau::window::get_window());
+    ImGui_ImplSDL3_InitForVulkan(tau::window::handle());
     tau::editor::imgui::init();
 
     static tau::editor_context_t editor_ctx;
@@ -364,6 +348,7 @@ int main(int argc, char** argv)
     tau::editor::project_settings::init();
     tau::editor::graphics_settings::init();
     tau::editor::profiler::init();
+    tau::editor::panels::init_title_bar();
     tau::editor::settings::init();
     tau::editor::commands::set(
         tau::editor::commands::command_e::CAPTURE_GPU_FRAME,

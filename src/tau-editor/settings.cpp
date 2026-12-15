@@ -15,6 +15,7 @@
 #include "tau/reflection.h"
 #include "tau/render/frame.h"
 #include "tau/render/settings.h"
+#include "tau/window.h"
 
 #include <algorithm>
 #include <cfloat>
@@ -45,6 +46,8 @@ namespace tau::editor::settings
         {
             theme_e theme = theme_e::DARK;
             f32 ui_scale = 1.0f;
+            // the window manager's decorations instead of the editor's title bar
+            bool system_title_bar = false;
         };
 
         look_t look;
@@ -82,6 +85,12 @@ namespace tau::editor::settings
         bool scopes_meet(scope_e a, scope_e b) { return a == b || a == scope_e::ANY || b == scope_e::ANY; }
 
         std::string settings_path() { return project_manager::user_dir() + "editor_settings.json"; }
+
+        bool read_system_title_bar(const nlohmann::json& data)
+        {
+            const auto it = data.find("system_title_bar");
+            return it != data.end() && it->is_boolean() && it->get<bool>();
+        }
 
         f64 tidy(f32 value) { return std::round(static_cast<f64>(value) * 1e6) / 1e6; }
 
@@ -338,6 +347,16 @@ namespace tau::editor::settings
             if (ImGui::SliderFloat("UI Scale", &look.ui_scale, 0.75f, 2.0f, "%.2f")) { apply_look(); }
             changed |= ImGui::IsItemDeactivatedAfterEdit();
 
+            if (ImGui::Checkbox("System title bar", &look.system_title_bar))
+            {
+                window::set_custom_title_bar(!look.system_title_bar);
+                changed = true;
+            }
+            if (ImGui::IsItemHovered())
+            {
+                ImGui::SetTooltip("The window manager's title bar and borders instead of the editor's own");
+            }
+
             return changed;
         }
 
@@ -427,6 +446,8 @@ namespace tau::editor::settings
                 if (theme == THEME_IDS[i]) { look.theme = static_cast<theme_e>(i); }
             }
             look.ui_scale = std::clamp(data.value("ui_scale", 1.0f), 0.75f, 2.0f);
+            look.system_title_bar = read_system_title_bar(data);
+            window::set_custom_title_bar(!look.system_title_bar);
 
             const nlohmann::json snap = data.value("snap", nlohmann::json::object());
             handles::snaps_t& snaps = handles::snaps();
@@ -475,18 +496,27 @@ namespace tau::editor::settings
         }
 
         const nlohmann::json data = {
-            {"keymap",     std::move(bindings)                           },
-            {"theme",      THEME_IDS[static_cast<size_t>(look.theme)]    },
-            {"ui_scale",   tidy(look.ui_scale)                           },
-            {"snap",       std::move(snap)                               },
-            {"fly_speed",  tidy(editor_camera::fly_speed())              },
-            {"scene_view", save_scene_view()                             },
-            {"profiler",   save_profiler()                               },
-            {"debug",      parse_object(renderer::settings::save_debug())},
-            {"graphics",   g_graphics                                    },
+            {"keymap",           std::move(bindings)                           },
+            {"theme",            THEME_IDS[static_cast<size_t>(look.theme)]    },
+            {"ui_scale",         tidy(look.ui_scale)                           },
+            {"system_title_bar", look.system_title_bar                         },
+            {"snap",             std::move(snap)                               },
+            {"fly_speed",        tidy(editor_camera::fly_speed())              },
+            {"scene_view",       save_scene_view()                             },
+            {"profiler",         save_profiler()                               },
+            {"debug",            parse_object(renderer::settings::save_debug())},
+            {"graphics",         g_graphics                                    },
         };
 
         os::write_file_atomic(settings_path(), data.dump(4) + '\n');
+    }
+
+    bool system_title_bar()
+    {
+        std::ifstream file(settings_path());
+        const nlohmann::json data =
+            file.is_open() ? nlohmann::json::parse(file, nullptr, false) : nlohmann::json::object();
+        return data.is_object() && read_system_title_bar(data);
     }
 
     void draw()

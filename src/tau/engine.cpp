@@ -136,7 +136,8 @@ namespace tau::engine
         std::vector<const char*> extensions;
         if (!config.headless)
         {
-            const SDL_WindowFlags window_flags = (SDL_WindowFlags)(SDL_WINDOW_VULKAN | SDL_WINDOW_RESIZABLE);
+            const SDL_WindowFlags window_flags =
+                SDL_WINDOW_VULKAN | SDL_WINDOW_RESIZABLE | (config.custom_title_bar ? SDL_WINDOW_BORDERLESS : 0);
             window = SDL_CreateWindow(game_name.c_str(), config.window_width, config.window_height, window_flags);
             if (!window)
             {
@@ -154,7 +155,7 @@ namespace tau::engine
             }
             extensions.assign(sdl_extensions, sdl_extensions + sdl_ext_count);
         }
-        tau::window::set_window(window);
+        tau::window::detail::init(window, config.custom_title_bar);
 
         renderer::context_config_t renderer_config = {
             .app_name = game_name,
@@ -185,6 +186,8 @@ namespace tau::engine
         {
             tau::cpu_timers::begin_frame();
             tau::cpu_timers::set(stage_e::WAIT);
+            // minimised: nothing is presented, so no present paces the loop
+            if (tau::window::minimized()) { SDL_WaitEventTimeout(nullptr, 16); }
             tau::renderer::frame::begin();
 
             tau::cpu_timers::set(stage_e::EVENTS);
@@ -203,7 +206,7 @@ namespace tau::engine
                 case SDL_EVENT_QUIT: is_running = false; break;
                 case SDL_EVENT_WINDOW_RESIZED:
                     // the editor's floating panels are windows of their own
-                    if (SDL_GetWindowFromEvent(&event) == tau::window::get_window())
+                    if (SDL_GetWindowFromEvent(&event) == tau::window::handle())
                     {
                         tau::renderer::frame::on_window_resized();
                     }
@@ -211,6 +214,7 @@ namespace tau::engine
                 default: break;
                 }
 
+                tau::window::detail::process(event);
                 tau::input::detail::process(event, handled_by_user);
             }
 
@@ -266,7 +270,7 @@ namespace tau::engine
         tau::assets::shutdown();
         tau::renderer::frame::shutdown();
         tau::renderer::shutdown_context();
-        tau::window::shutdown();
+        tau::window::detail::shutdown();
         tau::renderer::classes::shutdown();
         tau::log::shutdown();
 

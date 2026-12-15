@@ -8,6 +8,8 @@ namespace tau::editor::settings
     void init();
     void load();
     void save();
+    // before the window opens: the editor starts with the system's title bar
+    bool system_title_bar();
 
     void draw();
 } // namespace tau::editor::settings

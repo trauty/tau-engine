@@ -30,6 +30,8 @@ namespace tau::engine
         bool validation = DEBUG_BUILD;
         // no window / SDL video
         bool headless = false;
+        // no OS decorations: the app draws its title bar and publishes it (window::set_title_bar); games keep the OS's
+        bool custom_title_bar = false;
         // load librenderdoc (an injected one is always used)
         bool renderdoc = false;
         // pipelines capture their compiler statistics, uncached (measurement runs), see measure::shader_stats

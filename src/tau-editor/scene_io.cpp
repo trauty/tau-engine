@@ -102,7 +102,7 @@ namespace tau::editor::scene_io
                                               .run = [](world_t&, editor_context_t& ctx, const commands::request_t&)
                                               {
                                                   SDL_ShowOpenFileDialog(open_scene_callback, nullptr,
-                                                                         window::get_window(), &SCENE_FILTER, 1,
+                                                                         window::handle(), &SCENE_FILTER, 1,
                                                                          dialog_dir(ctx), false);
                                               }});
         commands::set(command_e::LOAD_SCENE,
@@ -132,7 +132,7 @@ namespace tau::editor::scene_io
     void save_as(const editor_context_t& ctx, std::optional<commands::request_t> then)
     {
         commands::request_t* follow_up = then ? new commands::request_t(std::move(*then)) : nullptr;
-        SDL_ShowSaveFileDialog(save_scene_callback, follow_up, window::get_window(), &SCENE_FILTER, 1, dialog_dir(ctx));
+        SDL_ShowSaveFileDialog(save_scene_callback, follow_up, window::handle(), &SCENE_FILTER, 1, dialog_dir(ctx));
     }
 
     void set_path(editor_context_t& ctx, const std::string& path)

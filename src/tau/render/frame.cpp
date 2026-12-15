@@ -160,6 +160,10 @@ namespace tau::renderer::frame
         bool image_acquired = false;
         u32 acquired_index = 0;
         bool g_acquire_failed_reported = false;
+        // frames after a resize that take their image after the events: each step draws at its new size instead of
+        // presenting one taken at the old (stretched by Wayland, cut on X11); the early acquire's latency otherwise
+        constexpr u32 LATE_ACQUIRE_FRAMES = 30;
+        u32 g_late_acquire = 0;
 
         // a settings change frees what the old settings needed once they hold still: memory as at a start with them
         constexpr u32 TRIM_QUIET_FRAMES = 8;
@@ -210,9 +214,9 @@ namespace tau::renderer::frame
 
         void build_swapchain()
         {
-            i32 w = 0, h = 0;
-            tau::window::get_window_size(&w, &h);
-            swapchain::build(g_swapchain, {static_cast<u32>(std::max(w, 0)), static_cast<u32>(std::max(h, 0))});
+            const tau::window::extent_t size = tau::window::pixel_size();
+            swapchain::build(g_swapchain,
+                             {static_cast<u32>(std::max(size.width, 0)), static_cast<u32>(std::max(size.height, 0))});
         }
 
         // the swapchain and its retired ones go before their surface; the next acquire builds a new one
@@ -760,11 +764,19 @@ namespace tau::renderer::frame
 
     void begin()
     {
-        if (image_acquired || (g_swapchain.handle == VK_NULL_HANDLE && !ctx.caps.headless)) { return; }
+        if (image_acquired || g_late_acquire > 0 || tau::window::minimized() ||
+            (g_swapchain.handle == VK_NULL_HANDLE && !ctx.caps.headless))
+        {
+            return;
+        }
         image_acquired = acquire(&acquired_index);
     }
 
-    void on_window_resized() { g_swapchain.rebuild = true; }
+    void on_window_resized()
+    {
+        g_swapchain.rebuild = true;
+        g_late_acquire = LATE_ACQUIRE_FRAMES;
+    }
 
     namespace
     {
@@ -1586,6 +1598,10 @@ namespace tau::renderer::frame
 
         save_pipeline_cache_when_settled();
 
+        // minimised: the last image stays up (Wayland's minimise animation shows it); one taken before the minimise
+        // waits for the restore, ImGui drew nothing into this frame
+        if (tau::window::minimized()) { return; }
+
         u32 index = acquired_index;
         if (!image_acquired && !acquire(&index))
         {
@@ -1688,6 +1704,7 @@ namespace tau::renderer::frame
         device::check_memory_counters();
         g_noise_frame++;
         image_acquired = false;
+        if (g_late_acquire > 0) { g_late_acquire--; }
 
         if (g_swapchain.rebuild) { build_swapchain(); }
     }

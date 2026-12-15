@@ -324,7 +324,7 @@ namespace tau::renderer
             vkDestroySurfaceKHR(ctx.instance, ctx.surface, nullptr);
             ctx.surface = VK_NULL_HANDLE;
         }
-        if (!SDL_Vulkan_CreateSurface(tau::window::get_window(), ctx.instance, nullptr, &ctx.surface))
+        if (!SDL_Vulkan_CreateSurface(tau::window::handle(), ctx.instance, nullptr, &ctx.surface))
         {
             TAU_LOG_WARN("VULKAN", "Failed to recreate Vulkan surface on resume");
             return false;

@@ -329,7 +329,7 @@ namespace tau::editor::project_manager
                     g_dialog_open = true;
                     g_dialog_ready = false;
                 }
-                SDL_ShowOpenFileDialog(open_project_dialog_cb, nullptr, tau::window::get_window(), filters, 1, nullptr,
+                SDL_ShowOpenFileDialog(open_project_dialog_cb, nullptr, tau::window::handle(), filters, 1, nullptr,
                                        false);
             }
             ImGui::EndDisabled();

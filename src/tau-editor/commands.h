@@ -33,6 +33,9 @@ namespace tau::editor::commands
         OPEN_PROJECT,
         PROJECT_MANAGER,
         QUIT,
+        MINIMIZE_WINDOW,
+        // maximised or restored
+        MAXIMIZE_WINDOW,
         RECOMPILE,
         CANCEL_BUILD,
         REPLAY_ON_RELOAD,
