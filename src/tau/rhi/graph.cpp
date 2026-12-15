@@ -531,7 +531,7 @@ namespace tau::renderer::graph
 
         void free_heap(heap_t& h)
         {
-            if (h.allocation != VK_NULL_HANDLE) { vmaFreeMemory(ctx.allocator, h.allocation); }
+            device::free_memory(h.allocation);
             h.allocation = VK_NULL_HANDLE;
             h.size = 0;
             h.generation++;
@@ -548,12 +548,12 @@ namespace tau::renderer::graph
             free_heap(h);
             const VkMemoryRequirements req = {.size = size, .alignment = alignment, .memoryTypeBits = type_bits};
             const VmaAllocationCreateInfo alloc = {.usage = VMA_MEMORY_USAGE_GPU_ONLY};
-            if (vmaAllocateMemory(ctx.allocator, &req, &alloc, &h.allocation, nullptr) != VK_SUCCESS)
+            if (device::allocate_memory(req, alloc, {device::memory_category::GRAPH_TRANSIENTS, "graph transient heap"},
+                                        h.allocation) != VK_SUCCESS)
             {
                 h.allocation = VK_NULL_HANDLE;
                 return false;
             }
-            device::name_allocation(h.allocation, "graph transient heap");
             h.size = size;
             h.type_bits = type_bits;
             return true;
@@ -890,6 +890,17 @@ namespace tau::renderer::graph
 
         // created, or recreated as its declaration found (img.restarted); contents restart then. False: a bindless
         // table is full
+        // its outermost feature scope's name
+        const char* category_of(const graph_t& g, u16 scope)
+        {
+            const char* category = "Other";
+            for (u16 s = scope; s != graph_t::NO_SCOPE; s = g.scopes[s].parent)
+            {
+                if (g.scopes[s].kind == scope_e::FEATURE) { category = g.scopes[s].name; }
+            }
+            return category;
+        }
+
         bool realize_persistent(graph_t& g, graph_t::image_t& img, sync_t& sync)
         {
             VkImageCreateInfo info = create_info(img);
@@ -914,8 +925,8 @@ namespace tau::renderer::graph
                 p->info = info;
                 const VmaAllocationCreateInfo alloc = {.usage = VMA_MEMORY_USAGE_GPU_ONLY};
                 const format_list_t listed(info);
-                VK_CHECK(vmaCreateImage(ctx.allocator, &listed.info, &alloc, &p->image, &p->allocation, nullptr));
-                device::name_allocation(p->allocation, img.name);
+                VK_CHECK(device::create_image(listed.info, alloc, {category_of(g, img.scope), img.name}, p->image,
+                                              p->allocation));
                 p->view = create_view(p->image, info, img.name);
                 p->sync = {};
                 if (!add_bindless(p->image, p->view, info, img.name, p->sampled, p->storage, p->mips))
@@ -950,8 +961,8 @@ namespace tau::renderer::graph
                 p->size = buf.desc.size;
                 const VkBufferCreateInfo info = buffer_info(buf.desc.size, buf.usage);
                 const VmaAllocationCreateInfo alloc = {.usage = VMA_MEMORY_USAGE_GPU_ONLY};
-                VK_CHECK(vmaCreateBuffer(ctx.allocator, &info, &alloc, &p->buffer, &p->allocation, nullptr));
-                device::name_allocation(p->allocation, buf.name);
+                VK_CHECK(device::create_buffer(info, alloc, {category_of(g, buf.scope), buf.name}, p->buffer,
+                                               p->allocation));
                 p->address = address_of(p->buffer);
                 device::name(p->buffer, VK_OBJECT_TYPE_BUFFER, buf.name);
                 p->sync = {};
@@ -1103,11 +1114,11 @@ namespace tau::renderer::graph
             bindless::remove(p.storage);
             destroy(p.mips);
             if (p.view != VK_NULL_HANDLE) { vkDestroyImageView(ctx.device, p.view, nullptr); }
-            vmaDestroyImage(ctx.allocator, p.image, p.allocation);
+            device::destroy_image(p.image, p.allocation);
         }
         for (persistent_buffer_t& p : cache->persistent_buffers)
         {
-            if (p.buffer != VK_NULL_HANDLE) { vmaDestroyBuffer(ctx.allocator, p.buffer, p.allocation); }
+            if (p.buffer != VK_NULL_HANDLE) { device::destroy_buffer(p.buffer, p.allocation); }
         }
         delete cache;
     }
@@ -1143,6 +1154,8 @@ namespace tau::renderer::graph
         }
         g.frame_slot = frame_slot % MAX_FRAMES_IN_FLIGHT;
         g.extents.clear();
+        g.scopes.clear();
+        g.scope = graph_t::NO_SCOPE;
         g.images.clear();
         g.mip_storage_ids.clear();
         g.alias_prevs.clear();
@@ -1158,6 +1171,15 @@ namespace tau::renderer::graph
         g.failed = false;
         g.executed = false;
     }
+
+    scope_t::scope_t(graph_t& g, const char* name, scope_e kind) : graph(g), prev(g.scope)
+    {
+        if (g.scopes.size() >= graph_t::NO_SCOPE) { return; }
+        g.scope = static_cast<u16>(g.scopes.size());
+        g.scopes.push_back({.name = name ? name : "", .parent = prev, .kind = kind});
+    }
+
+    scope_t::~scope_t() { graph.scope = prev; }
 
     void set_extent(graph_t& g, u32 hash, VkExtent2D extent)
     {
@@ -1179,6 +1201,7 @@ namespace tau::renderer::graph
         img.desc = desc;
         img.usage = desc.usage;
         img.kind = TRANSIENT;
+        img.scope = g.scope;
         img.aspect = aspect_of(desc.format);
         g.images.push_back(img);
         return {static_cast<u32>(g.images.size() - 1)};
@@ -1227,6 +1250,7 @@ namespace tau::renderer::graph
         buf.name = name;
         buf.desc = desc;
         buf.kind = TRANSIENT;
+        buf.scope = g.scope;
         g.buffers.push_back(buf);
         return {static_cast<u32>(g.buffers.size() - 1)};
     }
@@ -1319,6 +1343,7 @@ namespace tau::renderer::graph
         p.name = name;
         p.record = record;
         p.flags = flags;
+        p.scope = g.scope;
         if (data != nullptr && data_size > 0)
         {
             const size_t offset = (g.data.size() + 15) & ~size_t(15);
@@ -1667,6 +1692,19 @@ namespace tau::renderer::graph
         if (!g.compiled) { return; }
         g.executed = true;
 
+        // the timers' scope per graph scope, parents first
+        const bool timed = gpu_timers::recording();
+        if (timed)
+        {
+            g.timer_scopes.resize(g.scopes.size());
+            for (size_t i = 0; i < g.scopes.size(); i++)
+            {
+                const graph_t::scope_node_t& s = g.scopes[i];
+                const u32 parent = s.parent == graph_t::NO_SCOPE ? gpu_timers::NO_SCOPE : g.timer_scopes[s.parent];
+                g.timer_scopes[i] = gpu_timers::scope(parent, s.name);
+            }
+        }
+
         // uses are grouped by pass after compile
         size_t u_index = 0;
         for (u32 p = 0; p < g.passes.size(); p++)
@@ -1680,7 +1718,12 @@ namespace tau::renderer::graph
             TracyVkZoneTransient(static_cast<TracyVkCtx>(g.cache->tracy_ctx), graph_zone, cmd,
                                  pass.name ? pass.name : "pass", g.cache->tracy_ctx != nullptr);
 #endif
-            gpu_timers::begin_pass(cmd, pass.name);
+            if (timed)
+            {
+                gpu_timers::begin_pass(cmd, pass.name,
+                                       pass.scope == graph_t::NO_SCOPE ? gpu_timers::NO_SCOPE
+                                                                       : g.timer_scopes[pass.scope]);
+            }
             device::begin_label(cmd, pass.name);
 
             // what a failed pass left in a transient is garbage: its readers fail without running (their persistent
@@ -1790,7 +1833,7 @@ namespace tau::renderer::graph
 
             if (raster) { vkCmdEndRendering(cmd); }
             device::end_label(cmd);
-            gpu_timers::end_pass(cmd);
+            if (timed) { gpu_timers::end_pass(cmd); }
         }
 
         if (!g.final_barriers.empty())

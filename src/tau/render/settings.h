@@ -166,6 +166,13 @@ namespace tau::renderer
     struct aa_settings_t
     { aa_mode_e mode = aa_mode_e::SMAA_T2X; };
 
+    // a target, not enforced: the profiler shows the GPU memory in use against it
+    struct memory_settings_t
+    {
+        // MB, 0: none
+        u32 budget_mb = 2048;
+    };
+
     // the --set path is <member>.<field>, e.g. shadows.split_lambda
     struct graphics_settings_t
     {
@@ -178,6 +185,7 @@ namespace tau::renderer
         reflection_settings_t reflections;
         reflection_probe_settings_t probes;
         volumetric_settings_t volumetrics;
+        memory_settings_t memory;
     };
 
     struct lighting_debug_t

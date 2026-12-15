@@ -118,12 +118,17 @@ namespace tau::renderer::frame
         // the world it shows, null: the frame's (render's). Another world's view runs at the PREVIEW level (the GI,
         // probes, local shadow maps and fog are the frame's world's data); MAIN_VIEW always shows the frame's world
         world_t* world = nullptr;
+        // its group in the GPU timers (a profiler's row), read while the frame records; null: "Main view" for
+        // MAIN_VIEW, else the hash
+        const char* label = nullptr;
     };
 
     // a view as this frame renders it
     struct render_view_t
     {
         u32 name_hash = 0;
+        // view_desc_t's
+        const char* label = nullptr;
         mat4 view;
         // with the jitter, as the GPU draws (GlobalData)
         mat4 projection;
@@ -458,26 +463,26 @@ namespace tau::renderer::frame
     TAU_ENGINE_API void use_tables(graph::graph_t& g, graph::pass_h pass, const world_targets_t& w);
 
     // in each view at its order: below FEATURE_ORDER_LIGHTING between the G-buffer and the lighting, below
-    // FEATURE_ORDER_AFTER_POST before post, the rest after; same name replaces
+    // FEATURE_ORDER_AFTER_POST before post, the rest after; same name replaces. Its passes and persistent resources
+    // are in a graph scope of its name (the GPU timers' row, their memory category); the name is kept while registered
     using producer_fn_t = void (*)(graph::graph_t& g, const world_targets_t& w, const view_targets_t& v,
                                    ecs::registry_t& reg);
-    TAU_ENGINE_API void register_producer(u32 name_hash, i32 order, producer_fn_t fn);
+    TAU_ENGINE_API void register_producer(const char* name, i32 order, producer_fn_t fn);
 
-    // once a frame after every view, in order (the UI over the swapchain); same name replaces
+    // once a frame after every view, in order (the UI over the swapchain); same name replaces, a scope as above
     using frame_producer_fn_t = void (*)(graph::graph_t& g, const frame_targets_t& f, ecs::registry_t& reg);
-    TAU_ENGINE_API void register_frame_producer(u32 name_hash, i32 order, frame_producer_fn_t fn);
+    TAU_ENGINE_API void register_frame_producer(const char* name, i32 order, frame_producer_fn_t fn);
 
     // TAU_RENDER_FEATURE's registrar: a view producer or a frame producer by the function's type
     struct feature_registrar_t
     {
-        feature_registrar_t(u32 name_hash, i32 order, producer_fn_t fn) { register_producer(name_hash, order, fn); }
-        feature_registrar_t(u32 name_hash, i32 order, frame_producer_fn_t fn)
-        { register_frame_producer(name_hash, order, fn); }
+        feature_registrar_t(const char* name, i32 order, producer_fn_t fn) { register_producer(name, order, fn); }
+        feature_registrar_t(const char* name, i32 order, frame_producer_fn_t fn)
+        { register_frame_producer(name, order, fn); }
     };
 } // namespace tau::renderer::frame
 
 // after the producer: TAU_RENDER_FEATURE(draw_outlines, tau::renderer::FEATURE_ORDER_OVERLAY); named after the function
 // (the same name replaces), a game library's go at its unload
 #define TAU_RENDER_FEATURE(fn, order)                                                                                  \
-    static const tau::renderer::frame::feature_registrar_t TAU_CAT(tau_render_feature_,                                \
-                                                                   __COUNTER__)(tau::hash_string(#fn), order, &fn)
+    static const tau::renderer::frame::feature_registrar_t TAU_CAT(tau_render_feature_, __COUNTER__)(#fn, order, &fn)

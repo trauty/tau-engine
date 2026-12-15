@@ -30,6 +30,8 @@ namespace tau::renderer::device
         bool validation = false;
         // object names, command labels
         bool debug_utils = false;
+        // VK_EXT_memory_budget: the driver's per-process budget in memory_totals()
+        bool memory_budget = false;
     };
 
     // window null when headless
@@ -37,22 +39,81 @@ namespace tau::renderer::device
     void destroy();
 
     TAU_ENGINE_API u32 validation_errors();
-    // bytes in live VMA allocations, every heap
-    TAU_ENGINE_API u64 memory_usage();
 
-    // the allocation's row in memory_table(): a group, not one object's name (VMA copies it)
-    TAU_ENGINE_API void name_allocation(VmaAllocation allocation, const char* group);
+    // what an allocation counts as: its category (a budget row: Textures, GI, Graph transients) and a group inside it
+    // (a resource's name, not one object's: VMA keeps it as the allocation's name)
+    struct memory_tag_t
+    {
+        const char* category = "";
+        const char* group = "";
+    };
+
+    // the categories of allocations made outside the render graph (a graph resource's is its feature scope)
+    namespace memory_category
+    {
+        inline constexpr const char* TEXTURES = "Textures";
+        inline constexpr const char* MESHES = "Meshes";
+        inline constexpr const char* MATERIALS = "Materials";
+        inline constexpr const char* RAY_TRACING = "Ray tracing";
+        inline constexpr const char* SCENE_TABLES = "Scene tables";
+        inline constexpr const char* SKINNING = "Skinning";
+        // lookup tables and noise the engine ships
+        inline constexpr const char* ENGINE_TABLES = "Engine tables";
+        inline constexpr const char* UPLOAD = "Upload";
+        inline constexpr const char* READBACK = "Readback";
+        inline constexpr const char* GRAPH_TRANSIENTS = "Graph transients";
+        inline constexpr const char* OVERLAYS = "Overlays";
+    } // namespace memory_category
+
+    // VMA's create / destroy, counted by tag: every allocation goes through these, so memory_rows() and the totals
+    // are exact at any time (a check against VMA's statistics logs one that did not). Any thread
+    TAU_ENGINE_API VkResult create_buffer(const VkBufferCreateInfo& info, const VmaAllocationCreateInfo& alloc,
+                                          const memory_tag_t& tag, VkBuffer& buffer, VmaAllocation& allocation,
+                                          VmaAllocationInfo* out = nullptr);
+    TAU_ENGINE_API VkResult create_image(const VkImageCreateInfo& info, const VmaAllocationCreateInfo& alloc,
+                                         const memory_tag_t& tag, VkImage& image, VmaAllocation& allocation,
+                                         VmaAllocationInfo* out = nullptr);
+    // raw memory (the graph's transient heaps)
+    TAU_ENGINE_API VkResult allocate_memory(const VkMemoryRequirements& requirements,
+                                            const VmaAllocationCreateInfo& alloc, const memory_tag_t& tag,
+                                            VmaAllocation& allocation);
+    // a null allocation: the object alone
+    TAU_ENGINE_API void destroy_buffer(VkBuffer buffer, VmaAllocation allocation);
+    TAU_ENGINE_API void destroy_image(VkImage image, VmaAllocation allocation);
+    TAU_ENGINE_API void free_memory(VmaAllocation allocation);
 
     struct memory_row_t
     {
-        std::string group;
+        // valid for the process
+        const char* category = "";
+        const char* group = "";
         // buffer, image or memory (raw, a graph heap)
         const char* kind = "memory";
         u32 count = 0;
         u64 bytes = 0;
     };
-    // live allocations by group, largest first; walks VMA's detailed map, for reports only
-    TAU_ENGINE_API std::vector<memory_row_t> memory_table();
+    // live allocations by category, group and kind, largest first (ties by name); out's capacity is reused
+    TAU_ENGINE_API void memory_rows(std::vector<memory_row_t>& out);
+
+    struct memory_totals_t
+    {
+        // the live allocations' sizes (memory_rows summed)
+        u64 bytes = 0;
+        u32 count = 0;
+        // VMA's memory blocks: the allocations and the free space between them, what the process holds
+        u64 held = 0;
+        // the device-local heaps: this process's use and what the system lets it use; the driver's numbers with
+        // VK_EXT_memory_budget, else VMA's estimate (held, 80 % of the heaps)
+        u64 device_usage = 0;
+        u64 device_budget = 0;
+        bool driver_budget = false;
+    };
+    TAU_ENGINE_API memory_totals_t memory_totals();
+    // bytes in live allocations, every heap
+    TAU_ENGINE_API u64 memory_usage();
+    // the counters against VMA's statistics, logged once when they differ (an allocation not made through the calls
+    // above); once a frame at most
+    void check_memory_counters();
 
     // no-ops without VK_EXT_debug_utils
     TAU_ENGINE_API void set_name(VkObjectType type, u64 handle, const char* name);

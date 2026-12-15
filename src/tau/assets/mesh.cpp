@@ -230,14 +230,14 @@ namespace tau
                      VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR,
         };
         const VmaAllocationCreateInfo alloc_info = {.usage = VMA_MEMORY_USAGE_AUTO};
-        if (vmaCreateBuffer(renderer::ctx.allocator, &buffer_info, &alloc_info, &asset.buffer, &asset.allocation,
-                            nullptr) != VK_SUCCESS)
+        if (renderer::device::create_buffer(buffer_info, alloc_info,
+                                            {renderer::device::memory_category::MESHES, "mesh buffers"}, asset.buffer,
+                                            asset.allocation) != VK_SUCCESS)
         {
             TAU_LOG_ERROR("MESH", "Failed to allocate GPU memory for: {}", path);
             return std::nullopt;
         }
         renderer::device::name(asset.buffer, VK_OBJECT_TYPE_BUFFER, path.c_str());
-        renderer::device::name_allocation(asset.allocation, "mesh buffers");
 
         assets::await_upload(renderer::transfer::upload_buffer(std::move(staging), asset.buffer, total_size));
 

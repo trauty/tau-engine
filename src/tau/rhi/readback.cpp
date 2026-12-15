@@ -69,7 +69,7 @@ namespace tau::renderer
 
         void destroy(slot_t& slot)
         {
-            if (slot.buffer != VK_NULL_HANDLE) { vmaDestroyBuffer(ctx.allocator, slot.buffer, slot.allocation); }
+            if (slot.buffer != VK_NULL_HANDLE) { device::destroy_buffer(slot.buffer, slot.allocation); }
             slot.buffer = VK_NULL_HANDLE;
             slot.allocation = VK_NULL_HANDLE;
             slot.mapped = nullptr;
@@ -91,7 +91,8 @@ namespace tau::renderer
             };
 
             VmaAllocationInfo info;
-            const VkResult result = vmaCreateBuffer(ctx.allocator, &buf_info, &alloc_info, &buffer, &allocation, &info);
+            const VkResult result = device::create_buffer(
+                buf_info, alloc_info, {device::memory_category::READBACK, name}, buffer, allocation, &info);
             if (result != VK_SUCCESS)
             {
                 TAU_LOG_ERROR("RENDERER", "No {} buffer of {} bytes: {}", name, bytes, result_name(result));
@@ -99,7 +100,6 @@ namespace tau::renderer
                 allocation = VK_NULL_HANDLE;
                 return nullptr;
             }
-            device::name_allocation(allocation, name);
             return static_cast<u8*>(info.pMappedData);
         }
 

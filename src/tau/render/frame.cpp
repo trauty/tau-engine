@@ -69,8 +69,11 @@
 #include "tau/world.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <cstdio>
 #include <limits>
+#include <optional>
 #include <string_view>
 #include <vector>
 
@@ -85,6 +88,7 @@ namespace tau::renderer::frame
         struct producer_t
         {
             u32 name_hash;
+            const char* name;
             i32 order;
             producer_fn_t fn;
         };
@@ -92,6 +96,7 @@ namespace tau::renderer::frame
         struct frame_producer_t
         {
             u32 name_hash;
+            const char* name;
             i32 order;
             frame_producer_fn_t fn;
         };
@@ -392,6 +397,7 @@ namespace tau::renderer::frame
         {
             render_view_t v;
             v.name_hash = p.name_hash;
+            v.label = p.desc.label;
             v.extent = extent;
             const f32 aspect =
                 v.extent.height ? static_cast<f32>(v.extent.width) / static_cast<f32>(v.extent.height) : 1.0f;
@@ -509,34 +515,38 @@ namespace tau::renderer::frame
         return std::min(d, 1.0f);
     }
 
-    void register_producer(u32 name_hash, i32 order, producer_fn_t fn)
+    void register_producer(const char* name, i32 order, producer_fn_t fn)
     {
+        const u32 name_hash = hash_string(name);
         for (producer_t& p : g_producers)
         {
             if (p.name_hash == name_hash)
             {
+                p.name = name;
                 p.order = order;
                 p.fn = fn;
                 return;
             }
         }
-        g_producers.push_back({name_hash, order, fn});
+        g_producers.push_back({name_hash, name, order, fn});
         std::sort(g_producers.begin(), g_producers.end(), [](const producer_t& a, const producer_t& b)
                   { return a.order != b.order ? a.order < b.order : a.name_hash < b.name_hash; });
     }
 
-    void register_frame_producer(u32 name_hash, i32 order, frame_producer_fn_t fn)
+    void register_frame_producer(const char* name, i32 order, frame_producer_fn_t fn)
     {
+        const u32 name_hash = hash_string(name);
         for (frame_producer_t& p : g_frame_producers)
         {
             if (p.name_hash == name_hash)
             {
+                p.name = name;
                 p.order = order;
                 p.fn = fn;
                 return;
             }
         }
-        g_frame_producers.push_back({name_hash, order, fn});
+        g_frame_producers.push_back({name_hash, name, order, fn});
         std::sort(g_frame_producers.begin(), g_frame_producers.end(),
                   [](const frame_producer_t& a, const frame_producer_t& b)
                   { return a.order != b.order ? a.order < b.order : a.name_hash < b.name_hash; });
@@ -619,9 +629,9 @@ namespace tau::renderer::frame
             };
 
             VmaAllocationInfo vma_alloc_info;
-            VK_CHECK(vmaCreateBuffer(ctx.allocator, &buf_info, &alloc_info, &buffer, &alloc, &vma_alloc_info));
+            VK_CHECK(device::create_buffer(buf_info, alloc_info, {device::memory_category::SCENE_TABLES, name}, buffer,
+                                           alloc, &vma_alloc_info));
             device::name(buffer, VK_OBJECT_TYPE_BUFFER, name);
-            device::name_allocation(alloc, name);
             mapped_mem = vma_alloc_info.pMappedData;
         };
 
@@ -738,7 +748,7 @@ namespace tau::renderer::frame
         graph::destroy_cache(g_cache);
         g_cache = nullptr;
 
-        if (g_globals_buffer != VK_NULL_HANDLE) { vmaDestroyBuffer(ctx.allocator, g_globals_buffer, g_globals_alloc); }
+        if (g_globals_buffer != VK_NULL_HANDLE) { device::destroy_buffer(g_globals_buffer, g_globals_alloc); }
         g_globals_buffer = VK_NULL_HANDLE;
         swapchain::destroy(g_swapchain);
 
@@ -903,18 +913,32 @@ namespace tau::renderer::frame
             g_failed_reported = true;
         }
 
+        // the scopes outside the views: the world-wide work of both graphs, the frame's own passes
+        constexpr const char* WORLD_SCOPE = "World";
+        constexpr const char* FRAME_SCOPE = "Frame";
+
         // false: it did not compile, the frame records only the fallback
         bool record_world(VkCommandBuffer cmd, const render_view_t* main)
         {
             graph::graph_t& w = g_world_graph;
             graph::begin(w, g_cache, ctx.cur_frame);
+            const graph::scope_t world_scope(w, WORLD_SCOPE, graph::scope_e::GROUP);
             // deformed copies (their BLASes refit after), parts (and BLAS work), materials, then each world's
             // instances (TLAS rows name BLASes and material rows)
-            skinning::build(w);
-            geometry::build(w);
-            const material_t* pending = assets::get(g_fallbacks.pending_material);
-            materials::set_placeholder(pending ? pending->row : table::NO_SLOT);
-            materials::build(w);
+            {
+                const graph::scope_t scope(w, "Skinning");
+                skinning::build(w);
+            }
+            {
+                const graph::scope_t scope(w, "Geometry");
+                geometry::build(w);
+            }
+            {
+                const graph::scope_t scope(w, "Materials");
+                const material_t* pending = assets::get(g_fallbacks.pending_material);
+                materials::set_placeholder(pending ? pending->row : table::NO_SLOT);
+                materials::build(w);
+            }
             for (u32 i = 0; i < g_worlds.size(); i++)
             {
                 render_scene_t* rs = g_worlds[i].scene;
@@ -923,8 +947,10 @@ namespace tau::renderer::frame
                 // publishes its lights' tiles into their rows; another world has no shadow maps
                 if (i == 0)
                 {
+                    const graph::scope_t scope(w, "Shadows");
                     light_shadows::update(w, *rs, world_settings(), g_main_state.lighting, main, frame_dt());
                 }
+                const graph::scope_t scope(w, "Scene");
                 scene::build(*rs, w);
             }
 
@@ -961,6 +987,8 @@ namespace tau::renderer::frame
         // a view as the graph records it
         struct view_frame_t
         {
+            // its group scope's name
+            std::array<char, 48> label = {};
             view_targets_t t;
             const view_profile_t* profile = nullptr;
             exposure::values_t exposure;
@@ -980,6 +1008,7 @@ namespace tau::renderer::frame
         {
             for (; next < g_producers.size() && g_producers[next].order < below; next++)
             {
+                const graph::scope_t scope(g, g_producers[next].name);
                 g_producers[next].fn(g, w, v, reg);
             }
         }
@@ -988,9 +1017,13 @@ namespace tau::renderer::frame
         void record_geometry(graph::graph_t& g, const world_targets_t& w, view_frame_t& f, const render_scene_t* rs)
         {
             view_targets_t& v = f.t;
-            if (debug_view_info(v.debug_view).kind == debug_view_kind_e::UNLIT) { clear_color(g, v); }
-            f.drawn = visbuffer::build(g, w, v, rs);
-            if (!f.drawn) { clear_depth(g, v); }
+            {
+                const graph::scope_t scope(g, "Geometry");
+                if (debug_view_info(v.debug_view).kind == debug_view_kind_e::UNLIT) { clear_color(g, v); }
+                f.drawn = visbuffer::build(g, w, v, rs);
+                if (!f.drawn) { clear_depth(g, v); }
+            }
+            const graph::scope_t scope(g, "Shadows");
             if (f.drawn) { dir_light_shadows::build(g, w, v, rs); }
         }
 
@@ -1012,50 +1045,93 @@ namespace tau::renderer::frame
             size_t next = 0;
             run_producers(g, w, v, reg, next, FEATURE_ORDER_LIGHTING);
             // the G-buffer as the producers above left it
-            if (drawn) { dir_light_shadow_filter::build(g, w, v); }
+            if (drawn)
+            {
+                const graph::scope_t scope(g, "Shadows");
+                dir_light_shadow_filter::build(g, w, v);
+            }
             if (drawn && shaded && !traced)
             {
-                gi_screen::build(g, w, v);
+                {
+                    const graph::scope_t scope(g, "GI screen");
+                    gi_screen::build(g, w, v);
+                }
+                const graph::scope_t scope(g, "Reflections");
                 reflections::build(g, w, v);
             }
-            f.lit = traced ? path_trace::build(g, w, v, rs) : shaded && drawn && lighting::build(g, w, v);
+            if (traced)
+            {
+                const graph::scope_t scope(g, "Path tracer");
+                f.lit = path_trace::build(g, w, v, rs);
+            }
+            else
+            {
+                const graph::scope_t scope(g, "Lighting");
+                f.lit = shaded && drawn && lighting::build(g, w, v);
+            }
             // nothing in front of the sky
             f.sky_only = shaded && !traced && !drawn && rs != nullptr;
-            if (f.sky_only) { sky::background(g, w, v); }
-            else if (shaded && !f.lit) { clear_color(g, v); }
+            if (f.sky_only)
+            {
+                const graph::scope_t scope(g, "Sky");
+                sky::background(g, w, v);
+            }
+            else if (shaded && !f.lit)
+            {
+                const graph::scope_t scope(g, "Lighting");
+                clear_color(g, v);
+            }
             const bool lit = f.lit || f.sky_only;
             // the lit image stays the next frame's screen reuse source: fog and transparency draw into other targets
-            const bool fogged = lit && !traced && volumetrics::apply(g, w, v);
+            bool fogged = false;
+            if (lit && !traced)
+            {
+                const graph::scope_t scope(g, "Fog");
+                fogged = volumetrics::apply(g, w, v);
+            }
             if (lit && !traced && (debug_view == debug_view_e::OFF || luminance_view))
             {
+                const graph::scope_t scope(g, "Transparency");
                 transparency::build(g, w, v, scene::of(world), fogged);
             }
             // where the producers (captures) see it, like the lit HDR
-            light_shadows::view(g, w, v, rs);
-            gi::view(g, w, v);
-            gi_screen::view(g, w, v);
-            reflections::view(g, v);
-            reflection_probes::view(g, w, v);
+            {
+                const graph::scope_t scope(g, "Debug views");
+                light_shadows::view(g, w, v, rs);
+                gi::view(g, w, v);
+                gi_screen::view(g, w, v);
+                reflections::view(g, v);
+                reflection_probes::view(g, w, v);
+            }
 
             run_producers(g, w, v, reg, next, FEATURE_ORDER_AFTER_POST);
-            ray_view::build(g, w, v, rs);
+            {
+                const graph::scope_t scope(g, "Debug views");
+                ray_view::build(g, w, v, rs);
+            }
             const bool raw = debug_view_raw(debug_view);
-            // the lit HDR as post reads it; LIT views keep the lit image's exposure
-            exposure::build(g, v, lit && kind == debug_view_kind_e::SHADED, luminance_view);
-            post::build(g, v,
-                        {
-                            .scene = rs,
-                            .profile = f.profile,
-                            .effects = f.post_enabled && !raw,
-                            .raw = raw,
-                            .aa = {// the path tracer's image as it converged
-                                   .mode = v.view.aa_mode,
-                                   .jitter = v.view.jitter,
-                                   .history = v.history,
-                                   .motion = v.gbuffer.motion,
-                                   .depth = v.scene_depth,
-                                   .prev_depth = v.prev.depth}
-            });
+            {
+                const graph::scope_t scope(g, "Exposure");
+                // the lit HDR as post reads it; LIT views keep the lit image's exposure
+                exposure::build(g, v, lit && kind == debug_view_kind_e::SHADED, luminance_view);
+            }
+            {
+                const graph::scope_t scope(g, "Post");
+                post::build(g, v,
+                            {
+                                .scene = rs,
+                                .profile = f.profile,
+                                .effects = f.post_enabled && !raw,
+                                .raw = raw,
+                                .aa = {// the path tracer's image as it converged
+                                       .mode = v.view.aa_mode,
+                                       .jitter = v.view.jitter,
+                                       .history = v.history,
+                                       .motion = v.gbuffer.motion,
+                                       .depth = v.scene_depth,
+                                       .prev_depth = v.prev.depth}
+                });
+            }
             run_producers(g, w, v, reg, next, std::numeric_limits<i32>::max());
         }
 
@@ -1116,6 +1192,13 @@ namespace tau::renderer::frame
                 const render_scene_t* vrs = fw.scene;
                 view_frame_t& f = g_view_frames[i];
                 f = {};
+                if (view.label) { std::snprintf(f.label.data(), f.label.size(), "%s", view.label); }
+                else if (view.name_hash == MAIN_VIEW) { std::snprintf(f.label.data(), f.label.size(), "Main view"); }
+                else
+                {
+                    std::snprintf(f.label.data(), f.label.size(), "View %#010x", view.name_hash);
+                }
+                const graph::scope_t view_scope(g, f.label.data(), graph::scope_e::GROUP);
                 f.t.view = view;
                 f.t.world = fw.world;
                 f.t.settings = &view_settings[i];
@@ -1137,14 +1220,19 @@ namespace tau::renderer::frame
                 const u32* overlay = g_overlay_offsets[ctx.cur_frame].find(view.name_hash);
                 if (overlay) { offsets[1] = *overlay; }
                 const bool exposure_restart = f.t.history.restart || (vrs && vrs->exposure_restart);
+                const graph::scope_t scope(g, "Exposure");
                 f.exposure = exposure::begin(g, view.name_hash, f.t.main, *f.profile, exposure_restart,
                                              g_globals_buffer, {offsets, overlay ? 2u : 1u});
             }
-            if (main) { sky::build(g, w, g_main_state.sky, rs); }
-            for (u32 i = 1; i < g_worlds.size(); i++)
             {
-                frame_world_t& fw = g_worlds[i];
-                sky::build(g, fw.targets, fw.state->sky, fw.scene);
+                const graph::scope_t world_scope(g, WORLD_SCOPE, graph::scope_e::GROUP);
+                const graph::scope_t scope(g, "Sky");
+                if (main) { sky::build(g, w, g_main_state.sky, rs); }
+                for (u32 i = 1; i < g_worlds.size(); i++)
+                {
+                    frame_world_t& fw = g_worlds[i];
+                    sky::build(g, fw.targets, fw.state->sky, fw.scene);
+                }
             }
 
             // the addresses as built (a table may have grown), before the GPU reads any view's globals
@@ -1163,7 +1251,12 @@ namespace tau::renderer::frame
                                    i < view_count ? view_settings[i] : world_settings());
             }
 
-            for (view_frame_t& f : g_view_frames) { declare_scene(g, f.t); }
+            for (view_frame_t& f : g_view_frames)
+            {
+                const graph::scope_t view_scope(g, f.label.data(), graph::scope_e::GROUP);
+                const graph::scope_t scope(g, "View targets");
+                declare_scene(g, f.t);
+            }
             graph::image_h swapchain_image;
             if (in.swapchain != VK_NULL_HANDLE)
             {
@@ -1176,28 +1269,56 @@ namespace tau::renderer::frame
             }
             for (u32 i = 0; i < view_count; i++)
             {
-                view_targets_t& v = g_view_frames[i].t;
-                v.final_output = declare_output(g, view_outputs[i], swapchain_image);
-                v.final_is_swapchain = v.final_output == swapchain_image;
+                view_frame_t& f = g_view_frames[i];
+                const graph::scope_t view_scope(g, f.label.data(), graph::scope_e::GROUP);
+                const graph::scope_t scope(g, "Output");
+                f.t.final_output = declare_output(g, view_outputs[i], swapchain_image);
+                f.t.final_is_swapchain = f.t.final_output == swapchain_image;
             }
 
             if (main)
             {
                 view_frame_t& m = g_view_frames[0];
                 // around the main view
-                light_grid::build(g, w, rs, main->position);
-                record_geometry(g, w, m, rs);
-                // the camera-centred world data, from the main view's cascades, decals and fog grid
-                light_shadows::build(g, w, rs);
-                // the medium, and the froxels' source the GI's world passes read (last frame's)
-                volumetrics::begin(g, w, m.t, rs);
-                gi::build(g, w, m.t, rs, m.exposure.latest);
-                // their hits read the GI's world data
-                reflection_probes::build(g, w, m.t, rs, m.exposure.latest);
-                // the froxels read the GI's world data; the screen GI's rays read them
-                volumetrics::build(g, w, m.t);
+                {
+                    const graph::scope_t world_scope(g, WORLD_SCOPE, graph::scope_e::GROUP);
+                    const graph::scope_t scope(g, "Light grid");
+                    light_grid::build(g, w, rs, main->position);
+                }
+                {
+                    const graph::scope_t view_scope(g, m.label.data(), graph::scope_e::GROUP);
+                    record_geometry(g, w, m, rs);
+                }
+                {
+                    const graph::scope_t world_scope(g, WORLD_SCOPE, graph::scope_e::GROUP);
+                    // the camera-centred world data, from the main view's cascades, decals and fog grid
+                    {
+                        const graph::scope_t scope(g, "Shadows");
+                        light_shadows::build(g, w, rs);
+                    }
+                    // the medium, and the froxels' source the GI's world passes read (last frame's)
+                    {
+                        const graph::scope_t scope(g, "Fog");
+                        volumetrics::begin(g, w, m.t, rs);
+                    }
+                    {
+                        const graph::scope_t scope(g, "GI");
+                        gi::build(g, w, m.t, rs, m.exposure.latest);
+                    }
+                    // their hits read the GI's world data
+                    {
+                        const graph::scope_t scope(g, "Reflection probes");
+                        reflection_probes::build(g, w, m.t, rs, m.exposure.latest);
+                    }
+                    // the froxels read the GI's world data; the screen GI's rays read them
+                    {
+                        const graph::scope_t scope(g, "Fog");
+                        volumetrics::build(g, w, m.t);
+                    }
+                }
                 // no world data: no screen GI kept either
                 if (!w.gi.cache.valid()) { gi_screen::release(g); }
+                const graph::scope_t view_scope(g, m.label.data(), graph::scope_e::GROUP);
                 record_shading(g, w, m, world);
             }
             // the frame's world's other views, then other worlds' (each world's light grid around its first view)
@@ -1206,13 +1327,18 @@ namespace tau::renderer::frame
                 frame_world_t& fw = g_worlds[view_world_index[i]];
                 if (view_world_index[i] != 0 && i == fw.first_view)
                 {
+                    const graph::scope_t world_scope(g, WORLD_SCOPE, graph::scope_e::GROUP);
+                    const graph::scope_t scope(g, "Light grid");
                     light_grid::build(g, fw.targets, fw.scene, frame_views[i].position);
                 }
+                const graph::scope_t view_scope(g, g_view_frames[i].label.data(), graph::scope_e::GROUP);
                 record_geometry(g, fw.targets, g_view_frames[i], fw.scene);
                 record_shading(g, fw.targets, g_view_frames[i], *fw.world);
             }
 
             // every output is drawn: the ones whose view is not rendered are cleared
+            std::optional<graph::scope_t> frame_scope(std::in_place, g, FRAME_SCOPE, graph::scope_e::GROUP);
+            std::optional<graph::scope_t> output_scope(std::in_place, g, "Output");
             g_output_images.clear();
             g_offscreen_outputs.clear();
             bool swapchain_drawn = false;
@@ -1230,9 +1356,15 @@ namespace tau::renderer::frame
                     g_offscreen_outputs.push_back(image);
                 }
             }
+            output_scope.reset();
+            frame_scope.reset();
             const frame_targets_t ft = {
                 .swapchain = swapchain_image, .swapchain_drawn = swapchain_drawn, .outputs = g_offscreen_outputs};
-            for (const frame_producer_t& p : g_frame_producers) { p.fn(g, ft, reg); }
+            for (const frame_producer_t& p : g_frame_producers)
+            {
+                const graph::scope_t scope(g, p.name);
+                p.fn(g, ft, reg);
+            }
             // the history pairs this frame left out (a feature off, another AA mode) are freed
             history::end_frame(g, g_frame_number);
 
@@ -1553,6 +1685,7 @@ namespace tau::renderer::frame
 
         advance_frame();
         history::collect(++g_frame_number);
+        device::check_memory_counters();
         g_noise_frame++;
         image_acquired = false;
 

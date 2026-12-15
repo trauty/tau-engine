@@ -912,6 +912,13 @@ namespace tau::reflection
                 tooltip("Per dense volume, the local lights reaching it with a transmittance grid of their own (the "
                         "others: a short chord through its density)"));
 
+        using memory_t = renderer::memory_settings_t;
+        structure<memory_t>(types, label("Memory"))
+            .field<&memory_t::budget_mb>(
+                label("Budget"), min(0), units::MEGABYTES,
+                tooltip("The GPU memory this level aims to stay in (every allocation: assets, render targets, "
+                        "upload). Shown against the use in the profiler, not enforced. 0: none"));
+
         data_type<renderer::graphics_settings_t>(types, partial)
             .field<&renderer::graphics_settings_t::renderer>()
             .field<&renderer::graphics_settings_t::aa>(label("Anti-Aliasing"))
@@ -921,7 +928,8 @@ namespace tau::reflection
             .field<&renderer::graphics_settings_t::gi>()
             .field<&renderer::graphics_settings_t::reflections>()
             .field<&renderer::graphics_settings_t::probes>(label("Reflection Probes"))
-            .field<&renderer::graphics_settings_t::volumetrics>();
+            .field<&renderer::graphics_settings_t::volumetrics>()
+            .field<&renderer::graphics_settings_t::memory>();
 
         using lighting_debug_t = renderer::lighting_debug_t;
         structure<lighting_debug_t>(types, label("Lighting Debug"))

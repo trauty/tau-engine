@@ -78,12 +78,15 @@ namespace tau::editor::imgui
         draw_buffers_t g_main[renderer::MAX_FRAMES_IN_FLIGHT];
         ImDrawData* g_draw_data = nullptr;
 
+        // the editor's own allocations' memory category
+        constexpr const char* EDITOR_MEMORY = "Editor";
+
         constexpr VkBufferUsageFlags ADDRESSED =
             VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
 
         void release(host_buffer_t& b)
         {
-            if (b.buffer != VK_NULL_HANDLE) { vmaDestroyBuffer(renderer::ctx.allocator, b.buffer, b.allocation); }
+            if (b.buffer != VK_NULL_HANDLE) { renderer::device::destroy_buffer(b.buffer, b.allocation); }
             b = {};
         }
 
@@ -112,9 +115,8 @@ namespace tau::editor::imgui
                 .requiredFlags = VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
             };
             VmaAllocationInfo allocated;
-            VK_CHECK(
-                vmaCreateBuffer(renderer::ctx.allocator, &info, &alloc_info, &b.buffer, &b.allocation, &allocated));
-            renderer::device::name_allocation(b.allocation, "imgui");
+            VK_CHECK(renderer::device::create_buffer(info, alloc_info, {EDITOR_MEMORY, "imgui"}, b.buffer, b.allocation,
+                                                     &allocated));
             b.mapped = allocated.pMappedData;
             b.size = info.size;
             if (usage & VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT)
@@ -214,6 +216,7 @@ namespace tau::editor::imgui
             renderer::static_image::image_t next = renderer::static_image::create(
                 {
                     .name = "ImGui texture",
+                    .category = EDITOR_MEMORY,
                     .group = "imgui",
                     .format = VK_FORMAT_R8G8B8A8_UNORM,
                     .extent = {static_cast<u32>(tex->Width), static_cast<u32>(tex->Height), 1}
@@ -500,7 +503,7 @@ namespace tau::editor::imgui
         pio.Renderer_SwapBuffers = swap_buffers;
 
         g_pipeline = renderer::pipelines::find("engine://assets/shaders/imgui.slang", "fs_imgui");
-        renderer::frame::register_frame_producer("ImGui"_h, renderer::FEATURE_ORDER_UI, &build_ui);
+        renderer::frame::register_frame_producer("ImGui", renderer::FEATURE_ORDER_UI, &build_ui);
     }
 
     void shutdown()

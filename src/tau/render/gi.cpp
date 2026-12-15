@@ -730,7 +730,7 @@ namespace tau::renderer::gi
         g_overlay_probes = pipelines::find(OVERLAY_PATH, "fs_gi_overlay_probes");
         g_overlay_rays = pipelines::find(OVERLAY_PATH, "fs_gi_overlay_rays");
         g_overlay_volume_probes = pipelines::find(OVERLAY_PATH, "fs_gi_overlay_volume_probes");
-        frame::register_producer("GiOverlay"_h, FEATURE_ORDER_OVERLAY, &build_overlay);
+        frame::register_producer("GiOverlay", FEATURE_ORDER_OVERLAY, &build_overlay);
     }
 
     void restart() { g_restart = true; }

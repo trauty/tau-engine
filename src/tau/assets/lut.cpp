@@ -1,6 +1,7 @@
 #include "lut.h"
 
 #include "tau/log.h"
+#include "tau/rhi/device.h"
 
 #include <ktx.h>
 
@@ -30,6 +31,7 @@ namespace tau
         lut.image = renderer::static_image::create(
             {
                 .name = path.c_str(),
+                .category = renderer::device::memory_category::TEXTURES,
                 .group = "luts",
                 .format = VK_FORMAT_R16G16B16A16_SFLOAT,
                 .extent = {side, side, side}

@@ -429,8 +429,7 @@ namespace tau::runner::noise
                 return false;
             }
         }
-        renderer::frame::register_producer("RunnerNoiseRead"_h, renderer::FEATURE_ORDER_AFTER_POST - 3,
-                                           &build_read_pass);
+        renderer::frame::register_producer("RunnerNoiseRead", renderer::FEATURE_ORDER_AFTER_POST - 3, &build_read_pass);
         return true;
     }
 

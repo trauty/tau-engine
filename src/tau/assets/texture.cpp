@@ -121,14 +121,14 @@ namespace tau
         };
 
         VmaAllocationCreateInfo img_alloc_info = {.usage = VMA_MEMORY_USAGE_AUTO};
-        if (vmaCreateImage(renderer::ctx.allocator, &image_info, &img_alloc_info, &tex.image, &tex.allocation,
-                           nullptr) != VK_SUCCESS)
+        if (renderer::device::create_image(image_info, img_alloc_info,
+                                           {renderer::device::memory_category::TEXTURES, "textures"}, tex.image,
+                                           tex.allocation) != VK_SUCCESS)
         {
             TAU_LOG_ERROR("TEXTURE", "Failed to allocate GPU memory for texture: {}", path);
             ktxTexture_Destroy(ktxTexture(k_tex));
             return std::nullopt;
         }
-        renderer::device::name_allocation(tex.allocation, "textures");
 
         const auto make_view = [&](VkImageViewType type, u32 first_layer, u32 layer_count)
         {
@@ -171,7 +171,7 @@ namespace tau
                 if (v != VK_NULL_HANDLE) { vkDestroyImageView(renderer::ctx.device, v, nullptr); }
             }
             if (tex.cube_view != VK_NULL_HANDLE) { vkDestroyImageView(renderer::ctx.device, tex.cube_view, nullptr); }
-            vmaDestroyImage(renderer::ctx.allocator, tex.image, tex.allocation);
+            renderer::device::destroy_image(tex.image, tex.allocation);
             ktxTexture_Destroy(ktxTexture(k_tex));
             return std::nullopt;
         }

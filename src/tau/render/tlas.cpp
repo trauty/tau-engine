@@ -89,12 +89,12 @@ namespace tau::renderer::tlas
                 .usage =
                     VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_STORAGE_BIT_KHR | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT,
             };
-            if (vmaCreateBuffer(ctx.allocator, &buffer_info, &alloc, &t.buffer, &t.allocation, nullptr) != VK_SUCCESS)
+            if (device::create_buffer(buffer_info, alloc, {device::memory_category::RAY_TRACING, "tlas"}, t.buffer,
+                                      t.allocation) != VK_SUCCESS)
             {
                 TAU_LOG_FATAL("TLAS", "Out of device memory for a {} byte TLAS", sizes.accelerationStructureSize);
                 abort();
             }
-            device::name_allocation(t.allocation, "tlas");
             device::name(t.buffer, VK_OBJECT_TYPE_BUFFER, "TLAS");
             const VkAccelerationStructureCreateInfoKHR as_info = {
                 .sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_CREATE_INFO_KHR,
@@ -114,9 +114,9 @@ namespace tau::renderer::tlas
                 .size = std::max(sizes.buildScratchSize, sizes.updateScratchSize) + scratch_alignment(),
                 .usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT,
             };
-            VK_CHECK(vmaCreateBuffer(ctx.allocator, &scratch_info, &alloc, &t.scratch, &t.scratch_allocation, nullptr));
+            VK_CHECK(device::create_buffer(scratch_info, alloc, {device::memory_category::RAY_TRACING, "tlas scratch"},
+                                           t.scratch, t.scratch_allocation));
             device::name(t.scratch, VK_OBJECT_TYPE_BUFFER, "TLAS scratch");
-            device::name_allocation(t.scratch_allocation, "tlas scratch");
             t.scratch_address = (get_buffer_address(t.scratch) + scratch_alignment() - 1) & ~(scratch_alignment() - 1);
             t.capacity = capacity;
             t.built = false;

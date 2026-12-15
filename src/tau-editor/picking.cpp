@@ -95,7 +95,7 @@ namespace tau::editor::picking
 
     void init()
     {
-        renderer::frame::register_producer("EditorPicking"_h, renderer::FEATURE_ORDER_AFTER_POST, &build_pick);
+        renderer::frame::register_producer("EditorPicking", renderer::FEATURE_ORDER_AFTER_POST, &build_pick);
         // the hover holds an entity id of the old world
         events::on(events::event_e::PROJECT_OPENED, [](world_t&, editor_context_t&) { clear_hover(); });
         events::on(events::event_e::WORLD_REPLACED, [](world_t&, editor_context_t&) { clear_hover(); });

@@ -270,14 +270,28 @@ namespace tau::runner
 
         void print_memory_table()
         {
-            const std::vector<renderer::device::memory_row_t> rows = renderer::device::memory_table();
+            std::vector<renderer::device::memory_row_t> categorised;
+            renderer::device::memory_rows(categorised);
+            // a row per group and kind, as the tools read it (a group in two categories: one row)
+            std::vector<renderer::device::memory_row_t> rows;
             u64 total = 0;
             u32 count = 0;
-            for (const renderer::device::memory_row_t& row : rows)
+            for (const renderer::device::memory_row_t& row : categorised)
             {
                 total += row.bytes;
                 count += row.count;
+                const auto same = std::ranges::find_if(
+                    rows, [&](const renderer::device::memory_row_t& r)
+                    { return r.group == std::string_view(row.group) && r.kind == std::string_view(row.kind); });
+                if (same == rows.end()) { rows.push_back(row); }
+                else
+                {
+                    same->count += row.count;
+                    same->bytes += row.bytes;
+                }
             }
+            std::ranges::stable_sort(rows, [](const renderer::device::memory_row_t& a,
+                                              const renderer::device::memory_row_t& b) { return a.bytes > b.bytes; });
             constexpr f64 MB = 1024.0 * 1024.0;
             std::printf("memory table (%ux%u render): %.1f MB in %u allocations\n",
                         renderer::frame::logical_extent().width, renderer::frame::logical_extent().height,
@@ -285,7 +299,7 @@ namespace tau::runner
             for (const renderer::device::memory_row_t& row : rows)
             {
                 std::printf("%9.1f MB %5u x %-6s %s\n", static_cast<f64>(row.bytes) / MB, row.count, row.kind,
-                            row.group.c_str());
+                            row.group);
             }
             std::fflush(stdout);
         }
@@ -814,12 +828,12 @@ namespace tau::runner
         }
         if (!opts.dump_hdr.empty())
         {
-            renderer::frame::register_producer("RunnerHdrDump"_h, renderer::FEATURE_ORDER_AFTER_POST - 1,
+            renderer::frame::register_producer("RunnerHdrDump", renderer::FEATURE_ORDER_AFTER_POST - 1,
                                                &build_dump_pass);
         }
         if (!opts.dump_ldr.empty())
         {
-            renderer::frame::register_producer("RunnerLdrDump"_h, renderer::FEATURE_ORDER_UI + 10, &build_ldr_pass);
+            renderer::frame::register_producer("RunnerLdrDump", renderer::FEATURE_ORDER_UI + 10, &build_ldr_pass);
         }
         if (opts.has_view) { renderer::frame::set_view_debug_view(renderer::frame::MAIN_VIEW, opts.view); }
         if (opts.shader_stats && !renderer::ctx.caps.shader_stats)

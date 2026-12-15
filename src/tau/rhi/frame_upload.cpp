@@ -34,7 +34,7 @@ namespace tau::renderer
 
         void release(block_t& block)
         {
-            if (block.buffer != VK_NULL_HANDLE) { vmaDestroyBuffer(ctx.allocator, block.buffer, block.allocation); }
+            if (block.buffer != VK_NULL_HANDLE) { device::destroy_buffer(block.buffer, block.allocation); }
             block = {};
         }
 
@@ -54,8 +54,8 @@ namespace tau::renderer
 
             block_t block;
             VmaAllocationInfo info;
-            VK_CHECK(vmaCreateBuffer(ctx.allocator, &buf_info, &alloc_info, &block.buffer, &block.allocation, &info));
-            device::name_allocation(block.allocation, "frame upload");
+            VK_CHECK(device::create_buffer(buf_info, alloc_info, {device::memory_category::UPLOAD, "frame upload"},
+                                           block.buffer, block.allocation, &info));
             block.mapped = static_cast<u8*>(info.pMappedData);
             block.address = get_buffer_address(block.buffer);
             block.capacity = capacity;

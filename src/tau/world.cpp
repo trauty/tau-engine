@@ -39,7 +39,9 @@ namespace tau
             {
                 // a zone per system name: Tracy's statistics keep them apart
                 ZoneTransientN(zone, system.name, true);
+                const u64 start = cpu_timers::now_ns();
                 system.fn(world, tick);
+                cpu_timers::add_system(system.name, static_cast<u8>(stage), cpu_timers::now_ns() - start);
             }
         }
     } // namespace

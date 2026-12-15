@@ -157,7 +157,7 @@ namespace tau::renderer::outline
         VkPhysicalDeviceProperties2 props = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, &mesh};
         vkGetPhysicalDeviceProperties2(ctx.physical_device, &props);
         g_max_groups = std::max(std::min(mesh.maxMeshWorkGroupCount[0], mesh.maxMeshWorkGroupTotalCount), 1u);
-        frame::register_producer("Outline"_h, FEATURE_ORDER_OUTLINE, &build);
+        frame::register_producer("Outline", FEATURE_ORDER_OUTLINE, &build);
     }
 
     void shutdown()

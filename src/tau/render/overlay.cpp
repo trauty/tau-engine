@@ -400,13 +400,13 @@ namespace tau::renderer
         };
         const VmaAllocationCreateInfo alloc = {.usage = VMA_MEMORY_USAGE_AUTO};
         shape_t s;
-        if (vmaCreateBuffer(ctx.allocator, &info, &alloc, &s.buffer, &s.allocation, nullptr) != VK_SUCCESS)
+        if (device::create_buffer(info, alloc, {device::memory_category::OVERLAYS, "overlay shapes"}, s.buffer,
+                                  s.allocation) != VK_SUCCESS)
         {
             TAU_LOG_ERROR("OVERLAY", "Failed to allocate an overlay shape: {}", name);
             return {};
         }
         device::name(s.buffer, VK_OBJECT_TYPE_BUFFER, name);
-        device::name_allocation(s.allocation, "overlay shapes");
 
         transfer::staging_t staging = transfer::stage(size);
         for (size_t i = 0; i < lines.size(); i++)
@@ -498,7 +498,7 @@ namespace tau::renderer
                 g_builtin[i] =
                     create_overlay_shape(builtin_lines(static_cast<overlay_shape_e>(i)), "overlay unit shape");
             }
-            frame::register_producer("Overlay"_h, FEATURE_ORDER_OVERLAY, &build);
+            frame::register_producer("Overlay", FEATURE_ORDER_OVERLAY, &build);
         }
 
         void shutdown()

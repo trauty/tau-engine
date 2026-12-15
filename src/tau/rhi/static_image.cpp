@@ -62,12 +62,13 @@ namespace tau::renderer::static_image
         };
         const VmaAllocationCreateInfo alloc = {.usage = VMA_MEMORY_USAGE_AUTO};
         image_t out;
-        if (vmaCreateImage(ctx.allocator, &info, &alloc, &out.image, &out.allocation, nullptr) != VK_SUCCESS)
+        const device::memory_tag_t tag = {desc.category ? desc.category : device::memory_category::ENGINE_TABLES,
+                                          desc.group ? desc.group : name};
+        if (device::create_image(info, alloc, tag, out.image, out.allocation) != VK_SUCCESS)
         {
             TAU_LOG_ERROR("RENDERER", "{}: no GPU memory", name);
             return {};
         }
-        device::name_allocation(out.allocation, desc.group ? desc.group : name);
         device::name(out.image, VK_OBJECT_TYPE_IMAGE, name);
 
         const VkImageSubresourceRange range = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
@@ -81,7 +82,7 @@ namespace tau::renderer::static_image
         if (vkCreateImageView(ctx.device, &view_info, nullptr, &out.view) != VK_SUCCESS)
         {
             TAU_LOG_ERROR("RENDERER", "{}: no image view", name);
-            vmaDestroyImage(ctx.allocator, out.image, out.allocation);
+            device::destroy_image(out.image, out.allocation);
             return {};
         }
         device::name(out.view, VK_OBJECT_TYPE_IMAGE_VIEW, name);

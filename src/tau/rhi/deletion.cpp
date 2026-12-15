@@ -2,6 +2,7 @@
 
 #include "tau/rhi/bindless.h"
 #include "tau/rhi/context.h"
+#include "tau/rhi/device.h"
 
 #include <deque>
 #include <mutex>
@@ -20,12 +21,9 @@ namespace tau::renderer::deletion
             {
             case kind_e::IMAGE:
                 if (h.image.view != VK_NULL_HANDLE) { vkDestroyImageView(ctx.device, h.image.view, nullptr); }
-                if (h.image.image != VK_NULL_HANDLE)
-                {
-                    vmaDestroyImage(ctx.allocator, h.image.image, h.image.allocation);
-                }
+                if (h.image.image != VK_NULL_HANDLE) { device::destroy_image(h.image.image, h.image.allocation); }
                 break;
-            case kind_e::BUFFER: vmaDestroyBuffer(ctx.allocator, h.buffer.buffer, h.buffer.allocation); break;
+            case kind_e::BUFFER: device::destroy_buffer(h.buffer.buffer, h.buffer.allocation); break;
             case kind_e::IMAGE_VIEW: vkDestroyImageView(ctx.device, h.view, nullptr); break;
             case kind_e::PIPELINE: vkDestroyPipeline(ctx.device, h.pipeline, nullptr); break;
             case kind_e::SWAPCHAIN: vkDestroySwapchainKHR(ctx.device, h.swapchain, nullptr); break;
@@ -36,7 +34,7 @@ namespace tau::renderer::deletion
             case kind_e::CALLBACK: h.callback.fn(h.callback.a, h.callback.b); break;
             case kind_e::ACCELERATION_STRUCTURE:
                 vkDestroyAccelerationStructureKHR(ctx.device, h.accel.as, nullptr);
-                vmaDestroyBuffer(ctx.allocator, h.accel.buffer, h.accel.allocation);
+                device::destroy_buffer(h.accel.buffer, h.accel.allocation);
                 break;
             }
         }

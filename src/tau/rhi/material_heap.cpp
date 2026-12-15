@@ -53,11 +53,11 @@ namespace tau::renderer::material_heap
                 .requiredFlags = VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
             };
             VmaAllocationInfo out = {};
-            if (vmaCreateBuffer(ctx.allocator, &info, &alloc, &buffer, &allocation, &out) != VK_SUCCESS)
+            if (device::create_buffer(info, alloc, {device::memory_category::MATERIALS, "material heap"}, buffer,
+                                      allocation, &out) != VK_SUCCESS)
             {
                 return false;
             }
-            device::name_allocation(allocation, "material heap");
             mapped = static_cast<u8*>(out.pMappedData);
             const VkBufferDeviceAddressInfo addr = {.sType = VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO,
                                                     .buffer = buffer};
@@ -116,7 +116,7 @@ namespace tau::renderer::material_heap
     void shutdown()
     {
         std::scoped_lock lock(g_mutex);
-        if (g_buffer != VK_NULL_HANDLE) { vmaDestroyBuffer(ctx.allocator, g_buffer, g_allocation); }
+        if (g_buffer != VK_NULL_HANDLE) { device::destroy_buffer(g_buffer, g_allocation); }
         g_buffer = VK_NULL_HANDLE;
         g_mapped = nullptr;
         g_capacity = g_top = g_used = 0;

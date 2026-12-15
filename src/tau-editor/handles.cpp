@@ -719,7 +719,7 @@ namespace tau::editor::handles
                        if (drag) { end_drag(world); }
                        g_point.reset();
                    });
-        renderer::frame::register_producer("EditorHandles"_h, renderer::FEATURE_ORDER_OVERLAY - 1, &build_handles);
+        renderer::frame::register_producer("EditorHandles", renderer::FEATURE_ORDER_OVERLAY - 1, &build_handles);
 
         meshes.move = assets::pin(assets::load<mesh_t>("engine://assets/models/move.glb/move.mesh"));
         meshes.rotate = assets::pin(assets::load<mesh_t>("engine://assets/models/rotate.glb/rotate.mesh"));

@@ -1,5 +1,7 @@
 #include "cpu_timers.h"
 
+#include "tau/containers/name_table.h"
+
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -35,12 +37,37 @@ namespace tau::cpu_timers
         stage_e g_stage = stage_e::NONE;
         u64 g_stage_start = 0;
         u64 g_frame_start = 0;
+        u64 g_frame_index = 0;
 
-        u64 now_ns()
+        struct history_t
         {
-            return static_cast<u64>(std::chrono::duration_cast<std::chrono::nanoseconds>(
-                                        std::chrono::steady_clock::now().time_since_epoch())
-                                        .count());
+            frame_t frame;
+            std::vector<system_time_t> systems;
+        };
+        std::array<history_t, HISTORY> g_ring;
+        u32 g_ring_next = 0;
+        u32 g_ring_size = 0;
+
+        name_table_t g_names;
+        // this frame's systems so far
+        std::vector<system_time_t> g_systems;
+        std::vector<u64> g_system_ns;
+
+        f32 to_ms(u64 ns) { return static_cast<f32>(static_cast<f64>(ns) * 1e-6); }
+
+        void record_frame(u64 frame_ns, u64 untimed_ns)
+        {
+            history_t& h = g_ring[g_ring_next];
+            g_ring_next = (g_ring_next + 1) % HISTORY;
+            g_ring_size = std::min(g_ring_size + 1, HISTORY);
+            h.frame.index = g_frame_index;
+            h.frame.ms = to_ms(frame_ns);
+            for (size_t i = 0; i < STAGES; i++) { h.frame.stages[i] = to_ms(g_frame_ns[i]); }
+            h.frame.untimed_ms = to_ms(untimed_ns);
+            for (size_t i = 0; i < g_systems.size(); i++) { g_systems[i].ms = to_ms(g_system_ns[i]); }
+            h.systems.assign(g_systems.begin(), g_systems.end());
+            g_systems.clear();
+            g_system_ns.clear();
         }
 
         void add(size_t row, u64 ns)
@@ -128,22 +155,64 @@ namespace tau::cpu_timers
         switch_to(stage_e::NONE, now);
         // the loop top runs outside every scope
         zone_switch(stage_e::NONE);
-        if (g_frame_start != 0 && g_accumulating)
+        if (g_frame_start != 0)
         {
             const u64 frame = now - g_frame_start;
             u64 staged = 0;
-            for (size_t i = 0; i < STAGES; i++)
+            for (size_t i = 0; i < STAGES; i++) { staged += g_frame_ns[i]; }
+            const u64 untimed = frame > staged ? frame - staged : 0;
+            record_frame(frame, untimed);
+            if (g_accumulating)
             {
-                add(i, g_frame_ns[i]);
-                staged += g_frame_ns[i];
+                for (size_t i = 0; i < STAGES; i++) { add(i, g_frame_ns[i]); }
+                add(FRAME_ROW, frame);
+                add(UNTIMED_ROW, untimed);
+                g_frames++;
             }
-            add(FRAME_ROW, frame);
-            add(UNTIMED_ROW, frame > staged ? frame - staged : 0);
-            g_frames++;
         }
         g_frame_ns = {};
         g_frame_start = now;
+        g_frame_index++;
     }
+
+    u64 now_ns()
+    {
+        return static_cast<u64>(
+            std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch())
+                .count());
+    }
+
+    void add_system(const char* system, u8 stage, u64 ns)
+    {
+        const u32 id = g_names.intern(system ? system : "");
+        for (size_t i = 0; i < g_systems.size(); i++)
+        {
+            system_time_t& s = g_systems[i];
+            if (s.name != id || s.stage != stage) { continue; }
+            s.runs++;
+            g_system_ns[i] += ns;
+            return;
+        }
+        g_systems.push_back({.name = id, .stage = stage, .runs = 1});
+        g_system_ns.push_back(ns);
+    }
+
+    const char* stage_name(stage_e stage) { return stage < stage_e::NONE ? NAMES[static_cast<size_t>(stage)] : ""; }
+
+    u64 frame_index() { return g_frame_index; }
+
+    u32 history_size() { return g_ring_size; }
+
+    frame_t history(u32 back)
+    {
+        if (back >= g_ring_size) { return {}; }
+        const history_t& h = g_ring[(g_ring_next + HISTORY - 1 - back) % HISTORY];
+        frame_t f = h.frame;
+        f.systems = h.systems;
+        return f;
+    }
+
+    const char* name(u32 id) { return g_names.get(id); }
 
     void accumulate(bool on)
     {

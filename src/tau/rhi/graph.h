@@ -97,6 +97,30 @@ namespace tau::renderer::graph
 
     struct graph_t;
 
+    enum class scope_e : u8
+    {
+        // a feature's passes and persistent resources: a GPU timer row, the memory category of what it keeps
+        FEATURE,
+        // features grouped (a view, the frame's world-wide work): a GPU timer row only
+        GROUP,
+    };
+
+    // the passes and persistent resources declared until it ends belong to it; scopes nest, a tree per graph (the GPU
+    // timers' rows). A persistent resource's memory category is its outermost feature scope, "Other" outside every
+    // one. The name is read until the graph executed
+    class scope_t
+    {
+      public:
+        TAU_ENGINE_API scope_t(graph_t& g, const char* name, scope_e kind = scope_e::FEATURE);
+        TAU_ENGINE_API ~scope_t();
+        scope_t(const scope_t&) = delete;
+        scope_t& operator=(const scope_t&) = delete;
+
+      private:
+        graph_t& graph;
+        u16 prev;
+    };
+
     struct record_ctx_t
     {
         VkCommandBuffer cmd = VK_NULL_HANDLE;
@@ -125,11 +149,20 @@ namespace tau::renderer::graph
             VkExtent2D extent;
         };
 
+        static constexpr u16 NO_SCOPE = 0xffff;
+        struct scope_node_t
+        {
+            const char* name = nullptr;
+            u16 parent = NO_SCOPE;
+            scope_e kind = scope_e::FEATURE;
+        };
+
         struct image_t
         {
             const char* name = nullptr;
             image_desc_t desc;
             u32 kind = 0;
+            u16 scope = NO_SCOPE;
             u32 persistent_hash = 0;
             // persistent: the cache holds no matching image, its contents start empty this frame
             bool restarted = false;
@@ -156,6 +189,7 @@ namespace tau::renderer::graph
             const char* name = nullptr;
             buffer_desc_t desc;
             u32 kind = 0;
+            u16 scope = NO_SCOPE;
             u32 persistent_hash = 0;
             bool restarted = false;
             bool failed = false;
@@ -182,6 +216,7 @@ namespace tau::renderer::graph
         {
             const char* name = nullptr;
             u8 flags = PASS_NONE;
+            u16 scope = NO_SCOPE;
             record_fn_t record = nullptr;
             u32 data_offset = NONE;
             VkRect2D area = {};
@@ -192,6 +227,11 @@ namespace tau::renderer::graph
         };
 
         std::vector<extent_t> extents;
+        // this frame's scopes, parents first; the open one
+        std::vector<scope_node_t> scopes;
+        u16 scope = NO_SCOPE;
+        // the GPU timers' scope per scopes entry, while they record
+        std::vector<u32> timer_scopes;
         std::vector<image_t> images;
         std::vector<buffer_t> buffers;
         std::vector<pass_t> passes;

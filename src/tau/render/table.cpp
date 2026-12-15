@@ -67,9 +67,10 @@ namespace tau::renderer::table
                          VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT | c.usage,
             };
             const VmaAllocationCreateInfo alloc = {.usage = VMA_MEMORY_USAGE_AUTO};
-            VK_CHECK(vmaCreateBuffer(ctx.allocator, &info, &alloc, &c.buffer, &c.allocation, nullptr));
+            const std::string group = "table: " + c.name;
+            VK_CHECK(device::create_buffer(info, alloc, {device::memory_category::SCENE_TABLES, group.c_str()},
+                                           c.buffer, c.allocation));
             device::name(c.buffer, VK_OBJECT_TYPE_BUFFER, c.name.c_str());
-            device::name_allocation(c.allocation, ("table: " + c.name).c_str());
             c.address = get_buffer_address(c.buffer);
             (void)t;
         }

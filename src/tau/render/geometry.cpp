@@ -147,7 +147,7 @@ namespace tau::renderer::geometry
         void destroy_blas(blas_t& b, u32 slot)
         {
             if (b.as != VK_NULL_HANDLE) { vkDestroyAccelerationStructureKHR(ctx.device, b.as, nullptr); }
-            if (b.buffer != VK_NULL_HANDLE) { vmaDestroyBuffer(ctx.allocator, b.buffer, b.allocation); }
+            if (b.buffer != VK_NULL_HANDLE) { device::destroy_buffer(b.buffer, b.allocation); }
             if (b.state == blas_state_e::COMPACTED) { g.compacted_bytes -= b.size; }
             else if (b.state == blas_state_e::BUILT) { g.built_bytes -= b.size; }
             b.as = VK_NULL_HANDLE;
@@ -179,11 +179,11 @@ namespace tau::renderer::geometry
                     VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_STORAGE_BIT_KHR | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT,
             };
             const VmaAllocationCreateInfo alloc = {.usage = VMA_MEMORY_USAGE_AUTO};
-            if (vmaCreateBuffer(ctx.allocator, &info, &alloc, &out.buffer, &out.allocation, nullptr) != VK_SUCCESS)
+            if (device::create_buffer(info, alloc, {device::memory_category::RAY_TRACING, "blas"}, out.buffer,
+                                      out.allocation) != VK_SUCCESS)
             {
                 return false;
             }
-            device::name_allocation(out.allocation, "blas");
             const VkAccelerationStructureCreateInfoKHR as_info = {
                 .sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_CREATE_INFO_KHR,
                 .buffer = out.buffer,
@@ -434,9 +434,9 @@ namespace tau::renderer::geometry
                     .usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT,
                 };
                 const VmaAllocationCreateInfo alloc = {.usage = VMA_MEMORY_USAGE_AUTO};
-                VK_CHECK(vmaCreateBuffer(ctx.allocator, &info, &alloc, &g.scratch, &g.scratch_allocation, nullptr));
+                VK_CHECK(device::create_buffer(info, alloc, {device::memory_category::RAY_TRACING, "blas scratch"},
+                                               g.scratch, g.scratch_allocation));
                 device::name(g.scratch, VK_OBJECT_TYPE_BUFFER, "BLAS scratch");
-                device::name_allocation(g.scratch_allocation, "blas scratch");
                 g.scratch_address = get_buffer_address(g.scratch);
             }
             const VkDeviceAddress base = align_up(g.scratch_address, g.scratch_alignment);
@@ -456,9 +456,9 @@ namespace tau::renderer::geometry
                              VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR,
                 };
                 const VmaAllocationCreateInfo alloc = {.usage = VMA_MEMORY_USAGE_AUTO};
-                VK_CHECK(vmaCreateBuffer(ctx.allocator, &info, &alloc, &g.input, &g.input_allocation, nullptr));
+                VK_CHECK(device::create_buffer(info, alloc, {device::memory_category::RAY_TRACING, "blas index input"},
+                                               g.input, g.input_allocation));
                 device::name(g.input, VK_OBJECT_TYPE_BUFFER, "BLAS index input");
-                device::name_allocation(g.input_allocation, "blas index input");
                 g.input_address = get_buffer_address(g.input);
             }
             for (size_t k = 0; k < n; k++)
@@ -655,9 +655,9 @@ namespace tau::renderer::geometry
             if (q.pool != VK_NULL_HANDLE) { vkDestroyQueryPool(ctx.device, q.pool, nullptr); }
             q = {};
         }
-        if (g.scratch != VK_NULL_HANDLE) { vmaDestroyBuffer(ctx.allocator, g.scratch, g.scratch_allocation); }
+        if (g.scratch != VK_NULL_HANDLE) { device::destroy_buffer(g.scratch, g.scratch_allocation); }
         g.scratch = VK_NULL_HANDLE;
-        if (g.input != VK_NULL_HANDLE) { vmaDestroyBuffer(ctx.allocator, g.input, g.input_allocation); }
+        if (g.input != VK_NULL_HANDLE) { device::destroy_buffer(g.input, g.input_allocation); }
         g.input = VK_NULL_HANDLE;
         g.input_size = 0;
         g.expand_pipeline = {};

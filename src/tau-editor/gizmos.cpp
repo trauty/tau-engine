@@ -265,7 +265,7 @@ namespace tau::editor::gizmos
     {
         g_ctx = &ctx;
         // after the transform update, before the overlay
-        renderer::frame::register_producer("EditorGizmos"_h, renderer::FEATURE_ORDER_OVERLAY - 1, &build);
+        renderer::frame::register_producer("EditorGizmos", renderer::FEATURE_ORDER_OVERLAY - 1, &build);
     }
 
     void draw(ecs::registry_t& reg, const editor_context_t& ctx, u32 view_hash)

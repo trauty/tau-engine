@@ -147,7 +147,7 @@ namespace tau::renderer::transfer
                 vkFreeCommandBuffers(ctx.device, g_pool, 1, &g_in_flight[i].cmd);
                 if (g_in_flight[i].own_staging != VK_NULL_HANDLE)
                 {
-                    vmaDestroyBuffer(ctx.allocator, g_in_flight[i].own_staging, g_in_flight[i].own_allocation);
+                    device::destroy_buffer(g_in_flight[i].own_staging, g_in_flight[i].own_allocation);
                 }
                 g_in_flight[i] = g_in_flight.back();
                 g_in_flight.pop_back();
@@ -223,10 +223,7 @@ namespace tau::renderer::transfer
         void discard(staging_t& staging)
         {
             if (staging.buffer == VK_NULL_HANDLE) { return; }
-            if (staging.buffer != g_ring.buffer)
-            {
-                vmaDestroyBuffer(ctx.allocator, staging.buffer, staging.own_allocation);
-            }
+            if (staging.buffer != g_ring.buffer) { device::destroy_buffer(staging.buffer, staging.own_allocation); }
             else
             {
                 {
@@ -303,8 +300,8 @@ namespace tau::renderer::transfer
             .requiredFlags = VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
         };
         VmaAllocationInfo mapped;
-        VK_CHECK(vmaCreateBuffer(ctx.allocator, &ring_info, &ring_alloc, &g_ring.buffer, &g_ring.allocation, &mapped));
-        device::name_allocation(g_ring.allocation, "staging ring");
+        VK_CHECK(device::create_buffer(ring_info, ring_alloc, {device::memory_category::UPLOAD, "staging ring"},
+                                       g_ring.buffer, g_ring.allocation, &mapped));
         g_ring.data = static_cast<u8*>(mapped.pMappedData);
         g_ring.regions.clear();
         device::name(g_ring.buffer, VK_OBJECT_TYPE_BUFFER, "Staging ring");
@@ -312,7 +309,7 @@ namespace tau::renderer::transfer
 
     void shutdown()
     {
-        vmaDestroyBuffer(ctx.allocator, g_ring.buffer, g_ring.allocation);
+        device::destroy_buffer(g_ring.buffer, g_ring.allocation);
         g_ring.buffer = VK_NULL_HANDLE;
         g_ring.allocation = VK_NULL_HANDLE;
         g_ring.data = nullptr;
@@ -320,7 +317,7 @@ namespace tau::renderer::transfer
         // the device is idle
         for (const in_flight_t& f : g_in_flight)
         {
-            if (f.own_staging != VK_NULL_HANDLE) { vmaDestroyBuffer(ctx.allocator, f.own_staging, f.own_allocation); }
+            if (f.own_staging != VK_NULL_HANDLE) { device::destroy_buffer(f.own_staging, f.own_allocation); }
         }
         g_in_flight.clear();
         g_acquires.clear();
@@ -350,11 +347,11 @@ namespace tau::renderer::transfer
             staging_t own;
             VmaAllocation allocation = VK_NULL_HANDLE;
             VmaAllocationInfo mapped;
-            if (vmaCreateBuffer(ctx.allocator, &info, &alloc, &own.buffer, &allocation, &mapped) != VK_SUCCESS)
+            if (device::create_buffer(info, alloc, {device::memory_category::UPLOAD, "staging (large)"}, own.buffer,
+                                      allocation, &mapped) != VK_SUCCESS)
             {
                 return {};
             }
-            device::name_allocation(allocation, "staging (large)");
             own.data = static_cast<u8*>(mapped.pMappedData);
             own.size = size;
             own.own_allocation = allocation;

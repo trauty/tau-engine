@@ -54,6 +54,7 @@ namespace tau
         inline constexpr unit_t METRES_PER_SECOND{"m/s"};
         inline constexpr unit_t NITS_PER_METRE{"nits/m"};
         inline constexpr unit_t KILOGRAMS{"kg"};
+        inline constexpr unit_t MEGABYTES{"MB"};
     } // namespace units
 } // namespace tau
 

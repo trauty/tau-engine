@@ -857,8 +857,8 @@ namespace tau::editor::thumbnails
     void init(editor_context_t&)
     {
         g_kernel = renderer::pipelines::find("engine://assets/shaders/thumbnail.slang", "cs_thumbnail");
-        renderer::frame::register_producer("EditorThumbnailCapture"_h, renderer::FEATURE_ORDER_UI, &build_view_capture);
-        renderer::frame::register_frame_producer("EditorThumbnails"_h, renderer::FEATURE_ORDER_UI - 1, &build_frame);
+        renderer::frame::register_producer("EditorThumbnailCapture", renderer::FEATURE_ORDER_UI, &build_view_capture);
+        renderer::frame::register_frame_producer("EditorThumbnails", renderer::FEATURE_ORDER_UI - 1, &build_frame);
 
         events::on(events::event_e::PROJECT_OPENED,
                    [](world_t&, editor_context_t& ctx) { reset(ctx.project.cooked_dir); });

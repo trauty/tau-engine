@@ -14,7 +14,8 @@ namespace tau::renderer::static_image
     {
         // the image's and view's debug name
         const char* name = nullptr;
-        // the memory table's group; null: name
+        // the memory rows' category (null: engine tables) and group (null: name)
+        const char* category = nullptr;
         const char* group = nullptr;
         // R8 / R8G8 / R8G8B8A8 UNORM or R16G16B16A16_SFLOAT
         VkFormat format = VK_FORMAT_UNDEFINED;

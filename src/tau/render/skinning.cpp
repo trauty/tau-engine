@@ -103,14 +103,14 @@ namespace tau::renderer::skinning
                      VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR,
         };
         const VmaAllocationCreateInfo alloc = {.usage = VMA_MEMORY_USAGE_AUTO};
-        if (vmaCreateBuffer(ctx.allocator, &info, &alloc, &out.buffer, &out.allocation, nullptr) != VK_SUCCESS)
+        if (device::create_buffer(info, alloc, {device::memory_category::SKINNING, "skinned copies"}, out.buffer,
+                                  out.allocation) != VK_SUCCESS)
         {
             TAU_LOG_ERROR("SKINNING", "Out of device memory for a {} byte deformed copy", size);
             out = {};
             return false;
         }
         device::name(out.buffer, VK_OBJECT_TYPE_BUFFER, "Deformed copy");
-        device::name_allocation(out.allocation, "skinned copies");
         out.address = get_buffer_address(out.buffer);
         out.vertex_count = mesh.vertex_count;
         out.mesh = mesh_guid;
