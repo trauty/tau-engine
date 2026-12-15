@@ -3,6 +3,7 @@
 #include "imgui.h"
 #include "imgui_internal.h"
 #include "tau-editor/commands.h"
+#include "tau-editor/editor_context.h"
 #include "tau-editor/history.h"
 #include "tau-editor/prefab_stage.h"
 #include "tau/asset.h"
@@ -244,7 +245,7 @@ namespace tau::editor::panels
              .run = [](world_t&, editor_context_t&, const commands::request_t&) { window::toggle_maximize(); }});
     }
 
-    void draw_title_bar(world_t&, editor_context_t& ctx)
+    void draw_title_bar(editor_context_t& ctx)
     {
         g_bar_window = nullptr;
         g_holes.clear();

@@ -37,6 +37,8 @@ namespace tau::editor::handles
     // the entity's axes, else the world's; scaling always uses the entity's
     bool local();
     snaps_t& snaps();
+    // the snap steps as drag fields (width 0: the window's); true when an edit ended
+    bool edit_snaps(f32 width = 0.0f);
 
     // this frame's: the left button goes to the handles while either is set (a point's dot counts as hovered)
     bool hovered();

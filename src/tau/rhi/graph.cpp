@@ -1694,14 +1694,14 @@ namespace tau::renderer::graph
 
         // the timers' scope per graph scope, parents first
         const bool timed = gpu_timers::recording();
+        const auto timer_scope = [&g](u16 scope)
+        { return scope == graph_t::NO_SCOPE ? gpu_timers::NO_SCOPE : g.timer_scopes[scope]; };
         if (timed)
         {
             g.timer_scopes.resize(g.scopes.size());
             for (size_t i = 0; i < g.scopes.size(); i++)
             {
-                const graph_t::scope_node_t& s = g.scopes[i];
-                const u32 parent = s.parent == graph_t::NO_SCOPE ? gpu_timers::NO_SCOPE : g.timer_scopes[s.parent];
-                g.timer_scopes[i] = gpu_timers::scope(parent, s.name);
+                g.timer_scopes[i] = gpu_timers::scope(timer_scope(g.scopes[i].parent), g.scopes[i].name);
             }
         }
 
@@ -1718,12 +1718,7 @@ namespace tau::renderer::graph
             TracyVkZoneTransient(static_cast<TracyVkCtx>(g.cache->tracy_ctx), graph_zone, cmd,
                                  pass.name ? pass.name : "pass", g.cache->tracy_ctx != nullptr);
 #endif
-            if (timed)
-            {
-                gpu_timers::begin_pass(cmd, pass.name,
-                                       pass.scope == graph_t::NO_SCOPE ? gpu_timers::NO_SCOPE
-                                                                       : g.timer_scopes[pass.scope]);
-            }
+            if (timed) { gpu_timers::begin_pass(cmd, pass.name, timer_scope(pass.scope)); }
             device::begin_label(cmd, pass.name);
 
             // what a failed pass left in a transient is garbage: its readers fail without running (their persistent

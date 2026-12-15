@@ -26,8 +26,6 @@ namespace tau::renderer::deletion
             case kind_e::BUFFER: device::destroy_buffer(h.buffer.buffer, h.buffer.allocation); break;
             case kind_e::IMAGE_VIEW: vkDestroyImageView(ctx.device, h.view, nullptr); break;
             case kind_e::PIPELINE: vkDestroyPipeline(ctx.device, h.pipeline, nullptr); break;
-            case kind_e::SWAPCHAIN: vkDestroySwapchainKHR(ctx.device, h.swapchain, nullptr); break;
-            case kind_e::SEMAPHORE: vkDestroySemaphore(ctx.device, h.semaphore, nullptr); break;
             case kind_e::BINDLESS:
                 bindless::release(static_cast<bindless::kind_e>(h.bindless.kind), h.bindless.index);
                 break;

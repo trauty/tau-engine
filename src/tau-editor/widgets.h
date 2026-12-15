@@ -10,6 +10,9 @@ namespace tau { struct world_t; }
 
 namespace tau::editor::widgets
 {
+    // warnings, and values pinned elsewhere
+    constexpr ImVec4 WARNING_COLOR = {1.0f, 0.6f, 0.2f, 1.0f};
+
     std::string_view asset_file_name(std::string_view path);
 
     bool asset_unsaved(asset_handle_t handle);

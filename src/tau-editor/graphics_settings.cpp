@@ -5,6 +5,7 @@
 #include "tau-editor/editor_context.h"
 #include "tau-editor/panels/override_fields.h"
 #include "tau-editor/settings.h"
+#include "tau-editor/widgets.h"
 #include "tau/reflection.h"
 #include "tau/render/settings.h"
 
@@ -83,7 +84,7 @@ namespace tau::editor::graphics_settings
             {
                 if (ctx.mode != editor_mode_e::EDIT)
                 {
-                    ImGui::TextColored(ImVec4(1.0f, 0.6f, 0.2f, 1.0f), "Play: edits revert at Stop.");
+                    ImGui::TextColored(widgets::WARNING_COLOR, "Play: edits revert at Stop.");
                 }
 
                 const std::string current(renderer::settings::preset());

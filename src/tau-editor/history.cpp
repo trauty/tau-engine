@@ -330,7 +330,7 @@ namespace tau::editor::history
                        pending.clear();
                    });
 
-        // a step still open (a drag) blocks both: checked again when they run
+        // a handle drag blocks both
         using commands::command_e;
         commands::set(
             command_e::UNDO,

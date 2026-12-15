@@ -475,6 +475,9 @@ namespace tau::renderer::frame
             view_rot[3] = vec4(0.0f, 0.0f, 0.0f, 1.0f);
             dst.inv_view_proj_rel = inverse(g_pre_rotation * view.unjittered_projection * view_rot);
         }
+
+        swapchain::present_e present_mode()
+        { return settings::get().renderer.vsync ? swapchain::present_e::VSYNC : swapchain::present_e::UNCAPPED; }
     } // namespace
 
     f32 lighting_change(const lighting_inputs_t& a, const lighting_inputs_t& b)
@@ -581,8 +584,7 @@ namespace tau::renderer::frame
         if (!ctx.caps.headless)
         {
             g_swapchain.surface = ctx.surface;
-            g_swapchain.present =
-                settings::get().renderer.vsync ? swapchain::present_e::VSYNC : swapchain::present_e::UNCAPPED;
+            g_swapchain.present = present_mode();
             build_swapchain();
             g_logical_extent = g_swapchain.logical_extent;
         }
@@ -1581,8 +1583,7 @@ namespace tau::renderer::frame
         g_dt_smooth = g_dt_smooth > 0.0f ? g_dt_smooth + (dt - g_dt_smooth) * 0.05f : dt;
 
         settings::refresh();
-        const swapchain::present_e present =
-            settings::get().renderer.vsync ? swapchain::present_e::VSYNC : swapchain::present_e::UNCAPPED;
+        const swapchain::present_e present = present_mode();
         if (present != g_swapchain.present && !ctx.caps.headless)
         {
             g_swapchain.present = present;

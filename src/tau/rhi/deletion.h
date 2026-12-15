@@ -14,8 +14,6 @@ namespace tau::renderer::deletion
         BUFFER,
         IMAGE_VIEW,
         PIPELINE,
-        SWAPCHAIN,
-        SEMAPHORE,
         BINDLESS,
         // a module's own range, given back through its function
         CALLBACK,
@@ -63,8 +61,6 @@ namespace tau::renderer::deletion
             } accel;
 
             VkImageView view;
-            VkSwapchainKHR swapchain;
-            VkSemaphore semaphore;
         } handle = {};
         u64 value = 0;
     };

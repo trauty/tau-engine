@@ -326,7 +326,7 @@ namespace tau::renderer
         }
         if (!SDL_Vulkan_CreateSurface(tau::window::handle(), ctx.instance, nullptr, &ctx.surface))
         {
-            TAU_LOG_WARN("VULKAN", "Failed to recreate Vulkan surface on resume");
+            TAU_LOG_WARN("VULKAN", "Failed to recreate the Vulkan surface");
             return false;
         }
         // the pipelines keep the format they were built for

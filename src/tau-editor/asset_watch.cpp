@@ -49,7 +49,7 @@ namespace tau::editor::asset_watch
             i64 write_time = 0;
             u64 size = 0;
 
-            bool operator==(const stamp_t& other) const { return write_time == other.write_time && size == other.size; }
+            bool operator==(const stamp_t&) const = default;
         };
 
         struct pending_t

@@ -11,7 +11,6 @@
 #include "tau/components/reflection_probe.h"
 #include "tau/components/transform.h"
 #include "tau/ecs.h"
-#include "tau/hash.h"
 #include "tau/physics/physics.h"
 #include "tau/reflection.h"
 #include "tau/render/frame.h"
@@ -48,6 +47,8 @@ namespace tau::editor::gizmos
         constexpr vec4 PROFILE_COLOR = {0.95f, 0.5f, 0.85f, 1.0f};
         // where the blend ends
         constexpr vec4 PROFILE_BAND_COLOR = {0.5f, 0.28f, 0.45f, 1.0f};
+        // the unit shapes' half size
+        constexpr vec3 HALF_EXTENT = {0.5f, 0.5f, 0.5f};
 
         const editor_context_t* g_ctx = nullptr;
         overlay_batch_t g_batch;
@@ -157,7 +158,7 @@ namespace tau::editor::gizmos
         void draw_decal(ecs::registry_t& reg, ecs::entity_t entity, const decal_t&, overlay_batch_t& b)
         {
             const mat4 m = transform_system::shown_world_matrix(reg, entity);
-            box(b, m, {0.5f, 0.5f, 0.5f}, DECAL_COLOR);
+            box(b, m, HALF_EXTENT, DECAL_COLOR);
             // the projection direction (-Z) with a head
             const vec3 from = transform_point(m, {0.0f, 0.0f, 0.5f});
             const vec3 to = transform_point(m, {0.0f, 0.0f, -0.5f});
@@ -170,7 +171,7 @@ namespace tau::editor::gizmos
                             overlay_batch_t& b)
         {
             const mat4 m = transform_system::shown_world_matrix(reg, entity);
-            box(b, m, {0.5f, 0.5f, 0.5f}, GI_VOLUME_COLOR);
+            box(b, m, HALF_EXTENT, GI_VOLUME_COLOR);
             // one grid step out per axis
             const auto step = [](u32 n)
             {
@@ -184,7 +185,7 @@ namespace tau::editor::gizmos
         void draw_probe(ecs::registry_t& reg, ecs::entity_t entity, const reflection_probe_t& p, overlay_batch_t& b)
         {
             const mat4 m = transform_system::shown_world_matrix(reg, entity);
-            box(b, m, {0.5f, 0.5f, 0.5f}, PROBE_COLOR);
+            box(b, m, HALF_EXTENT, PROBE_COLOR);
             box(b, m, band(m, p.fade), PROBE_BAND_COLOR);
             // the capture point: a cross along the box's axes
             const mat4 space = points::space_matrix(reg, entity, reflection::point_space_e::LOCAL_UNSCALED);
@@ -203,7 +204,7 @@ namespace tau::editor::gizmos
             const f32 inner = 0.5f * std::clamp(1.0f - f.edge, 0.0f, 1.0f);
             const overlay_shape_e shape =
                 f.shape == fog_shape_e::ELLIPSOID ? overlay_shape_e::SPHERE : overlay_shape_e::BOX;
-            b.add(shape, scaled(m, {0.5f, 0.5f, 0.5f}), FOG_COLOR);
+            b.add(shape, scaled(m, HALF_EXTENT), FOG_COLOR);
             if (f.edge > 0.0f) { b.add(shape, scaled(m, {inner, inner, inner}), FOG_EDGE_COLOR); }
         }
 
@@ -212,7 +213,7 @@ namespace tau::editor::gizmos
         {
             if (v.is_global) { return; }
             const mat4 m = transform_system::shown_world_matrix(reg, entity);
-            box(b, m, {0.5f, 0.5f, 0.5f}, PROFILE_COLOR);
+            box(b, m, HALF_EXTENT, PROFILE_COLOR);
             if (v.blend_distance > 0.0f) { box(b, m, band(m, v.blend_distance), PROFILE_BAND_COLOR); }
         }
 

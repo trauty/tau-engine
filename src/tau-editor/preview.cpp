@@ -30,6 +30,9 @@ namespace tau::editor::preview
 {
     namespace
     {
+        // the subject's sphere: material previews
+        constexpr std::string_view SPHERE_MESH = "engine://assets/models/sphere.glb/sphere.mesh";
+
         // the rig: lux, nits, degrees; exposure puts a lit 18 % grey at 0.18
         constexpr f32 KEY_LUX = 20000.0f;
         constexpr vec3 KEY_COLOR = {1.0f, 0.96f, 0.9f};
@@ -381,7 +384,7 @@ namespace tau::editor::preview
         }
     }
 
-    void update_live(const editor_context_t&)
+    void update_live()
     {
         // not shown this frame: the subject goes, the world stays for the next
         if (!std::exchange(g_live.shown, false))

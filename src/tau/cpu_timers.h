@@ -65,7 +65,6 @@ namespace tau::cpu_timers
     };
 
     constexpr u32 STAGE_COUNT = static_cast<u32>(stage_e::NONE);
-    TAU_ENGINE_API const char* stage_name(stage_e stage);
 
     // the steady clock in ns
     u64 now_ns();

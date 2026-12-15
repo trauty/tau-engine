@@ -223,29 +223,27 @@ namespace tau::physics
 
     void draw_colliders(ecs::registry_t& reg, u32 view_hash)
     {
-        renderer::overlay_batch_t& out = g_batch;
-        for (const ecs::entity_t entity : reg.view<collider_t, transform_t>()) { add_collider(reg, entity, out); }
+        for (const ecs::entity_t entity : reg.view<collider_t, transform_t>()) { add_collider(reg, entity, g_batch); }
         // a rigidbody without any collider: the unit box; a character: its capsule
         std::vector<detail::part_t> parts;
         for (auto [entity, rb, transform] : reg.view<rigidbody_t, transform_t>(entt::exclude<collider_t>).each())
         {
             detail::parts_of(reg, entity, transform_system::first_child(reg, entity), transform.local_scale, rb.type,
                              parts);
-            if (parts.empty()) { add_collider(reg, entity, out); }
+            if (parts.empty()) { add_collider(reg, entity, g_batch); }
         }
         for (auto [entity, character, transform] :
              reg.view<character_t, transform_t>(entt::exclude<collider_t, rigidbody_t>).each())
         {
             detail::parts_of(reg, entity, transform_system::first_child(reg, entity), transform.local_scale,
                              body_type_e::DYNAMIC, parts);
-            if (parts.empty()) { add_collider(reg, entity, out); }
+            if (parts.empty()) { add_collider(reg, entity, g_batch); }
         }
-        out.submit(view_hash);
+        g_batch.submit(view_hash);
     }
 
     void draw_colliders(ecs::registry_t& reg, u32 view_hash, std::span<const ecs::entity_t> entities)
     {
-        renderer::overlay_batch_t& out = g_batch;
         std::vector<detail::part_t> parts;
         for (const ecs::entity_t entity : entities)
         {
@@ -253,7 +251,7 @@ namespace tau::physics
 
             if (!reg.any_of<rigidbody_t, character_t>(entity))
             {
-                if (reg.all_of<collider_t>(entity)) { add_collider(reg, entity, out); }
+                if (reg.all_of<collider_t>(entity)) { add_collider(reg, entity, g_batch); }
                 continue;
             }
 
@@ -261,9 +259,9 @@ namespace tau::physics
             const rigidbody_t* rb = reg.try_get<rigidbody_t>(entity);
             detail::parts_of(reg, entity, transform_system::first_child(reg, entity),
                              reg.get<transform_t>(entity).local_scale, rb ? rb->type : body_type_e::DYNAMIC, parts);
-            for (const detail::part_t& part : parts) { add_collider(reg, part.entity, out); }
-            if (parts.empty()) { add_collider(reg, entity, out); }
+            for (const detail::part_t& part : parts) { add_collider(reg, part.entity, g_batch); }
+            if (parts.empty()) { add_collider(reg, entity, g_batch); }
         }
-        out.submit(view_hash);
+        g_batch.submit(view_hash);
     }
 } // namespace tau::physics

@@ -3,7 +3,6 @@
 #include "imgui/imgui.h"
 #include "tau/defines.h"
 #include "tau/ecs_fwd.h"
-#include "tau/hash.h"
 #include "tau/log.h"
 #include "tau/math.h"
 #include "tau/render/frame.h"

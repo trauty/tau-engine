@@ -23,7 +23,6 @@
 #include "tau/components/transform.h"
 #include "tau/entity.h"
 #include "tau/guid.h"
-#include "tau/rhi/renderer_constants.h"
 #include "tau/systems/guid.h"
 #include "tau/systems/transform.h"
 #include "tau/world.h"

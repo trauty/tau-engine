@@ -17,10 +17,6 @@
 #include "tau-editor/thumbnails.h"
 #include "tau/asset.h"
 #include "tau/assets/model.h"
-#include "tau/assets/texture.h"
-#include "tau/engine.h"
-#include "tau/log.h"
-#include "tau/rhi/renderer_constants.h"
 #include "tau/systems/guid.h"
 #include "tau/vfs.h"
 
@@ -32,6 +28,7 @@
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
+#include <optional>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -69,6 +66,9 @@ namespace tau::editor::panels
             f32 fitted_width = -1.0f;
             f32 fitted_font = 0.0f;
         };
+
+        const asset_editors::asset_editor_t* editor_of(const item_t& item)
+        { return item.type ? asset_editors::of(item.type->id) : nullptr; }
 
         struct folder_t
         {
@@ -535,7 +535,7 @@ namespace tau::editor::panels
 
         void draw_icon(ImDrawList* draw, const item_t& item, ImVec2 min, ImVec2 max)
         {
-            const asset_editors::asset_editor_t* editor = item.type ? asset_editors::of(item.type->id) : nullptr;
+            const asset_editors::asset_editor_t* editor = editor_of(item);
             if (editor && editor->subject)
             {
                 if (const std::optional<thumbnails::tile_t> tile = thumbnails::request(item.vfs))
@@ -587,7 +587,7 @@ namespace tau::editor::panels
             if (ImGui::MenuItem("Revert", nullptr, false, editing && unsaved(item))) { history::revert_asset(doc); }
             ImGui::Separator();
 
-            const asset_editors::asset_editor_t* editor = item.type ? asset_editors::of(item.type->id) : nullptr;
+            const asset_editors::asset_editor_t* editor = editor_of(item);
             if (item.sub && editor && editor->extract)
             {
                 if (ImGui::MenuItem(("Extract " + std::string(item.type->display_name)).c_str(), nullptr, false,
@@ -630,9 +630,7 @@ namespace tau::editor::panels
         {
             if (item.is_dir) { navigate(g.root, item.rel); }
             else if (item.type && item.type->has_sub_assets) { toggle_band(item.rel); }
-            else if (const asset_editors::asset_editor_t* editor =
-                         item.type ? asset_editors::of(item.type->id) : nullptr;
-                     editor && editor->open)
+            else if (const asset_editors::asset_editor_t* editor = editor_of(item); editor && editor->open)
             {
                 editor->open(world, ctx, item.vfs);
             }

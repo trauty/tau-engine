@@ -7,6 +7,7 @@
 #include "tau-editor/asset_watch.h"
 #include "tau-editor/commands.h"
 #include "tau-editor/data_edit.h"
+#include "tau-editor/editor_camera.h"
 #include "tau-editor/editor_context.h"
 #include "tau-editor/events.h"
 #include "tau-editor/game_code.h"
@@ -41,7 +42,6 @@
 #include "tau/asset.h"
 #include "tau/engine.h"
 #include "tau/log.h"
-#include "tau/render/frame.h"
 #include "tau/rhi/context.h"
 #include "tau/rhi/renderdoc.h"
 #include "tau/rhi/vulkan.h"
@@ -55,7 +55,6 @@
 #include <algorithm>
 #include <filesystem>
 #include <string>
-#include <vector>
 
 static bool process_editor_event(const SDL_Event& event, tau::editor_context_t& ctx)
 {
@@ -190,7 +189,7 @@ static void update_editor_ui(tau::editor_context_t& ctx)
         tau::editor::commands::run_pending(tau::engine::get_active_world(), ctx);
 
         new_imgui_frame();
-        tau::editor::panels::draw_title_bar(tau::engine::get_active_world(), ctx);
+        tau::editor::panels::draw_title_bar(ctx);
         tau::editor::project_open::draw_gate(ctx);
         ImGui::Render();
         tau::editor::panels::publish_title_bar();
@@ -217,7 +216,7 @@ static void update_editor_ui(tau::editor_context_t& ctx)
     static const ImGuiID dockspace_id = default_dock_layout();
     ImGui::DockSpaceOverViewport(dockspace_id, ImGui::GetMainViewport(), ImGuiDockNodeFlags_None);
 
-    tau::editor::panels::draw_title_bar(world, ctx);
+    tau::editor::panels::draw_title_bar(ctx);
     tau::editor::scene_view::draw(world, ctx);
     tau::editor::panels::draw_hierarchy(world, ctx);
     tau::editor::panels::draw_history(world, ctx);
@@ -252,7 +251,7 @@ static void update_editor_ui(tau::editor_context_t& ctx)
     if (ctx.mode == tau::editor_mode_e::EDIT) { tau::editor::editor_camera::update(view.camera, view.hovered); }
     tau::editor::scene_view::submit(ctx);
     // other worlds: after the panels asked for them
-    tau::editor::preview::update_live(ctx);
+    tau::editor::preview::update_live();
     tau::editor::thumbnails::update(ctx);
 }
 

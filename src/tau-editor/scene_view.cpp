@@ -14,6 +14,7 @@
 #include "tau-editor/prefab_stage.h"
 #include "tau-editor/profiler.h"
 #include "tau-editor/settings.h"
+#include "tau-editor/widgets.h"
 #include "tau/asset.h"
 #include "tau/assets/material.h"
 #include "tau/assets/mesh.h"
@@ -138,7 +139,7 @@ namespace tau::editor::scene_view
             // the view is not what the renderer draws by default
             if (debug_count > 0)
             {
-                ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 0.6f, 0.2f, 1.0f));
+                ImGui::PushStyleColor(ImGuiCol_Text, widgets::WARNING_COLOR);
                 if (ImGui::Button(debug_label)) { graphics_settings::open_debug(); }
                 ImGui::PopStyleColor();
                 if (ImGui::IsItemHovered())
@@ -194,12 +195,9 @@ namespace tau::editor::scene_view
             commands::checkbox(ctx, command_e::STATS, STATS_LABEL);
             commands::tooltip(command_e::STATS, "The renderer's stats over the scene view");
         }
-    } // namespace
 
-    namespace
-    {
         // the ground plane under the pixel, near enough; else a point in front of the camera
-        vec3 drop_point(const view_t& view, vec2 pixel)
+        vec3 drop_position(const view_t& view, vec2 pixel)
         {
             const ray_t ray = ray_through(view, pixel);
             vec3 at = ray.origin + ray.direction * 5.0f;
@@ -279,7 +277,7 @@ namespace tau::editor::scene_view
                 {
                     if (ImGui::AcceptDragDropPayload(panels::ASSET_PAYLOAD))
                     {
-                        asset_editors::drop_in_viewport(world, ctx, paths, drop_point(g_view, mouse));
+                        asset_editors::drop_in_viewport(world, ctx, paths, drop_position(g_view, mouse));
                     }
                 }
                 ImGui::EndDragDropTarget();
@@ -288,10 +286,7 @@ namespace tau::editor::scene_view
             if (g_was_material_drag && !material_drag) { picking::clear_hover(); }
             g_was_material_drag = material_drag;
         }
-    } // namespace
 
-    namespace
-    {
         // the main view's luminance histogram over EV100: the metered band brighter, the auto range's ends grey, the
         // metered EV yellow, the adapted one white
         void draw_exposure_histogram(ImDrawList* draw, ImVec2 at, const renderer::exposure::stats_t& e)

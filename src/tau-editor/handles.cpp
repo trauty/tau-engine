@@ -13,12 +13,8 @@
 #include "tau/asset.h"
 #include "tau/assets/mesh.h"
 #include "tau/components/transform.h"
-#include "tau/engine.h"
-#include "tau/hash.h"
-#include "tau/input.h"
 #include "tau/render/frame.h"
 #include "tau/render/overlay.h"
-#include "tau/rhi/context.h"
 #include "tau/systems/guid.h"
 #include "tau/systems/transform.h"
 #include "tau/world.h"
@@ -159,7 +155,7 @@ namespace tau::editor::handles
         {
             const scene_view::view_t& view = scene_view::get();
             const vec3 to = position - view.camera.position;
-            const f32 distance = std::sqrt(dot(to, to));
+            const f32 distance = length(to);
             if (distance < 1e-4f || view.size.y <= 0.0f) { return 0.0f; }
             return distance * std::tan(radians(view.camera.fov_deg) * 0.5f) * 2.0f * px / view.size.y;
         }
@@ -233,12 +229,19 @@ namespace tau::editor::handles
             }
 
             const vec3 to_origin = out.origin - scene_view::get().camera.position;
-            const f32 distance = std::sqrt(dot(to_origin, to_origin));
+            const f32 distance = length(to_origin);
             out.size = pixel_size(out.origin, HANDLE_PX);
             if (out.size <= 0.0f) { return false; }
 
             out.view_dir = to_origin * (1.0f / distance);
             return true;
+        }
+
+        // a point on the ring around an axis: u, v span its plane
+        vec3 ring_point(const frame_t& frame, vec3 u, vec3 v, u32 i)
+        {
+            const f32 angle = static_cast<f32>(i) / RING_SEGMENTS * (2.0f * PI);
+            return frame.origin + (u * std::cos(angle) + v * std::sin(angle)) * (frame.size * RING_RADIUS);
         }
 
         // the primary selection's points, the clicked one left out (its handle's centre is there)
@@ -352,9 +355,7 @@ namespace tau::editor::handles
                     std::optional<vec2> prev;
                     for (u32 i = 0; i <= RING_SEGMENTS; i++)
                     {
-                        const f32 angle = static_cast<f32>(i) / RING_SEGMENTS * 6.2831853f;
-                        const vec3 point =
-                            frame.origin + (u * std::cos(angle) + v * std::sin(angle)) * (frame.size * RING_RADIUS);
+                        const vec3 point = ring_point(frame, u, v, i);
 
                         const std::optional<vec2> px = scene_view::to_pixel(view, point);
                         if (px && prev) { consider(axis_part(axis), segment_distance(mouse, *prev, *px)); }
@@ -404,8 +405,7 @@ namespace tau::editor::handles
                                 color_for(axis_part(axis), AXIS_COLORS[axis], alpha));
                 }
 
-                const vec3 identity[3] = {frame.axes[0], frame.axes[1], frame.axes[2]};
-                submit_mesh(meshes.center, model_matrix(frame.origin, identity, frame.size),
+                submit_mesh(meshes.center, model_matrix(frame.origin, frame.axes, frame.size),
                             color_for(part_e::CENTER, NEUTRAL_COLOR, 1.0f));
             }
 
@@ -453,9 +453,7 @@ namespace tau::editor::handles
             f32 nearest_dist = 1e30f;
             for (u32 i = 0; i < RING_SEGMENTS; i++)
             {
-                const f32 angle = static_cast<f32>(i) / RING_SEGMENTS * 6.2831853f;
-                const vec3 point =
-                    frame.origin + (u * std::cos(angle) + v * std::sin(angle)) * (frame.size * RING_RADIUS);
+                const vec3 point = ring_point(frame, u, v, i);
 
                 const std::optional<vec2> px = scene_view::to_pixel(view, point);
                 if (!px) { continue; }
@@ -734,6 +732,21 @@ namespace tau::editor::handles
     bool local() { return g_local; }
 
     snaps_t& snaps() { return g_snaps; }
+
+    bool edit_snaps(f32 width)
+    {
+        bool edited = false;
+        const auto field = [&](const char* label, f32* value, f32 speed, f32 min, f32 max, const char* format)
+        {
+            if (width > 0.0f) { ImGui::SetNextItemWidth(width); }
+            ImGui::DragFloat(label, value, speed, min, max, format);
+            edited |= ImGui::IsItemDeactivatedAfterEdit();
+        };
+        field("Move", &g_snaps.move, 0.05f, 0.001f, 1000.0f, "%.3f");
+        field("Rotate", &g_snaps.rotate_deg, 0.5f, 0.1f, 180.0f, "%.1f deg");
+        field("Scale", &g_snaps.scale, 0.01f, 0.001f, 10.0f, "%.3f");
+        return edited;
+    }
 
     bool hovered() { return g_hovered; }
 

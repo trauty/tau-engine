@@ -7,7 +7,6 @@
 #include "json/json.hpp"
 #include <filesystem>
 #include <fstream>
-#include <iterator>
 
 namespace tau::asset_sources
 {
@@ -107,11 +106,7 @@ namespace tau::asset_sources
                 const bool moved = guid != 0;
                 if (!moved) { guid = guid::generate(); }
 
-                std::string text;
-                {
-                    std::ifstream in(source_path, std::ios::binary);
-                    text.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
-                }
+                const std::string text = os::read_file(source_path).value_or(std::string{});
 
                 // verified: must parse to the same doc plus the guid
                 const std::string edited = with_guid_inserted(text, guid::to_string(guid));
@@ -179,11 +174,7 @@ namespace tau::asset_sources
         nlohmann::json doc;
         if (keeps_guid_in_source(source_path) && read_json_object(source_path, doc) && guid_field(doc) != 0)
         {
-            std::string text;
-            {
-                std::ifstream in(source_path, std::ios::binary);
-                text.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
-            }
+            const std::string text = os::read_file(source_path).value_or(std::string{});
 
             // verified: must parse to the same doc with only the top level guid changed
             const std::string edited = with_guid_replaced(text, guid::to_string(guid_field(doc)), fresh_text);

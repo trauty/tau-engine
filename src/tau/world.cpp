@@ -28,6 +28,8 @@ namespace tau
     {
         std::vector<world_t*> g_live_worlds;
 
+        f64 project_fixed_dt() { return 1.0 / static_cast<f64>(project::settings().fixed_update_hz); }
+
         void asset_roots(std::vector<asset_handle_t>& out)
         {
             for (world_t* world : g_live_worlds) { serialization::collect_asset_refs(*world, out); }
@@ -57,7 +59,7 @@ namespace tau
 
         physics::detail::create(*this);
         scene::detail::create(*this);
-        fixed_step = 1.0 / static_cast<f64>(project::settings().fixed_update_hz);
+        fixed_step = project_fixed_dt();
 
         g_live_worlds.push_back(this);
         assets::add_roots(&asset_roots);
@@ -84,7 +86,7 @@ namespace tau
         is_simulating = true;
         frame_tick = {};
         step_tick = {};
-        fixed_step = 1.0 / static_cast<f64>(project::settings().fixed_update_hz);
+        fixed_step = project_fixed_dt();
         accumulator = 0.0;
         frames = 0;
         // game state: a Play starts at normal speed

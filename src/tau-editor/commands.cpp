@@ -153,7 +153,10 @@ namespace tau::editor::commands
         for (size_t i = 0; i < COUNT; i++) { g_keys[i] = g_defs[i].keys; }
     }
 
-    std::string shortcut(command_e command) { return keymap::chord_name(keys(command).primary); }
+    namespace
+    {
+        std::string shortcut(command_e command) { return keymap::chord_name(keys(command).primary); }
+    } // namespace
 
     void push(request_t request)
     {

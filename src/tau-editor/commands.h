@@ -148,7 +148,6 @@ namespace tau::editor::commands
     void bind(command_e command, const keymap::keys_t& keys);
     void reset_keys();
     // the primary chord's name, empty without one
-    std::string shortcut(command_e command);
 
     // any thread, file dialogs answer from theirs
     void push(request_t request);

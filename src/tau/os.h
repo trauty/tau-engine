@@ -6,6 +6,7 @@
 #include <filesystem>
 #include <functional>
 #include <mutex>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -78,6 +79,9 @@ namespace tau::os
                                                 process_cancel_t* cancel = nullptr);
 
     TAU_ENGINE_API u64 process_id();
+
+    // the whole file; nullopt when it cannot be opened
+    TAU_ENGINE_API std::optional<std::string> read_file(const std::filesystem::path& path);
 
     // temp file beside the target, renamed over it: a crash, kill or full disk keeps the old file
     // makes missing parent folders; false: logged, the target untouched

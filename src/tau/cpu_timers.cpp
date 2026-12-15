@@ -197,8 +197,6 @@ namespace tau::cpu_timers
         g_system_ns.push_back(ns);
     }
 
-    const char* stage_name(stage_e stage) { return stage < stage_e::NONE ? NAMES[static_cast<size_t>(stage)] : ""; }
-
     u64 frame_index() { return g_frame_index; }
 
     u32 history_size() { return g_ring_size; }

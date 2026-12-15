@@ -264,10 +264,13 @@ namespace tau::renderer
                        : nullptr;
         }
 
+        // a batch's run per shape
+        u64 run_key(overlay_shape_h shape) { return (u64(shape.index) << 32) | shape.generation; }
+
         // ---- the built-in unit shapes
 
-        void arc(std::vector<overlay_line_t>& out, u32 u, u32 v, f32 from, f32 to, u32 segments, f32 w = 0.0f,
-                 u32 w_axis = 2)
+        // in the plane of axes u and v, at z = w
+        void arc(std::vector<overlay_line_t>& out, u32 u, u32 v, f32 from, f32 to, u32 segments, f32 w = 0.0f)
         {
             vec3 prev = {};
             for (u32 i = 0; i <= segments; i++)
@@ -276,7 +279,7 @@ namespace tau::renderer
                 vec3 p = {};
                 (&p.x)[u] = std::cos(t);
                 (&p.x)[v] = std::sin(t);
-                (&p.x)[w_axis] += w;
+                p.z += w;
                 if (i > 0) { out.push_back({prev, p}); }
                 prev = p;
             }
@@ -448,8 +451,7 @@ namespace tau::renderer
 
     void overlay_batch_t::add(overlay_shape_h shape, const mat4& world, vec4 color)
     {
-        const u64 key = (u64(shape.index) << 32) | shape.generation;
-        const auto [it, added] = run_of.try_emplace(key, static_cast<u32>(runs.size()));
+        const auto [it, added] = run_of.try_emplace(run_key(shape), static_cast<u32>(runs.size()));
         if (added) { runs.push_back({shape, {}}); }
         runs[it->second].instances.push_back({world, color});
     }
@@ -472,10 +474,7 @@ namespace tau::renderer
         if (std::erase_if(runs, [](const run_t& r) { return !find_shape(r.shape); }) != 0)
         {
             run_of.clear();
-            for (u32 i = 0; i < runs.size(); i++)
-            {
-                run_of.emplace((u64(runs[i].shape.index) << 32) | runs[i].shape.generation, i);
-            }
+            for (u32 i = 0; i < runs.size(); i++) { run_of.emplace(run_key(runs[i].shape), i); }
         }
         if (!lines.empty())
         {

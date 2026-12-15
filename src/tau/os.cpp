@@ -89,6 +89,13 @@ namespace tau::os
 
     u32 failed_writes() { return g_failed_writes.load(); }
 
+    std::optional<std::string> read_file(const std::filesystem::path& path)
+    {
+        std::ifstream file(path, std::ios::binary);
+        if (!file.is_open()) { return std::nullopt; }
+        return std::string(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
+    }
+
     bool write_file_atomic(const std::filesystem::path& path, std::string_view bytes)
     {
         namespace fs = std::filesystem;

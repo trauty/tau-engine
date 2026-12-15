@@ -10,6 +10,7 @@
 #include "tau-editor/profiler.h"
 #include "tau-editor/project_manager.h"
 #include "tau-editor/scene_view.h"
+#include "tau-editor/widgets.h"
 #include "tau/log.h"
 #include "tau/os.h"
 #include "tau/reflection.h"
@@ -85,6 +86,12 @@ namespace tau::editor::settings
         bool scopes_meet(scope_e a, scope_e b) { return a == b || a == scope_e::ANY || b == scope_e::ANY; }
 
         std::string settings_path() { return project_manager::user_dir() + "editor_settings.json"; }
+
+        nlohmann::json read_settings()
+        {
+            std::ifstream file(settings_path());
+            return file.is_open() ? nlohmann::json::parse(file, nullptr, false) : nlohmann::json::object();
+        }
 
         bool read_system_title_bar(const nlohmann::json& data)
         {
@@ -223,7 +230,7 @@ namespace tau::editor::settings
             ImGui::PushID(secondary ? 1 : 0);
 
             const char* other = chord != 0 ? clash(command, chord) : nullptr;
-            if (other) { ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 0.6f, 0.2f, 1.0f)); }
+            if (other) { ImGui::PushStyleColor(ImGuiCol_Text, widgets::WARNING_COLOR); }
 
             const std::string text = capturing ? "Press keys..." : chord != 0 ? keymap::chord_name(chord) : "-";
             if (ImGui::Button((text + "##bind").c_str(), ImVec2(-FLT_MIN, 0.0f)))
@@ -362,18 +369,8 @@ namespace tau::editor::settings
 
         bool draw_editing()
         {
-            bool changed = false;
-
-            handles::snaps_t& snaps = handles::snaps();
             ImGui::SeparatorText("Snapping, while Ctrl is held");
-            ImGui::DragFloat("Move", &snaps.move, 0.05f, 0.001f, 1000.0f, "%.3f");
-            changed |= ImGui::IsItemDeactivatedAfterEdit();
-            ImGui::DragFloat("Rotate", &snaps.rotate_deg, 0.5f, 0.1f, 180.0f, "%.1f deg");
-            changed |= ImGui::IsItemDeactivatedAfterEdit();
-            ImGui::DragFloat("Scale", &snaps.scale, 0.01f, 0.001f, 10.0f, "%.3f");
-            changed |= ImGui::IsItemDeactivatedAfterEdit();
-
-            return changed;
+            return handles::edit_snaps();
         }
     } // namespace
 
@@ -416,10 +413,7 @@ namespace tau::editor::settings
         commands::reset_keys();
         look = {};
 
-        std::ifstream file(settings_path());
-        const nlohmann::json data =
-            file.is_open() ? nlohmann::json::parse(file, nullptr, false) : nlohmann::json::object();
-
+        const nlohmann::json data = read_settings();
         if (data.is_object())
         {
             // stores only diffs from defaults
@@ -513,9 +507,7 @@ namespace tau::editor::settings
 
     bool system_title_bar()
     {
-        std::ifstream file(settings_path());
-        const nlohmann::json data =
-            file.is_open() ? nlohmann::json::parse(file, nullptr, false) : nlohmann::json::object();
+        const nlohmann::json data = read_settings();
         return data.is_object() && read_system_title_bar(data);
     }
 

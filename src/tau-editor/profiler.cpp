@@ -7,6 +7,7 @@
 #include "tau-editor/settings.h"
 #include "tau/cpu_timers.h"
 #include "tau/game.h"
+#include "tau/hash.h"
 #include "tau/render/settings.h"
 #include "tau/rhi/device.h"
 #include "tau/rhi/gpu_timers.h"
@@ -45,6 +46,8 @@ namespace tau::editor::profiler
         constexpr f64 LIVE_MS = 1000.0;
         constexpr f64 REFRESH_S = 0.25;
         constexpr f64 MB = 1024.0 * 1024.0;
+        constexpr ImGuiTableFlags TABLE_FLAGS =
+            ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_SizingStretchProp;
 
         // the dataviz reference palette's dark steps: busy / GPU series, categories in a fixed order
         constexpr ImU32 BUSY_COLOR = IM_COL32(0x33, 0x8c, 0xed, 255);
@@ -215,12 +218,7 @@ namespace tau::editor::profiler
 
         f32 g_scale_ms = 0.0f;
 
-        u64 hash_text(std::string_view text)
-        {
-            u64 h = 1469598103934665603ull;
-            for (const char c : text) { h = (h ^ static_cast<u8>(c)) * 1099511628211ull; }
-            return h;
-        }
+        f32 fps_of(f32 ms) { return ms > 0.0f ? 1000.0f / ms : 0.0f; }
 
         // the largest categories, one hue each: a category keeps its hue while it stays among them (by its name's
         // hash, the next free slot on a clash); the rest grey
@@ -238,7 +236,7 @@ namespace tau::editor::profiler
             std::array<bool, SLOTS> used = {};
             for (category_t* c : largest)
             {
-                size_t slot = hash_text(c->name) % SLOTS;
+                size_t slot = hash_string64(c->name) % SLOTS;
                 while (used[slot]) { slot = (slot + 1) % SLOTS; }
                 used[slot] = true;
                 c->color = CATEGORY_COLORS[slot];
@@ -486,7 +484,7 @@ namespace tau::editor::profiler
             const f32 frame = g_live.frame.mean(n);
             char line[192];
             std::snprintf(line, sizeof(line), "CPU %.2f  GPU %s  frame %.2f ms (%.0f fps)  VRAM %s",
-                          g_live.busy.mean(n), gpu, frame, frame > 0.0f ? 1000.0f / frame : 0.0f, memory);
+                          g_live.busy.mean(n), gpu, frame, fps_of(frame), memory);
             g_overlay = line;
         }
 
@@ -721,18 +719,11 @@ namespace tau::editor::profiler
                 if (f)
                 {
                     const f32 busy = std::max(f->frame_ms - f->wait_ms, 0.0f);
-                    if (f->gpu_ms >= 0.0f)
-                    {
-                        ImGui::Text("Frame %llu: CPU busy %.2f ms, frame %.2f ms (%.0f fps), wait %.2f ms, GPU %.2f ms",
-                                    static_cast<unsigned long long>(f->index), busy, f->frame_ms,
-                                    f->frame_ms > 0.0f ? 1000.0f / f->frame_ms : 0.0f, f->wait_ms, f->gpu_ms);
-                    }
-                    else
-                    {
-                        ImGui::Text("Frame %llu: CPU busy %.2f ms, frame %.2f ms (%.0f fps), wait %.2f ms, GPU -",
-                                    static_cast<unsigned long long>(f->index), busy, f->frame_ms,
-                                    f->frame_ms > 0.0f ? 1000.0f / f->frame_ms : 0.0f, f->wait_ms);
-                    }
+                    char gpu[32] = "-";
+                    if (f->gpu_ms >= 0.0f) { std::snprintf(gpu, sizeof(gpu), "%.2f ms", f->gpu_ms); }
+                    ImGui::Text("Frame %llu: CPU busy %.2f ms, frame %.2f ms (%.0f fps), wait %.2f ms, GPU %s",
+                                static_cast<unsigned long long>(f->index), busy, f->frame_ms, fps_of(f->frame_ms),
+                                f->wait_ms, gpu);
                 }
                 if (!g_selected_details)
                 {
@@ -750,7 +741,7 @@ namespace tau::editor::profiler
             char gpu[32] = "-";
             if (s.gpu_frames > 0) { std::snprintf(gpu, sizeof(gpu), "%.2f ms", s.gpu.mean(s.gpu_frames)); }
             ImGui::Text("CPU busy %.2f ms, frame %.2f ms (%.0f fps), GPU %s: %s%s", s.busy.mean(n), frame,
-                        frame > 0.0f ? 1000.0f / frame : 0.0f, gpu, bound_hint(s), g_paused ? " (paused)" : "");
+                        fps_of(frame), gpu, bound_hint(s), g_paused ? " (paused)" : "");
             if (ImGui::IsItemHovered())
             {
                 ImGui::SetTooltip("Means over the last second, %u frames. CPU busy: the frame without its wait for "
@@ -900,7 +891,7 @@ namespace tau::editor::profiler
                           {origin.x + static_cast<f32>(c) + 0.5f, base_y}, IM_COL32(255, 255, 255, 120));
             ImGui::BeginTooltip();
             ImGui::Text("Frame %llu", static_cast<unsigned long long>(col.index));
-            ImGui::Text("frame %.2f ms (%.0f fps)", col.frame_ms, col.frame_ms > 0.0f ? 1000.0f / col.frame_ms : 0.0f);
+            ImGui::Text("frame %.2f ms (%.0f fps)", col.frame_ms, fps_of(col.frame_ms));
             ImGui::Text("CPU busy %.2f ms, wait %.2f ms", std::max(col.frame_ms - col.wait_ms, 0.0f), col.wait_ms);
             if (col.gpu_ms >= 0.0f) { ImGui::Text("GPU %.2f ms", col.gpu_ms); }
             else
@@ -925,9 +916,7 @@ namespace tau::editor::profiler
 
         bool begin_time_table(const char* id, const char* first)
         {
-            constexpr ImGuiTableFlags flags =
-                ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_SizingStretchProp;
-            if (!ImGui::BeginTable(id, 4, flags)) { return false; }
+            if (!ImGui::BeginTable(id, 4, TABLE_FLAGS)) { return false; }
             const f32 number = ImGui::CalcTextSize("000.000").x;
             ImGui::TableSetupColumn(first, ImGuiTableColumnFlags_WidthStretch);
             ImGui::TableSetupColumn("avg ms", ImGuiTableColumnFlags_WidthFixed, number);
@@ -1071,9 +1060,7 @@ namespace tau::editor::profiler
                 return;
             }
 
-            constexpr ImGuiTableFlags flags =
-                ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_SizingStretchProp;
-            if (!ImGui::BeginTable("gpu_flat", 5, flags)) { return; }
+            if (!ImGui::BeginTable("gpu_flat", 5, TABLE_FLAGS)) { return; }
             const f32 number = ImGui::CalcTextSize("000.000").x;
             ImGui::TableSetupColumn("Pass", ImGuiTableColumnFlags_WidthStretch, 1.0f);
             ImGui::TableSetupColumn("Scope", ImGuiTableColumnFlags_WidthStretch, 1.0f);
@@ -1199,9 +1186,7 @@ namespace tau::editor::profiler
         // categories expanding to their groups; whole: what % counts against
         void draw_categories(const char* id, const std::vector<category_t>& categories, f64 whole, const char* percent)
         {
-            constexpr ImGuiTableFlags flags =
-                ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_SizingStretchProp;
-            if (!ImGui::BeginTable(id, 4, flags)) { return; }
+            if (!ImGui::BeginTable(id, 4, TABLE_FLAGS)) { return; }
             const f32 number = ImGui::CalcTextSize("0000.0 MB").x;
             ImGui::TableSetupColumn("Category", ImGuiTableColumnFlags_WidthStretch);
             ImGui::TableSetupColumn("Size", ImGuiTableColumnFlags_WidthFixed, number);

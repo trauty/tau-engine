@@ -23,9 +23,7 @@
 #include "tau/systems/transform.h"
 
 #include <algorithm>
-#include <cfloat>
 #include <cstdio>
-#include <cstring>
 #include <optional>
 #include <string>
 #include <unordered_map>
@@ -102,9 +100,9 @@ namespace tau::editor::panels
             u64 drag_guid = 0;
             std::vector<ecs::entity_t> drag_moved;
 
-            // applied after drawing, the tree must not change mid loop
             // started at the next draw: the double click's row
             ecs::entity_t rename = ecs::NULL_ENTITY;
+            // applied after drawing, the tree must not change mid loop
             std::optional<drop_t> drop;
             std::optional<std::pair<std::vector<std::string>, ecs::entity_t>> asset_drop;
             std::optional<std::pair<u64, bool>> enable;
@@ -113,6 +111,14 @@ namespace tau::editor::panels
 
         state_t g;
         u64 g_serial = 0;
+
+        constexpr ImGuiDragDropFlags DROP_FLAGS =
+            ImGuiDragDropFlags_AcceptBeforeDelivery | ImGuiDragDropFlags_AcceptNoDrawDefaultRect;
+
+        void set_open(u64 guid, bool open)
+        {
+            if (open ? g.open.insert(guid).second : g.open.erase(guid) != 0) { g.open_version++; }
+        }
 
         // ---- the loose entities through the registry's signals
 
@@ -218,7 +224,7 @@ namespace tau::editor::panels
             for (ecs::entity_t p = transform_system::parent(world.registry, entity); p != ecs::NULL_ENTITY;
                  p = transform_system::parent(world.registry, p))
             {
-                if (g.open.insert(guid_system::of(world.registry, p)).second) { g.open_version++; }
+                set_open(guid_system::of(world.registry, p), true);
             }
         }
 
@@ -317,10 +323,7 @@ namespace tau::editor::panels
             }
             history::end(world);
 
-            if (drop.parent != ecs::NULL_ENTITY)
-            {
-                if (g.open.insert(guid_system::of(world.registry, drop.parent)).second) { g.open_version++; }
-            }
+            if (drop.parent != ecs::NULL_ENTITY) { set_open(guid_system::of(world.registry, drop.parent), true); }
         }
 
         void set_enabled(world_t& world, u64 guid, bool on)
@@ -356,9 +359,7 @@ namespace tau::editor::panels
                                  : mouse_y > rect.Max.y - edge ? drop_e::AFTER
                                                                : drop_e::INTO;
 
-            constexpr ImGuiDragDropFlags flags =
-                ImGuiDragDropFlags_AcceptBeforeDelivery | ImGuiDragDropFlags_AcceptNoDrawDefaultRect;
-            if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload(ENTITY_PAYLOAD, flags))
+            if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload(ENTITY_PAYLOAD, DROP_FLAGS))
             {
                 drop_t drop;
                 drop.moved = drag_moved(world, ctx, *static_cast<const u64*>(payload->Data));
@@ -547,9 +548,7 @@ namespace tau::editor::panels
             {
                 accept_asset(ecs::NULL_ENTITY);
 
-                constexpr ImGuiDragDropFlags flags =
-                    ImGuiDragDropFlags_AcceptBeforeDelivery | ImGuiDragDropFlags_AcceptNoDrawDefaultRect;
-                if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload(ENTITY_PAYLOAD, flags))
+                if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload(ENTITY_PAYLOAD, DROP_FLAGS))
                 {
                     drop_t drop;
                     drop.moved = drag_moved(world, ctx, *static_cast<const u64*>(payload->Data));
@@ -629,10 +628,7 @@ namespace tau::editor::panels
             multi_select::apply(io, ctx.selection, count, g.focused_row, guid_of);
             multi_select::keep(g.anchor, ctx.selection, count, guid_of);
 
-            for (const auto& [guid, open] : g.toggled_open)
-            {
-                if (open ? g.open.insert(guid).second : g.open.erase(guid) != 0) { g.open_version++; }
-            }
+            for (const auto& [guid, open] : g.toggled_open) { set_open(guid, open); }
             g.toggled_open.clear();
         }
 

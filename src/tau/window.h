@@ -24,7 +24,7 @@ namespace tau::window
         vec2 max;
     };
 
-    // a custom title bar's areas, for the hit test of the events after it
+    // a custom title bar's areas for the hit test
     struct title_bar_t
     {
         // drags the window, a double-click toggles maximise
@@ -50,8 +50,6 @@ namespace tau::window
     TAU_ENGINE_API void toggle_maximize();
     TAU_ENGINE_API bool maximized();
     TAU_ENGINE_API bool minimized();
-    // the window manager's menu (move, size, close, ...) at a window point
-    TAU_ENGINE_API void show_system_menu(vec2 at);
 
     namespace detail
     {

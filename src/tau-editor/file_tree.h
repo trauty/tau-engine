@@ -2,6 +2,7 @@
 
 #include "tau/defines.h"
 
+#include <algorithm>
 #include <filesystem>
 #include <memory>
 #include <span>
@@ -53,8 +54,6 @@ namespace tau::editor::file_tree
     template <typename F>
     void for_children(std::span<const entry_t> entries, const std::string& rel, F&& fn);
 } // namespace tau::editor::file_tree
-
-#include <algorithm>
 
 namespace tau::editor::file_tree
 {

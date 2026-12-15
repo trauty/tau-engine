@@ -194,7 +194,7 @@ namespace tau::assets
     // the assets and every dep of theirs, each once: how many finished (ready or failed); a dep counts from when its
     // user has loaded, so the total grows as they do
     TAU_ENGINE_API settled_t settled(std::span<const asset_handle_t> handles);
-    // the same walk: the assets and the deps known so far, each once, the given ones first (a thumbnail's file stamps)
+    // the same walk: the assets and the deps known so far, each once, the given ones first
     TAU_ENGINE_API std::vector<asset_handle_t> closure(std::span<const asset_handle_t> handles);
 
     // in-flight loads stay

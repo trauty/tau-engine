@@ -8,9 +8,11 @@
 #include "tau-editor/preview.h"
 #include "tau/asset.h"
 #include "tau/assets/texture.h"
+#include "tau/bytes.h"
 #include "tau/hash.h"
 #include "tau/jobs.h"
 #include "tau/log.h"
+#include "tau/os.h"
 #include "tau/render/frame.h"
 #include "tau/rhi/frame_upload.h"
 #include "tau/rhi/gpu_structs.h"
@@ -25,7 +27,6 @@
 #include <array>
 #include <atomic>
 #include <cmath>
-#include <cstdio>
 #include <cstring>
 #include <filesystem>
 #include <memory>
@@ -69,7 +70,7 @@ namespace tau::editor::thumbnails
             .sampled_alias = true,
         };
 
-        enum class state_e : u8
+        enum class tile_state_e : u8
         {
             // not looked for on disk yet
             UNKNOWN,
@@ -97,7 +98,7 @@ namespace tau::editor::thumbnails
         struct entry_t
         {
             std::string vfs;
-            state_e state = state_e::UNKNOWN;
+            tile_state_e state = tile_state_e::UNKNOWN;
             u32 slot = NO_SLOT;
             // the frame it was last asked for
             u64 wanted = 0;
@@ -219,58 +220,26 @@ namespace tau::editor::thumbnails
         }
 
         // the file: magic, version, deps (guid, mtime, size, path), the PNG
-        template <typename T>
-        void put(std::vector<u8>& out, const T& value)
-        {
-            const u8* bytes = reinterpret_cast<const u8*>(&value);
-            out.insert(out.end(), bytes, bytes + sizeof(T));
-        }
-
-        template <typename T>
-        bool take(std::span<const u8>& in, T& value)
-        {
-            if (in.size() < sizeof(T)) { return false; }
-            std::memcpy(&value, in.data(), sizeof(T));
-            in = in.subspan(sizeof(T));
-            return true;
-        }
-
         void run_read(read_t& r)
         {
-            std::vector<u8> bytes;
-            if (std::FILE* f = std::fopen(r.path.string().c_str(), "rb"))
-            {
-                std::fseek(f, 0, SEEK_END);
-                const long size = std::ftell(f);
-                std::fseek(f, 0, SEEK_SET);
-                if (size > 0)
-                {
-                    bytes.resize(static_cast<size_t>(size));
-                    if (std::fread(bytes.data(), 1, bytes.size(), f) != bytes.size()) { bytes.clear(); }
-                }
-                std::fclose(f);
-            }
-
-            std::span<const u8> in = bytes;
+            const std::optional<std::string> file = os::read_file(r.path);
+            if (!file) { return; }
+            byte_reader_t in{
+                .data = {reinterpret_cast<const u8*>(file->data()), file->size()}
+            };
             char magic[4] = {};
-            u32 version = 0;
-            u32 count = 0;
-            if (!take(in, magic) || std::memcmp(magic, MAGIC, sizeof(MAGIC)) != 0 || !take(in, version) ||
-                version != FILE_VERSION || !take(in, count))
+            if (!in.read(magic) || std::memcmp(magic, MAGIC, sizeof(MAGIC)) != 0 || in.read<u32>() != FILE_VERSION)
             {
                 return;
             }
+            const u32 count = in.read<u32>();
             for (u32 i = 0; i < count; i++)
             {
                 dep_t dep;
-                u32 length = 0;
-                if (!take(in, dep.guid) || !take(in, dep.mtime) || !take(in, dep.size) || !take(in, length) ||
-                    in.size() < length)
-                {
-                    return;
-                }
-                dep.file.assign(reinterpret_cast<const char*>(in.data()), length);
-                in = in.subspan(length);
+                in.read(dep.guid);
+                in.read(dep.mtime);
+                in.read(dep.size);
+                if (!in.str(dep.file)) { return; }
 
                 // a file changed since: the tile is stale
                 dep_t now = dep;
@@ -278,12 +247,12 @@ namespace tau::editor::thumbnails
                 r.deps.push_back(std::move(dep));
             }
 
-            u32 png_size = 0;
-            if (!take(in, png_size) || in.size() < png_size) { return; }
+            const std::span<const u8> png = in.view(in.read<u32>());
+            if (png.empty()) { return; }
             int w = 0;
             int h = 0;
             int channels = 0;
-            u8* pixels = stbi_load_from_memory(in.data(), static_cast<int>(png_size), &w, &h, &channels, 4);
+            u8* pixels = stbi_load_from_memory(png.data(), static_cast<int>(png.size()), &w, &h, &channels, 4);
             if (!pixels) { return; }
             if (w == static_cast<int>(TILE) && h == static_cast<int>(TILE))
             {
@@ -295,17 +264,16 @@ namespace tau::editor::thumbnails
 
         void run_write(write_t& w)
         {
-            std::vector<u8> bytes;
-            bytes.insert(bytes.end(), MAGIC, MAGIC + sizeof(MAGIC));
-            put(bytes, FILE_VERSION);
-            put(bytes, static_cast<u32>(w.deps.size()));
+            byte_writer_t out;
+            out.put(MAGIC, sizeof(MAGIC));
+            out.write(FILE_VERSION);
+            out.write(static_cast<u32>(w.deps.size()));
             for (const dep_t& dep : w.deps)
             {
-                put(bytes, dep.guid);
-                put(bytes, dep.mtime);
-                put(bytes, dep.size);
-                put(bytes, static_cast<u32>(dep.file.size()));
-                bytes.insert(bytes.end(), dep.file.begin(), dep.file.end());
+                out.write(dep.guid);
+                out.write(dep.mtime);
+                out.write(dep.size);
+                out.str(dep.file);
             }
 
             std::vector<u8> png;
@@ -317,24 +285,9 @@ namespace tau::editor::thumbnails
                 },
                 &png, static_cast<int>(TILE), static_cast<int>(TILE), 4, w.pixels.data(), static_cast<int>(TILE * 4));
             if (png.empty()) { return; }
-            put(bytes, static_cast<u32>(png.size()));
-            bytes.insert(bytes.end(), png.begin(), png.end());
-
-            std::error_code ec;
-            fs::create_directories(w.path.parent_path(), ec);
-            fs::path temp = w.path;
-            temp += ".tmp";
-            std::FILE* f = std::fopen(temp.string().c_str(), "wb");
-            if (!f) { return; }
-            const bool written = std::fwrite(bytes.data(), 1, bytes.size(), f) == bytes.size();
-            std::fclose(f);
-            if (!written)
-            {
-                fs::remove(temp, ec);
-                return;
-            }
-            fs::rename(temp, w.path, ec);
-            w.ok = !ec;
+            out.write(static_cast<u32>(png.size()));
+            out.put(png);
+            w.ok = os::write_file_atomic(w.path, out.data);
         }
 
         // the entry gives its slot back
@@ -371,7 +324,7 @@ namespace tau::editor::thumbnails
             if (const auto owner = g.entries.find(g.slots[best]); owner != g.entries.end() && g.slots[best] != 0)
             {
                 owner->second.slot = NO_SLOT;
-                owner->second.state = state_e::STORED;
+                owner->second.state = tile_state_e::STORED;
             }
             g.slots[best] = guid;
             e.slot = best;
@@ -381,7 +334,7 @@ namespace tau::editor::thumbnails
         bool wanted(const entry_t& e) { return e.wanted + WANTED_FRAMES >= g.frame; }
 
         bool needs_render(const entry_t& e)
-        { return e.state == state_e::QUEUED || (e.state == state_e::READY && e.stale); }
+        { return e.state == tile_state_e::QUEUED || (e.state == tile_state_e::READY && e.stale); }
 
         void drop_ahead()
         {
@@ -401,14 +354,14 @@ namespace tau::editor::thumbnails
                 }
 
                 const auto found = g.entries.find(r.guid);
-                if (found != g.entries.end() && found->second.state == state_e::READING)
+                if (found != g.entries.end() && found->second.state == tile_state_e::READING)
                 {
                     entry_t& e = found->second;
-                    if (!r.valid) { e.state = state_e::QUEUED; }
+                    if (!r.valid) { e.state = tile_state_e::QUEUED; }
                     else if (const u32 slot = claim_slot(r.guid, e); slot != NO_SLOT)
                     {
                         e.deps = std::move(r.deps);
-                        e.state = state_e::READY;
+                        e.state = tile_state_e::READY;
                         e.stale = false;
                         g.uploads.push_back({slot, std::move(r.pixels)});
                         g.stats.read++;
@@ -416,7 +369,7 @@ namespace tau::editor::thumbnails
                     else
                     {
                         e.deps = std::move(r.deps);
-                        e.state = state_e::STORED;
+                        e.state = tile_state_e::STORED;
                     }
                 }
                 it = g.reads.erase(it);
@@ -428,14 +381,14 @@ namespace tau::editor::thumbnails
             for (auto& [guid, e] : g.entries)
             {
                 if (g.reads.size() >= MAX_READS) { break; }
-                if ((e.state != state_e::UNKNOWN && e.state != state_e::STORED) || !wanted(e)) { continue; }
+                if ((e.state != tile_state_e::UNKNOWN && e.state != tile_state_e::STORED) || !wanted(e)) { continue; }
 
                 auto r = std::make_unique<read_t>();
                 r->guid = guid;
                 r->path = file_of(guid);
                 read_t* job = r.get();
                 g.reads.push_back(std::move(r));
-                e.state = state_e::READING;
+                e.state = tile_state_e::READING;
                 jobs::kick(
                     [job]
                     {
@@ -590,7 +543,7 @@ namespace tau::editor::thumbnails
 
             g.readbacks.push_back({g.rendering, renderer::READBACK_NONE, deps_of(g.stage.subject.asset), false});
             g.capture = {true, slot, static_cast<u32>(g.readbacks.size() - 1), alpha, p};
-            e.state = state_e::READY;
+            e.state = tile_state_e::READY;
             e.stale = false;
             e.deps = g.readbacks.back().deps;
             g.captured = true;
@@ -616,7 +569,7 @@ namespace tau::editor::thumbnails
                 {
                     if (it != g.entries.end())
                     {
-                        it->second.state = it->second.slot != NO_SLOT ? state_e::READY : state_e::QUEUED;
+                        it->second.state = it->second.slot != NO_SLOT ? tile_state_e::READY : tile_state_e::QUEUED;
                     }
                     preview::clear(g.stage);
                     g.rendering = 0;
@@ -636,7 +589,7 @@ namespace tau::editor::thumbnails
                     return;
                 }
                 entry_t& e = g.entries[g.rendering];
-                if (e.state == state_e::QUEUED) { e.state = state_e::RENDERING; }
+                if (e.state == tile_state_e::QUEUED) { e.state = tile_state_e::RENDERING; }
                 preview::show(g.stage, e.vfs);
             }
             load_ahead();
@@ -646,7 +599,7 @@ namespace tau::editor::thumbnails
             if (g.stage.state == preview::state_e::READY) { capture(e); }
             else if (g.stage.state == preview::state_e::NONE)
             {
-                if (e.state != state_e::READY) { e.state = state_e::NONE; }
+                if (e.state != tile_state_e::READY) { e.state = tile_state_e::NONE; }
                 e.stale = false;
                 if (g.stage.subject.asset.is_valid()) { e.deps = deps_of(g.stage.subject.asset); }
                 preview::clear(g.stage);
@@ -668,9 +621,9 @@ namespace tau::editor::thumbnails
             {
                 for (auto& [guid, e] : g.entries)
                 {
-                    if (e.state == state_e::READY)
+                    if (e.state == tile_state_e::READY)
                     {
-                        e.state = state_e::UNKNOWN;
+                        e.state = tile_state_e::UNKNOWN;
                         e.slot = NO_SLOT;
                     }
                 }
@@ -817,7 +770,7 @@ namespace tau::editor::thumbnails
                 if (const auto it = g.entries.find(g.slots[g.capture.slot]); it != g.entries.end())
                 {
                     free_slot(it->second);
-                    it->second.state = state_e::QUEUED;
+                    it->second.state = tile_state_e::QUEUED;
                 }
                 g.capture = {};
             }
@@ -870,7 +823,7 @@ namespace tau::editor::thumbnails
                        if (g.rendering != 0 && !g.captured)
                        {
                            entry_t& e = g.entries[g.rendering];
-                           if (e.state == state_e::RENDERING) { e.state = state_e::QUEUED; }
+                           if (e.state == tile_state_e::RENDERING) { e.state = tile_state_e::QUEUED; }
                        }
                        g.rendering = 0;
                        g.captured = false;
@@ -895,9 +848,9 @@ namespace tau::editor::thumbnails
             it = g.entries.emplace(guid, entry_t{}).first;
         }
         entry_t& e = it->second;
-        if (e.vfs != vfs) { e.vfs = vfs; }
+        e.vfs = vfs;
         e.wanted = g.frame;
-        if (e.state != state_e::READY || e.slot == NO_SLOT || g.atlas_id == renderer::BINDLESS_NONE)
+        if (e.state != tile_state_e::READY || e.slot == NO_SLOT || g.atlas_id == renderer::BINDLESS_NONE)
         {
             return std::nullopt;
         }
@@ -935,8 +888,11 @@ namespace tau::editor::thumbnails
                 std::any_of(e.deps.begin(), e.deps.end(), [&](const dep_t& d)
                             { return std::find(changed.begin(), changed.end(), d.guid) != changed.end(); });
             if (!shows) { continue; }
-            if (e.state == state_e::READY) { e.stale = true; }
-            else if (e.state == state_e::STORED || e.state == state_e::NONE) { e.state = state_e::QUEUED; }
+            if (e.state == tile_state_e::READY) { e.stale = true; }
+            else if (e.state == tile_state_e::STORED || e.state == tile_state_e::NONE)
+            {
+                e.state = tile_state_e::QUEUED;
+            }
         }
     }
 
@@ -948,7 +904,7 @@ namespace tau::editor::thumbnails
             static_cast<u32>(std::count_if(g.slots.begin(), g.slots.end(), [](asset_guid_t s) { return s != 0; }));
         for (const auto& [guid, e] : g.entries)
         {
-            const bool settled = e.state == state_e::NONE || (e.state == state_e::READY && !e.stale);
+            const bool settled = e.state == tile_state_e::NONE || (e.state == tile_state_e::READY && !e.stale);
             if (wanted(e) && !settled) { out.pending++; }
         }
         return out;

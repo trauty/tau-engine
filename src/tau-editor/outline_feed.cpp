@@ -5,7 +5,6 @@
 #include "tau/asset.h"
 #include "tau/assets/mesh.h"
 #include "tau/components/renderer.h"
-#include "tau/components/transform.h"
 #include "tau/ecs.h"
 #include "tau/render/outline.h"
 #include "tau/render/scene.h"

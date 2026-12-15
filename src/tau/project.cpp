@@ -13,7 +13,6 @@
 #include <cstdlib>
 #include <fstream>
 #include <functional>
-#include <iterator>
 #include <utility>
 
 namespace
@@ -238,13 +237,10 @@ namespace tau
         const std::string text = data.dump(4) + "\n";
 
         // every cook writes it: an unchanged file keeps its time
-        std::ifstream existing(file, std::ios::binary);
-        if (existing.is_open() &&
-            std::string(std::istreambuf_iterator<char>(existing), std::istreambuf_iterator<char>()) == text)
+        if (const std::optional<std::string> existing = os::read_file(file); existing && *existing == text)
         {
             return true;
         }
-        existing.close();
         return os::write_file_atomic(file, text);
     }
 

@@ -214,7 +214,7 @@ namespace tau::editor::scene_edit
                        .run =
                            [](world_t& world, editor_context_t& ctx, const request_t&)
                        {
-                           const ecs::entity_t entity = guid_system::find(world.registry, ctx.selection.primary());
+                           const ecs::entity_t entity = primary(world, ctx);
                            if (entity != ecs::NULL_ENTITY)
                            {
                                editor_camera::frame(world, scene_view::get().camera, {&entity, 1});

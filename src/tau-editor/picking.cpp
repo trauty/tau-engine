@@ -4,7 +4,6 @@
 #include "tau-editor/events.h"
 #include "tau-editor/panels/hierarchy.h"
 #include "tau/engine.h"
-#include "tau/hash.h"
 #include "tau/render/frame.h"
 #include "tau/render/scene.h"
 #include "tau/render/visbuffer.h"

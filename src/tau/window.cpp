@@ -11,9 +11,6 @@
 #include <vector>
 
 #if TAU_PLATFORM_WIN
-    #ifndef NOMINMAX
-        #define NOMINMAX
-    #endif
     #include <string>
     #include <windows.h>
     // needs windows.h first
@@ -110,6 +107,10 @@ namespace tau::window
         }
 #endif
 
+        // the window manager's menu (move, size, close, ...) at a window point
+        void show_system_menu(vec2 at)
+        { SDL_ShowWindowSystemMenu(g_window, static_cast<int>(at.x), static_cast<int>(at.y)); }
+
         void apply(bool custom)
         {
             if (!SDL_SetWindowHitTest(g_window, custom ? hit_test : nullptr, nullptr))
@@ -145,12 +146,13 @@ namespace tau::window
         // ImGui's SDL backend sets it to 0 for its panel windows: the main window would lose the caption style, and
         // with it snapping and the animations
         const char* hint = SDL_GetHint("SDL_BORDERLESS_WINDOWED_STYLE");
-        const std::string previous = hint ? hint : "";
+        const bool had_hint = hint != nullptr;
+        const std::string previous = had_hint ? hint : "";
         SDL_SetHint("SDL_BORDERLESS_WINDOWED_STYLE", "1");
 #endif
         SDL_SetWindowBordered(g_window, !custom);
 #if TAU_PLATFORM_WIN
-        if (hint) { SDL_SetHint("SDL_BORDERLESS_WINDOWED_STYLE", previous.c_str()); }
+        if (had_hint) { SDL_SetHint("SDL_BORDERLESS_WINDOWED_STYLE", previous.c_str()); }
         else
         {
             SDL_ResetHint("SDL_BORDERLESS_WINDOWED_STYLE");
@@ -196,11 +198,6 @@ namespace tau::window
 
     bool minimized() { return g_window && (SDL_GetWindowFlags(g_window) & SDL_WINDOW_MINIMIZED); }
 
-    void show_system_menu(vec2 at)
-    {
-        if (g_window) { SDL_ShowWindowSystemMenu(g_window, static_cast<int>(at.x), static_cast<int>(at.y)); }
-    }
-
     namespace detail
     {
         void init(SDL_Window* window, bool custom_title_bar)
@@ -230,7 +227,10 @@ namespace tau::window
         void shutdown()
         {
             g_window = nullptr;
+            g_custom = false;
+            g_bar = {};
             g_holes = {};
+            g_border = 0.0f;
             SDL_QuitSubSystem(SDL_INIT_VIDEO);
             SDL_Quit();
         }

@@ -114,7 +114,7 @@ namespace tau::editor::editor_camera
         auto merge = [&](vec3 c, f32 r)
         {
             const vec3 offset = c - center;
-            const f32 distance = std::sqrt(dot(offset, offset));
+            const f32 distance = length(offset);
             if (!any || distance + radius <= r)
             {
                 center = c;

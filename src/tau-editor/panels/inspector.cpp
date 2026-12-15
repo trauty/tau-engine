@@ -12,6 +12,7 @@
 #include "tau-editor/prefab_edit.h"
 #include "tau-editor/prefab_stage.h"
 #include "tau-editor/preview.h"
+#include "tau-editor/scene_edit.h"
 #include "tau-editor/widgets.h"
 #include "tau/asset.h"
 #include "tau/assets/material.h"
@@ -20,7 +21,6 @@
 #include "tau/assets/texture.h"
 #include "tau/components/enabled.h"
 #include "tau/components/prefab.h"
-#include "tau/components/tag.h"
 #include "tau/components/transform.h"
 #include "tau/components/unresolved.h"
 #include "tau/ecs_fwd.h"
@@ -202,9 +202,7 @@ namespace tau::editor::panels
         {
             if (entity == tau::ecs::NULL_ENTITY) { return "None"; }
             if (!world.registry.valid(entity)) { return "Missing"; }
-
-            const tau::tag_t* tag = world.registry.try_get<tau::tag_t>(entity);
-            return tag ? tag->name : "Entity " + std::to_string(tau::ecs::get_entity_id(entity));
+            return tau::editor::scene_edit::display_name(world, entity);
         }
 
         bool draw_entity_ref(tau::world_t& world, const char* label, tau::ecs::entity_t& entity)

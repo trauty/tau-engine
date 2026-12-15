@@ -10,6 +10,7 @@
 #include "tau-editor/history.h"
 #include "tau-editor/prefab_stage.h"
 #include "tau-editor/preview.h"
+#include "tau-editor/scene_edit.h"
 #include "tau/asset.h"
 #include "tau/assets/prefab.h"
 #include "tau/components/prefab.h"
@@ -79,21 +80,11 @@ namespace tau::editor::prefab_edit
             return out;
         }
 
-        void append_subtree(const world_t& world, ecs::entity_t root, std::vector<ecs::entity_t>& out)
-        {
-            out.push_back(root);
-            for (ecs::entity_t child = transform_system::first_child(world.registry, root); child != ecs::NULL_ENTITY;
-                 child = transform_system::next_sibling(world.registry, child))
-            {
-                append_subtree(world, child, out);
-            }
-        }
-
         // the subtree, then the transform-less parts of the instances in it (outside every subtree)
         std::vector<ecs::entity_t> instance_entities(world_t& world, ecs::entity_t root)
         {
             std::vector<ecs::entity_t> out;
-            append_subtree(world, root, out);
+            scene_edit::append_subtree(world, root, out);
             prefab::append_loose_parts(world, {&root, 1}, out);
             return out;
         }
@@ -369,7 +360,7 @@ namespace tau::editor::prefab_edit
     nlohmann::json data_of(world_t& world, ecs::entity_t root, const nlohmann::json& prefab_guid)
     {
         std::vector<ecs::entity_t> entities;
-        append_subtree(world, root, entities);
+        scene_edit::append_subtree(world, root, entities);
         for (const ecs::entity_t entity : world.registry.view<ecs::entity_t>())
         {
             if (entity != root && !world.registry.all_of<transform_t>(entity)) { entities.push_back(entity); }

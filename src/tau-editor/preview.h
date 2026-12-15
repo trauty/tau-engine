@@ -9,19 +9,12 @@
 #include <memory>
 #include <string>
 
-namespace tau
-{
-    struct editor_context_t;
-    struct texture_t;
-} // namespace tau
+namespace tau { struct texture_t; } // namespace tau
 
 // a world showing one asset at a time under a fixed rig: a constant sky, a key directional light fixed in the world,
 // a camera at the top priority with manual exposure. The inspector's live preview and the thumbnails each own one
 namespace tau::editor::preview
 {
-    // the subject's sphere: material previews
-    constexpr std::string_view SPHERE_MESH = "engine://assets/models/sphere.glb/sphere.mesh";
-
     enum class state_e : u8
     {
         EMPTY,
@@ -97,5 +90,5 @@ namespace tau::editor::preview
     // resets; drawn and rendered only while shown
     void draw_live(const std::string& vfs);
     // once a frame after the UI: the live preview's view, its subject dropped when it was not drawn
-    void update_live(const editor_context_t& ctx);
+    void update_live();
 } // namespace tau::editor::preview

@@ -2,6 +2,7 @@
 
 #include "imgui.h"
 #include "tau-editor/panels/inspector.h"
+#include "tau-editor/widgets.h"
 
 #include <algorithm>
 
@@ -10,7 +11,6 @@ namespace tau::editor::panels
     namespace
     {
         constexpr ImVec4 SET_COLOR = {0.45f, 0.72f, 1.0f, 1.0f};
-        constexpr ImVec4 PINNED_COLOR = {1.0f, 0.6f, 0.2f, 1.0f};
 
         struct marks_t
         {
@@ -63,7 +63,7 @@ namespace tau::editor::panels
                     ImGui::TableNextRow();
                     ImGui::TableNextColumn();
 
-                    if (pinned || is_set) { draw_mark(pinned ? PINNED_COLOR : SET_COLOR); }
+                    if (pinned || is_set) { draw_mark(pinned ? widgets::WARNING_COLOR : SET_COLOR); }
 
                     ImGui::BeginDisabled(pinned);
                     if (draw_field(world, instance, field) && !out) { out = override_edit_t{path, false}; }

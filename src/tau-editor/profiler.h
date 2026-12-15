@@ -36,6 +36,6 @@ namespace tau::editor::profiler
     // every frame after the scene view: pulls the completed frames, the window while open
     void draw();
 
-    // "CPU 4.1  GPU 6.8  frame 16.7 ms (60 fps)  memory 1.43 / 2.00 GB", refreshed 4x a second; empty before
+    // "CPU 4.10  GPU 6.80  frame 16.70 ms (60 fps)  VRAM 1.43 GB / 2.00 GB", refreshed 4x a second; empty before
     const std::string& overlay_line();
 } // namespace tau::editor::profiler

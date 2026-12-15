@@ -53,17 +53,7 @@ namespace tau::editor::panels
         if (ImGui::IsItemHovered()) { ImGui::SetTooltip("Snap steps, used while Ctrl is held during a drag"); }
         if (ImGui::BeginPopup("SnapSettings"))
         {
-            bool edited = false;
-            handles::snaps_t& snaps = handles::snaps();
-            ImGui::SetNextItemWidth(120.0f);
-            ImGui::DragFloat("Move", &snaps.move, 0.05f, 0.001f, 1000.0f, "%.3f");
-            edited |= ImGui::IsItemDeactivatedAfterEdit();
-            ImGui::SetNextItemWidth(120.0f);
-            ImGui::DragFloat("Rotate", &snaps.rotate_deg, 0.5f, 0.1f, 180.0f, "%.1f deg");
-            edited |= ImGui::IsItemDeactivatedAfterEdit();
-            ImGui::SetNextItemWidth(120.0f);
-            ImGui::DragFloat("Scale", &snaps.scale, 0.01f, 0.001f, 10.0f, "%.3f");
-            edited |= ImGui::IsItemDeactivatedAfterEdit();
+            const bool edited = handles::edit_snaps(120.0f);
             ImGui::TextDisabled("Hold Ctrl while dragging");
             if (edited) { settings::save(); }
             ImGui::EndPopup();

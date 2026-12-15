@@ -89,9 +89,10 @@ function apply_links(target, info, static)
     if target:is_plat("linux") then
         target:add("syslinks", "pthread", "m", "dl")
     elseif target:is_plat("windows") then
+        -- the engine target's windows syslinks (xmake.lua)
         target:add("syslinks", "user32", "gdi32", "winmm", "imm32", "ole32", "oleaut32",
             "version", "uuid", "advapi32", "setupapi", "shell32",
-            "cfgmgr32", "kernel32")
+            "cfgmgr32", "kernel32", "dwmapi")
     end
 end
 

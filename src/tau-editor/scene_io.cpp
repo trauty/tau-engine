@@ -101,9 +101,8 @@ namespace tau::editor::scene_io
                                               .enabled = &editing,
                                               .run = [](world_t&, editor_context_t& ctx, const commands::request_t&)
                                               {
-                                                  SDL_ShowOpenFileDialog(open_scene_callback, nullptr,
-                                                                         window::handle(), &SCENE_FILTER, 1,
-                                                                         dialog_dir(ctx), false);
+                                                  SDL_ShowOpenFileDialog(open_scene_callback, nullptr, window::handle(),
+                                                                         &SCENE_FILTER, 1, dialog_dir(ctx), false);
                                               }});
         commands::set(command_e::LOAD_SCENE,
                       {.label = "Open Scene",
