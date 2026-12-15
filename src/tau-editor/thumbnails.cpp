@@ -584,7 +584,8 @@ namespace tau::editor::thumbnails
                 alpha = !g.stage.transparent;
                 p.src_size = {RENDER, RENDER};
                 renderer::frame::submit_output_target(OUTPUT, {RENDER, RENDER}, VIEW);
-                renderer::frame::submit_view(VIEW, preview::view(g.stage, preview::default_orbit(), 1.0f));
+                renderer::frame::submit_view(VIEW,
+                                             preview::view(g.stage, preview::default_orbit(), 1.0f, "Thumbnails"));
             }
 
             g.readbacks.push_back({g.rendering, renderer::READBACK_NONE, deps_of(g.stage.subject.asset), false});

@@ -526,11 +526,12 @@ namespace tau::renderer::device
             u32 category = 0;
             u32 group = 0;
             kind_e kind = kind_e::MEMORY;
+            bool device_local = true;
             u32 count = 0;
             u64 bytes = 0;
         };
 
-        // the counters by (category, group, kind); the row's index + 1 in each allocation's user data
+        // the counters by (category, group, kind, heap); the row's index + 1 in each allocation's user data
         struct counters_t
         {
             std::mutex mutex;
@@ -540,6 +541,7 @@ namespace tau::renderer::device
             flat_map_t<u32> lookup;
             u64 bytes = 0;
             u32 count = 0;
+            u64 device_local_bytes = 0;
         };
         counters_t g_counters;
         // creates between VMA's call and their count, destroys between their count and VMA's call: the check waits
@@ -548,38 +550,49 @@ namespace tau::renderer::device
         u64 g_checks = 0;
 
         // under the mutex
-        u32 row_of(const memory_tag_t& tag, kind_e kind)
+        u32 row_of(const memory_tag_t& tag, kind_e kind, bool device_local)
         {
             const u32 category = g_counters.names.intern(tag.category && *tag.category ? tag.category : "Other");
             const u32 group = g_counters.names.intern(tag.group ? tag.group : "");
-            for (u32 key = (category * 0x9E3779B1u) ^ (group * 0x85EBCA77u) ^ static_cast<u32>(kind);; key++)
+            const u32 hash = (category * 0x9E3779B1u) ^ (group * 0x85EBCA77u) ^ static_cast<u32>(kind) ^
+                             (device_local ? 0x10000u : 0u);
+            for (u32 key = hash;; key++)
             {
                 const u32* row = g_counters.lookup.find(key);
                 if (!row)
                 {
                     const u32 added = static_cast<u32>(g_counters.rows.size());
-                    g_counters.rows.push_back({.category = category, .group = group, .kind = kind});
+                    g_counters.rows.push_back(
+                        {.category = category, .group = group, .kind = kind, .device_local = device_local});
                     g_counters.lookup[key] = added;
                     return added;
                 }
                 const counter_t& c = g_counters.rows[*row];
-                if (c.category == category && c.group == group && c.kind == kind) { return *row; }
+                if (c.category == category && c.group == group && c.kind == kind && c.device_local == device_local)
+                {
+                    return *row;
+                }
             }
         }
 
-        void count_created(VmaAllocation allocation, const memory_tag_t& tag, kind_e kind, VkDeviceSize size)
+        void count_created(VmaAllocation allocation, const memory_tag_t& tag, kind_e kind,
+                           const VmaAllocationInfo& info)
         {
             // VMA copies the name: its stats string and leak reports show the group
             vmaSetAllocationName(ctx.allocator, allocation, tag.group);
+            VkMemoryPropertyFlags flags = 0;
+            vmaGetMemoryTypeProperties(ctx.allocator, info.memoryType, &flags);
+            const bool device_local = (flags & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT) != 0;
             std::scoped_lock lock(g_counters.mutex);
-            const u32 row = row_of(tag, kind);
+            const u32 row = row_of(tag, kind, device_local);
             vmaSetAllocationUserData(ctx.allocator, allocation,
                                      reinterpret_cast<void*>(static_cast<uintptr_t>(row) + 1));
             counter_t& c = g_counters.rows[row];
             c.count++;
-            c.bytes += size;
+            c.bytes += info.size;
             g_counters.count++;
-            g_counters.bytes += size;
+            g_counters.bytes += info.size;
+            if (device_local) { g_counters.device_local_bytes += info.size; }
         }
 
         void count_destroyed(VmaAllocation allocation)
@@ -595,6 +608,7 @@ namespace tau::renderer::device
             c.bytes -= info.size;
             g_counters.count--;
             g_counters.bytes -= info.size;
+            if (c.device_local) { g_counters.device_local_bytes -= info.size; }
         }
 
         // a create's VMA call and its count as one change for check_memory_counters
@@ -605,7 +619,7 @@ namespace tau::renderer::device
             g_pending.fetch_add(1);
             VmaAllocationInfo info = {};
             const VkResult result = create(info);
-            if (result == VK_SUCCESS) { count_created(allocation, tag, kind, info.size); }
+            if (result == VK_SUCCESS) { count_created(allocation, tag, kind, info); }
             g_pending.fetch_sub(1);
             if (out) { *out = info; }
             return result;
@@ -670,6 +684,7 @@ namespace tau::renderer::device
                     .category = g_counters.names.get(c.category),
                     .group = g_counters.names.get(c.group),
                     .kind = KIND_NAMES[static_cast<u32>(c.kind)],
+                    .device_local = c.device_local,
                     .count = c.count,
                     .bytes = c.bytes,
                 });
@@ -681,7 +696,8 @@ namespace tau::renderer::device
                       if (a.bytes != b.bytes) { return a.bytes > b.bytes; }
                       if (const i32 c = std::strcmp(a.category, b.category); c != 0) { return c < 0; }
                       if (const i32 g = std::strcmp(a.group, b.group); g != 0) { return g < 0; }
-                      return std::strcmp(a.kind, b.kind) < 0;
+                      if (const i32 k = std::strcmp(a.kind, b.kind); k != 0) { return k < 0; }
+                      return a.device_local > b.device_local;
                   });
     }
 
@@ -697,6 +713,7 @@ namespace tau::renderer::device
         {
             t.held += budgets[h].statistics.blockBytes;
             if ((props->memoryHeaps[h].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) == 0) { continue; }
+            t.device_local_held += budgets[h].statistics.blockBytes;
             t.device_usage += budgets[h].usage;
             t.device_budget += budgets[h].budget;
         }
@@ -704,6 +721,7 @@ namespace tau::renderer::device
         std::scoped_lock lock(g_counters.mutex);
         t.bytes = g_counters.bytes;
         t.count = g_counters.count;
+        t.device_local_bytes = g_counters.device_local_bytes;
         return t;
     }
 

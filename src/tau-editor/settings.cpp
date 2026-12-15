@@ -7,6 +7,7 @@
 #include "tau-editor/editor_context.h"
 #include "tau-editor/events.h"
 #include "tau-editor/handles.h"
+#include "tau-editor/profiler.h"
 #include "tau-editor/project_manager.h"
 #include "tau-editor/scene_view.h"
 #include "tau/log.h"
@@ -138,6 +139,31 @@ namespace tau::editor::settings
                 }
             }
             scene_view::set_options(options);
+        }
+
+        nlohmann::json save_profiler()
+        {
+            const profiler::options_t& options = profiler::options();
+            return {
+                {"open",   options.open                                                       },
+                {"span_s", options.span_s                                                     },
+                {"gpu",    options.gpu_mode == profiler::gpu_mode_e::FLAT ? "by_cost" : "tree"},
+                {"filter", options.filter                                                     },
+            };
+        }
+
+        void load_profiler(const nlohmann::json& data)
+        {
+            profiler::options_t options;
+            if (data.is_object())
+            {
+                options.open = data.value("open", options.open);
+                options.span_s = data.value("span_s", options.span_s);
+                options.gpu_mode = data.value("gpu", std::string{}) == "by_cost" ? profiler::gpu_mode_e::FLAT
+                                                                                 : profiler::gpu_mode_e::TREE;
+                options.filter = data.value("filter", options.filter);
+            }
+            profiler::set_options(options);
         }
 
         void apply_look()
@@ -414,6 +440,7 @@ namespace tau::editor::settings
             const nlohmann::json debug = data.value("debug", nlohmann::json::object());
             renderer::settings::load_debug(debug.is_object() ? debug.dump() : "{}");
             load_scene_view(data.value("scene_view", nlohmann::json::object()));
+            load_profiler(data.value("profiler", nlohmann::json::object()));
         }
         else
         {
@@ -454,6 +481,7 @@ namespace tau::editor::settings
             {"snap",       std::move(snap)                               },
             {"fly_speed",  tidy(editor_camera::fly_speed())              },
             {"scene_view", save_scene_view()                             },
+            {"profiler",   save_profiler()                               },
             {"debug",      parse_object(renderer::settings::save_debug())},
             {"graphics",   g_graphics                                    },
         };

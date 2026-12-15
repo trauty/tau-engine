@@ -29,6 +29,7 @@
 #include "tau-editor/prefab_edit.h"
 #include "tau-editor/prefab_stage.h"
 #include "tau-editor/preview.h"
+#include "tau-editor/profiler.h"
 #include "tau-editor/project_manager.h"
 #include "tau-editor/project_open.h"
 #include "tau-editor/project_settings.h"
@@ -246,6 +247,7 @@ static void update_editor_ui(tau::editor_context_t& ctx)
 
     tau::editor::project_settings::draw(world, ctx);
     tau::editor::graphics_settings::draw(world, ctx);
+    tau::editor::profiler::draw();
     // one modal at a time: a waiting command cancels the switch, then asks
     tau::editor::project_open::draw_gate(ctx);
     if (!tau::editor::project_open::busy()) { tau::editor::commands::draw_unsaved_prompt(ctx); }
@@ -361,6 +363,7 @@ int main(int argc, char** argv)
     tau::editor::project_open::init(editor_ctx);
     tau::editor::project_settings::init();
     tau::editor::graphics_settings::init();
+    tau::editor::profiler::init();
     tau::editor::settings::init();
     tau::editor::commands::set(
         tau::editor::commands::command_e::CAPTURE_GPU_FRAME,

@@ -12,6 +12,7 @@
 #include "tau-editor/panels/asset_browser.h"
 #include "tau-editor/picking.h"
 #include "tau-editor/prefab_stage.h"
+#include "tau-editor/profiler.h"
 #include "tau-editor/settings.h"
 #include "tau/asset.h"
 #include "tau/assets/material.h"
@@ -336,10 +337,12 @@ namespace tau::editor::scene_view
                           label);
         }
 
-        // the renderer's stats lines for the scene view, top left, the exposure histogram under them
+        // the profiler's line and the renderer's stats lines for the scene view, top left, the exposure histogram under
+        // them
         void draw_stats(ImVec2 at)
         {
             renderer::stats::sink_t lines;
+            if (!profiler::overlay_line().empty()) { lines.text = profiler::overlay_line() + '\n'; }
             renderer::stats::write(renderer::frame::MAIN_VIEW, lines);
             if (!lines.text.empty() && lines.text.back() == '\n') { lines.text.pop_back(); }
             const char* text = lines.text.c_str();

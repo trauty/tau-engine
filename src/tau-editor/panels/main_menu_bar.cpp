@@ -78,6 +78,7 @@ namespace tau::editor::panels
                     "Keep the culling camera, its Hi-Z and the LOD levels; fly around to see what it drew.");
             }
             commands::menu_item(ctx, command_e::STATS);
+            commands::menu_item(ctx, command_e::PROFILER);
             commands::menu_item(ctx, command_e::RENDER_DEBUG);
             ImGui::EndMenu();
         }

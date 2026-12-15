@@ -85,8 +85,8 @@ namespace tau::editor::preview
     // BLASes are; a reload of the subject or a dep of it spawns it again
     void update(stage_t& stage);
 
-    // a view of the READY subject in the stage's world (the output's aspect)
-    renderer::frame::view_desc_t view(const stage_t& stage, const orbit_t& orbit, f32 aspect);
+    // a view of the READY subject in the stage's world (the output's aspect); label: its row in the profiler
+    renderer::frame::view_desc_t view(const stage_t& stage, const orbit_t& orbit, f32 aspect, const char* label);
 
     // world subjects: the type's entries in asset_editors
     bool spawn_mesh(world_t& world, ecs::entity_t root, asset_handle_t asset);

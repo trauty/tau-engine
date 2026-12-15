@@ -77,6 +77,7 @@ namespace tau::editor::commands
         PROJECT_SETTINGS,
         GRAPHICS_SETTINGS,
         RENDER_DEBUG,
+        PROFILER,
         FREEZE_CULLING,
         CAPTURE_GPU_FRAME,
         COUNT,

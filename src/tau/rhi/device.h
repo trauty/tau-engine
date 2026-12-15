@@ -89,19 +89,25 @@ namespace tau::renderer::device
         const char* group = "";
         // buffer, image or memory (raw, a graph heap)
         const char* kind = "memory";
+        // in a DEVICE_LOCAL memory type (VRAM, a mapped BAR buffer too); else system memory (staging, readback)
+        bool device_local = true;
         u32 count = 0;
         u64 bytes = 0;
     };
-    // live allocations by category, group and kind, largest first (ties by name); out's capacity is reused
+    // live allocations by category, group, kind and heap, largest first (ties by name); out's capacity is reused
     TAU_ENGINE_API void memory_rows(std::vector<memory_row_t>& out);
 
     struct memory_totals_t
     {
-        // the live allocations' sizes (memory_rows summed)
+        // the live allocations' sizes (memory_rows summed), and those in device-local memory types (what the level's
+        // target counts)
         u64 bytes = 0;
         u32 count = 0;
-        // VMA's memory blocks: the allocations and the free space between them, what the process holds
+        u64 device_local_bytes = 0;
+        // VMA's memory blocks: the allocations and the free space between them, what the process holds; and the
+        // device-local heaps' blocks
         u64 held = 0;
+        u64 device_local_held = 0;
         // the device-local heaps: this process's use and what the system lets it use; the driver's numbers with
         // VK_EXT_memory_budget, else VMA's estimate (held, 80 % of the heaps)
         u64 device_usage = 0;

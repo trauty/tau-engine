@@ -290,7 +290,7 @@ namespace tau::editor::preview
         }
     }
 
-    renderer::frame::view_desc_t view(const stage_t& stage, const orbit_t& orbit, f32 aspect)
+    renderer::frame::view_desc_t view(const stage_t& stage, const orbit_t& orbit, f32 aspect, const char* label)
     {
         const quat rotation = orbit_rotation(orbit.yaw, orbit.pitch);
         const vec3 forward = tau::forward(rotation);
@@ -303,7 +303,8 @@ namespace tau::editor::preview
                 .up = tau::up(rotation),
                 .fov_deg = FOV_DEG,
                 .z_near = std::max((distance - radius) * 0.5f, distance * 0.001f),
-                .world = stage.world.get()};
+                .world = stage.world.get(),
+                .label = label};
     }
 
     bool spawn_mesh(world_t& world, ecs::entity_t root, asset_handle_t asset)
@@ -394,8 +395,8 @@ namespace tau::editor::preview
         {
             renderer::frame::submit_output_target(LIVE_OUTPUT, {g_live.width, g_live.height}, LIVE_VIEW);
             renderer::frame::submit_view(
-                LIVE_VIEW,
-                view(g_live.stage, g_live.orbit, static_cast<f32>(g_live.width) / static_cast<f32>(g_live.height)));
+                LIVE_VIEW, view(g_live.stage, g_live.orbit,
+                                static_cast<f32>(g_live.width) / static_cast<f32>(g_live.height), "Preview"));
         }
         g_live.width = 0;
         g_live.height = 0;
