@@ -77,8 +77,8 @@ namespace tau::gpu
         // far from the world origin
         float4x4 inv_view_proj_rel;
 
-        // the world's scene, 0 when none (tlas: nothing built)
-        uint64_t tlas;
+        // the world's scene, 0 when none (trace_root: nothing built; the TLAS or the software top level)
+        uint64_t trace_root;
         uint64_t instances;     // Instance per instance slot
         uint64_t mesh_parts;    // MeshPart per part slot
         uint64_t material_rows; // MaterialRow per row

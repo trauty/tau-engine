@@ -357,8 +357,8 @@ namespace tau::renderer
         // DecalRecord rows from the scene's decal_first, bounds beside them
         TAU_ENGINE_API graph::buffer_h decal_records(const render_scene_t& scene);
         TAU_ENGINE_API graph::buffer_h decal_bounds(const render_scene_t& scene);
-        // 0 until built
-        TAU_ENGINE_API VkDeviceAddress tlas_address(const render_scene_t& scene);
+        // the top level the trace functions walk: the TLAS, or the software one without ray queries; 0 until built
+        TAU_ENGINE_API VkDeviceAddress trace_root(const render_scene_t& scene);
         // the trace functions have a top level to walk
         TAU_ENGINE_API bool traceable(const render_scene_t& scene);
 

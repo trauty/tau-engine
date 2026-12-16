@@ -1,6 +1,8 @@
 #include "bvh.h"
 
+#include "tau/log.h"
 #include "tau/profiling.h"
+#include "tau/rhi/shader_shared.h"
 
 // scalar builds on one thread: parts build on the loading job, the top level on the frame's
 #define NO_DOUBLE_PRECISION_SUPPORT
@@ -12,6 +14,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <bit>
 #include <cmath>
 #include <cstring>
@@ -25,6 +28,20 @@ namespace tau::renderer::bvh
         constexpr f32 FAR = std::numeric_limits<f32>::max();
         // a refit tree's cost over its build's past this: build again
         constexpr f32 REFIT_LOOSENESS = 1.5f;
+        static_assert(TAU_BVH_FORCE_NO_OPAQUE == VK_GEOMETRY_INSTANCE_FORCE_NO_OPAQUE_BIT_KHR);
+
+        // the deepest part built, for the walk's stack
+        std::atomic<u32> g_part_levels = 0;
+        std::atomic<bool> g_stack_warned = false;
+
+        // a walk stacks one entry per level below each root: a top level path and a part's
+        void check_stack(u32 top_levels)
+        {
+            const u32 part_levels = g_part_levels.load(std::memory_order_relaxed);
+            if (top_levels + part_levels <= TAU_BVH_STACK + 2 || g_stack_warned.exchange(true)) { return; }
+            TAU_LOG_WARN("BVH", "{} top level and {} part levels pass the walk's stack of {}: rays may miss",
+                         top_levels, part_levels, TAU_BVH_STACK);
+        }
 
         vec3 vmin(vec3 a, vec3 b) { return {std::min(a.x, b.x), std::min(a.y, b.y), std::min(a.z, b.z)}; }
         vec3 vmax(vec3 a, vec3 b) { return {std::max(a.x, b.x), std::max(a.y, b.y), std::max(a.z, b.z)}; }
@@ -318,7 +335,11 @@ namespace tau::renderer::bvh
         // refit: the layout of the last build, its boxes again
         void encode_top(top_t& top, std::span<const instance_t> instances, std::vector<u8>& blob, bool refit)
         {
-            if (!refit) { lay_out(top.tree, top.layout); }
+            if (!refit)
+            {
+                lay_out(top.tree, top.layout);
+                check_stack(static_cast<u32>(top.layout.depths.size()) - 1);
+            }
             write_blob(
                 top.tree, top.layout, INSTANCE_BYTES,
                 [&](u32 prim, u8* out)
@@ -358,6 +379,9 @@ namespace tau::renderer::bvh
         collapse(binary, tree);
         layout_t layout;
         lay_out(tree, layout);
+        const u32 levels = static_cast<u32>(layout.depths.size()) - 1;
+        u32 seen = g_part_levels.load(std::memory_order_relaxed);
+        while (levels > seen && !g_part_levels.compare_exchange_weak(seen, levels, std::memory_order_relaxed)) {}
         write_blob(
             tree, layout, TRIANGLE_BYTES,
             [&](u32 prim, u8* dst)

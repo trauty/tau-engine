@@ -1543,9 +1543,12 @@ namespace tau::renderer::scene
         table::import(s.decals, view);
     }
 
-    // software rays: 0 (rays miss) until tau_software_trace walks tlas_t::software
-    VkDeviceAddress tlas_address(const render_scene_t& s) { return s.tlas.built ? s.tlas.address : 0; }
-    bool traceable(const render_scene_t& s) { return tlas_address(s) != 0; }
+    VkDeviceAddress trace_root(const render_scene_t& s)
+    {
+        if (!s.tlas.built) { return 0; }
+        return ctx.caps.ray_query ? s.tlas.address : s.tlas.software.address;
+    }
+    bool traceable(const render_scene_t& s) { return trace_root(s) != 0; }
 
     graph::buffer_h instances(const render_scene_t& s) { return table::buffer(s.instances, 0); }
     void sync_decal_lights(render_scene_t& s, std::span<const decal_light_desc_t> lights)

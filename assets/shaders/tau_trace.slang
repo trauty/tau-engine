@@ -13,8 +13,9 @@ __exported import tau_hit_record;
 public bool trace_closest(float3 origin, float3 dir, float tmax, uint mask, out TraceHit hit, float tmin = 0.0f)
 {
     hit = { tmax, TAU_INSTANCE_NONE, 0u, float2(0.0f), true };
-    if (globals.tlas == 0) { return false; }
-    if (TAU_SOFTWARE_RAYS) { return software_trace_closest(origin, dir, tmax, mask, tmin, hit); }
+    if (globals.trace_root == 0) { return false; }
+    if (TAU_SOFTWARE_RAYS)
+    { return software_trace_closest(globals.trace_root, origin, dir, tmin, tmax, mask, RayAlpha(), hit); }
 
     RayDesc ray;
     ray.Origin = origin;
@@ -22,7 +23,7 @@ public bool trace_closest(float3 origin, float3 dir, float tmax, uint mask, out 
     ray.TMin = tmin;
     ray.TMax = tmax;
     RayQuery<RAY_FLAG_NONE> q;
-    q.TraceRayInline(RaytracingAccelerationStructure(globals.tlas), RAY_FLAG_NONE, mask, ray);
+    q.TraceRayInline(RaytracingAccelerationStructure(globals.trace_root), RAY_FLAG_NONE, mask, ray);
     while (q.Proceed())
     {
         // only masked instances are non opaque
@@ -49,8 +50,8 @@ public float past_hit(float t) { return t + 1e-5f * t + 1e-5f; }
 // nothing blocks the ray before tmax: any hit ends it
 public bool trace_visible(float3 origin, float3 dir, float tmax, uint mask)
 {
-    if (globals.tlas == 0) { return true; }
-    if (TAU_SOFTWARE_RAYS) { return software_trace_visible(origin, dir, tmax, mask); }
+    if (globals.trace_root == 0) { return true; }
+    if (TAU_SOFTWARE_RAYS) { return software_trace_visible(globals.trace_root, origin, dir, tmax, mask, RayAlpha()); }
 
     RayDesc ray;
     ray.Origin = origin;
@@ -58,7 +59,7 @@ public bool trace_visible(float3 origin, float3 dir, float tmax, uint mask)
     ray.TMin = 0.0f;
     ray.TMax = tmax;
     RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH> q;
-    q.TraceRayInline(RaytracingAccelerationStructure(globals.tlas), RAY_FLAG_NONE, mask, ray);
+    q.TraceRayInline(RaytracingAccelerationStructure(globals.trace_root), RAY_FLAG_NONE, mask, ray);
     while (q.Proceed())
     {
         if (q.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE &&
@@ -108,8 +109,9 @@ public float3 hit_geo_normal(TraceHit hit)
 public bool trace_occluder(float3 origin, float3 dir, float tmax, uint mask, out float t)
 {
     t = tmax;
-    if (globals.tlas == 0) { return false; }
-    if (TAU_SOFTWARE_RAYS) { return software_trace_occluder(origin, dir, tmax, mask, t); }
+    if (globals.trace_root == 0) { return false; }
+    if (TAU_SOFTWARE_RAYS)
+    { return software_trace_occluder(globals.trace_root, origin, dir, tmax, mask, RayAlpha(), t); }
 
     RayDesc ray;
     ray.Origin = origin;
@@ -117,7 +119,7 @@ public bool trace_occluder(float3 origin, float3 dir, float tmax, uint mask, out
     ray.TMin = 0.0f;
     ray.TMax = tmax;
     RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH> q;
-    q.TraceRayInline(RaytracingAccelerationStructure(globals.tlas), RAY_FLAG_NONE, mask, ray);
+    q.TraceRayInline(RaytracingAccelerationStructure(globals.trace_root), RAY_FLAG_NONE, mask, ray);
     while (q.Proceed())
     {
         if (q.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE &&
@@ -220,6 +222,12 @@ bool alpha_test(uint instance, uint prim, float2 bary)
     const MaterialRow row = getBufferAs<MaterialRow>(globals.material_rows)[h.inst.material];
     return sample_or(FixedLod(0.0f), row.alpha_tex, row.alpha_sampler, interp_uv(h), 1.0f).a * row.alpha_scale >=
            row.alpha_cutoff;
+}
+
+// the software walk's alpha test
+struct RayAlpha : IRayAlpha
+{
+    bool accept(uint instance, uint prim, float2 bary) { return alpha_test(instance, prim, bary); }
 }
 
 public MaterialRow hit_row(uint instance)

@@ -1255,7 +1255,7 @@ namespace tau::renderer::frame
                 const frame_world_t& fw = g_worlds[i < view_count ? view_world_index[i] : 0];
                 const render_scene_t* vrs = fw.scene;
                 gpu::GlobalData* globals = view_globals(i);
-                globals->tlas = vrs ? scene::tlas_address(*vrs) : 0;
+                globals->trace_root = vrs ? scene::trace_root(*vrs) : 0;
                 globals->instances = vrs ? table::address(vrs->instances, 0) : 0;
                 globals->mesh_parts = geometry::parts_address();
                 globals->material_rows = materials::rows_address();

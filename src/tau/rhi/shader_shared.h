@@ -577,6 +577,10 @@ TAU_SHARED_CHECK(((TAU_GI_TRACE_SETS + 1u) * TAU_GI_PROBES_PER_CASCADE) <=
 #define TAU_RAY_MASK_SHADOW 0x04u // opaque or masked and casts shadows: what shadow rays test
 #define TAU_RAY_MASK_GI 0x08u     // opaque or masked and contributes to the GI: what probe rays test
 
+// software rays (bvh.h): the walk's stack, a top level path and a part's; an instance record's alpha flag (Vulkan's)
+#define TAU_BVH_STACK 32u
+#define TAU_BVH_FORCE_NO_OPAQUE 0x08u
+
 // GlobalData.flags
 #define TAU_GLOBAL_NO_SURFACE_GI 1u // debug: surfaces take no GI or ambient, the world side keeps running
 
