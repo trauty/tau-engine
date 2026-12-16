@@ -203,7 +203,7 @@ FaceMaskedInput vs_light_shadow_masked(uint vid: SV_VulkanVertexID)
     o.position = f.position;
     o.clip = f.clip;
     o.uv = filled ? getBufferAs<float2>(part.uvs)[v] : float2(0.0f);
-    o.cluster = s.cluster;
+    o.cluster = s.group;
     return o;
 }
 

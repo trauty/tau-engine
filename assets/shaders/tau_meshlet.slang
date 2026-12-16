@@ -68,25 +68,35 @@ public bool bucket_cluster(uint64_t counters, uint64_t buckets, uint64_t cluster
     return true;
 }
 
-// the vertex path (no mesh shaders): a bucket's draw gives each cluster of its list TAU_MESHLET_SLOT_VERTICES vertices
-// from the list's first (the draw's first vertex); vertex vid is corner vid % 3 of triangle slot (vid / 3) % 128
+// the vertex path (no mesh shaders): a [VertexFallback] entry draws TAU_MESHLET_SLOT_VERTICES vertices per mesh
+// workgroup; vertex vid is corner vid % 3 of triangle slot (vid / 3) % 128 of group vid / 384
 public struct SlotCorner
 {
-    public uint cluster;
+    // the mesh workgroup's x: a cluster of the bucket's list (slot_corner)
+    public uint group;
     public uint triangle;
     public uint corner;
-    // the cluster's (instance word, meshlet word)
+    // slot_corner: the cluster's (instance word, meshlet word)
     public uint2 entry;
 };
 
-public SlotCorner slot_corner(uint64_t clusters, uint vid)
+// a pipelines::draw_groups draw (the mesh workgroup's y: the instance)
+public SlotCorner group_corner(uint vid)
 {
     SlotCorner s;
-    s.cluster = vid / TAU_MESHLET_SLOT_VERTICES;
-    const uint k = vid - s.cluster * TAU_MESHLET_SLOT_VERTICES;
+    s.group = vid / TAU_MESHLET_SLOT_VERTICES;
+    const uint k = vid - s.group * TAU_MESHLET_SLOT_VERTICES;
     s.triangle = k / 3u;
     s.corner = k - s.triangle * 3u;
-    s.entry = ((uint2*)clusters)[s.cluster];
+    s.entry = uint2(0u);
+    return s;
+}
+
+// a bucket's draw: its list's clusters from the list's first (the draw's first vertex)
+public SlotCorner slot_corner(uint64_t clusters, uint vid)
+{
+    SlotCorner s = group_corner(vid);
+    s.entry = ((uint2*)clusters)[s.group];
     return s;
 }
 

@@ -95,6 +95,11 @@ namespace tau::renderer::pipelines
     TAU_ENGINE_API void push(VkCommandBuffer cmd, const gpu::PushConstants& pc);
     // cull mode and front face of a kernel with cull "Dynamic"
     TAU_ENGINE_API void set_raster(VkCommandBuffer cmd, raster_mode_e mode);
+    // a mesh entry's x * y workgroups; without mesh shaders its [VertexFallback] entry's triangle slots: x *
+    // TAU_MESHLET_SLOT_VERTICES vertices, y instances (tau_meshlet's group_corner)
+    TAU_ENGINE_API void draw_groups(VkCommandBuffer cmd, u32 x, u32 y);
+    // the most x or y of one draw_groups
+    TAU_ENGINE_API u32 max_groups();
 
     // a project about to open: its cooked shaders' pipelines created on background threads and dropped, so the build
     // at its open finds them in the pipeline cache; nothing installed, the running frames are not touched

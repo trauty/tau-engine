@@ -87,7 +87,7 @@ VisInput vs_vis(uint vid: SV_VulkanVertexID)
     VisInput o;
     o.position = SLOT_CULLED;
     o.uv = float2(0.0f);
-    o.id = s.cluster << TAU_MESHLET_TRIANGLE_BITS | s.triangle;
+    o.id = s.group << TAU_MESHLET_TRIANGLE_BITS | s.triangle;
     uint v;
     if (slot_vertex(part, m, s, v))
     {

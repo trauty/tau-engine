@@ -7,6 +7,7 @@
 // its own depth.
 //   ms_transparent: a workgroup per entry at pc.material_buffer (a level-0 meshlet of the instance pc.custom_data,
 //   | TAU_TRANSPARENT_BACK: its back faces, else its front faces; the other side culled here)
+//   vs_transparent: without mesh shaders, an entry's triangle slots (tau_meshlet), the side test per corner
 //   fs_transparent<C>, fs_transparent_shaded<C> (shade() through TransparentLight), fs_transparent_plain (no class);
 //   each with the switch FULL: the local lights through the medium, the dense volumes and the per-pixel lights' share,
 //   off where the view has none of them (any of the three costs the registers of all); UNTESTED: the brightest
@@ -22,6 +23,7 @@ import tau_meshlet;
 import tau_refl_probes;
 import tau_sh;
 import tau_sky;
+import tau_tier;
 import tau_view;
 import tau_vis_surface;
 
@@ -41,6 +43,13 @@ struct TransparentPrimitive
     bool cull : SV_CullPrimitive;
 };
 
+// the fragments' input: the vertex path adds the id (the mesh path's comes as SV_PrimitiveID)
+struct TransparentInput
+{
+    float4 position : SV_Position;
+    nointerpolation uint id : TEXCOORD0;
+};
+
 [RenderTargetsConfig]
 struct TransparentOut
 {
@@ -57,6 +66,7 @@ struct TransparentOut
 [shader("mesh")]
 [numthreads(TAU_MESHLET_MAX_VERTICES, 1, 1)]
 [outputtopology("triangle")]
+[VertexFallback("vs_transparent")]
 void ms_transparent(uint lane: SV_GroupThreadID, uint3 gid: SV_GroupID,
                     out vertices TransparentVertex verts[TAU_MESHLET_MAX_VERTICES],
                     out indices uint3 tris[TAU_MESHLET_MAX_TRIANGLES],
@@ -96,6 +106,35 @@ void ms_transparent(uint lane: SV_GroupThreadID, uint3 gid: SV_GroupID,
         const float3 w0 = mul(inst.world, float4(o0, 1.0f));
         prims[t].cull = (dot(ng, globals.camera_pos.xyz - w0) >= 0.0f) == back;
     }
+}
+
+[shader("vertex")]
+TransparentInput vs_transparent(uint vid: SV_VulkanVertexID)
+{
+    const SlotCorner s = group_corner(vid);
+    Instance* inst = (Instance*)globals.instances + pc.custom_data;
+    const MeshPart part = getBufferAs<MeshPart>(globals.mesh_parts)[inst.part];
+    const uint entry = ((uint*)pc.material_buffer)[s.group];
+    const uint local = entry & ~TAU_TRANSPARENT_BACK;
+    const bool back = (entry & TAU_TRANSPARENT_BACK) != 0u;
+    TransparentInput o;
+    o.position = SLOT_CULLED;
+    o.id = 0u;
+    if (local >= part.lods[0].meshlet_count) { return o; }
+    const uint meshlet = part.lods[0].first_meshlet + local;
+    const Meshlet m = ((Meshlet*)part.meshlets)[meshlet];
+    if (s.triangle >= meshlet_triangle_count(m)) { return o; }
+    // the mesh entry's side test, the same in each corner
+    const uint3 tri = meshlet_triangle(part, m, s.triangle);
+    const float3 o0 = part_position(part, tri.x);
+    const float3 ng =
+        mul(inst.normal, float4(cross(part_position(part, tri.y) - o0, part_position(part, tri.z) - o0), 0.0f));
+    const float3 w0 = mul(inst.world, float4(o0, 1.0f));
+    if ((dot(ng, globals.camera_pos.xyz - w0) >= 0.0f) == back) { return o; }
+    const float3 position = part_position(part, tri[s.corner]);
+    o.position = mul(globals.view_proj, float4(mul(inst.world, float4(position, 1.0f)), 1.0f));
+    o.id = meshlet << TAU_MESHLET_TRIANGLE_BITS | s.triangle;
+    return o;
 }
 
 // E / pi arriving around d (raw): the froxels' GI SH where the grid holds pos, else the probes, the sky x
@@ -224,9 +263,12 @@ struct ShadedTransparent<C : IShadedClass> : ITransparentShade
     { return load_material<C>(block).shade(s, m, tex, light); }
 }
 
-TransparentOut transparent_main<G : ITransparentShade, let FULL : int, let UNTESTED : bool>(TransparentVertex vtx, uint id)
+TransparentOut transparent_main<G : ITransparentShade, let FULL : int, let UNTESTED : bool>(TransparentInput vtx,
+                                                                                            uint primitive_id)
 {
     const int2 px = int2(vtx.position.xy);
+    // read after the position, as before the vertex path
+    const uint id = TAU_VERTEX_RASTER ? vtx.id : primitive_id;
     const VisSurface vs = vis_surface(uint2(pc.custom_data, id >> TAU_MESHLET_TRIANGLE_BITS), id, px);
     G shade;
     MaterialSample m = shade.surface(vs.block, vs.s, vs.tex);
@@ -269,17 +311,17 @@ TransparentOut transparent_main<G : ITransparentShade, let FULL : int, let UNTES
 
 [shader("fragment")]
 [Raster("ms_transparent", "TransparentDual", 1, 0, "Dynamic")]
-TransparentOut fs_transparent_plain<let FULL : bool, let UNTESTED : bool>(TransparentVertex v, uint id: SV_PrimitiveID)
+TransparentOut fs_transparent_plain<let FULL : bool, let UNTESTED : bool>(TransparentInput v, uint id: SV_PrimitiveID)
 { return transparent_main<PlainTransparent, FULL ? 1 : 0, UNTESTED>(v, id); }
 
 [shader("fragment")]
 [Raster("ms_transparent", "TransparentDual", 1, 0, "Dynamic")]
-TransparentOut fs_transparent<C : IMaterialClass, let FULL : bool, let UNTESTED : bool>(TransparentVertex v,
+TransparentOut fs_transparent<C : IMaterialClass, let FULL : bool, let UNTESTED : bool>(TransparentInput v,
                                                                                        uint id: SV_PrimitiveID)
 { return transparent_main<ClassTransparent<C>, FULL ? 1 : 0, UNTESTED>(v, id); }
 
 [shader("fragment")]
 [Raster("ms_transparent", "TransparentDual", 1, 0, "Dynamic")]
-TransparentOut fs_transparent_shaded<C : IShadedClass, let FULL : bool, let UNTESTED : bool>(TransparentVertex v,
+TransparentOut fs_transparent_shaded<C : IShadedClass, let FULL : bool, let UNTESTED : bool>(TransparentInput v,
                                                                                              uint id: SV_PrimitiveID)
 { return transparent_main<ShadedTransparent<C>, FULL ? 1 : 0, UNTESTED>(v, id); }

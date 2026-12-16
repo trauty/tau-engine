@@ -5,7 +5,6 @@
 #include "tau/render/geometry.h"
 #include "tau/render/scene.h"
 #include "tau/render/table.h"
-#include "tau/rhi/context.h"
 #include "tau/rhi/frame_upload.h"
 #include "tau/rhi/gpu_structs.h"
 #include "tau/rhi/pipelines.h"
@@ -64,7 +63,7 @@ namespace tau::renderer::outline
             frame::find_overlay_globals_offset(p.view_hash, globals);
             if (!pipelines::bind(rc, g_mask, globals)) { return; }
             pipelines::push(rc.cmd, {upload_frame_data(&params, sizeof(params)), 0, 0, 0});
-            vkCmdDrawMeshTasksEXT(rc.cmd, params.groups_x, p.groups_y, 1);
+            pipelines::draw_groups(rc.cmd, params.groups_x, p.groups_y);
         }
 
         void record_composite(const graph::record_ctx_t& rc, const void* data)
@@ -153,7 +152,7 @@ namespace tau::renderer::outline
     {
         g_mask = pipelines::find(SHADER_PATH, "fs_outline_mask");
         g_composite = pipelines::find(SHADER_PATH, "fs_outline");
-        g_max_groups = std::max(ctx.caps.max_mesh_groups, 1u);
+        g_max_groups = pipelines::max_groups();
         frame::register_producer("Outline", FEATURE_ORDER_OUTLINE, &build);
     }
 

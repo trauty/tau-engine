@@ -3,7 +3,8 @@
 //   ms_outline_mask + fs_outline_mask: a workgroup per outlined level-0 meshlet into an RGBA8 mask (r selected,
 //   g highlight; b, a the same where the instance is visible: its own surface in the visibility buffer, or in front of
 //   the scene's depth there (a silhouette pixel the jittered raster missed; the transparent domain); a masked
-//   material's alpha test from its row's [RayAlpha] values
+//   material's alpha test from its row's [RayAlpha] values; vs_outline_mask without mesh shaders: an entry's triangle
+//   slots (tau_meshlet)
 //   vs_outline + fs_outline: full screen, blended onto the output where a flagged surface ends within 2 px
 import tau_meshlet;
 import tau_view;
@@ -27,6 +28,7 @@ struct MaskVertex
 [shader("mesh")]
 [numthreads(TAU_MESHLET_MAX_VERTICES, 1, 1)]
 [outputtopology("triangle")]
+[VertexFallback("vs_outline_mask")]
 void ms_outline_mask(uint lane: SV_GroupThreadID, uint3 gid: SV_GroupID,
                      out vertices MaskVertex verts[TAU_MESHLET_MAX_VERTICES],
                      out indices uint3 tris[TAU_MESHLET_MAX_TRIANGLES])
@@ -63,6 +65,36 @@ void ms_outline_mask(uint lane: SV_GroupThreadID, uint3 gid: SV_GroupID,
     {
         tris[t] = meshlet_local_triangle(part, m, t);
     }
+}
+
+[shader("vertex")]
+MaskVertex vs_outline_mask(uint vid: SV_VulkanVertexID, uint instance: SV_InstanceID)
+{
+    OutlineParams* p = params();
+    const SlotCorner s = group_corner(vid);
+    const uint index = instance * p.groups_x + s.group;
+    MaskVertex o;
+    o.position = SLOT_CULLED;
+    o.uv = float2(0.0f);
+    o.flag = 0u;
+    o.slot = 0u;
+    o.material = 0u;
+    if (index >= p.entry_count) { return o; }
+    const uint2 e = ((uint2*)p.entries)[index];
+    Instance* inst = (Instance*)globals.instances + e.x;
+    const MeshPart part = getBufferAs<MeshPart>(globals.mesh_parts)[inst.part];
+    const Meshlet m = part_meshlet(part, 0, e.y & 0x7FFFFFFFu);
+    uint v;
+    if (!slot_vertex(part, m, s, v)) { return o; }
+    const bool masked = (getBufferAs<MaterialRow>(globals.material_rows)[inst.material].flags &
+                         TAU_MATERIAL_DOMAIN_MASK) == TAU_MATERIAL_DOMAIN_MASKED;
+    const float3 position = part_position(part, v);
+    o.position = mul(globals.view_proj, float4(mul(inst.world, float4(position, 1.0f)), 1.0f));
+    o.uv = masked ? getBufferAs<float2>(part.uvs)[v] : float2(0.0f);
+    o.flag = e.y >> 31 | (masked ? 2u : 0u);
+    o.slot = e.x;
+    o.material = inst.material;
+    return o;
 }
 
 [RenderTargetsConfig]

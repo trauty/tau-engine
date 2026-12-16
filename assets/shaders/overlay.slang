@@ -10,6 +10,7 @@ OverlayVertexOut vs_overlay(uint vertex_id: SV_VertexID, uint instance_id: SV_In
 [shader("mesh")]
 [numthreads(TAU_MESHLET_MAX_VERTICES, 1, 1)]
 [outputtopology("triangle")]
+[VertexFallback("vs_overlay_mesh")]
 void ms_overlay(uint lane: SV_GroupThreadID, uint2 group: SV_GroupID,
                 out vertices OverlayVertexOut verts[TAU_MESHLET_MAX_VERTICES],
                 out indices uint3 tris[TAU_MESHLET_MAX_TRIANGLES])
@@ -23,6 +24,22 @@ void ms_overlay(uint lane: SV_GroupThreadID, uint2 group: SV_GroupID,
     {
         tris[t] = meshlet_local_triangle(o.part, o.meshlet, t);
     }
+}
+
+// without mesh shaders: a meshlet's triangle slots (tau_meshlet)
+[shader("vertex")]
+OverlayVertexOut vs_overlay_mesh(uint vid: SV_VulkanVertexID, uint instance_id: SV_InstanceID)
+{
+    const SlotCorner s = group_corner(vid);
+    const OverlayMeshlet o = overlayMeshlet(uint2(s.group, instance_id));
+    if (s.triangle >= meshlet_triangle_count(o.meshlet))
+    {
+        OverlayVertexOut out;
+        out.position = SLOT_CULLED;
+        out.color = float4(0.0f);
+        return out;
+    }
+    return overlayMeshletVertex(o, meshlet_local_triangle(o.part, o.meshlet, s.triangle)[s.corner]);
 }
 
 [RenderTargetsConfig]

@@ -26,7 +26,7 @@ namespace tau::renderer
     {
         constexpr const char* SHADER_PATH = "engine://assets/shaders/overlay.slang";
         constexpr u32 CIRCLE_SEGMENTS = 48;
-        // vkCmdDrawMeshTasksEXT's y: the guaranteed minimum of maxMeshWorkGroupCount
+        // pipelines::draw_groups's y: the guaranteed minimum of maxMeshWorkGroupCount
         constexpr u32 MAX_MESH_INSTANCES = 65535;
 
         struct shape_t
@@ -127,7 +127,7 @@ namespace tau::renderer
                 if (!bound || d.count == 0 || d.instance_count == 0) { continue; }
 
                 pipelines::push(cmd, {d.instances, d.lines, d.a, 0});
-                if (d.mesh) { vkCmdDrawMeshTasksEXT(cmd, d.count, d.instance_count, 1); }
+                if (d.mesh) { pipelines::draw_groups(cmd, d.count, d.instance_count); }
                 else
                 {
                     vkCmdDraw(cmd, d.count, d.instance_count, 0, 0);

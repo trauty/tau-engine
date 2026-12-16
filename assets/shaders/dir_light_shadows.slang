@@ -367,7 +367,7 @@ ShadowMaskedInput vs_shadow_masked(uint vid: SV_VulkanVertexID)
     ShadowMaskedInput o;
     o.position = SLOT_CULLED;
     o.uv = float2(0.0f);
-    o.cluster = s.cluster;
+    o.cluster = s.group;
     if (filled)
     {
         o.position = shadow_position(p, inst, part, v);

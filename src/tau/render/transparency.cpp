@@ -16,7 +16,6 @@
 #include "tau/render/stats.h"
 #include "tau/render/table.h"
 #include "tau/render/volumetrics.h"
-#include "tau/rhi/context.h"
 #include "tau/rhi/frame_upload.h"
 #include "tau/rhi/gpu_structs.h"
 #include "tau/rhi/pipelines.h"
@@ -101,7 +100,7 @@ namespace tau::renderer::transparency
                 if (!(r.pipeline == bound))
                 {
                     if (!pipelines::bind(rc, r.pipeline, globals)) { continue; }
-                    // the mesh shader culls the side an entry does not draw
+                    // the mesh or vertex shader culls the side an entry does not draw
                     pipelines::set_raster(rc.cmd, pipelines::raster_mode_e::TWO_SIDED);
                     bound = r.pipeline;
                 }
@@ -109,7 +108,7 @@ namespace tau::renderer::transparency
                 {
                     pipelines::push(rc.cmd,
                                     {address, p.entries + VkDeviceAddress(r.first + at) * sizeof(u32), r.slot, 0});
-                    vkCmdDrawMeshTasksEXT(rc.cmd, std::min(r.count - at, g_max_groups), 1, 1);
+                    pipelines::draw_groups(rc.cmd, std::min(r.count - at, g_max_groups), 1);
                 }
             }
         }
@@ -241,7 +240,7 @@ namespace tau::renderer::transparency
         g_plain = pipelines::find_family(SHADER_PATH, "fs_transparent_plain", {"full", "untested"});
         g_class = pipelines::find_family(SHADER_PATH, "fs_transparent", {"full", "untested"});
         g_shaded = pipelines::find_family(SHADER_PATH, "fs_transparent_shaded", {"full", "untested"});
-        g_max_groups = std::max(ctx.caps.max_mesh_groups, 1u);
+        g_max_groups = pipelines::max_groups();
     }
 
     void shutdown()

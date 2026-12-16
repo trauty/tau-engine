@@ -1130,6 +1130,18 @@ namespace tau::renderer::pipelines
         }
     }
 
+    void draw_groups(VkCommandBuffer cmd, u32 x, u32 y)
+    {
+        if (ctx.caps.mesh_shader) { vkCmdDrawMeshTasksEXT(cmd, x, y, 1); }
+        else
+        {
+            vkCmdDraw(cmd, x * TAU_MESHLET_SLOT_VERTICES, y, 0, 0);
+        }
+    }
+
+    u32 max_groups()
+    { return ctx.caps.mesh_shader ? std::max(ctx.caps.max_mesh_groups, 1u) : ~0u / TAU_MESHLET_SLOT_VERTICES; }
+
     void warm_start(std::vector<std::filesystem::path> cooked_files)
     {
         warm_cancel(true);
