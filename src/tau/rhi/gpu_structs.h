@@ -933,6 +933,26 @@ namespace tau::gpu
         uint64_t indices; // 3 x u32 per level-0 triangle
     };
 
+    // bvh_refit.slang: a deformed part's software BVH (bvh.h), refit after the skin pass
+    struct BvhRefitItem
+    {
+        uint64_t blob;   // its nodes, then its triangles
+        uint64_t boxes;  // float4 lo, float4 hi per node
+        uint64_t part;   // its MeshPart record (the deformed positions)
+        uint64_t depths; // uint per depth: its first node, then the node count
+        uint depth_count;
+        uint triangles;
+        uint triangle_block; // the first triangle's 16-byte block in the blob
+        uint _pad;
+    };
+
+    struct BvhRefitParams
+    {
+        uint64_t items; // BvhRefitItem, one per dispatch row
+        uint level;     // refit_nodes: the depth counted from the deepest
+        uint _pad;
+    };
+
     // skin.slang's parameters for one deformed copy, by address in PushConstants.object_buffer; one thread per vertex
     struct SkinParams
     {

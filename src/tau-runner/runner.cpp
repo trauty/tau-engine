@@ -400,7 +400,7 @@ namespace tau::runner
             {
                 note_clip_starts(engine::get_active_world());
                 // the BLASes too: rays see a part only once it has one
-                idle_frames = assets::in_flight() == 0 && renderer::geometry::blas_queued() == 0 ? idle_frames + 1 : 0;
+                idle_frames = assets::in_flight() == 0 && renderer::geometry::trace_queued() == 0 ? idle_frames + 1 : 0;
                 if (idle_frames < SETTLE_FRAMES) { return; }
 
                 phase = phase_e::RUNNING;

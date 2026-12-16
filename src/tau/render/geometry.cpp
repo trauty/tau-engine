@@ -30,6 +30,10 @@ namespace tau::renderer::geometry
         constexpr u32 REFITS_BEFORE_REBUILD = 64;
         constexpr const char* BLAS_INPUT_PATH = "engine://assets/shaders/blas_input.slang";
         constexpr u32 EXPAND_GROUP_SIZE = 128;
+        constexpr const char* BVH_REFIT_PATH = "engine://assets/shaders/bvh_refit.slang";
+        constexpr u32 REFIT_GROUP_SIZE = 64;
+        // a deformed copy's BVH keeps a float box per node beside its blob (the refit's)
+        constexpr u32 REFIT_BOX_BYTES = 32;
         // frames without a static build before the index input shrinks to what refits need
         constexpr u32 INPUT_IDLE_FRAMES = 60;
 
@@ -58,6 +62,11 @@ namespace tau::renderer::geometry
             VkDeviceSize build_scratch = 0;
             VkDeviceSize update_scratch = 0;
             part_cull_t cull;
+            // software rays: its BVH (address and size above as well), a deformed copy's in its own buffer, made from
+            // the source slot's
+            bvh::part_ref_t bvh;
+            u32 source = NO_SLOT;
+            u32 source_generation = 0;
         };
 
         struct queued_t
@@ -106,8 +115,21 @@ namespace tau::renderer::geometry
             VkDeviceSize scratch_alignment = 256;
             u64 built_bytes = 0;
             u64 compacted_bytes = 0;
-            // part slots whose BLAS address changed
+            // part slots whose ray structure address changed
             change_log::change_log_t log;
+
+            // software rays: the deformed copies' BVH work this frame, read by the pass recording: copies from the
+            // source, then the refits (triangles, then a dispatch per depth from the deepest)
+            pipelines::pipeline_h refit_triangles;
+            pipelines::pipeline_h refit_nodes;
+            std::vector<queued_t> bvh_copies;
+            VkDeviceAddress bvh_items = 0;
+            u32 bvh_item_count = 0;
+            u32 bvh_max_triangles = 0;
+            std::vector<u32> bvh_level_nodes;
+            std::vector<VkDeviceAddress> bvh_level_params;
+            u64 bvh_bytes = 0;
+            u64 bvh_deformed_bytes = 0;
 
             // this frame's BLAS work, read by the pass recording
             std::vector<VkAccelerationStructureGeometryKHR> build_geometry;
@@ -148,13 +170,17 @@ namespace tau::renderer::geometry
         {
             if (b.as != VK_NULL_HANDLE) { vkDestroyAccelerationStructureKHR(ctx.device, b.as, nullptr); }
             if (b.buffer != VK_NULL_HANDLE) { device::destroy_buffer(b.buffer, b.allocation); }
-            if (b.state == blas_state_e::COMPACTED) { g.compacted_bytes -= b.size; }
+            // software: counted from add_parts on (a mesh's BVH lives in the mesh's buffer)
+            if (!ctx.caps.ray_query) { (b.dynamic ? g.bvh_deformed_bytes : g.bvh_bytes) -= b.size; }
+            else if (b.state == blas_state_e::COMPACTED) { g.compacted_bytes -= b.size; }
             else if (b.state == blas_state_e::BUILT) { g.built_bytes -= b.size; }
             b.as = VK_NULL_HANDLE;
             b.buffer = VK_NULL_HANDLE;
             b.allocation = VK_NULL_HANDLE;
             b.address = 0;
             b.size = 0;
+            b.bvh = {};
+            b.source = NO_SLOT;
             if (b.state != blas_state_e::NONE) { change_log::push(g.log, slot); }
             b.state = blas_state_e::NONE;
         }
@@ -537,6 +563,206 @@ namespace tau::renderer::geometry
             graph::memory_barrier(rc.cmd, BUILD, AS_WRITE, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, AS_READ);
         }
 
+        // software rays, static parts: the mesh's BVH, traced from now on; dynamic: a buffer of its own for a copy of
+        // the source's, copied and refit in the frame
+        void add_software(blas_t& b, u32 slot, const parts_desc_t& desc, u32 i)
+        {
+            if (!desc.dynamic)
+            {
+                if (i >= desc.bvhs.size() || desc.bvhs[i].address == 0) { return; }
+                b.bvh = desc.bvhs[i];
+                b.address = b.bvh.address;
+                b.size = b.bvh.bytes;
+                g.bvh_bytes += b.size;
+                b.state = blas_state_e::BUILT;
+                change_log::push(g.log, slot);
+                return;
+            }
+            if (desc.source == NO_SLOT || desc.source + i >= g.blas.size()) { return; }
+            const blas_t& source = g.blas[desc.source + i];
+            if (source.state != blas_state_e::BUILT || source.bvh.address == 0) { return; }
+
+            const VkDeviceSize size = VkDeviceSize(source.bvh.bytes) + VkDeviceSize(source.bvh.nodes) * REFIT_BOX_BYTES;
+            const VkBufferCreateInfo info = {
+                .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
+                .size = size,
+                .usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT |
+                         VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+            };
+            const VmaAllocationCreateInfo alloc = {.usage = VMA_MEMORY_USAGE_AUTO};
+            if (device::create_buffer(info, alloc, {device::memory_category::RAY_TRACING, "software BVHs (deformed)"},
+                                      b.buffer, b.allocation) != VK_SUCCESS)
+            {
+                TAU_LOG_ERROR("GEOMETRY", "Out of device memory for a {} byte deformed BVH", size);
+                return;
+            }
+            device::name(b.buffer, VK_OBJECT_TYPE_BUFFER, "Deformed BVH");
+            b.bvh = source.bvh;
+            b.bvh.buffer = b.buffer;
+            b.bvh.offset = 0;
+            b.bvh.address = get_buffer_address(b.buffer);
+            b.address = b.bvh.address;
+            b.size = size;
+            g.bvh_deformed_bytes += size;
+            b.source = desc.source + i;
+            b.source_generation = source.generation;
+            b.state = blas_state_e::QUEUED;
+            g.queue.push_back({slot, b.generation});
+        }
+
+        // the queued copies whose source is still there (else nothing to wait for), this frame's refits of copies
+        // made by now; each refit an item, its nodes level by level
+        void queue_software()
+        {
+            g.refits_this_frame = 0;
+            g.bvh_copies.clear();
+            g.bvh_item_count = 0;
+            g.bvh_max_triangles = 0;
+            g.bvh_level_nodes.clear();
+            g.bvh_level_params.clear();
+            for (const queued_t& e : g.queue)
+            {
+                if (e.slot >= g.blas.size()) { continue; }
+                blas_t& b = g.blas[e.slot];
+                if (b.generation != e.generation || b.state != blas_state_e::QUEUED || !b.dynamic) { continue; }
+                const blas_t* source = b.source < g.blas.size() ? &g.blas[b.source] : nullptr;
+                if (!source || source->generation != b.source_generation || source->state != blas_state_e::BUILT)
+                {
+                    b.state = blas_state_e::NONE;
+                    continue;
+                }
+                g.bvh_copies.push_back(e);
+            }
+            g.queue.clear();
+
+            std::vector<queued_t> refits;
+            for (const queued_t& e : g.refit_requests)
+            {
+                if (e.slot >= g.blas.size()) { continue; }
+                const blas_t& b = g.blas[e.slot];
+                if (b.generation != e.generation || !b.dynamic || b.address == 0) { continue; }
+                const bool ready =
+                    b.state == blas_state_e::BUILT || std::any_of(g.bvh_copies.begin(), g.bvh_copies.end(),
+                                                                  [&](const queued_t& c) { return c.slot == e.slot; });
+                if (!ready ||
+                    std::any_of(refits.begin(), refits.end(), [&](const queued_t& r) { return r.slot == e.slot; }))
+                {
+                    continue;
+                }
+                refits.push_back(e);
+            }
+            g.refit_requests.clear();
+            if (refits.empty()) { return; }
+
+            std::vector<gpu::BvhRefitItem> items(refits.size());
+            u32 levels = 0;
+            for (size_t k = 0; k < refits.size(); k++)
+            {
+                const blas_t& b = g.blas[refits[k].slot];
+                gpu::MeshPart part;
+                table::read(g.parts, 0, refits[k].slot, &part);
+                const u32 depth_count = static_cast<u32>(b.bvh.depths.size()) - 1;
+                items[k] = {
+                    .blob = b.bvh.address,
+                    .boxes = b.bvh.address + b.bvh.bytes,
+                    .part = upload_frame_data(&part, sizeof(part)),
+                    .depths = upload_frame_data(b.bvh.depths.data(), b.bvh.depths.size() * sizeof(u32)),
+                    .depth_count = depth_count,
+                    .triangles = b.bvh.triangles,
+                    .triangle_block = b.bvh.nodes * (bvh::NODE_BYTES / 16),
+                };
+                g.bvh_max_triangles = std::max(g.bvh_max_triangles, b.bvh.triangles);
+                levels = std::max(levels, depth_count);
+                if (g.bvh_level_nodes.size() < levels) { g.bvh_level_nodes.resize(levels, 0); }
+                for (u32 level = 0; level < depth_count; level++)
+                {
+                    const u32 d = depth_count - 1 - level;
+                    g.bvh_level_nodes[level] =
+                        std::max(g.bvh_level_nodes[level], b.bvh.depths[d + 1] - b.bvh.depths[d]);
+                }
+                g.staged_refits.push_back(refits[k]);
+            }
+            g.bvh_items = upload_frame_data(items.data(), items.size() * sizeof(gpu::BvhRefitItem));
+            g.bvh_item_count = static_cast<u32>(items.size());
+            for (u32 level = 0; level < levels; level++)
+            {
+                const gpu::BvhRefitParams p = {.items = g.bvh_items, .level = level};
+                g.bvh_level_params.push_back(upload_frame_data(&p, sizeof(p)));
+            }
+            g.refits_this_frame = g.bvh_item_count;
+        }
+
+        void record_software(const graph::record_ctx_t& rc, const void*)
+        {
+            constexpr VkPipelineStageFlags2 ALL = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+            constexpr VkPipelineStageFlags2 COPY = VK_PIPELINE_STAGE_2_COPY_BIT;
+            constexpr VkPipelineStageFlags2 COMPUTE = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
+            constexpr VkAccessFlags2 READ = VK_ACCESS_2_SHADER_READ_BIT;
+            constexpr VkAccessFlags2 WRITE = VK_ACCESS_2_SHADER_WRITE_BIT;
+
+            // earlier frames' traversals and refits before this frame's writes
+            graph::memory_barrier(rc.cmd, ALL, READ | WRITE, COPY | COMPUTE,
+                                  VK_ACCESS_2_TRANSFER_WRITE_BIT | READ | WRITE);
+            for (const queued_t& e : g.bvh_copies)
+            {
+                const blas_t& b = g.blas[e.slot];
+                const blas_t& source = g.blas[b.source];
+                const VkBufferCopy region = {.srcOffset = source.bvh.offset, .dstOffset = 0, .size = b.bvh.bytes};
+                vkCmdCopyBuffer(rc.cmd, source.bvh.buffer, b.buffer, 1, &region);
+            }
+            if (g.bvh_item_count > 0)
+            {
+                graph::memory_barrier(rc.cmd, COPY, VK_ACCESS_2_TRANSFER_WRITE_BIT, COMPUTE, READ | WRITE);
+                if (!pipelines::bind(rc, g.refit_triangles, frame::view_globals_offset(0)))
+                {
+                    rc.failed = true;
+                    return;
+                }
+                pipelines::push(rc.cmd, {g.bvh_level_params[0], 0, 0, 0});
+                vkCmdDispatch(rc.cmd, (g.bvh_max_triangles + REFIT_GROUP_SIZE - 1) / REFIT_GROUP_SIZE, g.bvh_item_count,
+                              1);
+                graph::memory_barrier(rc.cmd, COMPUTE, WRITE, COMPUTE, READ | WRITE);
+                if (!pipelines::bind(rc, g.refit_nodes, frame::view_globals_offset(0)))
+                {
+                    rc.failed = true;
+                    return;
+                }
+                for (size_t level = 0; level < g.bvh_level_params.size(); level++)
+                {
+                    pipelines::push(rc.cmd, {g.bvh_level_params[level], 0, 0, 0});
+                    vkCmdDispatch(rc.cmd, (g.bvh_level_nodes[level] + REFIT_GROUP_SIZE - 1) / REFIT_GROUP_SIZE,
+                                  g.bvh_item_count, 1);
+                    graph::memory_barrier(rc.cmd, COMPUTE, WRITE, COMPUTE, READ | WRITE);
+                }
+            }
+            // the rays read them from here on
+            graph::memory_barrier(rc.cmd, COPY | COMPUTE, VK_ACCESS_2_TRANSFER_WRITE_BIT | WRITE, ALL, READ);
+        }
+
+        // software rays: the deformed copies' BVH work; without the refit kernels (a broken shader) it waits
+        void build_software(graph::graph_t& graph)
+        {
+            if (!g.refit_triangles.valid()) { g.refit_triangles = pipelines::find(BVH_REFIT_PATH, "refit_triangles"); }
+            if (!g.refit_nodes.valid()) { g.refit_nodes = pipelines::find(BVH_REFIT_PATH, "refit_nodes"); }
+            g.refits_this_frame = 0;
+            if (pipelines::get(g.refit_triangles) == VK_NULL_HANDLE || pipelines::get(g.refit_nodes) == VK_NULL_HANDLE)
+            {
+                std::sort(g.refit_requests.begin(), g.refit_requests.end(), [](const queued_t& a, const queued_t& b)
+                          { return a.slot != b.slot ? a.slot < b.slot : a.generation < b.generation; });
+                g.refit_requests.erase(std::unique(g.refit_requests.begin(), g.refit_requests.end(),
+                                                   [](const queued_t& a, const queued_t& b)
+                                                   { return a.slot == b.slot && a.generation == b.generation; }),
+                                       g.refit_requests.end());
+                return;
+            }
+            queue_software();
+            g.staged_builds = g.bvh_copies;
+            if (!g.bvh_copies.empty() || g.bvh_item_count > 0)
+            {
+                g.pass = graph::add_pass(graph, "BvhRefit", &record_software, nullptr, 0, graph::PASS_SIDE_EFFECT);
+            }
+        }
+
     } // namespace
 
     void build(graph::graph_t& graph)
@@ -545,11 +771,16 @@ namespace tau::renderer::geometry
         table::build(g.parts, graph);
 
         std::scoped_lock lock(g.mutex);
-        if (!g.expand_pipeline.valid()) { g.expand_pipeline = pipelines::find(BLAS_INPUT_PATH, "expand_meshlets"); }
         g.compactions.clear();
         g.build_count = 0;
         g.query_count = 0;
         g.pass = {};
+        if (!ctx.caps.ray_query)
+        {
+            build_software(graph);
+            return;
+        }
+        if (!g.expand_pipeline.valid()) { g.expand_pipeline = pipelines::find(BLAS_INPUT_PATH, "expand_meshlets"); }
 
         collect_compactions();
         // pipelines change only between frames: a build that cannot expand its indices is not taken
@@ -571,6 +802,31 @@ namespace tau::renderer::geometry
     {
         table::commit(g.parts, world);
         std::scoped_lock lock(g.mutex);
+        if (!ctx.caps.ray_query)
+        {
+            // the copies made are traced from now on; work that did not run is queued again
+            const bool ran = g.pass.valid() && !graph::failed(world, g.pass);
+            for (const queued_t& e : g.staged_builds)
+            {
+                blas_t& b = g.blas[e.slot];
+                if (b.generation != e.generation || b.state != blas_state_e::QUEUED) { continue; }
+                if (!ran)
+                {
+                    g.queue.push_back(e);
+                    continue;
+                }
+                b.state = blas_state_e::BUILT;
+                change_log::push(g.log, e.slot);
+            }
+            if (!ran)
+            {
+                g.refit_requests.insert(g.refit_requests.end(), g.staged_refits.begin(), g.staged_refits.end());
+            }
+            g.staged_builds.clear();
+            g.staged_refits.clear();
+            g.pass = {};
+            return;
+        }
         if (!g.pass.valid() || !graph::failed(world, g.pass))
         {
             for (const auto& c : g.staged_compactions) { retire_blas(c.source); }
@@ -619,7 +875,7 @@ namespace tau::renderer::geometry
 
     void import(graph::graph_t& view) { table::import(g.parts, view); }
 
-    graph::pass_h blas_pass()
+    graph::pass_h trace_pass()
     {
         std::scoped_lock lock(g.mutex);
         return g.pass;
@@ -634,6 +890,7 @@ namespace tau::renderer::geometry
                       INITIAL_SLOTS);
         g.parts.on_free = &release_blas;
         std::scoped_lock lock(g.mutex);
+        if (!ctx.caps.ray_query) { return; }
         VkPhysicalDeviceAccelerationStructurePropertiesKHR as_props = {
             .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_PROPERTIES_KHR};
         VkPhysicalDeviceProperties2 props = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2,
@@ -661,13 +918,19 @@ namespace tau::renderer::geometry
         g.input = VK_NULL_HANDLE;
         g.input_size = 0;
         g.expand_pipeline = {};
+        g.refit_triangles = {};
+        g.refit_nodes = {};
         g.scratch_size = 0;
         g.built_bytes = 0;
         g.compacted_bytes = 0;
+        g.bvh_bytes = 0;
+        g.bvh_deformed_bytes = 0;
     }
 
-    u32 add_parts(std::span<const gpu::MeshPart> parts, bool dynamic, std::span<const vec4> spheres)
+    u32 add_parts(const parts_desc_t& desc)
     {
+        const std::span<const gpu::MeshPart> parts = desc.parts;
+        const std::span<const vec4> spheres = desc.spheres;
         if (parts.empty()) { return NO_SLOT; }
 
         const u32 count = static_cast<u32>(parts.size());
@@ -689,7 +952,7 @@ namespace tau::renderer::geometry
             blas_t& b = g.blas[first + i];
             b.generation++;
             b.triangles = blas_triangles(parts[i]);
-            b.dynamic = dynamic;
+            b.dynamic = desc.dynamic;
             b.refits = 0;
             b.cull = {parts[i].aabb_min, parts[i].aabb_max, 0,
                       parts[i].lod_count > 0 ? parts[i].lods[0].meshlet_count : 0};
@@ -697,11 +960,14 @@ namespace tau::renderer::geometry
             {
                 b.cull.meshlets = std::max(b.cull.meshlets, parts[i].lods[l].meshlet_count);
             }
-            if (b.triangles > 0 && ctx.caps.ray_query)
+            if (b.triangles == 0) { continue; }
+            if (!ctx.caps.ray_query)
             {
-                b.state = blas_state_e::QUEUED;
-                g.queue.push_back({first + i, b.generation});
+                add_software(b, first + i, desc, i);
+                continue;
             }
+            b.state = blas_state_e::QUEUED;
+            g.queue.push_back({first + i, b.generation});
         }
         return first;
     }
@@ -746,7 +1012,7 @@ namespace tau::renderer::geometry
 
     parts_lock_t lock_parts() { return {std::unique_lock<std::mutex>(g.mutex)}; }
 
-    VkDeviceAddress parts_lock_t::blas_address(u32 part_slot) const
+    VkDeviceAddress parts_lock_t::trace_root(u32 part_slot) const
     {
         if (part_slot >= g.blas.size()) { return 0; }
         const blas_t& b = g.blas[part_slot];
@@ -754,7 +1020,7 @@ namespace tau::renderer::geometry
     }
 
     bool parts_lock_t::traceable(u32 part_slot) const
-    { return !ctx.caps.ray_query || blas_address(part_slot) != 0 || cull(part_slot).meshlets == 0; }
+    { return part_slot >= g.blas.size() || g.blas[part_slot].state != blas_state_e::QUEUED; }
 
     part_cull_t parts_lock_t::cull(u32 part_slot) const
     { return part_slot < g.blas.size() ? g.blas[part_slot].cull : part_cull_t{}; }
@@ -762,13 +1028,13 @@ namespace tau::renderer::geometry
     std::span<const vec4> parts_lock_t::spheres(u32 part_slot) const
     { return part_slot < g.spheres.size() ? std::span<const vec4>(g.spheres[part_slot]) : std::span<const vec4>(); }
 
-    u64 blas_changed_since(u64 cursor, std::vector<u32>& out, bool& complete)
+    u64 trace_changed_since(u64 cursor, std::vector<u32>& out, bool& complete)
     {
         std::scoped_lock lock(g.mutex);
         return change_log::since(g.log, cursor, out, complete);
     }
 
-    u32 blas_queued()
+    u32 trace_queued()
     {
         std::scoped_lock lock(g.mutex);
         u32 queued = 0;
@@ -803,6 +1069,12 @@ namespace tau::renderer::geometry
                                                              { return b.state == blas_state_e::COMPACTED; })),
             .blas_built_bytes = g.built_bytes,
             .blas_compacted_bytes = g.compacted_bytes,
+            .bvh_parts = static_cast<u32>(std::count_if(g.blas.begin(), g.blas.end(), [](const blas_t& b)
+                                                        { return !b.dynamic && b.state == blas_state_e::BUILT; })),
+            .bvh_bytes = g.bvh_bytes,
+            .bvh_deformed = static_cast<u32>(std::count_if(g.blas.begin(), g.blas.end(), [](const blas_t& b)
+                                                           { return b.dynamic && b.state == blas_state_e::BUILT; })),
+            .bvh_deformed_bytes = g.bvh_deformed_bytes,
         };
     }
 
@@ -813,6 +1085,13 @@ namespace tau::renderer::geometry
         out.line("geometry: {} meshes in {:.1f} MB; {} parts in a table of {} slots ({:.1f} KB, grown {}x)", s.meshes,
                  static_cast<f64>(s.mesh_bytes) / MB, s.parts, s.part_capacity,
                  static_cast<f64>(s.table_bytes) / 1024.0, s.table_growths);
+        if (!ctx.caps.ray_query)
+        {
+            out.line("BVH: {} parts ({:.1f} MB), {} deformed ({:.1f} MB), {} queued", s.bvh_parts,
+                     static_cast<f64>(s.bvh_bytes) / MB, s.bvh_deformed, static_cast<f64>(s.bvh_deformed_bytes) / MB,
+                     s.blas_queued);
+            return;
+        }
         out.line("BLAS: {} queued, {} built ({:.1f} MB), {} compacted ({:.1f} MB)", s.blas_queued, s.blas_built,
                  static_cast<f64>(s.blas_built_bytes) / MB, s.blas_compacted,
                  static_cast<f64>(s.blas_compacted_bytes) / MB);

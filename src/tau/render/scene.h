@@ -154,9 +154,11 @@ namespace tau::renderer
         };
         std::vector<dense_volume_t> dense_volumes;
         tlas::tlas_t tlas;
-        // change log cursors of the BLAS and material rows the TLAS rows were derived against
+        // change log cursors of the ray structures and material rows the TLAS rows were derived against
         u64 tlas_blas_cursor = ~0ull;
         u64 tlas_material_cursor = ~0ull;
+        // software rays, per instance slot: its world box as the top level sees it
+        std::vector<bvh::box_t> trace_boxes;
 
         // the component as last synced: what the per-frame compare reads, small
         struct renderer_hot_t

@@ -33,6 +33,10 @@ namespace tau::renderer::skinning
         u64 version = ~0ull;
         // the component's weights it was deformed with: written directly (inspector, game code) they differ
         std::vector<f32> weights;
+        // its pose's mesh-space bounds (the joints' boxes through the palette; empty before the first): the software
+        // top level's box
+        vec3 bounds_min = {1e30f, 1e30f, 1e30f};
+        vec3 bounds_max = {-1e30f, -1e30f, -1e30f};
         bool settle = false;
         bool written = false;
     };

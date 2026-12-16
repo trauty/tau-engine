@@ -71,6 +71,7 @@ target(is_static and "tau-engine-static" or "tau-engine")
     add_deps("tau-interface")
 
     add_sysincludedirs("lib/JoltPhysics")
+    add_sysincludedirs("lib/tinybvh")
     add_defines("JPH_OBJECT_LAYER_BITS=16", "JPH_PROFILE_ENABLED", "JPH_DEBUG_RENDERER", "JPH_OBJECT_STREAM")
     if not is_mode("debug") then
         add_defines("JPH_NO_DEBUG")

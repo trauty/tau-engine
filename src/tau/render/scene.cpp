@@ -745,6 +745,8 @@ namespace tau::renderer::scene
                 const skinned_mesh_t& sm = view.get<skinned_mesh_t>(e);
                 const bool changed = sm.pose_version != r.copy.version || sm.morph_weights != r.copy.weights;
                 if (!changed && !r.copy.settle) { continue; }
+                r.copy.bounds_min = sm.bounds_min;
+                r.copy.bounds_max = sm.bounds_max;
                 const mesh_t* mesh = assets::get(view.get<mesh_renderer_t>(e).mesh);
                 if (!mesh) { continue; }
 
@@ -1103,7 +1105,7 @@ namespace tau::renderer::scene
         {
             VkAccelerationStructureInstanceKHR out = {};
             if ((inst.flags & TAU_INSTANCE_REMOVED) != 0) { return out; }
-            const VkDeviceAddress blas = parts.blas_address(inst.part);
+            const VkDeviceAddress blas = parts.trace_root(inst.part);
             if (blas == 0) { return out; }
             static_assert(sizeof(out.transform) == sizeof(inst.world));
             std::memcpy(&out.transform, &inst.world, sizeof(out.transform));
@@ -1170,6 +1172,36 @@ namespace tau::renderer::scene
             return out;
         }
 
+        // software rays: an instance's world box for the top level, a deformed copy's from its pose's bounds
+        bvh::box_t trace_box(const render_scene_t& s, const geometry::parts_lock_t& parts, const gpu::Instance& inst,
+                             u32 slot)
+        {
+            const geometry::part_cull_t part = parts.cull(inst.part);
+            vec3 lo = part.aabb_min;
+            vec3 hi = part.aabb_max;
+            if ((inst.flags & TAU_INSTANCE_DEFORMED) != 0 && slot < s.slot_owner.size())
+            {
+                const u32 i = find_index(s, s.slot_owner[slot]);
+                if (i != NO_INDEX && s.renderers[i].copy.bounds_min.x <= s.renderers[i].copy.bounds_max.x)
+                {
+                    lo = s.renderers[i].copy.bounds_min;
+                    hi = s.renderers[i].copy.bounds_max;
+                }
+            }
+            const vec4* m = inst.world.rows;
+            const vec3 center = (lo + hi) * 0.5f;
+            const vec3 half = (hi - lo) * 0.5f;
+            bvh::box_t out;
+            for (i32 r = 0; r < 3; r++)
+            {
+                const f32 c = m[r].x * center.x + m[r].y * center.y + m[r].z * center.z + m[r].w;
+                const f32 e = std::abs(m[r].x) * half.x + std::abs(m[r].y) * half.y + std::abs(m[r].z) * half.z;
+                out.lo[r] = c - e;
+                out.hi[r] = c + e;
+            }
+            return out;
+        }
+
         // drawn by transparency.h
         bool transparent_row(const geometry::parts_lock_t& parts, const materials::rows_lock_t& material_rows,
                              const gpu::Instance& inst)
@@ -1213,7 +1245,7 @@ namespace tau::renderer::scene
             bool material_complete = false;
             s.derive_ids.clear();
             s.caster_changes.clear();
-            s.tlas_blas_cursor = geometry::blas_changed_since(s.tlas_blas_cursor, s.derive_ids, blas_complete);
+            s.tlas_blas_cursor = geometry::trace_changed_since(s.tlas_blas_cursor, s.derive_ids, blas_complete);
             const size_t blas_ids = s.derive_ids.size();
             s.tlas_material_cursor = materials::changed_since(s.tlas_material_cursor, s.derive_ids, material_complete);
 
@@ -1224,6 +1256,7 @@ namespace tau::renderer::scene
             if (s.gi_keys.size() < t.slots) { s.gi_keys.resize(t.slots, 0); }
             if (s.gi_reloaded.size() < t.slots) { s.gi_reloaded.resize(t.slots, 0); }
             if (s.move_anchors.size() < t.slots) { s.move_anchors.resize(t.slots); }
+            if (!ctx.caps.ray_query && s.trace_boxes.size() < t.slots) { s.trace_boxes.resize(t.slots); }
             const u64 window = std::max(boost_frames, 1u);
             // edited: its material row changed in place
             auto derive = [&](u32 slot, bool edited)
@@ -1247,6 +1280,17 @@ namespace tau::renderer::scene
                 VkAccelerationStructureInstanceKHR* const at = rows.row<VkAccelerationStructureInstanceKHR>(1, slot);
                 const VkAccelerationStructureInstanceKHR next = tlas_row(parts, material_rows, inst, slot);
                 const VkAccelerationStructureInstanceKHR prev = *at;
+                // software rays: the top level's box; its move alone refits
+                if (!ctx.caps.ray_query)
+                {
+                    const bvh::box_t box = trace_box(s, parts, inst, slot);
+                    bvh::box_t& seen_box = s.trace_boxes[slot];
+                    if (std::memcmp(&seen_box, &box, sizeof(box)) != 0)
+                    {
+                        seen_box = box;
+                        if (next.accelerationStructureReference != 0) { s.tlas.moved = true; }
+                    }
+                }
                 // a skinned pose changes neither row; a BLAS finishing changes only the TLAS row (no caster change)
                 constexpr u32 REPOSED = TAU_INSTANCE_DEFORMED | TAU_INSTANCE_MOVING;
                 const bool moved = box_changed || (inst.flags & REPOSED) == REPOSED ||
@@ -1473,7 +1517,15 @@ namespace tau::renderer::scene
         table::build(s.instances, g);
         table::build(s.lights, g);
         table::build(s.decals, g);
-        tlas::build(s.tlas, g, table::address(s.instances, 1), slots, geometry::blas_pass());
+        if (ctx.caps.ray_query)
+        {
+            tlas::build(s.tlas, g, table::address(s.instances, 1), slots, geometry::trace_pass());
+            return;
+        }
+        const auto rows = table::lock(std::as_const(s.instances));
+        const VkAccelerationStructureInstanceKHR* first =
+            slots > 0 ? rows.row<VkAccelerationStructureInstanceKHR>(1, 0) : nullptr;
+        tlas::build_software(s.tlas, g, {first, slots}, s.trace_boxes);
     }
 
     void commit(render_scene_t& s, const graph::graph_t& world)
@@ -1491,6 +1543,7 @@ namespace tau::renderer::scene
         table::import(s.decals, view);
     }
 
+    // software rays: 0 (rays miss) until tau_software_trace walks tlas_t::software
     VkDeviceAddress tlas_address(const render_scene_t& s) { return s.tlas.built ? s.tlas.address : 0; }
     bool traceable(const render_scene_t& s) { return tlas_address(s) != 0; }
 

@@ -5,6 +5,7 @@
 #include "tau/assets/mesh_format.h"
 #include "tau/bytes.h"
 #include "tau/log.h"
+#include "tau/profiling.h"
 #include "tau/render/geometry.h"
 #include "tau/rhi/context.h"
 #include "tau/rhi/deletion.h"
@@ -13,6 +14,8 @@
 #include "tau/rhi/vulkan.h"
 #include "vulkan/vulkan_core.h"
 
+#include <algorithm>
+#include <chrono>
 #include <cstring>
 #include <mutex>
 #include <optional>
@@ -22,6 +25,126 @@
 namespace tau
 {
     static_assert(sizeof(mesh_meshlet_t) == sizeof(gpu::Meshlet), "the cooked meshlet is uploaded as it is");
+
+    namespace
+    {
+        // a mesh this slow to give BVHs is logged
+        constexpr f64 BVH_LOG_MS = 50.0;
+
+        // software rays: each part's BVH over its level-0 triangles (meshlet order: their primitive indices), packed
+        // into one buffer; a file whose meshlets name triangles or vertices outside their part gets none
+        void build_bvhs(const std::string& path, mesh_t& asset, std::span<const u8> positions,
+                        std::span<const u8> meshlets, std::span<const u8> meshlet_vertices,
+                        std::span<const u8> meshlet_triangles)
+        {
+            ZoneScopedN("Mesh BVHs");
+            const auto start = std::chrono::steady_clock::now();
+            std::vector<renderer::bvh::part_t> built(asset.parts.size());
+            std::vector<vec3> part_positions;
+            std::vector<u32> indices;
+            u64 triangles_total = 0;
+            for (size_t p = 0; p < asset.parts.size(); p++)
+            {
+                const mesh_part_t& part = asset.parts[p];
+                const u32 triangles = part.lods[0].triangle_count;
+                if (triangles == 0) { continue; }
+                part_positions.resize(part.vertex_count);
+                std::memcpy(part_positions.data(), positions.data() + size_t(part.first_vertex) * 12,
+                            size_t(part.vertex_count) * 12);
+                indices.assign(size_t(triangles) * 3, ~0u);
+                bool valid = true;
+                for (u32 m = 0; valid && m < part.lods[0].meshlet_count; m++)
+                {
+                    mesh_meshlet_t meshlet;
+                    const size_t index = size_t(part.first_meshlet) + part.lods[0].first_meshlet + m;
+                    std::memcpy(&meshlet, meshlets.data() + index * sizeof(meshlet), sizeof(meshlet));
+                    const u32 count = (meshlet.counts >> 8) & 0xFFu;
+                    const u32 first = meshlet.triangle_offset / 3;
+                    for (u32 t = 0; valid && t < count; t++)
+                    {
+                        valid = first + t < triangles;
+                        for (u32 k = 0; valid && k < 3; k++)
+                        {
+                            const size_t byte =
+                                size_t(part.first_meshlet_triangle_byte) + meshlet.triangle_offset + t * 3 + k;
+                            valid = byte < meshlet_triangles.size();
+                            if (!valid) { break; }
+                            const size_t at =
+                                (size_t(part.first_meshlet_vertex) + meshlet.vertex_offset + meshlet_triangles[byte]) *
+                                4;
+                            valid = at + 4 <= meshlet_vertices.size();
+                            if (!valid) { break; }
+                            u32 v = 0;
+                            std::memcpy(&v, meshlet_vertices.data() + at, 4);
+                            valid = v < part.vertex_count;
+                            indices[(size_t(first) + t) * 3 + k] = v;
+                        }
+                    }
+                }
+                if (!valid || std::find(indices.begin(), indices.end(), ~0u) != indices.end())
+                {
+                    TAU_LOG_ERROR("MESH", "Part {}'s meshlets do not cover its triangles, no software BVHs: {}", p,
+                                  path);
+                    return;
+                }
+                renderer::bvh::build_part(part_positions, indices, built[p]);
+                triangles_total += triangles;
+            }
+
+            VkDeviceSize total = 0;
+            for (const renderer::bvh::part_t& b : built) { total += b.blob.size(); }
+            if (total == 0) { return; }
+            renderer::transfer::staging_t staging = renderer::transfer::stage(total);
+            if (!staging.data)
+            {
+                TAU_LOG_ERROR("MESH", "Failed to allocate staging memory for the software BVHs of: {}", path);
+                return;
+            }
+            const VkBufferCreateInfo info = {
+                .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
+                .size = total,
+                .usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT |
+                         VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT,
+            };
+            const VmaAllocationCreateInfo alloc = {.usage = VMA_MEMORY_USAGE_AUTO};
+            if (renderer::device::create_buffer(info, alloc,
+                                                {renderer::device::memory_category::RAY_TRACING, "software BVHs"},
+                                                asset.bvh_buffer, asset.bvh_allocation) != VK_SUCCESS)
+            {
+                TAU_LOG_ERROR("MESH", "Failed to allocate GPU memory for the software BVHs of: {}", path);
+                return;
+            }
+            renderer::device::name(asset.bvh_buffer, VK_OBJECT_TYPE_BUFFER, path.c_str());
+            u8* const staged = static_cast<u8*>(staging.data);
+            const VkDeviceAddress base = renderer::get_buffer_address(asset.bvh_buffer);
+            asset.part_bvhs.resize(built.size());
+            VkDeviceSize at = 0;
+            for (size_t p = 0; p < built.size(); p++)
+            {
+                renderer::bvh::part_t& b = built[p];
+                if (b.blob.empty()) { continue; }
+                std::memcpy(staged + at, b.blob.data(), b.blob.size());
+                asset.part_bvhs[p] = {
+                    .buffer = asset.bvh_buffer,
+                    .offset = at,
+                    .address = base + at,
+                    .bytes = static_cast<u32>(b.blob.size()),
+                    .nodes = b.nodes,
+                    .triangles = b.triangles,
+                    .depths = std::move(b.depths),
+                };
+                at += b.blob.size();
+            }
+            assets::await_upload(renderer::transfer::upload_buffer(std::move(staging), asset.bvh_buffer, total));
+
+            const f64 ms = std::chrono::duration<f64, std::milli>(std::chrono::steady_clock::now() - start).count();
+            if (ms >= BVH_LOG_MS)
+            {
+                TAU_LOG_INFO("MESH", "Software BVHs of {} triangles in {:.0f} ms ({:.1f} MB): {}", triangles_total, ms,
+                             static_cast<f64>(total) / (1024.0 * 1024.0), path);
+            }
+        }
+    } // namespace
 
     std::optional<mesh_t> asset_loader_t<mesh_t>::load(const std::string& path, std::span<const u8> bytes)
     {
@@ -267,6 +390,12 @@ namespace tau
                 spheres.push_back({meshlet.center.x, meshlet.center.y, meshlet.center.z, meshlet.radius});
             }
         }
+        if (!renderer::ctx.caps.ray_query)
+        {
+            build_bvhs(path, asset, bytes.subspan(runs[0].file, runs[0].size),
+                       bytes.subspan(runs[4].file, runs[4].size), bytes.subspan(runs[5].file, runs[5].size),
+                       bytes.subspan(runs[6].file, runs[6].size));
+        }
         renderer::geometry::track_mesh(static_cast<i64>(total_size), 1);
         return asset;
     }
@@ -279,8 +408,10 @@ namespace tau
         {
             records[i] = part_record(mesh, mesh.parts[i], {mesh.positions, mesh.normals, mesh.tangents});
         }
-        mesh.first_part_slot = renderer::geometry::add_parts(records, false, mesh.meshlet_spheres);
+        mesh.first_part_slot =
+            renderer::geometry::add_parts({.parts = records, .spheres = mesh.meshlet_spheres, .bvhs = mesh.part_bvhs});
         mesh.meshlet_spheres = {};
+        mesh.part_bvhs = {};
     }
 
     gpu::MeshPart part_record(const mesh_t& mesh, const mesh_part_t& part, const mesh_streams_t& streams)
@@ -323,6 +454,10 @@ namespace tau
         {
             renderer::deletion::retire(renderer::deletion::buffer(mesh.buffer, mesh.allocation));
             renderer::geometry::track_mesh(-static_cast<i64>(mesh.buffer_size), -1);
+        }
+        if (mesh.bvh_buffer != VK_NULL_HANDLE)
+        {
+            renderer::deletion::retire(renderer::deletion::buffer(mesh.bvh_buffer, mesh.bvh_allocation));
         }
     }
 } // namespace tau

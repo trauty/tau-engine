@@ -4,6 +4,7 @@
 #include "tau/assets/mesh_format.h"
 #include "tau/defines.h"
 #include "tau/math.h"
+#include "tau/render/bvh.h"
 #include "tau/rhi/gpu_structs.h"
 #include "tau/rhi/vulkan.h"
 
@@ -95,6 +96,12 @@ namespace tau
         u32 first_part_slot = ~0u;
         // level 0, load to publish (handed to geometry)
         std::vector<vec4> meshlet_spheres;
+
+        // software rays (devices without ray queries): every part's BVH in a buffer of its own (bvh.h), the refs
+        // load to publish (handed to geometry); a part without one: rays miss it
+        VkBuffer bvh_buffer = VK_NULL_HANDLE;
+        VmaAllocation bvh_allocation = VK_NULL_HANDLE;
+        std::vector<renderer::bvh::part_ref_t> part_bvhs;
     };
 
     // the part table record of a part; vertex streams from the given bases (the mesh's or a deformed copy's), meshlets

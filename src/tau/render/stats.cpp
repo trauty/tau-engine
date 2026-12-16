@@ -12,6 +12,7 @@
 #include "tau/render/reflection_probes.h"
 #include "tau/render/skinning.h"
 #include "tau/render/sky.h"
+#include "tau/render/tlas.h"
 #include "tau/render/transparency.h"
 #include "tau/render/volumetrics.h"
 #include "tau/render/world_grid.h"
@@ -99,6 +100,7 @@ namespace tau::renderer::stats
         add("transparency", &transparency::write_stats);
         add("path tracer", &path_trace::write_stats);
         add("geometry", &geometry::write_stats);
+        add("top level", &tlas::write_stats);
         add("skinning", &skinning::write_stats);
         add("sky", &sky::write_stats);
         add("graphs", &frame::write_stats);

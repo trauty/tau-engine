@@ -135,7 +135,8 @@ namespace tau::renderer::skinning
                 spheres.resize(spheres.size() + (n - kept), vec4{0.0f, 0.0f, 0.0f, 0.0f});
             }
         }
-        out.first_slot = geometry::add_parts(records, true, spheres);
+        out.first_slot = geometry::add_parts(
+            {.parts = records, .dynamic = true, .spheres = spheres, .source = mesh.first_part_slot});
         out.part_count = static_cast<u32>(records.size());
 
         std::scoped_lock lock(g.mutex);
