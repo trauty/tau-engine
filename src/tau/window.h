@@ -24,6 +24,14 @@ namespace tau::window
         vec2 max;
     };
 
+    // one size of the window's icon: RGBA8, rows packed, straight alpha
+    struct icon_image_t
+    {
+        i32 width = 0;
+        i32 height = 0;
+        std::span<const u8> rgba;
+    };
+
     // a custom title bar's areas for the hit test
     struct title_bar_t
     {
@@ -45,6 +53,11 @@ namespace tau::window
     TAU_ENGINE_API void set_custom_title_bar(bool custom);
     TAU_ENGINE_API bool custom_title_bar();
     TAU_ENGINE_API void set_title_bar(const title_bar_t& title_bar);
+
+    // the window's icon, smallest first: the first at 100 % display scale, larger ones at integer multiples of it for
+    // higher scales (Wayland; X11 and Windows take the first alone, a Windows exe's icon resource draws better there);
+    // false where the platform takes none (Wayland without xdg-toplevel-icon)
+    TAU_ENGINE_API bool set_icon(std::span<const icon_image_t> images);
 
     TAU_ENGINE_API void minimize();
     TAU_ENGINE_API void toggle_maximize();

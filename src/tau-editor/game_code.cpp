@@ -1,5 +1,6 @@
 #include "game_code.h"
 
+#include "imgui.h"
 #include "tau-editor/commands.h"
 #include "tau-editor/editor_context.h"
 #include "tau-editor/events.h"
@@ -45,6 +46,8 @@ namespace tau::editor::game_code
         // the Recompile's
         bool g_building = false;
         bool g_cancelling = false;
+        // the last Recompile failed (not cancelled), until the next one starts
+        bool g_build_failed = false;
 
         // runs xmake from the project's own directory
         bool run_xmake(const std::string& project_dir, const std::vector<std::string>& args, const char* what,
@@ -218,12 +221,14 @@ namespace tau::editor::game_code
                       {.id = "recompile",
                        .label = "Recompile",
                        .icon = "recompile",
+                       .keys = {ImGuiMod_Ctrl | ImGuiKey_B},
                        .enabled = [](const editor_context_t& ctx) { return ctx.project.loaded && !g_building; },
                        .run =
                            [](world_t&, editor_context_t& ctx, const request_t&)
                        {
                            g_building = true;
                            g_cancelling = false;
+                           g_build_failed = false;
                            g_recompile = start_build(ctx.project.file);
                        }});
         commands::set(command_e::CANCEL_BUILD,
@@ -249,6 +254,8 @@ namespace tau::editor::game_code
     bool building() { return g_building; }
 
     bool cancelling() { return g_cancelling; }
+
+    bool build_failed() { return g_build_failed; }
 
     bool reload_pending() { return g_reload_pending; }
 
@@ -376,7 +383,11 @@ namespace tau::editor::game_code
             const bool ok = g_recompile.done.get();
             g_building = false;
             if (build_cancelled(g_recompile)) { TAU_LOG_WARN("EDITOR", "Recompile cancelled"); }
-            else if (!ok) { TAU_LOG_ERROR("EDITOR", "Recompile failed, see console output"); }
+            else if (!ok)
+            {
+                TAU_LOG_ERROR("EDITOR", "Recompile failed, see console output");
+                g_build_failed = true;
+            }
             g_cancelling = false;
         }
     }

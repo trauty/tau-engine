@@ -2,8 +2,6 @@
 
 #include "imgui.h"
 #include "imgui_internal.h"
-#include "tau-editor/commands.h"
-#include "tau-editor/game_code.h"
 #include "tau-editor/icons.h"
 #include "tau-editor/theme.h"
 #include "tau-editor/widgets.h"
@@ -212,6 +210,17 @@ namespace tau::editor::panels
         }
     } // namespace
 
+    void show_errors()
+    {
+        if (!g_console.shown[at(group_e::ERRORS)])
+        {
+            g_console.shown[at(group_e::ERRORS)] = true;
+            g_console.visible_dirty = true;
+        }
+        // its tab in front of the Assets docked with it
+        ImGui::SetWindowFocus("Console");
+    }
+
     void draw_log_view()
     {
         pull_new_lines();
@@ -219,29 +228,14 @@ namespace tau::editor::panels
         draw_lines();
     }
 
-    void draw_console(world_t& world, editor_context_t& ctx)
+    void draw_console()
     {
-        (void)world;
-
         pull_new_lines();
         if (g_console.visible_dirty) { rebuild_visible(); }
 
         ImGui::Begin("Console");
 
-        commands::icon_button(ctx, commands::command_e::RECOMPILE);
-
-        if (game_code::building())
-        {
-            ImGui::SameLine();
-            ImGui::ProgressBar(-1.0f * (float)ImGui::GetTime(), ImVec2(ImGui::GetFontSize() * 10.0f, 0.0f),
-                               game_code::cancelling() ? "cancelling..." : "building...");
-
-            ImGui::SameLine();
-            commands::icon_button(ctx, commands::command_e::CANCEL_BUILD);
-        }
-
         const f32 tight = theme::space(theme::space_e::XXS);
-        ImGui::SameLine(0.0f, theme::space(theme::space_e::L));
         level_toggle(group_e::ERRORS, theme::color_e::ERROR_BASE, "Errors");
         ImGui::SameLine(0.0f, tight);
         level_toggle(group_e::WARNINGS, theme::color_e::WARNING_BASE, "Warnings");

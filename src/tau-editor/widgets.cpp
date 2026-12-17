@@ -194,6 +194,22 @@ namespace tau::editor::widgets
         draw->AddText(ImVec2(pos.x + pad, pos.y + std::round((size.y - text_size.y) * 0.5f)), theme::color(ink), text);
     }
 
+    f32 group_separator_width()
+    { return std::max(1.0f, std::floor(ImGui::GetFontSize() / 15.0f)) + theme::space(theme::space_e::S) * 2.0f; }
+
+    void group_separator()
+    {
+        ImGui::SameLine(0.0f, theme::space(theme::space_e::S));
+        const ImVec2 pos = ImGui::GetCursorScreenPos();
+        const f32 h = ImGui::GetFrameHeight();
+        const f32 line = std::max(1.0f, std::floor(ImGui::GetFontSize() / 15.0f));
+        ImGui::GetWindowDrawList()->AddRectFilled(ImVec2(pos.x, pos.y + h * 0.2f),
+                                                  ImVec2(pos.x + line, pos.y + h * 0.8f),
+                                                  theme::color(theme::color_e::BORDER_ELEVATED));
+        ImGui::Dummy(ImVec2(line, h));
+        ImGui::SameLine(0.0f, theme::space(theme::space_e::S));
+    }
+
     bool icon_button(const char* id, std::string_view icon, const char* tooltip, button_e kind, bool on, bool small)
     {
         using theme::color_e;

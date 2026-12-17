@@ -1,6 +1,7 @@
 #include "scene_view.h"
 
 #include "imgui.h"
+#include "imgui_internal.h"
 #include "tau-editor/asset_editors.h"
 #include "tau-editor/commands.h"
 #include "tau-editor/editor_context.h"
@@ -108,8 +109,83 @@ namespace tau::editor::scene_view
             return widest + ImGui::GetStyle().FramePadding.x * 2.0f + ImGui::GetFrameHeight();
         }
 
-        // the view strip's right side, on the strip's line at y (window coordinates)
-        void draw_menus(const editor_context_t& ctx, f32 y)
+        // a group floating over the view on a plate: drawn in front, the plate behind once its size is known
+        template <typename body_fn>
+        ImRect island(ImVec2 at, body_fn&& body)
+        {
+            const f32 pad = theme::space(theme::space_e::XS);
+            const f32 radius = theme::radius(theme::radius_e::MEDIUM);
+            ImDrawList* draw = ImGui::GetWindowDrawList();
+            draw->ChannelsSplit(2);
+            draw->ChannelsSetCurrent(1);
+            ImGui::SetCursorScreenPos({std::round(at.x + pad), std::round(at.y + pad)});
+            ImGui::BeginGroup();
+            body();
+            ImGui::EndGroup();
+            const ImRect rect({ImGui::GetItemRectMin().x - pad, ImGui::GetItemRectMin().y - pad},
+                              {ImGui::GetItemRectMax().x + pad, ImGui::GetItemRectMax().y + pad});
+            draw->ChannelsSetCurrent(0);
+            draw->AddRectFilled(rect.Min, rect.Max, theme::color(theme::color_e::SURFACE_ELEVATED), radius);
+            draw->AddRect(rect.Min, rect.Max, theme::color(theme::color_e::BORDER_ELEVATED), radius);
+            draw->ChannelsMerge();
+            return rect;
+        }
+
+        // the left island: the transform tools, their axes and snap steps
+        void draw_tools(const editor_context_t& ctx)
+        {
+            using commands::command_e;
+            const f32 tight = theme::space(theme::space_e::XXS);
+            const std::pair<command_e, const char*> tools[] = {
+                {command_e::SELECT_TOOL, "Select only"},
+                {command_e::MOVE_TOOL,   "Move"       },
+                {command_e::ROTATE_TOOL, "Rotate"     },
+                {command_e::SCALE_TOOL,  "Scale"      },
+            };
+            for (const auto& [command, tooltip] : tools)
+            {
+                commands::icon_button(ctx, command);
+                commands::tooltip(command, tooltip);
+                ImGui::SameLine(0.0f, tight);
+            }
+
+            widgets::group_separator();
+            commands::icon_button(ctx, command_e::HANDLE_SPACE, handles::local() ? "space.local" : "space.world");
+            commands::tooltip(command_e::HANDLE_SPACE, handles::local()
+                                                           ? "Handle axes: the entity's own (click: the world's)"
+                                                           : "Handle axes: the world's (click: the entity's own)");
+
+            ImGui::SameLine(0.0f, tight);
+            if (widgets::icon_button("##snap", "snap", "Snap steps, used while Ctrl is held during a drag"))
+            {
+                ImGui::OpenPopup("SnapSettings");
+            }
+            if (ImGui::BeginPopup("SnapSettings"))
+            {
+                const bool edited = handles::edit_snaps(120.0f);
+                ImGui::TextDisabled("Hold Ctrl while dragging");
+                if (edited) { settings::save(); }
+                ImGui::EndPopup();
+            }
+        }
+
+        // the menus' width but the debug view's box
+        f32 menus_rest_width()
+        {
+            std::string changes;
+            const u32 debug_count = graphics_settings::debug_changes(&changes);
+            char debug_label[32] = {};
+            std::snprintf(debug_label, sizeof(debug_label), "Debug: %u", debug_count);
+            const ImGuiStyle& style = ImGui::GetStyle();
+            const f32 debug_w =
+                debug_count > 0 ? ImGui::CalcTextSize(debug_label).x + style.FramePadding.x * 2.0f + style.ItemSpacing.x
+                                : 0.0f;
+            return debug_w + ImGui::GetFrameHeight() * 3.0f + style.ItemSpacing.x +
+                   theme::space(theme::space_e::XXS) * 2.0f;
+        }
+
+        // the view's menus from the cursor, the debug view's box view_w wide
+        void draw_menus(const editor_context_t& ctx, f32 view_w)
         {
             using commands::command_e;
 
@@ -117,16 +193,7 @@ namespace tau::editor::scene_view
             const u32 debug_count = graphics_settings::debug_changes(&changes);
             char debug_label[32] = {};
             std::snprintf(debug_label, sizeof(debug_label), "Debug: %u", debug_count);
-
-            const ImGuiStyle& style = ImGui::GetStyle();
-            const f32 view_w = debug_view_width();
-            const f32 debug_w =
-                debug_count > 0 ? ImGui::CalcTextSize(debug_label).x + style.FramePadding.x * 2.0f + style.ItemSpacing.x
-                                : 0.0f;
-            const f32 icon_w = ImGui::GetFrameHeight();
             const f32 tight = theme::space(theme::space_e::XXS);
-            const f32 width = debug_w + icon_w * 3.0f + view_w + style.ItemSpacing.x + tight * 2.0f;
-            ImGui::SetCursorPos(ImVec2(std::max(ImGui::GetWindowWidth() - width - 6.0f, 6.0f), y));
 
             // the view is not what the renderer draws by default
             if (debug_count > 0)
@@ -474,22 +541,6 @@ namespace tau::editor::scene_view
             g_view.hovered = ImGui::IsWindowHovered();
             g_view.focused = ImGui::IsWindowFocused();
 
-            // the strip: the open prefab's way back on the left, the view's menus on the right
-            const f32 strip_y = ImGui::GetCursorPosY() + 4.0f;
-            ImGui::SetCursorPos(ImVec2(6.0f, strip_y));
-            prefab_stage::draw_bar(world, ctx);
-            draw_menus(ctx, strip_y);
-            ImGui::SetCursorPosY(ImGui::GetCursorPosY() + 4.0f);
-
-            if (ImGui::GetMousePos().y < ImGui::GetCursorScreenPos().y) { g_view.hovered = false; }
-
-            // in Play the keys over the view are the game's
-            if (ctx.mode == editor_mode_e::EDIT && !editor_camera::flying())
-            {
-                if (g_view.focused) { commands::set_focus(commands::scope_e::SCENE); }
-                if (g_view.hovered) { commands::set_hover(commands::scope_e::SCENE); }
-            }
-
             const ImVec2 size = ImGui::GetContentRegionAvail();
             const ImVec2 pos = ImGui::GetCursorScreenPos();
             if (size.x > 0.0f && size.y > 0.0f)
@@ -508,9 +559,50 @@ namespace tau::editor::scene_view
             if (tex_id != renderer::BINDLESS_NONE)
             {
                 ImGui::Image((ImTextureID)(intptr_t)(tex_id), size);
-                if (g_options.stats) { draw_stats(pos); }
-                if (g_options.debug_view == debug_view_e::PATH_TRACED) { draw_path_trace_label(pos, size); }
                 accept_drops(world, ctx);
+            }
+
+            // the islands over the view: the tools and the open prefab's way back on the left, the view's menus on
+            // the right (the debug view's box narrows first, then the right island goes under the left)
+            const f32 margin = theme::space(theme::space_e::M);
+            const f32 pad = theme::space(theme::space_e::XS);
+            const ImRect left = island({pos.x + margin, pos.y + margin},
+                                       [&]
+                                       {
+                                           draw_tools(ctx);
+                                           if (prefab_stage::is_open())
+                                           {
+                                               widgets::group_separator();
+                                               prefab_stage::draw_bar(world, ctx);
+                                           }
+                                       });
+            const f32 rest = menus_rest_width();
+            const f32 right_x = pos.x + size.x - margin;
+            const f32 room = right_x - pad * 2.0f - rest - (left.Max.x + margin);
+            const f32 min_view = ImGui::GetFrameHeight() * 4.0f;
+            const bool under = room < min_view;
+            const f32 view_w = under ? std::min(debug_view_width(), size.x - margin * 2.0f - pad * 2.0f - rest)
+                                     : std::min(room, debug_view_width());
+            const f32 right_w = rest + std::max(view_w, min_view) + pad * 2.0f;
+            const ImRect right =
+                island({std::max(right_x - right_w, pos.x + margin), under ? left.Max.y + margin : pos.y + margin},
+                       [&] { draw_menus(ctx, std::max(view_w, min_view)); });
+
+            if (tex_id != renderer::BINDLESS_NONE)
+            {
+                if (g_options.stats) { draw_stats({pos.x, std::max(left.Max.y, under ? right.Max.y : 0.0f)}); }
+                if (g_options.debug_view == debug_view_e::PATH_TRACED) { draw_path_trace_label(pos, size); }
+            }
+
+            // the islands take the mouse
+            const ImVec2 mouse = ImGui::GetMousePos();
+            if (left.Contains(mouse) || right.Contains(mouse)) { g_view.hovered = false; }
+
+            // in Play the keys over the view are the game's
+            if (ctx.mode == editor_mode_e::EDIT && !editor_camera::flying())
+            {
+                if (g_view.focused) { commands::set_focus(commands::scope_e::SCENE); }
+                if (g_view.hovered) { commands::set_hover(commands::scope_e::SCENE); }
             }
         }
 

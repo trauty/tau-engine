@@ -19,7 +19,8 @@ namespace tau::renderer::static_image
             {
             case VK_FORMAT_R8_UNORM: return 1;
             case VK_FORMAT_R8G8_UNORM: return 2;
-            case VK_FORMAT_R8G8B8A8_UNORM: return 4;
+            case VK_FORMAT_R8G8B8A8_UNORM:
+            case VK_FORMAT_R8G8B8A8_SRGB: return 4;
             case VK_FORMAT_R16G16B16A16_SFLOAT: return 8;
             default: return 0;
             }

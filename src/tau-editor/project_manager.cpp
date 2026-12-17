@@ -2,27 +2,17 @@
 
 #include "imgui/imgui.h"
 #include "imgui_internal.h"
-#include "tau-editor/editor_context.h"
+#include "tau-editor/launcher.h"
 #include "tau-editor/panels/console.h"
-#include "tau-editor/widgets.h"
-#include "tau/engine.h"
-#include "tau/log.h"
 #include "tau/os.h"
-#include "tau/project.h"
-#include "tau/window.h"
 
 #include "json/json.hpp"
-#include <SDL3/SDL_dialog.h>
 #include <SDL3/SDL_filesystem.h>
-#include <SDL3/SDL_stdinc.h>
-#include <algorithm>
-#include <cstring>
+#include <chrono>
 #include <filesystem>
 #include <fstream>
-#include <mutex>
 #include <string>
 #include <system_error>
-#include <utility>
 #include <vector>
 
 namespace fs = std::filesystem;
@@ -31,11 +21,14 @@ namespace tau::editor::project_manager
 {
     namespace
     {
-        std::vector<std::string> g_recents;
+        std::vector<recent_t> g_recents;
         bool g_recents_loaded = false;
+
+        constexpr size_t MAX_RECENTS = 10;
 
         std::string recents_file() { return user_dir() + "recent_projects.json"; }
 
+        // entries are objects; a plain path is a list from before the time was kept
         void load_recents()
         {
             g_recents_loaded = true;
@@ -50,7 +43,13 @@ namespace tau::editor::project_manager
 
             for (const auto& e : j)
             {
-                if (e.is_string()) { g_recents.push_back(e.get<std::string>()); }
+                if (e.is_string()) { g_recents.push_back({e.get<std::string>(), 0}); }
+                else if (e.is_object() && e.contains("file") && e["file"].is_string())
+                {
+                    const i64 opened =
+                        e.contains("opened") && e["opened"].is_number_integer() ? e["opened"].get<i64>() : 0;
+                    g_recents.push_back({e["file"].get<std::string>(), opened});
+                }
             }
         }
 
@@ -60,114 +59,15 @@ namespace tau::editor::project_manager
             if (file.empty()) { return; }
 
             nlohmann::json j = nlohmann::json::array();
-            for (const auto& p : g_recents) { j.push_back(p); }
+            for (const recent_t& r : g_recents)
+            {
+                j.push_back({
+                    {"file",   r.file  },
+                    {"opened", r.opened}
+                });
+            }
 
             os::write_file_atomic(file, j.dump(4));
-        }
-
-        bool valid_name(const std::string& name)
-        {
-            if (name.empty()) { return false; }
-            return std::all_of(name.begin(), name.end(),
-                               [](char c) { return std::isalnum((unsigned char)c) || c == '_' || c == '-'; });
-        }
-
-        std::string instantiate_template(const std::string& name, const fs::path& out_dir, std::string& err)
-        {
-            const fs::path& tpl = engine_layout().templates;
-            std::error_code ec;
-            if (tpl.empty() || !fs::exists(tpl / "${NAME}.tauproject", ec))
-            {
-                err = "Project template not found (the editor runs outside its engine folder)";
-                return "";
-            }
-
-            if (fs::exists(out_dir) && !fs::is_empty(out_dir, ec))
-            {
-                err = "Target directory exists and is not empty: " + out_dir.string();
-                return "";
-            }
-
-            fs::create_directories(out_dir, ec);
-            fs::copy(tpl, out_dir, fs::copy_options::recursive | fs::copy_options::overwrite_existing, ec);
-            if (ec)
-            {
-                err = "Failed to copy template: " + ec.message();
-                return "";
-            }
-
-            // listed first: the writes below add and rename files in the folders walked
-            std::vector<fs::path> files;
-            for (auto it = fs::recursive_directory_iterator(out_dir, ec);
-                 !ec && it != fs::recursive_directory_iterator(); it.increment(ec))
-            {
-                if (it->is_regular_file(ec)) { files.push_back(it->path()); }
-            }
-
-            for (const fs::path& f : files)
-            {
-                std::ifstream in(f, std::ios::binary);
-                std::string content((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-                in.close();
-
-                bool changed = false;
-                const std::pair<std::string, std::string> tokens[] = {
-                    {"${NAME}",           name                                    },
-                    {"${ENGINE_VERSION}", tau::major_minor(tau::engine::version())},
-                };
-                for (const auto& [token, value] : tokens)
-                {
-                    std::string::size_type pos = 0;
-                    while ((pos = content.find(token, pos)) != std::string::npos)
-                    {
-                        content.replace(pos, token.size(), value);
-                        pos += value.size();
-                        changed = true;
-                    }
-                }
-
-                if (changed && !os::write_file_atomic(f, content))
-                {
-                    err = "Cannot write " + f.generic_string();
-                    return "";
-                }
-            }
-
-            const fs::path templated = out_dir / "${NAME}.tauproject";
-            const fs::path final_proj = out_dir / (name + ".tauproject");
-            if (fs::exists(templated)) { fs::rename(templated, final_proj, ec); }
-
-            if (!fs::exists(final_proj))
-            {
-                err = "Template produced no .tauproject";
-                return "";
-            }
-
-            return final_proj.string();
-        }
-
-        const char* user_home()
-        {
-            const char* home = SDL_getenv("HOME");
-            if (!home || !*home) { home = SDL_getenv("USERPROFILE"); }
-            return (home && *home) ? home : nullptr;
-        }
-
-        // SDL may answer on its dialog thread (Windows)
-        std::mutex g_dialog_mutex;
-        std::string g_dialog_pick;
-        bool g_dialog_ready = false;
-        bool g_dialog_open = false;
-
-        std::string g_status;
-
-        void SDLCALL open_project_dialog_cb(void* /*userdata*/, const char* const* filelist, int /*filter*/)
-        {
-            const std::scoped_lock lock(g_dialog_mutex);
-            g_dialog_pick.clear();
-            if (filelist && filelist[0]) { g_dialog_pick = filelist[0]; }
-            g_dialog_open = false;
-            g_dialog_ready = true;
         }
     } // namespace
 
@@ -203,6 +103,12 @@ namespace tau::editor::project_manager
         return false;
     }
 
+    const std::vector<recent_t>& recents()
+    {
+        if (!g_recents_loaded) { load_recents(); }
+        return g_recents;
+    }
+
     void add_recent(const std::string& project_file)
     {
         if (!g_recents_loaded) { load_recents(); }
@@ -211,175 +117,21 @@ namespace tau::editor::project_manager
         const std::string abs = fs::absolute(project_file, ec).string();
         const std::string key = ec ? project_file : abs;
 
-        g_recents.erase(std::remove(g_recents.begin(), g_recents.end(), key), g_recents.end());
-        g_recents.insert(g_recents.begin(), key);
-        if (g_recents.size() > 10) { g_recents.resize(10); }
+        std::erase_if(g_recents, [&](const recent_t& r) { return r.file == key; });
+        const i64 now =
+            std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch())
+                .count();
+        g_recents.insert(g_recents.begin(), {key, now});
+        if (g_recents.size() > MAX_RECENTS) { g_recents.resize(MAX_RECENTS); }
 
         save_recents();
     }
 
-    bool draw(tau::editor_context_t& ctx, std::string& out_project_file, bool* p_open)
+    void remove_recent(const std::string& project_file)
     {
-        (void)ctx;
         if (!g_recents_loaded) { load_recents(); }
-
-        bool open_now = false;
-
-        const ImGuiViewport* vp = ImGui::GetMainViewport();
-        ImGui::SetNextWindowPos(vp->WorkPos);
-        ImGui::SetNextWindowSize(vp->WorkSize);
-        ImGui::SetNextWindowViewport(vp->ID);
-        const ImGuiWindowFlags pm_flags = ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove |
-                                          ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoSavedSettings |
-                                          ImGuiWindowFlags_NoTitleBar;
-        if (!ImGui::Begin("Project Manager", nullptr, pm_flags))
-        {
-            ImGui::End();
-            return false;
-        }
-
-        ImGui::PushFont(nullptr, ImGui::GetStyle().FontSizeBase * 1.6f);
-        ImGui::TextUnformatted("tau");
-        ImGui::PopFont();
-
-        if (p_open != nullptr)
-        {
-            const float btn_w = 70.0f;
-            ImGui::SameLine();
-            ImGui::SetCursorPosX(ImGui::GetWindowWidth() - btn_w - ImGui::GetStyle().WindowPadding.x);
-            if (ImGui::Button("Close", ImVec2(btn_w, 0.0f))) { *p_open = false; }
-        }
-
-        ImGui::TextDisabled("open a project to start editing");
-        ImGui::Separator();
-        ImGui::Spacing();
-
-        std::string& status = g_status;
-
-        std::string dialog_pick;
-        bool dialog_ready = false;
-        bool dialog_open = false;
-        {
-            const std::scoped_lock lock(g_dialog_mutex);
-            dialog_ready = std::exchange(g_dialog_ready, false);
-            if (dialog_ready) { dialog_pick = std::move(g_dialog_pick); }
-            g_dialog_pick.clear();
-            dialog_open = g_dialog_open;
-        }
-
-        if (dialog_ready)
-        {
-            if (!dialog_pick.empty())
-            {
-                std::string resolved;
-                if (resolve_project_arg(dialog_pick, resolved))
-                {
-                    out_project_file = resolved;
-                    open_now = true;
-                }
-                else
-                {
-                    status = "Selected file is not a .tauproject";
-                }
-            }
-        }
-
-        if (widgets::collapsing_header("New Project", ImGuiTreeNodeFlags_DefaultOpen))
-        {
-            static char name_buf[128] = "";
-            static char loc_buf[1024] = "";
-            if (loc_buf[0] == '\0')
-            {
-                const char* home = user_home();
-                if (home) { std::snprintf(loc_buf, sizeof(loc_buf), "%s", home); }
-            }
-
-            ImGui::InputText("Name", name_buf, sizeof(name_buf));
-            ImGui::InputText("Location", loc_buf, sizeof(loc_buf));
-
-            if (ImGui::Button("Create##new"))
-            {
-                const std::string name = name_buf;
-                if (!valid_name(name)) { status = "Invalid name (use A-Z a-z 0-9 _ -)"; }
-                else
-                {
-                    std::string err;
-                    const fs::path out_dir = fs::path(loc_buf) / name;
-                    const std::string proj = instantiate_template(name, out_dir, err);
-                    if (proj.empty()) { status = "New: " + err; }
-                    else
-                    {
-                        add_recent(proj);
-                        status = "Created " + proj + ", open it to build and load";
-                        name_buf[0] = '\0';
-                    }
-                }
-            }
-        }
-
-        if (widgets::collapsing_header("Open Project", ImGuiTreeNodeFlags_DefaultOpen))
-        {
-            ImGui::BeginDisabled(dialog_open);
-            if (ImGui::Button("Open Project..."))
-            {
-                static const SDL_DialogFileFilter filters[] = {
-                    {"tau project", "tauproject"},
-                };
-                {
-                    const std::scoped_lock lock(g_dialog_mutex);
-                    g_dialog_open = true;
-                    g_dialog_ready = false;
-                }
-                SDL_ShowOpenFileDialog(open_project_dialog_cb, nullptr, tau::window::handle(), filters, 1, nullptr,
-                                       false);
-            }
-            ImGui::EndDisabled();
-        }
-
-        if (widgets::collapsing_header("Recent Projects", ImGuiTreeNodeFlags_DefaultOpen))
-        {
-            if (g_recents.empty()) { ImGui::TextDisabled("No recent projects"); }
-
-            i32 remove_idx = -1;
-            for (i32 i = 0; i < (i32)g_recents.size(); ++i)
-            {
-                const std::string& p = g_recents[i];
-                const bool exists = fs::exists(p);
-
-                ImGui::PushID(i);
-                if (ImGui::SmallButton("x")) { remove_idx = i; }
-                ImGui::SameLine();
-
-                if (!exists) { ImGui::BeginDisabled(); }
-                if (ImGui::Selectable(p.c_str()) && exists)
-                {
-                    out_project_file = p;
-                    open_now = true;
-                }
-                if (!exists) { ImGui::EndDisabled(); }
-                ImGui::PopID();
-            }
-
-            if (remove_idx >= 0)
-            {
-                g_recents.erase(g_recents.begin() + remove_idx);
-                save_recents();
-            }
-        }
-
-        if (!status.empty())
-        {
-            ImGui::Spacing();
-            ImGui::Separator();
-            ImGui::TextWrapped("%s", status.c_str());
-        }
-
-        ImGui::End();
-
-        return open_now;
+        if (std::erase_if(g_recents, [&](const recent_t& r) { return r.file == project_file; }) > 0) { save_recents(); }
     }
-
-    void report_status(const std::string& message) { g_status = message; }
 
     const engine_layout_t& engine_layout()
     {
@@ -433,10 +185,7 @@ namespace tau::editor::project_manager
             }
             if (!open) { return false; }
 
-            ImGui::PushFont(nullptr, ImGui::GetStyle().FontSizeBase * 1.6f);
-            ImGui::TextUnformatted("tau");
-            ImGui::PopFont();
-            ImGui::TextDisabled("%s", activity);
+            launcher::header(activity);
             ImGui::Separator();
             ImGui::Spacing();
             return true;

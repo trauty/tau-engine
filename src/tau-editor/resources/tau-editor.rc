@@ -1,0 +1,31 @@
+// the editor exe's icon (SDL's window class takes the first one: the taskbar, Alt+Tab) and its version block
+// (Task Manager shows the description)
+
+1 ICON "logo/tau.ico"
+
+1 VERSIONINFO
+FILEVERSION TAU_VERSION_NUMBERS
+PRODUCTVERSION TAU_VERSION_NUMBERS
+FILEFLAGSMASK 0x3F
+FILEFLAGS 0x0
+// VOS_NT_WINDOWS32, VFT_APP
+FILEOS 0x40004
+FILETYPE 0x1
+FILESUBTYPE 0x0
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        // US English, Unicode
+        BLOCK "040904B0"
+        BEGIN
+            VALUE "FileDescription", "tau-editor"
+            VALUE "InternalName", "tau-editor"
+            VALUE "OriginalFilename", "tau-editor.exe"
+            VALUE "ProductName", "tau"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x409, 1200
+    END
+END

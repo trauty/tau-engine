@@ -1,14 +1,13 @@
 #pragma once
 
+#include "tau/defines.h"
+
 #include <filesystem>
 #include <string>
-
-namespace tau { struct editor_context_t; }
+#include <vector>
 
 namespace tau::editor::project_manager
 {
-    bool draw(tau::editor_context_t& ctx, std::string& out_project_file, bool* p_open);
-
     // wait screen while a project builds and cooks, `line` names the step, the log shows the work
     // the whole window, or a modal over the open project
     // returns true the frame Cancel is pressed, `cancelling` greys the button out afterwards
@@ -26,8 +25,6 @@ namespace tau::editor::project_manager
                            bool over_project);
     // the modal the two above leave open over the project
     void close_gate_modal();
-
-    void report_status(const std::string& message);
 
     // the engine folder this editor runs from, a checkout or an unpacked release: the one holding xmake/tau.lua, which
     // every game build includes; empty paths outside one
@@ -48,5 +45,15 @@ namespace tau::editor::project_manager
     // the editor's own state, inside its engine folder, with a trailing separator
     std::string user_dir();
 
+    struct recent_t
+    {
+        std::string file;
+        // seconds since the epoch, 0 in lists from before it was kept
+        i64 opened = 0;
+    };
+    // most recent first, at most 10
+    const std::vector<recent_t>& recents();
+    // first in the list, opened now
     void add_recent(const std::string& project_file);
+    void remove_recent(const std::string& project_file);
 } // namespace tau::editor::project_manager

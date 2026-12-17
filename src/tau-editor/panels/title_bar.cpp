@@ -4,9 +4,13 @@
 #include "imgui_internal.h"
 #include "tau-editor/commands.h"
 #include "tau-editor/editor_context.h"
+#include "tau-editor/game_code.h"
 #include "tau-editor/history.h"
+#include "tau-editor/logo.h"
+#include "tau-editor/panels/console.h"
 #include "tau-editor/prefab_stage.h"
 #include "tau-editor/theme.h"
+#include "tau-editor/widgets.h"
 #include "tau/asset.h"
 #include "tau/rhi/renderdoc.h"
 #include "tau/window.h"
@@ -68,7 +72,7 @@ namespace tau::editor::panels
         void update_os_title(const editor_context_t& ctx)
         {
             static std::string current;
-            const std::string title = scene_title(ctx) + " - tau editor";
+            const std::string title = scene_title(ctx) + " - tau-editor";
             if (title == current) { return; }
 
             current = title;
@@ -224,15 +228,170 @@ namespace tau::editor::panels
             commands::tooltip(command, tip);
         }
 
-        // centred on the window, else after the menus; an ellipsis where it meets the buttons
-        void draw_title(const std::string& title, f32 from_x, f32 to_x)
+        // centred on the window (else from from_x) or at from_x; an ellipsis where it meets to_x
+        void draw_title(const std::string& title, f32 from_x, f32 to_x, bool centred, ImU32 color)
         {
             const ImVec2 size = ImGui::CalcTextSize(title.c_str());
             const f32 y = std::round(g_bar.GetCenter().y - size.y * 0.5f);
-            const f32 x = std::max(std::round(g_bar.GetCenter().x - size.x * 0.5f), from_x);
+            const f32 x = centred ? std::max(std::round(g_bar.GetCenter().x - size.x * 0.5f), from_x) : from_x;
             if (x >= to_x) { return; }
+            ImGui::PushStyleColor(ImGuiCol_Text, color);
             ImGui::RenderTextEllipsis(ImGui::GetWindowDrawList(), {x, y}, {to_x, y + size.y}, to_x, title.c_str(),
                                       nullptr, &size);
+            ImGui::PopStyleColor();
+        }
+
+        // the play controls and the game library's build: one group centred on the bar, measured before it is drawn
+        enum class part_e : u8
+        {
+            PLAY,
+            STOP,
+            PLAYING,
+            RELOAD_PENDING,
+            REPLAY,
+            SEPARATOR,
+            RECOMPILE,
+            PROGRESS,
+            CANCEL,
+            BUILD_FAILED,
+        };
+
+        constexpr const char* PLAYING_TEXT = "Playing";
+        constexpr const char* RELOAD_TEXT = "Reload pending";
+        constexpr const char* FAILED_TEXT = "Build failed";
+
+        std::vector<part_e> play_parts(const editor_context_t& ctx)
+        {
+            std::vector<part_e> parts;
+            if (ctx.mode == editor_mode_e::EDIT) { parts.push_back(part_e::PLAY); }
+            else
+            {
+                parts.push_back(part_e::STOP);
+                parts.push_back(part_e::PLAYING);
+                if (game_code::reload_pending()) { parts.push_back(part_e::RELOAD_PENDING); }
+            }
+            parts.push_back(part_e::REPLAY);
+            parts.push_back(part_e::SEPARATOR);
+            parts.push_back(part_e::RECOMPILE);
+            if (game_code::building())
+            {
+                parts.push_back(part_e::PROGRESS);
+                parts.push_back(part_e::CANCEL);
+            }
+            else if (game_code::build_failed()) { parts.push_back(part_e::BUILD_FAILED); }
+            return parts;
+        }
+
+        f32 chip_width(const char* text)
+        { return ImGui::CalcTextSize(text).x + theme::space(theme::space_e::M) * 2.0f; }
+
+        f32 part_width(part_e part)
+        {
+            switch (part)
+            {
+            case part_e::PLAYING: return chip_width(PLAYING_TEXT);
+            case part_e::BUILD_FAILED: return chip_width(FAILED_TEXT);
+            case part_e::RELOAD_PENDING: return ImGui::CalcTextSize(RELOAD_TEXT).x;
+            case part_e::SEPARATOR: return widgets::group_separator_width();
+            case part_e::PROGRESS: return std::round(ImGui::GetFontSize() * 6.0f);
+            default: return ImGui::GetFrameHeight();
+            }
+        }
+
+        // the separator spaces itself
+        f32 gap(part_e before, part_e part)
+        { return before == part_e::SEPARATOR || part == part_e::SEPARATOR ? 0.0f : theme::space(theme::space_e::XS); }
+
+        f32 parts_width(const std::vector<part_e>& parts)
+        {
+            f32 width = 0.0f;
+            for (size_t i = 0; i < parts.size(); i++)
+            {
+                width += part_width(parts[i]) + (i > 0 ? gap(parts[i - 1], parts[i]) : 0.0f);
+            }
+            return width;
+        }
+
+        void draw_part(editor_context_t& ctx, part_e part)
+        {
+            using theme::color_e;
+            switch (part)
+            {
+            case part_e::PLAY:
+                // the green fill only while it can run
+                commands::icon_button(ctx, command_e::PLAY, nullptr,
+                                      commands::enabled(ctx, command_e::PLAY) ? widgets::button_e::PRIMARY
+                                                                              : widgets::button_e::NORMAL);
+                if (prefab_stage::is_open() && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+                {
+                    ImGui::SetTooltip("Go back to the scene to play it");
+                }
+                break;
+            case part_e::STOP: commands::icon_button(ctx, command_e::STOP, nullptr, widgets::button_e::DANGER); break;
+            case part_e::PLAYING:
+                widgets::chip(PLAYING_TEXT, color_e::ACCENT, color_e::ON_ACCENT);
+                if (ImGui::IsItemHovered()) { ImGui::SetTooltip("Edits made while playing revert at Stop."); }
+                break;
+            case part_e::RELOAD_PENDING:
+                ImGui::AlignTextToFramePadding();
+                ImGui::TextColored(theme::color_vec(color_e::WARNING_TEXT), "%s", RELOAD_TEXT);
+                if (ImGui::IsItemHovered()) { ImGui::SetTooltip("The game library was rebuilt, it reloads on Stop."); }
+                break;
+            case part_e::REPLAY:
+                commands::icon_button(ctx, command_e::REPLAY_ON_RELOAD);
+                commands::tooltip(command_e::REPLAY_ON_RELOAD,
+                                  "Replay on reload: when the game library is rebuilt during Play, stop, reload and "
+                                  "start Play again.");
+                break;
+            case part_e::SEPARATOR:
+            {
+                // a rule in the middle of its width
+                const ImVec2 at = ImGui::GetCursorScreenPos();
+                const f32 h = ImGui::GetFrameHeight();
+                const f32 line = std::max(1.0f, std::floor(ImGui::GetFontSize() / 15.0f));
+                const f32 x = std::round(at.x + (part_width(part_e::SEPARATOR) - line) * 0.5f);
+                ImGui::GetWindowDrawList()->AddRectFilled({x, at.y + h * 0.2f}, {x + line, at.y + h * 0.8f},
+                                                          theme::color(color_e::BORDER_ELEVATED));
+                break;
+            }
+            case part_e::RECOMPILE:
+                commands::icon_button(ctx, command_e::RECOMPILE);
+                commands::tooltip(command_e::RECOMPILE, "Recompile: build the game library, it reloads when done");
+                break;
+            case part_e::PROGRESS:
+                ImGui::ProgressBar(-1.0f * static_cast<f32>(ImGui::GetTime()),
+                                   {part_width(part_e::PROGRESS), ImGui::GetFrameHeight()},
+                                   game_code::cancelling() ? "cancelling..." : "building...");
+                break;
+            case part_e::CANCEL: commands::icon_button(ctx, command_e::CANCEL_BUILD); break;
+            case part_e::BUILD_FAILED:
+                widgets::chip(FAILED_TEXT, color_e::ERROR_BASE, color_e::ON_ERROR);
+                if (ImGui::IsItemClicked()) { show_errors(); }
+                if (ImGui::IsItemHovered()) { ImGui::SetTooltip("The last Recompile failed: click for its errors"); }
+                break;
+            }
+        }
+
+        // centred on the bar, after the menus at the least; its left and right edge
+        std::pair<f32, f32> draw_play_controls(editor_context_t& ctx, f32 menus_end)
+        {
+            ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, g_menu_padding);
+            const std::vector<part_e> parts = play_parts(ctx);
+            const f32 width = parts_width(parts);
+            const f32 x = std::max(std::round(g_bar.GetCenter().x - width * 0.5f),
+                                   menus_end + ImGui::GetStyle().ItemSpacing.x * 2.0f);
+            // each part placed by hand: the menu bar's line keeps the menus' height for SameLine
+            const f32 y = std::round(g_bar.GetCenter().y - ImGui::GetFrameHeight() * 0.5f);
+            f32 at = x;
+            for (size_t i = 0; i < parts.size(); i++)
+            {
+                if (i > 0) { at += gap(parts[i - 1], parts[i]); }
+                ImGui::SetCursorScreenPos({at, y});
+                draw_part(ctx, parts[i]);
+                at += part_width(parts[i]);
+            }
+            ImGui::PopStyleVar();
+            return {x, x + width};
         }
     } // namespace
 
@@ -274,11 +433,35 @@ namespace tau::editor::panels
         g_bar_window = ImGui::GetCurrentWindow();
         g_bar = g_bar_window->MenuBarRect();
 
+        // the logo in a square the bar's height before the menus, part of the drag area
+        if (custom)
+        {
+            const f32 height = g_bar.GetHeight();
+            const f32 side = std::round(height * 2.0f / 3.0f);
+            const f32 inset = std::floor((height - side) * 0.5f);
+            logo::draw(ImGui::GetWindowDrawList(), {g_bar.Min.x + inset, g_bar.Min.y + inset}, side);
+            ImGui::SetCursorScreenPos({g_bar.Min.x + height, ImGui::GetCursorScreenPos().y});
+        }
+        const f32 menus_start = ImGui::GetCursorScreenPos().x;
+
         if (ctx.project.loaded) { draw_menus(ctx); }
         const f32 menus_end = ImGui::GetCursorScreenPos().x;
         g_holes.push_back({
-            g_bar.Min, {menus_end, g_bar.Max.y}
+            {menus_start, g_bar.Min.y},
+            {menus_end,   g_bar.Max.y}
         });
+
+        // the play controls in the middle (in the menu bar under the OS's title bar too)
+        f32 controls_x = g_bar.Max.x;
+        if (ctx.project.loaded)
+        {
+            const auto [from, to] = draw_play_controls(ctx, menus_end);
+            controls_x = from;
+            g_holes.push_back({
+                {from, g_bar.Min.y},
+                {to,   g_bar.Max.y}
+            });
+        }
 
         if (custom)
         {
@@ -286,10 +469,19 @@ namespace tau::editor::panels
             const ImVec2 button = {std::round(ImGui::GetFontSize() * 46.0f / 15.0f), g_bar.GetHeight()};
             const f32 buttons_x = g_bar.Max.x - button.x * 3.0f;
 
-            const std::string title = ctx.project.loaded ? std::filesystem::path(ctx.project.file).stem().string() +
-                                                               "  -  " + scene_title(ctx)
-                                                         : std::string("tau editor");
-            draw_title(title, menus_end + spacing, buttons_x - spacing);
+            // a project's title after the menus, cut first; the launcher's alone in the middle
+            if (ctx.project.loaded)
+            {
+                const std::string title =
+                    std::filesystem::path(ctx.project.file).stem().string() + "  -  " + scene_title(ctx);
+                draw_title(title, menus_end + spacing, std::min(controls_x, buttons_x) - spacing, false,
+                           theme::color(theme::color_e::TEXT_MUTED));
+            }
+            else
+            {
+                draw_title("tau-editor", menus_end + spacing, buttons_x - spacing, true,
+                           ImGui::GetColorU32(ImGuiCol_Text));
+            }
 
             window_button(button_e::MINIMIZE, command_e::MINIMIZE_WINDOW, {buttons_x, g_bar.Min.y}, button);
             window_button(button_e::MAXIMIZE, command_e::MAXIMIZE_WINDOW, {buttons_x + button.x, g_bar.Min.y}, button);

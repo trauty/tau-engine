@@ -220,7 +220,9 @@ namespace tau::editor::imgui
                     .name = "ImGui texture",
                     .category = EDITOR_MEMORY,
                     .group = "imgui",
-                    .format = VK_FORMAT_R8G8B8A8_UNORM,
+                    // sRGB texels (the logo; the fonts' white and coverage read the same): sampled linear, as
+                    // imgui.slang expects of every texture
+                    .format = VK_FORMAT_R8G8B8A8_SRGB,
                     .extent = {static_cast<u32>(tex->Width), static_cast<u32>(tex->Height), 1}
             },
                 {static_cast<const u8*>(tex->GetPixels()), static_cast<size_t>(tex->GetSizeInBytes())});

@@ -16,7 +16,7 @@ namespace tau::editor::project_open
     void update(editor_context_t& ctx);
     // the picker with no project open, else the steps as a modal over it
     void draw_gate(editor_context_t& ctx);
-    void draw_manager(editor_context_t& ctx);
+    void draw_manager();
 
     // cancels the open's cook, before engine shutdown
     void shutdown();

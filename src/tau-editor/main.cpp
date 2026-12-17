@@ -17,6 +17,7 @@
 #include "tau-editor/history.h"
 #include "tau-editor/icons.h"
 #include "tau-editor/import_edit.h"
+#include "tau-editor/logo.h"
 #include "tau-editor/material_edit.h"
 #include "tau-editor/outline_feed.h"
 #include "tau-editor/panels/asset_browser.h"
@@ -25,7 +26,6 @@
 #include "tau-editor/panels/history_panel.h"
 #include "tau-editor/panels/inspector.h"
 #include "tau-editor/panels/title_bar.h"
-#include "tau-editor/panels/toolbar.h"
 #include "tau-editor/picking.h"
 #include "tau-editor/play_mode.h"
 #include "tau-editor/prefab_edit.h"
@@ -88,18 +88,15 @@ static bool process_editor_event(const SDL_Event& event, tau::editor_context_t& 
 static ImGuiID default_dock_layout()
 {
     // bump to override layouts saved in imgui.ini
-    const ImGuiID dockspace_id = ImGui::GetID("MainDockSpace_v6");
+    const ImGuiID dockspace_id = ImGui::GetID("MainDockSpace_v7");
     if (ImGui::DockBuilderGetNode(dockspace_id) != nullptr) { return dockspace_id; }
 
     ImGui::DockBuilderRemoveNode(dockspace_id);
     ImGui::DockBuilderAddNode(dockspace_id, ImGuiDockNodeFlags_DockSpace);
     ImGui::DockBuilderSetNodeSize(dockspace_id, ImGui::GetMainViewport()->Size);
 
-    f32 view_h = ImGui::GetMainViewport()->Size.y;
-
     ImGuiID dock_main = dockspace_id;
 
-    ImGuiID dock_toolbar = ImGui::DockBuilderSplitNode(dock_main, ImGuiDir_Up, 32.0f / view_h, nullptr, &dock_main);
     constexpr f32 side_ratio = 0.22f;
 
     // before the bottom split so it spans full height
@@ -111,7 +108,6 @@ static ImGuiID default_dock_layout()
 
     ImGuiID dock_viewport = dock_main;
 
-    ImGui::DockBuilderDockWindow("Toolbar", dock_toolbar);
     ImGui::DockBuilderDockWindow("Scene Viewport", dock_viewport);
     ImGui::DockBuilderDockWindow("Hierarchy", dock_hierarchy);
     ImGui::DockBuilderDockWindow("History", dock_hierarchy);
@@ -160,6 +156,7 @@ static void update_editor_ui(tau::editor_context_t& ctx)
 {
     tau::editor::theme::update();
     tau::editor::icons::update();
+    tau::editor::logo::update();
 
     // opening replaces the world: before anything holds it
     tau::editor::project_open::update(ctx);
@@ -204,9 +201,8 @@ static void update_editor_ui(tau::editor_context_t& ctx)
     tau::editor::panels::draw_hierarchy(world, ctx);
     tau::editor::panels::draw_history(world, ctx);
     tau::editor::panels::draw_inspector(world, ctx);
-    tau::editor::panels::draw_toolbar(world, ctx);
     // asset browser last, so it is in front
-    tau::editor::panels::draw_console(world, ctx);
+    tau::editor::panels::draw_console();
     tau::editor::panels::draw_asset_browser(world, ctx);
 
     tau::editor::project_settings::draw(world, ctx);
@@ -225,7 +221,7 @@ static void update_editor_ui(tau::editor_context_t& ctx)
     // also fire the old one
     tau::editor::commands::poll_shortcuts(ctx);
     tau::editor::settings::draw();
-    tau::editor::project_open::draw_manager(ctx);
+    tau::editor::project_open::draw_manager();
 
     ImGui::Render();
     tau::editor::panels::publish_title_bar();
@@ -303,6 +299,7 @@ int main(int argc, char** argv)
     io.ConfigNavCaptureKeyboard = false;
     tau::editor::theme::init();
     tau::editor::icons::init();
+    tau::editor::logo::init();
     ImGui_ImplSDL3_InitForVulkan(tau::window::handle());
     tau::editor::imgui::init();
 
@@ -381,6 +378,7 @@ int main(int argc, char** argv)
     tau::editor::thumbnails::shutdown();
     tau::editor::preview::shutdown();
     tau::editor::imgui::shutdown();
+    tau::editor::logo::shutdown();
     ImGui_ImplSDL3_Shutdown();
     ImGui::DestroyContext();
 

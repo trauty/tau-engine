@@ -34,6 +34,9 @@ namespace tau::editor::widgets
     bool collapsing_header(const char* label, ImGuiTreeNodeFlags flags = 0, std::string_view icon = {});
     // a pill of text at the frame height: Playing
     void chip(const char* text, theme::color_e fill, theme::color_e ink);
+    // a thin rule between groups of buttons on one line, with their spacing; its width with that spacing
+    void group_separator();
+    f32 group_separator_width();
 
     // a square button with an icon (icons.h), tooltip on hover: clear until hovered; on, primary and danger buttons
     // draw the Fill glyph; small: the text line's height

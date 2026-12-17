@@ -7,6 +7,7 @@
 #include <SDL3/SDL_hints.h>
 #include <SDL3/SDL_init.h>
 #include <SDL3/SDL_properties.h>
+#include <SDL3/SDL_surface.h>
 #include <SDL3/SDL_video.h>
 #include <vector>
 
@@ -168,6 +169,37 @@ namespace tau::window
         g_bar = title_bar.bar;
         g_holes.assign(title_bar.holes.begin(), title_bar.holes.end());
         g_border = title_bar.resize_border;
+    }
+
+    bool set_icon(std::span<const icon_image_t> images)
+    {
+        if (!g_window || images.empty()) { return false; }
+
+        std::vector<SDL_Surface*> surfaces;
+        for (const icon_image_t& image : images)
+        {
+            const size_t bytes = static_cast<size_t>(image.width) * static_cast<size_t>(image.height) * 4;
+            if (image.width <= 0 || image.height <= 0 || image.rgba.size() < bytes)
+            {
+                TAU_LOG_WARN("WINDOW", "Icon image {}x{} without its pixels", image.width, image.height);
+                continue;
+            }
+            // SDL copies an icon, the pixels are only read
+            SDL_Surface* surface = SDL_CreateSurfaceFrom(image.width, image.height, SDL_PIXELFORMAT_RGBA32,
+                                                         const_cast<u8*>(image.rgba.data()), image.width * 4);
+            if (surface) { surfaces.push_back(surface); }
+        }
+
+        bool set = !surfaces.empty();
+        for (size_t i = 1; set && i < surfaces.size(); i++)
+        {
+            set = SDL_AddSurfaceAlternateImage(surfaces[0], surfaces[i]);
+        }
+        set = set && SDL_SetWindowIcon(g_window, surfaces[0]);
+        if (!set) { TAU_LOG_INFO("WINDOW", "No window icon: {}", SDL_GetError()); }
+
+        for (SDL_Surface* surface : surfaces) { SDL_DestroySurface(surface); }
+        return set;
     }
 
     void minimize()

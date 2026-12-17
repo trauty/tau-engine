@@ -7,6 +7,7 @@
 #include "tau-editor/editor_context.h"
 #include "tau-editor/events.h"
 #include "tau-editor/game_code.h"
+#include "tau-editor/launcher.h"
 #include "tau-editor/project_manager.h"
 #include "tau-editor/scene_io.h"
 #include "tau/asset.h"
@@ -65,7 +66,7 @@ namespace tau::editor::project_open
         // over an open project the manager reopens, where the status shows
         void report_failure(editor_context_t& ctx, const std::string& status)
         {
-            project_manager::report_status(status);
+            launcher::report_status(status, true);
             if (ctx.project.loaded) { g_manager_open = true; }
         }
 
@@ -75,7 +76,7 @@ namespace tau::editor::project_open
             if (failed) { report_failure(ctx, status); }
             else
             {
-                project_manager::report_status(status);
+                launcher::report_status(status);
             }
         }
 
@@ -98,7 +99,7 @@ namespace tau::editor::project_open
         {
             g_pending = project_file;
             g_gate = gate_state_e::BUILDING;
-            project_manager::report_status("Building " + project_file.filename().string() + "...");
+            launcher::report_status("Building " + project_file.filename().string() + "...");
             g_build = game_code::start_build(project_file);
         }
 
@@ -251,6 +252,7 @@ namespace tau::editor::project_open
             }
             g_gate = gate_state_e::IDLE;
             ctx.project.loaded = true;
+            launcher::report_status({});
         }
 
         void cancel()
@@ -397,18 +399,18 @@ namespace tau::editor::project_open
             }
 
             std::string chosen;
-            if (project_manager::draw(ctx, chosen, nullptr)) { request(chosen, ctx); }
+            if (launcher::draw(chosen, nullptr)) { request(chosen, ctx); }
             break;
         }
         }
     }
 
-    void draw_manager(editor_context_t& ctx)
+    void draw_manager()
     {
         if (!g_manager_open) { return; }
 
         std::string chosen;
-        if (project_manager::draw(ctx, chosen, &g_manager_open))
+        if (launcher::draw(chosen, &g_manager_open))
         {
             g_manager_open = false;
             commands::push(commands::command_e::OPEN_PROJECT, chosen);

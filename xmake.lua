@@ -246,6 +246,17 @@ target("tau-editor")
     end
     
     add_files("lib/imgui/**.cpp", {warnings = "none"})
-    -- thumbnails: PNG files
-    add_files("lib/stb/stb_image.cpp", "lib/stb/stb_image_write.cpp", {warnings = "none"})
+    -- thumbnails: PNG files; the logo resampled
+    add_files("lib/stb/stb_image.cpp", "lib/stb/stb_image_write.cpp", "lib/stb/stb_image_resize2.cpp",
+              {warnings = "none"})
+
+    -- the exe's icon and version block, its numbers from VERSION (read at load: no io in the description scope)
+    if is_plat("windows") then
+        on_load(function (target)
+            local version = io.readfile(path.join(os.scriptdir(), "VERSION")):trim()
+            local major, minor, patch = version:match("^(%d+)%.(%d+)%.(%d+)")
+            target:add("files", path.join(os.scriptdir(), "src", "tau-editor", "resources", "tau-editor.rc"),
+                       {defines = "TAU_VERSION_NUMBERS=" .. major .. "," .. minor .. "," .. patch .. ",0"})
+        end)
+    end
 target_end()

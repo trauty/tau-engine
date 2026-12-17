@@ -56,6 +56,8 @@ namespace tau::editor::game_code
     // the Recompile command's build, and its cancel
     bool building();
     bool cancelling();
+    // the last Recompile failed, until the next starts
+    bool build_failed();
     // a rebuilt library waiting for Edit to load
     bool reload_pending();
 } // namespace tau::editor::game_code
