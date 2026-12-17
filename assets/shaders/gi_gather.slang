@@ -348,6 +348,7 @@ uint gather_dir_bin(float3 d)
 }
 
 [shader("compute")]
+[SoftwareRaysOnly]
 [numthreads(TAU_GI_GATHER_GROUP, TAU_GI_GATHER_GROUP, 1)]
 void cs_gi_gather_rays(uint3 tid: SV_DispatchThreadID)
 {
@@ -373,6 +374,7 @@ void cs_gi_gather_rays(uint3 tid: SV_DispatchThreadID)
 groupshared uint gs_bin_offset[TAU_GI_GATHER_BINS];
 
 [shader("compute")]
+[SoftwareRaysOnly]
 [numthreads(TAU_GI_GATHER_BINS, 1, 1)]
 void cs_gi_gather_bins(uint3 tid: SV_DispatchThreadID)
 {
@@ -397,6 +399,7 @@ void cs_gi_gather_bins(uint3 tid: SV_DispatchThreadID)
 }
 
 [shader("compute")]
+[SoftwareRaysOnly]
 [numthreads(TAU_GI_GATHER_GROUP, TAU_GI_GATHER_GROUP, 1)]
 void cs_gi_gather_order(uint3 tid: SV_DispatchThreadID)
 {
@@ -415,6 +418,7 @@ void cs_gi_gather_order(uint3 tid: SV_DispatchThreadID)
 }
 
 [shader("compute")]
+[SoftwareRaysOnly]
 [numthreads(TAU_GI_GATHER_TRACE_GROUP, 1, 1)]
 void cs_gi_gather_trace(uint3 tid: SV_DispatchThreadID)
 {
@@ -430,6 +434,7 @@ void cs_gi_gather_trace(uint3 tid: SV_DispatchThreadID)
 }
 
 [shader("compute")]
+[SoftwareRaysOnly]
 [numthreads(TAU_GI_GATHER_GROUP, TAU_GI_GATHER_GROUP, 1)]
 void cs_gi_gather_shade(uint3 tid: SV_DispatchThreadID)
 {

@@ -240,6 +240,9 @@ TAU_SHARED_CHECK(TAU_CULL_BUCKETS + 1u <= TAU_CULL_GROUP);
 #define TAU_LIGHT_GRID_CELL_WORDS 32u
 #define TAU_LIGHT_GRID_MAX_PER_CELL 63u
 #define TAU_LIGHT_GRID_MAX_SLOTS 65535u // u16 ids
+// compat: DirectLight's shadow rays (direct_light.slang cs_direct_rays), 64 bits a pixel: bit k the light cell's light
+// k, this one the directional light's
+#define TAU_DIRECT_RAYS_DIR_LIGHT_BIT 63u
 // LightRefs.flags
 #define TAU_LIGHT_REFS_ALL_SLOTS 1u // never set: eval_local_lights' register ballast (tau_lighting.slang)
 #define TAU_LIGHT_REFS_AREA 2u      // some slot holds an area light: the grid lists them (after the others)

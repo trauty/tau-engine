@@ -30,6 +30,9 @@ namespace tau::renderer::lighting
     {
         constexpr const char* DIRECT_PATH = "engine://assets/shaders/direct_light.slang";
 
+        static_assert(TAU_LIGHT_GRID_MAX_PER_CELL <= TAU_DIRECT_RAYS_DIR_LIGHT_BIT,
+                      "a light cell's lights need a ray mask bit each below the directional light's");
+
         // the switches: area lights (1), the medium (2), dense volumes in the scene (4), untested lights around the
         // view (8)
         constexpr u32 AREA = 1u;
@@ -39,6 +42,11 @@ namespace tau::renderer::lighting
         pipelines::family_h g_direct;
         // a shaded class's pixels through its shade()
         pipelines::family_h g_shade;
+        // compat: DirectLight's shadow rays ahead of it: the light slots that may take them, the pixels that may, their
+        // rays
+        pipelines::pipeline_h g_rays_lights;
+        pipelines::pipeline_h g_rays_classify;
+        pipelines::family_h g_rays;
 
         static_image::image_t g_ltc;
 
@@ -58,11 +66,16 @@ namespace tau::renderer::lighting
             frame::view_targets_t::gi_screen_t gather;
             // invalid: none
             graph::image_h refl;
+            // compat: the shadow rays' mask a pixel (8 B), the light slots' words, the traced pixels' list
+            // (direct_light.slang ray_light_words, ray_list); invalid: DirectLight traces its own
+            graph::buffer_h ray_mask;
             u32 view_hash = 0;
             // the switches: some slot holds an area light, some light reaches into the medium, dense volumes
             u32 switches = 0;
             // DirectLight: the shaded classes' pixels are DirectShade's; DirectShade: this pass
             bool shade = false;
+            // compat: 1 DirectRaysLights, 2 DirectRaysClassify, 3 DirectRays (ray_mask's writers)
+            u8 stage = 0;
         };
 
         void fill_common(const graph::graph_t& g, const direct_pass_t& d, gpu::DirectLightParams& p)
@@ -106,10 +119,27 @@ namespace tau::renderer::lighting
             };
             fill_common(g, d, p);
             const u32 globals = frame::view_globals_offset(d.view_hash);
-            if (!pipelines::bind(rc, pipelines::kernel(g_direct, d.switches), globals)) { return; }
-            pipelines::push(rc.cmd, {upload_frame_data(&p, sizeof(p)), 0, 0, 0});
+            const pipelines::pipeline_h kernel = d.stage == 1 ? g_rays_lights
+                                                 : d.stage == 2
+                                                     ? g_rays_classify
+                                                     : pipelines::kernel(d.stage == 3 ? g_rays : g_direct, d.switches);
+            if (!pipelines::bind(rc, kernel, globals)) { return; }
+            const u64 mask = d.ray_mask.valid() ? graph::address(g, d.ray_mask) : 0;
+            const u32 untested = (d.switches & UNTESTED) != 0 ? 1u : 0u;
+            pipelines::push(rc.cmd, {upload_frame_data(&p, sizeof(p)), mask, untested, 0});
             const VkExtent2D extent = graph::extent(g, d.out);
-            vkCmdDispatch(rc.cmd, (extent.width + 7) / 8, (extent.height + 7) / 8, 1);
+            if (d.stage == 1) { vkCmdDispatch(rc.cmd, 1, 1, 1); }
+            else if (d.stage == 3)
+            {
+                // ray_list's dispatch
+                const u64 words = 2 + (u64(d.lights.count) + 31) / 32;
+                vkCmdDispatchIndirect(rc.cmd, graph::buffer(g, d.ray_mask),
+                                      u64(extent.width) * extent.height * 8 + words * 4 + 4);
+            }
+            else
+            {
+                vkCmdDispatch(rc.cmd, (extent.width + 7) / 8, (extent.height + 7) / 8, 1);
+            }
         }
 
         // per shaded class a dispatch over each of its tile lists (the resolve's indirect arguments)
@@ -182,6 +212,13 @@ namespace tau::renderer::lighting
     {
         g_direct = pipelines::find_family(DIRECT_PATH, "cs_direct_light", {"area", "medium", "dense", "untested"});
         g_shade = pipelines::find_family(DIRECT_PATH, "cs_direct_shade", {"area", "medium", "dense", "untested"});
+        // [SoftwareRaysOnly]: devices with ray queries have none
+        if (!ctx.caps.ray_query)
+        {
+            g_rays = pipelines::find_family(DIRECT_PATH, "cs_direct_rays", {"area", "medium", "dense", "untested"});
+            g_rays_lights = pipelines::find(DIRECT_PATH, "cs_direct_rays_lights");
+            g_rays_classify = pipelines::find(DIRECT_PATH, "cs_direct_rays_classify");
+        }
         create_ltc();
     }
 
@@ -189,6 +226,9 @@ namespace tau::renderer::lighting
     {
         g_direct = {};
         g_shade = {};
+        g_rays = {};
+        g_rays_lights = {};
+        g_rays_classify = {};
         static_image::destroy(g_ltc);
     }
 
@@ -243,7 +283,31 @@ namespace tau::renderer::lighting
             graph::use(g, pass, t.scene_depth, graph::access_e::SAMPLED);
             graph::use(g, pass, t.scene_color, graph::access_e::STORAGE_WRITE);
         };
-        uses(graph::add_pass(g, "DirectLight", &record_direct, data));
+        // compat: the rays first, DirectLight reads their mask
+        if (!ctx.caps.ray_query)
+        {
+            const VkExtent2D extent = graph::extent(g, t.scene_color);
+            const u64 pixels = u64(extent.width) * extent.height;
+            const u64 words = 2 + (u64(w.lights.count) + 31) / 32;
+            data.ray_mask = graph::create_buffer(g, "DirectRayMask", {pixels * 8 + words * 4 + 16 + pixels * 4});
+            direct_pass_t rays = data;
+            rays.stage = 1;
+            graph::pass_h pass = graph::add_pass(g, "DirectRaysLights", &record_direct, rays);
+            light_grid::use(g, pass, w.lights);
+            light_shadows::use(g, pass, w.local_shadows);
+            graph::use(g, pass, data.ray_mask, graph::access_e::STORAGE_WRITE);
+            for (const u8 stage : {u8(2), u8(3)})
+            {
+                rays.stage = stage;
+                pass = graph::add_pass(g, stage == 2 ? "DirectRaysClassify" : "DirectRays", &record_direct, rays);
+                uses(pass);
+                graph::use(g, pass, data.ray_mask, graph::access_e::STORAGE_READ_WRITE);
+                if (stage == 3) { graph::use(g, pass, data.ray_mask, graph::access_e::INDIRECT); }
+            }
+        }
+        const graph::pass_h direct = graph::add_pass(g, "DirectLight", &record_direct, data);
+        uses(direct);
+        if (data.ray_mask.valid()) { graph::use(g, direct, data.ray_mask, graph::access_e::STORAGE_READ); }
         if (!shade) { return true; }
 
         const graph::pass_h pass = graph::add_pass(g, "DirectShade", &record_shade, data);

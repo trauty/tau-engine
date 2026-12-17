@@ -113,6 +113,7 @@ void cs_gi_probe_trace(uint3 tid: SV_DispatchThreadID)
 // compat: cs_gi_probe_trace's cache requests and probe state in its probe order (the cache's budget fills alike; in
 // ray order probe_room's GI settled 2.8 % darker); the same steps as there, change both
 [shader("compute")]
+[SoftwareRaysOnly]
 [numthreads(TAU_GI_TRACE_GROUP, 1, 1)]
 void cs_gi_probe_insert(uint3 tid: SV_DispatchThreadID)
 {

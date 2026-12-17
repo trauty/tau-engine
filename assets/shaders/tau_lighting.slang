@@ -11,6 +11,8 @@ import tau_ltc;
 import tau_material;
 import tau_shadow;
 import tau_trace;
+// TAU_SOFTWARE_RAYS for the compat lighting's callers
+__exported import tau_tier;
 
 #include "tau/rhi/shader_shared.h"
 
@@ -376,6 +378,307 @@ float3 eval_area_lights<let VIS : int, let MEDIUM : int, let UNTESTED : int>(Lig
         if (UNTESTED == UNTESTED_RAYS && fd < 1.0) { untested = local_light_ray(pos, ng, lod, l, dist); }
         const float arrives = vis * fd + (1.0 - fd) * untested;
         // through the medium from its centre
+        if (MEDIUM == 0) { sum += c * arrives; }
+        else if (arrives > 0.0) { sum += c * (arrives * medium_t<MEDIUM>(lm, pos, light, id)); }
+    }
+    return sum;
+}
+
+// compat (no ray queries): DirectLight's shadow rays in a pass of their own (direct_light.slang cs_direct_rays), the
+// plain lighting reading their results from a mask a pixel: bit k the ray to its light cell's light k, bit
+// TAU_DIRECT_RAYS_DIR_LIGHT_BIT the directional light's. The ray pass traces the same rays from the same origin
+// (the tested lights' without their BRDF test: a superset), so the masked copies below light alike; change both
+
+public float mask_visibility(uint2 mask, uint bit)
+{ return ((bit < 32u ? mask.x >> bit : mask.y >> (bit - 32u)) & 1u) != 0u ? 1.0f : 0.0f; }
+
+// the lighting's, read only where it needs a bit (pixels taking no ray have no mask)
+float mask_visibility(uint2* mask, uint bit) { return mask_visibility(*mask, bit); }
+
+void mask_set(inout uint2 mask, uint bit)
+{
+    if (bit < 32u) { mask.x |= 1u << bit; }
+    else { mask.y |= 1u << (bit - 32u); }
+}
+
+// local_shadow_map has an answer (its false: no faces, no atlas)
+bool local_shadow_faces(Light light)
+{ return light.shadow_tile != TAU_LIGHT_SHADOW_NONE && globals.light_shadow_atlas != TAU_BINDLESS_NONE; }
+
+// dir_light_visibility traces at pos: shadows on, outside the cascades' filter (dir_light_shadow_pcf's 4 texel border,
+// a margin over it: DirectLight's position may round apart from this kernel's); the surface facing the light
+// (eval_dir_light_unshadowed's test without the BRDF)
+bool dir_light_ray_needed(float3 pos, float3 ng)
+{
+    const uint need = TAU_DIR_LIGHT_VALID | TAU_DIR_LIGHT_SHADOWS;
+    if ((globals.dir_light_flags & need) != need || dot(ng, globals.dir_light_direction.xyz) <= 0.0f) { return false; }
+    if ((globals.dir_light_flags & TAU_DIR_LIGHT_MAPS) == 0u) { return true; }
+    float4 q;
+    return dir_light_cascade_at(pos, ng, 4.05f / float(globals.dir_light_shadow_res), q) < 0;
+}
+
+// cs_direct_rays_lights: the rays a light slot may take at some pixel (a superset of direct_light_rays' choice): bit 0
+// a tested share without faces, bit 1 an untested share
+public uint light_ray_kinds(Light light)
+{
+    if ((light.flags & TAU_LIGHT_NO_SHADOW) != 0u) { return 0u; }
+    const float fd = light.shadow_fade;
+    return (fd > 0.0 && !local_shadow_faces(light) ? 1u : 0u) | (fd < 1.0 ? 2u : 0u);
+}
+
+// cs_direct_rays_lights' words: a light slot's bit
+bool light_may_ray(uint* words, uint id) { return ((words[2u + (id >> 5)] >> (id & 31u)) & 1u) != 0u; }
+
+// offset_ray_origin once, at the first ray
+struct LazyRayOrigin
+{
+    float3 pos;
+    float3 ng;
+    DrawnLod lod;
+    float3 origin;
+    bool ready;
+
+    [mutating]
+    float3 get()
+    {
+        if (!ready)
+        {
+            origin = offset_ray_origin(pos, ng, lod);
+            ready = true;
+        }
+        return origin;
+    }
+}
+
+// the rays eval_dir_light_in<DENSE> (dir_light: no filtered visibility), eval_local_lights<AREA, MEDIUM, UNTESTED> and
+// its area lights trace at a pixel, the untested shares' top K exactly; words: cs_direct_rays_lights' (only the slots
+// it marks can take a ray, none without its kinds)
+public uint2 direct_light_rays<let AREA : int, let MEDIUM : int, let UNTESTED : bool>(
+    LightRefs r, uint* words, bool dir_light, float3 pos, float3 ng, float3 n, float3 v, float3 albedo,
+    float roughness, float metallic, DrawnLod lod)
+{
+    uint2 mask = 0u;
+    LazyRayOrigin o = { pos, ng, lod, pos, false };
+    if (dir_light && dir_light_ray_needed(pos, ng) &&
+        trace_visible(o.get(), globals.dir_light_direction.xyz, 1e5f, TAU_RAY_MASK_SHADOW))
+    {
+        mask_set(mask, TAU_DIRECT_RAYS_DIR_LIGHT_BIT);
+    }
+    if (r.count == 0u || (words[0] == 0u && !(UNTESTED && words[1] != 0u))) { return mask; }
+    Light* lights = (Light*)r.lights;
+    const LightCell lc = light_cell(r, pos);
+    LightMedium lm = no_light_medium();
+    if (MEDIUM != 0 && UNTESTED) { lm = light_medium(); }
+    UntestedTop top = UntestedTop();
+    // rays traced: an untested share's ray is its tested ray where both exist
+    uint2 traced = 0u;
+    for (uint k = 0; k < lc.count; ++k)
+    {
+        const uint id = lc.id(k);
+        if (!light_may_ray(words, id)) { continue; }
+        Light light = lights[id];
+        if ((light.flags & TAU_LIGHT_NO_SHADOW) != 0) { continue; }
+        const float fd = light.shadow_fade;
+        const bool tested = fd > 0.0 && !local_shadow_faces(light);
+        if (!tested && !(UNTESTED && fd < 1.0)) { continue; }
+        light.radius = capped_light_radius(r, id, light.radius);
+        float3 l;
+        float dist;
+        // point_light_shade's own early out
+        if (all(local_light_incident(light, pos, l, dist) <= 0.0) || dot(ng, l) <= 0.0) { continue; }
+        if (tested)
+        {
+            mask_set(traced, k);
+            if (trace_visible(o.get(), l, max(dist - 0.01f, 0.0f), TAU_RAY_MASK_SHADOW)) { mask_set(mask, k); }
+        }
+        if (UNTESTED && fd < 1.0)
+        {
+            float3 c = point_light_shade(light, pos, ng, n, v, albedo, roughness, metallic, l, dist);
+            if (all(c <= 0.0)) { continue; }
+            if (MEDIUM != 0) { c *= medium_t<MEDIUM>(lm, pos, light, id); }
+            const float lu = luminance(c) * (1.0 - fd);
+            if (lu > 0.0) { top.add(lu, k); }
+        }
+    }
+    if (UNTESTED)
+    {
+        for (uint j = 0; j < r.untested_rays; ++j)
+        {
+            const uint key = top.at(j);
+            if (key == 0u) { break; }
+            const uint k = key & TOPK_INDEX_MASK;
+            if (mask_visibility(traced, k) > 0.0f) { continue; }
+            const uint id = lc.id(k);
+            Light light = lights[id];
+            light.radius = capped_light_radius(r, id, light.radius);
+            float3 l;
+            float dist;
+            local_light_incident(light, pos, l, dist);
+            if (trace_visible(o.get(), l, max(dist - 0.01f, 0.0f), TAU_RAY_MASK_SHADOW)) { mask_set(mask, k); }
+        }
+    }
+    if (AREA == 0 || (r.flags & TAU_LIGHT_REFS_AREA) == 0u) { return mask; }
+    for (uint k = lc.count; k < lc.listed; ++k)
+    {
+        const uint id = lc.id(k);
+        if (!light_may_ray(words, id)) { continue; }
+        const Light light = lights[id];
+        if ((light.flags & TAU_LIGHT_NO_SHADOW) != 0u) { continue; }
+        const float fd = light.shadow_fade;
+        if (!(fd > 0.0 && !local_shadow_faces(light)) && !(UNTESTED && fd < 1.0)) { continue; }
+        const float3 to = light.position - pos;
+        const float dist = length(to);
+        const float3 l = to / max(dist, 1e-4);
+        if (trace_visible(o.get(), l, max(dist - 0.01f, 0.0f), TAU_RAY_MASK_SHADOW)) { mask_set(mask, k); }
+    }
+    return mask;
+}
+
+// cs_direct_rays_classify: a pixel may take one of direct_light_rays' rays (a superset: the directional light past the
+// cascades, or a light of its cell that cs_direct_rays_lights marks)
+public bool direct_light_rays_possible(LightRefs r, uint* words, bool untested, bool dir_light, float3 pos, float3 ng)
+{
+    if (dir_light && dir_light_ray_needed(pos, ng)) { return true; }
+    if (r.count == 0u || (words[0] == 0u && !(untested && words[1] != 0u))) { return false; }
+    const LightCell lc = light_cell(r, pos);
+    for (uint k = 0; k < lc.listed; ++k)
+    {
+        if (light_may_ray(words, lc.id(k))) { return true; }
+    }
+    return false;
+}
+
+// dir_light_visibility / eval_dir_light_in with the mask's bit in the ray's place
+float dir_light_visibility_masked(float3 pos, float3 ng, uint2* mask)
+{
+    if ((globals.dir_light_flags & TAU_DIR_LIGHT_SHADOWS) == 0u) { return 1.0f; }
+    if ((globals.dir_light_flags & TAU_DIR_LIGHT_MAPS) != 0u)
+    {
+        float vis;
+        if (dir_light_shadow_pcf(pos, ng, vis)) { return vis; }
+    }
+    return mask_visibility(mask, TAU_DIRECT_RAYS_DIR_LIGHT_BIT);
+}
+
+public float3 eval_dir_light_in_masked<let DENSE : bool>(float3 pos, float3 ng, float3 n, float3 v, float3 albedo,
+                                                         float roughness, float metallic, uint2* mask)
+{
+    const float3 dir_light = eval_dir_light_unshadowed(ng, n, v, albedo, roughness, metallic);
+    if (all(dir_light <= 0.0f)) { return 0.0f; }
+    const float vis = dir_light_visibility_masked(pos, ng, mask);
+    return vis > 0.0f
+               ? dir_light * (vis * (DENSE ? fog_dir_light_transmittance_dense(pos) : fog_dir_light_transmittance(pos)))
+               : 0.0f;
+}
+
+// local_light_visibility with the mask's bit k in the ray's place
+float local_light_visibility_masked(Light light, float3 pos, float3 ng, uint2* mask, uint k)
+{
+    float vis;
+    if (local_shadow_map(light, pos, ng, vis)) { return vis; }
+    return mask_visibility(mask, k);
+}
+
+// eval_local_lights with the mask's bits in its rays' place (light_cell: its ALL_SLOTS is never set)
+public float3 eval_local_lights_masked<let AREA : int, let MEDIUM : int, let UNTESTED : bool>(
+    LightRefs r, float3 pos, float3 ng, float3 n, float3 v, float3 albedo, float roughness, float metallic, uint2* mask)
+{
+    if (r.count == 0u) { return 0.0f; }
+    Light* lights = (Light*)r.lights;
+    const LightCell lc = light_cell(r, pos);
+
+    LightMedium lm = no_light_medium();
+    if (MEDIUM != 0) { lm = light_medium(); }
+    float3 sum = 0.0, rest = 0.0;
+    VisRatio vr = VisRatio();
+    UntestedTop top = UntestedTop();
+    for (uint k = 0; k < lc.count; ++k)
+    {
+        const uint id = lc.id(k);
+        Light light = lights[id];
+        light.radius = capped_light_radius(r, id, light.radius);
+        float3 l;
+        float dist;
+        float3 c = point_light_shade(light, pos, ng, n, v, albedo, roughness, metallic, l, dist);
+        if (all(c <= 0.0)) { continue; }
+        if ((light.flags & TAU_LIGHT_NO_SHADOW) != 0)
+        {
+            sum += MEDIUM != 0 ? c * medium_t<MEDIUM>(lm, pos, light, id) : c;
+            continue;
+        }
+        float fd = light.shadow_fade;
+        float lum = luminance(c) * fd;
+        float vis = fd > 0.0 ? local_light_visibility_masked(light, pos, ng, mask, k) : 1.0;
+        if (MEDIUM != 0 && (vis * fd > 0.0 || fd < 1.0))
+        {
+            c *= medium_t<MEDIUM>(lm, pos, light, id);
+        }
+        rest += c * (1.0 - fd);
+        vr.add(lum, vis);
+        sum += c * (vis * fd);
+        if (UNTESTED && fd < 1.0)
+        {
+            const float lu = luminance(c) * (1.0 - fd);
+            if (lu > 0.0) { top.add(lu, k); }
+        }
+    }
+    if (UNTESTED)
+    {
+        for (uint j = 0; j < r.untested_rays; ++j)
+        {
+            const uint key = top.at(j);
+            if (key == 0u) { break; }
+            const uint k = key & TOPK_INDEX_MASK;
+            const uint id = lc.id(k);
+            Light light = lights[id];
+            light.radius = capped_light_radius(r, id, light.radius);
+            float3 l;
+            float dist;
+            float3 c = point_light_shade(light, pos, ng, n, v, albedo, roughness, metallic, l, dist);
+            if (MEDIUM != 0) { c *= medium_t<MEDIUM>(lm, pos, light, id); }
+            c *= 1.0 - light.shadow_fade;
+            const float vis = mask_visibility(mask, k);
+            rest = max(rest - c, 0.0);
+            vr.add(luminance(c), vis);
+            sum += c * vis;
+        }
+    }
+    const float ratio = vr.ratio();
+    sum += rest * ratio;
+    if (AREA != 0 && (r.flags & TAU_LIGHT_REFS_AREA) != 0u)
+    {
+        sum += eval_area_lights_masked<MEDIUM, UNTESTED>(r, lc, lm, pos, ng, n, v, albedo, roughness, metallic,
+                                                         ratio, mask);
+    }
+    return sum;
+}
+
+// eval_area_lights<VIS_FILTER> over the cell's area lights with the mask's bits in its rays' place
+float3 eval_area_lights_masked<let MEDIUM : int, let UNTESTED : bool>(LightRefs r, LightCell lc, LightMedium lm,
+                                                                    float3 pos, float3 ng, float3 n, float3 v,
+                                                                    float3 albedo, float roughness, float metallic,
+                                                                    float ratio, uint2* mask)
+{
+    Light* lights = (Light*)r.lights;
+    LightShape* shapes = (LightShape*)r.shapes;
+    float3 sum = 0.0;
+    for (uint k = lc.count; k < lc.listed; ++k)
+    {
+        const uint id = lc.id(k);
+        const Light light = lights[id];
+        float3 c = area_light_shade(light, shapes[id], pos, ng, n, v, albedo, roughness, metallic);
+        if (all(c <= 0.0)) { continue; }
+        if ((light.flags & TAU_LIGHT_NO_SHADOW) != 0u)
+        {
+            sum += MEDIUM != 0 ? c * medium_t<MEDIUM>(lm, pos, light, id) : c;
+            continue;
+        }
+        const float fd = light.shadow_fade;
+        float vis = 1.0;
+        if (fd > 0.0) { vis = local_light_visibility_masked(light, pos, ng, mask, k); }
+        float untested = ratio;
+        if (UNTESTED && fd < 1.0) { untested = mask_visibility(mask, k); }
+        const float arrives = vis * fd + (1.0 - fd) * untested;
         if (MEDIUM == 0) { sum += c * arrives; }
         else if (arrives > 0.0) { sum += c * (arrives * medium_t<MEDIUM>(lm, pos, light, id)); }
     }

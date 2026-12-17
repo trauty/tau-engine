@@ -730,6 +730,8 @@ namespace tau::cooker::shader
         // [VertexFallback] on a mesh entry: the vertex entry of its twins
         std::string fallback;
         const entry_t* fallback_entry = nullptr;
+        // [SoftwareRaysOnly]: only devices without ray queries get its kernels
+        bool software_rays_only = false;
     };
 
     // one kernel of an entry: its class (empty: none) and switches (bit i: the i-th switch on)
@@ -850,6 +852,11 @@ namespace tau::cooker::shader
             if (attribute_name(attr) == "VertexFallback")
             {
                 e.fallback = attribute_string(attr, 0);
+                continue;
+            }
+            if (attribute_name(attr) == "SoftwareRaysOnly")
+            {
+                e.software_rays_only = true;
                 continue;
             }
             if (attribute_name(attr) == "DepthFormat")
@@ -2031,9 +2038,16 @@ namespace tau::cooker::shader
     }
 
     // each device tier's kernel of an entry, switch set and class: of those it can run, the one made for the most of
-    // its fallbacks (a twin exists only where its tier changes the code), else the full one (the device skips it)
-    void assign_tiers(std::vector<kernel_t>& kernels)
+    // its fallbacks (a twin exists only where its tier changes the code), else the full one (the device skips it); a
+    // [SoftwareRaysOnly] entry: none on tiers with ray queries
+    void assign_tiers(std::vector<kernel_t>& kernels, const std::vector<entry_t>& entries)
     {
+        const auto rays_only = [&](const shader_kernel_header_t& h)
+        {
+            const std::string_view entry(h.entry, strnlen(h.entry, SHADER_NAME_MAX));
+            return std::ranges::any_of(entries,
+                                       [&](const entry_t& e) { return e.software_rays_only && e.name == entry; });
+        };
         std::unordered_map<std::string, std::vector<size_t>> bases;
         for (size_t i = 0; i < kernels.size(); i++)
         {
@@ -2047,6 +2061,7 @@ namespace tau::cooker::shader
         {
             for (u32 d = 0; d < SHADER_TIER_COUNT; d++)
             {
+                if ((d & SHADER_TIER_SOFTWARE_RAYS) == 0 && rays_only(kernels[members[0]].header)) { continue; }
                 size_t pick = members[0];
                 bool runnable = false;
                 for (const size_t i : members)
@@ -2123,7 +2138,7 @@ namespace tau::cooker::shader
         if (!f.failed)
         {
             keep_built(f);
-            assign_tiers(res.kernels);
+            assign_tiers(res.kernels, f.entries);
             warn_optional(job.input_path, res.kernels);
         }
 

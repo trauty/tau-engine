@@ -126,6 +126,13 @@ public struct VertexFallbackAttribute
     public string vertex;
 };
 
+// on an entry: kernels for devices without ray queries only (their software rays' own passes); devices with ray queries
+// neither build nor look for them
+[__AttributeUsage(_AttributeTargets.Function)]
+public struct SoftwareRaysOnlyAttribute
+{
+};
+
 // beside [Raster]: compare GreaterEqual (the default, reverse z), LessEqual or Always; clamp 1: depth clamp
 [__AttributeUsage(_AttributeTargets.Function)]
 public struct DepthStateAttribute

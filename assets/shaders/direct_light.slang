@@ -138,6 +138,11 @@ Pixel load_pixel(DirectLightParams p, uint2 px, float depth)
 // through them); UNTESTED: the brightest untested lights a ray each (UNTESTED_RAYS)
 void direct_light<let AREA : int, let MEDIUM : int, let DENSE : bool, let UNTESTED : bool>(uint3 tid)
 {
+    if (TAU_SOFTWARE_RAYS)
+    {
+        direct_light_masked<AREA, MEDIUM, DENSE, UNTESTED>(tid);
+        return;
+    }
     const DirectLightParams p = getBufferAs<DirectLightParams>(pc.object_buffer)[0];
     if (any(tid.xy >= globals.render_size)) { return; }
     RWTexture2D<float4> out_hdr = getStorageImage(p.out_hdr);
@@ -156,6 +161,71 @@ void direct_light<let AREA : int, let MEDIUM : int, let DENSE : bool, let UNTEST
     out_hdr[tid.xy] = float4(radiance * globals.exposure + px.emission, 1.0f);
 }
 
+// compat: a pixel's shadow rays (cs_direct_rays) at pc.material_buffer
+uint2* ray_mask(uint2 px) { return (uint2*)pc.material_buffer + (px.y * globals.render_size.x + px.x); }
+
+// compat: after the masks cs_direct_rays_lights' words: [0] some slot has a tested share without faces, [1] some an
+// untested share, then a bit per slot having either
+uint* ray_light_words() { return (uint*)((uint2*)pc.material_buffer + globals.render_size.x * globals.render_size.y); }
+
+// compat: after the words the pixels cs_direct_rays traces at: [0] their count, [1..3] its dispatch, then x | y << 16
+uint* ray_list(uint light_count) { return ray_light_words() + 2u + (light_count + 31u) / 32u; }
+
+// compat: standard_radiance with the mask's bits in its rays' place; change both
+float3 standard_radiance_masked<let AREA : int, let MEDIUM : int, let DENSE : bool, let UNTESTED : bool>(
+    DirectLightParams p, uint2 px, float3 pos, float3 ng, float3 n, float3 v, float3 albedo, float roughness,
+    float metallic, uint2* mask)
+{
+    float3 radiance;
+    if (p.dir_light_vis != TAU_BINDLESS_NONE)
+    {
+        const float sv = getStorageImage(p.dir_light_vis)[px].x;
+        const float vis = sv >= 0.0f ? sv : 1.0f;
+        // the fog's chords only where the directional light arrives
+        radiance = 0.0f;
+        if (vis > 0.0f)
+        {
+            radiance = eval_dir_light_unshadowed(ng, n, v, albedo, roughness, metallic) * vis *
+                       (DENSE ? fog_dir_light_transmittance_dense(pos) : fog_dir_light_transmittance(pos));
+        }
+    }
+    else
+    {
+        radiance = eval_dir_light_in_masked<DENSE>(pos, ng, n, v, albedo, roughness, metallic, mask);
+    }
+    const bool maps = (globals.dir_light_flags & TAU_DIR_LIGHT_MAPS) != 0u;
+    if (maps && globals.dir_light_contact_len > 0.0f && any(radiance > 0.0f))
+    {
+        radiance *= contact_shadow(p.depth, pos, ng);
+    }
+    radiance +=
+        eval_local_lights_masked<AREA, MEDIUM, UNTESTED>(p.lights, pos, ng, n, v, albedo, roughness, metallic, mask);
+    const float3 kd = ambient_diffuse_weight(albedo, albedo, metallic);
+    float3 diffuse, env;
+    ambient_light(p.ambient, p.depth, px, pos, ng, n, v, roughness, diffuse, env);
+    const float4 refl = traced_reflection(p, px, roughness);
+    return radiance + kd * diffuse + lerp(env, refl.rgb, refl.a) * env_brdf(n, v, albedo, roughness, metallic);
+}
+
+// compat: direct_light with cs_direct_rays' mask, no rays; change both
+void direct_light_masked<let AREA : int, let MEDIUM : int, let DENSE : bool, let UNTESTED : bool>(uint3 tid)
+{
+    const DirectLightParams p = getBufferAs<DirectLightParams>(pc.object_buffer)[0];
+    if (any(tid.xy >= globals.render_size)) { return; }
+    RWTexture2D<float4> out_hdr = getStorageImage(p.out_hdr);
+    const float depth = getTexture(p.depth).Load(int3(tid.xy, 0)).r;
+    if (depth <= 0.0f)
+    {
+        out_hdr[tid.xy] = float4(sky_background(tid.xy) * globals.exposure, 1.0f);
+        return;
+    }
+    if (p.skip_shaded != 0u && albedo_shaded(getTexture(p.albedo).Load(int3(tid.xy, 0)).a)) { return; }
+    const Pixel px = load_pixel(p, tid.xy, depth);
+    const float3 radiance = standard_radiance_masked<AREA, MEDIUM, DENSE, UNTESTED>(
+        p, tid.xy, px.pos, px.ng, px.n, px.v, px.albedo, px.mat.x, px.mat.y, ray_mask(tid.xy));
+    out_hdr[tid.xy] = float4(radiance * globals.exposure + px.emission, 1.0f);
+}
+
 // switches: AREA some slot holds an area light, MEDIUM some light reaches into the medium, DENSE the scene holds
 // dense volumes, UNTESTED a shadowed light around the view has an untested share
 [shader("compute")]
@@ -163,6 +233,101 @@ void direct_light<let AREA : int, let MEDIUM : int, let DENSE : bool, let UNTEST
 void cs_direct_light<let AREA : bool, let MEDIUM : bool, let DENSE : bool, let UNTESTED : bool>(
     uint3 tid: SV_DispatchThreadID)
 { direct_light<AREA ? 1 : 0, MEDIUM ? (DENSE ? 2 : 1) : 0, DENSE, UNTESTED>(tid); }
+
+// compat: the shadow rays cs_direct_light takes at the pixels cs_direct_rays_classify listed, into their masks (the
+// shaded classes' pixels trace their own: a class may ask for the engine's model with its own sample)
+void direct_rays<let AREA : int, let MEDIUM : int, let UNTESTED : bool>(uint3 tid)
+{
+    const DirectLightParams p = getBufferAs<DirectLightParams>(pc.object_buffer)[0];
+    uint* list = ray_list(p.lights.count);
+    if (tid.x >= list[0]) { return; }
+    const uint e = list[4u + tid.x];
+    const uint2 xy = uint2(e & 0xFFFFu, e >> 16);
+    const Pixel px = load_pixel(p, xy, getTexture(p.depth).Load(int3(xy, 0)).r);
+    *ray_mask(xy) = direct_light_rays<AREA, MEDIUM, UNTESTED>(p.lights, ray_light_words(),
+                                                              p.dir_light_vis == TAU_BINDLESS_NONE, px.pos, px.ng,
+                                                              px.n, px.v, px.albedo, px.mat.x, px.mat.y,
+                                                              pixel_lod(p, xy));
+}
+
+groupshared uint g_ray_kinds;
+
+// compat: ahead of cs_direct_rays, one group over every light slot: ray_light_words
+[shader("compute")]
+[SoftwareRaysOnly]
+[numthreads(256, 1, 1)]
+void cs_direct_rays_lights(uint3 tid: SV_GroupThreadID)
+{
+    const DirectLightParams p = getBufferAs<DirectLightParams>(pc.object_buffer)[0];
+    uint* words = ray_light_words();
+    if (tid.x == 0u) { g_ray_kinds = 0u; }
+    GroupMemoryBarrierWithGroupSync();
+    Light* lights = (Light*)p.lights.lights;
+    uint kinds = 0u;
+    for (uint w = tid.x; w * 32u < p.lights.count; w += 256u)
+    {
+        uint bits = 0u;
+        for (uint j = 0u; j < 32u && w * 32u + j < p.lights.count; ++j)
+        {
+            const uint k = light_ray_kinds(lights[w * 32u + j]);
+            kinds |= k;
+            bits |= k != 0u ? 1u << j : 0u;
+        }
+        words[2u + w] = bits;
+    }
+    InterlockedOr(g_ray_kinds, kinds);
+    GroupMemoryBarrierWithGroupSync();
+    if (tid.x == 0u)
+    {
+        words[0] = g_ray_kinds & 1u;
+        words[1] = (g_ray_kinds >> 1) & 1u;
+        uint* list = ray_list(p.lights.count);
+        list[0] = 0u;
+        list[1] = 0u;
+        list[2] = 1u;
+        list[3] = 1u;
+    }
+}
+
+// compat: after cs_direct_rays_lights, the pixels cs_direct_light lights that may take a ray into ray_list, a wave's
+// at once; pc.custom_data 1: the untested shares take rays (the untested switch)
+[shader("compute")]
+[SoftwareRaysOnly]
+[numthreads(8, 8, 1)]
+void cs_direct_rays_classify(uint3 tid: SV_DispatchThreadID)
+{
+    const DirectLightParams p = getBufferAs<DirectLightParams>(pc.object_buffer)[0];
+    bool listed = false;
+    if (all(tid.xy < globals.render_size))
+    {
+        const float depth = getTexture(p.depth).Load(int3(tid.xy, 0)).r;
+        if (depth > 0.0f && !(p.skip_shaded != 0u && albedo_shaded(getTexture(p.albedo).Load(int3(tid.xy, 0)).a)))
+        {
+            const Pixel px = load_pixel(p, tid.xy, depth);
+            listed = direct_light_rays_possible(p.lights, ray_light_words(), pc.custom_data != 0u,
+                                                p.dir_light_vis == TAU_BINDLESS_NONE, px.pos, px.ng);
+        }
+    }
+    const uint n = WaveActiveCountBits(listed);
+    if (n == 0u) { return; }
+    uint* list = ray_list(p.lights.count);
+    uint base = 0u;
+    if (WaveIsFirstLane())
+    {
+        InterlockedAdd(list[0], n, base);
+        InterlockedMax(list[1], (base + n + 63u) / 64u);
+    }
+    base = WaveReadLaneFirst(base);
+    if (listed) { list[4u + base + WavePrefixCountBits(listed)] = tid.x | (tid.y << 16); }
+}
+
+// switches: cs_direct_light's; dispatched by ray_list
+[shader("compute")]
+[SoftwareRaysOnly]
+[numthreads(64, 1, 1)]
+void cs_direct_rays<let AREA : bool, let MEDIUM : bool, let DENSE : bool, let UNTESTED : bool>(
+    uint3 tid: SV_DispatchThreadID)
+{ direct_rays<AREA ? 1 : 0, MEDIUM ? (DENSE ? 2 : 1) : 0, UNTESTED>(tid); }
 
 // the light at a screen pixel for a shaded class: the same lights, shadows and ambient as the engine's model
 struct ScreenLight<let AREA : int, let MEDIUM : int, let DENSE : bool, let UNTESTED : bool> : ILightContext

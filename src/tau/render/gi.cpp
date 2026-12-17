@@ -725,7 +725,8 @@ namespace tau::renderer::gi
         g_rescale_volume = pipelines::find(PROBES_PATH, "cs_gi_rescale_volume");
         g_reset = pipelines::find(PROBES_PATH, "cs_gi_probe_reset");
         g_trace = pipelines::find(PROBES_PATH, "cs_gi_probe_trace");
-        g_insert = pipelines::find(PROBES_PATH, "cs_gi_probe_insert");
+        // [SoftwareRaysOnly]: devices with ray queries have none
+        if (!ctx.caps.ray_query) { g_insert = pipelines::find(PROBES_PATH, "cs_gi_probe_insert"); }
         g_args = pipelines::find(CACHE_PATH, "cs_gi_cache_args");
         g_bin = pipelines::find(CACHE_PATH, "cs_gi_cache_bin");
         g_shade = pipelines::find_family(CACHE_PATH, "cs_gi_cache_shade");

@@ -330,7 +330,11 @@ namespace tau::renderer::gi_screen
         g_gather = pipelines::find(GATHER_PATH, "cs_gi_gather");
         const char* split[] = {"cs_gi_gather_rays", "cs_gi_gather_bins", "cs_gi_gather_order", "cs_gi_gather_trace",
                                "cs_gi_gather_shade"};
-        for (u32 i = 0; i < 5; i++) { g_gather_split[i] = pipelines::find(GATHER_PATH, split[i]); }
+        // [SoftwareRaysOnly]: devices with ray queries have none
+        if (!ctx.caps.ray_query)
+        {
+            for (u32 i = 0; i < 5; i++) { g_gather_split[i] = pipelines::find(GATHER_PATH, split[i]); }
+        }
         g_denoise = pipelines::find(DENOISE_PATH, "cs_gi_denoise");
         g_upscale = pipelines::find(UPSCALE_PATH, "cs_gi_upscale");
         g_fixup = pipelines::find(UPSCALE_PATH, "cs_gi_upscale_fixup");
