@@ -152,6 +152,26 @@ namespace tau::renderer::settings
             pins = std::move(out);
         }
 
+        bool preference(const reflection::leaf_t& leaf)
+        { return reflection::attr<reflection::preference_t>(*leaf.field) != nullptr; }
+
+        // the leaf paths a user layer's JSON names
+        void named_paths(const reflection::type_t& type, const nlohmann::json& data, u32 parent, std::vector<u32>& out)
+        {
+            if (!data.is_object()) { return; }
+            for (const reflection::field_t& field : type.fields)
+            {
+                const auto it = data.find(field.key());
+                if (it == data.end()) { continue; }
+                const u32 path = reflection::path_hash(parent, field.id);
+                if (field.type->kind == reflection::kind_e::STRUCT) { named_paths(*field.type, *it, path, out); }
+                else
+                {
+                    out.push_back(path);
+                }
+            }
+        }
+
         // the user layer as plain JSON, nested as the struct
         void encode_user(const reflection::type_t& type, const u8* data, u32 parent, nlohmann::json& out)
         {
@@ -549,7 +569,11 @@ namespace tau::renderer::settings
                 if (contains(g_user_paths, leaf.path)) { paths.push_back(leaf.path); }
                 continue;
             }
-            if (leaf_equal(leaf, value, g_base)) { continue; }
+            // a preference the user has stays, equal to the preset or not
+            if (leaf_equal(leaf, value, g_base) && !(preference(leaf) && contains(g_user_paths, leaf.path)))
+            {
+                continue;
+            }
             copy_leaf(leaf, g_user, value);
             paths.push_back(leaf.path);
         }
@@ -606,11 +630,20 @@ namespace tau::renderer::settings
         bool ok = resolve();
 
         graphics_settings_t value = g_preset_value;
+        std::vector<u32> named;
         const auto values = data.find("values");
-        if (values != data.end()) { ok &= apply_layer(reflection::ref_of(value), *values, "User settings"); }
+        if (values != data.end())
+        {
+            ok &= apply_layer(reflection::ref_of(value), *values, "User settings");
+            named_paths(settings_type(), *values, 0, named);
+            sort_unique(named);
+        }
         for (const reflection::leaf_t& leaf : settings_type().leaves)
         {
-            if (leaf_equal(leaf, value, g_preset_value)) { continue; }
+            if (leaf_equal(leaf, value, g_preset_value) && !(preference(leaf) && contains(named, leaf.path)))
+            {
+                continue;
+            }
             copy_leaf(leaf, g_user, value);
             g_user_paths.push_back(leaf.path);
         }
@@ -683,7 +716,10 @@ namespace tau::renderer::settings
         g_args_preset.clear();
         g_user_preset = name;
         const std::vector<u32> preset_set = preset_paths();
-        std::erase_if(g_user_paths, [&](u32 path) { return contains(preset_set, path); });
+        for (const reflection::leaf_t& leaf : settings_type().leaves)
+        {
+            if (contains(preset_set, leaf.path) && !preference(leaf)) { std::erase(g_user_paths, leaf.path); }
+        }
         return resolve();
     }
 
@@ -707,13 +743,13 @@ namespace tau::reflection
             .value<renderer::aa_mode_e::FSR3>(tooltip("AMD FSR 3.1's temporal resolve in TAA's place, upscaling "
                                                       "from the render scale"));
         structure<renderer::aa_settings_t>(types, label("Anti-Aliasing"))
-            .field<&renderer::aa_settings_t::mode>()
+            .field<&renderer::aa_settings_t::mode>(preference)
             .field<&renderer::aa_settings_t::render_scale>(
                 range(0.25, 1.0),
                 tooltip("FSR3: the render resolution per axis as a share of the output's (0.67 quality, 0.59 balanced, "
                         "0.5 performance). The other modes render at the output's"))
             .field<&renderer::aa_settings_t::sharpness>(
-                range(0.0, 1.0),
+                range(0.0, 1.0), preference,
                 tooltip("FSR3: RCAS sharpening after the upscale, 0 off, 1 the strongest (AMD's sharpness 0-1 spans "
                         "0.25-1). The other modes ignore it"));
 

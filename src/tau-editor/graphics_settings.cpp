@@ -102,7 +102,8 @@ namespace tau::editor::graphics_settings
                 }
                 if (ImGui::IsItemHovered())
                 {
-                    ImGui::SetTooltip("A pick resets the fields presets set; the other overrides stay.");
+                    ImGui::SetTooltip("A pick resets the fields presets set but preferences (AA mode, sharpness); the "
+                                      "other overrides stay.");
                 }
 
                 const size_t count = renderer::settings::overrides().size();

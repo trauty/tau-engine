@@ -182,6 +182,11 @@ namespace tau::reflection
     {
     };
 
+    // a setting of taste: a preset pick keeps the user's value
+    struct preference_t
+    {
+    };
+
     // a slider, edits and settings clamped to it; loads keep what they read
     struct range_t
     {
@@ -247,6 +252,7 @@ namespace tau::reflection
     inline constexpr color_t color{};
     inline constexpr logarithmic_t logarithmic{};
     inline constexpr partial_t partial{};
+    inline constexpr preference_t preference{};
 
     namespace detail
     {

@@ -320,7 +320,8 @@ namespace tau::renderer::settings
     TAU_ENGINE_API u32 version();
 
     TAU_ENGINE_API const graphics_settings_t& get();
-    // the user layer becomes value's difference from defaults <- preset; a field --set pins keeps the layer's value
+    // the user layer becomes value's difference from defaults <- preset (a preference it has stays, equal or not); a
+    // field --set pins keeps the layer's value
     TAU_ENGINE_API void set(const graphics_settings_t& value);
     // leaf paths the user layer sets, sorted (reflection::path_hash)
     TAU_ENGINE_API std::span<const u32> overrides();
@@ -351,7 +352,8 @@ namespace tau::renderer::settings
     // names in the table's order
     TAU_ENGINE_API std::span<const std::string> presets();
     TAU_ENGINE_API std::string_view preset();
-    // drops the user layer's fields any preset of the table sets (the rest stay, e.g. VSync) and a --preset
+    // drops the user layer's fields any preset of the table sets but preferences (reflection::preference: the AA mode;
+    // the rest stay, e.g. VSync) and a --preset
     TAU_ENGINE_API bool select_preset(std::string_view name);
 
     // init, use_presets and every later select took every value

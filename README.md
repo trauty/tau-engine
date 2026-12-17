@@ -384,12 +384,13 @@ TAU_SYSTEM(shoot, UPDATE);
 `tau::renderer::settings` (`tau/render/settings.h`) resolves the graphics settings in layers, a later one winning:
 the struct defaults, the preset's chain of partial `graphics_settings_t` data assets, the user layer, then the
 command line's `--set`. The engine's preset table (`engine://assets/settings/graphics_presets.data`) has
-`low` / `medium` / `high`; a project names its own in Project Settings (`graphics_presets`, shipped in the cooked
-`project.json`), whose rows may chain the engine's layers with its own (`[engine high, game tweak]`).
+`low` / `medium` / `high` and `compat` (the default on a device without ray queries or mesh shaders); a project
+names its own in Project Settings (`graphics_presets`, shipped in the cooked `project.json`), whose rows may chain the
+engine's layers with its own (`[engine high, game tweak]`).
 
 ```cpp
 namespace settings = tau::renderer::settings;
-settings::select_preset("medium");             // drops the user's values of fields any preset sets
+settings::select_preset("medium");             // drops the user's values of fields any preset sets, preferences aside
 auto value = settings::get();
 value.renderer.vsync = false;
 settings::set(value);                           // the user layer: the minimal difference from the preset
