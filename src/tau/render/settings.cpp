@@ -703,7 +703,9 @@ namespace tau::reflection
                 "SMAA on two jittered frames, last frame's reprojected by the motion: sub-pixel detail as well"))
             .value<renderer::aa_mode_e::TAA>(tooltip("Temporal: a new sub-pixel position every frame, accumulated in a "
                                                      "history reprojected by the motion and clipped to the pixel's "
-                                                     "neighbourhood"));
+                                                     "neighbourhood"))
+            .value<renderer::aa_mode_e::FSR3>(tooltip("AMD FSR 3.1's temporal resolve in TAA's place (native "
+                                                      "resolution)"));
         structure<renderer::aa_settings_t>(types, label("Anti-Aliasing")).field<&renderer::aa_settings_t::mode>();
 
         using shadows_t = renderer::shadow_settings_t;

@@ -34,7 +34,7 @@ namespace tau::renderer::post
         aa::view_t aa;
     };
 
-    // TAA -> HDR effects -> final pass -> SMAA -> display effects -> output pass, into v.final_output; the volumes
-    // blend at the view's position
+    // TAA or FSR -> HDR effects -> final pass -> SMAA -> display effects -> output pass, into v.final_output; the
+    // volumes blend at the view's position
     void build(graph::graph_t& g, const frame::view_targets_t& v, const view_t& view);
 } // namespace tau::renderer::post

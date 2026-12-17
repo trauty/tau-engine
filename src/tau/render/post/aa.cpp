@@ -1,5 +1,7 @@
 #include "aa.h"
 
+#include "tau/render/post/fsr3.h"
+
 #include <cmath>
 
 namespace tau::renderer::aa
@@ -18,6 +20,7 @@ namespace tau::renderer::aa
             const f64 y = 0.5 + n * 0.56984029099805327;
             return vec2(static_cast<f32>(x - std::floor(x)) - 0.5f, static_cast<f32>(y - std::floor(y)) - 0.5f);
         }
+        case aa_mode_e::FSR3: return fsr3::jitter(index);
         default: return {};
         }
     }

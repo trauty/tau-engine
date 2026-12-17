@@ -8,6 +8,7 @@
 #include "tau/log.h"
 #include "tau/render/post/exposure.h"
 #include "tau/render/post/final_pass.h"
+#include "tau/render/post/fsr3.h"
 #include "tau/render/post/profile_blend.h"
 #include "tau/render/post/smaa.h"
 #include "tau/render/post/taa.h"
@@ -209,6 +210,7 @@ namespace tau::renderer::post
         final_pass::init();
         smaa::init();
         taa::init();
+        fsr3::init();
     }
 
     void shutdown()
@@ -216,6 +218,7 @@ namespace tau::renderer::post
         final_pass::shutdown();
         smaa::shutdown();
         taa::shutdown();
+        fsr3::shutdown();
         g_resolved.clear();
         g_labels.clear();
     }
@@ -260,7 +263,8 @@ namespace tau::renderer::post
         auto run_stage = [&](shader_kind_e stage, graph::image_h src, VkFormat format)
         {
             if (!camera) { return src; }
-            const bool resolved = stage == shader_kind_e::DISPLAY_EFFECT || view.aa.mode == aa_mode_e::TAA;
+            const bool resolved = stage == shader_kind_e::DISPLAY_EFFECT || view.aa.mode == aa_mode_e::TAA ||
+                                  view.aa.mode == aa_mode_e::FSR3;
             graph::image_h ping, pong;
             const VkExtent2D extent = graph::extent(g, src);
             const graph::image_desc_t desc = {.format = format, .width = extent.width, .height = extent.height};
@@ -286,7 +290,8 @@ namespace tau::renderer::post
             return src;
         };
 
-        graph::image_h aa = taa::build(g, t.scene_color, view.aa);
+        graph::image_h aa = view.aa.mode == aa_mode_e::FSR3 ? fsr3::build(g, t.scene_color, view.aa)
+                                                            : taa::build(g, t.scene_color, view.aa);
         // a restart's exposure snap: every history before it (the anti-aliasing's too) keeps this frame's exposure
         if (!view.raw) { aa = exposure::rescale(g, view_hash, aa); }
         const graph::image_h hdr = run_stage(shader_kind_e::HDR_EFFECT, aa, VK_FORMAT_R16G16B16A16_SFLOAT);

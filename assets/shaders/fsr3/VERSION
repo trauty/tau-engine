@@ -1,0 +1,8 @@
+AMD FidelityFX SDK v2.4.0 (https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK, tag v2.4.0,
+7539ae8b6568ad29ed78a753404351daf3b5cca7, 2026-10-28), unchanged; its docs/license.md lists every file here under the
+MIT licence in LICENSE.txt. From Kits/FidelityFX:
+  core/          api/internal/gpu/ (the HLSL and GPU-common headers)
+  fsr3upscaler/  upscalers/fsr3/include/gpu/fsr3upscaler/ (the passes' headers: not the register callbacks, RCAS, the
+                 debug view)
+  spd/           upscalers/fsr3/include/gpu/spd/ffx_spd.h
+tau's own: fsr3_bindless.hlsl (the callbacks over bindless ids) and the fsr3_*.slang kernels (render/post/fsr3.h).

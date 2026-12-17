@@ -1131,6 +1131,9 @@ namespace tau::renderer::frame
             }
             {
                 const graph::scope_t scope(g, "Post");
+                // the projection's focal lengths (y flipped)
+                const vec2 tan_half_fov = vec2(1.0f / std::abs(v.view.unjittered_projection[0][0]),
+                                               1.0f / std::abs(v.view.unjittered_projection[1][1]));
                 post::build(g, v,
                             {
                                 .scene = rs,
@@ -1140,6 +1143,8 @@ namespace tau::renderer::frame
                                 .aa = {// the path tracer's image as it converged
                                        .mode = v.view.aa_mode,
                                        .jitter = v.view.jitter,
+                                       .z_near = v.view.z_near,
+                                       .tan_half_fov = tan_half_fov,
                                        .history = v.history,
                                        .motion = v.gbuffer.motion,
                                        .depth = v.scene_depth,

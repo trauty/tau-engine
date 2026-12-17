@@ -164,6 +164,8 @@ namespace tau::renderer
         SMAA,
         SMAA_T2X,
         TAA,
+        // AMD FSR 3.1's temporal resolve (render/post/fsr3.h)
+        FSR3,
     };
 
     struct aa_settings_t

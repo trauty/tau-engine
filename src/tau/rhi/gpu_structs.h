@@ -905,6 +905,83 @@ namespace tau::gpu
         uint _pad;
     };
 
+    // fsr3/*.slang (render/post/fsr3.h): FSR 3.1's constants (cbFSR3Upscaler's order), SPD's, then every resource of
+    // the frame's passes: sampled ids s_, storage ids u_
+    struct Fsr3Params
+    {
+        uint2 render_size;
+        uint2 prev_render_size;
+        uint2 upscale_size;
+        uint2 prev_upscale_size;
+        uint2 max_render_size;
+        uint2 max_upscale_size;
+        float4 device_to_view_depth;
+        float2 jitter;
+        float2 prev_jitter;
+        float2 motion_vector_scale;
+        float2 downscale_factor;
+        float2 motion_vector_jitter_cancellation;
+        float tan_half_fov;
+        float jitter_sequence_length;
+        float delta_time;
+        float view_space_to_meters;
+        float frame_index;
+        float velocity_factor;
+        float reactiveness_scale;
+        float shading_change_scale;
+        float accumulation_added_per_frame;
+        float min_disocclusion_accumulation;
+        // the pyramids' single pass downsampler
+        uint spd_mips;
+        uint spd_work_groups;
+        uint2 spd_work_group_offset;
+        // tau's inputs: the pre-exposed HDR, reverse Z, the G-buffer's uv offset to last frame (jitter-free); masks:
+        // TAU_BINDLESS_NONE reads 0
+        uint s_color;
+        uint s_depth;
+        uint s_motion;
+        uint s_reactive;
+        uint s_transparency;
+        uint u_output; // RGBA16F
+        // FSR's own
+        uint s_dilated_depth;
+        uint u_dilated_depth;
+        uint s_dilated_motion;
+        uint u_dilated_motion;
+        uint u_prev_nearest_depth; // R32_UINT, storage both ways
+        uint s_farthest_depth;
+        uint u_farthest_depth;
+        uint s_farthest_depth_mip1;
+        uint u_farthest_depth_mip1;
+        uint s_current_luma;
+        uint u_current_luma;
+        uint s_previous_luma;
+        uint s_luma_instability;
+        uint u_luma_instability;
+        uint u_spd_atomic; // R32_UINT
+        uint s_frame_info;
+        uint u_frame_info;
+        uint s_spd_mips;
+        uint u_spd_mip0;
+        uint u_spd_mip1;
+        uint u_spd_mip2;
+        uint u_spd_mip3;
+        uint u_spd_mip4;
+        uint u_spd_mip5;
+        uint s_shading_change;
+        uint u_shading_change;
+        uint s_dilated_reactive;
+        uint u_dilated_reactive;
+        uint u_new_locks;
+        uint s_accumulation; // last frame's
+        uint u_accumulation;
+        uint s_luma_history; // last frame's
+        uint u_luma_history;
+        uint s_history; // last frame's upscaled colour | lock
+        uint u_history;
+        uint _pad;
+    };
+
     // refl_probe.slang; storage ids unless noted
     struct ReflProbeParams
     {
