@@ -24,6 +24,114 @@ uint* counters(GiData* gi) { return (uint*)gi.counters; }
 
 uint bin_word(uint bin) { return TAU_GI_BIN_FIRST + bin * TAU_GI_BIN_WORDS; }
 
+// the budget's order, the same for every arrival order of the requests: a requested entry's class (never shaded, a
+// hit in a change region, frames since shaded: 1-frame steps up to 8 past the reuse, then powers of two) above a
+// per-frame hash of its key
+uint request_bucket(GiData* gi, uint slot, uint claim)
+{
+    uint* entry = (uint*)gi.cache + slot * 4u;
+    const uint now = cache_now(gi);
+    const uint shaded = entry[3];
+    uint cls = 15u;
+    if (shaded != 0u)
+    {
+        if ((claim & TAU_GI_CLAIM_REGION) != 0u) { cls = 14u; }
+        else
+        {
+            const uint late = max(now - shaded, TAU_GI_CACHE_REUSE + 1u) - TAU_GI_CACHE_REUSE;
+            cls = late <= 8u ? late - 1u : min(5u + firstbithigh(late), 13u);
+        }
+    }
+    return (cls << 12) | (pcg_hash(entry[0] ^ pcg_hash(now)) >> 20);
+}
+
+// run only over the budget (TAU_GI_COUNTER_OVER): each requested entry into its priority bucket
+[shader("compute")]
+[numthreads(TAU_GI_CACHE_GROUP, 1, 1)]
+void cs_gi_cache_rank(uint3 tid: SV_DispatchThreadID)
+{
+    GiData* gi = gi_data();
+    uint* c = counters(gi);
+    if (tid.x >= c[TAU_GI_COUNTER_REQUESTS]) { return; }
+    const uint slot = ((uint*)gi.requests)[tid.x];
+    InterlockedAdd(c[TAU_GI_RANK_FIRST + request_bucket(gi, slot, ((uint*)gi.claims)[slot])], 1u);
+}
+
+groupshared uint gs_above[TAU_GI_SELECT_GROUP];
+groupshared uint gs_threshold;
+
+// run only over the budget: the lowest bucket whose requests and every higher bucket's fit it (all of them shaded)
+[shader("compute")]
+[numthreads(TAU_GI_SELECT_GROUP, 1, 1)]
+void cs_gi_cache_select(uint index: SV_GroupIndex)
+{
+    GiData* gi = gi_data();
+    uint* c = counters(gi);
+    // thread i the buckets of rank i from the top, PER of them
+    const uint PER = TAU_GI_RANK_BUCKETS / TAU_GI_SELECT_GROUP;
+    const uint top = TAU_GI_RANK_BUCKETS - index * PER;
+    uint sum = 0u;
+    for (uint i = 0u; i < PER; ++i) { sum += c[TAU_GI_RANK_FIRST + top - 1u - i]; }
+    gs_above[index] = sum;
+    if (index == 0u) { gs_threshold = TAU_GI_RANK_BUCKETS; }
+    GroupMemoryBarrierWithGroupSync();
+    // inclusive scan
+    for (uint offset = 1u; offset < TAU_GI_SELECT_GROUP; offset <<= 1u)
+    {
+        const uint v = index >= offset ? gs_above[index - offset] : 0u;
+        GroupMemoryBarrierWithGroupSync();
+        gs_above[index] += v;
+        GroupMemoryBarrierWithGroupSync();
+    }
+    uint taken = index > 0u ? gs_above[index - 1u] : 0u;
+    uint lowest = TAU_GI_RANK_BUCKETS;
+    for (uint i = 0u; i < PER; ++i)
+    {
+        const uint b = top - 1u - i;
+        taken += c[TAU_GI_RANK_FIRST + b];
+        if (taken > gi.cache_budget) { break; }
+        lowest = b;
+    }
+    InterlockedMin(gs_threshold, lowest);
+    GroupMemoryBarrierWithGroupSync();
+    if (index == 0u) { c[TAU_GI_COUNTER_THRESHOLD] = gs_threshold; }
+}
+
+// a requested entry at or above the threshold: shaded this frame, its job from the winning claim's hit (the bin by
+// its class); every claim reset for the next frame
+[shader("compute")]
+[numthreads(TAU_GI_CACHE_GROUP, 1, 1)]
+void cs_gi_cache_accept(uint3 tid: SV_DispatchThreadID)
+{
+    GiData* gi = gi_data();
+    uint* c = counters(gi);
+    if (tid.x >= c[TAU_GI_COUNTER_REQUESTS]) { return; }
+    const uint slot = ((uint*)gi.requests)[tid.x];
+    uint* claim = (uint*)gi.claims + slot;
+    const uint won = *claim;
+    *claim = 0u;
+    const uint threshold = c[TAU_GI_COUNTER_THRESHOLD];
+    if (threshold > 0u && request_bucket(gi, slot, won) < threshold) { return; }
+
+    uint* entry = (uint*)gi.cache + slot * 4u;
+    const uint shaded = entry[3];
+    const uint now = cache_now(gi);
+    uint n;
+    InterlockedAdd(c[0], 1u, n);
+    if (n >= gi.cache_budget) { return; }
+    entry[3] = now;
+    const uint job = (won & TAU_GI_CLAIM_JOB_MASK) - 1u;
+    const uint age = shaded == 0u ? 0u : min(now - shaded, TAU_GI_JOB_AGE_MAX);
+    ((uint2*)gi.jobs)[n] = uint2(slot, job | (age << TAU_GI_JOB_AGE_SHIFT) | (shaded == 0u ? TAU_GI_JOB_FIRST : 0u));
+    const uint probe = job >> TAU_GI_JOB_RAY_BITS;
+    const uint instance = hit_records(gi)[probe * gi.rays + (job & TAU_GI_JOB_RAY_MASK)].x & 0xFFFFFFu;
+    const uint cls = hit_row(instance).material_class;
+    const uint bin = cls < TAU_MATERIAL_CLASS_MAX && (gi.class_bins >> cls & 1u) != 0u ? cls : TAU_GI_PLAIN_BIN;
+    uint k_bin;
+    InterlockedAdd(c[bin_word(bin) + 3u], 1u, k_bin);
+    ((uint*)gi.job_bin)[n] = (bin << 24) | k_bin;
+}
+
 // the job count -> the bin scatter's dispatch; each bin's place in the job order and its shade's dispatch
 [shader("compute")]
 [numthreads(1, 1, 1)]
@@ -115,8 +223,9 @@ void store_job(GiData* gi, CacheJob job, SurfaceInput s, float3 radiance)
     if ((inst.flags & TAU_INSTANCE_MOVING) != 0u) { blend = 1.0f; }
     // something changed here lately
     if (gi.region_count > 0u) { blend = max(blend, region_weight(gi, s.position, 0.0f)); }
+    // seeded by the key, not the slot (where a key lands depends on the order of inserts)
     entry[1] = pack_rgb9e5_stochastic(job.first ? radiance : lerp(prev, radiance, blend),
-                                      pcg_hash(job.slot + pcg_hash(gi.frame + globals.noise_offset)));
+                                      pcg_hash(entry[0] + pcg_hash(gi.frame + globals.noise_offset)));
 }
 
 void shade_job(GiData* gi, CacheJob job, SurfaceInput s, MaterialSample m)

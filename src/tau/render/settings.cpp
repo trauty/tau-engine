@@ -775,8 +775,9 @@ namespace tau::reflection
                 range(1, TAU_GI_TRACE_SETS),
                 tooltip("Cascade updates per frame, at most the cascades: cascade 0 every other update, the others in "
                         "turn"))
-            .field<&gi_t::cache_budget>(range(1, TAU_GI_CACHE_MAX_BUDGET), logarithmic,
-                                        tooltip("Radiance cache entries shaded per frame at most"))
+            .field<&gi_t::cache_budget>(
+                range(1, TAU_GI_CACHE_MAX_BUDGET), logarithmic,
+                tooltip("Radiance cache entries shaded per frame at most; over it the stalest go first"))
             .field<&gi_t::cache_shadowed_lights>(tooltip(
                 "Lights per cache shade with a shadow test (the brightest), the rest scaled by their visibility"))
             .field<&gi_t::gather_scale>(

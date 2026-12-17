@@ -19,6 +19,7 @@
 #include "tau/rhi/context.h"
 #include "tau/rhi/frame_upload.h"
 #include "tau/rhi/pipelines.h"
+#include "tau/rhi/readback.h"
 #include "tau/rhi/shader_shared.h"
 
 #include <algorithm>
@@ -36,6 +37,7 @@ namespace tau::renderer::gi
         constexpr const char* OVERLAY_PATH = "engine://assets/shaders/gi_overlay.slang";
         constexpr const char* PROBE_STATE_NAME = "GiProbeState";
         constexpr const char* CACHE_NAME = "GiCache";
+        constexpr const char* CLAIMS_NAME = "GiCacheClaims";
         constexpr const char* IRRADIANCE_NAME = "GiProbeIrradiance";
         constexpr const char* VISIBILITY_NAME = "GiProbeVisibility";
         constexpr const char* VOLUME_IRRADIANCE_NAME = "GiVolumeIrradiance";
@@ -56,8 +58,10 @@ namespace tau::renderer::gi
         pipelines::pipeline_h g_rescale_volume;
         pipelines::pipeline_h g_reset;
         pipelines::pipeline_h g_trace;
-        // compat: the trace's cache requests in probe order
-        pipelines::pipeline_h g_insert;
+        // the budget: requests ranked, the threshold, the jobs
+        pipelines::pipeline_h g_rank;
+        pipelines::pipeline_h g_select;
+        pipelines::pipeline_h g_accept;
         pipelines::pipeline_h g_args;
         pipelines::pipeline_h g_bin;
         pipelines::pipeline_h g_shade_plain;
@@ -173,6 +177,8 @@ namespace tau::renderer::gi
 
         state_t g_state;
         frame_t g_frame;
+        // the counters' head per frame, for the stats
+        readback::persistent_t g_readback;
         stats_t g_stats;
         // measure::start: the next build resets
         bool g_restart = false;
@@ -447,6 +453,7 @@ namespace tau::renderer::gi
         {
             graph::buffer_h probe_state;
             graph::buffer_h cache;
+            graph::buffer_h claims;
             graph::image_h irradiance;
             graph::image_h visibility;
         };
@@ -454,7 +461,7 @@ namespace tau::renderer::gi
         void record_clear(const graph::record_ctx_t& rc, const void* data)
         {
             const clear_pass_t& p = *static_cast<const clear_pass_t*>(data);
-            for (const graph::buffer_h h : {p.probe_state, p.cache})
+            for (const graph::buffer_h h : {p.probe_state, p.cache, p.claims})
             {
                 vkCmdFillBuffer(rc.cmd, graph::buffer(*rc.graph, h), 0, VK_WHOLE_SIZE, 0);
             }
@@ -491,8 +498,30 @@ namespace tau::renderer::gi
 
         void record_counters_clear(const graph::record_ctx_t& rc, const void* data)
         {
-            const graph::buffer_h h = *static_cast<const graph::buffer_h*>(data);
-            vkCmdFillBuffer(rc.cmd, graph::buffer(*rc.graph, h), 0, VK_WHOLE_SIZE, 0);
+            const VkBuffer b = graph::buffer(*rc.graph, *static_cast<const graph::buffer_h*>(data));
+            // the requests' dispatch y and z 1 (disjoint fills: no barrier between them)
+            constexpr u64 ARGS_YZ = (TAU_GI_COUNTER_REQUEST_ARGS + 1) * 4ull;
+            vkCmdFillBuffer(rc.cmd, b, 0, ARGS_YZ, 0);
+            vkCmdFillBuffer(rc.cmd, b, ARGS_YZ, 8, 1);
+            vkCmdFillBuffer(rc.cmd, b, ARGS_YZ + 8, VK_WHOLE_SIZE, 0);
+        }
+
+        void record_stats(const graph::record_ctx_t& rc, const void* data)
+        { readback::record(rc.cmd, g_readback, graph::buffer(*rc.graph, *static_cast<const graph::buffer_h*>(data))); }
+
+        // the newest completed copy of the counters' head
+        void collect_stats(u32 budget)
+        {
+            const u32* w = static_cast<const u32*>(readback::take(g_readback));
+            if (!w) { return; }
+            stats_t& s = g_stats;
+            s.cache_requests = w[TAU_GI_COUNTER_REQUESTS];
+            s.cache_jobs = std::min(w[0], budget);
+            s.cache_dropped = w[TAU_GI_COUNTER_DROPPED];
+            s.cache_frames++;
+            if (s.cache_requests > budget) { s.cache_over++; }
+            s.cache_peak = std::max(s.cache_peak, s.cache_requests);
+            s.cache_dropped_total += s.cache_dropped;
         }
 
         enum class kind_e : u8
@@ -500,7 +529,9 @@ namespace tau::renderer::gi
             RESCALE,
             RESET,
             TRACE,
-            INSERT,
+            RANK,
+            SELECT,
+            ACCEPT,
             ARGS,
             BIN,
             SHADE,
@@ -560,9 +591,8 @@ namespace tau::renderer::gi
                 vkCmdDispatch(rc.cmd, (PROBES + 63) / 64, 1, 1);
                 break;
             case kind_e::TRACE:
-            case kind_e::INSERT:
             {
-                if (!pipelines::bind(rc, p.kind == kind_e::TRACE ? g_trace : g_insert, globals)) { return; }
+                if (!pipelines::bind(rc, g_trace, globals)) { return; }
                 const u32 threads = TAU_GI_PROBES_PER_CASCADE * p.rays;
                 // each set writes its own probes' records and state
                 for (u32 k = 0; k < p.trace_count; k++)
@@ -578,6 +608,33 @@ namespace tau::renderer::gi
                 }
                 break;
             }
+            case kind_e::RANK:
+            case kind_e::SELECT:
+            {
+                if (!pipelines::bind(rc, p.kind == kind_e::RANK ? g_rank : g_select, globals)) { return; }
+                // only over the budget
+                const VkBuffer counters = graph::buffer(*rc.graph, p.counters);
+                const VkConditionalRenderingBeginInfoEXT over = {
+                    .sType = VK_STRUCTURE_TYPE_CONDITIONAL_RENDERING_BEGIN_INFO_EXT,
+                    .buffer = counters,
+                    .offset = TAU_GI_COUNTER_OVER * 4,
+                };
+                vkCmdBeginConditionalRenderingEXT(rc.cmd, &over);
+                if (p.kind == kind_e::RANK)
+                {
+                    vkCmdDispatchIndirect(rc.cmd, counters, TAU_GI_COUNTER_REQUEST_ARGS * 4);
+                }
+                else
+                {
+                    vkCmdDispatch(rc.cmd, 1, 1, 1);
+                }
+                vkCmdEndConditionalRenderingEXT(rc.cmd);
+                break;
+            }
+            case kind_e::ACCEPT:
+                if (!pipelines::bind(rc, g_accept, globals)) { return; }
+                vkCmdDispatchIndirect(rc.cmd, graph::buffer(*rc.graph, p.counters), TAU_GI_COUNTER_REQUEST_ARGS * 4);
+                break;
             case kind_e::ARGS:
                 if (!pipelines::bind(rc, g_args, globals)) { return; }
                 vkCmdDispatch(rc.cmd, 1, 1, 1);
@@ -725,8 +782,9 @@ namespace tau::renderer::gi
         g_rescale_volume = pipelines::find(PROBES_PATH, "cs_gi_rescale_volume");
         g_reset = pipelines::find(PROBES_PATH, "cs_gi_probe_reset");
         g_trace = pipelines::find(PROBES_PATH, "cs_gi_probe_trace");
-        // [SoftwareRaysOnly]: devices with ray queries have none
-        if (!ctx.caps.ray_query) { g_insert = pipelines::find(PROBES_PATH, "cs_gi_probe_insert"); }
+        g_rank = pipelines::find(CACHE_PATH, "cs_gi_cache_rank");
+        g_select = pipelines::find(CACHE_PATH, "cs_gi_cache_select");
+        g_accept = pipelines::find(CACHE_PATH, "cs_gi_cache_accept");
         g_args = pipelines::find(CACHE_PATH, "cs_gi_cache_args");
         g_bin = pipelines::find(CACHE_PATH, "cs_gi_cache_bin");
         g_shade = pipelines::find_family(CACHE_PATH, "cs_gi_cache_shade");
@@ -749,7 +807,9 @@ namespace tau::renderer::gi
         g_rescale_volume = {};
         g_reset = {};
         g_trace = {};
-        g_insert = {};
+        g_rank = {};
+        g_select = {};
+        g_accept = {};
         g_args = {};
         g_bin = {};
         g_shade = {};
@@ -763,6 +823,7 @@ namespace tau::renderer::gi
         g_state = {};
         g_frame = {};
         g_stats = {};
+        g_readback.reset();
         g_restart = false;
     }
 
@@ -801,7 +862,8 @@ namespace tau::renderer::gi
         g_restart = false;
         const bool reset = restart || !g_state.active || scene->generation != g_state.generation ||
                            !graph::persistent_alive(g, PROBE_STATE_NAME) || !graph::persistent_alive(g, CACHE_NAME) ||
-                           !graph::persistent_alive(g, IRRADIANCE_NAME) || !graph::persistent_alive(g, VISIBILITY_NAME);
+                           !graph::persistent_alive(g, CLAIMS_NAME) || !graph::persistent_alive(g, IRRADIANCE_NAME) ||
+                           !graph::persistent_alive(g, VISIBILITY_NAME);
         // every start but the first fills the cascades at a cut's rate
         const bool cut_now = cut || (reset && g_state.ran);
         g_state.active = true;
@@ -814,6 +876,8 @@ namespace tau::renderer::gi
         }
         if (restart)
         {
+            // the cache's counts from the measurement's start
+            g_stats.cache_frames = g_stats.cache_over = g_stats.cache_peak = g_stats.cache_dropped_total = 0;
             g_state.c = {};
             g_state.c.rng ^= measure::get().noise_seed * 0x632BE5ABu;
             g_state.frame = 0;
@@ -933,6 +997,7 @@ namespace tau::renderer::gi
         b.light_change = light_change;
         b.probe_state = graph::persistent_buffer(g, PROBE_STATE_NAME, {PROBES * 4ull});
         b.cache = graph::persistent_buffer(g, CACHE_NAME, {TAU_GI_CACHE_ENTRIES * 16ull});
+        b.claims = graph::persistent_buffer(g, CLAIMS_NAME, {TAU_GI_CACHE_ENTRIES * 4ull});
         // read and written every frame, or only read (no update): one usage
         const VkImageUsageFlags atlas_usage =
             VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
@@ -979,9 +1044,13 @@ namespace tau::renderer::gi
         }
 
         const u32 budget = s.cache_budget;
+        collect_stats(budget);
+        g_stats.cache_budget = budget;
         const u32 volume_probes = volume_traced != ~0u ? volumes[volume_traced].probes : 0u;
         const u64 traced = std::max(c.trace_count, 1u) * u64(TAU_GI_PROBES_PER_CASCADE) + volume_probes;
         b.hits = graph::create_buffer(g, "GiProbeHits", {traced * c.rays * 16});
+        // an entry per hit at most
+        b.requests = graph::create_buffer(g, "GiCacheRequests", {traced * c.rays * 4});
         b.counters = graph::create_buffer(g, "GiCacheCounters", {TAU_GI_COUNTER_WORDS * 4});
         b.jobs = graph::create_buffer(g, "GiCacheJobs", {budget * 8ull});
         b.job_bin = graph::create_buffer(g, "GiCacheJobBin", {budget * 4ull});
@@ -1007,9 +1076,13 @@ namespace tau::renderer::gi
         g_state.first_pass = graph::pass_count(g);
         if (reset)
         {
-            const graph::pass_h pass = graph::add_pass(
-                g, "GiClear", &record_clear, clear_pass_t{b.probe_state, b.cache, b.irradiance, b.visibility});
-            for (const graph::buffer_h h : {b.probe_state, b.cache}) { graph::use(g, pass, h, access_e::TRANSFER_DST); }
+            const graph::pass_h pass =
+                graph::add_pass(g, "GiClear", &record_clear,
+                                clear_pass_t{b.probe_state, b.cache, b.claims, b.irradiance, b.visibility});
+            for (const graph::buffer_h h : {b.probe_state, b.cache, b.claims})
+            {
+                graph::use(g, pass, h, access_e::TRANSFER_DST);
+            }
             for (const graph::image_h h : {b.irradiance, b.visibility})
             {
                 graph::use(g, pass, h, access_e::TRANSFER_DST);
@@ -1073,37 +1146,52 @@ namespace tau::renderer::gi
         {
             d.kind = kind_e::TRACE;
             const graph::pass_h trace = graph::add_pass(g, "GiProbeTrace", &record_dispatch, d);
-            for (const graph::buffer_h h : {b.probe_state, b.cache, b.counters})
+            for (const graph::buffer_h h : {b.probe_state, b.cache, b.counters, b.claims})
             {
                 graph::use(g, trace, h, access_e::STORAGE_READ_WRITE);
             }
-            for (const graph::buffer_h h : {b.hits, b.jobs, b.job_bin})
-            {
-                graph::use(g, trace, h, access_e::STORAGE_WRITE);
-            }
+            for (const graph::buffer_h h : {b.hits, b.requests}) { graph::use(g, trace, h, access_e::STORAGE_WRITE); }
             if (traced_volume) { graph::use(g, trace, traced_volume->state, access_e::STORAGE_READ_WRITE); }
             frame::use_tables(g, trace, w);
-            // compat: the trace ray-major (gi_probes.slang), its cache requests and the probes' state in probe order
-            if (!ctx.caps.ray_query)
+
+            // the budget over the requests: over it, ranked by priority and the threshold; the jobs at or above it
+            d.kind = kind_e::RANK;
+            const graph::pass_h rank = graph::add_pass(g, "GiCacheRank", &record_dispatch, d);
+            graph::use(g, rank, b.counters, access_e::CONDITIONAL);
+            graph::use(g, rank, b.counters, access_e::INDIRECT);
+            graph::use(g, rank, b.counters, access_e::STORAGE_READ_WRITE);
+            for (const graph::buffer_h h : {b.requests, b.claims, b.cache})
             {
-                d.kind = kind_e::INSERT;
-                const graph::pass_h insert = graph::add_pass(g, "GiProbeInsert", &record_dispatch, d);
-                for (const graph::buffer_h h : {b.probe_state, b.cache, b.counters})
-                {
-                    graph::use(g, insert, h, access_e::STORAGE_READ_WRITE);
-                }
-                graph::use(g, insert, b.hits, access_e::STORAGE_READ);
-                for (const graph::buffer_h h : {b.jobs, b.job_bin})
-                {
-                    graph::use(g, insert, h, access_e::STORAGE_WRITE);
-                }
-                if (traced_volume) { graph::use(g, insert, traced_volume->state, access_e::STORAGE_READ_WRITE); }
-                frame::use_tables(g, insert, w);
+                graph::use(g, rank, h, access_e::STORAGE_READ);
             }
+            d.kind = kind_e::SELECT;
+            const graph::pass_h select = graph::add_pass(g, "GiCacheSelect", &record_dispatch, d);
+            graph::use(g, select, b.counters, access_e::CONDITIONAL);
+            graph::use(g, select, b.counters, access_e::STORAGE_READ_WRITE);
+            d.kind = kind_e::ACCEPT;
+            const graph::pass_h accept = graph::add_pass(g, "GiCacheAccept", &record_dispatch, d);
+            graph::use(g, accept, b.counters, access_e::INDIRECT);
+            for (const graph::buffer_h h : {b.counters, b.claims, b.cache})
+            {
+                graph::use(g, accept, h, access_e::STORAGE_READ_WRITE);
+            }
+            for (const graph::buffer_h h : {b.requests, b.hits}) { graph::use(g, accept, h, access_e::STORAGE_READ); }
+            for (const graph::buffer_h h : {b.jobs, b.job_bin}) { graph::use(g, accept, h, access_e::STORAGE_WRITE); }
+            frame::use_tables(g, accept, w);
 
             d.kind = kind_e::ARGS;
             graph::use(g, graph::add_pass(g, "GiCacheArgs", &record_dispatch, d), b.counters,
                        access_e::STORAGE_READ_WRITE);
+            if (stats::enabled())
+            {
+                if (!g_readback.valid())
+                {
+                    readback::create(g_readback, TAU_GI_COUNTER_HEAD * 4, "readback: GI cache stats");
+                }
+                const graph::pass_h pass =
+                    graph::add_pass(g, "GiStats", &record_stats, b.counters, graph::PASS_SIDE_EFFECT);
+                graph::use(g, pass, b.counters, access_e::TRANSFER_SRC);
+            }
 
             d.kind = kind_e::BIN;
             const graph::pass_h bin = graph::add_pass(g, "GiCacheBin", &record_dispatch, d);
@@ -1172,6 +1260,8 @@ namespace tau::renderer::gi
             d.jobs = graph::address(g, b.jobs);
             d.job_bin = graph::address(g, b.job_bin);
             d.job_order = graph::address(g, b.job_order);
+            d.claims = graph::address(g, b.claims);
+            d.requests = graph::address(g, b.requests);
             d.world_exposure = g_frame.world_exposure;
             d.lights = light_grid::refs(g, w.lights);
             d.decals = main.decals.count > 0 ? decals::refs(g, main.decals) : gpu::DecalRefs{};
@@ -1297,5 +1387,12 @@ namespace tau::renderer::gi
         out.line(
             "gi: world exposure 2^{}, {} steps, {} resets, {} boosts, {} region changes, {} volumes, {} eased frames",
             s.world_ev, s.world_steps, s.resets, s.boosts, s.region_changes, s.volumes, s.eased);
+        if (s.cache_frames > 0)
+        {
+            out.line("gi cache: {} requests, {} shaded (budget {}), {} dropped; over budget {} of {} frames, peak {} "
+                     "requests, {} dropped",
+                     s.cache_requests, s.cache_jobs, s.cache_budget, s.cache_dropped, s.cache_over, s.cache_frames,
+                     s.cache_peak, s.cache_dropped_total);
+        }
     }
 } // namespace tau::renderer::gi

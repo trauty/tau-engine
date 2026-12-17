@@ -96,53 +96,15 @@ void cs_gi_probe_trace(uint3 tid: SV_DispatchThreadID)
     const uint probe = k * TAU_GI_PROBES_PER_CASCADE + slot;
     const bool outside = any_hit && hit_from_outside(hit);
     hit_records(gi)[probe * rays + ray] = pack_hit(hit, any_hit, outside);
-    // compat: the cache requests and the state in probe order, as here (cs_gi_probe_insert)
-    if (TAU_SOFTWARE_RAYS) { return; }
+    // the cache's answer doesn't depend on the requests' order (tau_radiance_cache.slang)
     if (outside)
     {
         float3 n = hit_geo_normal(hit);
         if (dot(n, dir) > 0.0f) { n = -n; }
-        const uint cls = hit_row(hit.instance).material_class;
-        const uint bin = cls < TAU_MATERIAL_CLASS_MAX && (gi.class_bins >> cls & 1u) != 0u ? cls : TAU_GI_PLAIN_BIN;
-        cache_insert_and_request(gi, origin + dir * hit.t, n, (probe << TAU_GI_JOB_RAY_BITS) | ray, bin);
+        cache_insert_and_request(gi, origin + dir * hit.t, n, (probe << TAU_GI_JOB_RAY_BITS) | ray);
     }
-    // updates since the probe was exposed
-    if (ray == 0u) { *state = buried ? 1u : min(ps + 1u, 0xFFFFu); }
-}
-
-// compat: cs_gi_probe_trace's cache requests and probe state in its probe order (the cache's budget fills alike; in
-// ray order probe_room's GI settled 2.8 % darker); the same steps as there, change both
-[shader("compute")]
-[SoftwareRaysOnly]
-[numthreads(TAU_GI_TRACE_GROUP, 1, 1)]
-void cs_gi_probe_insert(uint3 tid: SV_DispatchThreadID)
-{
-    GiData* gi = gi_data();
-    const uint k = pc.custom_data;
-    const uint rays = gi.rays;
-    const uint slot = tid.x / rays;
-    const uint ray = tid.x % rays;
-    if (slot >= traced_set_probes(gi, k)) { return; }
-
-    uint* state = traced_state(gi, k, slot);
-    const float3 origin = traced_position(gi, k, slot);
-    const uint ps = *state;
-    const bool buried = (ps & TAU_GI_PROBE_BURIED) != 0u;
-    if (buried && !retest_buried(gi, origin, traced_spacing(gi, k))) { return; }
-    const float3 dir = traced_ray_dir(gi, k, ray);
-    const uint probe = k * TAU_GI_PROBES_PER_CASCADE + slot;
-    const uint4 record = hit_records(gi)[probe * rays + ray];
-    TraceHit hit;
-    unpack_hit(record, hit);
-    if (record_outside(record))
-    {
-        float3 n = hit_geo_normal(hit);
-        if (dot(n, dir) > 0.0f) { n = -n; }
-        const uint cls = hit_row(hit.instance).material_class;
-        const uint bin = cls < TAU_MATERIAL_CLASS_MAX && (gi.class_bins >> cls & 1u) != 0u ? cls : TAU_GI_PLAIN_BIN;
-        cache_insert_and_request(gi, origin + dir * hit.t, n, (probe << TAU_GI_JOB_RAY_BITS) | ray, bin);
-    }
-    // updates since the probe was exposed
+    // updates since the probe was exposed (compat's ray-major order: a probe's later rays may read it, but only for
+    // the buried test, the same either way)
     if (ray == 0u) { *state = buried ? 1u : min(ps + 1u, 0xFFFFu); }
 }
 

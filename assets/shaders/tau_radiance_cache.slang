@@ -1,5 +1,6 @@
 // the world radiance cache (shader_shared.h TAU_GI_CACHE_*): a spatial hash with checksums, linear probing, cells
-// growing with the distance to the main view, shading claimed per entry and frame; radiance x the world exposure
+// growing with the distance to the main view, shading claimed per entry and frame (the same claim whatever the order of
+// requests); radiance x the world exposure
 module tau_radiance_cache;
 
 import tau_globals;
@@ -79,12 +80,19 @@ public uint cache_find_or_insert(GiData* gi, CacheKey k)
     return ~0u;
 }
 
-// a hit into the cache; an entry due for shading is claimed and queued as job `job` in bin `bin`
-public void cache_insert_and_request(GiData* gi, float3 pos, float3 normal, uint job, uint bin)
+// a hit into the cache (request `job`: this frame's traced probe << TAU_GI_JOB_RAY_BITS | ray); an entry due for
+// shading is claimed: the highest claim wins whatever order the requests arrive in, and the entry's first claim lists
+// it for the budget (gi_cache.slang cs_gi_cache_rank .. _accept)
+public void cache_insert_and_request(GiData* gi, float3 pos, float3 normal, uint job)
 {
+    uint* counters = (uint*)gi.counters;
     const CacheKey k = cache_key(gi, pos, normal);
     const uint slot = cache_find_or_insert(gi, k);
-    if (slot == ~0u) { return; }
+    if (slot == ~0u)
+    {
+        InterlockedAdd(counters[TAU_GI_COUNTER_DROPPED], 1u);
+        return;
+    }
     const uint now = cache_now(gi);
     *cache_word(gi, slot, 2u) = now;
 
@@ -95,29 +103,18 @@ public void cache_insert_and_request(GiData* gi, float3 pos, float3 normal, uint
     {
         return;
     }
-    uint* counters = (uint*)gi.counters;
-    // cheap early-out, the atomic below decides
-    if (counters[0] >= gi.cache_budget) { return; }
+    const bool region = gi.region_count > 0u && region_weight(gi, pos, 0.0f) > 0.0f;
+    const uint claim = (region ? TAU_GI_CLAIM_REGION : 0u) |
+                       ((pcg_hash(job + pcg_hash(gi.frame)) >> 24) << TAU_GI_CLAIM_RANK_SHIFT) | (job + 1u);
     uint prev;
-    InterlockedCompareExchange(*cache_word(gi, slot, 3u), shaded, now, prev);
-    // claimed by another hit this frame
-    if (prev != shaded) { return; }
+    InterlockedMax(((uint*)gi.claims)[slot], claim, prev);
+    if (prev != 0u) { return; }
     uint n;
-    InterlockedAdd(counters[0], 1u, n);
-    const uint age = shaded == 0u ? 0u : min(now - shaded, TAU_GI_JOB_AGE_MAX);
-    if (n < gi.cache_budget)
-    {
-        ((uint2*)gi.jobs)[n] =
-            uint2(slot, job | (age << TAU_GI_JOB_AGE_SHIFT) | (shaded == 0u ? TAU_GI_JOB_FIRST : 0u));
-        uint k_bin;
-        InterlockedAdd(counters[TAU_GI_BIN_FIRST + bin * TAU_GI_BIN_WORDS + 3u], 1u, k_bin);
-        ((uint*)gi.job_bin)[n] = (bin << 24) | k_bin;
-    }
-    else
-    {
-        // over budget: unclaimed, tried again (and never read as shaded)
-        *cache_word(gi, slot, 3u) = shaded;
-    }
+    InterlockedAdd(counters[TAU_GI_COUNTER_REQUESTS], 1u, n);
+    ((uint*)gi.requests)[n] = slot;
+    // the rank and accept passes' dispatch, the ranking's predicate
+    if (n % TAU_GI_CACHE_GROUP == 0u) { InterlockedAdd(counters[TAU_GI_COUNTER_REQUEST_ARGS], 1u); }
+    if (n == gi.cache_budget) { counters[TAU_GI_COUNTER_OVER] = 1u; }
 }
 
 // the entry at pos without inserting, valid once shaded; slot ~0u on a miss

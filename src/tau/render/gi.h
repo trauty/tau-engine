@@ -11,8 +11,9 @@ namespace tau::renderer::stats { struct sink_t; } // namespace tau::renderer::st
 namespace tau::renderer { struct render_scene_t; }
 
 // the GI's world side (gi_probes.slang, gi_cache.slang): probe cascades around the main view, whose rays feed the
-// world radiance cache (its entries shaded per material class, Lambert, coarse shadows, the probes' irradiance) and
-// update the probes' irradiance and visibility atlas. Renderer-owned, sized by the settings, started over on a load.
+// world radiance cache (its entries shaded per material class, Lambert, coarse shadows, the probes' irradiance; which
+// entries and hits are shaded doesn't depend on the order rays finish, so GI runs repeat bit for bit) and update the
+// probes' irradiance and visibility atlas. Renderer-owned, sized by the settings, started over on a load.
 // Local irradiance volumes (irradiance_volume_t) add probe grids sized by their content, a slot each by entity guid,
 // one traced per frame beside the cascades (one new, moved or started over first); inside a volume it wins.
 // The world data holds radiance x the world exposure, a power of two near the main view's exposure: taken at a start,
@@ -80,6 +81,17 @@ namespace tau::renderer::gi
         u32 volumes = 0;
         u32 volume_traced = ~0u;
         u32 volume_starts = 0;
+        // the radiance cache, while stats are on (read back a few frames late): the newest frame's entries requested,
+        // shaded, requests a full window dropped; frames counted since start, those over the budget, the most
+        // requests in one, drops in all
+        u32 cache_requests = 0;
+        u32 cache_jobs = 0;
+        u32 cache_budget = 0;
+        u32 cache_dropped = 0;
+        u32 cache_frames = 0;
+        u32 cache_over = 0;
+        u32 cache_peak = 0;
+        u32 cache_dropped_total = 0;
     };
     stats_t stats();
     // stats provider

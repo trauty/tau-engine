@@ -433,6 +433,8 @@ namespace tau::gpu
         uint64_t volumes; // GiVolume per local irradiance volume
         uint volume_count;
         uint volume_traced; // the volume traced this frame (trace set trace_count), ~0u: none
+        uint64_t claims;    // uint per entry, this frame's (TAU_GI_CLAIM_*)
+        uint64_t requests;  // the entries claimed this frame, one each
     };
 
     // a local irradiance volume (gi.h), GiData.volumes
@@ -1388,7 +1390,7 @@ namespace tau::gpu
     X(SkyParams, 40)                                                                                                   \
     X(SkySH, 144)                                                                                                      \
     X(GiCascade, 80)                                                                                                   \
-    X(GiData, 1088)                                                                                                    \
+    X(GiData, 1104)                                                                                                    \
     X(GiVolume, 192)                                                                                                   \
     X(GiViewParams, 16)                                                                                                \
     X(GiGatherParams, 96)                                                                                              \

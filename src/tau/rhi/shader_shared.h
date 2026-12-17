@@ -362,11 +362,31 @@ TAU_SHARED_CHECK(((TAU_GI_TRACE_SETS + 1u) * TAU_GI_PROBES_PER_CASCADE) <=
 // jobs are shaded per class: a bin per class of the list + the plain bin (classes without a kernel, classless rows)
 #define TAU_GI_PLAIN_BIN TAU_MATERIAL_CLASS_MAX
 #define TAU_GI_BINS (TAU_MATERIAL_CLASS_MAX + 1u)
-// GiData.counters: [0] jobs, [1..3] the bin scatter's dispatch, then per bin BIN_WORDS: [0..2] its shade's dispatch,
-// [3] its jobs, [4] its first index in the job order
-#define TAU_GI_BIN_FIRST 8u
+// GiData.counters: [0] jobs, [1..3] the bin scatter's dispatch, [4] requests (entries claimed this frame), [5..7] their
+// dispatch, [8] the lowest priority bucket shaded (0: all), [9] requests a full window dropped, [10] 1 when the
+// requests exceed the budget (the ranking's predicate); then per bin BIN_WORDS: [0..2] its shade's dispatch, [3] its
+// jobs, [4] its first index in the job order; then the requests per priority bucket
+#define TAU_GI_COUNTER_REQUESTS 4u
+#define TAU_GI_COUNTER_REQUEST_ARGS 5u
+#define TAU_GI_COUNTER_THRESHOLD 8u
+#define TAU_GI_COUNTER_DROPPED 9u
+#define TAU_GI_COUNTER_OVER 10u
+#define TAU_GI_COUNTER_HEAD 16u // read back for the stats
+#define TAU_GI_BIN_FIRST TAU_GI_COUNTER_HEAD
 #define TAU_GI_BIN_WORDS 8u
-#define TAU_GI_COUNTER_WORDS (TAU_GI_BIN_FIRST + TAU_GI_BINS * TAU_GI_BIN_WORDS)
+#define TAU_GI_RANK_FIRST (TAU_GI_BIN_FIRST + TAU_GI_BINS * TAU_GI_BIN_WORDS)
+// a request's priority (gi_cache.slang request_bucket): 4 bits of class (never shaded, in a change region, frames
+// since shaded), 12 of a per-frame hash of its key; the budget takes the highest buckets that fit whole
+#define TAU_GI_RANK_BUCKETS 65536u
+#define TAU_GI_SELECT_GROUP 1024u
+TAU_SHARED_CHECK(TAU_GI_RANK_BUCKETS % TAU_GI_SELECT_GROUP == 0u);
+#define TAU_GI_COUNTER_WORDS (TAU_GI_RANK_FIRST + TAU_GI_RANK_BUCKETS)
+// GiData.claims per entry (0: unclaimed this frame): the highest claim wins, its request is the hit shaded. A hit in a
+// change region first, then a per-frame hash, then the request + 1 (never 0)
+#define TAU_GI_CLAIM_REGION 0x80000000u
+#define TAU_GI_CLAIM_RANK_SHIFT 23u
+#define TAU_GI_CLAIM_JOB_MASK 0x7FFFFFu
+TAU_SHARED_CHECK((TAU_GI_TRACE_SETS + 1u) * TAU_GI_PROBES_PER_CASCADE * TAU_GI_PROBE_MAX_RAYS < TAU_GI_CLAIM_JOB_MASK);
 // GiData.flags
 #define TAU_GI_BOUNCE 1u // the cache shading adds the probes' irradiance (last frame's): multi-bounce
 // the shading's top-K: the brightest shadowed lights tested at most

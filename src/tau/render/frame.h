@@ -321,6 +321,9 @@ namespace tau::renderer::frame
             graph::buffer_h jobs;
             graph::buffer_h job_bin;
             graph::buffer_h job_order;
+            // per entry (persistent), the entries claimed this frame
+            graph::buffer_h claims;
+            graph::buffer_h requests;
             // how much the lighting changed this frame (lighting_change): the screen history eases by it
             f32 light_change = 0.0f;
         } gi;
