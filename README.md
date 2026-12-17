@@ -67,6 +67,13 @@ xmake
 
 A Debug build always keeps it. Switching recooks every shader once.
 
+The area lights' LTC table and the environment BRDF (`src/tau/render/ltc_data.h`) are fitted to
+`tau_brdf.slang`'s GGX. Only after changing that BRDF, refit them (about a minute):
+
+```bash
+xmake build tau-ltc-fit && xmake run tau-ltc-fit
+```
+
 ### Game project
 
 A project builds with the engine that configured it. Opening it in the editor

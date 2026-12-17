@@ -159,6 +159,19 @@ target("tau-runner")
 
 target_end()
 
+-- the LTC table (src/tau/render/ltc_data.h) fitted to tau_brdf.slang's GGX; only after changing that BRDF:
+-- xmake build tau-ltc-fit && xmake run tau-ltc-fit
+target("tau-ltc-fit")
+    set_kind("binary")
+    set_default(false)
+    -- baseline x86-64: the same table on every machine
+    add_rules("tau.common", {march = false})
+    tau_warnings()
+    add_deps("tau-interface")
+    add_files("src/tau-ltc-fit/*.cpp")
+    set_rundir("$(projectdir)")
+target_end()
+
 target("tau-cooker")
     set_kind("binary")
     -- baseline x86-64 for the cooker's own code: under -march=x86-64-v3 float math contracts into fma and cooked
