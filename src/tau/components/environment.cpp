@@ -9,8 +9,9 @@ namespace tau::reflection
     void reflect_environment(types_t& types)
     {
         component<environment_t>(
-            types, tooltip("The scene's sky and directional light choice; the first one in a scene counts, none: these "
-                           "defaults"))
+            types, icon("environment"),
+            tooltip("The scene's sky and directional light choice; the first one in a scene counts, none: these "
+                    "defaults"))
             .field<&environment_t::sky_color>(label("Sky Color"), color, tooltip("Multiplies, not normalised"))
             .field<&environment_t::sky_intensity>(
                 min(0.0), logarithmic, units::NITS,

@@ -15,6 +15,7 @@
 #include "tau-editor/graphics_settings.h"
 #include "tau-editor/handles.h"
 #include "tau-editor/history.h"
+#include "tau-editor/icons.h"
 #include "tau-editor/import_edit.h"
 #include "tau-editor/material_edit.h"
 #include "tau-editor/outline_feed.h"
@@ -158,6 +159,7 @@ static void new_imgui_frame()
 static void update_editor_ui(tau::editor_context_t& ctx)
 {
     tau::editor::theme::update();
+    tau::editor::icons::update();
 
     // opening replaces the world: before anything holds it
     tau::editor::project_open::update(ctx);
@@ -300,6 +302,7 @@ int main(int argc, char** argv)
     io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
     io.ConfigNavCaptureKeyboard = false;
     tau::editor::theme::init();
+    tau::editor::icons::init();
     ImGui_ImplSDL3_InitForVulkan(tau::window::handle());
     tau::editor::imgui::init();
 

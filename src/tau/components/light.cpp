@@ -13,6 +13,19 @@ namespace tau::reflection
         bool is_area(const light_t& l) { return l.type == light_type_e::RECT || l.type == light_type_e::TUBE; }
         bool is_sphere(const light_t& l) { return l.type == light_type_e::POINT || l.type == light_type_e::SPOT; }
         unit_t intensity_unit(const light_t& l) { return is_dir_light(l) ? units::LUX : units::LUMENS; }
+
+        const char* light_icon(const light_t& l)
+        {
+            switch (l.type)
+            {
+            case light_type_e::DIRECTIONAL: return "light.directional";
+            case light_type_e::POINT: return "light.point";
+            case light_type_e::SPOT: return "light.spot";
+            case light_type_e::RECT:
+            case light_type_e::TUBE: return "light.area";
+            }
+            return nullptr;
+        }
     } // namespace
 
     void reflect_light(types_t& types)
@@ -27,7 +40,7 @@ namespace tau::reflection
                         "covered pixel"));
 
         component<light_t>(
-            types,
+            types, icon<&light_icon>("light"),
             tooltip("Faces its -Z. The directional light in lux, every other light in lumens (a spot's cone only "
                     "masks: I = lumens / 4 pi)"))
             .field<&light_t::type>()

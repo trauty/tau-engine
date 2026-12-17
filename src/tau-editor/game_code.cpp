@@ -217,6 +217,7 @@ namespace tau::editor::game_code
         commands::set(command_e::RECOMPILE,
                       {.id = "recompile",
                        .label = "Recompile",
+                       .icon = "recompile",
                        .enabled = [](const editor_context_t& ctx) { return ctx.project.loaded && !g_building; },
                        .run =
                            [](world_t&, editor_context_t& ctx, const request_t&)
@@ -227,7 +228,8 @@ namespace tau::editor::game_code
                        }});
         commands::set(command_e::CANCEL_BUILD,
                       {.id = "cancel_build",
-                       .label = "Cancel",
+                       .label = "Cancel Build",
+                       .icon = "cancel_build",
                        .enabled = [](const editor_context_t&) { return g_building && !g_cancelling; },
                        .run =
                            [](world_t&, editor_context_t&, const request_t&)
@@ -239,6 +241,7 @@ namespace tau::editor::game_code
             command_e::REPLAY_ON_RELOAD,
             {.id = "replay_on_reload",
              .label = "Replay on reload",
+             .icon = "replay_on_reload",
              .checked = [](const editor_context_t&, u32) { return g_replay_on_reload; },
              .run = [](world_t&, editor_context_t&, const request_t&) { g_replay_on_reload = !g_replay_on_reload; }});
     }

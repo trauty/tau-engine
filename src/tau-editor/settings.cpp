@@ -313,10 +313,13 @@ namespace tau::editor::settings
         {
             bool changed = false;
 
-            if (ImGui::SliderFloat("UI Scale", &look.ui_scale, 0.75f, 2.0f, "%.2f")) { apply_look(); }
+            if (ImGui::SliderFloat(widgets::label_column("UI Scale").c_str(), &look.ui_scale, 0.75f, 2.0f, "%.2f"))
+            {
+                apply_look();
+            }
             changed |= ImGui::IsItemDeactivatedAfterEdit();
 
-            if (widgets::checkbox("System title bar", &look.system_title_bar))
+            if (widgets::checkbox(widgets::label_column("System title bar").c_str(), &look.system_title_bar))
             {
                 window::set_custom_title_bar(!look.system_title_bar);
                 changed = true;

@@ -40,7 +40,7 @@ namespace tau::reflection
     void reflect_profile_volume(types_t& types)
     {
         component<profile_volume_t>(
-            types,
+            types, icon("profile_volume"),
             tooltip("Blends a profile asset (only the fields it sets) and effect overrides into the views inside its "
                     "transform's box"))
             .migrate<&migrate_extents>()

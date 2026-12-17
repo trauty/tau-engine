@@ -226,6 +226,24 @@ namespace tau::editor::commands
         return clicked;
     }
 
+    bool icon_button(const editor_context_t& ctx, command_e command, const char* icon, widgets::button_e kind)
+    {
+        const command_t& def = get(command);
+        const std::string keys = def.id[0] != '\0' ? shortcut(command) : "";
+        const std::string tip = keys.empty() ? std::string(def.label) : std::string(def.label) + " (" + keys + ")";
+        ImGui::PushID(static_cast<i32>(command));
+        ImGui::BeginDisabled(!enabled(ctx, command));
+        const bool clicked = widgets::icon_button("##command",
+                                                  icon       ? icon
+                                                  : def.icon ? def.icon
+                                                             : "",
+                                                  tip.c_str(), kind, checked(ctx, command));
+        ImGui::EndDisabled();
+        ImGui::PopID();
+        if (clicked) { push(command); }
+        return clicked;
+    }
+
     void checkbox(const editor_context_t& ctx, command_e command, const char* label)
     {
         bool on = checked(ctx, command);

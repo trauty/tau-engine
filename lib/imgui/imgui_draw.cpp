@@ -4744,7 +4744,7 @@ static bool ImGui_ImplStbTrueType_FontBakedInit(ImFontAtlas* atlas, ImFontConfig
         const float scale_for_layout = bd_font_data->ScaleFactor * baked->Size / src->ExtraSizeScale;
         int unscaled_ascent, unscaled_descent, unscaled_line_gap;
         stbtt_GetFontVMetrics(&bd_font_data->FontInfo, &unscaled_ascent, &unscaled_descent, &unscaled_line_gap);
-        baked->Ascent = ImCeil(unscaled_ascent * scale_for_layout);
+        baked->Ascent = ImFloor(unscaled_ascent * scale_for_layout + 0.5f); // tau: rounded, not ceiled: text sat 1 px low in its line
         baked->Descent = ImFloor(unscaled_descent * scale_for_layout);
     }
     return true;

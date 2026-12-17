@@ -30,10 +30,23 @@ namespace tau::editor::widgets
     bool checkbox(const char* label, bool* value);
     // ImGui's, the dot in the accent (the theme's tick is dark, for the green fill)
     bool radio_button(const char* label, bool active);
-    // on the elevated surface (ImGui's takes the selection colour), the label in the heading font
-    bool collapsing_header(const char* label, ImGuiTreeNodeFlags flags = 0);
+    // on the elevated surface (ImGui's takes the selection colour), the label in the heading font after the icon
+    bool collapsing_header(const char* label, ImGuiTreeNodeFlags flags = 0, std::string_view icon = {});
     // a pill of text at the frame height: Playing
     void chip(const char* text, theme::color_e fill, theme::color_e ink);
+
+    // a square button with an icon (icons.h), tooltip on hover: clear until hovered; on, primary and danger buttons
+    // draw the Fill glyph; small: the text line's height
+    bool icon_button(const char* id, std::string_view icon, const char* tooltip, button_e kind = button_e::NORMAL,
+                     bool on = false, bool small = false);
+
+    // a value's row in an inspector: the label in the left column (Text Secondary, cut with an ellipsis, whole in a
+    // tooltip), the next widget at the value column with the rest of the row; returns the widget's id ("##label")
+    std::string label_column(const char* label);
+    // the value column's screen x on the row label_column started
+    f32 value_column_x();
+    // the hovered field's tooltip, its whole label first when the column cut it
+    void field_tooltip(const char* text);
 
     std::string_view asset_file_name(std::string_view path);
 
@@ -46,6 +59,7 @@ namespace tau::editor::widgets
                     asset_handle_t& out_handle, const std::string& popup_id, bool* out_remove = nullptr,
                     const char* empty_text = "None", u32 data_type = 0);
 
-    // a linear colour (3 or 4 floats): the numbers as stored, the swatch and its picker in ImGui's sRGB
+    // a linear colour (3 or 4 floats): the numbers as stored, the swatch and its picker in ImGui's sRGB; the label in
+    // the label column
     bool color_edit(const char* label, f32* value, u32 count, ImGuiColorEditFlags flags = 0);
 } // namespace tau::editor::widgets

@@ -10,15 +10,32 @@
 #include "tau-editor/theme.h"
 #include "tau-editor/widgets.h"
 
+#include <algorithm>
+#include <cmath>
+
 namespace tau::editor::panels
 {
     namespace
     {
         void tool_button(const editor_context_t& ctx, commands::command_e command, const char* tooltip)
         {
-            commands::button(ctx, command);
+            commands::icon_button(ctx, command);
             commands::tooltip(command, tooltip);
-            ImGui::SameLine();
+            ImGui::SameLine(0.0f, theme::space(theme::space_e::XXS));
+        }
+
+        // a thin rule between groups
+        void separator()
+        {
+            ImGui::SameLine(0.0f, theme::space(theme::space_e::S));
+            const ImVec2 pos = ImGui::GetCursorScreenPos();
+            const f32 h = ImGui::GetFrameHeight();
+            const f32 line = std::max(1.0f, std::floor(ImGui::GetFontSize() / 15.0f));
+            ImGui::GetWindowDrawList()->AddRectFilled(ImVec2(pos.x, pos.y + h * 0.2f),
+                                                      ImVec2(pos.x + line, pos.y + h * 0.8f),
+                                                      theme::color(theme::color_e::BORDER_ELEVATED));
+            ImGui::Dummy(ImVec2(line, h));
+            ImGui::SameLine(0.0f, theme::space(theme::space_e::S));
         }
     } // namespace
 
@@ -50,12 +67,17 @@ namespace tau::editor::panels
         tool_button(ctx, command_e::ROTATE_TOOL, "Rotate");
         tool_button(ctx, command_e::SCALE_TOOL, "Scale");
 
-        commands::button(ctx, command_e::HANDLE_SPACE, handles::local() ? "Local" : "World");
-        commands::tooltip(command_e::HANDLE_SPACE, "Handle axes: the entity's own, or the world's");
+        separator();
+        commands::icon_button(ctx, command_e::HANDLE_SPACE, handles::local() ? "space.local" : "space.world");
+        commands::tooltip(command_e::HANDLE_SPACE, handles::local()
+                                                       ? "Handle axes: the entity's own (click: the world's)"
+                                                       : "Handle axes: the world's (click: the entity's own)");
 
-        ImGui::SameLine();
-        if (ImGui::Button("Snap")) { ImGui::OpenPopup("SnapSettings"); }
-        if (ImGui::IsItemHovered()) { ImGui::SetTooltip("Snap steps, used while Ctrl is held during a drag"); }
+        ImGui::SameLine(0.0f, theme::space(theme::space_e::XXS));
+        if (widgets::icon_button("##snap", "snap", "Snap steps, used while Ctrl is held during a drag"))
+        {
+            ImGui::OpenPopup("SnapSettings");
+        }
         if (ImGui::BeginPopup("SnapSettings"))
         {
             const bool edited = handles::edit_snaps(120.0f);
@@ -64,17 +86,14 @@ namespace tau::editor::panels
             ImGui::EndPopup();
         }
 
-        ImGui::SameLine();
-        ImGui::TextDisabled("|");
-        ImGui::SameLine();
+        separator();
 
         if (ctx.mode == editor_mode_e::EDIT)
         {
             // the green fill only while it can run
-            widgets::push_button_colors(commands::enabled(ctx, command_e::PLAY) ? widgets::button_e::PRIMARY
-                                                                                : widgets::button_e::NORMAL);
-            commands::button(ctx, command_e::PLAY);
-            widgets::pop_button_colors();
+            commands::icon_button(ctx, command_e::PLAY, nullptr,
+                                  commands::enabled(ctx, command_e::PLAY) ? widgets::button_e::PRIMARY
+                                                                          : widgets::button_e::NORMAL);
             if (prefab_stage::is_open() && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
             {
                 ImGui::SetTooltip("Go back to the scene to play it");
@@ -82,9 +101,7 @@ namespace tau::editor::panels
         }
         else
         {
-            widgets::push_button_colors(widgets::button_e::DANGER);
-            commands::button(ctx, command_e::STOP);
-            widgets::pop_button_colors();
+            commands::icon_button(ctx, command_e::STOP, nullptr, widgets::button_e::DANGER);
 
             ImGui::SameLine();
             widgets::chip("Playing", theme::color_e::ACCENT, theme::color_e::ON_ACCENT);
@@ -98,10 +115,11 @@ namespace tau::editor::panels
             }
         }
 
-        ImGui::SameLine();
-        commands::checkbox(ctx, command_e::REPLAY_ON_RELOAD);
+        ImGui::SameLine(0.0f, theme::space(theme::space_e::XXS));
+        commands::icon_button(ctx, command_e::REPLAY_ON_RELOAD);
         commands::tooltip(command_e::REPLAY_ON_RELOAD,
-                          "When the game library is rebuilt during Play, stop, reload and start Play again.");
+                          "Replay on reload: when the game library is rebuilt during Play, stop, reload and start Play "
+                          "again.");
 
         ImGui::End();
     }

@@ -238,6 +238,14 @@ namespace tau::reflection
     struct point_t
     { point_space_e space = point_space_e::LOCAL; };
 
+    // a type's editor icon: an entry of the editor's icon table, or a Phosphor glyph name; variant names a more
+    // telling entry by a component's value (a light's kind), null: name
+    struct icon_t
+    {
+        const char* name = "";
+        const char* (*variant)(const void* value) = nullptr;
+    };
+
     constexpr label_t label(const char* text) { return {text}; }
     constexpr tooltip_t tooltip(const char* text) { return {text}; }
     constexpr id_t id(const char* name) { return {name}; }
@@ -247,6 +255,7 @@ namespace tau::reflection
     constexpr choices_t choices(const char* (*name)(u32 value), u32 count) { return {name, count}; }
     constexpr flags_t flags(const char* (*name)(u32 bit), u32 count) { return {name, count}; }
     constexpr point_t point(point_space_e space) { return {space}; }
+    constexpr icon_t icon(const char* name) { return {name}; }
     inline constexpr hidden_t hidden{};
     inline constexpr not_saved_t not_saved{};
     inline constexpr color_t color{};
@@ -271,7 +280,16 @@ namespace tau::reflection
         template <auto Fn>
         bool visible_thunk(const void* owner)
         { return Fn(*static_cast<const typename first_arg_t<decltype(Fn)>::type*>(owner)); }
+
+        template <auto Fn>
+        const char* icon_thunk(const void* value)
+        { return Fn(*static_cast<const typename first_arg_t<decltype(Fn)>::type*>(value)); }
     } // namespace detail
+
+    // name, or the entry const char* Fn(const T&) picks by the value (null: name)
+    template <auto Fn>
+    constexpr icon_t icon(const char* name)
+    { return {name, &detail::icon_thunk<Fn>}; }
 
     // unit_t Fn(const T&) of the owning T
     template <auto Fn>
@@ -488,6 +506,18 @@ namespace tau::reflection
     {
         const tooltip_t* t = attr<tooltip_t>(type);
         return t ? t->text : nullptr;
+    }
+
+    // the type's icon entry, its variant for value when it has one; null without the attribute
+    inline const char* icon_of(const type_t& type, const void* value = nullptr)
+    {
+        const icon_t* i = attr<icon_t>(type);
+        if (!i) { return nullptr; }
+        if (i->variant && value)
+        {
+            if (const char* variant = i->variant(value)) { return variant; }
+        }
+        return i->name;
     }
 
     // the field's unit for the owning struct's value
@@ -945,7 +975,7 @@ namespace tau::reflection
             }
             else if constexpr (std::is_same_v<A, color_t>) { return kind == kind_e::VEC3 || kind == kind_e::VEC4; }
             else if constexpr (std::is_same_v<A, point_t>) { return kind == kind_e::VEC3; }
-            else if constexpr (std::is_same_v<A, partial_t>) { return false; }
+            else if constexpr (std::is_same_v<A, partial_t> || std::is_same_v<A, icon_t>) { return false; }
             else
             {
                 return true;
@@ -1223,7 +1253,7 @@ namespace tau::reflection
                           "a data asset lives in no world, it cannot name an entity");
             static_assert((attr_fits<A, F>() && ...),
                           "an attribute the field's type has no use for: a range, min, step, log scale or unit needs a "
-                          "number or a vector, a colour a vec3 or vec4, a point a vec3");
+                          "number or a vector, a colour a vec3 or vec4, a point a vec3; partial and icon are a type's");
         }
 
         template <auto M, bool NoEntities, typename... A>

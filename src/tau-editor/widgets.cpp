@@ -5,6 +5,7 @@
 #include "tau-editor/asset_editors.h"
 #include "tau-editor/asset_files.h"
 #include "tau-editor/history.h"
+#include "tau-editor/icons.h"
 #include "tau-editor/panels/asset_browser.h"
 #include "tau/asset.h"
 #include "tau/assets/data.h"
@@ -13,6 +14,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <cstring>
 #include <optional>
 #include <string>
 #include <vector>
@@ -28,6 +30,11 @@ namespace tau::editor::widgets
         { return linear <= 0.0031308f ? linear * 12.92f : 1.055f * std::pow(linear, 1.0f / 2.4f) - 0.055f; }
 
         f32 to_linear(f32 srgb) { return srgb <= 0.04045f ? srgb / 12.92f : std::pow((srgb + 0.055f) / 1.055f, 2.4f); }
+
+        // the row label_column started: its value column, and its label when cut and hovered
+        f32 g_value_x = 0.0f;
+        std::string g_cut_label;
+        i32 g_cut_frame = -1;
     } // namespace
 
     void push_button_colors(button_e kind)
@@ -68,15 +75,62 @@ namespace tau::editor::widgets
     bool checkbox(const char* label, bool* value)
     {
         using theme::color_e;
+        ImGuiWindow* window = ImGui::GetCurrentWindow();
+        if (window->SkipItems) { return false; }
+
+        // a box of the font's size in the middle of the row, the label after it; the label toggles too
+        const ImGuiStyle& style = ImGui::GetStyle();
+        const char* end = ImGui::FindRenderedTextEnd(label);
+        const ImVec2 text = ImGui::CalcTextSize(label, end);
+        const f32 row = ImGui::GetFrameHeight();
+        const f32 side = std::min(std::round(ImGui::GetFontSize()), row);
+        const f32 width = side + (text.x > 0.0f ? style.ItemInnerSpacing.x + text.x : 0.0f);
+        const ImVec2 pos = ImGui::GetCursorScreenPos();
+
+        const bool clicked = ImGui::InvisibleButton(label, ImVec2(width, row));
+        const ImGuiID id = ImGui::GetItemID();
+        if (clicked)
+        {
+            *value = !*value;
+            ImGui::MarkItemEdited(id);
+        }
+        const bool hovered = ImGui::IsItemHovered();
+        const bool held = ImGui::IsItemActive();
         const bool on = *value;
+
+        const ImVec2 min(pos.x, std::round(pos.y + (row - side) * 0.5f));
+        const ImVec2 max(min.x + side, min.y + side);
+        const f32 rounding = theme::radius(theme::radius_e::SMALL);
+        const f32 line = std::max(1.0f, std::floor(ImGui::GetFontSize() / 15.0f));
+        ImDrawList* draw = window->DrawList;
+        // on: the selection's tint, a green edge and tick; off: a recessed box
+        draw->AddRectFilled(min, max, ImGui::GetColorU32(theme::color_vec(color_e::CANVAS)), rounding);
         if (on)
         {
-            ImGui::PushStyleColor(ImGuiCol_FrameBgHovered, theme::color_vec(color_e::ACCENT_HOVER));
-            ImGui::PushStyleColor(ImGuiCol_FrameBgActive, theme::color_vec(color_e::ACCENT_PRESSED));
+            draw->AddRectFilled(min, max,
+                                ImGui::GetColorU32(theme::color_vec(color_e::ACCENT_SUBTLE, hovered ? 1.5f : 1.0f)),
+                                rounding);
         }
-        const bool changed = ImGui::Checkbox(label, value);
-        if (on) { ImGui::PopStyleColor(2); }
-        return changed;
+        else if (hovered)
+        {
+            draw->AddRectFilled(min, max, ImGui::GetColorU32(theme::color_vec(color_e::HOVER, held ? 2.0f : 1.0f)),
+                                rounding);
+        }
+        const color_e edge = on ? (hovered ? color_e::ACCENT_HOVER : color_e::ACCENT)
+                                : (hovered ? color_e::TEXT_DISABLED : color_e::BORDER_ELEVATED);
+        draw->AddRect(min, max, ImGui::GetColorU32(theme::color_vec(edge)), rounding, 0, line);
+        if (on)
+        {
+            const f32 pad = std::max(2.0f, std::floor(side / 5.0f));
+            ImGui::RenderCheckMark(draw, ImVec2(min.x + pad, min.y + pad),
+                                   ImGui::GetColorU32(theme::color_vec(color_e::ACCENT_HOVER)), side - pad * 2.0f);
+        }
+        if (text.x > 0.0f)
+        {
+            ImGui::RenderText(ImVec2(max.x + style.ItemInnerSpacing.x, pos.y + style.FramePadding.y), label, end);
+        }
+        ImGui::RenderNavCursor(ImRect(pos, ImVec2(pos.x + width, pos.y + row)), id);
+        return clicked;
     }
 
     bool radio_button(const char* label, bool active)
@@ -87,7 +141,7 @@ namespace tau::editor::widgets
         return clicked;
     }
 
-    bool collapsing_header(const char* label, ImGuiTreeNodeFlags flags)
+    bool collapsing_header(const char* label, ImGuiTreeNodeFlags flags, std::string_view icon)
     {
         using theme::color_e;
         ImGui::PushStyleColor(ImGuiCol_Header, theme::color_vec(color_e::SURFACE_ELEVATED));
@@ -95,7 +149,34 @@ namespace tau::editor::widgets
         ImGui::PushStyleColor(ImGuiCol_HeaderActive, theme::over(color_e::SURFACE_ELEVATED, color_e::HOVER, 2.0f));
         ImFont* heading = theme::heading_font();
         if (heading) { ImGui::PushFont(heading, 0.0f); }
-        const bool open = ImGui::CollapsingHeader(label, flags);
+
+        // spaces hold the icon's room before the label: the icon draws over them in its own colour
+        const f32 icon_size = icons::size();
+        const ImGuiStyle& style = ImGui::GetStyle();
+        std::string text = label;
+        if (!icon.empty())
+        {
+            const f32 space = std::max(ImGui::CalcTextSize(" ").x, 1.0f);
+            const i32 count = static_cast<i32>(std::ceil((icon_size + style.ItemInnerSpacing.x) / space));
+            text = std::string(static_cast<size_t>(count), ' ') + label;
+            // the id as without the icon's room
+            if (!std::strstr(label, "###")) { text += std::string("###") + label; }
+        }
+        const bool open = ImGui::CollapsingHeader(text.c_str(), flags);
+        if (!icon.empty())
+        {
+            const ImVec2 min = ImGui::GetItemRectMin();
+            const ImVec2 max = ImGui::GetItemRectMax();
+            // after the arrow, as ImGui's tree nodes lay out a framed label
+            const f32 x = min.x + ImGui::GetFontSize() + style.FramePadding.x * 3.0f + icon_size * 0.5f;
+            // the label's colour unless it is the plain text colour: then the quieter one
+            const ImVec4 ink = ImGui::GetStyleColorVec4(ImGuiCol_Text);
+            const ImVec4 plain = theme::color_vec(color_e::TEXT);
+            const bool is_plain = ink.x == plain.x && ink.y == plain.y && ink.z == plain.z && ink.w == plain.w;
+            icons::draw(ImGui::GetWindowDrawList(), icon, ImVec2(x, (min.y + max.y) * 0.5f), icon_size,
+                        ImGui::GetColorU32(is_plain ? theme::color_vec(color_e::TEXT_SECONDARY) : ink));
+        }
+
         if (heading) { ImGui::PopFont(); }
         ImGui::PopStyleColor(3);
         return open;
@@ -111,6 +192,114 @@ namespace tau::editor::widgets
         ImDrawList* draw = ImGui::GetWindowDrawList();
         draw->AddRectFilled(pos, ImVec2(pos.x + size.x, pos.y + size.y), theme::color(fill), size.y * 0.5f);
         draw->AddText(ImVec2(pos.x + pad, pos.y + std::round((size.y - text_size.y) * 0.5f)), theme::color(ink), text);
+    }
+
+    bool icon_button(const char* id, std::string_view icon, const char* tooltip, button_e kind, bool on, bool small)
+    {
+        using theme::color_e;
+        const f32 side = small ? ImGui::GetTextLineHeight() : ImGui::GetFrameHeight();
+        const ImVec2 pos = ImGui::GetCursorScreenPos();
+        const bool clicked = ImGui::InvisibleButton(id, ImVec2(side, side));
+        const bool hovered = ImGui::IsItemHovered();
+        const bool held = ImGui::IsItemActive();
+        if (on) { kind = button_e::TOGGLED; }
+
+        ImVec4 fill(0.0f, 0.0f, 0.0f, 0.0f);
+        color_e ink = hovered ? color_e::TEXT : color_e::TEXT_SECONDARY;
+        switch (kind)
+        {
+        case button_e::NORMAL:
+            if (hovered) { fill = theme::color_vec(color_e::HOVER, held ? 2.0f : 1.0f); }
+            break;
+        case button_e::PRIMARY:
+            fill = theme::color_vec(held ? color_e::ACCENT_PRESSED : hovered ? color_e::ACCENT_HOVER : color_e::ACCENT);
+            ink = color_e::ON_ACCENT;
+            break;
+        case button_e::TOGGLED:
+            fill = theme::color_vec(hovered && !held ? color_e::INFO_TEXT : color_e::INFO_BASE);
+            ink = color_e::ON_INFO;
+            break;
+        case button_e::DANGER:
+            if (hovered)
+            {
+                fill = held ? theme::over(color_e::ERROR_BASE, color_e::CANVAS, 0.25f)
+                            : theme::color_vec(color_e::ERROR_BASE);
+                ink = color_e::ON_ERROR;
+            }
+            break;
+        }
+
+        ImDrawList* draw = ImGui::GetWindowDrawList();
+        if (fill.w > 0.0f)
+        {
+            draw->AddRectFilled(pos, ImVec2(pos.x + side, pos.y + side), ImGui::GetColorU32(fill),
+                                theme::radius(theme::radius_e::SMALL));
+        }
+        const icons::style_e style = kind == button_e::NORMAL ? icons::style_e::REGULAR : icons::style_e::FILL;
+        const f32 size = small ? ImGui::GetFontSize() : icons::size();
+        icons::draw(draw, icon, ImVec2(pos.x + side * 0.5f, pos.y + side * 0.5f), size,
+                    ImGui::GetColorU32(theme::color_vec(ink)), style);
+
+        if (tooltip && ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip | ImGuiHoveredFlags_AllowWhenDisabled))
+        {
+            ImGui::SetTooltip("%s", tooltip);
+        }
+        return clicked;
+    }
+
+    std::string label_column(const char* label)
+    {
+        const char* end = ImGui::FindRenderedTextEnd(label);
+        const ImGuiStyle& style = ImGui::GetStyle();
+        const ImGuiWindow* window = ImGui::GetCurrentWindow();
+        // the row from the window's (or table cell's) left edge: values line up across nesting, labels indent
+        const f32 left = window->WorkRect.Min.x;
+        const f32 right = window->WorkRect.Max.x;
+        const f32 em = ImGui::GetFontSize();
+        const f32 column = std::min((right - left) * theme::label_share(), theme::LABEL_MAX_EM * em);
+        const ImVec2 pos = ImGui::GetCursorScreenPos();
+        const f32 value_x = std::round(std::max(left + column, pos.x + style.ItemInnerSpacing.x));
+        const f32 label_right = value_x - style.ItemInnerSpacing.x;
+        const f32 height = ImGui::GetFrameHeight();
+
+        if (end != label && label_right > pos.x)
+        {
+            const ImRect rect(pos, ImVec2(label_right, pos.y + height));
+            ImGui::ItemSize(rect.GetSize());
+            ImGui::ItemAdd(rect, 0);
+            const ImVec2 size = ImGui::CalcTextSize(label, end);
+            ImGui::PushStyleColor(ImGuiCol_Text, theme::color_vec(theme::color_e::TEXT_SECONDARY));
+            ImGui::RenderTextEllipsis(ImGui::GetWindowDrawList(), ImVec2(pos.x, pos.y + style.FramePadding.y),
+                                      ImVec2(label_right, rect.Max.y), label_right, label, end, &size);
+            ImGui::PopStyleColor();
+            if (size.x > label_right - pos.x && ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip))
+            {
+                g_cut_label.assign(label, end);
+                g_cut_frame = ImGui::GetFrameCount();
+                ImGui::SetTooltip("%s", g_cut_label.c_str());
+            }
+            ImGui::SameLine(0.0f, 0.0f);
+        }
+        ImGui::SetCursorScreenPos(ImVec2(value_x, pos.y));
+        ImGui::SetNextItemWidth(std::max(right - value_x, 1.0f));
+        g_value_x = value_x;
+        return std::string("##") + label;
+    }
+
+    f32 value_column_x() { return g_value_x; }
+
+    void field_tooltip(const char* text)
+    {
+        if (!ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip)) { return; }
+        if (g_cut_frame == ImGui::GetFrameCount())
+        {
+            if (text) { ImGui::SetTooltip("%s\n%s", g_cut_label.c_str(), text); }
+            else
+            {
+                ImGui::SetTooltip("%s", g_cut_label.c_str());
+            }
+        }
+        else if (text) { ImGui::SetTooltip("%s", text); }
     }
 
     std::string_view asset_file_name(std::string_view path)
@@ -268,8 +457,7 @@ namespace tau::editor::widgets
         bool modified = false;
         const std::string cur_path = assets::path_of(handle);
 
-        ImGui::Text("%s", label);
-        ImGui::SameLine();
+        label_column(label);
 
         const f32 remove_width = out_remove ? (ImGui::GetFrameHeight() + ImGui::GetStyle().ItemSpacing.x) : 0.0f;
         const f32 field_width = std::max(ImGui::GetContentRegionAvail().x - remove_width, 60.0f);
@@ -306,7 +494,7 @@ namespace tau::editor::widgets
         if (out_remove)
         {
             ImGui::SameLine();
-            if (ImGui::Button(("x" + popup_id).c_str(), ImVec2(ImGui::GetFrameHeight(), 0.0f))) { *out_remove = true; }
+            if (icon_button(("##remove" + popup_id).c_str(), "remove", "Remove")) { *out_remove = true; }
         }
 
         if (ImGui::BeginPopup(popup_id.c_str()))
@@ -351,6 +539,7 @@ namespace tau::editor::widgets
 
         ImGui::PushID(label);
         ImGui::BeginGroup();
+        label_column(label);
 
         ImGui::SetNextItemWidth(std::max(1.0f, ImGui::CalcItemWidth() - square - style.ItemInnerSpacing.x));
         const ImGuiColorEditFlags edit = flags | ImGuiColorEditFlags_NoSmallPreview | ImGuiColorEditFlags_NoLabel;
@@ -373,13 +562,6 @@ namespace tau::editor::widgets
                 changed = true;
             }
             ImGui::EndPopup();
-        }
-
-        const char* end = ImGui::FindRenderedTextEnd(label);
-        if (end != label)
-        {
-            ImGui::SameLine(0.0f, style.ItemInnerSpacing.x);
-            ImGui::TextUnformatted(label, end);
         }
 
         ImGui::EndGroup();

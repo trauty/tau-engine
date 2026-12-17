@@ -9,11 +9,13 @@
 #include "tau-editor/events.h"
 #include "tau-editor/file_tree.h"
 #include "tau-editor/history.h"
+#include "tau-editor/icons.h"
 #include "tau-editor/multi_select.h"
 #include "tau-editor/panels/hierarchy.h"
 #include "tau-editor/prefab_edit.h"
 #include "tau-editor/prefab_stage.h"
 #include "tau-editor/project_manager.h"
+#include "tau-editor/theme.h"
 #include "tau-editor/thumbnails.h"
 #include "tau/asset.h"
 #include "tau/assets/model.h"
@@ -59,8 +61,8 @@ namespace tau::editor::panels
             std::string vfs;
             // the stem, a folder's name
             std::string label;
-            // the type's key in capitals
-            std::string type_label;
+            // icons.h: "asset.<key>", "folder"
+            std::string icon;
             // the label cut to fitted_width at fitted_font
             std::string fitted;
             f32 fitted_width = -1.0f;
@@ -236,14 +238,10 @@ namespace tau::editor::panels
             for (folder_t& child : folder.children) { build_tree(root, child); }
         }
 
-        std::string type_label(const item_t& item)
+        std::string icon_of(const item_t& item)
         {
-            if (item.is_dir) { return {}; }
-            if (!item.type) { return "FILE"; }
-
-            std::string label(item.type->key);
-            std::transform(label.begin(), label.end(), label.begin(), [](unsigned char c) { return std::toupper(c); });
-            return label;
+            if (item.is_dir) { return "folder"; }
+            return item.type ? icons::asset_name(item.type->key) : "asset.file";
         }
 
         item_t make_item(std::string rel, bool is_dir, const asset_type_t* type, bool sub)
@@ -256,7 +254,7 @@ namespace tau::editor::panels
             item.sub = sub;
             item.vfs = vfs_of(g.root, item.rel);
             item.label = is_dir ? item.name : fs::path(item.name).stem().string();
-            item.type_label = type_label(item);
+            item.icon = icon_of(item);
             return item;
         }
 
@@ -443,9 +441,10 @@ namespace tau::editor::panels
                 ImGui::SetNextItemOpen(true, folder.rel.empty() ? ImGuiCond_Once : ImGuiCond_Appearing);
             }
 
-            const bool open =
-                ImGui::TreeNodeEx(folder.rel.empty() ? folder.name.c_str() : (folder.rel + "##dir").c_str(), flags,
-                                  "%s", folder.name.c_str());
+            const std::string id = folder.rel.empty() ? folder.name : folder.rel + "##dir";
+            const bool was_open = ImGui::TreeNodeGetOpen(ImGui::GetID(id.c_str()));
+            const std::string text = icons::label(was_open ? "folder.open" : "folder", folder.name);
+            const bool open = ImGui::TreeNodeEx(id.c_str(), flags, "%s", text.c_str());
             if (ImGui::IsItemClicked() && !ImGui::IsItemToggledOpen()) { navigate(root, folder.rel); }
             if (root == root_e::GAME) { folder_drop_target(ctx, folder.rel); }
 
@@ -458,8 +457,8 @@ namespace tau::editor::panels
 
         void draw_breadcrumbs(const editor_context_t& ctx)
         {
-            const char* root_name = g.root == root_e::GAME ? "Assets" : "Engine";
-            if (ImGui::SmallButton(root_name)) { navigate(g.root, {}); }
+            const std::string root_name = icons::label("folder", g.root == root_e::GAME ? "Assets" : "Engine");
+            if (ImGui::SmallButton(root_name.c_str())) { navigate(g.root, {}); }
             if (g.root == root_e::GAME) { folder_drop_target(ctx, {}); }
 
             std::string path;
@@ -501,15 +500,6 @@ namespace tau::editor::panels
             }
         }
 
-        ImU32 type_color(const item_t& item)
-        {
-            if (item.is_dir) { return IM_COL32(200, 170, 90, 255); }
-            if (!item.type) { return IM_COL32(110, 110, 110, 255); }
-
-            const asset_editors::asset_editor_t* editor = asset_editors::of(item.type->id);
-            return editor ? editor->color : IM_COL32(150, 150, 150, 255);
-        }
-
         // cut with an ellipsis to width, at a character's start
         std::string fit(const std::string& text, f32 width)
         {
@@ -542,27 +532,22 @@ namespace tau::editor::panels
                 {
                     draw->AddImage((ImTextureID)(intptr_t)tile->image, min, max, ImVec2(tile->uv0.x, tile->uv0.y),
                                    ImVec2(tile->uv1.x, tile->uv1.y));
+                    // the type in a corner: meshes, models and prefabs look alike
+                    const f32 badge = std::round((max.x - min.x) * 0.26f);
+                    if (badge >= ImGui::GetFontSize())
+                    {
+                        draw->AddRectFilled(ImVec2(min.x, max.y - badge), ImVec2(min.x + badge, max.y),
+                                            theme::color(theme::color_e::CANVAS, 0.8f),
+                                            theme::radius(theme::radius_e::SMALL));
+                        icons::draw(draw, item.icon, ImVec2(min.x + badge * 0.5f, max.y - badge * 0.5f),
+                                    std::round(badge * 0.75f), theme::color(theme::color_e::TEXT_SECONDARY));
+                    }
                     return;
                 }
             }
 
-            const ImU32 color = type_color(item);
-            if (item.is_dir)
-            {
-                const f32 w = max.x - min.x;
-                const f32 h = max.y - min.y;
-                draw->AddRectFilled(ImVec2(min.x, min.y + h * 0.12f), ImVec2(min.x + w * 0.42f, min.y + h * 0.3f),
-                                    color, 3.0f);
-                draw->AddRectFilled(ImVec2(min.x, min.y + h * 0.24f), max, color, 4.0f);
-                return;
-            }
-
-            draw->AddRectFilled(min, max, color & IM_COL32(255, 255, 255, 90), 4.0f);
-            draw->AddRect(min, max, color, 4.0f, 0, 2.0f);
-
-            const ImVec2 size = ImGui::CalcTextSize(item.type_label.c_str());
-            draw->AddText(ImVec2((min.x + max.x - size.x) * 0.5f, (min.y + max.y - size.y) * 0.5f),
-                          ImGui::GetColorU32(ImGuiCol_Text), item.type_label.c_str());
+            icons::draw(draw, item.icon, ImVec2((min.x + max.x) * 0.5f, (min.y + max.y) * 0.5f),
+                        std::round((max.x - min.x) * 0.62f), theme::color(theme::color_e::TEXT_SECONDARY));
         }
 
         bool unsaved(const item_t& item)
@@ -715,7 +700,8 @@ namespace tau::editor::panels
                 if (selected || hovered)
                 {
                     draw->AddRectFilled(pos, max,
-                                        ImGui::GetColorU32(selected ? ImGuiCol_Header : ImGuiCol_HeaderHovered), 4.0f);
+                                        ImGui::GetColorU32(selected ? ImGuiCol_Header : ImGuiCol_HeaderHovered),
+                                        theme::radius(theme::radius_e::MEDIUM));
                 }
 
                 const f32 pad = g.tile * 0.12f;
@@ -1141,7 +1127,7 @@ namespace tau::editor::panels
             if (g.stale || (tree ? tree->generation : 0) != g.listed_generation) { relist(ctx); }
 
             ImGui::BeginDisabled(!editable(ctx));
-            if (ImGui::Button("+ New")) { ImGui::OpenPopup("##new_asset"); }
+            if (ImGui::Button(icons::label("new", "New").c_str())) { ImGui::OpenPopup("##new_asset"); }
             ImGui::EndDisabled();
             if (ImGui::BeginPopup("##new_asset"))
             {

@@ -18,7 +18,7 @@ namespace tau::reflection
             .value<decal_receive_e::DYNAMIC>(tooltip("Surfaces that moved while simulating, or skinned ones"));
 
         component<decal_t>(
-            types,
+            types, icon("decal"),
             tooltip("Paints a Decal-class material into the surfaces inside the entity's box: the unit cube scaled by "
                     "the transform, projecting along its -Z (the image faces +Z). A direct child of a mesh renderer "
                     "paints only that renderer"))

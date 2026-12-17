@@ -680,10 +680,11 @@ namespace tau::editor::handles
         }
 
         template <tool_e TOOL>
-        void set_tool(commands::command_e command, const char* id, const char* label, ImGuiKey key)
+        void set_tool(commands::command_e command, const char* id, const char* label, const char* icon, ImGuiKey key)
         {
             commands::set(command, {.id = id,
                                     .label = label,
+                                    .icon = icon,
                                     .keys = {key},
                                     .scope = commands::scope_e::SCENE,
                                     .enabled = [](const editor_context_t&) { return !g_dragging; },
@@ -702,10 +703,10 @@ namespace tau::editor::handles
         g_ctx = &ctx;
 
         using commands::command_e;
-        set_tool<tool_e::SELECT>(command_e::SELECT_TOOL, "select_tool", "Select", ImGuiKey_Q);
-        set_tool<tool_e::MOVE>(command_e::MOVE_TOOL, "move_tool", "Move", ImGuiKey_W);
-        set_tool<tool_e::ROTATE>(command_e::ROTATE_TOOL, "rotate_tool", "Rotate", ImGuiKey_E);
-        set_tool<tool_e::SCALE>(command_e::SCALE_TOOL, "scale_tool", "Scale", ImGuiKey_R);
+        set_tool<tool_e::SELECT>(command_e::SELECT_TOOL, "select_tool", "Select", "tool.select", ImGuiKey_Q);
+        set_tool<tool_e::MOVE>(command_e::MOVE_TOOL, "move_tool", "Move", "tool.move", ImGuiKey_W);
+        set_tool<tool_e::ROTATE>(command_e::ROTATE_TOOL, "rotate_tool", "Rotate", "tool.rotate", ImGuiKey_E);
+        set_tool<tool_e::SCALE>(command_e::SCALE_TOOL, "scale_tool", "Scale", "tool.scale", ImGuiKey_R);
         commands::set(command_e::HANDLE_SPACE,
                       {.id = "handle_space",
                        .label = "Handle Space",

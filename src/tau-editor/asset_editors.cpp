@@ -9,14 +9,11 @@
 #include "tau-editor/prefab_edit.h"
 #include "tau-editor/prefab_stage.h"
 #include "tau-editor/preview.h"
-#include "tau/assets/clip.h"
 #include "tau/assets/material.h"
 #include "tau/assets/mesh.h"
 #include "tau/assets/model.h"
 #include "tau/assets/prefab.h"
 #include "tau/assets/scene.h"
-#include "tau/assets/shader.h"
-#include "tau/assets/skeleton.h"
 #include "tau/assets/texture.h"
 #include "tau/components/renderer.h"
 #include "tau/components/tag.h"
@@ -305,40 +302,24 @@ namespace tau::editor::asset_editors
 
         add({
             .type_id = get_type_id<texture_t>(),
-            .color = IM_COL32(90, 150, 210, 255),
             .load_when_inspected = true,
             .draw_inspector = &texture_inspector,
             .subject = &texture_subject,
         });
         add({
             .type_id = get_type_id<mesh_t>(),
-            .color = IM_COL32(120, 190, 110, 255),
             .subject = &mesh_subject,
             .drop_in_viewport = &place_mesh,
         });
         add({
             .type_id = get_type_id<model_t>(),
-            .color = IM_COL32(150, 200, 120, 255),
             .subject = &model_subject,
             .drop_in_viewport = &place_model,
             .drop_on_entity = &drop_model_on,
             .reload = &reload_model,
         });
         add({
-            .type_id = get_type_id<skeleton_t>(),
-            .color = IM_COL32(200, 160, 220, 255),
-        });
-        add({
-            .type_id = get_type_id<clip_t>(),
-            .color = IM_COL32(220, 180, 120, 255),
-        });
-        add({
-            .type_id = get_type_id<shader_t>(),
-            .color = IM_COL32(200, 200, 90, 255),
-        });
-        add({
             .type_id = get_type_id<scene_t>(),
-            .color = IM_COL32(170, 110, 200, 255),
             .create_label = "Scene",
             .create = &asset_files::create_scene,
             .open = &open_scene,

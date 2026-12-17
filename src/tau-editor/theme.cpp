@@ -1,6 +1,7 @@
 #include "theme.h"
 
 #include "tau-editor/commands.h"
+#include "tau-editor/icons.h"
 #include "tau-editor/project_manager.h"
 #include "tau-editor/widgets.h"
 #include "tau/log.h"
@@ -72,6 +73,7 @@ namespace tau::editor::theme
             f32 spacing[SPACE_COUNT] = {2.0f, 4.0f, 6.0f, 8.0f, 12.0f, 16.0f, 24.0f};
             f32 radius[RADIUS_COUNT] = {3.0f, 6.0f};
             f32 font_size = 15.0f;
+            f32 label_column = 0.4f;
         };
 
         values_t g_values;
@@ -79,8 +81,11 @@ namespace tau::editor::theme
         bool g_loaded = false;
         f32 g_scale = 1.0f;
         ImFont* g_heading = nullptr;
-        // the CJK font's bytes, merged into both fonts
+        ImFont* g_body = nullptr;
+        ImFont* g_icon_fill = nullptr;
+        // the CJK and icon fonts' bytes, merged into both text fonts
         std::vector<u8> g_cjk;
+        std::vector<u8> g_icons;
 
         // the write time as last read or written: another one is an outside edit
         std::filesystem::file_time_type g_file_time;
@@ -196,6 +201,11 @@ namespace tau::editor::theme
                 error = "has no font_size in 8-48";
                 return std::nullopt;
             }
+            if (!read_number(data, "label_column", 0.1f, 0.9f, values.label_column))
+            {
+                error = "has no label_column in 0.1-0.9";
+                return std::nullopt;
+            }
             return values;
         }
 
@@ -220,6 +230,7 @@ namespace tau::editor::theme
             data["spacing"] = std::move(spacing);
             data["radius"] = std::move(radius);
             data["font_size"] = number(g_values.font_size);
+            data["label_column"] = number(g_values.label_column);
             if (!os::write_file_atomic(file_path(), data.dump(4) + '\n')) { return false; }
             g_file_time = file_time();
             return true;
@@ -304,7 +315,8 @@ namespace tau::editor::theme
             style.SeparatorSize = line;
             style.SeparatorTextBorderSize = line;
             style.SeparatorTextPadding = {step(space_e::L), step(space_e::XS)};
-            style.DockingSeparatorSize = step(space_e::XS);
+            // one line between panels: ImGui widens the splitter's grab area by its hover padding
+            style.DockingSeparatorSize = line;
             style.WindowMenuButtonPosition = ImGuiDir_None;
 
             const ImVec4 text = color_vec(color_e::TEXT);
@@ -354,12 +366,14 @@ namespace tau::editor::theme
             c[ImGuiCol_ResizeGripHovered] = color_vec(color_e::BORDER_ELEVATED);
             c[ImGuiCol_ResizeGripActive] = color_vec(color_e::TEXT_MUTED);
             c[ImGuiCol_InputTextCursor] = text;
-            c[ImGuiCol_TabHovered] = over_vec(surface, hover, 1.0f);
-            c[ImGuiCol_Tab] = canvas;
+            // tabs: the open one elevated in any panel (the focused panel's with the accent line), the others a faint
+            // handle over the bar
+            c[ImGuiCol_TabHovered] = over_vec(elevated, hover, 1.0f);
+            c[ImGuiCol_Tab] = over_vec(canvas, hover, 0.4f);
             c[ImGuiCol_TabSelected] = elevated;
             c[ImGuiCol_TabSelectedOverline] = color_vec(color_e::ACCENT);
-            c[ImGuiCol_TabDimmed] = canvas;
-            c[ImGuiCol_TabDimmedSelected] = surface;
+            c[ImGuiCol_TabDimmed] = over_vec(canvas, hover, 0.4f);
+            c[ImGuiCol_TabDimmedSelected] = elevated;
             c[ImGuiCol_TabDimmedSelectedOverline] = none;
             c[ImGuiCol_DockingPreview] = color_vec(color_e::INFO_BASE, 0.4f);
             c[ImGuiCol_DockingEmptyBg] = canvas;
@@ -378,8 +392,9 @@ namespace tau::editor::theme
             c[ImGuiCol_DragDropTarget] = color_vec(color_e::INFO_BASE);
             c[ImGuiCol_DragDropTargetBg] = color_vec(color_e::INFO_SUBTLE);
             c[ImGuiCol_UnsavedMarker] = color_vec(color_e::WARNING_BASE);
-            c[ImGuiCol_NavCursor] = color_vec(color_e::INFO_BASE);
-            c[ImGuiCol_NavWindowingHighlight] = color_vec(color_e::INFO_BASE);
+            // the keyboard's focus in the selection's colour
+            c[ImGuiCol_NavCursor] = color_vec(color_e::ACCENT);
+            c[ImGuiCol_NavWindowingHighlight] = color_vec(color_e::ACCENT);
             c[ImGuiCol_NavWindowingDimBg] = color_vec(color_e::CANVAS, 0.5f);
             c[ImGuiCol_ModalWindowDimBg] = color_vec(color_e::CANVAS, 0.6f);
         }
@@ -411,44 +426,73 @@ namespace tau::editor::theme
             if (!startup) { TAU_LOG_INFO("EDITOR", "Theme read again from {}", file_path().string()); }
         }
 
-        // Inter for the UI, SemiBold for headings, Noto Sans CJK merged into both for what Inter lacks (all SIL OFL,
-        // lib/fonts); glyphs bake when first drawn; ImGui's own font without the files
+        // Inter for the UI, SemiBold for headings, Phosphor Regular and Noto Sans CJK merged into both, Phosphor Fill
+        // alone for on states (OFL and MIT, lib/fonts); glyphs bake when first drawn; ImGui's own font without them
         void load_fonts()
         {
             ImGuiIO& io = ImGui::GetIO();
             const std::filesystem::path dir = project_manager::engine_layout().root / "lib" / "fonts";
-            const std::filesystem::path cjk = dir / "noto-cjk" / "NotoSansCJKsc-Regular.otf";
-            if (std::optional<std::string> bytes = os::read_file(cjk)) { g_cjk.assign(bytes->begin(), bytes->end()); }
-            else
+            const auto read = [](const std::filesystem::path& path, std::vector<u8>& out, const char* without)
             {
-                TAU_LOG_WARN("EDITOR", "No CJK font at {}: those characters show as '?'", cjk.string());
-            }
+                if (std::optional<std::string> bytes = os::read_file(path))
+                {
+                    out.assign(bytes->begin(), bytes->end());
+                }
+                else
+                {
+                    TAU_LOG_WARN("EDITOR", "No font at {}: {}", path.string(), without);
+                }
+            };
+            read(dir / "noto-cjk" / "NotoSansCJKsc-Regular.otf", g_cjk, "CJK characters show as '?'");
+            read(dir / "phosphor" / "Phosphor.ttf", g_icons, "no icons");
 
+            // Inter's own private use glyphs would cover Phosphor's
+            static constexpr ImWchar NO_PRIVATE_USE[] = {0xE000, 0xF8FF, 0};
+            // Phosphor's em box centre (448 / 1024 above its baseline) onto Inter's line middle (0.3006 of the size)
+            const f32 icon_offset = std::round((448.0f / 1024.0f * ICON_RATIO - 0.3006f) * g_values.font_size);
+
+            const auto merge = [&](std::vector<u8>& bytes, f32 size, f32 offset_y)
+            {
+                if (bytes.empty()) { return; }
+                ImFontConfig merge;
+                merge.MergeMode = true;
+                merge.FontDataOwnedByAtlas = false;
+                merge.GlyphOffset = ImVec2(0.0f, offset_y);
+                io.Fonts->AddFontFromMemoryTTF(bytes.data(), static_cast<i32>(bytes.size()), size, &merge);
+            };
             const auto add = [&](const char* name) -> ImFont*
             {
                 const std::string path = (dir / "inter" / name).string();
                 std::error_code ec;
+                ImFontConfig config;
+                config.GlyphExcludeRanges = NO_PRIVATE_USE;
                 ImFont* font = std::filesystem::is_regular_file(path, ec)
-                                   ? io.Fonts->AddFontFromFileTTF(path.c_str(), g_values.font_size)
+                                   ? io.Fonts->AddFontFromFileTTF(path.c_str(), g_values.font_size, &config)
                                    : nullptr;
-                if (font && !g_cjk.empty())
+                if (!font)
                 {
-                    ImFontConfig merge;
-                    merge.MergeMode = true;
-                    merge.FontDataOwnedByAtlas = false;
-                    io.Fonts->AddFontFromMemoryTTF(g_cjk.data(), static_cast<i32>(g_cjk.size()), g_values.font_size,
-                                                   &merge);
+                    TAU_LOG_WARN("EDITOR", "No font at {}", path);
+                    return nullptr;
                 }
-                if (!font) { TAU_LOG_WARN("EDITOR", "No font at {}", path); }
+                merge(g_icons, g_values.font_size * ICON_RATIO, icon_offset);
+                merge(g_cjk, g_values.font_size, 0.0f);
                 return font;
             };
 
-            if (!add("Inter-Regular.ttf"))
+            g_body = add("Inter-Regular.ttf");
+            if (!g_body)
             {
                 io.Fonts->AddFontDefaultVector();
                 return;
             }
             g_heading = add("Inter-SemiBold.ttf");
+
+            const std::filesystem::path fill = dir / "phosphor" / "Phosphor-Fill.ttf";
+            std::error_code ec;
+            g_icon_fill = std::filesystem::is_regular_file(fill, ec)
+                              ? io.Fonts->AddFontFromFileTTF(fill.string().c_str(), g_values.font_size)
+                              : nullptr;
+            if (!g_icon_fill) { TAU_LOG_WARN("EDITOR", "No font at {}: on states drawn as off", fill.string()); }
         }
 
         // WCAG's ratio of two opaque colours
@@ -469,6 +513,9 @@ namespace tau::editor::theme
             g_unsaved = true;
             g_apply_pending = true;
         }
+
+        // the Theme tab
+        void draw_tokens();
     } // namespace
 
     void init()
@@ -508,7 +555,26 @@ namespace tau::editor::theme
         if (!g_open) { return; }
 
         ImGui::SetNextWindowSize(ImVec2(520.0f * g_scale, 680.0f * g_scale), ImGuiCond_FirstUseEver);
-        if (ImGui::Begin("Theme", &g_open))
+        if (ImGui::Begin("Theme", &g_open) && ImGui::BeginTabBar("##theme_tabs"))
+        {
+            if (ImGui::BeginTabItem("Theme"))
+            {
+                draw_tokens();
+                ImGui::EndTabItem();
+            }
+            if (ImGui::BeginTabItem("Icons"))
+            {
+                icons::draw_tab();
+                ImGui::EndTabItem();
+            }
+            ImGui::EndTabBar();
+        }
+        ImGui::End();
+    }
+
+    namespace
+    {
+        void draw_tokens()
         {
             ImGui::TextDisabled("%s", file_path().string().c_str());
             if (!g_loaded)
@@ -589,9 +655,12 @@ namespace tau::editor::theme
             }
             ImGui::SeparatorText("Font");
             if (ImGui::DragFloat("size", &g_values.font_size, 0.1f, 8.0f, 48.0f, "%.1f px")) { edited(); }
+            ImGui::SeparatorText("Inspectors");
+            if (ImGui::DragFloat("label column", &g_values.label_column, 0.005f, 0.1f, 0.9f, "%.2f")) { edited(); }
+            ImGui::SetItemTooltip("The labels' share of a row, at most %.0f font sizes wide",
+                                  static_cast<f64>(LABEL_MAX_EM));
         }
-        ImGui::End();
-    }
+    } // namespace
 
     ImU32 color(color_e token, f32 alpha) { return ImGui::ColorConvertFloat4ToU32(color_vec(token, alpha)); }
 
@@ -609,4 +678,10 @@ namespace tau::editor::theme
     f32 radius(radius_e step_index) { return g_values.radius[static_cast<size_t>(step_index)] * g_scale; }
 
     ImFont* heading_font() { return g_heading; }
+
+    ImFont* body_font() { return g_body; }
+
+    ImFont* icon_fill_font() { return g_icon_fill; }
+
+    f32 label_share() { return g_values.label_column; }
 } // namespace tau::editor::theme

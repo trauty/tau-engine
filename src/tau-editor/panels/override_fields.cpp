@@ -78,11 +78,10 @@ namespace tau::editor::panels
                     ImGui::TableNextColumn();
                     if (is_set)
                     {
-                        if (ImGui::Button("x", ImVec2(ImGui::GetFrameHeight(), 0.0f)) && !out)
+                        if (widgets::icon_button("##reset", "reset", "Reset to the default") && !out)
                         {
                             out = override_edit_t{path, true};
                         }
-                        if (ImGui::IsItemHovered()) { ImGui::SetTooltip("Reset to the default"); }
                     }
                     ImGui::EndTable();
                 }

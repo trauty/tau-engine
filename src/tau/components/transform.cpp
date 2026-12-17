@@ -17,11 +17,11 @@ namespace tau::reflection
 
     void reflect_transform(types_t& types)
     {
-        component<tag_t>(types).field<&tag_t::name>(label("Entity Name"));
+        component<tag_t>(types, icon("tag")).field<&tag_t::name>(label("Entity Name"));
         // the inspector's checkbox, not a component of its own there
         component<disabled_t>(types, hidden);
 
-        component<transform_t>(types)
+        component<transform_t>(types, icon("transform"))
             .field<&transform_t::local_position>(label("Position"), step(0.1), units::METRES)
             .field<&transform_t::local_rotation>(label("Rotation"), hidden)
             .accessor<&set_transform_rot_euler, &get_transform_rot_euler>(id("local_euler"), label("Rotation"),

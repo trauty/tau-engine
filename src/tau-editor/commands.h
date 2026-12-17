@@ -11,6 +11,8 @@ namespace tau
     struct editor_context_t;
 } // namespace tau
 
+namespace tau::editor::widgets { enum class button_e : u8; }
+
 // every editor action: menus, buttons, shortcuts and code push requests, the next frame's start runs them
 namespace tau::editor::commands
 {
@@ -127,6 +129,8 @@ namespace tau::editor::commands
         // the binding's key in the editor settings; empty: no keys (it needs a path or value)
         const char* id = "";
         const char* label = "";
+        // an icon's name (icons.h): drawn by icon_button
+        const char* icon = nullptr;
         keymap::keys_t keys;
         scope_e scope = scope_e::ANY;
         // fires again while held
@@ -168,6 +172,9 @@ namespace tau::editor::commands
     void menu_item(const editor_context_t& ctx, command_e command, const char* label = nullptr);
     // a ticked toggle draws pressed
     bool button(const editor_context_t& ctx, command_e command, const char* label = nullptr, bool small = false);
+    // the command's icon (or icon) alone, its label and shortcut the tooltip; a ticked toggle draws on
+    bool icon_button(const editor_context_t& ctx, command_e command, const char* icon = nullptr,
+                     widgets::button_e kind = {});
     void checkbox(const editor_context_t& ctx, command_e command, const char* label = nullptr);
     // the hovered item's tooltip, with the shortcut
     void tooltip(command_e command, const char* text);

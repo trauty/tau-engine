@@ -26,7 +26,8 @@ namespace tau::reflection
     {
         enumeration<body_type_e>(types);
 
-        component<rigidbody_t>(types, tooltip("A transform move teleports it, a kinematic body moves over the step"))
+        component<rigidbody_t>(types, icon("rigidbody"),
+                               tooltip("A transform move teleports it, a kinematic body moves over the step"))
             .field<&rigidbody_t::type>(label("Body Type"))
             .field<&rigidbody_t::sensor>()
             .field<&rigidbody_t::continuous>()
@@ -42,8 +43,9 @@ namespace tau::reflection
                                                 tooltip("Dynamic: world axes it can't turn around"))
             .field<&rigidbody_t::interpolate>();
 
-        component<character_t>(types, tooltip("Moved by the game in the fixed stage (physics::move_character); its "
-                                              "colliders as a rigidbody's, none: a capsule standing on its origin"))
+        component<character_t>(types, icon("character"),
+                               tooltip("Moved by the game in the fixed stage (physics::move_character); its "
+                                       "colliders as a rigidbody's, none: a capsule standing on its origin"))
             .field<&character_t::max_slope>(range(0.0, 90.0), units::DEGREES, tooltip("Walkable up to this slope"))
             .field<&character_t::step_height>(min(0.0), units::METRES, tooltip("Climbs steps up to this high"))
             .field<&character_t::floor_snap>(min(0.0), units::METRES,
@@ -54,9 +56,10 @@ namespace tau::reflection
 
         enumeration<collider_shape_e>(types);
 
-        component<collider_t>(types, tooltip("A rigidbody's or character's own collider and those below it down to the "
-                                             "next one make its shape; a collider with neither at or above it is a "
-                                             "static body; a rigidbody without any gets a unit box"))
+        component<collider_t>(types, icon("collider"),
+                              tooltip("A rigidbody's or character's own collider and those below it down to the "
+                                      "next one make its shape; a collider with neither at or above it is a "
+                                      "static body; a rigidbody without any gets a unit box"))
             .field<&collider_t::shape>()
             .field<&collider_t::size>(min(0.0), units::METRES, visible_if<&is_box>)
             .field<&collider_t::radius>(min(0.0), units::METRES, visible_if<&is_round>)

@@ -100,12 +100,6 @@ namespace tau::editor::scene_view
 
         u32 gizmo_bit(u32 gizmo) { return 1u << gizmo; }
 
-        f32 combo_width(const char* preview)
-        { return ImGui::CalcTextSize(preview).x + ImGui::GetStyle().FramePadding.x * 2.0f + ImGui::GetFrameHeight(); }
-
-        f32 checkbox_width(const char* label)
-        { return ImGui::GetFrameHeight() + ImGui::GetStyle().ItemInnerSpacing.x + ImGui::CalcTextSize(label).x; }
-
         // the widest label: the strip keeps its place when the view changes
         f32 debug_view_width()
         {
@@ -119,10 +113,6 @@ namespace tau::editor::scene_view
         {
             using commands::command_e;
 
-            constexpr const char* GIZMOS_LABEL = "Gizmos";
-            constexpr const char* POST_LABEL = "Post";
-            constexpr const char* STATS_LABEL = "Stats";
-
             std::string changes;
             const u32 debug_count = graphics_settings::debug_changes(&changes);
             char debug_label[32] = {};
@@ -133,8 +123,9 @@ namespace tau::editor::scene_view
             const f32 debug_w =
                 debug_count > 0 ? ImGui::CalcTextSize(debug_label).x + style.FramePadding.x * 2.0f + style.ItemSpacing.x
                                 : 0.0f;
-            const f32 width = debug_w + combo_width(GIZMOS_LABEL) + view_w + checkbox_width(POST_LABEL) +
-                              checkbox_width(STATS_LABEL) + style.ItemSpacing.x * 3.0f;
+            const f32 icon_w = ImGui::GetFrameHeight();
+            const f32 tight = theme::space(theme::space_e::XXS);
+            const f32 width = debug_w + icon_w * 3.0f + view_w + style.ItemSpacing.x + tight * 2.0f;
             ImGui::SetCursorPos(ImVec2(std::max(ImGui::GetWindowWidth() - width - 6.0f, 6.0f), y));
 
             // the view is not what the renderer draws by default
@@ -150,8 +141,14 @@ namespace tau::editor::scene_view
                 ImGui::SameLine();
             }
 
-            ImGui::SetNextItemWidth(combo_width(GIZMOS_LABEL));
-            if (ImGui::BeginCombo("##gizmos", GIZMOS_LABEL))
+            const ImVec2 gizmos_at = ImGui::GetCursorScreenPos();
+            if (widgets::icon_button("##gizmos", "gizmos", "Gizmos: which show for every entity, not only the selected",
+                                     widgets::button_e::NORMAL, ImGui::IsPopupOpen("##gizmo_menu")))
+            {
+                ImGui::OpenPopup("##gizmo_menu");
+            }
+            ImGui::SetNextWindowPos(ImVec2(gizmos_at.x, gizmos_at.y + ImGui::GetFrameHeight()));
+            if (ImGui::BeginPopup("##gizmo_menu"))
             {
                 // several switches in one visit
                 ImGui::PushItemFlag(ImGuiItemFlags_AutoClosePopups, false);
@@ -161,11 +158,7 @@ namespace tau::editor::scene_view
                     if (ImGui::IsItemHovered()) { ImGui::SetTooltip("%s", GIZMOS[i].tooltip); }
                 }
                 ImGui::PopItemFlag();
-                ImGui::EndCombo();
-            }
-            if (ImGui::IsItemHovered())
-            {
-                ImGui::SetTooltip("Which gizmos show for every entity, not only the selected");
+                ImGui::EndPopup();
             }
 
             ImGui::SameLine();
@@ -186,15 +179,15 @@ namespace tau::editor::scene_view
             }
             if (ImGui::IsItemHovered()) { ImGui::SetTooltip("Debug view"); }
 
-            ImGui::SameLine();
-            commands::checkbox(ctx, command_e::POST_PROCESSING, POST_LABEL);
+            ImGui::SameLine(0.0f, tight);
+            commands::icon_button(ctx, command_e::POST_PROCESSING);
             commands::tooltip(command_e::POST_PROCESSING,
-                              "Run the camera's post-process stack and volumes in the "
+                              "Post-processing: the camera's post-process stack and volumes in the "
                               "viewport.\nOff still tonemaps, so the scene stays viewable.");
 
-            ImGui::SameLine();
-            commands::checkbox(ctx, command_e::STATS, STATS_LABEL);
-            commands::tooltip(command_e::STATS, "The renderer's stats over the scene view");
+            ImGui::SameLine(0.0f, tight);
+            commands::icon_button(ctx, command_e::STATS);
+            commands::tooltip(command_e::STATS, "Renderer stats over the scene view");
         }
 
         // the ground plane under the pixel, near enough; else a point in front of the camera
@@ -409,7 +402,8 @@ namespace tau::editor::scene_view
                        }});
         commands::set(command_e::POST_PROCESSING,
                       {.id = "post_processing",
-                       .label = "Post",
+                       .label = "Post-Processing",
+                       .icon = "post_processing",
                        .checked = [](const editor_context_t&, u32) { return g_options.post_processing; },
                        .run =
                            [](world_t&, editor_context_t&, const request_t&)
@@ -419,6 +413,7 @@ namespace tau::editor::scene_view
                        }});
         commands::set(command_e::STATS, {.id = "stats",
                                          .label = "Renderer Stats",
+                                         .icon = "stats",
                                          .checked = [](const editor_context_t&, u32) { return g_options.stats; },
                                          .run =
                                              [](world_t&, editor_context_t&, const request_t&)
@@ -471,7 +466,10 @@ namespace tau::editor::scene_view
 
         ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2{0, 0});
         // its keys are the camera's and the game's, never the navigation's
-        if (ImGui::Begin("Scene Viewport", nullptr, ImGuiWindowFlags_NoNavInputs))
+        const bool open = ImGui::Begin("Scene Viewport", nullptr, ImGuiWindowFlags_NoNavInputs);
+        // the window keeps its padding, its popups (gizmos, the debug view) take the theme's
+        ImGui::PopStyleVar();
+        if (open)
         {
             g_view.hovered = ImGui::IsWindowHovered();
             g_view.focused = ImGui::IsWindowFocused();
@@ -517,7 +515,6 @@ namespace tau::editor::scene_view
         }
 
         ImGui::End();
-        ImGui::PopStyleVar();
     }
 
     void update(const editor_context_t& ctx)

@@ -423,7 +423,6 @@ namespace tau::editor::prefab_edit
 
         asset_editors::add({
             .type_id = get_type_id<prefab_t>(),
-            .color = IM_COL32(90, 180, 230, 255),
             .open = [](world_t&, editor_context_t&, const std::string& vfs)
             { commands::push(commands::command_e::OPEN_PREFAB, vfs); },
             .subject = [](const std::string& vfs) -> preview::subject_t

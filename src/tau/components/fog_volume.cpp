@@ -21,7 +21,7 @@ namespace tau::reflection
                         "animated), its light's transmittance in grids of its own; ray-marched per "
                         "pixel (volumetrics dense per pixel)"));
         component<fog_volume_t>(
-            types,
+            types, icon("fog_volume"),
             tooltip("The entity's box (the unit cube scaled by the transform), or the ellipsoid inside it, holds a "
                     "medium of its own on top of the environment's height fog"))
             .field<&fog_volume_t::shape>()

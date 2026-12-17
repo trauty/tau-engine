@@ -21,8 +21,6 @@ namespace tau::editor::asset_editors
     struct asset_editor_t
     {
         u64 type_id = 0;
-        // tile and label color
-        u32 color = 0xff969696;
 
         // assets panel "New" entry, returns the made asset's project relative path
         const char* create_label = nullptr;

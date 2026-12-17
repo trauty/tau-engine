@@ -64,7 +64,7 @@ namespace tau::reflection
             .field<&view_vignette_t::strength>(min(0.0), tooltip("0: off"))
             .field<&view_vignette_t::radius>(min(0.0), visible_if<&has_vignette>);
 
-        data_type<view_profile_t>(types, label("View Profile"), partial)
+        data_type<view_profile_t>(types, label("View Profile"), icon("view_profile"), partial)
             .field<&view_profile_t::exposure>()
             .field<&view_profile_t::tonemap>()
             .field<&view_profile_t::grade>()

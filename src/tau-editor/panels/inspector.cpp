@@ -6,6 +6,7 @@
 #include "tau-editor/asset_watch.h"
 #include "tau-editor/commands.h"
 #include "tau-editor/history.h"
+#include "tau-editor/icons.h"
 #include "tau-editor/import_edit.h"
 #include "tau-editor/outline_feed.h"
 #include "tau-editor/panels/asset_browser.h"
@@ -104,7 +105,7 @@ namespace tau::editor::panels
             const reflection::type_t& type = *field.type;
             std::vector<asset_handle_t> list = handles_of(type, list_data);
 
-            ImGui::Text("%s", field.label);
+            ImGui::TextColored(theme::color_vec(theme::color_e::TEXT_SECONDARY), "%s", field.label);
             ImGui::Indent();
             bool modified = false;
             for (size_t i = 0; i < labels.size(); i++)
@@ -151,9 +152,10 @@ namespace tau::editor::panels
             bool modified = false;
             const std::string base_id = "##list_" + std::to_string(field.id);
 
-            ImGui::Text("%s", field.label);
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextColored(theme::color_vec(theme::color_e::TEXT_SECONDARY), "%s", field.label);
             ImGui::SameLine();
-            if (ImGui::SmallButton(("+" + base_id).c_str()))
+            if (widgets::icon_button(("##add" + base_id).c_str(), "add", "Add a slot"))
             {
                 list.emplace_back();
                 modified = true;
@@ -210,7 +212,8 @@ namespace tau::editor::panels
         {
             bool changed = false;
 
-            if (ImGui::BeginCombo(label, entity_name(world, entity).c_str()))
+            const std::string id = widgets::label_column(label);
+            if (ImGui::BeginCombo(id.c_str(), entity_name(world, entity).c_str()))
             {
                 if (ImGui::Selectable("None", entity == tau::ecs::NULL_ENTITY))
                 {
@@ -233,6 +236,15 @@ namespace tau::editor::panels
             }
 
             return changed;
+        }
+
+        // the Add Component menu's filter
+        char g_add_filter[64] = {};
+
+        bool contains_ci(std::string_view text, std::string_view part)
+        {
+            const auto lower = [](char c) { return static_cast<char>(std::tolower(static_cast<unsigned char>(c))); };
+            return std::ranges::search(text, part, {}, lower, lower).begin() != text.end() || part.empty();
         }
 
         void show_tooltip(const char* text)
@@ -342,7 +354,8 @@ namespace tau::editor::panels
         {
             const i64 current = read_integer(scalar, data);
             bool changed = false;
-            if (ImGui::BeginCombo(label, choice_label(choices, current).c_str()))
+            const std::string id = widgets::label_column(label);
+            if (ImGui::BeginCombo(id.c_str(), choice_label(choices, current).c_str()))
             {
                 for (u32 value = 0; value < choices.count; value++)
                 {
@@ -361,30 +374,35 @@ namespace tau::editor::panels
             return changed;
         }
 
-        // a checkbox per named bit, the field's label after them
+        // a checkbox per named bit in the value column, wrapped inside it
         bool draw_flags(const char* label, void* data, scalar_e scalar, const reflection::flags_t& flags)
         {
             const u64 current = static_cast<u64>(read_integer(scalar, data));
             u64 next = current;
+            widgets::label_column(label);
+            const f32 column_x = widgets::value_column_x();
+            const ImGuiStyle& style = ImGui::GetStyle();
             ImGui::PushID(label);
             bool first = true;
             for (u32 bit = 0; bit < flags.count && bit < 64; bit++)
             {
                 const char* name = flags.name(bit);
                 if (!name || !*name) { continue; }
-                if (!first) { ImGui::SameLine(); }
+                const f32 width = ImGui::GetFrameHeight() + style.ItemInnerSpacing.x + ImGui::CalcTextSize(name).x;
+                if (!first)
+                {
+                    ImGui::SameLine();
+                    if (ImGui::GetContentRegionAvail().x < width)
+                    {
+                        ImGui::NewLine();
+                        ImGui::SetCursorScreenPos(ImVec2(column_x, ImGui::GetCursorScreenPos().y));
+                    }
+                }
                 first = false;
                 bool on = ((current >> bit) & 1u) != 0;
                 if (widgets::checkbox(name, &on)) { next = on ? next | (1ull << bit) : next & ~(1ull << bit); }
             }
             ImGui::PopID();
-            const char* hidden = std::strstr(label, "##");
-            const char* end = hidden ? hidden : label + std::strlen(label);
-            if (end != label)
-            {
-                ImGui::SameLine(0.0f, ImGui::GetStyle().ItemInnerSpacing.x);
-                ImGui::TextUnformatted(label, end);
-            }
             if (next == current) { return false; }
             write_bound(scalar, static_cast<f64>(next), data);
             return true;
@@ -422,10 +440,15 @@ namespace tau::editor::panels
             const reflection::step_t* step = field ? reflection::attr<reflection::step_t>(*field) : nullptr;
 
             bool changed = false;
-            switch (reflection::widget_of(field, kind))
+            const widget_e widget_kind = reflection::widget_of(field, kind);
+            // the others take their own column (choices, flags, colours)
+            const bool plain =
+                widget_kind == widget_e::CHECKBOX || widget_kind == widget_e::DRAG || widget_kind == widget_e::SLIDER;
+            const std::string id = plain ? widgets::label_column(label) : std::string();
+            switch (widget_kind)
             {
             case widget_e::NONE: return false;
-            case widget_e::CHECKBOX: return widgets::checkbox(label, static_cast<bool*>(data));
+            case widget_e::CHECKBOX: return widgets::checkbox(id.c_str(), static_cast<bool*>(data));
             case widget_e::CHOICE:
                 changed = draw_choice(label, data, layout.scalar, *reflection::attr<reflection::choices_t>(*field));
                 break;
@@ -447,7 +470,7 @@ namespace tau::editor::panels
                 const f64 scale = floating ? unit.display_scale : 1.0;
                 const ImGuiDataType type = floating ? ImGuiDataType_Double : imgui_type(layout.scalar);
                 const std::string format = value_format(layout.scalar, logarithmic, unit);
-                const ImGuiID widget = ImGui::GetID(label);
+                const ImGuiID widget = ImGui::GetID(id.c_str());
 
                 // floats are edited as shown (f64, scaled), integers in place
                 f64 shown[4] = {};
@@ -476,7 +499,8 @@ namespace tau::editor::panels
                     write_bound(shown_scalar, bounds.max * scale, hi);
                     ImGuiSliderFlags flags = ImGuiSliderFlags_AlwaysClamp;
                     if (logarithmic) { flags |= ImGuiSliderFlags_Logarithmic; }
-                    changed = ImGui::SliderScalarN(label, type, edited, layout.count, lo, hi, format.c_str(), flags);
+                    changed =
+                        ImGui::SliderScalarN(id.c_str(), type, edited, layout.count, lo, hi, format.c_str(), flags);
                 }
                 else
                 {
@@ -487,8 +511,8 @@ namespace tau::editor::panels
                         speed = std::max(speed, largest_lane(shown_scalar, shown, layout.count) * 0.01);
                     }
                     const ImGuiSliderFlags flags = logarithmic ? ImGuiSliderFlags_NoRoundToFormat : 0;
-                    changed = ImGui::DragScalarN(label, type, edited, layout.count, static_cast<f32>(speed), nullptr,
-                                                 nullptr, format.c_str(), flags);
+                    changed = ImGui::DragScalarN(id.c_str(), type, edited, layout.count, static_cast<f32>(speed),
+                                                 nullptr, nullptr, format.c_str(), flags);
                 }
 
                 if (floating)
@@ -528,7 +552,8 @@ namespace tau::editor::panels
             const reflection::enumerator_t* selected = type.enumerator_by_value(current);
 
             bool changed = false;
-            if (ImGui::BeginCombo(label, selected ? selected->label : "Unknown"))
+            const std::string id = widgets::label_column(label);
+            if (ImGui::BeginCombo(id.c_str(), selected ? selected->label : "Unknown"))
             {
                 for (const reflection::enumerator_t& e : type.enumerators)
                 {
@@ -564,7 +589,7 @@ namespace tau::editor::panels
 
             bool changed = false;
             ImGui::SameLine();
-            if (ImGui::SmallButton("+"))
+            if (widgets::icon_button("##add", "add", "Add an element", widgets::button_e::NORMAL, false, true))
             {
                 // a value initialised entity_t is entity 0, not null
                 const ecs::entity_t none = ecs::NULL_ENTITY;
@@ -582,10 +607,10 @@ namespace tau::editor::panels
             {
                 ImGui::PushID(static_cast<i32>(index));
 
-                if (ImGui::SmallButton("x")) { remove_at = index; }
-                ImGui::SameLine();
+                if (widgets::icon_button("##remove", "remove", "Remove")) { remove_at = index; }
+                ImGui::SameLine(0.0f, theme::space(theme::space_e::XXS));
                 ImGui::BeginDisabled(index == 0);
-                if (ImGui::ArrowButton("up", ImGuiDir_Up)) { move_up = index; }
+                if (widgets::icon_button("##up", "move_up", "Move up")) { move_up = index; }
                 ImGui::EndDisabled();
                 ImGui::SameLine();
 
@@ -643,7 +668,8 @@ namespace tau::editor::panels
                 std::string str = target;
                 if (str.capacity() < 32) { str.reserve(32); }
 
-                if (ImGui::InputText(label, str.data(), str.capacity() + 1, ImGuiInputTextFlags_CallbackResize,
+                const std::string id = widgets::label_column(label);
+                if (ImGui::InputText(id.c_str(), str.data(), str.capacity() + 1, ImGuiInputTextFlags_CallbackResize,
                                      string_resize_cb, &str))
                 {
                     target = std::string(str.data());
@@ -660,7 +686,7 @@ namespace tau::editor::panels
                 ImGui::TextDisabled("%s: unsupported type", label);
             }
             ImGui::EndGroup();
-            show_tooltip(tooltip);
+            widgets::field_tooltip(tooltip);
             return changed;
         }
 
@@ -692,7 +718,7 @@ namespace tau::editor::panels
                 ImGui::BeginGroup();
                 changed = draw_asset_list(world, {&owner_type, object}, field, data);
                 ImGui::EndGroup();
-                show_tooltip(reflection::tooltip_of(field));
+                widgets::field_tooltip(reflection::tooltip_of(field));
             }
             else if (type.kind == kind_e::ASSET)
             {
@@ -704,7 +730,7 @@ namespace tau::editor::panels
                     widgets::asset_slot(world, field.label, type.asset_type, handle, new_handle,
                                         "##asset_" + std::to_string(field.id), nullptr, "None", type.data_type);
                 ImGui::EndGroup();
-                show_tooltip(reflection::tooltip_of(field));
+                widgets::field_tooltip(reflection::tooltip_of(field));
                 if (picked)
                 {
                     handle = new_handle;
@@ -829,7 +855,8 @@ namespace tau::editor::panels
             const prefab_instance_t& instance = world.registry.get<prefab_instance_t>(root);
             const bool unsaved = widgets::asset_unsaved(instance.prefab);
 
-            ImGui::TextColored(theme::color_vec(theme::color_e::INFO_TEXT), "Prefab");
+            ImGui::TextColored(theme::color_vec(theme::color_e::INFO_TEXT), "%s",
+                               icons::label("prefab", "Prefab").c_str());
             ImGui::SameLine();
             ImGui::TextUnformatted(path.empty()
                                        ? "missing"
@@ -985,14 +1012,19 @@ namespace tau::editor::panels
                                 ImGui::PushStyleColor(ImGuiCol_Text, theme::color_vec(theme::color_e::TEXT_DISABLED));
                             }
                             bool header_open = widgets::collapsing_header(
-                                header.c_str(), ImGuiTreeNodeFlags_DefaultOpen | ImGuiTreeNodeFlags_AllowOverlap);
+                                header.c_str(), ImGuiTreeNodeFlags_DefaultOpen | ImGuiTreeNodeFlags_AllowOverlap,
+                                icons::of_type(*type, instance));
                             if (!running) { ImGui::PopStyleColor(); }
                             show_tooltip(reflection::tooltip_of(*type));
 
+                            // the header's right end, from the window's left
+                            const f32 side = ImGui::GetFrameHeight();
+                            const f32 header_right = ImGui::GetItemRectMax().x - ImGui::GetWindowPos().x;
                             if (!ops->always_enabled)
                             {
-                                ImGui::SameLine(ImGui::GetWindowWidth() - 30.0f - ImGui::GetFrameHeight() -
-                                                ImGui::GetStyle().ItemSpacing.x);
+                                // the box (the font's size) just left of the remove button
+                                ImGui::SameLine(header_right - side - ImGui::GetStyle().ItemInnerSpacing.x -
+                                                std::round(ImGui::GetFontSize()));
                                 bool on = state != enabled_system::state_e::OFF;
                                 if (widgets::checkbox("##enabled", &on))
                                 {
@@ -1005,8 +1037,9 @@ namespace tau::editor::panels
                                 }
                             }
 
-                            ImGui::SameLine(ImGui::GetWindowWidth() - 30.0f);
-                            if (ImGui::Button("X"))
+                            ImGui::SameLine(header_right - side);
+                            if (widgets::icon_button("##remove", "remove",
+                                                     (std::string("Remove ") + header_name).c_str()))
                             {
                                 // a transform's children move up to its parent: in the step too
                                 std::vector<history::target_t> targets{target};
@@ -1054,10 +1087,20 @@ namespace tau::editor::panels
 
                 ImGui::Separator();
 
-                if (ImGui::Button("Add Component")) { ImGui::OpenPopup("AddComponentPopup"); }
+                const std::string add_label = icons::label("add", "Add Component");
+                if (ImGui::Button(add_label.c_str(), ImVec2(-FLT_MIN, 0.0f)))
+                {
+                    ImGui::OpenPopup("AddComponentPopup");
+                    g_add_filter[0] = '\0';
+                }
 
+                ImGui::SetNextWindowSizeConstraints(ImVec2(ImGui::GetFontSize() * 16.0f, 0.0f),
+                                                    ImVec2(FLT_MAX, FLT_MAX));
                 if (ImGui::BeginPopup("AddComponentPopup"))
                 {
+                    if (ImGui::IsWindowAppearing()) { ImGui::SetKeyboardFocusHere(); }
+                    ImGui::SetNextItemWidth(-FLT_MIN);
+                    ImGui::InputTextWithHint("##filter", "filter", g_add_filter, sizeof(g_add_filter));
                     for (const reflection::type_t* type : reflection::all())
                     {
                         const reflection::component_ops_t* ops = type->component;
@@ -1065,11 +1108,12 @@ namespace tau::editor::panels
 
                         if (ops)
                         {
-                            if (!ops->get(world.registry, selected_entity))
+                            if (!ops->get(world.registry, selected_entity) && contains_ci(type->label, g_add_filter))
                             {
                                 const char* menu_name = type->label;
+                                const std::string item = icons::label(icons::of_type(*type), menu_name);
 
-                                if (ImGui::MenuItem(menu_name))
+                                if (ImGui::MenuItem(item.c_str()))
                                 {
                                     ops->add(world.registry, selected_entity);
                                     history::edited(world, target, std::string("Add ") + menu_name);

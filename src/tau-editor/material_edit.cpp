@@ -240,16 +240,18 @@ namespace tau::editor::material_edit
                 // the decal domain comes with a decal class
                 static const char* DOMAIN_LABELS[] = {"Opaque", "Masked", "Transparent"};
                 i32 domain = static_cast<i32>(mat->domain);
-                if (ImGui::Combo("Domain", &domain, DOMAIN_LABELS, IM_ARRAYSIZE(DOMAIN_LABELS)))
+                if (ImGui::Combo(widgets::label_column("Domain").c_str(), &domain, DOMAIN_LABELS,
+                                 IM_ARRAYSIZE(DOMAIN_LABELS)))
                 {
                     mat->domain = static_cast<material_domain_e>(domain);
                     domain_changed = true;
                 }
                 if (mat->domain == material_domain_e::MASKED)
                 {
-                    domain_changed |= ImGui::SliderFloat("Alpha Cutoff", &mat->alpha_cutoff, 0.0f, 1.0f);
+                    domain_changed |= ImGui::SliderFloat(widgets::label_column("Alpha Cutoff").c_str(),
+                                                         &mat->alpha_cutoff, 0.0f, 1.0f);
                 }
-                domain_changed |= widgets::checkbox("Double Sided", &mat->double_sided);
+                domain_changed |= widgets::checkbox(widgets::label_column("Double Sided").c_str(), &mat->double_sided);
             }
 
             if (!shader || mat->data.empty())
@@ -305,7 +307,8 @@ namespace tau::editor::material_edit
                     i32 cur = static_cast<i32>(*static_cast<u32*>(slot));
                     if (cur < 0 || cur >= IM_ARRAYSIZE(SAMPLER_LABELS)) { cur = 0; }
 
-                    if (ImGui::Combo(label, &cur, SAMPLER_LABELS, IM_ARRAYSIZE(SAMPLER_LABELS)))
+                    if (ImGui::Combo(widgets::label_column(label).c_str(), &cur, SAMPLER_LABELS,
+                                     IM_ARRAYSIZE(SAMPLER_LABELS)))
                     {
                         *static_cast<u32*>(slot) = static_cast<u32>(cur);
                         member_changed = true;
@@ -326,13 +329,14 @@ namespace tau::editor::material_edit
 
                     if (items.empty() || cur < 0 || cur >= static_cast<i32>(items.size()))
                     {
-                        ImGui::Text("%s", label);
-                        ImGui::SameLine();
+                        widgets::label_column(label);
+                        ImGui::AlignTextToFramePadding();
                         ImGui::TextDisabled("%d (no label)", cur);
                         break;
                     }
 
-                    if (ImGui::Combo(label, &cur, items.data(), static_cast<i32>(items.size())))
+                    if (ImGui::Combo(widgets::label_column(label).c_str(), &cur, items.data(),
+                                     static_cast<i32>(items.size())))
                     {
                         if (member->type == shader_member_type_e::INT) { *static_cast<i32*>(slot) = cur; }
                         else
@@ -354,34 +358,35 @@ namespace tau::editor::material_edit
                 default:
                 {
                     const bool ranged = member->has_range();
+                    const std::string id = widgets::label_column(label);
 
                     switch (member->type)
                     {
                     case shader_member_type_e::FLOAT:
-                        member_changed = ranged ? ImGui::SliderFloat(label, static_cast<f32*>(slot), member->range_min,
-                                                                     member->range_max)
-                                                : ImGui::DragFloat(label, static_cast<f32*>(slot), 0.01f);
+                        member_changed = ranged ? ImGui::SliderFloat(id.c_str(), static_cast<f32*>(slot),
+                                                                     member->range_min, member->range_max)
+                                                : ImGui::DragFloat(id.c_str(), static_cast<f32*>(slot), 0.01f);
                         break;
                     case shader_member_type_e::FLOAT2:
-                        member_changed = ranged ? ImGui::SliderFloat2(label, static_cast<f32*>(slot), member->range_min,
-                                                                      member->range_max)
-                                                : ImGui::DragFloat2(label, static_cast<f32*>(slot), 0.01f);
+                        member_changed = ranged ? ImGui::SliderFloat2(id.c_str(), static_cast<f32*>(slot),
+                                                                      member->range_min, member->range_max)
+                                                : ImGui::DragFloat2(id.c_str(), static_cast<f32*>(slot), 0.01f);
                         break;
                     case shader_member_type_e::FLOAT3:
-                        member_changed = ranged ? ImGui::SliderFloat3(label, static_cast<f32*>(slot), member->range_min,
-                                                                      member->range_max)
-                                                : ImGui::DragFloat3(label, static_cast<f32*>(slot), 0.01f);
+                        member_changed = ranged ? ImGui::SliderFloat3(id.c_str(), static_cast<f32*>(slot),
+                                                                      member->range_min, member->range_max)
+                                                : ImGui::DragFloat3(id.c_str(), static_cast<f32*>(slot), 0.01f);
                         break;
                     case shader_member_type_e::FLOAT4:
-                        member_changed = ranged ? ImGui::SliderFloat4(label, static_cast<f32*>(slot), member->range_min,
-                                                                      member->range_max)
-                                                : ImGui::DragFloat4(label, static_cast<f32*>(slot), 0.01f);
+                        member_changed = ranged ? ImGui::SliderFloat4(id.c_str(), static_cast<f32*>(slot),
+                                                                      member->range_min, member->range_max)
+                                                : ImGui::DragFloat4(id.c_str(), static_cast<f32*>(slot), 0.01f);
                         break;
                     case shader_member_type_e::INT:
-                        member_changed = ranged ? ImGui::SliderInt(label, static_cast<i32*>(slot),
+                        member_changed = ranged ? ImGui::SliderInt(id.c_str(), static_cast<i32*>(slot),
                                                                    static_cast<i32>(member->range_min),
                                                                    static_cast<i32>(member->range_max))
-                                                : ImGui::DragInt(label, static_cast<i32*>(slot));
+                                                : ImGui::DragInt(id.c_str(), static_cast<i32*>(slot));
                         break;
                     case shader_member_type_e::UINT:
                     {
@@ -389,8 +394,8 @@ namespace tau::editor::material_edit
                         const i32 lo = ranged ? static_cast<i32>(member->range_min) : 0;
                         const i32 hi = ranged ? static_cast<i32>(member->range_max) : INT_MAX;
 
-                        if (ranged ? ImGui::SliderInt(label, &as_int, lo, hi)
-                                   : ImGui::DragInt(label, &as_int, 1.0f, lo, hi))
+                        if (ranged ? ImGui::SliderInt(id.c_str(), &as_int, lo, hi)
+                                   : ImGui::DragInt(id.c_str(), &as_int, 1.0f, lo, hi))
                         {
                             *static_cast<u32*>(slot) = static_cast<u32>(as_int < 0 ? 0 : as_int);
                             member_changed = true;
@@ -400,14 +405,14 @@ namespace tau::editor::material_edit
                     case shader_member_type_e::BOOL:
                     {
                         bool as_bool = *static_cast<u32*>(slot) != 0u;
-                        if (widgets::checkbox(label, &as_bool))
+                        if (widgets::checkbox(id.c_str(), &as_bool))
                         {
                             *static_cast<u32*>(slot) = as_bool ? 1u : 0u;
                             member_changed = true;
                         }
                         break;
                     }
-                    default: ImGui::TextDisabled("%s (%u bytes, unsupported type)", label, member->size); break;
+                    default: ImGui::TextDisabled("%u bytes, unsupported type", member->size); break;
                     }
 
                     draw_member_tooltip(*member);
@@ -586,7 +591,6 @@ namespace tau::editor::material_edit
 
         asset_editors::add({
             .type_id = get_type_id<material_t>(),
-            .color = IM_COL32(210, 120, 80, 255),
             .create_label = "Material",
             .create = &asset_files::create_material,
             .load_when_inspected = true,

@@ -232,7 +232,6 @@ namespace tau::editor::data_edit
         history::reg_editable(get_type_id<data_asset_t>(), &capture, &apply, &write);
         asset_editors::add({
             .type_id = get_type_id<data_asset_t>(),
-            .color = IM_COL32(120, 170, 90, 255),
             .load_when_inspected = true,
             .draw_inspector = &draw_inspector,
         });

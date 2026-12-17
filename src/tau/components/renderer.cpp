@@ -25,7 +25,7 @@ namespace tau::reflection
         // set_enabled<mesh_renderer_t> turns one off now: dropped from old scenes
         static constexpr field_move_t GONE[] = {{"active"}};
 
-        component<mesh_renderer_t>(types)
+        component<mesh_renderer_t>(types, icon("mesh"))
             .field<&mesh_renderer_t::mesh>()
             .field<&mesh_renderer_t::materials>(
                 tooltip("One per submesh, an empty slot draws the material the mesh brought"))

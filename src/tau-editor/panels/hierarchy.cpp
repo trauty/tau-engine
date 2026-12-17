@@ -7,6 +7,7 @@
 #include "tau-editor/editor_camera.h"
 #include "tau-editor/handles.h"
 #include "tau-editor/history.h"
+#include "tau-editor/icons.h"
 #include "tau-editor/multi_select.h"
 #include "tau-editor/panels/asset_browser.h"
 #include "tau-editor/prefab_edit.h"
@@ -480,6 +481,20 @@ namespace tau::editor::panels
             const f32 tick = ImGui::GetFontSize();
             const f32 right = rect.Max.x - tick - style.ItemInnerSpacing.x;
 
+            // the entity's most telling component, a prefab instance's root the prefab's
+            using theme::color_e;
+            const bool off = !enabled_system::enabled_in_hierarchy(reg, row.entity);
+            const bool instance = reg.all_of<prefab_instance_t>(row.entity);
+            const f32 icon_size = icons::size();
+            const color_e icon_color = off        ? color_e::TEXT_DISABLED
+                                       : instance ? color_e::INFO_TEXT
+                                       : selected ? color_e::TEXT
+                                                  : color_e::TEXT_SECONDARY;
+            icons::draw(ImGui::GetWindowDrawList(), instance ? "prefab" : icons::of_entity(reg, row.entity),
+                        ImVec2(label_x + icon_size * 0.5f, (rect.Min.y + rect.Max.y) * 0.5f), icon_size,
+                        theme::color(icon_color));
+            const f32 name_x = label_x + icon_size + style.ItemInnerSpacing.x;
+
             if (!renaming)
             {
                 // the name, cut before the tick
@@ -488,15 +503,13 @@ namespace tau::editor::panels
                 if (!tag) { std::snprintf(unnamed, sizeof(unnamed), "Entity %u", ecs::get_entity_id(row.entity)); }
                 const char* name = tag ? tag->name.c_str() : unnamed;
                 const bool part = reg.all_of<prefab_part_t>(row.entity);
-                const bool off = !enabled_system::enabled_in_hierarchy(reg, row.entity);
                 // turned off (or below one) first, then prefab parts
-                using theme::color_e;
                 const color_e color = off        ? color_e::TEXT_DISABLED
                                       : part     ? color_e::INFO_TEXT
                                       : selected ? color_e::TEXT
                                                  : color_e::TEXT_SECONDARY;
                 ImGui::PushStyleColor(ImGuiCol_Text, theme::color_vec(color));
-                ImGui::RenderTextEllipsis(ImGui::GetWindowDrawList(), ImVec2(label_x, rect.Min.y),
+                ImGui::RenderTextEllipsis(ImGui::GetWindowDrawList(), ImVec2(name_x, rect.Min.y),
                                           ImVec2(right, rect.Max.y), right, name, nullptr, nullptr);
                 ImGui::PopStyleColor();
 
@@ -522,7 +535,7 @@ namespace tau::editor::panels
             }
             else
             {
-                draw_rename_field(world, label_x, right, rect.Min.y);
+                draw_rename_field(world, name_x, right, rect.Min.y);
             }
 
             // the entity's own flag; below a turned off one it stays off either way

@@ -1,13 +1,13 @@
 {
     "colors": {
-        "canvas": "#020202",
+        "canvas": "#0C0D0C",
         "surface": "#0E100E",
         "surface_elevated": "#181B18",
         "border": "#262B26",
         "border_elevated": "#2E342E",
         "text_disabled": "#5F675B",
         "text_muted": "#8A9485",
-        "text_secondary": "#C6D8AF",
+        "text_secondary": "#D1E0BF",
         "text": "#F3F7EE",
         "hover": "#F3F7EE0F",
         "accent": "#138A36",
@@ -41,5 +41,6 @@
         "small": 3,
         "medium": 6
     },
-    "font_size": 15
+    "font_size": 15,
+    "label_column": 0.4
 }

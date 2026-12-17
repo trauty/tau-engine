@@ -79,4 +79,16 @@ namespace tau::editor::theme
 
     // Inter SemiBold: headers, section titles; the body font where it is missing
     ImFont* heading_font();
+    // Inter Regular with Phosphor Regular merged: icons drawn outside text; null without the font
+    ImFont* body_font();
+    // Phosphor Fill alone: on states; null without it
+    ImFont* icon_fill_font();
+
+    // icons beside text: their em over the font size
+    inline constexpr f32 ICON_RATIO = 1.1f;
+
+    // the inspectors' label column: a share of the row, at most this many font sizes (narrow rows keep the share:
+    // values matter more than whole labels)
+    f32 label_share();
+    inline constexpr f32 LABEL_MAX_EM = 14.0f;
 } // namespace tau::editor::theme

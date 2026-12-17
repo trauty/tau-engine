@@ -8,7 +8,7 @@ namespace tau::reflection
     void reflect_reflection_probe(types_t& types)
     {
         component<reflection_probe_t>(
-            types,
+            types, icon("reflection_probe"),
             tooltip("The entity's box (the unit cube scaled by the transform) is where it applies and the proxy its "
                     "reflections are projected onto; captured at runtime from the capture point. Inside the box it "
                     "replaces the specular ambient, outside it fades out over the fade distance; overlapping "

@@ -8,7 +8,7 @@ namespace tau::reflection
     void reflect_irradiance_volume(types_t& types)
     {
         component<irradiance_volume_t>(
-            types,
+            types, icon("irradiance_volume"),
             tooltip("A grid of GI probes filling the entity's box (the unit cube scaled by the transform) for "
                     "interiors the camera's cascades are too coarse for. Inside the box it wins over them, outside "
                     "it blends into them over one probe step; overlapping volumes: the finer one wins"))

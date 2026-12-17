@@ -89,7 +89,7 @@ namespace tau::editor::graphics_settings
                 }
 
                 const std::string current(renderer::settings::preset());
-                if (ImGui::BeginCombo("Preset", current.c_str()))
+                if (ImGui::BeginCombo(widgets::label_column("Preset").c_str(), current.c_str()))
                 {
                     for (const std::string& name : renderer::settings::presets())
                     {
