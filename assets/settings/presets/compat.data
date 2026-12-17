@@ -1,5 +1,67 @@
 {
     "guid": "54c4a7c641e11fad",
     "type": "graphics_settings_t",
-    "fields": {}
+    "fields": {
+        "aa": {
+            "ty": 9,
+            "v": {
+                "mode": {
+                    "ty": 0,
+                    "v": 4,
+                    "n": "FSR3"
+                },
+                "render_scale": {
+                    "ty": 2,
+                    "v": 0.6667
+                },
+                "sharpness": {
+                    "ty": 2,
+                    "v": 0.25
+                }
+            }
+        },
+        "shadows": {
+            "ty": 9,
+            "v": {
+                "lod_error_texels": {
+                    "ty": 2,
+                    "v": 2.0
+                },
+                "untested_rays": {
+                    "ty": 1,
+                    "v": 0
+                }
+            }
+        },
+        "gi": {
+            "ty": 9,
+            "v": {
+                "cascades": {
+                    "ty": 1,
+                    "v": 6
+                },
+                "cache_budget": {
+                    "ty": 1,
+                    "v": 40000
+                },
+                "cache_shadowed_lights": {
+                    "ty": 1,
+                    "v": 2
+                },
+                "denoise_radius": {
+                    "ty": 1,
+                    "v": 16
+                }
+            }
+        },
+        "memory": {
+            "ty": 9,
+            "v": {
+                "budget_mb": {
+                    "ty": 1,
+                    "v": 3072
+                }
+            }
+        }
+    }
 }

@@ -351,7 +351,7 @@ namespace tau::renderer::settings
     // names in the table's order
     TAU_ENGINE_API std::span<const std::string> presets();
     TAU_ENGINE_API std::string_view preset();
-    // drops the user layer's fields any preset of the table sets (the rest stay: VSync, the AA mode) and a --preset
+    // drops the user layer's fields any preset of the table sets (the rest stay, e.g. VSync) and a --preset
     TAU_ENGINE_API bool select_preset(std::string_view name);
 
     // init, use_presets and every later select took every value
