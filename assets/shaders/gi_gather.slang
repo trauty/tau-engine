@@ -75,6 +75,139 @@ void write_out(GiGatherParams p, uint2 gp, float4 sh, float2 l1, float hit_t, ui
     getStorageImageUint(p.aux) [gp] = aux_pack(hit_t, src, age);
 }
 
+// compat's copy of cs_gi_gather's steps (gather_ray, gather_shade): sharing them moved the full tier's kernel
+// (+4-12 % on the 4070); change both
+
+// a gather texel's ray before its trace
+struct GatherRay
+{
+    int2 px;
+    float2 uv;
+    float3 pos;
+    float3 ng;
+    float3 dir;
+    // 1 / pdf, clamped at grazing angles
+    float w;
+    // the history's frame count while the view moves (the full-res GI's where the pixel was, 0 off screen), else long
+    float age;
+}
+
+// false: the sky, its outputs written
+bool gather_ray(GiGatherParams p, uint2 gp, out GatherRay r)
+{
+    r.px = int2(min(gp * p.scale + gather_pick(p.scale, globals.noise_frame), globals.render_size - 1u));
+    r.uv = 0.0f;
+    r.pos = 0.0f;
+    r.ng = 0.0f;
+    r.dir = 0.0f;
+    r.w = 0.0f;
+    r.age = 255.0f;
+
+    const float depth = getTexture(p.depth).Load(int3(r.px, 0)).r;
+    if (depth <= 0.0f)
+    {
+        getStorageImageUint(p.guide) [gp] = guide_pack(0.0f, float3(0.0f, 0.0f, 1.0f));
+        write_out(p, gp, 0.0f, 0.0f, -1.0f, TAU_GI_SRC_NONE, 255.0f);
+        return false;
+    }
+    r.uv = (float2(r.px) + 0.5f) * globals.inv_render_size;
+    r.pos = world_pos(r.uv, depth);
+    const float4 nrm = getStorageImage(p.normal)[r.px];
+    const float3 n = oct_decode(nrm.xy);
+    r.ng = oct_decode(nrm.zw);
+    getStorageImageUint(p.guide) [gp] = guide_pack(depth, r.ng);
+    if (p.young != 0u)
+    {
+        const float2 prev_uv = r.uv + getStorageImage(p.motion)[r.px].xy;
+        r.age = 0.0f;
+        if (p.prev_gi != TAU_BINDLESS_NONE && all(prev_uv > 0.0f) && all(prev_uv < 1.0f))
+        {
+            r.age = getStorageImage(p.prev_gi)[int2(prev_uv * float2(globals.render_size))].a;
+        }
+    }
+
+    const float2 u = screen_noise(gp, NOISE_GATHER);
+    r.dir = sample_cosine(n, u);
+    // above the geometric surface
+    if (dot(r.dir, r.ng) <= 0.0f) { r.dir = reflect(r.dir, r.ng); }
+    r.w = PI / max(dot(r.dir, n), TAU_GI_GATHER_MIN_COS);
+    return true;
+}
+
+// the ray's radiance (its hit's, else the far field or the sky), through the fog, into the SH pair and its history
+void gather_shade(GiGatherParams p, uint2 gp, int2 px, float2 uv, float3 pos, float3 ng, float3 dir, float w, float age,
+                  GiData* gi, float to_view, float3 origin, float3 far_at, bool found, TraceHit hit)
+{
+    float3 radiance = 0.0f;
+    float hit_t = -1.0f;
+    uint src = TAU_GI_SRC_VOLUME;
+    bool changed = false;
+    if (!found)
+
+    {
+        // enclosed, a sky ray is a rare bright spike the far field already holds on average; in the open the far
+        // field is about as bright as the sky, which is exact there
+        const float3 far = sample_irradiance_far(gi, far_at, dir) * to_view;
+        const float ratio = luminance(far) / max(luminance(sky_irradiance_over_pi(dir) * globals.exposure), 1e-4f);
+        radiance = lerp(far, sky_radiance(dir, TAU_GI_GATHER_SKY_ANGLE) * globals.exposure,
+                        smoothstep(TAU_GI_GATHER_SKY_LO, TAU_GI_GATHER_SKY_HI, ratio));
+        src = TAU_GI_SRC_SKY;
+    }
+    else if (hit.t > TAU_GI_GATHER_RAY_MAX) { radiance = sample_irradiance_far(gi, far_at, dir) * to_view; }
+    else
+    {
+        hit_t = hit.t;
+        const Instance inst = getBufferAs<Instance>(globals.instances)[hit.instance];
+        const float3 hit_pos = origin + dir * hit.t;
+        float3 hit_ng = hit_geo_normal(hit);
+        if (dot(hit_ng, dir) > 0.0f) { hit_ng = -hit_ng; }
+        changed = (inst.flags & TAU_INSTANCE_MOVING) != 0u ||
+                  (gi.region_count > 0u && region_weight(gi, hit_pos, 0.0f) > 0.0f);
+        if (p.prev_color != TAU_BINDLESS_NONE && hit.t <= TAU_GI_GATHER_SCREEN_MAX &&
+            screen_reuse(p.depth, p.normal, p.motion, p.prev_color, p.albedo, true, hit_pos, hit_ng, radiance))
+        {
+            src = TAU_GI_SRC_SCREEN;
+        }
+        else if (hit_from_outside(hit))
+        {
+            float3 cached;
+            uint slot;
+            if (cache_lookup(gi, hit_pos, hit_ng, cached, slot))
+            {
+                radiance = cached * to_view;
+                src = TAU_GI_SRC_CACHE;
+            }
+            else
+            {
+                // a cache miss: the probes at the triangle's geometric normal, the albedo from a coarse level
+                const SurfaceInput s = hit_surface(hit, dir, false);
+                const MaterialSample m = hit_material(hit.instance, s, FixedLod(TAU_GI_GATHER_FALLBACK_LOD));
+                radiance = m.emission * globals.exposure + m.albedo * (1.0f - m.metallic) *
+                                                               sample_irradiance(gi, s.position, s.geo_normal, -dir) *
+                                                               to_view;
+            }
+        }
+    }
+    // through the fog between here and the hit: attenuated, its own light added (its source off the grid: the medium
+    // lit like this pixel last frame)
+    FogData* fog = fog_data();
+    if (fog != nullptr)
+    {
+        const float3 prev = p.prev_gi != TAU_BINDLESS_NONE ? max(getStorageImage(p.prev_gi)[px].rgb, 0.0f) : 0.0f;
+        radiance = froxel_ray(fog, pos, dir, hit_t >= 0.0f ? hit_t : TAU_FOG_FAR, radiance,
+                              fog_source(fog, pos, prev, globals.exposure), 1.0f);
+    }
+    const float lum = luminance(radiance);
+    if (!all(isfinite(radiance)) || !(lum >= 0.0f)) { radiance = 0.0f; }
+    else if (lum > TAU_GI_GATHER_FIREFLY) { radiance *= TAU_GI_GATHER_FIREFLY / lum; }
+
+    float4 sh;
+    float2 l1;
+    sh_luma_project(dir, radiance, w, sh, l1);
+    if (p.prev_sh != TAU_BINDLESS_NONE) { blend_history(p, px, uv, pos, ng, changed, sh, l1); }
+    write_out(p, gp, sh, l1, hit_t, src + (changed ? TAU_GI_SRC_MOVING : 0u), age);
+}
+
 [shader("compute")]
 [numthreads(TAU_GI_GATHER_GROUP, TAU_GI_GATHER_GROUP, 1)]
 void cs_gi_gather(uint3 tid: SV_DispatchThreadID)
@@ -189,6 +322,139 @@ void cs_gi_gather(uint3 tid: SV_DispatchThreadID)
     sh_luma_project(dir, radiance, w, sh, l1);
     if (p.prev_sh != TAU_BINDLESS_NONE) { blend_history(p, px, uv, pos, ng, changed, sh, l1); }
     write_out(p, gp, sh, l1, hit_t, src + (changed ? TAU_GI_SRC_MOVING : 0u), age);
+}
+
+// compat (no ray queries): the gather split around its rays, traced bin by bin of their direction (the software walk's
+// coherence); records at the split params' rays: per texel origin + bin, dir, hit (t, instance, prim, front | found << 1), bary; then
+// the bins' counts, cursors, the total, the order
+static const uint GATHER_SKY = 0xFFFFFFFFu;
+static const uint GATHER_ORDER = 2u * TAU_GI_GATHER_BINS + 4u;
+
+GiGatherSplitParams split_params() { return getBufferAs<GiGatherSplitParams>(pc.object_buffer)[0]; }
+uint4* gather_record(GiGatherSplitParams s, uint i) { return (uint4*)s.rays + i * 4u; }
+uint* gather_bins(GiGatherSplitParams s, uint2 gsize) { return (uint*)(s.rays + uint64_t(gsize.x * gsize.y) * 64u); }
+
+// a 16x16 octahedral cell, Morton-ordered
+uint gather_dir_bin(float3 d)
+{
+    const float3 a = d / (abs(d.x) + abs(d.y) + abs(d.z));
+    float2 e = a.xy;
+    if (a.z < 0.0f) { e = (1.0f - abs(a.yx)) * float2(a.x >= 0.0f ? 1.0f : -1.0f, a.y >= 0.0f ? 1.0f : -1.0f); }
+    const uint2 c = min(uint2((e * 0.5f + 0.5f) * 16.0f), uint2(15u));
+    uint m = 0u;
+    [unroll]
+    for (uint b = 0u; b < 4u; ++b) { m |= (((c.x >> b) & 1u) << (2u * b)) | (((c.y >> b) & 1u) << (2u * b + 1u)); }
+    return m;
+}
+
+[shader("compute")]
+[numthreads(TAU_GI_GATHER_GROUP, TAU_GI_GATHER_GROUP, 1)]
+void cs_gi_gather_rays(uint3 tid: SV_DispatchThreadID)
+{
+    const GiGatherSplitParams s = split_params();
+    const GiGatherParams p = s.gather;
+    const uint2 gp = tid.xy;
+    const uint2 gsize = gather_size(p.scale);
+    if (any(gp >= gsize)) { return; }
+    uint4* rec = gather_record(s, gp.y * gsize.x + gp.x);
+    GatherRay r;
+    if (!gather_ray(p, gp, r))
+    {
+        rec[0] = uint4(0u, 0u, 0u, GATHER_SKY);
+        return;
+    }
+    const float3 origin = offset_ray_origin(r.pos, r.ng, drawn_lod(p.clusters, getStorageImageUint(p.vis)[r.px]));
+    const uint bin = gather_dir_bin(r.dir);
+    rec[0] = uint4(asuint(origin), bin);
+    rec[1] = uint4(asuint(r.dir), 0u);
+    InterlockedAdd(gather_bins(s, gsize)[bin], 1u);
+}
+
+groupshared uint gs_bin_offset[TAU_GI_GATHER_BINS];
+
+[shader("compute")]
+[numthreads(TAU_GI_GATHER_BINS, 1, 1)]
+void cs_gi_gather_bins(uint3 tid: SV_DispatchThreadID)
+{
+    const GiGatherSplitParams s = split_params();
+    const GiGatherParams p = s.gather;
+    uint* bins = gather_bins(s, gather_size(p.scale));
+    gs_bin_offset[tid.x] = bins[tid.x];
+    GroupMemoryBarrierWithGroupSync();
+    if (tid.x == 0u)
+    {
+        uint sum = 0u;
+        for (uint b = 0u; b < TAU_GI_GATHER_BINS; ++b)
+        {
+            const uint c = gs_bin_offset[b];
+            gs_bin_offset[b] = sum;
+            sum += c;
+        }
+        bins[2u * TAU_GI_GATHER_BINS] = sum;
+    }
+    GroupMemoryBarrierWithGroupSync();
+    bins[TAU_GI_GATHER_BINS + tid.x] = gs_bin_offset[tid.x];
+}
+
+[shader("compute")]
+[numthreads(TAU_GI_GATHER_GROUP, TAU_GI_GATHER_GROUP, 1)]
+void cs_gi_gather_order(uint3 tid: SV_DispatchThreadID)
+{
+    const GiGatherSplitParams s = split_params();
+    const GiGatherParams p = s.gather;
+    const uint2 gp = tid.xy;
+    const uint2 gsize = gather_size(p.scale);
+    if (any(gp >= gsize)) { return; }
+    const uint i = gp.y * gsize.x + gp.x;
+    const uint bin = gather_record(s, i)[0].w;
+    if (bin == GATHER_SKY) { return; }
+    uint* bins = gather_bins(s, gsize);
+    uint slot;
+    InterlockedAdd(bins[TAU_GI_GATHER_BINS + bin], 1u, slot);
+    bins[GATHER_ORDER + slot] = i;
+}
+
+[shader("compute")]
+[numthreads(TAU_GI_GATHER_TRACE_GROUP, 1, 1)]
+void cs_gi_gather_trace(uint3 tid: SV_DispatchThreadID)
+{
+    const GiGatherSplitParams s = split_params();
+    const GiGatherParams p = s.gather;
+    uint* bins = gather_bins(s, gather_size(p.scale));
+    if (tid.x >= bins[2u * TAU_GI_GATHER_BINS]) { return; }
+    uint4* rec = gather_record(s, bins[GATHER_ORDER + tid.x]);
+    TraceHit hit;
+    const bool found = trace_closest(asfloat(rec[0].xyz), asfloat(rec[1].xyz), TAU_GI_PROBE_RAY_DIST, TAU_RAY_MASK_GI, hit);
+    rec[2] = uint4(asuint(hit.t), hit.instance, hit.prim, (hit.front_face ? 1u : 0u) | (found ? 2u : 0u));
+    rec[3] = uint4(asuint(hit.bary), 0u, 0u);
+}
+
+[shader("compute")]
+[numthreads(TAU_GI_GATHER_GROUP, TAU_GI_GATHER_GROUP, 1)]
+void cs_gi_gather_shade(uint3 tid: SV_DispatchThreadID)
+{
+    const GiGatherSplitParams s = split_params();
+    const GiGatherParams p = s.gather;
+    const uint2 gp = tid.xy;
+    const uint2 gsize = gather_size(p.scale);
+    if (any(gp >= gsize)) { return; }
+    uint4* rec = gather_record(s, gp.y * gsize.x + gp.x);
+    if (rec[0].w == GATHER_SKY) { return; }
+    // the same ray again (its guide written alike)
+    GatherRay r;
+    gather_ray(p, gp, r);
+    GiData* gi = gi_data();
+    const float to_view = globals.exposure / gi_world_exposure(gi);
+    const float3 origin = asfloat(rec[0].xyz);
+    const float3 far_at = origin + r.dir * TAU_GI_GATHER_RAY_MAX;
+    const uint4 h = rec[2];
+    TraceHit hit;
+    hit.t = asfloat(h.x);
+    hit.instance = h.y;
+    hit.prim = h.z;
+    hit.bary = asfloat(rec[3].xy);
+    hit.front_face = (h.w & 1u) != 0u;
+    gather_shade(p, gp, r.px, r.uv, r.pos, r.ng, r.dir, r.w, r.age, gi, to_view, origin, far_at, (h.w & 2u) != 0u, hit);
 }
 
 // GI only: the full-res GI x the directional occlusion's diffuse factor, GI gather: the raw gather's nearest texel,

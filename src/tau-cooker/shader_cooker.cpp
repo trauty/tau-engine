@@ -1006,6 +1006,92 @@ namespace tau::cooker::shader
         }
     }
 
+    // Slang leaves a dead opaque local as a DebugValue of an OpUndef image / sampler: Vulkan forbids an OpUndef of
+    // those types (VUID-StandaloneSpirv-OpUndef-12464). Debug info only: the DebugValue goes, the OpUndef with it
+    void drop_undef_opaque_debug_values(std::vector<u32>& words)
+    {
+        constexpr u32 OP_UNDEF = 1;
+        constexpr u32 OP_EXT_INST_IMPORT = 11;
+        constexpr u32 OP_EXT_INST = 12;
+        constexpr u32 OPAQUE[] = {25, 26, 27, 5341}; // image, sampler, sampled image, acceleration structure
+        constexpr u32 DEBUG_VALUE = 29;
+        // no id operands: OpSourceContinued, OpSource, OpSourceExtension, OpString, OpExtension, OpExtInstImport,
+        // OpMemoryModel, OpCapability, OpConstant, OpSpecConstant, OpModuleProcessed
+        constexpr u32 LITERALS[] = {2, 3, 4, 7, 10, 11, 14, 17, 43, 50, 330};
+        // one id, then literals: OpName, OpMemberName, OpLine, OpExecutionMode, OpDecorate, OpMemberDecorate
+        constexpr u32 TARGET_ONLY[] = {5, 6, 8, 16, 71, 72};
+        constexpr std::string_view DEBUG_SET = "NonSemantic.Shader.DebugInfo.100";
+        std::vector<u32> opaque_types;
+        std::vector<u32> undefs;
+        u32 debug_set = 0;
+        for (size_t i = 5; i < words.size();)
+        {
+            const u32 count = words[i] >> 16;
+            const u32 op = words[i] & 0xffffu;
+            if (count == 0 || i + count > words.size()) { return; }
+            if (std::find(std::begin(OPAQUE), std::end(OPAQUE), op) != std::end(OPAQUE) && count >= 2)
+            {
+                opaque_types.push_back(words[i + 1]);
+            }
+            else if (op == OP_UNDEF && count == 3 &&
+                     std::find(opaque_types.begin(), opaque_types.end(), words[i + 1]) != opaque_types.end())
+            {
+                undefs.push_back(words[i + 2]);
+            }
+            else if (op == OP_EXT_INST_IMPORT && count >= 3)
+            {
+                const char* name = reinterpret_cast<const char*>(&words[i + 2]);
+                if (std::string_view(name, strnlen(name, (count - 2) * 4)) == DEBUG_SET) { debug_set = words[i + 1]; }
+            }
+            i += count;
+        }
+        if (undefs.empty() || debug_set == 0) { return; }
+        const auto is_undef = [&undefs](u32 id) { return std::find(undefs.begin(), undefs.end(), id) != undefs.end(); };
+        // an undef any other instruction names (or a literal equal to its id) stays
+        std::vector<u32> kept;
+        std::vector<u32> out(words.begin(), words.begin() + 5);
+        out.reserve(words.size());
+        for (size_t i = 5; i < words.size();)
+        {
+            const u32 count = words[i] >> 16;
+            const u32 op = words[i] & 0xffffu;
+            const bool debug_value = op == OP_EXT_INST && count >= 7 && words[i + 3] == debug_set &&
+                                     words[i + 4] == DEBUG_VALUE && is_undef(words[i + 6]);
+            if (!debug_value)
+            {
+                // the words that can name an id: literals (constants, strings, decorations' values) aside
+                size_t end = i + count;
+                if (std::find(std::begin(LITERALS), std::end(LITERALS), op) != std::end(LITERALS)) { end = i + 1; }
+                else if (std::find(std::begin(TARGET_ONLY), std::end(TARGET_ONLY), op) != std::end(TARGET_ONLY))
+                {
+                    end = std::min(end, i + 2);
+                }
+                for (size_t w = i + 1; w < end; w++)
+                {
+                    if (is_undef(words[w]) && !(op == OP_UNDEF && w == i + 2)) { kept.push_back(words[w]); }
+                }
+                out.insert(out.end(), words.begin() + static_cast<std::ptrdiff_t>(i),
+                           words.begin() + static_cast<std::ptrdiff_t>(i + count));
+            }
+            i += count;
+        }
+        words.clear();
+        words.reserve(out.size());
+        words.insert(words.end(), out.begin(), out.begin() + 5);
+        for (size_t i = 5; i < out.size();)
+        {
+            const u32 count = out[i] >> 16;
+            const bool dead = (out[i] & 0xffffu) == OP_UNDEF && count == 3 && is_undef(out[i + 2]) &&
+                              std::find(kept.begin(), kept.end(), out[i + 2]) == kept.end();
+            if (!dead)
+            {
+                words.insert(words.end(), out.begin() + static_cast<std::ptrdiff_t>(i),
+                             out.begin() + static_cast<std::ptrdiff_t>(i + count));
+            }
+            i += count;
+        }
+    }
+
     void copy_name(char (&dst)[SHADER_NAME_MAX], const std::string& src)
     { std::snprintf(dst, sizeof(dst), "%s", src.c_str()); }
 
@@ -1112,6 +1198,7 @@ namespace tau::cooker::shader
             // validated and optimised by Slang, see init()
             const u32* words = static_cast<const u32*>(code->getBufferPointer());
             out.assign(words, words + code->getBufferSize() / 4);
+            drop_undef_opaque_debug_values(out);
             return true;
         }
 

@@ -374,6 +374,9 @@ TAU_SHARED_CHECK(((TAU_GI_TRACE_SETS + 1u) * TAU_GI_PROBES_PER_CASCADE) <=
 // miss: blended into the sky by the far field's luminance over the sky's, SKY_LO..SKY_HI); radiance pre-exposed,
 // luminance clamped at FIREFLY; weight pi / max(cos, MIN_COS)
 #define TAU_GI_GATHER_GROUP 8u
+// compat: the split gather's direction bins and its trace group
+#define TAU_GI_GATHER_BINS 256u
+#define TAU_GI_GATHER_TRACE_GROUP 64u
 #define TAU_GI_GATHER_RAY_MAX 8.0f
 #define TAU_GI_GATHER_SCREEN_MAX 2.0f
 #define TAU_GI_GATHER_MIN_COS 0.1f

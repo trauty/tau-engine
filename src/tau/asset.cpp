@@ -1224,10 +1224,18 @@ namespace tau::assets
         settled_t out;
         std::scoped_lock lock(g_mutex);
         walk_locked(handles,
-                    [&](u32, const slot_t&, slot_state_e state)
+                    [&](u32, const slot_t& slot, slot_state_e state)
                     {
                         out.total++;
-                        if (state != slot_state_e::UPLOADING && !in_flight_state(state)) { out.done++; }
+                        if (state == slot_state_e::UPLOADING || in_flight_state(state)) { return; }
+                        // a dep that finished while its user loaded: the user binds its stand-in (a material the
+                        // fallback texture) until update() tells it
+                        const asset_guid_t guid = slot.guid.load(std::memory_order_relaxed);
+                        if (std::none_of(g_dep_events.begin(), g_dep_events.end(),
+                                         [guid](const auto& e) { return e.second == guid; }))
+                        {
+                            out.done++;
+                        }
                     });
         return out;
     }

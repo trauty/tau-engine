@@ -14,7 +14,7 @@
 
 namespace tau::cooker
 {
-    inline constexpr i32 COOKER_VERSION = 10;
+    inline constexpr i32 COOKER_VERSION = 11;
 
     inline u64 hash_file(const std::filesystem::path& path)
     {

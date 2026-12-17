@@ -9,7 +9,8 @@ namespace tau::renderer::stats { struct sink_t; } // namespace tau::renderer::st
 namespace tau::renderer { struct render_scene_t; }
 
 // the ground-truth path tracer (path_trace.slang), the debug view PATH_TRACED in place of the lit image: one sample per
-// pixel and frame summed per view until debug.pt.max_samples, started over on any change to the view, the scene's
+// pixel of the frame's share (debug.pt.split, by default what debug.pt.frame_ms of GPU time fits) summed per view until
+// debug.pt.max_samples, each pixel with its own sample sequence; started over on any change to the view, the scene's
 // tables, materials, sky, directional light, fog, settings or the pipeline. The fog (volumetrics.h's medium) and the
 // transparent domain (thin glass) are traced too
 namespace tau::renderer::path_trace
@@ -35,6 +36,8 @@ namespace tau::renderer::path_trace
         u32 max_samples = 0;
         // the view's accumulation started over since start
         u32 resets = 0;
+        // the last frame traced 1 / split of the pixels
+        u32 split = 1;
     };
     // the view's, after its last traced frame
     TAU_ENGINE_API stats_t stats(u32 view_hash = frame::MAIN_VIEW);

@@ -16,6 +16,7 @@
 #include "tau/render/sky.h"
 #include "tau/render/stats.h"
 #include "tau/render/volumetrics.h"
+#include "tau/rhi/context.h"
 #include "tau/rhi/frame_upload.h"
 #include "tau/rhi/pipelines.h"
 #include "tau/rhi/shader_shared.h"
@@ -55,6 +56,8 @@ namespace tau::renderer::gi
         pipelines::pipeline_h g_rescale_volume;
         pipelines::pipeline_h g_reset;
         pipelines::pipeline_h g_trace;
+        // compat: the trace's cache requests in probe order
+        pipelines::pipeline_h g_insert;
         pipelines::pipeline_h g_args;
         pipelines::pipeline_h g_bin;
         pipelines::pipeline_h g_shade_plain;
@@ -497,6 +500,7 @@ namespace tau::renderer::gi
             RESCALE,
             RESET,
             TRACE,
+            INSERT,
             ARGS,
             BIN,
             SHADE,
@@ -556,8 +560,9 @@ namespace tau::renderer::gi
                 vkCmdDispatch(rc.cmd, (PROBES + 63) / 64, 1, 1);
                 break;
             case kind_e::TRACE:
+            case kind_e::INSERT:
             {
-                if (!pipelines::bind(rc, g_trace, globals)) { return; }
+                if (!pipelines::bind(rc, p.kind == kind_e::TRACE ? g_trace : g_insert, globals)) { return; }
                 const u32 threads = TAU_GI_PROBES_PER_CASCADE * p.rays;
                 // each set writes its own probes' records and state
                 for (u32 k = 0; k < p.trace_count; k++)
@@ -720,6 +725,7 @@ namespace tau::renderer::gi
         g_rescale_volume = pipelines::find(PROBES_PATH, "cs_gi_rescale_volume");
         g_reset = pipelines::find(PROBES_PATH, "cs_gi_probe_reset");
         g_trace = pipelines::find(PROBES_PATH, "cs_gi_probe_trace");
+        g_insert = pipelines::find(PROBES_PATH, "cs_gi_probe_insert");
         g_args = pipelines::find(CACHE_PATH, "cs_gi_cache_args");
         g_bin = pipelines::find(CACHE_PATH, "cs_gi_cache_bin");
         g_shade = pipelines::find_family(CACHE_PATH, "cs_gi_cache_shade");
@@ -742,6 +748,7 @@ namespace tau::renderer::gi
         g_rescale_volume = {};
         g_reset = {};
         g_trace = {};
+        g_insert = {};
         g_args = {};
         g_bin = {};
         g_shade = {};
@@ -1075,6 +1082,23 @@ namespace tau::renderer::gi
             }
             if (traced_volume) { graph::use(g, trace, traced_volume->state, access_e::STORAGE_READ_WRITE); }
             frame::use_tables(g, trace, w);
+            // compat: the trace ray-major (gi_probes.slang), its cache requests and the probes' state in probe order
+            if (!ctx.caps.ray_query)
+            {
+                d.kind = kind_e::INSERT;
+                const graph::pass_h insert = graph::add_pass(g, "GiProbeInsert", &record_dispatch, d);
+                for (const graph::buffer_h h : {b.probe_state, b.cache, b.counters})
+                {
+                    graph::use(g, insert, h, access_e::STORAGE_READ_WRITE);
+                }
+                graph::use(g, insert, b.hits, access_e::STORAGE_READ);
+                for (const graph::buffer_h h : {b.jobs, b.job_bin})
+                {
+                    graph::use(g, insert, h, access_e::STORAGE_WRITE);
+                }
+                if (traced_volume) { graph::use(g, insert, traced_volume->state, access_e::STORAGE_READ_WRITE); }
+                frame::use_tables(g, insert, w);
+            }
 
             d.kind = kind_e::ARGS;
             graph::use(g, graph::add_pass(g, "GiCacheArgs", &record_dispatch, d), b.counters,

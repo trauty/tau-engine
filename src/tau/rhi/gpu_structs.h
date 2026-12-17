@@ -361,17 +361,20 @@ namespace tau::gpu
     {
         LightRefs lights;
         DecalRefs decals;
-        uint accum; // radiance sum, the sample count in a
-        uint out;   // the mean x exposure: the lit HDR
-        uint reset; // the sum starts over with this sample
-        uint trace; // 0: the cap is reached, only the mean is written
-        uint sample;
-        uint seed; // another seed: an independent image
+        uint accum;       // radiance sum, the sample count in a
+        uint out;         // the mean x exposure: the lit HDR
+        uint reset;       // the sum starts over with this sample
+        uint trace;       // 0: the cap is reached, only the mean is written
+        uint max_samples; // a pixel's own count stops there
+        uint seed;        // another seed: an independent image
         uint max_bounces;
         uint mode; // TAU_PT_MODE_*
         // bounces leave light-backed decal emission out (their area lights carry it)
         uint decal_gi;
         uint flags; // TAU_PT_*
+        // the 8x8 tiles whose hash lies in [window_start, window_start + window_width) trace (wrapping); width 0: all
+        uint window_start;
+        uint window_width;
     };
 
     // a probe cascade (tau_probes.slang)
@@ -484,6 +487,13 @@ namespace tau::gpu
         float n_max;
         float n_dyn;
         uint _pad[3];
+    };
+
+    // compat: gi_gather.slang's split gather (cs_gi_gather_rays ... _shade)
+    struct GiGatherSplitParams
+    {
+        GiGatherParams gather;
+        uint64_t rays; // the records and the bins
     };
 
     // gi_upscale.slang's cs_gi_upscale / cs_gi_upscale_fixup; storage ids unless noted
@@ -1348,7 +1358,7 @@ namespace tau::gpu
     X(DecalRecord, 80)                                                                                                 \
     X(DecalRefs, 32)                                                                                                   \
     X(RayViewParams, 8)                                                                                                \
-    X(PathTraceParams, 128)                                                                                            \
+    X(PathTraceParams, 136)                                                                                            \
     X(SkinParams, 80)                                                                                                  \
     X(CullRecord, 48)                                                                                                  \
     X(CullBucket, 16)                                                                                                  \

@@ -301,6 +301,12 @@ namespace tau::runner
                 std::printf("%9.1f MB %5u x %-6s %s\n", static_cast<f64>(row.bytes) / MB, row.count, row.kind,
                             row.group);
             }
+            // the table counts host memory too (the staging ring): the GPU's own heaps against the driver's budget
+            const renderer::device::memory_totals_t t = renderer::device::memory_totals();
+            std::printf(
+                "device memory: %.1f MB held in device-local heaps, driver usage %.1f MB of a %.1f MB budget%s\n",
+                static_cast<f64>(t.device_local_held) / MB, static_cast<f64>(t.device_usage) / MB,
+                static_cast<f64>(t.device_budget) / MB, t.driver_budget ? "" : " (estimated: no memory budget)");
             std::fflush(stdout);
         }
 

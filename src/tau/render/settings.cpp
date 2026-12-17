@@ -1020,7 +1020,14 @@ namespace tau::reflection
             .field<&path_trace_t::mode>()
             .field<&path_trace_t::glass_shadows>(
                 tooltip("Shadow rays through glass take its transmission (exact for thin glass). Off: they pass it, as "
-                        "the raster's shadows do"));
+                        "the raster's shadows do"))
+            .field<&path_trace_t::split>(
+                tooltip("A frame traces 1 / split of the pixels, each its own sample sequence: "
+                        "the image at a sample count does not depend on it. 0: as many as "
+                        "Frame Ms fits"))
+            .field<&path_trace_t::frame_ms>(min(1.0f),
+                                            tooltip("Split 0: the trace's GPU time a frame aims for (a frame stuck on "
+                                                    "the GPU for 2 s makes Windows reset the device)"));
 
         using debug_t = renderer::render_debug_t;
         structure<debug_t>(types, tooltip("Switches for looking into the renderer, not a preset's or a player's"))

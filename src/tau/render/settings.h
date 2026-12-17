@@ -149,6 +149,9 @@ namespace tau::renderer
         u32 seed = 0;
         path_trace_mode_e mode = path_trace_mode_e::FULL;
         bool glass_shadows = true;
+        // a frame traces 1 / split of the pixels; 0: as many as frame_ms fits (the trace's own GPU time)
+        u32 split = 0;
+        f32 frame_ms = 100.0f;
     };
 
     struct geometry_settings_t

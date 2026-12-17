@@ -9,6 +9,7 @@
 #include "tau/render/sky.h"
 #include "tau/render/visbuffer.h"
 #include "tau/render/volumetrics.h"
+#include "tau/rhi/context.h"
 #include "tau/rhi/frame_upload.h"
 #include "tau/rhi/gpu_structs.h"
 #include "tau/rhi/pipelines.h"
@@ -27,6 +28,8 @@ namespace tau::renderer::gi_screen
         constexpr const char* UPSCALE_PATH = "engine://assets/shaders/gi_upscale.slang";
 
         pipelines::pipeline_h g_gather;
+        // compat: the split gather's rays, bins, order, trace and shade
+        pipelines::pipeline_h g_gather_split[5];
         pipelines::pipeline_h g_denoise;
         pipelines::pipeline_h g_upscale;
         pipelines::pipeline_h g_fixup;
@@ -70,11 +73,9 @@ namespace tau::renderer::gi_screen
             u32 young = 0;
         };
 
-        void record_gather(const graph::record_ctx_t& rc, const void* data)
+        gpu::GiGatherParams gather_params(const graph::graph_t& g, const gather_pass_t& d)
         {
-            const gather_pass_t& d = *static_cast<const gather_pass_t*>(data);
-            const graph::graph_t& g = *rc.graph;
-            const gpu::GiGatherParams p = {
+            return {
                 .clusters = visbuffer::drawn_lod_clusters(g, d.lod),
                 .depth = graph::sampled_id(g, d.depth),
                 .normal = graph::storage_id(g, d.normal),
@@ -96,11 +97,56 @@ namespace tau::renderer::gi_screen
                 .n_max = d.n_max,
                 .n_dyn = d.n_dyn,
             };
+        }
+
+        void record_gather(const graph::record_ctx_t& rc, const void* data)
+        {
+            const gather_pass_t& d = *static_cast<const gather_pass_t*>(data);
+            const graph::graph_t& g = *rc.graph;
+            const gpu::GiGatherParams p = gather_params(g, d);
             if (!pipelines::bind(rc, g_gather, frame::view_globals_offset(d.view_hash))) { return; }
             pipelines::push(rc.cmd, {upload_frame_data(&p, sizeof(p)), 0, 0, 0});
             const VkExtent2D extent = graph::extent(g, d.out.sh);
             vkCmdDispatch(rc.cmd, (extent.width + TAU_GI_GATHER_GROUP - 1) / TAU_GI_GATHER_GROUP,
                           (extent.height + TAU_GI_GATHER_GROUP - 1) / TAU_GI_GATHER_GROUP, 1);
+        }
+
+        // compat: the gather split around its rays (gi_gather.slang); stage: rays, bins, order, trace, shade
+        struct gather_split_t
+        {
+            gather_pass_t base;
+            graph::buffer_h rays;
+            u32 stage = 0;
+        };
+
+        void record_gather_split(const graph::record_ctx_t& rc, const void* data)
+        {
+            const gather_split_t& d = *static_cast<const gather_split_t*>(data);
+            const graph::graph_t& g = *rc.graph;
+            const gpu::GiGatherSplitParams p = {gather_params(g, d.base), graph::address(g, d.rays)};
+            if (!pipelines::bind(rc, g_gather_split[d.stage], frame::view_globals_offset(d.base.view_hash))) { return; }
+            pipelines::push(rc.cmd, {upload_frame_data(&p, sizeof(p)), 0, 0, 0});
+            const VkExtent2D extent = graph::extent(g, d.base.out.sh);
+            if (d.stage == 1) { vkCmdDispatch(rc.cmd, 1, 1, 1); }
+            else if (d.stage == 3)
+            {
+                const u32 n = extent.width * extent.height;
+                vkCmdDispatch(rc.cmd, (n + TAU_GI_GATHER_TRACE_GROUP - 1) / TAU_GI_GATHER_TRACE_GROUP, 1, 1);
+            }
+            else
+            {
+                vkCmdDispatch(rc.cmd, (extent.width + TAU_GI_GATHER_GROUP - 1) / TAU_GI_GATHER_GROUP,
+                              (extent.height + TAU_GI_GATHER_GROUP - 1) / TAU_GI_GATHER_GROUP, 1);
+            }
+        }
+
+        // the bins' counts
+        void record_gather_split_clear(const graph::record_ctx_t& rc, const void* data)
+        {
+            const gather_split_t& d = *static_cast<const gather_split_t*>(data);
+            const VkExtent2D extent = graph::extent(*rc.graph, d.base.out.sh);
+            vkCmdFillBuffer(rc.cmd, graph::buffer(*rc.graph, d.rays), u64(extent.width) * extent.height * 64,
+                            TAU_GI_GATHER_BINS * 4, 0u);
         }
 
         struct denoise_pass_t
@@ -282,6 +328,9 @@ namespace tau::renderer::gi_screen
     void init()
     {
         g_gather = pipelines::find(GATHER_PATH, "cs_gi_gather");
+        const char* split[] = {"cs_gi_gather_rays", "cs_gi_gather_bins", "cs_gi_gather_order", "cs_gi_gather_trace",
+                               "cs_gi_gather_shade"};
+        for (u32 i = 0; i < 5; i++) { g_gather_split[i] = pipelines::find(GATHER_PATH, split[i]); }
         g_denoise = pipelines::find(DENOISE_PATH, "cs_gi_denoise");
         g_upscale = pipelines::find(UPSCALE_PATH, "cs_gi_upscale");
         g_fixup = pipelines::find(UPSCALE_PATH, "cs_gi_upscale_fixup");
@@ -291,6 +340,7 @@ namespace tau::renderer::gi_screen
     void shutdown()
     {
         g_gather = {};
+        for (pipelines::pipeline_h& h : g_gather_split) { h = {}; }
         g_denoise = {};
         g_upscale = {};
         g_fixup = {};
@@ -412,30 +462,58 @@ namespace tau::renderer::gi_screen
             .young = young(vs, view, !t.history.valid) ? 1u : 0u,
         };
         vs.noise_frame = noise_frame;
-        graph::pass_h pass = graph::add_pass(g, "GiGather", &record_gather, gp);
-        graph::use(g, pass, t.scene_depth, access_e::SAMPLED);
-        // the rays through the fog
-        volumetrics::use(g, pass, t);
-        graph::use(g, pass, t.gbuffer.albedo, access_e::SAMPLED);
-        for (const graph::image_h im : {t.gbuffer.normal, t.gbuffer.motion})
+        const auto gather_uses = [&](graph::pass_h pass)
         {
-            graph::use(g, pass, im, access_e::STORAGE_READ);
-        }
-        if (gp.prev_color.valid()) { graph::use(g, pass, gp.prev_color, access_e::SAMPLED); }
-        for (const graph::image_h im : {gp.prev_sh, gp.prev_l1, gp.prev_guide, gp.prev_gi})
+            graph::use(g, pass, t.scene_depth, access_e::SAMPLED);
+            // the rays through the fog
+            volumetrics::use(g, pass, t);
+            graph::use(g, pass, t.gbuffer.albedo, access_e::SAMPLED);
+            for (const graph::image_h im : {t.gbuffer.normal, t.gbuffer.motion})
+            {
+                graph::use(g, pass, im, access_e::STORAGE_READ);
+            }
+            if (gp.prev_color.valid()) { graph::use(g, pass, gp.prev_color, access_e::SAMPLED); }
+            for (const graph::image_h im : {gp.prev_sh, gp.prev_l1, gp.prev_guide, gp.prev_gi})
+            {
+                if (im.valid()) { graph::use(g, pass, im, access_e::STORAGE_READ); }
+            }
+            for (const graph::image_h im : {o.sh, o.l1, o.aux, o.guide})
+            {
+                graph::use(g, pass, im, access_e::STORAGE_WRITE);
+            }
+            visbuffer::use_drawn_lod(g, pass, world, t);
+            // the cache, the probes and the far field; the hits' tables
+            graph::use(g, pass, world.gi.cache, access_e::STORAGE_READ);
+            gi::use(g, pass, world);
+            sky::use(g, pass, world.sky);
+            frame::use_tables(g, pass, world);
+        };
+        graph::pass_h pass;
+        if (ctx.caps.ray_query)
         {
-            if (im.valid()) { graph::use(g, pass, im, access_e::STORAGE_READ); }
+            pass = graph::add_pass(g, "GiGather", &record_gather, gp);
+            gather_uses(pass);
         }
-        for (const graph::image_h im : {o.sh, o.l1, o.aux, o.guide})
+        else
         {
-            graph::use(g, pass, im, access_e::STORAGE_WRITE);
+            // 64 B records a texel, the bins' counts, cursors and total, the order
+            const u64 n = u64(w) * h;
+            gather_split_t sp = {
+                .base = gp,
+                .rays = graph::create_buffer(g, "GiGatherRays", {n * 64 + (2 * TAU_GI_GATHER_BINS + 4) * 4 + n * 4}),
+            };
+            pass = graph::add_pass(g, "GiGatherClear", &record_gather_split_clear, sp);
+            graph::use(g, pass, sp.rays, access_e::TRANSFER_DST);
+            const char* names[] = {"GiGatherRays", "GiGatherBins", "GiGatherOrder", "GiGatherTrace", "GiGatherShade"};
+            for (u32 stage = 0; stage < 5; stage++)
+            {
+                sp.stage = stage;
+                pass = graph::add_pass(g, names[stage], &record_gather_split, sp);
+                graph::use(g, pass, sp.rays, access_e::STORAGE_READ_WRITE);
+                // the bins and the order: only the records
+                if (stage == 0 || stage >= 3) { gather_uses(pass); }
+            }
         }
-        visbuffer::use_drawn_lod(g, pass, world, t);
-        // the cache, the probes and the far field; the hits' tables
-        graph::use(g, pass, world.gi.cache, access_e::STORAGE_READ);
-        gi::use(g, pass, world);
-        sky::use(g, pass, world.sky);
-        frame::use_tables(g, pass, world);
 
         // the denoise: along x into a temporary, along y into the denoised pair
         const graph::image_h tmp_sh = image("GiDenoiseTmpSH", VK_FORMAT_R16G16B16A16_SFLOAT);

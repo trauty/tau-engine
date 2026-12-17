@@ -87,12 +87,14 @@ uint child_hits(uint meta4, uint octinv4, float4 lox, float4 hix, float4 loy, fl
     return hits;
 }
 
+// one stack for every walk a kernel inlines (walks never nest): a stack per call site cost a 128 B array each
+static uint g_walk_stack[TAU_BVH_STACK];
+
 // ANY: the first accepted hit ends the walk; hit.t enters as tmax, leaves the accepted hit's
 // groups: x the first child node / element block, y node hits << 24 | the node's internal-slot mask, or element hits
 bool walk<let ANY : int, A : IRayAlpha>(uint64_t root, float3 origin, float3 dir, float tmin, uint mask, A alpha,
                                         inout TraceHit hit)
 {
-    uint stack[TAU_BVH_STACK];
     uint sp = 0u;
     WalkRay r = walk_ray(origin, dir);
     uint64_t blob = root;
@@ -116,7 +118,7 @@ bool walk<let ANY : int, A : IRayAlpha>(uint64_t root, float3 origin, float3 dir
             const uint imask = ngroup.y;
             const uint bit = firstbithigh(ngroup.y);
             ngroup.y &= ~(1u << bit);
-            if (ngroup.y > 0x00FFFFFFu && sp < TAU_BVH_STACK) { stack[sp++] = (parent << 8) | (ngroup.y >> 24); }
+            if (ngroup.y > 0x00FFFFFFu && sp < TAU_BVH_STACK) { g_walk_stack[sp++] = (parent << 8) | (ngroup.y >> 24); }
             const uint slot_index = (bit - 24u) ^ (r.octinv4 & 255u);
             const uint node = ngroup.x + countbits(imask & ~(0xFFFFFFFFu << slot_index));
             uint4* n = (uint4*)(blob + uint64_t(node) * 80u);
@@ -192,7 +194,7 @@ bool walk<let ANY : int, A : IRayAlpha>(uint64_t root, float3 origin, float3 dir
         {
             if (sp > (in_part ? part_sp : 0u))
             {
-                const uint entry = stack[--sp];
+                const uint entry = g_walk_stack[--sp];
                 parent = entry >> 8;
                 uint4* n = (uint4*)(blob + uint64_t(parent) * 80u);
                 ngroup = uint2(n[1].x, ((entry & 255u) << 24) | (n[0].w >> 24));

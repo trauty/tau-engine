@@ -180,9 +180,10 @@ float3 vertex_light<let MEDIA : int>(PathTraceParams p, FogData* fog, Vertex x, 
     return sum;
 }
 
-float3 trace_path<let MEDIA : int>(PathTraceParams p, uint2 pixel, uint2 size)
+// sample: the pixel's own count, so a pixel's sequence does not depend on which frames trace it
+float3 trace_path<let MEDIA : int>(PathTraceParams p, uint2 pixel, uint2 size, uint sample)
 {
-    uint rng = rng_seed(pixel, p.sample + p.seed * 0x9E3779B9u);
+    uint rng = rng_seed(pixel, sample + p.seed * 0x9E3779B9u);
     const float2 jitter = float2(rng_next(rng), rng_next(rng));
     // reverse z: any depth in (0, 1] lies on the ray
     const float2 uv = (float2(pixel) + jitter) / float2(size);
@@ -379,11 +380,18 @@ void path_trace_main<let MEDIA : int>(uint3 tid)
     if (any(tid.xy >= size)) { return; }
 
     float4 acc = p.reset != 0u ? float4(0.0f) : accum[tid.xy];
-    if (p.trace != 0u)
+    const uint count = uint(acc.a);
+    // this frame's share of the pixels: a window over the hashes of their 8x8 tiles (a group traces whole, its rays
+    // coherent, or leaves at once)
+    const uint2 tile = tid.xy / 8u;
+    const bool chosen =
+        p.window_width == 0u || hash_lowbias(tile.y * ((size.x + 7u) / 8u) + tile.x) - p.window_start < p.window_width;
+    if (p.trace != 0u && chosen && count < p.max_samples)
     {
-        acc += float4(trace_path<MEDIA>(p, tid.xy, size), 1.0f);
+        acc += float4(trace_path<MEDIA>(p, tid.xy, size, count), 1.0f);
         accum[tid.xy] = acc;
     }
+    else if (p.reset != 0u) { accum[tid.xy] = acc; }
     getStorageImage(p.out)[tid.xy] = float4(acc.a > 0.0f ? acc.rgb / acc.a * globals.exposure : 0.0f, 1.0f);
 }
 
