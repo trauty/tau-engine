@@ -41,9 +41,16 @@ namespace tau::cooker::shader
         // the main thread's; each worker creates its own
         Slang::ComPtr<slang::IGlobalSession> global_session;
 
-        // scalar, row-major (mul(M, v)), named entry points, SPIR-V 1.6, debug info (RenderDoc / Nsight source)
+        // scalar, row-major (mul(M, v)), named entry points, SPIR-V 1.6
+        // - compiled with debug info always: the level moves Slang's code
+        // - kept by a Debug cooker or the shader_debug_info option (RenderDoc / Nsight / GPU-AV source), else stripped
         constexpr i32 OPTIMIZATION = SLANG_OPTIMIZATION_LEVEL_MAXIMAL;
         constexpr i32 DEBUG_INFO = SLANG_DEBUG_INFO_LEVEL_STANDARD;
+#ifdef TAU_SHADER_DEBUG_INFO
+        constexpr bool KEEP_DEBUG_INFO = true;
+#else
+        constexpr bool KEEP_DEBUG_INFO = false;
+#endif
 
         struct kernel_t
         {
@@ -72,7 +79,7 @@ namespace tau::cooker::shader
     std::string identity()
     {
         return "shader" + std::to_string(TAU_SHADER_VERSION) + ".o" + std::to_string(OPTIMIZATION) + ".g" +
-               std::to_string(DEBUG_INFO) + ".slang-" + SLANG_TAG_VERSION;
+               std::to_string(DEBUG_INFO) + (KEEP_DEBUG_INFO ? "" : ".stripped") + ".slang-" + SLANG_TAG_VERSION;
     }
 
     // validation and optimisation live in the glslang library Slang loads beside itself
@@ -1013,6 +1020,8 @@ namespace tau::cooker::shader
         }
     }
 
+    constexpr std::string_view DEBUG_SET = "NonSemantic.Shader.DebugInfo.100";
+
     // Slang leaves a dead opaque local as a DebugValue of an OpUndef image / sampler: Vulkan forbids an OpUndef of
     // those types (VUID-StandaloneSpirv-OpUndef-12464). Debug info only: the DebugValue goes, the OpUndef with it
     void drop_undef_opaque_debug_values(std::vector<u32>& words)
@@ -1027,7 +1036,6 @@ namespace tau::cooker::shader
         constexpr u32 LITERALS[] = {2, 3, 4, 7, 10, 11, 14, 17, 43, 50, 330};
         // one id, then literals: OpName, OpMemberName, OpLine, OpExecutionMode, OpDecorate, OpMemberDecorate
         constexpr u32 TARGET_ONLY[] = {5, 6, 8, 16, 71, 72};
-        constexpr std::string_view DEBUG_SET = "NonSemantic.Shader.DebugInfo.100";
         std::vector<u32> opaque_types;
         std::vector<u32> undefs;
         u32 debug_set = 0;
@@ -1097,6 +1105,57 @@ namespace tau::cooker::shader
             }
             i += count;
         }
+    }
+
+    // names, lines, sources and DEBUG_SET's instructions: most of a kernel's bytes, none of its code
+    void strip_debug_info(std::vector<u32>& words)
+    {
+        constexpr u32 OP_STRING = 7;
+        constexpr u32 OP_EXTENSION = 10;
+        constexpr u32 OP_EXT_INST_IMPORT = 11;
+        constexpr u32 OP_EXT_INST = 12;
+        // OpSourceContinued, OpSource, OpSourceExtension, OpName, OpMemberName, OpLine, OpNoLine, OpModuleProcessed
+        constexpr u32 DEBUG_OPS[] = {2, 3, 4, 5, 6, 8, 317, 330};
+        const auto literal = [&words](size_t at, size_t end)
+        {
+            const char* s = reinterpret_cast<const char*>(&words[at]);
+            return std::string_view(s, strnlen(s, (end - at) * 4));
+        };
+        // another non-semantic set (DebugPrintf) keeps the strings it names and the extension
+        u32 debug_set = 0;
+        bool other_set = false;
+        for (size_t i = 5; i < words.size();)
+        {
+            const u32 count = words[i] >> 16;
+            if (count == 0 || i + count > words.size()) { return; }
+            if ((words[i] & 0xffffu) == OP_EXT_INST_IMPORT && count >= 3)
+            {
+                const std::string_view name = literal(i + 2, i + count);
+                if (name == DEBUG_SET) { debug_set = words[i + 1]; }
+                else if (name.starts_with("NonSemantic.")) { other_set = true; }
+            }
+            i += count;
+        }
+        std::vector<u32> out(words.begin(), words.begin() + 5);
+        out.reserve(words.size());
+        for (size_t i = 5; i < words.size();)
+        {
+            const u32 count = words[i] >> 16;
+            const u32 op = words[i] & 0xffffu;
+            const bool drop = std::find(std::begin(DEBUG_OPS), std::end(DEBUG_OPS), op) != std::end(DEBUG_OPS) ||
+                              (op == OP_STRING && !other_set) ||
+                              (op == OP_EXTENSION && count >= 2 && !other_set &&
+                               literal(i + 1, i + count) == "SPV_KHR_non_semantic_info") ||
+                              (op == OP_EXT_INST_IMPORT && count >= 2 && words[i + 1] == debug_set) ||
+                              (op == OP_EXT_INST && count >= 5 && words[i + 3] == debug_set);
+            if (!drop)
+            {
+                out.insert(out.end(), words.begin() + static_cast<std::ptrdiff_t>(i),
+                           words.begin() + static_cast<std::ptrdiff_t>(i + count));
+            }
+            i += count;
+        }
+        words = std::move(out);
     }
 
     void copy_name(char (&dst)[SHADER_NAME_MAX], const std::string& src)
@@ -1206,6 +1265,7 @@ namespace tau::cooker::shader
             const u32* words = static_cast<const u32*>(code->getBufferPointer());
             out.assign(words, words + code->getBufferSize() / 4);
             drop_undef_opaque_debug_values(out);
+            if (!KEEP_DEBUG_INFO) { strip_debug_info(out); }
             return true;
         }
 

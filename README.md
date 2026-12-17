@@ -57,6 +57,16 @@ xmake
 The main loop's stages show as zones named like the runner's `--timings` CPU rows. Use a
 Tracy 0.13.1 viewer or `tracy-capture -o run.tracy` (the client's protocol version).
 
+Cooked shaders carry no debug info in Release builds (it is most of their bytes; the code is
+the same either way). For shader source in RenderDoc, Nsight or GPU-assisted validation, keep it:
+
+```bash
+xmake f -m release --shader_debug_info=y
+xmake
+```
+
+A Debug build always keeps it. Switching recooks every shader once.
+
 ### Game project
 
 A project builds with the engine that configured it. Opening it in the editor

@@ -18,6 +18,12 @@ option("profiling")
     add_defines("TRACY_ENABLE")
 option_end()
 
+option("shader_debug_info")
+    set_default(false)
+    set_showmenu(true)
+    set_description("Keep debug info in cooked shaders (a Debug build always does)")
+option_end()
+
 local function tau_warnings()
     set_warnings("allextra")
     add_cxxflags("-Wno-missing-field-initializers", "-Wshadow", "-Wimplicit-fallthrough", "-Wshorten-64-to-32",
@@ -162,6 +168,9 @@ target("tau-cooker")
     add_deps("tau-engine")
 
     add_files("src/tau-cooker/**.cpp")
+    if is_mode("debug") or has_config("shader_debug_info") then
+        add_defines("TAU_SHADER_DEBUG_INFO")
+    end
 
     add_files("lib/cgltf/cgltf.cpp", {warnings = "none"})
     add_files("lib/stb/*.cpp", {warnings = "none"})
