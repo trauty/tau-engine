@@ -704,9 +704,14 @@ namespace tau::reflection
             .value<renderer::aa_mode_e::TAA>(tooltip("Temporal: a new sub-pixel position every frame, accumulated in a "
                                                      "history reprojected by the motion and clipped to the pixel's "
                                                      "neighbourhood"))
-            .value<renderer::aa_mode_e::FSR3>(tooltip("AMD FSR 3.1's temporal resolve in TAA's place (native "
-                                                      "resolution)"));
-        structure<renderer::aa_settings_t>(types, label("Anti-Aliasing")).field<&renderer::aa_settings_t::mode>();
+            .value<renderer::aa_mode_e::FSR3>(tooltip("AMD FSR 3.1's temporal resolve in TAA's place, upscaling "
+                                                      "from the render scale"));
+        structure<renderer::aa_settings_t>(types, label("Anti-Aliasing"))
+            .field<&renderer::aa_settings_t::mode>()
+            .field<&renderer::aa_settings_t::render_scale>(
+                range(0.25, 1.0),
+                tooltip("FSR3: the render resolution per axis as a share of the output's (0.67 quality, 0.59 balanced, "
+                        "0.5 performance). The other modes render at the output's"));
 
         using shadows_t = renderer::shadow_settings_t;
         enumeration<renderer::dir_light_filter_e>(types, label("Directional Light Filter"),

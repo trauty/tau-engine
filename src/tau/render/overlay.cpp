@@ -217,9 +217,11 @@ namespace tau::renderer
 
             if (!d.scene.empty() && t.scene_depth.valid())
             {
+                // an upscaled view's depth at the output size
+                const graph::image_h depth = frame::output_depth(g, t);
                 const graph::pass_h pass = graph::add_pass(g, "OverlayScene", &record_scene, index);
                 graph::use(g, pass, t.final_output, graph::access_e::COLOR_READ_WRITE);
-                graph::use(g, pass, t.scene_depth, graph::access_e::DEPTH_READ);
+                graph::use(g, pass, depth, graph::access_e::DEPTH_READ);
                 // the mesh draws' parts
                 graph::use(g, pass, w.tables.parts, graph::access_e::STORAGE_READ);
             }
@@ -228,8 +230,8 @@ namespace tau::renderer
             {
                 const graph::image_h depth = graph::create_image(g, "OverlayDepth",
                                                                  {.format = ctx.depth_format,
-                                                                  .width = t.view.extent.width,
-                                                                  .height = t.view.extent.height,
+                                                                  .width = t.view.output_extent.width,
+                                                                  .height = t.view.output_extent.height,
                                                                   .clear = {.depthStencil = {0.0f, 0}}});
                 const graph::pass_h pass = graph::add_pass(g, "OverlayTop", &record_top, index);
                 graph::use(g, pass, t.final_output, graph::access_e::COLOR_READ_WRITE);

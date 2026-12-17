@@ -522,6 +522,15 @@ namespace tau::renderer::visbuffer
     {
         if (!t.vis.valid() || !t.vis_clusters.valid() || !t.scene_depth.valid()) { return {}; }
         const VkExtent2D extent = graph::extent(g, t.vis);
+        if (t.view.upscaled())
+        {
+            const VkExtent2D out = t.view.output_extent;
+            if (x >= out.width || y >= out.height) { return {}; }
+            x = static_cast<u32>((static_cast<f32>(x) + 0.5f) * static_cast<f32>(extent.width) /
+                                 static_cast<f32>(out.width));
+            y = static_cast<u32>((static_cast<f32>(y) + 0.5f) * static_cast<f32>(extent.height) /
+                                 static_cast<f32>(out.height));
+        }
         if (x >= extent.width || y >= extent.height) { return {}; }
         pick_pass_t data = {t.vis_clusters,  t.vis, {}, x, y, t.scene_depth, t.settings->debug.lighting.transparency,
                             t.view.name_hash};

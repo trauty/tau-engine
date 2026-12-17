@@ -137,7 +137,9 @@ namespace tau::gpu
         uint64_t gi;          // GiData, 0: no GI this frame
         uint64_t refl_probes; // ReflProbeData, 0: no probe ready this frame
         uint64_t fog;         // FogData, 0: no fog this frame
-        uint _pad[2];
+        // the pixel grid the surfaces' derivatives step over (texture levels, decals, specular AA): render_size, finer
+        // where the anti-aliasing upscales (aa::lod_extent)
+        uint2 lod_size;
         // last frame's camera position relative to this frame's (this frame's on its first)
         float3 prev_camera_rel;
         // metres per pixel at 1 m along the view axis
@@ -843,6 +845,8 @@ namespace tau::gpu
         uint2 size;
         uint motion; // sampled id: the G-buffer's motion (last frame's uv = uv + motion), none without
         uint _pad;
+        // the depth's and motion's: the render size, smaller than size where the anti-aliasing upscaled
+        uint2 scene_size;
     };
 
     // final_pass.slang: the HDR graded, tonemapped and encoded into the display image
@@ -1489,7 +1493,7 @@ namespace tau::gpu
     X(FogApplyParams, 16)                                                                                              \
     X(FinalPassParams, 160)                                                                                            \
     X(OutputPassParams, 16)                                                                                            \
-    X(PostEffectInput, 24)                                                                                             \
+    X(PostEffectInput, 32)                                                                                             \
     X(SmaaParams, 80)                                                                                                  \
     X(TaaParams, 32)                                                                                                   \
     X(DecalGridParams, 56)                                                                                             \

@@ -96,7 +96,8 @@ public VisSurface vis_surface(uint2 cluster, uint id, int2 px)
     const float3 w0 = mul(o.inst.world, float4(o0, 1.0f));
     const float3 w1 = mul(o.inst.world, float4(o1, 1.0f));
     const float3 w2 = mul(o.inst.world, float4(o2, 1.0f));
-    const float2 size = float2(globals.render_size);
+    // the derivatives over the texture levels' grid (render_size, finer where the view upscales)
+    const float2 size = float2(globals.lod_size);
     const float2 ndc = (float2(px) + 0.5f) * globals.inv_render_size * 2.0f - 1.0f;
     const BaryDeriv b = bary_derivs(mul(globals.view_proj, float4(w0, 1.0f)), mul(globals.view_proj, float4(w1, 1.0f)),
                                     mul(globals.view_proj, float4(w2, 1.0f)), ndc, size);

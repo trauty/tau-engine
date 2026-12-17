@@ -82,7 +82,9 @@ namespace tau::runner
             f32 time = 0.0f;
         };
         walk_t walk;
+        // the HDR dump's (the render size) and the LDR dump's (the output's)
         VkExtent2D captured_extent = {};
+        VkExtent2D ldr_extent = {};
         bool ok = true;
 
         // clip times when first seen, restored when the counted frames start: poses independent of the load's length
@@ -160,7 +162,7 @@ namespace tau::runner
             const renderer::graph::image_h output = *static_cast<const renderer::graph::image_h*>(data);
             const VkRect2D rect = {
                 {0, 0},
-                captured_extent
+                ldr_extent
             };
             ldr_ticket = renderer::record_readback(rc.cmd, renderer::graph::image(*rc.graph, output),
                                                    VK_IMAGE_ASPECT_COLOR_BIT, 4, rect);
@@ -172,16 +174,17 @@ namespace tau::runner
         {
             if (!t.main || !capture_this_frame || opts.dump_ldr.empty() || !t.final_output.valid()) { return; }
 
-            captured_extent = renderer::graph::extent(g, t.final_output);
+            ldr_extent = renderer::graph::extent(g, t.final_output);
             ldr_format = renderer::graph::format(g, t.final_output);
             const renderer::graph::pass_h pass = renderer::graph::add_pass(
                 g, "RunnerLdrDump", &record_ldr, t.final_output, renderer::graph::PASS_SIDE_EFFECT);
             renderer::graph::use(g, pass, t.final_output, renderer::graph::access_e::TRANSFER_SRC);
         }
 
-        bool write_dump(const std::vector<u8>& texels, const std::string& path, u32 texel_size, VkFormat format)
+        bool write_dump(const std::vector<u8>& texels, const std::string& path, u32 texel_size, VkFormat format,
+                        VkExtent2D extent)
         {
-            const u32 header[4] = {captured_extent.width, captured_extent.height, texel_size, static_cast<u32>(format)};
+            const u32 header[4] = {extent.width, extent.height, texel_size, static_cast<u32>(format)};
             std::ofstream file(path, std::ios::binary | std::ios::trunc);
             file.write(reinterpret_cast<const char*>(header), sizeof(header));
             file.write(reinterpret_cast<const char*>(texels.data()), static_cast<std::streamsize>(texels.size()));
@@ -190,8 +193,7 @@ namespace tau::runner
                 TAU_LOG_ERROR("RUNNER", "Could not write {}", path);
                 return false;
             }
-            std::printf("runner: wrote %s (%ux%u, frame %u)\n", path.c_str(), captured_extent.width,
-                        captured_extent.height, frame);
+            std::printf("runner: wrote %s (%ux%u, frame %u)\n", path.c_str(), extent.width, extent.height, frame);
             return true;
         }
 
@@ -505,13 +507,14 @@ namespace tau::runner
                 if (!opts.dump_hdr.empty() && !hdr_written)
                 {
                     if (!renderer::fetch_readback(ticket, texels)) { return; }
-                    ok &= write_dump(texels, opts.dump_hdr + "_hdr.bin", 8, VK_FORMAT_R16G16B16A16_SFLOAT);
+                    ok &= write_dump(texels, opts.dump_hdr + "_hdr.bin", 8, VK_FORMAT_R16G16B16A16_SFLOAT,
+                                     captured_extent);
                     hdr_written = true;
                 }
                 if (!opts.dump_ldr.empty() && !ldr_written)
                 {
                     if (!renderer::fetch_readback(ldr_ticket, texels)) { return; }
-                    ok &= write_dump(texels, opts.dump_ldr + "_ldr.bin", 4, ldr_format);
+                    ok &= write_dump(texels, opts.dump_ldr + "_ldr.bin", 4, ldr_format, ldr_extent);
                     ldr_written = true;
                 }
                 finish();

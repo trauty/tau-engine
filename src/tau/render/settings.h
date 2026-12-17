@@ -169,7 +169,12 @@ namespace tau::renderer
     };
 
     struct aa_settings_t
-    { aa_mode_e mode = aa_mode_e::SMAA_T2X; };
+    {
+        aa_mode_e mode = aa_mode_e::SMAA_T2X;
+        // the render resolution per axis as a share of the output's, for the modes that upscale (aa::upscales: FSR3);
+        // the others render at the output's
+        f32 render_scale = 1.0f;
+    };
 
     // a target, not enforced: the profiler shows the GPU memory in use against it
     struct memory_settings_t

@@ -60,11 +60,10 @@ namespace tau::renderer::fsr3
         history::view_map_t<view_state_t> g_views;
 
         // FSR's phase count for a ratio: 8 x (display / render)^2
+        i32 phase_count(f32 ratio) { return static_cast<i32>(std::ceil(8.0f * ratio * ratio)); }
+
         i32 phase_count(u32 render_width, u32 display_width)
-        {
-            const f32 ratio = static_cast<f32>(display_width) / static_cast<f32>(std::max(render_width, 1u));
-            return static_cast<i32>(std::ceil(8.0f * ratio * ratio));
-        }
+        { return phase_count(static_cast<f32>(display_width) / static_cast<f32>(std::max(render_width, 1u))); }
 
         f32 halton(i32 index, i32 base)
         {
@@ -195,10 +194,10 @@ namespace tau::renderer::fsr3
         g_views.clear();
     }
 
-    vec2 jitter(u32 index)
+    vec2 jitter(u32 index, f32 render_scale)
     {
-        // native: the ratio's phase count is 8 (C7b3b sizes it from the render scale)
-        const i32 phases = phase_count(1, 1);
+        // the scale's ratio (the extents' rounding aside, as the SDK's ffxFsr3GetJitterPhaseCount)
+        const i32 phases = phase_count(1.0f / std::clamp(render_scale, 0.01f, 1.0f));
         const i32 i = static_cast<i32>(index % static_cast<u32>(phases)) + 1;
         return vec2(halton(i, 2) - 0.5f, halton(i, 3) - 0.5f);
     }
@@ -209,7 +208,7 @@ namespace tau::renderer::fsr3
         ZoneScoped;
 
         const VkExtent2D render = graph::extent(g, hdr);
-        const VkExtent2D upscale = render;
+        const VkExtent2D upscale = view.output.width && view.output.height ? view.output : render;
         const u32 view_hash = view.history.view_hash;
         const graph::image_desc_t at_render = {.width = render.width, .height = render.height};
         const graph::image_desc_t at_half = {.width = std::max(render.width / 2, 1u),
@@ -242,7 +241,8 @@ namespace tau::renderer::fsr3
         view_state_t& state = g_views.get(view_hash);
         const bool reset = !history.valid || !accumulation.valid || !luma.valid || !luma_history.valid ||
                            graph::restarted(g, frame_info) || state.render_size.width != render.width ||
-                           state.render_size.height != render.height;
+                           state.render_size.height != render.height || state.upscale_size.width != upscale.width ||
+                           state.upscale_size.height != upscale.height;
 
         images_t im;
         im.color = hdr;

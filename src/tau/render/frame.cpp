@@ -195,7 +195,7 @@ namespace tau::renderer::frame
         VmaAllocation g_globals_alloc = VK_NULL_HANDLE;
         u8* g_globals_mapped = nullptr;
         flat_map_t<u32> g_view_offsets[MAX_FRAMES_IN_FLIGHT];
-        // jittered views' unjittered copies (find_overlay_globals_offset): slots after the views'
+        // jittered or upscaled views' copies for overlays (find_overlay_globals_offset): slots after the views'
         flat_map_t<u32> g_overlay_offsets[MAX_FRAMES_IN_FLIGHT];
         mat4 g_pre_rotation = {};
 
@@ -402,9 +402,11 @@ namespace tau::renderer::frame
             render_view_t v;
             v.name_hash = p.name_hash;
             v.label = p.desc.label;
-            v.extent = extent;
-            const f32 aspect =
-                v.extent.height ? static_cast<f32>(v.extent.width) / static_cast<f32>(v.extent.height) : 1.0f;
+            v.aa_mode = view_aa_mode(p.name_hash, s);
+            v.output_extent = extent;
+            v.extent = aa::render_extent(v.aa_mode, s.graphics.aa.render_scale, extent);
+            // the output's: the render size's rounding keeps the image's shape
+            const f32 aspect = extent.height ? static_cast<f32>(extent.width) / static_cast<f32>(extent.height) : 1.0f;
             const camera_system::camera_matrices_t m = camera_system::matrices(
                 p.desc.position, p.desc.forward, p.desc.up, p.desc.fov_deg, aspect, p.desc.z_near);
             v.view = m.view;
@@ -413,8 +415,7 @@ namespace tau::renderer::frame
             v.position = p.desc.position;
             v.z_near = p.desc.z_near;
             v.camera_key = p.camera_key;
-            v.aa_mode = view_aa_mode(p.name_hash, s);
-            v.jitter = aa::jitter(v.aa_mode, g_noise_frame + noise_offset());
+            v.jitter = aa::jitter(v.aa_mode, g_noise_frame + noise_offset(), s.graphics.aa.render_scale);
             const bool jittered = v.jitter.x != 0.0f || v.jitter.y != 0.0f;
             if (jittered && v.extent.width && v.extent.height)
             {
@@ -461,9 +462,12 @@ namespace tau::renderer::frame
             globals.pixel_spread =
                 view.extent.height ? 2.0f / (std::fabs(view.projection[1][1]) * static_cast<f32>(view.extent.height))
                                    : 0.0f;
+            // the surfaces' derivatives step over the texture levels' grid: finer by the upscaler's bias
+            const VkExtent2D lod = aa::lod_extent(view.aa_mode, view.extent, view.output_extent);
+            globals.lod_size = {lod.width, lod.height};
         }
 
-        // a jittered view's globals as filled, the projection without the jitter
+        // a jittered or upscaled view's globals as filled, the projection without the jitter, the sizes the output's
         void fill_overlay_globals(gpu::GlobalData& dst, const gpu::GlobalData& src, const render_view_t& view)
         {
             dst = src;
@@ -474,6 +478,14 @@ namespace tau::renderer::frame
             mat4 view_rot = view.view;
             view_rot[3] = vec4(0.0f, 0.0f, 0.0f, 1.0f);
             dst.inv_view_proj_rel = inverse(g_pre_rotation * view.unjittered_projection * view_rot);
+            if (!view.upscaled()) { return; }
+            const VkExtent2D out = view.output_extent;
+            dst.render_size = {out.width, out.height};
+            dst.inv_render_size = vec2(out.width ? 1.0f / static_cast<f32>(out.width) : 0.0f,
+                                       out.height ? 1.0f / static_cast<f32>(out.height) : 0.0f);
+            dst.lod_size = {out.width, out.height};
+            dst.pixel_spread =
+                out.height ? 2.0f / (std::fabs(view.unjittered_projection[1][1]) * static_cast<f32>(out.height)) : 0.0f;
         }
 
         swapchain::present_e present_mode()
@@ -1143,6 +1155,7 @@ namespace tau::renderer::frame
                                 .aa = {// the path tracer's image as it converged
                                        .mode = v.view.aa_mode,
                                        .jitter = v.view.jitter,
+                                       .output = v.view.output_extent,
                                        .z_near = v.view.z_near,
                                        .tan_half_fov = tan_half_fov,
                                        .history = v.history,
@@ -1517,13 +1530,12 @@ namespace tau::renderer::frame
                 if (!other) { own++; }
             }
 
-            // a jittered view takes a second slot (its overlays' unjittered globals)
+            // a jittered or upscaled view takes a second slot (its overlays' globals)
             u32 slots = 0;
             size_t kept = 0;
             for (; kept < frame_views.size(); kept++)
             {
-                const render_view_t& v = frame_views[kept];
-                const u32 need = v.jitter.x != 0.0f || v.jitter.y != 0.0f ? 2u : 1u;
+                const u32 need = frame_views[kept].overlay_globals() ? 2u : 1u;
                 if (slots + need > MAX_VIEWS_PER_FRAME) { break; }
                 slots += need;
             }
@@ -1666,10 +1678,7 @@ namespace tau::renderer::frame
         u32 overlay_slot = static_cast<u32>(frame_views.size());
         for (const render_view_t& v : frame_views)
         {
-            if (v.jitter.x != 0.0f || v.jitter.y != 0.0f)
-            {
-                overlay_offsets[v.name_hash] = view_globals_offset_at(overlay_slot++);
-            }
+            if (v.overlay_globals()) { overlay_offsets[v.name_hash] = view_globals_offset_at(overlay_slot++); }
         }
 
         flat_map_t<u32>& offsets = g_view_offsets[ctx.cur_frame];
@@ -1713,6 +1722,80 @@ namespace tau::renderer::frame
         if (g_late_acquire > 0) { g_late_acquire--; }
 
         if (g_swapchain.rebuild) { build_swapchain(); }
+    }
+
+    namespace
+    {
+        struct depth_blit_t
+        {
+            graph::image_h src;
+            graph::image_h dst;
+            bool blit;
+        };
+
+        void record_depth_blit(const graph::record_ctx_t& rc, const void* data)
+        {
+            const depth_blit_t& b = *static_cast<const depth_blit_t*>(data);
+            const VkImage dst = graph::image(*rc.graph, b.dst);
+            const VkImageSubresourceRange range = {VK_IMAGE_ASPECT_DEPTH_BIT, 0, 1, 0, 1};
+            if (!b.blit)
+            {
+                const VkClearDepthStencilValue value = {0.0f, 0};
+                vkCmdClearDepthStencilImage(rc.cmd, dst, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &value, 1, &range);
+                return;
+            }
+            const VkExtent2D s = graph::extent(*rc.graph, b.src);
+            const VkExtent2D d = graph::extent(*rc.graph, b.dst);
+            const VkImageBlit region = {
+                .srcSubresource = {VK_IMAGE_ASPECT_DEPTH_BIT, 0, 0, 1},
+                .srcOffsets = {{0, 0, 0}, {static_cast<i32>(s.width), static_cast<i32>(s.height), 1}},
+                .dstSubresource = {VK_IMAGE_ASPECT_DEPTH_BIT, 0, 0, 1},
+                .dstOffsets = {{0, 0, 0}, {static_cast<i32>(d.width), static_cast<i32>(d.height), 1}},
+            };
+            vkCmdBlitImage(rc.cmd, graph::image(*rc.graph, b.src), VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, dst,
+                           VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region, VK_FILTER_NEAREST);
+        }
+
+        // a view's copy this frame (output_depth)
+        struct output_depth_t
+        {
+            u64 frame = ~0ull;
+            u32 view_hash = 0;
+            graph::image_h image;
+        };
+        std::vector<output_depth_t> g_output_depths;
+    } // namespace
+
+    graph::image_h output_depth(graph::graph_t& g, const view_targets_t& t)
+    {
+        if (!t.view.upscaled() || !t.scene_depth.valid()) { return t.scene_depth; }
+        std::erase_if(g_output_depths, [](const output_depth_t& d) { return d.frame != g_frame_number; });
+        for (const output_depth_t& d : g_output_depths)
+        {
+            if (d.view_hash == t.view.name_hash) { return d.image; }
+        }
+        static const bool blit = []
+        {
+            VkFormatProperties props;
+            vkGetPhysicalDeviceFormatProperties(ctx.physical_device, ctx.depth_format, &props);
+            constexpr VkFormatFeatureFlags NEED = VK_FORMAT_FEATURE_BLIT_SRC_BIT | VK_FORMAT_FEATURE_BLIT_DST_BIT;
+            const bool ok = (props.optimalTilingFeatures & NEED) == NEED;
+            if (!ok) { TAU_LOG_ERROR("RENDERER", "No depth blits: overlays of upscaled views are not depth-tested"); }
+            return ok;
+        }();
+        const depth_blit_t b = {
+            .src = t.scene_depth,
+            .dst = graph::create_image(g, "OutputDepth",
+                                       {.format = ctx.depth_format,
+                                        .width = t.view.output_extent.width,
+                                        .height = t.view.output_extent.height}),
+            .blit = blit,
+        };
+        const graph::pass_h pass = graph::add_pass(g, "OutputDepth", &record_depth_blit, b);
+        if (blit) { graph::use(g, pass, b.src, graph::access_e::TRANSFER_SRC); }
+        graph::use(g, pass, b.dst, graph::access_e::TRANSFER_DST);
+        g_output_depths.push_back({g_frame_number, t.view.name_hash, b.dst});
+        return b.dst;
     }
 
     void use_tables(graph::graph_t& g, graph::pass_h pass, const world_targets_t& w)

@@ -106,7 +106,8 @@ namespace tau::renderer::frame
     constexpr u32 MAIN_VIEW = "MainView"_h;
 
     // a view to render: the camera's pose and lens; the renderer builds the matrices (camera_system::matrices) and
-    // adds the anti-aliasing's sub-pixel jitter. Its size is its output's (submit_output_target)
+    // adds the anti-aliasing's sub-pixel jitter. Its size is its output's (submit_output_target), rendered smaller
+    // where the anti-aliasing upscales (aa.render_scale)
     struct view_desc_t
     {
         vec3 position;
@@ -136,7 +137,11 @@ namespace tau::renderer::frame
         // without it: what overlays drawn after the anti-aliasing project with (find_overlay_globals_offset)
         mat4 unjittered_projection;
         vec3 position;
+        // the render resolution: every pass before the anti-aliasing's resolve (the G-buffer, lighting, GI, fog,
+        // reflections, transparency; GlobalData.render_size)
         VkExtent2D extent{};
+        // the output's: the resolve on (post, overlays, the UI); extent unless the anti-aliasing upscales
+        VkExtent2D output_extent{};
         f32 z_near = 0.0f;
         // the anti-aliasing the view gets: the setting's for the main view, OFF for the others, for debug views showing
         // exact values and for the path tracer
@@ -146,6 +151,10 @@ namespace tau::renderer::frame
         vec2 jitter;
         // a scene camera entity's id + 1, 0 for a submitted view (history: another camera is a cut)
         u64 camera_key = 0;
+
+        bool upscaled() const { return extent.width != output_extent.width || extent.height != output_extent.height; }
+        // a second globals slot for what is drawn after the resolve (find_overlay_globals_offset)
+        bool overlay_globals() const { return jitter.x != 0.0f || jitter.y != 0.0f || upscaled(); }
     };
 
     // an image a view is rendered into: the swapchain or a target sampled by id (get_target_texture_id)
@@ -190,8 +199,9 @@ namespace tau::renderer::frame
 
     // the view's globals in set 1 (dynamic offset); false: no such view this frame
     TAU_ENGINE_API bool find_view_globals_offset(u32 view_name_hash, u32& out);
-    // the same without the jitter (projection, view_proj, the inverse; jitter 0): for overlays drawn after the
-    // anti-aliasing; a view without jitter: its globals
+    // the same without the jitter (projection, view_proj, the inverse; jitter 0) and at the output size (render_size,
+    // pixel_spread, lod_size): for overlays drawn after the anti-aliasing; a view without jitter or upscaling: its
+    // globals
     TAU_ENGINE_API bool find_overlay_globals_offset(u32 view_name_hash, u32& out);
     // the view's globals as filled this frame (host copy); null: no such view
     TAU_ENGINE_API const gpu::GlobalData* find_view_globals(u32 view_name_hash);
@@ -464,6 +474,10 @@ namespace tau::renderer::frame
     // a pass reading the scene tables (instances, mesh parts, material rows): every ray query (its alpha test,
     // tau_trace.slang), a surface rebuilt from an instance. The TLAS orders its own build
     TAU_ENGINE_API void use_tables(graph::graph_t& g, graph::pass_h pass, const world_targets_t& w);
+
+    // the scene depth for passes drawing onto the output (overlays): scene_depth, or its nearest copy at the output
+    // size where the view upscales (one a view and frame)
+    TAU_ENGINE_API graph::image_h output_depth(graph::graph_t& g, const view_targets_t& v);
 
     // in each view at its order: below FEATURE_ORDER_LIGHTING between the G-buffer and the lighting, below
     // FEATURE_ORDER_AFTER_POST before post, the rest after; same name replaces. Its passes and persistent resources

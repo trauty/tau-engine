@@ -33,8 +33,8 @@ namespace tau::renderer::visbuffer
     u32 drawn_lod_vis(const graph::graph_t& g, const drawn_lod_t& d);
     u64 drawn_lod_clusters(const graph::graph_t& g, const drawn_lod_t& d);
 
-    // a 1x1 R32_UINT image with the instance slot under the view's pixel (~0: none) once its pass ran; invalid without
-    // a visibility buffer or outside it
+    // a 1x1 R32_UINT image with the instance slot under the view's output pixel (its render pixel where the view
+    // upscales; ~0: none) once its pass ran; invalid without a visibility buffer or outside it
     TAU_ENGINE_API graph::image_h pick(graph::graph_t& g, const frame::world_targets_t& w,
                                        const frame::view_targets_t& v, u32 x, u32 y);
 } // namespace tau::renderer::visbuffer

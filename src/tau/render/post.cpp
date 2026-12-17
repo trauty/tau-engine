@@ -177,6 +177,8 @@ namespace tau::renderer::post
             input.motion = graph::sampled_id(*rc.graph, f.motion);
             const VkExtent2D size = graph::extent(*rc.graph, f.input);
             input.size = {size.width, size.height};
+            const VkExtent2D scene = f.depth.valid() ? graph::extent(*rc.graph, f.depth) : size;
+            input.scene_size = {scene.width, scene.height};
 
             const shader_t* shader = assets::get(material->shader);
             // no such view this frame (no camera): the frame's first globals
@@ -259,7 +261,8 @@ namespace tau::renderer::post
 
         // one chain per stage: the HDR before the final pass, the encoded display image after it; each effect in the
         // camera's order within its stage, a ping-pong pair only where a stage has effects; jitter-free after TAA, the
-        // display stage after T2x too
+        // display stage after T2x too; at the output size after an upscaling resolve (the depth and motion at the
+        // render size)
         auto run_stage = [&](shader_kind_e stage, graph::image_h src, VkFormat format)
         {
             if (!camera) { return src; }

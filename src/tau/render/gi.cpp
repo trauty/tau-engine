@@ -763,9 +763,11 @@ namespace tau::renderer::gi
             // the hit records are this frame's
             if (g_state.c.trace_count == 0) { data.rays = 0; }
             if (!data.probes && data.rays == 0) { return; }
+            // before the pass: an upscaled view's copy is a pass of its own
+            const graph::image_h depth = frame::output_depth(g, t);
             const graph::pass_h pass = graph::add_pass(g, "GiOverlay", &record_overlay, data);
             graph::use(g, pass, t.final_output, graph::access_e::COLOR_READ_WRITE);
-            graph::use(g, pass, t.scene_depth, graph::access_e::DEPTH_READ);
+            graph::use(g, pass, depth, graph::access_e::DEPTH_READ);
             graph::use(g, pass, w.gi.probe_state, graph::access_e::STORAGE_READ);
             for (u32 v = 0; v < data.volume_count; v++)
             {
