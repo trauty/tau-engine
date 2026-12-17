@@ -41,9 +41,9 @@ namespace tau::runner
         f32 auto_move = 0.0f;
         f32 auto_turn = 0.0f;
         f32 camera_fps = 60.0f;
-        // --seed=N (noise_seed), --history-rate=HZ, --exposure-mult=X, --taa-accumulate[=FRAMES]
+        // --seed=N (noise_seed), --exposure-mult=X
         renderer::measure::switches_t measure;
-        // --stability=N [--warmup=N] [--noise-dump=FILE] [--noise-ref=FILE] [--turn-ref]
+        // --stability=N
         noise::config_t stability;
         // PREFIX_hdr.bin: last SceneColor, RGBA16F, 16 B header
         std::string dump_hdr;

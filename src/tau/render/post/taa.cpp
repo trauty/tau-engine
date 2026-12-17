@@ -2,7 +2,6 @@
 
 #include "tau/profiling.h"
 #include "tau/render/frame.h"
-#include "tau/render/measure.h"
 #include "tau/rhi/frame_upload.h"
 #include "tau/rhi/gpu_structs.h"
 #include "tau/rhi/pipelines.h"
@@ -20,7 +19,6 @@ namespace tau::renderer::taa
         struct pass_t
         {
             u32 view_hash = 0;
-            bool accumulate = false;
             graph::image_h color, depth, motion, prev_depth, history, out;
         };
 
@@ -35,7 +33,6 @@ namespace tau::renderer::taa
                 .prev_depth = graph::sampled_id(g, p.prev_depth),
                 .history = graph::sampled_id(g, p.history),
                 .out = graph::storage_id(g, p.out),
-                .accumulate = p.accumulate ? 1u : 0u,
             };
             if (!pipelines::bind(rc, g_resolve, frame::view_globals_offset(p.view_hash))) { return; }
             pipelines::push(rc.cmd, {upload_frame_data(&params, sizeof(params)), 0, 0, 0});
@@ -61,15 +58,10 @@ namespace tau::renderer::taa
                                       .height = extent.height,
                                       .usage = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT});
 
-        // the accumulate switch's window starts over at its frame after measure::start
-        const i32 from = measure::get().taa_accumulate_from;
-        const bool accumulate = from >= 0;
-        const bool window_start = accumulate && measure::frames_since_start() == static_cast<u32>(from);
         // last frame's pair holds last frame's output: not after a cut, a resize or a frame without TAA
-        const bool reproject = hist.valid && view.prev_depth.valid() && !window_start;
+        const bool reproject = hist.valid && view.prev_depth.valid();
         const pass_t d = {
             .view_hash = view.history.view_hash,
-            .accumulate = accumulate,
             .color = hdr,
             .depth = view.depth,
             .motion = view.motion,

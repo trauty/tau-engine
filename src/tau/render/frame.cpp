@@ -1834,8 +1834,7 @@ namespace tau::renderer::frame
     {
         // below 144 Hz the histories keep 144 Hz's frame counts: less noise for a slower response
         constexpr f32 FLOOR_HZ = 144.0f;
-        const f32 rate = measure::get().history_rate;
-        return rate > 0.0f ? 1.0f / rate : std::min(frame_dt(), 1.0f / FLOOR_HZ);
+        return std::min(frame_dt(), 1.0f / FLOOR_HZ);
     }
 
     u64 frame_number() { return g_frame_number; }

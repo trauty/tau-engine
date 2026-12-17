@@ -16,8 +16,6 @@ static const uint TILE = 10;
 static const float ALPHA_STILL = 0.05f;
 static const float ALPHA_MOVING = 0.1f;
 static const float N_MAX = 32.0f;
-// the accumulate switch's frames: then its mean is held (a longer half-float mean drifts with its rounding)
-static const float N_ACCUMULATE = 64.0f;
 static const float GAMMA = 1.0f;
 // last frame's depth (its 3x3) brackets the surface's within this share of its view distance
 static const float DEPTH_TOL = 0.02f;
@@ -174,14 +172,7 @@ void cs_taa(uint3 tid: SV_DispatchThreadID, uint3 gtid: SV_GroupThreadID, uint3 
             n_prev = max(mid.a, 0.0f);
         }
     }
-    // held: its own texel (a still view's motion under the jitter is ~1e-7, not 0: resampled, it would creep)
-    if (p.accumulate != 0u && n_prev >= N_ACCUMULATE)
-    {
-        const float4 own = getTexture(p.history).Load(int3(tid.xy, 0));
-        getStorageImage(p.out)[tid.xy] = float4(own.rgb * history_scale(), own.a);
-        return;
-    }
-    const float n = p.accumulate != 0u ? n_prev + 1.0f : min(n_prev + 1.0f, N_MAX);
+    const float n = min(n_prev + 1.0f, N_MAX);
 
     // this frame's pixel from its 3x3: sample q sits at q + 0.5 - jitter, so at o - jitter from the pixel's centre;
     // the neighbourhood's colour box
@@ -213,15 +204,11 @@ void cs_taa(uint3 tid: SV_DispatchThreadID, uint3 gtid: SV_GroupThreadID, uint3 
     if (n_prev > 0.0f)
     {
         float3 h = weigh(hist);
-        if (p.accumulate == 0u)
-        {
-            const float3 mean = m1 / 9.0f;
-            const float3 sd = sqrt(max(m2 / 9.0f - mean * mean, 0.0f));
-            h = clip_to_box(h, max(mn, mean - GAMMA * sd), min(mx, mean + GAMMA * sd));
-        }
+        const float3 mean = m1 / 9.0f;
+        const float3 sd = sqrt(max(m2 / 9.0f - mean * mean, 0.0f));
+        h = clip_to_box(h, max(mn, mean - GAMMA * sd), min(mx, mean + GAMMA * sd));
         const float speed = length(motion * float2(globals.render_size));
-        const float alpha =
-            p.accumulate != 0u ? 1.0f / n : max(1.0f / n, lerp(ALPHA_STILL, ALPHA_MOVING, saturate(speed)));
+        const float alpha = max(1.0f / n, lerp(ALPHA_STILL, ALPHA_MOVING, saturate(speed)));
         result = lerp(h, cur, alpha);
     }
     const float2 u = screen_noise(tid.xy, NOISE_TAA);

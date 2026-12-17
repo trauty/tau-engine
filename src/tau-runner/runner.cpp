@@ -377,11 +377,7 @@ namespace tau::runner
 
         void step_auto_camera(world_t& world)
         {
-            if ((opts.auto_move == 0.0f && opts.auto_turn == 0.0f) ||
-                (opts.stability.frames > 0 && !noise::camera_moves(frame)))
-            {
-                return;
-            }
+            if (opts.auto_move == 0.0f && opts.auto_turn == 0.0f) { return; }
             const entity_ref_t active = camera_system::active(world);
             if (!active) { return; }
             transform_t& t = active.get<transform_t>();
@@ -595,26 +591,6 @@ namespace tau::runner
              [](std::string_view v, options_t& o) { return parse_number(v, o.fps) && o.fps > 0.0f; }},
             {"--stability", value_e::REQUIRED, "N", [](std::string_view v, options_t& o)
              { return parse_number(v, o.stability.frames) && o.stability.frames > 0; }},
-            {"--warmup", value_e::REQUIRED, "N",
-             [](std::string_view v, options_t& o) { return parse_number(v, o.stability.warmup); }},
-            {"--noise-dump", value_e::REQUIRED, "FILE",
-             [](std::string_view v, options_t& o)
-             {
-                 o.stability.dump = v;
-                 return true;
-             }},
-            {"--noise-ref", value_e::REQUIRED, "FILE",
-             [](std::string_view v, options_t& o)
-             {
-                 o.stability.ref = v;
-                 return true;
-             }},
-            {"--turn-ref", value_e::NONE, "",
-             [](std::string_view, options_t& o)
-             {
-                 o.stability.turn_ref = true;
-                 return true;
-             }},
             {"--seed", value_e::REQUIRED, "N",
              [](std::string_view v, options_t& o) { return parse_number(v, o.measure.noise_seed); }},
             {"--auto-move", value_e::REQUIRED, "M_PER_S",
@@ -623,18 +599,8 @@ namespace tau::runner
              [](std::string_view v, options_t& o) { return parse_number(v, o.auto_turn); }},
             {"--camera-fps", value_e::REQUIRED, "HZ",
              [](std::string_view v, options_t& o) { return parse_number(v, o.camera_fps) && o.camera_fps >= 0.0f; }},
-            {"--history-rate", value_e::REQUIRED, "HZ", [](std::string_view v, options_t& o)
-             { return parse_number(v, o.measure.history_rate) && o.measure.history_rate > 0.0f; }},
             {"--exposure-mult", value_e::REQUIRED, "X", [](std::string_view v, options_t& o)
              { return parse_number(v, o.measure.exposure_mult) && o.measure.exposure_mult > 0.0f; }},
-            // bare: the window starts with the counted frames
-            {"--taa-accumulate", value_e::OPTIONAL, "FRAMES",
-             [](std::string_view v, options_t& o)
-             {
-                 o.measure.taa_accumulate_from = 0;
-                 return v.empty() ||
-                        (parse_number(v, o.measure.taa_accumulate_from) && o.measure.taa_accumulate_from >= 0);
-             }},
             {"--dump-hdr", value_e::REQUIRED, "PREFIX",
              [](std::string_view v, options_t& o)
              {
@@ -775,11 +741,6 @@ namespace tau::runner
         if (stability && (out.frames > 0 || out.quit_after > 0.0))
         {
             TAU_LOG_ERROR("RUNNER", "--stability sets the run's length: no --frames / --quit-after");
-            return false;
-        }
-        if (!stability && (!out.stability.dump.empty() || !out.stability.ref.empty() || out.stability.turn_ref))
-        {
-            TAU_LOG_ERROR("RUNNER", "--noise-dump / --noise-ref / --turn-ref need --stability");
             return false;
         }
         if (out.headless && out.width == 0)

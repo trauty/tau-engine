@@ -19,11 +19,7 @@ namespace tau::renderer::measure
 {
     namespace { switches_t g_switches; } // namespace
 
-    void set(const switches_t& switches)
-    {
-        g_switches = switches;
-        g_switches.history_rate = std::max(switches.history_rate, 0.0f);
-    }
+    void set(const switches_t& switches) { g_switches = switches; }
 
     const switches_t& get() { return g_switches; }
 

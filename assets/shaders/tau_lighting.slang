@@ -264,8 +264,8 @@ public float3 eval_local_lights<let AREA : int, let MEDIUM : int, let UNTESTED :
 {
     if (r.count == 0u) { return 0.0f; }
     Light* lights = (Light*)r.lights;
-    // ALL_SLOTS is never set (the grid's no-culling mode replaced it at P19.3b): register ballast, without its branch
-    // the area kernels drop to 72-80 registers and spill more (P21.2c, PLAN Open)
+    // ALL_SLOTS is never set (the grid's no-culling mode replaced it): register ballast, without its branch the area
+    // kernels drop to 72-80 registers and spill more (PLAN Open)
     const LightCell lc = light_cell_or_all_slots(r, pos);
 
     // the medium's reads once, MEDIUM = 0: none

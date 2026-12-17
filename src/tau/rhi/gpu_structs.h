@@ -905,8 +905,7 @@ namespace tau::gpu
         uint prev_depth; // sampled: last frame's depth
         uint history;    // sampled: last frame's out; none: nothing to reproject
         uint out;        // storage: RGBA16F the resolved HDR, the sample count in a (next frame's history)
-        uint accumulate; // a measurement switch: every frame weighs 1 / n, no clip (measure.h)
-        uint _pad;
+        uint _pad[2];
     };
 
     // fsr3/*.slang (render/post/fsr3.h): FSR 3.1's constants (cbFSR3Upscaler's order), SPD's, then every resource of

@@ -13,29 +13,6 @@ namespace tau::reflection
         bool has_lut(const view_lut_t& l) { return l.asset.is_valid(); }
         bool has_vignette(const view_vignette_t& v) { return v.strength > 0.0f; }
 
-        // the profile before its fields were grouped (P11.2): flat keys read into their groups
-        constexpr field_move_t FLAT_PROFILE[] = {
-            {"exposure_mode",    "exposure", "mode"           },
-            {"ev100",            "exposure", "ev100"          },
-            {"compensation",     "exposure", "compensation"   },
-            {"auto_min_ev100",   "exposure", "min_ev100"      },
-            {"auto_max_ev100",   "exposure", "max_ev100"      },
-            {"meter_low",        "exposure", "meter_low"      },
-            {"meter_high",       "exposure", "meter_high"     },
-            {"adapt_to_bright",  "exposure", "adapt_to_bright"},
-            {"adapt_to_dark",    "exposure", "adapt_to_dark"  },
-            {"white_balance",    "grade",    "white_balance"  },
-            {"tint",             "grade",    "tint"           },
-            {"contrast",         "grade",    "contrast"       },
-            {"saturation",       "grade",    "saturation"     },
-            {"lift",             "grade",    "lift"           },
-            {"gamma",            "grade",    "gamma"          },
-            {"gain",             "grade",    "gain"           },
-            {"lut",              "lut",      "asset"          },
-            {"lut_contribution", "lut",      "contribution"   },
-            {"vignette",         "vignette", "strength"       },
-            {"vignette_radius",  "vignette", "radius"         },
-        };
     } // namespace
 
     void reflect_view_profile(types_t& types)
@@ -93,7 +70,6 @@ namespace tau::reflection
             .field<&view_profile_t::grade>()
             .field<&view_profile_t::lut>()
             .field<&view_profile_t::vignette>()
-            .field<&view_profile_t::grain>(min(0.0), tooltip("0: off"))
-            .moved_fields(FLAT_PROFILE);
+            .field<&view_profile_t::grain>(min(0.0), tooltip("0: off"));
     }
 } // namespace tau::reflection
