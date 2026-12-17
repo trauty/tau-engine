@@ -5,6 +5,8 @@
 #include "tau-editor/editor_context.h"
 #include "tau-editor/scene_view.h"
 #include "tau-editor/settings.h"
+#include "tau-editor/theme.h"
+#include "tau-editor/widgets.h"
 #include "tau/cpu_timers.h"
 #include "tau/game.h"
 #include "tau/hash.h"
@@ -58,9 +60,10 @@ namespace tau::editor::profiler
             IM_COL32(0xd2, 0x8e, 0x05, 255), IM_COL32(0xe2, 0x4d, 0x8b, 255), IM_COL32(0x0a, 0xac, 0x23, 255),
             IM_COL32(0x98, 0x87, 0xef, 255), IM_COL32(0xeb, 0x62, 0x63, 255),
         };
-        constexpr ImU32 SMALL_COLOR = IM_COL32(0x9c, 0x9c, 0x9c, 255);
-        constexpr ImU32 WARNING_COLOR = IM_COL32(0xfb, 0xb3, 0x15, 255);
-        constexpr ImU32 SERIOUS_COLOR = IM_COL32(0xf1, 0x8a, 0x59, 255);
+        // small categories, spikes and the device budget from the theme
+        ImU32 small_color() { return theme::color(theme::color_e::TEXT_MUTED); }
+        ImU32 warning_color() { return theme::color(theme::color_e::WARNING_BASE); }
+        ImU32 serious_color() { return theme::color(theme::color_e::ERROR_BASE); }
 
         // a completed frame in the graph
         struct summary_t
@@ -228,7 +231,7 @@ namespace tau::editor::profiler
             std::vector<category_t*> largest;
             for (category_t& c : categories)
             {
-                c.color = SMALL_COLOR;
+                c.color = small_color();
                 c.colored = false;
                 if (largest.size() < SLOTS - 1) { largest.push_back(&c); }
             }
@@ -834,7 +837,8 @@ namespace tau::editor::profiler
                     }
                     if (g_paused && g_has_selected && col.index == g_selected)
                     {
-                        draw->AddRect({x0 - 1.0f, origin.y}, {x1 + 1.0f, base_y}, IM_COL32(255, 255, 255, 220));
+                        draw->AddRect({x0 - 1.0f, origin.y}, {x1 + 1.0f, base_y},
+                                      theme::color(theme::color_e::TEXT, 0.85f));
                     }
                 }
                 c = end;
@@ -888,7 +892,7 @@ namespace tau::editor::profiler
             if (c < 0 || c >= static_cast<i32>(count) || columns[c].frame_ms < 0.0f) { return; }
             const column_t& col = columns[c];
             draw->AddLine({origin.x + static_cast<f32>(c) + 0.5f, origin.y},
-                          {origin.x + static_cast<f32>(c) + 0.5f, base_y}, IM_COL32(255, 255, 255, 120));
+                          {origin.x + static_cast<f32>(c) + 0.5f, base_y}, theme::color(theme::color_e::TEXT, 0.45f));
             ImGui::BeginTooltip();
             ImGui::Text("Frame %llu", static_cast<unsigned long long>(col.index));
             ImGui::Text("frame %.2f ms (%.0f fps)", col.frame_ms, fps_of(col.frame_ms));
@@ -1012,13 +1016,13 @@ namespace tau::editor::profiler
         {
             const stats_t& s = *g_shown;
             bool flat = g_options.gpu_mode == gpu_mode_e::FLAT;
-            if (ImGui::RadioButton("Tree", !flat) && flat)
+            if (widgets::radio_button("Tree", !flat) && flat)
             {
                 g_options.gpu_mode = gpu_mode_e::TREE;
                 settings::save();
             }
             ImGui::SameLine();
-            if (ImGui::RadioButton("By cost", flat) && !flat)
+            if (widgets::radio_button("By cost", flat) && !flat)
             {
                 g_options.gpu_mode = gpu_mode_e::FLAT;
                 settings::save();
@@ -1149,7 +1153,7 @@ namespace tau::editor::profiler
             {
                 const f32 x0 = x_of(at);
                 const f32 x1 = x_of(at + rest);
-                draw->AddRectFilled({x0, top}, {std::max(x1 - 2.0f, x0 + 1.0f), top + bar}, SMALL_COLOR);
+                draw->AddRectFilled({x0, top}, {std::max(x1 - 2.0f, x0 + 1.0f), top + bar}, small_color());
                 others = {.name = "The others", .bytes = static_cast<u64>(rest), .count = rest_count};
                 if (over && mouse.x >= x0 && mouse.x < x1) { hovered = &others; }
             }
@@ -1160,7 +1164,7 @@ namespace tau::editor::profiler
             {
                 const f32 x = std::floor(x_of(static_cast<f64>(target))) + 0.5f;
                 const bool over_target = g_totals.device_local_bytes > target;
-                const ImU32 color = over_target ? WARNING_COLOR : ImGui::GetColorU32(ImGuiCol_Text);
+                const ImU32 color = over_target ? warning_color() : ImGui::GetColorU32(ImGuiCol_Text);
                 draw->AddLine({x, origin.y + line}, {x, top + bar + 2.0f}, color, 2.0f);
                 format_bytes(size, sizeof(size), static_cast<f64>(target));
                 std::snprintf(label, sizeof(label), over_target ? "target %s (over)" : "target %s", size);
@@ -1172,7 +1176,7 @@ namespace tau::editor::profiler
             if (static_cast<f64>(g_totals.device_budget) <= scale)
             {
                 const f32 x = std::floor(x_of(static_cast<f64>(g_totals.device_budget))) + 0.5f;
-                draw->AddLine({x, top - 2.0f}, {x, top + bar + 2.0f}, SERIOUS_COLOR, 2.0f);
+                draw->AddLine({x, top - 2.0f}, {x, top + bar + 2.0f}, serious_color(), 2.0f);
             }
 
             if (hovered)
@@ -1256,7 +1260,7 @@ namespace tau::editor::profiler
                                   "allocations included (the bar's grey track).");
             }
             // the marker's key while it is on the bar
-            if (static_cast<f64>(g_totals.device_budget) <= bar_scale(target)) { swatch(SERIOUS_COLOR); }
+            if (static_cast<f64>(g_totals.device_budget) <= bar_scale(target)) { swatch(serious_color()); }
             ImGui::Text("device %s of %s (%s)%s", usage, budget,
                         g_totals.driver_budget ? "the driver's budget" : "estimated: 80 % of the heaps",
                         target == 0 ? ", no target at this level" : "");
@@ -1298,9 +1302,9 @@ namespace tau::editor::profiler
                 if (g_shown == &g_live && g_views_generation != g_live_generation) { show(g_live); }
                 draw_header();
                 draw_graph();
-                if (ImGui::CollapsingHeader("CPU", ImGuiTreeNodeFlags_DefaultOpen)) { draw_cpu(); }
-                if (ImGui::CollapsingHeader("GPU", ImGuiTreeNodeFlags_DefaultOpen)) { draw_gpu(); }
-                if (ImGui::CollapsingHeader("Memory", ImGuiTreeNodeFlags_DefaultOpen)) { draw_memory(); }
+                if (widgets::collapsing_header("CPU", ImGuiTreeNodeFlags_DefaultOpen)) { draw_cpu(); }
+                if (widgets::collapsing_header("GPU", ImGuiTreeNodeFlags_DefaultOpen)) { draw_gpu(); }
+                if (widgets::collapsing_header("Memory", ImGuiTreeNodeFlags_DefaultOpen)) { draw_memory(); }
             }
             ImGui::End();
             if (was_open && !g_options.open) { settings::save(); }

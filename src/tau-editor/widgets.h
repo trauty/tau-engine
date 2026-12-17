@@ -1,6 +1,7 @@
 #pragma once
 
 #include "imgui.h"
+#include "tau-editor/theme.h"
 #include "tau/asset.h"
 
 #include <string>
@@ -10,8 +11,29 @@ namespace tau { struct world_t; }
 
 namespace tau::editor::widgets
 {
-    // warnings, and values pinned elsewhere
-    constexpr ImVec4 WARNING_COLOR = {1.0f, 0.6f, 0.2f, 1.0f};
+    enum class button_e : u8
+    {
+        NORMAL,
+        // the main action: Play, Save
+        PRIMARY,
+        // a toggle that is on: the active tool
+        TOGGLED,
+        // red under the mouse: Stop
+        DANGER,
+    };
+
+    // the colours of a kind of button until pop_button_colors
+    void push_button_colors(button_e kind);
+    void pop_button_colors();
+
+    // ImGui's, the green fill kept under the mouse
+    bool checkbox(const char* label, bool* value);
+    // ImGui's, the dot in the accent (the theme's tick is dark, for the green fill)
+    bool radio_button(const char* label, bool active);
+    // on the elevated surface (ImGui's takes the selection colour), the label in the heading font
+    bool collapsing_header(const char* label, ImGuiTreeNodeFlags flags = 0);
+    // a pill of text at the frame height: Playing
+    void chip(const char* text, theme::color_e fill, theme::color_e ink);
 
     std::string_view asset_file_name(std::string_view path);
 

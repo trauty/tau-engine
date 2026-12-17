@@ -29,6 +29,8 @@ namespace tau::editor::imgui
             vec2 scale;
             vec2 translate;
             VkDeviceAddress vertex_buffer;
+            // the target is the swapchain's UNORM view: blending in sRGB space
+            u32 gamma_target;
         };
 
         struct host_buffer_t
@@ -160,6 +162,7 @@ namespace tau::editor::imgui
                 .scale = scale,
                 .translate = {-1.0f - draw_data->DisplayPos.x * scale.x, -1.0f - draw_data->DisplayPos.y * scale.y},
                 .vertex_buffer = b.vertices.address,
+                .gamma_target = renderer::ctx.surface_gamma_format != VK_FORMAT_UNDEFINED ? 1u : 0u,
             };
             std::memcpy(b.material.mapped, &material, sizeof(material));
         }
@@ -374,7 +377,8 @@ namespace tau::editor::imgui
 
             const VkRenderingAttachmentInfo color = {
                 .sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO,
-                .imageView = w.swapchain.views[w.image],
+                .imageView =
+                    w.swapchain.gamma_views.empty() ? w.swapchain.views[w.image] : w.swapchain.gamma_views[w.image],
                 .imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
                 .loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR,
                 .storeOp = VK_ATTACHMENT_STORE_OP_STORE,
@@ -467,7 +471,9 @@ namespace tau::editor::imgui
         void build_ui(renderer::graph::graph_t& g, const renderer::frame::frame_targets_t& f, ecs::registry_t&)
         {
             if (!f.swapchain.valid()) { return; }
-            const renderer::graph::pass_h pass = renderer::graph::add_pass(g, "ImGuiPass", &record_main);
+            // ImGui's colours blend in sRGB space: the swapchain's UNORM view where there is one
+            const renderer::graph::pass_h pass =
+                renderer::graph::add_pass(g, "ImGuiPass", &record_main, nullptr, 0, renderer::graph::PASS_ALIAS_VIEWS);
             for (const renderer::graph::image_h output : f.outputs)
             {
                 renderer::graph::use(g, pass, output, renderer::graph::access_e::SAMPLED, renderer::graph::load_e::LOAD,

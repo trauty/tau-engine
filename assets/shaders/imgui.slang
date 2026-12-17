@@ -7,6 +7,8 @@ struct ImGuiShader
     float2 scale;
     float2 translate;
     uint64_t vertex_buffer;
+    // the target is the swapchain's UNORM view
+    uint gamma_target;
 };
 
 struct ImGuiVertexOut
@@ -43,7 +45,7 @@ ImGuiVertexOut vs_imgui(uint vertex_id: SV_VertexID)
 [RenderTargetsConfig]
 struct FragmentOut
 {
-    [RenderTarget("Swapchain")]
+    [RenderTarget("SwapchainGamma")]
     float4 color : SV_Target0;
 };
 
@@ -56,8 +58,16 @@ FragmentOut fs_imgui(ImGuiVertexOut input)
 
     FragmentOut out;
     float4 tex_color = getTexture(texture_id).Sample(getSampler(sampler_id), input.uv);
-    // ImGui's colours are sRGB, interpolated as such; the swapchain is an sRGB format
-    out.color = float4(srgb_to_linear(input.col.rgb), input.col.a) * tex_color;
+    // ImGui's colours are sRGB and blend as such on the UNORM view: textures (sampled linear) are encoded; on the
+    // sRGB view (no UNORM one) the colours are decoded and blend in linear space instead
+    if (getMaterial<ImGuiShader>(pc.custom_data).gamma_target != 0)
+    {
+        out.color = input.col * float4(linear_to_srgb(tex_color.rgb), tex_color.a);
+    }
+    else
+    {
+        out.color = float4(srgb_to_linear(input.col.rgb), input.col.a) * tex_color;
+    }
 
     return out;
 }

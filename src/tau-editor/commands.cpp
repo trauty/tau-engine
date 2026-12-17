@@ -5,6 +5,7 @@
 #include "tau-editor/history.h"
 #include "tau-editor/prefab_stage.h"
 #include "tau-editor/scene_io.h"
+#include "tau-editor/widgets.h"
 #include "tau/vfs.h"
 
 #include <array>
@@ -215,11 +216,11 @@ namespace tau::editor::commands
     {
         const char* text = label ? label : get(command).label;
         const bool on = checked(ctx, command);
-        if (on) { ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_ButtonActive)); }
+        if (on) { widgets::push_button_colors(widgets::button_e::TOGGLED); }
         ImGui::BeginDisabled(!enabled(ctx, command));
         const bool clicked = small ? ImGui::SmallButton(text) : ImGui::Button(text);
         ImGui::EndDisabled();
-        if (on) { ImGui::PopStyleColor(); }
+        if (on) { widgets::pop_button_colors(); }
 
         if (clicked) { push(command); }
         return clicked;
@@ -229,7 +230,7 @@ namespace tau::editor::commands
     {
         bool on = checked(ctx, command);
         ImGui::BeginDisabled(!enabled(ctx, command));
-        if (ImGui::Checkbox(label ? label : get(command).label, &on)) { push(command); }
+        if (widgets::checkbox(label ? label : get(command).label, &on)) { push(command); }
         ImGui::EndDisabled();
     }
 

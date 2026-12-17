@@ -741,9 +741,12 @@ TAU_SHARED_CHECK((TAU_GI_TRACE_SETS + 1u) * TAU_GI_PROBES_PER_CASCADE * TAU_GI_P
 #define TAU_MATERIAL_DOUBLE_SIDED 4u
 // MaterialRow.material_class: TAU_MATERIAL_CLASS_* (with the cull buckets)
 
-// render target format aliases accepted by [RenderTarget("...")], the cooker expands this into its alias lookup
+// render target format aliases accepted by [RenderTarget("...")], the cooker expands this into its alias lookup;
+// SwapchainGamma: the swapchain's UNORM view where there is one (the UI, blending in sRGB space), else Swapchain
+#define TAU_FORMAT_SWAPCHAIN_GAMMA VK_FORMAT_MAX_ENUM
 #define TAU_RENDER_TARGET_FORMATS(X)                                                                                   \
     X(Swapchain, VK_FORMAT_UNDEFINED)                                                                                  \
+    X(SwapchainGamma, TAU_FORMAT_SWAPCHAIN_GAMMA)                                                                      \
     X(RGBA8_SRGB, VK_FORMAT_R8G8B8A8_SRGB)                                                                             \
     X(RGBA8_UNORM, VK_FORMAT_R8G8B8A8_UNORM)                                                                           \
     X(RGBA16_FLOAT, VK_FORMAT_R16G16B16A16_SFLOAT)                                                                     \

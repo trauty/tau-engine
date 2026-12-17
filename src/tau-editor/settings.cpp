@@ -10,6 +10,7 @@
 #include "tau-editor/profiler.h"
 #include "tau-editor/project_manager.h"
 #include "tau-editor/scene_view.h"
+#include "tau-editor/theme.h"
 #include "tau-editor/widgets.h"
 #include "tau/log.h"
 #include "tau/os.h"
@@ -32,20 +33,8 @@ namespace tau::editor::settings
 {
     namespace
     {
-        enum class theme_e : u8
-        {
-            DARK,
-            LIGHT,
-            CLASSIC,
-            COUNT,
-        };
-
-        constexpr const char* THEME_IDS[] = {"dark", "light", "classic"};
-        constexpr const char* THEME_NAMES[] = {"Dark", "Light", "Classic"};
-
         struct look_t
         {
-            theme_e theme = theme_e::DARK;
             f32 ui_scale = 1.0f;
             // the window manager's decorations instead of the editor's title bar
             bool system_title_bar = false;
@@ -182,26 +171,7 @@ namespace tau::editor::settings
             profiler::set_options(options);
         }
 
-        void apply_look()
-        {
-            // from the defaults: sizes scale once
-            ImGuiStyle& style = ImGui::GetStyle();
-            const f32 font_size = style.FontSizeBase;
-            style = ImGuiStyle();
-            style.FontSizeBase = font_size;
-            switch (look.theme)
-            {
-            case theme_e::LIGHT: ImGui::StyleColorsLight(&style); break;
-            case theme_e::CLASSIC: ImGui::StyleColorsClassic(&style); break;
-            default: ImGui::StyleColorsDark(&style); break;
-            }
-
-            // keeps platform windows looking like the main one
-            style.WindowRounding = 0.0f;
-            style.Colors[ImGuiCol_WindowBg].w = 1.0f;
-            style.ScaleAllSizes(look.ui_scale);
-            style.FontScaleMain = look.ui_scale;
-        }
+        void apply_look() { theme::set_ui_scale(look.ui_scale); }
 
         const char* clash(command_e command, ImGuiKeyChord chord)
         {
@@ -230,7 +200,7 @@ namespace tau::editor::settings
             ImGui::PushID(secondary ? 1 : 0);
 
             const char* other = chord != 0 ? clash(command, chord) : nullptr;
-            if (other) { ImGui::PushStyleColor(ImGuiCol_Text, widgets::WARNING_COLOR); }
+            if (other) { ImGui::PushStyleColor(ImGuiCol_Text, theme::color_vec(theme::color_e::WARNING_TEXT)); }
 
             const std::string text = capturing ? "Press keys..." : chord != 0 ? keymap::chord_name(chord) : "-";
             if (ImGui::Button((text + "##bind").c_str(), ImVec2(-FLT_MIN, 0.0f)))
@@ -343,18 +313,10 @@ namespace tau::editor::settings
         {
             bool changed = false;
 
-            i32 theme = static_cast<i32>(look.theme);
-            if (ImGui::Combo("Theme", &theme, THEME_NAMES, static_cast<i32>(theme_e::COUNT)))
-            {
-                look.theme = static_cast<theme_e>(theme);
-                apply_look();
-                changed = true;
-            }
-
             if (ImGui::SliderFloat("UI Scale", &look.ui_scale, 0.75f, 2.0f, "%.2f")) { apply_look(); }
             changed |= ImGui::IsItemDeactivatedAfterEdit();
 
-            if (ImGui::Checkbox("System title bar", &look.system_title_bar))
+            if (widgets::checkbox("System title bar", &look.system_title_bar))
             {
                 window::set_custom_title_bar(!look.system_title_bar);
                 changed = true;
@@ -434,11 +396,6 @@ namespace tau::editor::settings
                 commands::bind(command, {chord_at(0), chord_at(1)});
             }
 
-            const std::string theme = data.value("theme", std::string(THEME_IDS[0]));
-            for (size_t i = 0; i < std::size(THEME_IDS); i++)
-            {
-                if (theme == THEME_IDS[i]) { look.theme = static_cast<theme_e>(i); }
-            }
             look.ui_scale = std::clamp(data.value("ui_scale", 1.0f), 0.75f, 2.0f);
             look.system_title_bar = read_system_title_bar(data);
             window::set_custom_title_bar(!look.system_title_bar);
@@ -491,7 +448,6 @@ namespace tau::editor::settings
 
         const nlohmann::json data = {
             {"keymap",           std::move(bindings)                           },
-            {"theme",            THEME_IDS[static_cast<size_t>(look.theme)]    },
             {"ui_scale",         tidy(look.ui_scale)                           },
             {"system_title_bar", look.system_title_bar                         },
             {"snap",             std::move(snap)                               },

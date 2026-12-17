@@ -262,6 +262,7 @@ namespace tau::renderer
         // before any swapchain: a minimised start still builds the swapchain pipelines for the right format
         if (ctx.caps.headless) { ctx.surface_format = {VK_FORMAT_B8G8R8A8_SRGB, VK_COLOR_SPACE_SRGB_NONLINEAR_KHR}; }
         else if (ctx.surface != VK_NULL_HANDLE) { ctx.surface_format = swapchain::choose_format(ctx.surface); }
+        ctx.surface_gamma_format = swapchain::gamma_format(ctx.surface_format.format);
 
         for (frame_slot_t& slot : ctx.frames) { init_slot(slot); }
 
@@ -337,6 +338,7 @@ namespace tau::renderer
             TAU_LOG_ERROR("VULKAN", "The recreated surface lacks format {}: the swapchain pipelines do not match",
                           static_cast<i32>(ctx.surface_format.format));
             ctx.surface_format = swapchain::choose_format(ctx.surface);
+            ctx.surface_gamma_format = swapchain::gamma_format(ctx.surface_format.format);
         }
         return true;
     }

@@ -183,7 +183,7 @@ namespace tau::editor::import_edit
             {
                 if (sub.type_id != get_type_id<clip_t>()) { continue; }
                 bool imported = true;
-                if (ImGui::Checkbox(sub.stem.c_str(), &imported))
+                if (widgets::checkbox(sub.stem.c_str(), &imported))
                 {
                     settings.skipped_clips.push_back(sub.stem);
                     changed = true;
@@ -192,7 +192,7 @@ namespace tau::editor::import_edit
             for (auto it = settings.skipped_clips.begin(); it != settings.skipped_clips.end(); ++it)
             {
                 bool imported = false;
-                if (ImGui::Checkbox(it->c_str(), &imported))
+                if (widgets::checkbox(it->c_str(), &imported))
                 {
                     settings.skipped_clips.erase(it);
                     changed = true;
@@ -227,7 +227,7 @@ namespace tau::editor::import_edit
         entry_t* entry = guid != 0 ? entry_for(guid) : nullptr;
         if (!entry) { return; }
 
-        if (!ImGui::CollapsingHeader("Import Settings", ImGuiTreeNodeFlags_DefaultOpen)) { return; }
+        if (!widgets::collapsing_header("Import Settings", ImGuiTreeNodeFlags_DefaultOpen)) { return; }
 
         if (!entry->value)
         {

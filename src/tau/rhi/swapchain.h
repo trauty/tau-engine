@@ -25,6 +25,7 @@ namespace tau::renderer::swapchain
     {
         VkSwapchainKHR handle = VK_NULL_HANDLE;
         std::vector<VkImageView> views;
+        std::vector<VkImageView> gamma_views;
         std::vector<VkSemaphore> release_semaphores;
         u64 value = 0;
     };
@@ -44,6 +45,8 @@ namespace tau::renderer::swapchain
 
         std::vector<VkImage> images;
         std::vector<VkImageView> views;
+        // as ctx.surface_gamma_format, the UI's; empty without one
+        std::vector<VkImageView> gamma_views;
         // per image: signalled by the submit that draws it, waited by its present
         std::vector<VkSemaphore> release_semaphores;
 
@@ -55,6 +58,8 @@ namespace tau::renderer::swapchain
     // 8-bit sRGB with SRGB_NONLINEAR, else the first (logged); {} without formats
     TAU_ENGINE_API VkSurfaceFormatKHR choose_format(VkSurfaceKHR surface);
     TAU_ENGINE_API bool supports(VkSurfaceKHR surface, VkSurfaceFormatKHR format);
+    // an 8-bit sRGB format's UNORM twin where the device views swapchains as it, else UNDEFINED
+    VkFormat gamma_format(VkFormat format);
 
     // at the surface's extent, window_extent where the surface leaves it to the swapchain; the old one retired;
     // false: no surface or a zero extent (minimised), nothing changed and rebuild kept

@@ -1231,13 +1231,14 @@ namespace tau::renderer::graph
     }
 
     image_h import_image(graph_t& g, const char* name, VkImage image, VkImageView view, const image_desc_t& desc,
-                         VkImageLayout layout, VkImageLayout final_layout, u32 sampled)
+                         VkImageLayout layout, VkImageLayout final_layout, u32 sampled, VkImageView alias_view)
     {
         const image_h h = create_image(g, name, desc);
         graph_t::image_t& img = g.images[h.index];
         img.kind = IMPORTED;
         img.image = image;
         img.view = view;
+        img.alias_view = alias_view;
         img.sampled_id = sampled;
         img.initial_layout = layout;
         img.final_layout = final_layout;
@@ -1763,7 +1764,8 @@ namespace tau::renderer::graph
                 const bool keep = img.kind != TRANSIENT || img.last != p;
                 VkRenderingAttachmentInfo att = {
                     .sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO,
-                    .imageView = img.view,
+                    .imageView =
+                        (pass.flags & PASS_ALIAS_VIEWS) && img.alias_view != VK_NULL_HANDLE ? img.alias_view : img.view,
                     .imageLayout = a.layout,
                     .loadOp = u.load == load_e::CLEAR       ? VK_ATTACHMENT_LOAD_OP_CLEAR
                               : u.load == load_e::DONT_CARE ? VK_ATTACHMENT_LOAD_OP_DONT_CARE

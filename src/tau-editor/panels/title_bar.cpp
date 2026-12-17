@@ -6,6 +6,7 @@
 #include "tau-editor/editor_context.h"
 #include "tau-editor/history.h"
 #include "tau-editor/prefab_stage.h"
+#include "tau-editor/theme.h"
 #include "tau/asset.h"
 #include "tau/rhi/renderdoc.h"
 #include "tau/window.h"
@@ -140,6 +141,7 @@ namespace tau::editor::panels
                 commands::menu_item(ctx, command_e::STATS);
                 commands::menu_item(ctx, command_e::PROFILER);
                 commands::menu_item(ctx, command_e::RENDER_DEBUG);
+                commands::menu_item(ctx, command_e::THEME);
                 end_menu();
             }
         }
@@ -200,12 +202,15 @@ namespace tau::editor::panels
             {
                 if (kind == button_e::CLOSE)
                 {
-                    draw->AddRectFilled(pos, end, held ? IM_COL32(150, 32, 22, 255) : IM_COL32(196, 43, 28, 255));
-                    glyph = IM_COL32_WHITE;
+                    draw->AddRectFilled(pos, end,
+                                        held ? ImGui::GetColorU32(theme::over(theme::color_e::ERROR_BASE,
+                                                                              theme::color_e::CANVAS, 0.25f))
+                                             : theme::color(theme::color_e::ERROR_BASE));
+                    glyph = theme::color(theme::color_e::ON_ERROR);
                 }
                 else
                 {
-                    draw->AddRectFilled(pos, end, ImGui::GetColorU32(ImGuiCol_Text, held ? 0.16f : 0.09f));
+                    draw->AddRectFilled(pos, end, theme::color(theme::color_e::HOVER, held ? 2.0f : 1.0f));
                 }
             }
             draw_glyph(draw, kind, {pos.x + size.x * 0.5f, pos.y + size.y * 0.5f},

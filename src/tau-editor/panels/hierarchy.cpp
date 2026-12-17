@@ -12,6 +12,8 @@
 #include "tau-editor/prefab_edit.h"
 #include "tau-editor/prefab_stage.h"
 #include "tau-editor/scene_edit.h"
+#include "tau-editor/theme.h"
+#include "tau-editor/widgets.h"
 #include "tau/components/guid.h"
 #include "tau/components/prefab.h"
 #include "tau/components/tag.h"
@@ -487,10 +489,13 @@ namespace tau::editor::panels
                 const char* name = tag ? tag->name.c_str() : unnamed;
                 const bool part = reg.all_of<prefab_part_t>(row.entity);
                 const bool off = !enabled_system::enabled_in_hierarchy(reg, row.entity);
-                ImVec4 color = part ? ImVec4(0.45f, 0.72f, 1.0f, 1.0f) : style.Colors[ImGuiCol_Text];
-                // turned off, or below one
-                if (off) { color.w *= 0.45f; }
-                ImGui::PushStyleColor(ImGuiCol_Text, color);
+                // turned off (or below one) first, then prefab parts
+                using theme::color_e;
+                const color_e color = off        ? color_e::TEXT_DISABLED
+                                      : part     ? color_e::INFO_TEXT
+                                      : selected ? color_e::TEXT
+                                                 : color_e::TEXT_SECONDARY;
+                ImGui::PushStyleColor(ImGuiCol_Text, theme::color_vec(color));
                 ImGui::RenderTextEllipsis(ImGui::GetWindowDrawList(), ImVec2(label_x, rect.Min.y),
                                           ImVec2(right, rect.Max.y), right, name, nullptr, nullptr);
                 ImGui::PopStyleColor();
@@ -526,7 +531,7 @@ namespace tau::editor::panels
             ImGui::PushItemFlag(ImGuiItemFlags_NoNav, true);
             ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(0.0f, 0.0f));
             bool on = enabled_system::enabled(reg, row.entity);
-            if (ImGui::Checkbox("##enabled", &on)) { g.enable = std::make_pair(row.guid, on); }
+            if (widgets::checkbox("##enabled", &on)) { g.enable = std::make_pair(row.guid, on); }
             if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal)) { ImGui::SetTooltip(on ? "Enabled" : "Disabled"); }
             ImGui::PopStyleVar();
             ImGui::PopItemFlag();

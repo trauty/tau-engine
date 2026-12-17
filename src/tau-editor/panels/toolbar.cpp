@@ -7,6 +7,8 @@
 #include "tau-editor/handles.h"
 #include "tau-editor/prefab_stage.h"
 #include "tau-editor/settings.h"
+#include "tau-editor/theme.h"
+#include "tau-editor/widgets.h"
 
 namespace tau::editor::panels
 {
@@ -32,7 +34,10 @@ namespace tau::editor::panels
         ImGui::SetNextWindowClass(&window_class);
 
         ImGuiWindowFlags flags = ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoScrollbar;
+        // part of the window's frame
+        ImGui::PushStyleColor(ImGuiCol_WindowBg, theme::color_vec(theme::color_e::CANVAS));
         ImGui::Begin("Toolbar", nullptr, flags);
+        ImGui::PopStyleColor();
         // docking ignores size constraints: the node takes the height, the central node the rest
         if (ImGuiDockNode* node = ImGui::GetWindowDockNode(); node && node->SizeRef.y != height)
         {
@@ -65,7 +70,11 @@ namespace tau::editor::panels
 
         if (ctx.mode == editor_mode_e::EDIT)
         {
+            // the green fill only while it can run
+            widgets::push_button_colors(commands::enabled(ctx, command_e::PLAY) ? widgets::button_e::PRIMARY
+                                                                                : widgets::button_e::NORMAL);
             commands::button(ctx, command_e::PLAY);
+            widgets::pop_button_colors();
             if (prefab_stage::is_open() && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
             {
                 ImGui::SetTooltip("Go back to the scene to play it");
@@ -73,12 +82,18 @@ namespace tau::editor::panels
         }
         else
         {
+            widgets::push_button_colors(widgets::button_e::DANGER);
             commands::button(ctx, command_e::STOP);
+            widgets::pop_button_colors();
+
+            ImGui::SameLine();
+            widgets::chip("Playing", theme::color_e::ACCENT, theme::color_e::ON_ACCENT);
+            if (ImGui::IsItemHovered()) { ImGui::SetTooltip("Edits made while playing revert at Stop."); }
 
             if (game_code::reload_pending())
             {
                 ImGui::SameLine();
-                ImGui::TextColored(ImVec4(1.0f, 0.75f, 0.3f, 1.0f), "Reload pending");
+                ImGui::TextColored(theme::color_vec(theme::color_e::WARNING_TEXT), "Reload pending");
                 if (ImGui::IsItemHovered()) { ImGui::SetTooltip("The game library was rebuilt, it reloads on Stop."); }
             }
         }

@@ -206,6 +206,8 @@ namespace tau::renderer::frame
         {
             VkImage swapchain = VK_NULL_HANDLE;
             VkImageView swapchain_view = VK_NULL_HANDLE;
+            // its UNORM view for the UI, null without one
+            VkImageView swapchain_gamma_view = VK_NULL_HANDLE;
         };
 
 #ifdef TAU_ENABLE_PROFILING
@@ -1299,7 +1301,8 @@ namespace tau::renderer::frame
                                                        .width = g_swapchain.extent.width,
                                                        .height = g_swapchain.extent.height,
                                                        .clear = OUTPUT_CLEAR},
-                                                      VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
+                                                      VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR,
+                                                      BINDLESS_NONE, in.swapchain_gamma_view);
             }
             for (u32 i = 0; i < view_count; i++)
             {
@@ -1704,6 +1707,7 @@ namespace tau::renderer::frame
         {
             inputs.swapchain = g_swapchain.images[index];
             inputs.swapchain_view = g_swapchain.views[index];
+            if (!g_swapchain.gamma_views.empty()) { inputs.swapchain_gamma_view = g_swapchain.gamma_views[index]; }
         }
         record_graph(cmd, inputs);
 

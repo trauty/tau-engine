@@ -2,6 +2,7 @@
 
 #include "imgui.h"
 #include "tau-editor/panels/inspector.h"
+#include "tau-editor/theme.h"
 #include "tau-editor/widgets.h"
 
 #include <algorithm>
@@ -10,20 +11,18 @@ namespace tau::editor::panels
 {
     namespace
     {
-        constexpr ImVec4 SET_COLOR = {0.45f, 0.72f, 1.0f, 1.0f};
-
         struct marks_t
         {
             std::span<const u32> set;
             std::span<const renderer::settings::pin_t> pinned;
         };
 
-        void draw_mark(ImVec4 color)
+        void draw_mark(theme::color_e color)
         {
             const ImVec2 pos = ImGui::GetCursorScreenPos();
             ImGui::GetWindowDrawList()->AddRectFilled(ImVec2(pos.x - 6.0f, pos.y + 1.0f),
                                                       ImVec2(pos.x - 3.0f, pos.y + ImGui::GetFrameHeight() - 1.0f),
-                                                      ImGui::GetColorU32(color));
+                                                      theme::color(color));
         }
 
         void draw_struct(world_t& world, reflection::ref_t instance, u32 parent, const marks_t& marks,
@@ -63,7 +62,10 @@ namespace tau::editor::panels
                     ImGui::TableNextRow();
                     ImGui::TableNextColumn();
 
-                    if (pinned || is_set) { draw_mark(pinned ? widgets::WARNING_COLOR : SET_COLOR); }
+                    if (pinned || is_set)
+                    {
+                        draw_mark(pinned ? theme::color_e::WARNING_TEXT : theme::color_e::INFO_TEXT);
+                    }
 
                     ImGui::BeginDisabled(pinned);
                     if (draw_field(world, instance, field) && !out) { out = override_edit_t{path, false}; }

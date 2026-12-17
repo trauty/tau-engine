@@ -5,6 +5,8 @@
 #include "tau-editor/editor_context.h"
 #include "tau-editor/import_edit.h"
 #include "tau-editor/panels/inspector.h"
+#include "tau-editor/theme.h"
+#include "tau-editor/widgets.h"
 #include "tau/asset.h"
 #include "tau/assets/import_settings.h"
 #include "tau/log.h"
@@ -80,7 +82,7 @@ namespace tau::editor::project_settings
                 }
                 if (!name.empty() && std::count(g_layers.names.begin(), g_layers.names.end(), name) > 1)
                 {
-                    ImGui::TextColored(ImVec4(1.0f, 0.5f, 0.3f, 1.0f), "Another slot has this name");
+                    ImGui::TextColored(theme::color_vec(theme::color_e::ERROR_TEXT), "Another slot has this name");
                 }
                 ImGui::PopID();
             }
@@ -117,7 +119,7 @@ namespace tau::editor::project_settings
                     ImGui::TableNextColumn();
                     ImGui::PushID(static_cast<i32>(a * physics::MAX_LAYERS + b));
                     bool collide = g_layers.collide(a, b);
-                    if (ImGui::Checkbox("##c", &collide))
+                    if (widgets::checkbox("##c", &collide))
                     {
                         g_layers.set_collide(a, b, collide);
                         changed = true;
@@ -224,7 +226,7 @@ namespace tau::editor::project_settings
             if (ImGui::Button("Revert")) { load(ctx); }
             ImGui::EndDisabled();
 
-            if (ImGui::CollapsingHeader("Runtime", ImGuiTreeNodeFlags_DefaultOpen))
+            if (widgets::collapsing_header("Runtime", ImGuiTreeNodeFlags_DefaultOpen))
             {
                 ImGui::TextDisabled("What the game runs with; standalone builds take them from the cook.");
                 ImGui::BeginDisabled(!editing);
@@ -232,14 +234,14 @@ namespace tau::editor::project_settings
                 ImGui::EndDisabled();
             }
 
-            if (ImGui::CollapsingHeader("Import Defaults", ImGuiTreeNodeFlags_DefaultOpen))
+            if (widgets::collapsing_header("Import Defaults", ImGuiTreeNodeFlags_DefaultOpen))
             {
                 ImGui::BeginDisabled(!editing);
                 draw_import_defaults(world);
                 ImGui::EndDisabled();
             }
 
-            if (ImGui::CollapsingHeader("Physics Layers"))
+            if (widgets::collapsing_header("Physics Layers"))
             {
                 ImGui::TextDisabled("Colliders keep a slot's number; each Play starts from these.");
                 ImGui::BeginDisabled(!editing);

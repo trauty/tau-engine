@@ -4,6 +4,7 @@
 #include "imgui_internal.h"
 #include "tau-editor/editor_context.h"
 #include "tau-editor/panels/console.h"
+#include "tau-editor/widgets.h"
 #include "tau/engine.h"
 #include "tau/log.h"
 #include "tau/os.h"
@@ -283,7 +284,7 @@ namespace tau::editor::project_manager
             }
         }
 
-        if (ImGui::CollapsingHeader("New Project", ImGuiTreeNodeFlags_DefaultOpen))
+        if (widgets::collapsing_header("New Project", ImGuiTreeNodeFlags_DefaultOpen))
         {
             static char name_buf[128] = "";
             static char loc_buf[1024] = "";
@@ -316,7 +317,7 @@ namespace tau::editor::project_manager
             }
         }
 
-        if (ImGui::CollapsingHeader("Open Project", ImGuiTreeNodeFlags_DefaultOpen))
+        if (widgets::collapsing_header("Open Project", ImGuiTreeNodeFlags_DefaultOpen))
         {
             ImGui::BeginDisabled(dialog_open);
             if (ImGui::Button("Open Project..."))
@@ -335,7 +336,7 @@ namespace tau::editor::project_manager
             ImGui::EndDisabled();
         }
 
-        if (ImGui::CollapsingHeader("Recent Projects", ImGuiTreeNodeFlags_DefaultOpen))
+        if (widgets::collapsing_header("Recent Projects", ImGuiTreeNodeFlags_DefaultOpen))
         {
             if (g_recents.empty()) { ImGui::TextDisabled("No recent projects"); }
 

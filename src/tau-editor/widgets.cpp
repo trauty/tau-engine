@@ -30,6 +30,89 @@ namespace tau::editor::widgets
         f32 to_linear(f32 srgb) { return srgb <= 0.04045f ? srgb / 12.92f : std::pow((srgb + 0.055f) / 1.055f, 2.4f); }
     } // namespace
 
+    void push_button_colors(button_e kind)
+    {
+        using theme::color_e;
+        color_e fill = color_e::SURFACE_ELEVATED, ink = color_e::TEXT, border = color_e::BORDER_ELEVATED;
+        ImVec4 hovered = theme::over(color_e::SURFACE_ELEVATED, color_e::HOVER);
+        ImVec4 held = theme::over(color_e::SURFACE_ELEVATED, color_e::HOVER, 2.0f);
+        switch (kind)
+        {
+        case button_e::PRIMARY:
+            fill = border = color_e::ACCENT;
+            ink = color_e::ON_ACCENT;
+            hovered = theme::color_vec(color_e::ACCENT_HOVER);
+            held = theme::color_vec(color_e::ACCENT_PRESSED);
+            break;
+        case button_e::TOGGLED:
+            fill = border = color_e::INFO_BASE;
+            ink = color_e::ON_INFO;
+            hovered = theme::color_vec(color_e::INFO_TEXT);
+            held = theme::color_vec(color_e::INFO_BASE);
+            break;
+        case button_e::DANGER:
+            hovered = theme::color_vec(color_e::ERROR_BASE);
+            held = theme::over(color_e::ERROR_BASE, color_e::CANVAS, 0.25f);
+            break;
+        case button_e::NORMAL: break;
+        }
+        ImGui::PushStyleColor(ImGuiCol_Button, theme::color_vec(fill));
+        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, hovered);
+        ImGui::PushStyleColor(ImGuiCol_ButtonActive, held);
+        ImGui::PushStyleColor(ImGuiCol_Text, theme::color_vec(ink));
+        ImGui::PushStyleColor(ImGuiCol_Border, theme::color_vec(border));
+    }
+
+    void pop_button_colors() { ImGui::PopStyleColor(5); }
+
+    bool checkbox(const char* label, bool* value)
+    {
+        using theme::color_e;
+        const bool on = *value;
+        if (on)
+        {
+            ImGui::PushStyleColor(ImGuiCol_FrameBgHovered, theme::color_vec(color_e::ACCENT_HOVER));
+            ImGui::PushStyleColor(ImGuiCol_FrameBgActive, theme::color_vec(color_e::ACCENT_PRESSED));
+        }
+        const bool changed = ImGui::Checkbox(label, value);
+        if (on) { ImGui::PopStyleColor(2); }
+        return changed;
+    }
+
+    bool radio_button(const char* label, bool active)
+    {
+        ImGui::PushStyleColor(ImGuiCol_CheckMark, theme::color_vec(theme::color_e::ACCENT));
+        const bool clicked = ImGui::RadioButton(label, active);
+        ImGui::PopStyleColor();
+        return clicked;
+    }
+
+    bool collapsing_header(const char* label, ImGuiTreeNodeFlags flags)
+    {
+        using theme::color_e;
+        ImGui::PushStyleColor(ImGuiCol_Header, theme::color_vec(color_e::SURFACE_ELEVATED));
+        ImGui::PushStyleColor(ImGuiCol_HeaderHovered, theme::over(color_e::SURFACE_ELEVATED, color_e::HOVER));
+        ImGui::PushStyleColor(ImGuiCol_HeaderActive, theme::over(color_e::SURFACE_ELEVATED, color_e::HOVER, 2.0f));
+        ImFont* heading = theme::heading_font();
+        if (heading) { ImGui::PushFont(heading, 0.0f); }
+        const bool open = ImGui::CollapsingHeader(label, flags);
+        if (heading) { ImGui::PopFont(); }
+        ImGui::PopStyleColor(3);
+        return open;
+    }
+
+    void chip(const char* text, theme::color_e fill, theme::color_e ink)
+    {
+        const ImVec2 text_size = ImGui::CalcTextSize(text);
+        const f32 pad = theme::space(theme::space_e::M);
+        const ImVec2 size(text_size.x + pad * 2.0f, ImGui::GetFrameHeight());
+        const ImVec2 pos = ImGui::GetCursorScreenPos();
+        ImGui::Dummy(size);
+        ImDrawList* draw = ImGui::GetWindowDrawList();
+        draw->AddRectFilled(pos, ImVec2(pos.x + size.x, pos.y + size.y), theme::color(fill), size.y * 0.5f);
+        draw->AddText(ImVec2(pos.x + pad, pos.y + std::round((size.y - text_size.y) * 0.5f)), theme::color(ink), text);
+    }
+
     std::string_view asset_file_name(std::string_view path)
     {
         const size_t slash = path.find_last_of('/');

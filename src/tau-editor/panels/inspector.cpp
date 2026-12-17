@@ -13,6 +13,7 @@
 #include "tau-editor/prefab_stage.h"
 #include "tau-editor/preview.h"
 #include "tau-editor/scene_edit.h"
+#include "tau-editor/theme.h"
 #include "tau-editor/widgets.h"
 #include "tau/asset.h"
 #include "tau/assets/material.h"
@@ -374,7 +375,7 @@ namespace tau::editor::panels
                 if (!first) { ImGui::SameLine(); }
                 first = false;
                 bool on = ((current >> bit) & 1u) != 0;
-                if (ImGui::Checkbox(name, &on)) { next = on ? next | (1ull << bit) : next & ~(1ull << bit); }
+                if (widgets::checkbox(name, &on)) { next = on ? next | (1ull << bit) : next & ~(1ull << bit); }
             }
             ImGui::PopID();
             const char* hidden = std::strstr(label, "##");
@@ -424,7 +425,7 @@ namespace tau::editor::panels
             switch (reflection::widget_of(field, kind))
             {
             case widget_e::NONE: return false;
-            case widget_e::CHECKBOX: return ImGui::Checkbox(label, static_cast<bool*>(data));
+            case widget_e::CHECKBOX: return widgets::checkbox(label, static_cast<bool*>(data));
             case widget_e::CHOICE:
                 changed = draw_choice(label, data, layout.scalar, *reflection::attr<reflection::choices_t>(*field));
                 break;
@@ -663,14 +664,12 @@ namespace tau::editor::panels
             return changed;
         }
 
-        constexpr ImVec4 PREFAB_COLOR = {0.45f, 0.72f, 1.0f, 1.0f};
-
         void mark_override()
         {
             const ImVec2 at = ImGui::GetCursorScreenPos();
             ImGui::GetWindowDrawList()->AddRectFilled(ImVec2(at.x - 6.0f, at.y + 1.0f),
                                                       ImVec2(at.x - 3.0f, at.y + ImGui::GetFrameHeight() - 1.0f),
-                                                      ImGui::GetColorU32(PREFAB_COLOR));
+                                                      theme::color(theme::color_e::INFO_TEXT));
         }
 
         bool draw_one_field(tau::world_t& world, const reflection::type_t& owner_type, void* object,
@@ -830,7 +829,7 @@ namespace tau::editor::panels
             const prefab_instance_t& instance = world.registry.get<prefab_instance_t>(root);
             const bool unsaved = widgets::asset_unsaved(instance.prefab);
 
-            ImGui::TextColored(PREFAB_COLOR, "Prefab");
+            ImGui::TextColored(theme::color_vec(theme::color_e::INFO_TEXT), "Prefab");
             ImGui::SameLine();
             ImGui::TextUnformatted(path.empty()
                                        ? "missing"
@@ -944,7 +943,7 @@ namespace tau::editor::panels
                     const entity_ref_t entity{&world, selected_entity};
                     bool on = entity.enabled();
                     if (overrides.contains(std::string(type_key<disabled_t>()))) { mark_override(); }
-                    if (ImGui::Checkbox("Enabled", &on))
+                    if (widgets::checkbox("Enabled", &on))
                     {
                         entity.set_enabled_now(on);
                         history::edited(world, target, on ? "Enable Entity" : "Disable Entity");
@@ -983,9 +982,9 @@ namespace tau::editor::panels
                             const bool running = state == enabled_system::state_e::ON;
                             if (!running)
                             {
-                                ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+                                ImGui::PushStyleColor(ImGuiCol_Text, theme::color_vec(theme::color_e::TEXT_DISABLED));
                             }
-                            bool header_open = ImGui::CollapsingHeader(
+                            bool header_open = widgets::collapsing_header(
                                 header.c_str(), ImGuiTreeNodeFlags_DefaultOpen | ImGuiTreeNodeFlags_AllowOverlap);
                             if (!running) { ImGui::PopStyleColor(); }
                             show_tooltip(reflection::tooltip_of(*type));
@@ -995,7 +994,7 @@ namespace tau::editor::panels
                                 ImGui::SameLine(ImGui::GetWindowWidth() - 30.0f - ImGui::GetFrameHeight() -
                                                 ImGui::GetStyle().ItemSpacing.x);
                                 bool on = state != enabled_system::state_e::OFF;
-                                if (ImGui::Checkbox("##enabled", &on))
+                                if (widgets::checkbox("##enabled", &on))
                                 {
                                     ops->set_enabled(world.registry, selected_entity, on);
                                     history::edited(world, target,

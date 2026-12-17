@@ -2,6 +2,7 @@
 
 #include "imgui.h"
 #include "tau-editor/history.h"
+#include "tau-editor/theme.h"
 
 #include <cstddef>
 #include <limits>
@@ -35,7 +36,7 @@ namespace tau::editor::panels
                 ImGui::PushID(static_cast<i32>(i));
 
                 const bool undone = i >= applied;
-                if (undone) { ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled)); }
+                if (undone) { ImGui::PushStyleColor(ImGuiCol_Text, theme::color_vec(theme::color_e::TEXT_DISABLED)); }
 
                 const std::string label(history::step_label(i));
                 ImGui::BeginDisabled(i + 1 < floor);

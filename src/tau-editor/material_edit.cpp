@@ -249,7 +249,7 @@ namespace tau::editor::material_edit
                 {
                     domain_changed |= ImGui::SliderFloat("Alpha Cutoff", &mat->alpha_cutoff, 0.0f, 1.0f);
                 }
-                domain_changed |= ImGui::Checkbox("Double Sided", &mat->double_sided);
+                domain_changed |= widgets::checkbox("Double Sided", &mat->double_sided);
             }
 
             if (!shader || mat->data.empty())
@@ -400,7 +400,7 @@ namespace tau::editor::material_edit
                     case shader_member_type_e::BOOL:
                     {
                         bool as_bool = *static_cast<u32*>(slot) != 0u;
-                        if (ImGui::Checkbox(label, &as_bool))
+                        if (widgets::checkbox(label, &as_bool))
                         {
                             *static_cast<u32*>(slot) = as_bool ? 1u : 0u;
                             member_changed = true;

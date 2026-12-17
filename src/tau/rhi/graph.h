@@ -93,6 +93,9 @@ namespace tau::renderer::graph
         PASS_NONE = 0,
         // never culled (readbacks, captures)
         PASS_SIDE_EFFECT = 1 << 0,
+        // its attachments through their images' alias views (import_image's): the swapchain's UNORM view, the UI
+        // blending in sRGB space
+        PASS_ALIAS_VIEWS = 1 << 1,
     };
 
     struct graph_t;
@@ -170,6 +173,8 @@ namespace tau::renderer::graph
             bool failed = false;
             VkImage image = VK_NULL_HANDLE;
             VkImageView view = VK_NULL_HANDLE;
+            // imported: another format's view for PASS_ALIAS_VIEWS passes
+            VkImageView alias_view = VK_NULL_HANDLE;
             u32 sampled_id = BINDLESS_NONE;
             // mip 0's storage slot; with several levels every level's at first_mip_storage in mip_storage_ids
             u32 storage_id = BINDLESS_NONE;
@@ -276,10 +281,11 @@ namespace tau::renderer::graph
     // key: tells apart the images of one name (a slot, a view), 0 for none. Declared again in the frame: the same
     // handle (another desc fails compile). A fixed size (no extent_hash)
     TAU_ENGINE_API image_h persistent_image(graph_t& g, const char* name, const image_desc_t& desc, u32 key = 0);
-    // final_layout UNDEFINED: left as the last pass used it; set: reached even when no pass uses the image
+    // final_layout UNDEFINED: left as the last pass used it; set: reached even when no pass uses the image;
+    // alias_view: the view PASS_ALIAS_VIEWS passes attach
     TAU_ENGINE_API image_h import_image(graph_t& g, const char* name, VkImage image, VkImageView view,
                                         const image_desc_t& desc, VkImageLayout layout, VkImageLayout final_layout,
-                                        u32 sampled_id = BINDLESS_NONE);
+                                        u32 sampled_id = BINDLESS_NONE, VkImageView alias_view = VK_NULL_HANDLE);
 
     TAU_ENGINE_API buffer_h create_buffer(graph_t& g, const char* name, const buffer_desc_t& desc);
     // key as persistent_image's; created with every buffer usage, so only a changed size starts it over

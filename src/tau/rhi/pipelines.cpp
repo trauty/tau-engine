@@ -285,7 +285,12 @@ namespace tau::renderer::pipelines
                 for (u32 i = 0; i < d.color_count; i++)
                 {
                     const VkFormat f = static_cast<VkFormat>(d.color_formats[i]);
-                    color_formats[i] = f == VK_FORMAT_UNDEFINED ? ctx.surface_format.format : f;
+                    const bool gamma =
+                        f == TAU_FORMAT_SWAPCHAIN_GAMMA && ctx.surface_gamma_format != VK_FORMAT_UNDEFINED;
+                    color_formats[i] = gamma ? ctx.surface_gamma_format
+                                       : f == VK_FORMAT_UNDEFINED || f == TAU_FORMAT_SWAPCHAIN_GAMMA
+                                           ? ctx.surface_format.format
+                                           : f;
                 }
                 const VkPipelineRenderingCreateInfo rendering = {
                     .sType = VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO,

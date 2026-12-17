@@ -14,6 +14,7 @@
 #include "tau-editor/prefab_stage.h"
 #include "tau-editor/profiler.h"
 #include "tau-editor/settings.h"
+#include "tau-editor/theme.h"
 #include "tau-editor/widgets.h"
 #include "tau/asset.h"
 #include "tau/assets/material.h"
@@ -139,7 +140,7 @@ namespace tau::editor::scene_view
             // the view is not what the renderer draws by default
             if (debug_count > 0)
             {
-                ImGui::PushStyleColor(ImGuiCol_Text, widgets::WARNING_COLOR);
+                ImGui::PushStyleColor(ImGuiCol_Text, theme::color_vec(theme::color_e::WARNING_TEXT));
                 if (ImGui::Button(debug_label)) { graphics_settings::open_debug(); }
                 ImGui::PopStyleColor();
                 if (ImGui::IsItemHovered())
@@ -289,8 +290,12 @@ namespace tau::editor::scene_view
 
         // the main view's luminance histogram over EV100: the metered band brighter, the auto range's ends grey, the
         // metered EV yellow, the adapted one white
+        // the plates under text over the scene
+        ImU32 overlay_color() { return theme::color(theme::color_e::CANVAS, 0.63f); }
+
         void draw_exposure_histogram(ImDrawList* draw, ImVec2 at, const renderer::exposure::stats_t& e)
         {
+            using theme::color_e;
             constexpr f32 WIDTH = 256.0f;
             constexpr f32 HEIGHT = 56.0f;
             const auto x_of = [&](f32 ev)
@@ -299,7 +304,7 @@ namespace tau::editor::scene_view
                 return at.x + std::clamp(t, 0.0f, 1.0f) * WIDTH;
             };
             draw->AddRectFilled({at.x - 4.0f, at.y - 2.0f}, {at.x + WIDTH + 4.0f, at.y + HEIGHT + 14.0f},
-                                IM_COL32(0, 0, 0, 160), 3.0f);
+                                overlay_color(), theme::radius(theme::radius_e::SMALL));
             u32 most = 1;
             for (const u32 b : e.bins) { most = std::max(most, b); }
             const f32 low = e.meter_low * static_cast<f32>(e.samples);
@@ -316,20 +321,21 @@ namespace tau::editor::scene_view
                 const f32 h = std::sqrt(c / static_cast<f32>(most)) * HEIGHT;
                 const f32 x = at.x + static_cast<f32>(i) * bar;
                 draw->AddRectFilled({x, at.y + HEIGHT - h}, {x + bar, at.y + HEIGHT},
-                                    metered ? IM_COL32(120, 190, 255, 230) : IM_COL32(90, 110, 140, 200));
+                                    theme::color(metered ? color_e::INFO_TEXT : color_e::TEXT_DISABLED));
             }
             for (const f32 ev : {e.min_ev100, e.max_ev100})
             {
-                draw->AddLine({x_of(ev), at.y}, {x_of(ev), at.y + HEIGHT}, IM_COL32(150, 150, 150, 200));
+                draw->AddLine({x_of(ev), at.y}, {x_of(ev), at.y + HEIGHT}, theme::color(color_e::TEXT_MUTED));
             }
-            draw->AddLine({x_of(e.target), at.y}, {x_of(e.target), at.y + HEIGHT}, IM_COL32(255, 210, 60, 255), 2.0f);
-            draw->AddLine({x_of(e.ev100), at.y}, {x_of(e.ev100), at.y + HEIGHT}, IM_COL32(255, 255, 255, 255));
+            draw->AddLine({x_of(e.target), at.y}, {x_of(e.target), at.y + HEIGHT}, theme::color(color_e::WARNING_BASE),
+                          2.0f);
+            draw->AddLine({x_of(e.ev100), at.y}, {x_of(e.ev100), at.y + HEIGHT}, theme::color(color_e::TEXT));
             char label[64];
             std::snprintf(label, sizeof(label), "EV100 %.0f", TAU_EXPOSURE_MIN_EV100);
-            draw->AddText({at.x, at.y + HEIGHT}, IM_COL32(200, 200, 200, 200), label);
+            draw->AddText({at.x, at.y + HEIGHT}, theme::color(color_e::TEXT_SECONDARY), label);
             std::snprintf(label, sizeof(label), "%.0f", TAU_EXPOSURE_MIN_EV100 + TAU_EXPOSURE_EV_RANGE);
-            draw->AddText({at.x + WIDTH - ImGui::CalcTextSize(label).x, at.y + HEIGHT}, IM_COL32(200, 200, 200, 200),
-                          label);
+            draw->AddText({at.x + WIDTH - ImGui::CalcTextSize(label).x, at.y + HEIGHT},
+                          theme::color(color_e::TEXT_SECONDARY), label);
         }
 
         // the profiler's line and the renderer's stats lines for the scene view, top left, the exposure histogram under
@@ -345,8 +351,8 @@ namespace tau::editor::scene_view
             const ImVec2 pos = {at.x + 8.0f, at.y + 8.0f};
             const ImVec2 size = ImGui::CalcTextSize(text);
             draw->AddRectFilled({pos.x - 4.0f, pos.y - 2.0f}, {pos.x + size.x + 4.0f, pos.y + size.y + 2.0f},
-                                IM_COL32(0, 0, 0, 160), 3.0f);
-            draw->AddText(pos, IM_COL32(255, 255, 255, 230), text);
+                                overlay_color(), theme::radius(theme::radius_e::SMALL));
+            draw->AddText(pos, theme::color(theme::color_e::TEXT), text);
             const renderer::exposure::stats_t ex = renderer::exposure::stats(renderer::frame::MAIN_VIEW);
             if (ex.valid && ex.is_auto && ex.samples > 0)
             {
@@ -366,8 +372,8 @@ namespace tau::editor::scene_view
             const ImVec2 extent = ImGui::CalcTextSize(text);
             const ImVec2 pos = {at.x + 8.0f, at.y + size.y - extent.y - 8.0f};
             draw->AddRectFilled({pos.x - 4.0f, pos.y - 2.0f}, {pos.x + extent.x + 4.0f, pos.y + extent.y + 2.0f},
-                                IM_COL32(0, 0, 0, 160), 3.0f);
-            draw->AddText(pos, IM_COL32(255, 255, 255, 230), text);
+                                overlay_color(), theme::radius(theme::radius_e::SMALL));
+            draw->AddText(pos, theme::color(theme::color_e::TEXT), text);
         }
     } // namespace
 

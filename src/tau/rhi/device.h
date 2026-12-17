@@ -35,6 +35,8 @@ namespace tau::renderer::device
         bool debug_utils = false;
         // VK_EXT_memory_budget: the driver's per-process budget in memory_totals()
         bool memory_budget = false;
+        // VK_KHR_swapchain_mutable_format: swapchain images also viewed as UNORM (the UI blends in sRGB space)
+        bool swapchain_mutable_format = false;
         // hardware rays (BLAS / TLAS), else software rays
         bool ray_query = false;
         // the mesh raster path, else the vertex path

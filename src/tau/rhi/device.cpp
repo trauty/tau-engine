@@ -224,6 +224,7 @@ namespace tau::renderer::device
             bool shader_stats = false;
             // the driver's per-process budget (VMA reads it)
             bool memory_budget = false;
+            bool swapchain_mutable_format = false;
             // the hardware tiers the GPU has, and those used (unless forced off)
             bool has_ray_query = false;
             bool has_mesh_shader = false;
@@ -336,6 +337,8 @@ namespace tau::renderer::device
 
             c.shader_stats = config.shader_stats && pe_ext && have.pe.pipelineExecutableInfo;
             c.memory_budget = has_extension(exts, VK_EXT_MEMORY_BUDGET_EXTENSION_NAME);
+            c.swapchain_mutable_format =
+                surface != VK_NULL_HANDLE && has_extension(exts, VK_KHR_SWAPCHAIN_MUTABLE_FORMAT_EXTENSION_NAME);
             return c;
         }
 
@@ -448,6 +451,7 @@ namespace tau::renderer::device
         ctx.queue_fam_indices = chosen.families;
         ctx.caps.shader_stats = chosen.shader_stats;
         ctx.caps.memory_budget = chosen.memory_budget;
+        ctx.caps.swapchain_mutable_format = chosen.swapchain_mutable_format;
         ctx.caps.ray_query = chosen.ray_query;
         ctx.caps.mesh_shader = chosen.mesh_shader;
         ctx.caps.max_mesh_groups = chosen.max_mesh_groups;
@@ -482,6 +486,7 @@ namespace tau::renderer::device
         }
         if (chosen.shader_stats) { exts.push_back(VK_KHR_PIPELINE_EXECUTABLE_PROPERTIES_EXTENSION_NAME); }
         if (chosen.memory_budget) { exts.push_back(VK_EXT_MEMORY_BUDGET_EXTENSION_NAME); }
+        if (chosen.swapchain_mutable_format) { exts.push_back(VK_KHR_SWAPCHAIN_MUTABLE_FORMAT_EXTENSION_NAME); }
 
         features_t features = wanted(chosen.optional, chosen.ray_query, chosen.mesh_shader, chosen.shader_stats);
 

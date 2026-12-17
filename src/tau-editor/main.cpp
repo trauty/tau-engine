@@ -38,6 +38,7 @@
 #include "tau-editor/scene_io.h"
 #include "tau-editor/scene_view.h"
 #include "tau-editor/settings.h"
+#include "tau-editor/theme.h"
 #include "tau-editor/thumbnails.h"
 #include "tau/asset.h"
 #include "tau/engine.h"
@@ -126,31 +127,6 @@ static ImGuiID default_dock_layout()
     return dockspace_id;
 }
 
-// Inter for the UI, Noto Sans CJK merged in for what Inter lacks (both SIL OFL, lib/fonts); glyphs bake when first
-// drawn; ImGui's own font without the files
-static void load_fonts()
-{
-    constexpr f32 SIZE = 15.0f;
-    ImGuiIO& io = ImGui::GetIO();
-    const std::filesystem::path dir = tau::editor::project_manager::engine_layout().root / "lib" / "fonts";
-    const std::string ui = (dir / "inter" / "Inter-Regular.ttf").string();
-    const std::string cjk = (dir / "noto-cjk" / "NotoSansCJKsc-Regular.otf").string();
-
-    std::error_code ec;
-    if (!std::filesystem::is_regular_file(ui, ec) || !io.Fonts->AddFontFromFileTTF(ui.c_str(), SIZE))
-    {
-        TAU_LOG_WARN("EDITOR", "No UI font at {}: ImGui's own", ui);
-        io.Fonts->AddFontDefaultVector();
-        return;
-    }
-    ImFontConfig merge;
-    merge.MergeMode = true;
-    if (!std::filesystem::is_regular_file(cjk, ec) || !io.Fonts->AddFontFromFileTTF(cjk.c_str(), SIZE, &merge))
-    {
-        TAU_LOG_WARN("EDITOR", "No CJK font at {}: those characters show as '?'", cjk);
-    }
-}
-
 // XWayland reports zero-size monitors while every monitor is off, and ImGui asserts on them
 static void new_imgui_frame()
 {
@@ -181,6 +157,8 @@ static void new_imgui_frame()
 
 static void update_editor_ui(tau::editor_context_t& ctx)
 {
+    tau::editor::theme::update();
+
     // opening replaces the world: before anything holds it
     tau::editor::project_open::update(ctx);
 
@@ -214,7 +192,10 @@ static void update_editor_ui(tau::editor_context_t& ctx)
     new_imgui_frame();
 
     static const ImGuiID dockspace_id = default_dock_layout();
+    // the gaps between the panels are the window's frame
+    ImGui::PushStyleColor(ImGuiCol_WindowBg, tau::editor::theme::color_vec(tau::editor::theme::color_e::CANVAS));
     ImGui::DockSpaceOverViewport(dockspace_id, ImGui::GetMainViewport(), ImGuiDockNodeFlags_None);
+    ImGui::PopStyleColor();
 
     tau::editor::panels::draw_title_bar(ctx);
     tau::editor::scene_view::draw(world, ctx);
@@ -229,6 +210,7 @@ static void update_editor_ui(tau::editor_context_t& ctx)
     tau::editor::project_settings::draw(world, ctx);
     tau::editor::graphics_settings::draw(world, ctx);
     tau::editor::profiler::draw();
+    tau::editor::theme::draw_window();
     // one modal at a time: a waiting command cancels the switch, then asks
     tau::editor::project_open::draw_gate(ctx);
     if (!tau::editor::project_open::busy()) { tau::editor::commands::draw_unsaved_prompt(ctx); }
@@ -317,7 +299,7 @@ int main(int argc, char** argv)
     // arrows, Space and Enter in the panels; the keyboard stays the game's in Play (WantCaptureKeyboard only for text)
     io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
     io.ConfigNavCaptureKeyboard = false;
-    load_fonts();
+    tau::editor::theme::init();
     ImGui_ImplSDL3_InitForVulkan(tau::window::handle());
     tau::editor::imgui::init();
 

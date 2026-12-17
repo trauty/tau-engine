@@ -4,6 +4,8 @@
 #include "imgui_internal.h"
 #include "tau-editor/commands.h"
 #include "tau-editor/game_code.h"
+#include "tau-editor/theme.h"
+#include "tau-editor/widgets.h"
 #include "tau/log.h"
 
 #include <cstring>
@@ -35,14 +37,15 @@ namespace tau::editor::panels
 
         ImVec4 level_color(tau::log::level_e level)
         {
+            using theme::color_e;
             switch (level)
             {
-            case tau::log::level_e::LOG_TRACE: return ImVec4(0.55f, 0.55f, 0.58f, 1.0f);
-            case tau::log::level_e::LOG_DEBUG: return ImVec4(0.45f, 0.78f, 0.85f, 1.0f);
-            case tau::log::level_e::LOG_WARN: return ImVec4(0.92f, 0.76f, 0.30f, 1.0f);
-            case tau::log::level_e::LOG_ERROR: return ImVec4(0.94f, 0.42f, 0.38f, 1.0f);
-            case tau::log::level_e::LOG_FATAL: return ImVec4(1.00f, 0.32f, 0.55f, 1.0f);
-            default: return ImGui::GetStyleColorVec4(ImGuiCol_Text);
+            case tau::log::level_e::LOG_TRACE: return theme::color_vec(color_e::TEXT_MUTED);
+            case tau::log::level_e::LOG_DEBUG: return theme::color_vec(color_e::TEXT_SECONDARY);
+            case tau::log::level_e::LOG_WARN: return theme::color_vec(color_e::WARNING_TEXT);
+            case tau::log::level_e::LOG_ERROR:
+            case tau::log::level_e::LOG_FATAL: return theme::color_vec(color_e::ERROR_TEXT);
+            default: return theme::color_vec(color_e::TEXT);
             }
         }
 
@@ -175,7 +178,7 @@ namespace tau::editor::panels
         }
 
         ImGui::SameLine();
-        ImGui::Checkbox("Follow", &g_console.autoscroll);
+        widgets::checkbox("Follow", &g_console.autoscroll);
 
         ImGui::SameLine();
         ImGui::TextDisabled("%zu / %zu", g_console.visible.size(), g_console.lines.size());

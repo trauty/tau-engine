@@ -49,6 +49,7 @@ namespace tau::renderer::swapchain
         void free_retired(retired_t& r)
         {
             for (VkImageView view : r.views) { vkDestroyImageView(ctx.device, view, nullptr); }
+            for (VkImageView view : r.gamma_views) { vkDestroyImageView(ctx.device, view, nullptr); }
             for (VkSemaphore sem : r.release_semaphores) { vkDestroySemaphore(ctx.device, sem, nullptr); }
             if (r.handle != VK_NULL_HANDLE) { vkDestroySwapchainKHR(ctx.device, r.handle, nullptr); }
         }
@@ -64,6 +65,18 @@ namespace tau::renderer::swapchain
             sc.retired.erase(sc.retired.begin(), sc.retired.begin() + static_cast<std::ptrdiff_t>(freed));
         }
     } // namespace
+
+    VkFormat gamma_format(VkFormat format)
+    {
+        if (!ctx.caps.swapchain_mutable_format) { return VK_FORMAT_UNDEFINED; }
+        switch (format)
+        {
+        case VK_FORMAT_B8G8R8A8_SRGB: return VK_FORMAT_B8G8R8A8_UNORM;
+        case VK_FORMAT_R8G8B8A8_SRGB: return VK_FORMAT_R8G8B8A8_UNORM;
+        case VK_FORMAT_A8B8G8R8_SRGB_PACK32: return VK_FORMAT_A8B8G8R8_UNORM_PACK32;
+        default: return VK_FORMAT_UNDEFINED;
+        }
+    }
 
     VkSurfaceFormatKHR choose_format(VkSurfaceKHR surface)
     {
@@ -134,8 +147,18 @@ namespace tau::renderer::swapchain
             }
         }
 
+        // the UI's view beside the sRGB one
+        const bool gamma = ctx.surface_gamma_format != VK_FORMAT_UNDEFINED;
+        const VkFormat view_formats[] = {ctx.surface_format.format, ctx.surface_gamma_format};
+        const VkImageFormatListCreateInfo format_list = {
+            .sType = VK_STRUCTURE_TYPE_IMAGE_FORMAT_LIST_CREATE_INFO,
+            .viewFormatCount = 2,
+            .pViewFormats = view_formats,
+        };
         const VkSwapchainCreateInfoKHR info = {
             .sType = VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR,
+            .pNext = gamma ? &format_list : nullptr,
+            .flags = gamma ? VK_SWAPCHAIN_CREATE_MUTABLE_FORMAT_BIT_KHR : 0u,
             .surface = sc.surface,
             .minImageCount = image_count,
             .imageFormat = ctx.surface_format.format,
@@ -158,6 +181,7 @@ namespace tau::renderer::swapchain
             sc.retired.push_back({
                 .handle = sc.handle,
                 .views = std::move(sc.views),
+                .gamma_views = std::move(sc.gamma_views),
                 .release_semaphores = std::move(sc.release_semaphores),
                 .value = deletion::render_value(),
             });
@@ -174,6 +198,7 @@ namespace tau::renderer::swapchain
         VK_CHECK(vkGetSwapchainImagesKHR(ctx.device, sc.handle, &count, sc.images.data()));
 
         sc.views.assign(count, VK_NULL_HANDLE);
+        sc.gamma_views.assign(gamma ? count : 0u, VK_NULL_HANDLE);
         sc.release_semaphores.assign(count, VK_NULL_HANDLE);
         for (u32 i = 0; i < count; i++)
         {
@@ -191,6 +216,12 @@ namespace tau::renderer::swapchain
                                      .layerCount = 1},
             };
             VK_CHECK(vkCreateImageView(ctx.device, &view_info, nullptr, &sc.views[i]));
+            if (gamma)
+            {
+                VkImageViewCreateInfo gamma_info = view_info;
+                gamma_info.format = ctx.surface_gamma_format;
+                VK_CHECK(vkCreateImageView(ctx.device, &gamma_info, nullptr, &sc.gamma_views[i]));
+            }
 
             const VkSemaphoreCreateInfo sem_info = {.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
             VK_CHECK(vkCreateSemaphore(ctx.device, &sem_info, nullptr, &sc.release_semaphores[i]));
@@ -206,12 +237,15 @@ namespace tau::renderer::swapchain
 
         for (retired_t& r : sc.retired) { free_retired(r); }
         sc.retired.clear();
-        retired_t current = {
-            .handle = sc.handle, .views = std::move(sc.views), .release_semaphores = std::move(sc.release_semaphores)};
+        retired_t current = {.handle = sc.handle,
+                             .views = std::move(sc.views),
+                             .gamma_views = std::move(sc.gamma_views),
+                             .release_semaphores = std::move(sc.release_semaphores)};
         free_retired(current);
 
         sc.handle = VK_NULL_HANDLE;
         sc.views.clear();
+        sc.gamma_views.clear();
         sc.release_semaphores.clear();
         sc.images.clear();
         sc.extent = {0, 0};
