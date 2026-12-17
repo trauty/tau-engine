@@ -10,13 +10,15 @@ namespace tau::renderer { struct render_scene_t; }
 // view, all instances' together sorted far to near by their bounding spheres' centres (merged meshes and nested
 // instances blend in order), each double-sided meshlet's back faces before its front faces, drawn over the fogged image
 // (or a copy of the lit image: the lit image stays the next frame's screen reuse source, transparent surfaces never
-// enter it), depth-tested against the opaque surfaces; nothing enters the depth, motion or the visibility buffer
+// enter it; a copy of the fogged image too where the anti-aliasing reads the image under them), depth-tested against
+// the opaque surfaces; nothing enters the depth, motion or the visibility buffer
 namespace tau::renderer::transparency
 {
     void init();
     void shutdown();
 
-    // after the fog apply (fogged: it ran, v.scene_color is its own target); v.scene_color becomes the composite
+    // after the fog apply (fogged: it ran, v.scene_color is its own target); v.scene_color becomes the composite,
+    // v.opaque_color the image under it where the anti-aliasing reads it (aa::reads_opaque)
     void build(graph::graph_t& g, const frame::world_targets_t& w, frame::view_targets_t& v, render_scene_t* scene,
                bool fogged);
 
@@ -28,7 +30,7 @@ namespace tau::renderer::transparency
         u32 drawn = 0;
         u32 meshlets = 0;
         u32 draws = 0;
-        // the lit image copied for them (no fog this frame)
+        // the image under them copied (no fog this frame, or the anti-aliasing reads it: aa::reads_opaque)
         bool copied = false;
     };
     // the view's this frame, as recorded

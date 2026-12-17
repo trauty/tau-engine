@@ -174,6 +174,8 @@ namespace tau::renderer
         // the render resolution per axis as a share of the output's, for the modes that upscale (aa::upscales: FSR3);
         // the others render at the output's
         f32 render_scale = 1.0f;
+        // the resolve's sharpening where it has one (FSR3: RCAS, linear: 1 its strongest), 0 none
+        f32 sharpness = 0.0f;
     };
 
     // a target, not enforced: the profiler shows the GPU memory in use against it

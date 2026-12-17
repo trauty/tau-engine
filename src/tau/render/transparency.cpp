@@ -9,6 +9,7 @@
 #include "tau/render/light_grid.h"
 #include "tau/render/light_shadows.h"
 #include "tau/render/materials.h"
+#include "tau/render/post/aa.h"
 #include "tau/render/reflection_probes.h"
 #include "tau/render/scene.h"
 #include "tau/render/settings.h"
@@ -276,8 +277,9 @@ namespace tau::renderer::transparency
         collect(*scene, view, (full ? 1u : 0u) | (untested ? 2u : 0u));
         if (g_runs.empty()) { return; }
 
-        // the lit image stays the reuse source
-        if (!fogged)
+        // the lit image stays the reuse source; the fogged one where the anti-aliasing reads the opaque image
+        const bool keep_opaque = aa::reads_opaque(view.aa_mode);
+        if (!fogged || keep_opaque)
         {
             const VkExtent2D extent = graph::extent(g, t.scene_color);
             const graph::image_h out =
@@ -291,6 +293,7 @@ namespace tau::renderer::transparency
                 graph::add_pass(g, "SceneCopy", &record_copy, copy_t{t.scene_color, out, extent});
             graph::use(g, pass, t.scene_color, access_e::TRANSFER_SRC);
             graph::use(g, pass, out, access_e::TRANSFER_DST, graph::load_e::DONT_CARE);
+            if (keep_opaque) { t.opaque_color = t.scene_color; }
             t.scene_color = out;
             view_stats.copied = true;
         }
@@ -329,6 +332,6 @@ namespace tau::renderer::transparency
         const stats_t* s = g_stats.find(view_hash);
         if (!s || s->listed == 0) { return; }
         out.line("transparent: {} instances, {} drawn, {} meshlets in {} draws{}", s->listed, s->drawn, s->meshlets,
-                 s->draws, s->copied ? ", lit image copied" : "");
+                 s->draws, s->copied ? ", image under them copied" : "");
     }
 } // namespace tau::renderer::transparency

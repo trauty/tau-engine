@@ -711,7 +711,11 @@ namespace tau::reflection
             .field<&renderer::aa_settings_t::render_scale>(
                 range(0.25, 1.0),
                 tooltip("FSR3: the render resolution per axis as a share of the output's (0.67 quality, 0.59 balanced, "
-                        "0.5 performance). The other modes render at the output's"));
+                        "0.5 performance). The other modes render at the output's"))
+            .field<&renderer::aa_settings_t::sharpness>(
+                range(0.0, 1.0),
+                tooltip("FSR3: RCAS sharpening after the upscale, 0 off, 1 the strongest (AMD's sharpness 0-1 spans "
+                        "0.25-1). The other modes ignore it"));
 
         using shadows_t = renderer::shadow_settings_t;
         enumeration<renderer::dir_light_filter_e>(types, label("Directional Light Filter"),

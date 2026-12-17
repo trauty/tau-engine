@@ -983,6 +983,15 @@ namespace tau::gpu
         uint u_luma_history;
         uint s_history; // last frame's upscaled colour | lock
         uint u_history;
+        // cs_fsr3_reactive (AMD's generated reactive mask): the HDR before transparent surfaces drew (s_color the
+        // composite), the R8 mask (s_reactive), the tonemapped change from which a pixel is reactive and its value
+        uint s_opaque;
+        uint u_reactive;
+        float reactive_threshold;
+        float reactive_value;
+        // cs_fsr3_rcas: this frame's upscaled colour | lock, FsrRcasCon's linear sharpness (exp2 of minus the stops)
+        uint s_rcas_input;
+        float rcas_sharpness;
         uint _pad;
     };
 

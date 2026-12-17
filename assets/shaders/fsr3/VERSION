@@ -5,4 +5,6 @@ MIT licence in LICENSE.txt. From Kits/FidelityFX:
   fsr3upscaler/  upscalers/fsr3/include/gpu/fsr3upscaler/ (the passes' headers: not the register callbacks, RCAS, the
                  debug view)
   spd/           upscalers/fsr3/include/gpu/spd/ffx_spd.h
-tau's own: fsr3_bindless.hlsl (the callbacks over bindless ids) and the fsr3_*.slang kernels (render/post/fsr3.h).
+  fsr1/          upscalers/fsr3/include/gpu/fsr1/ffx_fsr1.h (RCAS)
+tau's own: fsr3_bindless.hlsl (the callbacks over bindless ids) and the fsr3_*.slang kernels (render/post/fsr3.h):
+fsr3_rcas.slang follows the SDK's ffx_fsr3upscaler_rcas.h (32-bit path), fsr3_reactive.slang its autogen reactive pass.

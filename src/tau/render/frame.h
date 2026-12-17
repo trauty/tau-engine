@@ -362,6 +362,9 @@ namespace tau::renderer::frame
         // the lit HDR (pre-exposed), or a debug view
         graph::image_h scene_color;
         graph::image_h scene_depth;
+        // scene_color before transparent surfaces drew over it, kept where the anti-aliasing reads it
+        // (aa::reads_opaque) and they drew; else invalid
+        graph::image_h opaque_color;
         // R32_UINT visible cluster << 7 | triangle, TAU_VIS_NONE where nothing was drawn
         graph::image_h vis;
         // uint2 per visible cluster: instance, meshlet | lod << 27 | phase << 30

@@ -17,9 +17,10 @@ namespace tau::renderer::fsr3
     namespace
     {
         constexpr const char* SHADER_DIR = "engine://assets/shaders/fsr3/";
-        // FSR's dispatch order (ffx_fsr3upscaler.cpp)
+        // FSR's dispatch order (ffx_fsr3upscaler.cpp), tau's reactive mask first
         enum pass_e : u32
         {
+            REACTIVE,
             PREPARE_INPUTS,
             LUMA_PYRAMID,
             SHADING_CHANGE_PYRAMID,
@@ -27,22 +28,31 @@ namespace tau::renderer::fsr3
             PREPARE_REACTIVITY,
             LUMA_INSTABILITY,
             ACCUMULATE,
+            ACCUMULATE_SHARPEN,
+            RCAS,
             PASS_COUNT,
         };
         constexpr const char* PASS_FILES[PASS_COUNT] = {
-            "fsr3_prepare_inputs.slang", "fsr3_luma_pyramid.slang",       "fsr3_shading_change_pyramid.slang",
-            "fsr3_shading_change.slang", "fsr3_prepare_reactivity.slang", "fsr3_luma_instability.slang",
-            "fsr3_accumulate.slang",
+            "fsr3_reactive.slang",           "fsr3_prepare_inputs.slang",
+            "fsr3_luma_pyramid.slang",       "fsr3_shading_change_pyramid.slang",
+            "fsr3_shading_change.slang",     "fsr3_prepare_reactivity.slang",
+            "fsr3_luma_instability.slang",   "fsr3_accumulate.slang",
+            "fsr3_accumulate_sharpen.slang", "fsr3_rcas.slang",
         };
         constexpr const char* PASS_ENTRIES[PASS_COUNT] = {
-            "cs_fsr3_prepare_inputs", "cs_fsr3_luma_pyramid",       "cs_fsr3_shading_change_pyramid",
-            "cs_fsr3_shading_change", "cs_fsr3_prepare_reactivity", "cs_fsr3_luma_instability",
-            "cs_fsr3_accumulate",
+            "cs_fsr3_reactive",           "cs_fsr3_prepare_inputs",
+            "cs_fsr3_luma_pyramid",       "cs_fsr3_shading_change_pyramid",
+            "cs_fsr3_shading_change",     "cs_fsr3_prepare_reactivity",
+            "cs_fsr3_luma_instability",   "cs_fsr3_accumulate",
+            "cs_fsr3_accumulate_sharpen", "cs_fsr3_rcas",
         };
         constexpr const char* PASS_NAMES[PASS_COUNT] = {
-            "Fsr3PrepareInputs", "Fsr3LumaPyramid",     "Fsr3ShadingChangePyramid", "Fsr3ShadingChange",
-            "Fsr3Reactivity",    "Fsr3LumaInstability", "Fsr3Accumulate",
+            "Fsr3Reactive",   "Fsr3PrepareInputs",   "Fsr3LumaPyramid", "Fsr3ShadingChangePyramid", "Fsr3ShadingChange",
+            "Fsr3Reactivity", "Fsr3LumaInstability", "Fsr3Accumulate",  "Fsr3Accumulate",           "Fsr3Rcas",
         };
+        // AMD's documented generated mask (FSR 2's integration guide): a tonemapped change of 0.2 marks a pixel 0.9
+        constexpr f32 REACTIVE_THRESHOLD = 0.2f;
+        constexpr f32 REACTIVE_VALUE = 0.9f;
         // the pyramids' levels FSR writes (its SPD mips 0-5)
         constexpr u32 SPD_LEVELS = 6;
 
@@ -107,7 +117,7 @@ namespace tau::renderer::fsr3
         // the frame's images, filled into the params at record time (the ids exist once the graph compiled)
         struct images_t
         {
-            graph::image_h color, depth, motion, output;
+            graph::image_h color, depth, motion, output, opaque, reactive;
             graph::image_h dilated_depth, dilated_motion, prev_nearest_depth, farthest_depth, farthest_depth_mip1;
             graph::image_h current_luma, previous_luma, luma_instability, spd_atomic, frame_info, spd_mips;
             graph::image_h shading_change, dilated_reactive, new_locks;
@@ -136,7 +146,9 @@ namespace tau::renderer::fsr3
             c.s_color = s(im.color);
             c.s_depth = s(im.depth);
             c.s_motion = s(im.motion);
-            c.s_reactive = TAU_BINDLESS_NONE;
+            c.s_opaque = s(im.opaque);
+            c.s_reactive = p.pass == REACTIVE ? TAU_BINDLESS_NONE : s(im.reactive);
+            c.u_reactive = u(im.reactive);
             c.s_transparency = TAU_BINDLESS_NONE;
             c.u_output = u(im.output);
             c.s_dilated_depth = s(im.dilated_depth);
@@ -174,6 +186,7 @@ namespace tau::renderer::fsr3
             c.u_luma_history = u(im.luma_history);
             c.s_history = s(im.history_prev);
             c.u_history = u(im.history);
+            c.s_rcas_input = p.pass == RCAS ? s(im.history) : TAU_BINDLESS_NONE;
             pipelines::push(rc.cmd, {upload_frame_data(&c, sizeof(c)), 0, 0, 0});
             vkCmdDispatch(rc.cmd, p.groups_x, p.groups_y, 1);
         }
@@ -248,6 +261,12 @@ namespace tau::renderer::fsr3
         im.color = hdr;
         im.depth = view.depth;
         im.motion = view.motion;
+        // transparent surfaces drew: the reactive mask where they changed the image
+        if (view.opaque.valid())
+        {
+            im.opaque = view.opaque;
+            im.reactive = graph::create_image(g, "Fsr3ReactiveMask", with(at_render, VK_FORMAT_R8_UNORM));
+        }
         im.output = graph::create_image(g, "Fsr3Output", with(at_upscale, VK_FORMAT_R16G16B16A16_SFLOAT));
         im.dilated_depth = graph::create_image(g, "Fsr3DilatedDepth", with(at_render, VK_FORMAT_R32_SFLOAT));
         im.dilated_motion = graph::create_image(g, "Fsr3DilatedMotion", with(at_render, VK_FORMAT_R16G16_SFLOAT));
@@ -307,6 +326,12 @@ namespace tau::renderer::fsr3
         c.shading_change_scale = 1.0f;
         c.accumulation_added_per_frame = 1.0f / 3.0f;
         c.min_disocclusion_accumulation = -1.0f / 3.0f;
+        c.reactive_threshold = REACTIVE_THRESHOLD;
+        c.reactive_value = REACTIVE_VALUE;
+        // RCAS from the accumulation's colour into the output: FsrRcasCon's exp2(-stops) is the setting
+        const f32 sharpness = std::clamp(view.sharpness, 0.0f, 1.0f);
+        const bool sharpen = sharpness > 0.0f;
+        c.rcas_sharpness = sharpness;
         // ffxSpdSetup over the render rect: 64x64 pixels a group, levels up to log2 of the larger side (12 at most)
         const u32 spd_x = (render.width + 63) / 64;
         const u32 spd_y = (render.height + 63) / 64;
@@ -356,7 +381,16 @@ namespace tau::renderer::fsr3
         const u32 half_x = (render.width / 2 + 7) / 8;
         const u32 half_y = (render.height / 2 + 7) / 8;
 
-        graph::pass_h p = dispatch(PREPARE_INPUTS, src_x, src_y);
+        graph::pass_h p;
+        if (im.reactive.valid())
+        {
+            p = dispatch(REACTIVE, src_x, src_y);
+            graph::use(g, p, im.opaque, access_e::SAMPLED);
+            graph::use(g, p, im.color, access_e::SAMPLED);
+            graph::use(g, p, im.reactive, access_e::STORAGE_WRITE);
+        }
+
+        p = dispatch(PREPARE_INPUTS, src_x, src_y);
         graph::use(g, p, im.color, access_e::SAMPLED);
         graph::use(g, p, im.depth, access_e::SAMPLED);
         graph::use(g, p, im.motion, access_e::SAMPLED);
@@ -386,6 +420,7 @@ namespace tau::renderer::fsr3
         graph::use(g, p, im.shading_change, access_e::STORAGE_WRITE);
 
         p = dispatch(PREPARE_REACTIVITY, src_x, src_y);
+        if (im.reactive.valid()) { graph::use(g, p, im.reactive, access_e::SAMPLED); }
         graph::use(g, p, im.prev_nearest_depth, access_e::STORAGE_READ);
         graph::use(g, p, im.dilated_motion, access_e::SAMPLED);
         graph::use(g, p, im.dilated_depth, access_e::SAMPLED);
@@ -406,7 +441,7 @@ namespace tau::renderer::fsr3
         graph::use(g, p, im.luma_history, access_e::STORAGE_WRITE);
         graph::use(g, p, im.luma_instability, access_e::STORAGE_WRITE);
 
-        p = dispatch(ACCUMULATE, dst_x, dst_y);
+        p = dispatch(sharpen ? ACCUMULATE_SHARPEN : ACCUMULATE, dst_x, dst_y);
         graph::use(g, p, im.color, access_e::SAMPLED);
         graph::use(g, p, im.dilated_reactive, access_e::SAMPLED);
         graph::use(g, p, im.dilated_motion, access_e::SAMPLED);
@@ -415,8 +450,15 @@ namespace tau::renderer::fsr3
         graph::use(g, p, im.current_luma, access_e::SAMPLED);
         graph::use(g, p, im.luma_instability, access_e::SAMPLED);
         graph::use(g, p, im.history, access_e::STORAGE_WRITE);
-        graph::use(g, p, im.output, access_e::STORAGE_WRITE);
+        if (!sharpen) { graph::use(g, p, im.output, access_e::STORAGE_WRITE); }
         graph::use(g, p, im.new_locks, access_e::STORAGE_READ_WRITE);
+
+        if (sharpen)
+        {
+            p = dispatch(RCAS, (upscale.width + 15) / 16, (upscale.height + 15) / 16);
+            graph::use(g, p, im.history, access_e::SAMPLED);
+            graph::use(g, p, im.output, access_e::STORAGE_WRITE);
+        }
 
         return im.output;
     }

@@ -35,6 +35,8 @@ namespace tau::renderer::aa
         vec2 jitter;
         // what the resolve writes: the view's output size (the render size = the input's, smaller where it upscales)
         VkExtent2D output{};
+        // the resolve's sharpening where it has one (FSR3's RCAS), 0 none (aa_settings_t::sharpness)
+        f32 sharpness = 0.0f;
         // the lens, for resolves that reason in view depth (FSR): the near plane (reverse Z, no far plane), tan of the
         // half field of view (x, y)
         f32 z_near = 0.0f;
@@ -45,5 +47,11 @@ namespace tau::renderer::aa
         graph::image_h motion;
         graph::image_h depth;
         graph::image_h prev_depth;
+        // the HDR before transparent surfaces drew over it (frame::view_targets_t::opaque_color), invalid where none
+        // drew: their motion is not the G-buffer's (FSR3's reactive mask)
+        graph::image_h opaque;
     };
+
+    // the modes that read the HDR before transparent surfaces drew (aa::view_t::opaque): transparency keeps it then
+    constexpr bool reads_opaque(aa_mode_e mode) { return mode == aa_mode_e::FSR3; }
 } // namespace tau::renderer::aa

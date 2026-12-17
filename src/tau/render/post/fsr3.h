@@ -8,7 +8,8 @@
 // anti-aliasing's temporal resolve on the pre-exposed HDR, in TAA's place: its seven passes (input preparation, the
 // luma and shading change pyramids, shading change, reactivity, luma instability, accumulation) as the SDK's host
 // code schedules them, its histories per view (persistent pairs), a reset on the view's cuts. It upscales from the
-// render size (the input's) to the view's output size
+// render size (the input's) to the view's output size. Where transparent surfaces drew, AMD's generated reactive mask
+// (their change to the image) goes first; with a sharpness, RCAS (FSR 1's) writes the output from the accumulation
 namespace tau::renderer::fsr3
 {
     void init();

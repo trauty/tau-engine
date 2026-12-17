@@ -1156,12 +1156,14 @@ namespace tau::renderer::frame
                                        .mode = v.view.aa_mode,
                                        .jitter = v.view.jitter,
                                        .output = v.view.output_extent,
+                                       .sharpness = v.settings->graphics.aa.sharpness,
                                        .z_near = v.view.z_near,
                                        .tan_half_fov = tan_half_fov,
                                        .history = v.history,
                                        .motion = v.gbuffer.motion,
                                        .depth = v.scene_depth,
-                                       .prev_depth = v.prev.depth}
+                                       .prev_depth = v.prev.depth,
+                                       .opaque = v.opaque_color}
                 });
             }
             run_producers(g, w, v, reg, next, std::numeric_limits<i32>::max());
