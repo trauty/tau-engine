@@ -19,6 +19,17 @@ public static const uint NOISE_FOG_DENSE = 10;     // the dense march's offset (
 public static const uint NOISE_TAA = 11;           // TAA: the output's dither to half precision
 public static const uint NOISE_FROXELS = 12;       // the froxels' position in their cell (R3 over the frame)
 public static const uint NOISE_GRAIN = 13;         // the output's film grain (white, per pixel)
+// the history stores' rounding (store_noise)
+public static const uint NOISE_ROUND_GI_GATHER = 14;
+public static const uint NOISE_ROUND_GI_DENOISE = 15; // + its axis
+public static const uint NOISE_ROUND_GI_SCREEN = 17;
+public static const uint NOISE_ROUND_DO = 18;
+public static const uint NOISE_ROUND_SHADOW = 19;
+public static const uint NOISE_ROUND_REFLECT = 20;
+public static const uint NOISE_ROUND_FROXELS = 21;
+public static const uint NOISE_ROUND_FOG_LIGHTS = 22;
+public static const uint NOISE_ROUND_FOG_DENSE = 23;
+public static const uint NOISE_ROUND_PROBES = 24;
 
 // R2 / R3 (Roberts 2018) point i in 0.32 fixed point
 public uint2 r2(uint i) { return i * uint2(3242174889u, 2447445414u); }
@@ -29,6 +40,14 @@ public float unorm32(uint x) { return float(x >> 8u) * (1.0f / 16777216.0f); }
 
 // a stream's sequence index this frame (the measure seed's offset added)
 public uint noise_index(uint stream) { return globals.noise_frame + globals.noise_offset + stream * 1013u; }
+
+// white noise for a history store's rounding (round_half_stochastic): 12 bytes for this texel, frame and stream,
+// independent of the noise in the stored value
+public uint3 store_noise(uint3 texel, uint stream)
+{ return pcg3d(texel ^ uint3(0u, 0u, noise_index(stream) * 0x9E3779B9u)); }
+
+// a word's four bytes as values in [0, 1)
+public float4 noise_bytes(uint w) { return (float4((uint4(w) >> uint4(0u, 8u, 16u, 24u)) & 0xFFu) + 0.5f) / 256.0f; }
 
 // the stream's R3 point this frame, rotated by offset (0.32 fixed point): three values in [0, 1)
 public float3 frame_r3(uint3 offset, uint stream)

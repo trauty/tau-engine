@@ -3,6 +3,7 @@ set_version("0.1.0")
 
 includes("xmake/rules/*.lua")
 includes("xmake/release.lua")
+includes("xmake/toolchain.lua")
 add_moduledirs("xmake/modules")
 
 set_languages("cxx20")
@@ -122,6 +123,21 @@ target(is_static and "tau-engine-static" or "tau-engine")
     add_sysincludedirs("include", {public = true})
     add_sysincludedirs("include/imgui", {public = true})
     add_includedirs("src", {public = true})
+
+    -- games build with the engine's toolchain (tau.common): C++ objects cross the library boundary
+    after_build(function (target)
+        import("core.project.config")
+        import("tau_toolchain")
+        local file = path.join(target:targetdir(), "toolchain.txt")
+        local name = config.get("toolchain") or ""
+        if not os.isfile(file) or io.readfile(file) ~= name then
+            io.writefile(file, name)
+        end
+        -- the release is this folder: a PC without the VC++ redistributable runs it too
+        if target:is_plat("windows") then
+            tau_toolchain.copy_runtime(target:targetdir())
+        end
+    end)
 target_end()
 end
 
@@ -215,6 +231,25 @@ target("tau-cooker")
             end
         end
     end)
+target_end()
+
+-- fills toolchain/<platform>/ from xmake/toolchain.json: xmake, LLVM, Microsoft's C++ library and SDK
+target("tau-toolchain")
+    set_kind("binary")
+    add_rules("tau.common", {march = false})
+    tau_warnings()
+    add_deps("tau-interface")
+    add_files("src/tau-toolchain/*.cpp")
+
+    add_files("lib/stb/stb_image.cpp", {warnings = "none"})
+    add_files("lib/zstd/common/*.c", "lib/zstd/decompress/*.c", {warnings = "none"})
+    add_files("lib/xz-embedded/*.c", {warnings = "none"})
+    add_includedirs("lib/zstd", "lib/xz-embedded")
+    add_defines("ZSTD_DISABLE_ASM", "XZ_USE_CRC64", "XZ_USE_SHA256", "XZ_DEC_CONCATENATED", "XZ_DEC_X86")
+    if is_plat("windows") then
+        add_syslinks("winhttp")
+        add_defines("_CRT_SECURE_NO_WARNINGS")
+    end
 target_end()
 
 target("tau-assets")

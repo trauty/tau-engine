@@ -1,0 +1,146 @@
+{
+  "_comment": "fetched into toolchain/<platform>/ by tau-toolchain; bump an item's revision when its keep list or args change",
+  "platforms": {
+    "windows": [
+      {
+        "name": "xmake",
+        "version": "3.1.3",
+        "type": "file",
+        "to": "xmake/xmake.exe",
+        "url": "https://github.com/xmake-io/xmake/releases/download/v3.1.3/xmake-bundle-v3.1.3.win64.exe",
+        "sha256": "f8171a7132e9a7f6bf00e587fc6709266b179d3ada80a5c23a6731eee1af6974"
+      },
+      {
+        "name": "llvm",
+        "version": "23.1.7",
+        "type": "tar.zst",
+        "to": "llvm",
+        "strip": 1,
+        "url": "https://github.com/llvm/llvm-project/releases/download/llvmorg-23.1.7/clang+llvm-23.1.7-x86_64-pc-windows-msvc.tar.zst",
+        "sha256": "525654af41500b4ead89a02f1657d23fc1351ffb3950a936155fd19bf77c5322",
+        "keep": [
+          "bin/clang-cl.exe",
+          "bin/lld-link.exe",
+          "bin/llvm-ar.exe",
+          "bin/llvm-rc.exe",
+          "bin/llvm-mt.exe",
+          "lib/clang/*/include/**",
+          "LICENSE.TXT"
+        ]
+      },
+      {
+        "name": "msvc",
+        "version": "CRT 14.52, SDK 10.0.28000",
+        "type": "xwin",
+        "to": "msvc",
+        "hosts": [
+          "windows",
+          "linux"
+        ],
+        "sha256": "",
+        "revision": 2,
+        "args": [
+          "--manifest-version",
+          "18",
+          "--sdk-version",
+          "10.0.28000",
+          "--crt-version",
+          "14.52",
+          "--arch",
+          "x86_64",
+          "--variant",
+          "desktop"
+        ],
+        "splat_args": {
+          "windows": [
+            "--use-winsysroot-style",
+            "--preserve-ms-arch-notation",
+            "--disable-symlinks"
+          ],
+          "linux": [
+            "--use-winsysroot-style",
+            "--preserve-ms-arch-notation"
+          ]
+        },
+        "drop": [
+          "Windows Kits/10/Include/*/winrt",
+          "Windows Kits/10/Include/*/cppwinrt",
+          "VC/Tools/MSVC/*/lib/x64/libcmt*.lib",
+          "VC/Tools/MSVC/*/lib/x64/libcpmt*.lib",
+          "VC/Tools/MSVC/*/lib/x64/libvcruntime*.lib",
+          "VC/Tools/MSVC/*/lib/x64/libconcrt*.lib",
+          "Windows Kits/10/Lib/*/ucrt/x64/libucrt*.lib"
+        ],
+        "tool": {
+          "windows": {
+            "type": "tar.gz",
+            "strip": 1,
+            "keep": [
+              "xwin.exe"
+            ],
+            "url": "https://github.com/Jake-Shadle/xwin/releases/download/0.10.0/xwin-0.10.0-x86_64-pc-windows-msvc.tar.gz",
+            "sha256": "96e83665ef5c1406aabd0be603a8d08e67e604f36fda630b6807ee948a614e26"
+          },
+          "linux": {
+            "type": "tar.gz",
+            "strip": 1,
+            "keep": [
+              "xwin"
+            ],
+            "url": "https://github.com/Jake-Shadle/xwin/releases/download/0.10.0/xwin-0.10.0-x86_64-unknown-linux-musl.tar.gz",
+            "sha256": "d870eb4b2f390878af6da1ccd3cf321d22fcb72720984853b4be732ae597fc88"
+          }
+        }
+      },
+      {
+        "name": "redist",
+        "version": "14.52.37025",
+        "type": "zip",
+        "to": "redist",
+        "hosts": [
+          "windows",
+          "linux"
+        ],
+        "url": "https://download.visualstudio.microsoft.com/download/pr/aad09a18-fd5d-45d3-91e5-9fc87e932d9f/40d09d7e3ee369b84c7fb47cb76e773c54f2614e24d72fbcbf38a3821f67f86b/Microsoft.VC.14.52.CRT.Redist.X64.base.vsix",
+        "sha256": "40d09d7e3ee369b84c7fb47cb76e773c54f2614e24d72fbcbf38a3821f67f86b",
+        "keep": [
+          "Contents/VC/Redist/MSVC/*/x64/Microsoft.VC*.CRT/msvcp140.dll=>msvcp140.dll",
+          "Contents/VC/Redist/MSVC/*/x64/Microsoft.VC*.CRT/msvcp140_atomic_wait.dll=>msvcp140_atomic_wait.dll",
+          "Contents/VC/Redist/MSVC/*/x64/Microsoft.VC*.CRT/vcruntime140.dll=>vcruntime140.dll",
+          "Contents/VC/Redist/MSVC/*/x64/Microsoft.VC*.CRT/vcruntime140_1.dll=>vcruntime140_1.dll"
+        ]
+      }
+    ],
+    "linux": [
+      {
+        "name": "xmake",
+        "version": "3.1.3",
+        "type": "file",
+        "to": "xmake/xmake",
+        "assimilate": true,
+        "url": "https://github.com/xmake-io/xmake/releases/download/v3.1.3/xmake-bundle-v3.1.3.cosmocc",
+        "sha256": "802b1565d5478adfca1108b40f3b14e05db8dec93dcaeb2c1426fa12032f66de"
+      },
+      {
+        "name": "llvm",
+        "version": "23.1.7",
+        "type": "tar.xz",
+        "to": "llvm",
+        "strip": 1,
+        "url": "https://github.com/llvm/llvm-project/releases/download/llvmorg-23.1.7/LLVM-23.1.7-Linux-X64.tar.xz",
+        "sha256": "18d3b71c62d87d2593e10fb8043b2c7484f3467fd2628c0055ff4629bfe48d78",
+        "keep": [
+          "bin/clang",
+          "bin/clang++",
+          "bin/clang-23",
+          "bin/lld",
+          "bin/ld.lld",
+          "bin/llvm-ar",
+          "bin/llvm-ranlib",
+          "lib/clang/*/include/**",
+          "LICENSE.TXT"
+        ]
+      }
+    ]
+  }
+}

@@ -11,6 +11,7 @@ import tau_gi_screen;
 import tau_globals;
 import tau_history;
 import tau_irradiance;
+import tau_noise;
 import tau_probes;
 import tau_sampling;
 import tau_view;
@@ -50,7 +51,7 @@ void upscale_pixel<let FIXUP : int>(GiUpscaleParams p, int2 px)
     {
         gi_out[px] = 0.0f;
         const GiSide sky = { 1.0f, 1.0f, 0.0f };
-        side_out[px] = gi_side_pack(sky);
+        side_out[px] = gi_side_pack(sky, 0.0f);
         return;
     }
     const float2 uv = (float2(px) + 0.5f) * globals.inv_render_size;
@@ -175,9 +176,12 @@ void upscale_pixel<let FIXUP : int>(GiUpscaleParams p, int2 px)
         result = curr;
         ratio = spec_ratio;
     }
-    gi_out[px] = float4(result, count);
+    // rounded stochastically: a small blend's step survives the half floats
+    const uint3 nz = store_noise(uint3(uint2(px), 0u), NOISE_ROUND_GI_SCREEN);
+    const float4 u = noise_bytes(nz.x);
+    gi_out[px] = float4(round_half_stochastic(result, u.xyz), count);
     const GiSide side = { ratio, isfinite(ao_res) ? ao_res : 1.0f, dyn };
-    side_out[px] = gi_side_pack(side);
+    side_out[px] = gi_side_pack(side, float2(u.w, noise_bytes(nz.y).x));
 }
 
 [shader("compute")]

@@ -281,6 +281,10 @@ void fog_lights<let DENSE : bool>(uint3 tid, uint3 gtid)
             }
         }
     }
-    getStorageImage(p.out)[tid.xy] = float4(all(isfinite(o)) ? o : 0.0f, b.guide);
-    getStorageImage(p.depth_out)[tid.xy] = float4(all(isfinite(od)) ? od : 0.0f, 0.0f, 0.0f);
+    // rounded stochastically: the history's small blends survive the half floats
+    const uint3 nz = store_noise(uint3(tid.xy, 0u), NOISE_ROUND_FOG_LIGHTS);
+    const float4 u = noise_bytes(nz.x);
+    getStorageImage(p.out)[tid.xy] = float4(all(isfinite(o)) ? round_half_stochastic(o, u.xyz) : 0.0f, b.guide);
+    getStorageImage(p.depth_out)[tid.xy] =
+        float4(all(isfinite(od)) ? round_half_stochastic(od, float2(u.w, noise_bytes(nz.y).x)) : 0.0f, 0.0f, 0.0f);
 }

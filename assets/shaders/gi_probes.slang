@@ -3,6 +3,7 @@
 import tau_fog;
 import tau_globals;
 import tau_irradiance;
+import tau_noise;
 import tau_probes;
 import tau_radiance_cache;
 import tau_rgb9e5;
@@ -332,6 +333,8 @@ void cs_gi_probe_update(uint3 gid: SV_GroupID, uint3 gtid: SV_GroupThreadID, uin
     }
     if (any(isnan(new_irr))) { new_irr = 0.0f; }
     const uint irr_packed = pack_rgb9e5_stochastic(new_irr, rng_seed(p, gi.frame + globals.noise_offset));
+    // rounded stochastically as the irradiance: the hysteresis' small steps survive the half floats
+    new_vis = round_half_stochastic(new_vis, noise_bytes(store_noise(uint3(p, 0u), NOISE_ROUND_PROBES).x).xy);
     irr_atlas[p] = irr_packed;
     vis_atlas[p] = float4(new_vis, 0.0f, 0.0f);
     gs_irr[index] = irr_packed;

@@ -10,13 +10,25 @@ function read_version(version_file)
     return os.isfile(version_file) and io.readfile(version_file):trim() or "0.0.0"
 end
 
+-- byte order: Lua's < follows the locale's collation, and the stamp must agree between hosts
+local function bytewise_less(a, b)
+    local n = math.min(#a, #b)
+    for i = 1, n do
+        local x, y = a:byte(i), b:byte(i)
+        if x ~= y then
+            return x < y
+        end
+    end
+    return #a < #b
+end
+
 function compute(header_root, version_file, mode)
     local entries = {}
     for _, file in ipairs(os.files(path.join(header_root, "tau", "**.h"))) do
         local rel = path.relative(file, header_root):gsub("\\", "/")
         table.insert(entries, rel .. "=" .. hash.xxhash64(file))
     end
-    table.sort(entries)
+    table.sort(entries, bytewise_less)
 
     return read_version(version_file) .. "+" .. hash.strhash64(table.concat(entries, "\n")) .. "-" .. mode
 end

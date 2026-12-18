@@ -34,6 +34,16 @@ on_load(function(target)
 
     local user_toolchain = config.get("toolchain")
 
+    -- a game builds with the toolchain its engine was built with (the engine's toolchain.txt)
+    if not user_toolchain and os.projectdir() ~= engine_dir then
+        import("tau_engine")
+        local recorded = path.join(tau_engine.builddir(engine_dir), "toolchain.txt")
+        if os.isfile(recorded) and io.readfile(recorded):trim() == "tau" then
+            user_toolchain = "tau"
+            target:set("toolchains", "tau")
+        end
+    end
+
     if target:is_plat("linux") then
         if not user_toolchain then target:set("toolchains", "clang") end
         target:add("cxflags", "-fno-rtti", { force = true })

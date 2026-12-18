@@ -84,14 +84,6 @@ float3 clip_to_box(float3 h, float3 lo, float3 hi)
     return m > 1.0f ? c + v / m : h;
 }
 
-// the half float the value rounds to, the rounding direction random (unbiased): a small weight's change would
-// otherwise round away (an EMA of 0.05 stalls up to ~1 % short of its target in half floats)
-float3 dither_half(float3 c, float3 u)
-{
-    const float3 ulp = exp2(floor(log2(max(c, 6.104e-5f))) - 10.0f);
-    return max(c + (u - 0.5f) * ulp, 0.0f);
-}
-
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void cs_taa(uint3 tid: SV_DispatchThreadID, uint3 gtid: SV_GroupThreadID, uint3 gid: SV_GroupID)
@@ -212,5 +204,6 @@ void cs_taa(uint3 tid: SV_DispatchThreadID, uint3 gtid: SV_GroupThreadID, uint3 
         result = lerp(h, cur, alpha);
     }
     const float2 u = screen_noise(tid.xy, NOISE_TAA);
-    getStorageImage(p.out)[tid.xy] = float4(dither_half(unweigh(result), float3(u, frac(u.x + u.y))), n);
+    // rounded stochastically: a small weight's step survives the half floats
+    getStorageImage(p.out)[tid.xy] = float4(round_half_stochastic(unweigh(result), float3(u, frac(u.x + u.y))), n);
 }

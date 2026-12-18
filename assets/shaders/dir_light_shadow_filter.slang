@@ -137,6 +137,8 @@ void cs_dir_light_temporal(uint3 tid: SV_DispatchThreadID)
         if (r.hvw > 1e-3f) { o.x = lerp(clamp(r.hv / r.hvw, lo, hi), v, 1.0f / n); }
         o.y = n;
     }
+    // rounded stochastically: the history's small steps survive the half float
+    o.x = round_half_stochastic(o.x, noise_bytes(store_noise(uint3(uint2(px), 0u), NOISE_ROUND_SHADOW).x).x);
     out[px] = float4(o, 0.0f, 0.0f);
 }
 

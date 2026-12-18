@@ -222,7 +222,9 @@ void froxel_light<let NEAR : bool, let MEDIUM : int, let DENSE : bool>(uint3 tid
             }
         }
     }
-    getStorageImage3D(p.hist_out) [tid] = all(isfinite(o)) ? o : 0.0f;
+    // rounded stochastically: the history's small blends survive the half floats
+    const float4 u = noise_bytes(store_noise(tid, NOISE_ROUND_FROXELS).x);
+    getStorageImage3D(p.hist_out) [tid] = all(isfinite(o)) ? round_half_stochastic(o, u) : 0.0f;
 }
 
 [shader("compute")]

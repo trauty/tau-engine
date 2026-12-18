@@ -16,6 +16,11 @@ on_run(function()
         raise("tau-release archives a release build.\n" ..
             "run:  xmake f -m release   &&   xmake tau-release")
     end
+    -- the release builds games with the toolchain it was built with: tau's own needs nothing installed on the PC
+    if config.get("toolchain") ~= "tau" then
+        cprint("${yellow}built with the system toolchain: games rebuilt from this release need one installed too " ..
+               "(xmake f --toolchain=tau for the engine folder's own)${clear}")
+    end
     if not os.isdir(path.join(root, ".git")) then
         raise("tau-release takes the files git knows, " .. root .. " is no git checkout")
     end
@@ -57,6 +62,11 @@ on_run(function()
         if not in_logs and filename ~= "cook.lock" then
             os.cp(file, path.join(stage, rel))
         end
+    end
+
+    if plat == "windows" and not os.isfile(path.join(stage, builddir, "vcruntime140.dll")) then
+        cprint("${yellow}no VC++ runtime DLLs beside the binaries: the release needs the redistributable installed " ..
+               "(tau toolchain fetch --platform=windows, then build)${clear}")
     end
 
     local archivefile = path.join(outdir, name .. "-" .. plat .. "-" .. arch .. (plat == "windows" and ".zip" or ".tar.xz"))

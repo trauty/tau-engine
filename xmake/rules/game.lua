@@ -142,6 +142,11 @@ after_build(function(target)
 
     -- the one place both trees are copied: a standalone game reads them beside its binary, each with its map
     if config.get("standalone") then
+        if target:is_plat("windows") then
+            import("tau_toolchain")
+            tau_toolchain.copy_runtime(target:targetdir())
+        end
+
         local stage = path.join(target:targetdir(), "assets")
 
         os.tryrm(stage)

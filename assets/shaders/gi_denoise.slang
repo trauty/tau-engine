@@ -5,6 +5,7 @@
 // weighted by their own hit distance: that ties the weight to the sample's value and biases corners dark
 import tau_gi_screen;
 import tau_globals;
+import tau_noise;
 import tau_view;
 
 #include "tau/rhi/shader_shared.h"
@@ -104,6 +105,10 @@ void cs_gi_denoise(uint3 gid: SV_GroupID, uint3 gtid: SV_GroupThreadID)
         sum_l1 += s1 * wt;
         wsum += wt;
     }
-    getStorageImage(p.out_sh)[out_p] = wsum > 0.0f ? sum_sh / wsum : unpack4(gs_sh[ci]);
-    getStorageImage(p.out_l1)[out_p] = float4(wsum > 0.0f ? sum_l1 / wsum : unpackHalf2x16ToFloat(gs_l1[ci]), 0.0f, 0.0f);
+    // rounded stochastically: part of the gather's history
+    const uint3 nz = store_noise(uint3(uint2(out_p), 0u), NOISE_ROUND_GI_DENOISE + p.axis);
+    const float4 sh = wsum > 0.0f ? sum_sh / wsum : unpack4(gs_sh[ci]);
+    const float2 l1 = wsum > 0.0f ? sum_l1 / wsum : unpackHalf2x16ToFloat(gs_l1[ci]);
+    getStorageImage(p.out_sh)[out_p] = round_half_stochastic(sh, noise_bytes(nz.x));
+    getStorageImage(p.out_l1)[out_p] = float4(round_half_stochastic(l1, noise_bytes(nz.y).xy), 0.0f, 0.0f);
 }

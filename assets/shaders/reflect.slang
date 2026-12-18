@@ -507,6 +507,8 @@ void cs_reflect_temporal(uint3 tid: SV_DispatchThreadID)
         // one bad texel never spreads through the history
         if (all(isfinite(blended))) { o = blended; }
     }
+    // rounded stochastically: the history's small blends survive the half floats
+    o.rgb = round_half_stochastic(o.rgb, noise_bytes(store_noise(uint3(uint2(px), 0u), NOISE_ROUND_REFLECT).x).xyz);
     out[px] = o;
 }
 

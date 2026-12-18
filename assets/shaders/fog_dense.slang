@@ -454,6 +454,10 @@ void cs_dense_march(uint3 tid: SV_DispatchThreadID, uint3 gtid: SV_GroupThreadID
             }
         }
     }
-    getStorageImage(p.out)[tid.xy] = all(isfinite(o)) ? o : float4(0.0f, 0.0f, 0.0f, 1.0f);
-    getStorageImage(p.depth_out)[tid.xy] = float4(b.guide, all(isfinite(od)) ? od : 0.0f, 0.0f);
+    // rounded stochastically: the history's small blends survive the half floats
+    const uint3 nz = store_noise(uint3(tid.xy, 0u), NOISE_ROUND_FOG_DENSE);
+    getStorageImage(p.out)[tid.xy] =
+        all(isfinite(o)) ? round_half_stochastic(o, noise_bytes(nz.x)) : float4(0.0f, 0.0f, 0.0f, 1.0f);
+    getStorageImage(p.depth_out)[tid.xy] =
+        float4(b.guide, all(isfinite(od)) ? round_half_stochastic(od, noise_bytes(nz.y).xy) : 0.0f, 0.0f);
 }

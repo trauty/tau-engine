@@ -173,7 +173,9 @@ void cs_gi_occlusion_temporal(uint3 tid: SV_DispatchThreadID)
             vis = lerp(r.hv / r.hw, vis, 1.0f / (1.0f + n));
         }
     }
-    hist_out[q] = float4(vis, n, 0.0f, 0.0f);
+    // rounded stochastically: the running average's small steps survive the half float
+    const float u = noise_bytes(store_noise(uint3(uint2(q), 0u), NOISE_ROUND_DO).x).x;
+    hist_out[q] = float4(round_half_stochastic(vis, u), n, 0.0f, 0.0f);
 }
 
 // axis 0: hist_out -> tmp, axis 1: tmp -> out

@@ -70,8 +70,10 @@ void blend_history(GiGatherParams p, int2 px, float2 uv, float3 pos, float3 ng, 
 
 void write_out(GiGatherParams p, uint2 gp, float4 sh, float2 l1, float hit_t, uint src, float age)
 {
-    getStorageImage(p.sh)[gp] = sh;
-    getStorageImage(p.l1) [gp] = float4(l1, 0.0f, 0.0f);
+    // rounded stochastically: the history's small blends survive the half floats
+    const uint3 nz = store_noise(uint3(gp, 0u), NOISE_ROUND_GI_GATHER);
+    getStorageImage(p.sh)[gp] = round_half_stochastic(sh, noise_bytes(nz.x));
+    getStorageImage(p.l1) [gp] = float4(round_half_stochastic(l1, noise_bytes(nz.y).xy), 0.0f, 0.0f);
     getStorageImageUint(p.aux) [gp] = aux_pack(hit_t, src, age);
 }
 

@@ -29,8 +29,23 @@ Build modes (`-m`): `debug` (default), `release`, `releasedbg`.
 
 **Toolchain** (`--toolchain`): Linux defaults to `clang` (also `gcc`). Windows
 defaults to `clang-cl` (also `msvc`). Pick one with `xmake f --toolchain=gcc`
-/ `xmake f --toolchain=msvc`. To get MSVC without installing Visual Studio, run
-`xmake tau-msvc-setup` first (still working on this, so won't work now)
+/ `xmake f --toolchain=msvc`.
+
+`--toolchain=tau` is the engine folder's own: `toolchain/<platform>/` (git-ignored),
+filled once from the pinned manifest `xmake/toolchain.json` (URLs, versions, SHA-256):
+
+```bash
+scripts/tau toolchain fetch --accept-license    # Windows: xmake, LLVM, Microsoft's C++ library + SDK, the VC++ runtime
+scripts/tau toolchain status
+scripts/tau toolchain fetch --platform=windows --accept-license   # on Linux: the SDK + runtime for cross builds
+```
+
+On Windows nothing has to be installed (no Visual Studio, LLVM or xmake; Microsoft's
+part comes through [xwin](https://github.com/Jake-Shadle/xwin), `--accept-license`
+accepts its license). On Linux it fetches xmake and LLVM; the system headers and
+libstdc++ are the distribution's. A manifest change fetches the changed parts again. Games build
+with the toolchain their engine was built with (`toolchain.txt` beside the engine's
+binaries); the editor and `scripts/tau` use the engine folder's xmake when there is one.
 
 ### Engine
 
@@ -529,3 +544,9 @@ xmake tau-release         # -> dist/tau-<version>-<plat>-<arch>.tar.xz (.zip on 
 
 It takes the files git does not ignore plus `build/<plat>/<arch>/release`, without
 this machine's caches and logs.
+
+Build a release with `--toolchain=tau` so the PC it is unpacked on rebuilds games
+with nothing installed: there, `scripts/tau toolchain fetch --accept-license` once (the
+release carries no toolchain: Microsoft's part is not redistributable). On Windows the
+VC++ runtime DLLs from `toolchain/windows/redist` sit beside the binaries, and `tau
+package` copies them beside a standalone game, so neither needs the redistributable.

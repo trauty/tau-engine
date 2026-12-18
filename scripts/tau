@@ -4,6 +4,8 @@
 #   tau build [options]       configure, then build
 #   tau open [project]        open the project in this engine's editor
 #   tau package               a standalone build into dist/<project>/, ready to ship
+#   tau toolchain fetch|status [--platform=windows|linux] [--accept-license]
+#                             fills or checks the engine's toolchain/ (xmake, LLVM; Windows: Microsoft's SDK)
 #   tau <anything else>       passed to xmake
 
 set -eu
@@ -18,15 +20,34 @@ while [ -h "$self" ]; do
 done
 engine_dir=$(cd "$(dirname "$self")/.." && pwd)
 
-if ! command -v xmake >/dev/null 2>&1; then
-    echo "tau: xmake was not found on PATH, install it from https://xmake.io" >&2
-    exit 1
+# the most recently built one of the engine's binaries
+find_binary() {
+    ls -t "$engine_dir"/build/*/*/*/"$1" 2>/dev/null | head -n 1
+}
+
+find_editor() {
+    find_binary tau-editor
+}
+
+if [ "${1:-}" = toolchain ]; then
+    shift
+    tool=$(find_binary tau-toolchain)
+    if [ -z "$tool" ]; then
+        echo "tau: no tau-toolchain found in $engine_dir, build the engine first" >&2
+        exit 1
+    fi
+    exec "$tool" "$@"
 fi
 
-# the most recently built editor
-find_editor() {
-    ls -t "$engine_dir"/build/*/*/*/tau-editor 2>/dev/null | head -n 1
-}
+# the engine folder's own xmake first (tau toolchain fetch)
+xmake=$engine_dir/toolchain/linux/xmake/xmake
+if [ ! -x "$xmake" ]; then
+    xmake=xmake
+    if ! command -v xmake >/dev/null 2>&1; then
+        echo "tau: no xmake: run 'tau toolchain fetch', or install it from https://xmake.io" >&2
+        exit 1
+    fi
+fi
 
 # a project must be built in its editor's mode
 default_mode() {
@@ -42,12 +63,12 @@ configure() {
     for arg in "$@"; do
         case $arg in
             -m|-m?*|--mode|--mode=*)
-                xmake f -P . -y --tau_engine_dir="$engine_dir" "$@"
+                "$xmake" f -P . -y --tau_engine_dir="$engine_dir" "$@"
                 return
                 ;;
         esac
     done
-    xmake f -P . -y -m "$(default_mode)" --tau_engine_dir="$engine_dir" "$@"
+    "$xmake" f -P . -y -m "$(default_mode)" --tau_engine_dir="$engine_dir" "$@"
 }
 
 case "${1:-}" in
@@ -58,7 +79,7 @@ case "${1:-}" in
     build)
         shift
         configure "$@"
-        exec xmake build -P .
+        exec "$xmake" build -P .
         ;;
     open)
         shift
@@ -70,9 +91,9 @@ case "${1:-}" in
         exec "$editor" "${1:-.}"
         ;;
     package)
-        exec xmake lua -P . "$engine_dir/xmake/package.lua"
+        exec "$xmake" lua -P . "$engine_dir/xmake/package.lua"
         ;;
     *)
-        exec xmake "$@"
+        exec "$xmake" "$@"
         ;;
 esac

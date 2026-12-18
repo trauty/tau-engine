@@ -60,12 +60,13 @@ public struct GiSide
     public float dyn;
 };
 
-public uint gi_side_pack(GiSide s)
+// the ratio and the obscurance rounded stochastically by u (in [0, 1)): the history's small steps survive
+public uint gi_side_pack(GiSide s, float2 u)
 {
-    const uint a = uint(round(saturate(s.ao) * 255.0f));
+    const uint a = uint(saturate(s.ao) * 255.0f + u.y);
     // truncated: rounded, the upscale's x 0.75 decay sticks at 1 / 255 and keeps the history below n_max
     const uint d = uint(saturate(s.dyn) * 255.0f);
-    return half_bits(clamp(s.spec_ratio, 0.0f, 2.0f)) | (a << 16) | (d << 24);
+    return half_bits(round_half_stochastic(clamp(s.spec_ratio, 0.0f, 2.0f), u.x)) | (a << 16) | (d << 24);
 }
 
 public GiSide gi_side_unpack(uint v)

@@ -28,6 +28,43 @@ public uint pcg_hash(uint v)
     return (word >> 22u) ^ word;
 }
 
+// PCG3D (Jarzynski and Olano 2020): three hashes of three words
+public uint3 pcg3d(uint3 v)
+{
+    v = v * 1664525u + 1013904223u;
+    v.x += v.y * v.z;
+    v.y += v.z * v.x;
+    v.z += v.x * v.y;
+    v ^= v >> 16u;
+    v.x += v.y * v.z;
+    v.y += v.z * v.x;
+    v.z += v.x * v.y;
+    return v;
+}
+
+// x rounded to one of the two half floats around it, up with the probability of its place between them (u in [0, 1)):
+// unbiased, and exactly a half, so a store keeps it whatever the device's own rounding (implementation-defined, some
+// GPUs truncate). A history blended in small steps stalls short of its target in half floats otherwise (up to ~n ulp
+// at a 1 / n blend)
+public float round_half_stochastic(float x, float u)
+{
+    const uint bits = asuint(x);
+    // the half's ulp as an f32 exponent: 2^(e - 10) for a normal half, 2^-24 below
+    const uint e = max((bits >> 23u) & 0xFFu, 113u) - 10u;
+    const float t = abs(x) * asfloat((254u - e) << 23u);
+    const float f = floor(t);
+    const float r = min((u < t - f ? f + 1.0f : f) * asfloat(e << 23u), 65504.0f);
+    return asfloat(asuint(r) | (bits & 0x80000000u));
+}
+
+public vector<float, N> round_half_stochastic<let N : int>(vector<float, N> x, vector<float, N> u)
+{
+    vector<float, N> r;
+    [ForceUnroll]
+    for (int k = 0; k < N; ++k) { r[k] = round_half_stochastic(x[k], u[k]); }
+    return r;
+}
+
 // lowbias32
 public uint hash_lowbias(uint x)
 {

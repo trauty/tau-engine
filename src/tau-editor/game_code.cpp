@@ -19,6 +19,7 @@
 
 #include "json/json.hpp"
 #include <chrono>
+#include <optional>
 #include <string>
 #include <system_error>
 #include <vector>
@@ -49,9 +50,48 @@ namespace tau::editor::game_code
         // the last Recompile failed (not cancelled), until the next one starts
         bool g_build_failed = false;
 
+        // the engine folder's own xmake (scripts/tau toolchain fetch), else the one on PATH
+        std::string xmake_program(const std::string& engine_dir)
+        {
+#if defined(_WIN32)
+            const fs::path local = fs::path(engine_dir) / "toolchain" / "windows" / "xmake" / "xmake.exe";
+#else
+            const fs::path local = fs::path(engine_dir) / "toolchain" / "linux" / "xmake" / "xmake";
+#endif
+            std::error_code ec;
+            return fs::is_regular_file(local, ec) ? local.string() : std::string("xmake");
+        }
+
+        // an engine built with its own toolchain (toolchain.txt beside its binaries) builds games with it too
+        bool toolchain_ready()
+        {
+            const fs::path bin = os::executable_dir();
+            const std::optional<std::string> recorded = os::read_file(bin / "toolchain.txt");
+            if (!recorded || recorded->rfind("tau", 0) != 0) { return true; }
+
+#if defined(_WIN32)
+            const fs::path tool = bin / "tau-toolchain.exe";
+#else
+            const fs::path tool = bin / "tau-toolchain";
+#endif
+            if (os::run_process(tool.string(), {"status"}).exit_code == 0) { return true; }
+
+#if defined(_WIN32)
+            TAU_LOG_ERROR("EDITOR",
+                          "This engine builds games with its own toolchain, which is not fetched yet. Run "
+                          "\"scripts\\tau toolchain fetch --accept-license\" in the engine folder (a one-time "
+                          "download; Microsoft's license covers its C++ library and SDK), then Recompile.");
+#else
+            TAU_LOG_ERROR("EDITOR", "This engine builds games with its own toolchain, which is not fetched yet. Run "
+                                    "\"scripts/tau toolchain fetch\" in the engine folder (a one-time download), then "
+                                    "Recompile.");
+#endif
+            return false;
+        }
+
         // runs xmake from the project's own directory
-        bool run_xmake(const std::string& project_dir, const std::vector<std::string>& args, const char* what,
-                       os::process_cancel_t& cancel)
+        bool run_xmake(const std::string& project_dir, const std::string& engine_dir,
+                       const std::vector<std::string>& args, const char* what, os::process_cancel_t& cancel)
         {
             auto forward = [](std::string_view raw)
             {
@@ -67,11 +107,14 @@ namespace tau::editor::game_code
                 }
             };
 
-            const os::process_result_t run = os::run_process("xmake", args, project_dir, forward, &cancel);
+            const os::process_result_t run =
+                os::run_process(xmake_program(engine_dir), args, project_dir, forward, &cancel);
             if (!run.started)
             {
-                TAU_LOG_ERROR("EDITOR", "Could not start xmake to {} the project -- is it on PATH? {}", what,
-                              run.output);
+                TAU_LOG_ERROR("EDITOR",
+                              "Could not start xmake to {} the project: none on PATH, and none fetched into the "
+                              "engine's toolchain/ (scripts/tau toolchain fetch). {}",
+                              what, run.output);
                 return false;
             }
 
@@ -110,17 +153,19 @@ namespace tau::editor::game_code
                 return false;
             }
 
+            if (!toolchain_ready()) { return false; }
+
             // records this editor's engine in the project, so terminal and IDE builds use it too
             TAU_LOG_INFO("EDITOR", "Configuring project in {}", proj);
-            if (!run_xmake(proj, {"f", "-P", ".", "-y", "-m", mode, "--tau_engine_dir=" + engine_dir}, "configure",
-                           cancel))
+            if (!run_xmake(proj, engine_dir, {"f", "-P", ".", "-y", "-m", mode, "--tau_engine_dir=" + engine_dir},
+                           "configure", cancel))
             {
                 return false;
             }
 
             // the whole project: tau.game names the library after the project, whatever the target is called
             TAU_LOG_INFO("EDITOR", "Building {}", project.project_name);
-            if (!run_xmake(proj, {"build", "-P", "."}, "build", cancel)) { return false; }
+            if (!run_xmake(proj, engine_dir, {"build", "-P", "."}, "build", cancel)) { return false; }
 
             TAU_LOG_INFO("EDITOR", "Project built successfully");
             return true;
