@@ -26,8 +26,13 @@ public CacheKey cache_key(GiData* gi, float3 pos, float3 normal)
     CacheKey k;
     k.cell_size = TAU_GI_CACHE_BASE_CELL * exp2(level);
     const int3 q = int3(floor(pos / k.cell_size));
-    const uint octant = (normal.x >= 0.0f ? 1u : 0u) | (normal.y >= 0.0f ? 2u : 0u) | (normal.z >= 0.0f ? 4u : 0u);
-    const uint extra = uint(level) | (octant << 8);
+    // the normal's face: its dominant axis and sign (an axis-aligned face keeps one key whatever the signs of its
+    // zero components)
+    const float3 a = abs(normal);
+    const uint axis = a.x >= a.y && a.x >= a.z ? 0u : (a.y >= a.z ? 1u : 2u);
+    const float along = axis == 0u ? normal.x : (axis == 1u ? normal.y : normal.z);
+    const uint face = axis * 2u + (along < 0.0f ? 1u : 0u);
+    const uint extra = uint(level) | (face << 8);
 
     const uint h1 = pcg_hash(uint(q.x) + pcg_hash(uint(q.y) + pcg_hash(uint(q.z) + pcg_hash(extra))));
     const uint h2 =

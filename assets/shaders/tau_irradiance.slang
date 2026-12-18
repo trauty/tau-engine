@@ -317,12 +317,11 @@ public void sample_irradiance_axes(GiData* gi, float3 pos, float3 v, out float3 
     }
 }
 
-// the far field at a point in free space (where the gather's rays end): one cascade, the finest whose window holds pos
-// (the next coarser one at the window's outer edge); trilinear over its 8 probes (never-traced and buried ones
-// skipped), no back-face term, no offset, no local volumes; a hard Chebyshev visibility in the
-// TAU_GI_FAR_VIS_CASCADES finest; read towards dir, x the world exposure. Outside every cascade the sky's E / pi,
-// black where no probe counts
-public float3 sample_irradiance_far(GiData* gi, float3 pos, float3 dir)
+// the far field's cascade: the finest whose window holds pos (the next coarser one at the window's outer edge);
+// trilinear over its 8 probes (never-traced and buried ones skipped), no back-face term, no offset; a hard Chebyshev
+// visibility in the TAU_GI_FAR_VIS_CASCADES finest; read towards dir, x the world exposure. Outside every cascade the
+// sky's E / pi, black where no probe counts
+float3 far_cascades(GiData* gi, float3 pos, float3 dir)
 {
     const uint count = min(gi.cascade_count, TAU_GI_CASCADES);
     int c = -1;
@@ -370,4 +369,24 @@ public float3 sample_irradiance_far(GiData* gi, float3 pos, float3 dir)
         wsum += w;
     }
     return wsum > 0.0f ? sum / wsum : 0.0f;
+}
+
+// the far field at a point in free space (where the gather's rays end): the winning local volume where it holds
+// traced probes (no back-face term, no offset), blended into the cascades over its band as sample_world does, else
+// far_cascades
+public float3 sample_irradiance_far(GiData* gi, float3 pos, float3 dir)
+{
+    float t = 0.0f;
+    float3 r[1] = { 0.0f };
+    const uint best = gi.volume_count > 0u ? winning_volume(gi, pos, t) : ~0u;
+    if (best != ~0u)
+    {
+        float w;
+        const float3 dirs[1] = { dir };
+        sample_volume<1>(gi_volume(gi, best), pos, 0.0f, dirs, 0.0f, 0.0f, w, r);
+        if (w <= 0.0f) { t = 0.0f; }
+    }
+    if (t >= 1.0f) { return r[0]; }
+    const float3 c = far_cascades(gi, pos, dir);
+    return t > 0.0f ? lerp(c, r[0], t) : c;
 }

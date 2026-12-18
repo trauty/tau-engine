@@ -333,7 +333,7 @@ TAU_SHARED_CHECK(TAU_GI_VOLUME_MAX_DIM * TAU_GI_VOLUME_MAX_DIM * TAU_GI_VOLUME_M
 #define TAU_GI_OVERLAY_RAY_STRIDE 16u
 // the world radiance cache: an open-addressing hash of uint4 {checksum, radiance RGB9E5 x the world exposure, frame
 // last touched, frame last shaded} (frames + 1, 0: never); a cell is BASE_CELL x 2^floor(log2(1 + distance to the
-// main view / LOD_DISTANCE)) metres, keyed by its level and the normal's octant
+// main view / LOD_DISTANCE)) metres, keyed by its level and the normal's face (dominant axis and sign)
 #define TAU_GI_CACHE_ENTRIES 1048576u
 #define TAU_GI_CACHE_WINDOW 8u
 #define TAU_GI_CACHE_BASE_CELL 0.25f
@@ -420,14 +420,15 @@ TAU_SHARED_CHECK((TAU_GI_TRACE_SETS + 1u) * TAU_GI_PROBES_PER_CASCADE * TAU_GI_P
 #define TAU_GI_SRC_MOVING 8u // + a source: the ray saw a moving instance or a changed region
 #define TAU_GI_SRC_MASK 7u
 // the gather's denoise: a separable Gaussian (sigma SIGMA x the radius) x geometric normal weight, floored, x
-// 2^-(DEPTH_K x the tap's distance from the centre's tangent plane / its linear depth); for YOUNG_FRAMES after the
-// view moves the radius grows towards YOUNG_RADIUS by age
+// 2^-(DEPTH_K x the tap's distance from the centre's tangent plane / its linear depth) x a Gaussian of its distance from
+// the centre (WORLD_SIGMA m); for YOUNG_FRAMES after the view moves the radius grows towards YOUNG_RADIUS by age
 #define TAU_GI_DENOISE_GROUP 64u
 #define TAU_GI_DENOISE_MAX_RADIUS 24u
 #define TAU_GI_DENOISE_SIGMA 0.75f
 #define TAU_GI_DENOISE_DEPTH_K 40.0f
 #define TAU_GI_DENOISE_FLOOR 0.04f
 #define TAU_GI_DENOISE_NORMAL_CAP 5u
+#define TAU_GI_DENOISE_WORLD_SIGMA 0.5f
 #define TAU_GI_YOUNG_RADIUS 24u
 #define TAU_GI_YOUNG_FRAMES 32u
 // the gather's history (last frame's denoised pair, reprojected): HISTORY_S seconds, DYN_S on movers and changed

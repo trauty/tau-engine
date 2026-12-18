@@ -1,8 +1,10 @@
 // the screen GI's denoise (gi_screen.h): a separable bilateral Gaussian over the gather's luma SH pair at gather
 // resolution, one axis per dispatch. Each 64-wide group loads its line and an apron of the largest radius into
 // groupshared (FP16), then filters; weights: Gaussian x geometric normal, floored, x the tap's distance from the
-// centre's tangent plane over its depth (coplanar taps weigh the same at any distance and slant). Neighbours are not
-// weighted by their own hit distance: that ties the weight to the sample's value and biases corners dark
+// centre's tangent plane over its depth (coplanar taps weigh the same at any distance and slant), x a world-space
+// Gaussian of the tap's distance (WORLD_SIGMA m: a screen footprint grows with distance and would take in what the
+// centre does not see, the ground outside an enclosure's mouth). Neighbours are not weighted by their own hit
+// distance: that ties the weight to the sample's value and biases corners dark
 import tau_gi_screen;
 import tau_globals;
 import tau_noise;
@@ -83,17 +85,24 @@ void cs_gi_denoise(uint3 gid: SV_GroupID, uint3 gtid: SV_GroupThreadID)
     // depth test still holds
     const float normal_exp = min(float(TAU_GI_DENOISE_NORMAL_CAP), age + 1.0f);
     const bool normal_test = age >= 1.0f;
+    const float plane_k = TAU_GI_DENOISE_DEPTH_K / c0.w;
+
+    // the world limit: a tap 3.5 WORLD_SIGMA away weighs nothing, the loop ends there; log2(e) / (2 sigma^2)
+    const float texel_m = c0.w * float(p.scale) * 2.0f / (abs(globals.projection[1][1]) * float(globals.render_size.y));
+    radius = min(radius, int(min(ceil(3.5f * TAU_GI_DENOISE_WORLD_SIGMA / texel_m), float(TAU_GI_DENOISE_MAX_RADIUS))));
+    const float world_k = 0.7213475f / (TAU_GI_DENOISE_WORLD_SIGMA * TAU_GI_DENOISE_WORLD_SIGMA);
 
     float4 sum_sh = 0.0f;
     float2 sum_l1 = 0.0f;
     float wsum = 0.0f;
-    const float plane_k = TAU_GI_DENOISE_DEPTH_K / c0.w;
     for (int k = -radius; k <= radius; ++k)
     {
         const uint j = uint(int(ci) + k);
         const float4 pj = gs_pos[j];
         if (pj.w <= 0.0f) { continue; }
-        const float wd = exp2(-abs(dot(n0, pj.xyz - c0.xyz)) * plane_k);
+        // the plane and world weights in one exp2
+        const float3 dw = pj.xyz - c0.xyz;
+        const float wd = exp2(-abs(dot(n0, dw)) * plane_k - dot(dw, dw) * world_k);
         const float wn = normal_test ? pow(saturate(dot(n0, unpack4(gs_normal[j]).xyz)), normal_exp) : 1.0f;
         // the floor only for taps on the centre's plane
         const float wt = max(exp(-0.5f * float(k * k) / (sigma * sigma)) * wn, TAU_GI_DENOISE_FLOOR) * wd;

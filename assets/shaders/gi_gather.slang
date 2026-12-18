@@ -144,18 +144,19 @@ void gather_shade(GiGatherParams p, uint2 gp, int2 px, float2 uv, float3 pos, fl
     float hit_t = -1.0f;
     uint src = TAU_GI_SRC_VOLUME;
     bool changed = false;
+    // the far field once (its volume read inlined once)
+    float3 far = 0.0f;
+    if (!found || hit.t > TAU_GI_GATHER_RAY_MAX) { far = sample_irradiance_far(gi, far_at, dir) * to_view; }
     if (!found)
-
     {
         // enclosed, a sky ray is a rare bright spike the far field already holds on average; in the open the far
         // field is about as bright as the sky, which is exact there
-        const float3 far = sample_irradiance_far(gi, far_at, dir) * to_view;
         const float ratio = luminance(far) / max(luminance(sky_irradiance_over_pi(dir) * globals.exposure), 1e-4f);
         radiance = lerp(far, sky_radiance(dir, TAU_GI_GATHER_SKY_ANGLE) * globals.exposure,
                         smoothstep(TAU_GI_GATHER_SKY_LO, TAU_GI_GATHER_SKY_HI, ratio));
         src = TAU_GI_SRC_SKY;
     }
-    else if (hit.t > TAU_GI_GATHER_RAY_MAX) { radiance = sample_irradiance_far(gi, far_at, dir) * to_view; }
+    else if (hit.t > TAU_GI_GATHER_RAY_MAX) { radiance = far; }
     else
     {
         hit_t = hit.t;
@@ -261,17 +262,20 @@ void cs_gi_gather(uint3 tid: SV_DispatchThreadID)
     uint src = TAU_GI_SRC_VOLUME;
     bool changed = false;
     TraceHit hit;
-    if (!trace_closest(origin, dir, TAU_GI_PROBE_RAY_DIST, TAU_RAY_MASK_GI, hit))
+    const bool found = trace_closest(origin, dir, TAU_GI_PROBE_RAY_DIST, TAU_RAY_MASK_GI, hit);
+    // the far field once (its volume read inlined once)
+    float3 far = 0.0f;
+    if (!found || hit.t > TAU_GI_GATHER_RAY_MAX) { far = sample_irradiance_far(gi, far_at, dir) * to_view; }
+    if (!found)
     {
         // enclosed, a sky ray is a rare bright spike the far field already holds on average; in the open the far
         // field is about as bright as the sky, which is exact there
-        const float3 far = sample_irradiance_far(gi, far_at, dir) * to_view;
         const float ratio = luminance(far) / max(luminance(sky_irradiance_over_pi(dir) * globals.exposure), 1e-4f);
         radiance = lerp(far, sky_radiance(dir, TAU_GI_GATHER_SKY_ANGLE) * globals.exposure,
                         smoothstep(TAU_GI_GATHER_SKY_LO, TAU_GI_GATHER_SKY_HI, ratio));
         src = TAU_GI_SRC_SKY;
     }
-    else if (hit.t > TAU_GI_GATHER_RAY_MAX) { radiance = sample_irradiance_far(gi, far_at, dir) * to_view; }
+    else if (hit.t > TAU_GI_GATHER_RAY_MAX) { radiance = far; }
     else
     {
         hit_t = hit.t;
