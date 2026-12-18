@@ -191,6 +191,13 @@ Rebinding is yours to build; the engine gives the parts:
 `load_bindings()` turn the changes into text you store where you like, and
 `display_name(binding)` labels a key in the player's keyboard layout.
 
+Mouse look holds the pointer: `input::set_cursor(cursor_e::LOCKED)` (or
+`HIDDEN`, `NORMAL`) states what the game wants, and the host applies it while
+the game has the input (`input::has_focus()`): in a build while its window is
+focused, in the editor while the Play view is. Play focuses the view; Escape
+(the game still sees it) or a click outside gives the input back to the editor,
+a click in the view takes it again. Every Play starts `NORMAL`.
+
 ### Cameras
 
 The main view shows the camera with the highest `priority` (a tie warns and

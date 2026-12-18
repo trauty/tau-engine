@@ -230,8 +230,23 @@ namespace tau::input
     TAU_ENGINE_API vec2 mouse_delta();
     // notches, + up
     TAU_ENGINE_API f32 scroll_delta();
-    // hidden cursor, motion without bounds (mouse look)
-    TAU_ENGINE_API void set_relative_mouse(bool relative);
+
+    // what the game wants the pointer to do while it has the input
+    enum class cursor_e : u8
+    {
+        NORMAL,
+        // hidden, still free (the game draws its own)
+        HIDDEN,
+        // hidden and held, only its motion counts (mouse look)
+        LOCKED,
+    };
+
+    // the game's wish, applied while it has the input; every Play starts NORMAL
+    TAU_ENGINE_API void set_cursor(cursor_e cursor);
+    TAU_ENGINE_API cursor_e cursor();
+    // the game has the input: its window is focused and, in the editor, its view (Play focuses it, Escape or a click
+    // outside gives it back, a click in it takes it again); without a window always
+    TAU_ENGINE_API bool has_focus();
 
     namespace detail
     {
@@ -244,12 +259,20 @@ namespace tau::input
         // stuck keys)
         void process(const SDL_Event& event, bool filtered);
 
-        // the simulating world: a fixed step consumed the step's window / Play started (both windows forget)
+        // the simulating world: a fixed step consumed the step's window / Play started (both windows forget, the
+        // cursor NORMAL) / Play stopped (the cursor NORMAL)
         void end_step();
         void begin_play();
+        void end_play();
 
         // the editor: where the game view sits in the window; size 0: the whole window
         TAU_ENGINE_API void set_view_rect(vec2 offset, vec2 size);
+        // the host hands the game the input (the editor: its view's focus); the window's focus is tracked here
+        TAU_ENGINE_API void set_view_focus(bool focused);
+        // the host holds the pointer itself (the editor's fly camera), over the game's wish
+        TAU_ENGINE_API void set_host_capture(bool capture);
+        // the pointer is held now, by the game or the host
+        TAU_ENGINE_API bool locked();
     } // namespace detail
 } // namespace tau::input
 

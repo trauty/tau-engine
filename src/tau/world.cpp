@@ -101,6 +101,7 @@ namespace tau
     {
         scene::detail::end_play(*this);
         game::run_hooks(game::hook_e::STOP, *this);
+        input::detail::end_play();
         is_simulating = false;
         frame_tick = {};
         step_tick = {};

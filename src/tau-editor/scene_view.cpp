@@ -5,6 +5,7 @@
 #include "tau-editor/asset_editors.h"
 #include "tau-editor/commands.h"
 #include "tau-editor/editor_context.h"
+#include "tau-editor/events.h"
 #include "tau-editor/graphics_settings.h"
 #include "tau-editor/handle_math.h"
 #include "tau-editor/handles.h"
@@ -435,12 +436,30 @@ namespace tau::editor::scene_view
                                 overlay_color(), theme::radius(theme::radius_e::SMALL));
             draw->AddText(pos, theme::color(theme::color_e::TEXT), text);
         }
+        bool g_game_focus = false;
+        // ImGui's focus follows at the next update
+        bool g_focus_view = false;
+        // ImGui is kept off a held pointer
+        bool g_mouse_off = false;
     } // namespace
+
+    bool game_focused() { return g_game_focus; }
+
+    void set_game_focus(bool focused)
+    {
+        if (focused && !g_game_focus) { g_focus_view = true; }
+        g_game_focus = focused;
+        input::detail::set_view_focus(focused);
+    }
 
     void init()
     {
         using commands::command_e;
         using commands::request_t;
+
+        set_game_focus(false);
+        events::on(events::event_e::PLAY_STARTING, [](world_t&, editor_context_t&) { set_game_focus(true); });
+        events::on(events::event_e::PLAY_STOPPED, [](world_t&, editor_context_t&) { set_game_focus(false); });
 
         commands::set(command_e::DEBUG_VIEW, {.label = "Debug View",
                                               .checked = [](const editor_context_t&, u32 value)
@@ -611,6 +630,27 @@ namespace tau::editor::scene_view
 
     void update(const editor_context_t& ctx)
     {
+        if (ctx.mode == editor_mode_e::PLAY && g_game_focus && input::key_pressed(input::key_e::ESCAPE))
+        {
+            set_game_focus(false);
+        }
+        if (g_focus_view)
+        {
+            ImGui::SetWindowFocus("Scene Viewport");
+            g_focus_view = false;
+        }
+        const bool held = input::detail::locked();
+        if (held != g_mouse_off)
+        {
+            ImGuiIO& io = ImGui::GetIO();
+            if (held) { io.ConfigFlags |= ImGuiConfigFlags_NoMouse; }
+            else
+            {
+                io.ConfigFlags &= ~ImGuiConfigFlags_NoMouse;
+            }
+            g_mouse_off = held;
+        }
+
         if (ctx.mode != editor_mode_e::EDIT) { return; }
 
         const vec2 pixel = mouse_pixel(g_view);

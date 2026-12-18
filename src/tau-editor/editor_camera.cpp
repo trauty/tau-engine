@@ -1,6 +1,5 @@
 #include "editor_camera.h"
 
-#include "imgui.h"
 #include "tau-editor/events.h"
 #include "tau-editor/settings.h"
 #include "tau/asset.h"
@@ -29,17 +28,11 @@ namespace tau::editor::editor_camera
         bool g_flying = false;
         bool g_speed_changed = false;
 
-        // the mouse goes to the camera, not the UI
+        // the mouse goes to the camera, not the UI (scene_view keeps ImGui off a held pointer)
         void set_flying(bool flying)
         {
             g_flying = flying;
-            input::set_relative_mouse(flying);
-            ImGuiIO& io = ImGui::GetIO();
-            if (flying) { io.ConfigFlags |= ImGuiConfigFlags_NoMouse; }
-            else
-            {
-                io.ConfigFlags &= ~ImGuiConfigFlags_NoMouse;
-            }
+            input::detail::set_host_capture(flying);
         }
 
         void land()

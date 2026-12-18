@@ -13,6 +13,7 @@
 #include <SDL3/SDL_keyboard.h>
 #include <SDL3/SDL_mouse.h>
 #include <SDL3/SDL_scancode.h>
+#include <SDL3/SDL_video.h>
 #include <algorithm>
 #include <array>
 #include <charconv>
@@ -49,6 +50,43 @@ namespace tau::input
         };
 
         state_t g_state;
+
+        // the game's wish against who has the input
+        struct cursor_state_t
+        {
+            cursor_e wish = cursor_e::NORMAL;
+            bool window_focus = true;
+            bool view_focus = true;
+            bool host_capture = false;
+            // what the window has now
+            bool relative = false;
+            bool hidden = false;
+        };
+
+        cursor_state_t g_cursor;
+
+        void apply_cursor()
+        {
+            SDL_Window* window = window::handle();
+            if (!window) { return; }
+            const bool focus = g_cursor.window_focus && g_cursor.view_focus;
+            const bool relative = g_cursor.host_capture || (focus && g_cursor.wish == cursor_e::LOCKED);
+            const bool hidden = !relative && focus && g_cursor.wish == cursor_e::HIDDEN;
+            if (relative != g_cursor.relative)
+            {
+                SDL_SetWindowRelativeMouseMode(window, relative);
+                g_cursor.relative = relative;
+            }
+            if (hidden != g_cursor.hidden)
+            {
+                if (hidden) { SDL_HideCursor(); }
+                else
+                {
+                    SDL_ShowCursor();
+                }
+                g_cursor.hidden = hidden;
+            }
+        }
         std::array<key_e, SDL_SCANCODE_COUNT> g_key_of{};
         std::array<SDL_Scancode, KEY_COUNT> g_scancode_of{};
 
@@ -580,10 +618,15 @@ namespace tau::input
 
     f32 scroll_delta() { return g_state.frame.scroll; }
 
-    void set_relative_mouse(bool relative)
+    void set_cursor(cursor_e cursor)
     {
-        if (SDL_Window* window = window::handle()) { SDL_SetWindowRelativeMouseMode(window, relative); }
+        g_cursor.wish = cursor;
+        apply_cursor();
     }
+
+    cursor_e cursor() { return g_cursor.wish; }
+
+    bool has_focus() { return !window::handle() || (g_cursor.window_focus && g_cursor.view_focus); }
 
     namespace detail
     {
@@ -597,8 +640,19 @@ namespace tau::input
 
         void process(const SDL_Event& event, bool filtered)
         {
+            // an unfocused window's hover and clicks are not the game's
+            filtered = filtered || !g_cursor.window_focus;
             switch (event.type)
             {
+            case SDL_EVENT_WINDOW_FOCUS_GAINED:
+            case SDL_EVENT_WINDOW_FOCUS_LOST:
+                if (SDL_GetWindowFromEvent(&event) == window::handle())
+                {
+                    g_cursor.window_focus = event.type == SDL_EVENT_WINDOW_FOCUS_GAINED;
+                    apply_cursor();
+                }
+                break;
+
             case SDL_EVENT_KEY_DOWN:
                 if (!filtered && event.key.repeat == 0 && event.key.scancode < SDL_SCANCODE_COUNT)
                 {
@@ -663,6 +717,18 @@ namespace tau::input
         {
             g_state.frame = {};
             g_state.step = {};
+            if (SDL_Window* window = window::handle())
+            {
+                g_cursor.window_focus = (SDL_GetWindowFlags(window) & SDL_WINDOW_INPUT_FOCUS) != 0;
+            }
+            g_cursor.wish = cursor_e::NORMAL;
+            apply_cursor();
+        }
+
+        void end_play()
+        {
+            g_cursor.wish = cursor_e::NORMAL;
+            apply_cursor();
         }
 
         void set_view_rect(vec2 offset, vec2 size)
@@ -670,5 +736,19 @@ namespace tau::input
             g_state.view_offset = offset;
             g_state.view_size = size;
         }
+
+        void set_view_focus(bool focused)
+        {
+            g_cursor.view_focus = focused;
+            apply_cursor();
+        }
+
+        void set_host_capture(bool capture)
+        {
+            g_cursor.host_capture = capture;
+            apply_cursor();
+        }
+
+        bool locked() { return g_cursor.relative; }
     } // namespace detail
 } // namespace tau::input

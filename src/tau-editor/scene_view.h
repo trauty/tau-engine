@@ -74,6 +74,11 @@ namespace tau::editor::scene_view
     vec2 mouse_pixel(const view_t& view);
     bool inside(const view_t& view, vec2 pixel);
 
+    // Play: the game has the input (input::has_focus). Play gives it; Escape (once the game has seen it), a click
+    // outside the view and the window's focus loss take it back; a click in the view gives it again
+    bool game_focused();
+    void set_game_focus(bool focused);
+
     // the window
     void draw(world_t& world, editor_context_t& ctx);
     // after the handles, which take the left button while hovered: a click without a drag asks for a pick

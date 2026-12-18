@@ -43,6 +43,7 @@
 #include "tau-editor/thumbnails.h"
 #include "tau/asset.h"
 #include "tau/engine.h"
+#include "tau/input.h"
 #include "tau/log.h"
 #include "tau/rhi/context.h"
 #include "tau/rhi/renderdoc.h"
@@ -73,15 +74,33 @@ static bool process_editor_event(const SDL_Event& event, tau::editor_context_t& 
 
     if (ctx.mode == tau::editor_mode_e::EDIT) { return false; }
 
+    namespace scene_view = tau::editor::scene_view;
+    const bool mouse = event.type == SDL_EVENT_MOUSE_BUTTON_DOWN || event.type == SDL_EVENT_MOUSE_BUTTON_UP ||
+                       event.type == SDL_EVENT_MOUSE_MOTION || event.type == SDL_EVENT_MOUSE_WHEEL;
+    const bool keyboard =
+        event.type == SDL_EVENT_KEY_DOWN || event.type == SDL_EVENT_KEY_UP || event.type == SDL_EVENT_TEXT_INPUT;
+
+    if (event.type == SDL_EVENT_WINDOW_FOCUS_LOST && SDL_GetWindowFromEvent(&event) == tau::window::handle())
+    {
+        scene_view::set_game_focus(false);
+    }
+    // a click in the game view gives the game the input, one outside takes it back: neither is the game's
+    if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN && !tau::input::detail::locked())
+    {
+        const bool in_view = scene_view::get().hovered;
+        if (in_view != scene_view::game_focused())
+        {
+            scene_view::set_game_focus(in_view);
+            return true;
+        }
+    }
+    if (!scene_view::game_focused()) { return mouse || keyboard; }
+    // a held pointer is the game's alone (ImGui is kept off it)
+    if (mouse && tau::input::detail::locked()) { return false; }
+
     // the game view is an ImGui window too: over it the mouse is the game's (last frame's hover)
-    bool ignore_mouse = io.WantCaptureMouse && !tau::editor::scene_view::get().hovered &&
-                        (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN || event.type == SDL_EVENT_MOUSE_BUTTON_UP ||
-                         event.type == SDL_EVENT_MOUSE_MOTION || event.type == SDL_EVENT_MOUSE_WHEEL);
-
-    bool ignore_keyboard =
-        io.WantCaptureKeyboard &&
-        (event.type == SDL_EVENT_KEY_DOWN || event.type == SDL_EVENT_KEY_UP || event.type == SDL_EVENT_TEXT_INPUT);
-
+    const bool ignore_mouse = mouse && io.WantCaptureMouse && !scene_view::get().hovered;
+    const bool ignore_keyboard = keyboard && io.WantCaptureKeyboard;
     return ignore_mouse || ignore_keyboard;
 }
 
