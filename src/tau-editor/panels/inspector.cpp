@@ -768,7 +768,9 @@ namespace tau::editor::panels
                     mark_override();
                 }
 
+                ImGui::BeginDisabled(field.read_only);
                 if (draw_one_field(world, type, object, field)) { was_modified = true; }
+                ImGui::EndDisabled();
             }
 
             return was_modified;

@@ -52,13 +52,48 @@ namespace tau::physics
         entity_ref_t ignore;
     };
 
-    struct ray_hit_t
+    struct hit_t
     {
         entity_ref_t body;
         entity_ref_t collider;
+        // a ray's: where it meets the surface; a cast's: the first contact, on the surface
         vec3 point;
+        // the surface's, facing the query
         vec3 normal;
+        // along the ray / the cast: 0 when it starts inside
         f32 distance = 0.0f;
+    };
+
+    enum class query_shape_e : u8
+    {
+        SPHERE,
+        BOX,
+        CAPSULE,
+    };
+
+    // a shape where a query puts it: centred on position, sized as a collider_t (a box's full size, a capsule's height
+    // along its local y, the caps included)
+    struct query_shape_t
+    {
+        query_shape_e shape = query_shape_e::SPHERE;
+        vec3 position;
+        quat rotation;
+        vec3 size = {1.0f, 1.0f, 1.0f};
+        f32 radius = 0.5f;
+        f32 height = 2.0f;
+
+        static query_shape_t sphere(const vec3& center, f32 radius)
+        { return {.shape = query_shape_e::SPHERE, .position = center, .radius = radius}; }
+        static query_shape_t box(const vec3& center, const vec3& size, const quat& rotation = {})
+        { return {.shape = query_shape_e::BOX, .position = center, .rotation = rotation, .size = size}; }
+        static query_shape_t capsule(const vec3& center, f32 radius, f32 height, const quat& rotation = {})
+        {
+            return {.shape = query_shape_e::CAPSULE,
+                    .position = center,
+                    .rotation = rotation,
+                    .radius = radius,
+                    .height = height};
+        }
     };
 
     // each collider once
@@ -69,15 +104,20 @@ namespace tau::physics
     };
 
     // the nearest hit, a ray starting inside hits at 0; camera_system::screen_ray makes one from the mouse
-    TAU_ENGINE_API std::optional<ray_hit_t> raycast(world_t& world, const ray_t& ray, f32 max_distance,
-                                                    const query_filter_t& filter = {});
-    // the queries below refill out, which keeps its capacity across calls; raycast_all nearest hit first
-    TAU_ENGINE_API void raycast_all(world_t& world, const ray_t& ray, f32 max_distance, std::vector<ray_hit_t>& out,
+    TAU_ENGINE_API std::optional<hit_t> raycast(world_t& world, const ray_t& ray, f32 max_distance,
+                                                const query_filter_t& filter = {});
+    // the shape swept along direction (any length) up to max_distance: the nearest hit, one starting inside at 0
+    TAU_ENGINE_API std::optional<hit_t> cast(world_t& world, const query_shape_t& shape, const vec3& direction,
+                                             f32 max_distance, const query_filter_t& filter = {});
+    // the queries below refill out, which keeps its capacity across calls
+    // nearest hit first
+    TAU_ENGINE_API void raycast_all(world_t& world, const ray_t& ray, f32 max_distance, std::vector<hit_t>& out,
                                     const query_filter_t& filter = {});
-    TAU_ENGINE_API void overlap_sphere(world_t& world, const vec3& center, f32 radius, std::vector<overlap_t>& out,
-                                       const query_filter_t& filter = {});
-    TAU_ENGINE_API void overlap_box(world_t& world, const vec3& center, const vec3& half_extents, const quat& rotation,
-                                    std::vector<overlap_t>& out, const query_filter_t& filter = {});
+    // nearest hit first, each collider once
+    TAU_ENGINE_API void cast_all(world_t& world, const query_shape_t& shape, const vec3& direction, f32 max_distance,
+                                 std::vector<hit_t>& out, const query_filter_t& filter = {});
+    TAU_ENGINE_API void overlap(world_t& world, const query_shape_t& shape, std::vector<overlap_t>& out,
+                                const query_filter_t& filter = {});
 
     // characters (character_t): moved by the game, one call per fixed step
     enum class ground_e : u8
@@ -104,12 +144,27 @@ namespace tau::physics
         vec3 velocity;
     };
 
+    // what a character's move left it touching: walls, its ground, a ceiling
+    struct touch_t
+    {
+        entity_ref_t body;
+        entity_ref_t collider;
+        vec3 point;
+        // the surface's, towards the character
+        vec3 normal;
+        // the surface's at the point
+        vec3 velocity;
+    };
+
     struct character_move_t
     {
         // after collisions: walls take what goes into them, walkable ground the fall, a ceiling the rise; its own,
         // relative to the ground while it stands, to the world in the air (leaving the ground keeps the ground's)
         vec3 velocity;
         ground_t ground;
+        // by body, one per collider part or mesh triangle touched (a mesh can touch it more than once: its floor and a
+        // wall); valid until the character's next move
+        std::span<const touch_t> touches;
 
         bool grounded() const { return ground.state == ground_e::WALKABLE; }
     };

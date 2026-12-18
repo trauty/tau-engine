@@ -247,10 +247,12 @@ as "Wait Time"). A field or a type takes its hints for the inspector as
 arguments: `tooltip("...")`, `range(lo, hi)` (a slider) or `min(lo)` (a drag
 with a floor; edits clamp, loads keep what they read), `step(s)`,
 `logarithmic`, `color`, a unit (`units::SECONDS`), `unit_of<&fn>`,
-`visible_if<&fn>`, `hidden`, `label("...")`, `id("saved_name")`,
-`point(point_space_e::LOCAL)` (a `vec3` the editor drags in the scene view as a
-point of its entity; also `LOCAL_UNSCALED` and `WORLD`; not inside lists). A
-hint the field's type has no use for (a range on a string) does not compile.
+`visible_if<&fn>`, `hidden`, `not_saved` (nothing saves it), `read_only`
+(shown, not editable: runtime state with `not_saved`), `label("...")`,
+`id("saved_name")`, `point(point_space_e::LOCAL)` (a `vec3` the editor drags
+in the scene view as a point of its entity; also `LOCAL_UNSCALED` and
+`WORLD`; not inside lists). A hint the field's type has no use for (a range
+on a string) does not compile.
 Write `TAU_REFLECT` outside any namespace: its body sees the reflection names
 without a prefix.
 
@@ -361,10 +363,14 @@ TAU_SYSTEM(shoot, UPDATE);
   nothing and logs an error); Convex is the hull, at most 256 points, for any
   body. Triangles collide from their front (counter-clockwise) side only, so a
   small fast body can pass a floor within one step: make it `continuous`.
-* **Queries** (`raycast`, `raycast_all`, `overlap_sphere`, `overlap_box`) name
-  the body and the collider hit, skip sensors unless the filter asks for them,
+* **Queries** name the body and the collider hit: `raycast` / `raycast_all`
+  along a ray, `cast` / `cast_all` sweep a sphere, box or capsule
+  (`query_shape_t::capsule(center, radius, height)`), and `overlap` lists the
+  colliders a shape touches. They skip sensors unless the filter asks for them,
   hit triangles from the front unless it sets `back_faces`, and see bodies
-  only, so nothing before Play. The list queries refill a vector you keep.
+  only, so nothing before Play. A ray or a cast starting inside hits at 0. The
+  list queries refill a vector you keep; `cast_all` and `overlap` name each
+  collider once.
 * **Characters**: an entity with a `character_t` is moved by the game, once per
   fixed step, with `move_character(character, velocity)`. Its shape is its
   colliders, as a rigidbody's (none: a 1.8 m capsule standing on its origin),
@@ -389,8 +395,10 @@ TAU_SYSTEM(shoot, UPDATE);
   slopes up to `max_slope` (steeper ones it slides down), follows the floor
   down by `floor_snap`, pushes dynamic bodies (`mass`, `strength`) and rides
   what it stands on. It returns the velocity after collisions (a wall takes
-  what goes into it, the ground the fall, a ceiling the rise) and the ground:
-  walkable, steep or none, with its body, normal and velocity. Its transform
+  what goes into it, the ground the fall, a ceiling the rise), the ground:
+  walkable, steep or none, with its body, normal and velocity, and what the
+  move left it touching (walls, the ground, a ceiling, each with its normal and
+  velocity; valid until its next move). Its transform
   changes at once, its rotation stays the game's, and a write on it or above
   it teleports it. Queries hit it, sensors see it, and its contacts come with
   the bodies'. tau-game's `walk_players` is a whole one.

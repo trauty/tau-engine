@@ -135,6 +135,13 @@ namespace tau::physics::detail
         bool same_touch(const character_touch_t& a, const character_touch_t& b)
         { return a.body == b.body && a.sub_shape == b.sub_shape; }
 
+        // a contact its move left it touching: solid, not discarded, within the touch distance
+        bool touching(const JPH::CharacterContact& c)
+        {
+            if (c.mIsSensorB || c.mWasDiscarded || c.mBodyB.IsInvalid()) { return false; }
+            return c.mHadCollision || c.mDistance <= TOUCH_DISTANCE;
+        }
+
         // what its move left it touching (solid bodies, sensors through its inner body) against what it touched
         void update_touches(world_t& world, state_t& state, ecs::entity_t entity, const body_t& body,
                             character_state_t& cs)
@@ -145,8 +152,7 @@ namespace tau::physics::detail
             for (u32 i = 0; i < contacts.size(); i++)
             {
                 const JPH::CharacterContact& c = contacts[i];
-                if (c.mIsSensorB || c.mWasDiscarded || c.mBodyB.IsInvalid()) { continue; }
-                if (!c.mHadCollision && c.mDistance > TOUCH_DISTANCE) { continue; }
+                if (!touching(c)) { continue; }
                 // the pair slot holds the contact's index until the key is known
                 now.push_back({c.mBodyB, c.mSubShapeIDB, i});
             }
@@ -188,6 +194,54 @@ namespace tau::physics::detail
             std::erase_if(now, [](const character_touch_t& t) { return t.pair == 0; });
             // the scratch and its list trade buffers: no allocation once warm
             cs.touches.swap(now);
+        }
+
+        // the move's result touches: per body and sub-shape the nearest contact, by body
+        void collect_moved(world_t& world, state_t& state, character_state_t& cs)
+        {
+            const JPH::CharacterVirtual::ContactList& contacts = cs.character->GetActiveContacts();
+            std::vector<u32>& order = state.touch_order;
+            order.clear();
+            for (u32 i = 0; i < contacts.size(); i++)
+            {
+                if (touching(contacts[i])) { order.push_back(i); }
+            }
+            std::sort(order.begin(), order.end(),
+                      [&](u32 x, u32 y)
+                      {
+                          const JPH::CharacterContact& a = contacts[x];
+                          const JPH::CharacterContact& b = contacts[y];
+                          const u32 body_a = a.mBodyB.GetIndexAndSequenceNumber();
+                          const u32 body_b = b.mBodyB.GetIndexAndSequenceNumber();
+                          if (body_a != body_b) { return body_a < body_b; }
+                          if (a.mSubShapeIDB != b.mSubShapeIDB)
+                          {
+                              return a.mSubShapeIDB.GetValue() < b.mSubShapeIDB.GetValue();
+                          }
+                          if (a.mDistance != b.mDistance) { return a.mDistance < b.mDistance; }
+                          return x < y;
+                      });
+
+            std::vector<touch_t>& out = cs.moved;
+            out.clear();
+            const JPH::BodyInterface& bodies = state.system.GetBodyInterfaceNoLock();
+            const JPH::CharacterContact* last = nullptr;
+            for (const u32 i : order)
+            {
+                const JPH::CharacterContact& c = contacts[i];
+                if (last && last->mBodyB == c.mBodyB && last->mSubShapeIDB == c.mSubShapeIDB) { continue; }
+                last = &c;
+                const ecs::entity_t other = entity_of(c.mUserData);
+                if (other == ecs::NULL_ENTITY) { continue; }
+                const JPH::RefConst<JPH::Shape> shape = bodies.GetShape(c.mBodyB);
+                touch_t touch;
+                touch.body = {&world, other};
+                touch.collider = {&world, shape ? collider_of(world.registry, other, *shape, c.mSubShapeIDB) : other};
+                touch.point = from_jolt(c.mPosition);
+                touch.normal = from_jolt(c.mContactNormal);
+                touch.velocity = from_jolt(c.mLinearVelocity);
+                out.push_back(touch);
+            }
         }
 
         // the moved velocity without its part into what it hit, relative to each contact's own motion: walls take
@@ -487,6 +541,8 @@ namespace tau::physics
         result.velocity = detail::slide(character, moved, up) - ground;
         result.ground = cs.ground;
         detail::update_touches(world, *state, entity, body, cs);
+        detail::collect_moved(world, *state, cs);
+        result.touches = cs.moved;
         return result;
     }
 

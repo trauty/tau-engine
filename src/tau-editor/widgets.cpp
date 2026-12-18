@@ -288,7 +288,8 @@ namespace tau::editor::widgets
             ImGui::RenderTextEllipsis(ImGui::GetWindowDrawList(), ImVec2(pos.x, pos.y + style.FramePadding.y),
                                       ImVec2(label_right, rect.Max.y), label_right, label, end, &size);
             ImGui::PopStyleColor();
-            if (size.x > label_right - pos.x && ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip))
+            if (size.x > label_right - pos.x &&
+                ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip | ImGuiHoveredFlags_AllowWhenDisabled))
             {
                 g_cut_label.assign(label, end);
                 g_cut_frame = ImGui::GetFrameCount();
@@ -306,7 +307,7 @@ namespace tau::editor::widgets
 
     void field_tooltip(const char* text)
     {
-        if (!ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip)) { return; }
+        if (!ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip | ImGuiHoveredFlags_AllowWhenDisabled)) { return; }
         if (g_cut_frame == ImGui::GetFrameCount())
         {
             if (text) { ImGui::SetTooltip("%s\n%s", g_cut_label.c_str(), text); }

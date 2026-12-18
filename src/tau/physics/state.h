@@ -138,7 +138,7 @@ namespace tau::physics::detail
     };
 
     // a touching sub-shape pair, one of its entity pair's touches
-    struct touch_t
+    struct part_touch_t
     {
         u64 pair = 0;
         // Jolt removed it when a body fell asleep: kept until that body was awake for a whole step
@@ -178,7 +178,7 @@ namespace tau::physics::detail
         contact_listener_t contact_listener;
         activation_listener_t activation_listener;
 
-        std::unordered_map<JPH::SubShapeIDPair, touch_t> touches;
+        std::unordered_map<JPH::SubShapeIDPair, part_touch_t> touches;
         std::unordered_map<u64, pair_t> pairs;
         // per moving body, its touches kept while it sleeps
         std::unordered_map<JPH::BodyID, std::vector<JPH::SubShapeIDPair>> sleeping;
@@ -208,6 +208,7 @@ namespace tau::physics::detail
         std::vector<JPH::BodyID> awake;
         std::vector<u64> changed;
         std::vector<character_touch_t> touching;
+        std::vector<u32> touch_order;
 
         JPH::PhysicsSystem system;
     };
@@ -284,6 +285,8 @@ namespace tau::physics::detail
         // sorted by body and sub-shape
         std::vector<character_touch_t> touches;
         ground_t ground;
+        // the last move's, its result's span
+        std::vector<touch_t> moved;
     };
 
     inline u64 user_data(ecs::entity_t entity) { return (1ull << 32) | static_cast<u64>(entt::to_integral(entity)); }

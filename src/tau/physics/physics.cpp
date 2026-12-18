@@ -24,6 +24,7 @@
 #include <Jolt/Physics/Collision/Shape/ScaledShape.h>
 #include <Jolt/Physics/Collision/Shape/SphereShape.h>
 #include <Jolt/Physics/Collision/Shape/StaticCompoundShape.h>
+#include <Jolt/Physics/Collision/ShapeCast.h>
 #include <Jolt/RegisterTypes.h>
 #include <algorithm>
 #include <cmath>
@@ -209,7 +210,7 @@ namespace tau::physics::detail
             body.id = JPH::BodyID();
         }
 
-        void drop_touch(state_t& state, std::unordered_map<JPH::SubShapeIDPair, touch_t>::iterator touch)
+        void drop_touch(state_t& state, std::unordered_map<JPH::SubShapeIDPair, part_touch_t>::iterator touch)
         {
             const u64 key = touch->second.pair;
             pair_t& pair = state.pairs[key];
@@ -498,15 +499,15 @@ namespace tau::physics::detail
             state.system.GetNarrowPhaseQuery().CastRay(ray, settings, collector, {}, layers, bodies);
         }
 
-        ray_hit_t make_hit(world_t& world, const state_t& state, const JPH::RRayCast& ray, const JPH::BodyID& id,
-                           const JPH::SubShapeID& sub_shape, f32 fraction, f32 max_distance)
+        // the body and collider hit; surface_normal: the surface's normal at point (rays), else the caller sets one
+        hit_t make_hit(world_t& world, const state_t& state, const JPH::BodyID& id, const JPH::SubShapeID& sub_shape,
+                       JPH::RVec3Arg point, f32 distance, bool surface_normal)
         {
-            ray_hit_t hit;
+            hit_t hit;
             hit.body.world = &world;
             hit.collider.world = &world;
-            const JPH::RVec3 point = ray.GetPointOnRay(fraction);
             hit.point = from_jolt(point);
-            hit.distance = fraction * max_distance;
+            hit.distance = distance;
 
             JPH::BodyLockRead lock(state.system.GetBodyLockInterface(), id);
             if (lock.Succeeded())
@@ -514,7 +515,26 @@ namespace tau::physics::detail
                 const JPH::Body& body = lock.GetBody();
                 hit.body.id = entity_of(body.GetUserData());
                 hit.collider.id = collider_of(world.registry, hit.body.id, *body.GetShape(), sub_shape);
-                hit.normal = from_jolt(body.GetWorldSpaceSurfaceNormal(sub_shape, point));
+                if (surface_normal) { hit.normal = from_jolt(body.GetWorldSpaceSurfaceNormal(sub_shape, point)); }
+            }
+            return hit;
+        }
+
+        hit_t ray_hit(world_t& world, const state_t& state, const JPH::RRayCast& ray, const JPH::RayCastResult& result,
+                      f32 max_distance)
+        {
+            return make_hit(world, state, result.mBodyID, result.mSubShapeID2, ray.GetPointOnRay(result.mFraction),
+                            result.mFraction * max_distance, true);
+        }
+
+        // the contact's normal: at an edge or a corner it points from there to the shape
+        hit_t cast_hit(world_t& world, const state_t& state, const JPH::ShapeCastResult& result, f32 max_distance)
+        {
+            hit_t hit = make_hit(world, state, result.mBodyID2, result.mSubShapeID2, result.mContactPointOn2,
+                                 result.mFraction * max_distance, false);
+            if (!result.mPenetrationAxis.IsNearZero())
+            {
+                hit.normal = -from_jolt(result.mPenetrationAxis.Normalized());
             }
             return hit;
         }
@@ -552,6 +572,65 @@ namespace tau::physics::detail
                     out.push_back(found);
                 }
             }
+        }
+
+        // the query's shape built on the stack, given to fn with its centre-of-mass transform; a capsule no taller than
+        // its caps is a sphere
+        template <typename F>
+        void with_query_shape(const query_shape_t& query, F&& fn)
+        {
+            const JPH::RMat44 at = JPH::RMat44::sRotationTranslation(to_jolt(query.rotation), to_jolt(query.position));
+            const f32 radius = std::max(std::abs(query.radius), MIN_DIMENSION);
+            switch (query.shape)
+            {
+            case query_shape_e::BOX:
+            {
+                const vec3 half = {std::max(std::abs(query.size.x) * 0.5f, MIN_DIMENSION),
+                                   std::max(std::abs(query.size.y) * 0.5f, MIN_DIMENSION),
+                                   std::max(std::abs(query.size.z) * 0.5f, MIN_DIMENSION)};
+                JPH::BoxShape box(to_jolt(half), convex_radius(half));
+                box.SetEmbedded();
+                fn(static_cast<const JPH::Shape&>(box), at);
+                return;
+            }
+            case query_shape_e::CAPSULE:
+            {
+                const f32 half_height = std::abs(query.height) * 0.5f - radius;
+                if (half_height <= 0.0f) { break; }
+                JPH::CapsuleShape capsule(half_height, radius);
+                capsule.SetEmbedded();
+                fn(static_cast<const JPH::Shape&>(capsule), at);
+                return;
+            }
+            case query_shape_e::SPHERE: break;
+            }
+            JPH::SphereShape sphere(radius);
+            sphere.SetEmbedded();
+            fn(static_cast<const JPH::Shape&>(sphere), at);
+        }
+
+        // over max_distance; false for a zero direction or distance
+        bool cast_shape(const world_t& world, const state_t& state, const query_shape_t& query, const vec3& direction,
+                        f32 max_distance, const query_filter_t& filter, JPH::CastShapeCollector& collector)
+        {
+            const f32 length = tau::length(direction);
+            if (max_distance <= 0.0f || length <= 0.0f) { return false; }
+            const JPH::Vec3 sweep = to_jolt(direction * (max_distance / length));
+            with_query_shape(query,
+                             [&](const JPH::Shape& shape, JPH::RMat44Arg at)
+                             {
+                                 const JPH::RShapeCast cast = JPH::RShapeCast::sFromWorldTransform(
+                                     &shape, JPH::Vec3::sReplicate(1.0f), at, sweep);
+                                 JPH::ShapeCastSettings settings;
+                                 settings.mBackFaceModeTriangles = back_face_mode(filter);
+                                 // starting inside: the deepest point's contact, not any
+                                 settings.mReturnDeepestPoint = true;
+                                 const query_layers_t layers(filter.layers);
+                                 const query_bodies_t bodies(world, filter);
+                                 state.system.GetNarrowPhaseQuery().CastShape(cast, settings, JPH::RVec3::sZero(),
+                                                                              collector, {}, layers, bodies);
+                             });
+            return true;
         }
 
         const rigidbody_t& implicit_static()
@@ -1265,7 +1344,6 @@ namespace tau::physics::detail
 
 namespace tau::physics
 {
-    using detail::body_t;
     using detail::state_t;
 
     std::span<const contact_t> contacts(const world_t& world)
@@ -1275,7 +1353,7 @@ namespace tau::physics
         return state->in_fixed_step ? state->step_contacts : state->frame_contacts;
     }
 
-    std::optional<ray_hit_t> raycast(world_t& world, const ray_t& query, f32 max_distance, const query_filter_t& filter)
+    std::optional<hit_t> raycast(world_t& world, const ray_t& query, f32 max_distance, const query_filter_t& filter)
     {
         const state_t* state = detail::state_of(world);
         const std::optional<JPH::RRayCast> ray = detail::jolt_ray(query, max_distance);
@@ -1284,12 +1362,10 @@ namespace tau::physics
         JPH::ClosestHitCollisionCollector<JPH::CastRayCollector> collector;
         detail::cast_ray(world, *state, *ray, filter, collector);
         if (!collector.HadHit()) { return std::nullopt; }
-
-        const JPH::RayCastResult& hit = collector.mHit;
-        return detail::make_hit(world, *state, *ray, hit.mBodyID, hit.mSubShapeID2, hit.mFraction, max_distance);
+        return detail::ray_hit(world, *state, *ray, collector.mHit, max_distance);
     }
 
-    void raycast_all(world_t& world, const ray_t& query, f32 max_distance, std::vector<ray_hit_t>& out,
+    void raycast_all(world_t& world, const ray_t& query, f32 max_distance, std::vector<hit_t>& out,
                      const query_filter_t& filter)
     {
         out.clear();
@@ -1300,33 +1376,51 @@ namespace tau::physics
         JPH::AllHitCollisionCollector<JPH::CastRayCollector> collector;
         detail::cast_ray(world, *state, *ray, filter, collector);
         collector.Sort();
-
         for (const JPH::RayCastResult& result : collector.mHits)
         {
-            out.push_back(detail::make_hit(world, *state, *ray, result.mBodyID, result.mSubShapeID2, result.mFraction,
-                                           max_distance));
+            out.push_back(detail::ray_hit(world, *state, *ray, result, max_distance));
         }
     }
 
-    void overlap_sphere(world_t& world, const vec3& center, f32 radius, std::vector<overlap_t>& out,
-                        const query_filter_t& filter)
+    std::optional<hit_t> cast(world_t& world, const query_shape_t& shape, const vec3& direction, f32 max_distance,
+                              const query_filter_t& filter)
     {
-        JPH::SphereShape sphere(std::max(radius, detail::MIN_DIMENSION));
-        sphere.SetEmbedded();
-        detail::overlapping(world, sphere, JPH::RMat44::sTranslation(detail::to_jolt(center)), out, filter);
+        const state_t* state = detail::state_of(world);
+        if (!state) { return std::nullopt; }
+
+        JPH::ClosestHitCollisionCollector<JPH::CastShapeCollector> collector;
+        if (!detail::cast_shape(world, *state, shape, direction, max_distance, filter, collector) ||
+            !collector.HadHit())
+        {
+            return std::nullopt;
+        }
+        return detail::cast_hit(world, *state, collector.mHit, max_distance);
     }
 
-    void overlap_box(world_t& world, const vec3& center, const vec3& half_extents, const quat& rotation,
-                     std::vector<overlap_t>& out, const query_filter_t& filter)
+    void cast_all(world_t& world, const query_shape_t& shape, const vec3& direction, f32 max_distance,
+                  std::vector<hit_t>& out, const query_filter_t& filter)
     {
-        const vec3 half = {std::max(std::abs(half_extents.x), detail::MIN_DIMENSION),
-                           std::max(std::abs(half_extents.y), detail::MIN_DIMENSION),
-                           std::max(std::abs(half_extents.z), detail::MIN_DIMENSION)};
-        JPH::BoxShape box(detail::to_jolt(half), detail::convex_radius(half));
-        box.SetEmbedded();
-        detail::overlapping(world, box,
-                            JPH::RMat44::sRotationTranslation(detail::to_jolt(rotation), detail::to_jolt(center)), out,
-                            filter);
+        out.clear();
+        const state_t* state = detail::state_of(world);
+        if (!state) { return; }
+
+        JPH::AllHitCollisionCollector<JPH::CastShapeCollector> collector;
+        if (!detail::cast_shape(world, *state, shape, direction, max_distance, filter, collector)) { return; }
+        collector.Sort();
+        for (const JPH::ShapeCastResult& result : collector.mHits)
+        {
+            const hit_t hit = detail::cast_hit(world, *state, result, max_distance);
+            if (std::none_of(out.begin(), out.end(), [&](const hit_t& h) { return h.collider == hit.collider; }))
+            {
+                out.push_back(hit);
+            }
+        }
+    }
+
+    void overlap(world_t& world, const query_shape_t& shape, std::vector<overlap_t>& out, const query_filter_t& filter)
+    {
+        detail::with_query_shape(shape, [&](const JPH::Shape& built, JPH::RMat44Arg at)
+                                 { detail::overlapping(world, built, at, out, filter); });
     }
 
     vec3 linear_velocity(entity_ref_t ref) { return detail::velocity(ref, false); }

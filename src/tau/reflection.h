@@ -167,6 +167,11 @@ namespace tau::reflection
     {
     };
 
+    // the inspector shows it, nothing there edits it (runtime state: with not_saved)
+    struct read_only_t
+    {
+    };
+
     // a vec3 / vec4 picked as a colour, HDR unless its range ends at 1
     struct color_t
     {
@@ -258,6 +263,7 @@ namespace tau::reflection
     constexpr icon_t icon(const char* name) { return {name}; }
     inline constexpr hidden_t hidden{};
     inline constexpr not_saved_t not_saved{};
+    inline constexpr read_only_t read_only{};
     inline constexpr color_t color{};
     inline constexpr logarithmic_t logarithmic{};
     inline constexpr partial_t partial{};
@@ -374,6 +380,7 @@ namespace tau::reflection
         // cached from the attributes
         bool hidden = false;
         bool not_saved = false;
+        bool read_only = false;
         bool color = false;
         bool logarithmic = false;
         std::vector<attr_t> attrs;
@@ -988,7 +995,7 @@ namespace tau::reflection
             return !(std::is_same_v<A, range_t> || std::is_same_v<A, min_t> || std::is_same_v<A, step_t> ||
                      std::is_same_v<A, logarithmic_t> || std::is_same_v<A, unit_t> || std::is_same_v<A, unit_of_t> ||
                      std::is_same_v<A, color_t> || std::is_same_v<A, not_saved_t> || std::is_same_v<A, id_t> ||
-                     std::is_same_v<A, visible_if_t> || std::is_same_v<A, point_t>);
+                     std::is_same_v<A, visible_if_t> || std::is_same_v<A, point_t> || std::is_same_v<A, read_only_t>);
         }
 
         template <typename T>

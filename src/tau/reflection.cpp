@@ -492,6 +492,7 @@ namespace tau::reflection
             field.attrs = stored_attrs(types, attrs);
             field.hidden = attr<hidden_t>(field) != nullptr;
             field.not_saved = attr<not_saved_t>(field) != nullptr;
+            field.read_only = attr<read_only_t>(field) != nullptr;
             field.color = attr<color_t>(field) != nullptr;
             field.logarithmic = attr<logarithmic_t>(field) != nullptr;
         }
