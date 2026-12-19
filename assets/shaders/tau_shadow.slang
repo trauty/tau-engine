@@ -4,7 +4,7 @@
 //   dir_light_shadow_pcss: a blocker search gives the mean blocker distance, the penumbra's half width is that distance
 //     x tan(the directional light's angular radius); both steps take rotated Poisson taps, each a 2x2 gather; the
 //     atlas's min / max pyramid decides fully lit and fully shadowed lookups without taps (exact)
-// both with a normal offset, half a texel of depth bias and a receiver plane bias
+// both with a normal offset, half a texel of depth bias and a receiver plane bias (taps clamped to the depth range)
 // local lights' visibility from their atlas faces (light_shadows.slang renders them):
 //   local_shadow_map: PCSS with the light's radius (4 blocker gathers, 8 filter gathers), the atlas's min / max
 //     deciding fully lit and fully shadowed lookups without taps (exact)
@@ -97,7 +97,8 @@ public bool dir_light_shadow_pcf(float3 pos, float3 ng, out float vis)
             const float2 tf = t - 0.5f;
             const float2 fr = tf - floor(tf);
             const float4 d = atlas.GatherRed(smp, (floor(tf) + 1.0f) / atlas_res);
-            const float zt = z + dot(grad, t - tc);
+            // past the depth range the atlas holds its clear: nothing drawn there, lit
+            const float zt = min(z + dot(grad, t - tc), 1.0f);
             // x (0,1), y (1,1), z (1,0), w (0,0)
             const float4 l = float4(d >= zt);
             const float b = lerp(lerp(l.w, l.z, fr.x), lerp(l.x, l.y, fr.x), fr.y);
@@ -214,7 +215,7 @@ public bool dir_light_shadow_pcss(float3 pos, float3 ng, float2 noise, uint minm
     for (uint i = 0; i < 16; i += 2)
     {
         const float2 o = mul(rot, POISSON16[i]) * search;
-        const float zt = z + dot(grad, o);
+        const float zt = min(z + dot(grad, o), 1.0f);
         const float4 d = atlas.GatherRed(smp, base + o * texel_uv);
         const float4 b = float4(d < zt);
         bsum += dot(zt - d, b);
@@ -231,7 +232,7 @@ public bool dir_light_shadow_pcss(float3 pos, float3 ng, float2 noise, uint minm
     {
         const float2 o = mul(rot, POISSON16[i]) * radius;
         const float4 d = atlas.GatherRed(smp, base + o * texel_uv);
-        lit += dot(float4(d >= z + dot(grad, o)), 0.25f);
+        lit += dot(float4(d >= min(z + dot(grad, o), 1.0f)), 0.25f);
     }
     vis = lit / 16.0f;
     return true;
