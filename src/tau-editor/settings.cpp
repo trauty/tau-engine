@@ -11,6 +11,7 @@
 #include "tau-editor/project_manager.h"
 #include "tau-editor/scene_view.h"
 #include "tau-editor/theme.h"
+#include "tau-editor/watch.h"
 #include "tau-editor/widgets.h"
 #include "tau/log.h"
 #include "tau/os.h"
@@ -28,6 +29,7 @@
 #include <optional>
 #include <string>
 #include <utility>
+#include <vector>
 
 namespace tau::editor::settings
 {
@@ -57,6 +59,8 @@ namespace tau::editor::settings
 
         // each project's graphics (renderer::settings::save_user()) by its .tauproject path
         nlohmann::json g_graphics = nlohmann::json::object();
+        // each project's watched fields (watch.h) by its .tauproject path
+        nlohmann::json g_watches = nlohmann::json::object();
         // the open one's key, empty: none
         std::string g_project;
         // its graphics wait for the types: a project switch builds them in game_code::start, after PROJECT_OPENED
@@ -169,6 +173,64 @@ namespace tau::editor::settings
                 options.filter = data.value("filter", options.filter);
             }
             profiler::set_options(options);
+        }
+
+        nlohmann::json save_watch()
+        {
+            const watch::options_t& options = watch::options();
+            return {
+                {"open",           options.open          },
+                {"span_s",         options.span_s        },
+                {"hold_unfocused", options.hold_unfocused},
+            };
+        }
+
+        void load_watch(const nlohmann::json& data)
+        {
+            watch::options_t options;
+            if (data.is_object())
+            {
+                options.open = data.value("open", options.open);
+                options.span_s = data.value("span_s", options.span_s);
+                options.hold_unfocused = data.value("hold_unfocused", options.hold_unfocused);
+            }
+            watch::set_options(options);
+        }
+
+        nlohmann::json save_targets()
+        {
+            nlohmann::json out = nlohmann::json::array();
+            for (const watch::target_t& target : watch::targets())
+            {
+                out.push_back({
+                    {"entity",    target.entity   },
+                    {"component", target.component},
+                    {"path",      target.path     },
+                });
+            }
+            return out;
+        }
+
+        void load_targets()
+        {
+            std::vector<watch::target_t> targets;
+            const auto at = g_watches.find(g_project);
+            if (!g_project.empty() && at != g_watches.end() && at->is_array())
+            {
+                for (const nlohmann::json& entry : *at)
+                {
+                    if (!entry.is_object()) { continue; }
+                    watch::target_t target;
+                    target.entity = entry.value("entity", u64{0});
+                    target.component = entry.value("component", std::string{});
+                    target.path = entry.value("path", std::vector<std::string>{});
+                    if (target.entity != 0 && !target.component.empty() && !target.path.empty())
+                    {
+                        targets.push_back(std::move(target));
+                    }
+                }
+            }
+            watch::set_targets(targets);
         }
 
         void apply_look() { theme::set_ui_scale(look.ui_scale); }
@@ -357,6 +419,7 @@ namespace tau::editor::settings
                        g_playing = false;
                        g_project = project_key(ctx.project.file);
                        g_load_pending = true;
+                       load_targets();
                    });
         events::on(events::event_e::PLAY_STARTING,
                    [](world_t&, editor_context_t&)
@@ -416,6 +479,9 @@ namespace tau::editor::settings
             renderer::settings::load_debug(debug.is_object() ? debug.dump() : "{}");
             load_scene_view(data.value("scene_view", nlohmann::json::object()));
             load_profiler(data.value("profiler", nlohmann::json::object()));
+            load_watch(data.value("watch", nlohmann::json::object()));
+            const nlohmann::json watches = data.value("watches", nlohmann::json::object());
+            g_watches = watches.is_object() ? watches : nlohmann::json::object();
         }
         else
         {
@@ -448,6 +514,15 @@ namespace tau::editor::settings
         {
             g_graphics[g_project] = parse_object(renderer::settings::save_user());
         }
+        if (!g_project.empty())
+        {
+            nlohmann::json targets = save_targets();
+            if (targets.empty()) { g_watches.erase(g_project); }
+            else
+            {
+                g_watches[g_project] = std::move(targets);
+            }
+        }
 
         const nlohmann::json data = {
             {"keymap",           std::move(bindings)                           },
@@ -457,6 +532,8 @@ namespace tau::editor::settings
             {"fly_speed",        tidy(editor_camera::fly_speed())              },
             {"scene_view",       save_scene_view()                             },
             {"profiler",         save_profiler()                               },
+            {"watch",            save_watch()                                  },
+            {"watches",          g_watches                                     },
             {"debug",            parse_object(renderer::settings::save_debug())},
             {"graphics",         g_graphics                                    },
         };

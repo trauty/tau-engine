@@ -41,6 +41,7 @@
 #include "tau-editor/settings.h"
 #include "tau-editor/theme.h"
 #include "tau-editor/thumbnails.h"
+#include "tau-editor/watch.h"
 #include "tau/asset.h"
 #include "tau/engine.h"
 #include "tau/input.h"
@@ -227,6 +228,7 @@ static void update_editor_ui(tau::editor_context_t& ctx)
     tau::editor::project_settings::draw(world, ctx);
     tau::editor::graphics_settings::draw(world, ctx);
     tau::editor::profiler::draw();
+    tau::editor::watch::draw(world, ctx);
     tau::editor::theme::draw_window();
     // one modal at a time: a waiting command cancels the switch, then asks
     tau::editor::project_open::draw_gate(ctx);
@@ -348,6 +350,7 @@ int main(int argc, char** argv)
     tau::editor::project_settings::init();
     tau::editor::graphics_settings::init();
     tau::editor::profiler::init();
+    tau::editor::watch::init();
     tau::editor::panels::init_title_bar();
     tau::editor::settings::init();
     tau::editor::commands::set(

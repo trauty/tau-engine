@@ -15,6 +15,7 @@
 #include "tau-editor/preview.h"
 #include "tau-editor/scene_edit.h"
 #include "tau-editor/theme.h"
+#include "tau-editor/watch.h"
 #include "tau-editor/widgets.h"
 #include "tau/asset.h"
 #include "tau/assets/material.h"
@@ -74,6 +75,47 @@ namespace tau::editor::panels
         std::vector<slot_labels_t> g_slot_labels;
         // the material slot row under the cursor this frame, -1: none
         i32 g_hovered_slot = -1;
+
+        // the component field being drawn as a watch target (watch.h), entity 0 outside an entity's component
+        watch::target_t g_watch_at;
+        // inside a list: its elements are not watched
+        u32 g_watch_lists = 0;
+        // a field right-clicked this frame; the menu's field
+        std::optional<watch::target_t> g_watch_clicked;
+        watch::target_t g_watch_menu;
+
+        // a right click on a watchable field: its menu, drawn after the fields (outside read-only fields' disabled
+        // scope)
+        void offer_watch(const reflection::type_t& type)
+        {
+            if (g_watch_at.entity == 0 || g_watch_lists > 0 || !watch::watchable(type)) { return; }
+            if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled) &&
+                ImGui::IsMouseReleased(ImGuiMouseButton_Right))
+            {
+                g_watch_clicked = g_watch_at;
+            }
+        }
+
+        void draw_watch_menu()
+        {
+            if (g_watch_clicked)
+            {
+                g_watch_menu = std::move(*g_watch_clicked);
+                g_watch_clicked.reset();
+                ImGui::OpenPopup("##watch_menu");
+            }
+            if (!ImGui::BeginPopup("##watch_menu")) { return; }
+            const bool watched = watch::watched(g_watch_menu);
+            if (ImGui::MenuItem(watched ? "Stop Watching" : "Watch"))
+            {
+                if (watched) { watch::remove(g_watch_menu); }
+                else
+                {
+                    watch::add(g_watch_menu);
+                }
+            }
+            ImGui::EndPopup();
+        }
 
         slot_labels_fn_t slot_labels_of(const reflection::type_t& owner, u32 field_id)
         {
@@ -647,7 +689,13 @@ namespace tau::editor::panels
         {
             const char* tooltip = tooltip_of(field, type);
 
-            if (type.kind == kind_e::LIST) { return draw_list(world, label, type, data, tooltip); }
+            if (type.kind == kind_e::LIST)
+            {
+                g_watch_lists++;
+                const bool changed = draw_list(world, label, type, data, tooltip);
+                g_watch_lists--;
+                return changed;
+            }
             if (type.kind == kind_e::STRUCT)
             {
                 const bool open = ImGui::TreeNodeEx(label, ImGuiTreeNodeFlags_DefaultOpen);
@@ -687,6 +735,7 @@ namespace tau::editor::panels
             }
             ImGui::EndGroup();
             widgets::field_tooltip(tooltip);
+            offer_watch(type);
             return changed;
         }
 
@@ -768,9 +817,11 @@ namespace tau::editor::panels
                     mark_override();
                 }
 
+                g_watch_at.path.emplace_back(field.name);
                 ImGui::BeginDisabled(field.read_only);
                 if (draw_one_field(world, type, object, field)) { was_modified = true; }
                 ImGui::EndDisabled();
+                g_watch_at.path.pop_back();
             }
 
             return was_modified;
@@ -1065,9 +1116,11 @@ namespace tau::editor::panels
 
                             if (header_open)
                             {
+                                g_watch_at = {ctx.selection.primary(), std::string(type->key), {}};
                                 bool changed =
                                     draw_struct(world, *type, instance,
                                                 changed_fields != overrides.end() ? &changed_fields->second : nullptr);
+                                g_watch_at = {};
 
                                 if (changed)
                                 {
@@ -1130,6 +1183,7 @@ namespace tau::editor::panels
                 }
             }
             else if (!ctx.inspected_asset.empty()) { draw_asset_inspector(world, ctx); }
+            draw_watch_menu();
         }
 
         if (ctx.inspected_asset.empty() && !inspected.path.empty()) { release_inspected(); }

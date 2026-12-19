@@ -144,6 +144,7 @@ namespace tau::editor::panels
                 }
                 commands::menu_item(ctx, command_e::STATS);
                 commands::menu_item(ctx, command_e::PROFILER);
+                commands::menu_item(ctx, command_e::WATCH);
                 commands::menu_item(ctx, command_e::RENDER_DEBUG);
                 commands::menu_item(ctx, command_e::THEME);
                 end_menu();
