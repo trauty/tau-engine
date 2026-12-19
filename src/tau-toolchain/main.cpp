@@ -10,6 +10,7 @@
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -130,6 +131,48 @@ namespace
     bool item_current(const fs::path& root, const json& item)
     { return read_text(root / ".stamps" / item["name"].get<std::string>()) == item_key(item); }
 
+    // what an item downloads: its archive, or xwin's packages (measured, approximate) and xwin itself
+    u64 item_size(const json& item)
+    {
+        u64 size = item.value("size", u64(0));
+        if (item.contains("tool") && item["tool"].contains(HOST)) { size += item["tool"][HOST].value("size", u64(0)); }
+        return size;
+    }
+
+    // bytes under a file or folder, 0 when missing
+    u64 size_of(const fs::path& path)
+    {
+        std::error_code ec;
+        if (fs::is_regular_file(path, ec))
+        {
+            const std::uintmax_t n = fs::file_size(path, ec);
+            return ec ? 0 : n;
+        }
+        u64 total = 0;
+        for (fs::recursive_directory_iterator it(path, ec), end; !ec && it != end; it.increment(ec))
+        {
+            if (it->is_regular_file(ec)) { total += it->file_size(ec); }
+        }
+        return total;
+    }
+
+    // every 32 MB and once at the end: "  N / M MB", "  N MB" without a total; what: a prefix ("unpacking ")
+    void progress(u64 got, u64 total, u64& shown, bool last, const char* what = "")
+    {
+        if (last ? got == shown : got - shown < (32ull << 20)) { return; }
+        shown = got;
+        if (total)
+        {
+            std::printf("  %s%llu / %llu MB\n", what, static_cast<unsigned long long>(got >> 20),
+                        static_cast<unsigned long long>(total >> 20));
+        }
+        else
+        {
+            std::printf("  %s%llu MB\n", what, static_cast<unsigned long long>(got >> 20));
+        }
+        std::fflush(stdout);
+    }
+
     // ---- download -----------------------------------------------------------------------------------------------
 
 #if defined(_WIN32)
@@ -140,7 +183,8 @@ namespace
         return out;
     }
 
-    bool download(const std::string& url, const fs::path& to)
+    // total: the manifest's size, when the server sends no length
+    bool download(const std::string& url, const fs::path& to, u64 total)
     {
         const std::wstring wurl = widen(url);
         URL_COMPONENTS parts{};
@@ -181,14 +225,16 @@ namespace
             if (!ok) { std::fprintf(stderr, "  HTTP %lu\n", static_cast<unsigned long>(status)); }
         }
 
-        u64 total = 0;
+        // the server's length checks the download; the manifest's size only shows progress
+        u64 sent = 0;
         wchar_t length[32] = {};
         DWORD length_size = sizeof(length);
         if (ok && WinHttpQueryHeaders(request, WINHTTP_QUERY_CONTENT_LENGTH, WINHTTP_HEADER_NAME_BY_INDEX, length,
                                       &length_size, WINHTTP_NO_HEADER_INDEX))
         {
-            total = _wcstoui64(length, nullptr, 10);
+            sent = _wcstoui64(length, nullptr, 10);
         }
+        if (sent) { total = sent; }
 
         FILE* f = ok ? _wfopen(to.wstring().c_str(), L"wb") : nullptr;
         ok = ok && f;
@@ -206,23 +252,19 @@ namespace
             if (n == 0) { break; }
             ok = std::fwrite(buf.data(), 1, n, f) == n;
             got += n;
-            if (got - shown >= (32u << 20) || (total && got == total))
-            {
-                shown = got;
-                std::printf("  %llu / %llu MB\n", static_cast<unsigned long long>(got >> 20),
-                            static_cast<unsigned long long>(total >> 20));
-                std::fflush(stdout);
-            }
+            progress(got, total, shown, false);
         }
+        if (ok) { progress(got, total, shown, true); }
         if (f) { ok = std::fclose(f) == 0 && ok; }
         if (request) { WinHttpCloseHandle(request); }
         if (connect) { WinHttpCloseHandle(connect); }
         WinHttpCloseHandle(session);
-        return ok && (!total || got == total);
+        return ok && (!sent || got == sent);
     }
 #else
-    // argv straight to exec, false when it cannot start or fails; quiet: its output dropped
-    bool run(const std::vector<std::string>& args, bool quiet = false)
+    // argv straight to exec, false when it cannot start or fails; quiet: its output dropped; tick: about four times a
+    // second while it runs
+    bool run(const std::vector<std::string>& args, bool quiet = false, const std::function<void()>& tick = {})
     {
         std::fflush(stdout);
         const pid_t pid = fork();
@@ -242,27 +284,42 @@ namespace
             _exit(127);
         }
         int status = 0;
-        while (waitpid(pid, &status, 0) < 0)
+        for (;;)
         {
-            if (errno != EINTR) { return false; }
+            const pid_t r = waitpid(pid, &status, tick ? WNOHANG : 0);
+            if (r == pid) { break; }
+            if (r < 0)
+            {
+                if (errno != EINTR) { return false; }
+                continue;
+            }
+            tick();
+            usleep(250000);
         }
         return WIFEXITED(status) && WEXITSTATUS(status) == 0;
     }
 
-    // the system's curl, else wget: every distribution has one
-    bool download(const std::string& url, const fs::path& to)
+    // the system's curl, else wget: every distribution has one; a bar on a terminal, else (the editor's log takes no
+    // redraws) the file's size as it grows
+    bool download(const std::string& url, const fs::path& to, u64 total)
     {
-        // a bar on a terminal; the editor's log gets no redraws
         const bool tty = isatty(2) != 0;
-        if (run({"curl", "--version"}, true))
-        {
-            return run({"curl", "-fL", "--retry", "3", tty ? "--progress-bar" : "-sS", "-o", to.string(), url});
-        }
-        return run({"wget", tty ? "-q" : "-nv", tty ? "--show-progress" : "--no-verbose", "-O", to.string(), url});
+        const std::vector<std::string> args =
+            run({"curl", "--version"}, true)
+                ? std::vector<std::string>{"curl", "-fL",       "--retry", "3", tty ? "--progress-bar" : "-sS",
+                                           "-o",   to.string(), url}
+                : std::vector<std::string>{"wget", tty ? "-q" : "-nv", tty ? "--show-progress" : "--no-verbose",
+                                           "-O",   to.string(),        url};
+        if (tty) { return run(args); }
+        u64 shown = 0;
+        const bool ok = run(args, false, [&] { progress(size_of(to), total, shown, false); });
+        if (ok) { progress(size_of(to), total, shown, true); }
+        return ok;
     }
 #endif
 
-    bool run_tool(const fs::path& exe, const std::vector<std::string>& args)
+    // tick: about four times a second while it runs
+    bool run_tool(const fs::path& exe, const std::vector<std::string>& args, const std::function<void()>& tick = {})
     {
 #if defined(_WIN32)
         std::wstring line = L"\"" + exe.wstring() + L"\"";
@@ -274,7 +331,7 @@ namespace
         {
             return false;
         }
-        WaitForSingleObject(pi.hProcess, INFINITE);
+        while (WaitForSingleObject(pi.hProcess, tick ? 250 : INFINITE) == WAIT_TIMEOUT) { tick(); }
         DWORD code = 1;
         GetExitCodeProcess(pi.hProcess, &code);
         CloseHandle(pi.hProcess);
@@ -283,7 +340,7 @@ namespace
 #else
         std::vector<std::string> argv{exe.string()};
         argv.insert(argv.end(), args.begin(), args.end());
-        return run(argv);
+        return run(argv, false, tick);
 #endif
     }
 
@@ -298,6 +355,24 @@ namespace
         return plan;
     }
 
+    // symbol tables nothing reads (Linux LLVM keeps them: a fifth of its binaries), by the archive's own llvm-objcopy,
+    // kept for this and deleted after
+    bool strip_symbols(const json& item, const fs::path& to)
+    {
+        if (!item.contains("strip_symbols")) { return true; }
+        const json& s = item["strip_symbols"];
+        const fs::path tool = to / s["tool"].get<std::string>();
+        bool ok = true;
+        for (const json& f : s["files"])
+        {
+            ok = ok && run_tool(tool, {"--strip-all", (to / f.get<std::string>()).string()});
+        }
+        std::error_code ec;
+        fs::remove(tool, ec);
+        if (!ok) { std::fprintf(stderr, "  stripping failed\n"); }
+        return ok;
+    }
+
     // downloads, checks the hash, unpacks the kept files into to; the download is deleted either way
     bool fetch_archive(const json& item, const fs::path& to, const fs::path& downloads)
     {
@@ -308,7 +383,9 @@ namespace
 
         std::printf("  %s\n", url.c_str());
         std::fflush(stdout);
-        bool ok = download(url, file);
+        // a cancelled fetch's partial file
+        fs::remove(file, ec);
+        bool ok = download(url, file, item.value("size", u64(0)));
         if (!ok) { std::fprintf(stderr, "  download failed\n"); }
 
         if (ok)
@@ -344,7 +421,9 @@ namespace
                 std::printf("  unpacking\n");
                 std::fflush(stdout);
                 std::string error;
-                const unpack::plan_t plan = plan_of(item, to);
+                unpack::plan_t plan = plan_of(item, to);
+                u64 shown = 0;
+                plan.progress = [&shown](u64 done, u64 total) { progress(done, total, shown, false, "unpacking "); };
                 const unpack::stats_t stats = unpack::unpack_archive(file, unpack::format_of(type), plan, error);
                 ok = error.empty();
                 if (!ok) { std::fprintf(stderr, "  %s\n", error.c_str()); }
@@ -352,6 +431,7 @@ namespace
                 {
                     std::printf("  kept %u files, %llu MB\n", stats.files,
                                 static_cast<unsigned long long>(stats.bytes >> 20));
+                    ok = strip_symbols(item, to);
                 }
             }
         }
@@ -391,7 +471,9 @@ namespace
 
         std::printf("  xwin splat\n");
         std::fflush(stdout);
-        bool ok = run_tool(exe, args);
+        u64 shown = 0;
+        const u64 total = item.value("size", u64(0));
+        bool ok = run_tool(exe, args, [&] { progress(size_of(cache / "dl"), total, shown, false); });
         if (!ok) { std::fprintf(stderr, "  xwin failed\n"); }
 
         // what the builds never read: static runtimes, WinRT headers
@@ -420,13 +502,23 @@ namespace
             return 1;
         }
         int missing = 0;
+        u64 download = 0;
         for (const json& item : items)
         {
             const std::string name = item["name"].get<std::string>();
             const bool stamped = fs::exists(root / ".stamps" / name);
             const char* state = item_current(root, item) ? "ok" : (stamped ? "outdated" : "missing");
-            missing += std::strcmp(state, "ok") != 0;
+            if (std::strcmp(state, "ok") != 0)
+            {
+                ++missing;
+                download += item_size(item);
+            }
             std::printf("%-8s %-10s %s\n", name.c_str(), state, item.value("version", "").c_str());
+        }
+        // the editor's prompt reads it
+        if (missing)
+        {
+            std::printf("download %llu MB\n", static_cast<unsigned long long>((download + (1u << 20) - 1) >> 20));
         }
         return missing ? 1 : 0;
     }

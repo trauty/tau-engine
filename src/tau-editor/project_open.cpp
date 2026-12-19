@@ -10,6 +10,7 @@
 #include "tau-editor/launcher.h"
 #include "tau-editor/project_manager.h"
 #include "tau-editor/scene_io.h"
+#include "tau-editor/toolchain.h"
 #include "tau/asset.h"
 #include "tau/assets/shader.h"
 #include "tau/engine.h"
@@ -20,6 +21,8 @@
 #include "tau/rhi/pipelines.h"
 #include "tau/vfs.h"
 
+#include <SDL3/SDL_error.h>
+#include <SDL3/SDL_misc.h>
 #include <chrono>
 #include <future>
 #include <string>
@@ -37,12 +40,23 @@ namespace tau::editor::project_open
         {
             IDLE,
             UPDATING,
+            // the engine's own toolchain is missing: the prompt, then its download
+            TOOLCHAIN,
+            FETCHING,
             BUILDING,
             COOKING,
             WARMING,
         };
 
+        // what a toolchain download continues with: the open's build, or a Recompile over the open project
+        enum class after_fetch_e
+        {
+            OPEN,
+            RECOMPILE,
+        };
+
         gate_state_e g_gate = gate_state_e::IDLE;
+        after_fetch_e g_after_fetch = after_fetch_e::OPEN;
         fs::path g_pending;
         std::string g_update_question;
 
@@ -177,21 +191,65 @@ namespace tau::editor::project_open
             return true;
         }
 
-        void finish_build(editor_context_t& ctx)
+        // the engine stamp check still refuses the previous library if it no longer fits
+        void open_unbuilt(editor_context_t& ctx, const char* why)
         {
-            const bool built = g_build.done.get();
-            if (game_code::build_cancelled(g_build)) { finish(ctx, "Build cancelled", false); }
-            else if (built) { start_cook(g_pending); }
-            // the engine stamp check still refuses the previous library if it no longer fits
-            else if (has_game_library(g_pending))
+            if (has_game_library(g_pending))
             {
-                TAU_LOG_WARN("EDITOR", "The build failed, opening with the previous game library");
+                TAU_LOG_WARN("EDITOR", "{}, opening with the previous game library", why);
                 start_cook(g_pending);
             }
             else
             {
-                finish(ctx, "Build failed, see console output", true);
+                finish(ctx, std::string(why) + ", see console output", true);
             }
+        }
+
+        void finish_build(editor_context_t& ctx)
+        {
+            const game_code::build_result_e result = g_build.done.get();
+            if (game_code::build_cancelled(g_build)) { finish(ctx, "Build cancelled", false); }
+            else if (result == game_code::build_result_e::OK) { start_cook(g_pending); }
+            else if (result == game_code::build_result_e::NO_TOOLCHAIN)
+            {
+                g_gate = gate_state_e::TOOLCHAIN;
+                g_after_fetch = after_fetch_e::OPEN;
+            }
+            else
+            {
+                open_unbuilt(ctx, "The build failed");
+            }
+        }
+
+        // no download, or a failed one: the open goes on as after a failed build, a Recompile keeps the running code
+        void skip_fetch(editor_context_t& ctx, bool cancelled)
+        {
+            if (g_after_fetch == after_fetch_e::RECOMPILE)
+            {
+                TAU_LOG_WARN("EDITOR", "Not recompiled: this engine's toolchain is not downloaded");
+                g_gate = gate_state_e::IDLE;
+            }
+            else if (cancelled) { finish(ctx, "Toolchain download cancelled", false); }
+            else
+            {
+                open_unbuilt(ctx, "Not built without the toolchain");
+            }
+        }
+
+        void finish_fetch(editor_context_t& ctx)
+        {
+            if (!toolchain::fetch_succeeded())
+            {
+                skip_fetch(ctx, toolchain::fetch_cancelled());
+                return;
+            }
+            if (g_after_fetch == after_fetch_e::OPEN)
+            {
+                start_build(g_pending);
+                return;
+            }
+            g_gate = gate_state_e::IDLE;
+            commands::push(commands::command_e::RECOMPILE);
         }
 
         // the open builds its pipelines on the UI thread: from a warm cache that is a moment, cold it froze the editor
@@ -261,6 +319,8 @@ namespace tau::editor::project_open
             {
             case gate_state_e::IDLE: break;
             case gate_state_e::UPDATING: g_gate = gate_state_e::IDLE; break;
+            case gate_state_e::TOOLCHAIN: g_gate = gate_state_e::IDLE; break;
+            case gate_state_e::FETCHING: toolchain::cancel_fetch(); break;
             case gate_state_e::BUILDING: game_code::cancel_build(g_build); break;
             case gate_state_e::COOKING: g_cook_cancel.cancel(); break;
             case gate_state_e::WARMING:
@@ -292,6 +352,33 @@ namespace tau::editor::project_open
                 }
             }
             else if (answer == project_manager::answer_e::NO) { finish(ctx, "Opening cancelled", false); }
+        }
+
+        void draw_toolchain(editor_context_t& ctx)
+        {
+            const char* license = toolchain::license_url();
+            const auto answer = project_manager::draw_question("downloading the toolchain", toolchain::question(),
+                                                               license ? "Accept and download" : "Download", "Not now",
+                                                               ctx.project.loaded, license ? "View license" : nullptr);
+            if (answer == project_manager::answer_e::YES)
+            {
+                toolchain::start_fetch();
+                g_gate = gate_state_e::FETCHING;
+            }
+            else if (answer == project_manager::answer_e::NO) { skip_fetch(ctx, false); }
+            else if (answer == project_manager::answer_e::OTHER && !SDL_OpenURL(license))
+            {
+                TAU_LOG_WARN("EDITOR", "Could not show {}: {}", license, SDL_GetError());
+            }
+        }
+
+        void draw_fetching(const editor_context_t& ctx)
+        {
+            if (project_manager::draw_waiting("downloading the toolchain", toolchain::progress(),
+                                              toolchain::fetch_cancelled(), ctx.project.loaded))
+            {
+                toolchain::cancel_fetch();
+            }
         }
 
         void draw_warming(const editor_context_t& ctx)
@@ -377,6 +464,14 @@ namespace tau::editor::project_open
         // a quit with unsaved work asks over the open project, once the switch has stopped
         if (ctx.project.loaded && commands::waiting()) { cancel(); }
 
+        // a Recompile without the toolchain asks over the open project
+        if (g_gate == gate_state_e::IDLE && ctx.project.loaded && game_code::take_toolchain_request())
+        {
+            g_gate = gate_state_e::TOOLCHAIN;
+            g_after_fetch = after_fetch_e::RECOMPILE;
+        }
+
+        if (g_gate == gate_state_e::FETCHING && !toolchain::fetching()) { finish_fetch(ctx); }
         if (g_gate == gate_state_e::BUILDING && game_code::build_finished(g_build)) { finish_build(ctx); }
         if (g_gate == gate_state_e::COOKING && ready(g_cook)) { finish_cook(ctx); }
         if (g_gate == gate_state_e::WARMING && !renderer::pipelines::warm_progress().running) { finish_warm(ctx); }
@@ -388,6 +483,8 @@ namespace tau::editor::project_open
         {
         case gate_state_e::BUILDING: draw_building(ctx); break;
         case gate_state_e::UPDATING: draw_updating(ctx); break;
+        case gate_state_e::TOOLCHAIN: draw_toolchain(ctx); break;
+        case gate_state_e::FETCHING: draw_fetching(ctx); break;
         case gate_state_e::COOKING: draw_cooking(ctx); break;
         case gate_state_e::WARMING: draw_warming(ctx); break;
         case gate_state_e::IDLE:
@@ -419,6 +516,7 @@ namespace tau::editor::project_open
 
     void shutdown()
     {
+        toolchain::shutdown();
         g_cook_cancel.cancel();
         if (g_cook.valid()) { g_cook.wait(); }
         renderer::pipelines::warm_cancel(true);

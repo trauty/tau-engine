@@ -3,6 +3,7 @@
 #include "tau/defines.h"
 
 #include <filesystem>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -25,6 +26,8 @@ namespace tau_toolchain::unpack
         std::filesystem::path to;
         int strip = 0;
         std::vector<std::string> keep;
+        // tar formats: the compressed bytes read so far, once per entry
+        std::function<void(u64 done, u64 total)> progress;
     };
 
     struct stats_t

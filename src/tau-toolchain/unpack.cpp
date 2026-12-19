@@ -574,6 +574,8 @@ namespace tau_toolchain::unpack
             error = r.error;
             return stats;
         }
+        std::error_code size_ec;
+        const u64 archive_size = fs::file_size(archive, size_ec);
 
         // archive path -> written file, for hard links to earlier entries
         std::map<std::string, fs::path> written;
@@ -587,6 +589,15 @@ namespace tau_toolchain::unpack
         u8 header[512];
         while (true)
         {
+            if (plan.progress)
+            {
+#if defined(_WIN32)
+                const i64 at = _ftelli64(r.file);
+#else
+                const i64 at = ftello(r.file);
+#endif
+                plan.progress(at > 0 ? static_cast<u64>(at) : 0, size_ec ? 0 : archive_size);
+            }
             if (!r.read(header, 512))
             {
                 error = r.error.empty() ? "the archive ends early" : r.error;

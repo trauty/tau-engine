@@ -7,6 +7,7 @@
 #include "tau-editor/handles.h"
 #include "tau-editor/project_manager.h"
 #include "tau-editor/scene_io.h"
+#include "tau-editor/toolchain.h"
 #include "tau/engine.h"
 #include "tau/game_library.h"
 #include "tau/log.h"
@@ -19,9 +20,9 @@
 
 #include "json/json.hpp"
 #include <chrono>
-#include <optional>
 #include <string>
 #include <system_error>
+#include <utility>
 #include <vector>
 
 namespace tau::editor::game_code
@@ -49,6 +50,8 @@ namespace tau::editor::game_code
         bool g_cancelling = false;
         // the last Recompile failed (not cancelled), until the next one starts
         bool g_build_failed = false;
+        // a Recompile found no toolchain, until the gate takes it
+        bool g_toolchain_request = false;
 
         // the engine folder's own xmake (scripts/tau toolchain fetch), else the one on PATH
         std::string xmake_program(const std::string& engine_dir)
@@ -60,33 +63,6 @@ namespace tau::editor::game_code
 #endif
             std::error_code ec;
             return fs::is_regular_file(local, ec) ? local.string() : std::string("xmake");
-        }
-
-        // an engine built with its own toolchain (toolchain.txt beside its binaries) builds games with it too
-        bool toolchain_ready()
-        {
-            const fs::path bin = os::executable_dir();
-            const std::optional<std::string> recorded = os::read_file(bin / "toolchain.txt");
-            if (!recorded || recorded->rfind("tau", 0) != 0) { return true; }
-
-#if defined(_WIN32)
-            const fs::path tool = bin / "tau-toolchain.exe";
-#else
-            const fs::path tool = bin / "tau-toolchain";
-#endif
-            if (os::run_process(tool.string(), {"status"}).exit_code == 0) { return true; }
-
-#if defined(_WIN32)
-            TAU_LOG_ERROR("EDITOR",
-                          "This engine builds games with its own toolchain, which is not fetched yet. Run "
-                          "\"scripts\\tau toolchain fetch --accept-license\" in the engine folder (a one-time "
-                          "download; Microsoft's license covers its C++ library and SDK), then Recompile.");
-#else
-            TAU_LOG_ERROR("EDITOR", "This engine builds games with its own toolchain, which is not fetched yet. Run "
-                                    "\"scripts/tau toolchain fetch\" in the engine folder (a one-time download), then "
-                                    "Recompile.");
-#endif
-            return false;
         }
 
         // runs xmake from the project's own directory
@@ -132,13 +108,14 @@ namespace tau::editor::game_code
             return true;
         }
 
-        bool build_project(const fs::path& project_file, const std::string& engine_dir, os::process_cancel_t& cancel)
+        build_result_e build_project(const fs::path& project_file, const std::string& engine_dir,
+                                     os::process_cancel_t& cancel)
         {
             project_t project;
             if (!project_t::load(project_file, project))
             {
                 TAU_LOG_ERROR("EDITOR", "Failed to load project for build: {}", project_file.string());
-                return false;
+                return build_result_e::FAILED;
             }
             const std::string proj = project.project_dir.string();
 
@@ -150,25 +127,32 @@ namespace tau::editor::game_code
             if (engine_dir.empty())
             {
                 TAU_LOG_ERROR("EDITOR", "Could not find this editor's engine folder to configure the project with");
-                return false;
+                return build_result_e::FAILED;
             }
 
-            if (!toolchain_ready()) { return false; }
+            // the engine's own toolchain, when it records one: the editor offers its download
+            const toolchain::state_e tools = toolchain::query();
+            if (tools == toolchain::state_e::MISSING || tools == toolchain::state_e::OUTDATED)
+            {
+                TAU_LOG_WARN("EDITOR", "This engine builds games with its own toolchain, which is {}",
+                             tools == toolchain::state_e::MISSING ? "not downloaded yet" : "out of date");
+                return build_result_e::NO_TOOLCHAIN;
+            }
 
             // records this editor's engine in the project, so terminal and IDE builds use it too
             TAU_LOG_INFO("EDITOR", "Configuring project in {}", proj);
             if (!run_xmake(proj, engine_dir, {"f", "-P", ".", "-y", "-m", mode, "--tau_engine_dir=" + engine_dir},
                            "configure", cancel))
             {
-                return false;
+                return build_result_e::FAILED;
             }
 
             // the whole project: tau.game names the library after the project, whatever the target is called
             TAU_LOG_INFO("EDITOR", "Building {}", project.project_name);
-            if (!run_xmake(proj, engine_dir, {"build", "-P", "."}, "build", cancel)) { return false; }
+            if (!run_xmake(proj, engine_dir, {"build", "-P", "."}, "build", cancel)) { return build_result_e::FAILED; }
 
             TAU_LOG_INFO("EDITOR", "Project built successfully");
-            return true;
+            return build_result_e::OK;
         }
 
         bool open_copy(const fs::path& source, const fs::path& trigger, library_t& out)
@@ -262,20 +246,20 @@ namespace tau::editor::game_code
         using commands::command_e;
         using commands::request_t;
 
-        commands::set(command_e::RECOMPILE,
-                      {.id = "recompile",
-                       .label = "Recompile",
-                       .icon = "recompile",
-                       .keys = {ImGuiMod_Ctrl | ImGuiKey_B},
-                       .enabled = [](const editor_context_t& ctx) { return ctx.project.loaded && !g_building; },
-                       .run =
-                           [](world_t&, editor_context_t& ctx, const request_t&)
-                       {
-                           g_building = true;
-                           g_cancelling = false;
-                           g_build_failed = false;
-                           g_recompile = start_build(ctx.project.file);
-                       }});
+        commands::set(command_e::RECOMPILE, {.id = "recompile",
+                                             .label = "Recompile",
+                                             .icon = "recompile",
+                                             .keys = {ImGuiMod_Ctrl | ImGuiKey_B},
+                                             .enabled = [](const editor_context_t& ctx)
+                                             { return ctx.project.loaded && !g_building && !toolchain::fetching(); },
+                                             .run =
+                                                 [](world_t&, editor_context_t& ctx, const request_t&)
+                                             {
+                                                 g_building = true;
+                                                 g_cancelling = false;
+                                                 g_build_failed = false;
+                                                 g_recompile = start_build(ctx.project.file);
+                                             }});
         commands::set(command_e::CANCEL_BUILD,
                       {.id = "cancel_build",
                        .label = "Cancel Build",
@@ -303,6 +287,8 @@ namespace tau::editor::game_code
     bool build_failed() { return g_build_failed; }
 
     bool reload_pending() { return g_reload_pending; }
+
+    bool take_toolchain_request() { return std::exchange(g_toolchain_request, false); }
 
     build_t start_build(const std::filesystem::path& project_file)
     {
@@ -425,10 +411,11 @@ namespace tau::editor::game_code
 
         if (g_building && build_finished(g_recompile))
         {
-            const bool ok = g_recompile.done.get();
+            const build_result_e result = g_recompile.done.get();
             g_building = false;
             if (build_cancelled(g_recompile)) { TAU_LOG_WARN("EDITOR", "Recompile cancelled"); }
-            else if (!ok)
+            else if (result == build_result_e::NO_TOOLCHAIN) { g_toolchain_request = true; }
+            else if (result == build_result_e::FAILED)
             {
                 TAU_LOG_ERROR("EDITOR", "Recompile failed, see console output");
                 g_build_failed = true;

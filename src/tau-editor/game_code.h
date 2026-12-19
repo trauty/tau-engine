@@ -19,10 +19,18 @@ namespace tau::editor::game_code
 {
     void init();
 
+    enum class build_result_e
+    {
+        OK,
+        FAILED,
+        // the engine builds games with its own toolchain, not downloaded yet (toolchain::query)
+        NO_TOOLCHAIN,
+    };
+
     // own cancel token: never stops a newer build
     struct build_t
     {
-        std::shared_future<bool> done;
+        std::shared_future<build_result_e> done;
         std::shared_ptr<os::process_cancel_t> cancel;
     };
 
@@ -60,4 +68,6 @@ namespace tau::editor::game_code
     bool build_failed();
     // a rebuilt library waiting for Edit to load
     bool reload_pending();
+    // a Recompile stopped for the toolchain, true once: the open gate asks for its download
+    bool take_toolchain_request();
 } // namespace tau::editor::game_code

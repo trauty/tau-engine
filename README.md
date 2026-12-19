@@ -46,6 +46,8 @@ accepts its license). On Linux it fetches xmake and LLVM; the system headers and
 libstdc++ are the distribution's. A manifest change fetches the changed parts again. Games build
 with the toolchain their engine was built with (`toolchain.txt` beside the engine's
 binaries); the editor and `scripts/tau` use the engine folder's xmake when there is one.
+When the editor builds a game and that toolchain is missing or out of date, it offers the
+download (on Windows its button accepts Microsoft's license) and builds after it.
 
 ### Engine
 
@@ -546,7 +548,8 @@ It takes the files git does not ignore plus `build/<plat>/<arch>/release`, witho
 this machine's caches and logs.
 
 Build a release with `--toolchain=tau` so the PC it is unpacked on rebuilds games
-with nothing installed: there, `scripts/tau toolchain fetch --accept-license` once (the
-release carries no toolchain: Microsoft's part is not redistributable). On Windows the
+with nothing installed: there, the editor offers the toolchain's download once, at the
+first game build (or `scripts/tau toolchain fetch --accept-license`; the release carries
+no toolchain: Microsoft's part is not redistributable). On Windows the
 VC++ runtime DLLs from `toolchain/windows/redist` sit beside the binaries, and `tau
 package` copies them beside a standalone game, so neither needs the redistributable.

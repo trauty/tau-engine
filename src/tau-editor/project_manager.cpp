@@ -228,7 +228,7 @@ namespace tau::editor::project_manager
     }
 
     answer_e draw_question(const char* activity, const std::string& question, const char* yes, const char* no,
-                           bool over_project)
+                           bool over_project, const char* other)
     {
         answer_e answer = answer_e::NONE;
 
@@ -241,6 +241,11 @@ namespace tau::editor::project_manager
             if (ImGui::Button(yes)) { answer = answer_e::YES; }
             ImGui::SameLine();
             if (ImGui::Button(no)) { answer = answer_e::NO; }
+            if (other)
+            {
+                ImGui::SameLine();
+                if (ImGui::Button(other)) { answer = answer_e::OTHER; }
+            }
 
             ImGui::Spacing();
             ImGui::Separator();

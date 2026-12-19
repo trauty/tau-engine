@@ -18,11 +18,13 @@ namespace tau::editor::project_manager
         NONE,
         YES,
         NO,
+        OTHER,
     };
 
-    // a question in the same style, NONE until a button is pressed
+    // a question in the same style, NONE until a button is pressed; other: a third button after the two (OTHER), the
+    // question stays open after it
     answer_e draw_question(const char* activity, const std::string& question, const char* yes, const char* no,
-                           bool over_project);
+                           bool over_project, const char* other = nullptr);
     // the modal the two above leave open over the project
     void close_gate_modal();
 
