@@ -331,6 +331,8 @@ namespace tau::renderer::frame
             graph::buffer_h jobs;
             graph::buffer_h job_bin;
             graph::buffer_h job_order;
+            // per job (gi.bounce_rays > 0): its traced bounce
+            graph::buffer_h bounce;
             // per entry (persistent), the entries claimed this frame
             graph::buffer_h claims;
             graph::buffer_h requests;

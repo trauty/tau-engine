@@ -333,11 +333,13 @@ TAU_SHARED_CHECK(TAU_GI_VOLUME_MAX_DIM * TAU_GI_VOLUME_MAX_DIM * TAU_GI_VOLUME_M
 #define TAU_GI_OVERLAY_RAY_STRIDE 16u
 // the world radiance cache: an open-addressing hash of uint4 {checksum, radiance RGB9E5 x the world exposure, frame
 // last touched, frame last shaded} (frames + 1, 0: never); a cell is BASE_CELL x 2^floor(log2(1 + distance to the
-// main view / LOD_DISTANCE)) metres, keyed by its level and the normal's face (dominant axis and sign)
+// nearest anchor / LOD_DISTANCE)) metres, keyed by its level and the normal's face (dominant axis and sign); the
+// anchors (GiData.anchors, ANCHORS at most): the views the cells follow
 #define TAU_GI_CACHE_ENTRIES 1048576u
 #define TAU_GI_CACHE_WINDOW 8u
 #define TAU_GI_CACHE_BASE_CELL 0.25f
 #define TAU_GI_CACHE_LOD_DISTANCE 8.0f
+#define TAU_GI_ANCHORS 4u
 // an entry is shaded again after REUSE frames, blending BLEND per REUSE frames in (a boost eases GiData's from 1
 // back to this); untouched for EVICT frames: free
 #define TAU_GI_CACHE_REUSE 4u
@@ -388,20 +390,28 @@ TAU_SHARED_CHECK(TAU_GI_RANK_BUCKETS % TAU_GI_SELECT_GROUP == 0u);
 #define TAU_GI_CLAIM_JOB_MASK 0x7FFFFFu
 TAU_SHARED_CHECK((TAU_GI_TRACE_SETS + 1u) * TAU_GI_PROBES_PER_CASCADE * TAU_GI_PROBE_MAX_RAYS < TAU_GI_CLAIM_JOB_MASK);
 // GiData.flags
-#define TAU_GI_BOUNCE 1u // the cache shading adds the probes' irradiance (last frame's): multi-bounce
+#define TAU_GI_BOUNCE 1u // the cache shading adds the light bounced off other surfaces (last frame's): multi-bounce
+// the cache bounce's rays per shade at most (gi.bounce_rays)
+#define TAU_GI_BOUNCE_MAX_RAYS 4u
+// the probes are read only at the end of a traced ray, HANDOFF_SPACINGS spacings of the finest cascade holding its
+// origin out (a cascade resolves nothing smaller than its spacing); the gather's handoff at least HANDOFF_MIN m (its
+// traced near field)
+#define TAU_GI_HANDOFF_SPACINGS 2.0f
+#define TAU_GI_HANDOFF_MIN 8.0f
 // the shading's top-K: the brightest shadowed lights tested at most
 #define TAU_GI_SHADOW_TOPK 16u
 // the screen side (gi_screen.h): one cosine ray per gather texel (a full-res pixel of its scale^2 block, the pick
-// rotating per frame); up to RAY_MAX m its hit's radiance (last frame's lit image up to SCREEN_MAX m, the cache, the
-// fallback material at texture level FALLBACK_LOD x the probes), past it and on a miss the far field at RAY_MAX m (a
-// miss: blended into the sky by the far field's luminance over the sky's, SKY_LO..SKY_HI); radiance pre-exposed,
-// luminance clamped at FIREFLY; weight pi / max(cos, MIN_COS)
+// rotating per frame); up to its handoff (TAU_GI_HANDOFF_*) its hit's radiance (last frame's lit image up to SCREEN_MAX m,
+// the cache, the fallback material at texture level FALLBACK_LOD x the probes), past it and on a miss the far field at
+// the handoff (a miss: blended into the sky by the far field's luminance over the sky's, SKY_LO..SKY_HI); radiance pre-exposed,
+// luminance clamped at FIREFLY; weight pi / max(cos, MIN_COS). Last frame's lit image only where its pixel spans at most
+// SCREEN_FOOTPRINT m of the hit's surface (half the denoise's world sigma)
 #define TAU_GI_GATHER_GROUP 8u
 // compat: the split gather's direction bins and its trace group
 #define TAU_GI_GATHER_BINS 256u
 #define TAU_GI_GATHER_TRACE_GROUP 64u
-#define TAU_GI_GATHER_RAY_MAX 8.0f
 #define TAU_GI_GATHER_SCREEN_MAX 2.0f
+#define TAU_GI_GATHER_SCREEN_FOOTPRINT (0.5f * TAU_GI_DENOISE_WORLD_SIGMA)
 #define TAU_GI_GATHER_MIN_COS 0.1f
 #define TAU_GI_GATHER_FIREFLY 20.0f
 #define TAU_GI_GATHER_SKY_LO 0.25f
@@ -421,7 +431,8 @@ TAU_SHARED_CHECK((TAU_GI_TRACE_SETS + 1u) * TAU_GI_PROBES_PER_CASCADE * TAU_GI_P
 #define TAU_GI_SRC_MASK 7u
 // the gather's denoise: a separable Gaussian (sigma SIGMA x the radius) x geometric normal weight, floored, x
 // 2^-(DEPTH_K x the tap's distance from the centre's tangent plane / its linear depth) x a Gaussian of its distance from
-// the centre (WORLD_SIGMA m); for YOUNG_FRAMES after the view moves the radius grows towards YOUNG_RADIUS by age
+// the centre (WORLD_SIGMA m, x gi.denoise_settled once a texel has YOUNG_FRAMES of history); for YOUNG_FRAMES after the
+// view moves the radius grows towards YOUNG_RADIUS by age
 #define TAU_GI_DENOISE_GROUP 64u
 #define TAU_GI_DENOISE_MAX_RADIUS 24u
 #define TAU_GI_DENOISE_SIGMA 0.75f

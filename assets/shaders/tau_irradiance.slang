@@ -371,6 +371,22 @@ float3 far_cascades(GiData* gi, float3 pos, float3 dir)
     return wsum > 0.0f ? sum / wsum : 0.0f;
 }
 
+// how far a traced ray goes before the probes take over: TAU_GI_HANDOFF_SPACINGS spacings of the finest cascade
+// holding pos (a cascade resolves nothing smaller than its spacing; outside every cascade the coarsest's)
+public float probe_handoff(GiData* gi, float3 pos)
+{
+    const uint count = min(gi.cascade_count, TAU_GI_CASCADES);
+    float spacing = 0.0f;
+    for (uint k = 0; k < count; ++k)
+    {
+        const GiCascade cc = gi.cascades[k];
+        spacing = cc.spacing;
+        const float3 g = pos / cc.spacing - 0.5f - float3(cc.origin);
+        if (all(g >= 0.0f) && all(g < float(TAU_GI_PROBE_DIM - 1))) { break; }
+    }
+    return TAU_GI_HANDOFF_SPACINGS * spacing;
+}
+
 // the far field at a point in free space (where the gather's rays end): the winning local volume where it holds
 // traced probes (no back-face term, no offset), blended into the cascades over its band as sample_world does, else
 // far_cascades

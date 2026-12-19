@@ -44,6 +44,10 @@
                     "ty": 1,
                     "v": 40000
                 },
+                "bounce_rays": {
+                    "ty": 1,
+                    "v": 0
+                },
                 "cache_shadowed_lights": {
                     "ty": 1,
                     "v": 2

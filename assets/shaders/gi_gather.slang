@@ -1,8 +1,8 @@
 // the screen GI's gather (gi_screen.h): one cosine ray per gather texel, from this frame's pick in its block. The hit's
 // radiance, in order: last frame's lit image where the hit is the visible surface there (up to SCREEN_MAX m), the
 // radiance cache (hits from outside, lookup only), the hit's material at a coarse texture level x the probes (a hit
-// from outside the cache misses; inside geometry stays black); past RAY_MAX m the far field there, a miss that far
-// field blended into the sky. Projected into the luma SH pair and blended into last frame's denoised pair,
+// from outside the cache misses; inside geometry stays black); past its handoff (8 m, farther out k spacings of the
+// texel's cascade: TAU_GI_HANDOFF_*) the far field there, a miss that far field blended into the sky. Projected into the luma SH pair and blended into last frame's denoised pair,
 // pre-exposed. The views read the raw gather's nearest texel at each pixel, or the full-res GI
 import tau_fog;
 import tau_gbuffer;
@@ -22,7 +22,7 @@ import tau_view;
 
 #include "tau/rhi/shader_shared.h"
 
-// last frame's denoised pair at its picks
+// last frame's denoised pair
 struct GatherHistory : IHistoryRead
 {
     uint sh;
@@ -40,7 +40,7 @@ struct GatherHistory : IHistoryRead
     }
 }
 
-// last frame's denoised pair, reprojected (bilinear over last frame's picks, each texel tested against its guide),
+// last frame's denoised pair, reprojected (bilinear over the blocks' centres, each texel tested against its guide),
 // under this frame's ray at 1 / (n + 1): n the full-res GI's frame count there, capped at n_max (n_dyn on a mover or
 // for a ray that saw one). The denoise filters the blend into the next frame's history: a recursive filter
 void blend_history(GiGatherParams p, int2 px, float2 uv, float3 pos, float3 ng, bool dyn_ray, inout float4 sh,
@@ -49,9 +49,10 @@ void blend_history(GiGatherParams p, int2 px, float2 uv, float3 pos, float3 ng, 
     const float2 motion = getStorageImage(p.motion)[px].xy;
     const float2 prev_uv = uv + motion;
     const GiHistory last = gi_history(pos, motion);
-    // last frame's texels hold its picks
-    const float2 pixel = history_pixel(uv, motion);
-    const float2 pp = (pixel - float2(gather_pick(p.scale, p.prev_noise_frame))) / float(p.scale);
+    // a texel stands for its block: a still camera reads its own texel (by the picks, a half-texel step a frame spread
+    // it over its neighbours, metres from afar)
+    const float2 centre = (float2(px / int(p.scale) * int(p.scale)) + 0.5f * float(p.scale)) * globals.inv_render_size;
+    const float2 pp = (history_pixel(centre, motion) - (0.5f * float(p.scale) - 0.5f)) / float(p.scale);
     const GuideHistory guide = { getStorageImageUint(p.prev_guide), last.expect, last.tol, ng };
     GatherHistory r = { p.prev_sh, p.prev_l1, 0.0f, 0.0f, 0.0f };
     history_fetch(guide, r, pp, int2(gather_size(p.scale)));
@@ -138,15 +139,16 @@ bool gather_ray(GiGatherParams p, uint2 gp, out GatherRay r)
 
 // the ray's radiance (its hit's, else the far field or the sky), through the fog, into the SH pair and its history
 void gather_shade(GiGatherParams p, uint2 gp, int2 px, float2 uv, float3 pos, float3 ng, float3 dir, float w, float age,
-                  GiData* gi, float to_view, float3 origin, float3 far_at, bool found, TraceHit hit)
+                  GiData* gi, float to_view, float3 origin, float handoff, bool found, TraceHit hit)
 {
+    const float3 far_at = origin + dir * handoff;
     float3 radiance = 0.0f;
     float hit_t = -1.0f;
     uint src = TAU_GI_SRC_VOLUME;
     bool changed = false;
     // the far field once (its volume read inlined once)
     float3 far = 0.0f;
-    if (!found || hit.t > TAU_GI_GATHER_RAY_MAX) { far = sample_irradiance_far(gi, far_at, dir) * to_view; }
+    if (!found || hit.t > handoff) { far = sample_irradiance_far(gi, far_at, dir) * to_view; }
     if (!found)
     {
         // enclosed, a sky ray is a rare bright spike the far field already holds on average; in the open the far
@@ -156,7 +158,7 @@ void gather_shade(GiGatherParams p, uint2 gp, int2 px, float2 uv, float3 pos, fl
                         smoothstep(TAU_GI_GATHER_SKY_LO, TAU_GI_GATHER_SKY_HI, ratio));
         src = TAU_GI_SRC_SKY;
     }
-    else if (hit.t > TAU_GI_GATHER_RAY_MAX) { radiance = far; }
+    else if (hit.t > handoff) { radiance = far; }
     else
     {
         hit_t = hit.t;
@@ -256,7 +258,8 @@ void cs_gi_gather(uint3 tid: SV_DispatchThreadID)
     // world data and sky into this frame's exposure
     const float to_view = globals.exposure / gi_world_exposure(gi);
     const float3 origin = offset_ray_origin(pos, ng, drawn_lod(p.clusters, getStorageImageUint(p.vis)[px]));
-    const float3 far_at = origin + dir * TAU_GI_GATHER_RAY_MAX;
+    const float handoff = max(TAU_GI_HANDOFF_MIN, probe_handoff(gi, pos));
+    const float3 far_at = origin + dir * handoff;
     float3 radiance = 0.0f;
     float hit_t = -1.0f;
     uint src = TAU_GI_SRC_VOLUME;
@@ -265,7 +268,7 @@ void cs_gi_gather(uint3 tid: SV_DispatchThreadID)
     const bool found = trace_closest(origin, dir, TAU_GI_PROBE_RAY_DIST, TAU_RAY_MASK_GI, hit);
     // the far field once (its volume read inlined once)
     float3 far = 0.0f;
-    if (!found || hit.t > TAU_GI_GATHER_RAY_MAX) { far = sample_irradiance_far(gi, far_at, dir) * to_view; }
+    if (!found || hit.t > handoff) { far = sample_irradiance_far(gi, far_at, dir) * to_view; }
     if (!found)
     {
         // enclosed, a sky ray is a rare bright spike the far field already holds on average; in the open the far
@@ -275,7 +278,7 @@ void cs_gi_gather(uint3 tid: SV_DispatchThreadID)
                         smoothstep(TAU_GI_GATHER_SKY_LO, TAU_GI_GATHER_SKY_HI, ratio));
         src = TAU_GI_SRC_SKY;
     }
-    else if (hit.t > TAU_GI_GATHER_RAY_MAX) { radiance = far; }
+    else if (hit.t > handoff) { radiance = far; }
     else
     {
         hit_t = hit.t;
@@ -457,7 +460,7 @@ void cs_gi_gather_shade(uint3 tid: SV_DispatchThreadID)
     GiData* gi = gi_data();
     const float to_view = globals.exposure / gi_world_exposure(gi);
     const float3 origin = asfloat(rec[0].xyz);
-    const float3 far_at = origin + r.dir * TAU_GI_GATHER_RAY_MAX;
+    const float handoff = max(TAU_GI_HANDOFF_MIN, probe_handoff(gi, r.pos));
     const uint4 h = rec[2];
     TraceHit hit;
     hit.t = asfloat(h.x);
@@ -465,7 +468,7 @@ void cs_gi_gather_shade(uint3 tid: SV_DispatchThreadID)
     hit.prim = h.z;
     hit.bary = asfloat(rec[3].xy);
     hit.front_face = (h.w & 1u) != 0u;
-    gather_shade(p, gp, r.px, r.uv, r.pos, r.ng, r.dir, r.w, r.age, gi, to_view, origin, far_at, (h.w & 2u) != 0u, hit);
+    gather_shade(p, gp, r.px, r.uv, r.pos, r.ng, r.dir, r.w, r.age, gi, to_view, origin, handoff, (h.w & 2u) != 0u, hit);
 }
 
 // GI only: the full-res GI x the directional occlusion's diffuse factor, GI gather: the raw gather's nearest texel,

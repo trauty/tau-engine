@@ -3,7 +3,8 @@
 // groupshared (FP16), then filters; weights: Gaussian x geometric normal, floored, x the tap's distance from the
 // centre's tangent plane over its depth (coplanar taps weigh the same at any distance and slant), x a world-space
 // Gaussian of the tap's distance (WORLD_SIGMA m: a screen footprint grows with distance and would take in what the
-// centre does not see, the ground outside an enclosure's mouth). Neighbours are not weighted by their own hit
+// centre does not see, the ground outside an enclosure's mouth), narrowed to `settled` of it for a texel with history
+// (the recursion compounds each frame's spread: a dark enclosure took in its lit mouth). Neighbours are not weighted by their own hit
 // distance: that ties the weight to the sample's value and biases corners dark
 import tau_gi_screen;
 import tau_globals;
@@ -87,10 +88,12 @@ void cs_gi_denoise(uint3 gid: SV_GroupID, uint3 gtid: SV_GroupThreadID)
     const bool normal_test = age >= 1.0f;
     const float plane_k = TAU_GI_DENOISE_DEPTH_K / c0.w;
 
-    // the world limit: a tap 3.5 WORLD_SIGMA away weighs nothing, the loop ends there; log2(e) / (2 sigma^2)
+    // the world limit: a tap 3.5 sigma away weighs nothing, the loop ends there; log2(e) / (2 sigma^2)
+    const float world_sigma =
+        TAU_GI_DENOISE_WORLD_SIGMA * lerp(1.0f, p.settled, saturate(age / float(TAU_GI_YOUNG_FRAMES)));
     const float texel_m = c0.w * float(p.scale) * 2.0f / (abs(globals.projection[1][1]) * float(globals.render_size.y));
-    radius = min(radius, int(min(ceil(3.5f * TAU_GI_DENOISE_WORLD_SIGMA / texel_m), float(TAU_GI_DENOISE_MAX_RADIUS))));
-    const float world_k = 0.7213475f / (TAU_GI_DENOISE_WORLD_SIGMA * TAU_GI_DENOISE_WORLD_SIGMA);
+    radius = min(radius, int(min(ceil(3.5f * world_sigma / texel_m), float(TAU_GI_DENOISE_MAX_RADIUS))));
+    const float world_k = 0.7213475f / (world_sigma * world_sigma);
 
     float4 sum_sh = 0.0f;
     float2 sum_l1 = 0.0f;

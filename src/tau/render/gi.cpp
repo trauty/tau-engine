@@ -64,6 +64,7 @@ namespace tau::renderer::gi
         pipelines::pipeline_h g_accept;
         pipelines::pipeline_h g_args;
         pipelines::pipeline_h g_bin;
+        pipelines::pipeline_h g_bounce;
         pipelines::pipeline_h g_shade_plain;
         pipelines::pipeline_h g_view;
         pipelines::pipeline_h g_update;
@@ -159,7 +160,10 @@ namespace tau::renderer::gi
         struct frame_t
         {
             bool valid = false;
-            vec3 center;
+            // the main view's position: the cache's one anchor
+            vec3 anchor;
+            // per cache shade, 0: the probes' bounce (or none)
+            u32 bounce_rays = 0;
             f32 world_exposure = 1.0f;
             u32 budget = 0;
             u32 shadowed_lights = 0;
@@ -534,6 +538,7 @@ namespace tau::renderer::gi
             ACCEPT,
             ARGS,
             BIN,
+            BOUNCE,
             SHADE,
             UPDATE,
         };
@@ -640,7 +645,9 @@ namespace tau::renderer::gi
                 vkCmdDispatch(rc.cmd, 1, 1, 1);
                 break;
             case kind_e::BIN:
-                if (!pipelines::bind(rc, g_bin, globals)) { return; }
+            case kind_e::BOUNCE:
+                // a thread per job
+                if (!pipelines::bind(rc, p.kind == kind_e::BIN ? g_bin : g_bounce, globals)) { return; }
                 vkCmdDispatchIndirect(rc.cmd, graph::buffer(*rc.graph, p.counters), 4);
                 break;
             case kind_e::SHADE:
@@ -789,6 +796,7 @@ namespace tau::renderer::gi
         g_accept = pipelines::find(CACHE_PATH, "cs_gi_cache_accept");
         g_args = pipelines::find(CACHE_PATH, "cs_gi_cache_args");
         g_bin = pipelines::find(CACHE_PATH, "cs_gi_cache_bin");
+        g_bounce = pipelines::find(CACHE_PATH, "cs_gi_cache_bounce");
         g_shade = pipelines::find_family(CACHE_PATH, "cs_gi_cache_shade");
         g_shade_shaded = pipelines::find_family(CACHE_PATH, "cs_gi_cache_shade_shaded");
         g_shade_plain = pipelines::find(CACHE_PATH, "cs_gi_cache_shade_plain");
@@ -1057,10 +1065,13 @@ namespace tau::renderer::gi
         b.jobs = graph::create_buffer(g, "GiCacheJobs", {budget * 8ull});
         b.job_bin = graph::create_buffer(g, "GiCacheJobBin", {budget * 4ull});
         b.job_order = graph::create_buffer(g, "GiCacheJobOrder", {budget * 4ull});
+        const u32 bounce_rays = debug.gi.cache_bounce ? std::min(s.bounce_rays, TAU_GI_BOUNCE_MAX_RAYS) : 0u;
+        b.bounce = bounce_rays > 0 ? graph::create_buffer(g, "GiCacheBounce", {budget * 4ull}) : graph::buffer_h{};
 
         g_frame = {
             .valid = true,
-            .center = center,
+            .anchor = center,
+            .bounce_rays = bounce_rays,
             .world_exposure = std::ldexp(1.0f, g_state.world_ev),
             .budget = budget,
             .shadowed_lights = w.lighting->shadowed_lights,
@@ -1202,6 +1213,22 @@ namespace tau::renderer::gi
             graph::use(g, bin, b.job_bin, access_e::STORAGE_READ);
             graph::use(g, bin, b.job_order, access_e::STORAGE_WRITE);
 
+            // the bounce's rays from each job's hit: last frame's cache and probes, read before the shade writes
+            if (b.bounce.valid())
+            {
+                d.kind = kind_e::BOUNCE;
+                const graph::pass_h bounce = graph::add_pass(g, "GiCacheBounce", &record_dispatch, d);
+                graph::use(g, bounce, b.counters, access_e::INDIRECT);
+                for (const graph::buffer_h h : {b.counters, b.jobs, b.hits})
+                {
+                    graph::use(g, bounce, h, access_e::STORAGE_READ);
+                }
+                graph::use(g, bounce, b.bounce, access_e::STORAGE_WRITE);
+                hit_light::use(g, bounce, w, main);
+                // the rays through the fog: last frame's source function
+                volumetrics::use_source(g, bounce, main);
+            }
+
             d.kind = kind_e::SHADE;
             const graph::pass_h shade = graph::add_pass(g, "GiCacheShade", &record_dispatch, d);
             graph::use(g, shade, b.counters, access_e::INDIRECT);
@@ -1209,8 +1236,9 @@ namespace tau::renderer::gi
             {
                 graph::use(g, shade, h, access_e::STORAGE_READ);
             }
+            if (b.bounce.valid()) { graph::use(g, shade, b.bounce, access_e::STORAGE_READ); }
             graph::use(g, shade, b.cache, access_e::STORAGE_READ_WRITE);
-            // the bounce: last frame's probes (updated below), the sky outside them
+            // the probes' bounce (bounce_rays 0): last frame's probes (updated below), the sky outside them
             hit_light::use(g, shade, w, main);
 
             d.kind = kind_e::UPDATE;
@@ -1267,7 +1295,10 @@ namespace tau::renderer::gi
             d.world_exposure = g_frame.world_exposure;
             d.lights = light_grid::refs(g, w.lights);
             d.decals = main.decals.count > 0 ? decals::refs(g, main.decals) : gpu::DecalRefs{};
-            d.center = g_frame.center;
+            d.anchors[0] = vec4(g_frame.anchor, 1.0f);
+            d.anchor_count = 1;
+            d.bounce_rays = g_frame.bounce_rays;
+            if (b.bounce.valid()) { d.bounce = graph::address(g, b.bounce); }
             // the frame the passes ran in (build counted it already)
             d.frame = g_state.frame - 1;
             d.cache_budget = g_frame.budget;

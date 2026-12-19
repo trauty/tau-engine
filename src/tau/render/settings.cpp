@@ -825,6 +825,10 @@ namespace tau::reflection
             .field<&gi_t::cache_budget>(
                 range(1, TAU_GI_CACHE_MAX_BUDGET), logarithmic,
                 tooltip("Radiance cache entries shaded per frame at most; over it the stalest go first"))
+            .field<&gi_t::bounce_rays>(
+                range(0, TAU_GI_BOUNCE_MAX_RAYS),
+                tooltip("Rays per radiance cache shade for the light bounced off other surfaces. 0: the probes' "
+                        "irradiance at the cell, cheaper, but it leaks into spaces smaller than the far probes' spacing"))
             .field<&gi_t::cache_shadowed_lights>(tooltip(
                 "Lights per cache shade with a shadow test (the brightest), the rest scaled by their visibility"))
             .field<&gi_t::gather_scale>(
@@ -834,6 +838,10 @@ namespace tau::reflection
                     "4"))
             .field<&gi_t::denoise_radius>(range(1, TAU_GI_DENOISE_MAX_RADIUS),
                                           tooltip("The gather's denoise radius in gather texels"))
+            .field<&gi_t::denoise_settled>(
+                range(0.25, 1.0),
+                tooltip("The denoise's width in the world once a texel has history, as a share of a new texel's: "
+                        "smaller keeps dark spaces beside bright ones darker, for a little more noise. 1: as wide"))
             .field<&gi_t::occlusion>(
                 tooltip("The occlusion of the diffuse GI and the specular's. Off: the gather's near-field obscurance "
                         "occludes the specular only"))
@@ -998,7 +1006,8 @@ namespace tau::reflection
         using gi_debug_t = renderer::gi_debug_t;
         structure<gi_debug_t>(types, label("GI Debug"))
             .field<&gi_debug_t::cache_bounce>(
-                tooltip("The cache shading adds the probes' irradiance (multi-bounce). Off: direct light only"))
+                tooltip("The cache shading adds the light bounced off other surfaces (multi-bounce). Off: direct light "
+                        "only"))
             .field<&gi_debug_t::freeze>(tooltip("The cascades, their schedule and the cache stay as they are"))
             .field<&gi_debug_t::surface>(
                 label("Surface GI"),

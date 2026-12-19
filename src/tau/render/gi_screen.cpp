@@ -39,8 +39,7 @@ namespace tau::renderer::gi_screen
         struct view_state_t
         {
             u32 view_hash = 0;
-            // its pick, the full-res history's frame-count cap and the cap's last value
-            u32 noise_frame = 0;
+            // the full-res history's frame-count cap and the cap's last value
             f32 n_cap = 1.0f;
             f32 n_max = 0.0f;
             // its denoised pair is declared (the gather view keeps it without the whole chain)
@@ -66,7 +65,6 @@ namespace tau::renderer::gi_screen
             graph::image_h prev_l1;
             graph::image_h prev_guide;
             graph::image_h prev_gi;
-            u32 prev_noise_frame = 0;
             f32 n_max = 0.0f;
             f32 n_dyn = 0.0f;
             u32 view_hash = 0;
@@ -93,7 +91,6 @@ namespace tau::renderer::gi_screen
                 .prev_l1 = graph::storage_id(g, d.prev_l1),
                 .prev_guide = graph::storage_id(g, d.prev_guide),
                 .prev_gi = graph::storage_id(g, d.prev_gi),
-                .prev_noise_frame = d.prev_noise_frame,
                 .n_max = d.n_max,
                 .n_dyn = d.n_dyn,
             };
@@ -161,6 +158,7 @@ namespace tau::renderer::gi_screen
             u32 radius = 0;
             u32 young_radius = 0;
             u32 scale = 0;
+            f32 settled = 1.0f;
             u32 view_hash = 0;
         };
 
@@ -179,6 +177,7 @@ namespace tau::renderer::gi_screen
                 .radius = d.radius,
                 .young_radius = d.young_radius,
                 .scale = d.scale,
+                .settled = d.settled,
             };
             if (!pipelines::bind(rc, g_denoise, frame::view_globals_offset(d.view_hash))) { return; }
             pipelines::push(rc.cmd, {upload_frame_data(&p, sizeof(p)), 0, 0, 0});
@@ -400,8 +399,6 @@ namespace tau::renderer::gi_screen
         o.scale = scale;
         // its view: the raw gather, no history (the chain starts over after it)
         o.lit_from_gather = debug_view == frame::debug_view_e::GI_GATHER;
-        const gpu::GlobalData* globals = frame::find_view_globals(view.name_hash);
-        const u32 noise_frame = globals ? globals->noise_frame : 0u;
         const history::pair_t guide =
             history::persistent_pair(g, t.history, "GiGatherGuide", storage(VK_FORMAT_R32_UINT, w, h));
         o.sh = image("GiGatherSH", VK_FORMAT_R16G16B16A16_SFLOAT);
@@ -459,13 +456,11 @@ namespace tau::renderer::gi_screen
             .prev_l1 = valid ? o.denoised_l1 : graph::image_h{},
             .prev_guide = valid ? guide.previous : graph::image_h{},
             .prev_gi = valid ? gi.previous : graph::image_h{},
-            .prev_noise_frame = vs.noise_frame,
             .n_max = gather_max,
             .n_dyn = gather_dyn,
             .view_hash = view.name_hash,
             .young = young(vs, view, !t.history.valid) ? 1u : 0u,
         };
-        vs.noise_frame = noise_frame;
         const auto gather_uses = [&](graph::pass_h pass)
         {
             graph::use(g, pass, t.scene_depth, access_e::SAMPLED);
@@ -528,6 +523,7 @@ namespace tau::renderer::gi_screen
             .radius = s.denoise_radius,
             .young_radius = gp.young != 0 ? TAU_GI_YOUNG_RADIUS : 0u,
             .scale = scale,
+            .settled = s.denoise_settled,
             .view_hash = view.name_hash,
         };
         for (u32 axis = 0; axis < 2; axis++)

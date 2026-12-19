@@ -407,8 +407,10 @@ namespace tau::gpu
         uint _pad0;
         LightRefs lights;
         DecalRefs decals;
-        float3 center; // the main view's position: cascades and cache cells around it
-        uint frame;    // frames since the GI started, + 1 in the cache's frame words
+        uint anchor_count; // anchors
+        uint frame;       // frames since the GI started, + 1 in the cache's frame words
+        uint bounce_rays; // per cache shade (gi.bounce_rays), 0: the probes' irradiance at the cell
+        uint _pad2;
         uint cache_budget;
         uint shadowed_lights; // the shading's lights with a shadow test at most (the brightest)
         uint flags;           // TAU_GI_BOUNCE
@@ -432,11 +434,16 @@ namespace tau::gpu
         // the change (asfloat)
         float4 region_lo[TAU_GI_REGIONS];
         float4 region_hi[TAU_GI_REGIONS];
+        // the views the cache's cells follow (anchor_count of them): xyz a position, w its distance scale (> 1: finer
+        // cells); the cascades follow the main view
+        float4 anchors[TAU_GI_ANCHORS];
         uint64_t volumes; // GiVolume per local irradiance volume
         uint volume_count;
         uint volume_traced; // the volume traced this frame (trace set trace_count), ~0u: none
         uint64_t claims;    // uint per entry, this frame's (TAU_GI_CLAIM_*)
         uint64_t requests;  // the entries claimed this frame, one each
+        uint64_t bounce;    // RGB9E5 per job: its traced bounce (bounce_rays > 0)
+        uint64_t _pad3;
     };
 
     // a local irradiance volume (gi.h), GiData.volumes
@@ -487,10 +494,9 @@ namespace tau::gpu
         uint prev_l1;
         uint prev_guide;
         uint prev_gi;
-        uint prev_noise_frame; // last frame's pick
         float n_max;
         float n_dyn;
-        uint _pad[3];
+        uint _pad[4];
     };
 
     // compat: gi_gather.slang's split gather (cs_gi_gather_rays ... _shade)
@@ -537,7 +543,8 @@ namespace tau::gpu
         uint radius;
         uint young_radius; // 0: none
         uint scale;
-        uint _pad[2];
+        float settled; // the world width's share for a texel with history (gi.denoise_settled)
+        uint _pad;
     };
 
     // gi_gather.slang's cs_gi_screen_view: the nearest gather texel at each pixel; storage ids
@@ -1479,7 +1486,7 @@ namespace tau::gpu
     X(SkyParams, 40)                                                                                                   \
     X(SkySH, 144)                                                                                                      \
     X(GiCascade, 80)                                                                                                   \
-    X(GiData, 1104)                                                                                                    \
+    X(GiData, 1184)                                                                                                    \
     X(GiVolume, 192)                                                                                                   \
     X(GiViewParams, 16)                                                                                                \
     X(GiGatherParams, 96)                                                                                              \

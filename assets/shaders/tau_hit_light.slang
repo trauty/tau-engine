@@ -61,15 +61,22 @@ public float3 reflection_hit_model<let VIS : int>(float3 radiance, float3 pos, f
     return radiance + m.albedo * irradiance;
 }
 
+// a radiance cache cell's bounce towards d, E / pi x the world exposure: `traced`, its rays' (gi.bounce_rays > 0: one
+// value for every d, a cell is seen head-on), else the probes' irradiance at it (last frame's). dir: the ray's that hit
+// the cell
+float3 cache_bounce(GiData* gi, float3 traced, float3 pos, float3 n, float3 d, float3 dir)
+{ return gi.bounce_rays > 0u ? traced : sample_irradiance_bounce_towards(gi, pos, n, d, -dir); }
+
 // a radiance cache cell from `radiance` (raw): the directional light and the local lights at coarse visibility, x the
-// GI's world exposure, + the probes' irradiance (last frame's: multi-bounce) x the albedo. albedo: the diffuse one;
-// dir: the ray's
-public float3 cache_hit_model(GiData* gi, float3 radiance, float3 pos, float3 ng, float3 n, float3 dir, float3 albedo)
+// GI's world exposure, + its bounce (cache_bounce, last frame's light: multi-bounce) x the albedo. albedo: the diffuse
+// one; dir: the ray's; traced: the cell's traced bounce (gi.bounce_rays > 0)
+public float3 cache_hit_model(GiData* gi, float3 radiance, float3 pos, float3 ng, float3 n, float3 dir, float3 albedo,
+                              float3 traced)
 {
     radiance += eval_dir_light_coarse(pos, ng, n, albedo);
     radiance += eval_local_lights_lambert<1, VIS_COARSE>(gi.lights, pos, ng, n, albedo, gi.shadowed_lights);
     radiance *= gi_world_exposure(gi);
-    if ((gi.flags & TAU_GI_BOUNCE) != 0u) { radiance += albedo * sample_irradiance_bounce(gi, pos, n, -dir); }
+    if ((gi.flags & TAU_GI_BOUNCE) != 0u) { radiance += albedo * cache_bounce(gi, traced, pos, n, n, dir); }
     return radiance;
 }
 
@@ -87,6 +94,8 @@ public struct HitLight<let VIS : int> : ILightContext
     // the shadowed point / spot lights tested, the rest at their ratio
     public uint shadow_max;
     public float view_exposure;
+    // a cache cell's traced bounce (cache_bounce)
+    public float3 bounce;
 
     // through the fog
     float dir_light_visibility_hit()
@@ -115,7 +124,7 @@ public struct HitLight<let VIS : int> : ILightContext
         visit_local_lights<1, VIS, 2, UNTESTED_BUDGET>(lights, pos, ng, n, no_drawn_lod(), shadow_max, visitor);
     }
 
-    // the probes' irradiance towards d (a cell: the bounce's, 0 without it); GI off the sky x ambient_scale
+    // the probes' irradiance towards d (a cell: its bounce, 0 without it); GI off the sky x ambient_scale
     public float3 diffuse_ambient(float3 d)
     {
         if (globals.gi == 0) { return sky_irradiance_over_pi(d) * globals.ambient_scale; }
@@ -123,7 +132,7 @@ public struct HitLight<let VIS : int> : ILightContext
         if (VIS == VIS_COARSE)
         {
             if ((gi.flags & TAU_GI_BOUNCE) == 0u) { return 0.0f; }
-            return sample_irradiance_bounce_towards(gi, pos, n, d, -dir) / gi_world_exposure(gi);
+            return cache_bounce(gi, bounce, pos, n, d, dir) / gi_world_exposure(gi);
         }
         return sample_irradiance_towards_clipped(gi, pos, n, d, -dir, probe_bias_max(pos, ng, n, dir)) /
                gi_world_exposure(gi);
@@ -143,7 +152,7 @@ public struct HitLight<let VIS : int> : ILightContext
         if (VIS == VIS_COARSE)
         {
             GiData* gi = gi_data();
-            return cache_hit_model(gi, 0.0f, pos, ng, m.normal, dir, m.albedo * (1.0f - m.metallic)) /
+            return cache_hit_model(gi, 0.0f, pos, ng, m.normal, dir, m.albedo * (1.0f - m.metallic), bounce) /
                    gi_world_exposure(gi);
         }
         return reflection_hit_model<VIS>(0.0f, pos, ng, m.normal, dir, m, lights, shadow_max);
@@ -165,5 +174,6 @@ public HitLight<VIS> hit_light<let VIS : int>(SurfaceInput s, float3 dir, LightR
     h.lights = lights;
     h.shadow_max = shadow_max;
     h.view_exposure = exposure;
+    h.bounce = 0.0f;
     return h;
 }

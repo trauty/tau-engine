@@ -1,5 +1,5 @@
 // the world radiance cache (shader_shared.h TAU_GI_CACHE_*): a spatial hash with checksums, linear probing, cells
-// growing with the distance to the main view, shading claimed per entry and frame (the same claim whatever the order of
+// growing with the distance to the nearest anchor (a view), shading claimed per entry and frame (the same claim whatever the order of
 // requests); radiance x the world exposure
 module tau_radiance_cache;
 
@@ -19,9 +19,20 @@ public struct CacheKey
     public float cell_size;
 };
 
+// the distance the cells grow with: to the nearest anchor, x its scale (every reader and writer computes the same)
+float anchor_distance(GiData* gi, float3 pos)
+{
+    float d = length(pos - gi.anchors[0].xyz) * gi.anchors[0].w;
+    for (uint i = 1; i < min(gi.anchor_count, TAU_GI_ANCHORS); ++i)
+    {
+        d = min(d, length(pos - gi.anchors[i].xyz) * gi.anchors[i].w);
+    }
+    return d;
+}
+
 public CacheKey cache_key(GiData* gi, float3 pos, float3 normal)
 {
-    const float dist = length(pos - gi.center);
+    const float dist = anchor_distance(gi, pos);
     const float level = floor(log2(1.0f + dist / TAU_GI_CACHE_LOD_DISTANCE));
     CacheKey k;
     k.cell_size = TAU_GI_CACHE_BASE_CELL * exp2(level);

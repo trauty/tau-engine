@@ -115,7 +115,8 @@ public bool prev_color_at(uint prev_color, float2 prev_uv, out float3 radiance)
 // shows it directly: not the floor just in front of a hidden contact), the facing geometric normals agree. Through the
 // pixel's motion. albedo (the G-buffer's; 0: shown) skips a light-backed decal's glow; footprint measures the 3 pixels
 // on the hit's surface, longer where the camera sees it at a grazing angle (a diffuse bounce takes any point of the
-// pixel's strip there; a mirror needs the point itself)
+// pixel's strip there; a mirror needs the point itself), refused past TAU_GI_GATHER_SCREEN_FOOTPRINT m (from afar its
+// pixel stands for metres of the surface)
 public bool screen_reuse(uint depth, uint normal, uint motion, uint prev_color, uint albedo, bool footprint,
                          float3 hit_pos, float3 hit_ng, out float3 radiance)
 {
@@ -130,6 +131,7 @@ public bool screen_reuse(uint depth, uint normal, uint motion, uint prev_color, 
     if (d <= 0.0f || abs(d - ndc.z) > 0.02f * ndc.z) { return false; }
     const float3 vis_pos = world_pos((float2(px) + 0.5f) * globals.inv_render_size, d);
     const float facing = footprint ? max(abs(dot(hit_ng, normalize(hit_pos - globals.camera_pos.xyz))), 0.1f) : 1.0f;
+    if (footprint && globals.pixel_spread * clip.w / facing > TAU_GI_GATHER_SCREEN_FOOTPRINT) { return false; }
     if (length(vis_pos - hit_pos) > 3.0f * globals.pixel_spread * clip.w / facing + 0.01f) { return false; }
     if (dot(oct_decode(getStorageImage(normal)[px].zw), hit_ng) < 0.9f) { return false; }
     if (albedo != TAU_BINDLESS_NONE && albedo_glow(getTexture(albedo).Load(int3(px, 0)).a)) { return false; }

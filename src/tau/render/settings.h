@@ -66,9 +66,11 @@ namespace tau::renderer
         u32 cascades = 6;
         u32 cascades_per_frame = 1;
         u32 cache_budget = 40000;
+        u32 bounce_rays = 1;
         u32 cache_shadowed_lights = 2;
         u32 gather_scale = 2;
         u32 denoise_radius = 16;
+        f32 denoise_settled = 0.5f;
         gi_occlusion_e occlusion = gi_occlusion_e::HIGH;
         u32 boost_frames = 32;
     };
