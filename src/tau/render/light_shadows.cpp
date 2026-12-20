@@ -4,6 +4,7 @@
 #include "tau/log.h"
 #include "tau/profiling.h"
 #include "tau/render/geometry_cull.h"
+#include "tau/render/regions.h"
 #include "tau/render/scene.h"
 #include "tau/render/settings.h"
 #include "tau/render/stats.h"
@@ -13,6 +14,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <span>
 #include <utility>
 #include <vector>
 
@@ -457,11 +459,13 @@ namespace tau::renderer::light_shadows
             state_t& st = g_state;
             const auto light = [&](u32 slot) -> const gpu::Light& { return *lights.row<gpu::Light>(0, slot); };
 
-            // the view's side and near planes (reverse z): a light's sphere must touch them
+            // the view's side and near planes (reverse z): a light's sphere must touch them, or a region's far side
+            // through its surface (its camera the view's carried across)
             const mat4& m = view.view_proj;
             const auto row = [&](i32 r) { return vec4{m[0][r], m[1][r], m[2][r], m[3][r]}; };
             vec4 planes[5] = {row(3) + row(0), row(3) - row(0), row(3) + row(1), row(3) - row(1), row(3) - row(2)};
             for (vec4& p : planes) { p = p * (1.0f / std::max(length(p.xyz()), 1e-12f)); }
+            const std::span<const regions::region_t> far_sides = regions::list();
 
             st.order.clear();
             for (u32 slot = 0; slot < lights.slots(); slot++)
@@ -471,13 +475,25 @@ namespace tau::renderer::light_shadows
                 ls.candidate = false;
                 const gpu::Light& l = light(slot);
                 if (l.range <= 0.0f || (l.flags & TAU_LIGHT_NO_SHADOW) != 0u) { continue; }
-                bool inside = true;
-                for (const vec4& p : planes) { inside = inside && dot(p.xyz(), l.position) + p.w >= -l.range; }
-                if (!inside) { continue; }
-                // brightness x (range / distance to the centre)^2: the lights whose sphere holds the camera light what
+                const auto touches = [&](std::span<const vec4> ps)
+                {
+                    for (const vec4& p : ps)
+                    {
+                        if (dot(p.xyz(), l.position) + p.w < -l.range) { return false; }
+                    }
+                    return true;
+                };
+                // the nearest camera whose view the sphere touches
+                f32 dist = touches(planes) ? length(l.position - view.position) : INFINITY;
+                for (const regions::region_t& r : far_sides)
+                {
+                    if (touches(r.planes)) { dist = std::min(dist, length(l.position - r.view.position)); }
+                }
+                if (dist == INFINITY) { continue; }
+                // brightness x (range / distance to the camera)^2: the lights whose sphere holds a camera light what
                 // is around it, nearest first
                 const f32 lum = dot(l.color, vec3{0.2126f, 0.7152f, 0.0722f});
-                const f32 dist = std::max(length(l.position - view.position), 0.5f);
+                dist = std::max(dist, 0.5f);
                 ls.score = lum * l.range * l.range / (dist * dist);
                 if (ls.group != NONE) { ls.score *= KEEP; }
                 ls.candidate = true;

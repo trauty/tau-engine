@@ -11,19 +11,21 @@ namespace tau::renderer { struct render_scene_t; }
 
 // the local lights' shadow atlas (light_shadows.slang): square faces in groups of 6, a point, tube or rect light takes
 // a group (its cube faces), a spot one face of a group of spots. Each frame the lights that matter most around the main
-// view keep or get theirs; a face renders again only when its light changed or a caster in range moved, at most the
-// preset's budget per frame. While something moves (for MOVING_S after it last moved) a face starts from its tile in a
-// second atlas that holds the static casters alone and the moving ones are drawn over the copy; while nothing moves
-// the static casters go straight into the atlas. A light reads its faces once all were rendered, fading in; a dropped
-// one fades out before its tiles go. A light's untested share (no faces, or fading) takes the tested lights' visibility
-// ratio, or a ray (shadows.untested_rays: the screen's brightest few per pixel, a hit's shadow budget)
+// view's cameras (its own, its regions': regions.h) keep or get theirs; a face renders again only when its light
+// changed or a caster in range moved, at most the preset's budget per frame. While something moves (for MOVING_S after
+// it last moved) a face starts from its tile in a second atlas that holds the static casters alone and the moving ones
+// are drawn over the copy; while nothing moves the static casters go straight into the atlas. A light reads its faces
+// once all were rendered, fading in; a dropped one fades out before its tiles go. A light's untested share (no faces,
+// or fading) takes the tested lights' visibility ratio, or a ray (shadows.untested_rays: the screen's brightest few per
+// pixel, a hit's shadow budget)
 namespace tau::renderer::light_shadows
 {
     void init();
     void shutdown();
 
-    // after scene::derive, before scene::build (it writes the light rows' shadow_tile / shadow_fade): the lights
-    // around view keep or get tiles, the casters that changed invalidate faces, this frame's faces are picked
+    // after scene::derive and regions::plan, before scene::build (it writes the light rows' shadow_tile /
+    // shadow_fade): the lights around view's cameras keep or get tiles, the casters that changed invalidate faces,
+    // this frame's faces are picked
     void update(graph::graph_t& g, render_scene_t& scene, const view_settings_t& set,
                 const frame::lighting_inputs_t& lighting, const frame::render_view_t* view, f32 dt);
     // the next update starts the atlas over as at a load: tiles, fades, the round robin (measure::start)
