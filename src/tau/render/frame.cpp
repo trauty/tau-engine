@@ -1278,14 +1278,21 @@ namespace tau::renderer::frame
                 f.post_enabled = post_flag == nullptr || *post_flag;
                 f.profile = &profile_blend::resolve(view.name_hash, post::base_profile(vrs, f.post_enabled), vrs,
                                                     view.position);
-                // its globals and its overlays' copy: the view graph's first passes write them
-                u32 offsets[2] = {view_globals_offset_at(i), 0};
+                // its globals, its overlays' copy and the main view's regions' (the main view's with their cameras):
+                // the view graph's first passes write them
+                u32 offsets[2 + TAU_REGIONS_MAX];
+                u32 offset_count = 0;
+                offsets[offset_count++] = view_globals_offset_at(i);
                 const u32* overlay = g_overlay_offsets[ctx.cur_frame].find(view.name_hash);
-                if (overlay) { offsets[1] = *overlay; }
+                if (overlay) { offsets[offset_count++] = *overlay; }
+                if (f.t.main)
+                {
+                    for (const u32 slot : g_region_slots) { offsets[offset_count++] = view_globals_offset_at(slot); }
+                }
                 const bool exposure_restart = f.t.history.restart || (vrs && vrs->exposure_restart);
                 const graph::scope_t scope(g, "Exposure");
                 f.exposure = exposure::begin(g, view.name_hash, f.t.main, *f.profile, exposure_restart,
-                                             g_globals_buffer, {offsets, overlay ? 2u : 1u});
+                                             g_globals_buffer, {offsets, offset_count});
             }
             {
                 const graph::scope_t world_scope(g, WORLD_SCOPE, graph::scope_e::GROUP);

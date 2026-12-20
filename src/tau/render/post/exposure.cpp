@@ -86,13 +86,15 @@ namespace tau::renderer::exposure
             bool left = false;
         };
 
-        // the view's globals and its overlays' copy
+        // the view's globals, its overlays' copy, the main view's regions' (the main view's with their cameras)
+        constexpr u32 MAX_COPIES = 2 + TAU_REGIONS_MAX;
+
         struct copy_pass_t
         {
             graph::buffer_h state;
             VkBuffer globals = VK_NULL_HANDLE;
             u32 count = 0;
-            u32 offsets[2] = {};
+            u32 offsets[MAX_COPIES] = {};
         };
 
         struct clear_pass_t
@@ -165,7 +167,7 @@ namespace tau::renderer::exposure
         void record_copy(const graph::record_ctx_t& rc, const void* data)
         {
             const copy_pass_t& c = *static_cast<const copy_pass_t*>(data);
-            VkBufferCopy regions[2];
+            VkBufferCopy regions[MAX_COPIES];
             for (u32 i = 0; i < c.count; i++)
             {
                 regions[i] = {.srcOffset = offsetof(gpu::ExposureState, next),

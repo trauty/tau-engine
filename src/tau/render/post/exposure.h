@@ -30,8 +30,8 @@ namespace tau::renderer::exposure
 
     // once per frame for each view, before any other pass of the view graph: what the CPU writes into its globals. A
     // restart (or a state the graph freed) starts from the profile; otherwise a pass copies last frame's result over
-    // them (globals: the GlobalData buffer, offsets: the view's slot and its overlays' copy). main: the frame's main
-    // view, whose readback sets values_t.latest
+    // them (globals: the GlobalData buffer, offsets: the view's slot, its overlays' copy and the main view's regions',
+    // at most 2 + TAU_REGIONS_MAX). main: the frame's main view, whose readback sets values_t.latest
     values_t begin(graph::graph_t& g, u32 view_hash, bool main, const view_profile_t& profile, bool restart,
                    VkBuffer globals, std::span<const u32> offsets);
 
