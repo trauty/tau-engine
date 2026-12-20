@@ -1,6 +1,6 @@
 // the directional light cascades (dir_light_shadows.cpp), each frame after the visibility buffer's depth and before the
 // lighting:
-//   cs_depth_reduce: the visible depth range (sky excluded)
+//   cs_depth_reduce: the visible depth range (sky excluded) of the view's own pixels, or of a view region's
 //   cs_dir_light_fit: TAU_DIR_LIGHT_CASCADES cascades over that range, which of them render this frame
 //   per cascade: geometry_cull.slang in cascade mode, a conditional clear of its quadrant (when it renders), the
 //   casters
@@ -12,6 +12,7 @@ import tau_gbuffer;
 import tau_shadow;
 import tau_view;
 import tau_color;
+import tau_regions;
 import tau_tier;
 
 #include "tau/rhi/shader_shared.h"
@@ -37,7 +38,8 @@ void cs_depth_reduce(uint3 tid: SV_DispatchThreadID, uint gi: SV_GroupIndex)
     if (all(tid.xy < p.size))
     {
         const float d = getTexture(p.depth).Load(int3(tid.xy, 0)).r;
-        if (d > 0.0f)
+        const bool ours = p.region_ids == TAU_BINDLESS_NONE || getStorageImageUint(p.region_ids)[tid.xy] == p.region;
+        if (d > 0.0f && ours)
         {
             lo = asuint(d);
             hi = lo;
@@ -394,7 +396,7 @@ static const float3 CASCADE_TINT[TAU_DIR_LIGHT_CASCADES] = {float3(0.95f, 0.25f,
                                                      float3(0.25f, 0.45f, 0.95f), float3(0.95f, 0.85f, 0.2f)};
 
 // TAU_DEBUG_VIEW_SHADOW_CASCADES: the cascade each pixel reads (grey: none, a ray), its texels as a checker, over the
-// shaded normal
+// shaded normal; a region pixel in its world with the cascades it reads, alpha its region id (0: the view's own)
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void cs_cascade_view(uint3 tid: SV_DispatchThreadID)
@@ -410,12 +412,14 @@ void cs_cascade_view(uint3 tid: SV_DispatchThreadID)
     if (d > 0.0f)
     {
         const float2 uv = (float2(tid.xy) + 0.5f) * globals.inv_render_size;
-        const float3 pos = world_pos(uv, d);
+        const RegionFrame f = region_frame(tid.xy);
+        const float3 pos = f.point(world_pos(uv, d));
         const float4 nrm = getStorageImage(p.normal)[tid.xy];
-        const float3 ng = oct_decode(nrm.zw);
-        const float shade = 0.35f + 0.65f * saturate(dot(oct_decode(nrm.xy), globals.dir_light_direction.xyz));
+        const float3 ng = f.dir(oct_decode(nrm.zw));
+        const float shade = 0.35f + 0.65f * saturate(dot(f.dir(oct_decode(nrm.xy)), globals.dir_light_direction.xyz));
         float4 q;
-        const int ci = dir_light_cascade_at(pos, ng, 4.0f / float(globals.dir_light_shadow_res), q);
+        const int ci = dir_light_cascade_at(region_dir_light_maps(f.region), pos, ng,
+                                            4.0f / float(globals.dir_light_shadow_res), q);
         if (ci < 0) { c = 0.25f * shade; }
         else
         {
@@ -424,5 +428,5 @@ void cs_cascade_view(uint3 tid: SV_DispatchThreadID)
             c = CASCADE_TINT[ci] * shade * checker;
         }
     }
-    color[tid.xy] = float4(srgb_to_linear(c), 1.0f);
+    color[tid.xy] = float4(srgb_to_linear(c), float(pixel_region(tid.xy)));
 }

@@ -13,10 +13,49 @@ module tau_shadow;
 import tau_globals;
 import tau_history;
 import tau_lights;
+import tau_regions;
 
 #include "tau/rhi/shader_shared.h"
 
-public DirLightCascade dir_light_cascade(uint c) { return ((DirLightCascades*)globals.dir_light_cascades).cascades[c]; }
+// the cascades a lookup reads: the view's (dir_light_maps: the globals, read where used) or a view region's own
+// (region_dir_light_maps)
+public struct DirLightMaps
+{
+    public uint region;         // 0: the view's
+    public uint64_t region_cascades; // DirLightCascades, 0: none
+    public uint region_atlas;   // sampled id
+    public uint minmax;         // sampled id (PCSS's early-out); TAU_BINDLESS_NONE: the caller's
+
+    public uint64_t cascades() { return region != 0u ? region_cascades : globals.dir_light_cascades; }
+    public uint atlas() { return region != 0u ? region_atlas : globals.dir_light_atlas; }
+};
+
+public DirLightMaps dir_light_maps()
+{
+    DirLightMaps m;
+    m.region = 0u;
+    m.region_cascades = 0u;
+    m.region_atlas = TAU_BINDLESS_NONE;
+    m.minmax = TAU_BINDLESS_NONE;
+    return m;
+}
+
+public DirLightCascade dir_light_cascade(DirLightMaps m, uint c) { return ((DirLightCascades*)m.cascades()).cascades[c]; }
+public DirLightCascade dir_light_cascade(uint c) { return dir_light_cascade(dir_light_maps(), c); }
+
+// a view region pixel's maps (region 0: the view's own pixel): with TAU_DIR_LIGHT_REGION_MAPS its region's own
+// cascades (none: every lookup misses, a ray), else the view's
+public DirLightMaps region_dir_light_maps(uint region)
+{
+    DirLightMaps m = dir_light_maps();
+    if (region == 0u || (globals.dir_light_flags & TAU_DIR_LIGHT_REGION_MAPS) == 0u) { return m; }
+    const RegionDirLight r = getBufferAs<RegionDirLight>(globals.region_dir_lights)[region - 1u];
+    m.region = region;
+    m.region_cascades = r.cascades;
+    m.region_atlas = r.atlas;
+    m.minmax = r.minmax;
+    return m;
+}
 
 public static const float2 POISSON16[16] = {
     float2(-0.94201624f, -0.39906216f), float2(0.94558609f, -0.76890725f), float2(-0.09418410f, -0.92938870f),
@@ -42,13 +81,13 @@ float2 receiver_plane_grad(float4x4 m, float3 ng, float max_grad)
 }
 
 // the first cascade whose drawn rect (inset by border uv) holds pos, -1: none; q: the offset position in its clip space
-public int dir_light_cascade_at(float3 pos, float3 ng, float border, out float4 q)
+public int dir_light_cascade_at(DirLightMaps m, float3 pos, float3 ng, float border, out float4 q)
 {
     q = 0.0f;
-    if (globals.dir_light_cascades == 0u) { return -1; }
+    if (m.cascades() == 0u) { return -1; }
     for (uint c = 0; c < TAU_DIR_LIGHT_CASCADES; c++)
     {
-        const DirLightCascade sc = dir_light_cascade(c);
+        const DirLightCascade sc = dir_light_cascade(m, c);
         q = mul(sc.view_proj, float4(pos + ng * sc.info.x, 1.0f));
         const float2 uv = q.xy * 0.5f + 0.5f;
         if (any(uv < sc.rect.xy + border) || any(uv > sc.rect.zw - border) || q.z <= 0.0f || q.z >= 1.0f) { continue; }
@@ -57,18 +96,21 @@ public int dir_light_cascade_at(float3 pos, float3 ng, float border, out float4 
     return -1;
 }
 
+public int dir_light_cascade_at(float3 pos, float3 ng, float border, out float4 q)
+{ return dir_light_cascade_at(dir_light_maps(), pos, ng, border, q); }
+
 // optimized PCF (Castano 2013): 5x5 texels in 9 bilinear taps, each one gather compared and weighted by hand; fixed
 // taps (nothing here leans on a temporal AA)
-public bool dir_light_shadow_pcf(float3 pos, float3 ng, out float vis)
+public bool dir_light_shadow_pcf(DirLightMaps m, float3 pos, float3 ng, out float vis)
 {
     vis = 1.0f;
     const float res = float(globals.dir_light_shadow_res);
     const float texel_ndc = 2.0f / res;
     float4 q;
-    const int ci = dir_light_cascade_at(pos, ng, 4.0f / res, q);
+    const int ci = dir_light_cascade_at(m, pos, ng, 4.0f / res, q);
     if (ci < 0) { return false; }
     const uint c = uint(ci);
-    const DirLightCascade sc = dir_light_cascade(c);
+    const DirLightCascade sc = dir_light_cascade(m, c);
     const float2 uv = q.xy * 0.5f + 0.5f;
     const float z = q.z - 0.5f * sc.info.x / sc.info.y;
     const float2 grad = receiver_plane_grad(sc.view_proj, ng, 5.0f * (0.5f * res * sc.info.x) / sc.info.y) * texel_ndc;
@@ -85,7 +127,7 @@ public bool dir_light_shadow_pcf(float3 pos, float3 ng, out float vis)
     const float2 o2 = s / w2 + 2.0f;
     const float2 ws[3] = { w0, float2(7.0f), w2 };
     const float2 os[3] = { o0, o1, o2 };
-    Texture2D atlas = getTexture(globals.dir_light_atlas);
+    Texture2D atlas = getTexture(m.atlas());
     SamplerState smp = getSampler(SAMPLER_LINEAR_CLAMP);
     float sum = 0.0f;
     for (uint j = 0; j < 3; j++)
@@ -108,6 +150,9 @@ public bool dir_light_shadow_pcf(float3 pos, float3 ng, out float vis)
     vis = sum / 144.0f;
     return true;
 }
+
+public bool dir_light_shadow_pcf(float3 pos, float3 ng, out float vis)
+{ return dir_light_shadow_pcf(dir_light_maps(), pos, ng, vis); }
 
 // the GI's secondary shading (its samples average over many rays, cells and frames): the same normal offset and depth
 // bias as the filters, one 2x2 gather at the centre; false outside every cascade (the caller traces)
@@ -157,8 +202,8 @@ bool shadow_minmax(uint minmax, uint cell, uint levels, float2 tc, float reach, 
 // noise.x rotates the taps per pixel and frame (the filter pass's history averages them); width: the penumbra's full
 // width in metres, 0 where no blocker was found; minmax: the pyramid's sampled id, 0: no early-out; need_width: a
 // fully shadowed lookup still searches its blockers for the width
-public bool dir_light_shadow_pcss(float3 pos, float3 ng, float2 noise, uint minmax, bool need_width, out float vis,
-                            out float width)
+public bool dir_light_shadow_pcss(DirLightMaps m, float3 pos, float3 ng, float2 noise, uint minmax, bool need_width,
+                                  out float vis, out float width)
 {
     vis = 1.0f;
     width = 0.0f;
@@ -168,13 +213,13 @@ public bool dir_light_shadow_pcss(float3 pos, float3 ng, float2 noise, uint minm
     const float texel_uv = 0.5f / res;
     const float texel_ndc = 2.0f / res;
     float4 q;
-    const int ci = dir_light_cascade_at(pos, ng, TAU_DIR_LIGHT_SHADOW_REACH / res, q);
+    const int ci = dir_light_cascade_at(m, pos, ng, TAU_DIR_LIGHT_SHADOW_REACH / res, q);
     if (ci < 0) { return false; }
     const uint c = uint(ci);
-    const DirLightCascade sc = dir_light_cascade(c);
+    const DirLightCascade sc = dir_light_cascade(m, c);
     const float a = noise.x * (2.0f * PI);
     const float2x2 rot = float2x2(cos(a), -sin(a), sin(a), cos(a));
-    Texture2D atlas = getTexture(globals.dir_light_atlas);
+    Texture2D atlas = getTexture(m.atlas());
     SamplerState smp = getSampler(SAMPLER_LINEAR_CLAMP);
     const float2 base = (q.xy * 0.5f + 0.5f + float2(float(c & 1u), float(c >> 1u))) * 0.5f;
     const float z = q.z - 0.5f * sc.info.x / sc.info.y;
@@ -237,6 +282,10 @@ public bool dir_light_shadow_pcss(float3 pos, float3 ng, float2 noise, uint minm
     vis = lit / 16.0f;
     return true;
 }
+
+public bool dir_light_shadow_pcss(float3 pos, float3 ng, float2 noise, uint minmax, bool need_width, out float vis,
+                                  out float width)
+{ return dir_light_shadow_pcss(dir_light_maps(), pos, ng, noise, minmax, need_width, vis, width); }
 
 // a light's faces: the cube faces of a point / tube / rect light (+x, -x, +y, -y, +z, -z), one face along a spot's
 // axis; rendering and lookups share these (light_shadows.cpp face_basis / face_scale mirror them)

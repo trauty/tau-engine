@@ -422,6 +422,14 @@ namespace tau::renderer::frame
             graph::image_h minmax;
             // PCSS: the filtered visibility the lighting reads, x (dir_light_shadow_filter.h); invalid: the inline PCF
             graph::image_h vis;
+            // the view regions' own cascades (shadows.region_cascades) by region id - 1; invalid: none
+            struct region_maps_t
+            {
+                graph::image_h atlas;
+                graph::buffer_h cascades;
+                graph::image_h minmax;
+            } regions[TAU_REGIONS_MAX];
+            u32 region_count = 0;
         } dir_light;
         // the GI's screen side (gi_screen.h): at gather resolution the gather (luma SH pair, aux, guide) and its
         // denoised pair, at full resolution the GI (RGBA16F E / pi pre-exposed | frame count) and its side word (spec

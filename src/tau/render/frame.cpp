@@ -1479,12 +1479,13 @@ namespace tau::renderer::frame
             {
                 gpu::GlobalData& main_globals = *view_globals(0);
                 regions::fill_globals(g, g_view_frames[0].t, main_globals);
-                for (const u32 slot : g_region_slots)
+                for (size_t k = 0; k < g_region_slots.size(); k++)
                 {
-                    gpu::GlobalData& r = *view_globals(slot);
+                    gpu::GlobalData& r = *view_globals(g_region_slots[k]);
                     r = region_globals(main_globals, r);
                     // the fog as the main camera sees it through the links
                     if (const VkDeviceAddress fog = volumetrics::region_fog()) { r.fog = fog; }
+                    dir_light_shadows::fill_region_globals(g, g_view_frames[0].t, regions::list()[k].id, r);
                 }
             }
 

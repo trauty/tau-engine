@@ -633,6 +633,8 @@ TAU_SHARED_CHECK((TAU_GI_TRACE_SETS + 1u) * TAU_GI_PROBES_PER_CASCADE * TAU_GI_P
 #define TAU_DIR_LIGHT_VALID 1u
 #define TAU_DIR_LIGHT_SHADOWS 2u
 #define TAU_DIR_LIGHT_MAPS 4u // the cascades (else one ray); a ray outside them
+// a view region pixel (regions.h) reads its region's own cascades (GlobalData.region_dir_lights)
+#define TAU_DIR_LIGHT_REGION_MAPS 8u
 
 // directional light cascades (dir_light_shadows.slang): orthographic, in the 2x2 quadrants of one depth atlas, depth 0
 // towards the directional light

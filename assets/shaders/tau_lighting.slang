@@ -78,19 +78,22 @@ public float3 offset_ray_origin(float3 p, float3 ng, DrawnLod d)
     return p + ng * base;
 }
 
-// the cascades' filter, else (or outside them) one ray towards the directional light
-public float dir_light_visibility(float3 pos, float3 ng, DrawnLod lod)
+// the cascades' filter (m's), else (or outside them) one ray towards the directional light
+public float dir_light_visibility(DirLightMaps m, float3 pos, float3 ng, DrawnLod lod)
 {
     if ((globals.dir_light_flags & TAU_DIR_LIGHT_SHADOWS) == 0u) { return 1.0f; }
     if ((globals.dir_light_flags & TAU_DIR_LIGHT_MAPS) != 0u)
     {
         float vis;
-        if (dir_light_shadow_pcf(pos, ng, vis)) { return vis; }
+        if (dir_light_shadow_pcf(m, pos, ng, vis)) { return vis; }
     }
     return trace_visible(offset_ray_origin(pos, ng, lod), globals.dir_light_direction.xyz, 1e5f, TAU_RAY_MASK_SHADOW)
                ? 1.0f
                : 0.0f;
 }
+
+public float dir_light_visibility(float3 pos, float3 ng, DrawnLod lod)
+{ return dir_light_visibility(dir_light_maps(), pos, ng, lod); }
 
 // the directional light without its shadow, 0 below the geometric surface; ng: the geometric normal (terminator)
 public float3 eval_dir_light_unshadowed(float3 ng, float3 n, float3 v, float3 albedo, float roughness, float metallic)
@@ -103,17 +106,20 @@ public float3 eval_dir_light_unshadowed(float3 ng, float3 n, float3 v, float3 al
 
 // the shadowed directional light through the fog; ng: the geometric normal (ray offset, terminator); DENSE: through
 // the dense volumes too
-public float3 eval_dir_light_in<let DENSE : bool>(float3 pos, float3 ng, float3 n, float3 v, float3 albedo,
-                                                  float roughness, float metallic, DrawnLod lod)
+public float3 eval_dir_light_in<let DENSE : bool>(DirLightMaps m, float3 pos, float3 ng, float3 n, float3 v,
+                                                  float3 albedo, float roughness, float metallic, DrawnLod lod)
 {
     const float3 dir_light = eval_dir_light_unshadowed(ng, n, v, albedo, roughness, metallic);
     if (all(dir_light <= 0.0f)) { return 0.0f; }
-    const float vis = dir_light_visibility(pos, ng, lod);
+    const float vis = dir_light_visibility(m, pos, ng, lod);
     return vis > 0.0f
                ? dir_light * (vis * (DENSE ? fog_dir_light_transmittance_dense(pos) : fog_dir_light_transmittance(pos)))
                : 0.0f;
 }
 
+public float3 eval_dir_light_in<let DENSE : bool>(float3 pos, float3 ng, float3 n, float3 v, float3 albedo,
+                                                  float roughness, float metallic, DrawnLod lod)
+{ return eval_dir_light_in<DENSE>(dir_light_maps(), pos, ng, n, v, albedo, roughness, metallic, lod); }
 
 // one point/spot light's unshadowed BRDF x cos x incident radiance, 0 below the geometric surface; the medium between
 // them is the caller's (light_medium_transmittance where the light arrives)
@@ -408,13 +414,13 @@ bool local_shadow_faces(Light light)
 // dir_light_visibility traces at pos: shadows on, outside the cascades' filter (dir_light_shadow_pcf's 4 texel border,
 // a margin over it: DirectLight's position may round apart from this kernel's); the surface facing the light
 // (eval_dir_light_unshadowed's test without the BRDF)
-bool dir_light_ray_needed(float3 pos, float3 ng)
+bool dir_light_ray_needed(DirLightMaps m, float3 pos, float3 ng)
 {
     const uint need = TAU_DIR_LIGHT_VALID | TAU_DIR_LIGHT_SHADOWS;
     if ((globals.dir_light_flags & need) != need || dot(ng, globals.dir_light_direction.xyz) <= 0.0f) { return false; }
     if ((globals.dir_light_flags & TAU_DIR_LIGHT_MAPS) == 0u) { return true; }
     float4 q;
-    return dir_light_cascade_at(pos, ng, 4.05f / float(globals.dir_light_shadow_res), q) < 0;
+    return dir_light_cascade_at(m, pos, ng, 4.05f / float(globals.dir_light_shadow_res), q) < 0;
 }
 
 // cs_direct_rays_lights: the rays a light slot may take at some pixel (a superset of direct_light_rays' choice): bit 0
@@ -452,14 +458,14 @@ struct LazyRayOrigin
 
 // the rays eval_dir_light_in<DENSE> (dir_light: no filtered visibility), eval_local_lights<AREA, MEDIUM, UNTESTED> and
 // its area lights trace at a pixel, the untested shares' top K exactly; words: cs_direct_rays_lights' (only the slots
-// it marks can take a ray, none without its kinds)
+// it marks can take a ray, none without its kinds); dm: the pixel's cascades
 public uint2 direct_light_rays<let AREA : int, let MEDIUM : int, let UNTESTED : bool>(
-    LightRefs r, uint* words, bool dir_light, float3 pos, float3 ng, float3 n, float3 v, float3 albedo,
-    float roughness, float metallic, DrawnLod lod)
+    LightRefs r, uint* words, bool dir_light, DirLightMaps dm, float3 pos, float3 ng, float3 n, float3 v,
+    float3 albedo, float roughness, float metallic, DrawnLod lod)
 {
     uint2 mask = 0u;
     LazyRayOrigin o = { pos, ng, lod, pos, false };
-    if (dir_light && dir_light_ray_needed(pos, ng) &&
+    if (dir_light && dir_light_ray_needed(dm, pos, ng) &&
         trace_visible(o.get(), globals.dir_light_direction.xyz, 1e5f, TAU_RAY_MASK_SHADOW))
     {
         mask_set(mask, TAU_DIRECT_RAYS_DIR_LIGHT_BIT);
@@ -536,9 +542,10 @@ public uint2 direct_light_rays<let AREA : int, let MEDIUM : int, let UNTESTED : 
 
 // cs_direct_rays_classify: a pixel may take one of direct_light_rays' rays (a superset: the directional light past the
 // cascades, or a light of its cell that cs_direct_rays_lights marks)
-public bool direct_light_rays_possible(LightRefs r, uint* words, bool untested, bool dir_light, float3 pos, float3 ng)
+public bool direct_light_rays_possible(LightRefs r, uint* words, bool untested, bool dir_light, DirLightMaps dm,
+                                       float3 pos, float3 ng)
 {
-    if (dir_light && dir_light_ray_needed(pos, ng)) { return true; }
+    if (dir_light && dir_light_ray_needed(dm, pos, ng)) { return true; }
     if (r.count == 0u || (words[0] == 0u && !(untested && words[1] != 0u))) { return false; }
     const LightCell lc = light_cell(r, pos);
     for (uint k = 0; k < lc.listed; ++k)
@@ -549,23 +556,23 @@ public bool direct_light_rays_possible(LightRefs r, uint* words, bool untested, 
 }
 
 // dir_light_visibility / eval_dir_light_in with the mask's bit in the ray's place
-float dir_light_visibility_masked(float3 pos, float3 ng, uint2* mask)
+float dir_light_visibility_masked(DirLightMaps m, float3 pos, float3 ng, uint2* mask)
 {
     if ((globals.dir_light_flags & TAU_DIR_LIGHT_SHADOWS) == 0u) { return 1.0f; }
     if ((globals.dir_light_flags & TAU_DIR_LIGHT_MAPS) != 0u)
     {
         float vis;
-        if (dir_light_shadow_pcf(pos, ng, vis)) { return vis; }
+        if (dir_light_shadow_pcf(m, pos, ng, vis)) { return vis; }
     }
     return mask_visibility(mask, TAU_DIRECT_RAYS_DIR_LIGHT_BIT);
 }
 
-public float3 eval_dir_light_in_masked<let DENSE : bool>(float3 pos, float3 ng, float3 n, float3 v, float3 albedo,
-                                                         float roughness, float metallic, uint2* mask)
+public float3 eval_dir_light_in_masked<let DENSE : bool>(DirLightMaps m, float3 pos, float3 ng, float3 n, float3 v,
+                                                         float3 albedo, float roughness, float metallic, uint2* mask)
 {
     const float3 dir_light = eval_dir_light_unshadowed(ng, n, v, albedo, roughness, metallic);
     if (all(dir_light <= 0.0f)) { return 0.0f; }
-    const float vis = dir_light_visibility_masked(pos, ng, mask);
+    const float vis = dir_light_visibility_masked(m, pos, ng, mask);
     return vis > 0.0f
                ? dir_light * (vis * (DENSE ? fog_dir_light_transmittance_dense(pos) : fog_dir_light_transmittance(pos)))
                : 0.0f;

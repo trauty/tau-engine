@@ -149,6 +149,17 @@ namespace tau::gpu
         uint64_t regions;
         uint region_ids;
         uint prev_region_ids;
+        // RegionDirLight per region id - 1 (TAU_DIR_LIGHT_REGION_MAPS)
+        uint64_t region_dir_lights;
+        uint64_t _pad;
+    };
+
+    // a view region's own directional light cascades (dir_light_shadows.h, TAU_DIR_LIGHT_REGION_MAPS)
+    struct RegionDirLight
+    {
+        uint64_t cascades; // DirLightCascades, 0: none (a ray)
+        uint atlas;        // sampled id, depth
+        uint minmax;       // sampled id (PCSS), 0: none
     };
 
     // a view region (regions.h): its pixels' G-buffer holds the far side as the view's camera sees it through the
@@ -1439,8 +1450,10 @@ namespace tau::gpu
     {
         uint64_t out; // uint2 (min, max) depth bits, (~0, 0) before
         uint2 size;
-        uint depth; // sampled id
-        uint _pad;
+        uint depth;      // sampled id
+        uint region_ids; // storage id, R8_UINT: only pixels of region count; 0: every pixel
+        uint region;
+        uint _pad[3];
     };
 
     // shadow_minmax.slang's cs_shadow_minmax: a depth atlas's (min, max) cells, one group per TAU_SHADOW_MINMAX_TILE^2
@@ -1531,7 +1544,7 @@ namespace tau::gpu
 
 #define TAU_GPU_STRUCT_SIZES(X)                                                                                        \
     X(PushConstants, 24)                                                                                               \
-    X(GlobalData, 640)                                                                                                 \
+    X(GlobalData, 656)                                                                                                 \
     X(OverlayInstance, 80)                                                                                             \
     X(OverlayLine, 48)                                                                                                 \
     X(MeshLod, 16)                                                                                                     \
@@ -1565,7 +1578,7 @@ namespace tau::gpu
     X(DirLightCascade, 112)                                                                                            \
     X(DirLightCascades, 496)                                                                                           \
     X(DirLightFitParams, 160)                                                                                          \
-    X(DepthReduceParams, 24)                                                                                           \
+    X(DepthReduceParams, 40)                                                                                           \
     X(ShadowMinMaxParams, 56)                                                                                          \
     X(ExposureState, 1056)                                                                                             \
     X(ExposureParams, 64)                                                                                              \
@@ -1605,6 +1618,7 @@ namespace tau::gpu
     X(TaaParams, 32)                                                                                                   \
     X(DecalGridParams, 48)                                                                                             \
     X(ReflProbeGridParams, 16)                                                                                         \
+    X(RegionDirLight, 16)                                                                                              \
     X(ViewRegion, 272)                                                                                                 \
     X(RegionLink, 16)                                                                                                  \
     X(RegionCount, 32)                                                                                                 \

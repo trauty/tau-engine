@@ -41,18 +41,22 @@ void cs_dir_light_vis<let REGIONS : bool>(uint3 tid: SV_DispatchThreadID)
     {
         float3 pos = globals.camera_pos.xyz + view_rel(tid.xy, depth);
         float3 ng = oct_decode(getStorageImage(p.normal)[tid.xy].zw);
+        DirLightMaps dm = dir_light_maps();
         if (REGIONS)
         {
             const RegionFrame f = region_frame(tid.xy);
             pos = f.point(pos);
             ng = f.dir(ng);
+            dm = region_dir_light_maps(f.region);
         }
         if (dot(ng, globals.dir_light_direction.xyz) > 0.0f)
         {
             float vis;
             float width;
             const float2 noise = screen_noise(tid.xy, NOISE_SHADOW);
-            if (!dir_light_shadow_pcss(pos, ng, noise, p.minmax, (p.flags & TAU_DIR_LIGHT_VIS_WIDTH) != 0u, vis, width))
+            const uint minmax = dm.minmax != TAU_BINDLESS_NONE ? dm.minmax : p.minmax;
+            if (!dir_light_shadow_pcss(dm, pos, ng, noise, minmax, (p.flags & TAU_DIR_LIGHT_VIS_WIDTH) != 0u, vis,
+                                       width))
             {
                 const uint id = p.vis != TAU_BINDLESS_NONE ? getStorageImageUint(p.vis)[tid.xy] : TAU_VIS_NONE;
                 const float3 origin = offset_ray_origin(pos, ng, drawn_lod(p.clusters, id));
@@ -227,7 +231,8 @@ void cs_dir_light_spatial<let REGIONS : bool>(uint3 tid: SV_DispatchThreadID)
 }
 
 // the directional light's visibility as the lighting sees it, grey (the filter's mask, else the inline PCF or the ray),
-// dark red where the directional light does not reach the surface, blue tinted outside the cascades (one ray there)
+// dark red where the directional light does not reach the surface, blue tinted outside the cascades (one ray there); a
+// region pixel in its world with the cascades it reads
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void cs_dir_light_vis_view(uint3 tid: SV_DispatchThreadID)
@@ -242,13 +247,15 @@ void cs_dir_light_vis_view(uint3 tid: SV_DispatchThreadID)
     float3 c = 0.0f;
     if (d > 0.0f)
     {
-        const float3 pos = globals.camera_pos.xyz + view_rel(tid.xy, d);
-        const float3 ng = oct_decode(getStorageImage(p.normal)[tid.xy].zw);
+        const RegionFrame f = region_frame(tid.xy);
+        const float3 pos = f.point(globals.camera_pos.xyz + view_rel(tid.xy, d));
+        const float3 ng = f.dir(oct_decode(getStorageImage(p.normal)[tid.xy].zw));
+        const DirLightMaps dm = region_dir_light_maps(f.region);
         const bool reached =
             (globals.dir_light_flags & TAU_DIR_LIGHT_VALID) != 0u && dot(ng, globals.dir_light_direction.xyz) > 0.0f;
         const DrawnLod lod = drawn_lod(p.clusters, p.vis != TAU_BINDLESS_NONE ? getStorageImageUint(p.vis)[tid.xy] : TAU_VIS_NONE);
         const float v = p.albedo != TAU_BINDLESS_NONE ? getStorageImage(p.albedo)[tid.xy].x
-                      : reached         ? dir_light_visibility(pos, ng, lod)
+                      : reached         ? dir_light_visibility(dm, pos, ng, lod)
                                         : -1.0f;
         if (v < 0.0f) { c = float3(0.25f, 0.0f, 0.0f); }
         else
@@ -256,8 +263,8 @@ void cs_dir_light_vis_view(uint3 tid: SV_DispatchThreadID)
             const float border =
                 (p.albedo != TAU_BINDLESS_NONE ? TAU_DIR_LIGHT_SHADOW_REACH : 4.0f) / float(globals.dir_light_shadow_res);
             float4 q;
-            const bool mapped =
-                (globals.dir_light_flags & TAU_DIR_LIGHT_MAPS) != 0u && dir_light_cascade_at(pos, ng, border, q) >= 0;
+            const bool mapped = (globals.dir_light_flags & TAU_DIR_LIGHT_MAPS) != 0u &&
+                                dir_light_cascade_at(dm, pos, ng, border, q) >= 0;
             c = mapped ? float3(v) : float3(0.6f, 0.7f, 1.0f) * v;
         }
     }

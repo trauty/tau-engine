@@ -6,9 +6,11 @@
 
 namespace tau::renderer { struct render_scene_t; }
 
-// the directional light cascades (dir_light_shadows.slang), per view: the visible depth range, the fit on the GPU, then
-// per cascade the geometry culling in cascade mode and its casters into a quadrant of the view's depth atlas; cascades
-// whose projection holds and whose casters did not change keep their quadrant
+// the directional light cascades (dir_light_shadows.slang), per view: the visible depth range (the view's own pixels),
+// the fit on the GPU, then per cascade the geometry culling in cascade mode and its casters into a quadrant of the
+// view's depth atlas; cascades whose projection holds and whose casters did not change keep their quadrant. A view
+// region (regions.h) reads the view's (a ray outside them) or, with shadows.region_cascades, a set of its own built the
+// same way over its pixels through its camera
 namespace tau::renderer::dir_light_shadows
 {
     void init();
@@ -22,8 +24,13 @@ namespace tau::renderer::dir_light_shadows
     void restart();
     // after execute (also when the view graph did not run): cascades that did not render are fitted and drawn again
     void commit(const graph::graph_t& g);
-    // after compile, before execute: the cascade fields and TAU_DIR_LIGHT_MAPS
+    // after compile, before execute: the cascade fields and TAU_DIR_LIGHT_MAPS, the view regions' own
+    // (shadows.region_cascades)
     void fill_globals(const graph::graph_t& g, const frame::view_targets_t& v, gpu::GlobalData& globals);
+    // a view region's globals (region: its id): its own cascades where it has them, for the passes in its world (its
+    // casters' cull and draws)
+    void fill_region_globals(const graph::graph_t& g, const frame::view_targets_t& v, u32 region,
+                             gpu::GlobalData& globals);
     // what reads the cascades (the lighting)
     void use(graph::graph_t& g, graph::pass_h pass, const frame::view_targets_t::dir_light_t& dir_light);
 } // namespace tau::renderer::dir_light_shadows

@@ -2,6 +2,7 @@
 
 #include "tau/render/geometry_cull.h"
 #include "tau/render/history.h"
+#include "tau/render/regions.h"
 #include "tau/render/scene.h"
 #include "tau/render/settings.h"
 #include "tau/rhi/context.h"
@@ -49,6 +50,9 @@ namespace tau::renderer::dir_light_shadows
         {
             graph::buffer_h range;
             graph::image_h depth;
+            // the region image (invalid: every pixel), the region whose pixels count (0: the view's own)
+            graph::image_h ids;
+            u32 region = 0;
             u32 view_hash = 0;
         };
 
@@ -109,6 +113,8 @@ namespace tau::renderer::dir_light_shadows
                 .out = graph::address(g, r.range),
                 .size = {extent.width, extent.height},
                 .depth = graph::sampled_id(g, r.depth),
+                .region_ids = r.ids.valid() ? graph::storage_id(g, r.ids) : TAU_BINDLESS_NONE,
+                .region = r.region,
             };
             if (!pipelines::bind(rc, g_reduce, frame::view_globals_offset(r.view_hash))) { return; }
             pipelines::push(rc.cmd, {upload_frame_data(&p, sizeof(p)), 0, 0, 0});
@@ -235,6 +241,116 @@ namespace tau::renderer::dir_light_shadows
             p.split_lambda = s.split_lambda;
             return p;
         }
+
+        struct maps_t
+        {
+            graph::image_h atlas;
+            graph::buffer_h cascades;
+            graph::image_h minmax;
+        };
+
+        // a set of cascades: the view's (region 0: its own pixels) or a view region's (key its view_hash: the globals
+        // its cull and draws bind, its pixels by region); cut: nothing it held stays
+        bool build_maps(graph::graph_t& g, const frame::view_targets_t& t, const render_scene_t& scene,
+                        const frame::render_view_t& view, u32 key, u32 region, bool cut, view_state_t& vs, maps_t& out)
+        {
+            using graph::access_e;
+            const view_settings_t& set = *t.settings;
+            geometry_cull::view_t cv;
+            vs.first_pass = graph::pass_count(g);
+            if (!geometry_cull::begin_cascades(g, scene, set, key, cv)) { return false; }
+
+            // whole min / max tiles per quadrant (settings::sanitize)
+            const u32 res = set.graphics.shadows.dir_light_resolution;
+            // contents and layout kept across frames: unchanged cascades are not drawn again; transfer for readbacks
+            out.atlas = graph::persistent_image(g, "DirLightCascadeAtlas",
+                                                {.format = ctx.depth_format,
+                                                 .width = 2 * res,
+                                                 .height = 2 * res,
+                                                 .usage = VK_IMAGE_USAGE_SAMPLED_BIT |
+                                                          VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT |
+                                                          VK_IMAGE_USAGE_TRANSFER_SRC_BIT},
+                                                key);
+            out.cascades = graph::persistent_buffer(g, "DirLightCascades", {sizeof(gpu::DirLightCascades)}, key);
+
+            // the visible depth range
+            const graph::buffer_h range = graph::create_buffer(g, "DirLightDepthRange", {8});
+            graph::pass_h pass = graph::add_pass(g, "DirLightDepthRangeClear", &record_range_clear, range);
+            graph::use(g, pass, range, access_e::TRANSFER_DST);
+            pass = graph::add_pass(g, "DirLightDepthReduce", &record_reduce,
+                                   reduce_pass_t{range, t.scene_depth, t.regions.ids, region, t.view.name_hash});
+            graph::use(g, pass, t.scene_depth, access_e::SAMPLED);
+            regions::use(g, pass, t);
+            graph::use(g, pass, range, access_e::STORAGE_READ_WRITE);
+
+            fit_pass_t fit;
+            fit.params = fit_params(vs, scene, view, set.graphics.shadows);
+            // a cut or a load, or a new buffer or atlas that holds nothing fitted
+            if (cut || vs.reset || set.graphics.shadows.lod_error_texels != vs.last_lod_texels ||
+                graph::restarted(g, out.atlas) || graph::restarted(g, out.cascades))
+            {
+                fit.params.flags |= TAU_DIR_LIGHT_FIT_RESET;
+            }
+            vs.reset = false;
+            vs.last_lod_texels = set.graphics.shadows.lod_error_texels;
+            fit.range = range;
+            fit.cascades = out.cascades;
+            fit.atlas = out.atlas;
+            fit.view_hash = key;
+            pass = graph::add_pass(g, "DirLightFit", &record_fit, fit);
+            graph::use(g, pass, range, access_e::STORAGE_READ);
+            graph::use(g, pass, out.cascades, access_e::STORAGE_READ_WRITE);
+
+            for (u32 c = 0; c < TAU_DIR_LIGHT_CASCADES; c++)
+            {
+                geometry_cull::cull_cascade(g, cv, c, out.cascades);
+                draw_pass_t d;
+                d.counters = cv.counters;
+                d.clusters = cv.clusters;
+                d.cascades = out.cascades;
+                d.buckets = cv.buckets;
+                std::copy(std::begin(cv.bucket_capacity), std::end(cv.bucket_capacity), d.capacity);
+                d.mesh_groups_x = cv.mesh_groups_x;
+                d.cascade = c;
+                d.res = res;
+                d.view_hash = key;
+                pass = graph::add_pass(g, "DirLightCascadeDraw", &record_draw, d);
+                graph::use(g, pass, out.atlas, access_e::DEPTH_WRITE, graph::load_e::LOAD);
+                graph::use(g, pass, out.cascades, access_e::CONDITIONAL);
+                graph::use(g, pass, out.cascades, access_e::STORAGE_READ);
+                graph::use(g, pass, cv.counters, access_e::INDIRECT);
+                graph::use(g, pass, cv.counters, access_e::STORAGE_READ);
+                graph::use(g, pass, cv.clusters, access_e::STORAGE_READ);
+                graph::use(g, pass, cv.instances, access_e::STORAGE_READ);
+                graph::use(g, pass, cv.parts, access_e::STORAGE_READ);
+                graph::use(g, pass, cv.materials, access_e::STORAGE_READ);
+            }
+
+            // PCSS's early-out; the quadrants that kept their casters keep their cells (a new pyramid, or one left out
+            // while the cascades rendered, reduces every quadrant)
+            vs.minmax_built = set.graphics.shadows.dir_light_filter == dir_light_filter_e::PCSS;
+            if (!vs.minmax_built) { vs.minmax_current = false; }
+            else
+            {
+                const u32 cells = 2 * res / TAU_DIR_LIGHT_MINMAX_CELL;
+                out.minmax = graph::persistent_image(g, "DirLightShadowMinMax",
+                                                     {.format = VK_FORMAT_R32G32_SFLOAT,
+                                                      .width = cells,
+                                                      .height = cells,
+                                                      .mips = TAU_DIR_LIGHT_MINMAX_LEVELS,
+                                                      .usage = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT},
+                                                     key);
+                const bool all = !vs.minmax_current || graph::restarted(g, out.minmax);
+                pass = graph::add_pass(g, "DirLightShadowMinMax", &record_minmax,
+                                       minmax_pass_t{out.atlas, out.minmax, out.cascades, key, all});
+                graph::use(g, pass, out.atlas, access_e::SAMPLED);
+                graph::use(g, pass, out.cascades, access_e::STORAGE_READ);
+                graph::use(g, pass, out.minmax, access_e::STORAGE_READ_WRITE);
+            }
+            vs.built = true;
+            vs.end_pass = graph::pass_count(g);
+            return true;
+        }
     } // namespace
 
     void init()
@@ -285,109 +401,39 @@ namespace tau::renderer::dir_light_shadows
         {
             return;
         }
-        geometry_cull::view_t cv;
-        vs.first_pass = graph::pass_count(g);
-        if (!geometry_cull::begin_cascades(g, *scene, set, view.name_hash, cv)) { return; }
+        maps_t own;
+        if (!build_maps(g, t, *scene, view, view.name_hash, 0, !t.history.valid, vs, own)) { return; }
+        t.dir_light.atlas = own.atlas;
+        t.dir_light.cascades = own.cascades;
+        t.dir_light.minmax = own.minmax;
 
-        // whole min / max tiles per quadrant (settings::sanitize)
-        const u32 res = set.graphics.shadows.dir_light_resolution;
-        // contents and layout kept across frames: unchanged cascades are not drawn again; transfer for readbacks
-        t.dir_light.atlas =
-            graph::persistent_image(g, "DirLightCascadeAtlas",
-                                    {.format = ctx.depth_format,
-                                     .width = 2 * res,
-                                     .height = 2 * res,
-                                     .usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT |
-                                              VK_IMAGE_USAGE_TRANSFER_SRC_BIT},
-                                    view.name_hash);
-        t.dir_light.cascades =
-            graph::persistent_buffer(g, "DirLightCascades", {sizeof(gpu::DirLightCascades)}, view.name_hash);
-
-        // the visible depth range
-        const graph::buffer_h range = graph::create_buffer(g, "DirLightDepthRange", {8});
-        graph::pass_h pass = graph::add_pass(g, "DirLightDepthRangeClear", &record_range_clear, range);
-        graph::use(g, pass, range, access_e::TRANSFER_DST);
-        pass = graph::add_pass(g, "DirLightDepthReduce", &record_reduce,
-                               reduce_pass_t{range, t.scene_depth, view.name_hash});
-        graph::use(g, pass, t.scene_depth, access_e::SAMPLED);
-        graph::use(g, pass, range, access_e::STORAGE_READ_WRITE);
-
-        fit_pass_t fit;
-        fit.params = fit_params(vs, *scene, view, set.graphics.shadows);
-        // a cut or a load, or a new buffer or atlas that holds nothing fitted
-        if (!t.history.valid || vs.reset || set.graphics.shadows.lod_error_texels != vs.last_lod_texels ||
-            graph::restarted(g, t.dir_light.atlas) || graph::restarted(g, t.dir_light.cascades))
+        // each region's own: its pixels through its camera
+        if (set.graphics.shadows.region_cascades && t.regions.count > 0)
         {
-            fit.params.flags |= TAU_DIR_LIGHT_FIT_RESET;
+            for (const regions::region_t& r : regions::list())
+            {
+                view_state_t& rs = g_views.get(r.view_hash);
+                rs.built = false;
+                rs.frame++;
+                maps_t m;
+                if (!build_maps(g, t, *scene, r.view, r.view_hash, r.id, !t.history.valid || r.cut, rs, m))
+                {
+                    continue;
+                }
+                t.dir_light.regions[r.id - 1] = {m.atlas, m.cascades, m.minmax};
+                t.dir_light.region_count = std::max(t.dir_light.region_count, r.id);
+            }
         }
-        vs.reset = false;
-        vs.last_lod_texels = set.graphics.shadows.lod_error_texels;
-        fit.range = range;
-        fit.cascades = t.dir_light.cascades;
-        fit.atlas = t.dir_light.atlas;
-        fit.view_hash = view.name_hash;
-        pass = graph::add_pass(g, "DirLightFit", &record_fit, fit);
-        graph::use(g, pass, range, access_e::STORAGE_READ);
-        graph::use(g, pass, t.dir_light.cascades, access_e::STORAGE_READ_WRITE);
-
-        for (u32 c = 0; c < TAU_DIR_LIGHT_CASCADES; c++)
-        {
-            geometry_cull::cull_cascade(g, cv, c, t.dir_light.cascades);
-            draw_pass_t d;
-            d.counters = cv.counters;
-            d.clusters = cv.clusters;
-            d.cascades = t.dir_light.cascades;
-            d.buckets = cv.buckets;
-            std::copy(std::begin(cv.bucket_capacity), std::end(cv.bucket_capacity), d.capacity);
-            d.mesh_groups_x = cv.mesh_groups_x;
-            d.cascade = c;
-            d.res = res;
-            d.view_hash = view.name_hash;
-            pass = graph::add_pass(g, "DirLightCascadeDraw", &record_draw, d);
-            graph::use(g, pass, t.dir_light.atlas, access_e::DEPTH_WRITE, graph::load_e::LOAD);
-            graph::use(g, pass, t.dir_light.cascades, access_e::CONDITIONAL);
-            graph::use(g, pass, t.dir_light.cascades, access_e::STORAGE_READ);
-            graph::use(g, pass, cv.counters, access_e::INDIRECT);
-            graph::use(g, pass, cv.counters, access_e::STORAGE_READ);
-            graph::use(g, pass, cv.clusters, access_e::STORAGE_READ);
-            graph::use(g, pass, cv.instances, access_e::STORAGE_READ);
-            graph::use(g, pass, cv.parts, access_e::STORAGE_READ);
-            graph::use(g, pass, cv.materials, access_e::STORAGE_READ);
-        }
-
-        // PCSS's early-out; the quadrants that kept their casters keep their cells (a new pyramid, or one left out
-        // while the cascades rendered, reduces every quadrant)
-        vs.minmax_built = set.graphics.shadows.dir_light_filter == dir_light_filter_e::PCSS;
-        if (!vs.minmax_built) { vs.minmax_current = false; }
-        else
-        {
-            const u32 cells = 2 * res / TAU_DIR_LIGHT_MINMAX_CELL;
-            t.dir_light.minmax =
-                graph::persistent_image(g, "DirLightShadowMinMax",
-                                        {.format = VK_FORMAT_R32G32_SFLOAT,
-                                         .width = cells,
-                                         .height = cells,
-                                         .mips = TAU_DIR_LIGHT_MINMAX_LEVELS,
-                                         .usage = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT},
-                                        view.name_hash);
-            const bool all = !vs.minmax_current || graph::restarted(g, t.dir_light.minmax);
-            pass = graph::add_pass(
-                g, "DirLightShadowMinMax", &record_minmax,
-                minmax_pass_t{t.dir_light.atlas, t.dir_light.minmax, t.dir_light.cascades, view.name_hash, all});
-            graph::use(g, pass, t.dir_light.atlas, access_e::SAMPLED);
-            graph::use(g, pass, t.dir_light.cascades, access_e::STORAGE_READ);
-            graph::use(g, pass, t.dir_light.minmax, access_e::STORAGE_READ_WRITE);
-        }
-        vs.built = true;
-        vs.end_pass = graph::pass_count(g);
 
         if (debug_view == frame::debug_view_e::SHADOW_CASCADES && t.scene_color.valid())
         {
-            pass = graph::add_pass(g, "DirLightCascadeView", &record_view,
-                                   view_pass_t{t.gbuffer.normal, t.scene_depth, t.scene_color, view.name_hash});
+            const graph::pass_h pass =
+                graph::add_pass(g, "DirLightCascadeView", &record_view,
+                                view_pass_t{t.gbuffer.normal, t.scene_depth, t.scene_color, view.name_hash});
             graph::use(g, pass, t.scene_color, access_e::STORAGE_WRITE);
             graph::use(g, pass, t.gbuffer.normal, access_e::STORAGE_READ);
             graph::use(g, pass, t.scene_depth, access_e::SAMPLED);
+            regions::use(g, pass, t);
             use(g, pass, t.dir_light);
         }
     }
@@ -415,13 +461,38 @@ namespace tau::renderer::dir_light_shadows
         globals.dir_light_atlas = 0;
         globals.dir_light_shadow_res = 0;
         globals.dir_light_contact_len = 0.0f;
-        globals.dir_light_flags &= ~TAU_DIR_LIGHT_MAPS;
+        globals.dir_light_flags &= ~(TAU_DIR_LIGHT_MAPS | TAU_DIR_LIGHT_REGION_MAPS);
+        globals.region_dir_lights = 0;
         if (!t.dir_light.atlas.valid()) { return; }
         globals.dir_light_cascades = graph::address(g, t.dir_light.cascades);
         globals.dir_light_atlas = graph::sampled_id(g, t.dir_light.atlas);
         globals.dir_light_shadow_res = graph::extent(g, t.dir_light.atlas).width / 2;
         globals.dir_light_contact_len = t.settings->graphics.shadows.contact_length;
         globals.dir_light_flags |= TAU_DIR_LIGHT_MAPS;
+        if (t.dir_light.region_count > 0)
+        {
+            gpu::RegionDirLight table[TAU_REGIONS_MAX] = {};
+            for (u32 i = 0; i < t.dir_light.region_count; i++)
+            {
+                const frame::view_targets_t::dir_light_t::region_maps_t& m = t.dir_light.regions[i];
+                if (!m.atlas.valid()) { continue; }
+                table[i] = {graph::address(g, m.cascades), graph::sampled_id(g, m.atlas),
+                            m.minmax.valid() ? graph::sampled_id(g, m.minmax) : TAU_BINDLESS_NONE};
+            }
+            globals.region_dir_lights =
+                upload_frame_data(table, t.dir_light.region_count * sizeof(gpu::RegionDirLight));
+            globals.dir_light_flags |= TAU_DIR_LIGHT_REGION_MAPS;
+        }
+    }
+
+    void fill_region_globals(const graph::graph_t& g, const frame::view_targets_t& t, u32 region,
+                             gpu::GlobalData& globals)
+    {
+        if (region == 0 || region > t.dir_light.region_count) { return; }
+        const frame::view_targets_t::dir_light_t::region_maps_t& m = t.dir_light.regions[region - 1];
+        if (!m.atlas.valid()) { return; }
+        globals.dir_light_cascades = graph::address(g, m.cascades);
+        globals.dir_light_atlas = graph::sampled_id(g, m.atlas);
     }
 
     void use(graph::graph_t& g, graph::pass_h pass, const frame::view_targets_t::dir_light_t& dir_light)
@@ -430,5 +501,13 @@ namespace tau::renderer::dir_light_shadows
         graph::use(g, pass, dir_light.atlas, graph::access_e::SAMPLED);
         graph::use(g, pass, dir_light.cascades, graph::access_e::STORAGE_READ);
         if (dir_light.minmax.valid()) { graph::use(g, pass, dir_light.minmax, graph::access_e::SAMPLED); }
+        for (u32 i = 0; i < dir_light.region_count; i++)
+        {
+            const frame::view_targets_t::dir_light_t::region_maps_t& m = dir_light.regions[i];
+            if (!m.atlas.valid()) { continue; }
+            graph::use(g, pass, m.atlas, graph::access_e::SAMPLED);
+            graph::use(g, pass, m.cascades, graph::access_e::STORAGE_READ);
+            if (m.minmax.valid()) { graph::use(g, pass, m.minmax, graph::access_e::SAMPLED); }
+        }
     }
 } // namespace tau::renderer::dir_light_shadows

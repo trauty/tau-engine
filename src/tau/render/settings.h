@@ -33,6 +33,8 @@ namespace tau::renderer
         f32 lod_error_texels = 1.0f;
         f32 contact_length = 0.0f;
         dir_light_filter_e dir_light_filter = dir_light_filter_e::PCF;
+        // view regions (regions.h) read cascades of their own, fitted to their pixels through their cameras
+        bool region_cascades = false;
         f32 pcss_history = 0.1f;
         bool pcss_spatial = false;
         bool local_maps = true;
