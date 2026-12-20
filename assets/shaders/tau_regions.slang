@@ -1,7 +1,8 @@
 // view regions (regions.h): a region pixel's G-buffer holds the far side as the view's camera sees it (depth, normals,
 // motion); a pass that reads the world there (lights, shadows, probes, rays, caches) carries the pixel's points and
 // directions across its region's links, and a ray's hit back for the screen. The view's own pixels: the identity. A
-// screen read landing on another region's pixel is a miss; last frame's region image tells a history tap's region
+// screen read landing on another region's pixel is a miss; last frame's region image tells a history tap's region. A
+// pass following the view's ray through the links (the fog) walks a region's chain: the world past each surface
 module tau_regions;
 
 import tau_globals;
@@ -35,6 +36,65 @@ public uint prev_pixel_region(uint2 px)
 
 // the id a region's pixels had in last frame's region image (0: the view's own; TAU_REGION_NEW: new this frame)
 public uint region_prev_id(uint region) { return region != 0u ? view_region(region).prev_id : 0u; }
+
+// the links from the view to a region: their regions from level 1 on, their surfaces in the view's camera space (the
+// camera's side >= 0)
+public struct RegionChain
+{
+    public uint count;
+    public uint ids[TAU_REGION_DEPTH_MAX];
+    public float4 planes[TAU_REGION_DEPTH_MAX];
+
+    // how many of its surfaces lie between the camera and p (the view's camera space): the world p lies in, 0 the
+    // view's own
+    public uint level_at(float3 p)
+    {
+        uint k = 0u;
+        for (; k < count; ++k)
+        {
+            if (dot(planes[k].xyz, p) + planes[k].w >= 0.0f) { break; }
+        }
+        return k;
+    }
+
+    // the ray's distance from o along d (unit) to surface k, t0 where it does not leave the camera's side
+    public float crossing(uint k, float3 o, float3 d, float t0)
+    {
+        const float dn = dot(planes[k].xyz, d);
+        return dn < 0.0f ? max(-(dot(planes[k].xyz, o) + planes[k].w) / dn, t0) : t0;
+    }
+};
+
+public RegionChain region_chain(uint region)
+{
+    RegionChain c;
+    c.count = region != 0u ? min(view_region(region).level, TAU_REGION_DEPTH_MAX) : 0u;
+    uint r = region;
+    for (uint k = c.count; k > 0u; --k)
+    {
+        const ViewRegion v = view_region(r);
+        c.ids[k - 1u] = r;
+        c.planes[k - 1u] = v.plane;
+        r = v.parent;
+    }
+    return c;
+}
+
+// the world of level k of a chain (0: the view's own): its frame
+public RegionFrame chain_frame(RegionChain c, uint k)
+{
+    RegionFrame f;
+    f.region = k != 0u ? c.ids[k - 1u] : 0u;
+    f.to_world = IDENTITY;
+    f.to_view = IDENTITY;
+    if (f.region != 0u)
+    {
+        const ViewRegion v = view_region(f.region);
+        f.to_world = v.to_world;
+        f.to_view = v.to_view;
+    }
+    return f;
+}
 
 public RegionFrame region_frame(uint2 px)
 {

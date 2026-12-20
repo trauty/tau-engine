@@ -191,7 +191,7 @@ namespace tau::renderer::regions
         g_levels = 0;
         if (!scene || scene->view_links.empty() || set.level != view_level_e::FULL) { return; }
         const std::vector<scene_view_link_t>& links = scene->view_links;
-        const u32 depth = static_cast<u32>(std::clamp(set.graphics.view_links.max_depth, 1, 4));
+        const u32 depth = static_cast<u32>(std::clamp(set.graphics.view_links.max_depth, 1, i32(TAU_REGION_DEPTH_MAX)));
         const u32 budget =
             std::min({static_cast<u32>(std::max(set.graphics.view_links.max_regions, 1)), MAX_REGIONS, slots});
         if (budget == 0) { return; }
@@ -237,6 +237,10 @@ namespace tau::renderer::regions
                 r.view.position = transform_point(r.to_world, main.position);
                 r.view.camera_key = 0;
                 pyramid(l, l.through, r.view.position, r.planes);
+                // the parent's world carried back into the view's camera space
+                const mat4 back = parent ? inverse(parent->to_world) : mat4();
+                const vec3 n = normalize(transform_dir(back, l.normal));
+                r.plane = vec4(n, -dot(n, transform_point(back, l.center)));
                 const history::history_t h =
                     history::begin({.view_hash = r.view_hash,
                                     .extent = main.extent,
@@ -293,6 +297,9 @@ namespace tau::renderer::regions
                 table[i].prev_view_proj = globals->prev_view_proj;
                 table[i].camera_pos = globals->camera_pos;
             }
+            table[i].plane = g_list[i].plane;
+            table[i].parent = g_list[i].parent;
+            table[i].level = g_list[i].level;
             // the same chain of links last frame: its id then (ids follow the distances, two links can swap)
             const auto prev = std::find(g_prev_keys.begin(), g_prev_keys.end(), g_list[i].view_hash);
             table[i].prev_id =

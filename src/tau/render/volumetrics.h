@@ -22,6 +22,10 @@ namespace tau::renderer { struct render_scene_t; }
 // (fog_dense.slang) are baked into density textures (again while animated) with their lights' transmittance in grids
 // of their own, read by everything the medium reaches; the main view marches them per pixel (at 1 / dense_scale with
 // its own history) over the grid, which leaves them to it (volumetrics.dense_per_pixel off: the grid takes them).
+// Where the main view has regions (regions.h) a virtual grid beside it holds the fog as the main camera sees it through
+// their links: per column the chain of the region its tile shows, a cell before the chain's first surface copied from
+// the grid, the others lit in the world past the surfaces in front of them with a history of their own; the region
+// pixels and the regions' views read it (region_fog), the medium past it in the world past each surface crossed.
 // Off frees the grid: no fog then
 namespace tau::renderer::volumetrics
 {
@@ -48,6 +52,9 @@ namespace tau::renderer::volumetrics
     // after compile: GlobalData.fog of the view (the grid's view: the froxels, its per-pixel lights and march; the
     // others: the medium only, no fog over their image)
     void fill_globals(const graph::graph_t& g, const frame::view_targets_t& v, gpu::GlobalData& globals);
+    // after the grid's view's fill_globals: the FogData of its regions' pixels and views (the virtual grid in place of
+    // the grid), 0 without regions this frame
+    VkDeviceAddress region_fog();
     // a pass reading the grid after build (froxel_fog, froxel_gi_sh, froxel_ray), and the per-pixel lights and the
     // march once they ran
     void use(graph::graph_t& g, graph::pass_h pass, const frame::view_targets_t& v);
@@ -82,6 +89,9 @@ namespace tau::renderer::volumetrics
         u64 pixel_bytes = 0;
         // the grid's persistent bytes (history pair, source), 0: freed
         u64 bytes = 0;
+        // the virtual grid's (the main view's regions: its history pair and column maps, this frame's integrated
+        // froxels and GI SH), 0: none this frame
+        u64 region_bytes = 0;
         f32 far = 0.0f;
         // the dense volumes, those baked / their grids built this frame, their textures' bytes; the march's history
         // pair's bytes (0: freed)

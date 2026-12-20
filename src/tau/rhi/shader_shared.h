@@ -222,6 +222,8 @@ TAU_SHARED_CHECK(TAU_CULL_BUCKETS + 1u <= TAU_CULL_GROUP);
 #define TAU_REGIONS_MAX 16u
 // ViewRegion.prev_id of a region new this frame: no texel of last frame's region image holds it
 #define TAU_REGION_NEW 255u
+// links seen through links at most (view_links.max_depth)
+#define TAU_REGION_DEPTH_MAX 4u
 
 // world grids (tau_world_grid.slang): camera-centred cascades of DIM^3 cells, cascade c's cells BASE_CELL x 2^c metres;
 // a cell is CELL_WORDS u32 words of u16s: the header (count | OVERFLOW | extra << 8), then up to MAX_PER_CELL ids (at

@@ -1476,6 +1476,8 @@ namespace tau::renderer::frame
                 {
                     gpu::GlobalData& r = *view_globals(slot);
                     r = region_globals(main_globals, r);
+                    // the fog as the main camera sees it through the links
+                    if (const VkDeviceAddress fog = volumetrics::region_fog()) { r.fog = fog; }
                 }
             }
 

@@ -163,7 +163,13 @@ namespace tau::gpu
         float4 camera_pos;
         // the id its pixels had in last frame's region image (TAU_REGION_NEW: none)
         uint prev_id;
-        uint _pad[3];
+        // the region it is seen through (0: the view itself), its level (1: seen from the view)
+        uint parent;
+        uint level;
+        uint _pad;
+        // its link's surface in the view's camera space as the G-buffer holds it, the camera's side >= 0: where the
+        // view's ray enters the region's world
+        float4 plane;
     };
 
     // regions.slang: a surface whose pixels in the parent region (0: the view's own) become the region
@@ -891,6 +897,19 @@ namespace tau::gpu
         uint _pad;
     };
 
+    // froxels.slang's virtual grid (volumetrics.h; storage ids, sampled where noted), at pc.material_buffer of its
+    // froxel passes and pc.object_buffer of the column passes
+    struct FroxelRegionParams
+    {
+        uint columns;      // R8_UINT, the grid's x by y: the region whose chain a column follows, 0: none
+        uint prev_columns; // last frame's (0: none)
+        uint raw;          // the columns before the dilation
+        uint main_lit;     // the main grid's lit froxels: a froxel before its column's first surface copies them
+        uint main_sh[3];   // the main grid's GI SH, alike
+        uint sh[3];        // sampled: the virtual grid's GI SH (the light pass)
+        uint _pad[2];
+    };
+
     // fog_apply.slang
     struct FogApplyParams
     {
@@ -1571,6 +1590,7 @@ namespace tau::gpu
     X(FogDenseParams, 104)                                                                                             \
     X(FroxelParams, 96)                                                                                                \
     X(FogLightsParams, 72)                                                                                             \
+    X(FroxelRegionParams, 48)                                                                                          \
     X(FogApplyParams, 16)                                                                                              \
     X(FinalPassParams, 160)                                                                                            \
     X(OutputPassParams, 16)                                                                                            \
@@ -1579,7 +1599,7 @@ namespace tau::gpu
     X(TaaParams, 32)                                                                                                   \
     X(DecalGridParams, 48)                                                                                             \
     X(ReflProbeGridParams, 16)                                                                                         \
-    X(ViewRegion, 256)                                                                                                 \
+    X(ViewRegion, 272)                                                                                                 \
     X(RegionLink, 16)                                                                                                  \
     X(RegionCount, 32)                                                                                                 \
     X(RegionParams, 64)

@@ -929,6 +929,13 @@ public float4 fog_beyond<let VOLUMES : bool>(FogData* f, float2 uv, float d)
     const float3 o = froxel_world(uv, f.far);
     const float3 dir = normalize(o - globals.camera_pos.xyz);
     const float t = d > 0.0f ? (d - f.far) * froxel_ray_scale(uv) : TAU_FOG_FAR;
+    return fog_beyond_ray<VOLUMES>(f, o, dir, t, volumes);
+}
+
+// fog_beyond's medium along a world ray from o (unit dir) over t (TAU_FOG_FAR: to the sky), the volumes' chords too
+// (VOLUMES and volumes); the caller checks that some medium lies beyond
+public float4 fog_beyond_ray<let VOLUMES : bool>(FogData* f, float3 o, float3 dir, float t, bool volumes)
+{
     const bool dir_light = (globals.dir_light_flags & TAU_DIR_LIGHT_VALID) != 0u;
     const float3 l = globals.dir_light_direction.xyz;
     float4 r = float4(0.0f, 0.0f, 0.0f, 1.0f);
@@ -947,36 +954,38 @@ public float4 fog_beyond<let VOLUMES : bool>(FogData* f, float2 uv, float d)
         const float3 J = f.albedo * L + f.emission / f.density;
         r = float4(J * globals.exposure * (1.0f - T), T);
     }
-    if (!volumes) { return r; }
-    for (uint i = 0; i < f.volume_count; ++i)
+    if (VOLUMES && volumes)
     {
-        const FogVolume v = fog_volume(f, i);
-        float3 ol, dl;
-        float en, ex;
-        if (!fog_volume_chord(v, o, dir, 0.0f, t, ol, dl, en, ex)) { continue; }
-        const float dt = (ex - en) / float(TAU_FOG_CHORD_STEPS);
-        float tau = 0.0f;
-        for (uint k = 0; k < TAU_FOG_CHORD_STEPS; ++k)
+        for (uint i = 0; i < f.volume_count; ++i)
         {
-            tau += fog_volume_density(v, o + dir * (en + (float(k) + 0.5f) * dt));
+            const FogVolume v = fog_volume(f, i);
+            float3 ol, dl;
+            float en, ex;
+            if (!fog_volume_chord(v, o, dir, 0.0f, t, ol, dl, en, ex)) { continue; }
+            const float dt = (ex - en) / float(TAU_FOG_CHORD_STEPS);
+            float tau = 0.0f;
+            for (uint k = 0; k < TAU_FOG_CHORD_STEPS; ++k)
+            {
+                tau += fog_volume_density(v, o + dir * (en + (float(k) + 0.5f) * dt));
+            }
+            tau *= dt;
+            if (tau <= 0.0f) { continue; }
+            // its light a mean free path into the chord, at most at its middle
+            const float3 p = o + dir * (en + min(0.5f, 1.0f / tau) * (ex - en));
+            float3 L = 0.0f;
+            if (dir_light)
+            {
+                const float ts = (f.density > 0.0f ? fog_height_optical_depth(f, p, l) : 0.0f) +
+                                 fog_volume_light_depth(v, p, l, TAU_FOG_FAR);
+                L += globals.dir_light_illuminance.xyz * hg_phase(dot(l, dir), v.anisotropy) * exp(-ts) *
+                     f.dir_light_volumetric;
+            }
+            L += fog_sky_mean();
+            const float3 J = v.albedo * L + v.emission / v.density;
+            const float Tv = exp(-tau);
+            r.rgb += J * globals.exposure * (1.0f - Tv) * exp(-fog_height_segment_depth(f, o, dir, en));
+            r.a *= Tv;
         }
-        tau *= dt;
-        if (tau <= 0.0f) { continue; }
-        // its light a mean free path into the chord, at most at its middle
-        const float3 p = o + dir * (en + min(0.5f, 1.0f / tau) * (ex - en));
-        float3 L = 0.0f;
-        if (dir_light)
-        {
-            const float ts = (f.density > 0.0f ? fog_height_optical_depth(f, p, l) : 0.0f) +
-                             fog_volume_light_depth(v, p, l, TAU_FOG_FAR);
-            L += globals.dir_light_illuminance.xyz * hg_phase(dot(l, dir), v.anisotropy) * exp(-ts) *
-                 f.dir_light_volumetric;
-        }
-        L += fog_sky_mean();
-        const float3 J = v.albedo * L + v.emission / v.density;
-        const float Tv = exp(-tau);
-        r.rgb += J * globals.exposure * (1.0f - Tv) * exp(-fog_height_segment_depth(f, o, dir, en));
-        r.a *= Tv;
     }
     return r;
 }

@@ -43,6 +43,8 @@ namespace tau::renderer::regions
         mat4 prev_to_world;
         // the far side through the surface (world, kept where dot(xyz, p) + w >= 0): the exit plane, the edges
         vec4 planes[6];
+        // the surface in the view's camera space as its G-buffer holds it (the camera's side >= 0)
+        vec4 plane;
         // the camera carried across
         frame::render_view_t view;
         // a jump of that camera: its LOD history starts over
