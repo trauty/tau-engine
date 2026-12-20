@@ -113,7 +113,9 @@ namespace tau::renderer::gi_screen
             {
                 return;
             }
-            pipelines::push(rc.cmd, {upload_frame_data(&p, sizeof(p)), 0, 0, 0});
+            // region pixels' rays through the virtual grid's source
+            pipelines::push(rc.cmd,
+                            {upload_frame_data(&p, sizeof(p)), d.regions ? volumetrics::region_fog() : 0, 0, 0});
             const VkExtent2D extent = graph::extent(g, d.out.sh);
             vkCmdDispatch(rc.cmd, (extent.width + TAU_GI_GATHER_GROUP - 1) / TAU_GI_GATHER_GROUP,
                           (extent.height + TAU_GI_GATHER_GROUP - 1) / TAU_GI_GATHER_GROUP, 1);
@@ -137,7 +139,8 @@ namespace tau::renderer::gi_screen
                                                  : d.stage == 4 ? pipelines::kernel(g_gather_shade, switches)
                                                                 : g_gather_split[d.stage];
             if (!pipelines::bind(rc, kernel, frame::view_globals_offset(d.base.view_hash))) { return; }
-            pipelines::push(rc.cmd, {upload_frame_data(&p, sizeof(p)), 0, 0, 0});
+            pipelines::push(rc.cmd,
+                            {upload_frame_data(&p, sizeof(p)), d.base.regions ? volumetrics::region_fog() : 0, 0, 0});
             const VkExtent2D extent = graph::extent(g, d.base.out.sh);
             if (d.stage == 1) { vkCmdDispatch(rc.cmd, 1, 1, 1); }
             else if (d.stage == 3)
@@ -501,6 +504,7 @@ namespace tau::renderer::gi_screen
             graph::use(g, pass, t.scene_depth, access_e::SAMPLED);
             // the rays through the fog
             volumetrics::use(g, pass, t);
+            if (gp.regions) { volumetrics::use_region_source(g, pass); }
             graph::use(g, pass, t.gbuffer.albedo, access_e::SAMPLED);
             for (const graph::image_h im : {t.gbuffer.normal, t.gbuffer.motion})
             {

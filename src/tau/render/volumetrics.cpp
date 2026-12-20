@@ -129,6 +129,8 @@ namespace tau::renderer::volumetrics
             // the regions' views read (0 until fill_globals, none without it)
             graph::image_h region_integrated;
             graph::image_h region_sh[3];
+            // the GI's rays from region pixels (alpha: the world a cell was lit in)
+            graph::image_h region_source;
             VkDeviceAddress region_address = 0;
             // data's lists uploaded (fill_globals' first view)
             bool lists = false;
@@ -1186,6 +1188,8 @@ namespace tau::renderer::volumetrics
             g_frame.region_sh[k] =
                 graph::create_image(g, NAMES[k], grid_desc(gi_dim(dims[0]), gi_dim(dims[1]), gi_dim(dims[2])));
         }
+        g_frame.region_source =
+            graph::create_image(g, "FroxelRegionSource", grid_desc(gi_dim(dims[0]), gi_dim(dims[1]), gi_dim(dims[2])));
         const volumetric_settings_t& s = w.settings->graphics.volumetrics;
         pass_t r = d;
         r.regions = true;
@@ -1204,12 +1208,14 @@ namespace tau::renderer::volumetrics
         }
 
         pass_t gi = r;
+        gi.source = g_frame.region_source;
         std::copy_n(t.fog.gi_sh, 3, gi.main_sh);
         pass = graph::add_pass(g, "FroxelRegionGI", &record_gi, gi);
         lighting(pass);
         graph::use(g, pass, c.columns, access_e::STORAGE_READ);
         for (const graph::image_h im : t.fog.gi_sh) { graph::use(g, pass, im, access_e::STORAGE_READ); }
         for (const graph::image_h im : g_frame.region_sh) { graph::use(g, pass, im, access_e::STORAGE_WRITE); }
+        graph::use(g, pass, g_frame.region_source, access_e::STORAGE_WRITE);
 
         pass_t light = r;
         light.main_lit = t.fog.lit;
@@ -1228,7 +1234,7 @@ namespace tau::renderer::volumetrics
         graph::use(g, pass, r.lit, access_e::STORAGE_READ);
         graph::use(g, pass, r.integrated, access_e::STORAGE_WRITE);
         const u64 voxels = u64(dims[0]) * dims[1] * dims[2];
-        g_stats.region_bytes = (3 * voxels + 3 * u64(gi_dim(dims[0])) * gi_dim(dims[1]) * gi_dim(dims[2])) * 8 +
+        g_stats.region_bytes = (3 * voxels + 4 * u64(gi_dim(dims[0])) * gi_dim(dims[1]) * gi_dim(dims[2])) * 8 +
                                2 * u64(dims[0]) * dims[1];
     }
 
@@ -1344,12 +1350,14 @@ namespace tau::renderer::volumetrics
                 const auto storage = [&g](graph::image_h h)
                 { return graph::realized(g, h) ? graph::storage_id(g, h) : 0u; };
                 d.lights_region = storage(t.fog.lights_region);
-                // the regions' pixels and views: the virtual grid in place of the grid
-                if (graph::realized(g, g_frame.region_integrated))
+                // the regions' pixels and views: the virtual grid in place of the grid (its source alone where no fog is
+                // drawn: the screen GI's rays)
+                if (graph::realized(g, g_frame.region_integrated) || graph::realized(g, g_frame.region_source))
                 {
                     gpu::FogData r = d;
-                    r.integrated = graph::sampled_id(g, g_frame.region_integrated);
+                    r.integrated = id(g_frame.region_integrated);
                     for (u32 c = 0; c < 3; c++) { r.gi_sh[c] = id(g_frame.region_sh[c]); }
+                    r.source = id(g_frame.region_source);
                     g_frame.region_address = upload_frame_buffer(&r, sizeof(r)).address;
                 }
             }
@@ -1414,6 +1422,11 @@ namespace tau::renderer::volumetrics
         if (!g_frame.region_integrated.valid()) { return; }
         graph::use(g, pass, g_frame.region_integrated, graph::access_e::SAMPLED);
         for (const graph::image_h im : g_frame.region_sh) { graph::use(g, pass, im, graph::access_e::SAMPLED); }
+    }
+
+    void use_region_source(graph::graph_t& g, graph::pass_h pass)
+    {
+        if (g_frame.region_source.valid()) { graph::use(g, pass, g_frame.region_source, graph::access_e::SAMPLED); }
     }
 
     void use_source(graph::graph_t& g, graph::pass_h pass, const frame::view_targets_t& t)

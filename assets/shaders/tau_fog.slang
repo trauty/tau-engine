@@ -2,7 +2,8 @@
 // emission as radiance per metre, raw) and the froxel grid's lookups. froxels.slang lights and integrates the grid,
 // fog_apply.slang puts it over the lit image; the light reaching a surface dims through the medium
 // (fog_dir_light_transmittance, light_medium_transmittance) and the GI's rays through it are attenuated and take its
-// light (froxel_ray); the path tracer tracks it unbiased (fog_majorant, fog_scatterer, sample_hg, fog_transmittance).
+// light (gi_gather.slang's gather_fog); the path tracer tracks it unbiased (fog_majorant, fog_scatterer, sample_hg,
+// fog_transmittance).
 // Dense volumes (fog_dense.slang) read their density from a texture and their lights' transmittance from grids of
 // their own (one fetch where a segment enters the box); the march's result (fog_dense_at, fog_dense_front)
 module tau_fog;
@@ -1103,9 +1104,18 @@ public bool froxel_gi_sh_view(FogData* f, float2 uv, float d, out float4 r, out 
 public float sh_phase_inscatter(float4 c, float3 wo, float g)
 { return max(SH_Y0 * c.x - g * SH_Y1 * dot(c.yzw, wo), 0.0f); }
 
-// the medium's isotropic source function at a world point x the exposure it was written at (this frame's after the
-// froxels; before them last frame's, at globals.prev_exposure in last frame's grid: TAU_FOG_SOURCE_PREV), false
-// outside the grid
+// the source grid at grid coordinate c (froxel_coord's)
+float3 froxel_source_tap(FogData* f, float3 c)
+{
+    const float3 dim = float3(froxel_gi_dims(f));
+    return getTexture3D(f.source)
+        .SampleLevel(getSampler(SAMPLER_LINEAR_CLAMP), clamp(c, 0.5f / dim, 1.0f - 0.5f / dim), 0.0f)
+        .rgb;
+}
+
+// the medium's isotropic source function at a world point x the exposure it was written at, false outside the grid:
+// the GI's world passes (before this frame's froxels) read last frame's, at globals.prev_exposure in last frame's grid
+// (TAU_FOG_SOURCE_PREV)
 public bool froxel_source(FogData* f, float3 q, out float3 J)
 {
     J = 0.0f;
@@ -1113,28 +1123,47 @@ public bool froxel_source(FogData* f, float3 q, out float3 J)
     const bool prev = (f.flags & TAU_FOG_SOURCE_PREV) != 0u;
     float3 c;
     if (!froxel_coord(f, prev ? globals.prev_view_proj : globals.view_proj, q, c)) { return false; }
-    const float3 dim = float3(froxel_gi_dims(f));
-    J = getTexture3D(f.source)
-            .SampleLevel(getSampler(SAMPLER_LINEAR_CLAMP), clamp(c, 0.5f / dim, 1.0f - 0.5f / dim), 0.0f)
-            .rgb;
+    J = froxel_source_tap(f, c);
     return true;
 }
 
-// radiance L arriving at p along d from distance t (TAU_FOG_FAR: the sky) through the medium: L T + J (1 - T), as if
-// the medium along the ray were uniform. J: the source function at the ray's midpoint (at most TAU_FOG_SOURCE_MAX out),
-// so a ray crossing the directional light's shafts sees them glow; J_fallback off the grid. (Read at p itself, the
-// coarse grid's cells straddle the surface p lies on and the ones behind a wall read the probes inside it.) to_units:
-// the caller's exposure over the source's; J_fallback in the caller's units
-public float3 froxel_ray(FogData* f, float3 p, float3 d, float t, float3 L, float3 J_fallback, float to_units)
+// froxel_source after this frame's froxels (the screen GI): this frame's, x this frame's exposure
+public bool froxel_source_current(FogData* f, float3 q, out float3 J)
 {
-    if (f == nullptr) { return L; }
-    if ((f.flags & (TAU_FOG_GRID | TAU_FOG_RAYS)) != (TAU_FOG_GRID | TAU_FOG_RAYS)) { return L; }
-    const float T = exp(-fog_optical_depth(f, p, d, t));
-    if (T >= 1.0f) { return L; }
-    float3 J;
-    if (froxel_source(f, p + d * min(0.5f * t, TAU_FOG_SOURCE_MAX), J)) { J *= to_units; }
-    else { J = J_fallback; }
-    return L * T + J * (1.0f - T);
+    J = 0.0f;
+    if ((f.flags & TAU_FOG_GRID) == 0u || f.source == TAU_BINDLESS_NONE) { return false; }
+    float3 c;
+    if (!froxel_coord(f, globals.view_proj, q, c)) { return false; }
+    J = froxel_source_tap(f, c);
+    return true;
+}
+
+// the virtual grid's source (f: volumetrics' region_fog) after this frame's froxels at q, the view's camera space (the
+// region pixels' G-buffer frame), from the cells lit in world `world` (a region id, the source's alpha; 0 the view's
+// own): trilinear over those taps alone (a tap of another world weighs nothing), false where none is
+public bool virtual_source(FogData* f, float3 q, uint world, out float3 J)
+{
+    J = 0.0f;
+    if (f == nullptr || f.source == TAU_BINDLESS_NONE) { return false; }
+    float3 c;
+    if (!froxel_coord(f, globals.view_proj, q, c)) { return false; }
+    const int3 dim = int3(froxel_gi_dims(f));
+    const float3 t = c * float3(dim) - 0.5f;
+    const int3 i = int3(floor(t));
+    const float3 a = t - float3(i);
+    Texture3D tex = getTexture3D(f.source);
+    float4 sum = 0.0f;
+    for (uint k = 0u; k < 8u; ++k)
+    {
+        const int3 o = int3(int(k & 1u), int((k >> 1u) & 1u), int(k >> 2u));
+        const float4 s = tex.Load(int4(clamp(i + o, int3(0), dim - 1), 0));
+        const float3 w3 = float3(o) * a + float3(1 - o) * (1.0f - a);
+        const float w = uint(s.a + 0.5f) == world ? w3.x * w3.y * w3.z : 0.0f;
+        sum += float4(s.rgb * w, w);
+    }
+    if (sum.a <= 1e-4f) { return false; }
+    J = sum.rgb / sum.a;
+    return true;
 }
 
 // the medium's source function at p for a GI estimate gi (E / pi, the mean incoming radiance, in the caller's units):

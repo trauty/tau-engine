@@ -16,7 +16,8 @@
 // the columns whose tile shows one. cs_froxel_columns gives each column a region (of those among its pixels the
 // deepest, then the most frequent), cs_froxel_dilate the columns within 2 of one (the smooth lookup's reach); a cell
 // wholly before its chain's first surface copies the main grid's, the others light their point in the world past the
-// surfaces in front of it, their history through last frame's links, kept while the column follows the same chain
+// surfaces in front of it, their history through last frame's links, kept while the column follows the same chain.
+// Its source (the GI's rays from region pixels) carries the world each cell was lit in
 import tau_fog;
 import tau_globals;
 import tau_irradiance;
@@ -148,7 +149,7 @@ bool before_chain(RegionChain c, float2 uv0, float2 uv1, float d)
 }
 
 // switches: MEDIUM some light reaches into the medium, DENSE the scene holds dense volumes, REGIONS the virtual grid
-// (no source: the GI's rays read the main grid's)
+// (the source's alpha: the region whose world the cell was lit in, 0 the view's own)
 [shader("compute")]
 [numthreads(TAU_FROXEL_GROUP, TAU_FROXEL_GROUP, 1)]
 void cs_froxel_gi<let MEDIUM : bool, let DENSE : bool, let REGIONS : bool>(uint3 tid: SV_DispatchThreadID)
@@ -162,14 +163,16 @@ void froxel_gi<let MEDIUM : int, let DENSE : bool, let REGIONS : bool>(uint3 tid
     if (any(tid >= dim)) { return; }
     const float3 c = (float3(tid) + 0.5f) / float3(dim);
     float3 pos = froxel_world(c.xy, froxel_depth(f, c.z * float(f.dims.z)));
-    // the camera in pos's world
+    // the camera in pos's world, that world's region
     float3 cam = 0.0f;
+    uint world = 0u;
     if (REGIONS)
     {
         const uint region = coarse_region(region_params().columns, tid.xy, f.dims.xy);
         if (region == 0u)
         {
             for (uint ch = 0; ch < 3; ++ch) { getStorageImage3D(p.sh_out[ch])[tid] = 0.0f; }
+            getStorageImage3D(p.source_out)[tid] = 0.0f;
             return;
         }
         const RegionChain chain = region_chain(region);
@@ -180,11 +183,13 @@ void froxel_gi<let MEDIUM : int, let DENSE : bool, let REGIONS : bool>(uint3 tid
             {
                 getStorageImage3D(p.sh_out[ch])[tid] = getStorageImage3D(region_params().main_sh[ch])[tid];
             }
+            getStorageImage3D(p.source_out)[tid] = 0.0f;
             return;
         }
         const RegionFrame w = chain_frame(chain, chain.level_at(pos));
         pos = w.point(pos);
         cam = w.point(globals.camera_pos.xyz);
+        world = w.region;
     }
     float4 sh[3] = { float4(0.0f), float4(0.0f), float4(0.0f) };
     if (globals.gi != 0u)
@@ -214,7 +219,6 @@ void froxel_gi<let MEDIUM : int, let DENSE : bool, let REGIONS : bool>(uint3 tid
         for (uint ch = 0; ch < 3; ++ch) { sh[ch].x = sky[ch] * globals.ambient_scale * globals.exposure / SH_Y0; }
     }
     for (uint ch = 0; ch < 3; ++ch) { getStorageImage3D(p.sh_out[ch])[tid] = sh[ch]; }
-    if (REGIONS) { return; }
 
     // the source function here: albedo x ((directional light + local lights) / 4 pi + the GI's mean radiance) +
     // emission / sigma_t
@@ -230,7 +234,7 @@ void froxel_gi<let MEDIUM : int, let DENSE : bool, let REGIONS : bool>(uint3 tid
         const float3 mean = max(float3(sh[0].x, sh[1].x, sh[2].x) * SH_Y0, 0.0f);
         J = (m.sigma_s * (E * globals.exposure / (4.0f * PI) + mean) + m.emission * globals.exposure) / m.sigma_t;
     }
-    getStorageImage3D(p.source_out) [tid] = float4(J, 1.0f);
+    getStorageImage3D(p.source_out) [tid] = float4(J, REGIONS ? float(world) : 1.0f);
 }
 
 // the virtual grid's GI SH at grid coordinate c (the light pass's own cell, not a world point's projection)

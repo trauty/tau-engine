@@ -145,6 +145,36 @@ bool gather_ray(GiGatherParams p, uint2 gp, out GatherRay r)
     return true;
 }
 
+// the ray's radiance L from its hit t out (TAU_FOG_FAR: the sky) through the fog to pos: L T + J (1 - T), as if the
+// medium along the ray were uniform. J: the source function at the ray's midpoint (at most TAU_FOG_SOURCE_MAX out), so a
+// ray crossing the directional light's shafts sees them glow (read at pos itself, the coarse grid's cells straddle the
+// surface pos lies on and the ones behind a wall read the probes inside it); off the grid the medium at pos lit like
+// this pixel last frame. REGIONS: a region pixel's ray (pos, dir in the view's frame) runs in its world (f): the medium
+// there, J from the virtual grid's cells of that world alone (the grid's coarse cells at a far side's point straddle
+// the near side's walls)
+float3 gather_fog<let REGIONS : bool>(GiGatherParams p, int2 px, float3 pos, float3 dir, float t, float3 L,
+                                      RegionFrame f)
+{
+    FogData* fog = fog_data();
+    if (fog == nullptr || (fog.flags & (TAU_FOG_GRID | TAU_FOG_RAYS)) != (TAU_FOG_GRID | TAU_FOG_RAYS)) { return L; }
+    bool region = false;
+    if (REGIONS) { region = f.region != 0u; }
+    const float3 wpos = region ? f.point(pos) : pos;
+    const float3 wdir = region ? f.dir(dir) : dir;
+    const float T = exp(-fog_optical_depth(fog, wpos, wdir, t));
+    if (T >= 1.0f) { return L; }
+    const float3 mid = pos + dir * min(0.5f * t, TAU_FOG_SOURCE_MAX);
+    float3 J;
+    const bool found = region ? virtual_source((FogData*)pc.material_buffer, mid, f.region, J)
+                              : froxel_source_current(fog, mid, J);
+    if (!found)
+    {
+        const float3 prev = p.prev_gi != TAU_BINDLESS_NONE ? max(getStorageImage(p.prev_gi)[px].rgb, 0.0f) : 0.0f;
+        J = fog_source(fog, wpos, prev, globals.exposure);
+    }
+    return L * T + J * (1.0f - T);
+}
+
 // the ray's radiance (its hit's, else the far field or the sky), through the fog, into the SH pair and its history
 // REGIONS: origin and the hit in the world (f carries dir there), the rest in the view's frame (cs_gi_gather's)
 void gather_shade<let REGIONS : bool>(GiGatherParams p, uint2 gp, int2 px, float2 uv, float3 pos, float3 ng,
@@ -206,15 +236,8 @@ void gather_shade<let REGIONS : bool>(GiGatherParams p, uint2 gp, int2 px, float
             }
         }
     }
-    // through the fog between here and the hit: attenuated, its own light added (its source off the grid: the medium
-    // lit like this pixel last frame)
-    FogData* fog = fog_data();
-    if (fog != nullptr)
-    {
-        const float3 prev = p.prev_gi != TAU_BINDLESS_NONE ? max(getStorageImage(p.prev_gi)[px].rgb, 0.0f) : 0.0f;
-        radiance = froxel_ray(fog, pos, dir, hit_t >= 0.0f ? hit_t : TAU_FOG_FAR, radiance,
-                              fog_source(fog, pos, prev, globals.exposure), 1.0f);
-    }
+    // through the fog between here and the hit
+    radiance = gather_fog<REGIONS>(p, px, pos, dir, hit_t >= 0.0f ? hit_t : TAU_FOG_FAR, radiance, f);
     const float lum = luminance(radiance);
     if (!all(isfinite(radiance)) || !(lum >= 0.0f)) { radiance = 0.0f; }
     else if (lum > TAU_GI_GATHER_FIREFLY) { radiance *= TAU_GI_GATHER_FIREFLY / lum; }
@@ -230,7 +253,8 @@ void gather_shade<let REGIONS : bool>(GiGatherParams p, uint2 gp, int2 px, float
 }
 
 // switch: REGIONS the view has regions (regions.h): a region pixel's ray in the world, its hit back in the view's frame
-// for the screen; its SH, fog and history stay in the view's frame (the G-buffer's)
+// for the screen, its fog in the world with the virtual grid's source (pc.material_buffer: volumetrics' region_fog);
+// its SH and history stay in the view's frame (the G-buffer's)
 [shader("compute")]
 [numthreads(TAU_GI_GATHER_GROUP, TAU_GI_GATHER_GROUP, 1)]
 void cs_gi_gather<let REGIONS : bool>(uint3 tid: SV_DispatchThreadID)
@@ -338,15 +362,8 @@ void cs_gi_gather<let REGIONS : bool>(uint3 tid: SV_DispatchThreadID)
             }
         }
     }
-    // through the fog between here and the hit: attenuated, its own light added (its source off the grid: the medium
-    // lit like this pixel last frame)
-    FogData* fog = fog_data();
-    if (fog != nullptr)
-    {
-        const float3 prev = p.prev_gi != TAU_BINDLESS_NONE ? max(getStorageImage(p.prev_gi)[px].rgb, 0.0f) : 0.0f;
-        radiance = froxel_ray(fog, pos, dir, hit_t >= 0.0f ? hit_t : TAU_FOG_FAR, radiance,
-                              fog_source(fog, pos, prev, globals.exposure), 1.0f);
-    }
+    // through the fog between here and the hit
+    radiance = gather_fog<REGIONS>(p, px, pos, dir, hit_t >= 0.0f ? hit_t : TAU_FOG_FAR, radiance, f);
     const float lum = luminance(radiance);
     if (!all(isfinite(radiance)) || !(lum >= 0.0f)) { radiance = 0.0f; }
     else if (lum > TAU_GI_GATHER_FIREFLY) { radiance *= TAU_GI_GATHER_FIREFLY / lum; }
