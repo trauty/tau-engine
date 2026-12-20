@@ -73,6 +73,8 @@ namespace tau::renderer
         f32 denoise_settled = 0.5f;
         gi_occlusion_e occlusion = gi_occlusion_e::HIGH;
         u32 boost_frames = 32;
+        // view links' far sides past the cascades with a probe volume of their own, at most (gi.h)
+        u32 far_sides = 3;
     };
 
     enum class reflection_trace_e : u8

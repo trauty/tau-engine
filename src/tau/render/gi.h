@@ -15,7 +15,9 @@ namespace tau::renderer { struct render_scene_t; }
 // entries and hits are shaded doesn't depend on the order rays finish, so GI runs repeat bit for bit) and update the
 // probes' irradiance and visibility atlas. Renderer-owned, sized by the settings, started over on a load.
 // Local irradiance volumes (irradiance_volume_t) add probe grids sized by their content, a slot each by entity guid,
-// one traced per frame beside the cascades (one new, moved or started over first); inside a volume it wins.
+// one traced per frame beside the cascades (one new, moved or started over first); inside a volume it wins. The far
+// side of a view link (regions.h) the cascades hold only coarser than its camera would gets a volume of its own in
+// front of its exit, at the level that camera reads it at, the camera an anchor of the radiance cache.
 // The world data holds radiance x the world exposure, a power of two near the main view's exposure: taken at a start,
 // stepped (the data rescaled, exact) once the view's exposure is more than WORLD_EV_DEAD_ZONE EV away; readers
 // convert by their exposure / the world exposure.
@@ -76,9 +78,11 @@ namespace tau::renderer::gi
         // live regions this frame, changes taken into regions since start
         u32 regions = 0;
         u32 region_changes = 0;
-        // local volumes this frame, the slot traced (~0u: none), volumes started over since start (new, moved a
-        // spacing or more in a frame, regridded, reset, data lost)
+        // local volumes this frame (the far sides' too), the slot traced (~0u: none), volumes started over since
+        // start (new, moved a spacing or more in a frame, regridded, reset, data lost)
         u32 volumes = 0;
+        // the far sides' volumes this frame
+        u32 far_sides = 0;
         u32 volume_traced = ~0u;
         u32 volume_starts = 0;
         // the radiance cache, while stats are on (read back a few frames late): the newest frame's entries requested,

@@ -857,7 +857,12 @@ namespace tau::reflection
             .field<&gi_t::boost_frames>(tooltip(
                 "After a start or load, a cut of the main view, a full lighting change (and in a changed region "
                 "for as long): probes and cache entries follow at once, easing back to their hysteresis over "
-                "this many frames (a smaller lighting change: from lower down, fewer). 0: never"));
+                "this many frames (a smaller lighting change: from lower down, fewer). 0: never"))
+            .field<&gi_t::far_sides>(
+                range(0, TAU_GI_ANCHORS - 1),
+                tooltip("View links whose far side the cascades around the camera hold only coarser than the far "
+                        "side's own camera would: that many (the nearest levels first) get a probe volume of their "
+                        "own in front of their exit, traced as often as the finest cascade. 0: none"));
 
         using reflections_t = renderer::reflection_settings_t;
         enumeration<renderer::reflection_trace_e>(types, tooltip("How the reflections find their hits"))

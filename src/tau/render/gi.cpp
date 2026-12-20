@@ -11,6 +11,7 @@
 #include "tau/render/light_shadows.h"
 #include "tau/render/materials.h"
 #include "tau/render/measure.h"
+#include "tau/render/regions.h"
 #include "tau/render/scene.h"
 #include "tau/render/settings.h"
 #include "tau/render/sky.h"
@@ -26,6 +27,7 @@
 #include <bit>
 #include <cmath>
 #include <cstring>
+#include <span>
 #include <vector>
 
 namespace tau::renderer::gi
@@ -45,6 +47,8 @@ namespace tau::renderer::gi
         constexpr const char* VOLUME_STATE_NAME = "GiVolumeState";
         constexpr u32 PROBES = TAU_GI_CASCADES * TAU_GI_PROBES_PER_CASCADE;
         constexpr i32 HALF_DIM = TAU_GI_PROBE_DIM / 2;
+        // a far side's volume (add_far_sides): its region's view_hash below (scene volumes: a guid, an id with bit 63)
+        constexpr u64 FAR_SIDE_KEY = 1ull << 62;
         // the world exposure's EV at most (either sign)
         constexpr i32 WORLD_EV_LIMIT = 40;
         // a boost starts the probes' hysteresis and the cache's blend here
@@ -110,6 +114,8 @@ namespace tau::renderer::gi
             bool clear = true;
             // started or moved since its last trace: its age counts double in the pick
             bool pending = true;
+            // a far side's (add_far_sides): traced at most every other frame, as cascade 0
+            bool far_side = false;
             // frames since its last trace
             u32 age = 0;
             // its moves since its last trace in spacings, the data kept: that update follows as much
@@ -140,6 +146,8 @@ namespace tau::renderer::gi
             std::vector<volume_slot_t> volumes;
             // the last slot traced: ties go on after it
             u32 volume_cursor = 0;
+            // the far sides' ray rotations: their own stream, so one showing up leaves the cascades' rotations alone
+            u32 far_rng = 0x85EBCA6Bu;
             // this frame's passes, [first_pass, end_pass)
             bool built = false;
             u32 first_pass = 0;
@@ -160,8 +168,9 @@ namespace tau::renderer::gi
         struct frame_t
         {
             bool valid = false;
-            // the main view's position: the cache's one anchor
-            vec3 anchor;
+            // the views the cache's cells follow: the main view's position, the far sides' cameras (add_far_sides)
+            vec4 anchors[TAU_GI_ANCHORS] = {};
+            u32 anchor_count = 0;
             // per cache shade, 0: the probes' bounce (or none)
             u32 bounce_rays = 0;
             f32 world_exposure = 1.0f;
@@ -360,13 +369,16 @@ namespace tau::renderer::gi
             return m;
         }
 
-        // the slots follow the scene's volumes by key: a new or regridded one, one moved a spacing or more in a frame
-        // (and all on a reset) starts over, a smaller move keeps the data; gone ones free their resources
-        void sync_volumes(graph::graph_t& g, state_t& st, const render_scene_t& scene, bool reset)
+        // the slots follow the volumes by key (wanted's from far_sides on: the far sides'): a new or regridded one, one
+        // moved a spacing or more in a frame (and all on a reset) starts over, a smaller move keeps the data; gone ones
+        // free their resources
+        void sync_volumes(graph::graph_t& g, state_t& st, std::span<const render_scene_t::gi_volume_t> wanted,
+                          size_t far_sides, bool reset)
         {
             std::vector<u8> seen(st.volumes.size(), 0);
-            for (const render_scene_t::gi_volume_t& in : scene.gi_volumes)
+            for (size_t w = 0; w < wanted.size(); w++)
             {
+                const render_scene_t::gi_volume_t& in = wanted[w];
                 u32 slot = ~0u;
                 u32 free = ~0u;
                 for (u32 i = 0; i < st.volumes.size(); i++)
@@ -386,10 +398,11 @@ namespace tau::renderer::gi
                     st.volumes[slot] = {};
                     st.volumes[slot].key = in.key;
                     // traced next, about
-                    st.volumes[slot].age = static_cast<u32>(scene.gi_volumes.size());
+                    st.volumes[slot].age = static_cast<u32>(wanted.size());
                 }
                 seen[slot] = 1;
                 volume_slot_t& v = st.volumes[slot];
+                v.far_side = w >= far_sides;
                 const bool regrid = !std::equal(v.dims, v.dims + 3, in.dims);
                 if (regrid || std::memcmp(&v.world, &in.world, sizeof(mat4)) != 0)
                 {
@@ -415,7 +428,70 @@ namespace tau::renderer::gi
             }
         }
 
-        // the most overdue volume: frames since its trace, doubled for a pending one (none starves); ties in turn
+        // the finest of count cascade levels whose window around center (snapped as update_cascades does) holds pos a
+        // probe in from its faces (as cascade_at), count: none
+        u32 level_holding(const vec3& center, f32 base_spacing, u32 count, const vec3& pos)
+        {
+            const f32 lo = 1.0f, hi = static_cast<f32>(TAU_GI_PROBE_DIM - 1);
+            for (u32 i = 0; i < count; i++)
+            {
+                const f32 sp = base_spacing * static_cast<f32>(1u << i);
+                const vec3 p = {pos.x / sp - std::floor(center.x / sp) + HALF_DIM,
+                                pos.y / sp - std::floor(center.y / sp) + HALF_DIM,
+                                pos.z / sp - std::floor(center.z / sp) + HALF_DIM};
+                if (p.x >= lo && p.y >= lo && p.z >= lo && p.x <= hi && p.y <= hi && p.z <= hi) { return i; }
+            }
+            return count;
+        }
+
+        // the far sides of the main view's links (regions.h) the cascades around it hold only coarser than their own
+        // camera would: a volume each at the level that camera reads its exit at (the main view's own rule), a full
+        // window of probes square to the exit from a cell behind it on, its camera an anchor of the cache; none where
+        // the box reaches into the main cascades' window of that level (a volume wins inside it: the main view's own
+        // surroundings stay theirs). At most max_count (and TAU_GI_ANCHORS - 1), levels in order; past the volume the
+        // far side reads the cascades
+        void add_far_sides(const vec3& center, f32 base_spacing, u32 count, u32 max_count,
+                           std::vector<render_scene_t::gi_volume_t>& out, vec4 (&anchors)[TAU_GI_ANCHORS],
+                           u32& anchor_count)
+        {
+            const u32 end = 1 + std::min(max_count, TAU_GI_ANCHORS - 1);
+            for (const regions::region_t& r : regions::list())
+            {
+                if (anchor_count >= end) { break; }
+                const vec3 cam = r.view.position;
+                const vec3 n = r.planes[0].xyz();
+                // the camera's foot on the exit
+                const vec3 foot = cam - n * (dot(n, cam) + r.planes[0].w);
+                const u32 level = level_holding(cam, base_spacing, count, foot);
+                if (level >= level_holding(center, base_spacing, count, foot)) { continue; }
+                const f32 size = base_spacing * static_cast<f32>(1u << level) * static_cast<f32>(TAU_GI_PROBE_DIM);
+                const vec3 a =
+                    normalize(cross(n, std::fabs(n.y) < 0.9f ? vec3(0.0f, 1.0f, 0.0f) : vec3(1.0f, 0.0f, 0.0f)));
+                const vec3 b = cross(n, a);
+                const vec3 mid = foot + n * (size * (0.5f - 1.0f / static_cast<f32>(TAU_GI_PROBE_DIM)));
+                const f32 sp = size / static_cast<f32>(TAU_GI_PROBE_DIM);
+                bool overlaps = true;
+                for (i32 k = 0; k < 3 && overlaps; k++)
+                {
+                    const f32 half = 0.5f * size * (std::fabs(a[k]) + std::fabs(b[k]) + std::fabs(n[k]));
+                    const f32 lo = (std::floor(center[k] / sp) - HALF_DIM) * sp;
+                    overlaps = mid[k] + half > lo && mid[k] - half < lo + size;
+                }
+                if (overlaps) { continue; }
+                render_scene_t::gi_volume_t v;
+                v.key = FAR_SIDE_KEY | r.view_hash;
+                v.world[0] = vec4(a * size, 0.0f);
+                v.world[1] = vec4(b * size, 0.0f);
+                v.world[2] = vec4(n * size, 0.0f);
+                v.world[3] = vec4(mid, 1.0f);
+                std::fill_n(v.dims, 3, static_cast<u32>(TAU_GI_PROBE_DIM));
+                out.push_back(v);
+                anchors[anchor_count++] = vec4(cam, 1.0f);
+            }
+        }
+
+        // the most overdue volume: frames since its trace, doubled for a pending one (none starves), a far side's not
+        // the frame after its trace; ties in turn
         u32 next_volume(state_t& st)
         {
             const u32 n = static_cast<u32>(st.volumes.size());
@@ -425,7 +501,7 @@ namespace tau::renderer::gi
             {
                 const u32 i = (st.volume_cursor + k) % n;
                 const volume_slot_t& v = st.volumes[i];
-                if (v.key == 0) { continue; }
+                if (v.key == 0 || (v.far_side && v.age == 0 && !v.pending)) { continue; }
                 const u64 score = (static_cast<u64>(v.age) + 1) * (v.pending ? 2 : 1);
                 if (best == ~0u || score > best_score)
                 {
@@ -847,6 +923,7 @@ namespace tau::renderer::gi
         g_stats.traced_sets = 0;
         g_stats.regions = 0;
         g_stats.volumes = 0;
+        g_stats.far_sides = 0;
         g_stats.volume_traced = ~0u;
         const gi_settings_t& s = w.settings->graphics.gi;
         const render_debug_t& debug = w.settings->debug;
@@ -890,13 +967,20 @@ namespace tau::renderer::gi
             g_stats.cache_frames = g_stats.cache_over = g_stats.cache_peak = g_stats.cache_dropped_total = 0;
             g_state.c = {};
             g_state.c.rng ^= measure::get().noise_seed * 0x632BE5ABu;
+            g_state.far_rng = 0x85EBCA6Bu ^ measure::get().noise_seed * 0x27D4EB2Fu;
             g_state.frame = 0;
             g_state.volume_cursor = 0;
             for (volume_slot_t& v : g_state.volumes) { v.age = 0; }
             g_state.boost = 0.0f;
             g_state.boost_cut = false;
         }
-        sync_volumes(g, g_state, *scene, reset);
+        const f32 spacing = std::max(scene->environment.probe_spacing * s.spacing_scale, 0.01f);
+        vec4 anchors[TAU_GI_ANCHORS] = {vec4(center, 1.0f)};
+        u32 anchor_count = 1;
+        std::vector<render_scene_t::gi_volume_t> wanted = scene->gi_volumes;
+        add_far_sides(center, spacing, s.cascades, s.far_sides, wanted, anchors, anchor_count);
+        g_stats.far_sides = anchor_count - 1;
+        sync_volumes(g, g_state, wanted, scene->gi_volumes.size(), reset);
 
         // the world exposure: the view's nearest power of two at a start, stepped there once the view is past the
         // dead zone
@@ -946,9 +1030,8 @@ namespace tau::renderer::gi
             v.moved = 0.0f;
             v.age = 0;
             v.pending = false;
-            random_rotation(c.rng, v.gpu.rotation);
+            random_rotation(v.far_side ? g_state.far_rng : c.rng, v.gpu.rotation);
         }
-        const f32 spacing = std::max(scene->environment.probe_spacing * s.spacing_scale, 0.01f);
         // the boost as it was: a cut's schedule starts the frame after it
         const bool weighted0 = !(g_state.boost > 0.0f && g_state.boost_cut);
         const bool restarted = update_cascades(c, center, spacing, s, debug.gi.freeze, weighted0);
@@ -1048,7 +1131,7 @@ namespace tau::renderer::gi
                 g, VOLUME_VISIBILITY_NAME,
                 {.format = VK_FORMAT_R16G16_SFLOAT, .width = width, .height = height, .usage = atlas_usage}, i);
             f.state = graph::persistent_buffer(g, VOLUME_STATE_NAME, {n * 4ull}, i);
-            v.gpu.update_interval = live;
+            v.gpu.update_interval = v.far_side ? std::max(live, 2u) : live;
             if (i == traced_slot) { volume_traced = static_cast<u32>(volumes.size()); }
             volumes.push_back(f);
         }
@@ -1070,7 +1153,6 @@ namespace tau::renderer::gi
 
         g_frame = {
             .valid = true,
-            .anchor = center,
             .bounce_rays = bounce_rays,
             .world_exposure = std::ldexp(1.0f, g_state.world_ev),
             .budget = budget,
@@ -1083,6 +1165,8 @@ namespace tau::renderer::gi
             .volumes = std::move(volumes),
             .volume_traced = volume_traced,
         };
+        std::copy_n(anchors, anchor_count, g_frame.anchors);
+        g_frame.anchor_count = anchor_count;
 
         const u32 view_hash = w.main_view;
         g_state.built = true;
@@ -1295,8 +1379,8 @@ namespace tau::renderer::gi
             d.world_exposure = g_frame.world_exposure;
             d.lights = light_grid::refs(g, w.lights);
             d.decals = main.decals.count > 0 ? decals::refs(g, main.decals) : gpu::DecalRefs{};
-            d.anchors[0] = vec4(g_frame.anchor, 1.0f);
-            d.anchor_count = 1;
+            std::copy_n(g_frame.anchors, TAU_GI_ANCHORS, d.anchors);
+            d.anchor_count = g_frame.anchor_count;
             d.bounce_rays = g_frame.bounce_rays;
             if (b.bounce.valid()) { d.bounce = graph::address(g, b.bounce); }
             // the frame the passes ran in (build counted it already)
@@ -1418,8 +1502,9 @@ namespace tau::renderer::gi
         const stats_t& s = g_stats;
         if (!s.active) { return; }
         out.line(
-            "gi: world exposure 2^{}, {} steps, {} resets, {} boosts, {} region changes, {} volumes, {} eased frames",
-            s.world_ev, s.world_steps, s.resets, s.boosts, s.region_changes, s.volumes, s.eased);
+            "gi: world exposure 2^{}, {} steps, {} resets, {} boosts, {} region changes, {} volumes ({} far sides), {} "
+            "eased frames",
+            s.world_ev, s.world_steps, s.resets, s.boosts, s.region_changes, s.volumes, s.far_sides, s.eased);
         if (s.cache_frames > 0)
         {
             out.line("gi cache: {} requests, {} shaded (budget {}), {} dropped; over budget {} of {} frames, peak {} "

@@ -64,6 +64,10 @@
                 "denoise_radius": {
                     "ty": 1,
                     "v": 16
+                },
+                "far_sides": {
+                    "ty": 1,
+                    "v": 0
                 }
             }
         },
