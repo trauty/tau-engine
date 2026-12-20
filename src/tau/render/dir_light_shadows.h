@@ -5,12 +5,14 @@
 #include "tau/rhi/graph.h"
 
 namespace tau::renderer { struct render_scene_t; }
+namespace tau::renderer::stats { struct sink_t; } // namespace tau::renderer::stats
 
 // the directional light cascades (dir_light_shadows.slang), per view: the visible depth range (the view's own pixels),
 // the fit on the GPU, then per cascade the geometry culling in cascade mode and its casters into a quadrant of the
 // view's depth atlas; cascades whose projection holds and whose casters did not change keep their quadrant. A view
 // region (regions.h) reads the view's (a ray outside them) or, with shadows.region_cascades, a set of its own built the
-// same way over its pixels through its camera
+// same way over its pixels through its camera: in a slot its chain of links keeps (another chain takes it over, an
+// idle one gives its atlas back), none for a region the last count read back found empty (a ray)
 namespace tau::renderer::dir_light_shadows
 {
     void init();
@@ -31,6 +33,8 @@ namespace tau::renderer::dir_light_shadows
     // casters' cull and draws)
     void fill_region_globals(const graph::graph_t& g, const frame::view_targets_t& v, u32 region,
                              gpu::GlobalData& globals);
+    // stats provider
+    void write_stats(u32 view_hash, stats::sink_t& out);
     // what reads the cascades (the lighting)
     void use(graph::graph_t& g, graph::pass_h pass, const frame::view_targets_t::dir_light_t& dir_light);
 } // namespace tau::renderer::dir_light_shadows

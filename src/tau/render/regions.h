@@ -13,6 +13,7 @@ namespace tau::renderer
     struct render_scene_t;
     struct view_settings_t;
 } // namespace tau::renderer
+namespace tau::renderer::stats { struct sink_t; } // namespace tau::renderer::stats
 
 // view regions (regions.slang, tau_regions.slang): the main view's pixels on an enabled view_link_t surface show the
 // far side, drawn into the view's own visibility buffer and depth through its camera carried across the link. Per
@@ -84,4 +85,7 @@ namespace tau::renderer::regions
     bool active(const frame::view_targets_t& t);
     // after compile: the main view's GlobalData.regions / region_ids / prev_region_ids
     void fill_globals(const graph::graph_t& g, const frame::view_targets_t& t, gpu::GlobalData& globals);
+    // a region's pixels as last read back (its chain's view_hash), ~0u: none read yet
+    u32 pixels(u32 view_hash);
+    void write_stats(u32 view_hash, stats::sink_t& out);
 } // namespace tau::renderer::regions

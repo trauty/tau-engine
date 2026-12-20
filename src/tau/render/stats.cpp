@@ -2,6 +2,7 @@
 
 #include "tau/modules.h"
 #include "tau/os.h"
+#include "tau/render/dir_light_shadows.h"
 #include "tau/render/frame.h"
 #include "tau/render/geometry.h"
 #include "tau/render/geometry_cull.h"
@@ -10,6 +11,7 @@
 #include "tau/render/path_trace.h"
 #include "tau/render/post/exposure.h"
 #include "tau/render/reflection_probes.h"
+#include "tau/render/regions.h"
 #include "tau/render/skinning.h"
 #include "tau/render/sky.h"
 #include "tau/render/tlas.h"
@@ -93,6 +95,8 @@ namespace tau::renderer::stats
         add("culling", &geometry_cull::write_stats);
         add("world grids", &world_grid::write_stats);
         add("local shadows", &light_shadows::write_stats);
+        add("view regions", &regions::write_stats);
+        add("dir light cascades", &dir_light_shadows::write_stats);
         add("exposure", &exposure::write_stats);
         add("gi", &gi::write_stats);
         add("reflection probes", &reflection_probes::write_stats);

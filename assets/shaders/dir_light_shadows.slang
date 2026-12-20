@@ -99,10 +99,20 @@ void cs_dir_light_fit()
     bool all_render = reset || sc.direction.w == 0.0f || any(sc.direction.xyz != to_light);
     // a staggered cascade skipping the frame of a change still renders it at its next turn
     const uint stale = (p.flags & TAU_DIR_LIGHT_FIT_CASTERS_CHANGED) != 0u ? 0xFu : sc.stale_mask;
+    const uint2 range = *(uint2*)p.range;
+    // a view region without pixels in range: nothing renders, the quadrants keep what they hold (a pending reset or
+    // change waits for its pixels)
+    if ((p.flags & TAU_DIR_LIGHT_FIT_REGION) != 0u && range.y == 0u)
+    {
+        if (all_render) { sc.direction.w = 0.0f; }
+        sc.update_mask = 0u;
+        sc.stale_mask = stale;
+        for (uint c = 0; c < TAU_DIR_LIGHT_CASCADES; c++) { sc.renders[c] = 0u; }
+        return;
+    }
     sc.direction = float4(to_light, 1.0f);
 
     // split only the depth range on screen, quantised to quarter octaves so small changes don't resize the cascades
-    const uint2 range = *(uint2*)p.range;
     float lo = TAU_DIR_LIGHT_SPLIT_NEAR;
     float hi = p.max_dist;
     if (range.y != 0u)

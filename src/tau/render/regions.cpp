@@ -4,11 +4,16 @@
 #include "tau/render/history.h"
 #include "tau/render/scene.h"
 #include "tau/render/settings.h"
+#include "tau/render/stats.h"
+#include "tau/rhi/context.h"
 #include "tau/rhi/frame_upload.h"
 #include "tau/rhi/pipelines.h"
+#include "tau/rhi/readback.h"
 #include "tau/rhi/shader_shared.h"
 
 #include <algorithm>
+#include <format>
+#include <string>
 #include <vector>
 
 namespace tau::renderer::regions
@@ -31,6 +36,28 @@ namespace tau::renderer::regions
         // the drawn regions' keys (view_hash) by id - 1: this frame's, last frame's (ViewRegion.prev_id's source)
         std::vector<u32> g_keys;
         std::vector<u32> g_prev_keys;
+
+        // the regions' pixel counts read back (a frame or two late): the keys each copy's slots hold, the newest
+        // count per key
+        readback::persistent_t g_counts_readback;
+        std::vector<u32> g_counts_keys[MAX_FRAMES_IN_FLIGHT];
+        std::vector<std::pair<u32, u32>> g_pixels;
+
+        void collect_counts()
+        {
+            u32 slot = 0;
+            const auto* counts = static_cast<const gpu::RegionCount*>(readback::take(g_counts_readback, &slot));
+            if (!counts) { return; }
+            g_pixels.clear();
+            const std::vector<u32>& keys = g_counts_keys[slot];
+            for (size_t i = 0; i < keys.size(); i++) { g_pixels.push_back({keys[i], counts[i].count}); }
+        }
+
+        void record_counts_readback(const graph::record_ctx_t& rc, const void* data)
+        {
+            const graph::buffer_h counts = *static_cast<const graph::buffer_h*>(data);
+            readback::record(rc.cmd, g_counts_readback, graph::buffer(*rc.graph, counts));
+        }
 
         struct pass_t
         {
@@ -204,11 +231,15 @@ namespace tau::renderer::regions
         g_levels = 0;
         g_keys.clear();
         g_prev_keys.clear();
+        g_counts_readback.reset();
+        for (std::vector<u32>& k : g_counts_keys) { k.clear(); }
+        g_pixels.clear();
     }
 
     void plan(const frame::render_view_t& main, const render_scene_t* scene, const view_settings_t& set, u32 slots,
               u64 frame_number)
     {
+        collect_counts();
         g_prev_keys.swap(g_keys);
         g_keys.clear();
         g_list.clear();
@@ -307,7 +338,8 @@ namespace tau::renderer::regions
             return;
         }
         t.regions.count = static_cast<u32>(g_list.size());
-        t.regions.counts = graph::create_buffer(g, "RegionCounts", {u64(t.regions.count) * sizeof(gpu::RegionCount)});
+        // every slot: the readback copies a fixed size
+        t.regions.counts = graph::create_buffer(g, "RegionCounts", {u64(MAX_REGIONS) * sizeof(gpu::RegionCount)});
         const graph::pass_h clear = graph::add_pass(g, "RegionCountsClear", &record_counts_clear, t.regions.counts);
         graph::use(g, clear, t.regions.counts, graph::access_e::TRANSFER_DST);
         std::vector<gpu::ViewRegion> table(g_list.size());
@@ -400,13 +432,49 @@ namespace tau::renderer::regions
         pass_t p;
         p.params.regions = t.regions.table;
         p.params.region_count = t.regions.count;
+        p.vis = t.vis;
         p.ids = t.regions.ids;
         p.normal = t.gbuffer.normal;
         p.view_hash = t.view.name_hash;
         p.extent = graph::extent(g, t.regions.ids);
         const graph::pass_h pass = graph::add_pass(g, "RegionNormals", &record_normals, p);
+        graph::use(g, pass, t.vis, graph::access_e::STORAGE_READ);
         graph::use(g, pass, t.regions.ids, graph::access_e::STORAGE_READ);
         graph::use(g, pass, t.gbuffer.normal, graph::access_e::STORAGE_READ_WRITE);
+
+        // the pixel counts, every level's mask done
+        if (!g_counts_readback.valid())
+        {
+            readback::create(g_counts_readback, u64(MAX_REGIONS) * sizeof(gpu::RegionCount), "readback: region counts");
+        }
+        g_counts_keys[g.frame_slot] = g_keys;
+        const graph::pass_h rb = graph::add_pass(g, "RegionCountsReadback", &record_counts_readback, t.regions.counts,
+                                                 graph::PASS_SIDE_EFFECT);
+        graph::use(g, rb, t.regions.counts, graph::access_e::TRANSFER_SRC);
+    }
+
+    u32 pixels(u32 view_hash)
+    {
+        for (const auto& [key, count] : g_pixels)
+        {
+            if (key == view_hash) { return count; }
+        }
+        return ~0u;
+    }
+
+    void write_stats(u32, stats::sink_t& out)
+    {
+        if (g_list.empty()) { return; }
+        std::string counts;
+        u32 empty = 0;
+        for (const region_t& r : g_list)
+        {
+            const u32 n = pixels(r.view_hash);
+            counts += std::format("{}{}", counts.empty() ? "" : " ", n == ~0u ? std::string("?") : std::to_string(n));
+            if (n == 0) { empty++; }
+        }
+        out.line("view regions: {} planned in {} level(s), {} without pixels; pixels per region (last read) {}",
+                 g_list.size(), g_levels, empty, counts);
     }
 
     void add_depth(graph::graph_t& g, const frame::view_targets_t& t, u32 region, graph::image_h out)

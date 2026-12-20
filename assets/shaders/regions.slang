@@ -146,8 +146,8 @@ void cs_region_normals(uint3 tid: SV_DispatchThreadID)
     const ViewRegion v = getBufferAs<ViewRegion>(p.regions)[r - 1u];
     RWTexture2D<float4> normal = getStorageImage(p.normal);
     const float4 nrm = normal[tid.xy];
-    // nothing drawn: its zeros stay
-    if (all(nrm == 0.0f)) { return; }
+    // nothing drawn: its zeros stay (zeros are +z too: the visibility buffer tells)
+    if (all(nrm == 0.0f) && getStorageImageUint(p.vis)[tid.xy] == TAU_VIS_NONE) { return; }
     const float3 n = mul(v.to_view, float4(oct_decode(nrm.xy), 0.0f));
     const float3 ng = mul(v.to_view, float4(oct_decode(nrm.zw), 0.0f));
     normal[tid.xy] = float4(oct_encode(n), oct_encode(ng));

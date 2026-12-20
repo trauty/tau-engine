@@ -729,6 +729,7 @@ TAU_SHARED_CHECK((TAU_GI_TRACE_SETS + 1u) * TAU_GI_PROBES_PER_CASCADE * TAU_GI_P
 // DirLightFitParams.flags
 #define TAU_DIR_LIGHT_FIT_RESET 1u           // the atlas and the fit state hold nothing: every cascade renders
 #define TAU_DIR_LIGHT_FIT_CASTERS_CHANGED 2u // a caster moved, came or went: no cascade is skipped as unchanged
+#define TAU_DIR_LIGHT_FIT_REGION 4u          // a view region's: no pixel in its depth range, nothing renders
 
 // an instance index naming none (a ray's miss, a surface whose instance the context does not know)
 #define TAU_INSTANCE_NONE 0xFFFFFFFFu
