@@ -203,11 +203,11 @@ namespace tau::gpu
         uint ids;
         uint normal;
         uint link_count;
-        // the region ids a reset empties: [first, last]
+        // the region ids a reset empties: [first, last]; a region's depth: first (0: the view's own pixels)
         uint first;
         uint last;
         uint region_count;
-        uint _pad;
+        uint depth; // sampled id: the scene depth (a region's depth)
     };
 
     // a draw's instances at pc.object_buffer; lines at pc.material_buffer with the width's bits in pc.custom_data,
@@ -1347,6 +1347,8 @@ namespace tau::gpu
         LightRefs lights;
         uint fog; // 1: the fog was applied over the image this frame, surfaces take it at their own depth
         uint _pad;
+        // world, kept where dot(xyz, p) + w >= 0: a view region's exit (the view's own: 0, 0, 0, 1)
+        float4 clip;
     };
 
     // vis_view.slang's cs_gbuffer_view; storage ids
@@ -1558,7 +1560,7 @@ namespace tau::gpu
     X(GbufferViewParams, 152)                                                                                          \
     X(ScreenAmbientRefs, 32)                                                                                           \
     X(DirectLightParams, 160)                                                                                          \
-    X(TransparentParams, 64)                                                                                           \
+    X(TransparentParams, 80)                                                                                           \
     X(OutlineParams, 96)                                                                                               \
     X(DirLightCascade, 112)                                                                                            \
     X(DirLightCascades, 496)                                                                                           \

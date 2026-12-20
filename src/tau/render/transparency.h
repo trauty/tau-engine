@@ -11,7 +11,10 @@ namespace tau::renderer { struct render_scene_t; }
 // instances blend in order), each double-sided meshlet's back faces before its front faces, drawn over the fogged image
 // (or a copy of the lit image: the lit image stays the next frame's screen reuse source, transparent surfaces never
 // enter it; a copy of the fogged image too where the anti-aliasing reads the image under them), depth-tested against
-// the opaque surfaces; nothing enters the depth, motion or the visibility buffer
+// the opaque surfaces; nothing enters the depth, motion or the visibility buffer. With view regions (regions.h) each
+// region draws its own list (through its pyramid, with its camera, clipped at its exit) against a depth of its own
+// (its pixels', a deeper link's surface where the view goes on, the nearest elsewhere), the deepest level first, the
+// view's own list last against the links' surfaces on region pixels
 namespace tau::renderer::transparency
 {
     void init();
@@ -24,12 +27,14 @@ namespace tau::renderer::transparency
 
     struct stats_t
     {
-        // the scene's transparent instances, those drawn this frame (a meshlet inside the view), their meshlets drawn,
-        // the draws (runs of one instance and pipeline in the sorted order)
+        // the scene's transparent instances, those drawn this frame (a meshlet inside the view; per list: the view's
+        // and each view region's), their meshlets drawn, the draws (runs of one instance and pipeline in the sorted
+        // order), the view regions drawing some
         u32 listed = 0;
         u32 drawn = 0;
         u32 meshlets = 0;
         u32 draws = 0;
+        u32 regions = 0;
         // the image under them copied (no fog this frame, or the anti-aliasing reads it: aa::reads_opaque)
         bool copied = false;
     };

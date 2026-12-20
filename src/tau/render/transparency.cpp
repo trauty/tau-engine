@@ -11,6 +11,7 @@
 #include "tau/render/materials.h"
 #include "tau/render/post/aa.h"
 #include "tau/render/reflection_probes.h"
+#include "tau/render/regions.h"
 #include "tau/render/scene.h"
 #include "tau/render/settings.h"
 #include "tau/render/sky.h"
@@ -63,18 +64,29 @@ namespace tau::renderer::transparency
             u32 first = 0;
             u32 count = 0;
         };
-        // a view's build: the entries far to near (a meshlet | TAU_TRANSPARENT_BACK for its back faces), their runs
-        // (the pass carries them)
+        // a list's entries far to near (a meshlet | TAU_TRANSPARENT_BACK for its back faces), their runs (the pass
+        // carries them)
+        struct list_t
+        {
+            std::vector<u32> entries;
+            std::vector<run_t> runs;
+            u32 drawn = 0;
+            u32 meshlets = 0;
+        };
+        // a view's build: its own list, then one per view region (regions::list's order)
         std::vector<item_t> g_items;
         std::vector<instance_t> g_instances;
-        std::vector<u32> g_entries;
-        std::vector<run_t> g_runs;
+        std::vector<list_t> g_lists;
 
         // its runs after it (graph::pass_list)
         struct pass_t
         {
             frame::world_targets_t::lights_t lights;
             VkDeviceAddress entries = 0;
+            // a view region's: its exit, its pixel count skipping the draws when empty
+            vec4 clip = {0.0f, 0.0f, 0.0f, 1.0f};
+            graph::buffer_h predicate;
+            u32 predicate_offset = 0;
             u32 view_hash = 0;
             bool fog = false;
         };
@@ -92,9 +104,19 @@ namespace tau::renderer::transparency
             const gpu::TransparentParams params = {
                 .lights = light_grid::refs(*rc.graph, p.lights),
                 .fog = p.fog ? 1u : 0u,
+                .clip = p.clip,
             };
             const VkDeviceAddress address = upload_frame_data(&params, sizeof(params));
             const u32 globals = frame::view_globals_offset(p.view_hash);
+            if (p.predicate.valid())
+            {
+                const VkConditionalRenderingBeginInfoEXT cond = {
+                    .sType = VK_STRUCTURE_TYPE_CONDITIONAL_RENDERING_BEGIN_INFO_EXT,
+                    .buffer = graph::buffer(*rc.graph, p.predicate),
+                    .offset = p.predicate_offset,
+                };
+                vkCmdBeginConditionalRenderingEXT(rc.cmd, &cond);
+            }
             pipelines::pipeline_h bound;
             for (const run_t& r : graph::pass_list<pass_t, run_t>(data))
             {
@@ -112,6 +134,7 @@ namespace tau::renderer::transparency
                     pipelines::draw_groups(rc.cmd, std::min(r.count - at, g_max_groups), 1);
                 }
             }
+            if (p.predicate.valid()) { vkCmdEndConditionalRenderingEXT(rc.cmd); }
         }
 
         void record_copy(const graph::record_ctx_t& rc, const void* data)
@@ -135,24 +158,25 @@ namespace tau::renderer::transparency
         }
 
         // inside every plane (the box's farthest corner along each normal)
-        bool box_visible(const vec4 planes[6], const vec3& lo, const vec3& hi)
+        bool box_visible(std::span<const vec4> planes, const vec3& lo, const vec3& hi)
         {
-            for (i32 i = 0; i < 6; i++)
+            for (const vec4& p : planes)
             {
-                const vec4& p = planes[i];
                 const vec3 far = {p.x >= 0.0f ? hi.x : lo.x, p.y >= 0.0f ? hi.y : lo.y, p.z >= 0.0f ? hi.z : lo.z};
                 if (p.x * far.x + p.y * far.y + p.z * far.z + p.w < 0.0f) { return false; }
             }
             return true;
         }
 
-        // the visible level-0 meshlets of the scene's transparent instances, far to near by their spheres' centres
-        // (ties by slot and meshlet: the same order every run), each double-sided one's back faces before its front
-        // faces, in runs of one instance and pipeline
-        void collect(render_scene_t& scene, const frame::render_view_t& view, u32 switches)
+        // the level-0 meshlets of the scene's transparent instances inside planes, far to near from eye by their
+        // spheres' centres (ties by slot and meshlet: the same order every run), each double-sided one's back faces
+        // before its front faces, in runs of one instance and pipeline
+        void collect(render_scene_t& scene, std::span<const vec4> planes, const vec3& eye, u32 switches, list_t& out)
         {
-            vec4 planes[6];
-            frustum_planes(view.view_proj, planes);
+            g_items.clear();
+            g_instances.clear();
+            out.entries.clear();
+            out.runs.clear();
             // one lock each for the whole list, in scene.cpp's order
             const auto instances = table::lock(std::as_const(scene.instances));
             const geometry::parts_lock_t parts = geometry::lock_parts();
@@ -202,7 +226,7 @@ namespace tau::renderer::transparency
                     bool inside = true;
                     for (const vec4& p : planes) { inside = inside && p.x * c.x + p.y * c.y + p.z * c.z + p.w >= -r; }
                     if (!inside) { continue; }
-                    const vec3 to = c - view.position;
+                    const vec3 to = c - eye;
                     g_items.push_back({dot(to, to), slot, i, instance});
                 }
                 if (g_items.size() == before) { continue; }
@@ -218,21 +242,54 @@ namespace tau::renderer::transparency
             {
                 const instance_t& in = g_instances[it.instance];
                 const u32 sides = in.two_sided ? 2u : 1u;
-                if (g_runs.empty() || g_runs.back().slot != it.slot || !(g_runs.back().pipeline == in.pipeline))
+                if (out.runs.empty() || out.runs.back().slot != it.slot || !(out.runs.back().pipeline == in.pipeline))
                 {
-                    g_runs.push_back({it.slot, in.pipeline, static_cast<u32>(g_entries.size()), 0});
+                    out.runs.push_back({it.slot, in.pipeline, static_cast<u32>(out.entries.size()), 0});
                 }
                 if (in.two_sided)
                 {
-                    g_entries.push_back(it.meshlet | TAU_TRANSPARENT_BACK);
-                    g_entries.push_back(it.meshlet);
+                    out.entries.push_back(it.meshlet | TAU_TRANSPARENT_BACK);
+                    out.entries.push_back(it.meshlet);
                 }
                 else
                 {
-                    g_entries.push_back(it.meshlet);
+                    out.entries.push_back(it.meshlet);
                 }
-                g_runs.back().count += sides;
+                out.runs.back().count += sides;
             }
+            out.drawn = static_cast<u32>(g_instances.size());
+            out.meshlets = static_cast<u32>(g_items.size());
+        }
+
+        // a list's draws over v.scene_color against depth (the view's, or a region's own: its camera, its exit)
+        void add_draws(graph::graph_t& g, const frame::world_targets_t& w, const frame::view_targets_t& t,
+                       const list_t& list, pass_t data, graph::image_h depth, stats_t& view_stats)
+        {
+            using graph::access_e;
+            data.lights = w.lights;
+            data.entries = upload_frame_data(list.entries.data(), list.entries.size() * sizeof(u32));
+            const graph::pass_h pass =
+                graph::add_pass(g, data.predicate.valid() ? "RegionTransparency" : "Transparency", &record, data,
+                                std::span<const run_t>(list.runs));
+            graph::use(g, pass, t.scene_color, access_e::COLOR_READ_WRITE);
+            graph::use(g, pass, depth, access_e::DEPTH_READ);
+            if (data.predicate.valid())
+            {
+                graph::use(g, pass, data.predicate, access_e::CONDITIONAL);
+                volumetrics::use_region_grid(g, pass);
+            }
+            frame::use_tables(g, pass, w);
+            light_grid::use(g, pass, w.lights);
+            dir_light_shadows::use(g, pass, t.dir_light);
+            light_shadows::use(g, pass, w.local_shadows);
+            sky::use(g, pass, w.sky);
+            gi::use(g, pass, w);
+            reflection_probes::use(g, pass, w);
+            volumetrics::use(g, pass, t);
+
+            view_stats.drawn += list.drawn;
+            view_stats.meshlets += list.meshlets;
+            for (const run_t& r : list.runs) { view_stats.draws += (r.count + g_max_groups - 1) / g_max_groups; }
         }
     } // namespace
 
@@ -251,8 +308,7 @@ namespace tau::renderer::transparency
         g_shaded = {};
         g_items = {};
         g_instances = {};
-        g_entries = {};
-        g_runs = {};
+        g_lists = {};
         g_stats.clear();
     }
 
@@ -263,10 +319,6 @@ namespace tau::renderer::transparency
         using graph::access_e;
         stats_t& view_stats = g_stats.get(view.name_hash);
         view_stats = {};
-        g_items.clear();
-        g_instances.clear();
-        g_entries.clear();
-        g_runs.clear();
         if (!scene || scene->transparent.empty() || !t.scene_color.valid() || !t.scene_depth.valid()) { return; }
         view_stats.listed = static_cast<u32>(scene->transparent.size());
         if (!t.settings->debug.lighting.transparency) { return; }
@@ -274,8 +326,24 @@ namespace tau::renderer::transparency
         const bool full = (w.lights.count > 0 && volumetrics::lights_in_medium()) || volumetrics::dense_media() ||
                           t.fog.lights.valid();
         const bool untested = light_shadows::untested_in_view(w, view.name_hash);
-        collect(*scene, view, (full ? 1u : 0u) | (untested ? 2u : 0u));
-        if (g_runs.empty()) { return; }
+        const u32 switches = (full ? 1u : 0u) | (untested ? 2u : 0u);
+        // the view's list, then its regions': each through its pyramid (the exit, the surface's edges) from its camera
+        const std::span<const regions::region_t> region_list =
+            t.regions.count > 0 ? regions::list() : std::span<const regions::region_t>{};
+        g_lists.resize(1 + region_list.size());
+        vec4 planes[11];
+        frustum_planes(view.view_proj, planes);
+        collect(*scene, std::span<const vec4>(planes, 6), view.position, switches, g_lists[0]);
+        bool any = !g_lists[0].runs.empty();
+        for (size_t i = 0; i < region_list.size(); i++)
+        {
+            const regions::region_t& r = region_list[i];
+            frustum_planes(r.view.view_proj, planes);
+            std::copy_n(r.planes, 5, planes + 6);
+            collect(*scene, std::span<const vec4>(planes, 11), r.view.position, switches, g_lists[1 + i]);
+            any = any || !g_lists[1 + i].runs.empty();
+        }
+        if (!any) { return; }
 
         // the lit image stays the reuse source; the fogged one where the anti-aliasing reads the opaque image
         const bool keep_opaque = aa::reads_opaque(view.aa_mode);
@@ -298,27 +366,41 @@ namespace tau::renderer::transparency
             view_stats.copied = true;
         }
 
-        const pass_t data = {
-            .lights = w.lights,
-            .entries = upload_frame_data(g_entries.data(), g_entries.size() * sizeof(u32)),
-            .view_hash = t.view.name_hash,
-            .fog = fogged,
-        };
-        const graph::pass_h pass = graph::add_pass(g, "Transparency", &record, data, std::span<const run_t>(g_runs));
-        graph::use(g, pass, t.scene_color, access_e::COLOR_READ_WRITE);
-        graph::use(g, pass, t.scene_depth, access_e::DEPTH_READ);
-        frame::use_tables(g, pass, w);
-        light_grid::use(g, pass, w.lights);
-        dir_light_shadows::use(g, pass, t.dir_light);
-        light_shadows::use(g, pass, w.local_shadows);
-        sky::use(g, pass, w.sky);
-        gi::use(g, pass, w);
-        reflection_probes::use(g, pass, w);
-        volumetrics::use(g, pass, t);
-
-        view_stats.drawn = static_cast<u32>(g_instances.size());
-        view_stats.meshlets = static_cast<u32>(g_items.size());
-        for (const run_t& r : g_runs) { view_stats.draws += (r.count + g_max_groups - 1) / g_max_groups; }
+        // with regions every list draws against a depth of its own: the deepest level first, the view's last
+        graph::image_h depth = t.scene_depth;
+        if (!region_list.empty())
+        {
+            const VkExtent2D extent = graph::extent(g, t.scene_depth);
+            VkClearValue nearest = {};
+            nearest.depthStencil.depth = 1.0f;
+            depth = graph::create_image(g, "RegionDepth",
+                                        {.format = graph::format(g, t.scene_depth),
+                                         .width = extent.width,
+                                         .height = extent.height,
+                                         .clear = nearest});
+            for (u32 level = regions::levels(); level >= 1; level--)
+            {
+                for (size_t i = 0; i < region_list.size(); i++)
+                {
+                    const regions::region_t& r = region_list[i];
+                    if (r.level != level || g_lists[1 + i].runs.empty()) { continue; }
+                    regions::add_depth(g, t, r.id, depth);
+                    add_draws(g, w, t, g_lists[1 + i],
+                              {.clip = r.planes[0],
+                               .predicate = t.regions.counts,
+                               .predicate_offset = regions::predicate_offset(r.id),
+                               .view_hash = r.view_hash,
+                               .fog = fogged},
+                              depth, view_stats);
+                    view_stats.regions++;
+                }
+            }
+            if (!g_lists[0].runs.empty()) { regions::add_depth(g, t, 0, depth); }
+        }
+        if (!g_lists[0].runs.empty())
+        {
+            add_draws(g, w, t, g_lists[0], {.view_hash = view.name_hash, .fog = fogged}, depth, view_stats);
+        }
     }
 
     stats_t stats(u32 view_hash)
@@ -331,7 +413,9 @@ namespace tau::renderer::transparency
     {
         const stats_t* s = g_stats.find(view_hash);
         if (!s || s->listed == 0) { return; }
-        out.line("transparent: {} instances, {} drawn, {} meshlets in {} draws{}", s->listed, s->drawn, s->meshlets,
-                 s->draws, s->copied ? ", image under them copied" : "");
+        out.line("transparent: {} instances, {} drawn, {} meshlets in {} draws{}{}", s->listed, s->drawn, s->meshlets,
+                 s->draws,
+                 s->regions != 0 ? fmt::format(", {} view regions drawing theirs", s->regions) : std::string(),
+                 s->copied ? ", image under them copied" : "");
     }
 } // namespace tau::renderer::transparency

@@ -72,6 +72,12 @@ namespace tau::renderer::regions
     void add_reset(graph::graph_t& g, const frame::view_targets_t& t, u32 level);
     // after every resolve: the region pixels' normals into the view's camera space
     void add_normals(graph::graph_t& g, const frame::view_targets_t& t);
+    // a region's own depth into out for a pass drawing in its world (the transparent surfaces): over its rectangle its
+    // pixels' depth, a deeper link's surface where the view goes on through it, the nearest elsewhere (out cleared to
+    // it); region 0: the view's own, the whole image. An empty region draws nothing (predicate_offset)
+    void add_depth(graph::graph_t& g, const frame::view_targets_t& t, u32 region, graph::image_h out);
+    // the conditional rendering of a region's draws: its pixel count in t.regions.counts
+    u32 predicate_offset(u32 region);
     // a pass reading region pixels or last frame's (tau_regions.slang)
     void use(graph::graph_t& g, graph::pass_h pass, const frame::view_targets_t& t);
     // the view's world passes take their region kernels (the REGIONS switch)

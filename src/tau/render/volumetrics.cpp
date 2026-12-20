@@ -1409,6 +1409,13 @@ namespace tau::renderer::volumetrics
         use_per_pixel(g, pass, t);
     }
 
+    void use_region_grid(graph::graph_t& g, graph::pass_h pass)
+    {
+        if (!g_frame.region_integrated.valid()) { return; }
+        graph::use(g, pass, g_frame.region_integrated, graph::access_e::SAMPLED);
+        for (const graph::image_h im : g_frame.region_sh) { graph::use(g, pass, im, graph::access_e::SAMPLED); }
+    }
+
     void use_source(graph::graph_t& g, graph::pass_h pass, const frame::view_targets_t& t)
     {
         use_media(g, pass);

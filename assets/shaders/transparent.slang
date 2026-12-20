@@ -1,6 +1,7 @@
 // the transparent domain (transparency.h), forward over the fogged image: level-0 meshlets back to front, a
-// double-sided one's back faces before its front faces, depth-tested against the opaque surfaces, blended dst = colour
-// + dst x transmittance (dual source). Thin surfaces: of the covered share (alpha) the transmission x (1 - F) passes
+// double-sided one's back faces before its front faces, depth-tested against the opaque surfaces (a view region's
+// through its camera, clipped at its exit, against a depth of its own), blended dst = colour + dst x transmittance
+// (dual source). Thin surfaces: of the covered share (alpha) the transmission x (1 - F) passes
 // tinted by the albedo (no refraction offset), the rest reflects and scatters with the albedo x (1 - transmission). Lit
 // by the directional light and the light grid's lights through the shadow maps (fixed taps, else rays), the GI from
 // the froxels' SH (the probes outside the grid), the reflection probes over the specular ambient at ao 1; fogged at
@@ -35,7 +36,19 @@ static const float ROUGHNESS_MIN = 0.03f;
 TransparentParams* params() { return (TransparentParams*)pc.object_buffer; }
 
 struct TransparentVertex
-{ float4 position : SV_Position; };
+{
+    float4 position : SV_Position;
+    // TransparentParams.clip: a view region's exit
+    float clip : SV_ClipDistance0;
+};
+
+// the vertex path's: the fragments' input (TransparentInput) and the clip distance
+struct TransparentVertexOut
+{
+    float4 position : SV_Position;
+    float clip : SV_ClipDistance0;
+    nointerpolation uint id : TEXCOORD0;
+};
 
 struct TransparentPrimitive
 {
@@ -89,9 +102,10 @@ void ms_transparent(uint lane: SV_GroupThreadID, uint3 gid: SV_GroupID,
     SetMeshOutputCounts(vertex_count, triangle_count);
     if (lane < vertex_count)
     {
-        const float3 position = part_position(part, meshlet_vertex(part, m, lane));
+        const float3 w = mul(inst.world, float4(part_position(part, meshlet_vertex(part, m, lane)), 1.0f));
         TransparentVertex o;
-        o.position = mul(globals.view_proj, float4(mul(inst.world, float4(position, 1.0f)), 1.0f));
+        o.position = mul(globals.view_proj, float4(w, 1.0f));
+        o.clip = dot(params().clip.xyz, w) + params().clip.w;
         verts[lane] = o;
     }
     for (uint t = lane; t < triangle_count; t += TAU_MESHLET_MAX_VERTICES)
@@ -109,7 +123,7 @@ void ms_transparent(uint lane: SV_GroupThreadID, uint3 gid: SV_GroupID,
 }
 
 [shader("vertex")]
-TransparentInput vs_transparent(uint vid: SV_VulkanVertexID)
+TransparentVertexOut vs_transparent(uint vid: SV_VulkanVertexID)
 {
     const SlotCorner s = group_corner(vid);
     Instance* inst = (Instance*)globals.instances + pc.custom_data;
@@ -117,8 +131,9 @@ TransparentInput vs_transparent(uint vid: SV_VulkanVertexID)
     const uint entry = ((uint*)pc.material_buffer)[s.group];
     const uint local = entry & ~TAU_TRANSPARENT_BACK;
     const bool back = (entry & TAU_TRANSPARENT_BACK) != 0u;
-    TransparentInput o;
+    TransparentVertexOut o;
     o.position = SLOT_CULLED;
+    o.clip = 1.0f;
     o.id = 0u;
     if (local >= part.lods[0].meshlet_count) { return o; }
     const uint meshlet = part.lods[0].first_meshlet + local;
@@ -131,8 +146,9 @@ TransparentInput vs_transparent(uint vid: SV_VulkanVertexID)
         mul(inst.normal, float4(cross(part_position(part, tri.y) - o0, part_position(part, tri.z) - o0), 0.0f));
     const float3 w0 = mul(inst.world, float4(o0, 1.0f));
     if ((dot(ng, globals.camera_pos.xyz - w0) >= 0.0f) == back) { return o; }
-    const float3 position = part_position(part, tri[s.corner]);
-    o.position = mul(globals.view_proj, float4(mul(inst.world, float4(position, 1.0f)), 1.0f));
+    const float3 w = mul(inst.world, float4(part_position(part, tri[s.corner]), 1.0f));
+    o.position = mul(globals.view_proj, float4(w, 1.0f));
+    o.clip = dot(params().clip.xyz, w) + params().clip.w;
     o.id = meshlet << TAU_MESHLET_TRIANGLE_BITS | s.triangle;
     return o;
 }

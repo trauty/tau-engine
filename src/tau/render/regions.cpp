@@ -25,6 +25,7 @@ namespace tau::renderer::regions
         pipelines::pipeline_h g_args;
         pipelines::pipeline_h g_reset;
         pipelines::pipeline_h g_normals;
+        pipelines::pipeline_h g_depth;
         std::vector<region_t> g_list;
         u32 g_levels = 0;
         // the drawn regions' keys (view_hash) by id - 1: this frame's, last frame's (ViewRegion.prev_id's source)
@@ -37,6 +38,7 @@ namespace tau::renderer::regions
             graph::image_h vis;
             graph::image_h ids;
             graph::image_h normal;
+            graph::image_h depth;
             graph::buffer_h clusters;
             graph::buffer_h counts;
             u32 view_hash = 0;
@@ -51,6 +53,7 @@ namespace tau::renderer::regions
             o.vis = p.vis.valid() ? graph::storage_id(g, p.vis) : 0;
             o.ids = graph::storage_id(g, p.ids);
             o.normal = p.normal.valid() ? graph::storage_id(g, p.normal) : 0;
+            o.depth = p.depth.valid() ? graph::sampled_id(g, p.depth) : 0;
             return o;
         }
 
@@ -85,6 +88,26 @@ namespace tau::renderer::regions
             if (!pipelines::bind(rc, g_reset, frame::view_globals_offset(p.view_hash))) { return; }
             pipelines::push(rc.cmd, {upload_frame_data(&params, sizeof(params)), 0, 0, 0});
             vkCmdDraw(rc.cmd, 3, 1, 0, 0);
+        }
+
+        void record_depth(const graph::record_ctx_t& rc, const void* data)
+        {
+            const pass_t& p = *static_cast<const pass_t*>(data);
+            const gpu::RegionParams params = resolved(*rc.graph, p);
+            if (!pipelines::bind(rc, g_depth, frame::view_globals_offset(p.view_hash))) { return; }
+            pipelines::push(rc.cmd, {upload_frame_data(&params, sizeof(params)), 0, 0, 0});
+            const bool region = p.params.first != 0;
+            if (region)
+            {
+                const VkConditionalRenderingBeginInfoEXT cond = {
+                    .sType = VK_STRUCTURE_TYPE_CONDITIONAL_RENDERING_BEGIN_INFO_EXT,
+                    .buffer = graph::buffer(*rc.graph, p.counts),
+                    .offset = predicate_offset(p.params.first),
+                };
+                vkCmdBeginConditionalRenderingEXT(rc.cmd, &cond);
+            }
+            vkCmdDraw(rc.cmd, 6, 1, 0, 0);
+            if (region) { vkCmdEndConditionalRenderingEXT(rc.cmd); }
         }
 
         void record_counts_clear(const graph::record_ctx_t& rc, const void* data)
@@ -171,11 +194,12 @@ namespace tau::renderer::regions
         g_args = pipelines::find(SHADER_PATH, "cs_region_args");
         g_reset = pipelines::find(SHADER_PATH, "fs_region_reset");
         g_normals = pipelines::find(SHADER_PATH, "cs_region_normals");
+        g_depth = pipelines::find(SHADER_PATH, "fs_region_depth");
     }
 
     void shutdown()
     {
-        g_mask = g_args = g_reset = g_normals = {};
+        g_mask = g_args = g_reset = g_normals = g_depth = {};
         g_list.clear();
         g_levels = 0;
         g_keys.clear();
@@ -384,6 +408,29 @@ namespace tau::renderer::regions
         graph::use(g, pass, t.regions.ids, graph::access_e::STORAGE_READ);
         graph::use(g, pass, t.gbuffer.normal, graph::access_e::STORAGE_READ_WRITE);
     }
+
+    void add_depth(graph::graph_t& g, const frame::view_targets_t& t, u32 region, graph::image_h out)
+    {
+        if (!t.regions.ids.valid()) { return; }
+        pass_t p;
+        p.params.first = region;
+        p.ids = t.regions.ids;
+        p.counts = region != 0 ? t.regions.counts : graph::buffer_h{};
+        p.depth = t.scene_depth;
+        p.view_hash = t.view.name_hash;
+        const graph::pass_h pass = graph::add_pass(g, "RegionDepth", &record_depth, p);
+        graph::use(g, pass, t.regions.ids, graph::access_e::STORAGE_READ);
+        graph::use(g, pass, t.scene_depth, graph::access_e::SAMPLED);
+        if (region != 0)
+        {
+            graph::use(g, pass, t.regions.counts, graph::access_e::STORAGE_READ);
+            graph::use(g, pass, t.regions.counts, graph::access_e::CONDITIONAL);
+        }
+        graph::use(g, pass, out, graph::access_e::DEPTH_WRITE,
+                   region != 0 ? graph::load_e::CLEAR : graph::load_e::DONT_CARE);
+    }
+
+    u32 predicate_offset(u32 region) { return (region - 1) * u32(sizeof(gpu::RegionCount)); }
 
     bool active(const frame::view_targets_t& t) { return t.regions.ids.valid(); }
 

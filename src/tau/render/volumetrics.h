@@ -58,6 +58,8 @@ namespace tau::renderer::volumetrics
     // a pass reading the grid after build (froxel_fog, froxel_gi_sh, froxel_ray), and the per-pixel lights and the
     // march once they ran
     void use(graph::graph_t& g, graph::pass_h pass, const frame::view_targets_t& v);
+    // a pass of a region's view reading region_fog's grid (its integrated fog and GI SH) after build
+    void use_region_grid(graph::graph_t& g, graph::pass_h pass);
     // a pass reading only the integrated grid (froxel_fog, froxel_transmittance) and the medium
     void use_grid(graph::graph_t& g, graph::pass_h pass, const frame::view_targets_t& v);
     // a pass reading the main view's source before build (the GI's world passes)

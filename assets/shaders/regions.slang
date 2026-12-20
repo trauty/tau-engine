@@ -5,8 +5,11 @@
 //   vs / fs_region_reset: the level's pixels emptied (no cluster, depth 0) for its regions' prepasses
 //   cs_region_normals: after the resolves, the region pixels' normals into the view's camera space (the G-buffer
 //     holds the far side as the main camera sees it)
+//   vs / fs_region_depth: a region's own depth over its rectangle (first; 0: the view's, the whole image): its pixels'
+//     depth, a deeper link's surface where the view goes on through it, the nearest elsewhere
 import tau_globals;
 import tau_gbuffer;
+import tau_regions;
 import tau_view;
 
 #include "tau/rhi/shader_shared.h"
@@ -148,4 +151,57 @@ void cs_region_normals(uint3 tid: SV_DispatchThreadID)
     const float3 n = mul(v.to_view, float4(oct_decode(nrm.xy), 0.0f));
     const float3 ng = mul(v.to_view, float4(oct_decode(nrm.zw), 0.0f));
     normal[tid.xy] = float4(oct_encode(n), oct_encode(ng));
+}
+
+struct DepthVertex
+{
+    float4 position : SV_Position;
+};
+
+// two triangles over the region's rectangle (pixels min..max), the whole image for the view's own
+[shader("vertex")]
+DepthVertex vs_region_depth(uint vertex_id: SV_VertexID)
+{
+    RegionParams* p = params();
+    float2 lo = 0.0f;
+    float2 hi = float2(globals.render_size);
+    if (p.first != 0u)
+    {
+        const RegionCount c = ((RegionCount*)p.counts)[p.first - 1u];
+        lo = float2(c.min_x, c.min_y);
+        hi = float2(c.max_x, c.max_y) + 1.0f;
+    }
+    const uint k = vertex_id < 3u ? vertex_id : 6u - vertex_id;
+    const float2 px = lerp(lo, hi, float2(k & 1u, k >> 1u));
+    DepthVertex o;
+    o.position = float4(px * globals.inv_render_size * 2.0f - 1.0f, 0.0f, 1.0f);
+    return o;
+}
+
+// the main view's globals: the links' planes and the depth in its camera space
+[shader("fragment")]
+[Raster("vs_region_depth", "Opaque", 1, 1, "None")]
+[DepthState("Always", 0)]
+void fs_region_depth(DepthVertex v, out float depth: SV_Depth)
+{
+    RegionParams* p = params();
+    const uint2 px = uint2(v.position.xy);
+    const uint q = pixel_region(px);
+    if (q == p.first)
+    {
+        depth = getTexture(p.depth).Load(int3(px, 0)).r;
+        return;
+    }
+    // reverse depth: the near plane, no surface passes
+    depth = 1.0f;
+    const uint level = p.first != 0u ? view_region(p.first).level : 0u;
+    if (q == 0u || view_region(q).level <= level || chain_region(q, level) != p.first) { return; }
+    // where the view's ray crosses the next link's surface
+    const float4 plane = view_region(chain_region(q, level + 1u)).plane;
+    const float3 dir = unproject_rel(v.position.xy * globals.inv_render_size, 0.0f).xyz;
+    const float dn = dot(plane.xyz, dir);
+    const float t = -(dot(plane.xyz, globals.camera_pos.xyz) + plane.w) / dn;
+    if (!(t > 0.0f) || !isfinite(t)) { return; }
+    const float4 c = mul(globals.view_proj, float4(globals.camera_pos.xyz + dir * t, 1.0f));
+    depth = saturate(c.z / c.w);
 }

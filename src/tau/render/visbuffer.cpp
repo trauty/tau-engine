@@ -619,7 +619,7 @@ namespace tau::renderer::visbuffer
                                                .base = r.id * total,
                                                .planes = r.planes,
                                                .predicate = t.regions.counts,
-                                               .predicate_offset = (r.id - 1) * u32(sizeof(gpu::RegionCount))},
+                                               .predicate_offset = regions::predicate_offset(r.id)},
                                               rc))
                     {
                         continue;
