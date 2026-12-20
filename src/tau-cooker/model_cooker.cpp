@@ -40,6 +40,8 @@ namespace tau::cooker::model
 
         constexpr const char* SUB_ASSETS_KEY = "sub_assets";
         constexpr const char* PBR_SHADER = "engine://assets/shaders/pbr.slang";
+        // brighter emission clips the HDR targets and the GI's world data in scenes metered below ~EV100 4
+        constexpr f32 EMISSION_WARN_NITS = 1.0e6f;
 
         struct plan_t
         {
@@ -882,6 +884,15 @@ namespace tau::cooker::model
         for (size_t i = 0; i < desc.materials.size(); i++)
         {
             const material_desc_t& m = desc.materials[i];
+            const f32 nits = std::max({m.emissive[0], m.emissive[1], m.emissive[2]}) * m.emissive_strength *
+                             plan.settings.emission_scale;
+            if (nits > EMISSION_WARN_NITS)
+            {
+                TAU_LOG_WARN("MODEL_COOKER",
+                             "{}: material '{}' emits {:.3g} nits (emissive strength {} x emission_scale {}), past "
+                             "what the HDR targets and the GI hold in dim scenes",
+                             source, m.name, nits, m.emissive_strength, plan.settings.emission_scale);
+            }
             const fs::path out = cooked(dir, guid_of_name(plan.materials[i]), get_type_id<material_t>());
             if (material::write_material(material_json(m, image_paths, image_guids, plan.settings.emission_scale),
                                          out.generic_string(), source + "/" + plan.materials[i]))
