@@ -12,6 +12,7 @@ import tau_view;
 import tau_gbuffer;
 import tau_lighting;
 import tau_noise;
+import tau_regions;
 import tau_shadow;
 import tau_trace;
 import tau_color;
@@ -27,9 +28,10 @@ float3 view_rel(uint2 px, float depth)
     return world_rel(uv, depth);
 }
 
+// switch: REGIONS the view has regions (a region pixel's position and normal carried to the world, regions.h)
 [shader("compute")]
 [numthreads(8, 8, 1)]
-void cs_dir_light_vis(uint3 tid: SV_DispatchThreadID)
+void cs_dir_light_vis<let REGIONS : bool>(uint3 tid: SV_DispatchThreadID)
 {
     const DirLightVisParams p = getBufferAs<DirLightVisParams>(pc.object_buffer)[0];
     if (any(tid.xy >= globals.render_size)) { return; }
@@ -37,8 +39,14 @@ void cs_dir_light_vis(uint3 tid: SV_DispatchThreadID)
     float2 o = float2(-1.0f, 0.0f);
     if (depth > 0.0f)
     {
-        const float3 pos = globals.camera_pos.xyz + view_rel(tid.xy, depth);
-        const float3 ng = oct_decode(getStorageImage(p.normal)[tid.xy].zw);
+        float3 pos = globals.camera_pos.xyz + view_rel(tid.xy, depth);
+        float3 ng = oct_decode(getStorageImage(p.normal)[tid.xy].zw);
+        if (REGIONS)
+        {
+            const RegionFrame f = region_frame(tid.xy);
+            pos = f.point(pos);
+            ng = f.dir(ng);
+        }
         if (dot(ng, globals.dir_light_direction.xyz) > 0.0f)
         {
             float vis;
@@ -78,9 +86,10 @@ struct ShadowHistory : IHistoryRead
     }
 }
 
+// switch: REGIONS the view has regions (regions.h): the range and history of the pixel's region only
 [shader("compute")]
 [numthreads(8, 8, 1)]
-void cs_dir_light_temporal(uint3 tid: SV_DispatchThreadID)
+void cs_dir_light_temporal<let REGIONS : bool>(uint3 tid: SV_DispatchThreadID)
 {
     const DirLightVisParams p = getBufferAs<DirLightVisParams>(pc.object_buffer)[0];
     if (any(tid.xy >= globals.render_size)) { return; }
@@ -98,11 +107,14 @@ void cs_dir_light_temporal(uint3 tid: SV_DispatchThreadID)
     // this frame's 3x3 range (lit samples only)
     float lo = 1.0f;
     float hi = 0.0f;
+    const uint region = REGIONS ? pixel_region(uint2(px)) : 0u;
     for (int y = -1; y <= 1; y++)
     {
         for (int x = -1; x <= 1; x++)
         {
-            const float r = raw[clamp(px + int2(x, y), 0, last)].x;
+            const int2 q = clamp(px + int2(x, y), 0, last);
+            if (REGIONS && pixel_region(uint2(q)) != region) { continue; }
+            const float r = raw[q].x;
             if (r >= 0.0f)
             {
                 lo = min(lo, r);
@@ -128,8 +140,17 @@ void cs_dir_light_temporal(uint3 tid: SV_DispatchThreadID)
     const float2 motion = getStorageImage(p.motion)[px].xy;
     // jitter-free: a still camera reads its own pixel's history
     ShadowHistory r = { getStorageImage(p.hist_in), 0.0f, 0.0f, 0.0f, 0.0f };
-    history_fetch(dir_light_history_guide(p.prev_depth, p.prev_normal, pos, ng), r, history_pixel(uv, motion),
-                  last + 1);
+    if (REGIONS)
+    {
+        history_fetch(region_guide(dir_light_history_guide(p.prev_depth, p.prev_normal, pos, ng), region, 1u,
+                                   uint2(0u)),
+                      r, history_pixel(uv, motion), last + 1);
+    }
+    else
+    {
+        history_fetch(dir_light_history_guide(p.prev_depth, p.prev_normal, pos, ng), r, history_pixel(uv, motion),
+                      last + 1);
+    }
     float2 o = float2(v, 1.0f);
     if (r.hw > 1e-3f)
     {
@@ -142,9 +163,10 @@ void cs_dir_light_temporal(uint3 tid: SV_DispatchThreadID)
     out[px] = float4(o, 0.0f, 0.0f);
 }
 
+// switch: REGIONS the view has regions: taps of the pixel's region only
 [shader("compute")]
 [numthreads(8, 8, 1)]
-void cs_dir_light_spatial(uint3 tid: SV_DispatchThreadID)
+void cs_dir_light_spatial<let REGIONS : bool>(uint3 tid: SV_DispatchThreadID)
 {
     const DirLightVisParams p = getBufferAs<DirLightVisParams>(pc.object_buffer)[0];
     if (any(tid.xy >= globals.render_size)) { return; }
@@ -184,10 +206,12 @@ void cs_dir_light_spatial(uint3 tid: SV_DispatchThreadID)
         const float2x2 rot = float2x2(cos(a), -sin(a), sin(a), cos(a));
         float sum = h;
         float wsum = 1.0f;
+        const uint region = REGIONS ? pixel_region(uint2(px)) : 0u;
         for (uint i = 0; i < 16; i++)
         {
             const int2 q = px + int2(round(mul(rot, POISSON16[i]) * radius));
             if (any(q < 0) || any(q > last)) { continue; }
+            if (REGIONS && pixel_region(uint2(q)) != region) { continue; }
             const float d = depths.Load(int3(q, 0)).r;
             if (d <= 0.0f) { continue; }
             const float vq = hist[q].x;

@@ -5,7 +5,8 @@
 // (bilinear, each tap tested against last frame's depth and geometric normal) over HISTORY_S seconds, DYN_S on movers
 // and in proportion where the taps' rays saw one, in a compressed space (x / (1 + max)) where a bright outlier weighs
 // less. A pixel no tap matches is listed for cs_gi_upscale_fixup, which takes the probes there instead (the rare,
-// heavy path out of the main pass). Pre-exposed
+// heavy path out of the main pass). Pre-exposed. REGIONS (regions.h): taps and history of the pixel's region only, the
+// probes at its point in the world
 import tau_gbuffer;
 import tau_gi_screen;
 import tau_globals;
@@ -13,6 +14,7 @@ import tau_history;
 import tau_irradiance;
 import tau_noise;
 import tau_probes;
+import tau_regions;
 import tau_sampling;
 import tau_view;
 
@@ -42,7 +44,7 @@ struct UpscaleHistory : IHistoryRead
 }
 
 // FIXUP 0: a pixel without a matching tap goes to the list; 1: it takes the probes
-void upscale_pixel<let FIXUP : int>(GiUpscaleParams p, int2 px)
+void upscale_pixel<let FIXUP : int, let REGIONS : bool>(GiUpscaleParams p, int2 px)
 {
     const float depth = getTexture(p.depth).Load(int3(px, 0)).r;
     RWTexture2D<float4> gi_out = getStorageImage(p.gi_out);
@@ -66,7 +68,9 @@ void upscale_pixel<let FIXUP : int>(GiUpscaleParams p, int2 px)
     // the taps, in gather texels around the pixel: texel q holds this frame's pick q x scale + pick
     const int2 gsize = int2(gather_size(p.scale));
     const float scale = float(p.scale);
-    const float2 gc = (float2(px) - float2(gather_pick(p.scale, globals.noise_frame))) / scale;
+    const uint2 pick = gather_pick(p.scale, globals.noise_frame);
+    const float2 gc = (float2(px) - float2(pick)) / scale;
+    const uint region = REGIONS ? pixel_region(uint2(px)) : 0u;
     const float ang = frac(float(globals.noise_frame % 64u) / 1.618f) * PI;
     const float2x2 rot = float2x2(cos(ang), -sin(ang), sin(ang), cos(ang));
     float4 sh = 0.0f;
@@ -82,6 +86,7 @@ void upscale_pixel<let FIXUP : int>(GiUpscaleParams p, int2 px)
         const uint guide = getStorageImageUint(p.guide)[gp];
         const float d = guide_depth(guide);
         if (d <= 0.0f) { continue; }
+        if (REGIONS && pixel_region(min(uint2(gp) * p.scale + pick, globals.render_size - 1u)) != region) { continue; }
         // a floor on the first tap only: no match at all stays below the list's threshold
         const float w = saturate(1.0f - abs(depth / d - 1.0f) * TAU_GI_UPSCALE_DEPTH_K) *
                             pow(saturate(dot(ng, guide_normal(guide))), TAU_GI_UPSCALE_NORMAL_POW) +
@@ -127,7 +132,12 @@ void upscale_pixel<let FIXUP : int>(GiUpscaleParams p, int2 px)
     else
     {
         GiData* gi = gi_data();
-        curr = sample_irradiance(gi, pos, n, v) * (globals.exposure / gi_world_exposure(gi));
+        if (REGIONS)
+        {
+            const RegionFrame f = region_frame(uint2(px));
+            curr = sample_irradiance(gi, f.point(pos), f.dir(n), f.dir(v)) * (globals.exposure / gi_world_exposure(gi));
+        }
+        else { curr = sample_irradiance(gi, pos, n, v) * (globals.exposure / gi_world_exposure(gi)); }
     }
     // one bad sample never reaches the history
     if (!all(isfinite(curr)) || !isfinite(spec_ratio))
@@ -147,7 +157,15 @@ void upscale_pixel<let FIXUP : int>(GiUpscaleParams p, int2 px)
         const GiHistory last = gi_history(pos, motion);
         const float2 pp = history_pixel(uv, motion);
         UpscaleHistory r = { getStorageImage(p.gi_in), getStorageImageUint(p.side_in), 0.0f, 0.0f, 0.0f };
-        history_fetch(gi_history_guide(p.prev_depth, p.prev_normal, last, ng), r, pp, int2(globals.render_size));
+        if (REGIONS)
+        {
+            history_fetch(region_guide(gi_history_guide(p.prev_depth, p.prev_normal, last, ng), region, 1u, uint2(0u)),
+                          r, pp, int2(globals.render_size));
+        }
+        else
+        {
+            history_fetch(gi_history_guide(p.prev_depth, p.prev_normal, last, ng), r, pp, int2(globals.render_size));
+        }
         if (r.hw > 1e-3f)
         {
             float4 hist = r.hist / r.hw;
@@ -184,23 +202,24 @@ void upscale_pixel<let FIXUP : int>(GiUpscaleParams p, int2 px)
     side_out[px] = gi_side_pack(side, float2(u.w, noise_bytes(nz.y).x));
 }
 
+// switch: REGIONS the view has regions
 [shader("compute")]
 [numthreads(TAU_GI_UPSCALE_GROUP, TAU_GI_UPSCALE_GROUP, 1)]
-void cs_gi_upscale(uint3 tid: SV_DispatchThreadID)
+void cs_gi_upscale<let REGIONS : bool>(uint3 tid: SV_DispatchThreadID)
 {
     const GiUpscaleParams p = getBufferAs<GiUpscaleParams>(pc.object_buffer)[0];
     if (any(tid.xy >= globals.render_size)) { return; }
-    upscale_pixel<0>(p, int2(tid.xy));
+    upscale_pixel<0, REGIONS>(p, int2(tid.xy));
 }
 
 // the listed pixels, indirect
 [shader("compute")]
 [numthreads(TAU_GI_FIXUP_GROUP, 1, 1)]
-void cs_gi_upscale_fixup(uint3 tid: SV_DispatchThreadID)
+void cs_gi_upscale_fixup<let REGIONS : bool>(uint3 tid: SV_DispatchThreadID)
 {
     const GiUpscaleParams p = getBufferAs<GiUpscaleParams>(pc.object_buffer)[0];
     uint* list = (uint*)p.fixup;
     if (tid.x >= list[3]) { return; }
     const uint v = list[TAU_GI_FIXUP_HEADER + tid.x];
-    upscale_pixel<1>(p, int2(v & 0xFFFFu, v >> 16));
+    upscale_pixel<1, REGIONS>(p, int2(v & 0xFFFFu, v >> 16));
 }

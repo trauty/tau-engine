@@ -6,11 +6,13 @@
 //     history as a running average (1 / (1 + n)) up to n_max frames; history taps of another surface left out
 //   cs_gi_occlusion_filter: a separable depth / normal weighted Gaussian, wide where few frames are behind a texel and
 //     narrowing with the count; the y pass writes the visibility the lighting reads
+// switch REGIONS (each): the view has regions (regions.h): samples, taps and history of the texel's region only
 import tau_gbuffer;
 import tau_gi_screen;
 import tau_globals;
 import tau_history;
 import tau_noise;
+import tau_regions;
 import tau_view;
 
 #include "tau/rhi/shader_shared.h"
@@ -21,7 +23,7 @@ int2 full_res_pixel(int2 q, uint scale) { return min(q * int(scale), int2(global
 
 [shader("compute")]
 [numthreads(TAU_GI_DO_GROUP, TAU_GI_DO_GROUP, 1)]
-void cs_gi_occlusion(uint3 tid: SV_DispatchThreadID)
+void cs_gi_occlusion<let REGIONS : bool>(uint3 tid: SV_DispatchThreadID)
 {
     const GiOcclusionParams p = getBufferAs<GiOcclusionParams>(pc.object_buffer)[0];
     if (any(tid.xy >= occlusion_size(p.scale))) { return; }
@@ -52,6 +54,7 @@ void cs_gi_occlusion(uint3 tid: SV_DispatchThreadID)
     }
     // x: the slices' turn, y: the steps' jitter
     const float2 u = screen_noise(tid.xy, NOISE_DO);
+    const uint region = REGIONS ? pixel_region(uint2(px)) : 0u;
     float vis = 0.0f;
     for (uint s = 0; s < p.slices; ++s)
     {
@@ -77,6 +80,7 @@ void cs_gi_occlusion(uint3 tid: SV_DispatchThreadID)
                 const float t = (float(k) + frac(u.y + float(k) * 0.618034f)) / float(TAU_GI_DO_STEPS);
                 const float2 sp = float2(px) + 0.5f + dir * max(t * t * r_px, 1.0f + float(k));
                 if (any(sp < 0.0f) || any(sp >= float2(globals.render_size))) { break; }
+                if (REGIONS && pixel_region(uint2(sp)) != region) { continue; }
                 const float sd = depth_tex.Load(int3(int2(sp), 0)).r;
                 if (sd <= 0.0f) { continue; }
                 const float3 h = world_rel(sp * globals.inv_render_size, sd) - pos;
@@ -119,7 +123,7 @@ struct OcclusionHistory : IHistoryRead
 
 [shader("compute")]
 [numthreads(TAU_GI_DO_GROUP, TAU_GI_DO_GROUP, 1)]
-void cs_gi_occlusion_temporal(uint3 tid: SV_DispatchThreadID)
+void cs_gi_occlusion_temporal<let REGIONS : bool>(uint3 tid: SV_DispatchThreadID)
 {
     const GiOcclusionParams p = getBufferAs<GiOcclusionParams>(pc.object_buffer)[0];
     const int2 size = int2(occlusion_size(p.scale));
@@ -136,6 +140,7 @@ void cs_gi_occlusion_temporal(uint3 tid: SV_DispatchThreadID)
     }
     const float gd = guide_depth(g0);
     const float3 ng = guide_normal(g0);
+    const uint region = REGIONS ? pixel_region(uint2(full_res_pixel(q, p.scale))) : 0u;
     // this frame's sample: the 3x3, the centre always counts
     float vsum = 0.0f;
     float wsum = 0.0f;
@@ -144,7 +149,8 @@ void cs_gi_occlusion_temporal(uint3 tid: SV_DispatchThreadID)
         for (int x = -1; x <= 1; ++x)
         {
             const int2 t = clamp(q + int2(x, y), int2(0), size - 1);
-            const float w = (x == 0 && y == 0) ? 1.0f : occlusion_weight(gd, ng, guide[t]);
+            float w = (x == 0 && y == 0) ? 1.0f : occlusion_weight(gd, ng, guide[t]);
+            if (REGIONS && pixel_region(uint2(full_res_pixel(t, p.scale))) != region) { w = 0.0f; }
             vsum += raw[t].r * w;
             wsum += w;
         }
@@ -166,7 +172,8 @@ void cs_gi_occlusion_temporal(uint3 tid: SV_DispatchThreadID)
         const float2 hp = history_pixel(uv, motion) / float(p.scale);
         const GuideHistory guide = { getStorageImageUint(p.prev_guide), expect, TAU_GI_DO_DEPTH_REL, ng };
         OcclusionHistory r = { getStorageImage(p.hist_in), 0.0f, 0.0f, 0.0f };
-        history_fetch(guide, r, hp, size);
+        if (REGIONS) { history_fetch(region_guide(guide, region, p.scale, uint2(0u)), r, hp, size); }
+        else { history_fetch(guide, r, hp, size); }
         if (r.hw > 1e-3f)
         {
             n = min(r.hn / r.hw + 1.0f, p.n_max);
@@ -181,7 +188,7 @@ void cs_gi_occlusion_temporal(uint3 tid: SV_DispatchThreadID)
 // axis 0: hist_out -> tmp, axis 1: tmp -> out
 [shader("compute")]
 [numthreads(TAU_GI_DO_GROUP, TAU_GI_DO_GROUP, 1)]
-void cs_gi_occlusion_filter(uint3 tid: SV_DispatchThreadID)
+void cs_gi_occlusion_filter<let REGIONS : bool>(uint3 tid: SV_DispatchThreadID)
 {
     const GiOcclusionParams p = getBufferAs<GiOcclusionParams>(pc.object_buffer)[0];
     const int2 size = int2(occlusion_size(p.scale));
@@ -201,6 +208,7 @@ void cs_gi_occlusion_filter(uint3 tid: SV_DispatchThreadID)
                             TAU_GI_DO_FILTER_R);
         const float sigma = max(0.5f * float(r), 0.5f);
         const int2 step = p.axis == 0u ? int2(1, 0) : int2(0, 1);
+        const uint region = REGIONS ? pixel_region(uint2(full_res_pixel(q, p.scale))) : 0u;
         float vsum = 0.0f;
         float wsum = 0.0f;
         for (int k = -r; k <= r; ++k)
@@ -210,6 +218,7 @@ void cs_gi_occlusion_filter(uint3 tid: SV_DispatchThreadID)
             if (any(t < 0) || any(t >= size)) { continue; }
             float w = exp(-0.5f * float(k * k) / (sigma * sigma));
             if (k != 0) { w *= occlusion_weight(gd, ng, guide[t]); }
+            if (REGIONS && k != 0 && pixel_region(uint2(full_res_pixel(t, p.scale))) != region) { continue; }
             vsum += src[t].x * w;
             wsum += w;
         }

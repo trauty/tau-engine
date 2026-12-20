@@ -14,6 +14,7 @@
 #include "tau/components/renderer.h"
 #include "tau/components/skinning.h"
 #include "tau/components/transform.h"
+#include "tau/components/view_link.h"
 #include "tau/log.h"
 #include "tau/profiling.h"
 #include "tau/render/decals.h"
@@ -1051,6 +1052,69 @@ namespace tau::renderer::scene
             }
         }
 
+        // the rotation and position of a world matrix (its axes' scales and shear dropped)
+        mat4 rigid(const mat4& m)
+        {
+            mat4 r;
+            const vec3 x = normalize(m[0].xyz());
+            const vec3 y = normalize(m[1].xyz() - x * dot(x, m[1].xyz()));
+            r[0] = vec4(x, 0.0f);
+            r[1] = vec4(y, 0.0f);
+            r[2] = vec4(cross(x, y), 0.0f);
+            r[3] = vec4(m[3].xyz(), 1.0f);
+            return r;
+        }
+
+        void sync_view_links(render_scene_t& s, ecs::registry_t& reg)
+        {
+            std::vector<scene_view_link_t> last = std::move(s.view_links);
+            s.view_links.clear();
+            // half a turn about +Y: the surface's front continues out of the exit's front
+            mat4 turn;
+            turn[0] = vec4(-1.0f, 0.0f, 0.0f, 0.0f);
+            turn[2] = vec4(0.0f, 0.0f, -1.0f, 0.0f);
+            for (auto [e, link] : reg.view<view_link_t>().each())
+            {
+                if (!link.enabled || !reg.valid(link.exit) || !reg.all_of<transform_t>(link.exit)) { continue; }
+                const u32 i = find_index(s, e);
+                if (i == NO_INDEX || s.renderers[i].count == 0) { continue; }
+                const mesh_t* mesh = assets::get(reg.get<mesh_renderer_t>(e).mesh);
+                if (!mesh) { continue; }
+                const mat4 world = transform_system::shown_world_matrix(reg, e);
+                const mat4 surface = rigid(world);
+                scene_view_link_t& out = s.view_links.emplace_back();
+                const u64 guid = guid_system::of(reg, e);
+                out.key = guid != 0 ? guid : (u64(static_cast<u32>(e)) | (1ull << 63));
+                out.through = rigid(transform_system::shown_world_matrix(reg, link.exit)) * turn * inverse(surface);
+                out.prev_through = out.through;
+                for (const scene_view_link_t& l : last)
+                {
+                    if (l.key == out.key) { out.prev_through = l.through; }
+                }
+                out.center = surface[3].xyz();
+                out.normal = surface[2].xyz();
+                vec3 lo = {1e30f, 1e30f, 1e30f};
+                vec3 hi = {-1e30f, -1e30f, -1e30f};
+                for (const mesh_part_t& p : mesh->parts)
+                {
+                    for (i32 k = 0; k < 3; k++)
+                    {
+                        lo[k] = std::min(lo[k], p.aabb_min[k]);
+                        hi[k] = std::max(hi[k], p.aabb_max[k]);
+                    }
+                }
+                const vec3 local[4] = {
+                    {lo.x, lo.y, 0.0f},
+                    {hi.x, lo.y, 0.0f},
+                    {hi.x, hi.y, 0.0f},
+                    {lo.x, hi.y, 0.0f}
+                };
+                for (u32 c = 0; c < 4; c++) { out.corners[c] = transform_point(world, local[c]); }
+                out.first_slot = s.renderers[i].first;
+                out.slot_count = s.renderers[i].count;
+            }
+        }
+
         void sync_view_data(render_scene_t& s, world_t& world)
         {
             ecs::registry_t& reg = world.registry;
@@ -1433,6 +1497,7 @@ namespace tau::renderer::scene
         sync_gi_volumes(s, reg);
         sync_refl_probes(s, reg);
         sync_fog_volumes(s, reg);
+        sync_view_links(s, reg);
         sync_view_data(s, world);
     }
 

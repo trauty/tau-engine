@@ -42,9 +42,17 @@ groupshared uint gs_decals;
 
 [shader("compute")]
 [numthreads(8, 8, 1)]
-void cs_vis_classify(uint3 tid: SV_DispatchThreadID, uint3 gid: SV_GroupID, uint gi: SV_GroupIndex)
+void cs_vis_classify(uint3 dtid: SV_DispatchThreadID, uint3 group: SV_GroupID, uint gi: SV_GroupIndex)
 {
     VisResolveParams* p = params();
+    // a region's: the tiles of its rectangle, its own clusters, the empty pixels left to the view's
+    uint3 gid = group;
+    if (p.region != 0u)
+    {
+        RegionCount* c = (RegionCount*)p.region;
+        gid.xy += uint2(c.min_x, c.min_y) / TILE;
+    }
+    const uint3 tid = uint3(gid.xy * TILE + dtid.xy % TILE, 0u);
     if (gi == 0u)
     {
         gs_lists = 0u;
@@ -56,7 +64,9 @@ void cs_vis_classify(uint3 tid: SV_DispatchThreadID, uint3 gid: SV_GroupID, uint
     if (all(tid.xy < globals.render_size))
     {
         const uint id = getStorageImageUint(p.vis)[tid.xy];
-        if (id == TAU_VIS_NONE)
+        const uint c = id >> TAU_MESHLET_TRIANGLE_BITS;
+        if (p.region != 0u && (id == TAU_VIS_NONE || c < p.cluster_lo || c >= p.cluster_hi)) {}
+        else if (id == TAU_VIS_NONE)
         {
             getStorageImage(p.albedo)[tid.xy] = 0.0f;
             getStorageImage(p.normal)[tid.xy] = 0.0f;
@@ -73,7 +83,7 @@ void cs_vis_classify(uint3 tid: SV_DispatchThreadID, uint3 gid: SV_GroupID, uint
                 const float d = getTexture(p.depth).Load(int3(tid.xy, 0)).r;
                 const float2 uv = (float2(tid.xy) + 0.5f) * globals.inv_render_size;
                 const float3 pos = world_pos(uv, d);
-                decal = decals_touch(p.decals, pos, globals.camera_pos.xyz, TAU_DECAL_TOUCH_MARGIN);
+                decal = decals_touch(p.decals, pos, TAU_DECAL_TOUCH_MARGIN);
             }
         }
     }
@@ -136,6 +146,9 @@ void resolve<E : ISurfaceEval, let DECALS : bool>(uint3 gid, uint3 ltid)
     if (any(px >= int2(globals.render_size))) { return; }
     const uint id = getStorageImageUint(p.vis)[px];
     if (id == TAU_VIS_NONE) { return; }
+    // the view's own clusters, or a region's (regions.h)
+    const uint c = id >> TAU_MESHLET_TRIANGLE_BITS;
+    if (c < p.cluster_lo || c >= p.cluster_hi) { return; }
     uint2 cluster;
     if (pixel_list(p, id, cluster) != p.list) { return; }
 

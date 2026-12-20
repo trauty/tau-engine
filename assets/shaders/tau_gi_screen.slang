@@ -5,6 +5,7 @@ __exported import tau_sh;
 import tau_gbuffer;
 import tau_globals;
 import tau_history;
+import tau_regions;
 
 #include "tau/rhi/shader_shared.h"
 
@@ -143,8 +144,8 @@ public float occlusion_weight(float d0, float3 n0, uint g)
 }
 
 // the visibility at a full-res pixel (1: open): its 4 nearest texels bilinearly, those of the pixel's surface only;
-// none of them: the texel of its block
-public float occlusion_at(uint occlusion, uint guide, uint scale, uint2 px, float depth, float3 ng)
+// none of them: the texel of its block. REGIONS: texels of the pixel's region only (regions.h), none: open
+public float occlusion_at<let REGIONS : bool>(uint occlusion, uint guide, uint scale, uint2 px, float depth, float3 ng)
 {
     RWTexture2D<float4> occ = getStorageImage(occlusion);
     RWTexture2D<uint> gd = getStorageImageUint(guide);
@@ -154,14 +155,22 @@ public float occlusion_at(uint occlusion, uint guide, uint scale, uint2 px, floa
     const float2 fr = f - float2(q0);
     float sum = 0.0f;
     float wsum = 0.0f;
+    const uint region = REGIONS ? pixel_region(px) : 0u;
     for (uint i = 0; i < 4; ++i)
     {
         const int2 q = min(q0 + int2(i & 1u, i >> 1u), last);
         const float w = bilinear_weight(i, fr);
         if (w <= 0.0f) { continue; }
+        // texel q holds pixel q x scale
+        if (REGIONS && pixel_region(min(uint2(q) * scale, globals.render_size - 1u)) != region) { continue; }
         const float wg = w * occlusion_weight(depth, ng, gd[q]);
         sum += occ[q].r * wg;
         wsum += wg;
+    }
+    if (REGIONS && wsum <= 1e-3f &&
+        pixel_region(min(uint2(min(q0, last)) * scale, globals.render_size - 1u)) != region)
+    {
+        return 1.0f;
     }
     return wsum > 1e-3f ? sum / wsum : occ[min(q0, last)].r;
 }

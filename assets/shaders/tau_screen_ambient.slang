@@ -29,20 +29,21 @@ public float3 screen_gi(ScreenAmbientRefs a, uint2 px, out GiSide side)
 }
 
 // the visibility the screen GI's occlusion takes at the pixel: the directional occlusion's, without it the side
-// word's near-field obscurance (specular only: has_diffuse false)
-public float screen_visibility(ScreenAmbientRefs a, uint depth_id, uint2 px, float3 ng, GiSide side,
-                               out bool has_diffuse)
+// word's near-field obscurance (specular only: has_diffuse false); REGIONS: the view has regions (occlusion_at)
+public float screen_visibility<let REGIONS : bool>(ScreenAmbientRefs a, uint depth_id, uint2 px, float3 ng, GiSide side,
+                                                  out bool has_diffuse)
 {
     has_diffuse = a.occlusion != TAU_BINDLESS_NONE;
     if (!has_diffuse) { return side.ao; }
     const float depth = getTexture(depth_id).Load(int3(px, 0)).r;
-    return occlusion_at(a.occlusion, a.occlusion_guide, a.occlusion_scale, px, depth, ng);
+    return occlusion_at<REGIONS>(a.occlusion, a.occlusion_guide, a.occlusion_scale, px, depth, ng);
 }
 
 // the ambient's diffuse light (E / pi) and the specular's prefiltered light (under its specular occlusion) at the
-// pixel; 0 without an ambient
-public void ambient_light(ScreenAmbientRefs a, uint depth_id, uint2 px, float3 pos, float3 ng, float3 n, float3 v,
-                          float roughness, out float3 diffuse, out float3 env)
+// pixel; 0 without an ambient. ng: the geometric normal as the screen holds it (a region pixel's in the view's frame,
+// regions.h; the directional occlusion's guide), pos, n and v the world's; REGIONS: the view has regions
+public void ambient_light<let REGIONS : bool>(ScreenAmbientRefs a, uint depth_id, uint2 px, float3 pos, float3 ng,
+                                              float3 n, float3 v, float roughness, out float3 diffuse, out float3 env)
 {
     diffuse = 0.0f;
     env = 0.0f;
@@ -60,7 +61,7 @@ public void ambient_light(ScreenAmbientRefs a, uint depth_id, uint2 px, float3 p
         GiSide side;
         const float3 e = screen_gi(a, px, side);
         bool has_diffuse;
-        const float vis = screen_visibility(a, depth_id, px, ng, side, has_diffuse);
+        const float vis = screen_visibility<REGIONS>(a, depth_id, px, ng, side, has_diffuse);
         diffuse = e * (has_diffuse ? occlusion_diffuse(vis) : 1.0f);
         so = specular_occlusion(saturate(dot(n, v)), vis, roughness);
         env = e * side.spec_ratio * so;

@@ -12,6 +12,7 @@
 #include "tau/render/materials.h"
 #include "tau/render/reflection_probes.h"
 #include "tau/render/reflections.h"
+#include "tau/render/regions.h"
 #include "tau/render/sky.h"
 #include "tau/render/visbuffer.h"
 #include "tau/render/volumetrics.h"
@@ -34,18 +35,19 @@ namespace tau::renderer::lighting
                       "a light cell's lights need a ray mask bit each below the directional light's");
 
         // the switches: area lights (1), the medium (2), dense volumes in the scene (4), untested lights around the
-        // view (8)
+        // view (8), the view's regions (16, regions.h)
         constexpr u32 AREA = 1u;
         constexpr u32 MEDIUM = 2u;
         constexpr u32 DENSE = 4u;
         constexpr u32 UNTESTED = 8u;
+        constexpr u32 REGIONS = 16u;
         pipelines::family_h g_direct;
         // a shaded class's pixels through its shade()
         pipelines::family_h g_shade;
         // compat: DirectLight's shadow rays ahead of it: the light slots that may take them, the pixels that may, their
         // rays
         pipelines::pipeline_h g_rays_lights;
-        pipelines::pipeline_h g_rays_classify;
+        pipelines::family_h g_rays_classify;
         pipelines::family_h g_rays;
 
         static_image::image_t g_ltc;
@@ -119,10 +121,10 @@ namespace tau::renderer::lighting
             };
             fill_common(g, d, p);
             const u32 globals = frame::view_globals_offset(d.view_hash);
-            const pipelines::pipeline_h kernel = d.stage == 1 ? g_rays_lights
-                                                 : d.stage == 2
-                                                     ? g_rays_classify
-                                                     : pipelines::kernel(d.stage == 3 ? g_rays : g_direct, d.switches);
+            const pipelines::pipeline_h kernel =
+                d.stage == 1   ? g_rays_lights
+                : d.stage == 2 ? pipelines::kernel(g_rays_classify, (d.switches & REGIONS) != 0 ? 1u : 0u)
+                               : pipelines::kernel(d.stage == 3 ? g_rays : g_direct, d.switches);
             if (!pipelines::bind(rc, kernel, globals)) { return; }
             const u64 mask = d.ray_mask.valid() ? graph::address(g, d.ray_mask) : 0;
             const u32 untested = (d.switches & UNTESTED) != 0 ? 1u : 0u;
@@ -210,14 +212,17 @@ namespace tau::renderer::lighting
 
     void init()
     {
-        g_direct = pipelines::find_family(DIRECT_PATH, "cs_direct_light", {"area", "medium", "dense", "untested"});
-        g_shade = pipelines::find_family(DIRECT_PATH, "cs_direct_shade", {"area", "medium", "dense", "untested"});
+        g_direct =
+            pipelines::find_family(DIRECT_PATH, "cs_direct_light", {"area", "medium", "dense", "untested", "regions"});
+        g_shade =
+            pipelines::find_family(DIRECT_PATH, "cs_direct_shade", {"area", "medium", "dense", "untested", "regions"});
         // [SoftwareRaysOnly]: devices with ray queries have none
         if (!ctx.caps.ray_query)
         {
-            g_rays = pipelines::find_family(DIRECT_PATH, "cs_direct_rays", {"area", "medium", "dense", "untested"});
+            g_rays = pipelines::find_family(DIRECT_PATH, "cs_direct_rays",
+                                            {"area", "medium", "dense", "untested", "regions"});
             g_rays_lights = pipelines::find(DIRECT_PATH, "cs_direct_rays_lights");
-            g_rays_classify = pipelines::find(DIRECT_PATH, "cs_direct_rays_classify");
+            g_rays_classify = pipelines::find_family(DIRECT_PATH, "cs_direct_rays_classify", {"regions"});
         }
         create_ltc();
     }
@@ -241,7 +246,8 @@ namespace tau::renderer::lighting
         const bool area = (w.lights.flags & TAU_LIGHT_REFS_AREA) != 0u && w.lights.count > 0;
         const bool medium = w.lights.count > 0 && volumetrics::lights_in_medium();
         const u32 switches = (area ? AREA : 0u) | (medium ? MEDIUM : 0u) | (volumetrics::dense_media() ? DENSE : 0u) |
-                             (light_shadows::untested_in_view(w, view_hash) ? UNTESTED : 0u);
+                             (light_shadows::untested_in_view(w, view_hash) ? UNTESTED : 0u) |
+                             (regions::active(t) ? REGIONS : 0u);
         const bool shade = t.vis_tiles.tiles.valid() && t.vis.valid() && shade_ready(t.vis_tiles.plain_list, switches);
         direct_pass_t data = {
             .gbuffer = t.gbuffer,
@@ -273,6 +279,7 @@ namespace tau::renderer::lighting
             reflections::use_lit(g, pass, t);
             reflection_probes::use(g, pass, w);
             visbuffer::use_drawn_lod(g, pass, w, t);
+            regions::use(g, pass, t);
             if (t.dir_light.vis.valid()) { graph::use(g, pass, t.dir_light.vis, graph::access_e::STORAGE_READ); }
             for (const graph::image_h h : {t.gbuffer.normal, t.gbuffer.material, t.gbuffer.emissive})
             {

@@ -19,6 +19,8 @@ public float3 world_rel(float2 uv, float d)
     return w.xyz / w.w;
 }
 
+// a region pixel's (regions.h): the far side placed behind its surface as the view sees it; a pass reading the world
+// there carries it across through tau_regions' region_frame
 public float3 world_pos(float2 uv, float d)
 {
     const float4 w = unproject_rel(uv, d);

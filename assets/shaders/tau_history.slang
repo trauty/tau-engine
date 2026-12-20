@@ -4,6 +4,7 @@ module tau_history;
 
 import tau_gbuffer;
 import tau_globals;
+import tau_regions;
 import tau_view;
 
 #include "tau/rhi/shader_shared.h"
@@ -66,6 +67,32 @@ public struct GBufferGuide<let SHADING : bool> : IHistoryGuide
     }
 }
 
+// a history guide that also wants last frame's texel in the pixel's region (regions.h): prev the region's id last frame
+// (region_prev_id); texel q held full-res pixel q x scale + pick (scale 1, pick 0: full res)
+public struct RegionGuide<G : IHistoryGuide> : IHistoryGuide
+{
+    public G inner;
+    public uint prev;
+    public uint scale;
+    public uint2 pick;
+
+    public bool accept(int2 q)
+    {
+        return prev_pixel_region(min(uint2(q) * scale + pick, globals.render_size - 1u)) == prev && inner.accept(q);
+    }
+}
+
+// inner for a pixel of region (0: the view's own), its texels at 1 / scale picked at pick
+public RegionGuide<G> region_guide<G : IHistoryGuide>(G inner, uint region, uint scale, uint2 pick)
+{
+    RegionGuide<G> r;
+    r.inner = inner;
+    r.prev = region_prev_id(region);
+    r.scale = scale;
+    r.pick = pick;
+    return r;
+}
+
 // the 2x2 bilinear footprint at pp (last frame's texels, centres on integers) inside [0, size): each texel the guide
 // accepts, read at its bilinear weight
 public void history_fetch<G : IHistoryGuide, R : IHistoryRead>(G guide, inout R read, float2 pp, int2 size)
@@ -116,9 +143,10 @@ public bool prev_color_at(uint prev_color, float2 prev_uv, out float3 radiance)
 // pixel's motion. albedo (the G-buffer's; 0: shown) skips a light-backed decal's glow; footprint measures the 3 pixels
 // on the hit's surface, longer where the camera sees it at a grazing angle (a diffuse bounce takes any point of the
 // pixel's strip there; a mirror needs the point itself), refused past TAU_GI_GATHER_SCREEN_FOOTPRINT m (from afar its
-// pixel stands for metres of the surface)
-public bool screen_reuse(uint depth, uint normal, uint motion, uint prev_color, uint albedo, bool footprint,
-                         float3 hit_pos, float3 hit_ng, out float3 radiance)
+// pixel stands for metres of the surface). REGIONS: hit_pos in the view's frame, its pixel in region (the ray's)
+public bool screen_reuse<let REGIONS : bool>(uint depth, uint normal, uint motion, uint prev_color, uint albedo,
+                                            bool footprint, float3 hit_pos, float3 hit_ng, uint region,
+                                            out float3 radiance)
 {
     radiance = 0.0f;
     const float4 clip = mul(globals.view_proj, float4(hit_pos, 1.0f));
@@ -127,6 +155,7 @@ public bool screen_reuse(uint depth, uint normal, uint motion, uint prev_color, 
     const float2 uv = ndc.xy * 0.5f + 0.5f;
     if (any(uv <= 0.0f) || any(uv >= 1.0f)) { return false; }
     const int2 px = int2(uv * float2(globals.render_size));
+    if (REGIONS && pixel_region(uint2(px)) != region) { return false; }
     const float d = getTexture(depth).Load(int3(px, 0)).r;
     if (d <= 0.0f || abs(d - ndc.z) > 0.02f * ndc.z) { return false; }
     const float3 vis_pos = world_pos((float2(px) + 0.5f) * globals.inv_render_size, d);

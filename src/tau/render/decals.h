@@ -26,6 +26,8 @@ namespace tau::renderer::decals
         u32 first = 0;
         // 0: no decals, nothing added
         u32 count = 0;
+        // the grid's centre: every reader's cell lookup (not the reader's camera: a view region's sees the main view's)
+        vec3 center;
     };
     // the grid around the view's camera (center)
     view_t build(graph::graph_t& g, const render_scene_t& scene, u32 view_hash, const vec3& center);

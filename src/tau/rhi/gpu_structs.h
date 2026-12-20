@@ -144,6 +144,64 @@ namespace tau::gpu
         float3 prev_camera_rel;
         // metres per pixel at 1 m along the view axis
         float pixel_spread;
+        // the view's regions (regions.h, tau_regions.slang): ViewRegion per region id - 1, the R8_UINT region id per
+        // pixel (storage, 0: none); set only when it has some. Last frame's region ids (storage, 0: none)
+        uint64_t regions;
+        uint region_ids;
+        uint prev_region_ids;
+    };
+
+    // a view region (regions.h): its pixels' G-buffer holds the far side as the view's camera sees it through the
+    // links (depth, normals, motion); these carry such a point to the world and back
+    struct ViewRegion
+    {
+        float3x4 to_world; // rows
+        float3x4 to_view;  // rows
+        // its camera (its globals'): what rebuilds a surface from the visibility buffer
+        float4x4 view_proj;
+        float4x4 prev_view_proj;
+        float4 camera_pos;
+        // the id its pixels had in last frame's region image (TAU_REGION_NEW: none)
+        uint prev_id;
+        uint _pad[3];
+    };
+
+    // regions.slang: a surface whose pixels in the parent region (0: the view's own) become the region
+    struct RegionLink
+    {
+        uint parent;
+        uint first_slot; // its instances
+        uint slot_count;
+        uint region;
+    };
+
+    // regions.slang: a region's pixels, their rectangle, its classify's dispatch
+    struct RegionCount
+    {
+        uint count;
+        uint min_x;
+        uint min_y;
+        uint max_x;
+        uint max_y;
+        uint args[3];
+    };
+
+    // regions.slang's parameters
+    struct RegionParams
+    {
+        uint64_t links;    // RegionLink
+        uint64_t clusters; // the visible clusters
+        uint64_t counts;   // RegionCount per region id - 1
+        uint64_t regions;  // ViewRegion per region id - 1
+        uint vis;          // storage ids
+        uint ids;
+        uint normal;
+        uint link_count;
+        // the region ids a reset empties: [first, last]
+        uint first;
+        uint last;
+        uint region_count;
+        uint _pad;
     };
 
     // a draw's instances at pc.object_buffer; lines at pc.material_buffer with the width's bits in pc.custom_data,
@@ -336,19 +394,17 @@ namespace tau::gpu
     struct DecalRefs
     {
         uint64_t decals; // DecalRecord per decal
-        uint64_t bounds; // float4 lo, float4 hi per decal: its world box
         uint64_t grid;   // TAU_DECAL_GRID_* cells
+        float3 center;   // the grid's cascades' (the main view's camera, a probe capture's point)
         uint count;
-        uint _pad;
     };
 
     // decal_grid.slang's parameters
     struct DecalGridParams
     {
         DecalRefs decals;
+        uint64_t bounds;   // float4 lo, float4 hi per decal: its world box
         uint64_t counters; // TAU_WORLD_GRID_STAT_WORDS uint
-        float3 center;     // the cascades' (the view's camera, a probe capture's point)
-        uint _pad;
     };
 
     // ray_view.slang's parameters, by address in PushConstants.object_buffer
@@ -408,8 +464,8 @@ namespace tau::gpu
         LightRefs lights;
         DecalRefs decals;
         uint anchor_count; // anchors
-        uint frame;       // frames since the GI started, + 1 in the cache's frame words
-        uint bounce_rays; // per cache shade (gi.bounce_rays), 0: the probes' irradiance at the cell
+        uint frame;        // frames since the GI started, + 1 in the cache's frame words
+        uint bounce_rays;  // per cache shade (gi.bounce_rays), 0: the probes' irradiance at the cell
         uint _pad2;
         uint cache_budget;
         uint shadowed_lights; // the shading's lights with a shadow test at most (the brightest)
@@ -1181,6 +1237,11 @@ namespace tau::gpu
         uint64_t buckets;
         uint mesh_groups_x; // the indirect args' x split
         uint cascade;       // dir_light_shadows.slang: the cascade drawn
+        // a region's prepass (regions.h): kept where dot(clip.xyz, world) + clip.w >= 0 and the pixel is the region's
+        float4 clip;
+        uint region;
+        uint region_ids; // storage id, R8_UINT
+        uint _pad[2];
     };
 
     // vis_view.slang: a debug view of the visibility buffer
@@ -1211,6 +1272,11 @@ namespace tau::gpu
         uint depth;     // sampled id (classify: the decal test)
         uint tile_list; // the tile list it reads: list, + plain_list + 1 for the tiles a decal touches
         DecalRefs decals;
+        // the clusters resolved: [lo, hi) (the view's own, a region's); a region's classify covers its rectangle
+        // (RegionCount, 0: the screen) and leaves the empty pixels alone
+        uint cluster_lo;
+        uint cluster_hi;
+        uint64_t region;
     };
 
     // vis_view.slang's cs_vis_pick: the instance slot under a pixel, ~0 for none; the nearest transparent instance in
@@ -1440,7 +1506,7 @@ namespace tau::gpu
 
 #define TAU_GPU_STRUCT_SIZES(X)                                                                                        \
     X(PushConstants, 24)                                                                                               \
-    X(GlobalData, 624)                                                                                                 \
+    X(GlobalData, 640)                                                                                                 \
     X(OverlayInstance, 80)                                                                                             \
     X(OverlayLine, 48)                                                                                                 \
     X(MeshLod, 16)                                                                                                     \
@@ -1462,9 +1528,9 @@ namespace tau::gpu
     X(CullBucket, 16)                                                                                                  \
     X(CullParams, 416)                                                                                                 \
     X(HizParams, 96)                                                                                                   \
-    X(VisParams, 32)                                                                                                   \
+    X(VisParams, 64)                                                                                                   \
     X(VisViewParams, 24)                                                                                               \
-    X(VisResolveParams, 96)                                                                                            \
+    X(VisResolveParams, 112)                                                                                           \
     X(VisPickParams, 32)                                                                                               \
     X(GbufferViewParams, 152)                                                                                          \
     X(ScreenAmbientRefs, 32)                                                                                           \
@@ -1511,8 +1577,12 @@ namespace tau::gpu
     X(PostEffectInput, 32)                                                                                             \
     X(SmaaParams, 80)                                                                                                  \
     X(TaaParams, 32)                                                                                                   \
-    X(DecalGridParams, 56)                                                                                             \
-    X(ReflProbeGridParams, 16)
+    X(DecalGridParams, 48)                                                                                             \
+    X(ReflProbeGridParams, 16)                                                                                         \
+    X(ViewRegion, 256)                                                                                                 \
+    X(RegionLink, 16)                                                                                                  \
+    X(RegionCount, 32)                                                                                                 \
+    X(RegionParams, 64)
 
 #ifdef __cplusplus
     #define TAU_GPU_SIZE_CHECK(T, n)                                                                                   \

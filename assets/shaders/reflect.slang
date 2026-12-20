@@ -27,6 +27,7 @@ import tau_sampling;
 import tau_screen_ambient;
 import tau_sky;
 import tau_trace;
+import tau_regions;
 import tau_view;
 
 #include "tau/rhi/shader_shared.h"
@@ -170,8 +171,10 @@ struct RayResult
     float t; // TAU_REFL_MISS_T: the sky
 };
 
-// the ray traced: last frame's lit image, the radiance cache or the hit shaded; the sky for a miss, black inside
-RayResult trace_reflection(ReflectParams p, float3 pos, float3 origin, float3 l, float a, float spread)
+// the ray traced: last frame's lit image, the radiance cache or the hit shaded; the sky for a miss, black inside.
+// REGIONS: origin and l the world's (f), the hit back in the view's frame for the screen
+RayResult trace_reflection<let REGIONS : bool>(ReflectParams p, float3 pos, float3 origin, float3 l, float a,
+                                               float spread, RegionFrame f)
 {
     RayResult r;
     r.radiance = 0.0f;
@@ -199,7 +202,9 @@ RayResult trace_reflection(ReflectParams p, float3 pos, float3 origin, float3 l,
 
     r.src = TAU_REFL_SRC_SCREEN;
     if ((p.flags & TAU_REFL_NO_SCREEN) != 0u || p.prev_color == TAU_BINDLESS_NONE ||
-        !screen_reuse(p.depth, p.normal, p.motion, p.prev_color, 0u, false, hit_pos, hit_ng, r.radiance))
+        !screen_reuse<REGIONS>(p.depth, p.normal, p.motion, p.prev_color, 0u, false,
+                               REGIONS ? f.view_point(hit_pos) : hit_pos, REGIONS ? f.view_dir(hit_ng) : hit_ng,
+                               REGIONS ? f.region : 0u, r.radiance))
     {
         const float footprint = length(pos - globals.camera_pos.xyz) * spread + hit.t * (spread + 2.0f * a);
         if ((p.flags & TAU_REFL_NO_CACHE) == 0u && globals.gi != 0)
@@ -214,9 +219,9 @@ RayResult trace_reflection(ReflectParams p, float3 pos, float3 origin, float3 l,
                 return r;
             }
         }
-        r.radiance = shade_reflection_hit<VIS_FILTER>(hit, l, footprint, p.lights, p.shadowed_lights, p.decals,
-                                                      globals.camera_pos.xyz, globals.exposure) *
-                     globals.exposure;
+        r.radiance =
+            shade_reflection_hit<VIS_FILTER>(hit, l, footprint, p.lights, p.shadowed_lights, p.decals, globals.exposure) *
+            globals.exposure;
         r.src = TAU_REFL_SRC_SHADED;
     }
     return r;
@@ -228,7 +233,7 @@ void write_ray(ReflectParams p, uint2 q, float3 radiance, uint src, bool moving,
     getStorageImage(p.ray_b)[q] = float4(dir, t);
 }
 
-void reflect_trace<let MODE : int>(uint3 tid)
+void reflect_trace<let MODE : int, let REGIONS : bool>(uint3 tid)
 {
     const ReflectParams p = getBufferAs<ReflectParams>(pc.object_buffer)[0];
     const uint2 rsize = (globals.render_size + p.scale - 1u) / p.scale;
@@ -274,6 +279,8 @@ void reflect_trace<let MODE : int>(uint3 tid)
         int2 hit_px;
         float3 hit_pos;
         conf = ssr_march(p, origin, l, hit_px, hit_pos);
+        // another region's pixel shows another world
+        if (REGIONS && conf > 0.0f && pixel_region(uint2(hit_px)) != pixel_region(uint2(px))) { conf = 0.0f; }
         if (conf > 0.0f)
         {
             if (ssr_radiance(p, hit_px, hit_pos, ssr.radiance, ssr.moving)) { ssr.t = length(hit_pos - pos); }
@@ -286,7 +293,13 @@ void reflect_trace<let MODE : int>(uint3 tid)
     {
         // the specular ambient the lighting shows without reflections, under the fading hit
         float3 diffuse, env;
-        ambient_light(p.ambient, p.depth, px, pos, ng, n, v, roughness, diffuse, env);
+        if (REGIONS)
+        {
+            const RegionFrame f = region_frame(uint2(px));
+            ambient_light<true>(p.ambient, p.depth, px, f.point(pos), ng, f.dir(n), f.dir(v), roughness, diffuse,
+                                env);
+        }
+        else { ambient_light<false>(p.ambient, p.depth, px, pos, ng, n, v, roughness, diffuse, env); }
         r.radiance = lerp(env * globals.exposure, ssr.radiance, conf);
         // mostly the hit: its distance and motion
         const bool found = conf > 0.5f;
@@ -296,7 +309,9 @@ void reflect_trace<let MODE : int>(uint3 tid)
     }
     else
     {
-        r = trace_reflection(p, pos, origin, l, a, spread);
+        RegionFrame f;
+        if (REGIONS) { f = region_frame(uint2(px)); }
+        r = trace_reflection<REGIONS>(p, pos, REGIONS ? f.point(origin) : origin, REGIONS ? f.dir(l) : l, a, spread, f);
         // hybrid: the ray under the fading hit
         if (MODE == TAU_REFL_MODE_HYBRID && conf > 0.0f)
         {
@@ -315,19 +330,23 @@ void reflect_trace<let MODE : int>(uint3 tid)
 
 [shader("compute")]
 [numthreads(TAU_REFL_GROUP, TAU_REFL_GROUP, 1)]
-void cs_reflect_trace(uint3 tid: SV_DispatchThreadID) { reflect_trace<TAU_REFL_MODE_RAYS>(tid); }
+void cs_reflect_trace<let REGIONS : bool>(uint3 tid: SV_DispatchThreadID)
+{ reflect_trace<TAU_REFL_MODE_RAYS, REGIONS>(tid); }
 
 [shader("compute")]
 [numthreads(TAU_REFL_GROUP, TAU_REFL_GROUP, 1)]
-void cs_reflect_trace_ssr(uint3 tid: SV_DispatchThreadID) { reflect_trace<TAU_REFL_MODE_SSR>(tid); }
+void cs_reflect_trace_ssr<let REGIONS : bool>(uint3 tid: SV_DispatchThreadID)
+{ reflect_trace<TAU_REFL_MODE_SSR, REGIONS>(tid); }
 
 [shader("compute")]
 [numthreads(TAU_REFL_GROUP, TAU_REFL_GROUP, 1)]
-void cs_reflect_trace_hybrid(uint3 tid: SV_DispatchThreadID) { reflect_trace<TAU_REFL_MODE_HYBRID>(tid); }
+void cs_reflect_trace_hybrid<let REGIONS : bool>(uint3 tid: SV_DispatchThreadID)
+{ reflect_trace<TAU_REFL_MODE_HYBRID, REGIONS>(tid); }
 
+// switch: REGIONS the view has regions (regions.h): rays of the pixel's region only
 [shader("compute")]
 [numthreads(TAU_REFL_GROUP, TAU_REFL_GROUP, 1)]
-void cs_reflect_resolve(uint3 tid: SV_DispatchThreadID)
+void cs_reflect_resolve<let REGIONS : bool>(uint3 tid: SV_DispatchThreadID)
 {
     const ReflectParams p = getBufferAs<ReflectParams>(pc.object_buffer)[0];
     if (any(tid.xy >= globals.render_size)) { return; }
@@ -357,6 +376,7 @@ void cs_reflect_resolve(uint3 tid: SV_DispatchThreadID)
     const int2 c = int2(tid.xy / p.scale);
     // 3x3 rays around the pixel's block, 5x5 above half the threshold (a wider lobe reuses more)
     const int r = (p.flags & TAU_REFL_RESOLVE) == 0u ? 0 : (roughness > 0.5f * p.rough_max ? 2 : 1);
+    const uint region = REGIONS ? pixel_region(tid.xy) : 0u;
 
     float3 sum = 0.0f;
     float sum_t = 0.0f, wsum = 0.0f;
@@ -369,6 +389,7 @@ void cs_reflect_resolve(uint3 tid: SV_DispatchThreadID)
             const float4 rb = getStorageImage(p.ray_b)[q];
             if (rb.w < 0.0f) { continue; }
             const int2 qp = ray_pixel(p, uint2(q));
+            if (REGIONS && pixel_region(uint2(qp)) != region) { continue; }
             const float qd = getTexture(p.depth).Load(int3(qp, 0)).r;
             const float3 qn = oct_decode(getStorageImage(p.normal)[qp].xy);
             const float3 qpos = world_pos((float2(qp) + 0.5f) * globals.inv_render_size, qd);
@@ -414,8 +435,9 @@ struct ReflectionHistory : IHistoryRead
 // from C to V; C behind the plane (s outside (0, 1]) or V behind C: none. A moving surface (its motion disagrees with
 // the camera's reprojection: moving) follows its motion at its own depth, at the GI's mover tolerance (none where it
 // was behind C). A still camera reads its own pixel (history_pixel: resampling at the jitter offset blurred a chrome
-// sphere rough). Texels on this surface only: depth, the shading normal within ~25 deg
-ReflectionHistory reflect_history(ReflectParams p, int2 px, float2 uv, float3 pos, float3 v, float t, out bool moving)
+// sphere rough). Texels on this surface only: depth, the shading normal within ~25 deg; REGIONS: the pixel's region
+ReflectionHistory reflect_history<let REGIONS : bool>(ReflectParams p, int2 px, float2 uv, float3 pos, float3 v,
+                                                      float t, out bool moving)
 {
     ReflectionHistory r = { getStorageImage(p.hist_in), 0.0f, 0.0f };
     const float4 nrm = getStorageImage(p.normal)[px];
@@ -445,13 +467,18 @@ ReflectionHistory reflect_history(ReflectParams p, int2 px, float2 uv, float3 po
     }
     const GBufferGuide<true> guide = { getTexture(p.prev_depth), getStorageImage(p.prev_normal), expect, tol,
                                        oct_decode(nrm.xy), 0.9f };
-    history_fetch(guide, r, pp, int2(globals.render_size));
+    if (REGIONS)
+    {
+        history_fetch(region_guide(guide, pixel_region(uint2(px)), 1u, uint2(0u)), r, pp, int2(globals.render_size));
+    }
+    else { history_fetch(guide, r, pp, int2(globals.render_size)); }
     return r;
 }
 
+// switch: REGIONS the view has regions: the history of the pixel's region only
 [shader("compute")]
 [numthreads(TAU_REFL_GROUP, TAU_REFL_GROUP, 1)]
-void cs_reflect_temporal(uint3 tid: SV_DispatchThreadID)
+void cs_reflect_temporal<let REGIONS : bool>(uint3 tid: SV_DispatchThreadID)
 {
     const ReflectParams p = getBufferAs<ReflectParams>(pc.object_buffer)[0];
     if (any(tid.xy >= globals.render_size)) { return; }
@@ -474,7 +501,7 @@ void cs_reflect_temporal(uint3 tid: SV_DispatchThreadID)
     const float3 pos = world_pos(uv, depth);
     const float3 v = normalize(globals.camera_pos.xyz - pos);
     bool surf_mv;
-    const ReflectionHistory r = reflect_history(p, px, uv, pos, v, cur.a, surf_mv);
+    const ReflectionHistory r = reflect_history<REGIONS>(p, px, uv, pos, v, cur.a, surf_mv);
     // it or a moving object in the reflection keeps a few frames
     const bool hit_mv = (uint(getStorageImage(p.ray_a)[int2(tid.xy / p.scale)].a + 0.5f) & 1u) != 0u;
     const float n_cap = surf_mv || hit_mv ? min(p.n_max, TAU_REFL_DYN_FRAMES) : p.n_max;
@@ -542,7 +569,7 @@ void cs_reflect_view(uint3 tid: SV_DispatchThreadID)
                 const float2 uv = (float2(px) + 0.5f) * globals.inv_render_size;
                 const float3 pos = world_pos(uv, depth);
                 bool moving;
-                hw = reflect_history(p, px, uv, pos, normalize(globals.camera_pos.xyz - pos), t, moving).hw;
+                hw = reflect_history<false>(p, px, uv, pos, normalize(globals.camera_pos.xyz - pos), t, moving).hw;
             }
             c = srgb_to_linear(history_check_color(has_history, hw));
         }

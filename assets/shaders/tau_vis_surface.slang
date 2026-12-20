@@ -83,6 +83,11 @@ public struct VisSurface
 
 // cluster: vis_cluster(id); px: the pixel
 public VisSurface vis_surface(uint2 cluster, uint id, int2 px)
+{ return vis_surface_from(cluster, id, px, globals.view_proj, globals.prev_view_proj, globals.camera_pos.xyz); }
+
+// through another camera than the view's (a region's, regions.h): its view_proj, last frame's, its position
+public VisSurface vis_surface_from(uint2 cluster, uint id, int2 px, float4x4 view_proj, float4x4 prev_view_proj,
+                                   float3 camera)
 {
     VisSurface o;
     o.inst = getBufferAs<Instance>(globals.instances)[cluster.x];
@@ -99,8 +104,8 @@ public VisSurface vis_surface(uint2 cluster, uint id, int2 px)
     // the derivatives over the texture levels' grid (render_size, finer where the view upscales)
     const float2 size = float2(globals.lod_size);
     const float2 ndc = (float2(px) + 0.5f) * globals.inv_render_size * 2.0f - 1.0f;
-    const BaryDeriv b = bary_derivs(mul(globals.view_proj, float4(w0, 1.0f)), mul(globals.view_proj, float4(w1, 1.0f)),
-                                    mul(globals.view_proj, float4(w2, 1.0f)), ndc, size);
+    const BaryDeriv b = bary_derivs(mul(view_proj, float4(w0, 1.0f)), mul(view_proj, float4(w1, 1.0f)),
+                                    mul(view_proj, float4(w2, 1.0f)), ndc, size);
 
     const float3 world = interp(b.l, w0, w1, w2);
     o.dpdx = interp(b.ddx, w0, w1, w2);
@@ -116,7 +121,7 @@ public VisSurface vis_surface(uint2 cluster, uint id, int2 px)
 
     // the geometric normal faces the viewer; front: the winding faces it
     float3 ng = normalize(mul(o.inst.normal, float4(cross(o1 - o0, o2 - o0), 0.0f)));
-    const bool front = dot(ng, globals.camera_pos.xyz - world) >= 0.0f;
+    const bool front = dot(ng, camera - world) >= 0.0f;
     if (!front) { ng = -ng; }
 
     const float3 n0 = mul(o.inst.normal, float4(load3(part.normals, tri.x), 0.0f));
@@ -161,7 +166,7 @@ public VisSurface vis_surface(uint2 cluster, uint id, int2 px)
         bitangent *= inv;
     }
 
-    o.s = surface_input(world, n, ng, uv, normalize(globals.camera_pos.xyz - world));
+    o.s = surface_input(world, n, ng, uv, normalize(camera - world));
     o.s.tangent = tangent;
     o.s.bitangent = bitangent;
     o.s.normal_map = true;
@@ -175,10 +180,10 @@ public VisSurface vis_surface(uint2 cluster, uint id, int2 px)
         const uint3 pt = tri + o.inst.prev_vertex_offset;
         prev_o = interp(b.l, part_position(part, pt.x), part_position(part, pt.y), part_position(part, pt.z));
     }
-    const float4 prev_clip = mul(globals.prev_view_proj, float4(mul(o.inst.prev_world, float4(prev_o, 1.0f)), 1.0f));
+    const float4 prev_clip = mul(prev_view_proj, float4(mul(o.inst.prev_world, float4(prev_o, 1.0f)), 1.0f));
     // against the same reconstructed point this frame, not the pixel centre: the barycentrics' error (large triangles
     // reaching behind the camera) cancels, a still surface reads zero
-    const float4 cur_clip = mul(globals.view_proj, float4(mul(o.inst.world, float4(interp(b.l, o0, o1, o2), 1.0f)), 1.0f));
+    const float4 cur_clip = mul(view_proj, float4(mul(o.inst.world, float4(interp(b.l, o0, o1, o2), 1.0f)), 1.0f));
     o.motion = clip_motion(prev_clip, cur_clip);
     return o;
 }

@@ -159,6 +159,15 @@ namespace tau::renderer
     struct geometry_settings_t
     { f32 lod_error_px = 1.0f; };
 
+    // the main view's regions (render/regions.h): what view_link_t surfaces show
+    struct view_link_settings_t
+    {
+        // links seen through links: 1 none; a surface past it shows its own material
+        i32 max_depth = 2;
+        // regions per frame at most (each a cull, a prepass and a resolve), the nearest kept
+        i32 max_regions = 8;
+    };
+
     // render/post/aa.h; the jittering modes offset the main view's projection (aa::jitter, GlobalData.jitter)
     enum class aa_mode_e : u8
     {
@@ -194,6 +203,7 @@ namespace tau::renderer
         aa_settings_t aa;
         shadow_settings_t shadows;
         geometry_settings_t geometry;
+        view_link_settings_t view_links;
         lighting_settings_t lighting;
         gi_settings_t gi;
         reflection_settings_t reflections;

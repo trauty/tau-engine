@@ -51,12 +51,33 @@ namespace tau::renderer::geometry_cull
         u32 mesh_groups_x = 0;
         // the Hi-Z is kept as it is
         bool frozen = false;
+        // cull_desc_t's
+        graph::buffer_h predicate;
+        u32 predicate_offset = 0;
     };
 
-    // after the view's globals are filled; false: nothing to cull (nothing drawable). cut: a camera cut, the LOD
-    // history starts over
-    bool begin(graph::graph_t& g, const render_scene_t& scene, const view_settings_t& set, u32 view_hash,
-               VkExtent2D extent, bool cut, view_t& out);
+    // a screen view's cull
+    struct cull_desc_t
+    {
+        const render_scene_t* scene = nullptr;
+        const view_settings_t* settings = nullptr;
+        u32 view_hash = 0;
+        VkExtent2D extent{};
+        // a camera cut: the LOD history starts over
+        bool cut = false;
+        // the cluster array: this view's own with room for copies views' (its own first), or another view's from base
+        // on (a region's, regions.h)
+        u32 copies = 1;
+        graph::buffer_h clusters;
+        u32 base = 0;
+        // world planes in place of the camera's frustum (kept where dot(xyz, p) + w >= 0); null: the frustum
+        const vec4* planes = nullptr;
+        // the passes skipped while the u32 at predicate_offset is 0 (an empty region)
+        graph::buffer_h predicate;
+        u32 predicate_offset = 0;
+    };
+    // after the view's globals are filled; false: nothing to cull (nothing drawable)
+    bool begin(graph::graph_t& g, const cull_desc_t& d, view_t& out);
     // every view's next frame tests nothing against an earlier Hi-Z and starts its LOD history over (measure::start)
     void restart();
     // phase 0: instances against last frame's Hi-Z, then their clusters; phase 1: what phase 0 held back, against

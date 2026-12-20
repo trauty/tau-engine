@@ -5,10 +5,12 @@
 // Gaussian of the tap's distance (WORLD_SIGMA m: a screen footprint grows with distance and would take in what the
 // centre does not see, the ground outside an enclosure's mouth), narrowed to `settled` of it for a texel with history
 // (the recursion compounds each frame's spread: a dark enclosure took in its lit mouth). Neighbours are not weighted by their own hit
-// distance: that ties the weight to the sample's value and biases corners dark
+// distance: that ties the weight to the sample's value and biases corners dark. REGIONS: taps of the texel's region
+// only (regions.h; its id beside the normal)
 import tau_gi_screen;
 import tau_globals;
 import tau_noise;
+import tau_regions;
 import tau_view;
 
 #include "tau/rhi/shader_shared.h"
@@ -19,6 +21,7 @@ groupshared uint2 gs_sh[TILE];
 groupshared uint gs_l1[TILE];
 // the texel's pick, camera-relative | its linear depth (0: none, or past the screen's edge)
 groupshared float4 gs_pos[TILE];
+// its geometric normal | REGIONS: its pick's region
 groupshared uint2 gs_normal[TILE];
 
 uint2 pack4(float4 v) { return uint2(packHalf2x16(v.xy), packHalf2x16(v.zw)); }
@@ -28,7 +31,7 @@ int2 to_texel(uint axis, uint along, uint across) { return axis == 0u ? int2(alo
 
 [shader("compute")]
 [numthreads(TAU_GI_DENOISE_GROUP, 1, 1)]
-void cs_gi_denoise(uint3 gid: SV_GroupID, uint3 gtid: SV_GroupThreadID)
+void cs_gi_denoise<let REGIONS : bool>(uint3 gid: SV_GroupID, uint3 gtid: SV_GroupThreadID)
 {
     const GiDenoiseParams p = getBufferAs<GiDenoiseParams>(pc.object_buffer)[0];
     const uint2 gsize = gather_size(p.scale);
@@ -50,14 +53,16 @@ void cs_gi_denoise(uint3 gid: SV_GroupID, uint3 gtid: SV_GroupThreadID)
         // taps past the screen's edge are left out, not copies of the edge texel: a copy gave a just-revealed edge
         // texel up to half the kernel's weight, and a turn's leading edge is always at a border
         float4 pos = 0.0f;
+        float region = 0.0f;
         if (base + int(i) >= 0 && base + int(i) < int(length) && d > 0.0f)
         {
             const uint2 px = min(uint2(gp) * p.scale + pick, globals.render_size - 1u);
             const float2 uv = (float2(px) + 0.5f) * globals.inv_render_size;
             pos = float4(world_rel(uv, d), view_depth(d));
+            if (REGIONS) { region = float(pixel_region(px)); }
         }
         gs_pos[i] = pos;
-        gs_normal[i] = pack4(float4(guide_normal(guide), 0.0f));
+        gs_normal[i] = pack4(float4(guide_normal(guide), REGIONS ? region : 0.0f));
     }
     GroupMemoryBarrierWithGroupSync();
 
@@ -72,7 +77,8 @@ void cs_gi_denoise(uint3 gid: SV_GroupID, uint3 gtid: SV_GroupThreadID)
         getStorageImage(p.out_l1)[out_p] = 0.0f;
         return;
     }
-    const float3 n0 = unpack4(gs_normal[ci]).xyz;
+    const float4 nr0 = unpack4(gs_normal[ci]);
+    const float3 n0 = nr0.xyz;
     float sigma = max(0.5f, float(radius) * TAU_GI_DENOISE_SIGMA);
     const float age = aux_age(getStorageImageUint(p.aux)[out_p]);
     // a texel with little history has few samples behind it: the full width for now
@@ -103,6 +109,7 @@ void cs_gi_denoise(uint3 gid: SV_GroupID, uint3 gtid: SV_GroupThreadID)
         const uint j = uint(int(ci) + k);
         const float4 pj = gs_pos[j];
         if (pj.w <= 0.0f) { continue; }
+        if (REGIONS && unpack4(gs_normal[j]).w != nr0.w) { continue; }
         // the plane and world weights in one exp2
         const float3 dw = pj.xyz - c0.xyz;
         const float wd = exp2(-abs(dot(n0, dw)) * plane_k - dot(dw, dw) * world_k);

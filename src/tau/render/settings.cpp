@@ -801,6 +801,14 @@ namespace tau::reflection
                 label("LOD Error"), min(0.0), units::PIXELS,
                 tooltip("The projected simplification error a level may have. 0: level 0"));
 
+        using view_links_t = renderer::view_link_settings_t;
+        structure<view_links_t>(types, label("View Links"))
+            .field<&view_links_t::max_depth>(
+                range(1, 4), tooltip("Links seen through links: 1 none. A surface past it shows its own material"))
+            .field<&view_links_t::max_regions>(
+                range(1, 16), tooltip("Regions per frame at most (each a cull, a prepass and a resolve): the nearest "
+                                      "surfaces keep theirs, the rest show their own material"));
+
         using lighting_t = renderer::lighting_settings_t;
         structure<lighting_t>(types, label("Lighting"))
             .field<&lighting_t::ambient_scale>(
@@ -827,8 +835,9 @@ namespace tau::reflection
                 tooltip("Radiance cache entries shaded per frame at most; over it the stalest go first"))
             .field<&gi_t::bounce_rays>(
                 range(0, TAU_GI_BOUNCE_MAX_RAYS),
-                tooltip("Rays per radiance cache shade for the light bounced off other surfaces. 0: the probes' "
-                        "irradiance at the cell, cheaper, but it leaks into spaces smaller than the far probes' spacing"))
+                tooltip(
+                    "Rays per radiance cache shade for the light bounced off other surfaces. 0: the probes' "
+                    "irradiance at the cell, cheaper, but it leaks into spaces smaller than the far probes' spacing"))
             .field<&gi_t::cache_shadowed_lights>(tooltip(
                 "Lights per cache shade with a shadow test (the brightest), the rest scaled by their visibility"))
             .field<&gi_t::gather_scale>(
@@ -985,6 +994,7 @@ namespace tau::reflection
             .field<&renderer::graphics_settings_t::aa>(label("Anti-Aliasing"))
             .field<&renderer::graphics_settings_t::shadows>()
             .field<&renderer::graphics_settings_t::geometry>()
+            .field<&renderer::graphics_settings_t::view_links>()
             .field<&renderer::graphics_settings_t::lighting>()
             .field<&renderer::graphics_settings_t::gi>()
             .field<&renderer::graphics_settings_t::reflections>()

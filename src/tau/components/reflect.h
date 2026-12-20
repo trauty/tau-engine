@@ -9,6 +9,7 @@ namespace tau::reflection
     void reflect_light(types_t& types);
     void reflect_environment(types_t& types);
     void reflect_decal(types_t& types);
+    void reflect_view_link(types_t& types);
     void reflect_irradiance_volume(types_t& types);
     void reflect_reflection_probe(types_t& types);
     void reflect_fog_volume(types_t& types);

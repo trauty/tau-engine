@@ -218,6 +218,11 @@ TAU_SHARED_CHECK(TAU_CULL_BUCKETS + 1u <= TAU_CULL_GROUP);
 #define TAU_VIS_TILES_ARGS (TAU_VIS_TILES_COUNT + TAU_VIS_LISTS)       // [list] x, y, z
 #define TAU_VIS_TILES_HEADER (TAU_VIS_TILES_ARGS + 3u * TAU_VIS_LISTS) // [list][max_tiles] x | y << 16
 
+// view regions (regions.h): a view's at most, ids 1..MAX in its R8_UINT region image (0: the view's own pixels)
+#define TAU_REGIONS_MAX 16u
+// ViewRegion.prev_id of a region new this frame: no texel of last frame's region image holds it
+#define TAU_REGION_NEW 255u
+
 // world grids (tau_world_grid.slang): camera-centred cascades of DIM^3 cells, cascade c's cells BASE_CELL x 2^c metres;
 // a cell is CELL_WORDS u32 words of u16s: the header (count | OVERFLOW | extra << 8), then up to MAX_PER_CELL ids (at
 // most 127), the first id in the header's high half
@@ -401,11 +406,11 @@ TAU_SHARED_CHECK((TAU_GI_TRACE_SETS + 1u) * TAU_GI_PROBES_PER_CASCADE * TAU_GI_P
 // the shading's top-K: the brightest shadowed lights tested at most
 #define TAU_GI_SHADOW_TOPK 16u
 // the screen side (gi_screen.h): one cosine ray per gather texel (a full-res pixel of its scale^2 block, the pick
-// rotating per frame); up to its handoff (TAU_GI_HANDOFF_*) its hit's radiance (last frame's lit image up to SCREEN_MAX m,
-// the cache, the fallback material at texture level FALLBACK_LOD x the probes), past it and on a miss the far field at
-// the handoff (a miss: blended into the sky by the far field's luminance over the sky's, SKY_LO..SKY_HI); radiance pre-exposed,
-// luminance clamped at FIREFLY; weight pi / max(cos, MIN_COS). Last frame's lit image only where its pixel spans at most
-// SCREEN_FOOTPRINT m of the hit's surface (half the denoise's world sigma)
+// rotating per frame); up to its handoff (TAU_GI_HANDOFF_*) its hit's radiance (last frame's lit image up to SCREEN_MAX
+// m, the cache, the fallback material at texture level FALLBACK_LOD x the probes), past it and on a miss the far field
+// at the handoff (a miss: blended into the sky by the far field's luminance over the sky's, SKY_LO..SKY_HI); radiance
+// pre-exposed, luminance clamped at FIREFLY; weight pi / max(cos, MIN_COS). Last frame's lit image only where its pixel
+// spans at most SCREEN_FOOTPRINT m of the hit's surface (half the denoise's world sigma)
 #define TAU_GI_GATHER_GROUP 8u
 // compat: the split gather's direction bins and its trace group
 #define TAU_GI_GATHER_BINS 256u
@@ -430,9 +435,9 @@ TAU_SHARED_CHECK((TAU_GI_TRACE_SETS + 1u) * TAU_GI_PROBES_PER_CASCADE * TAU_GI_P
 #define TAU_GI_SRC_MOVING 8u // + a source: the ray saw a moving instance or a changed region
 #define TAU_GI_SRC_MASK 7u
 // the gather's denoise: a separable Gaussian (sigma SIGMA x the radius) x geometric normal weight, floored, x
-// 2^-(DEPTH_K x the tap's distance from the centre's tangent plane / its linear depth) x a Gaussian of its distance from
-// the centre (WORLD_SIGMA m, x gi.denoise_settled once a texel has YOUNG_FRAMES of history); for YOUNG_FRAMES after the
-// view moves the radius grows towards YOUNG_RADIUS by age
+// 2^-(DEPTH_K x the tap's distance from the centre's tangent plane / its linear depth) x a Gaussian of its distance
+// from the centre (WORLD_SIGMA m, x gi.denoise_settled once a texel has YOUNG_FRAMES of history); for YOUNG_FRAMES
+// after the view moves the radius grows towards YOUNG_RADIUS by age
 #define TAU_GI_DENOISE_GROUP 64u
 #define TAU_GI_DENOISE_MAX_RADIUS 24u
 #define TAU_GI_DENOISE_SIGMA 0.75f

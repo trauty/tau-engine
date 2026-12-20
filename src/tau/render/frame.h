@@ -383,6 +383,16 @@ namespace tau::renderer::frame
         } vis_tiles;
         // the decals binned around the view (visbuffer.h), count 0: none; for ray contexts beside the resolve
         decals::view_t decals;
+        // the main view's regions this frame (regions.h): R8_UINT region id per pixel (0: the view's own), RegionCount
+        // per region, the ViewRegion table; ids invalid: none. prev: last frame's ids (invalid: none, or no history)
+        struct regions_t
+        {
+            graph::image_h ids;
+            graph::image_h prev;
+            graph::buffer_h counts;
+            VkDeviceAddress table = 0;
+            u32 count = 0;
+        } regions;
         // the view's history this frame (history::persistent_pair declares its pairs)
         history::history_t history;
         // the view's last frame's targets (parity pairs); read them only when history.valid

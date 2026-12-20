@@ -25,6 +25,7 @@
         "reflection_probe": "sphere",
         "profile_volume": "aperture",
         "decal": "sticker",
+        "view_link": "frame-corners",
         "view_profile": "aperture",
         "asset.texture": "image",
         "asset.mesh": "cube",

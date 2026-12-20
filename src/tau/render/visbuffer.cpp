@@ -5,6 +5,7 @@
 #include "tau/render/geometry_cull.h"
 #include "tau/render/history.h"
 #include "tau/render/light_grid.h"
+#include "tau/render/regions.h"
 #include "tau/render/scene.h"
 #include "tau/render/settings.h"
 #include "tau/rhi/frame_upload.h"
@@ -13,6 +14,10 @@
 #include "tau/rhi/shader_shared.h"
 
 #include <algorithm>
+#include <cstddef>
+#include <span>
+#include <utility>
+#include <vector>
 
 namespace tau::renderer::visbuffer
 {
@@ -23,6 +28,9 @@ namespace tau::renderer::visbuffer
         constexpr const char* RESOLVE_PATH = "engine://assets/shaders/vis_resolve.slang";
         pipelines::pipeline_h g_opaque;
         pipelines::family_h g_masked;
+        // a region's (regions.h): clipped at its exit, kept to its pixels
+        pipelines::pipeline_h g_opaque_region;
+        pipelines::family_h g_masked_region;
         pipelines::pipeline_h g_view;
         pipelines::pipeline_h g_classify;
         pipelines::pipeline_h g_tile_args;
@@ -55,6 +63,11 @@ namespace tau::renderer::visbuffer
             u32 view_hash = 0;
             u32 tiles_x = 0;
             u32 tiles_y = 0;
+            // the clusters resolved; a region's classify over its rectangle (its RegionCount in counts)
+            u32 cluster_lo = 0;
+            u32 cluster_hi = ~0u;
+            graph::buffer_h region_counts;
+            u32 region = 0;
         };
 
         struct pick_pass_t
@@ -93,6 +106,10 @@ namespace tau::renderer::visbuffer
             u32 phase = 0;
             u32 view_hash = 0;
             u32 capacity[TAU_CULL_BUCKETS] = {};
+            // a region's prepass: its id, exit plane and the region image
+            u32 region = 0;
+            vec4 clip;
+            graph::image_h region_ids;
         };
 
         struct view_pass_t
@@ -114,11 +131,14 @@ namespace tau::renderer::visbuffer
                 .counters = graph::address(g, p.counters),
                 .buckets = p.buckets,
                 .mesh_groups_x = p.mesh_groups_x,
+                .clip = p.clip,
+                .region = p.region,
+                .region_ids = p.region != 0 ? graph::storage_id(g, p.region_ids) : 0u,
             };
             const VkDeviceAddress params_address = upload_frame_data(&params, sizeof(params));
             geometry_cull::draw_buckets(rc, {
-                                                .opaque = g_opaque,
-                                                .masked = g_masked,
+                                                .opaque = p.region != 0 ? g_opaque_region : g_opaque,
+                                                .masked = p.region != 0 ? g_masked_region : g_masked,
                                                 .counters = p.counters,
                                                 .params = params_address,
                                                 .capacity = p.capacity,
@@ -165,13 +185,25 @@ namespace tau::renderer::visbuffer
                 .depth = graph::sampled_id(g, r.depth),
                 .tile_list = 0,
                 .decals = decals::refs(g, r.decals),
+                .cluster_lo = r.cluster_lo,
+                .cluster_hi = r.cluster_hi,
+                .region = 0,
             };
+            const u64 count_offset = u64(r.region - (r.region != 0 ? 1 : 0)) * sizeof(gpu::RegionCount);
+            if (r.region != 0) { p.region = graph::address(g, r.region_counts) + count_offset; }
             const u32 globals = frame::view_globals_offset(r.view_hash);
             if (r.step == resolve_step_e::CLASSIFY || r.step == resolve_step_e::ARGS)
             {
                 const bool classify = r.step == resolve_step_e::CLASSIFY;
                 if (!pipelines::bind(rc, classify ? g_classify : g_tile_args, globals)) { return; }
                 pipelines::push(rc.cmd, {upload_frame_data(&p, sizeof(p)), 0, 0, 0});
+                // a region's: the tiles of its rectangle (none when it is empty)
+                if (classify && r.region != 0)
+                {
+                    vkCmdDispatchIndirect(rc.cmd, graph::buffer(g, r.region_counts),
+                                          count_offset + offsetof(gpu::RegionCount, args));
+                    return;
+                }
                 vkCmdDispatch(rc.cmd, classify ? r.tiles_x : 1, classify ? r.tiles_y : 1, 1);
                 return;
             }
@@ -258,7 +290,7 @@ namespace tau::renderer::visbuffer
 
         // classify the tiles, then resolve each class's
         void add_resolve(graph::graph_t& g, frame::view_targets_t& t, const geometry_cull::view_t& c,
-                         const decals::view_t& dv, VkExtent2D extent)
+                         const decals::view_t& dv, VkExtent2D extent, u32 cluster_hi)
         {
             frame::view_targets_t::gbuffer_t& gb = t.gbuffer;
             const auto image = [&](const char* name, VkFormat format, bool srgb = false)
@@ -299,6 +331,7 @@ namespace tau::renderer::visbuffer
             r.view_hash = c.view_hash;
             r.depth = t.scene_depth;
             r.decals = dv;
+            r.cluster_hi = cluster_hi;
             // the tiles a decal touches: a second set of lists
             const u64 lists = u64(r.plain_list + 1) * (dv.count != 0 ? 2 : 1);
             r.tiles = graph::create_buffer(g, "VisTiles", {(u64(TAU_VIS_TILES_HEADER) + lists * r.max_tiles) * 4});
@@ -336,7 +369,66 @@ namespace tau::renderer::visbuffer
             use_gbuffer(g, pass, gb, graph::access_e::STORAGE_WRITE);
         }
 
-        void add_prepass(graph::graph_t& g, const frame::view_targets_t& t, const geometry_cull::view_t& c, u32 phase)
+        // a region's clusters [lo, hi) through its camera: its classify over its rectangle (the view's took the empty
+        // pixels and lists the region's for the shaded classes' lighting), its own tile lists
+        void add_region_resolve(graph::graph_t& g, const frame::view_targets_t& t, const geometry_cull::view_t& c,
+                                const decals::view_t& dv, VkExtent2D extent, const regions::region_t& region, u32 lo,
+                                u32 hi)
+        {
+            resolve_pass_t r;
+            r.clusters = c.clusters;
+            r.vis = t.vis;
+            r.gbuffer = t.gbuffer;
+            r.tiles_x = (extent.width + TAU_VIS_TILE - 1) / TAU_VIS_TILE;
+            r.tiles_y = (extent.height + TAU_VIS_TILE - 1) / TAU_VIS_TILE;
+            r.max_tiles = r.tiles_x * r.tiles_y;
+            r.plain_list = std::min(classes::count(), TAU_MATERIAL_CLASS_MAX);
+            r.view_hash = c.view_hash;
+            r.depth = t.scene_depth;
+            r.decals = dv;
+            r.cluster_lo = lo;
+            r.cluster_hi = hi;
+            r.region_counts = t.regions.counts;
+            r.region = region.id;
+            const u64 lists = u64(r.plain_list + 1) * (dv.count != 0 ? 2 : 1);
+            r.tiles = graph::create_buffer(g, "RegionTiles", {(u64(TAU_VIS_TILES_HEADER) + lists * r.max_tiles) * 4});
+
+            const graph::buffer_h tiles = r.tiles;
+            graph::pass_h pass = graph::add_pass(g, "RegionTilesClear", &record_tiles_clear, tiles);
+            graph::use(g, pass, r.tiles, graph::access_e::TRANSFER_DST);
+
+            r.step = resolve_step_e::CLASSIFY;
+            pass = graph::add_pass(g, "RegionClassify", &record_resolve, r);
+            graph::use(g, pass, r.tiles, graph::access_e::STORAGE_READ_WRITE);
+            graph::use(g, pass, t.vis, graph::access_e::STORAGE_READ);
+            graph::use(g, pass, c.clusters, graph::access_e::STORAGE_READ);
+            graph::use(g, pass, c.instances, graph::access_e::STORAGE_READ);
+            graph::use(g, pass, c.materials, graph::access_e::STORAGE_READ);
+            graph::use(g, pass, t.scene_depth, graph::access_e::SAMPLED);
+            graph::use(g, pass, t.regions.counts, graph::access_e::STORAGE_READ);
+            graph::use(g, pass, t.regions.counts, graph::access_e::INDIRECT);
+            decals::use(g, pass, dv);
+            use_gbuffer(g, pass, t.gbuffer, graph::access_e::STORAGE_READ_WRITE);
+
+            r.step = resolve_step_e::ARGS;
+            pass = graph::add_pass(g, "RegionTileArgs", &record_resolve, r);
+            graph::use(g, pass, r.tiles, graph::access_e::STORAGE_READ_WRITE);
+
+            r.step = resolve_step_e::RESOLVE;
+            pass = graph::add_pass(g, "RegionResolve", &record_resolve, r);
+            graph::use(g, pass, r.tiles, graph::access_e::INDIRECT);
+            graph::use(g, pass, r.tiles, graph::access_e::STORAGE_READ);
+            graph::use(g, pass, t.vis, graph::access_e::STORAGE_READ);
+            graph::use(g, pass, c.clusters, graph::access_e::STORAGE_READ);
+            graph::use(g, pass, c.instances, graph::access_e::STORAGE_READ);
+            graph::use(g, pass, c.parts, graph::access_e::STORAGE_READ);
+            graph::use(g, pass, c.materials, graph::access_e::STORAGE_READ);
+            decals::use(g, pass, dv);
+            use_gbuffer(g, pass, t.gbuffer, graph::access_e::STORAGE_READ_WRITE);
+        }
+
+        void add_prepass(graph::graph_t& g, const frame::view_targets_t& t, const geometry_cull::view_t& c, u32 phase,
+                         const regions::region_t* region = nullptr)
         {
             prepass_t data;
             data.counters = c.counters;
@@ -346,9 +438,17 @@ namespace tau::renderer::visbuffer
             data.phase = phase;
             data.view_hash = c.view_hash;
             std::copy(std::begin(c.bucket_capacity), std::end(c.bucket_capacity), data.capacity);
-            const graph::pass_h pass =
-                graph::add_pass(g, phase == 0 ? "VisPrepass" : "VisPrepassLate", &record_prepass, data);
-            const graph::load_e load = phase == 0 ? graph::load_e::CLEAR : graph::load_e::LOAD;
+            if (region)
+            {
+                data.region = region->id;
+                data.clip = region->planes[0];
+                data.region_ids = t.regions.ids;
+            }
+            const char* name = region ? (phase == 0 ? "RegionPrepass" : "RegionPrepassLate")
+                                      : (phase == 0 ? "VisPrepass" : "VisPrepassLate");
+            const graph::pass_h pass = graph::add_pass(g, name, &record_prepass, data);
+            if (region) { graph::use(g, pass, t.regions.ids, graph::access_e::STORAGE_READ); }
+            const graph::load_e load = phase == 0 && !region ? graph::load_e::CLEAR : graph::load_e::LOAD;
             graph::use(g, pass, t.vis, graph::access_e::COLOR_WRITE, load);
             graph::use(g, pass, t.scene_depth, graph::access_e::DEPTH_WRITE, load);
             graph::use(g, pass, c.counters, graph::access_e::INDIRECT);
@@ -364,6 +464,9 @@ namespace tau::renderer::visbuffer
     {
         g_opaque = pipelines::find(PREPASS_PATH, "fs_vis");
         g_masked = pipelines::find_family(PREPASS_PATH, "fs_vis_masked");
+        g_opaque_region = pipelines::find(PREPASS_PATH, "fs_vis_region");
+        g_masked_region = pipelines::find_family(PREPASS_PATH, "fs_vis_masked_region");
+        regions::init();
         g_view = pipelines::find(VIEW_PATH, "cs_vis_view");
         g_pick = pipelines::find(VIEW_PATH, "cs_vis_pick");
         g_gbuffer_view = pipelines::find(VIEW_PATH, "cs_gbuffer_view");
@@ -379,8 +482,11 @@ namespace tau::renderer::visbuffer
     void shutdown()
     {
         geometry_cull::shutdown();
+        regions::shutdown();
         g_opaque = {};
         g_masked = {};
+        g_opaque_region = {};
+        g_masked_region = {};
         g_view = {};
         g_pick = {};
         g_gbuffer_view = {};
@@ -458,8 +564,21 @@ namespace tau::renderer::visbuffer
         const frame::debug_view_e view = t.debug_view;
         if (!scene || !t.scene_depth.valid()) { return false; }
         const VkExtent2D extent = graph::extent(g, t.scene_depth);
+        // the main view's regions: their clusters after the view's in its array
+        const std::span<const regions::region_t> region_list =
+            t.main ? regions::list() : std::span<const regions::region_t>{};
         geometry_cull::view_t c;
-        if (!geometry_cull::begin(g, *scene, *t.settings, view_hash, extent, t.history.cut, c)) { return false; }
+        if (!geometry_cull::begin(g,
+                                  {.scene = scene,
+                                   .settings = t.settings,
+                                   .view_hash = view_hash,
+                                   .extent = extent,
+                                   .cut = t.history.cut,
+                                   .copies = 1 + static_cast<u32>(region_list.size())},
+                                  c))
+        {
+            return false;
+        }
 
         VkClearValue none = {};
         none.color.uint32[0] = TAU_VIS_NONE;
@@ -474,9 +593,55 @@ namespace tau::renderer::visbuffer
         geometry_cull::cull(g, c, 1);
         add_prepass(g, t, c, 1);
         geometry_cull::finish(g, c);
+        // the visibility id keeps 25 bits for the cluster: every region's copy must fit
+        const u32 total = c.params[0].cluster_capacity;
+        const bool with_regions =
+            !region_list.empty() && u64(total) * (region_list.size() + 1) <= (1ull << (32 - TAU_MESHLET_TRIANGLE_BITS));
+        std::vector<std::pair<const regions::region_t*, geometry_cull::view_t>> region_culls;
+        regions::begin(g, t, with_regions);
+        if (t.regions.count > 0)
+        {
+            for (u32 level = 1; level <= regions::levels(); level++)
+            {
+                regions::add_mask(g, t, level, c.clusters);
+                regions::add_reset(g, t, level);
+                for (const regions::region_t& r : region_list)
+                {
+                    if (r.level != level) { continue; }
+                    geometry_cull::view_t rc;
+                    if (!geometry_cull::begin(g,
+                                              {.scene = scene,
+                                               .settings = t.settings,
+                                               .view_hash = r.view_hash,
+                                               .extent = extent,
+                                               .cut = r.cut,
+                                               .clusters = c.clusters,
+                                               .base = r.id * total,
+                                               .planes = r.planes,
+                                               .predicate = t.regions.counts,
+                                               .predicate_offset = (r.id - 1) * u32(sizeof(gpu::RegionCount))},
+                                              rc))
+                    {
+                        continue;
+                    }
+                    geometry_cull::cull(g, rc, 0);
+                    add_prepass(g, t, rc, 0, &r);
+                    geometry_cull::build_hiz(g, rc, t.scene_depth);
+                    geometry_cull::cull(g, rc, 1);
+                    add_prepass(g, t, rc, 1, &r);
+                    geometry_cull::finish(g, rc);
+                    region_culls.push_back({&r, rc});
+                }
+            }
+        }
         const decals::view_t dv = decals::build(g, *scene, view_hash, t.view.position);
         t.decals = dv;
-        add_resolve(g, t, c, dv, extent);
+        add_resolve(g, t, c, dv, extent, with_regions ? total : ~0u);
+        for (const auto& [r, rc] : region_culls)
+        {
+            add_region_resolve(g, t, rc, dv, extent, *r, r->id * total, (r->id + 1) * total);
+        }
+        regions::add_normals(g, t);
 
         if (is_vis_view(view) && t.scene_color.valid())
         {

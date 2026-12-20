@@ -122,3 +122,117 @@ VisOut fs_vis_masked<C : IMaterialClass>(VisInput v, uint id: SV_PrimitiveID)
     o.id = TAU_VERTEX_RASTER ? v.id : id;
     return o;
 }
+
+// a region's prepass (regions.h): clipped at the exit (VisParams.clip, world) and kept to the region's pixels, its
+// clusters in the view's array after the view's own
+struct VisRegionVertex
+{
+    float4 position : SV_Position;
+    float clip : SV_ClipDistance0;
+    float2 uv : TEXCOORD0;
+};
+
+struct VisRegionInput
+{
+    float4 position : SV_Position;
+    float clip : SV_ClipDistance0;
+    float2 uv : TEXCOORD0;
+    nointerpolation uint id : TEXCOORD1;
+};
+
+[shader("mesh")]
+[numthreads(TAU_MESHLET_MAX_VERTICES, 1, 1)]
+[outputtopology("triangle")]
+[VertexFallback("vs_vis_region")]
+void ms_vis_region(uint lane: SV_GroupThreadID, uint3 gid: SV_GroupID,
+                   out vertices VisRegionVertex verts[TAU_MESHLET_MAX_VERTICES],
+                   out indices uint3 tris[TAU_MESHLET_MAX_TRIANGLES],
+                   out primitives VisPrimitive prims[TAU_MESHLET_MAX_TRIANGLES])
+{
+    VisParams* p = (VisParams*)pc.object_buffer;
+    uint cluster;
+    uint2 e;
+    if (!bucket_cluster(p.counters, p.buckets, p.clusters, p.mesh_groups_x, gid, pc.custom_data & 0xFFu,
+                        pc.custom_data >> 8, cluster, e))
+    {
+        SetMeshOutputCounts(0, 0);
+        return;
+    }
+
+    Instance* inst = (Instance*)globals.instances + e.x;
+    const MeshPart part = getBufferAs<MeshPart>(globals.mesh_parts)[inst.part];
+    const Meshlet m = ((Meshlet*)part.meshlets)[e.y & TAU_VIS_MESHLET_MASK];
+    const uint vertex_count = meshlet_vertex_count(m);
+    const uint triangle_count = meshlet_triangle_count(m);
+    SetMeshOutputCounts(vertex_count, triangle_count);
+
+    if (lane < vertex_count)
+    {
+        const uint v = meshlet_vertex(part, m, lane);
+        const float3 w = mul(inst.world, float4(part_position(part, v), 1.0f));
+        VisRegionVertex o;
+        o.position = mul(globals.view_proj, float4(w, 1.0f));
+        o.clip = dot(p.clip.xyz, w) + p.clip.w;
+        o.uv = getBufferAs<float2>(part.uvs)[v];
+        verts[lane] = o;
+    }
+    for (uint t = lane; t < triangle_count; t += TAU_MESHLET_MAX_VERTICES)
+    {
+        tris[t] = meshlet_local_triangle(part, m, t);
+        prims[t].id = cluster << TAU_MESHLET_TRIANGLE_BITS | t;
+    }
+}
+
+[shader("vertex")]
+VisRegionInput vs_vis_region(uint vid: SV_VulkanVertexID)
+{
+    VisParams* p = (VisParams*)pc.object_buffer;
+    const SlotCorner s = slot_corner(p.clusters, vid);
+    Instance* inst = (Instance*)globals.instances + s.entry.x;
+    const MeshPart part = getBufferAs<MeshPart>(globals.mesh_parts)[inst.part];
+    const Meshlet m = ((Meshlet*)part.meshlets)[s.entry.y & TAU_VIS_MESHLET_MASK];
+    VisRegionInput o;
+    o.position = SLOT_CULLED;
+    o.clip = 1.0f;
+    o.uv = float2(0.0f);
+    o.id = s.group << TAU_MESHLET_TRIANGLE_BITS | s.triangle;
+    uint v;
+    if (slot_vertex(part, m, s, v))
+    {
+        const float3 w = mul(inst.world, float4(part_position(part, v), 1.0f));
+        o.position = mul(globals.view_proj, float4(w, 1.0f));
+        o.clip = dot(p.clip.xyz, w) + p.clip.w;
+        o.uv = getBufferAs<float2>(part.uvs)[v];
+    }
+    return o;
+}
+
+// another region's pixel, or the view's own
+bool outside_region(VisParams* p, float4 position)
+{ return getStorageImageUint(p.region_ids)[uint2(position.xy)] != p.region; }
+
+[shader("fragment")]
+[Raster("ms_vis_region", "Opaque", 1, 1, "Dynamic")]
+VisOut fs_vis_region(VisRegionInput v, uint id: SV_PrimitiveID)
+{
+    VisParams* p = (VisParams*)pc.object_buffer;
+    if (outside_region(p, v.position)) { discard; }
+    VisOut o;
+    o.id = TAU_VERTEX_RASTER ? v.id : id;
+    return o;
+}
+
+[shader("fragment")]
+[Raster("ms_vis_region", "Opaque", 1, 1, "Dynamic")]
+VisOut fs_vis_masked_region<C : IMaterialClass>(VisRegionInput v, uint id: SV_PrimitiveID)
+{
+    VisParams* p = (VisParams*)pc.object_buffer;
+    if (outside_region(p, v.position)) { discard; }
+    const uint instance = ((uint2*)p.clusters)[(TAU_VERTEX_RASTER ? v.id : id) >> TAU_MESHLET_TRIANGLE_BITS].x;
+    Instance* inst = (Instance*)globals.instances + instance;
+    const MaterialRow row = getBufferAs<MaterialRow>(globals.material_rows)[inst.material];
+    if (load_material<C>(row.data).alpha(v.uv, ImplicitLod()) < row.alpha_cutoff) { discard; }
+    VisOut o;
+    o.id = TAU_VERTEX_RASTER ? v.id : id;
+    return o;
+}

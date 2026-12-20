@@ -12,12 +12,11 @@ import tau_trace;
 
 #include "tau/rhi/shader_shared.h"
 
-// footprint: the ray's width at the hit (m); decal_center: the decal grid's (the camera, a capture's point); exposure:
+// footprint: the ray's width at the hit (m); exposure:
 // what the result is viewed at (a shaded class's exposure()); VIS: VIS_FILTER (the screen's shadows) or VIS_RAYS (a
 // probe capture: nothing that follows the view)
 public float3 shade_reflection_hit<let VIS : int>(TraceHit hit, float3 dir, float footprint, LightRefs lights,
-                                                  uint shadowed_lights, DecalRefs decals, float3 decal_center,
-                                                  float exposure)
+                                                  uint shadowed_lights, DecalRefs decals, float exposure)
 {
     const SurfaceInput s = hit_surface(hit, dir, false);
     float3 axis_x, axis_y;
@@ -28,7 +27,7 @@ public float3 shade_reflection_hit<let VIS : int>(TraceHit hit, float3 dir, floa
     {
         // a light-backed decal's glow shows as it is: a mirror sees the decal, not its light; no parallax
         const Instance inst = getBufferAs<Instance>(globals.instances)[hit.instance];
-        apply_decals(decals, decal_center, s, axis_x, axis_y, decal_receive(inst), lod, m, false);
+        apply_decals(decals, decals.center, s, axis_x, axis_y, decal_receive(inst), lod, m, false);
     }
     if (class_shaded(row.material_class))
     {

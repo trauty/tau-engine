@@ -127,6 +127,8 @@ namespace tau::renderer::geometry_cull
             VkExtent2D extent{};
             u32 view_hash = 0;
             bool keep = false;
+            graph::buffer_h predicate;
+            u32 predicate_offset = 0;
         };
 
         struct stats_pass_t
@@ -213,7 +215,17 @@ namespace tau::renderer::geometry_cull
         {
             const hiz_pass_t& h = *static_cast<const hiz_pass_t*>(data);
             if (h.keep) { return; }
+            if (h.predicate.valid())
+            {
+                const VkConditionalRenderingBeginInfoEXT cond = {
+                    .sType = VK_STRUCTURE_TYPE_CONDITIONAL_RENDERING_BEGIN_INFO_EXT,
+                    .buffer = graph::buffer(*rc.graph, h.predicate),
+                    .offset = h.predicate_offset,
+                };
+                vkCmdBeginConditionalRenderingEXT(rc.cmd, &cond);
+            }
             hiz::record(rc, h.depth, h.hiz, h.mips, h.extent, false, h.view_hash);
+            if (h.predicate.valid()) { vkCmdEndConditionalRenderingEXT(rc.cmd); }
         }
 
         void record_stats(const graph::record_ctx_t& rc, const void* data)
@@ -365,12 +377,18 @@ namespace tau::renderer::geometry_cull
             });
     }
 
-    bool begin(graph::graph_t& g, const render_scene_t& scene, const view_settings_t& set, u32 view_hash,
-               VkExtent2D extent, bool cut, view_t& out)
+    bool begin(graph::graph_t& g, const cull_desc_t& d, view_t& out)
     {
+        const render_scene_t& scene = *d.scene;
+        const view_settings_t& set = *d.settings;
+        const u32 view_hash = d.view_hash;
+        const VkExtent2D extent = d.extent;
+        const bool cut = d.cut;
         out = {};
         out.view_hash = view_hash;
         out.extent = extent;
+        out.predicate = d.predicate;
+        out.predicate_offset = d.predicate_offset;
         const gpu::GlobalData* globals = frame::find_view_globals(view_hash);
         if (!globals) { return false; }
 
@@ -405,6 +423,7 @@ namespace tau::renderer::geometry_cull
         p.view_proj = globals->view_proj;
         p.prev_view_proj = globals->prev_view_proj;
         frustum_planes(to_mat4(globals->view_proj), p.frustum);
+        if (d.planes) { std::memcpy(p.frustum, d.planes, sizeof(p.frustum)); }
         const f32 focal = std::abs(globals->projection.rows[1][1]);
         const f32 lod_scale = lod_error_px > 0.0f && focal > 0.0f
                                   ? lod_error_px * 2.0f / (static_cast<f32>(extent.height) * focal)
@@ -437,7 +456,15 @@ namespace tau::renderer::geometry_cull
         out.batches = graph::create_buffer(g, "CullBatches", {std::max<u64>(u64(batch_capacity) * 2 * 16, 16)});
         out.occluded_instances = graph::create_buffer(g, "CullWaitingInstances", {u64(slots) * 4});
         out.occluded_clusters = graph::create_buffer(g, "CullWaitingClusters", {u64(total) * 8});
-        out.clusters = graph::create_buffer(g, "VisClusters", {u64(total) * 8});
+        if (d.clusters.valid())
+        {
+            out.clusters = d.clusters;
+            for (gpu::CullBucket& b : buckets) { b.offset += d.base; }
+        }
+        else
+        {
+            out.clusters = graph::create_buffer(g, "VisClusters", {u64(total) * 8 * std::max(d.copies, 1u)});
+        }
         out.lods = graph::persistent_buffer(g, vs.lods_name.c_str(), {u64(slots) * 4});
         const VkExtent2D hiz_image = hiz::image_extent(extent, out.hiz_mips);
         out.hiz = graph::persistent_image(g, vs.hiz_name.c_str(),
@@ -614,8 +641,10 @@ namespace tau::renderer::geometry_cull
         using graph::access_e;
         if (phase == 0)
         {
-            graph::pass_h pass =
-                add_dispatch(g, "CullInstances", v, g_instances, 0, 0, -1, (v.slots + GROUP - 1) / GROUP);
+            // the later passes run from its counters: skipped, they draw nothing
+            graph::pass_h pass = add_dispatch(g, "CullInstances", v, g_instances, 0, 0, -1,
+                                              (v.slots + GROUP - 1) / GROUP, 0, v.predicate, v.predicate_offset);
+            if (v.predicate.valid()) { graph::use(g, pass, v.predicate, access_e::CONDITIONAL); }
             use_tables(g, pass, v);
             graph::use(g, pass, v.order, access_e::STORAGE_READ_WRITE);
             graph::use(g, pass, v.lods, access_e::STORAGE_READ_WRITE);
@@ -662,8 +691,10 @@ namespace tau::renderer::geometry_cull
 
     void build_hiz(graph::graph_t& g, const view_t& v, graph::image_h depth)
     {
-        const hiz_pass_t data = {v.hiz, depth, v.hiz_mips, v.extent, v.view_hash, v.frozen};
+        const hiz_pass_t data = {v.hiz,       depth,    v.hiz_mips,  v.extent,
+                                 v.view_hash, v.frozen, v.predicate, v.predicate_offset};
         const graph::pass_h pass = graph::add_pass(g, "HiZ", &record_hiz, data);
+        if (v.predicate.valid()) { graph::use(g, pass, v.predicate, graph::access_e::CONDITIONAL); }
         graph::use(g, pass, depth, graph::access_e::SAMPLED);
         graph::use(g, pass, v.hiz, graph::access_e::STORAGE_READ_WRITE);
     }

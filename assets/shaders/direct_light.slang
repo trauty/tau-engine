@@ -16,6 +16,7 @@ import tau_screen_ambient;
 import tau_sky;
 import tau_classes;
 import tau_fog;
+import tau_regions;
 import tau_vis_surface;
 
 #include "tau/rhi/shader_shared.h"
@@ -25,22 +26,35 @@ static const uint CONTACT_STEPS = 12;
 static const float CONTACT_THICKNESS = 0.03f;
 
 // a short march towards the directional light through the depth buffer, for the contact the cascades' normal offset and
-// resolution lose; 0: occluded
-float contact_shadow(uint depth_id, float3 pos, float3 ng)
+// resolution lose; 0: occluded. REGIONS: pos and ng the world's, marched in the view's frame (the depth's); another
+// region's pixels are not occluders
+float contact_shadow<let REGIONS : bool>(uint depth_id, float3 pos, float3 ng, RegionFrame f)
 {
+    float3 light = 0.0f;
+    if (REGIONS)
+    {
+        pos = f.view_point(pos);
+        ng = f.view_dir(ng);
+        light = f.view_dir(globals.dir_light_direction.xyz);
+    }
     const float3 o = pos + ng * 0.02f;
     for (uint i = 0; i < CONTACT_STEPS; i++)
     {
-        const float3 q = o + globals.dir_light_direction.xyz *
+        const float3 q = o + (REGIONS ? light : globals.dir_light_direction.xyz) *
                                  (globals.dir_light_contact_len * float(i) / float(CONTACT_STEPS));
         const float4 clip = mul(globals.view_proj, float4(q, 1.0f));
         if (clip.w <= 1e-4f) { return 1.0f; }
         const float3 ndc = clip.xyz / clip.w;
         const float2 uv = ndc.xy * 0.5f + 0.5f;
         if (any(uv <= 0.0f) || any(uv >= 1.0f)) { return 1.0f; }
-        const float d = getTexture(depth_id).Load(int3(int2(uv * float2(globals.render_size)), 0)).r;
+        const int2 tap = int2(uv * float2(globals.render_size));
+        const float d = getTexture(depth_id).Load(int3(tap, 0)).r;
         // reverse z: d > ndc.z is a surface in front of q, 1 - ndc.z / d its relative distance to q
-        if (d > ndc.z * 1.0001f && (1.0f - ndc.z / d) * clip.w < CONTACT_THICKNESS) { return 0.0f; }
+        if (d > ndc.z * 1.0001f && (1.0f - ndc.z / d) * clip.w < CONTACT_THICKNESS)
+        {
+            if (REGIONS && pixel_region(uint2(tap)) != f.region) { continue; }
+            return 0.0f;
+        }
     }
     return 1.0f;
 }
@@ -65,9 +79,9 @@ float4 traced_reflection(DirectLightParams p, uint2 px, float roughness)
 // lights and the ambient: the screen GI (the diffuse's light x the directional occlusion's factor, x the spec ratio the
 // specular's under the specular occlusion), the raw gather under its view (its light for both), else the probes; raw
 // radiance
-float3 standard_radiance<let AREA : int, let MEDIUM : int, let DENSE : bool, let UNTESTED : bool>(
+float3 standard_radiance<let AREA : int, let MEDIUM : int, let DENSE : bool, let UNTESTED : bool, let REGIONS : bool>(
     DirectLightParams p, uint2 px, float3 pos, float3 ng, float3 n, float3 v, float3 albedo, float roughness,
-    float metallic)
+    float metallic, RegionFrame f)
 {
     const DrawnLod lod = pixel_lod(p, px);
     float3 radiance;
@@ -90,12 +104,12 @@ float3 standard_radiance<let AREA : int, let MEDIUM : int, let DENSE : bool, let
     const bool maps = (globals.dir_light_flags & TAU_DIR_LIGHT_MAPS) != 0u;
     if (maps && globals.dir_light_contact_len > 0.0f && any(radiance > 0.0f))
     {
-        radiance *= contact_shadow(p.depth, pos, ng);
+        radiance *= contact_shadow<REGIONS>(p.depth, pos, ng, f);
     }
     radiance += eval_local_lights<AREA, MEDIUM, UNTESTED>(p.lights, pos, ng, n, v, albedo, roughness, metallic, lod);
     const float3 kd = ambient_diffuse_weight(albedo, albedo, metallic);
     float3 diffuse, env;
-    ambient_light(p.ambient, p.depth, px, pos, ng, n, v, roughness, diffuse, env);
+    ambient_light<REGIONS>(p.ambient, p.depth, px, pos, REGIONS ? f.view_dir(ng) : ng, n, v, roughness, diffuse, env);
     // the traced reflections in its place below their threshold (they see their own occluders: no specular occlusion)
     const float4 refl = traced_reflection(p, px, roughness);
     return radiance + kd * diffuse + lerp(env, refl.rgb, refl.a) * env_brdf(n, v, albedo, roughness, metallic);
@@ -116,8 +130,8 @@ struct Pixel
     float3 emission;
 };
 
-// depth > 0: something drawn
-Pixel load_pixel(DirectLightParams p, uint2 px, float depth)
+// depth > 0: something drawn. REGIONS: a region pixel's position and directions carried to the world (f)
+Pixel load_pixel<let REGIONS : bool>(DirectLightParams p, uint2 px, float depth, out RegionFrame f)
 {
     Pixel o;
     const float2 uv = (float2(px) + 0.5f) * globals.inv_render_size;
@@ -130,17 +144,37 @@ Pixel load_pixel(DirectLightParams p, uint2 px, float depth)
     o.albedo = getTexture(p.albedo).Load(int3(px, 0)).rgb;
     o.mat = getStorageImage(p.material)[px].rg;
     o.emission = getStorageImage(p.emissive)[px].rgb;
+    f = region_frame(px);
+    if (REGIONS)
+    {
+        o.pos = f.point(o.pos);
+        o.v = f.dir(o.v);
+        o.n = f.dir(o.n);
+        o.ng = f.dir(o.ng);
+    }
     return o;
+}
+
+// what the view sees through the pixel with nothing in front; a region pixel's sky turned through its links
+float3 pixel_sky<let REGIONS : bool>(uint2 px)
+{
+    if (!REGIONS) { return sky_background(px); }
+    const RegionFrame f = region_frame(px);
+    const float2 uv = (float2(px) + 0.5f) * globals.inv_render_size;
+    const float4 a = unproject_rel(uv, 1.0f);
+    const float4 b = unproject_rel(uv + float2(globals.inv_render_size.x, 0.0f), 1.0f);
+    const float3 dir = normalize(a.xyz / a.w);
+    return sky_radiance(f.dir(dir), length(normalize(b.xyz / b.w) - dir));
 }
 
 // AREA = 0: no slot holds an area light, the LTC code compiled out; MEDIUM = 0: no light reaches into the medium, its
 // transmittance compiled out, 2: the dense volumes too; DENSE: the scene holds dense volumes (the directional light
 // through them); UNTESTED: the brightest untested lights a ray each (UNTESTED_RAYS)
-void direct_light<let AREA : int, let MEDIUM : int, let DENSE : bool, let UNTESTED : bool>(uint3 tid)
+void direct_light<let AREA : int, let MEDIUM : int, let DENSE : bool, let UNTESTED : bool, let REGIONS : bool>(uint3 tid)
 {
     if (TAU_SOFTWARE_RAYS)
     {
-        direct_light_masked<AREA, MEDIUM, DENSE, UNTESTED>(tid);
+        direct_light_masked<AREA, MEDIUM, DENSE, UNTESTED, REGIONS>(tid);
         return;
     }
     const DirectLightParams p = getBufferAs<DirectLightParams>(pc.object_buffer)[0];
@@ -149,15 +183,15 @@ void direct_light<let AREA : int, let MEDIUM : int, let DENSE : bool, let UNTEST
     const float depth = getTexture(p.depth).Load(int3(tid.xy, 0)).r;
     if (depth <= 0.0f)
     {
-        out_hdr[tid.xy] = float4(sky_background(tid.xy) * globals.exposure, 1.0f);
+        out_hdr[tid.xy] = float4(pixel_sky<REGIONS>(tid.xy) * globals.exposure, 1.0f);
         return;
     }
     // a shaded class's pixel (the sky's albedo alpha is 0 too)
     if (p.skip_shaded != 0u && albedo_shaded(getTexture(p.albedo).Load(int3(tid.xy, 0)).a)) { return; }
-    const Pixel px = load_pixel(p, tid.xy, depth);
-    const float3 radiance =
-        standard_radiance<AREA, MEDIUM, DENSE, UNTESTED>(p, tid.xy, px.pos, px.ng, px.n, px.v, px.albedo, px.mat.x,
-                                                         px.mat.y);
+    RegionFrame f;
+    const Pixel px = load_pixel<REGIONS>(p, tid.xy, depth, f);
+    const float3 radiance = standard_radiance<AREA, MEDIUM, DENSE, UNTESTED, REGIONS>(
+        p, tid.xy, px.pos, px.ng, px.n, px.v, px.albedo, px.mat.x, px.mat.y, f);
     out_hdr[tid.xy] = float4(radiance * globals.exposure + px.emission, 1.0f);
 }
 
@@ -172,9 +206,10 @@ uint* ray_light_words() { return (uint*)((uint2*)pc.material_buffer + globals.re
 uint* ray_list(uint light_count) { return ray_light_words() + 2u + (light_count + 31u) / 32u; }
 
 // compat: standard_radiance with the mask's bits in its rays' place; change both
-float3 standard_radiance_masked<let AREA : int, let MEDIUM : int, let DENSE : bool, let UNTESTED : bool>(
-    DirectLightParams p, uint2 px, float3 pos, float3 ng, float3 n, float3 v, float3 albedo, float roughness,
-    float metallic, uint2* mask)
+float3 standard_radiance_masked<let AREA : int, let MEDIUM : int, let DENSE : bool, let UNTESTED : bool,
+                                let REGIONS : bool>(DirectLightParams p, uint2 px, float3 pos, float3 ng, float3 n,
+                                                    float3 v, float3 albedo, float roughness, float metallic,
+                                                    uint2* mask, RegionFrame f)
 {
     float3 radiance;
     if (p.dir_light_vis != TAU_BINDLESS_NONE)
@@ -196,19 +231,20 @@ float3 standard_radiance_masked<let AREA : int, let MEDIUM : int, let DENSE : bo
     const bool maps = (globals.dir_light_flags & TAU_DIR_LIGHT_MAPS) != 0u;
     if (maps && globals.dir_light_contact_len > 0.0f && any(radiance > 0.0f))
     {
-        radiance *= contact_shadow(p.depth, pos, ng);
+        radiance *= contact_shadow<REGIONS>(p.depth, pos, ng, f);
     }
     radiance +=
         eval_local_lights_masked<AREA, MEDIUM, UNTESTED>(p.lights, pos, ng, n, v, albedo, roughness, metallic, mask);
     const float3 kd = ambient_diffuse_weight(albedo, albedo, metallic);
     float3 diffuse, env;
-    ambient_light(p.ambient, p.depth, px, pos, ng, n, v, roughness, diffuse, env);
+    ambient_light<REGIONS>(p.ambient, p.depth, px, pos, REGIONS ? f.view_dir(ng) : ng, n, v, roughness, diffuse, env);
     const float4 refl = traced_reflection(p, px, roughness);
     return radiance + kd * diffuse + lerp(env, refl.rgb, refl.a) * env_brdf(n, v, albedo, roughness, metallic);
 }
 
 // compat: direct_light with cs_direct_rays' mask, no rays; change both
-void direct_light_masked<let AREA : int, let MEDIUM : int, let DENSE : bool, let UNTESTED : bool>(uint3 tid)
+void direct_light_masked<let AREA : int, let MEDIUM : int, let DENSE : bool, let UNTESTED : bool, let REGIONS : bool>(
+    uint3 tid)
 {
     const DirectLightParams p = getBufferAs<DirectLightParams>(pc.object_buffer)[0];
     if (any(tid.xy >= globals.render_size)) { return; }
@@ -216,34 +252,37 @@ void direct_light_masked<let AREA : int, let MEDIUM : int, let DENSE : bool, let
     const float depth = getTexture(p.depth).Load(int3(tid.xy, 0)).r;
     if (depth <= 0.0f)
     {
-        out_hdr[tid.xy] = float4(sky_background(tid.xy) * globals.exposure, 1.0f);
+        out_hdr[tid.xy] = float4(pixel_sky<REGIONS>(tid.xy) * globals.exposure, 1.0f);
         return;
     }
     if (p.skip_shaded != 0u && albedo_shaded(getTexture(p.albedo).Load(int3(tid.xy, 0)).a)) { return; }
-    const Pixel px = load_pixel(p, tid.xy, depth);
-    const float3 radiance = standard_radiance_masked<AREA, MEDIUM, DENSE, UNTESTED>(
-        p, tid.xy, px.pos, px.ng, px.n, px.v, px.albedo, px.mat.x, px.mat.y, ray_mask(tid.xy));
+    RegionFrame f;
+    const Pixel px = load_pixel<REGIONS>(p, tid.xy, depth, f);
+    const float3 radiance = standard_radiance_masked<AREA, MEDIUM, DENSE, UNTESTED, REGIONS>(
+        p, tid.xy, px.pos, px.ng, px.n, px.v, px.albedo, px.mat.x, px.mat.y, ray_mask(tid.xy), f);
     out_hdr[tid.xy] = float4(radiance * globals.exposure + px.emission, 1.0f);
 }
 
 // switches: AREA some slot holds an area light, MEDIUM some light reaches into the medium, DENSE the scene holds
-// dense volumes, UNTESTED a shadowed light around the view has an untested share
+// dense volumes, UNTESTED a shadowed light around the view has an untested share, REGIONS the view has regions
+// (regions.h)
 [shader("compute")]
 [numthreads(8, 8, 1)]
-void cs_direct_light<let AREA : bool, let MEDIUM : bool, let DENSE : bool, let UNTESTED : bool>(
+void cs_direct_light<let AREA : bool, let MEDIUM : bool, let DENSE : bool, let UNTESTED : bool, let REGIONS : bool>(
     uint3 tid: SV_DispatchThreadID)
-{ direct_light<AREA ? 1 : 0, MEDIUM ? (DENSE ? 2 : 1) : 0, DENSE, UNTESTED>(tid); }
+{ direct_light<AREA ? 1 : 0, MEDIUM ? (DENSE ? 2 : 1) : 0, DENSE, UNTESTED, REGIONS>(tid); }
 
 // compat: the shadow rays cs_direct_light takes at the pixels cs_direct_rays_classify listed, into their masks (the
 // shaded classes' pixels trace their own: a class may ask for the engine's model with its own sample)
-void direct_rays<let AREA : int, let MEDIUM : int, let UNTESTED : bool>(uint3 tid)
+void direct_rays<let AREA : int, let MEDIUM : int, let UNTESTED : bool, let REGIONS : bool>(uint3 tid)
 {
     const DirectLightParams p = getBufferAs<DirectLightParams>(pc.object_buffer)[0];
     uint* list = ray_list(p.lights.count);
     if (tid.x >= list[0]) { return; }
     const uint e = list[4u + tid.x];
     const uint2 xy = uint2(e & 0xFFFFu, e >> 16);
-    const Pixel px = load_pixel(p, xy, getTexture(p.depth).Load(int3(xy, 0)).r);
+    RegionFrame f;
+    const Pixel px = load_pixel<REGIONS>(p, xy, getTexture(p.depth).Load(int3(xy, 0)).r, f);
     *ray_mask(xy) = direct_light_rays<AREA, MEDIUM, UNTESTED>(p.lights, ray_light_words(),
                                                               p.dir_light_vis == TAU_BINDLESS_NONE, px.pos, px.ng,
                                                               px.n, px.v, px.albedo, px.mat.x, px.mat.y,
@@ -294,7 +333,7 @@ void cs_direct_rays_lights(uint3 tid: SV_GroupThreadID)
 [shader("compute")]
 [SoftwareRaysOnly]
 [numthreads(8, 8, 1)]
-void cs_direct_rays_classify(uint3 tid: SV_DispatchThreadID)
+void cs_direct_rays_classify<let REGIONS : bool>(uint3 tid: SV_DispatchThreadID)
 {
     const DirectLightParams p = getBufferAs<DirectLightParams>(pc.object_buffer)[0];
     bool listed = false;
@@ -303,7 +342,8 @@ void cs_direct_rays_classify(uint3 tid: SV_DispatchThreadID)
         const float depth = getTexture(p.depth).Load(int3(tid.xy, 0)).r;
         if (depth > 0.0f && !(p.skip_shaded != 0u && albedo_shaded(getTexture(p.albedo).Load(int3(tid.xy, 0)).a)))
         {
-            const Pixel px = load_pixel(p, tid.xy, depth);
+            RegionFrame f;
+            const Pixel px = load_pixel<REGIONS>(p, tid.xy, depth, f);
             listed = direct_light_rays_possible(p.lights, ray_light_words(), pc.custom_data != 0u,
                                                 p.dir_light_vis == TAU_BINDLESS_NONE, px.pos, px.ng);
         }
@@ -325,12 +365,13 @@ void cs_direct_rays_classify(uint3 tid: SV_DispatchThreadID)
 [shader("compute")]
 [SoftwareRaysOnly]
 [numthreads(64, 1, 1)]
-void cs_direct_rays<let AREA : bool, let MEDIUM : bool, let DENSE : bool, let UNTESTED : bool>(
+void cs_direct_rays<let AREA : bool, let MEDIUM : bool, let DENSE : bool, let UNTESTED : bool, let REGIONS : bool>(
     uint3 tid: SV_DispatchThreadID)
-{ direct_rays<AREA ? 1 : 0, MEDIUM ? (DENSE ? 2 : 1) : 0, UNTESTED>(tid); }
+{ direct_rays<AREA ? 1 : 0, MEDIUM ? (DENSE ? 2 : 1) : 0, UNTESTED, REGIONS>(tid); }
 
 // the light at a screen pixel for a shaded class: the same lights, shadows and ambient as the engine's model
-struct ScreenLight<let AREA : int, let MEDIUM : int, let DENSE : bool, let UNTESTED : bool> : ILightContext
+struct ScreenLight<let AREA : int, let MEDIUM : int, let DENSE : bool, let UNTESTED : bool, let REGIONS : bool>
+    : ILightContext
 {
     DirectLightParams p;
     uint2 px;
@@ -340,6 +381,11 @@ struct ScreenLight<let AREA : int, let MEDIUM : int, let DENSE : bool, let UNTES
     float3 n;
     float3 v;
     DrawnLod lod;
+    // REGIONS: the pixel's region (the screen's lookups in the view's frame)
+    RegionFrame f;
+
+    // the geometric normal as the screen holds it
+    float3 screen_ng() { return REGIONS ? f.view_dir(ng) : ng; }
 
     void each_light<V : ILightVisitor>(inout V visitor)
     {
@@ -360,7 +406,7 @@ struct ScreenLight<let AREA : int, let MEDIUM : int, let DENSE : bool, let UNTES
                 const bool maps = (globals.dir_light_flags & TAU_DIR_LIGHT_MAPS) != 0u;
                 if (maps && globals.dir_light_contact_len > 0.0f && s.visibility > 0.0f)
                 {
-                    s.visibility *= contact_shadow(p.depth, pos, ng);
+                    s.visibility *= contact_shadow<REGIONS>(p.depth, pos, ng, f);
                 }
                 if (s.visibility > 0.0f)
                 {
@@ -407,7 +453,7 @@ struct ScreenLight<let AREA : int, let MEDIUM : int, let DENSE : bool, let UNTES
         {
             const GiSide side = gi_side_unpack(getStorageImageUint(p.ambient.gi_side)[px]);
             bool has_diffuse;
-            const float vis = screen_visibility(p.ambient, p.depth, px, ng, side, has_diffuse);
+            const float vis = screen_visibility<REGIONS>(p.ambient, p.depth, px, screen_ng(), side, has_diffuse);
             so = specular_occlusion(saturate(dot(n, v)), vis, roughness);
             env = screen_towards(dir) * so;
         }
@@ -428,13 +474,13 @@ struct ScreenLight<let AREA : int, let MEDIUM : int, let DENSE : bool, let UNTES
         if (p.ambient.gi == TAU_BINDLESS_NONE || p.ambient.occlusion == TAU_BINDLESS_NONE) { return 1.0f; }
         const GiSide side = gi_side_unpack(getStorageImageUint(p.ambient.gi_side)[px]);
         bool has_diffuse;
-        return occlusion_diffuse(screen_visibility(p.ambient, p.depth, px, ng, side, has_diffuse));
+        return occlusion_diffuse(screen_visibility<REGIONS>(p.ambient, p.depth, px, screen_ng(), side, has_diffuse));
     }
 
     float3 standard(MaterialSample m)
     {
-        return standard_radiance<AREA, MEDIUM, DENSE, UNTESTED>(p, px, pos, ng, m.normal, v, m.albedo, m.roughness,
-                                                                m.metallic);
+        return standard_radiance<AREA, MEDIUM, DENSE, UNTESTED, REGIONS>(p, px, pos, ng, m.normal, v, m.albedo,
+                                                                         m.roughness, m.metallic, f);
     }
 
     float exposure() { return globals.exposure; }
@@ -442,8 +488,8 @@ struct ScreenLight<let AREA : int, let MEDIUM : int, let DENSE : bool, let UNTES
 
 // a workgroup per tile of the class's list (both halves: one dispatch each); each of the class's pixels rebuilds its
 // surface from the visibility buffer and takes the G-buffer's sample (decals and specular AA applied)
-void direct_shade<C : IShadedClass, let AREA : int, let MEDIUM : int, let DENSE : bool, let UNTESTED : bool>(
-    uint3 gid, uint3 ltid)
+void direct_shade<C : IShadedClass, let AREA : int, let MEDIUM : int, let DENSE : bool, let UNTESTED : bool,
+                  let REGIONS : bool>(uint3 gid, uint3 ltid)
 {
     const DirectLightParams p = getBufferAs<DirectLightParams>(pc.object_buffer)[0];
     uint* t = (uint*)p.tiles;
@@ -459,16 +505,24 @@ void direct_shade<C : IShadedClass, let AREA : int, let MEDIUM : int, let DENSE 
     if (instance_class(cluster.x) != p.list) { return; }
     const float depth = getTexture(p.depth).Load(int3(px, 0)).r;
     if (depth <= 0.0f) { return; }
-    const Pixel g = load_pixel(p, px, depth);
+    RegionFrame f;
+    const Pixel g = load_pixel<REGIONS>(p, px, depth, f);
 
-    const VisSurface vs = vis_surface(cluster, id, xy);
+    // a region pixel's surface through its region's camera
+    VisSurface vs;
+    if (REGIONS && f.region != 0u)
+    {
+        const ViewRegion r = view_region(f.region);
+        vs = vis_surface_from(cluster, id, xy, r.view_proj, r.prev_view_proj, r.camera_pos.xyz);
+    }
+    else { vs = vis_surface(cluster, id, xy); }
     MaterialSample m = material_sample(vs.s);
     m.albedo = g.albedo;
     m.roughness = g.mat.x;
     m.metallic = g.mat.y;
     m.normal = g.n;
     m.emission = g.emission / max(globals.exposure, 1e-30f);
-    ScreenLight<AREA, MEDIUM, DENSE, UNTESTED> light = { p, px, g.pos, g.ng, g.n, g.v, pixel_lod(p, px) };
+    ScreenLight<AREA, MEDIUM, DENSE, UNTESTED, REGIONS> light = { p, px, g.pos, g.ng, g.n, g.v, pixel_lod(p, px), f };
     const float3 radiance = load_material<C>(vs.block).shade(vs.s, m, vs.tex, light);
     getStorageImage(p.out_hdr) [px] = float4(radiance * globals.exposure + g.emission, 1.0f);
 }
@@ -476,6 +530,6 @@ void direct_shade<C : IShadedClass, let AREA : int, let MEDIUM : int, let DENSE 
 // switches: cs_direct_light's
 [shader("compute")]
 [numthreads(8, 8, 1)]
-void cs_direct_shade<C : IShadedClass, let AREA : bool, let MEDIUM : bool, let DENSE : bool, let UNTESTED : bool>(
-    uint3 gid: SV_GroupID, uint3 ltid: SV_GroupThreadID)
-{ direct_shade<C, AREA ? 1 : 0, MEDIUM ? (DENSE ? 2 : 1) : 0, DENSE, UNTESTED>(gid, ltid); }
+void cs_direct_shade<C : IShadedClass, let AREA : bool, let MEDIUM : bool, let DENSE : bool, let UNTESTED : bool,
+                     let REGIONS : bool>(uint3 gid: SV_GroupID, uint3 ltid: SV_GroupThreadID)
+{ direct_shade<C, AREA ? 1 : 0, MEDIUM ? (DENSE ? 2 : 1) : 0, DENSE, UNTESTED, REGIONS>(gid, ltid); }

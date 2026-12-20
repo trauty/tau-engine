@@ -92,6 +92,24 @@ namespace tau::renderer
         f32 fog_distance = 128.0f;
     };
 
+    // an enabled view_link_t with a mesh (regions.h): its instances show the world through the link
+    struct scene_view_link_t
+    {
+        // the entity's guid (else its id with the top bit)
+        u64 key = 0;
+        // a point seen through the surface's front to where it lies on the far side (rigid); last frame's for the
+        // motion (this frame's on its first)
+        mat4 through;
+        mat4 prev_through;
+        // the surface's plane (normal +Z, the side it shows) and its mesh's extent in it, world
+        vec3 center;
+        vec3 normal;
+        vec3 corners[4];
+        // its renderer's instance slots
+        u32 first_slot = 0;
+        u32 slot_count = 0;
+    };
+
     struct render_scene_t
     {
         // gpu::Instance; VkAccelerationStructureInstanceKHR and gpu::CullRecord derived at build
@@ -153,6 +171,8 @@ namespace tau::renderer
             u64 hash = 0;
         };
         std::vector<dense_volume_t> dense_volumes;
+        // the view links this frame, in the component pool's order
+        std::vector<scene_view_link_t> view_links;
         tlas::tlas_t tlas;
         // change log cursors of the ray structures and material rows the TLAS rows were derived against
         u64 tlas_blas_cursor = ~0ull;

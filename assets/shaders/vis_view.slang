@@ -183,7 +183,7 @@ void cs_vis_decal_view(uint3 tid: SV_DispatchThreadID, uint gi: SV_GroupIndex)
     {
         const float2 uv = (float2(tid.xy) + 0.5f) * globals.inv_render_size;
         pos = world_pos(uv, d);
-        if (decals_touch(p.decals, pos, globals.camera_pos.xyz, TAU_DECAL_TOUCH_MARGIN)) { gs_touched = 1u; }
+        if (decals_touch(p.decals, pos, TAU_DECAL_TOUCH_MARGIN)) { gs_touched = 1u; }
     }
     GroupMemoryBarrierWithGroupSync();
     if (!inside) { return; }
@@ -194,14 +194,14 @@ void cs_vis_decal_view(uint3 tid: SV_DispatchThreadID, uint gi: SV_GroupIndex)
         const float3 n = oct_decode(getStorageImage(p.normal)[tid.xy].xy) * 0.5f + 0.5f;
         c = dot(n, float3(0.3f, 0.5f, 0.2f)) * 0.35f;
         if (gs_touched != 0u) { c = lerp(c, float3(0.1f, 0.25f, 0.8f), 0.45f); }
-        const uint covering = decals_covering(p.decals, pos, globals.camera_pos.xyz);
+        const uint covering = decals_covering(p.decals, pos);
         if (covering > 0u)
         {
             const float3 heat[4] = { float3(0.1f, 0.8f, 0.2f), float3(0.9f, 0.85f, 0.1f), float3(1.0f, 0.5f, 0.05f),
                                      float3(0.95f, 0.1f, 0.05f) };
             c = lerp(c, heat[min(covering, 4u) - 1u], 0.6f);
         }
-        if (decals_overflow(p.decals, pos, globals.camera_pos.xyz)) { c = lerp(c, float3(0.9f, 0.1f, 0.9f), 0.7f); }
+        if (decals_overflow(p.decals, pos)) { c = lerp(c, float3(0.9f, 0.1f, 0.9f), 0.7f); }
     }
     color[tid.xy] = float4(srgb_to_linear(c), 1.0f);
 }

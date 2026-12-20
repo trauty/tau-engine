@@ -20,6 +20,15 @@
                 }
             }
         },
+        "view_links": {
+            "ty": 9,
+            "v": {
+                "max_depth": {
+                    "ty": 1,
+                    "v": 1
+                }
+            }
+        },
         "shadows": {
             "ty": 9,
             "v": {

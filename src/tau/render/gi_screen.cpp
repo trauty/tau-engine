@@ -5,6 +5,7 @@
 #include "tau/render/gi.h"
 #include "tau/render/gi_occlusion.h"
 #include "tau/render/history.h"
+#include "tau/render/regions.h"
 #include "tau/render/settings.h"
 #include "tau/render/sky.h"
 #include "tau/render/visbuffer.h"
@@ -27,12 +28,16 @@ namespace tau::renderer::gi_screen
         constexpr const char* DENOISE_PATH = "engine://assets/shaders/gi_denoise.slang";
         constexpr const char* UPSCALE_PATH = "engine://assets/shaders/gi_upscale.slang";
 
-        pipelines::pipeline_h g_gather;
-        // compat: the split gather's rays, bins, order, trace and shade
+        // switch: the view's regions
+        pipelines::family_h g_gather;
+        // compat: the split gather's rays, bins, order, trace and shade; the rays and shade by the regions switch
         pipelines::pipeline_h g_gather_split[5];
-        pipelines::pipeline_h g_denoise;
-        pipelines::pipeline_h g_upscale;
-        pipelines::pipeline_h g_fixup;
+        pipelines::family_h g_gather_rays;
+        pipelines::family_h g_gather_shade;
+        // switch: the view's regions
+        pipelines::family_h g_denoise;
+        pipelines::family_h g_upscale;
+        pipelines::family_h g_fixup;
         pipelines::pipeline_h g_view;
 
         // what a view's last frame left for its histories
@@ -69,6 +74,8 @@ namespace tau::renderer::gi_screen
             f32 n_dyn = 0.0f;
             u32 view_hash = 0;
             u32 young = 0;
+            // the region kernels
+            bool regions = false;
         };
 
         gpu::GiGatherParams gather_params(const graph::graph_t& g, const gather_pass_t& d)
@@ -101,7 +108,11 @@ namespace tau::renderer::gi_screen
             const gather_pass_t& d = *static_cast<const gather_pass_t*>(data);
             const graph::graph_t& g = *rc.graph;
             const gpu::GiGatherParams p = gather_params(g, d);
-            if (!pipelines::bind(rc, g_gather, frame::view_globals_offset(d.view_hash))) { return; }
+            if (!pipelines::bind(rc, pipelines::kernel(g_gather, d.regions ? 1u : 0u),
+                                 frame::view_globals_offset(d.view_hash)))
+            {
+                return;
+            }
             pipelines::push(rc.cmd, {upload_frame_data(&p, sizeof(p)), 0, 0, 0});
             const VkExtent2D extent = graph::extent(g, d.out.sh);
             vkCmdDispatch(rc.cmd, (extent.width + TAU_GI_GATHER_GROUP - 1) / TAU_GI_GATHER_GROUP,
@@ -121,7 +132,11 @@ namespace tau::renderer::gi_screen
             const gather_split_t& d = *static_cast<const gather_split_t*>(data);
             const graph::graph_t& g = *rc.graph;
             const gpu::GiGatherSplitParams p = {gather_params(g, d.base), graph::address(g, d.rays)};
-            if (!pipelines::bind(rc, g_gather_split[d.stage], frame::view_globals_offset(d.base.view_hash))) { return; }
+            const u32 switches = d.base.regions ? 1u : 0u;
+            const pipelines::pipeline_h kernel = d.stage == 0   ? pipelines::kernel(g_gather_rays, switches)
+                                                 : d.stage == 4 ? pipelines::kernel(g_gather_shade, switches)
+                                                                : g_gather_split[d.stage];
+            if (!pipelines::bind(rc, kernel, frame::view_globals_offset(d.base.view_hash))) { return; }
             pipelines::push(rc.cmd, {upload_frame_data(&p, sizeof(p)), 0, 0, 0});
             const VkExtent2D extent = graph::extent(g, d.base.out.sh);
             if (d.stage == 1) { vkCmdDispatch(rc.cmd, 1, 1, 1); }
@@ -160,6 +175,7 @@ namespace tau::renderer::gi_screen
             u32 scale = 0;
             f32 settled = 1.0f;
             u32 view_hash = 0;
+            bool regions = false;
         };
 
         void record_denoise(const graph::record_ctx_t& rc, const void* data)
@@ -179,7 +195,11 @@ namespace tau::renderer::gi_screen
                 .scale = d.scale,
                 .settled = d.settled,
             };
-            if (!pipelines::bind(rc, g_denoise, frame::view_globals_offset(d.view_hash))) { return; }
+            if (!pipelines::bind(rc, pipelines::kernel(g_denoise, d.regions ? 1u : 0u),
+                                 frame::view_globals_offset(d.view_hash)))
+            {
+                return;
+            }
             pipelines::push(rc.cmd, {upload_frame_data(&p, sizeof(p)), 0, 0, 0});
             const VkExtent2D extent = graph::extent(g, d.out_sh);
             const u32 along = d.axis == 0 ? extent.width : extent.height;
@@ -209,6 +229,7 @@ namespace tau::renderer::gi_screen
             f32 n_max = 0.0f;
             f32 n_dyn = 0.0f;
             u32 view_hash = 0;
+            bool regions = false;
         };
 
         gpu::GiUpscaleParams upscale_params(const graph::graph_t& g, const upscale_pass_t& d)
@@ -247,7 +268,11 @@ namespace tau::renderer::gi_screen
         {
             const upscale_pass_t& d = *static_cast<const upscale_pass_t*>(data);
             const gpu::GiUpscaleParams p = upscale_params(*rc.graph, d);
-            if (!pipelines::bind(rc, g_upscale, frame::view_globals_offset(d.view_hash))) { return; }
+            if (!pipelines::bind(rc, pipelines::kernel(g_upscale, d.regions ? 1u : 0u),
+                                 frame::view_globals_offset(d.view_hash)))
+            {
+                return;
+            }
             pipelines::push(rc.cmd, {upload_frame_data(&p, sizeof(p)), 0, 0, 0});
             const VkExtent2D extent = graph::extent(*rc.graph, d.gi_out);
             vkCmdDispatch(rc.cmd, (extent.width + TAU_GI_UPSCALE_GROUP - 1) / TAU_GI_UPSCALE_GROUP,
@@ -258,7 +283,11 @@ namespace tau::renderer::gi_screen
         {
             const upscale_pass_t& d = *static_cast<const upscale_pass_t*>(data);
             const gpu::GiUpscaleParams p = upscale_params(*rc.graph, d);
-            if (!pipelines::bind(rc, g_fixup, frame::view_globals_offset(d.view_hash))) { return; }
+            if (!pipelines::bind(rc, pipelines::kernel(g_fixup, d.regions ? 1u : 0u),
+                                 frame::view_globals_offset(d.view_hash)))
+            {
+                return;
+            }
             pipelines::push(rc.cmd, {upload_frame_data(&p, sizeof(p)), 0, 0, 0});
             vkCmdDispatchIndirect(rc.cmd, graph::buffer(*rc.graph, d.fixup), 0);
         }
@@ -326,17 +355,19 @@ namespace tau::renderer::gi_screen
 
     void init()
     {
-        g_gather = pipelines::find(GATHER_PATH, "cs_gi_gather");
+        g_gather = pipelines::find_family(GATHER_PATH, "cs_gi_gather", {"regions"});
         const char* split[] = {"cs_gi_gather_rays", "cs_gi_gather_bins", "cs_gi_gather_order", "cs_gi_gather_trace",
                                "cs_gi_gather_shade"};
         // [SoftwareRaysOnly]: devices with ray queries have none
         if (!ctx.caps.ray_query)
         {
-            for (u32 i = 0; i < 5; i++) { g_gather_split[i] = pipelines::find(GATHER_PATH, split[i]); }
+            for (u32 i = 1; i < 4; i++) { g_gather_split[i] = pipelines::find(GATHER_PATH, split[i]); }
+            g_gather_rays = pipelines::find_family(GATHER_PATH, split[0], {"regions"});
+            g_gather_shade = pipelines::find_family(GATHER_PATH, split[4], {"regions"});
         }
-        g_denoise = pipelines::find(DENOISE_PATH, "cs_gi_denoise");
-        g_upscale = pipelines::find(UPSCALE_PATH, "cs_gi_upscale");
-        g_fixup = pipelines::find(UPSCALE_PATH, "cs_gi_upscale_fixup");
+        g_denoise = pipelines::find_family(DENOISE_PATH, "cs_gi_denoise", {"regions"});
+        g_upscale = pipelines::find_family(UPSCALE_PATH, "cs_gi_upscale", {"regions"});
+        g_fixup = pipelines::find_family(UPSCALE_PATH, "cs_gi_upscale_fixup", {"regions"});
         g_view = pipelines::find(GATHER_PATH, "cs_gi_screen_view");
     }
 
@@ -344,6 +375,8 @@ namespace tau::renderer::gi_screen
     {
         g_gather = {};
         for (pipelines::pipeline_h& h : g_gather_split) { h = {}; }
+        g_gather_rays = {};
+        g_gather_shade = {};
         g_denoise = {};
         g_upscale = {};
         g_fixup = {};
@@ -460,9 +493,11 @@ namespace tau::renderer::gi_screen
             .n_dyn = gather_dyn,
             .view_hash = view.name_hash,
             .young = young(vs, view, !t.history.valid) ? 1u : 0u,
+            .regions = regions::active(t),
         };
         const auto gather_uses = [&](graph::pass_h pass)
         {
+            regions::use(g, pass, t);
             graph::use(g, pass, t.scene_depth, access_e::SAMPLED);
             // the rays through the fog
             volumetrics::use(g, pass, t);
@@ -525,6 +560,7 @@ namespace tau::renderer::gi_screen
             .scale = scale,
             .settled = s.denoise_settled,
             .view_hash = view.name_hash,
+            .regions = regions::active(t),
         };
         for (u32 axis = 0; axis < 2; axis++)
         {
@@ -538,6 +574,7 @@ namespace tau::renderer::gi_screen
             {
                 graph::use(g, pass, im, access_e::STORAGE_READ);
             }
+            regions::use(g, pass, t);
             graph::use(g, pass, dp.out_sh, access_e::STORAGE_WRITE);
             graph::use(g, pass, dp.out_l1, access_e::STORAGE_WRITE);
         }
@@ -565,6 +602,7 @@ namespace tau::renderer::gi_screen
             .n_max = n_max,
             .n_dyn = n_dyn,
             .view_hash = view.name_hash,
+            .regions = regions::active(t),
         };
         pass = graph::add_pass(g, "GiUpscaleClear", &record_fixup_clear, up.fixup);
         graph::use(g, pass, up.fixup, access_e::TRANSFER_DST);
@@ -585,6 +623,7 @@ namespace tau::renderer::gi_screen
             }
             graph::use(g, ps, up.gi_out, access_e::STORAGE_WRITE);
             graph::use(g, ps, up.side_out, access_e::STORAGE_WRITE);
+            regions::use(g, ps, t);
         };
         pass = graph::add_pass(g, "GiUpscale", &record_upscale, up);
         upscale_reads(pass);

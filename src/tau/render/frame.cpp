@@ -42,6 +42,7 @@
 #include "tau/render/ray_view.h"
 #include "tau/render/reflection_probes.h"
 #include "tau/render/reflections.h"
+#include "tau/render/regions.h"
 #include "tau/render/scene.h"
 #include "tau/render/settings.h"
 #include "tau/render/skinning.h"
@@ -434,6 +435,16 @@ namespace tau::renderer::frame
             return v;
         }
 
+        mat4 rows_to_mat4(const gpu::float4x4& m)
+        {
+            mat4 out;
+            for (i32 r = 0; r < 4; r++)
+            {
+                for (i32 c = 0; c < 4; c++) { out[c][r] = m.rows[r][c]; }
+            }
+            return out;
+        }
+
         void fill_view_camera(gpu::GlobalData& globals, const render_view_t& view)
         {
             globals.view = view.view;
@@ -467,6 +478,20 @@ namespace tau::renderer::frame
             // the surfaces' derivatives step over the texture levels' grid: finer by the upscaler's bias
             const VkExtent2D lod = aa::lod_extent(view.aa_mode, view.extent, view.output_extent);
             globals.lod_size = {lod.width, lod.height};
+        }
+
+        // a view region's globals: the main view's (its lighting, tables, regions) with the camera fill_view_camera and
+        // the region's planning wrote into cam (regions.h)
+        gpu::GlobalData region_globals(const gpu::GlobalData& main, const gpu::GlobalData& cam)
+        {
+            gpu::GlobalData r = main;
+            r.view = cam.view;
+            r.view_proj = cam.view_proj;
+            r.prev_view_proj = cam.prev_view_proj;
+            r.camera_pos = cam.camera_pos;
+            r.inv_view_proj_rel = cam.inv_view_proj_rel;
+            r.prev_camera_rel = cam.prev_camera_rel;
+            return r;
         }
 
         // a jittered or upscaled view's globals as filled, the projection without the jitter, the sizes the output's
@@ -1027,6 +1052,8 @@ namespace tau::renderer::frame
             bool sky_only = false;
         };
         std::vector<view_frame_t> g_view_frames;
+        // the main view's regions' globals slots this frame (regions::list's order)
+        std::vector<u32> g_region_slots;
         // frame_outputs' images this frame (same index), the offscreen ones
         std::vector<graph::image_h> g_output_images;
         std::vector<graph::image_h> g_offscreen_outputs;
@@ -1440,6 +1467,17 @@ namespace tau::renderer::frame
                                          frame_views[i]);
                 }
             }
+            // the regions': the main view's (its lighting, tables, regions) with their own cameras
+            if (view_count > 0 && g_has_main)
+            {
+                gpu::GlobalData& main_globals = *view_globals(0);
+                regions::fill_globals(g, g_view_frames[0].t, main_globals);
+                for (const u32 slot : g_region_slots)
+                {
+                    gpu::GlobalData& r = *view_globals(slot);
+                    r = region_globals(main_globals, r);
+                }
+            }
 
             g_output_texture_ids.clear();
             for (size_t i = 0; i < frame_outputs.size(); i++)
@@ -1698,6 +1736,27 @@ namespace tau::renderer::frame
             *globals = {};
             fill_view_camera(*globals, frame_views[view_idx]);
             globals->time = static_cast<f32>(time::get_time());
+        }
+        // the main view's regions in the slots after the overlays': the main camera carried across their links, last
+        // frame's across last frame's links (a moving link's motion)
+        g_region_slots.clear();
+        regions::plan(g_has_main ? frame_views[0] : render_view_t{}, g_has_main ? scene::of(world) : nullptr,
+                      g_has_main ? view_settings[0] : world_settings(), MAX_VIEWS_PER_FRAME - overlay_slot,
+                      g_frame_number);
+        for (const regions::region_t& r : regions::list())
+        {
+            const u32 slot = overlay_slot++;
+            g_region_slots.push_back(slot);
+            offsets[r.view_hash] = view_globals_offset_at(slot);
+            gpu::GlobalData& globals = *view_globals(slot);
+            globals = {};
+            fill_view_camera(globals, r.view);
+            const gpu::GlobalData& main = *view_globals(0);
+            globals.prev_view_proj = rows_to_mat4(main.prev_view_proj) * inverse(r.prev_to_world);
+            globals.prev_jitter = main.prev_jitter;
+            globals.prev_camera_rel =
+                transform_point(r.prev_to_world, main.camera_pos.xyz() + main.prev_camera_rel) - r.view.position;
+            globals.time = static_cast<f32>(time::get_time());
         }
 
         tau::active_arena = &frame_data.allocator;

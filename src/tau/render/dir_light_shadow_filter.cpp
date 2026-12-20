@@ -2,6 +2,7 @@
 
 #include "tau/render/dir_light_shadows.h"
 #include "tau/render/history.h"
+#include "tau/render/regions.h"
 #include "tau/render/settings.h"
 #include "tau/render/visbuffer.h"
 #include "tau/rhi/frame_upload.h"
@@ -19,9 +20,10 @@ namespace tau::renderer::dir_light_shadow_filter
     {
         constexpr const char* FILTER_PATH = "engine://assets/shaders/dir_light_shadow_filter.slang";
 
-        pipelines::pipeline_h g_vis;
-        pipelines::pipeline_h g_temporal;
-        pipelines::pipeline_h g_spatial;
+        // switch: the view's regions
+        pipelines::family_h g_vis;
+        pipelines::family_h g_temporal;
+        pipelines::family_h g_spatial;
         pipelines::pipeline_h g_view;
 
         enum class kind_e : u8
@@ -49,6 +51,7 @@ namespace tau::renderer::dir_light_shadow_filter
             f32 n_max = 1.0f;
             u32 view_hash = 0;
             kind_e kind = kind_e::VIS;
+            bool regions = false;
         };
 
         struct view_pass_t
@@ -82,9 +85,9 @@ namespace tau::renderer::dir_light_shadow_filter
                 .vis = visbuffer::drawn_lod_vis(g, f.lod),
                 .clusters = visbuffer::drawn_lod_clusters(g, f.lod),
             };
-            pipelines::pipeline_h pipeline = g_vis;
-            if (f.kind == kind_e::TEMPORAL) { pipeline = g_temporal; }
-            else if (f.kind == kind_e::SPATIAL) { pipeline = g_spatial; }
+            pipelines::pipeline_h pipeline = pipelines::kernel(g_vis, f.regions ? 1u : 0u);
+            if (f.kind == kind_e::TEMPORAL) { pipeline = pipelines::kernel(g_temporal, f.regions ? 1u : 0u); }
+            else if (f.kind == kind_e::SPATIAL) { pipeline = pipelines::kernel(g_spatial, f.regions ? 1u : 0u); }
             if (!pipelines::bind(rc, pipeline, frame::view_globals_offset(f.view_hash))) { return; }
             pipelines::push(rc.cmd, {upload_frame_data(&p, sizeof(p)), 0, 0, 0});
             vkCmdDispatch(rc.cmd, (extent.width + 7) / 8, (extent.height + 7) / 8, 1);
@@ -133,6 +136,7 @@ namespace tau::renderer::dir_light_shadow_filter
             f.n_max = std::clamp(s.pcss_history / frame::history_dt(), 1.0f, 64.0f);
             f.view_hash = view.name_hash;
             f.lod = visbuffer::drawn_lod(t);
+            f.regions = regions::active(t);
             if (hist.valid)
             {
                 f.prev_depth = t.prev.depth;
@@ -143,6 +147,7 @@ namespace tau::renderer::dir_light_shadow_filter
 
             f.kind = kind_e::VIS;
             graph::pass_h pass = graph::add_pass(g, "DirLightVisibility", &record_filter, f);
+            regions::use(g, pass, t);
             graph::use(g, pass, t.scene_depth, access_e::SAMPLED);
             graph::use(g, pass, t.gbuffer.normal, access_e::STORAGE_READ);
             graph::use(g, pass, f.raw, access_e::STORAGE_WRITE);
@@ -153,6 +158,7 @@ namespace tau::renderer::dir_light_shadow_filter
 
             f.kind = kind_e::TEMPORAL;
             pass = graph::add_pass(g, "DirLightVisTemporal", &record_filter, f);
+            regions::use(g, pass, t);
             graph::use(g, pass, f.raw, access_e::STORAGE_READ);
             graph::use(g, pass, t.scene_depth, access_e::SAMPLED);
             graph::use(g, pass, t.gbuffer.normal, access_e::STORAGE_READ);
@@ -173,6 +179,7 @@ namespace tau::renderer::dir_light_shadow_filter
                     g, "DirLightVisFiltered",
                     {.format = VK_FORMAT_R16_SFLOAT, .width = extent.width, .height = extent.height});
                 pass = graph::add_pass(g, "DirLightVisSpatial", &record_filter, f);
+                regions::use(g, pass, t);
                 graph::use(g, pass, f.raw, access_e::STORAGE_READ);
                 graph::use(g, pass, hist.current, access_e::STORAGE_READ);
                 graph::use(g, pass, t.scene_depth, access_e::SAMPLED);
@@ -185,9 +192,9 @@ namespace tau::renderer::dir_light_shadow_filter
 
     void init()
     {
-        g_vis = pipelines::find(FILTER_PATH, "cs_dir_light_vis");
-        g_temporal = pipelines::find(FILTER_PATH, "cs_dir_light_temporal");
-        g_spatial = pipelines::find(FILTER_PATH, "cs_dir_light_spatial");
+        g_vis = pipelines::find_family(FILTER_PATH, "cs_dir_light_vis", {"regions"});
+        g_temporal = pipelines::find_family(FILTER_PATH, "cs_dir_light_temporal", {"regions"});
+        g_spatial = pipelines::find_family(FILTER_PATH, "cs_dir_light_spatial", {"regions"});
         g_view = pipelines::find(FILTER_PATH, "cs_dir_light_vis_view");
     }
 

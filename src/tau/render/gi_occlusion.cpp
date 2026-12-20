@@ -2,6 +2,7 @@
 
 #include "tau/profiling.h"
 #include "tau/render/history.h"
+#include "tau/render/regions.h"
 #include "tau/render/settings.h"
 #include "tau/rhi/frame_upload.h"
 #include "tau/rhi/gpu_structs.h"
@@ -16,9 +17,10 @@ namespace tau::renderer::gi_occlusion
     {
         constexpr const char* PATH = "engine://assets/shaders/gi_occlusion.slang";
 
-        pipelines::pipeline_h g_search;
-        pipelines::pipeline_h g_temporal;
-        pipelines::pipeline_h g_filter;
+        // switch: the view's regions
+        pipelines::family_h g_search;
+        pipelines::family_h g_temporal;
+        pipelines::family_h g_filter;
 
         enum class step_e : u8
         {
@@ -46,6 +48,7 @@ namespace tau::renderer::gi_occlusion
             f32 n_max = 0.0f;
             u32 view_hash = 0;
             step_e step = step_e::SEARCH;
+            bool regions = false;
         };
 
         // the ids of the images the step uses only
@@ -54,18 +57,18 @@ namespace tau::renderer::gi_occlusion
             const pass_t& d = *static_cast<const pass_t*>(data);
             const graph::graph_t& g = *rc.graph;
             gpu::GiOcclusionParams p = {.guide = graph::storage_id(g, d.guide), .scale = d.scale};
-            pipelines::pipeline_h pipeline = g_filter;
+            pipelines::family_h family = g_filter;
             switch (d.step)
             {
             case step_e::SEARCH:
-                pipeline = g_search;
+                family = g_search;
                 p.depth = graph::sampled_id(g, d.depth);
                 p.normal = graph::storage_id(g, d.normal);
                 p.raw = graph::storage_id(g, d.raw);
                 p.slices = d.slices;
                 break;
             case step_e::TEMPORAL:
-                pipeline = g_temporal;
+                family = g_temporal;
                 p.raw = graph::storage_id(g, d.raw);
                 p.hist_out = graph::storage_id(g, d.hist_out);
                 if (d.hist_in.valid())
@@ -88,7 +91,11 @@ namespace tau::renderer::gi_occlusion
                 p.axis = 1;
                 break;
             }
-            if (!pipelines::bind(rc, pipeline, frame::view_globals_offset(d.view_hash))) { return; }
+            if (!pipelines::bind(rc, pipelines::kernel(family, d.regions ? 1u : 0u),
+                                 frame::view_globals_offset(d.view_hash)))
+            {
+                return;
+            }
             pipelines::push(rc.cmd, {upload_frame_data(&p, sizeof(p)), 0, 0, 0});
             const VkExtent2D extent = graph::extent(g, d.guide);
             vkCmdDispatch(rc.cmd, (extent.width + TAU_GI_DO_GROUP - 1) / TAU_GI_DO_GROUP,
@@ -98,9 +105,9 @@ namespace tau::renderer::gi_occlusion
 
     void init()
     {
-        g_search = pipelines::find(PATH, "cs_gi_occlusion");
-        g_temporal = pipelines::find(PATH, "cs_gi_occlusion_temporal");
-        g_filter = pipelines::find(PATH, "cs_gi_occlusion_filter");
+        g_search = pipelines::find_family(PATH, "cs_gi_occlusion", {"regions"});
+        g_temporal = pipelines::find_family(PATH, "cs_gi_occlusion_temporal", {"regions"});
+        g_filter = pipelines::find_family(PATH, "cs_gi_occlusion_filter", {"regions"});
     }
 
     void shutdown()
@@ -151,6 +158,7 @@ namespace tau::renderer::gi_occlusion
             // the history's seconds as frames at this frame rate
             .n_max = std::clamp(TAU_GI_DO_HISTORY_S / std::max(frame::history_dt(), 1e-4f), 1.0f, 64.0f),
             .view_hash = view.name_hash,
+            .regions = regions::active(t),
         };
 
         d.step = step_e::SEARCH;
@@ -159,12 +167,14 @@ namespace tau::renderer::gi_occlusion
         graph::use(g, pass, d.normal, access_e::STORAGE_READ);
         graph::use(g, pass, d.raw, access_e::STORAGE_WRITE);
         graph::use(g, pass, d.guide, access_e::STORAGE_WRITE);
+        regions::use(g, pass, t);
 
         d.step = step_e::TEMPORAL;
         pass = graph::add_pass(g, "GiOcclusionTemporal", &record, d);
         graph::use(g, pass, d.raw, access_e::STORAGE_READ);
         graph::use(g, pass, d.guide, access_e::STORAGE_READ);
         graph::use(g, pass, d.hist_out, access_e::STORAGE_WRITE);
+        regions::use(g, pass, t);
         if (d.hist_in.valid())
         {
             graph::use(g, pass, d.depth, access_e::SAMPLED);
@@ -179,12 +189,14 @@ namespace tau::renderer::gi_occlusion
         graph::use(g, pass, d.hist_out, access_e::STORAGE_READ);
         graph::use(g, pass, d.guide, access_e::STORAGE_READ);
         graph::use(g, pass, d.tmp, access_e::STORAGE_WRITE);
+        regions::use(g, pass, t);
 
         d.step = step_e::FILTER_Y;
         pass = graph::add_pass(g, "GiOcclusionY", &record, d);
         graph::use(g, pass, d.tmp, access_e::STORAGE_READ);
         graph::use(g, pass, d.guide, access_e::STORAGE_READ);
         graph::use(g, pass, d.out, access_e::STORAGE_WRITE);
+        regions::use(g, pass, t);
 
         t.gi_screen.occlusion = d.out;
         t.gi_screen.occlusion_guide = d.guide;

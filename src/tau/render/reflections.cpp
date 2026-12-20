@@ -8,6 +8,7 @@
 #include "tau/render/hiz.h"
 #include "tau/render/light_grid.h"
 #include "tau/render/reflection_probes.h"
+#include "tau/render/regions.h"
 #include "tau/render/settings.h"
 #include "tau/render/visbuffer.h"
 #include "tau/rhi/frame_upload.h"
@@ -25,9 +26,10 @@ namespace tau::renderer::reflections
         constexpr const char* HISTORY = "Reflections";
 
         // per TAU_REFL_MODE_*
-        pipelines::pipeline_h g_trace[3];
-        pipelines::pipeline_h g_resolve;
-        pipelines::pipeline_h g_temporal;
+        // switch: the view's regions
+        pipelines::family_h g_trace[3];
+        pipelines::family_h g_resolve;
+        pipelines::family_h g_temporal;
         pipelines::pipeline_h g_view;
 
         struct pass_t
@@ -67,6 +69,7 @@ namespace tau::renderer::reflections
             u32 shadowed_lights = 0;
             u32 view = 0;
             u32 view_hash = 0;
+            bool regions = false;
         };
 
         gpu::ReflectParams params(const graph::graph_t& g, const pass_t& d)
@@ -114,7 +117,7 @@ namespace tau::renderer::reflections
         void record_trace(const graph::record_ctx_t& rc, const void* data)
         {
             const pass_t& d = *static_cast<const pass_t*>(data);
-            dispatch(rc, g_trace[d.mode], d, graph::extent(*rc.graph, d.ray_a));
+            dispatch(rc, pipelines::kernel(g_trace[d.mode], d.regions ? 1u : 0u), d, graph::extent(*rc.graph, d.ray_a));
         }
 
         void record_hiz(const graph::record_ctx_t& rc, const void* data)
@@ -126,13 +129,13 @@ namespace tau::renderer::reflections
         void record_resolve(const graph::record_ctx_t& rc, const void* data)
         {
             const pass_t& d = *static_cast<const pass_t*>(data);
-            dispatch(rc, g_resolve, d, graph::extent(*rc.graph, d.resolved));
+            dispatch(rc, pipelines::kernel(g_resolve, d.regions ? 1u : 0u), d, graph::extent(*rc.graph, d.resolved));
         }
 
         void record_temporal(const graph::record_ctx_t& rc, const void* data)
         {
             const pass_t& d = *static_cast<const pass_t*>(data);
-            dispatch(rc, g_temporal, d, graph::extent(*rc.graph, d.hist_out));
+            dispatch(rc, pipelines::kernel(g_temporal, d.regions ? 1u : 0u), d, graph::extent(*rc.graph, d.hist_out));
         }
 
         void record_view(const graph::record_ctx_t& rc, const void* data)
@@ -147,17 +150,17 @@ namespace tau::renderer::reflections
 
     void init()
     {
-        g_trace[TAU_REFL_MODE_RAYS] = pipelines::find(PATH, "cs_reflect_trace");
-        g_trace[TAU_REFL_MODE_SSR] = pipelines::find(PATH, "cs_reflect_trace_ssr");
-        g_trace[TAU_REFL_MODE_HYBRID] = pipelines::find(PATH, "cs_reflect_trace_hybrid");
-        g_resolve = pipelines::find(PATH, "cs_reflect_resolve");
-        g_temporal = pipelines::find(PATH, "cs_reflect_temporal");
+        g_trace[TAU_REFL_MODE_RAYS] = pipelines::find_family(PATH, "cs_reflect_trace", {"regions"});
+        g_trace[TAU_REFL_MODE_SSR] = pipelines::find_family(PATH, "cs_reflect_trace_ssr", {"regions"});
+        g_trace[TAU_REFL_MODE_HYBRID] = pipelines::find_family(PATH, "cs_reflect_trace_hybrid", {"regions"});
+        g_resolve = pipelines::find_family(PATH, "cs_reflect_resolve", {"regions"});
+        g_temporal = pipelines::find_family(PATH, "cs_reflect_temporal", {"regions"});
         g_view = pipelines::find(PATH, "cs_reflect_view");
     }
 
     void shutdown()
     {
-        for (pipelines::pipeline_h& h : g_trace) { h = {}; }
+        for (pipelines::family_h& h : g_trace) { h = {}; }
         g_resolve = {};
         g_temporal = {};
         g_view = {};
@@ -228,6 +231,7 @@ namespace tau::renderer::reflections
             .n_max = std::clamp(s.history / frame::history_dt(), 1.0f, TAU_REFL_HISTORY_MAX),
             .shadowed_lights = t.settings->graphics.gi.cache_shadowed_lights,
             .view_hash = view.name_hash,
+            .regions = regions::active(t),
         };
 
         graph::pass_h pass;
@@ -249,6 +253,7 @@ namespace tau::renderer::reflections
         }
 
         pass = graph::add_pass(g, "ReflectTrace", &record_trace, d);
+        regions::use(g, pass, t);
         graph::use(g, pass, t.scene_depth, access_e::SAMPLED);
         for (const graph::image_h im : {t.gbuffer.normal, t.gbuffer.material, t.gbuffer.motion})
         {
@@ -268,6 +273,7 @@ namespace tau::renderer::reflections
         hit_light::use(g, pass, w, t);
 
         pass = graph::add_pass(g, "ReflectResolve", &record_resolve, d);
+        regions::use(g, pass, t);
         graph::use(g, pass, t.scene_depth, access_e::SAMPLED);
         for (const graph::image_h im : {t.gbuffer.normal, t.gbuffer.material, d.ray_a, d.ray_b})
         {
@@ -276,6 +282,7 @@ namespace tau::renderer::reflections
         graph::use(g, pass, d.resolved, access_e::STORAGE_WRITE);
 
         pass = graph::add_pass(g, "ReflectTemporal", &record_temporal, d);
+        regions::use(g, pass, t);
         graph::use(g, pass, t.scene_depth, access_e::SAMPLED);
         for (const graph::image_h im : {t.gbuffer.normal, t.gbuffer.motion, d.ray_a, d.resolved})
         {

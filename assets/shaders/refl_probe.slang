@@ -66,8 +66,8 @@ void cs_probe_capture(uint3 tid: SV_DispatchThreadID)
         }
         if (!cached)
         {
-            radiance = shade_reflection_hit<VIS_RAYS>(hit, dir, footprint, p.lights, p.shadowed_lights, p.decals,
-                                                      p.capture_pos, p.exposure);
+            radiance =
+                shade_reflection_hit<VIS_RAYS>(hit, dir, footprint, p.lights, p.shadowed_lights, p.decals, p.exposure);
         }
     }
     if (any(isnan(radiance)) || any(isinf(radiance))) { radiance = 0.0f; }
@@ -213,7 +213,7 @@ void cs_refl_probe_view(uint3 tid: SV_DispatchThreadID)
         const float3 ng = oct_decode(nrm.zw);
         const float rough = getStorageImage(p.material)[px].r;
         float3 diffuse, env;
-        ambient_light(p.ambient, p.depth, px, pos, ng, n, v, rough, diffuse, env);
+        ambient_light<false>(p.ambient, p.depth, px, pos, ng, n, v, rough, diffuse, env);
         float cover;
         const float3 l = sample_reflection_probes(pos, n, reflect(-v, n), rough, diffuse, globals.gi != 0, cover);
         c = cover > 0.0f ? l * globals.exposure : (((px.x >> 3u) ^ (px.y >> 3u)) & 1u) != 0u ? float3(0.5f, 0.0f, 0.5f)

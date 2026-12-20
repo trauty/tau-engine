@@ -1,6 +1,7 @@
 // decals: oriented boxes blended into a surface right after its class evaluated it, in every context that evaluates
 // materials, with no pass or blend state of their own. Binned into a camera-centred world grid (decal_grid.slang)
-// whose cascades every reader derives from the view's camera position.
+// whose cascades every reader derives from the grid's own centre (DecalRefs.center: a view region's surfaces read the
+// main view's grid).
 module tau_decals;
 
 __exported import tau_material;
@@ -9,8 +10,8 @@ import tau_world_grid;
 
 #include "tau/rhi/shader_shared.h"
 
-uint decal_grid_cell(float3 pos, float3 camera)
-{ return world_grid_cell(pos, camera, TAU_DECAL_GRID_BASE_CELL, TAU_DECAL_GRID_CELL_WORDS); }
+uint decal_grid_cell(DecalRefs r, float3 pos)
+{ return world_grid_cell(pos, r.center, TAU_DECAL_GRID_BASE_CELL, TAU_DECAL_GRID_CELL_WORDS); }
 
 uint decal_grid_count(DecalRefs r, uint cell) { return world_grid_count((uint*)r.grid, cell); }
 
@@ -26,10 +27,10 @@ public uint decal_receive(Instance inst)
 
 // a decal's box holds pos (with a margin of `margin` box sizes): the resolve's classification sends the tiles with such
 // a pixel to the resolve with decal code
-public bool decals_touch(DecalRefs r, float3 pos, float3 camera, float margin)
+public bool decals_touch(DecalRefs r, float3 pos, float margin)
 {
     if (r.count == 0u) { return false; }
-    const uint cell = decal_grid_cell(pos, camera);
+    const uint cell = decal_grid_cell(r, pos);
     if (cell == ~0u) { return false; }
     const uint n = decal_grid_count(r, cell);
     const float4 p = float4(pos, 1.0f);
@@ -42,10 +43,10 @@ public bool decals_touch(DecalRefs r, float3 pos, float3 camera, float margin)
 }
 
 // how many decals cover pos (debug view)
-public uint decals_covering(DecalRefs r, float3 pos, float3 camera)
+public uint decals_covering(DecalRefs r, float3 pos)
 {
     if (r.count == 0u) { return 0u; }
-    const uint cell = decal_grid_cell(pos, camera);
+    const uint cell = decal_grid_cell(r, pos);
     if (cell == ~0u) { return 0u; }
     const uint n = decal_grid_count(r, cell);
     const float4 p = float4(pos, 1.0f);
@@ -59,8 +60,8 @@ public uint decals_covering(DecalRefs r, float3 pos, float3 camera)
 }
 
 // more decals touch pos's cell than it lists (debug view)
-public bool decals_overflow(DecalRefs r, float3 pos, float3 camera)
-{ return r.count != 0u && world_grid_overflow((uint*)r.grid, decal_grid_cell(pos, camera)); }
+public bool decals_overflow(DecalRefs r, float3 pos)
+{ return r.count != 0u && world_grid_overflow((uint*)r.grid, decal_grid_cell(r, pos)); }
 
 float4 decal_sample(uint tex, uint sampler, float2 uv, float2 dx, float2 dy)
 { return getTexture(tex).SampleGrad(getSampler(sampler), uv, dx, dy); }
@@ -95,21 +96,21 @@ float2 decal_parallax(uint tex, uint sampler, float depth_q, float2 uv, float3 v
 // blends every decal covering s.position into o, in draw order; s.instance names the surface's instance, receive its
 // group (decal_receive), | TAU_DECAL_CONTEXT_GI in a GI context. Texture gradients: the surface's world footprint
 // (dpdx / dpdy) onto the box's axes; contexts without one (zero) get an isotropic footprint of the lookup's width and
-// no parallax. camera: the decal grid's centre, the parallax's eye; parallax false: none (a ray's footprint)
-public void apply_decals<L : ITexLookup>(DecalRefs r, float3 camera, SurfaceInput s, float3 dpdx_in, float3 dpdy_in,
+// no parallax. eye: the parallax's (the viewer's camera); parallax false: none (a ray's footprint)
+public void apply_decals<L : ITexLookup>(DecalRefs r, float3 eye, SurfaceInput s, float3 dpdx_in, float3 dpdy_in,
                                          uint receive, L tex, inout MaterialSample o, bool parallax = true)
 {
     float glow = 0.0f;
-    apply_decals(r, camera, s, dpdx_in, dpdy_in, receive, tex, o, glow, parallax);
+    apply_decals(r, eye, s, dpdx_in, dpdy_in, receive, tex, o, glow, parallax);
 }
 
 // apply_decals, and glow: the share of the emission a light-backed decal's glow holds (blended like the emission)
-public void apply_decals<L : ITexLookup>(DecalRefs r, float3 camera, SurfaceInput s, float3 dpdx_in, float3 dpdy_in,
+public void apply_decals<L : ITexLookup>(DecalRefs r, float3 eye, SurfaceInput s, float3 dpdx_in, float3 dpdy_in,
                                          uint receive, L tex, inout MaterialSample o, inout float glow,
                                          bool parallax = true)
 {
     if (r.count == 0u) { return; }
-    const uint cell = decal_grid_cell(s.position, camera);
+    const uint cell = decal_grid_cell(r, s.position);
     if (cell == ~0u) { return; }
     const uint n = decal_grid_count(r, cell);
     if (n == 0u) { return; }
@@ -161,7 +162,7 @@ public void apply_decals<L : ITexLookup>(DecalRefs r, float3 camera, SurfaceInpu
         if (screen && height_tex != BINDLESS_NONE && parallax > 0.0f)
         {
             // metres into box depths: the box is 1 / |row 2| deep
-            const float3 v = camera - s.position;
+            const float3 v = eye - s.position;
             uv = decal_parallax(height_tex, sampler, parallax * length(r2.xyz), uv,
                                 float3(dot(r0.xyz, v), dot(r1.xyz, v), dot(r2.xyz, v)), dx, dy);
             // the ray left the box sideways: nothing of the decal there
