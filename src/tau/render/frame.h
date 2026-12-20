@@ -471,6 +471,8 @@ namespace tau::renderer::frame
             // the dense volumes' march (fog_dense.slang) after volumetrics::apply wrote it, else invalid
             graph::image_h dense_scatter;
             graph::image_h dense_depth;
+            // with view regions: the per-pixel lights' texels' regions (R8_UINT), else invalid
+            graph::image_h lights_region;
             bool grid = false;
         } fog;
     };

@@ -16,12 +16,15 @@
 //    is read along the way: out the march's in-scatter less the grid's it hides and its transmittance (fog apply:
 //    colour x T_grid x T + S_grid + that), blended into its own history at the medium's mean depth, and the dense
 //    extinction's mean depth and spread (the transparent surfaces and the per-pixel lights take the share before
-//    theirs)
+//    theirs). With view regions (switch REGIONS) a texel takes its block's nearest pixel's region (beside its guide):
+//    its ray is cut where it crosses the region's surfaces, each piece marched in its world, the grid read from the
+//    virtual one
 import tau_fog;
 import tau_globals;
 import tau_lighting;
 import tau_lights;
 import tau_noise;
+import tau_regions;
 import tau_sampling;
 import tau_sh;
 import tau_view;
@@ -267,55 +270,49 @@ float brick_exit(FogDenseVolume* v, float3 q, float3 dl)
     return max(min(t.x, min(t.y, t.z)), 0.0f);
 }
 
-[shader("compute")]
-[numthreads(TAU_FOG_DENSE_GROUP, TAU_FOG_DENSE_GROUP, 1)]
-void cs_dense_march(uint3 tid: SV_DispatchThreadID, uint3 gtid: SV_GroupThreadID)
+// the march over the dense boxes along the texel's ray over [t0, t1] (t: the view's ray's length) in one world: cam and
+// the unit ray d are the camera and the ray there (REGIONS: a piece of a region's ray), fv the grid read along the
+// view's ray at screen uv. Adds to the in-scatter S, the grid's in-scatter it hides H, the transmittance T, the
+// extinction's moments mom; grid_prev: the grid where the march left it (set: started), up to t1 when it marched.
+// Nothing for a texel off the image (valid false)
+void dense_span<let REGIONS : bool>(FogDenseParams p, FogData* f, FogData* fv, bool valid, uint2 px, float2 uv,
+                                    float ray_scale, float3 cam, float3 d, float t0, float t1, inout float3 S,
+                                    inout float3 H, inout float T, inout float3 mom, inout float4 grid_prev,
+                                    inout bool started)
 {
-    const FogDenseParams p = march_params();
-    FogData* f = fog_data();
-    const bool valid = all(tid.xy < p.size);
-    const FogBlock b = fog_block(p.depth, min(tid.xy, p.size - 1u) * p.scale, p.scale);
-    const float2 uv = b.uv;
-    const float ray_scale = b.ray_scale;
-    const float3 cam = globals.camera_pos.xyz;
-    const float3 d = b.d;
     const float3 wo = -d;
-    const float t_end = b.t_end;
-
     // the dense volumes the ray crosses and the hull of their chords
     uint mask = 0u;
-    float t0 = t_end;
-    float t1 = 0.0f;
+    float h0 = t1;
+    float h1 = t0;
     float voxel = 1e30f;
     for (uint i = 0; valid && i < f.dense_count; ++i)
     {
         FogDenseVolume* v = fog_dense(f, i);
         float3 ol, dl;
         float en, ex;
-        if (!fog_dense_chord(v, cam, d, 0.0f, t_end, ol, dl, en, ex)) { continue; }
+        if (!fog_dense_chord(v, cam, d, t0, t1, ol, dl, en, ex)) { continue; }
         mask |= 1u << i;
-        t0 = min(t0, en);
-        t1 = max(t1, ex);
+        h0 = min(h0, en);
+        h1 = max(h1, ex);
         voxel = min(voxel, v.voxel);
     }
-
-    float3 S = 0.0f; // the dense in-scatter x exposure
-    float3 H = 0.0f; // the grid's in-scatter x exposure the dense volumes hide
-    float T = 1.0f;
-    // the extinction's share per step and its first two moments in view depth
-    float3 mom = 0.0f;
     if (mask != 0u)
     {
-        const float step = max(voxel, (t1 - t0) / float(max(p.steps, 1u)));
-        const float jitter = screen_noise(tid.xy, NOISE_FOG_DENSE).x;
+        const float step = max(voxel, (h1 - h0) / float(max(p.steps, 1u)));
+        const float jitter = screen_noise(px, NOISE_FOG_DENSE).x;
         const LightMedium lm = light_medium();
-        float4 grid_prev = froxel_fog_tap(f, uv, t0 / ray_scale);
+        const float4 grid_start = froxel_fog_tap(fv, uv, h0 / ray_scale);
+        // the grid between the last piece's march and this one's, behind what is hidden so far
+        if (REGIONS && started) { H += (1.0f - T) * (grid_start.rgb - grid_prev.rgb); }
+        grid_prev = grid_start;
+        started = true;
         float3 lit = 0.0f;
         uint since = 4u;
-        float ts = t0;
-        for (uint it = 0u; ts < t1 && it < 4u * p.steps; ++it)
+        float ts = h0;
+        for (uint it = 0u; ts < h1 && it < 4u * p.steps; ++it)
         {
-            const float len = min(step, t1 - ts);
+            const float len = min(step, h1 - ts);
             const float tm = ts + jitter * len;
             const float3 pos = cam + d * tm;
             float sigma = 0.0f;
@@ -336,7 +333,7 @@ void cs_dense_march(uint3 tid: SV_DispatchThreadID, uint3 gtid: SV_GroupThreadID
                 {
                     float3 ol2, dl2;
                     float en, ex;
-                    if (fog_dense_chord(v, pos, d, 0.0f, t1 - tm, ol2, dl2, en, ex)) { skip = min(skip, en); }
+                    if (fog_dense_chord(v, pos, d, 0.0f, h1 - tm, ol2, dl2, en, ex)) { skip = min(skip, en); }
                     continue;
                 }
                 if (!brick_full(v, q))
@@ -355,14 +352,14 @@ void cs_dense_march(uint3 tid: SV_DispatchThreadID, uint3 gtid: SV_GroupThreadID
             if (skip > 0.0f)
             {
                 // nothing to march until there: the grid behind what is hidden so far
-                ts = min(tm + max(skip, 1e-3f), t1);
-                const float4 grid_cur = froxel_fog_tap(f, uv, ts / ray_scale);
+                ts = min(tm + max(skip, 1e-3f), h1);
+                const float4 grid_cur = froxel_fog_tap(fv, uv, ts / ray_scale);
                 H += (1.0f - T) * (grid_cur.rgb - grid_prev.rgb);
                 grid_prev = grid_cur;
                 continue;
             }
             const float te = ts + len;
-            const float4 grid_cur = froxel_fog_tap(f, uv, te / ray_scale);
+            const float4 grid_cur = froxel_fog_tap(fv, uv, te / ray_scale);
             if (sigma > 0.0f)
             {
                 // the light at every step while bright, every 2nd / 4th as the transmittance falls
@@ -374,7 +371,8 @@ void cs_dense_march(uint3 tid: SV_DispatchThreadID, uint3 gtid: SV_GroupThreadID
                     if ((p.flags & TAU_FROXEL_GI) != 0u)
                     {
                         float4 r, gg, b;
-                        if (froxel_gi_sh(f, pos, r, gg, b))
+                        // a region's world point does not project into the grid: the virtual grid at the sample's cell
+                        if (REGIONS ? froxel_gi_sh_view(fv, uv, tm / ray_scale, r, gg, b) : froxel_gi_sh(f, pos, r, gg, b))
                         {
                             Ls += float3(sh_phase_inscatter(r, wo, g), sh_phase_inscatter(gg, wo, g),
                                          sh_phase_inscatter(b, wo, g));
@@ -400,9 +398,62 @@ void cs_dense_march(uint3 tid: SV_DispatchThreadID, uint3 gtid: SV_GroupThreadID
             ts = te;
             if (T < 0.01f) { break; }
         }
-        // behind the dense volumes up to the surface
-        const float4 grid_end = froxel_fog_tap(f, uv, t_end / ray_scale);
+        // behind the dense volumes up to the piece's end
+        const float4 grid_end = froxel_fog_tap(fv, uv, t1 / ray_scale);
         H += (1.0f - T) * (grid_end.rgb - grid_prev.rgb);
+        grid_prev = grid_end;
+    }
+}
+
+// switch REGIONS: the view has regions (this frame or last): a texel's ray through its block's region's surfaces, each
+// piece marched in its world, the grid read from the virtual one; its history and upsample kept to its region
+[shader("compute")]
+[numthreads(TAU_FOG_DENSE_GROUP, TAU_FOG_DENSE_GROUP, 1)]
+void cs_dense_march<let REGIONS : bool>(uint3 tid: SV_DispatchThreadID, uint3 gtid: SV_GroupThreadID)
+{
+    const FogDenseParams p = march_params();
+    FogData* f = fog_data();
+    const bool valid = all(tid.xy < p.size);
+    const uint2 base = min(tid.xy, p.size - 1u) * p.scale;
+    const FogBlock b = fog_block(p.depth, base, p.scale);
+
+    float3 S = 0.0f; // the dense in-scatter x exposure
+    float3 H = 0.0f; // the grid's in-scatter x exposure the dense volumes hide
+    float T = 1.0f;
+    // the extinction's share per step and its first two moments in view depth
+    float3 mom = 0.0f;
+    float4 grid_prev = 0.0f;
+    bool started = false;
+    uint region = 0u;
+    if (REGIONS)
+    {
+        // the ray between the surfaces it crosses, each piece in its world
+        region = fog_block_region(p.depth, base, p.scale);
+        const uint count = region != 0u ? min(view_region(region).level, TAU_REGION_DEPTH_MAX) : 0u;
+        FogData* fv = region != 0u ? (FogData*)pc.material_buffer : f;
+        const float3 cam = globals.camera_pos.xyz;
+        float t0 = 0.0f;
+        for (uint k = 0u; valid && k <= count; ++k)
+        {
+            const float t1 = k < count
+                                 ? min(plane_crossing(view_region(chain_region(region, k + 1u)).plane, cam, b.d, t0), b.t_end)
+                                 : b.t_end;
+            // past a march's last 1 %: nothing more to see
+            if (t1 > t0 && T >= 0.01f)
+            {
+                const RegionFrame w = region_world(chain_region(region, k));
+                dense_span<true>(p, f, fv, true, tid.xy, b.uv, b.ray_scale, w.point(cam), w.dir(b.d), t0, t1, S, H, T,
+                                 mom, grid_prev, started);
+            }
+            t0 = t1;
+        }
+        // behind the last piece that marched, up to the surface
+        if (started) { H += (1.0f - T) * (froxel_fog_tap(fv, b.uv, b.t_end / b.ray_scale).rgb - grid_prev.rgb); }
+    }
+    else
+    {
+        dense_span<false>(p, f, f, valid, tid.xy, b.uv, b.ray_scale, globals.camera_pos.xyz, b.d, 0.0f, b.t_end, S, H,
+                          T, mom, grid_prev, started);
     }
     float4 cur = float4(S - H, T);
     if (!all(isfinite(cur))) { cur = float4(0.0f, 0.0f, 0.0f, 1.0f); }
@@ -425,7 +476,15 @@ void cs_dense_march(uint3 tid: SV_DispatchThreadID, uint3 gtid: SV_GroupThreadID
     {
         float2 huv;
         float prev_guide;
-        if (fog_block_history(b, dm.x, p.scale, p.size, huv, prev_guide))
+        bool on;
+        if (REGIONS)
+        {
+            // through last frame's links; a tap on another region's texel last frame is a miss
+            on = fog_block_history_region(b, region, dm.x, p.scale, p.size, huv, prev_guide) &&
+                 fog_block_prev_region(huv, p.scale, p.size) == region_prev_id(region);
+        }
+        else { on = fog_block_history(b, dm.x, p.scale, p.size, huv, prev_guide); }
+        if (on)
         {
             const float4 hd = getTexture(p.hist_depth_in).SampleLevel(getSampler(SAMPLER_LINEAR_CLAMP), huv, 0.0f);
             float4 hv = getTexture(p.hist_in).SampleLevel(getSampler(SAMPLER_LINEAR_CLAMP), huv, 0.0f);
@@ -458,6 +517,7 @@ void cs_dense_march(uint3 tid: SV_DispatchThreadID, uint3 gtid: SV_GroupThreadID
     const uint3 nz = store_noise(uint3(tid.xy, 0u), NOISE_ROUND_FOG_DENSE);
     getStorageImage(p.out)[tid.xy] =
         all(isfinite(o)) ? round_half_stochastic(o, noise_bytes(nz.x)) : float4(0.0f, 0.0f, 0.0f, 1.0f);
-    getStorageImage(p.depth_out)[tid.xy] =
-        float4(b.guide, all(isfinite(od)) ? round_half_stochastic(od, noise_bytes(nz.y).xy) : 0.0f, 0.0f);
+    // the region beside the guide (exact in a half float)
+    getStorageImage(p.depth_out)[tid.xy] = float4(
+        b.guide, all(isfinite(od)) ? round_half_stochastic(od, noise_bytes(nz.y).xy) : 0.0f, float(region));
 }

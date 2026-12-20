@@ -67,7 +67,7 @@ namespace tau::renderer::volumetrics
         pipelines::pipeline_h g_bake;
         pipelines::pipeline_h g_bricks;
         pipelines::pipeline_h g_grid;
-        pipelines::pipeline_h g_march;
+        pipelines::family_h g_march;
 
         // a dense volume's textures (density, bricks) and grids (its lights' transmittance through it)
         struct dense_images_t
@@ -277,8 +277,9 @@ namespace tau::renderer::volumetrics
         }
 
         // the lights scattering per pixel (opted in, or all): scattering at all, their range touching the view's
-        // frustum and reaching into the medium (the height fog: everywhere, else a volume: light_media; a dense volume
-        // only while the march does not take them: light_dense); slots below the grid's count (0: local lights off)
+        // frustum or a region's and reaching into the medium (the height fog: everywhere, else a volume: light_media; a
+        // dense volume only while the march does not take them: light_dense); slots below the grid's count (0: local
+        // lights off)
         void pixel_lights(const render_scene_t& scene, const frame::render_view_t& view, bool height, bool all,
                           bool dense, u32 count, std::vector<u32>& out)
         {
@@ -293,7 +294,7 @@ namespace tau::renderer::volumetrics
                 const bool media = (slot < g_frame.light_media.size() && g_frame.light_media[slot] != 0) ||
                                    (dense && slot < g_frame.light_dense.size() && g_frame.light_dense[slot] != 0);
                 if (!height && !media) { continue; }
-                if (!seen(&view, l.position, l.range)) { continue; }
+                if (!seen_through(&view, l.position, l.range)) { continue; }
                 out.push_back(slot);
             }
         }
@@ -540,6 +541,9 @@ namespace tau::renderer::volumetrics
             u32 count = 0;
             // the scene holds dense volumes (fog_lights.slang's dense kernel)
             bool dense = false;
+            // the view has regions this frame or last (the regions kernel): its texels' regions
+            bool regions = false;
+            graph::image_h region;
         };
 
         void record_lights(const graph::record_ctx_t& rc, const void* data)
@@ -554,12 +558,14 @@ namespace tau::renderer::volumetrics
             p.count = d.count;
             set_half_res(p, g, d.h);
             p.samples = d.samples;
-            if (!pipelines::bind(rc, pipelines::kernel(g_lights, d.dense ? 1u : 0u),
+            if (d.regions) { p.region_out = graph::storage_id(g, d.region); }
+            if (!pipelines::bind(rc, pipelines::kernel(g_lights, (d.dense ? 1u : 0u) | (d.regions ? 2u : 0u)),
                                  frame::view_globals_offset(d.view_hash)))
             {
                 return;
             }
-            pipelines::push(rc.cmd, {upload_frame_data(&p, sizeof(p)), 0, 0, 0});
+            // a region's texels read the virtual grid
+            pipelines::push(rc.cmd, {upload_frame_data(&p, sizeof(p)), d.regions ? g_frame.region_address : 0, 0, 0});
             vkCmdDispatch(rc.cmd, (d.h.size[0] + TAU_FOG_LIGHTS_GROUP - 1) / TAU_FOG_LIGHTS_GROUP,
                           (d.h.size[1] + TAU_FOG_LIGHTS_GROUP - 1) / TAU_FOG_LIGHTS_GROUP, 1);
         }
@@ -712,8 +718,8 @@ namespace tau::renderer::volumetrics
                 out.dir_light_t = 0;
                 std::fill_n(out.light_slots, TAU_FOG_DENSE_LIGHT_GRIDS, ~0u);
                 std::fill_n(out.light_t, TAU_FOG_DENSE_LIGHT_GRIDS, 0u);
-                if (seen(&view, (in.gpu.aabb_lo + in.gpu.aabb_hi) * 0.5f,
-                         length(in.gpu.aabb_hi - in.gpu.aabb_lo) * 0.5f))
+                if (seen_through(&view, (in.gpu.aabb_lo + in.gpu.aabb_hi) * 0.5f,
+                                 length(in.gpu.aabb_hi - in.gpu.aabb_lo) * 0.5f))
                 {
                     g_frame.dense_in_view = true;
                 }
@@ -935,12 +941,12 @@ namespace tau::renderer::volumetrics
         g_integrate = pipelines::find_family(FROXELS, "cs_froxel_integrate", {"regions"});
         g_columns = pipelines::find(FROXELS, "cs_froxel_columns");
         g_dilate = pipelines::find(FROXELS, "cs_froxel_dilate");
-        g_lights = pipelines::find_family(LIGHTS, "cs_fog_lights", {"dense"});
+        g_lights = pipelines::find_family(LIGHTS, "cs_fog_lights", {"dense", "regions"});
         g_apply = pipelines::find_family(APPLY, "cs_fog_apply", {"volumes", "regions"});
         g_bake = pipelines::find(DENSE, "cs_dense_bake");
         g_bricks = pipelines::find(DENSE, "cs_dense_bricks");
         g_grid = pipelines::find(DENSE, "cs_dense_grid");
-        g_march = pipelines::find(DENSE, "cs_dense_march");
+        g_march = pipelines::find_family(DENSE, "cs_dense_march", {"regions"});
     }
 
     void shutdown()
@@ -1334,6 +1340,10 @@ namespace tau::renderer::volumetrics
                     d.lights_depth = graph::sampled_id(g, t.fog.lights_depth);
                     d.lights_scale = g_state.pixel_scale;
                 }
+                // with view regions their texels' regions (fog_apply's)
+                const auto storage = [&g](graph::image_h h)
+                { return graph::realized(g, h) ? graph::storage_id(g, h) : 0u; };
+                d.lights_region = storage(t.fog.lights_region);
                 // the regions' pixels and views: the virtual grid in place of the grid
                 if (graph::realized(g, g_frame.region_integrated))
                 {
@@ -1413,6 +1423,27 @@ namespace tau::renderer::volumetrics
 
     namespace
     {
+        // a half-res pass's texels' regions
+        graph::image_desc_t region_desc(const half_res_t& h)
+        {
+            return {.format = VK_FORMAT_R8_UINT,
+                    .width = h.size[0],
+                    .height = h.size[1],
+                    .usage = VK_IMAGE_USAGE_STORAGE_BIT};
+        }
+
+        // a half-res pass with view regions: the region images, the virtual grid (none the frame after the last
+        // region), its texels' regions written (an image of their own, else beside the guide)
+        void use_regions(graph::graph_t& g, graph::pass_h pass, const frame::view_targets_t& t, graph::image_h region)
+        {
+            regions::use(g, pass, t);
+            if (g_frame.region_integrated.valid())
+            {
+                graph::use(g, pass, g_frame.region_integrated, graph::access_e::SAMPLED);
+            }
+            if (region.valid()) { graph::use(g, pass, region, graph::access_e::STORAGE_WRITE); }
+        }
+
         struct march_t
         {
             frame::world_targets_t::lights_t lights;
@@ -1420,6 +1451,8 @@ namespace tau::renderer::volumetrics
             u32 steps = 64;
             u32 flags = 0;
             u32 view_hash = 0;
+            // the view has regions this frame or last (the regions kernel)
+            bool regions = false;
         };
 
         void record_march(const graph::record_ctx_t& rc, const void* data)
@@ -1431,8 +1464,13 @@ namespace tau::renderer::volumetrics
             set_half_res(p, g, d.h);
             p.steps = d.steps;
             p.flags = d.flags;
-            if (!pipelines::bind(rc, g_march, frame::view_globals_offset(d.view_hash))) { return; }
-            pipelines::push(rc.cmd, {upload_frame_data(&p, sizeof(p)), 0, 0, 0});
+            if (!pipelines::bind(rc, pipelines::kernel(g_march, d.regions ? 1u : 0u),
+                                 frame::view_globals_offset(d.view_hash)))
+            {
+                return;
+            }
+            // a region's texels read the virtual grid
+            pipelines::push(rc.cmd, {upload_frame_data(&p, sizeof(p)), d.regions ? g_frame.region_address : 0, 0, 0});
             vkCmdDispatch(rc.cmd, (d.h.size[0] + TAU_FOG_DENSE_GROUP - 1) / TAU_FOG_DENSE_GROUP,
                           (d.h.size[1] + TAU_FOG_DENSE_GROUP - 1) / TAU_FOG_DENSE_GROUP, 1);
         }
@@ -1451,6 +1489,7 @@ namespace tau::renderer::volumetrics
             d.flags = g_frame.flags & ~(TAU_FROXEL_SKIP_OPTED | TAU_FROXEL_SKIP_LOCAL);
             d.lights = w.lights;
             d.view_hash = view_hash;
+            d.regions = regions::active(t);
             const graph::pass_h pass = graph::add_pass(g, "FogDense", &record_march, d);
             graph::use(g, pass, t.scene_depth, access_e::SAMPLED);
             use(g, pass, t);
@@ -1459,6 +1498,11 @@ namespace tau::renderer::volumetrics
             dir_light_shadows::use(g, pass, t.dir_light);
             light_shadows::use(g, pass, w.local_shadows);
             use_history(g, pass, d.h);
+            if (d.regions)
+            {
+                use_regions(g, pass, t, {});
+                for (const graph::image_h im : g_frame.region_sh) { graph::use(g, pass, im, access_e::SAMPLED); }
+            }
             t.fog.dense_scatter = d.h.out;
             t.fog.dense_depth = d.h.depth_out;
             g_state.dense_scale = d.h.scale;
@@ -1481,6 +1525,8 @@ namespace tau::renderer::volumetrics
                 upload_frame_buffer(g_frame.pixel_lights.data(), g_frame.pixel_lights.size() * sizeof(u32)).address;
             d.count = static_cast<u32>(g_frame.pixel_lights.size());
             d.dense = !g_frame.dense.empty();
+            d.regions = regions::active(t);
+            if (d.regions) { d.region = graph::create_image(g, "FogLightsRegions", region_desc(d.h)); }
             const graph::pass_h pass = graph::add_pass(g, "FogLights", &record_lights, d);
             graph::use(g, pass, t.scene_depth, access_e::SAMPLED);
             // the grid's transmittance; the dense part computed here from the medium, not read from the march
@@ -1489,10 +1535,13 @@ namespace tau::renderer::volumetrics
             light_grid::use(g, pass, w.lights);
             light_shadows::use(g, pass, w.local_shadows);
             use_history(g, pass, d.h);
+            if (d.regions) { use_regions(g, pass, t, d.region); }
             t.fog.lights = d.h.out;
             t.fog.lights_depth = d.h.depth_out;
+            t.fog.lights_region = d.region;
             g_state.pixel_scale = d.h.scale;
-            g_stats.pixel_bytes = 2ull * d.h.size[0] * d.h.size[1] * (8 + 4);
+            // the history pair, with view regions the texels' regions
+            g_stats.pixel_bytes = (2ull * (8 + 4) + (d.regions ? 1 : 0)) * d.h.size[0] * d.h.size[1];
         }
     } // namespace
 
@@ -1538,6 +1587,7 @@ namespace tau::renderer::volumetrics
         {
             graph::use(g, pass, g_frame.region_integrated, access_e::SAMPLED);
             regions::use(g, pass, t);
+            if (t.fog.lights_region.valid()) { graph::use(g, pass, t.fog.lights_region, access_e::STORAGE_READ); }
         }
         graph::use(g, pass, out, access_e::STORAGE_WRITE);
         t.scene_color = out;

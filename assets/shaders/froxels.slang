@@ -296,9 +296,7 @@ void froxel_light<let NEAR : bool, let MEDIUM : int, let DENSE : bool, let REGIO
         seg_b = w.point(seg_b);
         cam = w.point(globals.camera_pos.xyz);
         const float3 cpos = froxel_world((float2(tid.xy) + 0.5f) / dim.xy, froxel_depth(f, float(tid.z) + 0.5f));
-        const RegionFrame wc = chain_frame(chain, chain.level_at(cpos));
-        region_pclip = wc.region != 0u ? mul(view_region(wc.region).prev_view_proj, float4(wc.point(cpos), 1.0f))
-                                       : mul(globals.prev_view_proj, float4(cpos, 1.0f));
+        region_pclip = chain_prev_clip(chain, cpos);
         prev_region = region_prev_id(region);
     }
     // the dense volumes only without the march

@@ -58,12 +58,57 @@ public struct RegionChain
     }
 
     // the ray's distance from o along d (unit) to surface k, t0 where it does not leave the camera's side
-    public float crossing(uint k, float3 o, float3 d, float t0)
-    {
-        const float dn = dot(planes[k].xyz, d);
-        return dn < 0.0f ? max(-(dot(planes[k].xyz, o) + planes[k].w) / dn, t0) : t0;
-    }
+    public float crossing(uint k, float3 o, float3 d, float t0) { return plane_crossing(planes[k], o, d, t0); }
 };
+
+// the ray's distance from o along d (unit) to a surface's plane (the camera's side >= 0), t0 where it does not leave
+// the camera's side
+public float plane_crossing(float4 plane, float3 o, float3 d, float t0)
+{
+    const float dn = dot(plane.xyz, d);
+    return dn < 0.0f ? max(-(dot(plane.xyz, o) + plane.w) / dn, t0) : t0;
+}
+
+// the region at level k (at most region's own) of region's chain, 0: the view's own; read from the table, no per-thread
+// array (a pass walking the pieces of a ray in a loop)
+public uint chain_region(uint region, uint k)
+{
+    uint r = region;
+    for (uint l = region != 0u ? view_region(region).level : 0u; l > k && r != 0u; --l) { r = view_region(r).parent; }
+    return r;
+}
+
+// chain_prev_clip by the table walk (chain_region): p's world, past each surface from level 1 on while p lies behind it
+public float4 region_prev_clip(uint region, float3 p)
+{
+    const uint count = region != 0u ? min(view_region(region).level, TAU_REGION_DEPTH_MAX) : 0u;
+    uint k = 0u;
+    for (; k < count; ++k)
+    {
+        const float4 plane = view_region(chain_region(region, k + 1u)).plane;
+        if (dot(plane.xyz, p) + plane.w >= 0.0f) { break; }
+    }
+    const uint r = chain_region(region, k);
+    if (r == 0u) { return mul(globals.prev_view_proj, float4(p, 1.0f)); }
+    const ViewRegion v = view_region(r);
+    return mul(v.prev_view_proj, float4(mul(v.to_world, float4(p, 1.0f)), 1.0f));
+}
+
+// a region's world (0: the view's own)
+public RegionFrame region_world(uint region)
+{
+    RegionFrame f;
+    f.region = region;
+    f.to_world = IDENTITY;
+    f.to_view = IDENTITY;
+    if (region != 0u)
+    {
+        const ViewRegion v = view_region(region);
+        f.to_world = v.to_world;
+        f.to_view = v.to_view;
+    }
+    return f;
+}
 
 public RegionChain region_chain(uint region)
 {
@@ -81,32 +126,15 @@ public RegionChain region_chain(uint region)
 }
 
 // the world of level k of a chain (0: the view's own): its frame
-public RegionFrame chain_frame(RegionChain c, uint k)
+public RegionFrame chain_frame(RegionChain c, uint k) { return region_world(k != 0u ? c.ids[k - 1u] : 0u); }
+
+// last frame's clip position of p (the view's camera space) in the world of chain c it lies in, through that world's
+// camera then
+public float4 chain_prev_clip(RegionChain c, float3 p)
 {
-    RegionFrame f;
-    f.region = k != 0u ? c.ids[k - 1u] : 0u;
-    f.to_world = IDENTITY;
-    f.to_view = IDENTITY;
-    if (f.region != 0u)
-    {
-        const ViewRegion v = view_region(f.region);
-        f.to_world = v.to_world;
-        f.to_view = v.to_view;
-    }
-    return f;
+    const RegionFrame w = chain_frame(c, c.level_at(p));
+    return w.region != 0u ? mul(view_region(w.region).prev_view_proj, float4(w.point(p), 1.0f))
+                          : mul(globals.prev_view_proj, float4(p, 1.0f));
 }
 
-public RegionFrame region_frame(uint2 px)
-{
-    RegionFrame f;
-    f.region = pixel_region(px);
-    f.to_world = IDENTITY;
-    f.to_view = IDENTITY;
-    if (f.region != 0u)
-    {
-        const ViewRegion v = view_region(f.region);
-        f.to_world = v.to_world;
-        f.to_view = v.to_view;
-    }
-    return f;
-}
+public RegionFrame region_frame(uint2 px) { return region_world(pixel_region(px)); }

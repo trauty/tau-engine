@@ -8,6 +8,7 @@
 module tau_fog;
 
 import tau_globals;
+import tau_regions;
 import tau_sampling;
 import tau_sh;
 import tau_sky;
@@ -826,10 +827,56 @@ public bool fog_block_history(FogBlock b, float mean, uint scale, uint2 size, ou
     return on;
 }
 
+// the region of the block from full-res pixel base on: its nearest pixel's (the guide's; the first pixel's where all
+// show the sky)
+public uint fog_block_region(uint depth, uint2 base, uint scale)
+{
+    const uint2 last = globals.render_size - 1u;
+    uint2 at = min(base, last);
+    float dev = 0.0f;
+    for (uint y = 0u; y < scale; ++y)
+    {
+        for (uint x = 0u; x < scale; ++x)
+        {
+            const uint2 q = min(base + uint2(x, y), last);
+            const float v = getTexture(depth).Load(int3(q, 0)).r;
+            if (v > dev)
+            {
+                dev = v;
+                at = q;
+            }
+        }
+    }
+    return pixel_region(at);
+}
+
+// fog_block_history for a block of region's: its points carried into the worlds of its chain they lie in, through
+// those worlds' cameras last frame
+public bool fog_block_history_region(FogBlock b, uint region, float mean, uint scale, uint2 size, out float2 huv,
+                                     out float prev_guide)
+{
+    huv = 0.0f;
+    const float3 cam = globals.camera_pos.xyz;
+    const float t_rep = mean > 0.0f ? mean * b.ray_scale : (b.guide > 0.0f ? b.t_end : 100.0f);
+    const float4 pc_rep = region_prev_clip(region, cam + b.d * t_rep);
+    prev_guide = b.guide > 0.0f ? region_prev_clip(region, cam + b.d * b.t_end).w : 0.0f;
+    if (pc_rep.w <= 1e-4f) { return false; }
+    const float2 puv = pc_rep.xy / pc_rep.w * 0.5f + 0.5f;
+    if (any(puv < 0.0f) || any(puv > 1.0f)) { return false; }
+    huv = puv * float2(globals.render_size) / (float(scale) * float2(size));
+    return true;
+}
+
+// last frame's region at a half-res history's uv (prev_pixel_region)
+public uint fog_block_prev_region(float2 huv, uint scale, uint2 size)
+{ return prev_pixel_region(min(uint2(huv * float2(size * scale)), globals.render_size - 1u)); }
+
 // a half-res pass at full-res pixel px, view depth d (0: the sky): its 4 nearest texels bilinearly, those whose
 // block's surface lies at d only (none: the texel of its block). The guide in the value's alpha (GUIDE_A) or in
-// guide's red channel
-float4 fog_block_upsample<let GUIDE_A : bool>(uint value, uint guide, uint scale, uint2 px, float d)
+// guide's red channel. REGIONS: only the texels of region, theirs in an image of their own (GUIDE_A; regions, a
+// storage id) or in guide's alpha
+float4 fog_block_upsample<let GUIDE_A : bool, let REGIONS : bool>(uint value, uint guide, uint regions, uint scale,
+                                                                   uint2 px, float d, uint region)
 {
     Texture2D tex = getTexture(value);
     Texture2D gt = getTexture(guide);
@@ -844,6 +891,7 @@ float4 fog_block_upsample<let GUIDE_A : bool>(uint value, uint guide, uint scale
         const float w = ((i & 1u) != 0u ? fr.x : 1.0f - fr.x) * ((i >> 1u) != 0u ? fr.y : 1.0f - fr.y);
         if (w <= 0.0f) { continue; }
         const int3 c = int3(clamp(q0 + int2(int(i & 1u), int(i >> 1u)), 0, last), 0);
+        if (REGIONS && (GUIDE_A ? getStorageImageUint(regions)[uint2(c.xy)] : uint(gt.Load(c).a)) != region) { continue; }
         if (fog_block_other(d, GUIDE_A ? tex.Load(c).a : gt.Load(c).r)) { continue; }
         sum += tex.Load(c) * w;
         wsum += w;
@@ -862,7 +910,15 @@ public float4 fog_dense_at(FogData* f, uint2 px, float d)
 {
     if (f == nullptr) { return float4(0.0f, 0.0f, 0.0f, 1.0f); }
     if ((f.flags & TAU_FOG_DENSE_MARCH) == 0u) { return float4(0.0f, 0.0f, 0.0f, 1.0f); }
-    return fog_block_upsample<false>(f.dense_scatter, f.dense_depth, f.dense_scale, px, d);
+    return fog_block_upsample<false, false>(f.dense_scatter, f.dense_depth, 0u, f.dense_scale, px, d, 0u);
+}
+
+// fog_dense_at at a pixel of region (0: the view's own), from the march's texels of that region only
+public float4 fog_dense_at_region(FogData* f, uint2 px, float d, uint region)
+{
+    if (f == nullptr) { return float4(0.0f, 0.0f, 0.0f, 1.0f); }
+    if ((f.flags & TAU_FOG_DENSE_MARCH) == 0u) { return float4(0.0f, 0.0f, 0.0f, 1.0f); }
+    return fog_block_upsample<false, true>(f.dense_scatter, f.dense_depth, 0u, f.dense_scale, px, d, region);
 }
 
 // the march's share in front of view depth d at screen uv (a transparent surface, a per-pixel light's sample):
@@ -889,7 +945,18 @@ public float3 fog_pixel_lights(FogData* f, uint2 px, float d)
 {
     if (f == nullptr) { return 0.0f; }
     if ((f.flags & TAU_FOG_PIXEL_LIGHTS) == 0u) { return 0.0f; }
-    return fog_block_upsample<true>(f.lights_inscatter, f.lights_inscatter, f.lights_scale, px, d).rgb;
+    return fog_block_upsample<true, false>(f.lights_inscatter, f.lights_inscatter, 0u, f.lights_scale, px, d, 0u).rgb;
+}
+
+// fog_pixel_lights at a pixel of region (0: the view's own), from the texels of that region only
+public float3 fog_pixel_lights_region(FogData* f, uint2 px, float d, uint region)
+{
+    if (f == nullptr) { return 0.0f; }
+    if ((f.flags & TAU_FOG_PIXEL_LIGHTS) == 0u) { return 0.0f; }
+    if (f.lights_region == TAU_BINDLESS_NONE) { return fog_pixel_lights(f, px, d); }
+    return fog_block_upsample<true, true>(f.lights_inscatter, f.lights_inscatter, f.lights_region, f.lights_scale, px,
+                                          d, region)
+        .rgb;
 }
 
 // the per-pixel lights' in-scatter in front of a transparent surface at screen uv, view depth d (the image behind it
@@ -1009,6 +1076,21 @@ public bool froxel_gi_sh(FogData* f, float3 pos, out float4 r, out float4 g, out
     if (!froxel_coord(f, globals.view_proj, pos, c)) { return false; }
     const float3 dim = float3(froxel_gi_dims(f));
     c = clamp(c, 0.5f / dim, 1.0f - 0.5f / dim);
+    const SamplerState s = getSampler(SAMPLER_LINEAR_CLAMP);
+    r = getTexture3D(f.gi_sh[0]).SampleLevel(s, c, 0.0f);
+    g = getTexture3D(f.gi_sh[1]).SampleLevel(s, c, 0.0f);
+    b = getTexture3D(f.gi_sh[2]).SampleLevel(s, c, 0.0f);
+    return true;
+}
+
+// froxel_gi_sh at screen uv and view depth d (the virtual grid's: a region's world point does not project into it)
+public bool froxel_gi_sh_view(FogData* f, float2 uv, float d, out float4 r, out float4 g, out float4 b)
+{
+    r = g = b = 0.0f;
+    if (f == nullptr) { return false; }
+    if ((f.flags & TAU_FOG_GRID) == 0u) { return false; }
+    const float3 dim = float3(froxel_gi_dims(f));
+    const float3 c = clamp(float3(uv, froxel_slice(f, d) / float(f.dims.z)), 0.5f / dim, 1.0f - 0.5f / dim);
     const SamplerState s = getSampler(SAMPLER_LINEAR_CLAMP);
     r = getTexture3D(f.gi_sh[0]).SampleLevel(s, c, 0.0f);
     g = getTexture3D(f.gi_sh[1]).SampleLevel(s, c, 0.0f);

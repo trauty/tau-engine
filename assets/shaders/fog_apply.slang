@@ -3,7 +3,8 @@
 // fog_beyond), the dense volumes' march over the grid (fog_dense.slang: its in-scatter less the grid's it hides, its
 // transmittance), the per-pixel lights' in-scatter (fog_lights.slang); the transparent surfaces are drawn over the
 // result and fogged at their own depth (transparent.slang). A region pixel (switch REGIONS) reads the virtual grid
-// (pc.material_buffer: its FogData), the medium beyond it in the world past each surface its ray crosses
+// (pc.material_buffer: its FogData), the medium beyond it in the world past each surface its ray crosses; the march's
+// and the per-pixel lights' texels of its own region only (the view's pixels too)
 import tau_fog;
 import tau_globals;
 import tau_regions;
@@ -60,7 +61,7 @@ void cs_fog_apply<let VOLUMES : bool, let REGIONS : bool>(uint3 tid: SV_Dispatch
         const float4 beyond = fog_beyond_regions<VOLUMES>(f, uv, d, region);
         if ((f.flags & TAU_FOG_DENSE_MARCH) != 0u)
         {
-            const float4 dense = fog_dense_at(f, tid.xy, d);
+            const float4 dense = fog_dense_at_region(f, tid.xy, d, region);
             const float t = near.a * dense.a;
             fog = float4(near.rgb + dense.rgb + t * beyond.rgb, t * beyond.a);
         }
@@ -70,13 +71,13 @@ void cs_fog_apply<let VOLUMES : bool, let REGIONS : bool>(uint3 tid: SV_Dispatch
     {
         // the grid, the march inside it, the medium beyond both
         const float4 near = froxel_fog(f, uv, d);
-        const float4 dense = fog_dense_at(f, tid.xy, d);
+        const float4 dense = REGIONS ? fog_dense_at_region(f, tid.xy, d, 0u) : fog_dense_at(f, tid.xy, d);
         const float4 beyond = fog_beyond<VOLUMES>(f, uv, d);
         const float t = near.a * dense.a;
         fog = float4(near.rgb + dense.rgb + t * beyond.rgb, t * beyond.a);
     }
     else { fog = fog_at<VOLUMES>(f, uv, d); }
-    fog.rgb += fog_pixel_lights(f, tid.xy, d);
+    fog.rgb += REGIONS ? fog_pixel_lights_region(f, tid.xy, d, region) : fog_pixel_lights(f, tid.xy, d);
     float4 o;
     if (p.view == TAU_DEBUG_VIEW_FOG_INSCATTER) { o = float4(fog.rgb, 1.0f); }
     else if (p.view == TAU_DEBUG_VIEW_FOG_TRANSMITTANCE) { o = float4(fog.aaa, 1.0f); }

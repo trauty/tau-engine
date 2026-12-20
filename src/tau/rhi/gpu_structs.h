@@ -790,10 +790,14 @@ namespace tau::gpu
         // the march (flags & TAU_FOG_DENSE_MARCH), sampled ids at 1 / dense_scale resolution: (the dense volumes'
         // in-scatter x exposure less the grid's in-scatter they hide, their transmittance) from the camera to the
         // block's surface, and (the block's view depth (0: the sky), the dense extinction's mean view depth and spread
-        // along the ray (0, 0: none), 0)
+        // along the ray (0, 0: none), its region with view regions (0: the view's own))
         uint dense_scatter;
         uint dense_depth;
-        uint _pad[2];
+        // with view regions (an R8_UINT storage id at the per-pixel lights' resolution, 0: none): each texel's region,
+        // its block's nearest pixel's (fog_apply takes a pixel's own region's texels only; the march's beside its
+        // guide in dense_depth's alpha)
+        uint lights_region;
+        uint _pad;
     };
 
     // a dense fog volume (fog_volume_t, mode DENSE; tau_fog.slang, fog_dense.slang): the density baked into a texture
@@ -894,7 +898,7 @@ namespace tau::gpu
         uint samples;       // per light and texel
         float blend;        // into the history (rescaled to this frame's exposure): 1 replaces
         uint2 size;         // texels
-        uint _pad;
+        uint region_out;    // storage id: FogData.lights_region (the regions kernel)
     };
 
     // froxels.slang's virtual grid (volumetrics.h; storage ids, sampled where noted), at pc.material_buffer of its
