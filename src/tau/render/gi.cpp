@@ -931,7 +931,7 @@ namespace tau::renderer::gi
                const render_scene_t* scene, f32 exposure)
     {
         const vec3& center = main.view.position;
-        const bool cut = main.history.cut;
+        const bool cut = main.history.cut || main.history.relocated;
         g_frame = {};
         g_stats.active = false;
         g_stats.traced_sets = 0;

@@ -715,20 +715,33 @@ namespace tau::renderer::scene
                 }
             }
 
-            // a jump: no motion vectors for it
-            for (const ecs::entity_t e : s.teleported)
+            // a jump under each teleported entity: no motion vectors for it, or last frame's transform carried along
+            // (sync_view_data takes the camera, then clears the list)
+            std::vector<ecs::entity_t> stack;
+            for (const render_scene_t::teleport_t& t : s.teleported)
             {
-                const u32 i = find_index(s, e);
-                if (i == NO_INDEX) { continue; }
-                for (u32 k = 0; k < s.renderers[i].count; k++)
+                if (!reg.valid(t.entity)) { continue; }
+                stack.assign(1, t.entity);
+                while (!stack.empty())
                 {
-                    const u32 slot = s.renderers[i].first + k;
-                    gpu::Instance* row = rows.row<gpu::Instance>(0, slot);
-                    row->prev_world = row->world;
-                    rows.mark_dirty(slot);
+                    const ecs::entity_t e = stack.back();
+                    stack.pop_back();
+                    for (ecs::entity_t c = transform_system::first_child(reg, e); c != ecs::NULL_ENTITY;
+                         c = transform_system::next_sibling(reg, c))
+                    {
+                        stack.push_back(c);
+                    }
+                    const u32 i = find_index(s, e);
+                    if (i == NO_INDEX) { continue; }
+                    for (u32 k = 0; k < s.renderers[i].count; k++)
+                    {
+                        const u32 slot = s.renderers[i].first + k;
+                        gpu::Instance* row = rows.row<gpu::Instance>(0, slot);
+                        row->prev_world = t.carried ? to_mat3x4(t.carry * from_mat3x4(row->prev_world)) : row->world;
+                        rows.mark_dirty(slot);
+                    }
                 }
             }
-            s.teleported.clear();
         }
 
         // a new pose deforms the renderer's copy, the frame after once more so its previous positions catch up,
@@ -1134,7 +1147,18 @@ namespace tau::renderer::scene
                 s.camera.profile = c.profile;
                 s.camera.effects = c.effects;
                 s.camera.entity_key = u64(ecs::get_entity_id(cam)) + 1;
+                // teleported with an ancestor or itself
+                for (const render_scene_t::teleport_t& t : s.teleported)
+                {
+                    ecs::entity_t a = cam;
+                    while (a != ecs::NULL_ENTITY && a != t.entity) { a = transform_system::parent(reg, a); }
+                    if (a == ecs::NULL_ENTITY) { continue; }
+                    s.camera.carried = t.carried;
+                    s.camera.cut = !t.carried;
+                    s.camera.carry = t.carry;
+                }
             }
+            s.teleported.clear();
 
             // as the fog volumes' boxes; a local box without volume is left out
             s.profile_volumes.clear();
@@ -1562,7 +1586,15 @@ namespace tau::renderer::scene
 
     void teleport(world_t& world, ecs::entity_t entity)
     {
-        if (render_scene_t* s = of(world)) { s->teleported.push_back(entity); }
+        if (render_scene_t* s = of(world)) { s->teleported.push_back({.entity = entity}); }
+    }
+
+    void teleport(world_t& world, ecs::entity_t entity, const mat4& carry)
+    {
+        if (render_scene_t* s = of(world))
+        {
+            s->teleported.push_back({.entity = entity, .carried = true, .carry = carry});
+        }
     }
 
     void derive(render_scene_t& s, const view_settings_t& set)

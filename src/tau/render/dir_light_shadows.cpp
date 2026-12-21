@@ -442,7 +442,11 @@ namespace tau::renderer::dir_light_shadows
         }
         const shadow_settings_t& sh = set.graphics.shadows;
         maps_t own;
-        if (!build_maps(g, t, *scene, view, view.name_hash, view.name_hash, 0, !t.history.valid, vs, own)) { return; }
+        if (!build_maps(g, t, *scene, view, view.name_hash, view.name_hash, 0, !t.history.valid || t.history.relocated,
+                        vs, own))
+        {
+            return;
+        }
         t.dir_light.atlas = own.atlas;
         t.dir_light.cascades = own.cascades;
         t.dir_light.minmax = own.minmax;

@@ -5,6 +5,7 @@
 #include "tau/render/gi.h"
 #include "tau/render/gi_occlusion.h"
 #include "tau/render/history.h"
+#include "tau/render/rebase.h"
 #include "tau/render/regions.h"
 #include "tau/render/settings.h"
 #include "tau/render/sky.h"
@@ -462,6 +463,12 @@ namespace tau::renderer::gi_screen
         }
         // the chain whole last frame (the gather view declares no full-res pair: the chain starts over after it)
         const bool valid = !o.lit_from_gather && guide.valid && gi.valid && side.valid;
+        // a rebased view's: the guides' normals and the denoised L1 turned into this frame's world
+        if (valid)
+        {
+            rebase::add_guides(g, t, guide.previous);
+            rebase::add_sh(g, t, o.denoised_sh, o.denoised_l1);
+        }
         // the full-res history's cap: 1 as it starts over, 8 after a full lighting change (8 / the share after a
         // smaller one), one more per frame
         if (!valid) { vs.n_cap = 1.0f; }

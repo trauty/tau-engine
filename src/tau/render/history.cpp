@@ -87,15 +87,24 @@ namespace tau::renderer::history
         history_t h;
         h.view_hash = in.view_hash;
         h.frame = frame_number;
-        // a jump, a turn or another camera
+        // a jump, a turn or another camera; a rebased view measured from last frame's camera carried along
+        const bool rebased = !first && in.carry && !s->cut_requested;
+        const vec3 last_position = rebased ? transform_point(*in.carry, s->position) : s->position;
+        const vec3 last_forward = rebased ? normalize(transform_dir(*in.carry, s->forward)) : s->forward;
         const bool jumped =
-            !first && (length(in.position - s->position) > CUT_DISTANCE || in.camera_key != s->camera_key);
-        const bool moved = jumped || (!first && dot(in.forward, s->forward) < CUT_COS);
+            !first && (length(in.position - last_position) > CUT_DISTANCE || in.camera_key != s->camera_key);
+        const bool moved = jumped || (!first && dot(in.forward, last_forward) < CUT_COS);
         const bool other_scene = !first && s->scene != in.scene;
         h.cut = !first && (s->cut_requested || moved);
         h.valid = !first && !h.cut && s->last_frame + 1 == frame_number && s->extent.width == in.extent.width &&
                   s->extent.height == in.extent.height && !other_scene;
         h.restart = first || s->cut_requested || jumped || other_scene;
+        h.rebased = rebased && !h.cut && h.valid;
+        if (h.rebased)
+        {
+            h.carry = *in.carry;
+            h.relocated = length(in.position - s->position) > CUT_DISTANCE;
+        }
         // the same frame twice (a second view pass) keeps its parity
         if (first || s->last_frame != frame_number) { s->parity ^= 1u; }
         h.parity = s->parity;

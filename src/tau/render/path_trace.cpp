@@ -294,7 +294,7 @@ namespace tau::renderer::path_trace
                const render_scene_t* scene)
     {
         const u32 view_hash = t.view.name_hash;
-        const bool restart = t.history.restart;
+        const bool restart = t.history.restart || t.history.rebased;
         if (!scene || !t.scene_color.valid()) { return false; }
         ZoneScoped;
 

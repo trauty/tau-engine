@@ -234,6 +234,17 @@ namespace tau::gpu
         uint depth; // sampled id: the scene depth (a region's depth)
     };
 
+    // rebase.slang's parameters: a rebased view's last-frame image carried into this frame's world (rebase.h)
+    struct RebaseParams
+    {
+        float4 turn[3]; // the carry's rotation, rows
+        uint image;     // storage ids (image2: the SH pair's L1)
+        uint image2;
+        uint width;
+        uint height;
+        uint lut[8]; // a region id image's new ids, a byte per id (4 per word)
+    };
+
     // a draw's instances at pc.object_buffer; lines at pc.material_buffer with the width's bits in pc.custom_data,
     // a mesh's part slot in pc.custom_data
     struct OverlayInstance

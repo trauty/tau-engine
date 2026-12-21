@@ -2,6 +2,7 @@
 
 #include "tau/profiling.h"
 #include "tau/render/history.h"
+#include "tau/render/rebase.h"
 #include "tau/render/regions.h"
 #include "tau/render/settings.h"
 #include "tau/rhi/frame_upload.h"
@@ -142,6 +143,7 @@ namespace tau::renderer::gi_occlusion
         // last frame's texels' surfaces: one word each, not two full-res loads
         const history::pair_t guide = pair("GiOcclusionGuide", VK_FORMAT_R32_UINT);
         const bool valid = hist.valid && guide.valid;
+        if (valid) { rebase::add_guides(g, t, guide.previous); }
         pass_t d = {
             .depth = t.scene_depth,
             .normal = t.gbuffer.normal,

@@ -60,9 +60,10 @@ namespace tau::renderer::regions
     };
 
     // after the views resolve: the main view's regions this frame (none without links or below the FULL level), at
-    // most slots (the globals slots left)
+    // most slots (the globals slots left). carry: the main view rebased (frame::rebase_view); it continues only from
+    // last frame's region it was carried out of, else it is cut. begin renumbers last frame's region image to match
     void plan(const frame::render_view_t& main, const render_scene_t* scene, const view_settings_t& set, u32 slots,
-              u64 frame_number);
+              u64 frame_number, const mat4* carry);
     std::span<const region_t> list();
     // the deepest level planned (0: none)
     u32 levels();

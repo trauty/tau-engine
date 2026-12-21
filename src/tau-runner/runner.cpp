@@ -13,6 +13,7 @@
 #include "tau/render/frame.h"
 #include "tau/render/geometry.h"
 #include "tau/render/measure.h"
+#include "tau/render/scene.h"
 #include "tau/render/stats.h"
 #include "tau/rhi/context.h"
 #include "tau/rhi/device.h"
@@ -21,6 +22,7 @@
 #include "tau/rhi/readback.h"
 #include "tau/rhi/renderdoc.h"
 #include "tau/systems/camera.h"
+#include "tau/systems/transform.h"
 #include "tau/time.h"
 #include "tau/world.h"
 
@@ -375,6 +377,49 @@ namespace tau::runner
             walk.time += dt;
         }
 
+        // --cross-links: the camera's move from before to after (its parent's space) through a link's surface, its
+        // near plane reaching it inside the surface's extent: the camera carried by the link's through
+        void cross_links(world_t& world, const entity_ref_t& camera, const vec3& before)
+        {
+            const renderer::render_scene_t* scene = renderer::scene::of(world);
+            if (opts.cross_links == options_t::cross_e::OFF || !scene) { return; }
+            ecs::registry_t& reg = world.registry;
+            const ecs::entity_t parent = transform_system::parent(reg, camera.id);
+            const mat4 parent_world =
+                parent != ecs::NULL_ENTITY ? transform_system::shown_world_matrix(reg, parent) : mat4();
+            transform_t& t = camera.get<transform_t>();
+            const vec3 from = transform_point(parent_world, before);
+            const vec3 to = transform_point(parent_world, t.local_position);
+            const f32 near = camera.get<camera_t>().near_plane;
+            for (const renderer::scene_view_link_t& l : scene->view_links)
+            {
+                const f32 d_from = dot(from - l.center, l.normal);
+                const f32 d_to = dot(to - l.center, l.normal);
+                if (d_from < near || d_to >= near) { continue; }
+                const vec3 q = to - l.normal * d_to;
+                i32 sides = 0;
+                for (u32 k = 0; k < 4; k++)
+                {
+                    const vec3& a = l.corners[k];
+                    const vec3& b = l.corners[(k + 1) % 4];
+                    sides += dot(cross(b - a, q - a), l.normal) >= 0.0f ? 1 : -1;
+                }
+                if (sides != 4 && sides != -4) { continue; }
+                const mat4 pose =
+                    l.through * parent_world * trs(t.local_position, t.local_rotation, {1.0f, 1.0f, 1.0f});
+                const mat4 local = inverse(parent_world) * pose;
+                t.local_position = translation_of(local);
+                t.local_rotation = rotation_of(local);
+                if (opts.cross_links == options_t::cross_e::CARRY)
+                {
+                    renderer::scene::teleport(world, camera.id, l.through);
+                }
+                TAU_LOG_INFO("RUNNER", "Frame {}: camera through view link {:#018x} ({})", frame, l.key,
+                             opts.cross_links == options_t::cross_e::CARRY ? "carried" : "cut");
+                return;
+            }
+        }
+
         void step_auto_camera(world_t& world)
         {
             if (opts.auto_move == 0.0f && opts.auto_turn == 0.0f) { return; }
@@ -383,8 +428,10 @@ namespace tau::runner
             transform_t& t = active.get<transform_t>();
             const f32 dt =
                 std::min(opts.camera_fps > 0.0f ? 1.0f / opts.camera_fps : static_cast<f32>(time::get_dt()), 0.1f);
+            const vec3 before = t.local_position;
             t.local_position = t.local_position + forward(t.local_rotation) * (opts.auto_move * dt);
             t.local_rotation = angle_axis(-opts.auto_turn * dt, {0.0f, 1.0f, 0.0f}) * t.local_rotation;
+            cross_links(world, active, before);
         }
 
         void before_frame()
@@ -597,6 +644,14 @@ namespace tau::runner
              [](std::string_view v, options_t& o) { return parse_number(v, o.auto_move); }},
             {"--auto-turn", value_e::REQUIRED, "RAD_PER_S",
              [](std::string_view v, options_t& o) { return parse_number(v, o.auto_turn); }},
+            {"--cross-links", value_e::REQUIRED, "carry|cut",
+             [](std::string_view v, options_t& o)
+             {
+                 o.cross_links = v == "carry" ? options_t::cross_e::CARRY
+                                 : v == "cut" ? options_t::cross_e::CUT
+                                              : options_t::cross_e::OFF;
+                 return o.cross_links != options_t::cross_e::OFF;
+             }},
             {"--camera-fps", value_e::REQUIRED, "HZ",
              [](std::string_view v, options_t& o) { return parse_number(v, o.camera_fps) && o.camera_fps >= 0.0f; }},
             {"--exposure-mult", value_e::REQUIRED, "X", [](std::string_view v, options_t& o)

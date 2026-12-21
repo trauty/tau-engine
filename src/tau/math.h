@@ -421,6 +421,17 @@ namespace tau
         return out;
     }
 
+    // the affine matrix whose top rows m holds
+    inline mat4 from_mat3x4(const mat3x4& m)
+    {
+        mat4 out;
+        for (i32 row = 0; row < 3; row++)
+        {
+            for (i32 c = 0; c < 4; c++) { out[c][row] = m.rows[row][c]; }
+        }
+        return out;
+    }
+
     // --- euler (x, y, z in radians) ---
 
     inline mat4 mat_from_euler_xyz(vec3 e)

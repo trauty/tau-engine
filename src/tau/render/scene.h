@@ -44,6 +44,10 @@ namespace tau::renderer
         std::vector<asset_t<material_t>> effects;
         // the camera entity's id + 1 (history: another camera is a cut)
         u64 entity_key = 0;
+        // teleported this sync (scene::teleport): carried by carry (the main view rebased), else cut
+        bool carried = false;
+        bool cut = false;
+        mat4 carry;
     };
 
     struct scene_profile_volume_t
@@ -256,7 +260,14 @@ namespace tau::renderer
         std::unordered_map<u64, light_state_t> light_orphans;
         std::vector<ecs::entity_t> added_renderers;
         std::vector<ecs::entity_t> added_lights;
-        std::vector<ecs::entity_t> teleported;
+        // scene::teleport's since the last sync
+        struct teleport_t
+        {
+            ecs::entity_t entity = ecs::NULL_ENTITY;
+            bool carried = false;
+            mat4 carry;
+        };
+        std::vector<teleport_t> teleported;
         std::vector<ecs::entity_t> reskinned;
 
         // slots carrying TAU_INSTANCE_MOVING, and per slot the frames it has left
@@ -346,8 +357,14 @@ namespace tau::renderer
         // the world's, null before its first sync
         TAU_ENGINE_API render_scene_t* of(const world_t& world);
 
-        // the entity's next sync sets previous = current: no motion vectors for this jump
+        // the entity and everything under it jumped since the last sync: the next sync sets their renderers'
+        // previous transforms to the current (no motion vectors for the jump) and cuts the main view's history when
+        // the active camera is among them
         TAU_ENGINE_API void teleport(world_t& world, ecs::entity_t entity);
+        // the same carried by a rigid transform (through a view link: its through): their previous transforms
+        // carried along (motion vectors continue), the main view rebased when the active camera is among them
+        // (frame::rebase_view)
+        TAU_ENGINE_API void teleport(world_t& world, ecs::entity_t entity, const mat4& carry);
 
         // the decal sync's area lights this frame (keys as render_scene_t::decal_lights): a slot each, rewritten when
         // its record changes; the others give theirs back

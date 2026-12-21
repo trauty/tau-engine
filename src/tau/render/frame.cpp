@@ -40,6 +40,7 @@
 #include "tau/render/post/smaa.h"
 #include "tau/render/post/taa.h"
 #include "tau/render/ray_view.h"
+#include "tau/render/rebase.h"
 #include "tau/render/reflection_probes.h"
 #include "tau/render/reflections.h"
 #include "tau/render/regions.h"
@@ -152,6 +153,9 @@ namespace tau::renderer::frame
             bool scene_lit = false;
         };
         history::view_map_t<prev_view_t> g_prev_views;
+        // rebase_view's for the next render; this frame's
+        flat_map_t<mat4> g_rebase_requests;
+        flat_map_t<mat4> g_rebases;
         flat_map_t<bool> view_post_processing;
 
         VkExtent2D g_logical_extent = {0, 0};
@@ -455,6 +459,11 @@ namespace tau::renderer::frame
             globals.jitter = view.jitter;
             // last frame's, kept per view
             prev_view_t& prev = g_prev_views.get(view.name_hash);
+            if (const mat4* carry = g_rebases.find(view.name_hash); carry && prev.valid)
+            {
+                prev.view_proj = prev.view_proj * inverse(*carry);
+                prev.position = transform_point(*carry, prev.position);
+            }
             globals.prev_view_proj = prev.valid ? prev.view_proj : final_view_proj;
             globals.prev_jitter = prev.valid ? prev.jitter : view.jitter;
             globals.prev_camera_rel = prev.valid ? prev.position - view.position : vec3();
@@ -736,6 +745,7 @@ namespace tau::renderer::frame
         path_trace::init();
         hiz::init();
         visbuffer::init();
+        rebase::init();
         lighting::init();
         world_grid::init();
         light_grid::init();
@@ -774,6 +784,7 @@ namespace tau::renderer::frame
         path_trace::shutdown();
         hiz::shutdown();
         visbuffer::shutdown();
+        rebase::shutdown();
         lighting::shutdown();
         light_grid::shutdown();
         world_grid::shutdown();
@@ -1293,7 +1304,8 @@ namespace tau::renderer::frame
                                               .position = view.position,
                                               .forward = -vec3(view.view[0][2], view.view[1][2], view.view[2][2]),
                                               .camera_key = view.camera_key,
-                                              .scene = vrs ? vrs->generation : 0},
+                                              .scene = vrs ? vrs->generation : 0,
+                                              .carry = g_rebases.find(view.name_hash)},
                                              g_frame_number);
                 const bool* post_flag = view_post_processing.find(view.name_hash);
                 f.post_enabled = post_flag == nullptr || *post_flag;
@@ -1727,6 +1739,8 @@ namespace tau::renderer::frame
 
         g_pre_rotation = swapchain::pre_rotation(g_swapchain);
 
+        g_rebases.clear();
+        std::swap(g_rebases, g_rebase_requests);
         const bool has_main =
             std::ranges::any_of(pending_views, [](const pending_view_t& p) { return p.name_hash == MAIN_VIEW; });
         if (!has_main)
@@ -1734,6 +1748,8 @@ namespace tau::renderer::frame
             const scene_camera_t* cam = scene::of(world) ? &scene::of(world)->camera : nullptr;
             if (cam && cam->valid)
             {
+                if (cam->cut) { history::cut(MAIN_VIEW); }
+                else if (cam->carried) { g_rebases[MAIN_VIEW] = cam->carry; }
                 pending_views.push_back({
                     MAIN_VIEW,
                     {.position = cam->position,
@@ -1781,7 +1797,7 @@ namespace tau::renderer::frame
         g_region_slots.clear();
         regions::plan(g_has_main ? frame_views[0] : render_view_t{}, g_has_main ? scene::of(world) : nullptr,
                       g_has_main ? view_settings[0] : world_settings(), MAX_VIEWS_PER_FRAME - overlay_slot,
-                      g_frame_number);
+                      g_frame_number, g_has_main ? g_rebases.find(frame_views[0].name_hash) : nullptr);
         for (const regions::region_t& r : regions::list())
         {
             const u32 slot = overlay_slot++;
@@ -1937,6 +1953,8 @@ namespace tau::renderer::frame
     void set_view_level(u32 view_name_hash, view_level_e level) { view_levels[view_name_hash] = level; }
 
     void cut_view(u32 view_name_hash) { history::cut(view_name_hash); }
+
+    void rebase_view(u32 view_name_hash, const mat4& carry) { g_rebase_requests[view_name_hash] = carry; }
 
     void set_view_post_processing(u32 view_name_hash, bool enabled) { view_post_processing[view_name_hash] = enabled; }
 

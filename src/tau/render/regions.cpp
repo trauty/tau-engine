@@ -2,6 +2,7 @@
 
 #include "tau/hash.h"
 #include "tau/render/history.h"
+#include "tau/render/rebase.h"
 #include "tau/render/scene.h"
 #include "tau/render/settings.h"
 #include "tau/render/stats.h"
@@ -12,6 +13,7 @@
 #include "tau/rhi/shader_shared.h"
 
 #include <algorithm>
+#include <cmath>
 #include <format>
 #include <string>
 #include <vector>
@@ -35,9 +37,20 @@ namespace tau::renderer::regions
         pipelines::pipeline_h g_depth;
         std::vector<region_t> g_list;
         u32 g_levels = 0;
-        // the drawn regions' keys (view_hash) by id - 1: this frame's, last frame's (ViewRegion.prev_id's source)
+        // the drawn regions' keys (view_hash) and to_world by id - 1: this frame's, last frame's (ViewRegion.prev_id's
+        // source)
         std::vector<u32> g_keys;
         std::vector<u32> g_prev_keys;
+        std::vector<mat4> g_worlds;
+        std::vector<mat4> g_prev_worlds;
+        // the main view rebased this frame (history.h): last frame's camera carried by g_carry
+        bool g_carried = false;
+        mat4 g_carry;
+        // last frame's region ids no region continues after a rebase
+        constexpr u8 REBASE_NONE = 254;
+        // a rebased region continues last frame's region whose to_world is this close (a moving link's step)
+        constexpr f32 MATCH_TURN = 0.05f;
+        constexpr f32 MATCH_DISTANCE = 0.5f;
 
         // the regions' pixel counts read back (a frame or two late): the keys each copy's slots hold, the newest
         // count per key
@@ -209,6 +222,27 @@ namespace tau::renderer::regions
             return static_cast<u32>(h ^ (h >> 32));
         }
 
+        // the region last frame (its id; 0: the view's own) whose to_world matches world, none: -1
+        i32 match(const mat4& world)
+        {
+            i32 best = -1;
+            f32 best_distance = MATCH_DISTANCE;
+            for (size_t j = 0; j <= g_prev_worlds.size(); j++)
+            {
+                const mat4 prev = j == 0 ? mat4() : g_prev_worlds[j - 1];
+                bool turned = false;
+                for (i32 c = 0; c < 3 && !turned; c++)
+                {
+                    for (i32 r = 0; r < 3; r++) { turned = turned || std::fabs(prev[c][r] - world[c][r]) > MATCH_TURN; }
+                }
+                const f32 distance = length(translation_of(prev) - translation_of(world));
+                if (turned || distance > best_distance) { continue; }
+                best = static_cast<i32>(j);
+                best_distance = distance;
+            }
+            return best;
+        }
+
         struct candidate_t
         {
             u32 parent = 0;
@@ -233,19 +267,39 @@ namespace tau::renderer::regions
         g_levels = 0;
         g_keys.clear();
         g_prev_keys.clear();
+        g_worlds.clear();
+        g_prev_worlds.clear();
+        g_carried = false;
         g_counts_readback.reset();
         for (std::vector<u32>& k : g_counts_keys) { k.clear(); }
         g_pixels.clear();
     }
 
     void plan(const frame::render_view_t& main, const render_scene_t* scene, const view_settings_t& set, u32 slots,
-              u64 frame_number)
+              u64 frame_number, const mat4* carry)
     {
         collect_counts();
         g_prev_keys.swap(g_keys);
         g_keys.clear();
+        g_prev_worlds.swap(g_worlds);
+        g_worlds.clear();
         g_list.clear();
         g_levels = 0;
+        // a rebase continues the view only from the region it was carried out of (its pixels last frame showed this
+        // frame's world); none: a cut
+        g_carried = false;
+        if (carry)
+        {
+            if (match(*carry) > 0)
+            {
+                g_carried = true;
+                g_carry = *carry;
+            }
+            else
+            {
+                history::cut(main.name_hash);
+            }
+        }
         if (!scene || scene->view_links.empty() || set.level != view_level_e::FULL) { return; }
         const std::vector<scene_view_link_t>& links = scene->view_links;
         const u32 depth = static_cast<u32>(std::clamp(set.graphics.view_links.max_depth, 1, i32(TAU_REGION_DEPTH_MAX)));
@@ -335,6 +389,18 @@ namespace tau::renderer::regions
                                       .usage = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT});
         t.regions.ids = ids.current;
         t.regions.prev = ids.valid && !g_prev_keys.empty() ? ids.previous : graph::image_h{};
+        // rebased: the region carried out of becomes the view's own (0), the view's own last frame the region that
+        // continues it (its id, else none), the rest keep their ids (the table's prev_id below)
+        u8 lut[MAX_REGIONS + 1];
+        for (u32 i = 0; i <= MAX_REGIONS; i++) { lut[i] = static_cast<u8>(i); }
+        const bool carried = g_carried && t.main && t.history.rebased && t.regions.prev.valid();
+        if (carried)
+        {
+            const i32 from = match(g_carry);
+            lut[0] = from > 0 ? static_cast<u8>(from) : REBASE_NONE;
+            if (from > 0) { lut[from] = 0; }
+            rebase::add_ids(g, t, t.regions.prev, lut);
+        }
         if (!drawn)
         {
             const graph::pass_h clear = graph::add_pass(g, "RegionIdsClear", &record_ids_clear, ids.current);
@@ -361,11 +427,18 @@ namespace tau::renderer::regions
             table[i].plane = g_list[i].plane;
             table[i].parent = g_list[i].parent;
             table[i].level = g_list[i].level;
-            // the same chain of links last frame: its id then (ids follow the distances, two links can swap)
+            // the same chain of links last frame: its id then (ids follow the distances, two links can swap);
+            // rebased: the region last frame its view carried along matches (as the lut renumbered it)
             const auto prev = std::find(g_prev_keys.begin(), g_prev_keys.end(), g_list[i].view_hash);
             table[i].prev_id =
                 prev != g_prev_keys.end() ? static_cast<u32>(prev - g_prev_keys.begin()) + 1 : TAU_REGION_NEW;
+            if (carried)
+            {
+                const i32 j = match(g_list[i].prev_to_world * g_carry);
+                table[i].prev_id = j >= 0 ? lut[j] : TAU_REGION_NEW;
+            }
             g_keys.push_back(g_list[i].view_hash);
+            g_worlds.push_back(g_list[i].to_world);
         }
         t.regions.table = upload_frame_data(table.data(), table.size() * sizeof(gpu::ViewRegion));
     }

@@ -1060,8 +1060,9 @@ namespace tau::renderer::volumetrics
         g_frame.grid = true;
         g_frame.view_hash = view->name_hash;
         g_frame.extent = view->extent;
-        // a cut, a load, a resize: the history and last frame's source start over
-        g_frame.hist_valid = hist.valid;
+        // a cut, a load, a resize, a rebase (the cells behind the surface the camera was carried through held the
+        // near world's fog): the history and last frame's sources start over
+        g_frame.hist_valid = hist.valid && !t.history.rebased;
         if (g_frame.hist_valid && s.history > 0.0f)
         {
             g_frame.hist_in = hist.previous;
@@ -1212,7 +1213,7 @@ namespace tau::renderer::volumetrics
         r.source = {};
         r.hist_in = {};
         r.blend = 1.0f;
-        if (hist.valid && columns.valid && s.history > 0.0f)
+        if (hist.valid && columns.valid && !t.history.rebased && s.history > 0.0f)
         {
             r.hist_in = hist.previous;
             r.prev_columns = columns.previous;
@@ -1540,7 +1541,12 @@ namespace tau::renderer::volumetrics
             if (d.regions)
             {
                 use_regions(g, pass, t, {});
-                for (const graph::image_h im : g_frame.region_sh) { graph::use(g, pass, im, access_e::SAMPLED); }
+                // the virtual grid's, built only while regions show (a frame after the last reads last frame's ids
+                // alone)
+                for (const graph::image_h im : g_frame.region_sh)
+                {
+                    if (im.valid()) { graph::use(g, pass, im, access_e::SAMPLED); }
+                }
             }
             t.fog.dense_scatter = d.h.out;
             t.fog.dense_depth = d.h.depth_out;

@@ -5,6 +5,7 @@
 #include "tau/render/geometry_cull.h"
 #include "tau/render/history.h"
 #include "tau/render/light_grid.h"
+#include "tau/render/rebase.h"
 #include "tau/render/regions.h"
 #include "tau/render/scene.h"
 #include "tau/render/settings.h"
@@ -311,6 +312,7 @@ namespace tau::renderer::visbuffer
                 const history::pair_t normal = history::persistent_pair(g, t.history, "GBufferNormal", normal_desc);
                 gb.normal = normal.current;
                 t.prev.normal = normal.previous;
+                if (normal.valid) { rebase::add_normals(g, t, normal.previous); }
             }
             else
             {
@@ -573,7 +575,7 @@ namespace tau::renderer::visbuffer
                                    .settings = t.settings,
                                    .view_hash = view_hash,
                                    .extent = extent,
-                                   .cut = t.history.cut,
+                                   .cut = t.history.cut || t.history.relocated,
                                    .copies = 1 + static_cast<u32>(region_list.size())},
                                   c))
         {

@@ -24,6 +24,14 @@ namespace tau::renderer::history
         // the view starts over: its first frame, another scene or a load, an explicit cut, another camera, a jump (not
         // a turn or a resize); for state that outlives screen histories (exposure)
         bool restart = false;
+        // last frame's camera was carried into this frame's world by carry (a teleport through a view link,
+        // frame::rebase_view): screen histories continue through it, last frame's images carried along (regions.h,
+        // rebase.h)
+        bool rebased = false;
+        mat4 carry;
+        // rebased past the cut distance: state anchored at the camera's world position (the GI cascades, the
+        // directional light's fit, the cull's LOD history) starts over as at a cut
+        bool relocated = false;
     };
 
     struct view_input_t
@@ -37,6 +45,8 @@ namespace tau::renderer::history
         u64 camera_key = 0;
         // the scene the view shows (render_scene_t::generation), 0 for none
         u64 scene = 0;
+        // last frame's camera carried by it into this frame's world (rigid), null: not rebased
+        const mat4* carry = nullptr;
     };
 
     // once per view and frame, before any pass reads its history
@@ -79,8 +89,9 @@ namespace tau::renderer::history
         TAU_ENGINE_API void remove_view_map(void* map);
     } // namespace detail
 
-    // a module's per-view state (a game library's too): an entry per view hash, made on first use, dropped at the frame's end once history
-    // does not know the view (collect). References stay valid until then (other views' entries added meanwhile)
+    // a module's per-view state (a game library's too): an entry per view hash, made on first use, dropped at the
+    // frame's end once history does not know the view (collect). References stay valid until then (other views' entries
+    // added meanwhile)
     template <typename T>
     struct view_map_t
     {
