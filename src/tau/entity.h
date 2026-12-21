@@ -45,6 +45,14 @@ namespace tau
         // entities without a parent and everything below them into a loaded scene, or the persistent one (it stays
         // across single loads); a child stays with its root (warns)
         TAU_ENGINE_API void set_scene(world_t& world, std::span<const ecs::entity_t> entities, scene_id_t scene);
+
+        // the entity and everything below it jumped where the game put it (a respawn): what is shown between fixed
+        // steps and the renderer's histories start over there (the main view's when the active camera is among them)
+        TAU_ENGINE_API void teleport(world_t& world, ecs::entity_t entity);
+        // carried by a rigid transform after the game moved it (through a view link: view_link_through): what is
+        // shown between fixed steps, motion vectors and the renderer's histories go on through it (the main view
+        // rebased when the active camera is among them)
+        TAU_ENGINE_API void teleport(world_t& world, ecs::entity_t entity, const mat4& carry);
     } // namespace entity
 
     // the children in sibling order; the next one is read before a child is handed out, so destroy_now on it is fine

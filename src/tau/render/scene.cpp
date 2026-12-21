@@ -1171,6 +1171,19 @@ namespace tau::renderer::scene
             }
         }
 
+        // a rigid transform that moves nothing (rounding aside)
+        bool rigid_identity(const mat4& m)
+        {
+            for (i32 c = 0; c < 3; c++)
+            {
+                for (i32 r = 0; r < 3; r++)
+                {
+                    if (std::abs(m[c][r] - (c == r ? 1.0f : 0.0f)) > 1e-4f) { return false; }
+                }
+            }
+            return length(m[3].xyz()) < 1e-3f;
+        }
+
         void sync_view_data(render_scene_t& s, world_t& world)
         {
             ecs::registry_t& reg = world.registry;
@@ -1190,16 +1203,21 @@ namespace tau::renderer::scene
                 s.camera.profile = c.profile;
                 s.camera.effects = c.effects;
                 s.camera.entity_key = u64(ecs::get_entity_id(cam)) + 1;
-                // teleported with an ancestor or itself
+                // teleported with an ancestor or itself: the carries in order, a cut among them wins
                 for (const render_scene_t::teleport_t& t : s.teleported)
                 {
                     ecs::entity_t a = cam;
                     while (a != ecs::NULL_ENTITY && a != t.entity) { a = transform_system::parent(reg, a); }
                     if (a == ecs::NULL_ENTITY) { continue; }
-                    s.camera.carried = t.carried;
-                    s.camera.cut = !t.carried;
-                    s.camera.carry = t.carry;
+                    if (!t.carried) { s.camera.cut = true; }
+                    else
+                    {
+                        s.camera.carry = s.camera.carried ? t.carry * s.camera.carry : t.carry;
+                    }
+                    s.camera.carried = !s.camera.cut;
                 }
+                // carries that cancel (carried there and back within the frame): no jump at all
+                if (s.camera.carried && rigid_identity(s.camera.carry)) { s.camera.carried = false; }
             }
             s.teleported.clear();
 

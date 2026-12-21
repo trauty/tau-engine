@@ -507,7 +507,12 @@ namespace tau::renderer::frame
                 e.center = rg.center;
                 count = std::max(count, r.id);
             }
-            if (count > 0) { globals.region_grids = upload_frame_data(table, count * sizeof(gpu::RegionGrids)); }
+            // a row per region this frame: shaders index by any region pixel's id, one without grids reads zeros
+            if (count > 0)
+            {
+                const u32 rows = std::min<u32>(std::max(count, t.regions.count), TAU_REGIONS_MAX);
+                globals.region_grids = upload_frame_data(table, rows * sizeof(gpu::RegionGrids));
+            }
         }
 
         // a view region's globals: the main view's (its lighting, tables, regions) with the camera fill_view_camera and

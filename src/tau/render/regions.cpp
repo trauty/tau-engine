@@ -204,12 +204,15 @@ namespace tau::renderer::regions
             out[0] = vec4(n, -dot(n, c) - EXIT_OFFSET);
             vec3 far[4];
             for (u32 i = 0; i < 4; i++) { far[i] = transform_point(through, l.corners[i]); }
+            // the edges face the rectangle's middle (the link's origin can lie on an edge: its side flipped with
+            // the camera's slightest move)
+            const vec3 middle = (far[0] + far[1] + far[2] + far[3]) * 0.25f;
             for (u32 i = 0; i < 4; i++)
             {
                 vec3 e = cross(far[i] - cam, far[(i + 1) % 4] - cam);
                 const f32 len = length(e);
                 e = len > 1e-12f ? e * (1.0f / len) : vec3();
-                if (dot(e, c - cam) < 0.0f) { e = e * -1.0f; }
+                if (dot(e, middle - cam) < 0.0f) { e = e * -1.0f; }
                 out[1 + i] = vec4(e, -dot(e, cam));
             }
             out[5] = vec4(0.0f, 0.0f, 0.0f, 1.0f);
@@ -241,6 +244,27 @@ namespace tau::renderer::regions
                 best_distance = distance;
             }
             return best;
+        }
+
+        // the level-1 region this frame that continues last frame's view carried by carry (backwards into its link:
+        // its to_world undoes the carry), none: -1
+        i32 continued(const mat4& carry)
+        {
+            for (const region_t& r : g_list)
+            {
+                if (r.level != 1) { continue; }
+                const mat4 m = r.to_world * carry;
+                bool turned = false;
+                for (i32 c = 0; c < 3 && !turned; c++)
+                {
+                    for (i32 k = 0; k < 3; k++)
+                    {
+                        turned = turned || std::fabs(m[c][k] - (c == k ? 1.0f : 0.0f)) > MATCH_TURN;
+                    }
+                }
+                if (!turned && length(translation_of(m)) <= MATCH_DISTANCE) { return static_cast<i32>(r.id); }
+            }
+            return -1;
         }
 
         struct candidate_t
@@ -285,12 +309,20 @@ namespace tau::renderer::regions
         g_worlds.clear();
         g_list.clear();
         g_levels = 0;
-        // a rebase continues the view only from the region it was carried out of (its pixels last frame showed this
-        // frame's world); none: a cut
+        // a rebase continues the view from the region it was carried out of (its pixels last frame showed this frame's
+        // world), or as the region it was carried back into (backwards through a link: last frame's view is this
+        // frame's region, decided once the regions are planned); neither: a cut
         g_carried = false;
-        if (carry)
+        const bool out_of = carry && match(*carry) > 0;
+        if (out_of)
         {
-            if (match(*carry) > 0)
+            g_carried = true;
+            g_carry = *carry;
+        }
+        const auto settle = [&]()
+        {
+            if (!carry || out_of) { return; }
+            if (continued(*carry) > 0)
             {
                 g_carried = true;
                 g_carry = *carry;
@@ -299,13 +331,21 @@ namespace tau::renderer::regions
             {
                 history::cut(main.name_hash);
             }
+        };
+        if (!scene || scene->view_links.empty() || set.level != view_level_e::FULL)
+        {
+            settle();
+            return;
         }
-        if (!scene || scene->view_links.empty() || set.level != view_level_e::FULL) { return; }
         const std::vector<scene_view_link_t>& links = scene->view_links;
         const u32 depth = static_cast<u32>(std::clamp(set.graphics.view_links.max_depth, 1, i32(TAU_REGION_DEPTH_MAX)));
         const u32 budget =
             std::min({static_cast<u32>(std::max(set.graphics.view_links.max_regions, 1)), MAX_REGIONS, slots});
-        if (budget == 0) { return; }
+        if (budget == 0)
+        {
+            settle();
+            return;
+        }
         std::vector<candidate_t> found;
         size_t level_start = 0;
         for (u32 level = 1; level <= depth && g_list.size() < budget; level++)
@@ -369,6 +409,7 @@ namespace tau::renderer::regions
             level_start = level_end;
             if (g_list.size() == level_end) { break; }
         }
+        settle();
     }
 
     std::span<const region_t> list() { return g_list; }
@@ -397,7 +438,8 @@ namespace tau::renderer::regions
         if (carried)
         {
             const i32 from = match(g_carry);
-            lut[0] = from > 0 ? static_cast<u8>(from) : REBASE_NONE;
+            const i32 into = from > 0 ? -1 : continued(g_carry);
+            lut[0] = from > 0 ? static_cast<u8>(from) : (into > 0 ? static_cast<u8>(into) : REBASE_NONE);
             if (from > 0) { lut[from] = 0; }
             rebase::add_ids(g, t, t.regions.prev, lut);
         }

@@ -592,8 +592,10 @@ namespace tau::renderer::dir_light_shadows
                 table[i] = {graph::address(g, m.cascades), graph::sampled_id(g, m.atlas),
                             m.minmax.valid() ? graph::sampled_id(g, m.minmax) : TAU_BINDLESS_NONE};
             }
-            globals.region_dir_lights =
-                upload_frame_data(table, t.dir_light.region_count * sizeof(gpu::RegionDirLight));
+            // a row per region this frame: shaders index by any region pixel's id, and one skipped (its count read
+            // back empty) can still hold pixels
+            const u32 rows = std::min<u32>(std::max(t.dir_light.region_count, t.regions.count), TAU_REGIONS_MAX);
+            globals.region_dir_lights = upload_frame_data(table, rows * sizeof(gpu::RegionDirLight));
             globals.dir_light_flags |= TAU_DIR_LIGHT_REGION_MAPS;
         }
     }

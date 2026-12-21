@@ -285,6 +285,8 @@ namespace tau::physics::detail
         // sorted by body and sub-shape
         std::vector<character_touch_t> touches;
         ground_t ground;
+        // teleported since: ground is read again from the refreshed contacts when asked
+        bool ground_stale = false;
         // the last move's, its result's span
         std::vector<touch_t> moved;
     };
@@ -305,6 +307,16 @@ namespace tau::physics::detail
     }
 
     inline state_t* state_of(const world_t& world) { return world_access_t::physics_state(world); }
+
+    // entity::teleport's carry since the last step (the game moved the body through a link): the pose a root body's
+    // step started from goes along, so what is shown between steps continues (p' = rotation * p + position)
+    struct carry_t
+    {
+        vec3 position;
+        quat rotation;
+    };
+    inline pose_t carried(const carry_t& c, const pose_t& p)
+    { return {rotate(c.rotation, p.position) + c.position, normalize(c.rotation * p.rotation)}; }
 
     inline pose_t local_pose(const transform_t& transform)
     { return {transform.local_position, transform.local_rotation}; }

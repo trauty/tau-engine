@@ -1,6 +1,8 @@
 #pragma once
 
 #include "tau/defines.h"
+#include "tau/ecs_fwd.h"
+#include "tau/math.h"
 
 namespace tau { struct world_t; }
 
@@ -22,6 +24,8 @@ namespace tau::physics::detail
     // transforms in, simulate, transforms and contacts out
     void step(world_t& world, f32 dt);
     void interpolate(world_t& world);
+    // the entity's and its subtree's bodies were carried by carry since the last step (entity::teleport)
+    void carry(world_t& world, ecs::entity_t entity, const mat4& by);
     void end_frame(world_t& world);
     void stop(world_t& world);
 } // namespace tau::physics::detail

@@ -238,25 +238,12 @@ namespace tau::editor::gizmos
 
         using rect_t = std::array<vec3, 4>;
 
-        // the entity's mesh extent in its z = 0 plane, else the unit square; world
+        // the entity's plane rectangle (tau::plane_rect), world
         rect_t plane_rect(ecs::registry_t& reg, ecs::entity_t entity, const mat4& world)
         {
-            vec2 lo = {-0.5f, -0.5f};
-            vec2 hi = {0.5f, 0.5f};
-            const mesh_renderer_t* mr = reg.try_get<mesh_renderer_t>(entity);
-            const mesh_t* mesh = mr ? assets::get(mr->mesh) : nullptr;
-            if (mesh && !mesh->parts.empty())
-            {
-                lo = {1e30f, 1e30f};
-                hi = {-1e30f, -1e30f};
-                for (const mesh_part_t& p : mesh->parts)
-                {
-                    lo = {std::min(lo.x, p.aabb_min.x), std::min(lo.y, p.aabb_min.y)};
-                    hi = {std::max(hi.x, p.aabb_max.x), std::max(hi.y, p.aabb_max.y)};
-                }
-            }
-            return {transform_point(world, {lo.x, lo.y, 0.0f}), transform_point(world, {hi.x, lo.y, 0.0f}),
-                    transform_point(world, {hi.x, hi.y, 0.0f}), transform_point(world, {lo.x, hi.y, 0.0f})};
+            const plane_rect_t r = tau::plane_rect(reg, entity);
+            return {transform_point(world, {r.lo.x, r.lo.y, 0.0f}), transform_point(world, {r.hi.x, r.lo.y, 0.0f}),
+                    transform_point(world, {r.hi.x, r.hi.y, 0.0f}), transform_point(world, {r.lo.x, r.hi.y, 0.0f})};
         }
 
         vec3 rect_center(const rect_t& r) { return (r[0] + r[1] + r[2] + r[3]) * 0.25f; }

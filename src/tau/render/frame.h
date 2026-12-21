@@ -198,7 +198,7 @@ namespace tau::renderer::frame
     TAU_ENGINE_API void cut_view(u32 view_name_hash);
     // the view's camera was carried by a rigid transform since its last frame (a teleport through a view link: the
     // link's through): its next frame keeps its histories, last frame's camera carried along. The main view from the
-    // scene's camera: scene::teleport
+    // scene's camera: entity::teleport
     TAU_ENGINE_API void rebase_view(u32 view_name_hash, const mat4& carry);
     TAU_ENGINE_API void set_view_post_processing(u32 view_name_hash, bool enabled);
 

@@ -42,7 +42,7 @@ namespace tau::runner
         f32 auto_turn = 0.0f;
         f32 camera_fps = 60.0f;
         // --cross-links=carry|cut: the auto-moved camera teleports through a view link where its near plane reaches
-        // the link's surface (a test driver, not a game's crossing): carry rebases the main view (scene::teleport with
+        // the link's surface (a test driver, not a game's crossing): carry rebases the main view (entity::teleport with
         // the link's through), cut only moves it (the history's jump detection)
         enum class cross_e
         {

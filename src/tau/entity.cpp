@@ -1,6 +1,8 @@
 #include "entity.h"
 
+#include "tau/physics/physics_internal.h"
 #include "tau/prefab.h"
+#include "tau/render/scene.h"
 #include "tau/systems/enabled.h"
 #include "tau/systems/transform.h"
 #include "tau/world_internal.h"
@@ -32,6 +34,14 @@ namespace tau::entity
         }
         loose.insert(loose.end(), entities.begin(), entities.end());
         transform_system::destroy(world.registry, loose);
+    }
+
+    void teleport(world_t& world, ecs::entity_t entity) { renderer::scene::teleport(world, entity); }
+
+    void teleport(world_t& world, ecs::entity_t entity, const mat4& carry)
+    {
+        physics::detail::carry(world, entity, carry);
+        renderer::scene::teleport(world, entity, carry);
     }
 
     void set_enabled(world_t& world, std::span<const ecs::entity_t> entities, bool enabled)

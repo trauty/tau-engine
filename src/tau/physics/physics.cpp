@@ -1182,7 +1182,9 @@ namespace tau::physics::detail
                     teleport(*state, body.id, placement(parent, transform).pose, JPH::EActivation::Activate);
                     body.position = transform.local_position;
                     body.rotation = transform.local_rotation;
-                    body.previous = local_pose(transform);
+                    const carry_t* jump = reg.try_get<carry_t>(entity);
+                    body.previous = jump && parent.entity == ecs::NULL_ENTITY ? detail::carried(*jump, body.previous)
+                                                                              : local_pose(transform);
                 }
                 if (carried) { body.parent = parent; }
                 continue;
@@ -1273,8 +1275,24 @@ namespace tau::physics::detail
         }
         if (!state->by_depth.empty()) { take_in_parented(*state, reg, hierarchy); }
         if (state->characters) { end_characters_step(reg); }
+        reg.clear<carry_t>();
 
         update_contacts(world, *state);
+    }
+
+    void carry(world_t& world, ecs::entity_t entity, const mat4& by)
+    {
+        ecs::registry_t& reg = world.registry;
+        if (!state_of(world) || !reg.valid(entity)) { return; }
+        if (reg.all_of<body_t>(entity))
+        {
+            reg.emplace_or_replace<carry_t>(entity, translation_of(by), rotation_of(by));
+        }
+        for (ecs::entity_t c = transform_system::first_child(reg, entity); c != ecs::NULL_ENTITY;
+             c = transform_system::next_sibling(reg, c))
+        {
+            carry(world, c, by);
+        }
     }
 
     void interpolate(world_t& world)

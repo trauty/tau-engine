@@ -410,10 +410,7 @@ namespace tau::runner
                 const mat4 local = inverse(parent_world) * pose;
                 t.local_position = translation_of(local);
                 t.local_rotation = rotation_of(local);
-                if (opts.cross_links == options_t::cross_e::CARRY)
-                {
-                    renderer::scene::teleport(world, camera.id, l.through);
-                }
+                if (opts.cross_links == options_t::cross_e::CARRY) { entity::teleport(world, camera.id, l.through); }
                 TAU_LOG_INFO("RUNNER", "Frame {}: camera through view link {:#018x} ({})", frame, l.key,
                              opts.cross_links == options_t::cross_e::CARRY ? "carried" : "cut");
                 return;

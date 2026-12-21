@@ -90,7 +90,16 @@ namespace tau::physics::detail
             {
                 cs.character->SetPosition(to_jolt(pose.position));
                 teleport(state, body.id, pose, JPH::EActivation::DontActivate);
-                body.previous = local_pose(transform);
+                // its contacts and ground where it is now: a teleport off a wall keeps nothing of that wall (its next
+                // move would lose what goes into the old wall's normal)
+                const move_filters_t filters(state, body.layer, body.id);
+                cs.character->RefreshContacts(filters.broad_phase, filters.layers, filters.bodies, filters.shapes,
+                                              state.temp_allocator);
+                cs.ground_stale = true;
+                // carried after its move (entity::teleport): the step's start goes along
+                const carry_t* jump = reg.try_get<carry_t>(entity);
+                body.previous =
+                    jump && parent.entity == ecs::NULL_ENTITY ? carried(*jump, body.previous) : local_pose(transform);
             }
             else if (turned)
             {
@@ -537,6 +546,7 @@ namespace tau::physics
         }
 
         cs.ground = detail::ground_of(world, *state, character);
+        cs.ground_stale = false;
         const vec3 ground = character.IsSupported() ? cs.ground.velocity : vec3{};
         result.velocity = detail::slide(character, moved, up) - ground;
         result.ground = cs.ground;
@@ -549,7 +559,13 @@ namespace tau::physics
     ground_t character_ground(entity_ref_t ref)
     {
         if (!ref.world || !detail::state_of(*ref.world) || !ref.world->registry.valid(ref.id)) { return {}; }
-        const character_state_t* cs = ref.world->registry.try_get<character_state_t>(ref.id);
-        return cs ? cs->ground : ground_t{};
+        character_state_t* cs = ref.world->registry.try_get<character_state_t>(ref.id);
+        if (!cs) { return {}; }
+        if (cs->ground_stale && cs->character)
+        {
+            cs->ground = detail::ground_of(*ref.world, *detail::state_of(*ref.world), *cs->character);
+            cs->ground_stale = false;
+        }
+        return cs->ground;
     }
 } // namespace tau::physics

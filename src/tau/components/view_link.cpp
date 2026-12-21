@@ -1,7 +1,13 @@
 #include "tau/components/view_link.h"
 
+#include "tau/asset.h"
+#include "tau/assets/mesh.h"
 #include "tau/components/reflect.h"
+#include "tau/components/renderer.h"
+#include "tau/ecs.h"
 #include "tau/reflection.h"
+
+#include <algorithm>
 
 namespace tau
 {
@@ -24,6 +30,22 @@ namespace tau
         turn[0] = vec4(-1.0f, 0.0f, 0.0f, 0.0f);
         turn[2] = vec4(0.0f, 0.0f, -1.0f, 0.0f);
         return view_link_frame(exit) * turn * inverse(view_link_frame(surface));
+    }
+
+    plane_rect_t plane_rect(const ecs::registry_t& reg, ecs::entity_t entity)
+    {
+        const mesh_renderer_t* mr = reg.try_get<mesh_renderer_t>(entity);
+        const mesh_t* mesh = mr ? assets::get(mr->mesh) : nullptr;
+        if (!mesh || mesh->parts.empty()) { return {}; }
+        plane_rect_t r;
+        r.lo = {1e30f, 1e30f};
+        r.hi = {-1e30f, -1e30f};
+        for (const mesh_part_t& p : mesh->parts)
+        {
+            r.lo = {std::min(r.lo.x, p.aabb_min.x), std::min(r.lo.y, p.aabb_min.y)};
+            r.hi = {std::max(r.hi.x, p.aabb_max.x), std::max(r.hi.y, p.aabb_max.y)};
+        }
+        return r;
     }
 } // namespace tau
 

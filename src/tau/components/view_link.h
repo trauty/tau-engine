@@ -21,4 +21,13 @@ namespace tau
     // a point seen through the surface's front to where it lies on the far side (the surface's and the exit's world
     // matrices)
     TAU_ENGINE_API mat4 view_link_through(const mat4& surface, const mat4& exit);
+
+    // a link surface's or a clip plane's rectangle in its z = 0 plane (local x / y): the entity's mesh's extent, the
+    // unit square without one
+    struct plane_rect_t
+    {
+        vec2 lo = {-0.5f, -0.5f};
+        vec2 hi = {0.5f, 0.5f};
+    };
+    TAU_ENGINE_API plane_rect_t plane_rect(const ecs::registry_t& reg, ecs::entity_t entity);
 } // namespace tau
