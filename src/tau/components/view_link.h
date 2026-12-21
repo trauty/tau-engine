@@ -2,6 +2,7 @@
 
 #include "tau/defines.h"
 #include "tau/ecs_fwd.h"
+#include "tau/math.h"
 
 namespace tau
 {
@@ -14,4 +15,10 @@ namespace tau
         ecs::entity_t exit = ecs::NULL_ENTITY;
         bool enabled = true;
     };
+
+    // a world matrix's rotation and position (scales and shear dropped): a link's frame
+    TAU_ENGINE_API mat4 view_link_frame(const mat4& world);
+    // a point seen through the surface's front to where it lies on the far side (the surface's and the exit's world
+    // matrices)
+    TAU_ENGINE_API mat4 view_link_through(const mat4& surface, const mat4& exit);
 } // namespace tau

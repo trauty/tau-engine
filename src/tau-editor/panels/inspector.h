@@ -19,4 +19,8 @@ namespace tau::editor::panels
     // a list of assets drawn as named slots: the owning struct's value in, one label per slot out
     using slot_labels_fn_t = std::vector<std::string> (*)(reflection::cref_t instance);
     void add_slot_labels(u32 type_id, u32 field_id, slot_labels_fn_t labels);
+
+    // a component's warnings below its fields (what keeps it from working), one line each; none: works
+    using notes_fn_t = std::vector<std::string> (*)(world_t& world, ecs::entity_t entity);
+    void add_component_notes(u32 type_id, notes_fn_t notes);
 } // namespace tau::editor::panels

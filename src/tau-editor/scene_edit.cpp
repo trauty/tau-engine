@@ -212,13 +212,23 @@ namespace tau::editor::scene_edit
                        .scope = SCENE,
                        .enabled = [](const editor_context_t& ctx) { return editing(ctx) && !ctx.selection.empty(); },
                        .run =
-                           [](world_t& world, editor_context_t& ctx, const request_t&)
+                           [](world_t& world, editor_context_t& ctx, const request_t& request)
                        {
-                           const ecs::entity_t entity = primary(world, ctx);
+                           const ecs::entity_t entity = request.guid != 0
+                                                            ? guid_system::find(world.registry, request.guid)
+                                                            : primary(world, ctx);
                            if (entity != ecs::NULL_ENTITY)
                            {
                                editor_camera::frame(world, scene_view::get().camera, {&entity, 1});
                            }
+                       }});
+        commands::set(command_e::SELECT_ENTITY,
+                      {.label = "Select",
+                       .run = [](world_t& world, editor_context_t& ctx, const request_t& request)
+                       {
+                           if (guid_system::find(world.registry, request.guid) == ecs::NULL_ENTITY) { return; }
+                           ctx.selection.set(request.guid);
+                           panels::reveal_selection();
                        }});
         commands::set(command_e::DESELECT, {.id = "deselect",
                                             .label = "Deselect",

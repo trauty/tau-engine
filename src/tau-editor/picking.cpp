@@ -62,7 +62,8 @@ namespace tau::editor::picking
         {
             if (pixel.x < 0.0f || pixel.y < 0.0f) { return; }
             const renderer::graph::image_h ids =
-                renderer::visbuffer::pick(g, w, t, static_cast<u32>(pixel.x), static_cast<u32>(pixel.y));
+                renderer::visbuffer::pick(g, w, t, static_cast<u32>(pixel.x), static_cast<u32>(pixel.y),
+                                          renderer::scene::clip_planes(*renderer::scene::of(world)));
             if (!ids.valid()) { return; }
             const request_t request = {
                 .ids = ids,

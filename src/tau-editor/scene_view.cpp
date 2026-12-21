@@ -69,6 +69,11 @@ namespace tau::editor::scene_view
                  "Every fog volume's shape and where its edge fade starts; the selected ones show without it."},
              {"profile_volumes", "Profile Volumes",
                  "Every local profile volume's box and where its blend ends; the selected ones show without it."},
+             {"view_links", "View Links",
+                 "Every view link's surface and, carried through the link, where its far side lies at the exit, with\n"
+                 "their fronts; the selected ones show without it."},
+             {"clip_planes", "Clip Planes",
+                 "Every clip plane's plane with the side it keeps; the selected ones show without it."},
              }
         };
 

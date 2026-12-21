@@ -61,14 +61,29 @@ namespace tau::editor::icons
         std::vector<u32> g_shown;
         bool g_shown_dirty = true;
 
-        // a component's rank for hierarchy rows, by its icon's name; game components between light and character
+        // a component's rank for hierarchy rows, by its icon's name; game components between light and the view link
+        // (a game's portal over the link it drives), a clip plane below the meshes it cuts
         constexpr std::string_view ROW_ORDER[] = {
-            "camera",           "light",          "",
-            "character",        "rigidbody",      "mesh",
-            "skinned_mesh",     "particles",      "audio_source",
-            "environment",      "fog_volume",     "irradiance_volume",
-            "reflection_probe", "profile_volume", "decal",
-            "collider",         "socket",         "clip_player",
+            "camera",
+            "light",
+            "",
+            "view_link",
+            "character",
+            "rigidbody",
+            "mesh",
+            "skinned_mesh",
+            "particles",
+            "audio_source",
+            "environment",
+            "fog_volume",
+            "irradiance_volume",
+            "reflection_probe",
+            "profile_volume",
+            "decal",
+            "collider",
+            "clip_plane",
+            "socket",
+            "clip_player",
         };
         // never an entity's icon
         constexpr std::string_view NOT_TELLING[] = {"transform", "tag"};

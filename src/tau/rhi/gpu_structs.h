@@ -1350,6 +1350,18 @@ namespace tau::gpu
         uint y;
         uint depth;       // sampled id
         uint transparent; // 1: a ray for the transparent instances (a scene with some and a TLAS)
+        // VisPickRegion per region id - 1 (0: no view regions): a pixel there picks the view's own surface
+        uint64_t regions;
+        // float4 per instance slot (scene::clip_planes): a TAU_INSTANCE_CLIPPED hit on its cut side is passed
+        uint64_t planes;
+    };
+
+    // a view region's level-1 ancestor: the link surface in the view's own world it shows through
+    struct VisPickRegion
+    {
+        float4 plane; // world, the camera's side >= 0
+        uint slot;    // one of the surface's instance slots
+        uint _pad[3];
     };
 
     // direct_light.slang's cs_direct_light; storage ids
@@ -1427,8 +1439,8 @@ namespace tau::gpu
         float2 scale; // output pixel -> render pixel
         float2 render_size;
         float hidden_alpha;
-        uint depth; // sampled id: a mask fragment in front of it is visible
-        uint _pad[2];
+        uint depth;      // sampled id: a mask fragment in front of it is visible
+        uint64_t planes; // float4 per instance slot (scene::clip_planes): a TAU_INSTANCE_CLIPPED one's kept side
     };
 
     // one directional light cascade as fitted (dir_light_shadows.slang cs_dir_light_fit)
@@ -1597,7 +1609,8 @@ namespace tau::gpu
     X(VisParams, 64)                                                                                                   \
     X(VisViewParams, 24)                                                                                               \
     X(VisResolveParams, 112)                                                                                           \
-    X(VisPickParams, 32)                                                                                               \
+    X(VisPickParams, 48)                                                                                               \
+    X(VisPickRegion, 32)                                                                                               \
     X(GbufferViewParams, 152)                                                                                          \
     X(ScreenAmbientRefs, 32)                                                                                           \
     X(DirectLightParams, 160)                                                                                          \

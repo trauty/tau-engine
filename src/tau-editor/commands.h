@@ -52,6 +52,8 @@ namespace tau::editor::commands
         DELETE_ENTITIES,
         FRAME_SELECTION,
         DESELECT,
+        // guid: the entity selected and revealed in the hierarchy
+        SELECT_ENTITY,
         REVERT_PREFAB,
         APPLY_PREFAB,
         UNPACK_PREFAB,

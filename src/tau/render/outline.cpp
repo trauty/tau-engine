@@ -37,6 +37,7 @@ namespace tau::renderer::outline
         {
             gpu::OutlineParams params;
             graph::buffer_h clusters;
+            graph::buffer_h planes;
             graph::image_h vis;
             graph::image_h mask;
             graph::image_h depth;
@@ -51,6 +52,7 @@ namespace tau::renderer::outline
             out.vis = graph::storage_id(g, p.vis);
             out.mask = graph::storage_id(g, p.mask);
             out.depth = graph::sampled_id(g, p.depth);
+            out.planes = p.planes.valid() ? graph::address(g, p.planes) : 0;
             return out;
         }
 
@@ -102,6 +104,7 @@ namespace tau::renderer::outline
             p.clusters = t.vis_clusters;
             p.vis = t.vis;
             p.depth = t.scene_depth;
+            p.planes = scene::clip_planes(*scene);
             p.params.entries = upload_frame_data(g_entries.data(), g_entries.size() * sizeof(u32));
             p.params.selected_color = SELECTED_COLOR;
             p.params.highlight_color = HIGHLIGHT_COLOR;
@@ -121,6 +124,7 @@ namespace tau::renderer::outline
             graph::use(g, pass, t.scene_depth, graph::access_e::SAMPLED);
             graph::use(g, pass, t.vis, graph::access_e::STORAGE_READ);
             graph::use(g, pass, t.vis_clusters, graph::access_e::STORAGE_READ);
+            if (p.planes.valid()) { graph::use(g, pass, p.planes, graph::access_e::STORAGE_READ); }
 
             pass = graph::add_pass(g, "Outline", &record_composite, p);
             graph::use(g, pass, t.final_output, graph::access_e::COLOR_READ_WRITE);

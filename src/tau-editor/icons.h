@@ -40,8 +40,8 @@ namespace tau::editor::icons
 
     // a type's icon attribute, its variant by value; the component fallback without one
     std::string_view of_type(const reflection::type_t& type, const void* value = nullptr);
-    // the entity's most telling component: camera, light, a game component's, character, rigidbody, mesh, ...,
-    // collider; "entity" for none
+    // the entity's most telling component: camera, light, a game component's, view link, character, rigidbody,
+    // mesh, ..., collider, clip plane; "entity" for none
     std::string_view of_entity(ecs::registry_t& registry, ecs::entity_t entity);
     std::string asset_name(std::string_view type_key);
 

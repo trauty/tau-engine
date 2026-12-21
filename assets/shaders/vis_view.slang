@@ -63,18 +63,39 @@ void cs_vis_pick()
     const VisPickParams p = getBufferAs<VisPickParams>(pc.object_buffer)[0];
     const uint id = getStorageImageUint(p.vis)[uint2(p.x, p.y)];
     uint slot = id == TAU_VIS_NONE ? TAU_INSTANCE_NONE : getBufferAs<uint2>(p.clusters)[id >> TAU_MESHLET_TRIANGLE_BITS].x;
+    const float2 uv = (float2(p.x, p.y) + 0.5f) * globals.inv_render_size;
+    const float4 mid = unproject_rel(uv, 0.5f);
+    const float3 dir = normalize(mid.xyz / mid.w);
+    float tmax = 1e30f;
+    // a view region's pixel: the view's own surface it shows through, the ray up to it
+    const uint region = p.regions != 0 ? pixel_region(uint2(p.x, p.y)) : 0u;
+    if (region != 0u)
+    {
+        const VisPickRegion r = ((VisPickRegion*)p.regions)[region - 1u];
+        slot = r.slot;
+        const float facing = dot(r.plane.xyz, dir);
+        if (facing < 0.0f) { tmax = max(-(dot(r.plane.xyz, globals.camera_pos.xyz) + r.plane.w) / facing, 0.0f); }
+    }
     // a transparent surface in front of the drawn one (or the sky): the camera's ray through the pixel, nearest wins
     if (p.transparent != 0u)
     {
-        const float2 uv = (float2(p.x, p.y) + 0.5f) * globals.inv_render_size;
         const float depth = getTexture(p.depth).Load(int3(p.x, p.y, 0)).r;
-        const float4 mid = unproject_rel(uv, 0.5f);
-        float tmax = 1e30f;
-        if (depth > 0.0f) { tmax = length(world_rel(uv, depth)); }
-        TraceHit hit;
-        if (trace_closest(globals.camera_pos.xyz, normalize(mid.xyz / mid.w), tmax, TAU_RAY_MASK_TRANSPARENT, hit))
+        if (region == 0u && depth > 0.0f) { tmax = length(world_rel(uv, depth)); }
+        // rays see a clipped instance whole: a hit on its cut side is passed, a few times
+        float tmin = 0.0f;
+        for (uint i = 0u; i < 4u; i++)
         {
-            slot = hit.instance;
+            TraceHit hit;
+            if (!trace_closest(globals.camera_pos.xyz, dir, tmax, TAU_RAY_MASK_TRANSPARENT, hit, tmin)) { break; }
+            Instance* inst = (Instance*)globals.instances + hit.instance;
+            const float4 plane = p.planes != 0 ? ((float4*)p.planes)[hit.instance] : float4(0.0f);
+            const float3 w = globals.camera_pos.xyz + dir * hit.t;
+            if ((inst.flags & TAU_INSTANCE_CLIPPED) == 0u || p.planes == 0 || dot(plane.xyz, w) + plane.w >= 0.0f)
+            {
+                slot = hit.instance;
+                break;
+            }
+            tmin = hit.t * 1.0001f + 1e-4f;
         }
     }
     getStorageImageUint(p.result)[uint2(0, 0)] = slot;

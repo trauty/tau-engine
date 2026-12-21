@@ -61,6 +61,8 @@
         "add": "plus",
         "remove": "x",
         "reset": "arrow-counter-clockwise",
+        "select_entity": "arrow-square-out",
+        "frame_entity": "crosshair-simple",
         "move_up": "arrow-up",
         "new": "plus",
         "console.error": "x-circle",

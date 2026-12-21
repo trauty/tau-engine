@@ -27,6 +27,8 @@ namespace tau::editor::scene_view
         REFLECTION_PROBES,
         FOG_VOLUMES,
         PROFILE_VOLUMES,
+        VIEW_LINKS,
+        CLIP_PLANES,
         COUNT,
     };
 

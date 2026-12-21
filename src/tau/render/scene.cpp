@@ -1125,27 +1125,10 @@ namespace tau::renderer::scene
             }
         }
 
-        // the rotation and position of a world matrix (its axes' scales and shear dropped)
-        mat4 rigid(const mat4& m)
-        {
-            mat4 r;
-            const vec3 x = normalize(m[0].xyz());
-            const vec3 y = normalize(m[1].xyz() - x * dot(x, m[1].xyz()));
-            r[0] = vec4(x, 0.0f);
-            r[1] = vec4(y, 0.0f);
-            r[2] = vec4(cross(x, y), 0.0f);
-            r[3] = vec4(m[3].xyz(), 1.0f);
-            return r;
-        }
-
         void sync_view_links(render_scene_t& s, ecs::registry_t& reg)
         {
             std::vector<scene_view_link_t> last = std::move(s.view_links);
             s.view_links.clear();
-            // half a turn about +Y: the surface's front continues out of the exit's front
-            mat4 turn;
-            turn[0] = vec4(-1.0f, 0.0f, 0.0f, 0.0f);
-            turn[2] = vec4(0.0f, 0.0f, -1.0f, 0.0f);
             for (auto [e, link] : reg.view<view_link_t>().each())
             {
                 if (!link.enabled || !reg.valid(link.exit) || !reg.all_of<transform_t>(link.exit)) { continue; }
@@ -1154,11 +1137,11 @@ namespace tau::renderer::scene
                 const mesh_t* mesh = assets::get(reg.get<mesh_renderer_t>(e).mesh);
                 if (!mesh) { continue; }
                 const mat4 world = transform_system::shown_world_matrix(reg, e);
-                const mat4 surface = rigid(world);
+                const mat4 surface = view_link_frame(world);
                 scene_view_link_t& out = s.view_links.emplace_back();
                 const u64 guid = guid_system::of(reg, e);
                 out.key = guid != 0 ? guid : (u64(static_cast<u32>(e)) | (1ull << 63));
-                out.through = rigid(transform_system::shown_world_matrix(reg, link.exit)) * turn * inverse(surface);
+                out.through = view_link_through(world, transform_system::shown_world_matrix(reg, link.exit));
                 out.prev_through = out.through;
                 for (const scene_view_link_t& l : last)
                 {

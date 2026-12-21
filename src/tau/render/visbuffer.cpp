@@ -85,6 +85,9 @@ namespace tau::renderer::visbuffer
             // the transparent instances drawn: a ray for them
             bool transparent = false;
             u32 view_hash = 0;
+            // VisPickRegion per region id - 1, 0: none
+            VkDeviceAddress regions = 0;
+            graph::buffer_h planes;
         };
 
         struct gbuffer_view_pass_t
@@ -252,6 +255,8 @@ namespace tau::renderer::visbuffer
                 .y = k.y,
                 .depth = graph::sampled_id(g, k.depth),
                 .transparent = k.transparent ? 1u : 0u,
+                .regions = k.regions,
+                .planes = k.planes.valid() ? graph::address(g, k.planes) : 0,
             };
             if (!pipelines::bind(rc, g_pick, frame::view_globals_offset(k.view_hash))) { return; }
             pipelines::push(rc.cmd, {upload_frame_data(&p, sizeof(p)), 0, 0, 0});
@@ -700,7 +705,7 @@ namespace tau::renderer::visbuffer
     }
 
     graph::image_h pick(graph::graph_t& g, const frame::world_targets_t& w, const frame::view_targets_t& t, u32 x,
-                        u32 y)
+                        u32 y, graph::buffer_h clip_planes)
     {
         if (!t.vis.valid() || !t.vis_clusters.valid() || !t.scene_depth.valid()) { return {}; }
         const VkExtent2D extent = graph::extent(g, t.vis);
@@ -717,12 +722,29 @@ namespace tau::renderer::visbuffer
         pick_pass_t data = {t.vis_clusters,  t.vis, {}, x, y, t.scene_depth, t.settings->debug.lighting.transparency,
                             t.view.name_hash};
         data.result = graph::create_image(g, "VisPick", {.format = VK_FORMAT_R32_UINT, .width = 1, .height = 1});
+        data.planes = clip_planes;
+        // a region's pixels pick the surface they show through in the view's own world
+        const std::span<const regions::region_t> list = regions::list();
+        if (t.regions.ids.valid() && !list.empty())
+        {
+            std::vector<gpu::VisPickRegion> rows(list.size());
+            for (size_t i = 0; i < list.size(); i++)
+            {
+                const regions::region_t* r = &list[i];
+                while (r->parent != 0 && r->parent <= list.size()) { r = &list[r->parent - 1]; }
+                rows[i].plane = r->plane;
+                rows[i].slot = r->first_slot;
+            }
+            data.regions = upload_frame_data(rows.data(), rows.size() * sizeof(gpu::VisPickRegion));
+        }
         const graph::pass_h pass = graph::add_pass(g, "VisPick", &record_pick, data);
         graph::use(g, pass, t.vis, graph::access_e::STORAGE_READ);
+        if (data.regions != 0) { graph::use(g, pass, t.regions.ids, graph::access_e::STORAGE_READ); }
         graph::use(g, pass, t.vis_clusters, graph::access_e::STORAGE_READ);
         // the ray past a transparent surface
         frame::use_tables(g, pass, w);
         graph::use(g, pass, t.scene_depth, graph::access_e::SAMPLED);
+        if (clip_planes.valid()) { graph::use(g, pass, clip_planes, graph::access_e::STORAGE_READ); }
         graph::use(g, pass, data.result, graph::access_e::STORAGE_WRITE);
         return data.result;
     }

@@ -3,8 +3,8 @@
 //   ms_outline_mask + fs_outline_mask: a workgroup per outlined level-0 meshlet into an RGBA8 mask (r selected,
 //   g highlight; b, a the same where the instance is visible: its own surface in the visibility buffer, or in front of
 //   the scene's depth there (a silhouette pixel the jittered raster missed; the transparent domain); a masked
-//   material's alpha test from its row's [RayAlpha] values; vs_outline_mask without mesh shaders: an entry's triangle
-//   slots (tau_meshlet)
+//   material's alpha test from its row's [RayAlpha] values; a TAU_INSTANCE_CLIPPED instance clipped at its plane;
+//   vs_outline_mask without mesh shaders: an entry's triangle slots (tau_meshlet)
 //   vs_outline + fs_outline: full screen, blended onto the output where a flagged surface ends within 2 px
 import tau_meshlet;
 import tau_view;
@@ -23,7 +23,16 @@ struct MaskVertex
     nointerpolation uint flag : FLAG;
     nointerpolation uint slot : SLOT;
     nointerpolation uint material : MATERIAL;
+    float clip : SV_ClipDistance0;
 };
+
+// a clipped instance's kept side (>= 0)
+float clip_distance(OutlineParams* p, Instance* inst, uint slot, float3 w)
+{
+    if ((inst.flags & TAU_INSTANCE_CLIPPED) == 0u || p.planes == 0) { return 1.0f; }
+    const float4 plane = ((float4*)p.planes)[slot];
+    return dot(plane.xyz, w) + plane.w;
+}
 
 [shader("mesh")]
 [numthreads(TAU_MESHLET_MAX_VERTICES, 1, 1)]
@@ -53,8 +62,10 @@ void ms_outline_mask(uint lane: SV_GroupThreadID, uint3 gid: SV_GroupID,
     {
         const uint v = meshlet_vertex(part, m, lane);
         const float3 position = part_position(part, v);
+        const float3 w = mul(inst.world, float4(position, 1.0f));
         MaskVertex o;
-        o.position = mul(globals.view_proj, float4(mul(inst.world, float4(position, 1.0f)), 1.0f));
+        o.position = mul(globals.view_proj, float4(w, 1.0f));
+        o.clip = clip_distance(p, inst, e.x, w);
         o.uv = masked ? getBufferAs<float2>(part.uvs)[v] : float2(0.0f);
         o.flag = e.y >> 31 | (masked ? 2u : 0u);
         o.slot = e.x;
@@ -75,6 +86,7 @@ MaskVertex vs_outline_mask(uint vid: SV_VulkanVertexID, uint instance: SV_Instan
     const uint index = instance * p.groups_x + s.group;
     MaskVertex o;
     o.position = SLOT_CULLED;
+    o.clip = 1.0f;
     o.uv = float2(0.0f);
     o.flag = 0u;
     o.slot = 0u;
@@ -89,7 +101,9 @@ MaskVertex vs_outline_mask(uint vid: SV_VulkanVertexID, uint instance: SV_Instan
     const bool masked = (getBufferAs<MaterialRow>(globals.material_rows)[inst.material].flags &
                          TAU_MATERIAL_DOMAIN_MASK) == TAU_MATERIAL_DOMAIN_MASKED;
     const float3 position = part_position(part, v);
-    o.position = mul(globals.view_proj, float4(mul(inst.world, float4(position, 1.0f)), 1.0f));
+    const float3 w = mul(inst.world, float4(position, 1.0f));
+    o.position = mul(globals.view_proj, float4(w, 1.0f));
+    o.clip = clip_distance(p, inst, e.x, w);
     o.uv = masked ? getBufferAs<float2>(part.uvs)[v] : float2(0.0f);
     o.flag = e.y >> 31 | (masked ? 2u : 0u);
     o.slot = e.x;

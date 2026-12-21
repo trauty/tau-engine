@@ -73,6 +73,16 @@ namespace tau::editor::panels
         };
 
         std::vector<slot_labels_t> g_slot_labels;
+
+        struct component_notes_t
+        {
+            u32 type_id = 0;
+            notes_fn_t notes = nullptr;
+        };
+        std::vector<component_notes_t> g_notes;
+
+        // Frame works on the editor camera: Edit only
+        bool g_editing = false;
         // the material slot row under the cursor this frame, -1: none
         i32 g_hovered_slot = -1;
 
@@ -115,6 +125,22 @@ namespace tau::editor::panels
                 }
             }
             ImGui::EndPopup();
+        }
+
+        // a running component's warnings
+        void draw_notes(tau::world_t& world, const reflection::type_t& type, ecs::entity_t entity)
+        {
+            if (type.component->state(world.registry, entity) != enabled_system::state_e::ON) { return; }
+            for (const component_notes_t& entry : g_notes)
+            {
+                if (entry.type_id != type.hash) { continue; }
+                for (const std::string& line : entry.notes(world, entity))
+                {
+                    ImGui::PushStyleColor(ImGuiCol_Text, theme::color_vec(theme::color_e::WARNING_TEXT));
+                    ImGui::TextWrapped("%s", icons::label("console.warning", line).c_str());
+                    ImGui::PopStyleColor();
+                }
+            }
         }
 
         slot_labels_fn_t slot_labels_of(const reflection::type_t& owner, u32 field_id)
@@ -250,11 +276,15 @@ namespace tau::editor::panels
             return tau::editor::scene_edit::display_name(world, entity);
         }
 
-        bool draw_entity_ref(tau::world_t& world, const char* label, tau::ecs::entity_t& entity)
+        // the combo (the field's tooltip), then Select and Frame for the entity it names
+        bool draw_entity_ref(tau::world_t& world, const char* label, tau::ecs::entity_t& entity, const char* tooltip)
         {
             bool changed = false;
 
             const std::string id = widgets::label_column(label);
+            const f32 gap = theme::space(theme::space_e::XXS);
+            const f32 buttons = 2.0f * (ImGui::GetFrameHeight() + gap);
+            ImGui::SetNextItemWidth(std::max(ImGui::GetContentRegionAvail().x - buttons, 1.0f));
             if (ImGui::BeginCombo(id.c_str(), entity_name(world, entity).c_str()))
             {
                 if (ImGui::Selectable("None", entity == tau::ecs::NULL_ENTITY))
@@ -276,6 +306,23 @@ namespace tau::editor::panels
 
                 ImGui::EndCombo();
             }
+            widgets::field_tooltip(tooltip);
+
+            const bool named = entity != tau::ecs::NULL_ENTITY && world.registry.valid(entity);
+            ImGui::BeginDisabled(!named);
+            ImGui::SameLine(0.0f, gap);
+            if (widgets::icon_button("##select", "select_entity", "Select it"))
+            {
+                commands::push(commands::command_e::SELECT_ENTITY, {}, guid_system::ensure(world.registry, entity));
+            }
+            ImGui::SameLine(0.0f, gap);
+            ImGui::BeginDisabled(!g_editing);
+            if (widgets::icon_button("##frame", "frame_entity", "Frame it in the scene view"))
+            {
+                commands::push(commands::command_e::FRAME_SELECTION, {}, guid_system::ensure(world.registry, entity));
+            }
+            ImGui::EndDisabled();
+            ImGui::EndDisabled();
 
             return changed;
         }
@@ -726,7 +773,7 @@ namespace tau::editor::panels
             }
             else if (type.kind == kind_e::ENTITY)
             {
-                changed = draw_entity_ref(world, label, *static_cast<ecs::entity_t*>(data));
+                changed = draw_entity_ref(world, label, *static_cast<ecs::entity_t*>(data), tooltip);
             }
             else if (type.kind == kind_e::ENUM) { changed = draw_enum(label, data, type); }
             else
@@ -734,7 +781,8 @@ namespace tau::editor::panels
                 ImGui::TextDisabled("%s: unsupported type", label);
             }
             ImGui::EndGroup();
-            widgets::field_tooltip(tooltip);
+            // an entity's buttons keep their own
+            if (type.kind != kind_e::ENTITY) { widgets::field_tooltip(tooltip); }
             offer_watch(type);
             return changed;
         }
@@ -996,10 +1044,13 @@ namespace tau::editor::panels
     void add_slot_labels(u32 type_id, u32 field_id, slot_labels_fn_t labels)
     { g_slot_labels.push_back({type_id, field_id, labels}); }
 
+    void add_component_notes(u32 type_id, notes_fn_t notes) { g_notes.push_back({type_id, notes}); }
+
     void draw_inspector(world_t& world, editor_context_t& ctx)
     {
         const ecs::entity_t selected_entity = guid_system::find(world.registry, ctx.selection.primary());
         g_hovered_slot = -1;
+        g_editing = ctx.mode == editor_mode_e::EDIT;
 
         if (ImGui::Begin("Inspector"))
         {
@@ -1127,6 +1178,7 @@ namespace tau::editor::panels
                                     if (ops->on_changed) { ops->on_changed(world, selected_entity); }
                                     history::edited(world, target, std::string("Edit ") + header_name);
                                 }
+                                draw_notes(world, *type, selected_entity);
                             }
 
                             ImGui::PopID();
