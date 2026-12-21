@@ -151,7 +151,18 @@ namespace tau::gpu
         uint prev_region_ids;
         // RegionDirLight per region id - 1 (TAU_DIR_LIGHT_REGION_MAPS)
         uint64_t region_dir_lights;
-        uint64_t _pad;
+        // RegionGrids per region id - 1, 0: every region reads the view's grids
+        uint64_t region_grids;
+    };
+
+    // a view region's own world grids around its camera (regions.h region_t::grids); 0: it reads the view's
+    struct RegionGrids
+    {
+        uint64_t lights; // the light grid's cells (LightRefs.grid)
+        uint64_t decals; // the decal grid's cells (DecalRefs.grid)
+        uint64_t probes; // ReflProbeData over its own grid
+        float3 center;   // the cascades' centre: its camera
+        uint _pad;
     };
 
     // a view region's own directional light cascades (dir_light_shadows.h, TAU_DIR_LIGHT_REGION_MAPS)

@@ -53,6 +53,10 @@ namespace tau::renderer::regions
         // the instances of the surface it shows through
         u32 first_slot = 0;
         u32 slot_count = 0;
+        // its own world grids around its camera (lights, decals, reflection probes; frame.h
+        // view_targets_t::region_grids): view_links.region_grids, pixels as last read back, its camera past the view's
+        // finest light grid cascade
+        bool grids = false;
     };
 
     // after the views resolve: the main view's regions this frame (none without links or below the FULL level), at

@@ -59,9 +59,13 @@ public uint decals_covering(DecalRefs r, float3 pos)
     return covering;
 }
 
-// more decals touch pos's cell than it lists (debug view)
-public bool decals_overflow(DecalRefs r, float3 pos)
-{ return r.count != 0u && world_grid_overflow((uint*)r.grid, decal_grid_cell(r, pos)); }
+// the decals the grid lists at pos, overflow: more touch its cell (debug view)
+public uint decals_listed(DecalRefs r, float3 pos, out bool overflow)
+{
+    const uint cell = r.count == 0u ? ~0u : decal_grid_cell(r, pos);
+    overflow = world_grid_overflow((uint*)r.grid, cell);
+    return world_grid_count((uint*)r.grid, cell);
+}
 
 float4 decal_sample(uint tex, uint sampler, float2 uv, float2 dx, float2 dy)
 { return getTexture(tex).SampleGrad(getSampler(sampler), uv, dx, dy); }

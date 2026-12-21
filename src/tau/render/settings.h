@@ -171,6 +171,9 @@ namespace tau::renderer
         i32 max_depth = 2;
         // regions per frame at most (each a cull, a prepass and a resolve), the nearest kept
         i32 max_regions = 8;
+        // a region whose camera lies past the view's finest light grid cascade bins the lights, decals and reflection
+        // probes around its own camera (regions.h region_t::grids)
+        bool region_grids = true;
     };
 
     // render/post/aa.h; the jittering modes offset the main view's projection (aa::jitter, GlobalData.jitter)

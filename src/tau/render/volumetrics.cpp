@@ -1138,6 +1138,7 @@ namespace tau::renderer::volumetrics
             gi::use(g, pass, w);
             sky::use(g, pass, w.sky);
             light_grid::use(g, pass, w.lights);
+            frame::use_region_grids(g, pass, t);
             dir_light_shadows::use(g, pass, t.dir_light);
             light_shadows::use(g, pass, w.local_shadows);
             use_media(g, pass);
@@ -1457,6 +1458,7 @@ namespace tau::renderer::volumetrics
         void use_regions(graph::graph_t& g, graph::pass_h pass, const frame::view_targets_t& t, graph::image_h region)
         {
             regions::use(g, pass, t);
+            frame::use_region_grids(g, pass, t);
             if (g_frame.region_integrated.valid())
             {
                 graph::use(g, pass, g_frame.region_integrated, graph::access_e::SAMPLED);

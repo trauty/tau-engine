@@ -6,6 +6,7 @@ import tau_history;
 import tau_decals;
 import tau_lighting;
 import tau_lights;
+import tau_regions;
 import tau_shadow;
 import tau_trace;
 import tau_view;
@@ -164,7 +165,7 @@ groupshared uint gs_touched;
 
 // the decals (TAU_DEBUG_VIEW_VIS_DECALS) over the dimmed G-buffer normal: blue the tiles the resolve runs with decal
 // code, green / yellow / orange / red one, two, three, four or more decals covering the pixel, magenta a cell touched
-// by more decals than it lists
+// by more decals than it lists; a region pixel in its world, alpha its cell's listed count + 128 where it overflows
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void cs_vis_decal_view(uint3 tid: SV_DispatchThreadID, uint gi: SV_GroupIndex)
@@ -179,34 +180,41 @@ void cs_vis_decal_view(uint3 tid: SV_DispatchThreadID, uint gi: SV_GroupIndex)
     const bool inside = all(tid.xy < size);
     const float d = inside ? getTexture(p.depth).Load(int3(tid.xy, 0)).r : 0.0f;
     float3 pos = 0.0f;
+    DecalRefs decals = p.decals;
     if (d > 0.0f)
     {
         const float2 uv = (float2(tid.xy) + 0.5f) * globals.inv_render_size;
-        pos = world_pos(uv, d);
-        if (decals_touch(p.decals, pos, TAU_DECAL_TOUCH_MARGIN)) { gs_touched = 1u; }
+        const RegionFrame f = region_frame(tid.xy);
+        pos = f.point(world_pos(uv, d));
+        decals = region_decals(p.decals, f.region);
+        if (decals_touch(decals, pos, TAU_DECAL_TOUCH_MARGIN)) { gs_touched = 1u; }
     }
     GroupMemoryBarrierWithGroupSync();
     if (!inside) { return; }
 
     float3 c = 0.0f;
+    uint listed = 0u;
+    bool overflow = false;
     if (d > 0.0f)
     {
         const float3 n = oct_decode(getStorageImage(p.normal)[tid.xy].xy) * 0.5f + 0.5f;
         c = dot(n, float3(0.3f, 0.5f, 0.2f)) * 0.35f;
         if (gs_touched != 0u) { c = lerp(c, float3(0.1f, 0.25f, 0.8f), 0.45f); }
-        const uint covering = decals_covering(p.decals, pos);
+        listed = decals_listed(decals, pos, overflow);
+        const uint covering = decals_covering(decals, pos);
         if (covering > 0u)
         {
             const float3 heat[4] = { float3(0.1f, 0.8f, 0.2f), float3(0.9f, 0.85f, 0.1f), float3(1.0f, 0.5f, 0.05f),
                                      float3(0.95f, 0.1f, 0.05f) };
             c = lerp(c, heat[min(covering, 4u) - 1u], 0.6f);
         }
-        if (decals_overflow(p.decals, pos)) { c = lerp(c, float3(0.9f, 0.1f, 0.9f), 0.7f); }
+        if (overflow) { c = lerp(c, float3(0.9f, 0.1f, 0.9f), 0.7f); }
     }
-    color[tid.xy] = float4(srgb_to_linear(c), 1.0f);
+    color[tid.xy] = float4(srgb_to_linear(c), float(listed + (overflow ? 128u : 0u)));
 }
 
-// the light grid (TAU_DEBUG_VIEW_LIGHT_GRID) over the dimmed gbuffer normal
+// the light grid (TAU_DEBUG_VIEW_LIGHT_GRID) over the dimmed gbuffer normal; a region pixel in its world, alpha its
+// cell's listed count + 128 where it overflows
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void cs_vis_light_grid_view(uint3 tid: SV_DispatchThreadID)
@@ -219,14 +227,16 @@ void cs_vis_light_grid_view(uint3 tid: SV_DispatchThreadID)
 
     const float d = getTexture(p.depth).Load(int3(tid.xy, 0)).r;
     float3 c = 0.0f;
+    uint listed = 0u;
+    bool overflow = false;
     if (d > 0.0f)
     {
         const float2 uv = (float2(tid.xy) + 0.5f) * globals.inv_render_size;
-        const float3 pos = world_pos(uv, d);
+        const RegionFrame f = region_frame(tid.xy);
+        const float3 pos = f.point(world_pos(uv, d));
         const float3 n = oct_decode(getStorageImage(p.normal)[tid.xy].xy) * 0.5f + 0.5f;
         c = dot(n, float3(0.3f, 0.5f, 0.2f)) * 0.35f;
-        bool overflow;
-        const uint listed = light_grid_listed(p.lights, pos, overflow);
+        listed = light_grid_listed(region_lights(p.lights, f.region), pos, overflow);
         if (overflow) { c = lerp(c, float3(0.9f, 0.1f, 0.9f), 0.7f); }
         else if (listed > 0u)
         {
@@ -238,5 +248,5 @@ void cs_vis_light_grid_view(uint3 tid: SV_DispatchThreadID)
             c = lerp(c, heat, 0.6f);
         }
     }
-    color[tid.xy] = float4(srgb_to_linear(c), 1.0f);
+    color[tid.xy] = float4(srgb_to_linear(c), float(listed + (overflow ? 128u : 0u)));
 }

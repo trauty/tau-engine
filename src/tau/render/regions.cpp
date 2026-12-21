@@ -25,6 +25,8 @@ namespace tau::renderer::regions
         constexpr u32 MAX_REGIONS = TAU_REGIONS_MAX;
         // the exit plane pushed out: the exit's own mesh (drawn in its z = 0 plane) stays behind it
         constexpr f32 EXIT_OFFSET = 1e-3f;
+        // the view's finest light grid cascade's reach from its camera: a region camera past it gets grids of its own
+        constexpr f32 FINE_GRID_REACH = TAU_LIGHT_GRID_BASE_CELL * 0.5f * f32(TAU_WORLD_GRID_DIM);
 
         pipelines::pipeline_h g_mask;
         pipelines::pipeline_h g_args;
@@ -305,6 +307,8 @@ namespace tau::renderer::regions
                                     .scene = scene->generation},
                                    frame_number);
                 r.cut = h.cut;
+                r.grids = set.graphics.view_links.region_grids && pixels(r.view_hash) != 0 &&
+                          length(r.view.position - main.position) > FINE_GRID_REACH;
                 g_list.push_back(r);
                 g_levels = level;
             }

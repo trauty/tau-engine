@@ -21,8 +21,8 @@ namespace tau::renderer { struct render_scene_t; }
 // last capture by that change at least (a full change replaces). A load's fade-in (gi.boost_frames) raises the faces so
 // every probe finishes inside it, its refreshes replacing, easing back. A cube holds radiance x the power of two its
 // capture took (the GI's world exposure, else the view's). Ready probes go into the frame's records smallest box first
-// and a grid on the light grid's cells; the lighting's specular ambient reads them. Independent of the GI; off frees
-// them
+// and a grid on the light grid's cells (a far view region's own around its camera); the lighting's specular ambient
+// reads them. Independent of the GI; off frees them
 namespace tau::renderer::reflection_probes
 {
     void init();
@@ -31,8 +31,8 @@ namespace tau::renderer::reflection_probes
     // after the GI's world passes, before the screen GI: this frame's captures (their own light and decal grids, the
     // GI's cascades) and the grid around the main view into w.refl_probes. exposure: the main view's as the CPU last
     // knew it (exposure::values_t.latest)
-    void build(graph::graph_t& g, frame::world_targets_t& w, const frame::view_targets_t& main,
-               const render_scene_t* scene, f32 exposure);
+    void build(graph::graph_t& g, frame::world_targets_t& w, frame::view_targets_t& main, const render_scene_t* scene,
+               f32 exposure);
     // the next build starts over as at a load (measure::start)
     void restart();
     // after execute (also when the view graph did not run): faces that did not capture are captured again, a probe
@@ -40,6 +40,9 @@ namespace tau::renderer::reflection_probes
     void commit(const graph::graph_t& g);
     // after compile: GlobalData.refl_probes of every view
     void fill_globals(const graph::graph_t& g, const frame::world_targets_t& w, gpu::GlobalData& globals);
+    // after fill_globals: the ReflProbeData a region with grids of its own reads (its grid around its camera; its
+    // slot's globals, RegionGrids.probes), 0: none (it reads the view's)
+    u64 region_data(const graph::graph_t& g, const frame::view_targets_t& main, u32 region);
     // a pass reading them (tau_refl_probes.slang)
     void use(graph::graph_t& g, graph::pass_h pass, const frame::world_targets_t& w);
 

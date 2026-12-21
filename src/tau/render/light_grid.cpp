@@ -2,6 +2,7 @@
 
 #include "tau/log.h"
 #include "tau/render/light_shadows.h"
+#include "tau/render/regions.h"
 #include "tau/render/scene.h"
 #include "tau/render/world_grid.h"
 #include "tau/rhi/frame_upload.h"
@@ -163,6 +164,18 @@ namespace tau::renderer::light_grid
         graph::use(g, pass, l.grid, graph::access_e::STORAGE_WRITE);
         graph::use(g, pass, counters, graph::access_e::STORAGE_WRITE);
         return l;
+    }
+
+    void build_regions(graph::graph_t& g, const frame::world_targets_t& w, frame::view_targets_t& t)
+    {
+        t.region_grids = {};
+        for (const regions::region_t& r : regions::list())
+        {
+            if (!r.grids || r.id > TAU_REGIONS_MAX) { continue; }
+            frame::view_targets_t::region_grids_t& rg = t.region_grids[r.id - 1];
+            rg.center = r.view.position;
+            if (w.lights.count > 0) { rg.lights = build_at(g, w, r.view.position).grid; }
+        }
     }
 
     gpu::LightRefs refs(const graph::graph_t& g, const frame::world_targets_t::lights_t& l)

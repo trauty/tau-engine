@@ -7,6 +7,7 @@
 #include "tau/render/gi_screen.h"
 #include "tau/render/hit_light.h"
 #include "tau/render/light_grid.h"
+#include "tau/render/regions.h"
 #include "tau/render/scene.h"
 #include "tau/render/settings.h"
 #include "tau/render/sky.h"
@@ -114,8 +115,12 @@ namespace tau::renderer::reflection_probes
             f32 rough_max = 0.0f;
             std::vector<ready_t> ready;
             graph::buffer_h grid;
-            // ReflProbeData's address once uploaded this frame
+            // ReflProbeData's address once uploaded this frame, its contents
             u64 address = 0;
+            gpu::ReflProbeData data = {};
+            // the far view regions' own grids (regions.h region_t::grids) per id - 1, their ReflProbeData once uploaded
+            std::array<graph::buffer_h, TAU_REGIONS_MAX> region_grids;
+            std::array<u64, TAU_REGIONS_MAX> region_addresses = {};
         };
 
         struct pass_t
@@ -461,8 +466,8 @@ namespace tau::renderer::reflection_probes
 
     void restart() { g_restart = true; }
 
-    void build(graph::graph_t& g, frame::world_targets_t& w, const frame::view_targets_t& main,
-               const render_scene_t* scene, f32 exposure)
+    void build(graph::graph_t& g, frame::world_targets_t& w, frame::view_targets_t& main, const render_scene_t* scene,
+               f32 exposure)
     {
         const vec3& center = main.view.position;
         using graph::access_e;
@@ -737,6 +742,23 @@ namespace tau::renderer::reflection_probes
         graph::use(g, pass, counters, access_e::STORAGE_READ_WRITE);
         world_grid::end_stats(g, world_grid::grid_e::REFL_PROBES, counters);
         w.refl_probes = {.grid = g_frame.grid, .count = static_cast<u32>(g_frame.ready.size())};
+        // each far region's own around its camera: its build binds the region's globals, whose ReflProbeData names
+        // the grid (region_data)
+        for (const regions::region_t& r : regions::list())
+        {
+            if (!main.main || !r.grids || r.id > TAU_REGIONS_MAX) { continue; }
+            const graph::buffer_h grid =
+                graph::create_buffer(g, "ReflProbeGridRegion", {world_grid::bytes(TAU_REFL_PROBE_GRID_CELL_WORDS)});
+            // the kernel counts into them: nothing reads them back
+            const graph::buffer_h region_counters =
+                graph::create_buffer(g, "ReflProbeGridRegionStats", {TAU_WORLD_GRID_STAT_WORDS * sizeof(u32)});
+            const graph::pass_h rp =
+                graph::add_pass(g, "ReflProbeGridRegion", &record_grid, grid_pass_t{region_counters, r.view_hash});
+            graph::use(g, rp, grid, access_e::STORAGE_WRITE);
+            graph::use(g, rp, region_counters, access_e::STORAGE_WRITE);
+            g_frame.region_grids[r.id - 1] = grid;
+            main.region_grids[r.id - 1].probes = grid;
+        }
     }
 
     void commit(const graph::graph_t& g)
@@ -804,15 +826,36 @@ namespace tau::renderer::reflection_probes
                 .refit_max = g_frame.refit_max,
                 .rough_max = g_frame.rough_max,
             };
+            g_frame.data = d;
             g_frame.address = upload_frame_buffer(&d, sizeof(d)).address;
         }
         globals.refl_probes = g_frame.address;
+    }
+
+    u64 region_data(const graph::graph_t& g, const frame::view_targets_t& main, u32 region)
+    {
+        if (g_frame.address == 0 || region == 0 || region > TAU_REGIONS_MAX) { return 0; }
+        const graph::buffer_h grid = g_frame.region_grids[region - 1];
+        if (!grid.valid() || !graph::realized(g, grid)) { return 0; }
+        u64& address = g_frame.region_addresses[region - 1];
+        if (address == 0)
+        {
+            gpu::ReflProbeData d = g_frame.data;
+            d.grid = graph::address(g, grid);
+            d.center = main.region_grids[region - 1].center;
+            address = upload_frame_buffer(&d, sizeof(d)).address;
+        }
+        return address;
     }
 
     void use(graph::graph_t& g, graph::pass_h pass, const frame::world_targets_t& w)
     {
         if (!g_frame.valid || w.refl_probes.count == 0) { return; }
         graph::use(g, pass, g_frame.grid, graph::access_e::STORAGE_READ);
+        for (const graph::buffer_h h : g_frame.region_grids)
+        {
+            if (h.valid()) { graph::use(g, pass, h, graph::access_e::STORAGE_READ); }
+        }
         for (const ready_t& r : g_frame.ready)
         {
             graph::use(g, pass, r.cube, graph::access_e::SAMPLED);

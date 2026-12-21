@@ -212,8 +212,9 @@ FogDenseParams march_params() { return getBufferAs<FogDenseParams>(pc.object_buf
 groupshared float4 g_cur[TAU_FOG_DENSE_GROUP * TAU_FOG_DENSE_GROUP];
 
 // the light scattered towards wo per unit sigma_s at pos (raw radiance) by the directional light (through dm's
-// cascades) and the local lights, each through its shadows and the medium, with the Henyey-Greenstein phase
-float3 dense_light(FogDenseParams p, FogData* f, LightMedium lm, DirLightMaps dm, float3 pos, float3 wo, float g)
+// cascades) and the local lights (r's grid), each through its shadows and the medium, with the Henyey-Greenstein phase
+float3 dense_light(FogDenseParams p, FogData* f, LightMedium lm, DirLightMaps dm, LightRefs r, float3 pos, float3 wo,
+                   float g)
 {
     float3 L = 0.0f;
     if ((p.flags & TAU_FROXEL_DIR_LIGHT) != 0u && (globals.dir_light_flags & TAU_DIR_LIGHT_VALID) != 0u &&
@@ -227,7 +228,6 @@ float3 dense_light(FogDenseParams p, FogData* f, LightMedium lm, DirLightMaps dm
                   hg_phase(dot(-globals.dir_light_direction.xyz, wo), g));
         }
     }
-    const LightRefs r = p.lights;
     if ((p.flags & (TAU_FROXEL_LOCAL | TAU_FROXEL_SKIP_LOCAL)) != TAU_FROXEL_LOCAL || r.count == 0u) { return L; }
     Light* lights = (Light*)r.lights;
     LightShape* shapes = (LightShape*)r.shapes;
@@ -272,13 +272,14 @@ float brick_exit(FogDenseVolume* v, float3 q, float3 dl)
 }
 
 // the march over the dense boxes along the texel's ray over [t0, t1] (t: the view's ray's length) in one world: cam,
-// the unit ray d and the cascades dm are the camera, the ray and the directional light's cascades there (REGIONS: a
-// piece of a region's ray), fv the grid read along the view's ray at screen uv. Adds to the in-scatter S, the grid's in-scatter it hides H, the transmittance T, the
-// extinction's moments mom; grid_prev: the grid where the march left it (set: started), up to t1 when it marched.
-// Nothing for a texel off the image (valid false)
+// the unit ray d, the cascades dm and the light grid lights are the camera, the ray, the directional light's cascades
+// and the local lights there (REGIONS: a piece of a region's ray), fv the grid read along the view's ray at screen uv.
+// Adds to the in-scatter S, the grid's in-scatter it hides H, the transmittance T, the extinction's moments mom;
+// grid_prev: the grid where the march left it (set: started), up to t1 when it marched. Nothing for a texel off the
+// image (valid false)
 void dense_span<let REGIONS : bool>(FogDenseParams p, FogData* f, FogData* fv, bool valid, uint2 px, float2 uv,
-                                    float ray_scale, float3 cam, float3 d, DirLightMaps dm, float t0, float t1,
-                                    inout float3 S,
+                                    float ray_scale, float3 cam, float3 d, DirLightMaps dm, LightRefs lights, float t0,
+                                    float t1, inout float3 S,
                                     inout float3 H, inout float T, inout float3 mom, inout float4 grid_prev,
                                     inout bool started)
 {
@@ -369,7 +370,7 @@ void dense_span<let REGIONS : bool>(FogDenseParams p, FogData* f, FogData* fv, b
                 if (since >= rate)
                 {
                     const float g = gs / sigma;
-                    float3 Ls = dense_light(p, f, lm, dm, pos, wo, g) * globals.exposure;
+                    float3 Ls = dense_light(p, f, lm, dm, lights, pos, wo, g) * globals.exposure;
                     if ((p.flags & TAU_FROXEL_GI) != 0u)
                     {
                         float4 r, gg, b;
@@ -445,7 +446,8 @@ void cs_dense_march<let REGIONS : bool>(uint3 tid: SV_DispatchThreadID, uint3 gt
             {
                 const RegionFrame w = region_world(chain_region(region, k));
                 dense_span<true>(p, f, fv, true, tid.xy, b.uv, b.ray_scale, w.point(cam), w.dir(b.d),
-                                 region_dir_light_maps(w.region), t0, t1, S, H, T, mom, grid_prev, started);
+                                 region_dir_light_maps(w.region), region_lights(p.lights, w.region), t0, t1, S, H, T,
+                                 mom, grid_prev, started);
             }
             t0 = t1;
         }
@@ -454,8 +456,8 @@ void cs_dense_march<let REGIONS : bool>(uint3 tid: SV_DispatchThreadID, uint3 gt
     }
     else
     {
-        dense_span<false>(p, f, f, valid, tid.xy, b.uv, b.ray_scale, globals.camera_pos.xyz, b.d, dir_light_maps(), 0.0f,
-                          b.t_end, S, H, T, mom, grid_prev, started);
+        dense_span<false>(p, f, f, valid, tid.xy, b.uv, b.ray_scale, globals.camera_pos.xyz, b.d, dir_light_maps(),
+                          p.lights, 0.0f, b.t_end, S, H, T, mom, grid_prev, started);
     }
     float4 cur = float4(S - H, T);
     if (!all(isfinite(cur))) { cur = float4(0.0f, 0.0f, 0.0f, 1.0f); }

@@ -219,8 +219,11 @@ RayResult trace_reflection<let REGIONS : bool>(ReflectParams p, float3 pos, floa
                 return r;
             }
         }
+        // a region's hit through its own grids
+        const LightRefs lights = REGIONS ? region_lights(p.lights, f.region) : p.lights;
+        const DecalRefs decals = REGIONS ? region_decals(p.decals, f.region) : p.decals;
         r.radiance =
-            shade_reflection_hit<VIS_FILTER>(hit, l, footprint, p.lights, p.shadowed_lights, p.decals, globals.exposure) *
+            shade_reflection_hit<VIS_FILTER>(hit, l, footprint, lights, p.shadowed_lights, decals, globals.exposure) *
             globals.exposure;
         r.src = TAU_REFL_SRC_SHADED;
     }
@@ -296,10 +299,10 @@ void reflect_trace<let MODE : int, let REGIONS : bool>(uint3 tid)
         if (REGIONS)
         {
             const RegionFrame f = region_frame(uint2(px));
-            ambient_light<true>(p.ambient, p.depth, px, f.point(pos), ng, f.dir(n), f.dir(v), roughness, diffuse,
-                                env);
+            ambient_light<true>(p.ambient, p.depth, px, f.point(pos), ng, f.dir(n), f.dir(v), roughness, f.region,
+                                diffuse, env);
         }
-        else { ambient_light<false>(p.ambient, p.depth, px, pos, ng, n, v, roughness, diffuse, env); }
+        else { ambient_light<false>(p.ambient, p.depth, px, pos, ng, n, v, roughness, 0u, diffuse, env); }
         r.radiance = lerp(env * globals.exposure, ssr.radiance, conf);
         // mostly the hit: its distance and motion
         const bool found = conf > 0.5f;

@@ -480,6 +480,27 @@ namespace tau::renderer::frame
             globals.lod_size = {lod.width, lod.height};
         }
 
+        // the main view's regions' own world grids (GlobalData.region_grids), after the view's probes
+        void fill_region_grids(const graph::graph_t& g, const view_targets_t& t, gpu::GlobalData& globals)
+        {
+            globals.region_grids = 0;
+            if (!t.main || t.regions.count == 0) { return; }
+            gpu::RegionGrids table[TAU_REGIONS_MAX] = {};
+            u32 count = 0;
+            for (const regions::region_t& r : regions::list())
+            {
+                if (!r.grids || r.id > TAU_REGIONS_MAX) { continue; }
+                const view_targets_t::region_grids_t& rg = t.region_grids[r.id - 1];
+                gpu::RegionGrids& e = table[r.id - 1];
+                e.lights = rg.lights.valid() && graph::realized(g, rg.lights) ? graph::address(g, rg.lights) : 0;
+                e.decals = rg.decals.valid() && graph::realized(g, rg.decals) ? graph::address(g, rg.decals) : 0;
+                e.probes = reflection_probes::region_data(g, t, r.id);
+                e.center = rg.center;
+                count = std::max(count, r.id);
+            }
+            if (count > 0) { globals.region_grids = upload_frame_data(table, count * sizeof(gpu::RegionGrids)); }
+        }
+
         // a view region's globals: the main view's (its lighting, tables, regions) with the camera fill_view_camera and
         // the region's planning wrote into cam (regions.h)
         gpu::GlobalData region_globals(const gpu::GlobalData& main, const gpu::GlobalData& cam)
@@ -1355,6 +1376,7 @@ namespace tau::renderer::frame
                     const graph::scope_t world_scope(g, WORLD_SCOPE, graph::scope_e::GROUP);
                     const graph::scope_t scope(g, "Light grid");
                     light_grid::build(g, w, rs, main->position);
+                    light_grid::build_regions(g, w, m.t);
                 }
                 {
                     const graph::scope_t view_scope(g, m.label.data(), graph::scope_e::GROUP);
@@ -1465,6 +1487,7 @@ namespace tau::renderer::frame
                 if (set.gi.enabled) { gi::fill_globals(g, vw, g_view_frames[0].t, globals); }
                 reflections::fill_globals(f.t, globals);
                 if (set.probes.enabled) { reflection_probes::fill_globals(g, vw, globals); }
+                fill_region_grids(g, f.t, globals);
                 volumetrics::fill_globals(g, f.t, globals);
                 // the overlays' copy of a jittered view, once it is complete
                 const u32* overlay = g_overlay_offsets[ctx.cur_frame].find(f.t.view.name_hash);
@@ -1486,6 +1509,12 @@ namespace tau::renderer::frame
                     // the fog as the main camera sees it through the links
                     if (const VkDeviceAddress fog = volumetrics::region_fog()) { r.fog = fog; }
                     dir_light_shadows::fill_region_globals(g, g_view_frames[0].t, regions::list()[k].id, r);
+                    // its glass and its probe grid's build read its own probes
+                    r.region_grids = 0;
+                    if (const u64 probes = reflection_probes::region_data(g, g_view_frames[0].t, regions::list()[k].id))
+                    {
+                        r.refl_probes = probes;
+                    }
                 }
             }
 
@@ -1878,6 +1907,18 @@ namespace tau::renderer::frame
         for (const graph::buffer_h h : {w.tables.instances, w.tables.parts, w.tables.materials})
         {
             if (h.valid()) { graph::use(g, pass, h, graph::access_e::STORAGE_READ); }
+        }
+    }
+
+    void use_region_grids(graph::graph_t& g, graph::pass_h pass, const view_targets_t& t)
+    {
+        for (u32 i = 0; i < t.regions.count && i < TAU_REGIONS_MAX; i++)
+        {
+            for (const graph::buffer_h h :
+                 {t.region_grids[i].lights, t.region_grids[i].decals, t.region_grids[i].probes})
+            {
+                if (h.valid()) { graph::use(g, pass, h, graph::access_e::STORAGE_READ); }
+            }
         }
     }
 

@@ -12,6 +12,7 @@
 #include "tau/rhi/graph.h"
 #include "tau/rhi/shader_shared.h"
 
+#include <array>
 #include <iterator>
 #include <optional>
 #include <span>
@@ -393,6 +394,16 @@ namespace tau::renderer::frame
             VkDeviceAddress table = 0;
             u32 count = 0;
         } regions;
+        // per region id - 1 its own world grids around its camera (regions.h region_t::grids), each built by its module
+        // after the view's; invalid: it reads the view's (GlobalData.region_grids)
+        struct region_grids_t
+        {
+            graph::buffer_h lights;
+            graph::buffer_h decals;
+            graph::buffer_h probes;
+            vec3 center;
+        };
+        std::array<region_grids_t, TAU_REGIONS_MAX> region_grids;
         // the view's history this frame (history::persistent_pair declares its pairs)
         history::history_t history;
         // the view's last frame's targets (parity pairs); read them only when history.valid
@@ -499,6 +510,8 @@ namespace tau::renderer::frame
     // a pass reading the scene tables (instances, mesh parts, material rows): every ray query (its alpha test,
     // tau_trace.slang), a surface rebuilt from an instance. The TLAS orders its own build
     TAU_ENGINE_API void use_tables(graph::graph_t& g, graph::pass_h pass, const world_targets_t& w);
+    // a pass whose region pixels read their regions' own grids (view_targets_t::region_grids, built so far)
+    void use_region_grids(graph::graph_t& g, graph::pass_h pass, const view_targets_t& t);
 
     // the scene depth for passes drawing onto the output (overlays): scene_depth, or its nearest copy at the output
     // size where the view upscales (one a view and frame)

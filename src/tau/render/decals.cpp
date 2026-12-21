@@ -11,6 +11,7 @@
 #include "tau/math.h"
 #include "tau/profiling.h"
 #include "tau/render/frame.h"
+#include "tau/render/regions.h"
 #include "tau/render/scene.h"
 #include "tau/render/settings.h"
 #include "tau/render/table.h"
@@ -351,6 +352,25 @@ namespace tau::renderer::decals
         graph::use(g, pass, v.bounds, graph::access_e::STORAGE_READ);
         graph::use(g, pass, v.grid, graph::access_e::STORAGE_WRITE);
         graph::use(g, pass, counters, graph::access_e::STORAGE_WRITE);
+        return v;
+    }
+
+    void build_regions(graph::graph_t& g, const view_t& view, frame::view_targets_t& t)
+    {
+        if (view.count == 0) { return; }
+        for (const regions::region_t& r : regions::list())
+        {
+            if (!r.grids || r.id > TAU_REGIONS_MAX) { continue; }
+            t.region_grids[r.id - 1].decals = build_at(g, view, r.view_hash, r.view.position).grid;
+        }
+    }
+
+    view_t of_region(const view_t& view, const frame::view_targets_t& t, u32 region)
+    {
+        if (region == 0 || region > TAU_REGIONS_MAX || !t.region_grids[region - 1].decals.valid()) { return view; }
+        view_t v = view;
+        v.grid = t.region_grids[region - 1].decals;
+        v.center = t.region_grids[region - 1].center;
         return v;
     }
 

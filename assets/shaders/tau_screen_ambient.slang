@@ -10,6 +10,7 @@ import tau_globals;
 import tau_irradiance;
 import tau_lighting;
 import tau_refl_probes;
+import tau_regions;
 import tau_sky;
 
 #include "tau/rhi/shader_shared.h"
@@ -41,9 +42,11 @@ public float screen_visibility<let REGIONS : bool>(ScreenAmbientRefs a, uint dep
 
 // the ambient's diffuse light (E / pi) and the specular's prefiltered light (under its specular occlusion) at the
 // pixel; 0 without an ambient. ng: the geometric normal as the screen holds it (a region pixel's in the view's frame,
-// regions.h; the directional occlusion's guide), pos, n and v the world's; REGIONS: the view has regions
+// regions.h; the directional occlusion's guide), pos, n and v the world's; REGIONS: the view has regions; region: the
+// pixel's (its reflection probes, region_refl_probes; 0 the view's own)
 public void ambient_light<let REGIONS : bool>(ScreenAmbientRefs a, uint depth_id, uint2 px, float3 pos, float3 ng,
-                                              float3 n, float3 v, float roughness, out float3 diffuse, out float3 env)
+                                              float3 n, float3 v, float roughness, uint region, out float3 diffuse,
+                                              out float3 env)
 {
     diffuse = 0.0f;
     env = 0.0f;
@@ -80,5 +83,6 @@ public void ambient_light<let REGIONS : bool>(ScreenAmbientRefs a, uint depth_id
         env = sky_specular(spec_dir, roughness) * globals.ambient_scale;
     }
     // refit by the GI only: without it the capture saw the same sky ambient
-    env = refl_probe_environment(env, so, pos, n, spec_dir, roughness, diffuse, globals.gi != 0);
+    env = refl_probe_environment(region_refl_probes(region), env, so, pos, n, spec_dir, roughness, diffuse,
+                                 globals.gi != 0);
 }

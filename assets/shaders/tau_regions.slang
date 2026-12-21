@@ -94,6 +94,39 @@ public float4 region_prev_clip(uint region, float3 p)
     return mul(v.prev_view_proj, float4(mul(v.to_world, float4(p, 1.0f)), 1.0f));
 }
 
+// a region's own world grids around its camera (regions.h region_t::grids), each the view's where it has none
+public LightRefs region_lights(LightRefs r, uint region)
+{
+    if (region == 0u || globals.region_grids == 0u) { return r; }
+    const RegionGrids g = ((RegionGrids*)globals.region_grids)[region - 1u];
+    if (g.lights != 0u)
+    {
+        r.grid = g.lights;
+        r.center = g.center;
+    }
+    return r;
+}
+
+public DecalRefs region_decals(DecalRefs r, uint region)
+{
+    if (region == 0u || globals.region_grids == 0u) { return r; }
+    const RegionGrids g = ((RegionGrids*)globals.region_grids)[region - 1u];
+    if (g.decals != 0u)
+    {
+        r.grid = g.decals;
+        r.center = g.center;
+    }
+    return r;
+}
+
+// the ReflProbeData a region's pixels read (0: none)
+public uint64_t region_refl_probes(uint region)
+{
+    if (region == 0u || globals.region_grids == 0u) { return globals.refl_probes; }
+    const uint64_t d = ((RegionGrids*)globals.region_grids)[region - 1u].probes;
+    return d != 0u ? d : globals.refl_probes;
+}
+
 // a region's world (0: the view's own)
 public RegionFrame region_world(uint region)
 {

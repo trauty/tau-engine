@@ -254,6 +254,7 @@ namespace tau::renderer::reflections
 
         pass = graph::add_pass(g, "ReflectTrace", &record_trace, d);
         regions::use(g, pass, t);
+        frame::use_region_grids(g, pass, t);
         graph::use(g, pass, t.scene_depth, access_e::SAMPLED);
         for (const graph::image_h im : {t.gbuffer.normal, t.gbuffer.material, t.gbuffer.motion})
         {

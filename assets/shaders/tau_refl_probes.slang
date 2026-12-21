@@ -47,11 +47,12 @@ float3 refl_probe_irradiance(ReflProbe p, float3 n)
     return float3(sh_irradiance_over_pi(sh[0], n), sh_irradiance_over_pi(sh[1], n), sh_irradiance_over_pi(sh[2], n));
 }
 
-// more probes touch pos's cell than it lists (debug view)
-public bool refl_probes_overflow(float3 pos)
+// more probes touch pos's cell than it lists (debug view); data: the ReflProbeData read (the view's
+// globals.refl_probes, a view region's own: tau_regions.slang), 0 none
+public bool refl_probes_overflow(uint64_t data, float3 pos)
 {
-    if (globals.refl_probes == 0) { return false; }
-    const ReflProbeData d = *(ReflProbeData*)globals.refl_probes;
+    if (data == 0) { return false; }
+    const ReflProbeData d = *(ReflProbeData*)data;
     if (d.count == 0u) { return false; }
     const uint cell = world_grid_cell(pos, d.center, TAU_REFL_PROBE_GRID_BASE_CELL, TAU_REFL_PROBE_GRID_CELL_WORDS);
     return world_grid_overflow((uint*)d.grid, cell);
@@ -59,13 +60,14 @@ public bool refl_probes_overflow(float3 pos)
 
 // the blended probe radiance (raw) for a surface at pos (shading normal n) along dir at this roughness, and the share
 // the probes cover (0: none, the caller keeps its own; faded out over the top TAU_REFL_PROBE_ROUGH_FADE of the
-// roughness range). diffuse: the pixel's diffuse ambient (E / pi, raw), the refit's target; refit false: none
-public float3 sample_reflection_probes(float3 pos, float3 n, float3 dir, float rough, float3 diffuse, bool refit,
-                                       out float coverage)
+// roughness range). diffuse: the pixel's diffuse ambient (E / pi, raw), the refit's target; refit false: none. data:
+// refl_probes_overflow's
+public float3 sample_reflection_probes(uint64_t data, float3 pos, float3 n, float3 dir, float rough, float3 diffuse,
+                                       bool refit, out float coverage)
 {
     coverage = 0.0f;
-    if (globals.refl_probes == 0) { return 0.0f; }
-    const ReflProbeData d = *(ReflProbeData*)globals.refl_probes;
+    if (data == 0) { return 0.0f; }
+    const ReflProbeData d = *(ReflProbeData*)data;
     if (d.count == 0u || (d.flags & TAU_REFL_PROBE_ON) == 0u || rough >= d.rough_max) { return 0.0f; }
     uint* grid = (uint*)d.grid;
     const uint cell = world_grid_cell(pos, d.center, TAU_REFL_PROBE_GRID_BASE_CELL, TAU_REFL_PROBE_GRID_CELL_WORDS);
@@ -98,14 +100,14 @@ public float3 sample_reflection_probes(float3 pos, float3 n, float3 dir, float r
 
 // env: the specular ambient (raw) under its specular occlusion so; the probes in its place where they cover (under the
 // same occlusion: their refit only scales them by the pixel's ambient, they don't see its crevice either). dir: the
-// lobe's dominant direction; diffuse, refit: sample_reflection_probes's
-public float3 refl_probe_environment(float3 env, float so, float3 pos, float3 n, float3 dir, float rough,
+// lobe's dominant direction; data, diffuse, refit: sample_reflection_probes's
+public float3 refl_probe_environment(uint64_t data, float3 env, float so, float3 pos, float3 n, float3 dir, float rough,
                                      float3 diffuse, bool refit)
 {
-    if (globals.refl_probes == 0) { return env; }
+    if (data == 0) { return env; }
     float cover;
-    const float3 probe = sample_reflection_probes(pos, n, dir, rough, diffuse, refit, cover);
+    const float3 probe = sample_reflection_probes(data, pos, n, dir, rough, diffuse, refit, cover);
     if (!(cover > 0.0f)) { return env; }
-    const uint flags = ((ReflProbeData*)globals.refl_probes).flags;
+    const uint flags = ((ReflProbeData*)data).flags;
     return lerp(env, probe * ((flags & TAU_REFL_PROBE_NO_SO) != 0u ? 1.0f : so), cover);
 }

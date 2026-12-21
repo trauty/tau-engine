@@ -232,7 +232,8 @@ void froxel_gi<let MEDIUM : int, let DENSE : bool, let REGIONS : bool>(uint3 tid
         float3 E = dir_light_in_medium<DENSE>(f, p, REGIONS ? region_dir_light_maps(world) : dir_light_maps(), pos);
         if ((p.flags & TAU_FROXEL_LOCAL) != 0u)
         {
-            E += local_in_medium<false, MEDIUM>(p.lights, pos, pos, pos, 1u, float3(0.0f), 0.0f, false);
+            E += local_in_medium<false, MEDIUM>(REGIONS ? region_lights(p.lights, world) : p.lights, pos, pos, pos, 1u,
+                                                float3(0.0f), 0.0f, false);
         }
         const float3 mean = max(float3(sh[0].x, sh[1].x, sh[2].x) * SH_Y0, 0.0f);
         J = (m.sigma_s * (E * globals.exposure / (4.0f * PI) + mean) + m.emission * globals.exposure) / m.sigma_t;
@@ -320,8 +321,8 @@ void froxel_light<let NEAR : bool, let MEDIUM : int, let DENSE : bool, let REGIO
                     hg_phase(dot(-globals.dir_light_direction.xyz, wo), m.g);
         if ((p.flags & (TAU_FROXEL_LOCAL | TAU_FROXEL_SKIP_LOCAL)) == TAU_FROXEL_LOCAL)
         {
-            Ls += local_in_medium<NEAR, MEDIUM>(p.lights, pos, seg_a, seg_b, p.near_taps, wo, m.g,
-                                                (p.flags & TAU_FROXEL_SKIP_OPTED) != 0u);
+            Ls += local_in_medium<NEAR, MEDIUM>(REGIONS ? region_lights(p.lights, world) : p.lights, pos, seg_a, seg_b,
+                                                p.near_taps, wo, m.g, (p.flags & TAU_FROXEL_SKIP_OPTED) != 0u);
         }
         Ls *= globals.exposure;
         if ((p.flags & TAU_FROXEL_GI) != 0u)

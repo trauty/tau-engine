@@ -636,10 +636,12 @@ namespace tau::renderer::visbuffer
         }
         const decals::view_t dv = decals::build(g, *scene, view_hash, t.view.position);
         t.decals = dv;
+        if (t.main) { decals::build_regions(g, dv, t); }
         add_resolve(g, t, c, dv, extent, with_regions ? total : ~0u);
         for (const auto& [r, rc] : region_culls)
         {
-            add_region_resolve(g, t, rc, dv, extent, *r, r->id * total, (r->id + 1) * total);
+            add_region_resolve(g, t, rc, decals::of_region(dv, t, r->id), extent, *r, r->id * total,
+                               (r->id + 1) * total);
         }
         regions::add_normals(g, t);
 
@@ -673,6 +675,7 @@ namespace tau::renderer::visbuffer
             graph::use(g, pass, t.scene_depth, graph::access_e::SAMPLED);
             decals::use(g, pass, dv);
             if (view == frame::debug_view_e::LIGHT_GRID) { light_grid::use(g, pass, w.lights); }
+            frame::use_region_grids(g, pass, t);
             if (data.history)
             {
                 graph::use(g, pass, t.prev.depth, graph::access_e::SAMPLED);

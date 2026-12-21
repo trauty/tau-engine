@@ -811,7 +811,10 @@ namespace tau::reflection
                 range(1, 4), tooltip("Links seen through links: 1 none. A surface past it shows its own material"))
             .field<&view_links_t::max_regions>(
                 range(1, 16), tooltip("Regions per frame at most (each a cull, a prepass and a resolve): the nearest "
-                                      "surfaces keep theirs, the rest show their own material"));
+                                      "surfaces keep theirs, the rest show their own material"))
+            .field<&view_links_t::region_grids>(
+                tooltip("A region whose camera lies past the view's finest light grid cascade bins the lights, decals "
+                        "and reflection probes around its own camera: the far side's cells as fine as the view's"));
 
         using lighting_t = renderer::lighting_settings_t;
         structure<lighting_t>(types, label("Lighting"))

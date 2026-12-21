@@ -107,10 +107,12 @@ float3 standard_radiance<let AREA : int, let MEDIUM : int, let DENSE : bool, let
     {
         radiance *= contact_shadow<REGIONS>(p.depth, pos, ng, f);
     }
-    radiance += eval_local_lights<AREA, MEDIUM, UNTESTED>(p.lights, pos, ng, n, v, albedo, roughness, metallic, lod);
+    radiance += eval_local_lights<AREA, MEDIUM, UNTESTED>(pixel_lights<REGIONS>(p, f), pos, ng, n, v, albedo, roughness,
+                                                          metallic, lod);
     const float3 kd = ambient_diffuse_weight(albedo, albedo, metallic);
     float3 diffuse, env;
-    ambient_light<REGIONS>(p.ambient, p.depth, px, pos, REGIONS ? f.view_dir(ng) : ng, n, v, roughness, diffuse, env);
+    ambient_light<REGIONS>(p.ambient, p.depth, px, pos, REGIONS ? f.view_dir(ng) : ng, n, v, roughness,
+                           REGIONS ? f.region : 0u, diffuse, env);
     // the traced reflections in its place below their threshold (they see their own occluders: no specular occlusion)
     const float4 refl = traced_reflection(p, px, roughness);
     return radiance + kd * diffuse + lerp(env, refl.rgb, refl.a) * env_brdf(n, v, albedo, roughness, metallic);
@@ -159,6 +161,14 @@ Pixel load_pixel<let REGIONS : bool>(DirectLightParams p, uint2 px, float depth,
 // the directional light's cascades a pixel reads: REGIONS a region pixel's (region_dir_light_maps)
 DirLightMaps pixel_maps<let REGIONS : bool>(RegionFrame f)
 { return REGIONS ? region_dir_light_maps(f.region) : dir_light_maps(); }
+
+// the light grid a pixel reads: REGIONS a region pixel's own where it has one (region_lights)
+LightRefs pixel_lights<let REGIONS : bool>(DirectLightParams p, RegionFrame f)
+{ return REGIONS ? region_lights(p.lights, f.region) : p.lights; }
+
+// the reflection probes a pixel reads: REGIONS a region pixel's own grid where it has one (region_refl_probes)
+uint64_t pixel_probes<let REGIONS : bool>(RegionFrame f)
+{ return REGIONS ? region_refl_probes(f.region) : globals.refl_probes; }
 
 // what the view sees through the pixel with nothing in front; a region pixel's sky turned through its links
 float3 pixel_sky<let REGIONS : bool>(uint2 px)
@@ -238,11 +248,12 @@ float3 standard_radiance_masked<let AREA : int, let MEDIUM : int, let DENSE : bo
     {
         radiance *= contact_shadow<REGIONS>(p.depth, pos, ng, f);
     }
-    radiance +=
-        eval_local_lights_masked<AREA, MEDIUM, UNTESTED>(p.lights, pos, ng, n, v, albedo, roughness, metallic, mask);
+    radiance += eval_local_lights_masked<AREA, MEDIUM, UNTESTED>(pixel_lights<REGIONS>(p, f), pos, ng, n, v, albedo,
+                                                                 roughness, metallic, mask);
     const float3 kd = ambient_diffuse_weight(albedo, albedo, metallic);
     float3 diffuse, env;
-    ambient_light<REGIONS>(p.ambient, p.depth, px, pos, REGIONS ? f.view_dir(ng) : ng, n, v, roughness, diffuse, env);
+    ambient_light<REGIONS>(p.ambient, p.depth, px, pos, REGIONS ? f.view_dir(ng) : ng, n, v, roughness,
+                           REGIONS ? f.region : 0u, diffuse, env);
     const float4 refl = traced_reflection(p, px, roughness);
     return radiance + kd * diffuse + lerp(env, refl.rgb, refl.a) * env_brdf(n, v, albedo, roughness, metallic);
 }
@@ -291,8 +302,8 @@ void direct_rays<let AREA : int, let MEDIUM : int, let UNTESTED : bool, let REGI
     const float depth = getTexture(p.depth).Load(int3(xy, 0)).r;
     const Pixel px = load_pixel<REGIONS>(p, xy, depth, f);
     *ray_mask(xy) = direct_light_rays<AREA, MEDIUM, UNTESTED>(
-        p.lights, ray_light_words(), p.dir_light_vis == TAU_BINDLESS_NONE, pixel_maps<REGIONS>(f), px.pos,
-        px.ng, px.n, px.v, px.albedo, px.mat.x, px.mat.y, pixel_lod(p, xy));
+        pixel_lights<REGIONS>(p, f), ray_light_words(), p.dir_light_vis == TAU_BINDLESS_NONE, pixel_maps<REGIONS>(f),
+        px.pos, px.ng, px.n, px.v, px.albedo, px.mat.x, px.mat.y, pixel_lod(p, xy));
 }
 
 groupshared uint g_ray_kinds;
@@ -350,7 +361,7 @@ void cs_direct_rays_classify<let REGIONS : bool>(uint3 tid: SV_DispatchThreadID)
         {
             RegionFrame f;
             const Pixel px = load_pixel<REGIONS>(p, tid.xy, depth, f);
-            listed = direct_light_rays_possible(p.lights, ray_light_words(), pc.custom_data != 0u,
+            listed = direct_light_rays_possible(pixel_lights<REGIONS>(p, f), ray_light_words(), pc.custom_data != 0u,
                                                 p.dir_light_vis == TAU_BINDLESS_NONE, pixel_maps<REGIONS>(f),
                                                 px.pos, px.ng);
         }
@@ -424,8 +435,8 @@ struct ScreenLight<let AREA : int, let MEDIUM : int, let DENSE : bool, let UNTES
             }
             visitor.light(s);
         }
-        visit_local_lights<AREA, VIS_FILTER, MEDIUM, UNTESTED ? UNTESTED_RAYS : UNTESTED_RATIO>(p.lights, pos, ng, n,
-                                                                                               lod, ~0u, visitor);
+        visit_local_lights<AREA, VIS_FILTER, MEDIUM, UNTESTED ? UNTESTED_RAYS : UNTESTED_RATIO>(
+            pixel_lights<REGIONS>(p, f), pos, ng, n, lod, ~0u, visitor);
     }
 
     // the screen GI turned towards dir by the probes: x their luminance towards dir over at n, bounded as the spec
@@ -472,8 +483,9 @@ struct ScreenLight<let AREA : int, let MEDIUM : int, let DENSE : bool, let UNTES
             GiData* gi = (GiData*)globals.gi;
             env = sample_irradiance_towards(gi, pos, n, dir, v) / gi_world_exposure(gi);
         }
-        if (globals.refl_probes == 0) { return env; }
-        return refl_probe_environment(env, so, pos, n, dir, roughness, diffuse_ambient(n) * occlusion(),
+        const uint64_t probes = pixel_probes<REGIONS>(f);
+        if (probes == 0) { return env; }
+        return refl_probe_environment(probes, env, so, pos, n, dir, roughness, diffuse_ambient(n) * occlusion(),
                                       globals.gi != 0u);
     }
 

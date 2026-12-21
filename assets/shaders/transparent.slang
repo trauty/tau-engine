@@ -221,8 +221,8 @@ struct TransparentLight<let FULL : int, let UNTESTED : bool> : ILightContext
     float3 specular_ambient(float3 dir, float roughness)
     {
         if ((globals.flags & TAU_GLOBAL_NO_SURFACE_GI) != 0u) { return 0.0f; }
-        return refl_probe_environment(transparent_irradiance(pos, dir, v), 1.0f, pos, n, dir, roughness,
-                                      diffuse_ambient(n), globals.gi != 0u);
+        return refl_probe_environment(globals.refl_probes, transparent_irradiance(pos, dir, v), 1.0f, pos, n, dir,
+                                      roughness, diffuse_ambient(n), globals.gi != 0u);
     }
 
     float occlusion() { return 1.0f; }
@@ -251,7 +251,8 @@ float3 transparent_standard<let FULL : int, let UNTESTED : bool>(TransparentLigh
     transparent_irradiance2(c.pos, c.v, m.normal, reflect(-c.v, m.normal), gi, li);
     const float3 kd = ambient_diffuse_weight(alb, m.albedo, m.metallic);
     const float3 dir = specular_dominant_dir(m.normal, c.v, m.roughness);
-    const float3 env = refl_probe_environment(li, 1.0f, c.pos, m.normal, dir, m.roughness, gi, globals.gi != 0u);
+    const float3 env =
+        refl_probe_environment(globals.refl_probes, li, 1.0f, c.pos, m.normal, dir, m.roughness, gi, globals.gi != 0u);
     return radiance + kd * gi + env * env_brdf(m.normal, c.v, m.albedo, m.roughness, m.metallic);
 }
 

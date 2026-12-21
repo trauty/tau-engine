@@ -213,13 +213,17 @@ void cs_refl_probe_view(uint3 tid: SV_DispatchThreadID)
         const float3 ng = oct_decode(nrm.zw);
         const float rough = getStorageImage(p.material)[px].r;
         float3 diffuse, env;
-        ambient_light<false>(p.ambient, p.depth, px, pos, ng, n, v, rough, diffuse, env);
+        ambient_light<false>(p.ambient, p.depth, px, pos, ng, n, v, rough, 0u, diffuse, env);
         float cover;
-        const float3 l = sample_reflection_probes(pos, n, reflect(-v, n), rough, diffuse, globals.gi != 0, cover);
+        const float3 l = sample_reflection_probes(globals.refl_probes, pos, n, reflect(-v, n), rough, diffuse,
+                                                  globals.gi != 0, cover);
         c = cover > 0.0f ? l * globals.exposure : (((px.x >> 3u) ^ (px.y >> 3u)) & 1u) != 0u ? float3(0.5f, 0.0f, 0.5f)
                                                                                           : float3(0.0f);
         // a cell touched by more probes than it lists: hatched red
-        if (refl_probes_overflow(pos) && ((px.x + px.y) & 8u) != 0u) { c = lerp(c, float3(1.0f, 0.05f, 0.05f), 0.6f); }
+        if (refl_probes_overflow(globals.refl_probes, pos) && ((px.x + px.y) & 8u) != 0u)
+        {
+            c = lerp(c, float3(1.0f, 0.05f, 0.05f), 0.6f);
+        }
     }
     getStorageImage(p.out) [px] = float4(c, 1.0f);
 }

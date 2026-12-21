@@ -261,12 +261,17 @@ namespace tau::renderer::transparency
             out.meshlets = static_cast<u32>(g_items.size());
         }
 
-        // a list's draws over v.scene_color against depth (the view's, or a region's own: its camera, its exit)
+        // a list's draws over v.scene_color against depth (the view's, or a region's own: its camera, exit and grids)
         void add_draws(graph::graph_t& g, const frame::world_targets_t& w, const frame::view_targets_t& t,
-                       const list_t& list, pass_t data, graph::image_h depth, stats_t& view_stats)
+                       const list_t& list, pass_t data, graph::image_h depth, u32 region, stats_t& view_stats)
         {
             using graph::access_e;
             data.lights = w.lights;
+            if (region != 0 && region <= TAU_REGIONS_MAX && t.region_grids[region - 1].lights.valid())
+            {
+                data.lights.grid = t.region_grids[region - 1].lights;
+                data.lights.center = t.region_grids[region - 1].center;
+            }
             data.entries = upload_frame_data(list.entries.data(), list.entries.size() * sizeof(u32));
             const graph::pass_h pass =
                 graph::add_pass(g, data.predicate.valid() ? "RegionTransparency" : "Transparency", &record, data,
@@ -279,7 +284,7 @@ namespace tau::renderer::transparency
                 volumetrics::use_region_grid(g, pass);
             }
             frame::use_tables(g, pass, w);
-            light_grid::use(g, pass, w.lights);
+            light_grid::use(g, pass, data.lights);
             dir_light_shadows::use(g, pass, t.dir_light);
             light_shadows::use(g, pass, w.local_shadows);
             sky::use(g, pass, w.sky);
@@ -391,7 +396,7 @@ namespace tau::renderer::transparency
                                .predicate_offset = regions::predicate_offset(r.id),
                                .view_hash = r.view_hash,
                                .fog = fogged},
-                              depth, view_stats);
+                              depth, r.id, view_stats);
                     view_stats.regions++;
                 }
             }
@@ -399,7 +404,7 @@ namespace tau::renderer::transparency
         }
         if (!g_lists[0].runs.empty())
         {
-            add_draws(g, w, t, g_lists[0], {.view_hash = view.name_hash, .fog = fogged}, depth, view_stats);
+            add_draws(g, w, t, g_lists[0], {.view_hash = view.name_hash, .fog = fogged}, depth, 0, view_stats);
         }
     }
 

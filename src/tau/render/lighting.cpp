@@ -280,6 +280,7 @@ namespace tau::renderer::lighting
             reflection_probes::use(g, pass, w);
             visbuffer::use_drawn_lod(g, pass, w, t);
             regions::use(g, pass, t);
+            frame::use_region_grids(g, pass, t);
             if (t.dir_light.vis.valid()) { graph::use(g, pass, t.dir_light.vis, graph::access_e::STORAGE_READ); }
             for (const graph::image_h h : {t.gbuffer.normal, t.gbuffer.material, t.gbuffer.emissive})
             {
