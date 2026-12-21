@@ -351,6 +351,7 @@ namespace tau::renderer::regions
         {
             table[i].to_world = to_mat3x4(g_list[i].to_world);
             table[i].to_view = to_mat3x4(inverse(g_list[i].to_world));
+            table[i].prev_to_view = to_mat3x4(inverse(g_list[i].prev_to_world));
             if (const gpu::GlobalData* globals = frame::find_view_globals(g_list[i].view_hash))
             {
                 table[i].view_proj = globals->view_proj;

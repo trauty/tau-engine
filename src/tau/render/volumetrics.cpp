@@ -49,6 +49,7 @@ namespace tau::renderer::volumetrics
         constexpr const char* SOURCE = "FroxelSource";
         constexpr const char* REGION_HISTORY = "FroxelsRegion";
         constexpr const char* REGION_COLUMNS = "FroxelRegions";
+        constexpr const char* REGION_SOURCE = "FroxelRegionSource";
         constexpr VkFormat FORMAT = VK_FORMAT_R16G16B16A16_SFLOAT;
         // the history's blend per frame at least: 50 frames
         constexpr f32 MIN_BLEND = 0.02f;
@@ -129,8 +130,10 @@ namespace tau::renderer::volumetrics
             // the regions' views read (0 until fill_globals, none without it)
             graph::image_h region_integrated;
             graph::image_h region_sh[3];
-            // the GI's rays from region pixels (alpha: the world a cell was lit in)
+            // the GI's rays from region pixels (alpha: the world a cell was lit in), persistent: the GI's world passes
+            // read last frame's for the far sides (region_prev: it holds last frame's)
             graph::image_h region_source;
+            bool region_prev = false;
             VkDeviceAddress region_address = 0;
             // data's lists uploaded (fill_globals' first view)
             bool lists = false;
@@ -147,8 +150,9 @@ namespace tau::renderer::volumetrics
             u32 view_hash = 0;
             u32 dims[3] = {};
             u64 frame = ~0ull;
-            // the source holds that frame's
+            // the source holds that frame's, the virtual grid's source too
             bool source = false;
+            bool region_source = false;
             u32 history_frames = 0;
             // last frame's per-pixel lights' and march's scale
             u32 pixel_scale = 2;
@@ -341,6 +345,7 @@ namespace tau::renderer::volumetrics
             if (g_state.view_hash == 0) { return; }
             const u32 key = g_state.view_hash;
             if (graph::persistent_alive(g, SOURCE, key)) { graph::release_persistent(g, SOURCE, key); }
+            if (graph::persistent_alive(g, REGION_SOURCE, key)) { graph::release_persistent(g, REGION_SOURCE, key); }
             g_state = {};
         }
 
@@ -1046,6 +1051,11 @@ namespace tau::renderer::volumetrics
         const history::pair_t hist = history::persistent_pair(g, t.history, HISTORY, grid_desc(x, y, z));
         t.fog.lit = hist.current;
         t.fog.source = graph::persistent_image(g, SOURCE, grid_desc(gi_dim(x), gi_dim(y), gi_dim(z)), view->name_hash);
+        if (t.regions.count > 0)
+        {
+            g_frame.region_source =
+                graph::persistent_image(g, REGION_SOURCE, grid_desc(gi_dim(x), gi_dim(y), gi_dim(z)), view->name_hash);
+        }
         t.fog.grid = true;
         g_frame.grid = true;
         g_frame.view_hash = view->name_hash;
@@ -1072,6 +1082,8 @@ namespace tau::renderer::volumetrics
         g_stats.pixel_lights = static_cast<u32>(g_frame.pixel_lights.size());
         // last frame's source only where its history holds (not after a cut or a load)
         d.flags |= TAU_FOG_GRID | (consecutive && g_state.source && g_frame.hist_valid ? TAU_FOG_SOURCE_PREV : 0u);
+        g_frame.region_prev =
+            g_frame.region_source.valid() && consecutive && g_state.region_source && g_frame.hist_valid;
         d.dims = {x, y, z};
         d.near = TAU_FROXEL_NEAR;
         d.far = std::max(env.fog_distance * s.distance_scale, 2.0f * TAU_FROXEL_NEAR);
@@ -1090,6 +1102,7 @@ namespace tau::renderer::volumetrics
         g_state.dims[2] = z;
         g_state.frame = now;
         g_state.source = false;
+        g_state.region_source = false;
 
         const u64 voxels = u64(x) * y * z;
         const u64 gi_voxels = u64(gi_dim(x)) * gi_dim(y) * gi_dim(z);
@@ -1189,8 +1202,6 @@ namespace tau::renderer::volumetrics
             g_frame.region_sh[k] =
                 graph::create_image(g, NAMES[k], grid_desc(gi_dim(dims[0]), gi_dim(dims[1]), gi_dim(dims[2])));
         }
-        g_frame.region_source =
-            graph::create_image(g, "FroxelRegionSource", grid_desc(gi_dim(dims[0]), gi_dim(dims[1]), gi_dim(dims[2])));
         const volumetric_settings_t& s = w.settings->graphics.volumetrics;
         pass_t r = d;
         r.regions = true;
@@ -1217,6 +1228,7 @@ namespace tau::renderer::volumetrics
         for (const graph::image_h im : t.fog.gi_sh) { graph::use(g, pass, im, access_e::STORAGE_READ); }
         for (const graph::image_h im : g_frame.region_sh) { graph::use(g, pass, im, access_e::STORAGE_WRITE); }
         graph::use(g, pass, g_frame.region_source, access_e::STORAGE_WRITE);
+        g_state.region_source = true;
 
         pass_t light = r;
         light.main_lit = t.fog.lit;
@@ -1255,12 +1267,15 @@ namespace tau::renderer::volumetrics
         }
         g_frame.dense_jobs.clear();
         if (g_frame.source.valid() && graph::failed(g, g_frame.source)) { g_state.source = false; }
+        if (g_frame.region_source.valid() && graph::failed(g, g_frame.region_source)) { g_state.region_source = false; }
         g_frame.source = {};
     }
 
     bool lights_in_medium() { return g_frame.lights_in_medium; }
 
     bool dense_media() { return !g_frame.dense.empty(); }
+
+    bool region_source_prev() { return g_frame.region_prev && (g_frame.data.flags & TAU_FOG_RAYS) != 0; }
 
     void fill_globals(const graph::graph_t& g, const frame::view_targets_t& t, gpu::GlobalData& globals)
     {
@@ -1339,6 +1354,7 @@ namespace tau::renderer::volumetrics
                 const auto id = [&g](graph::image_h h) { return graph::realized(g, h) ? graph::sampled_id(g, h) : 0u; };
                 d.integrated = id(t.fog.integrated);
                 d.source = id(t.fog.source);
+                d.region_source = g_frame.region_prev ? id(g_frame.region_source) : 0u;
                 for (u32 c = 0; c < 3; c++) { d.gi_sh[c] = id(t.fog.gi_sh[c]); }
                 if (graph::realized(g, t.fog.lights))
                 {
@@ -1351,8 +1367,8 @@ namespace tau::renderer::volumetrics
                 const auto storage = [&g](graph::image_h h)
                 { return graph::realized(g, h) ? graph::storage_id(g, h) : 0u; };
                 d.lights_region = storage(t.fog.lights_region);
-                // the regions' pixels and views: the virtual grid in place of the grid (its source alone where no fog is
-                // drawn: the screen GI's rays)
+                // the regions' pixels and views: the virtual grid in place of the grid (its source alone where no fog
+                // is drawn: the screen GI's rays)
                 if (graph::realized(g, g_frame.region_integrated) || graph::realized(g, g_frame.region_source))
                 {
                     gpu::FogData r = d;
@@ -1434,6 +1450,7 @@ namespace tau::renderer::volumetrics
     {
         use_media(g, pass);
         if (t.fog.source.valid()) { graph::use(g, pass, t.fog.source, graph::access_e::SAMPLED); }
+        if (g_frame.region_prev) { graph::use(g, pass, g_frame.region_source, graph::access_e::SAMPLED); }
     }
 
     namespace

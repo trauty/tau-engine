@@ -329,10 +329,11 @@ float3 bounce_ray(GiData* gi, float3 origin, float3 dir, float handoff, out floa
 // a thread per job: its bounce, E / pi x the world exposure, from gi.bounce_rays cosine rays around the hit's vertex
 // normal (bounce_ray, the handoff by the cell's cascade); last frame's cache and probes (the shade writes after). Each
 // ray through the fog as the probes' rays (gi_probes.slang), its own light standing in for the probe's mean. Noise from
-// the entry's key and the frame: the same whatever the job order
+// the entry's key and the frame: the same whatever the job order. Switch FAR_SIDES: a far side's cells read its
+// region's virtual grid (GiData.anchor_regions)
 [shader("compute")]
 [numthreads(TAU_GI_CACHE_GROUP, 1, 1)]
-void cs_gi_cache_bounce(uint3 tid: SV_DispatchThreadID)
+void cs_gi_cache_bounce<let FAR_SIDES : bool>(uint3 tid: SV_DispatchThreadID)
 {
     GiData* gi = gi_data();
     uint* c = counters(gi);
@@ -352,6 +353,7 @@ void cs_gi_cache_bounce(uint3 tid: SV_DispatchThreadID)
         const uint rays = min(gi.bounce_rays, TAU_GI_BOUNCE_MAX_RAYS);
         FogData* fog = fog_data();
         const bool fog_rays = fog != nullptr && (fog.flags & TAU_FOG_RAYS) != 0u;
+        const uint region = FAR_SIDES && fog_rays ? anchor_region(gi, s.position) : 0u;
         for (uint r = 0; r < rays; ++r)
         {
             const uint3 q = pcg3d(uint3(key, r, gi.frame + globals.noise_offset));
@@ -365,8 +367,9 @@ void cs_gi_cache_bounce(uint3 tid: SV_DispatchThreadID)
                 const FogMedium m = fog_medium(fog, origin);
                 const float T = exp(-fog_optical_depth(fog, origin, dir, t));
                 float3 J;
-                if ((fog.flags & TAU_FOG_SOURCE_PREV) != 0u &&
-                    froxel_source(fog, origin + dir * min(0.5f * t, TAU_FOG_SOURCE_MAX), J))
+                if (FAR_SIDES ? world_source_prev(fog, origin + dir * min(0.5f * t, TAU_FOG_SOURCE_MAX), region, J)
+                              : (fog.flags & TAU_FOG_SOURCE_PREV) != 0u &&
+                                    froxel_source(fog, origin + dir * min(0.5f * t, TAU_FOG_SOURCE_MAX), J))
                 {
                     J *= world_exposure / max(globals.prev_exposure, 1e-30f);
                 }

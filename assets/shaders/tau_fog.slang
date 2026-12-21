@@ -1138,20 +1138,21 @@ public bool froxel_source_current(FogData* f, float3 q, out float3 J)
     return true;
 }
 
-// the virtual grid's source (f: volumetrics' region_fog) after this frame's froxels at q, the view's camera space (the
-// region pixels' G-buffer frame), from the cells lit in world `world` (a region id, the source's alpha; 0 the view's
-// own): trilinear over those taps alone (a tap of another world weighs nothing), false where none is
-public bool virtual_source(FogData* f, float3 q, uint world, out float3 J)
+// the virtual grid's source at q, the view's camera space (the region pixels' G-buffer frame), from the cells lit in
+// world `world` (a region id, 0 the view's own): trilinear over those taps alone (a tap of another world weighs nothing),
+// false where none is. This frame's after its froxels (f: volumetrics' region_fog), or last frame's (prev: the view's
+// FogData.region_source, through last frame's projection, world last frame's id)
+bool virtual_source_in(FogData* f, float3 q, uint world, bool prev, out float3 J)
 {
     J = 0.0f;
-    if (f == nullptr || f.source == TAU_BINDLESS_NONE) { return false; }
+    if (f == nullptr || (prev ? f.region_source : f.source) == TAU_BINDLESS_NONE) { return false; }
     float3 c;
-    if (!froxel_coord(f, globals.view_proj, q, c)) { return false; }
+    if (!froxel_coord(f, prev ? globals.prev_view_proj : globals.view_proj, q, c)) { return false; }
     const int3 dim = int3(froxel_gi_dims(f));
     const float3 t = c * float3(dim) - 0.5f;
     const int3 i = int3(floor(t));
     const float3 a = t - float3(i);
-    Texture3D tex = getTexture3D(f.source);
+    Texture3D tex = getTexture3D(prev ? f.region_source : f.source);
     float4 sum = 0.0f;
     for (uint k = 0u; k < 8u; ++k)
     {
@@ -1164,6 +1165,25 @@ public bool virtual_source(FogData* f, float3 q, uint world, out float3 J)
     if (sum.a <= 1e-4f) { return false; }
     J = sum.rgb / sum.a;
     return true;
+}
+
+// virtual_source_in this frame (f: volumetrics' region_fog)
+public bool virtual_source(FogData* f, float3 q, uint world, out float3 J)
+{ return virtual_source_in(f, q, world, false, J); }
+
+// the medium's source function x the exposure it was written at for the GI's world passes (before this frame's
+// froxels: last frame's, at globals.prev_exposure) at a world point p their rays serve region's pixels from
+// (anchor_region): a far side's (region != 0) from last frame's virtual grid (f.region_source), the cells lit in its
+// world then, through its link then; the view's own from the grid (TAU_FOG_SOURCE_PREV); false where none holds p (a
+// region new this frame, p outside its cells)
+public bool world_source_prev(FogData* f, float3 p, uint region, out float3 J)
+{
+    J = 0.0f;
+    if (region == 0u) { return (f.flags & TAU_FOG_SOURCE_PREV) != 0u && froxel_source(f, p, J); }
+    if (globals.regions == 0u) { return false; }
+    const ViewRegion v = view_region(region);
+    return v.prev_id != TAU_REGION_NEW &&
+           virtual_source_in(f, mul(v.prev_to_view, float4(p, 1.0f)), v.prev_id, true, J);
 }
 
 // the medium's source function at p for a GI estimate gi (E / pi, the mean incoming radiance, in the caller's units):

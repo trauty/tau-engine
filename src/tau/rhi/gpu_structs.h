@@ -192,6 +192,8 @@ namespace tau::gpu
         // its link's surface in the view's camera space as the G-buffer holds it, the camera's side >= 0: where the
         // view's ray enters the region's world
         float4 plane;
+        // to_view as it was last frame (its links moved since)
+        float3x4 prev_to_view; // rows
     };
 
     // regions.slang: a surface whose pixels in the parent region (0: the view's own) become the region
@@ -491,10 +493,10 @@ namespace tau::gpu
         uint _pad0;
         LightRefs lights;
         DecalRefs decals;
-        uint anchor_count; // anchors
-        uint frame;        // frames since the GI started, + 1 in the cache's frame words
-        uint bounce_rays;  // per cache shade (gi.bounce_rays), 0: the probes' irradiance at the cell
-        uint _pad2;
+        uint anchor_count;   // anchors
+        uint frame;          // frames since the GI started, + 1 in the cache's frame words
+        uint bounce_rays;    // per cache shade (gi.bounce_rays), 0: the probes' irradiance at the cell
+        uint anchor_regions; // byte i: the view region anchor i's view is (0: the main view's own)
         uint cache_budget;
         uint shadowed_lights; // the shading's lights with a shadow test at most (the brightest)
         uint flags;           // TAU_GI_BOUNCE
@@ -819,7 +821,9 @@ namespace tau::gpu
         // its block's nearest pixel's (fog_apply takes a pixel's own region's texels only; the march's beside its
         // guide in dense_depth's alpha)
         uint lights_region;
-        uint _pad;
+        // last frame's virtual grid's source (sampled id, 3D, the source's dims; alpha the region whose world each cell
+        // was lit in then), for the GI's world passes serving a far side (GiData.anchor_regions); 0: none
+        uint region_source;
     };
 
     // a dense fog volume (fog_volume_t, mode DENSE; tau_fog.slang, fog_dense.slang): the density baked into a texture
@@ -1630,7 +1634,7 @@ namespace tau::gpu
     X(DecalGridParams, 48)                                                                                             \
     X(ReflProbeGridParams, 16)                                                                                         \
     X(RegionDirLight, 16)                                                                                              \
-    X(ViewRegion, 272)                                                                                                 \
+    X(ViewRegion, 320)                                                                                                 \
     X(RegionLink, 16)                                                                                                  \
     X(RegionCount, 32)                                                                                                 \
     X(RegionParams, 64)

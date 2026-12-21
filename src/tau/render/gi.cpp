@@ -68,10 +68,12 @@ namespace tau::renderer::gi
         pipelines::pipeline_h g_accept;
         pipelines::pipeline_h g_args;
         pipelines::pipeline_h g_bin;
-        pipelines::pipeline_h g_bounce;
         pipelines::pipeline_h g_shade_plain;
         pipelines::pipeline_h g_view;
-        pipelines::pipeline_h g_update;
+        // switch far_sides: the fog on the rays of a far side's probes and cache cells from its region's virtual grid
+        // (GiData.anchor_regions)
+        pipelines::family_h g_bounce;
+        pipelines::family_h g_update;
         pipelines::pipeline_h g_overlay_probes;
         pipelines::pipeline_h g_overlay_rays;
         pipelines::pipeline_h g_overlay_volume_probes;
@@ -171,6 +173,8 @@ namespace tau::renderer::gi
             // the views the cache's cells follow: the main view's position, the far sides' cameras (add_far_sides)
             vec4 anchors[TAU_GI_ANCHORS] = {};
             u32 anchor_count = 0;
+            // byte i: anchor i's view region (GiData.anchor_regions)
+            u32 anchor_regions = 0;
             // per cache shade, 0: the probes' bounce (or none)
             u32 bounce_rays = 0;
             f32 world_exposure = 1.0f;
@@ -449,10 +453,11 @@ namespace tau::renderer::gi
         // window of probes square to the exit from a cell behind it on, its camera an anchor of the cache; none where
         // the box reaches into the main cascades' window of that level (a volume wins inside it: the main view's own
         // surroundings stay theirs). At most max_count (and TAU_GI_ANCHORS - 1), levels in order; past the volume the
-        // far side reads the cascades
-        void add_far_sides(const vec3& center, f32 base_spacing, u32 count, u32 max_count,
+        // far side reads the cascades. anchor_regions: byte i anchor i's region where the world passes read the far
+        // sides' fog (volumetrics::region_source_prev)
+        void add_far_sides(const vec3& center, f32 base_spacing, u32 count, u32 max_count, bool region_fog,
                            std::vector<render_scene_t::gi_volume_t>& out, vec4 (&anchors)[TAU_GI_ANCHORS],
-                           u32& anchor_count)
+                           u32& anchor_count, u32& anchor_regions)
         {
             const u32 end = 1 + std::min(max_count, TAU_GI_ANCHORS - 1);
             for (const regions::region_t& r : regions::list())
@@ -486,6 +491,7 @@ namespace tau::renderer::gi
                 v.world[3] = vec4(mid, 1.0f);
                 std::fill_n(v.dims, 3, static_cast<u32>(TAU_GI_PROBE_DIM));
                 out.push_back(v);
+                if (region_fog) { anchor_regions |= r.id << (8 * anchor_count); }
                 anchors[anchor_count++] = vec4(cam, 1.0f);
             }
         }
@@ -635,6 +641,8 @@ namespace tau::renderer::gi
             u32 volume_count = 0;
             u32 volume_atlas_w = 0;
             u32 volume_atlas_h = 0;
+            // BOUNCE, UPDATE: the far_sides kernels
+            bool far_sides = false;
         };
 
         void record_dispatch(const graph::record_ctx_t& rc, const void* data)
@@ -723,7 +731,12 @@ namespace tau::renderer::gi
             case kind_e::BIN:
             case kind_e::BOUNCE:
                 // a thread per job
-                if (!pipelines::bind(rc, p.kind == kind_e::BIN ? g_bin : g_bounce, globals)) { return; }
+                if (!pipelines::bind(rc,
+                                     p.kind == kind_e::BIN ? g_bin : pipelines::kernel(g_bounce, p.far_sides ? 1u : 0u),
+                                     globals))
+                {
+                    return;
+                }
                 vkCmdDispatchIndirect(rc.cmd, graph::buffer(*rc.graph, p.counters), 4);
                 break;
             case kind_e::SHADE:
@@ -742,7 +755,7 @@ namespace tau::renderer::gi
                 break;
             }
             case kind_e::UPDATE:
-                if (!pipelines::bind(rc, g_update, globals)) { return; }
+                if (!pipelines::bind(rc, pipelines::kernel(g_update, p.far_sides ? 1u : 0u), globals)) { return; }
                 // the sets are distinct cascades and the volume: disjoint probes and tiles
                 for (u32 k = 0; k < p.trace_count; k++)
                 {
@@ -872,12 +885,12 @@ namespace tau::renderer::gi
         g_accept = pipelines::find(CACHE_PATH, "cs_gi_cache_accept");
         g_args = pipelines::find(CACHE_PATH, "cs_gi_cache_args");
         g_bin = pipelines::find(CACHE_PATH, "cs_gi_cache_bin");
-        g_bounce = pipelines::find(CACHE_PATH, "cs_gi_cache_bounce");
+        g_bounce = pipelines::find_family(CACHE_PATH, "cs_gi_cache_bounce", {"far_sides"});
         g_shade = pipelines::find_family(CACHE_PATH, "cs_gi_cache_shade");
         g_shade_shaded = pipelines::find_family(CACHE_PATH, "cs_gi_cache_shade_shaded");
         g_shade_plain = pipelines::find(CACHE_PATH, "cs_gi_cache_shade_plain");
         g_view = pipelines::find(CACHE_PATH, "cs_gi_cache_view");
-        g_update = pipelines::find(PROBES_PATH, "cs_gi_probe_update");
+        g_update = pipelines::find_family(PROBES_PATH, "cs_gi_probe_update", {"far_sides"});
         g_overlay_probes = pipelines::find(OVERLAY_PATH, "fs_gi_overlay_probes");
         g_overlay_rays = pipelines::find(OVERLAY_PATH, "fs_gi_overlay_rays");
         g_overlay_volume_probes = pipelines::find(OVERLAY_PATH, "fs_gi_overlay_volume_probes");
@@ -898,6 +911,7 @@ namespace tau::renderer::gi
         g_accept = {};
         g_args = {};
         g_bin = {};
+        g_bounce = {};
         g_shade = {};
         g_shade_shaded = {};
         g_shade_plain = {};
@@ -977,8 +991,10 @@ namespace tau::renderer::gi
         const f32 spacing = std::max(scene->environment.probe_spacing * s.spacing_scale, 0.01f);
         vec4 anchors[TAU_GI_ANCHORS] = {vec4(center, 1.0f)};
         u32 anchor_count = 1;
+        u32 anchor_regions = 0;
         std::vector<render_scene_t::gi_volume_t> wanted = scene->gi_volumes;
-        add_far_sides(center, spacing, s.cascades, s.far_sides, wanted, anchors, anchor_count);
+        add_far_sides(center, spacing, s.cascades, s.far_sides, volumetrics::region_source_prev(), wanted, anchors,
+                      anchor_count, anchor_regions);
         g_stats.far_sides = anchor_count - 1;
         sync_volumes(g, g_state, wanted, scene->gi_volumes.size(), reset);
 
@@ -1167,6 +1183,7 @@ namespace tau::renderer::gi
         };
         std::copy_n(anchors, anchor_count, g_frame.anchors);
         g_frame.anchor_count = anchor_count;
+        g_frame.anchor_regions = anchor_regions;
 
         const u32 view_hash = w.main_view;
         g_state.built = true;
@@ -1205,6 +1222,7 @@ namespace tau::renderer::gi
                              .class_bins = g_frame.class_bins,
                              .counters = b.counters,
                              .volume_probes = volume_probes};
+        d.far_sides = g_frame.anchor_regions != 0;
         const volume_frame_t* traced_volume =
             g_frame.volume_traced != ~0u ? &g_frame.volumes[g_frame.volume_traced] : nullptr;
 
@@ -1381,6 +1399,7 @@ namespace tau::renderer::gi
             d.decals = main.decals.count > 0 ? decals::refs(g, main.decals) : gpu::DecalRefs{};
             std::copy_n(g_frame.anchors, TAU_GI_ANCHORS, d.anchors);
             d.anchor_count = g_frame.anchor_count;
+            d.anchor_regions = g_frame.anchor_regions;
             d.bounce_rays = g_frame.bounce_rays;
             if (b.bounce.valid()) { d.bounce = graph::address(g, b.bounce); }
             // the frame the passes ran in (build counted it already)

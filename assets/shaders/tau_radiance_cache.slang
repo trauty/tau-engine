@@ -30,6 +30,25 @@ float anchor_distance(GiData* gi, float3 pos)
     return d;
 }
 
+// the view region the anchor nearest pos is the view of (GiData.anchor_regions; 0: the main view's own): the view the GI
+// at pos serves (a far side's probes and cache cells its region's pixels)
+public uint anchor_region(GiData* gi, float3 pos)
+{
+    if (gi.anchor_regions == 0u) { return 0u; }
+    uint nearest = 0u;
+    float d = length(pos - gi.anchors[0].xyz) * gi.anchors[0].w;
+    for (uint i = 1; i < min(gi.anchor_count, TAU_GI_ANCHORS); ++i)
+    {
+        const float di = length(pos - gi.anchors[i].xyz) * gi.anchors[i].w;
+        if (di < d)
+        {
+            d = di;
+            nearest = i;
+        }
+    }
+    return (gi.anchor_regions >> (8u * nearest)) & 0xFFu;
+}
+
 public CacheKey cache_key(GiData* gi, float3 pos, float3 normal)
 {
     const float dist = anchor_distance(gi, pos);
