@@ -92,9 +92,6 @@ public float dir_light_visibility(DirLightMaps m, float3 pos, float3 ng, DrawnLo
                : 0.0f;
 }
 
-public float dir_light_visibility(float3 pos, float3 ng, DrawnLod lod)
-{ return dir_light_visibility(dir_light_maps(), pos, ng, lod); }
-
 // the directional light without its shadow, 0 below the geometric surface; ng: the geometric normal (terminator)
 public float3 eval_dir_light_unshadowed(float3 ng, float3 n, float3 v, float3 albedo, float roughness, float metallic)
 {
@@ -116,10 +113,6 @@ public float3 eval_dir_light_in<let DENSE : bool>(DirLightMaps m, float3 pos, fl
                ? dir_light * (vis * (DENSE ? fog_dir_light_transmittance_dense(pos) : fog_dir_light_transmittance(pos)))
                : 0.0f;
 }
-
-public float3 eval_dir_light_in<let DENSE : bool>(float3 pos, float3 ng, float3 n, float3 v, float3 albedo,
-                                                  float roughness, float metallic, DrawnLod lod)
-{ return eval_dir_light_in<DENSE>(dir_light_maps(), pos, ng, n, v, albedo, roughness, metallic, lod); }
 
 // one point/spot light's unshadowed BRDF x cos x incident radiance, 0 below the geometric surface; the medium between
 // them is the caller's (light_medium_transmittance where the light arrives)
@@ -695,42 +688,44 @@ float3 eval_area_lights_masked<let MEDIUM : int, let UNTESTED : bool>(LightRefs 
 // the GI's secondary shading (the radiance cache): Lambert, and coarse visibility, its samples averaged over many rays,
 // cells and frames: one 2x2 gather in the directional light's cascades or a light's atlas face, else a ray
 
-public float dir_light_visibility_coarse(float3 pos, float3 ng)
+public float dir_light_visibility_coarse(DirLightMaps m, float3 pos, float3 ng)
 {
     if ((globals.dir_light_flags & TAU_DIR_LIGHT_SHADOWS) == 0u) { return 1.0f; }
     if ((globals.dir_light_flags & TAU_DIR_LIGHT_MAPS) != 0u)
     {
         float vis;
-        if (dir_light_shadow_coarse(pos, ng, vis)) { return vis; }
+        if (dir_light_shadow_coarse(m, pos, ng, vis)) { return vis; }
     }
     return trace_visible(offset_ray_origin(pos, ng), globals.dir_light_direction.xyz, 1e5f, TAU_RAY_MASK_SHADOW) ? 1.0f
                                                                                                              : 0.0f;
 }
 
-public float3 eval_dir_light_coarse(float3 pos, float3 ng, float3 n, float3 albedo)
+public float3 eval_dir_light_coarse(DirLightMaps m, float3 pos, float3 ng, float3 n, float3 albedo)
 {
     const float3 dir_light = eval_dir_light_unshadowed(ng, n, ng, albedo, -1.0f, 0.0f);
     if (all(dir_light <= 0.0f)) { return 0.0f; }
-    const float vis = dir_light_visibility_coarse(pos, ng);
+    const float vis = dir_light_visibility_coarse(m, pos, ng);
     return vis > 0.0f ? dir_light * (vis * fog_dir_light_transmittance_dense(pos)) : 0.0f;
 }
 
-// visibility in the medium (the froxels, particles): one 2x2 comparison, no normal offset and no filter (a froxel and
-// its history are wider than a texel); beyond the directional light's cascades lit, without cascades one ray
-public float dir_light_visibility_volume(float3 pos)
+// visibility in the medium (the froxels, the dense march): one 2x2 comparison, no normal offset and no filter (a froxel
+// and its history are wider than a texel); beyond m's cascades lit, without cascades one ray. A view region without a
+// set of its own (its count read back empty) reads the view's: no ray per cell, no lit cells in the fog's history
+public float dir_light_visibility_volume(DirLightMaps m, float3 pos)
 {
     if ((globals.dir_light_flags & TAU_DIR_LIGHT_SHADOWS) == 0u) { return 1.0f; }
     if ((globals.dir_light_flags & TAU_DIR_LIGHT_MAPS) == 0u)
     {
         return trace_visible(pos, globals.dir_light_direction.xyz, 1e5f, TAU_RAY_MASK_SHADOW) ? 1.0f : 0.0f;
     }
+    if (m.region != 0u && m.region_cascades == 0u) { m = dir_light_maps(); }
     float4 q;
-    const int ci = dir_light_cascade_at(pos, 0.0f, 1.0f / float(globals.dir_light_shadow_res), q);
+    const int ci = dir_light_cascade_at(m, pos, 0.0f, 1.0f / float(globals.dir_light_shadow_res), q);
     if (ci < 0) { return 1.0f; }
     const uint c = uint(ci);
-    const DirLightCascade sc = dir_light_cascade(c);
+    const DirLightCascade sc = dir_light_cascade(m, c);
     const float2 uv = q.xy * 0.5f + 0.5f;
-    const float4 d = getTexture(globals.dir_light_atlas)
+    const float4 d = getTexture(m.atlas())
                          .GatherRed(getSampler(SAMPLER_LINEAR_CLAMP),
                                     (uv + float2(float(c & 1u), float(c >> 1u))) * 0.5f);
     return dot(float4(d >= q.z - sc.info.x / sc.info.y), 0.25f);

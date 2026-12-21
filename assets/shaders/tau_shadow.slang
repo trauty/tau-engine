@@ -41,7 +41,6 @@ public DirLightMaps dir_light_maps()
 }
 
 public DirLightCascade dir_light_cascade(DirLightMaps m, uint c) { return ((DirLightCascades*)m.cascades()).cascades[c]; }
-public DirLightCascade dir_light_cascade(uint c) { return dir_light_cascade(dir_light_maps(), c); }
 
 // a view region pixel's maps (region 0: the view's own pixel): with TAU_DIR_LIGHT_REGION_MAPS its region's own
 // cascades (none: every lookup misses, a ray), else the view's
@@ -96,9 +95,6 @@ public int dir_light_cascade_at(DirLightMaps m, float3 pos, float3 ng, float bor
     return -1;
 }
 
-public int dir_light_cascade_at(float3 pos, float3 ng, float border, out float4 q)
-{ return dir_light_cascade_at(dir_light_maps(), pos, ng, border, q); }
-
 // optimized PCF (Castano 2013): 5x5 texels in 9 bilinear taps, each one gather compared and weighted by hand; fixed
 // taps (nothing here leans on a temporal AA)
 public bool dir_light_shadow_pcf(DirLightMaps m, float3 pos, float3 ng, out float vis)
@@ -151,21 +147,18 @@ public bool dir_light_shadow_pcf(DirLightMaps m, float3 pos, float3 ng, out floa
     return true;
 }
 
-public bool dir_light_shadow_pcf(float3 pos, float3 ng, out float vis)
-{ return dir_light_shadow_pcf(dir_light_maps(), pos, ng, vis); }
-
 // the GI's secondary shading (its samples average over many rays, cells and frames): the same normal offset and depth
 // bias as the filters, one 2x2 gather at the centre; false outside every cascade (the caller traces)
-public bool dir_light_shadow_coarse(float3 pos, float3 ng, out float vis)
+public bool dir_light_shadow_coarse(DirLightMaps m, float3 pos, float3 ng, out float vis)
 {
     vis = 1.0f;
     float4 q;
-    const int ci = dir_light_cascade_at(pos, ng, 2.0f / float(globals.dir_light_shadow_res), q);
+    const int ci = dir_light_cascade_at(m, pos, ng, 2.0f / float(globals.dir_light_shadow_res), q);
     if (ci < 0) { return false; }
     const uint c = uint(ci);
-    const DirLightCascade sc = dir_light_cascade(c);
+    const DirLightCascade sc = dir_light_cascade(m, c);
     const float2 uv = q.xy * 0.5f + 0.5f;
-    const float4 d = getTexture(globals.dir_light_atlas)
+    const float4 d = getTexture(m.atlas())
                          .GatherRed(getSampler(SAMPLER_LINEAR_CLAMP),
                                     (uv + float2(float(c & 1u), float(c >> 1u))) * 0.5f);
     vis = dot(float4(d >= q.z - 0.5f * sc.info.x / sc.info.y), 0.25f);
@@ -282,10 +275,6 @@ public bool dir_light_shadow_pcss(DirLightMaps m, float3 pos, float3 ng, float2 
     vis = lit / 16.0f;
     return true;
 }
-
-public bool dir_light_shadow_pcss(float3 pos, float3 ng, float2 noise, uint minmax, bool need_width, out float vis,
-                                  out float width)
-{ return dir_light_shadow_pcss(dir_light_maps(), pos, ng, noise, minmax, need_width, vis, width); }
 
 // a light's faces: the cube faces of a point / tube / rect light (+x, -x, +y, -y, +z, -z), one face along a spot's
 // axis; rendering and lookups share these (light_shadows.cpp face_basis / face_scale mirror them)

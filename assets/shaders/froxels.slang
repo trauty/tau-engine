@@ -16,7 +16,8 @@
 // the columns whose tile shows one. cs_froxel_columns gives each column a region (of those among its pixels the
 // deepest, then the most frequent), cs_froxel_dilate the columns within 2 of one (the smooth lookup's reach); a cell
 // wholly before its chain's first surface copies the main grid's, the others light their point in the world past the
-// surfaces in front of it, their history through last frame's links, kept while the column follows the same chain.
+// surfaces in front of it (the directional light through that world's cascades), their history through last frame's
+// links, kept while the column follows the same chain.
 // Its source (the GI's rays from region pixels) carries the world each cell was lit in
 import tau_fog;
 import tau_globals;
@@ -27,6 +28,7 @@ import tau_noise;
 import tau_probes;
 import tau_regions;
 import tau_sampling;
+import tau_shadow;
 import tau_sh;
 import tau_sky;
 import tau_view;
@@ -34,15 +36,16 @@ import tau_world_grid;
 
 #include "tau/rhi/shader_shared.h"
 
-// the directional light's illuminance scattered in the medium at pos (raw), 0 off; DENSE: through the dense volumes too
-float3 dir_light_in_medium<let DENSE : bool>(FogData* f, FroxelParams p, float3 pos)
+// the directional light's illuminance scattered in the medium at pos (raw) through m's cascades, 0 off; DENSE: through
+// the dense volumes too
+float3 dir_light_in_medium<let DENSE : bool>(FogData* f, FroxelParams p, DirLightMaps m, float3 pos)
 {
     if ((p.flags & TAU_FROXEL_DIR_LIGHT) == 0u || (globals.dir_light_flags & TAU_DIR_LIGHT_VALID) == 0u ||
         globals.dir_light_direction.y <= -0.1f)
     {
         return 0.0f;
     }
-    const float vis = dir_light_visibility_volume(pos);
+    const float vis = dir_light_visibility_volume(m, pos);
     if (vis <= 0.0f) { return 0.0f; }
     const float t = DENSE ? fog_dir_light_transmittance_dense(pos) : fog_dir_light_transmittance(pos);
     return globals.dir_light_illuminance.xyz * (vis * t * f.dir_light_volumetric);
@@ -226,7 +229,7 @@ void froxel_gi<let MEDIUM : int, let DENSE : bool, let REGIONS : bool>(uint3 tid
     float3 J = 0.0f;
     if (m.sigma_t > 1e-6f)
     {
-        float3 E = dir_light_in_medium<DENSE>(f, p, pos);
+        float3 E = dir_light_in_medium<DENSE>(f, p, REGIONS ? region_dir_light_maps(world) : dir_light_maps(), pos);
         if ((p.flags & TAU_FROXEL_LOCAL) != 0u)
         {
             E += local_in_medium<false, MEDIUM>(p.lights, pos, pos, pos, 1u, float3(0.0f), 0.0f, false);
@@ -290,6 +293,7 @@ void froxel_light<let NEAR : bool, let MEDIUM : int, let DENSE : bool, let REGIO
     // the camera in pos's world; the froxel centre in last frame's grid (through last frame's links) and the region
     // its column had then (the chain is done with before the lighting: registers)
     float3 cam = 0.0f;
+    uint world = 0u;
     float4 region_pclip = 0.0f;
     uint prev_region = 0u;
     if (REGIONS)
@@ -299,6 +303,7 @@ void froxel_light<let NEAR : bool, let MEDIUM : int, let DENSE : bool, let REGIO
         seg_a = w.point(seg_a);
         seg_b = w.point(seg_b);
         cam = w.point(globals.camera_pos.xyz);
+        world = w.region;
         const float3 cpos = froxel_world((float2(tid.xy) + 0.5f) / dim.xy, froxel_depth(f, float(tid.z) + 0.5f));
         region_pclip = chain_prev_clip(chain, cpos);
         prev_region = region_prev_id(region);
@@ -311,7 +316,8 @@ void froxel_light<let NEAR : bool, let MEDIUM : int, let DENSE : bool, let REGIO
         // the light leaves towards the camera
         const float3 wo = normalize((REGIONS ? cam : globals.camera_pos.xyz) - pos);
         // in-scattered radiance per unit sigma_s: raw from the lights, x exposure from the GI
-        float3 Ls = dir_light_in_medium<DENSE>(f, p, pos) * hg_phase(dot(-globals.dir_light_direction.xyz, wo), m.g);
+        float3 Ls = dir_light_in_medium<DENSE>(f, p, REGIONS ? region_dir_light_maps(world) : dir_light_maps(), pos) *
+                    hg_phase(dot(-globals.dir_light_direction.xyz, wo), m.g);
         if ((p.flags & (TAU_FROXEL_LOCAL | TAU_FROXEL_SKIP_LOCAL)) == TAU_FROXEL_LOCAL)
         {
             Ls += local_in_medium<NEAR, MEDIUM>(p.lights, pos, seg_a, seg_b, p.near_taps, wo, m.g,

@@ -10,9 +10,10 @@ namespace tau::renderer::stats { struct sink_t; } // namespace tau::renderer::st
 // the directional light cascades (dir_light_shadows.slang), per view: the visible depth range (the view's own pixels),
 // the fit on the GPU, then per cascade the geometry culling in cascade mode and its casters into a quadrant of the
 // view's depth atlas; cascades whose projection holds and whose casters did not change keep their quadrant. A view
-// region (regions.h) reads the view's (a ray outside them) or, with shadows.region_cascades, a set of its own built the
+// region (regions.h) reads a set of its own (shadows.region_cascades; off: the view's, a ray outside them) built the
 // same way over its pixels through its camera: in a slot its chain of links keeps (another chain takes it over, an
-// idle one gives its atlas back), none for a region the last count read back found empty (a ray)
+// idle one gives its atlas back), none for a region the last count read back found empty (a ray; the medium reads the
+// view's)
 namespace tau::renderer::dir_light_shadows
 {
     void init();

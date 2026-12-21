@@ -22,6 +22,7 @@ import tau_lighting;
 import tau_material;
 import tau_meshlet;
 import tau_refl_probes;
+import tau_shadow;
 import tau_sh;
 import tau_sky;
 import tau_tier;
@@ -200,7 +201,8 @@ struct TransparentLight<let FULL : int, let UNTESTED : bool> : ILightContext
         {
             if (s.visibility > 0.0f && any(s.illuminance > 0.0f))
             {
-                s.visibility = dir_light_visibility(pos, ng, no_drawn_lod());
+                // a region's glass: its globals hold its own cascades (dir_light_shadows::fill_region_globals)
+                s.visibility = dir_light_visibility(dir_light_maps(), pos, ng, no_drawn_lod());
                 if (s.visibility > 0.0f)
                 {
                     s.visibility *=
@@ -237,8 +239,11 @@ float3 transparent_standard<let FULL : int, let UNTESTED : bool>(TransparentLigh
 {
     const float3 alb = m.albedo * (1.0f - m.transmission);
     float3 radiance =
-        FULL != 0 ? eval_dir_light_in<true>(c.pos, c.ng, m.normal, c.v, alb, m.roughness, m.metallic, no_drawn_lod())
-                  : eval_dir_light_in<false>(c.pos, c.ng, m.normal, c.v, alb, m.roughness, m.metallic, no_drawn_lod());
+        FULL != 0
+            ? eval_dir_light_in<true>(dir_light_maps(), c.pos, c.ng, m.normal, c.v, alb, m.roughness, m.metallic,
+                                      no_drawn_lod())
+            : eval_dir_light_in<false>(dir_light_maps(), c.pos, c.ng, m.normal, c.v, alb, m.roughness, m.metallic,
+                                       no_drawn_lod());
     radiance += eval_local_lights<1, FULL != 0 ? 2 : 0, UNTESTED>(c.lights, c.pos, c.ng, m.normal, c.v, alb,
                                                                   m.roughness, m.metallic, no_drawn_lod());
     if ((globals.flags & TAU_GLOBAL_NO_SURFACE_GI) != 0u) { return radiance; }

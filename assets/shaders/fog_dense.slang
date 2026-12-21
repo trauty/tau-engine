@@ -17,8 +17,8 @@
 //    colour x T_grid x T + S_grid + that), blended into its own history at the medium's mean depth, and the dense
 //    extinction's mean depth and spread (the transparent surfaces and the per-pixel lights take the share before
 //    theirs). With view regions (switch REGIONS) a texel takes its block's nearest pixel's region (beside its guide):
-//    its ray is cut where it crosses the region's surfaces, each piece marched in its world, the grid read from the
-//    virtual one
+//    its ray is cut where it crosses the region's surfaces, each piece marched in its world (the directional light
+//    through that world's cascades), the grid read from the virtual one
 import tau_fog;
 import tau_globals;
 import tau_lighting;
@@ -26,6 +26,7 @@ import tau_lights;
 import tau_noise;
 import tau_regions;
 import tau_sampling;
+import tau_shadow;
 import tau_sh;
 import tau_view;
 import tau_world_grid;
@@ -210,15 +211,15 @@ FogDenseParams march_params() { return getBufferAs<FogDenseParams>(pc.object_buf
 
 groupshared float4 g_cur[TAU_FOG_DENSE_GROUP * TAU_FOG_DENSE_GROUP];
 
-// the light scattered towards wo per unit sigma_s at pos (raw radiance) by the directional light and the local lights,
-// each through its shadows and the medium, with the Henyey-Greenstein phase
-float3 dense_light(FogDenseParams p, FogData* f, LightMedium lm, float3 pos, float3 wo, float g)
+// the light scattered towards wo per unit sigma_s at pos (raw radiance) by the directional light (through dm's
+// cascades) and the local lights, each through its shadows and the medium, with the Henyey-Greenstein phase
+float3 dense_light(FogDenseParams p, FogData* f, LightMedium lm, DirLightMaps dm, float3 pos, float3 wo, float g)
 {
     float3 L = 0.0f;
     if ((p.flags & TAU_FROXEL_DIR_LIGHT) != 0u && (globals.dir_light_flags & TAU_DIR_LIGHT_VALID) != 0u &&
         globals.dir_light_direction.y > -0.1f)
     {
-        const float vis = dir_light_visibility_volume(pos);
+        const float vis = dir_light_visibility_volume(dm, pos);
         if (vis > 0.0f)
         {
             L += globals.dir_light_illuminance.xyz *
@@ -270,13 +271,14 @@ float brick_exit(FogDenseVolume* v, float3 q, float3 dl)
     return max(min(t.x, min(t.y, t.z)), 0.0f);
 }
 
-// the march over the dense boxes along the texel's ray over [t0, t1] (t: the view's ray's length) in one world: cam and
-// the unit ray d are the camera and the ray there (REGIONS: a piece of a region's ray), fv the grid read along the
-// view's ray at screen uv. Adds to the in-scatter S, the grid's in-scatter it hides H, the transmittance T, the
+// the march over the dense boxes along the texel's ray over [t0, t1] (t: the view's ray's length) in one world: cam,
+// the unit ray d and the cascades dm are the camera, the ray and the directional light's cascades there (REGIONS: a
+// piece of a region's ray), fv the grid read along the view's ray at screen uv. Adds to the in-scatter S, the grid's in-scatter it hides H, the transmittance T, the
 // extinction's moments mom; grid_prev: the grid where the march left it (set: started), up to t1 when it marched.
 // Nothing for a texel off the image (valid false)
 void dense_span<let REGIONS : bool>(FogDenseParams p, FogData* f, FogData* fv, bool valid, uint2 px, float2 uv,
-                                    float ray_scale, float3 cam, float3 d, float t0, float t1, inout float3 S,
+                                    float ray_scale, float3 cam, float3 d, DirLightMaps dm, float t0, float t1,
+                                    inout float3 S,
                                     inout float3 H, inout float T, inout float3 mom, inout float4 grid_prev,
                                     inout bool started)
 {
@@ -367,7 +369,7 @@ void dense_span<let REGIONS : bool>(FogDenseParams p, FogData* f, FogData* fv, b
                 if (since >= rate)
                 {
                     const float g = gs / sigma;
-                    float3 Ls = dense_light(p, f, lm, pos, wo, g) * globals.exposure;
+                    float3 Ls = dense_light(p, f, lm, dm, pos, wo, g) * globals.exposure;
                     if ((p.flags & TAU_FROXEL_GI) != 0u)
                     {
                         float4 r, gg, b;
@@ -442,8 +444,8 @@ void cs_dense_march<let REGIONS : bool>(uint3 tid: SV_DispatchThreadID, uint3 gt
             if (t1 > t0 && T >= 0.01f)
             {
                 const RegionFrame w = region_world(chain_region(region, k));
-                dense_span<true>(p, f, fv, true, tid.xy, b.uv, b.ray_scale, w.point(cam), w.dir(b.d), t0, t1, S, H, T,
-                                 mom, grid_prev, started);
+                dense_span<true>(p, f, fv, true, tid.xy, b.uv, b.ray_scale, w.point(cam), w.dir(b.d),
+                                 region_dir_light_maps(w.region), t0, t1, S, H, T, mom, grid_prev, started);
             }
             t0 = t1;
         }
@@ -452,8 +454,8 @@ void cs_dense_march<let REGIONS : bool>(uint3 tid: SV_DispatchThreadID, uint3 gt
     }
     else
     {
-        dense_span<false>(p, f, f, valid, tid.xy, b.uv, b.ray_scale, globals.camera_pos.xyz, b.d, 0.0f, b.t_end, S, H,
-                          T, mom, grid_prev, started);
+        dense_span<false>(p, f, f, valid, tid.xy, b.uv, b.ray_scale, globals.camera_pos.xyz, b.d, dir_light_maps(), 0.0f,
+                          b.t_end, S, H, T, mom, grid_prev, started);
     }
     float4 cur = float4(S - H, T);
     if (!all(isfinite(cur))) { cur = float4(0.0f, 0.0f, 0.0f, 1.0f); }

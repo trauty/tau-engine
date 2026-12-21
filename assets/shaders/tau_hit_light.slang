@@ -8,6 +8,7 @@ import tau_irradiance;
 import tau_lighting;
 import tau_material;
 import tau_probes;
+import tau_shadow;
 import tau_sky;
 import tau_trace;
 
@@ -32,7 +33,7 @@ public float3 reflection_hit_model<let VIS : int>(float3 radiance, float3 pos, f
     const float3 albedo = m.albedo * (1.0f - m.metallic);
     if (VIS != VIS_RAYS)
     {
-        radiance += eval_dir_light_in<true>(pos, ng, n, -dir, albedo, -1.0f, 0.0f, no_drawn_lod());
+        radiance += eval_dir_light_in<true>(dir_light_maps(), pos, ng, n, -dir, albedo, -1.0f, 0.0f, no_drawn_lod());
     }
     else
     {
@@ -73,7 +74,7 @@ float3 cache_bounce(GiData* gi, float3 traced, float3 pos, float3 n, float3 d, f
 public float3 cache_hit_model(GiData* gi, float3 radiance, float3 pos, float3 ng, float3 n, float3 dir, float3 albedo,
                               float3 traced)
 {
-    radiance += eval_dir_light_coarse(pos, ng, n, albedo);
+    radiance += eval_dir_light_coarse(dir_light_maps(), pos, ng, n, albedo);
     radiance += eval_local_lights_lambert<1, VIS_COARSE>(gi.lights, pos, ng, n, albedo, gi.shadowed_lights);
     radiance *= gi_world_exposure(gi);
     if ((gi.flags & TAU_GI_BOUNCE) != 0u) { radiance += albedo * cache_bounce(gi, traced, pos, n, n, dir); }
@@ -101,8 +102,8 @@ public struct HitLight<let VIS : int> : ILightContext
     float dir_light_visibility_hit()
     {
         float vis;
-        if (VIS == VIS_COARSE) { vis = dir_light_visibility_coarse(pos, ng); }
-        else if (VIS == VIS_FILTER) { vis = dir_light_visibility(pos, ng, no_drawn_lod()); }
+        if (VIS == VIS_COARSE) { vis = dir_light_visibility_coarse(dir_light_maps(), pos, ng); }
+        else if (VIS == VIS_FILTER) { vis = dir_light_visibility(dir_light_maps(), pos, ng, no_drawn_lod()); }
         else if ((globals.dir_light_flags & TAU_DIR_LIGHT_SHADOWS) == 0u) { vis = 1.0f; }
         else
         {

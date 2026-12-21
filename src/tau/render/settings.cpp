@@ -778,8 +778,8 @@ namespace tau::reflection
             .field<&shadows_t::dir_light_filter>(label("Directional Light Filter"))
             .field<&shadows_t::region_cascades>(
                 label("View Link Cascades"),
-                tooltip("A view link's far side gets directional light cascades of its own, fitted to its pixels. Off: "
-                        "the view's, a ray outside them"))
+                tooltip("A view link's far side gets directional light cascades of its own, fitted to its pixels (an "
+                        "atlas per far side on screen). Off: the view's, a ray outside them"))
             .field<&shadows_t::pcss_history>(label("PCSS History"), min(0.0), units::SECONDS,
                                              tooltip("PCSS: seconds of history per pixel. 0: this frame's taps only"))
             .field<&shadows_t::pcss_spatial>(label("PCSS Spatial"),
