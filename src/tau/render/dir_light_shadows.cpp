@@ -29,6 +29,7 @@ namespace tau::renderer::dir_light_shadows
         pipelines::pipeline_h g_fit;
         pipelines::pipeline_h g_opaque;
         pipelines::family_h g_masked;
+        pipelines::pipeline_h g_clipped;
         pipelines::pipeline_h g_view;
         pipelines::pipeline_h g_minmax;
 
@@ -101,6 +102,7 @@ namespace tau::renderer::dir_light_shadows
             graph::buffer_h counters;
             graph::buffer_h clusters;
             graph::buffer_h cascades;
+            graph::buffer_h clips;
             VkDeviceAddress buckets = 0;
             u32 capacity[TAU_CULL_BUCKETS] = {};
             u32 mesh_groups_x = 0;
@@ -205,6 +207,8 @@ namespace tau::renderer::dir_light_shadows
             geometry_cull::draw_buckets(rc, {
                                                 .opaque = g_opaque,
                                                 .masked = g_masked,
+                                                .clipped = g_clipped,
+                                                .clips = graph::address(g, d.clips),
                                                 .counters = d.counters,
                                                 .params = params_address,
                                                 .capacity = d.capacity,
@@ -342,6 +346,7 @@ namespace tau::renderer::dir_light_shadows
                 draw_pass_t d;
                 d.counters = cv.counters;
                 d.clusters = cv.clusters;
+                d.clips = cv.clips;
                 d.cascades = out.cascades;
                 d.buckets = cv.buckets;
                 std::copy(std::begin(cv.bucket_capacity), std::end(cv.bucket_capacity), d.capacity);
@@ -359,6 +364,7 @@ namespace tau::renderer::dir_light_shadows
                 graph::use(g, pass, cv.instances, access_e::STORAGE_READ);
                 graph::use(g, pass, cv.parts, access_e::STORAGE_READ);
                 graph::use(g, pass, cv.materials, access_e::STORAGE_READ);
+                graph::use(g, pass, cv.clips, access_e::STORAGE_READ);
             }
 
             // PCSS's early-out; the quadrants that kept their casters keep their cells (a new pyramid, or one left out
@@ -394,6 +400,7 @@ namespace tau::renderer::dir_light_shadows
         g_fit = pipelines::find(SHADOWS_PATH, "cs_dir_light_fit");
         g_opaque = pipelines::find(SHADOWS_PATH, "ms_shadow");
         g_masked = pipelines::find_family(SHADOWS_PATH, "fs_shadow_masked");
+        g_clipped = pipelines::find(SHADOWS_PATH, "fs_shadow_clipped");
         g_view = pipelines::find(SHADOWS_PATH, "cs_cascade_view");
         g_minmax = pipelines::find("engine://assets/shaders/shadow_minmax.slang", "cs_shadow_minmax");
     }
@@ -404,6 +411,7 @@ namespace tau::renderer::dir_light_shadows
         g_fit = {};
         g_opaque = {};
         g_masked = {};
+        g_clipped = {};
         g_view = {};
         g_minmax = {};
         g_views.clear();

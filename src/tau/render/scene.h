@@ -277,6 +277,10 @@ namespace tau::renderer
         // whether it is listed
         std::vector<u32> transparent;
         std::vector<u8> transparent_at;
+        // the slots clip_plane_t clipped at the last sync (TAU_INSTANCE_CLIPPED, the plane in the instances' column
+        // 3), sorted; per slot the plane its culling side was derived with (a moved plane redraws the shadow maps)
+        std::vector<u32> clipped;
+        std::vector<vec4> clip_derived;
         // level-0 meshlets (the most of any level) of the instances in each cull bucket, and their batches
         u32 cull_meshlets[TAU_CULL_BUCKETS] = {};
         u64 cull_batches = 0;
@@ -391,6 +395,10 @@ namespace tau::renderer
         TAU_ENGINE_API u32 area_lights(const render_scene_t& scene);
         TAU_ENGINE_API u32 light_slots(const render_scene_t& scene);
         TAU_ENGINE_API graph::buffer_h cull_records(const render_scene_t& scene);
+        // vec4 per instance slot: a TAU_INSTANCE_CLIPPED instance's world plane (kept where dot(xyz, p) + w >= 0)
+        TAU_ENGINE_API graph::buffer_h clip_planes(const render_scene_t& scene);
+        // a TAU_INSTANCE_CLIPPED slot's plane as last synced
+        TAU_ENGINE_API vec4 clip_plane(const render_scene_t& scene, u32 slot);
         // DecalRecord rows from the scene's decal_first, bounds beside them
         TAU_ENGINE_API graph::buffer_h decal_records(const render_scene_t& scene);
         TAU_ENGINE_API graph::buffer_h decal_bounds(const render_scene_t& scene);

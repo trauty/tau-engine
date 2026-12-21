@@ -476,6 +476,7 @@ namespace tau::renderer::geometry_cull
         vs.lods_written = out.lods;
         vs.hiz_written = out.hiz;
         out.instances = scene::instances(scene);
+        out.clips = scene::clip_planes(scene);
         out.records = scene::cull_records(scene);
         out.parts = geometry::parts(g);
         out.materials = materials::rows(g);
@@ -538,6 +539,7 @@ namespace tau::renderer::geometry_cull
         out.batches = graph::create_buffer(g, "CascadeCullBatches", {std::max<u64>(u64(batch_capacity) * 16, 16)});
         out.clusters = graph::create_buffer(g, "CascadeClusters", {u64(total) * 8});
         out.instances = scene::instances(scene);
+        out.clips = scene::clip_planes(scene);
         out.records = scene::cull_records(scene);
         out.parts = geometry::parts(g);
         out.materials = materials::rows(g);
@@ -595,6 +597,7 @@ namespace tau::renderer::geometry_cull
         out.batches = graph::create_buffer(g, "FaceCullBatches", {std::max<u64>(u64(batch_capacity) * 16, 16)});
         out.clusters = graph::create_buffer(g, "FaceClusters", {u64(total) * 8});
         out.instances = scene::instances(scene);
+        out.clips = scene::clip_planes(scene);
         out.records = scene::cull_records(scene);
         out.parts = geometry::parts(g);
         out.materials = materials::rows(g);
@@ -735,7 +738,10 @@ namespace tau::renderer::geometry_cull
         {
             if (d.capacity[b] == 0) { continue; }
             const u32 kind = b % TAU_CULL_KINDS;
-            const pipelines::pipeline_h pipeline = kind == 0 ? d.opaque : pipelines::kernel(d.masked, 0, kind - 1);
+            const bool clipped = kind == TAU_CULL_KIND_CLIPPED;
+            const pipelines::pipeline_h pipeline = kind == 0 ? d.opaque
+                                                   : clipped ? d.clipped
+                                                             : pipelines::kernel(d.masked, 0, kind - 1);
             if (!(pipeline == bound))
             {
                 if (!pipelines::bind(rc, pipeline, d.globals)) { continue; }
@@ -745,7 +751,7 @@ namespace tau::renderer::geometry_cull
             {
                 pipelines::set_raster(rc.cmd, static_cast<pipelines::raster_mode_e>(b / TAU_CULL_KINDS));
             }
-            pipelines::push(rc.cmd, {d.params, 0, b | d.phase << 8, 0});
+            pipelines::push(rc.cmd, {d.params, clipped ? d.clips : 0, b | d.phase << 8, 0});
             const VkDeviceSize slot = d.phase * TAU_CULL_BUCKETS + b;
             if (ctx.caps.mesh_shader)
             {

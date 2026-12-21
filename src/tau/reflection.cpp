@@ -241,6 +241,7 @@ namespace tau::reflection
             reflect_environment(types);
             reflect_decal(types);
             reflect_view_link(types);
+            reflect_clip_plane(types);
             reflect_irradiance_volume(types);
             reflect_reflection_probe(types);
             reflect_fog_volume(types);

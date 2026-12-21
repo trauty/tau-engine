@@ -221,6 +221,110 @@ void fs_light_shadow_masked<C : IMaterialClass>(FaceMaskedInput v, uint cluster:
     if (load_material<C>(row.data).alpha(v.uv, FixedLod(0.0f)) < row.alpha_cutoff) { discard; }
 }
 
+// TAU_INSTANCE_CLIPPED casters (any material): their plane (pc.material_buffer: float4 per slot) a fifth clip
+// distance, the masked domain by the rays' alpha test (the class is not known here)
+struct FaceClippedVertex
+{
+    float4 position : SV_Position;
+    float clip[5] : SV_ClipDistance;
+    float2 uv : TEXCOORD0;
+};
+
+struct FaceClippedInput
+{
+    float4 position : SV_Position;
+    float clip[5] : SV_ClipDistance;
+    float2 uv : TEXCOORD0;
+    nointerpolation uint cluster : TEXCOORD1;
+};
+
+FaceClippedVertex face_clipped_vertex(LightShadowDrawParams* p, uint instance, Instance* inst, MeshPart part,
+                                      LightFace face, uint v)
+{
+    const FaceVertex f = face_vertex(p, inst, part, face, v);
+    const float3 w = mul(inst.world, float4(part_position(part, v), 1.0f));
+    const float4 plane = ((float4*)pc.material_buffer)[instance];
+    FaceClippedVertex o;
+    o.position = f.position;
+    for (uint k = 0; k < 4; k++) { o.clip[k] = f.clip[k]; }
+    o.clip[4] = dot(plane.xyz, w) + plane.w;
+    o.uv = getBufferAs<float2>(part.uvs)[v];
+    return o;
+}
+
+[shader("mesh")]
+[numthreads(TAU_MESHLET_MAX_VERTICES, 1, 1)]
+[outputtopology("triangle")]
+[VertexFallback("vs_light_shadow_clipped")]
+void ms_light_shadow_clipped(uint lane: SV_GroupThreadID, uint3 gid: SV_GroupID,
+                             out vertices FaceClippedVertex verts[TAU_MESHLET_MAX_VERTICES],
+                             out indices uint3 tris[TAU_MESHLET_MAX_TRIANGLES],
+                             out primitives FacePrimitive prims[TAU_MESHLET_MAX_TRIANGLES])
+{
+    LightShadowDrawParams* p = (LightShadowDrawParams*)pc.object_buffer;
+    uint cluster;
+    Instance* inst;
+    MeshPart part;
+    Meshlet m;
+    LightFace face;
+    if (!face_cluster(p, gid, cluster, inst, part, m, face))
+    {
+        SetMeshOutputCounts(0, 0);
+        return;
+    }
+    const uint instance = ((uint2*)p.clusters)[cluster].x & TAU_LIGHT_FACE_INSTANCE_MASK;
+    const uint vertex_count = meshlet_vertex_count(m);
+    const uint triangle_count = meshlet_triangle_count(m);
+    SetMeshOutputCounts(vertex_count, triangle_count);
+    if (lane < vertex_count)
+    {
+        verts[lane] = face_clipped_vertex(p, instance, inst, part, face, meshlet_vertex(part, m, lane));
+    }
+    for (uint t = lane; t < triangle_count; t += TAU_MESHLET_MAX_VERTICES)
+    {
+        tris[t] = meshlet_local_triangle(part, m, t);
+        prims[t].id = cluster;
+    }
+}
+
+[shader("vertex")]
+FaceClippedInput vs_light_shadow_clipped(uint vid: SV_VulkanVertexID)
+{
+    LightShadowDrawParams* p = (LightShadowDrawParams*)pc.object_buffer;
+    SlotCorner s;
+    Instance* inst;
+    MeshPart part;
+    LightFace face;
+    uint v;
+    FaceClippedInput o;
+    o.position = SLOT_CULLED;
+    o.clip = { -1.0f, -1.0f, -1.0f, -1.0f, -1.0f };
+    o.uv = float2(0.0f);
+    if (face_corner(p, vid, s, inst, part, face, v))
+    {
+        const FaceClippedVertex c =
+            face_clipped_vertex(p, s.entry.x & TAU_LIGHT_FACE_INSTANCE_MASK, inst, part, face, v);
+        o.position = c.position;
+        o.clip = c.clip;
+        o.uv = c.uv;
+    }
+    o.cluster = s.group;
+    return o;
+}
+
+[shader("fragment")]
+[Raster("ms_light_shadow_clipped", "Opaque", 1, 1, "None")]
+[DepthState("LessEqual", 0)]
+[DepthFormat("D16")]
+void fs_light_shadow_clipped(FaceClippedInput v, uint cluster: SV_PrimitiveID)
+{
+    LightShadowDrawParams* p = (LightShadowDrawParams*)pc.object_buffer;
+    const uint instance = ((uint2*)p.clusters)[TAU_VERTEX_RASTER ? v.cluster : cluster].x & TAU_LIGHT_FACE_INSTANCE_MASK;
+    Instance* inst = (Instance*)globals.instances + instance;
+    const MaterialRow row = getBufferAs<MaterialRow>(globals.material_rows)[inst.material];
+    if (!row_alpha_kept(FixedLod(0.0f), row, v.uv)) { discard; }
+}
+
 static const float3 TILE_TINT[5] = {float3(0.15f, 0.15f, 0.15f), float3(1.0f, 1.0f, 1.0f), float3(1.0f, 0.85f, 0.2f),
                                     float3(1.0f, 0.3f, 0.25f), float3(0.35f, 0.55f, 1.0f)};
 

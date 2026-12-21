@@ -148,9 +148,11 @@
 #define TAU_MATERIAL_CLASS_MAX 16u
 #define TAU_MATERIAL_CLASS_NONE 0xFFFFFFFFu
 
-// geometry culling: a bucket per raster mode (pipelines::raster_mode_e) x (opaque, masked per class)
+// geometry culling: a bucket per raster mode (pipelines::raster_mode_e) x (opaque, masked per class, clipped)
 #define TAU_CULL_MODES 3u
-#define TAU_CULL_KINDS (1u + TAU_MATERIAL_CLASS_MAX)
+#define TAU_CULL_KINDS (2u + TAU_MATERIAL_CLASS_MAX)
+// TAU_INSTANCE_CLIPPED instances of any material: the clipped kernels, the masked ones by the rays' alpha test
+#define TAU_CULL_KIND_CLIPPED (1u + TAU_MATERIAL_CLASS_MAX)
 #define TAU_CULL_BUCKETS (TAU_CULL_MODES * TAU_CULL_KINDS)
 #define TAU_CULL_BUCKET_NONE 0xFFFFFFFFu
 #define TAU_CULL_TWO_SIDED_MODE 2u
@@ -738,6 +740,9 @@ TAU_SHARED_CHECK((TAU_GI_TRACE_SETS + 1u) * TAU_GI_PROBES_PER_CASCADE * TAU_GI_P
 #define TAU_INSTANCE_REMOVED 2u  // the slot holds no live instance: stored hits that name it are stale
 #define TAU_INSTANCE_DEFORMED 4u // skinned: the previous pose sits at vertex + prev_vertex_offset
 #define TAU_INSTANCE_DYNAMIC 8u  // moved while simulating, or skinned: takes dynamic decals only
+// raster views and shadow maps keep where dot(plane.xyz, world) + plane.w >= 0, the plane per slot beside the row
+// (clip_plane_t); rays see the whole mesh
+#define TAU_INSTANCE_CLIPPED 16u
 #define TAU_INSTANCE_NO_SHADOW 32u
 #define TAU_INSTANCE_NO_GI 64u // probe rays pass through it (mesh_renderer_t.contributes_gi off)
 

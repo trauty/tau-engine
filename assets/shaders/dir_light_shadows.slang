@@ -402,6 +402,101 @@ void fs_shadow_masked<C : IMaterialClass>(ShadowMaskedInput v, uint cluster: SV_
     if (load_material<C>(row.data).alpha(v.uv, FixedLod(0.0f)) < row.alpha_cutoff) { discard; }
 }
 
+// TAU_INSTANCE_CLIPPED casters (any material): their plane (pc.material_buffer: float4 per slot) as a clip distance,
+// the masked domain by the rays' alpha test (the class is not known here)
+struct ShadowClippedVertex
+{
+    float4 position : SV_Position;
+    float clip : SV_ClipDistance0;
+    float2 uv : TEXCOORD0;
+};
+
+struct ShadowClippedInput
+{
+    float4 position : SV_Position;
+    float clip : SV_ClipDistance0;
+    float2 uv : TEXCOORD0;
+    nointerpolation uint cluster : TEXCOORD1;
+};
+
+ShadowClippedVertex shadow_clipped_vertex(VisParams* p, uint instance, Instance* inst, MeshPart part, uint v)
+{
+    const float3 w = mul(inst.world, float4(part_position(part, v), 1.0f));
+    const float4 plane = ((float4*)pc.material_buffer)[instance];
+    ShadowClippedVertex o;
+    o.position = mul(((DirLightCascades*)globals.dir_light_cascades).cascades[p.cascade].view_proj, float4(w, 1.0f));
+    o.clip = dot(plane.xyz, w) + plane.w;
+    o.uv = getBufferAs<float2>(part.uvs)[v];
+    return o;
+}
+
+[shader("mesh")]
+[numthreads(TAU_MESHLET_MAX_VERTICES, 1, 1)]
+[outputtopology("triangle")]
+[VertexFallback("vs_shadow_clipped")]
+void ms_shadow_clipped(uint lane: SV_GroupThreadID, uint3 gid: SV_GroupID,
+                       out vertices ShadowClippedVertex verts[TAU_MESHLET_MAX_VERTICES],
+                       out indices uint3 tris[TAU_MESHLET_MAX_TRIANGLES],
+                       out primitives ShadowPrimitive prims[TAU_MESHLET_MAX_TRIANGLES])
+{
+    VisParams* p = (VisParams*)pc.object_buffer;
+    uint cluster;
+    Instance* inst;
+    MeshPart part;
+    Meshlet m;
+    if (!shadow_cluster(p, gid, cluster, inst, part, m))
+    {
+        SetMeshOutputCounts(0, 0);
+        return;
+    }
+    const uint instance = ((uint2*)p.clusters)[cluster].x;
+    const uint vertex_count = meshlet_vertex_count(m);
+    const uint triangle_count = meshlet_triangle_count(m);
+    SetMeshOutputCounts(vertex_count, triangle_count);
+    if (lane < vertex_count) { verts[lane] = shadow_clipped_vertex(p, instance, inst, part, meshlet_vertex(part, m, lane)); }
+    for (uint t = lane; t < triangle_count; t += TAU_MESHLET_MAX_VERTICES)
+    {
+        tris[t] = meshlet_local_triangle(part, m, t);
+        prims[t].id = cluster;
+    }
+}
+
+[shader("vertex")]
+ShadowClippedInput vs_shadow_clipped(uint vid: SV_VulkanVertexID)
+{
+    VisParams* p = (VisParams*)pc.object_buffer;
+    SlotCorner s;
+    Instance* inst;
+    MeshPart part;
+    uint v;
+    const bool filled = shadow_corner(p, vid, s, inst, part, v);
+    ShadowClippedInput o;
+    o.position = SLOT_CULLED;
+    o.clip = 1.0f;
+    o.uv = float2(0.0f);
+    o.cluster = s.group;
+    if (filled)
+    {
+        const ShadowClippedVertex c = shadow_clipped_vertex(p, s.entry.x, inst, part, v);
+        o.position = c.position;
+        o.clip = c.clip;
+        o.uv = c.uv;
+    }
+    return o;
+}
+
+[shader("fragment")]
+[Raster("ms_shadow_clipped", "Opaque", 1, 1, "None")]
+[DepthState("LessEqual", 1)]
+void fs_shadow_clipped(ShadowClippedInput v, uint cluster: SV_PrimitiveID)
+{
+    VisParams* p = (VisParams*)pc.object_buffer;
+    const uint instance = ((uint2*)p.clusters)[TAU_VERTEX_RASTER ? v.cluster : cluster].x;
+    Instance* inst = (Instance*)globals.instances + instance;
+    const MaterialRow row = getBufferAs<MaterialRow>(globals.material_rows)[inst.material];
+    if (!row_alpha_kept(FixedLod(0.0f), row, v.uv)) { discard; }
+}
+
 static const float3 CASCADE_TINT[TAU_DIR_LIGHT_CASCADES] = {float3(0.95f, 0.25f, 0.2f), float3(0.25f, 0.85f, 0.3f),
                                                      float3(0.25f, 0.45f, 0.95f), float3(0.95f, 0.85f, 0.2f)};
 

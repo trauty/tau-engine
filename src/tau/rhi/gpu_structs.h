@@ -1386,6 +1386,8 @@ namespace tau::gpu
         uint _pad;
         // world, kept where dot(xyz, p) + w >= 0: a view region's exit (the view's own: 0, 0, 0, 1)
         float4 clip;
+        // the same for the drawn instance: its clip_plane_t (TAU_INSTANCE_CLIPPED), else 0, 0, 0, 1
+        float4 object_clip;
     };
 
     // vis_view.slang's cs_gbuffer_view; storage ids
@@ -1599,7 +1601,7 @@ namespace tau::gpu
     X(GbufferViewParams, 152)                                                                                          \
     X(ScreenAmbientRefs, 32)                                                                                           \
     X(DirectLightParams, 160)                                                                                          \
-    X(TransparentParams, 80)                                                                                           \
+    X(TransparentParams, 96)                                                                                           \
     X(OutlineParams, 96)                                                                                               \
     X(DirLightCascade, 112)                                                                                            \
     X(DirLightCascades, 496)                                                                                           \

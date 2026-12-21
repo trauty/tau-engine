@@ -40,6 +40,8 @@ namespace tau::renderer::geometry_cull
         graph::buffer_h records;
         graph::buffer_h parts;
         graph::buffer_h materials;
+        // the clipped bucket's planes (scene::clip_planes)
+        graph::buffer_h clips;
         // the light-face mode's light table
         graph::buffer_h lights;
         VkDeviceAddress buckets = 0;
@@ -116,12 +118,14 @@ namespace tau::renderer::geometry_cull
     // after execute (also when the view graph did not run): a Hi-Z or LOD history not written is not read next frame
     void commit(const graph::graph_t& g);
 
-    // a pass's draws of a phase's buckets: each bucket with a range through its kind's kernel (opaque, or the masked
-    // one of its class), pushing params and bucket | phase << 8
+    // a pass's draws of a phase's buckets: each bucket with a range through its kind's kernel (opaque, the masked
+    // one of its class, or the clipped one with clips at pc.material_buffer), pushing params and bucket | phase << 8
     struct bucket_draws_t
     {
         pipelines::pipeline_h opaque;
         pipelines::family_h masked;
+        pipelines::pipeline_h clipped;
+        VkDeviceAddress clips = 0;
         graph::buffer_h counters;
         VkDeviceAddress params = 0;
         const u32* capacity = nullptr;

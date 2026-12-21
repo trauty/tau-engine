@@ -26,6 +26,7 @@
         "profile_volume": "aperture",
         "decal": "sticker",
         "view_link": "frame-corners",
+        "clip_plane": "scissors",
         "view_profile": "aperture",
         "asset.texture": "image",
         "asset.mesh": "cube",

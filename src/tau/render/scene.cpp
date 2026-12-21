@@ -4,6 +4,7 @@
 #include "tau/assets/material.h"
 #include "tau/assets/mesh.h"
 #include "tau/components/camera.h"
+#include "tau/components/clip_plane.h"
 #include "tau/components/decal.h"
 #include "tau/components/environment.h"
 #include "tau/components/fog_volume.h"
@@ -258,6 +259,7 @@ namespace tau::renderer::scene
                               {"Instances", sizeof(gpu::Instance)},
                               {"TlasInstances", sizeof(VkAccelerationStructureInstanceKHR), device::as_input_usage()},
                               {"CullRecords", sizeof(gpu::CullRecord)},
+                              {"ClipPlanes", sizeof(vec4)},
             },
                           INITIAL_INSTANCES);
             table::create(s->lights, "Lights",
@@ -572,6 +574,8 @@ namespace tau::renderer::scene
             s.move_anchors.clear();
             s.transparent.clear();
             s.transparent_at.clear();
+            s.clipped.clear();
+            s.clip_derived.clear();
             s.links.clear();
             s.by_part.clear();
             s.by_material.clear();
@@ -775,6 +779,62 @@ namespace tau::renderer::scene
                     rows.mark_dirty(r.first + k);
                     mark_moving(s, r.first + k);
                 }
+            }
+        }
+
+        // each clip_plane_t's world plane into the rows of the renderers under it (one further down decides for its
+        // own subtree); the slots no longer under one lose the flag
+        void sync_clip_planes(render_scene_t& s, ecs::registry_t& reg)
+        {
+            const auto view = reg.view<clip_plane_t>();
+            if (s.clipped.empty() && view.begin() == view.end()) { return; }
+            ZoneScopedN("Clip planes");
+            std::vector<u32> last = std::move(s.clipped);
+            s.clipped.clear();
+            auto rows = table::lock(s.instances);
+            std::vector<ecs::entity_t> stack;
+            for (auto [e, c] : view.each())
+            {
+                if (!c.enabled || !reg.valid(c.plane) || !reg.all_of<transform_t>(c.plane)) { continue; }
+                const mat4 m = transform_system::shown_world_matrix(reg, c.plane);
+                const vec3 n = normalize(m[2].xyz());
+                const vec4 plane = vec4(n, -dot(n, m[3].xyz()));
+                stack.assign(1, e);
+                while (!stack.empty())
+                {
+                    const ecs::entity_t x = stack.back();
+                    stack.pop_back();
+                    for (ecs::entity_t ch = transform_system::first_child(reg, x); ch != ecs::NULL_ENTITY;
+                         ch = transform_system::next_sibling(reg, ch))
+                    {
+                        if (!reg.all_of<clip_plane_t>(ch)) { stack.push_back(ch); }
+                    }
+                    const u32 i = find_index(s, x);
+                    if (i == NO_INDEX) { continue; }
+                    for (u32 k = 0; k < s.renderers[i].count; k++)
+                    {
+                        const u32 slot = s.renderers[i].first + k;
+                        gpu::Instance* row = rows.row<gpu::Instance>(0, slot);
+                        vec4* at = rows.row<vec4>(3, slot);
+                        s.clipped.push_back(slot);
+                        if ((row->flags & TAU_INSTANCE_CLIPPED) != 0 && std::memcmp(at, &plane, sizeof(plane)) == 0)
+                        {
+                            continue;
+                        }
+                        row->flags |= TAU_INSTANCE_CLIPPED;
+                        *at = plane;
+                        rows.mark_dirty(slot);
+                    }
+                }
+            }
+            std::sort(s.clipped.begin(), s.clipped.end());
+            for (const u32 slot : last)
+            {
+                if (std::binary_search(s.clipped.begin(), s.clipped.end(), slot) || slot >= rows.slots()) { continue; }
+                gpu::Instance* row = rows.row<gpu::Instance>(0, slot);
+                if ((row->flags & TAU_INSTANCE_CLIPPED) == 0) { continue; }
+                row->flags &= ~TAU_INSTANCE_CLIPPED;
+                rows.mark_dirty(slot);
             }
         }
 
@@ -1256,7 +1316,10 @@ namespace tau::renderer::scene
                                                                           : 0u;
             // a masked material without a class has no alpha test
             const bool masked = domain == TAU_MATERIAL_DOMAIN_MASKED && row.material_class < TAU_MATERIAL_CLASS_MAX;
-            out.bucket = mode * TAU_CULL_KINDS + (masked ? 1u + row.material_class : 0u);
+            const u32 kind = (inst.flags & TAU_INSTANCE_CLIPPED) != 0 ? TAU_CULL_KIND_CLIPPED
+                             : masked                                 ? 1u + row.material_class
+                                                                      : 0u;
+            out.bucket = mode * TAU_CULL_KINDS + kind;
             return out;
         }
 
@@ -1345,6 +1408,7 @@ namespace tau::renderer::scene
             if (s.gi_reloaded.size() < t.slots) { s.gi_reloaded.resize(t.slots, 0); }
             if (s.move_anchors.size() < t.slots) { s.move_anchors.resize(t.slots); }
             if (!ctx.caps.ray_query && s.trace_boxes.size() < t.slots) { s.trace_boxes.resize(t.slots); }
+            if (s.clip_derived.size() < t.slots) { s.clip_derived.resize(t.slots, vec4{}); }
             const u64 window = std::max(boost_frames, 1u);
             // edited: its material row changed in place
             auto derive = [&](u32 slot, bool edited)
@@ -1381,7 +1445,15 @@ namespace tau::renderer::scene
                 }
                 // a skinned pose changes neither row; a BLAS finishing changes only the TLAS row (no caster change)
                 constexpr u32 REPOSED = TAU_INSTANCE_DEFORMED | TAU_INSTANCE_MOVING;
-                const bool moved = box_changed || (inst.flags & REPOSED) == REPOSED ||
+                // the shadow maps draw a moved clip plane's cut again
+                const vec4 plane = (inst.flags & TAU_INSTANCE_CLIPPED) != 0 ? *rows.row<vec4>(3, slot) : vec4{};
+                const bool reclipped = std::memcmp(&s.clip_derived[slot], &plane, sizeof(plane)) != 0;
+                if (reclipped)
+                {
+                    s.clip_derived[slot] = plane;
+                    s.casters_version++;
+                }
+                const bool moved = box_changed || reclipped || (inst.flags & REPOSED) == REPOSED ||
                                    std::memcmp(&prev.transform, &next.transform, sizeof(next.transform)) != 0;
                 if (moved || cull_changed || prev.mask != next.mask) { s.caster_changes.push_back({slot, moved}); }
 
@@ -1516,6 +1588,7 @@ namespace tau::renderer::scene
         sync_renderers(s, reg);
         if (stopped) { reset_dynamic(s); }
         sync_deformed(s, reg);
+        sync_clip_planes(s, reg);
         sync_lights(s, reg);
         decals::sync(s, reg);
         sync_gi_volumes(s, reg);
@@ -1690,6 +1763,13 @@ namespace tau::renderer::scene
     u32 area_lights(const render_scene_t& s) { return s.area_lights; }
     u32 light_slots(const render_scene_t& s) { return s.lights.slots; }
     graph::buffer_h cull_records(const render_scene_t& s) { return table::buffer(s.instances, 2); }
+    graph::buffer_h clip_planes(const render_scene_t& s) { return table::buffer(s.instances, 3); }
+    vec4 clip_plane(const render_scene_t& s, u32 slot)
+    {
+        vec4 out;
+        table::read(s.instances, 3, slot, &out);
+        return out;
+    }
     graph::buffer_h decal_records(const render_scene_t& s) { return table::buffer(s.decals, 0); }
     graph::buffer_h decal_bounds(const render_scene_t& s) { return table::buffer(s.decals, 1); }
 

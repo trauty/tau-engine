@@ -55,6 +55,8 @@ namespace tau::renderer::transparency
         {
             pipelines::pipeline_h pipeline;
             bool two_sided = false;
+            // TAU_INSTANCE_CLIPPED: its plane, else none
+            vec4 clip = {0.0f, 0.0f, 0.0f, 1.0f};
         };
         // consecutive entries of one instance and pipeline: a draw, a workgroup per entry
         struct run_t
@@ -63,6 +65,9 @@ namespace tau::renderer::transparency
             pipelines::pipeline_h pipeline;
             u32 first = 0;
             u32 count = 0;
+            // a clipped instance's plane: its own parameters
+            bool clipped = false;
+            vec4 clip = {0.0f, 0.0f, 0.0f, 1.0f};
         };
         // a list's entries far to near (a meshlet | TAU_TRANSPARENT_BACK for its back faces), their runs (the pass
         // carries them)
@@ -101,10 +106,11 @@ namespace tau::renderer::transparency
         void record(const graph::record_ctx_t& rc, const void* data)
         {
             const pass_t& p = *static_cast<const pass_t*>(data);
-            const gpu::TransparentParams params = {
+            gpu::TransparentParams params = {
                 .lights = light_grid::refs(*rc.graph, p.lights),
                 .fog = p.fog ? 1u : 0u,
                 .clip = p.clip,
+                .object_clip = {0.0f, 0.0f, 0.0f, 1.0f},
             };
             const VkDeviceAddress address = upload_frame_data(&params, sizeof(params));
             const u32 globals = frame::view_globals_offset(p.view_hash);
@@ -127,10 +133,16 @@ namespace tau::renderer::transparency
                     pipelines::set_raster(rc.cmd, pipelines::raster_mode_e::TWO_SIDED);
                     bound = r.pipeline;
                 }
+                VkDeviceAddress run_params = address;
+                if (r.clipped)
+                {
+                    params.object_clip = r.clip;
+                    run_params = upload_frame_data(&params, sizeof(params));
+                }
                 for (u32 at = 0; at < r.count; at += g_max_groups)
                 {
                     pipelines::push(rc.cmd,
-                                    {address, p.entries + VkDeviceAddress(r.first + at) * sizeof(u32), r.slot, 0});
+                                    {run_params, p.entries + VkDeviceAddress(r.first + at) * sizeof(u32), r.slot, 0});
                     pipelines::draw_groups(rc.cmd, std::min(r.count - at, g_max_groups), 1);
                 }
             }
@@ -214,6 +226,8 @@ namespace tau::renderer::transparency
                     scale = std::max(scale, m[0][c] * m[0][c] + m[1][c] * m[1][c] + m[2][c] * m[2][c]);
                 }
                 scale = std::sqrt(scale);
+                const bool clipped = (inst.flags & TAU_INSTANCE_CLIPPED) != 0;
+                const vec4 clip = clipped ? *instances.row<vec4>(3, slot) : vec4(0.0f, 0.0f, 0.0f, 1.0f);
                 const u32 instance = static_cast<u32>(g_instances.size());
                 const size_t before = g_items.size();
                 for (u32 i = 0; i < part.level0_meshlets; i++)
@@ -225,12 +239,12 @@ namespace tau::renderer::transparency
                     const f32 r = s.w * scale;
                     bool inside = true;
                     for (const vec4& p : planes) { inside = inside && p.x * c.x + p.y * c.y + p.z * c.z + p.w >= -r; }
-                    if (!inside) { continue; }
+                    if (!inside || clip.x * c.x + clip.y * c.y + clip.z * c.z + clip.w < -r) { continue; }
                     const vec3 to = c - eye;
                     g_items.push_back({dot(to, to), slot, i, instance});
                 }
                 if (g_items.size() == before) { continue; }
-                g_instances.push_back({pipeline, (row.flags & TAU_MATERIAL_DOUBLE_SIDED) != 0});
+                g_instances.push_back({pipeline, (row.flags & TAU_MATERIAL_DOUBLE_SIDED) != 0, clip});
             }
             std::sort(g_items.begin(), g_items.end(),
                       [](const item_t& a, const item_t& b)
@@ -244,7 +258,9 @@ namespace tau::renderer::transparency
                 const u32 sides = in.two_sided ? 2u : 1u;
                 if (out.runs.empty() || out.runs.back().slot != it.slot || !(out.runs.back().pipeline == in.pipeline))
                 {
-                    out.runs.push_back({it.slot, in.pipeline, static_cast<u32>(out.entries.size()), 0});
+                    const bool clipped = in.clip.x != 0.0f || in.clip.y != 0.0f || in.clip.z != 0.0f;
+                    out.runs.push_back(
+                        {it.slot, in.pipeline, static_cast<u32>(out.entries.size()), 0, clipped, in.clip});
                 }
                 if (in.two_sided)
                 {

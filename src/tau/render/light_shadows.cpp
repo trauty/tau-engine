@@ -192,6 +192,7 @@ namespace tau::renderer::light_shadows
 
         pipelines::pipeline_h g_opaque;
         pipelines::family_h g_masked;
+        pipelines::pipeline_h g_clipped;
         pipelines::pipeline_h g_minmax;
         pipelines::pipeline_h g_view;
 
@@ -768,6 +769,7 @@ namespace tau::renderer::light_shadows
             graph::buffer_h counters;
             graph::buffer_h clusters;
             graph::buffer_h lights;
+            graph::buffer_h clips;
             VkDeviceAddress buckets = 0;
             VkDeviceAddress faces = 0;
             u32 capacity[TAU_CULL_BUCKETS] = {};
@@ -838,6 +840,8 @@ namespace tau::renderer::light_shadows
             geometry_cull::draw_buckets(rc, {
                                                 .opaque = g_opaque,
                                                 .masked = g_masked,
+                                                .clipped = g_clipped,
+                                                .clips = graph::address(g, d.clips),
                                                 .counters = d.counters,
                                                 .params = params_address,
                                                 .capacity = d.capacity,
@@ -912,6 +916,7 @@ namespace tau::renderer::light_shadows
                 d.counters = cv.counters;
                 d.clusters = cv.clusters;
                 d.lights = cv.lights;
+                d.clips = cv.clips;
                 d.buckets = cv.buckets;
                 d.faces = faces;
                 std::copy(std::begin(cv.bucket_capacity), std::end(cv.bucket_capacity), d.capacity);
@@ -927,6 +932,7 @@ namespace tau::renderer::light_shadows
             graph::use(g, pass, cv.parts, access_e::STORAGE_READ);
             graph::use(g, pass, cv.materials, access_e::STORAGE_READ);
             graph::use(g, pass, cv.lights, access_e::STORAGE_READ);
+            graph::use(g, pass, cv.clips, access_e::STORAGE_READ);
         }
 
         // per tile, for the debug view
@@ -961,6 +967,7 @@ namespace tau::renderer::light_shadows
     {
         g_opaque = pipelines::find(SHADER_PATH, "ms_light_shadow");
         g_masked = pipelines::find_family(SHADER_PATH, "fs_light_shadow_masked");
+        g_clipped = pipelines::find(SHADER_PATH, "fs_light_shadow_clipped");
         g_view = pipelines::find(SHADER_PATH, "cs_local_shadow_view");
         g_minmax = pipelines::find(MINMAX_PATH, "cs_shadow_minmax");
         g_state = {};
@@ -970,6 +977,7 @@ namespace tau::renderer::light_shadows
     {
         g_opaque = {};
         g_masked = {};
+        g_clipped = {};
         g_view = {};
         g_minmax = {};
         g_state = {};

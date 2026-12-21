@@ -32,6 +32,9 @@ namespace tau::renderer::visbuffer
         // a region's (regions.h): clipped at its exit, kept to its pixels
         pipelines::pipeline_h g_opaque_region;
         pipelines::family_h g_masked_region;
+        // TAU_INSTANCE_CLIPPED instances: their plane too (the view's own, a region's)
+        pipelines::pipeline_h g_clipped;
+        pipelines::pipeline_h g_clipped_region;
         pipelines::pipeline_h g_view;
         pipelines::pipeline_h g_classify;
         pipelines::pipeline_h g_tile_args;
@@ -102,6 +105,7 @@ namespace tau::renderer::visbuffer
         {
             graph::buffer_h counters;
             graph::buffer_h clusters;
+            graph::buffer_h clips;
             VkDeviceAddress buckets = 0;
             u32 mesh_groups_x = 0;
             u32 phase = 0;
@@ -140,6 +144,8 @@ namespace tau::renderer::visbuffer
             geometry_cull::draw_buckets(rc, {
                                                 .opaque = p.region != 0 ? g_opaque_region : g_opaque,
                                                 .masked = p.region != 0 ? g_masked_region : g_masked,
+                                                .clipped = p.region != 0 ? g_clipped_region : g_clipped,
+                                                .clips = graph::address(g, p.clips),
                                                 .counters = p.counters,
                                                 .params = params_address,
                                                 .capacity = p.capacity,
@@ -435,6 +441,7 @@ namespace tau::renderer::visbuffer
             prepass_t data;
             data.counters = c.counters;
             data.clusters = c.clusters;
+            data.clips = c.clips;
             data.buckets = c.buckets;
             data.mesh_groups_x = c.mesh_groups_x;
             data.phase = phase;
@@ -459,6 +466,7 @@ namespace tau::renderer::visbuffer
             graph::use(g, pass, c.instances, graph::access_e::STORAGE_READ);
             graph::use(g, pass, c.parts, graph::access_e::STORAGE_READ);
             graph::use(g, pass, c.materials, graph::access_e::STORAGE_READ);
+            graph::use(g, pass, c.clips, graph::access_e::STORAGE_READ);
         }
     } // namespace
 
@@ -468,6 +476,8 @@ namespace tau::renderer::visbuffer
         g_masked = pipelines::find_family(PREPASS_PATH, "fs_vis_masked");
         g_opaque_region = pipelines::find(PREPASS_PATH, "fs_vis_region");
         g_masked_region = pipelines::find_family(PREPASS_PATH, "fs_vis_masked_region");
+        g_clipped = pipelines::find(PREPASS_PATH, "fs_vis_clipped");
+        g_clipped_region = pipelines::find(PREPASS_PATH, "fs_vis_clipped_region");
         regions::init();
         g_view = pipelines::find(VIEW_PATH, "cs_vis_view");
         g_pick = pipelines::find(VIEW_PATH, "cs_vis_pick");
@@ -489,6 +499,8 @@ namespace tau::renderer::visbuffer
         g_masked = {};
         g_opaque_region = {};
         g_masked_region = {};
+        g_clipped = {};
+        g_clipped_region = {};
         g_view = {};
         g_pick = {};
         g_gbuffer_view = {};

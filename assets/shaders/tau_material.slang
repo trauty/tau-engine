@@ -60,6 +60,14 @@ public T load_material<T>(uint block) { return getBufferAs<T>(globals.material_h
 public float4 sample_or<L : ITexLookup>(L lookup, uint tex, uint sampler, float2 uv, float4 fallback)
 { return tex == BINDLESS_NONE ? fallback : lookup.sample(tex, sampler, uv); }
 
+// a kernel without the class (a clipped instance's raster): the masked domain's test as rays take it, the row's
+// alpha_tex x alpha_scale against alpha_cutoff; every other domain passes
+public bool row_alpha_kept<L : ITexLookup>(L lookup, MaterialRow row, float2 uv)
+{
+    if ((row.flags & TAU_MATERIAL_DOMAIN_MASK) != TAU_MATERIAL_DOMAIN_MASKED) { return true; }
+    return sample_or(lookup, row.alpha_tex, row.alpha_sampler, uv, 1.0f).a * row.alpha_scale >= row.alpha_cutoff;
+}
+
 public struct SurfaceInput
 {
     public float3 position;

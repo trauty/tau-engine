@@ -1,6 +1,6 @@
 // the transparent domain (transparency.h), forward over the fogged image: level-0 meshlets back to front, a
 // double-sided one's back faces before its front faces, depth-tested against the opaque surfaces (a view region's
-// through its camera, clipped at its exit, against a depth of its own), blended dst = colour + dst x transmittance
+// through its camera, clipped at its exit, against a depth of its own; a clipped instance at its plane too), blended dst = colour + dst x transmittance
 // (dual source). Thin surfaces: of the covered share (alpha) the transmission x (1 - F) passes
 // tinted by the albedo (no refraction offset), the rest reflects and scatters with the albedo x (1 - transmission). Lit
 // by the directional light and the light grid's lights through the shadow maps (fixed taps, else rays), the GI from
@@ -39,15 +39,15 @@ TransparentParams* params() { return (TransparentParams*)pc.object_buffer; }
 struct TransparentVertex
 {
     float4 position : SV_Position;
-    // TransparentParams.clip: a view region's exit
-    float clip : SV_ClipDistance0;
+    // TransparentParams' clip (a view region's exit), object_clip (the instance's plane)
+    float clip[2] : SV_ClipDistance;
 };
 
-// the vertex path's: the fragments' input (TransparentInput) and the clip distance
+// the vertex path's: the fragments' input (TransparentInput) and the clip distances
 struct TransparentVertexOut
 {
     float4 position : SV_Position;
-    float clip : SV_ClipDistance0;
+    float clip[2] : SV_ClipDistance;
     nointerpolation uint id : TEXCOORD0;
 };
 
@@ -106,7 +106,8 @@ void ms_transparent(uint lane: SV_GroupThreadID, uint3 gid: SV_GroupID,
         const float3 w = mul(inst.world, float4(part_position(part, meshlet_vertex(part, m, lane)), 1.0f));
         TransparentVertex o;
         o.position = mul(globals.view_proj, float4(w, 1.0f));
-        o.clip = dot(params().clip.xyz, w) + params().clip.w;
+        o.clip[0] = dot(params().clip.xyz, w) + params().clip.w;
+        o.clip[1] = dot(params().object_clip.xyz, w) + params().object_clip.w;
         verts[lane] = o;
     }
     for (uint t = lane; t < triangle_count; t += TAU_MESHLET_MAX_VERTICES)
@@ -134,7 +135,7 @@ TransparentVertexOut vs_transparent(uint vid: SV_VulkanVertexID)
     const bool back = (entry & TAU_TRANSPARENT_BACK) != 0u;
     TransparentVertexOut o;
     o.position = SLOT_CULLED;
-    o.clip = 1.0f;
+    o.clip = { 1.0f, 1.0f };
     o.id = 0u;
     if (local >= part.lods[0].meshlet_count) { return o; }
     const uint meshlet = part.lods[0].first_meshlet + local;
@@ -149,7 +150,8 @@ TransparentVertexOut vs_transparent(uint vid: SV_VulkanVertexID)
     if ((dot(ng, globals.camera_pos.xyz - w0) >= 0.0f) == back) { return o; }
     const float3 w = mul(inst.world, float4(part_position(part, tri[s.corner]), 1.0f));
     o.position = mul(globals.view_proj, float4(w, 1.0f));
-    o.clip = dot(params().clip.xyz, w) + params().clip.w;
+    o.clip[0] = dot(params().clip.xyz, w) + params().clip.w;
+    o.clip[1] = dot(params().object_clip.xyz, w) + params().object_clip.w;
     o.id = meshlet << TAU_MESHLET_TRIANGLE_BITS | s.triangle;
     return o;
 }
