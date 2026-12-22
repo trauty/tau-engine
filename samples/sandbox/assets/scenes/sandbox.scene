@@ -223,39 +223,54 @@
                     "profile": {
                         "ty": 9,
                         "v": {
-                            "exposure_mode": {
-                                "ty": 0,
-                                "v": 1,
-                                "n": "AUTO"
-                            },
-                            "ev100": {
-                                "ty": 2,
-                                "v": 14.0
-                            },
-                            "compensation": {
-                                "ty": 2,
-                                "v": 0.163499
+                            "exposure": {
+                                "ty": 9,
+                                "v": {
+                                    "mode": {
+                                        "ty": 0,
+                                        "v": 1,
+                                        "n": "AUTO"
+                                    },
+                                    "ev100": {
+                                        "ty": 2,
+                                        "v": 14.0
+                                    },
+                                    "compensation": {
+                                        "ty": 2,
+                                        "v": 0.163499
+                                    }
+                                }
                             },
                             "tonemap": {
                                 "ty": 0,
                                 "v": 1,
                                 "n": "ACES"
                             },
-                            "contrast": {
-                                "ty": 2,
-                                "v": 1.0
-                            },
-                            "saturation": {
-                                "ty": 2,
-                                "v": 1.0
+                            "grade": {
+                                "ty": 9,
+                                "v": {
+                                    "contrast": {
+                                        "ty": 2,
+                                        "v": 1.0
+                                    },
+                                    "saturation": {
+                                        "ty": 2,
+                                        "v": 1.0
+                                    }
+                                }
                             },
                             "vignette": {
-                                "ty": 2,
-                                "v": 0.0
-                            },
-                            "vignette_radius": {
-                                "ty": 2,
-                                "v": 0.75
+                                "ty": 9,
+                                "v": {
+                                    "strength": {
+                                        "ty": 2,
+                                        "v": 0.0
+                                    },
+                                    "radius": {
+                                        "ty": 2,
+                                        "v": 0.75
+                                    }
+                                }
                             },
                             "grain": {
                                 "ty": 2,
