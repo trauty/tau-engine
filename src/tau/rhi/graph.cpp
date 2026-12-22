@@ -51,7 +51,10 @@ namespace tau::renderer::graph
         // a storage view per level of a multi-level storage image: a storage view covers one level
         struct mip_views_t
         {
+            // the alias views among them
             std::vector<VkImageView> views;
+            // image_desc_t.attach_alias's
+            VkImageView attached = VK_NULL_HANDLE;
             std::vector<bindless_h> storage;
         };
 
@@ -383,7 +386,7 @@ namespace tau::renderer::graph
             return view;
         }
 
-        // image_desc_t.sampled_alias's view format
+        // image_desc_t.sampled_alias's and attach_alias's view format
         VkFormat alias_of(VkFormat format)
         {
             switch (format)
@@ -391,11 +394,14 @@ namespace tau::renderer::graph
             case VK_FORMAT_R8G8B8A8_UNORM: return VK_FORMAT_R8G8B8A8_SRGB;
             case VK_FORMAT_B8G8R8A8_UNORM: return VK_FORMAT_B8G8R8A8_SRGB;
             case VK_FORMAT_R32_UINT: return VK_FORMAT_E5B9G9R9_UFLOAT_PACK32;
+            case VK_FORMAT_R8G8B8A8_SRGB: return VK_FORMAT_R8G8B8A8_UNORM;
+            case VK_FORMAT_B8G8R8A8_SRGB: return VK_FORMAT_B8G8R8A8_UNORM;
+            case VK_FORMAT_A8B8G8R8_SRGB_PACK32: return VK_FORMAT_A8B8G8R8_UNORM_PACK32;
             default: return VK_FORMAT_UNDEFINED;
             }
         }
 
-        // a mutable (sampled_alias) image's create info with its two formats listed
+        // a mutable (sampled_alias, attach_alias) image's create info with its two formats listed
         struct format_list_t
         {
             VkFormat formats[2] = {};
@@ -414,13 +420,30 @@ namespace tau::renderer::graph
             format_list_t(const format_list_t&) = delete;
         };
 
-        // the bindless slots of a new image: sampled over every level (through the alias view when mutable), storage
-        // per level when it has several
+        // the bindless slots of a new image: sampled over every level (through the alias view with sampled_alias:
+        // extended usage), storage per level when it has several; attach_alias's view
         // false: a bindless table is full (the ids it got stay, freed with the image)
         bool add_bindless(VkImage image, VkImageView view, const VkImageCreateInfo& info, const char* name,
                           bindless_h& sampled, bindless_h& storage, mip_views_t& mips)
         {
-            if ((info.usage & VK_IMAGE_USAGE_SAMPLED_BIT) && (info.flags & VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT))
+            const bool sampled_alias = (info.flags & VK_IMAGE_CREATE_EXTENDED_USAGE_BIT) != 0;
+            if ((info.flags & VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT) != 0 && !sampled_alias)
+            {
+                const VkImageViewUsageCreateInfo usage = {.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_USAGE_CREATE_INFO,
+                                                          .usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT};
+                const VkImageViewCreateInfo view_info = {
+                    .sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
+                    .pNext = &usage,
+                    .image = image,
+                    .viewType = VK_IMAGE_VIEW_TYPE_2D,
+                    .format = alias_of(info.format),
+                    .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1},
+                };
+                VK_CHECK(vkCreateImageView(ctx.device, &view_info, nullptr, &mips.attached));
+                device::name(mips.attached, VK_OBJECT_TYPE_IMAGE_VIEW, name);
+                mips.views.push_back(mips.attached);
+            }
+            if ((info.usage & VK_IMAGE_USAGE_SAMPLED_BIT) && sampled_alias)
             {
                 const VkImageViewUsageCreateInfo usage = {.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_USAGE_CREATE_INFO,
                                                           .usage = VK_IMAGE_USAGE_SAMPLED_BIT};
@@ -515,7 +538,8 @@ namespace tau::renderer::graph
             return a.format == b.format && a.width == b.width && a.height == b.height &&
                    a.extent_hash == b.extent_hash && a.scale == b.scale && a.depth == b.depth && a.mips == b.mips &&
                    a.layers == b.layers && a.cube == b.cube && a.usage == b.usage &&
-                   a.sampled_alias == b.sampled_alias && std::memcmp(&a.clear, &b.clear, sizeof(a.clear)) == 0;
+                   a.sampled_alias == b.sampled_alias && a.attach_alias == b.attach_alias &&
+                   std::memcmp(&a.clear, &b.clear, sizeof(a.clear)) == 0;
         }
 
         void destroy_cached(cached_image_t& c)
@@ -621,13 +645,15 @@ namespace tau::renderer::graph
 
         VkImageCreateInfo create_info(const graph_t::image_t& img)
         {
+            const bool alias = alias_of(img.desc.format) != VK_FORMAT_UNDEFINED;
             return {
                 .sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
                 // the alias view is sampled only (extended usage: the alias format has no storage)
                 .flags =
-                    (img.desc.sampled_alias && alias_of(img.desc.format) != VK_FORMAT_UNDEFINED
+                    (img.desc.sampled_alias && alias
                          ? VkImageCreateFlags(VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT | VK_IMAGE_CREATE_EXTENDED_USAGE_BIT)
-                         : VkImageCreateFlags(0)) |
+                     : img.desc.attach_alias && alias ? VkImageCreateFlags(VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT)
+                                                      : VkImageCreateFlags(0)) |
                     (img.desc.cube ? VkImageCreateFlags(VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT) : VkImageCreateFlags(0)),
                 .imageType = img.desc.depth > 1 ? VK_IMAGE_TYPE_3D : VK_IMAGE_TYPE_2D,
                 .format = img.desc.format,
@@ -791,6 +817,7 @@ namespace tau::renderer::graph
                 found->unused_frames = 0;
                 img.image = found->image;
                 img.view = found->view;
+                img.alias_view = found->mips.attached;
                 img.sampled_id = found->sampled.index;
                 bind_storage(g, img, found->storage, found->mips);
             }
@@ -937,6 +964,7 @@ namespace tau::renderer::graph
             }
             img.image = p->image;
             img.view = p->view;
+            img.alias_view = p->mips.attached;
             img.sampled_id = p->sampled.index;
             bind_storage(g, img, p->storage, p->mips);
             sync = p->sync;

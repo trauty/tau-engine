@@ -56,6 +56,8 @@ namespace tau::renderer::graph
         // format: an 8-bit UNORM format written as sRGB-encoded bytes (sRGB view), R32_UINT written as packed RGB9E5
         // (E5B9G9R9 view, filterable)
         bool sampled_alias = false;
+        // an 8-bit sRGB format: PASS_ALIAS_VIEWS passes attach its UNORM view, everything else sees the sRGB one
+        bool attach_alias = false;
     };
 
     struct buffer_desc_t
@@ -93,8 +95,8 @@ namespace tau::renderer::graph
         PASS_NONE = 0,
         // never culled (readbacks, captures)
         PASS_SIDE_EFFECT = 1 << 0,
-        // its attachments through their images' alias views (import_image's): the swapchain's UNORM view, the UI
-        // blending in sRGB space
+        // its attachments through their images' alias views (import_image's, attach_alias): the output's UNORM view,
+        // the UI blending in sRGB space
         PASS_ALIAS_VIEWS = 1 << 1,
     };
 
@@ -173,7 +175,7 @@ namespace tau::renderer::graph
             bool failed = false;
             VkImage image = VK_NULL_HANDLE;
             VkImageView view = VK_NULL_HANDLE;
-            // imported: another format's view for PASS_ALIAS_VIEWS passes
+            // another format's view for PASS_ALIAS_VIEWS passes (imported, attach_alias)
             VkImageView alias_view = VK_NULL_HANDLE;
             u32 sampled_id = BINDLESS_NONE;
             // mip 0's storage slot; with several levels every level's at first_mip_storage in mip_storage_ids

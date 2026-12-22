@@ -86,6 +86,22 @@ namespace tau
         // dB
         f32 gain = 0.0f;
     };
+
+    struct font_import_t
+    {
+        // atlas pixels per em
+        u32 glyph_size = 48;
+        // atlas pixels around an edge the distance covers, half of it outside
+        f32 range = 8.0f;
+        // Western and Central European letters, punctuation, currencies, arrows
+        bool latin = true;
+        bool greek = false;
+        bool cyrillic = false;
+        // everything the font has (an icon font)
+        bool all = false;
+        // characters besides
+        std::string extra;
+    };
 } // namespace tau
 
 namespace tau::import_settings

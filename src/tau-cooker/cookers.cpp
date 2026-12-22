@@ -1,6 +1,7 @@
 #include "cookers.h"
 
 #include "tau-cooker/cache_manager.h"
+#include "tau-cooker/font_cooker.h"
 #include "tau-cooker/material_cooker.h"
 #include "tau-cooker/model_cooker.h"
 #include "tau-cooker/scene_cooker.h"
@@ -10,6 +11,7 @@
 #include "tau/asset_sources.h"
 #include "tau/assets/animation_format.h"
 #include "tau/assets/data.h"
+#include "tau/assets/font.h"
 #include "tau/assets/import_settings.h"
 #include "tau/assets/material_format.h"
 #include "tau/assets/mesh_format.h"
@@ -169,6 +171,17 @@ namespace tau::cooker
         std::string sound_identity()
         { return "sound" + std::to_string(TAU_SOUND_VERSION) + "." + std::to_string(sound::COOK_VERSION); }
 
+        cook_result_t font_asset(const cook_env_t& env, const std::string& in, const std::string& out)
+        {
+            return {font::cook_font(in, out, settings_of<font_t, font_import_t>(env, in), env.threads),
+                    true,
+                    {fs::path(in)},
+                    {}};
+        }
+
+        std::string font_identity()
+        { return "font" + std::to_string(TAU_FONT_VERSION) + "." + std::to_string(font::COOK_VERSION); }
+
         std::string lut_identity() { return "lut" + std::to_string(texture::LUT_COOK_VERSION); }
 
         // meshes, skeletons, clips, materials, collision meshes (Jolt's own format), the prefab and embedded textures
@@ -215,6 +228,7 @@ namespace tau::cooker
             {"lut",      {.cook = &simple<&texture::cook_lut>, .identity = &lut_identity}                            },
             {"sound",
              {.cook = &sound_asset, .identity = &sound_identity, .parallel = true, .working_set = &sound_working_set}},
+            {"font",     {.cook = &font_asset, .identity = &font_identity, .parallel = true}                         },
             {"texture",
              {.cook = &texture_asset,
               .prepare = &texture_prepare,

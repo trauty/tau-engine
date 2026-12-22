@@ -1,6 +1,7 @@
 #include "tau/asset_types.h"
 #include "tau/assets/clip.h"
 #include "tau/assets/data.h"
+#include "tau/assets/font.h"
 #include "tau/assets/import_settings.h"
 #include "tau/assets/lut.h"
 #include "tau/assets/material.h"
@@ -51,6 +52,13 @@ namespace tau::assets
             .cooked_extension = ".tausound",
             .source_extensions = {".wav", ".mp3", ".ogg"},
             .import_type = hash_string(type_key<sound_import_t>()),
+            .async = true
+        });
+        reg<font_t>({
+            .display_name = "Font",
+            .cooked_extension = ".taufont",
+            .source_extensions = {".ttf", ".otf"},
+            .import_type = hash_string(type_key<font_import_t>()),
             .async = true
         });
         reg<shader_t>({.display_name = "Shader", .cooked_extension = ".taushader", .source_extensions = {".slang"}});

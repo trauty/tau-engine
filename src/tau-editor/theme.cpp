@@ -427,11 +427,13 @@ namespace tau::editor::theme
         }
 
         // Inter for the UI, SemiBold for headings, Phosphor Regular and Noto Sans CJK merged into both, Phosphor Fill
-        // alone for on states (OFL and MIT, lib/fonts); glyphs bake when first drawn; ImGui's own font without them
+        // alone for on states (OFL and MIT, lib/fonts; Inter is the games' default font: assets/fonts); glyphs bake
+        // when first drawn; ImGui's own font without them
         void load_fonts()
         {
             ImGuiIO& io = ImGui::GetIO();
-            const std::filesystem::path dir = project_manager::engine_layout().root / "lib" / "fonts";
+            const std::filesystem::path& root = project_manager::engine_layout().root;
+            const std::filesystem::path dir = root / "lib" / "fonts";
             const auto read = [](const std::filesystem::path& path, std::vector<u8>& out, const char* without)
             {
                 if (std::optional<std::string> bytes = os::read_file(path))
@@ -462,7 +464,7 @@ namespace tau::editor::theme
             };
             const auto add = [&](const char* name) -> ImFont*
             {
-                const std::string path = (dir / "inter" / name).string();
+                const std::string path = (root / "assets" / "fonts" / name).string();
                 std::error_code ec;
                 ImFontConfig config;
                 config.GlyphExcludeRanges = NO_PRIVATE_USE;
@@ -479,13 +481,13 @@ namespace tau::editor::theme
                 return font;
             };
 
-            g_body = add("Inter-Regular.ttf");
+            g_body = add("inter.ttf");
             if (!g_body)
             {
                 io.Fonts->AddFontDefaultVector();
                 return;
             }
-            g_heading = add("Inter-SemiBold.ttf");
+            g_heading = add("inter_semibold.ttf");
 
             const std::filesystem::path fill = dir / "phosphor" / "Phosphor-Fill.ttf";
             std::error_code ec;

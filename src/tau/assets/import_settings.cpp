@@ -133,5 +133,22 @@ namespace tau::reflection
                 "Both channels as one: half the memory. A sound at a place in the world is heard as one anyway"))
             .field<&sound_import_t::gain>(units::DECIBELS, range(-60.0, 24.0),
                                           tooltip("How much louder it plays, kept beside the samples: nothing clips"));
+
+        structure<font_import_t>(types)
+            .field<&font_import_t::glyph_size>(
+                units::PIXELS, range(16, 256),
+                tooltip(
+                    "Of the distance fields, not of the text: more keeps finer detail in large text, the atlas grows "
+                    "with its square"))
+            .field<&font_import_t::range>(
+                units::PIXELS, range(2.0, 64.0),
+                tooltip("How far around its edge a glyph's distance is known, at the glyph size: half of it is the "
+                        "widest outline or shadow blur"))
+            .field<&font_import_t::latin>(tooltip("Western and Central European letters, punctuation, currencies, "
+                                                  "arrows"))
+            .field<&font_import_t::greek>()
+            .field<&font_import_t::cyrillic>()
+            .field<&font_import_t::all>(label("Every Glyph"), tooltip("Everything the font has, for an icon font"))
+            .field<&font_import_t::extra>(label("Extra Characters"));
     }
 } // namespace tau::reflection

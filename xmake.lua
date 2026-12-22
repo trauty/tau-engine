@@ -208,7 +208,11 @@ target("tau-cooker")
 
     add_files("lib/cgltf/cgltf.cpp", {warnings = "none"})
     add_files("lib/dr_libs/dr_wav.c", {warnings = "none", defines = "DR_WAV_NO_STDIO"})
-    add_sysincludedirs("lib/dr_libs")
+    add_sysincludedirs("lib/dr_libs", "lib/stb")
+    -- MSDFGEN_PUBLIC: its symbols' attribute, none
+    add_defines("MSDFGEN_PUBLIC=", "MSDFGEN_USE_CPP11")
+    add_files("lib/msdfgen/core/*.cpp", {warnings = "none"})
+    add_sysincludedirs("lib/msdfgen")
     add_files("lib/stb/*.cpp", {warnings = "none"})
     add_files("lib/meshoptimizer/*.cpp", {warnings = "none"})
 

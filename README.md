@@ -12,6 +12,8 @@
 * stb_image_resize2 v2.18
 * stb_image_write v1.16
 * stb_vorbis v1.25
+* stb_truetype v1.28
+* msdfgen v1.13.1 (core)
 * dr_mp3 v0.7.5
 * dr_wav v0.14.7
 * nlohmann::json v3.12.0
@@ -443,6 +445,47 @@ waveform. Dropped into the view or onto an entity it becomes a source. **Listen*
 source plays it in Edit from the scene view's camera, with its fields as you change
 them; **Sounds** in the Gizmos menu shows how far each one is heard, and the button
 beside Play mutes the editor.
+
+### Text and 2D drawing
+
+A `.ttf` or `.otf` in `assets/` is a font asset. The cook makes distance fields of its
+glyphs, so one atlas is sharp at every size, turned or scaled. The engine brings Inter
+along: `DEFAULT_FONT_PATH` and `DEFAULT_BOLD_FONT_PATH`.
+
+Text and boxes go into a draw list, in the output's pixels from its left top corner,
+and are drawn over the view after post-processing:
+
+```cpp
+#include "tau/assets/font.h"
+#include "tau/ui/draw_list.h"
+#include "tau/ui/text.h"
+namespace ui = tau::ui;
+
+const tau::font_t* font = tau::assets::get(hud_font);                // an asset_t<font_t>; null while it loads
+if (!font) { return; }
+
+ui::layout_text(*font, "Gold 120", {.size = 24}, layout);            // a text_layout_t, kept
+list.clear();                                                        // a draw_list_t, kept
+list.box({.rect = {{20, 20}, {220, 64}}, .color = ui::color_t::hex(0x1e1e2e, 0.8f), .radii = {8, 8, 8, 8}});
+list.text(*font, layout, {32, 28}, {.color = ui::color_t::hex(0xf9e2af)});
+
+ui::draw(list);                                                      // every frame it should be seen
+```
+
+* **Layout**: UTF-8 with kerning, wrapped at `width` and aligned in it, `max_lines` with
+  an ellipsis, `fixed_digits` for numbers that count without shaking. Left to right only.
+* **Boxes** have a radius per corner, a border, a texture, and with `blur` they are a
+  shadow. Text has an outline and a shadow, which reach as far as `font.reach(size)`.
+* **Colours** are sRGB and blend as such, like in every design tool.
+* **States** move, turn, clip and fade the quads added after them. Changing one in
+  `list.states` animates everything under it without making the list again.
+* **Keep a list** while nothing in it changes and draw it again. A reloaded font or
+  texture needs it made anew (`assets::reloaded_this_frame()`).
+* **Order**: `ui::draw(list, layer)`, higher layers over lower ones.
+* **Import settings** (the `.meta`): `latin`, `greek` and `cyrillic` pick the characters,
+  `extra` adds single ones, `all` takes everything (an icon font). `glyph_size` is the
+  atlas's sharpness, worth raising for text over 100 pixels only; `range` is how far
+  outlines and shadows can reach.
 
 ### Cameras
 

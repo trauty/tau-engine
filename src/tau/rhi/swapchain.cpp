@@ -68,7 +68,7 @@ namespace tau::renderer::swapchain
 
     VkFormat gamma_format(VkFormat format)
     {
-        if (!ctx.caps.swapchain_mutable_format) { return VK_FORMAT_UNDEFINED; }
+        if (!ctx.caps.headless && !ctx.caps.swapchain_mutable_format) { return VK_FORMAT_UNDEFINED; }
         switch (format)
         {
         case VK_FORMAT_B8G8R8A8_SRGB: return VK_FORMAT_B8G8R8A8_UNORM;

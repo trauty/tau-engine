@@ -51,6 +51,7 @@
 #include "tau/render/stats.h"
 #include "tau/render/table.h"
 #include "tau/render/transparency.h"
+#include "tau/render/ui_pass.h"
 #include "tau/render/visbuffer.h"
 #include "tau/render/volumetrics.h"
 #include "tau/render/world_grid.h"
@@ -777,6 +778,7 @@ namespace tau::renderer::frame
         g_fallbacks.pending_material = assets::pin(assets::load<material_t>(PENDING_MATERIAL_PATH));
 
         overlay::init();
+        ui_pass::init();
         outline::init();
         decals::init();
         stats::init();
@@ -827,6 +829,7 @@ namespace tau::renderer::frame
         geometry::shutdown();
         materials::shutdown();
         overlay::shutdown();
+        ui_pass::shutdown();
         graph::destroy_cache(g_cache);
         g_cache = nullptr;
 
@@ -902,7 +905,8 @@ namespace tau::renderer::frame
                                             .height = out.extent.height,
                                             .clear = OUTPUT_CLEAR,
                                             .usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT |
-                                                     VK_IMAGE_USAGE_TRANSFER_SRC_BIT},
+                                                     VK_IMAGE_USAGE_TRANSFER_SRC_BIT,
+                                            .attach_alias = ctx.surface_gamma_format != VK_FORMAT_UNDEFINED},
                                            out.target_hash);
         }
 
@@ -1692,6 +1696,7 @@ namespace tau::renderer::frame
 
         frame_outputs.clear();
         frame_outputs.swap(submitted_outputs);
+        ui_pass::begin_frame();
 
         // an EMA, clamped against hitches; an empty first frame counts as 60 Hz
         const f32 raw_dt = static_cast<f32>(time::get_dt());

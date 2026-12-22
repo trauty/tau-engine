@@ -82,8 +82,8 @@ namespace tau::renderer
         // chosen at init from the window's surface, also when minimised; every swapchain and the pipelines that target
         // one use it; headless: B8G8R8A8_SRGB
         VkSurfaceFormatKHR surface_format = {VK_FORMAT_UNDEFINED, VK_COLOR_SPACE_SRGB_NONLINEAR_KHR};
-        // its UNORM twin, every swapchain image also viewed as it (swapchain_t::gamma_views): blending there is in sRGB
-        // space, as UI colours expect; UNDEFINED without VK_KHR_swapchain_mutable_format or an 8-bit sRGB surface
+        // its UNORM twin, swapchain images and output targets also viewed as it: blending there is in sRGB space, as UI
+        // colours expect; UNDEFINED for a window without VK_KHR_swapchain_mutable_format or an 8-bit sRGB surface
         VkFormat surface_gamma_format = VK_FORMAT_UNDEFINED;
 
         frame_slot_t frames[MAX_FRAMES_IN_FLIGHT];
