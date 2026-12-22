@@ -491,13 +491,14 @@ ui::draw(list);                                                      // every fr
 
 What is on the screen as data: a **UI Document** (New > Data in the asset browser) is a
 tree of elements, laid out and drawn by the engine. Show one with a `ui_screen_t` on an
-entity, or from code with `ui::open(path)`. Documents run in Play.
+entity, or from code with `ui::open(path)`; a `ui_marker_t` shows one at a place in the
+world. Documents run in Play.
 
 An element is a box that can hold a text, an image, a value (a progress bar) and other
-elements. Its style has four groups: `layout`, `box`, `text` and `effect`. Only what is
-set counts, marked in the inspector with a button to take it back, and everything else
-comes from below: the parent (text only), the style's base, the style, the element's own
-values.
+elements. Its style has the groups `layout`, `box`, `text` and `effect`, and `motion` and
+`sound` for how it answers. Only what is set counts, marked in the inspector with a button
+to take it back, and everything else comes from below: the parent (text only), the style's
+base, the style, the element's own values.
 
 * **Sizes**: `AUTO` (as large as the content), `PIXELS`, `PERCENT` of the parent and
   `GROW` (a share of what is left). Pixels are those of the document's `reference` size,
@@ -530,6 +531,55 @@ ui::reset(hud, "timer");                                             // the docu
   or a size lays the document out again, about 10 us for 100 elements.
 * `ui::rect_of(hud, "timer")` is where it was last drawn, in the output's pixels.
 
+#### Animation
+
+A style's **Motion** `time` is how long its values take to a state's and back: a button
+fades to its `focused` colours in 0.1 s with nothing else to do. The state's own `motion`
+counts on the way into it, the style's on the way back. Numbers, colours and lengths of one
+unit move, everything else changes at once.
+
+**Hidden** is one more state: what an element is like while it is gone. With an opacity of 0,
+an offset and a time there, it slides in when it is shown and out when it is hidden:
+
+* **Shown** is `ui::open`, `ui::set_visible`, a choice's list that opens, a screen component
+  switched on. Everything in it with hidden values comes in too, each after its `delay`.
+* **On its way out** it takes no input and keeps its room, until the longest motion in it is
+  over. `ui::close` is the same: from then on calls on the document do nothing, and a modal
+  one gives the input back.
+
+From code, over any time:
+
+```cpp
+ui::animate<&ui::effect_style_t::opacity>(hud, "hint", 0.0f, {.time = 0.5f, .delay = 2.0f});  // there, and it stays
+ui::pulse<&ui::effect_style_t::scale>(hud, "score", 1.3f, {.time = 0.25f});                    // there and back
+ui::pulse<&ui::text_style_t::color>(hud, "health", red, {.time = 0.8f}, 0);                     // until it is set
+if (!ui::moving(hud, "hint")) { ... }
+```
+
+All of it runs on real time: a pause menu moves while the world stands still. An effect costs
+least; a layout value lays the document out again each frame.
+
+#### Markers
+
+A `ui_marker_t` shows a document at its entity's place in the view: a name over a head, a
+goal's distance. The document is as large as what is in it, and its root's `anchor` lies on the
+point ({0.5, 1}: it stands on it; not set: its middle).
+
+* `offset` is from the entity in its space, `range` how near the camera has to be. Out of range
+  it goes out by its hidden values.
+* `keep_in_view` holds it at the view's edge, `margin` inside, while its point is outside or
+  behind the camera.
+* Nearer markers lie over farther ones, all of them under the screens (layer -1). Walls do not
+  hide them: a ray and `visible` do.
+
+```cpp
+ui::set_text(ui::marker_of(goal), "distance", "{:.0f} m", distance);
+
+const ui::instance_t hit = ui::open_at("game://assets/ui/damage.data", {.point = contact});   // no entity
+ui::set_text(hit, "amount", "{}", damage);
+ui::move_to(hit, point);
+```
+
 #### The UI Document window
 
 A double click on a document (or **Open Document** in the Inspector) opens it: its elements
@@ -546,7 +596,8 @@ as a tree, and the document as the engine draws it, for the output size picked i
 * **A document inside** shows its elements in blue: what is changed on them is an override,
   for that place only.
 * **Controls** are shown On, Focused, Pressed or Disabled with the buttons in the bar, a
-  choice also with its list open. That is not saved.
+  choice also with its list open. That is not saved. The play button shows the document go out
+  and come in again by its hidden values.
 
 #### Menus
 
@@ -587,6 +638,8 @@ if (const auto level = ui::clicked_item(menu, "levels")) { load(*level); }
 * **Its actions** are `ui_confirm`, `ui_back`, `ui_left`, `ui_right`, `ui_up` and `ui_down`
   in the set `input::UI_ACTIONS`, rebound like any other. A game's own menu actions belong
   in that set too; switch it off while a menu waits for a key to bind.
+* **Sounds**: a control's style has them in `sound`: `focus`, `click`, and a slider's `change`.
+  They play on the UI bus; a menu that opens under a resting pointer is silent.
 * An element with `pointer` off lets the pointer through: a frame or a vignette over a menu.
 
 ### Cameras

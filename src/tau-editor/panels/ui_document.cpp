@@ -1138,6 +1138,14 @@ namespace tau::editor::panels
                 g.zoom = 1.0f;
             }
             if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal)) { ImGui::SetTooltip("Click: 100%%"); }
+            if (ui_edit::has_way())
+            {
+                ImGui::SameLine();
+                if (widgets::icon_button("##way", "play", "Out and in again, by the Hidden values of its styles"))
+                {
+                    ui_edit::show_way();
+                }
+            }
             draw_states();
         }
     } // namespace

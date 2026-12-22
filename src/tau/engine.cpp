@@ -263,7 +263,7 @@ namespace tau::engine
             {
                 const tau::cpu_timers::scope_t stage(stage_e::SYSTEMS);
                 tau::audio::detail::update(*active_world, tau::time::get_dt());
-                tau::ui::detail::update(*active_world);
+                tau::ui::detail::update(*active_world, static_cast<f32>(tau::time::get_dt()));
             }
 
             tau::renderer::frame::render(*active_world);

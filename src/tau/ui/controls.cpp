@@ -1,3 +1,4 @@
+#include "tau/audio/audio.h"
 #include "tau/input.h"
 #include "tau/log.h"
 #include "tau/profiling.h"
@@ -125,7 +126,23 @@ namespace tau::ui
 
         bool below(const shown_t& s, u32 node, u32 top) { return node >= top && node < s.nodes[top].end; }
 
-        bool usable(const shown_t& s, const control_t& c) { return !c.disabled && !s.items[c.node].hidden; }
+        bool leaves(const shown_t& s, u32 node)
+        {
+            return std::ranges::any_of(s.leaving, [&](const leaving_t& l) { return below(s, node, l.node); });
+        }
+
+        bool usable(const shown_t& s, const control_t& c)
+        { return !c.disabled && !s.items[c.node].hidden && !leaves(s, c.node); }
+
+        void hear(const shown_t& s, u32 key, asset_t<sound_t> sound_style_t::* which)
+        {
+            const control_t* c = control_by(s, key);
+            if (!c || c->disabled) { return; }
+            if (const asset_t<sound_t> sound = s.nodes[c->node].style.sound.*which)
+            {
+                audio::play(sound, {.bus = audio::bus_e::UI});
+            }
+        }
 
         event_t& event_of(shown_t& s, u32 node)
         {
@@ -160,7 +177,13 @@ namespace tau::ui
             const f32 way = c.range.y - c.range.x;
             f32 value = c.range.x + std::clamp(part, 0.0f, 1.0f) * way;
             if (c.step > 0.0f) { value = c.range.x + std::round((value - c.range.x) / c.step) * c.step; }
+            const f32 before = part_of(c);
+            const f32 last = c.value;
             set_by_player(s, node, std::clamp(value, std::min(c.range.x, c.range.y), std::max(c.range.x, c.range.y)));
+            const f32 now = part_of(c);
+            const bool passed =
+                c.step > 0.0f ? c.value != last : std::floor(before / SLIDER_PART) != std::floor(now / SLIDER_PART);
+            if (passed) { hear(s, key_of(s.nodes[node], node), &sound_style_t::change); }
         }
 
         u32 handle_of(const shown_t& s, u32 slider)
@@ -196,6 +219,13 @@ namespace tau::ui
             s.recheck = true;
         }
 
+        // by the player: heard, where it was not yet
+        void go_on(shown_t& s, u32 key)
+        {
+            if (s.focus != key || !s.focus_seen) { hear(s, key, &sound_style_t::focus); }
+            focus_on(s, key, true);
+        }
+
         u32 list_of(const shown_t& s, u32 choice)
         {
             for (u32 i = choice + 1; i < s.nodes[choice].end; i = s.nodes[i].end)
@@ -208,8 +238,8 @@ namespace tau::ui
         void open_choice(shown_t& s, const control_t& choice, u32 list)
         {
             s.open = choice.key;
-            s.dirty |= LAYOUT;
             s.recheck = true;
+            come_in(s, list);
             const u32 picked = static_cast<u32>(std::max(s.nodes[choice.node].content.value + 0.5f, 0.0f));
             for (const control_t& c : s.controls)
             {
@@ -221,13 +251,19 @@ namespace tau::ui
             }
         }
 
+        void shut(shown_t& s)
+        {
+            const u32 list = open_list(s);
+            s.open = 0;
+            s.recheck = true;
+            if (list != NONE) { go_out(s, list); }
+        }
+
         void close_choice(shown_t& s)
         {
             if (s.open == 0) { return; }
             if (!g_player.pointer) { focus_on(s, s.open, true); }
-            s.open = 0;
-            s.dirty |= LAYOUT;
-            s.recheck = true;
+            shut(s);
         }
 
         void next_item(shown_t& s, u32 node, i32 by, bool around)
@@ -245,6 +281,7 @@ namespace tau::ui
         {
             const u32 parent = s.nodes[c.node].parent;
             event_of(s, c.node).clicked = true;
+            hear(s, c.key, &sound_style_t::click);
             // an item of an open list
             if (parent != NONE && s.nodes[parent].content.control == control_e::LIST)
             {
@@ -342,6 +379,9 @@ namespace tau::ui
             }
         }
 
+        // a marker is none
+        bool is_modal(const shown_t& s) { return s.modal && !s.placed; }
+
         // the topmost document's that stops it; a modal one ends it
         hit_t hit_at(vec2 pointer)
         {
@@ -349,7 +389,7 @@ namespace tau::ui
             order.clear();
             for (const auto& s : all_shown())
             {
-                if (s->visible && s->ready) { order.push_back(s.get()); }
+                if (in_use(*s)) { order.push_back(s.get()); }
             }
             // in place: a stable_sort allocates
             for (size_t i = 1; i < order.size(); i++)
@@ -362,7 +402,7 @@ namespace tau::ui
             for (size_t i = order.size(); i-- > 0;)
             {
                 const hit_t hit = hit_in(*order[i], pointer);
-                if (hit || order[i]->modal) { return hit; }
+                if (hit || is_modal(*order[i])) { return hit; }
             }
             return {};
         }
@@ -425,7 +465,16 @@ namespace tau::ui
                 }
                 const control_t* c =
                     hit.shown == s.get() && !beside && !hit.bar && !held ? own_control(*s, hit.node) : nullptr;
-                if (c && !c->disabled) { focus_on(*s, c->key, true); }
+                if (c && !c->disabled)
+                {
+                    // what came under a resting pointer is not heard
+                    const vec2 moved = input::mouse_delta();
+                    if (moved.x != 0.0f || moved.y != 0.0f) { go_on(*s, c->key); }
+                    else
+                    {
+                        focus_on(*s, c->key, true);
+                    }
+                }
                 else
                 {
                     focus_on(*s, s->focus, false);
@@ -543,7 +592,7 @@ namespace tau::ui
             // the first press shows where it is
             if (!s.focus_seen || s.focus != c->key)
             {
-                focus_on(s, c->key, true);
+                go_on(s, c->key);
                 s.reveal = c->key;
                 return;
             }
@@ -562,7 +611,7 @@ namespace tau::ui
             }
             if (const control_t* next = next_control(s, *c, way))
             {
-                focus_on(s, next->key, true);
+                go_on(s, next->key);
                 s.reveal = next->key;
             }
         }
@@ -679,6 +728,16 @@ namespace tau::ui
             return c && s.nodes[c->node].content.control == control_e::CHOICE ? list_of(s, c->node) : NONE;
         }
 
+        u32 drawn_list(const shown_t& s)
+        {
+            if (const u32 open = open_list(s); open != NONE) { return open; }
+            for (const leaving_t& l : s.leaving)
+            {
+                if (s.nodes[l.node].content.control == control_e::LIST) { return l.node; }
+            }
+            return NONE;
+        }
+
         void check_controls(shown_t& s)
         {
             s.recheck = false;
@@ -749,11 +808,9 @@ namespace tau::ui
             s.events.clear();
             s.back = false;
             if (s.open == 0 && s.pressed == 0 && !s.focus_seen) { return; }
-            s.open = 0;
+            shut(s);
             s.pressed = 0;
             s.focus_seen = false;
-            s.recheck = true;
-            s.dirty |= LAYOUT;
             if (g_player.holding == s.id) { g_player.holding = 0; }
         }
 
@@ -770,7 +827,7 @@ namespace tau::ui
             {
                 s->events.clear();
                 s->back = false;
-                if (s->visible && s->ready && s->modal && (!modal || s->layer >= modal->layer)) { modal = s.get(); }
+                if (in_use(*s) && is_modal(*s) && (!modal || s->layer >= modal->layer)) { modal = s.get(); }
             }
             if (all_shown().empty())
             {

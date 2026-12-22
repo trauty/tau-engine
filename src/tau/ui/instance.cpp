@@ -3,11 +3,16 @@
 #include "tau/assets/data.h"
 #include "tau/assets/font.h"
 #include "tau/assets/texture.h"
+#include "tau/components/camera.h"
+#include "tau/components/transform.h"
 #include "tau/components/ui.h"
 #include "tau/ecs.h"
 #include "tau/log.h"
 #include "tau/profiling.h"
 #include "tau/render/frame.h"
+#include "tau/systems/camera.h"
+#include "tau/systems/transform.h"
+#include "tau/tween.h"
 #include "tau/ui/document.h"
 #include "tau/ui/draw_list.h"
 #include "tau/ui/layout.h"
@@ -31,6 +36,8 @@ namespace tau::ui
 
         // documents within documents: one that holds itself ends here
         constexpr u32 MAX_NESTED = 16;
+        // seconds a frame at most, for what is on its way
+        constexpr f32 MOST_DT = 0.05f;
 
         // FNV goes on where the scope's name ended: hash_string("scope/name")
         u32 path_of(u32 scope, std::string_view name)
@@ -41,11 +48,36 @@ namespace tau::ui
             return hash;
         }
 
+        // how a value lies between two others
+        enum class between_e : u8
+        {
+            NOT,
+            F32,
+            VEC2,
+            VEC4,
+            COLOR,
+            LENGTH,
+        };
+
         struct field_span_t
         {
             u32 offset = 0;
             u32 size = 0;
+            between_e between = between_e::NOT;
         };
+
+        between_e between_of(const reflection::field_t& f)
+        {
+            switch (f.type->kind)
+            {
+            case reflection::kind_e::F32: return between_e::F32;
+            case reflection::kind_e::VEC2: return between_e::VEC2;
+            case reflection::kind_e::VEC4: return f.color ? between_e::COLOR : between_e::VEC4;
+            case reflection::kind_e::STRUCT:
+                return f.type == reflection::type_of<length_t>() ? between_e::LENGTH : between_e::NOT;
+            default: return between_e::NOT;
+            }
+        }
 
         // a group's fields by their place, as its set_fields_t counts them
         template <typename G>
@@ -57,7 +89,7 @@ namespace tau::ui
                 std::vector<field_span_t> out;
                 for (const reflection::field_t& f : reflection::type_of<G>()->fields)
                 {
-                    out.push_back({f.offset, f.type->size});
+                    out.push_back({f.offset, f.type->size, between_of(f)});
                 }
                 return out;
             }();
@@ -78,26 +110,11 @@ namespace tau::ui
             to.set.bits |= from.set.bits;
         }
 
-        // the same fields set, to the same
-        template <typename G>
-        bool same(const G& a, const G& b)
-        {
-            if (a.set.bits != b.set.bits) { return false; }
-            const std::vector<field_span_t>& fields = fields_of<G>();
-            for (u64 bits = a.set.bits; bits != 0; bits &= bits - 1)
-            {
-                const field_span_t& f = fields[static_cast<u32>(std::countr_zero(bits))];
-                if (std::memcmp(reinterpret_cast<const u8*>(&a) + f.offset, reinterpret_cast<const u8*>(&b) + f.offset,
-                                f.size) != 0)
-                {
-                    return false;
-                }
-            }
-            return true;
-        }
-
         bool any(const style_t& s)
-        { return s.layout.set.any() || s.box.set.any() || s.text.set.any() || s.effect.set.any(); }
+        {
+            return ((s.layout.set.bits | s.box.set.bits | s.text.set.bits | s.effect.set.bits | s.motion.set.bits |
+                     s.sound.set.bits) != 0);
+        }
 
         void merge(style_t& to, const style_t& from)
         {
@@ -105,6 +122,8 @@ namespace tau::ui
             merge(to.box, from.box);
             merge(to.text, from.text);
             merge(to.effect, from.effect);
+            merge(to.motion, from.motion);
+            merge(to.sound, from.sound);
         }
 
         struct content_fields_t
@@ -188,7 +207,7 @@ namespace tau::ui
         {
             if (!instance) { return nullptr; }
             const auto it = std::ranges::find(g_shown, instance.id, &shown_t::id);
-            return it != g_shown.end() ? it->get() : nullptr;
+            return it != g_shown.end() && !(*it)->closing ? it->get() : nullptr;
         }
 
         node_t* node_of(shown_t& s, const name_t& name)
@@ -243,8 +262,9 @@ namespace tau::ui
             // the outer documents' first
             std::vector<active_t> overrides;
             bool too_deep = false;
-            // the element's: some style changes with its control's state
+            // the element's: some style changes with its control's state, or has hidden values
             bool stateful = false;
+            bool comes = false;
             u32 item_path = 0;
 
             template <typename T>
@@ -293,6 +313,11 @@ namespace tau::ui
                         s.sources.push_back(state);
                         stateful = true;
                     }
+                    if (any(from.hidden))
+                    {
+                        s.sources.push_back({&from.hidden, HIDDEN});
+                        comes = true;
+                    }
                 }
             }
 
@@ -317,13 +342,13 @@ namespace tau::ui
                 if (own != control_e::NONE && own != control_e::LIST && own != control_e::HANDLE)
                 {
                     node.control = static_cast<u32>(s.controls.size());
-                    s.controls.push_back({.node = index, .key = node.path != 0 ? node.path : ~index});
+                    s.controls.push_back({.node = index, .key = key_of(node, index)});
                 }
                 if (own == control_e::CHOICE) { choose_text(node.content); }
                 if (node.style.layout.scroll)
                 {
                     node.scroll = static_cast<u32>(s.scrolls.size());
-                    s.scrolls.push_back({.node = index, .key = node.path != 0 ? node.path : ~index});
+                    s.scrolls.push_back({.node = index, .key = key_of(node, index)});
                 }
             }
 
@@ -362,6 +387,7 @@ namespace tau::ui
                     node.item = item;
                     node.first_source = static_cast<u32>(s.sources.size());
                     stateful = false;
+                    comes = false;
                     for (u32 i = count; i-- > 0;)
                     {
                         add_style(node.style, chain[i]->style);
@@ -399,7 +425,8 @@ namespace tau::ui
                         if (item != NONE) { node.content.text = outer.items[item]; }
                     }
                     add_control(index);
-                    if (stateful && node.control != NONE)
+                    node.comes = comes;
+                    if (comes || (stateful && node.control != NONE))
                     {
                         node.source_count = static_cast<u32>(s.sources.size()) - node.first_source;
                     }
@@ -455,6 +482,9 @@ namespace tau::ui
             const std::vector<scroll_t> scrolled = std::move(s.scrolls);
             s.scrolls.clear();
             s.recheck = true;
+            s.fresh = true;
+            s.leaving.clear();
+            s.left = 0.0f;
             s.builds++;
             builder_t b{.s = s};
             const ui_document_t* document = b.read(s.document);
@@ -515,6 +545,439 @@ namespace tau::ui
             s.dirty |= QUADS;
         }
 
+        // --- values on their way
+
+        const std::vector<field_span_t>& fields_of(group_e group)
+        {
+            switch (group)
+            {
+            case group_e::LAYOUT: return fields_of<layout_style_t>();
+            case group_e::BOX: return fields_of<box_style_t>();
+            case group_e::TEXT: return fields_of<text_style_t>();
+            case group_e::EFFECT: return fields_of<effect_style_t>();
+            case group_e::MOTION: return fields_of<motion_style_t>();
+            case group_e::SOUND: break;
+            }
+            return fields_of<sound_style_t>();
+        }
+
+        template <typename G>
+        constexpr G& group_in(node_t& node)
+        {
+            if constexpr (std::is_same_v<G, layout_style_t>) { return node.style.layout; }
+            else if constexpr (std::is_same_v<G, box_style_t>) { return node.style.box; }
+            // its own: what it is drawn with comes from its parents too
+            else if constexpr (std::is_same_v<G, text_style_t>) { return node.own_text; }
+            else if constexpr (std::is_same_v<G, effect_style_t>) { return node.style.effect; }
+            else if constexpr (std::is_same_v<G, motion_style_t>) { return node.style.motion; }
+            else
+            {
+                return node.style.sound;
+            }
+        }
+
+        struct group_bytes_t
+        {
+            u8* data = nullptr;
+            reflection::set_fields_t* set = nullptr;
+        };
+
+        group_bytes_t bytes_of(node_t& node, group_e group)
+        {
+            const auto of = [](auto& g) { return group_bytes_t{reinterpret_cast<u8*>(&g), &g.set}; };
+            switch (group)
+            {
+            case group_e::LAYOUT: return of(node.style.layout);
+            case group_e::BOX: return of(node.style.box);
+            case group_e::TEXT: return of(node.own_text);
+            case group_e::EFFECT: return of(node.style.effect);
+            case group_e::MOTION: return of(node.style.motion);
+            case group_e::SOUND: break;
+            }
+            return of(node.style.sound);
+        }
+
+        // what the values of a group it does not set are
+        const u8* below(const shown_t& s, const node_t& node, group_e group)
+        {
+            static const text_style_t TEXT;
+            if (group != group_e::TEXT) { return nullptr; }
+            return reinterpret_cast<const u8*>(node.parent != NONE ? &s.nodes[node.parent].style.text : &TEXT);
+        }
+
+        vec4 load(between_e kind, const u8* at)
+        {
+            vec4 v;
+            switch (kind)
+            {
+            case between_e::F32: std::memcpy(&v, at, sizeof(f32)); break;
+            case between_e::VEC2: std::memcpy(&v, at, sizeof(vec2)); break;
+            case between_e::VEC4:
+            case between_e::COLOR: std::memcpy(&v, at, sizeof(vec4)); break;
+            case between_e::LENGTH:
+            {
+                length_t length;
+                std::memcpy(&length, at, sizeof(length));
+                v = {length.value, static_cast<f32>(length.unit), 0.0f, 0.0f};
+                break;
+            }
+            case between_e::NOT: break;
+            }
+            return v;
+        }
+
+        void store(between_e kind, u8* at, const vec4& v)
+        {
+            switch (kind)
+            {
+            case between_e::F32: std::memcpy(at, &v, sizeof(f32)); break;
+            case between_e::VEC2: std::memcpy(at, &v, sizeof(vec2)); break;
+            case between_e::VEC4:
+            case between_e::COLOR: std::memcpy(at, &v, sizeof(vec4)); break;
+            case between_e::LENGTH:
+            {
+                const length_t length = {static_cast<unit_e>(v.y), v.x};
+                std::memcpy(at, &length.unit, sizeof(length.unit));
+                std::memcpy(at + offsetof(length_t, value), &length.value, sizeof(length.value));
+                break;
+            }
+            case between_e::NOT: break;
+            }
+        }
+
+        // t may lie beyond 0 .. 1 (BACK, ELASTIC)
+        vec4 mix(between_e kind, const vec4& a, const vec4& b, f32 t)
+        {
+            if (kind == between_e::LENGTH) { return {std::max(a.x + (b.x - a.x) * t, 0.0f), b.y, 0.0f, 0.0f}; }
+            if (kind != between_e::COLOR) { return a + (b - a) * t; }
+            // by what is seen of each: out of nothing a colour does not start black
+            const f32 alpha = std::clamp(a.w + (b.w - a.w) * t, 0.0f, 1.0f);
+            if (alpha <= 0.0f) { return {b.x, b.y, b.z, 0.0f}; }
+            const auto channel = [&](f32 x, f32 y)
+            { return std::clamp((x * a.w + (y * b.w - x * a.w) * t) / alpha, 0.0f, 1.0f); };
+            return {channel(a.x, b.x), channel(a.y, b.y), channel(a.z, b.z), alpha};
+        }
+
+        bool lies_between(between_e kind, const u8* a, const u8* b)
+        { return kind != between_e::NOT && (kind != between_e::LENGTH || load(kind, a).y == load(kind, b).y); }
+
+        bool equal(const vec4& a, const vec4& b) { return std::memcmp(&a, &b, sizeof(vec4)) == 0; }
+
+        moving_t* moving_of(shown_t& s, u32 node, group_e group, u32 field)
+        {
+            for (moving_t& m : s.moving)
+            {
+                if (m.node == node && m.group == group && m.field == field) { return &m; }
+            }
+            return nullptr;
+        }
+
+        void drop(shown_t& s, moving_t* m)
+        {
+            *m = s.moving.back();
+            s.moving.pop_back();
+        }
+
+        void group_changed(shown_t& s, u32 index, group_e group, bool had_effect)
+        {
+            switch (group)
+            {
+            case group_e::LAYOUT: s.dirty |= LAYOUT; break;
+            case group_e::BOX: s.dirty |= QUADS; break;
+            case group_e::TEXT: inherit_from(s, index); break;
+            // its first effect gives the element a state of its own
+            case group_e::EFFECT: s.dirty |= had_effect ? STATES : QUADS; break;
+            case group_e::MOTION:
+            case group_e::SOUND: break;
+            }
+        }
+
+        void put(shown_t& s, const moving_t& m, const vec4& value)
+        {
+            node_t& node = s.nodes[m.node];
+            const field_span_t& f = fields_of(m.group)[m.field];
+            const group_bytes_t bytes = bytes_of(node, m.group);
+            const bool had = bytes.set->any();
+            store(f.between, bytes.data + f.offset, value);
+            bytes.set->add(m.field);
+            group_changed(s, m.node, m.group, had);
+        }
+
+        void advance(shown_t& s, f32 dt)
+        {
+            for (size_t i = 0; i < s.moving.size();)
+            {
+                moving_t& m = s.moving[i];
+                m.at += dt;
+                if (m.at < 0.0f)
+                {
+                    i++;
+                    continue;
+                }
+                const bool back = m.times != NONE_BACK;
+                f32 t = m.time > 0.0f ? m.at / m.time : 2.0f;
+                bool done = t >= 1.0f && !back;
+                if (back && t >= 2.0f)
+                {
+                    const u32 ways = m.time > 0.0f ? static_cast<u32>(t * 0.5f) : 1;
+                    done = m.times != 0 && ways >= m.times;
+                    if (m.times != 0 && !done) { m.times -= ways; }
+                    m.at = m.time > 0.0f ? std::fmod(m.at, m.time * 2.0f) : 0.0f;
+                    t = m.time > 0.0f ? m.at / m.time : 0.0f;
+                }
+                if (!done)
+                {
+                    const between_e kind = fields_of(m.group)[m.field].between;
+                    put(s, m, mix(kind, m.from, m.to, tween::evaluate(m.ease, t > 1.0f ? 2.0f - t : t)));
+                    i++;
+                    continue;
+                }
+                put(s, m, back ? m.from : m.to);
+                if (m.unset && m.group == group_e::TEXT) { s.nodes[m.node].own_text.set.remove(m.field); }
+                drop(s, &m);
+            }
+        }
+
+        // all but the pulses at their ends
+        void finish(shown_t& s)
+        {
+            for (size_t i = 0; i < s.moving.size();)
+            {
+                moving_t& m = s.moving[i];
+                if (m.times != NONE_BACK)
+                {
+                    i++;
+                    continue;
+                }
+                put(s, m, m.to);
+                if (m.unset && m.group == group_e::TEXT) { s.nodes[m.node].own_text.set.remove(m.field); }
+                drop(s, &m);
+            }
+        }
+
+        // seen from now on, before the parents' go under it again
+        void take_text(shown_t& s, node_t& node, const field_span_t& f, const void* value)
+        {
+            const text_style_t before = node.style.text;
+            std::memcpy(reinterpret_cast<u8*>(&node.style.text) + f.offset, value, f.size);
+            if (lays_out_as(before, node.style.text)) { return; }
+            node.text_changed = true;
+            s.dirty |= LAYOUT;
+        }
+
+        // one group of it becomes made: at once, or on the way as how says
+        template <typename G>
+        void go_to(shown_t& s, u32 index, const G& made, const motion_style_t* how, f32 delay)
+        {
+            constexpr group_e GROUP = group_of<G>();
+            constexpr bool TEXT = GROUP == group_e::TEXT;
+            node_t& node = s.nodes[index];
+            G& now = group_in<G>(node);
+            u8* const at = reinterpret_cast<u8*>(&now);
+            const u8* const seen = TEXT ? reinterpret_cast<const u8*>(&node.style.text) : at;
+            const u8* const under = below(s, node, GROUP);
+            const std::vector<field_span_t>& fields = fields_of<G>();
+
+            const u64 before = now.set.bits;
+            // an effect once there keeps its state
+            now.set.bits = made.set.bits | (GROUP == group_e::EFFECT ? before : 0);
+            bool changed = TEXT && before != made.set.bits;
+            for (u64 bits = before | made.set.bits; bits != 0; bits &= bits - 1)
+            {
+                const u32 i = static_cast<u32>(std::countr_zero(bits));
+                const field_span_t& f = fields[i];
+                const bool set = made.set.has(i);
+                const u8* const goal = (set || !under ? reinterpret_cast<const u8*>(&made) : under) + f.offset;
+                moving_t* m = s.moving.empty() || s.fresh ? nullptr : moving_of(s, index, GROUP, i);
+                if (m && m->times != NONE_BACK)
+                {
+                    // about the new value from now on
+                    m->from = load(f.between, goal);
+                    m->unset = !set;
+                    now.set.add(i);
+                    continue;
+                }
+                if (m && how && equal(load(f.between, goal), m->to))
+                {
+                    m->unset = !set;
+                    now.set.add(i);
+                    continue;
+                }
+                const bool same = std::memcmp(seen + f.offset, goal, f.size) == 0;
+                if (!same && how && how->time > 0.0f && lies_between(f.between, seen + f.offset, goal))
+                {
+                    if (!m) { m = &s.moving.emplace_back(); }
+                    *m = {
+                        .key = key_of(node, index),
+                        .node = index,
+                        .group = GROUP,
+                        .field = static_cast<u8>(i),
+                        .ease = how->ease,
+                        .unset = !set,
+                        .time = how->time,
+                        .at = -delay,
+                        .from = load(f.between, seen + f.offset),
+                        .to = load(f.between, goal),
+                    };
+                    std::memcpy(at + f.offset, seen + f.offset, f.size);
+                    now.set.add(i);
+                    continue;
+                }
+                if (m) { drop(s, m); }
+                std::memcpy(at + f.offset, goal, f.size);
+                if (TEXT && !same) { take_text(s, node, f, goal); }
+                changed = changed || !same;
+            }
+            if (changed) { group_changed(s, index, GROUP, before != 0); }
+            else if (GROUP == group_e::EFFECT && before == 0 && now.set.any()) { s.dirty |= QUADS; }
+        }
+
+        void go_to(shown_t& s, u32 index, const style_t& made, const motion_style_t* how, f32 delay = 0.0f)
+        {
+            go_to(s, index, made.layout, how, delay);
+            go_to(s, index, made.box, how, delay);
+            go_to(s, index, made.text, how, delay);
+            go_to(s, index, made.effect, how, delay);
+            s.nodes[index].style.motion = made.motion;
+            s.nodes[index].style.sound = made.sound;
+        }
+
+        // by its styles, its control's states, what code set, its hidden values
+        style_t made_of(const shown_t& s, const node_t& node, bool hidden)
+        {
+            const std::span<const source_t> sources(&s.sources[node.first_source], node.source_count);
+            const u8 states = node.control != NONE ? s.controls[node.control].states : 0;
+            style_t made;
+            for (const source_t& from : sources)
+            {
+                if (from.states == 0) { merge(made, *from.values); }
+            }
+            for (const u8 state : {ON, FOCUSED, PRESSED, DISABLED})
+            {
+                if ((states & state) == 0) { continue; }
+                for (const source_t& from : sources)
+                {
+                    if (from.states == state) { merge(made, *from.values); }
+                }
+            }
+            const auto change = std::ranges::find(s.changes, node.path, &change_t::path);
+            if (node.path != 0 && change != s.changes.end()) { merge(made, change->own); }
+            if (!hidden) { return made; }
+            for (const source_t& from : sources)
+            {
+                if (from.states == HIDDEN) { merge(made, *from.values); }
+            }
+            return made;
+        }
+
+        // each element from index on that is seen when that one is
+        template <typename F>
+        void each_seen(shown_t& s, u32 index, F&& fn)
+        {
+            const u32 open = open_list(s);
+            for (u32 i = index; i < s.nodes[index].end;)
+            {
+                const node_t& node = s.nodes[i];
+                const bool closed = node.content.control == control_e::LIST && i != open;
+                if (i != index && (!node.content.visible || closed))
+                {
+                    i = node.end;
+                    continue;
+                }
+                fn(i);
+                i++;
+            }
+        }
+
+        // anew: from their hidden values, else from where they are
+        void come(shown_t& s, u32 index, bool anew)
+        {
+            each_seen(s, index,
+                      [&](u32 i)
+                      {
+                          node_t& node = s.nodes[i];
+                          if (!node.comes) { return; }
+                          const style_t away = made_of(s, node, true);
+                          if (anew) { go_to(s, i, away, nullptr); }
+                          node.hidden = false;
+                          go_to(s, i, made_of(s, node, false), &away.motion, anew ? away.motion.delay : 0.0f);
+                      });
+        }
+
+        // seconds until all of it is there
+        f32 go(shown_t& s, u32 index)
+        {
+            f32 longest = 0.0f;
+            each_seen(s, index,
+                      [&](u32 i)
+                      {
+                          node_t& node = s.nodes[i];
+                          if (!node.comes) { return; }
+                          const style_t away = made_of(s, node, true);
+                          node.hidden = true;
+                          go_to(s, i, away, &away.motion);
+                          longest = std::max(longest, away.motion.time);
+                      });
+            return longest;
+        }
+
+        // the document was made again: what was on its way goes on to where it now ends
+        void carry(shown_t& s)
+        {
+            std::erase_if(s.moving,
+                          [&](moving_t& m)
+                          {
+                              const auto named = std::ranges::lower_bound(s.names, m.key, {}, &named_t::path);
+                              m.node = named != s.names.end() && named->path == m.key ? named->node : ~m.key;
+                              if (m.node >= s.nodes.size() || key_of(s.nodes[m.node], m.node) != m.key) { return true; }
+                              node_t& node = s.nodes[m.node];
+                              const field_span_t& f = fields_of(m.group)[m.field];
+                              const group_bytes_t bytes = bytes_of(node, m.group);
+                              m.unset = !bytes.set->has(m.field);
+                              const u8* under = m.unset ? below(s, node, m.group) : nullptr;
+                              const vec4 rest = load(f.between, (under ? under : bytes.data) + f.offset);
+                              if (m.times != NONE_BACK) { m.from = rest; }
+                              else if (f.between == between_e::LENGTH && rest.y != m.from.y) { return true; }
+                              else
+                              {
+                                  m.to = rest;
+                              }
+                              if (m.at < 0.0f) { put(s, m, m.from); }
+                              return false;
+                          });
+        }
+
+        // on its way in or out, and one frame further
+        void move_on(shown_t& s, f32 dt, bool wanted)
+        {
+            if (wanted && s.presence != presence_e::HERE)
+            {
+                const bool anew = s.presence == presence_e::GONE;
+                s.presence = presence_e::HERE;
+                if (s.nodes[0].content.visible) { come(s, 0, anew); }
+            }
+            else if (!wanted && s.presence == presence_e::HERE)
+            {
+                s.left = go(s, 0);
+                s.presence = presence_e::LEAVING;
+            }
+            advance(s, dt);
+            std::erase_if(s.leaving,
+                          [&](leaving_t& l)
+                          {
+                              l.left -= dt;
+                              if (l.left > 0.0f) { return false; }
+                              s.nodes[l.node].leaving = false;
+                              s.dirty |= LAYOUT;
+                              return true;
+                          });
+            if (s.presence != presence_e::LEAVING) { return; }
+            s.left -= dt;
+            if (s.left > 0.0f) { return; }
+            s.presence = presence_e::GONE;
+            finish(s);
+        }
+
         const font_t* font_of(const node_t& node)
         { return assets::get(node.style.text.font ? node.style.text.font : g_default_font); }
 
@@ -564,7 +1027,7 @@ namespace tau::ui
                 node_t& node = s.nodes[i];
                 const layout_style_t& l = node.style.layout;
                 layout_item_t& it = s.items[i];
-                if (!node.content.visible || (node.content.control == control_e::LIST && i != list))
+                if ((!node.content.visible && !node.leaving) || (node.content.control == control_e::LIST && i != list))
                 {
                     for (; i < node.end; i++) { s.items[i] = {.end = s.nodes[i].end, .hidden = true}; }
                     i--;
@@ -666,12 +1129,18 @@ namespace tau::ui
             if (s.items.empty()) { return; }
             make_items(s, 0, static_cast<u32>(s.nodes.size()), NONE);
             layout_item_t& root = s.items[0];
+            if (s.placed)
+            {
+                // where it lies on its point: hold_in_place
+                root.anchor = {};
+                root.offset = {};
+            }
             for (length_t& size : root.size)
             {
-                if (size.unit == unit_e::AUTO) { size = grow(); }
+                if (size.unit == unit_e::AUTO && !s.placed) { size = grow(); }
             }
             detail::layout(s.items, 0, s.extent, &text_height, &s);
-            if (const u32 list = open_list(s); list != NONE && !s.items[s.nodes[list].parent].hidden)
+            if (const u32 list = drawn_list(s); list != NONE && !s.items[s.nodes[list].parent].hidden)
             {
                 lay_list(s, list);
             }
@@ -970,7 +1439,7 @@ namespace tau::ui
 
                     const bool own_control = node.control != NONE && s.controls[node.control].node == i;
                     if (own_control) { s.controls[node.control].state = state; }
-                    if (!node.content.pointer) { open_until = std::max(open_until, node.end); }
+                    if (!node.content.pointer || node.leaving) { open_until = std::max(open_until, node.end); }
                     const box_style_t& b = node.style.box;
                     const bool seen =
                         b.color.w > 0.0f || node.content.image || (b.border > 0.0f && b.border_color.w > 0.0f);
@@ -1005,10 +1474,9 @@ namespace tau::ui
             s.solids.clear();
             drawer_t d{.s = s};
             d.draw(0, static_cast<u32>(s.nodes.size()), NONE);
-            const u32 list = open_list(s);
+            const u32 list = drawn_list(s);
             if (list == NONE || s.items[list].hidden) { return; }
-            const control_t* choice = control_by(s, s.open);
-            d.state = choice->state;
+            d.state = s.controls[s.nodes[s.nodes[list].parent].control].state;
             d.open_until = 0;
             d.state = d.add(list, state_kind_e::OPEN);
             d.draw(list, s.nodes[list].end, list);
@@ -1062,14 +1530,82 @@ namespace tau::ui
             s.dirty |= LAYOUT;
         }
 
-        // --- the world's screens
+        // --- places in the world
 
-        // beside an entity's ui_screen_t while it is shown
-        struct screen_instance_t
-        { instance_t instance; };
+        struct camera_view_t
+        {
+            mat4 view_proj;
+            vec3 eye;
+        };
 
-        void on_screen_gone(ecs::registry_t& reg, ecs::entity_t entity)
-        { close(reg.get<screen_instance_t>(entity).instance); }
+        // where its point lies in the output, how far it is and whether it is seen at all; false: no camera to say it
+        bool find_place(shown_t& s, const camera_view_t* camera, vec2 extent, bool& wanted, f32& depth)
+        {
+            if (!camera) { return false; }
+            const vec3 way = s.place.point - camera->eye;
+            depth = dot(way, way);
+            wanted = wanted && (s.place.range <= 0.0f || depth <= s.place.range * s.place.range);
+            const vec4 clip = camera->view_proj * vec4{s.place.point, 1.0f};
+            const bool before = clip.w > 1e-5f;
+            if (!before && !s.place.keep_in_view) { return false; }
+            vec2 at = {clip.x, clip.y};
+            if (before) { at = at * (1.0f / clip.w); }
+            else
+            {
+                // far out on its side; straight behind: below
+                const f32 length = std::sqrt(at.x * at.x + at.y * at.y);
+                at = length > 1e-5f ? at * (1e3f / length) : vec2{0.0f, 1e3f};
+            }
+            s.place_at = {(at.x * 0.5f + 0.5f) * extent.x, (at.y * 0.5f + 0.5f) * extent.y};
+            // so far out that nothing of it is seen, whatever its size
+            return s.place.keep_in_view || (std::abs(at.x) < 2.0f && std::abs(at.y) < 2.0f);
+        }
+
+        // its root's anchor on the point, all of it inside the view if it is kept there
+        void hold_in_place(shown_t& s)
+        {
+            static const u32 ANCHOR = []
+            {
+                const reflection::type_t& type = *reflection::type_of<layout_style_t>();
+                return type.index_of(*type.field(hash_string("anchor")));
+            }();
+            const layout_style_t& l = s.nodes[0].style.layout;
+            const vec2 size = s.items[0].extent;
+            const vec2 anchor = l.set.has(ANCHOR) ? l.anchor : vec2{0.5f, 0.5f};
+            vec2 at = {s.place_at.x + l.offset.x * s.scale, s.place_at.y + l.offset.y * s.scale};
+            if (s.place.keep_in_view)
+            {
+                // towards the middle until it fits
+                const f32 margin = s.place.margin * s.scale;
+                const vec2 middle = {s.extent.x * 0.5f, s.extent.y * 0.5f};
+                f32 k = 1.0f;
+                for (const u32 a : {0u, 1u})
+                {
+                    const f32 low = std::min(margin + anchor[a] * size[a], middle[a]);
+                    const f32 high = std::max(s.extent[a] - margin - (1.0f - anchor[a]) * size[a], middle[a]);
+                    const f32 way = at[a] - middle[a];
+                    if (at[a] > high) { k = std::min(k, (high - middle[a]) / way); }
+                    else if (at[a] < low) { k = std::min(k, (low - middle[a]) / way); }
+                }
+                at = {middle.x + (at.x - middle.x) * k, middle.y + (at.y - middle.y) * k};
+            }
+            state_t view;
+            view.offset = {at.x - anchor.x * size.x, at.y - anchor.y * size.y};
+            set_view(s, view);
+        }
+
+        // --- the world's screens and markers
+
+        // beside an entity's ui_screen_t or ui_marker_t (T) while it is shown
+        template <typename T>
+        struct instance_for_t
+        {
+            instance_t instance;
+        };
+
+        template <typename T>
+        void on_gone(ecs::registry_t& reg, ecs::entity_t entity)
+        { close(reg.get<instance_for_t<T>>(entity).instance); }
 
         // connected once per world
         struct connected_t
@@ -1080,38 +1616,67 @@ namespace tau::ui
         {
             if (reg.ctx().contains<connected_t>()) { return; }
             reg.ctx().emplace<connected_t>();
-            reg.on_destroy<screen_instance_t>().connect<&on_screen_gone>();
+            reg.on_destroy<instance_for_t<ui_screen_t>>().connect<&on_gone<ui_screen_t>>();
+            reg.on_destroy<instance_for_t<ui_marker_t>>().connect<&on_gone<ui_marker_t>>();
         }
 
-        instance_t show(ecs::registry_t& reg, ecs::entity_t entity, const ui_screen_t& screen)
+        template <typename T>
+        shown_t& show(ecs::registry_t& reg, ecs::entity_t entity, const T& component)
         {
-            screen_instance_t* own = reg.try_get<screen_instance_t>(entity);
+            using own_t = instance_for_t<T>;
+            own_t* own = reg.try_get<own_t>(entity);
             if (!own || !find(own->instance))
             {
-                const instance_t opened = open(screen.document, screen.layer);
-                own = &reg.emplace_or_replace<screen_instance_t>(entity, opened);
+                const instance_t opened = open(component.document, component.layer);
+                own = &reg.emplace_or_replace<own_t>(entity, opened);
             }
             shown_t& s = *find(own->instance);
-            if (!(s.document == screen.document))
+            if (!(s.document == component.document))
             {
-                s.document = screen.document;
+                s.document = component.document;
                 s.dirty |= BUILD;
                 s.warned.clear();
             }
-            s.layer = screen.layer;
-            s.visible = screen.visible;
-            return own->instance;
+            s.layer = component.layer;
+            s.visible = component.visible;
+            if constexpr (std::is_same_v<T, ui_marker_t>)
+            {
+                const mat4 world = transform_system::shown_world_matrix(reg, entity);
+                s.placed = true;
+                s.place = {.point = (world * vec4{component.offset, 1.0f}).xyz(),
+                           .range = component.range,
+                           .keep_in_view = component.keep_in_view,
+                           .margin = component.margin};
+            }
+            return s;
         }
 
-        void update_screens(ecs::registry_t& reg)
+        template <typename T>
+        void update_components(ecs::registry_t& reg)
         {
-            connect(reg);
             // removed, or off
-            for (const ecs::entity_t entity : reg.view<screen_instance_t>())
+            for (const ecs::entity_t entity : reg.view<instance_for_t<T>>())
             {
-                if (!reg.all_of<ui_screen_t>(entity)) { reg.remove<screen_instance_t>(entity); }
+                if (!reg.all_of<T>(entity)) { reg.remove<instance_for_t<T>>(entity); }
             }
-            for (auto [entity, screen] : reg.view<ui_screen_t>().each()) { show(reg, entity, screen); }
+            for (auto [entity, component] : reg.view<T>().each())
+            {
+                if constexpr (std::is_same_v<T, ui_marker_t>)
+                {
+                    if (!reg.all_of<transform_t>(entity)) { continue; }
+                }
+                show(reg, entity, component);
+            }
+        }
+
+        template <typename T>
+        instance_t instance_for(entity_ref_t entity)
+        {
+            if (!entity.valid() || !entity.world->simulating()) { return {}; }
+            const T* component = entity.world->registry.try_get<T>(entity.id);
+            if (!component) { return {}; }
+            connect(entity.world->registry);
+            return {show(entity.world->registry, entity.id, *component).id};
         }
     } // namespace
 
@@ -1129,19 +1694,31 @@ namespace tau::ui
     instance_t open(std::string_view path, i32 layer)
     { return open(data_ref_t<ui_document_t>{assets::load<data_asset_t>(path)}, layer); }
 
-    void close(instance_t instance)
+    instance_t open_at(data_ref_t<ui_document_t> document, const place_t& place, i32 layer)
     {
-        std::erase_if(g_shown, [instance](const std::unique_ptr<shown_t>& s) { return s->id == instance.id; });
+        const instance_t opened = open(document, layer);
+        shown_t& s = *g_shown.back();
+        s.placed = true;
+        s.place = place;
+        return opened;
     }
 
-    instance_t instance_of(entity_ref_t entity)
+    instance_t open_at(std::string_view path, const place_t& place, i32 layer)
+    { return open_at(data_ref_t<ui_document_t>{assets::load<data_asset_t>(path)}, place, layer); }
+
+    void move_to(instance_t instance, vec3 point)
     {
-        if (!entity.valid() || !entity.world->simulating()) { return {}; }
-        const ui_screen_t* screen = entity.world->registry.try_get<ui_screen_t>(entity.id);
-        if (!screen) { return {}; }
-        connect(entity.world->registry);
-        return show(entity.world->registry, entity.id, *screen);
+        if (shown_t* s = find(instance)) { s->place.point = point; }
     }
+
+    // goes in update()
+    void close(instance_t instance)
+    {
+        if (shown_t* s = find(instance)) { s->closing = true; }
+    }
+
+    instance_t instance_of(entity_ref_t screen) { return instance_for<ui_screen_t>(screen); }
+    instance_t marker_of(entity_ref_t marker) { return instance_for<ui_marker_t>(marker); }
 
     void set_visible(instance_t instance, bool visible)
     {
@@ -1179,7 +1756,7 @@ namespace tau::ui
             return true;
         }
 
-        void refresh(shown_t& s, vec2 extent, f32 scale)
+        void refresh(shown_t& s, vec2 extent, f32 scale, f32 dt, bool wanted)
         {
             need_font();
             if ((s.dirty & BUILD) != 0 || data_changed(s))
@@ -1193,12 +1770,20 @@ namespace tau::ui
                 s.inherit_end = static_cast<u32>(s.nodes.size());
             }
             if (s.recheck) { check_controls(s); }
-            if ((s.dirty & INHERIT) != 0)
+            const auto take_texts = [&s]
             {
+                if ((s.dirty & INHERIT) == 0) { return; }
+                s.dirty &= static_cast<u8>(~INHERIT);
                 inherit(s);
                 gather_assets(s);
                 s.inherit_first = NONE;
                 s.inherit_end = 0;
+            };
+            take_texts();
+            if (s.fresh)
+            {
+                s.fresh = false;
+                if (!s.moving.empty()) { carry(s); }
             }
 
             if (s.waiting)
@@ -1221,7 +1806,11 @@ namespace tau::ui
             s.ready = s.ready || (!s.waiting && !s.nodes.empty());
             if (!s.ready) { return; }
 
+            move_on(s, dt, wanted);
+            if (s.presence == presence_e::GONE) { return; }
+            take_texts();
             if ((s.dirty & LAYOUT) != 0) { lay_out(s); }
+            if (s.placed) { hold_in_place(s); }
             if (s.reveal != 0) { reveal(s); }
             if ((s.dirty & (LAYOUT | QUADS)) != 0) { make_quads(s); }
             else if ((s.dirty & STATES) != 0) { make_states(s); }
@@ -1259,41 +1848,31 @@ namespace tau::ui
             }
         }
 
+        void come_in(shown_t& s, u32 index)
+        {
+            s.dirty |= LAYOUT;
+            if (s.presence != presence_e::HERE) { return; }
+            const bool left = std::erase_if(s.leaving, [index](const leaving_t& l) { return l.node == index; }) > 0;
+            s.nodes[index].leaving = false;
+            come(s, index, !left);
+        }
+
+        void go_out(shown_t& s, u32 index)
+        {
+            s.dirty |= LAYOUT;
+            if (s.presence != presence_e::HERE || s.nodes[index].leaving) { return; }
+            const f32 seconds = go(s, index);
+            if (seconds <= 0.0f) { return; }
+            s.nodes[index].leaving = true;
+            s.leaving.push_back({index, seconds});
+        }
+
         void restyle(shown_t& s, u32 index)
         {
             node_t& node = s.nodes[index];
             if (node.source_count == 0) { return; }
-            const std::span<const source_t> sources(&s.sources[node.first_source], node.source_count);
-            const u8 states = s.controls[node.control].states;
-            style_t made;
-            for (const source_t& from : sources)
-            {
-                if (from.states == 0) { merge(made, *from.values); }
-            }
-            for (const u8 state : {ON, FOCUSED, PRESSED, DISABLED})
-            {
-                if ((states & state) == 0) { continue; }
-                for (const source_t& from : sources)
-                {
-                    if (from.states == state) { merge(made, *from.values); }
-                }
-            }
-            // code has the last word
-            const auto change = std::ranges::find(s.changes, node.path, &change_t::path);
-            if (node.path != 0 && change != s.changes.end()) { merge(made, change->own); }
-
-            if (!same(node.style.layout, made.layout)) { s.dirty |= LAYOUT; }
-            if (!same(node.style.box, made.box)) { s.dirty |= QUADS; }
-            if (!same(node.own_text, made.text)) { inherit_from(s, index); }
-            if (!same(node.style.effect, made.effect))
-            {
-                // its first effect gives the element a state of its own
-                s.dirty |= node.style.effect.set.any() && made.effect.set.any() ? STATES : QUADS;
-            }
-            node.style.layout = made.layout;
-            node.style.box = made.box;
-            node.style.effect = made.effect;
-            node.own_text = made.text;
+            const style_t made = made_of(s, node, node.hidden);
+            go_to(s, index, made, s.fresh || s.presence == presence_e::GONE ? nullptr : &made.motion);
         }
     } // namespace detail
 
@@ -1350,7 +1929,15 @@ namespace tau::ui
     void set_visible(instance_t instance, const name_t& element, bool visible)
     {
         set_content(instance, element, content_fields().visible, &content_t::visible, visible,
-                    [](shown_t& s, node_t&) { s.dirty |= LAYOUT; });
+                    [visible](shown_t& s, node_t& node)
+                    {
+                        const u32 index = static_cast<u32>(&node - s.nodes.data());
+                        if (visible) { come_in(s, index); }
+                        else
+                        {
+                            go_out(s, index);
+                        }
+                    });
     }
 
     void set_enabled(instance_t instance, const name_t& element, bool enabled)
@@ -1406,6 +1993,12 @@ namespace tau::ui
     {
         namespace
         {
+            u32 field_at(group_e group, u32 offset)
+            {
+                const std::vector<field_span_t>& fields = fields_of(group);
+                return static_cast<u32>(std::ranges::find(fields, offset, &field_span_t::offset) - fields.begin());
+            }
+
             // false: it was that already
             template <typename G>
             bool set_in(G& group, u32 offset, const void* value)
@@ -1419,6 +2012,32 @@ namespace tau::ui
                 group.set.add(index);
                 return true;
             }
+
+            void put_now(shown_t& s, u32 index, group_e group, u32 field, const void* value)
+            {
+                node_t& node = s.nodes[index];
+                const field_span_t& f = fields_of(group)[field];
+                const group_bytes_t bytes = bytes_of(node, group);
+                const bool had = bytes.set->any();
+                std::memcpy(bytes.data + f.offset, value, f.size);
+                bytes.set->add(field);
+                if (group == group_e::TEXT) { take_text(s, node, f, value); }
+                group_changed(s, index, group, had);
+            }
+
+            bool set_own(style_t& own, group_e group, u32 offset, const void* value)
+            {
+                switch (group)
+                {
+                case group_e::LAYOUT: return set_in(own.layout, offset, value);
+                case group_e::BOX: return set_in(own.box, offset, value);
+                case group_e::TEXT: return set_in(own.text, offset, value);
+                case group_e::EFFECT: return set_in(own.effect, offset, value);
+                case group_e::MOTION: return set_in(own.motion, offset, value);
+                case group_e::SOUND: break;
+                }
+                return set_in(own.sound, offset, value);
+            }
         } // namespace
 
         void set_value_of(instance_t instance, const name_t& element, group_e group, u32 offset, const void* value)
@@ -1427,30 +2046,72 @@ namespace tau::ui
             if (!s) { return; }
             style_t& own = change_of(*s, element.hash).own;
             node_t* node = node_of(*s, element);
-            const auto apply = [&](auto style_t::* member, u8 made)
+            const u32 index = node ? static_cast<u32>(node - s->nodes.data()) : NONE;
+            const u32 field = field_at(group, offset);
+            moving_t* m = node ? moving_of(*s, index, group, field) : nullptr;
+            const bool pulses = m && m->times != NONE_BACK;
+            if (!set_own(own, group, offset, value) && !pulses) { return; }
+            // on its way out it has other values
+            if (!node || node->hidden) { return; }
+            if (m) { drop(*s, m); }
+            put_now(*s, index, group, field, value);
+        }
+
+        void move_value_of(instance_t instance, const name_t& element, group_e group, u32 offset, const void* value,
+                           const motion_t& how, u32 times)
+        {
+            shown_t* s = find(instance);
+            if (!s) { return; }
+            node_t* node = node_of(*s, element);
+            const bool back = times != NONE_BACK;
+            if (!node || s->presence != presence_e::HERE || node->hidden || how.time <= 0.0f)
             {
-                if (!set_in(own.*member, offset, value) || !node) { return; }
-                set_in(node->style.*member, offset, value);
-                s->dirty |= made;
-            };
-            switch (group)
-            {
-            case group_e::LAYOUT: apply(&style_t::layout, LAYOUT); break;
-            case group_e::BOX: apply(&style_t::box, QUADS); break;
-            case group_e::TEXT:
-                if (set_in(own.text, offset, value) && node)
-                {
-                    set_in(node->own_text, offset, value);
-                    inherit_from(*s, static_cast<u32>(node - s->nodes.data()));
-                }
-                break;
-            case group_e::EFFECT:
-            {
-                // its first effect gives the element a state of its own
-                const bool had = node && node->style.effect.set.any();
-                apply(&style_t::effect, had ? STATES : QUADS);
-                break;
+                if (!back) { set_value_of(instance, element, group, offset, value); }
+                return;
             }
+            const u32 index = static_cast<u32>(node - s->nodes.data());
+            const u32 field = field_at(group, offset);
+            const field_span_t& f = fields_of(group)[field];
+            const group_bytes_t bytes = bytes_of(*node, group);
+            const u8* const seen =
+                (group == group_e::TEXT ? reinterpret_cast<const u8*>(&node->style.text) : bytes.data) + f.offset;
+            moving_t* m = moving_of(*s, index, group, field);
+            const vec4 to = load(f.between, static_cast<const u8*>(value));
+            if (!back)
+            {
+                if (!set_own(change_of(*s, element.hash).own, group, offset, value)) { return; }
+                if (!lies_between(f.between, seen, static_cast<const u8*>(value)))
+                {
+                    if (m) { drop(*s, m); }
+                    put_now(*s, index, group, field, value);
+                    return;
+                }
+            }
+            // the same one goes on
+            else if (m && m->times == 0 && times == 0 && equal(m->to, to)) { return; }
+
+            moving_t next = {
+                .key = key_of(*node, index),
+                .node = index,
+                .group = group,
+                .field = static_cast<u8>(field),
+                .ease = how.ease,
+                .times = times,
+                .time = back ? how.time * 0.5f : how.time,
+                .at = -how.delay,
+                .from = load(f.between, seen),
+                .to = to,
+            };
+            if (back)
+            {
+                next.unset = m ? m->unset : !bytes.set->has(field);
+                if (m) { next.from = m->times != NONE_BACK ? m->from : m->to; }
+                if (f.between == between_e::LENGTH && next.from.y != to.y) { return; }
+            }
+            if (m) { *m = next; }
+            else
+            {
+                s->moving.push_back(next);
             }
         }
 
@@ -1462,28 +2123,97 @@ namespace tau::ui
             g_default_font = {};
         }
 
-        void update(world_t& world)
+        void update(world_t& world, f32 real_dt)
         {
             ZoneScopedN("UI documents");
             if (!world.simulating()) { return; }
-            update_screens(world.registry);
+            connect(world.registry);
+            update_components<ui_screen_t>(world.registry);
+            update_components<ui_marker_t>(world.registry);
             if (g_shown.empty()) { return; }
 
             const VkExtent2D output = renderer::frame::next_extent();
             if (output.width == 0 || output.height == 0) { return; }
             const vec2 extent = {static_cast<f32>(output.width), static_cast<f32>(output.height)};
+            // a hitch does not swallow what is on its way
+            const f32 dt = std::min(real_dt, MOST_DT);
+
+            const bool any_placed = std::ranges::any_of(g_shown, [](const auto& s) { return s->placed; });
+            const entity_ref_t camera = any_placed ? camera_system::active(world) : entity_ref_t{};
+            camera_view_t view;
+            if (camera)
+            {
+                view = {camera.get<camera_t>().view_proj,
+                        translation_of(transform_system::shown_world_matrix(world.registry, camera.id))};
+            }
+
+            struct marker_t
+            {
+                f32 depth = 0.0f;
+                const shown_t* shown = nullptr;
+            };
+            static std::vector<marker_t> markers;
+            markers.clear();
+            bool gone = false;
             for (const std::unique_ptr<shown_t>& s : g_shown)
             {
-                if (!s->visible)
+                s->drawn = false;
+                bool wanted = s->visible && !s->closing;
+                f32 depth = 0.0f;
+                const bool in_view = !s->placed || find_place(*s, camera ? &view : nullptr, extent, wanted, depth);
+                if (!wanted)
                 {
                     let_go(*s);
-                    continue;
+                    // out of sight it needs no way out
+                    if (!in_view) { s->presence = presence_e::GONE; }
                 }
-                refresh(*s, extent, g_scale);
-                if (s->ready) { draw(s->list, s->layer); }
+                gone = gone || s->closing;
+                if (!in_view || (!wanted && s->presence == presence_e::GONE)) { continue; }
+                refresh(*s, extent, g_scale, dt, wanted);
+                if (!s->ready || s->presence == presence_e::GONE) { continue; }
+                s->drawn = true;
+                if (s->placed) { markers.push_back({depth, s.get()}); }
+                else
+                {
+                    draw(s->list, s->layer);
+                }
             }
+            std::ranges::sort(markers, std::ranges::greater{}, &marker_t::depth);
+            for (const marker_t& m : markers) { draw(m.shown->list, m.shown->layer); }
+            if (!gone) { return; }
+            std::erase_if(g_shown, [](const std::unique_ptr<shown_t>& s)
+                          { return s->closing && s->presence == presence_e::GONE; });
         }
     } // namespace detail
+
+    namespace
+    {
+        // closing ones too
+        bool moves(instance_t instance, const name_t* element)
+        {
+            const auto it = std::ranges::find(g_shown, instance.id, &shown_t::id);
+            // out of the view values rest: nothing to wait for
+            if (!instance || it == g_shown.end() || !(*it)->drawn) { return false; }
+            shown_t& s = **it;
+            const bool goes = s.presence == presence_e::LEAVING || s.closing || !s.visible;
+            u32 first = 0;
+            u32 end = static_cast<u32>(s.nodes.size());
+            if (element)
+            {
+                const node_t* node = node_of(s, *element);
+                if (!node) { return false; }
+                first = static_cast<u32>(node - s.nodes.data());
+                end = node->end;
+            }
+            const auto within = [=](u32 node) { return node >= first && node < end; };
+            return (first == 0 && goes) ||
+                   std::ranges::any_of(s.moving, [&](const moving_t& m) { return m.times != 0 && within(m.node); }) ||
+                   std::ranges::any_of(s.leaving, [&](const leaving_t& l) { return within(l.node); });
+        }
+    } // namespace
+
+    bool moving(instance_t instance, const name_t& element) { return moves(instance, &element); }
+    bool moving(instance_t instance) { return moves(instance, nullptr); }
 
     rect_t rect_of(instance_t instance, const name_t& element)
     {
@@ -1491,6 +2221,8 @@ namespace tau::ui
         const node_t* node = s ? node_of(*s, element) : nullptr;
         if (!node) { return {}; }
         const size_t index = static_cast<size_t>(node - s->nodes.data());
-        return index < s->items.size() && !s->items[index].hidden ? whole_pixels(s->items[index]) : rect_t{};
+        if (index >= s->items.size() || s->items[index].hidden) { return {}; }
+        const rect_t rect = whole_pixels(s->items[index]);
+        return {through(s->view, rect.min), through(s->view, rect.max)};
     }
 } // namespace tau::ui

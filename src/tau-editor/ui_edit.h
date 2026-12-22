@@ -77,6 +77,9 @@ namespace tau::editor::ui_edit
     // the selected control as it is in these states (ui::detail::control_state_e; ON opens a choice)
     void set_states(u8 states);
     u8 states();
+    // once out to its hidden values and in again, where some element has them
+    void show_way();
+    bool has_way();
 
     // before the rest is read: after an edit, an undo or a reload all is made again. False: nothing to show yet
     bool sync();

@@ -36,6 +36,8 @@ namespace tau::ui::detail
         FOCUSED = 2,
         PRESSED = 4,
         DISABLED = 8,
+        // not a control's: any element's while it is gone (node_t::hidden)
+        HIDDEN = 16,
     };
 
     // a style's values an element takes, in order; states 0: always
@@ -68,6 +70,12 @@ namespace tau::ui::detail
         // in shown_t::sources; none: no state changes it
         u32 first_source = 0;
         u32 source_count = 0;
+        // its styles have hidden values
+        bool comes = false;
+        // at those, or on the way there
+        bool hidden = false;
+        // hidden by its content, but still seen on its way out
+        bool leaving = false;
 
         content_t content;
         style_t style;
@@ -95,6 +103,41 @@ namespace tau::ui::detail
     {
         u32 path = 0;
         u32 node = 0;
+    };
+
+    // a value on its way
+    struct moving_t
+    {
+        // its node's: control_t::key
+        u32 key = 0;
+        u32 node = 0;
+        group_e group = group_e::EFFECT;
+        u8 field = 0;
+        tween::ease_e ease = tween::ease_e::LINEAR;
+        // no style sets it: the parent's again at the end
+        bool unset = false;
+        // there and back still to go, 0: for good; NONE_BACK: it stays there
+        u32 times = NONE_BACK;
+        // seconds one way, and since its start (below 0: waits)
+        f32 time = 0.0f;
+        f32 at = 0.0f;
+        vec4 from;
+        vec4 to;
+    };
+
+    struct leaving_t
+    {
+        u32 node = 0;
+        // seconds
+        f32 left = 0.0f;
+    };
+
+    enum class presence_e : u8
+    {
+        GONE,
+        HERE,
+        // out of use, on its way to its hidden values
+        LEAVING,
     };
 
     struct control_t
@@ -178,6 +221,19 @@ namespace tau::ui::detail
         data_ref_t<ui_document_t> document;
         i32 layer = 0;
         bool visible = true;
+        // by close(): removed once it is gone
+        bool closing = false;
+        presence_e presence = presence_e::GONE;
+        // LEAVING: seconds
+        f32 left = 0.0f;
+        // in the last frame
+        bool drawn = false;
+
+        // at a point of the world, else over the whole output
+        bool placed = false;
+        place_t place;
+        // that point in the output's pixels; behind the camera: far out on the side it is on
+        vec2 place_at;
 
         std::vector<change_t> changes;
 
@@ -201,11 +257,15 @@ namespace tau::ui::detail
         std::vector<scroll_t> scrolls;
         std::vector<own_state_t> states;
         std::vector<solid_t> solids;
+        std::vector<moving_t> moving;
+        std::vector<leaving_t> leaving;
         draw_list_t list;
         // around the whole document, on it all other states build: the editor's zoom; set_view changes it
         state_t view;
         // made from its assets this often
         u32 builds = 0;
+        // just made: its states' values are taken at once
+        bool fresh = false;
         vec2 extent;
         vec2 reference = {1.0f, 1.0f};
         f32 scale = 1.0f;
@@ -233,6 +293,11 @@ namespace tau::ui::detail
     bool holds(const std::vector<T>& list, const T& value)
     { return std::ranges::find(list, value) != list.end(); }
 
+    // seen, and there for the player
+    inline bool in_use(const shown_t& s) { return s.visible && !s.closing && s.ready && s.drawn; }
+    // a node's, a control's, a scroll's
+    inline u32 key_of(const node_t& node, u32 index) { return node.path != 0 ? node.path : ~index; }
+
     // --- instance.cpp
 
     // in the order they were opened
@@ -242,11 +307,15 @@ namespace tau::ui::detail
     node_t* node_of(shown_t& s, const name_t& name);
     change_t& change_of(shown_t& s, u32 path);
     u32 value_field();
-    // made, laid out and its quads drawn, as far as something changed; ready once all it needs has loaded
-    TAU_ENGINE_API void refresh(shown_t& s, vec2 extent, f32 scale);
+    // made, laid out and its quads drawn, as far as something changed; ready once all it needs has loaded. wanted: on
+    // its way in, else on its way out, until its presence is GONE. dt: seconds for what is on its way
+    TAU_ENGINE_API void refresh(shown_t& s, vec2 extent, f32 scale, f32 dt, bool wanted = true);
     TAU_ENGINE_API void set_view(shown_t& s, const state_t& view);
     // its styles' values again, by the states its control is in
     void restyle(shown_t& s, u32 index);
+    // an element in it is seen from now on, or no longer: from and to its hidden values
+    void come_in(shown_t& s, u32 index);
+    void go_out(shown_t& s, u32 index);
     // it was moved: only its state, unless that shows children without quads
     void scrolled(shown_t& s, const scroll_t& scroll);
     // its content's value is another
@@ -265,6 +334,8 @@ namespace tau::ui::detail
     const control_t* control_by(const shown_t& s, u32 key);
     // the list of the CHOICE that is open, NONE: none is
     u32 open_list(const shown_t& s);
+    // the same, or the one on its way out
+    u32 drawn_list(const shown_t& s);
     // its controls' states to their styles
     void check_controls(shown_t& s);
     // scrolls to what the focus went to, after the layout

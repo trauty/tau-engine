@@ -58,6 +58,11 @@ namespace tau::editor::ui_edit
             u32 selected = NONE;
 
             std::optional<element_t> copied;
+
+            // show_way(): on its way out
+            bool going = false;
+            // the frame its values last moved in
+            int moved_in = -1;
         };
 
         state_t g;
@@ -487,6 +492,8 @@ namespace tau::editor::ui_edit
             show_unset(own.box, n.style.box);
             show_unset(own.text, n.style.text);
             show_unset(own.effect, n.style.effect);
+            show_unset(own.motion, n.style.motion);
+            show_unset(own.sound, n.style.sound);
         }
 
         void draw_document(world_t& world, asset_handle_t handle)
@@ -593,9 +600,10 @@ namespace tau::editor::ui_edit
             ImGui::PopID();
         }
 
-        void screen_footer(world_t& world, editor_context_t& ctx, ecs::entity_t entity)
+        template <typename T>
+        void document_footer(world_t& world, editor_context_t& ctx, ecs::entity_t entity)
         {
-            const asset_handle_t handle = world.registry.get<ui_screen_t>(entity).document;
+            const asset_handle_t handle = world.registry.get<T>(entity).document;
             if (handle.is_valid() && ImGui::Button("Open Document")) { open(ctx, assets::path_of(handle)); }
         }
 
@@ -704,7 +712,8 @@ namespace tau::editor::ui_edit
             .open = [](world_t&, editor_context_t& ctx, const std::string& vfs) { open(ctx, vfs); },
             .draw_inspector = &draw_inspector,
         });
-        panels::add_component_footer(reflection::type_hash<ui_screen_t>(), &screen_footer);
+        panels::add_component_footer(reflection::type_hash<ui_screen_t>(), &document_footer<ui_screen_t>);
+        panels::add_component_footer(reflection::type_hash<ui_marker_t>(), &document_footer<ui_marker_t>);
         set_commands();
         events::on(events::event_e::PROJECT_OPENED, [](world_t&, editor_context_t&) { close(); });
         // it points into the documents' values
@@ -733,6 +742,8 @@ namespace tau::editor::ui_edit
         std::optional<element_t> copied = std::move(g.copied);
         const vec2 output = g.output;
         g = {};
+        // opened, it is there at once
+        g.shown.presence = presence_e::HERE;
         g.copied = std::move(copied);
         g.output = output;
     }
@@ -744,6 +755,8 @@ namespace tau::editor::ui_edit
     vec2 output() { return g.output; }
     void set_states(u8 states) { g.states = states; }
     u8 states() { return g.states; }
+    void show_way() { g.going = true; }
+    bool has_way() { return std::ranges::any_of(g.shown.nodes, &node_t::comes); }
 
     bool sync()
     {
@@ -757,7 +770,12 @@ namespace tau::editor::ui_edit
         if (!document) { return false; }
 
         force_states();
-        refresh(g.shown, g.output, 1.0f);
+        // more than once a frame
+        const f32 dt = std::exchange(g.moved_in, ImGui::GetFrameCount()) != ImGui::GetFrameCount()
+                           ? std::min(ImGui::GetIO().DeltaTime, 0.05f)
+                           : 0.0f;
+        refresh(g.shown, g.output, 1.0f, dt, !g.going);
+        if (g.shown.presence == presence_e::GONE) { g.going = false; }
         if (g.builds != g.shown.builds || g.value != document || g.entries.empty())
         {
             g.builds = g.shown.builds;

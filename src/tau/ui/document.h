@@ -7,6 +7,7 @@
 #include "tau/hash.h"
 #include "tau/math.h"
 #include "tau/reflection.h"
+#include "tau/tween.h"
 #include "tau/ui/draw_list.h"
 #include "tau/ui/text.h"
 
@@ -21,6 +22,7 @@
 
 namespace tau
 {
+    struct sound_t;
     struct ui_document_t;
     struct ui_style_t;
 } // namespace tau
@@ -117,7 +119,7 @@ namespace tau::ui
         LIST,
     };
 
-    // a style's four groups: each knows which of its values are set (reflection's partial structs), the others come
+    // a style's groups: each knows which of its values are set (reflection's partial structs), the others come
     // from the style below it. Lengths are pixels at the document's reference size, colours sRGB with straight alpha
 
     struct layout_style_t
@@ -196,12 +198,37 @@ namespace tau::ui
         f32 rotation = 0.0f;
     };
 
+    // how its values go to a state's (ui_style_t) and back: numbers, colours and lengths of one unit on the way, others
+    // at once. In real time, a paused world does not hold it
+    struct motion_style_t
+    {
+        reflection::set_fields_t set;
+        // seconds, 0: at once
+        f32 time = 0.0f;
+        tween::ease_e ease = tween::ease_e::CUBIC_OUT;
+        // seconds before it comes in from its hidden values
+        f32 delay = 0.0f;
+    };
+
+    // a control's, on the UI bus
+    struct sound_style_t
+    {
+        reflection::set_fields_t set;
+        // the pointer, the keys or the pad came onto it
+        asset_t<sound_t> focus;
+        asset_t<sound_t> click;
+        // a SLIDER's, each step; without steps each 20th of its range
+        asset_t<sound_t> change;
+    };
+
     struct style_t
     {
         layout_style_t layout;
         box_style_t box;
         text_style_t text;
         effect_style_t effect;
+        motion_style_t motion;
+        sound_style_t sound;
     };
 
     struct content_t
@@ -265,6 +292,9 @@ namespace tau
         ui::style_t focused;
         ui::style_t pressed;
         ui::style_t disabled;
+        // while it is gone, over all others: it comes from there when it or what it lies in is shown, and goes there
+        // before it is hidden or closed. This one's motion is for both ways
+        ui::style_t hidden;
     };
 
     struct ui_document_t
@@ -322,9 +352,27 @@ namespace tau::ui
     // shown until close() or the end of Play, higher layers over lower ones. Seen once all it needs has loaded
     TAU_ENGINE_API instance_t open(data_ref_t<ui_document_t> document, i32 layer = 0);
     TAU_ENGINE_API instance_t open(std::string_view path, i32 layer = 0);
+    // gone for code and the player at once, on the screen once its hidden states are reached
     TAU_ENGINE_API void close(instance_t instance);
     // what an entity's ui_screen_t shows in Play; none without one
     TAU_ENGINE_API instance_t instance_of(entity_ref_t screen);
+
+    // at a point of the world instead of over the whole output: as large as what is in it, its root's anchor on the
+    // point (its middle, if not set), nearer ones over farther ones
+    struct place_t
+    {
+        vec3 point;
+        // metres from the camera; 0: any
+        f32 range = 0.0f;
+        // out of the view: held at its edge, this far inside (pixels of the reference size)
+        bool keep_in_view = false;
+        f32 margin = 40.0f;
+    };
+    TAU_ENGINE_API instance_t open_at(data_ref_t<ui_document_t> document, const place_t& place, i32 layer = -1);
+    TAU_ENGINE_API instance_t open_at(std::string_view path, const place_t& place, i32 layer = -1);
+    TAU_ENGINE_API void move_to(instance_t instance, vec3 point);
+    // what an entity's ui_marker_t shows in Play
+    TAU_ENGINE_API instance_t marker_of(entity_ref_t marker);
 
     // hidden, it keeps everything and costs nothing. A ui_screen_t's: its own visible decides
     TAU_ENGINE_API void set_visible(instance_t instance, bool visible);
@@ -361,6 +409,10 @@ namespace tau::ui
     TAU_ENGINE_API void focus(instance_t instance, const name_t& element);
     // seen on it: by the keys, the pad or the pointer
     TAU_ENGINE_API bool focused(instance_t instance, const name_t& element);
+    // some value of it or of what is in it is on its way, endless pulses aside; the whole document's, which counts from
+    // set_visible() or close() on. Not on the screen: false
+    TAU_ENGINE_API bool moving(instance_t instance, const name_t& element);
+    TAU_ENGINE_API bool moving(instance_t instance);
     // over a document's box or control: its clicks and scrolls do not reach the game's actions
     TAU_ENGINE_API bool pointer_over();
 
@@ -403,6 +455,15 @@ namespace tau::ui
         }
     }
 
+    // for animate() and pulse()
+    struct motion_t
+    {
+        // seconds, real ones
+        f32 time = 0.2f;
+        tween::ease_e ease = tween::ease_e::CUBIC_OUT;
+        f32 delay = 0.0f;
+    };
+
     namespace detail
     {
         enum class group_e : u8
@@ -411,6 +472,8 @@ namespace tau::ui
             BOX,
             TEXT,
             EFFECT,
+            MOTION,
+            SOUND,
         };
 
         template <typename G>
@@ -419,15 +482,26 @@ namespace tau::ui
             if constexpr (std::is_same_v<G, layout_style_t>) { return group_e::LAYOUT; }
             else if constexpr (std::is_same_v<G, box_style_t>) { return group_e::BOX; }
             else if constexpr (std::is_same_v<G, text_style_t>) { return group_e::TEXT; }
+            else if constexpr (std::is_same_v<G, effect_style_t>) { return group_e::EFFECT; }
+            else if constexpr (std::is_same_v<G, motion_style_t>) { return group_e::MOTION; }
             else
             {
-                static_assert(std::is_same_v<G, effect_style_t>, "a value of a style's group: &ui::box_style_t::color");
-                return group_e::EFFECT;
+                static_assert(std::is_same_v<G, sound_style_t>, "a value of a style's group: &ui::box_style_t::color");
+                return group_e::SOUND;
             }
         }
 
+        // values that can be on their way
+        template <typename T>
+        constexpr bool MOVES =
+            std::is_same_v<T, f32> || std::is_same_v<T, vec2> || std::is_same_v<T, vec4> || std::is_same_v<T, length_t>;
+
         TAU_ENGINE_API void set_value_of(instance_t instance, const name_t& element, group_e group, u32 offset,
                                          const void* value);
+        // times: 0 for good, NONE_BACK: it stays there
+        constexpr u32 NONE_BACK = UINT32_MAX;
+        TAU_ENGINE_API void move_value_of(instance_t instance, const name_t& element, group_e group, u32 offset,
+                                          const void* value, const motion_t& how, u32 times);
     } // namespace detail
 
     // one value of its style: set<&ui::box_style_t::color>(hud, "timer", ui::color_t::hex(0xf38ba8))
@@ -438,6 +512,30 @@ namespace tau::ui
         using group = typename reflection::detail::member_t<decltype(Value)>::owner;
         detail::set_value_of(instance, element, detail::group_of<group>(), reflection::detail::offset_of<Value>(),
                              &value);
+    }
+
+    // set(), on the way there from where it is: animate<&ui::effect_style_t::opacity>(hud, "hint", 0.0f, {.time =
+    // 0.3f}). Not on the screen yet: at once
+    template <auto Value>
+        requires(detail::MOVES<typename reflection::detail::member_t<decltype(Value)>::type>)
+    void animate(instance_t instance, const name_t& element,
+                 const typename reflection::detail::member_t<decltype(Value)>::type& value, const motion_t& how = {})
+    {
+        using group = typename reflection::detail::member_t<decltype(Value)>::owner;
+        detail::move_value_of(instance, element, detail::group_of<group>(), reflection::detail::offset_of<Value>(),
+                              &value, how, detail::NONE_BACK);
+    }
+
+    // there and back in how.time, so many times; 0: until it is set, animated or reset. The value stays what it is
+    template <auto Value>
+        requires(detail::MOVES<typename reflection::detail::member_t<decltype(Value)>::type>)
+    void pulse(instance_t instance, const name_t& element,
+               const typename reflection::detail::member_t<decltype(Value)>::type& value, const motion_t& how = {},
+               u32 times = 1)
+    {
+        using group = typename reflection::detail::member_t<decltype(Value)>::owner;
+        detail::move_value_of(instance, element, detail::group_of<group>(), reflection::detail::offset_of<Value>(),
+                              &value, how, times);
     }
 
     // where it was last drawn, in the output's pixels, without effects; empty: not shown

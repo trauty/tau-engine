@@ -1,4 +1,5 @@
 #include "tau/assets/font.h"
+#include "tau/assets/sound.h"
 #include "tau/assets/texture.h"
 #include "tau/components/reflect.h"
 #include "tau/components/ui.h"
@@ -12,6 +13,7 @@ namespace tau::reflection
         using namespace ui;
 
         bool sized(const length_t& l) { return l.unit != unit_e::AUTO; }
+        bool held(const ui_marker_t& m) { return m.keep_in_view; }
         bool slides(const content_t& c) { return c.control == control_e::SLIDER; }
     } // namespace
 
@@ -124,11 +126,58 @@ namespace tau::reflection
             .field<&effect_style_t::scale>(min(0.0))
             .field<&effect_style_t::rotation>(units::RADIANS);
 
+        using tween::ease_e;
+        enumeration<ease_e>(types)
+            .value<ease_e::LINEAR>()
+            .value<ease_e::QUAD_IN>()
+            .value<ease_e::QUAD_OUT>()
+            .value<ease_e::QUAD_IN_OUT>()
+            .value<ease_e::CUBIC_IN>()
+            .value<ease_e::CUBIC_OUT>()
+            .value<ease_e::CUBIC_IN_OUT>()
+            .value<ease_e::QUART_IN>()
+            .value<ease_e::QUART_OUT>()
+            .value<ease_e::QUART_IN_OUT>()
+            .value<ease_e::SINE_IN>()
+            .value<ease_e::SINE_OUT>()
+            .value<ease_e::SINE_IN_OUT>()
+            .value<ease_e::EXPO_IN>()
+            .value<ease_e::EXPO_OUT>()
+            .value<ease_e::EXPO_IN_OUT>()
+            .value<ease_e::CIRC_IN>()
+            .value<ease_e::CIRC_OUT>()
+            .value<ease_e::CIRC_IN_OUT>()
+            .value<ease_e::BACK_IN>()
+            .value<ease_e::BACK_OUT>()
+            .value<ease_e::BACK_IN_OUT>()
+            .value<ease_e::ELASTIC_IN>()
+            .value<ease_e::ELASTIC_OUT>()
+            .value<ease_e::ELASTIC_IN_OUT>()
+            .value<ease_e::BOUNCE_IN>()
+            .value<ease_e::BOUNCE_OUT>()
+            .value<ease_e::BOUNCE_IN_OUT>();
+
+        structure<motion_style_t>(types)
+            .partial<&motion_style_t::set>()
+            .field<&motion_style_t::time>(min(0.0), units::SECONDS, step(0.005),
+                                          tooltip("Its values take to a state's and back; 0: at once"))
+            .field<&motion_style_t::ease>()
+            .field<&motion_style_t::delay>(min(0.0), units::SECONDS, step(0.005),
+                                           tooltip("Before it comes in from its hidden values"));
+
+        structure<sound_style_t>(types)
+            .partial<&sound_style_t::set>()
+            .field<&sound_style_t::focus>(tooltip("The pointer, the keys or the pad came onto the control"))
+            .field<&sound_style_t::click>()
+            .field<&sound_style_t::change>(tooltip("A slider's, each step"));
+
         structure<style_t>(types)
             .field<&style_t::layout>(tooltip("Its size, and how it places its children"))
             .field<&style_t::box>()
             .field<&style_t::text>(tooltip("What is not set comes from the parent"))
-            .field<&style_t::effect>(tooltip("Over it and all below it, without changing the layout"));
+            .field<&style_t::effect>(tooltip("Over it and all below it, without changing the layout"))
+            .field<&style_t::motion>(tooltip("How its values go to a state's and back"))
+            .field<&style_t::sound>(tooltip("A control's"));
 
         structure<content_t>(types)
             .partial<&content_t::set>()
@@ -166,7 +215,9 @@ namespace tau::reflection
                                             "picked item. An element takes the states of the control it lies in"))
             .field<&ui_style_t::focused>(tooltip("Under the pointer, or where the keys or the pad are"))
             .field<&ui_style_t::pressed>()
-            .field<&ui_style_t::disabled>();
+            .field<&ui_style_t::disabled>()
+            .field<&ui_style_t::hidden>(tooltip("While it is gone: it comes from there when it is shown and goes there "
+                                                "before it is hidden or closed, over its motion's time"));
         data_type<ui_document_t>(types, icon("ui_document"), tooltip("Text, boxes and images over the view"))
             .field<&ui_document_t::reference>(min(1.0), units::PIXELS, step(1.0),
                                               tooltip("Its lengths are pixels of an output this large, others scale "
@@ -179,5 +230,16 @@ namespace tau::reflection
             .field<&ui_screen_t::document>()
             .field<&ui_screen_t::layer>(tooltip("Higher ones lie over lower ones"))
             .field<&ui_screen_t::visible>(tooltip("Off: hidden, what the game set stays"));
+        component<ui_marker_t>(types, icon("ui_marker"),
+                               tooltip("Shows a UI document at the entity's place in the view, in Play"))
+            .field<&ui_marker_t::document>()
+            .field<&ui_marker_t::layer>(tooltip("Higher ones lie over lower ones; a screen's is 0"))
+            .field<&ui_marker_t::visible>(tooltip("Off: hidden, what the game set stays"))
+            .field<&ui_marker_t::offset>(units::METRES, point(point_space_e::LOCAL),
+                                         tooltip("From the entity, in its space"))
+            .field<&ui_marker_t::range>(min(0.0), units::METRES, tooltip("Seen from this near; 0: from anywhere"))
+            .field<&ui_marker_t::keep_in_view>(tooltip("Out of the view: held at its edge"))
+            .field<&ui_marker_t::margin>(visible_if<&held>, min(0.0), units::PIXELS, step(0.5),
+                                         tooltip("From the view's edge"));
     }
 } // namespace tau::reflection

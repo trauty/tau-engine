@@ -30,6 +30,7 @@
         "audio_source": "speaker-simple-high",
         "audio_listener": "ear",
         "ui_screen": "monitor",
+        "ui_marker": "map-pin",
         "ui_document": "layout",
         "ui_style": "swatches",
         "view_profile": "aperture",
