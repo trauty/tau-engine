@@ -304,7 +304,9 @@ namespace tau::physics::detail
                                                   add.key.GetSubShapeID2());
                     pair.point = add.point;
                     pair.normal = add.normal;
+                    pair.speed = add.speed;
                 }
+                else if (pair.before == 0) { pair.speed = std::max(pair.speed, add.speed); }
             }
             state.added.clear();
 
@@ -328,7 +330,8 @@ namespace tau::physics::detail
                         {&world, pair.collider_b},
                         begins ? contact_phase_e::BEGIN : contact_phase_e::END,
                         begins ? pair.point : vec3{},
-                        begins ? pair.normal : vec3{}
+                        begins ? pair.normal : vec3{},
+                        begins ? pair.speed : 0.0f
                     });
                 }
                 if (pair.touches == 0) { state.pairs.erase(it); }

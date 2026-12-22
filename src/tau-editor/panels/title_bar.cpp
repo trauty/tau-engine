@@ -9,6 +9,7 @@
 #include "tau-editor/logo.h"
 #include "tau-editor/panels/console.h"
 #include "tau-editor/prefab_stage.h"
+#include "tau-editor/sound_edit.h"
 #include "tau-editor/theme.h"
 #include "tau-editor/widgets.h"
 #include "tau/asset.h"
@@ -250,6 +251,7 @@ namespace tau::editor::panels
             PLAYING,
             RELOAD_PENDING,
             REPLAY,
+            MUTE,
             SEPARATOR,
             RECOMPILE,
             PROGRESS,
@@ -272,6 +274,7 @@ namespace tau::editor::panels
                 if (game_code::reload_pending()) { parts.push_back(part_e::RELOAD_PENDING); }
             }
             parts.push_back(part_e::REPLAY);
+            parts.push_back(part_e::MUTE);
             parts.push_back(part_e::SEPARATOR);
             parts.push_back(part_e::RECOMPILE);
             if (game_code::building())
@@ -343,6 +346,10 @@ namespace tau::editor::panels
                 commands::tooltip(command_e::REPLAY_ON_RELOAD,
                                   "Replay on reload: when the game library is rebuilt during Play, stop, reload and "
                                   "start Play again.");
+                break;
+            case part_e::MUTE:
+                commands::icon_button(ctx, command_e::MUTE_SOUND, sound_edit::muted() ? "sound_off" : "sound_on");
+                commands::tooltip(command_e::MUTE_SOUND, "Mute: the editor and the game in it are silent");
                 break;
             case part_e::SEPARATOR:
             {

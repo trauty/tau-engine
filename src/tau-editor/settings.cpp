@@ -10,6 +10,7 @@
 #include "tau-editor/profiler.h"
 #include "tau-editor/project_manager.h"
 #include "tau-editor/scene_view.h"
+#include "tau-editor/sound_edit.h"
 #include "tau-editor/theme.h"
 #include "tau-editor/watch.h"
 #include "tau-editor/widgets.h"
@@ -477,6 +478,7 @@ namespace tau::editor::settings
             g_graphics = graphics.is_object() ? graphics : nlohmann::json::object();
             const nlohmann::json debug = data.value("debug", nlohmann::json::object());
             renderer::settings::load_debug(debug.is_object() ? debug.dump() : "{}");
+            sound_edit::set_muted(data.value("muted", false));
             load_scene_view(data.value("scene_view", nlohmann::json::object()));
             load_profiler(data.value("profiler", nlohmann::json::object()));
             load_watch(data.value("watch", nlohmann::json::object()));
@@ -530,6 +532,7 @@ namespace tau::editor::settings
             {"system_title_bar", look.system_title_bar                         },
             {"snap",             std::move(snap)                               },
             {"fly_speed",        tidy(editor_camera::fly_speed())              },
+            {"muted",            sound_edit::muted()                           },
             {"scene_view",       save_scene_view()                             },
             {"profiler",         save_profiler()                               },
             {"watch",            save_watch()                                  },

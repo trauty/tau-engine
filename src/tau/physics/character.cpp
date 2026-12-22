@@ -130,7 +130,9 @@ namespace tau::physics::detail
                 pair.collider_b = first.collider_b;
                 pair.point = first.point;
                 pair.normal = first.normal;
+                pair.speed = first.speed;
             }
+            else if (pair.before == 0) { pair.speed = std::max(pair.speed, first.speed); }
         }
 
         void untouch(state_t& state, u64 key)
@@ -158,9 +160,10 @@ namespace tau::physics::detail
             return c.mHadCollision || c.mDistance <= TOUCH_DISTANCE;
         }
 
-        // what its move left it touching (solid bodies, sensors through its inner body) against what it touched
+        // what its move (by velocity) left it touching (solid bodies, sensors through its inner body) against what it
+        // touched
         void update_touches(world_t& world, state_t& state, ecs::entity_t entity, const body_t& body,
-                            character_state_t& cs)
+                            const vec3& velocity, character_state_t& cs)
         {
             const JPH::CharacterVirtual::ContactList& contacts = cs.character->GetActiveContacts();
             std::vector<character_touch_t>& now = state.touching;
@@ -203,6 +206,7 @@ namespace tau::physics::detail
                 first.point = from_jolt(c.mPosition);
                 // from the character towards the other
                 first.normal = -from_jolt(c.mContactNormal);
+                first.speed = std::max(dot(velocity - from_jolt(c.mLinearVelocity), first.normal), 0.0f);
                 next.pair = pair_key(entity, other);
                 touch(state, next.pair, first);
             }
@@ -602,7 +606,7 @@ namespace tau::physics
         const vec3 ground = character.IsSupported() ? cs.ground.velocity : vec3{};
         result.velocity = detail::slide(character, moved, up) - ground;
         result.ground = cs.ground;
-        detail::update_touches(world, *state, entity, body, cs);
+        detail::update_touches(world, *state, entity, body, moved, cs);
         detail::collect_moved(world, *state, cs);
         result.touches = cs.moved;
         return result;

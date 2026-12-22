@@ -6,6 +6,7 @@
 #include "tau-editor/scene_view.h"
 #include "tau/asset.h"
 #include "tau/assets/mesh.h"
+#include "tau/components/audio.h"
 #include "tau/components/clip_plane.h"
 #include "tau/components/decal.h"
 #include "tau/components/fog_volume.h"
@@ -64,6 +65,9 @@ namespace tau::editor::gizmos
         constexpr vec4 CLIP_COLOR = {1.0f, 0.5f, 0.35f, 1.0f};
         // from the clipped entity to its plane
         constexpr vec4 CLIP_LINE_COLOR = {0.55f, 0.3f, 0.22f, 1.0f};
+        constexpr vec4 SOUND_COLOR = {0.4f, 0.9f, 0.85f, 1.0f};
+        // up to where it is at full volume
+        constexpr vec4 SOUND_RADIUS_COLOR = {0.22f, 0.5f, 0.47f, 1.0f};
         // the unit shapes' half size
         constexpr vec3 HALF_EXTENT = {0.5f, 0.5f, 0.5f};
 
@@ -331,6 +335,16 @@ namespace tau::editor::gizmos
             return {"No plane: nothing is clipped"};
         }
 
+        void draw_sound(ecs::registry_t& reg, ecs::entity_t entity, const audio_source_t& source, overlay_batch_t& b)
+        {
+            if (!source.spatial) { return; }
+            const vec3 at = translation_of(transform_system::shown_world_matrix(reg, entity));
+            const auto sphere = [&](f32 r, vec4 color)
+            { b.add(overlay_shape_e::SPHERE, columns(at, {r, 0.0f, 0.0f}, {0.0f, r, 0.0f}, {0.0f, 0.0f, r}), color); };
+            sphere(source.range, SOUND_COLOR);
+            sphere(std::min(source.radius, source.range), SOUND_RADIUS_COLOR);
+        }
+
         // ---- the kinds: every one through the view, or one entity
 
         template <typename T, void (*DRAW)(ecs::registry_t&, ecs::entity_t, const T&, overlay_batch_t&)>
@@ -369,6 +383,7 @@ namespace tau::editor::gizmos
             kind<profile_volume_t, &draw_profile>(gizmo_e::PROFILE_VOLUMES),
             kind<view_link_t, &draw_link>(gizmo_e::VIEW_LINKS),
             kind<clip_plane_t, &draw_clip_plane>(gizmo_e::CLIP_PLANES),
+            kind<audio_source_t, &draw_sound>(gizmo_e::SOUNDS),
         };
 
         void build(renderer::graph::graph_t&, const renderer::frame::world_targets_t&,

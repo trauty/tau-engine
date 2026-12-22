@@ -2,6 +2,8 @@
 
 #include "tau/asset.h"
 #include "tau/defines.h"
+#include "tau/entity.h"
+#include "tau/math.h"
 
 #include <vector>
 
@@ -34,6 +36,8 @@ namespace tau::audio
         f32 ambient = 1.0f;
         f32 voice = 1.0f;
         f32 ui = 1.0f;
+        // sounds go on while another window has the focus
+        bool in_background = true;
         bool operator==(const audio_settings_t&) const = default;
     };
 
@@ -43,6 +47,19 @@ namespace tau::audio
         u32 id = 0;
         explicit operator bool() const { return id != 0; }
         bool operator==(const voice_t&) const = default;
+    };
+
+    // where a sound comes from: a point, or an entity it follows as the frame shows it. Once the entity is gone a loop
+    // ends and any other sound plays out where it was
+    struct place_t
+    {
+        vec3 point;
+        entity_ref_t entity;
+        bool set = false;
+
+        place_t() = default;
+        place_t(const vec3& at) : point(at), set(true) {}
+        place_t(entity_ref_t follow) : entity(follow), set(true) {}
     };
 
     struct play_desc_t
@@ -59,11 +76,20 @@ namespace tau::audio
         f32 fade_in = 0.0f;
         // seconds into the sound; far into an mp3 costs milliseconds
         f32 start = 0.0f;
+
+        // none: the same wherever the listener is (the active camera, or an audio_listener_t); with one pan is unused
+        place_t at;
+        // metres: at full volume up to radius and all around the listener inside it, half as much (6 dB) at each
+        // doubling from there, silent from range
+        f32 radius = 1.0f;
+        f32 range = 50.0f;
     };
 
-    // heard with this frame; a sound still loading starts when it is there. At most MAX_VOICES: then the quietest
-    // one-shot of EFFECTS or AMBIENT ends for a louder one, or this one is not played (an empty voice)
-    constexpr u32 MAX_VOICES = 128;
+    // heard with this frame; a sound still loading starts when it is there. Out of range it takes no mixing and is
+    // where it would have been when it comes back (a long mp3 or ogg loop where it was). Past MAX_MIXED the quietest of
+    // EFFECTS and AMBIENT do the same; past MAX_VOICES nothing more is played (an empty voice)
+    constexpr u32 MAX_VOICES = 1024;
+    constexpr u32 MAX_MIXED = 128;
     TAU_ENGINE_API voice_t play(asset_t<sound_t> sound, const play_desc_t& desc = {});
     // fades out from, fades in the sound over the same seconds, as loud together as one alone
     TAU_ENGINE_API voice_t crossfade(voice_t from, asset_t<sound_t> to, f32 seconds, const play_desc_t& desc = {});
@@ -72,7 +98,7 @@ namespace tau::audio
     // every sound on the bus, MASTER: all
     TAU_ENGINE_API void stop(bus_e bus, f32 fade_out = 0.0f);
 
-    // until its end, or stop(); also while it waits for its load or is paused
+    // until its end, or stop(); also while it waits for its load, is paused or out of range
     TAU_ENGINE_API bool is_playing(voice_t voice);
     // seconds into the sound
     TAU_ENGINE_API f32 position(voice_t voice);
@@ -84,6 +110,8 @@ namespace tau::audio
     // off: it ends with the round it is in
     TAU_ENGINE_API void set_loop(voice_t voice, bool loop);
     TAU_ENGINE_API void set_paused(voice_t voice, bool paused);
+    TAU_ENGINE_API void set_place(voice_t voice, const place_t& at);
+    TAU_ENGINE_API void set_range(voice_t voice, f32 radius, f32 range);
 
     // the game's mix (quieter music under a voice), beside the player's volumes; as new at every Play
     TAU_ENGINE_API void set_volume(bus_e bus, f32 volume, f32 seconds = 0.0f);
@@ -94,8 +122,9 @@ namespace tau::audio
 
     struct stats_t
     {
-        // playing, and of those not silent
+        // playing, mixed, and of those not silent
         u32 voices = 0;
+        u32 mixed = 0;
         u32 sounding = 0;
         // the mixing thread's work per second of sound, and its longest block (5.3 ms of sound)
         f32 load_ms = 0.0f;

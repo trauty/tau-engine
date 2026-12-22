@@ -29,6 +29,7 @@ namespace tau::editor::scene_view
         PROFILE_VOLUMES,
         VIEW_LINKS,
         CLIP_PLANES,
+        SOUNDS,
         COUNT,
     };
 

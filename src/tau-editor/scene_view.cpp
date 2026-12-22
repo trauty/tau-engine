@@ -21,6 +21,7 @@
 #include "tau/asset.h"
 #include "tau/assets/material.h"
 #include "tau/assets/mesh.h"
+#include "tau/audio/audio.h"
 #include "tau/components/renderer.h"
 #include "tau/hash.h"
 #include "tau/input.h"
@@ -74,6 +75,9 @@ namespace tau::editor::scene_view
                  "their fronts; the selected ones show without it."},
              {"clip_planes", "Clip Planes",
                  "Every clip plane's plane with the side it keeps; the selected ones show without it."},
+             {"sounds", "Sounds",
+                 "How far every sound with a place is heard, and inside it up to where it is at full volume; the\n"
+                 "selected ones show without it."},
              }
         };
 
@@ -411,6 +415,9 @@ namespace tau::editor::scene_view
             renderer::stats::sink_t lines;
             if (!profiler::overlay_line().empty()) { lines.text = profiler::overlay_line() + '\n'; }
             renderer::stats::write(renderer::frame::MAIN_VIEW, lines);
+            const audio::stats_t& sound = audio::stats();
+            lines.line("sound: {} playing, {} mixed in {:.1f} ms a second{}", sound.voices, sound.mixed, sound.load_ms,
+                       sound.device ? "" : ", no device");
             if (!lines.text.empty() && lines.text.back() == '\n') { lines.text.pop_back(); }
             const char* text = lines.text.c_str();
             ImDrawList* draw = ImGui::GetWindowDrawList();

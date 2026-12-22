@@ -1,11 +1,27 @@
 #pragma once
 
+#include "tau/audio/audio.h"
 #include "tau/defines.h"
+#include "tau/ecs_fwd.h"
+#include "tau/math.h"
 
-namespace tau { struct world_t; }
+namespace tau
+{
+    struct audio_source_t;
+    struct world_t;
+} // namespace tau
 
 namespace tau::audio::detail
 {
+    // where the world is heard from
+    struct listener_t
+    {
+        vec3 position;
+        vec3 right = {1.0f, 0.0f, 0.0f};
+        // none: sounds with a place are not heard
+        bool valid = false;
+    };
+
     // device: open the default one; without it, or when there is none, update() mixes
     void init(bool device);
     // before the assets go
@@ -16,5 +32,22 @@ namespace tau::audio::detail
     // everything ends
     void end_play();
     // after the world's update: what this frame wants, to the mixer
-    void update(const world_t& world, f64 real_dt);
+    void update(world_t& world, f64 real_dt);
+
+    // the desc of a playing voice as it is now, but fade_in and start
+    void change(voice_t voice, const play_desc_t& desc);
+
+    // sources.cpp: the world's audio_source_t, and where it is heard from
+    void update_sources(world_t& world);
+    play_desc_t source_desc(const audio_source_t& source, entity_ref_t entity);
+    listener_t find_listener(world_t& world);
+
+    // false: it rests, out of range or too quiet to be mixed
+    TAU_ENGINE_API bool is_mixed(voice_t voice);
+
+    // the editor's: a source of a world that does not simulate, heard as the game would from this pose, with its fields
+    // as they are now; goes on while called every frame, none: it ended or cannot play
+    TAU_ENGINE_API voice_t audition(world_t& world, ecs::entity_t entity, const mat4& from);
+    // nothing is heard, everything goes on
+    TAU_ENGINE_API void set_muted(bool muted);
 } // namespace tau::audio::detail

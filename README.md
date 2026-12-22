@@ -367,6 +367,9 @@ defaults, so a default you change later reaches every player who never touched
 it. Defaults of your own for the engine's input settings go in through
 `input::set_default_settings` in `TAU_ON_PLAY`.
 
+In the editor every Play starts from the file, as the game does: what was not
+saved is gone. The graphics stay the editor's own there.
+
 ### Sound
 
 A `.wav`, `.mp3` or `.ogg` (Vorbis) in `assets/` is a sound asset, with one or two
@@ -382,6 +385,8 @@ audio::play(jump, {.volume = 0.6f, .pitch = 1.1f});
 music = audio::play(calm, {.bus = audio::bus_e::MUSIC, .loop = true, .fade_in = 2.0f});
 music = audio::crossfade(music, chase, 1.5f, {.bus = audio::bus_e::MUSIC, .loop = true});
 audio::stop(music, 0.5f);                                           // fades out
+audio::play(hit, {.at = contact.point, .range = 30.0f});            // in the world
+audio::play(engine, {.loop = true, .at = car});                     // follows an entity, ends with it
 
 co_await tau::co::until([&] { return !audio::is_playing(line); });  // a coroutine waits for a line's end
 ```
@@ -398,20 +403,40 @@ co_await tau::co::until([&] { return !audio::is_playing(line); });  // a corouti
   on. The player's volumes are the options struct `audio_settings_t` (squared, as
   sliders should feel); the game's own mix is `set_volume(bus, ...)`, `set_pitch` and
   `set_paused`, as new at every Play.
-* **128 sounds at once**: past that the quietest one-shot on `EFFECTS` or `AMBIENT`
-  gives way to a louder one. Too many loud ones are held under the limit instead of
-  clipping.
+* **Places**: a sound with `at` is heard from the active camera: at full volume up to
+  `radius`, half as much (6 dB) at each doubling from there, silent from `range`. It
+  moves between the ears without ever leaving one of them, and inside its radius it is
+  all around. `audio_listener_t` on an entity hears from there instead (the player
+  under a camera high above); left and right stay the camera's.
+* **1024 sounds, 128 of them mixed**: one out of range costs next to nothing and is
+  where it would have been when it comes back (a long mp3 or ogg loop where it was).
+  Past 128 the quietest of `EFFECTS` and `AMBIENT` do the same. Too many loud ones
+  are held under the limit instead of clipping.
 * **Import settings** (the `.meta`): `storage` keeps an mp3 or ogg as it is or
   decodes it at the cook. The default decodes up to 10 seconds (no work to play,
   96 KB per second and channel) and keeps longer ones compressed in memory, decoded
   while they play. A wav is always decoded, so ship music as ogg or mp3. `mono` makes one channel
   of two, `gain` levels a file in dB.
+* **In the background** sounds go on; `audio_settings_t::in_background` off silences
+  the game while another window has the focus.
 * **Without a device** (headless, `tau-runner`) the engine mixes by the frame clock
   and nothing is heard. `tau-runner --audio=out.wav` writes what a run would have
   played, the same on every run.
 
-In the editor every Play starts from the file, as the game does: what was not
-saved is gone. The graphics stay the editor's own there.
+A sound that belongs to a thing in the scene is an `audio_source_t`
+(`tau/components/audio.h`): a humming lamp, a radio. It plays while `playing` is set,
+from the start of Play when it was saved so, and its fields may change while it plays.
+One without `loop` clears `playing` at its end. `audio::voice_of(entity)` is its voice.
+
+```cpp
+radio.get<tau::audio_source_t>().playing = !radio.get<tau::audio_source_t>().playing;
+```
+
+In the editor a double click on a sound plays it, and its inspector plays it over its
+waveform. Dropped into the view or onto an entity it becomes a source. **Listen** on a
+source plays it in Edit from the scene view's camera, with its fields as you change
+them; **Sounds** in the Gizmos menu shows how far each one is heard, and the button
+beside Play mutes the editor.
 
 ### Cameras
 
@@ -572,7 +597,8 @@ TAU_SYSTEM(shoot, UPDATE);
   previous step's, an update system those of all steps this frame. Two
   bodies get one BEGIN when they start touching and one END when they stop,
   however many of their colliders touch; it names the colliders that touched
-  first. A body falling asleep ends nothing.
+  first. A body falling asleep ends nothing. `speed` is how fast they met, in m/s
+  (an impact's loudness).
 * **Layers** are the project's (**Project Settings > Physics Layers**): 32
   slots with names and which pairs collide. A collider picks one; a body has
   one layer, its own collider's, else its first part's. Each Play starts from

@@ -23,4 +23,5 @@ namespace tau::reflection
     void reflect_project(types_t& types);
     void reflect_input(types_t& types);
     void reflect_audio(types_t& types);
+    void reflect_audio_source(types_t& types);
 } // namespace tau::reflection

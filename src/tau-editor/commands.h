@@ -41,6 +41,7 @@ namespace tau::editor::commands
         RECOMPILE,
         CANCEL_BUILD,
         REPLAY_ON_RELOAD,
+        MUTE_SOUND,
 
         UNDO,
         REDO,

@@ -23,4 +23,8 @@ namespace tau::editor::panels
     // a component's warnings below its fields (what keeps it from working), one line each; none: works
     using notes_fn_t = std::vector<std::string> (*)(world_t& world, ecs::entity_t entity);
     void add_component_notes(u32 type_id, notes_fn_t notes);
+
+    // what a component that is on can do, below its fields and notes: buttons, its state in Play
+    using footer_fn_t = void (*)(world_t& world, editor_context_t& ctx, ecs::entity_t entity);
+    void add_component_footer(u32 type_id, footer_fn_t draw);
 } // namespace tau::editor::panels

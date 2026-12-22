@@ -81,6 +81,13 @@ namespace tau::editor::panels
         };
         std::vector<component_notes_t> g_notes;
 
+        struct component_footer_t
+        {
+            u32 type_id = 0;
+            footer_fn_t draw = nullptr;
+        };
+        std::vector<component_footer_t> g_footers;
+
         // Frame works on the editor camera: Edit only
         bool g_editing = false;
         // the material slot row under the cursor this frame, -1: none
@@ -140,6 +147,16 @@ namespace tau::editor::panels
                     ImGui::TextWrapped("%s", icons::label("console.warning", line).c_str());
                     ImGui::PopStyleColor();
                 }
+            }
+        }
+
+        void draw_footers(tau::world_t& world, editor_context_t& ctx, const reflection::type_t& type,
+                          ecs::entity_t entity)
+        {
+            if (type.component->state(world.registry, entity) != enabled_system::state_e::ON) { return; }
+            for (const component_footer_t& entry : g_footers)
+            {
+                if (entry.type_id == type.hash) { entry.draw(world, ctx, entity); }
             }
         }
 
@@ -1046,6 +1063,8 @@ namespace tau::editor::panels
 
     void add_component_notes(u32 type_id, notes_fn_t notes) { g_notes.push_back({type_id, notes}); }
 
+    void add_component_footer(u32 type_id, footer_fn_t draw) { g_footers.push_back({type_id, draw}); }
+
     void draw_inspector(world_t& world, editor_context_t& ctx)
     {
         const ecs::entity_t selected_entity = guid_system::find(world.registry, ctx.selection.primary());
@@ -1179,6 +1198,7 @@ namespace tau::editor::panels
                                     history::edited(world, target, std::string("Edit ") + header_name);
                                 }
                                 draw_notes(world, *type, selected_entity);
+                                draw_footers(world, ctx, *type, selected_entity);
                             }
 
                             ImGui::PopID();

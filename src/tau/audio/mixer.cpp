@@ -21,6 +21,8 @@ namespace tau::audio
         constexpr f64 FRACTION = 4294967296.0;
         constexpr f32 CEILING = 0.98f;
         constexpr f32 RELEASE_SECONDS = 0.1f;
+        // a gain takes at most this many blocks to a new state's (43 ms: 23 frames a second)
+        constexpr u32 MAX_GLIDE = 8;
 
         // how far a block's frames are on the way to its end
         struct block_ramp_t
@@ -99,6 +101,15 @@ namespace tau::audio
             }
         }
     } // namespace
+
+    void mixer_t::ramp_value_t::start(const ramp_t& wish)
+    {
+        *this = {};
+        value = wish.from;
+        target = wish.from;
+        // its own ramp starts here
+        seq = wish.seq - 1;
+    }
 
     void mixer_t::ramp_value_t::follow(const ramp_t& wish)
     {
@@ -182,13 +193,8 @@ namespace tau::audio
             voice.ended = false;
             voice.at = wish.start;
             voice.played = wish.start;
-            voice.volume.value = wish.volume.target;
-            voice.volume.target = wish.volume.target;
-            voice.volume.seq = wish.volume.seq;
-            voice.fade.value = wish.fade_from;
-            voice.fade.target = wish.fade_from;
-            // a fade of its own number: it starts here
-            voice.fade.seq = wish.fade.seq - 1;
+            voice.volume.start(wish.volume);
+            voice.fade.start(wish.fade);
         }
         if (voice.ended) { return; }
 
@@ -215,10 +221,11 @@ namespace tau::audio
         if (voice.fresh)
         {
             voice.fresh = false;
-            const f32 first = level();
+            std::memcpy(voice.side, wish.gain, sizeof(voice.side));
+            const f32 first = wish.soft_start ? 0.0f : level();
             for (u32 o = 0; o < MAX_CHANNELS; o++)
             {
-                for (u32 c = 0; c < MAX_CHANNELS; c++) { voice.gain[o][c] = wish.gain[o][c] * first; }
+                for (u32 c = 0; c < MAX_CHANNELS; c++) { voice.gain[o][c] = voice.side[o][c] * first; }
             }
             f32* window[MAX_CHANNELS] = {voice.window[0] + 1, voice.window[1] + 1};
             const u32 got = wish.pcm ? read_pcm(voice, wish, window, 3) : wish.decoder->read(window, 3, wish.loop);
@@ -233,7 +240,14 @@ namespace tau::audio
         f32 gain[MAX_CHANNELS][MAX_CHANNELS];
         for (u32 o = 0; o < MAX_CHANNELS; o++)
         {
-            for (u32 c = 0; c < MAX_CHANNELS; c++) { gain[o][c] = wish.gain[o][c] * last; }
+            for (u32 c = 0; c < MAX_CHANNELS; c++)
+            {
+                f32& side = voice.side[o][c];
+                // the last step lands on it exactly
+                side = m_state_due <= 1 ? wish.gain[o][c]
+                                        : side + (wish.gain[o][c] - side) / static_cast<f32>(m_state_due);
+                gain[o][c] = side * last;
+            }
         }
 
         // NaN: MIN_PITCH
@@ -339,7 +353,13 @@ namespace tau::audio
         if (m_newest.load(std::memory_order_relaxed) & FRESH)
         {
             m_reading = m_newest.exchange(m_reading, std::memory_order_acq_rel) & ~FRESH;
+            const f32 age = static_cast<f32>(std::clamp(m_state_age, 1u, MAX_GLIDE));
+            m_state_gap += (age - m_state_gap) * 0.25f;
+            m_state_due = static_cast<u32>(m_state_gap + 0.5f);
+            m_state_age = 0;
         }
+        else if (m_state_due > 1) { m_state_due--; }
+        m_state_age++;
         const mix_state_t& state = m_states[m_reading];
 
         for (u32 b = 0; b < MAX_BUSES; b++)

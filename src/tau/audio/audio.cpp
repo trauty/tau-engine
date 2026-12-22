@@ -3,6 +3,8 @@
 #include "tau/assets/sound.h"
 #include "tau/audio/audio_internal.h"
 #include "tau/audio/mixer.h"
+#include "tau/components/audio.h"
+#include "tau/components/transform.h"
 #include "tau/engine.h"
 #include "tau/log.h"
 #include "tau/options.h"
@@ -14,10 +16,14 @@
 #include <SDL3/SDL_error.h>
 #include <SDL3/SDL_hints.h>
 #include <SDL3/SDL_init.h>
+#include <SDL3/SDL_keyboard.h>
 #include <SDL3/SDL_timer.h>
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstring>
+#include <functional>
+#include <limits>
 #include <memory>
 #include <utility>
 
@@ -25,37 +31,100 @@ namespace tau::audio
 {
     namespace
     {
-        constexpr u32 SLOT_BITS = 8;
-        constexpr u32 SLOT_MASK = (1u << SLOT_BITS) - 1;
-        constexpr u32 MAX_GENERATION = (1u << (32 - SLOT_BITS)) - 1;
-        static_assert(SLOTS <= SLOT_MASK + 1 && MAX_VOICES < SLOTS);
+        constexpr u32 INDEX_BITS = 10;
+        constexpr u32 INDEX_MASK = (1u << INDEX_BITS) - 1;
+        constexpr u32 MAX_GENERATION = (1u << (32 - INDEX_BITS)) - 1;
+        static_assert(MAX_VOICES <= INDEX_MASK + 1 && MAX_MIXED < SLOTS);
         constexpr u32 BUS_COUNT = static_cast<u32>(bus_e::COUNT);
         static_assert(BUS_COUNT <= MAX_BUSES);
-        // Stop, a stolen voice
+        constexpr u32 NONE = ~0u;
+        // Stop, a voice that gives way
         constexpr f32 QUICK_FADE = 0.03f;
         constexpr f64 STATS_SECONDS = 0.25;
         // as the world's clock
-        constexpr f64 MAX_MIXED = 0.25;
+        constexpr f64 MAX_MIXED_TIME = 0.25;
+        constexpr f32 MAX_START = 1e6f;
 
-        enum class slot_state_e : u8
+        constexpr f32 QUARTER_PI = 0.78539816339f;
+        constexpr f32 HALF_POWER = 0.70710678118f;
+        // a sound at the side: the other ear gets 16 dB less, not nothing
+        constexpr f32 SIDE = 0.8f;
+        constexpr f32 MIN_RADIUS = 0.01f;
+        constexpr f32 MAX_RADIUS = 1e6f;
+        constexpr f32 MAX_VOLUME = 1000.0f;
+        // a voice being mixed stays a little past its range, and ahead of others a little louder
+        constexpr f32 STAY_RANGE = 1.1f;
+        constexpr f32 STAY_LOUDER = 1.25f;
+
+        enum class state_e : u8
         {
             FREE,
             LOADING,
             PLAYING,
-            // until the mixer is done with it
+            // fades out, its handle has ended
             STOPPING,
         };
 
-        struct slot_t
+        // a value on its way, as the mixer moves it
+        struct level_t
         {
-            slot_state_e state = slot_state_e::FREE;
+            f32 from = 1.0f;
+            f32 target = 1.0f;
+            f32 seconds = 0.0f;
+            // the mixer's block
+            u64 start = 0;
+
+            f32 passed(u64 now) const { return static_cast<f32>(now - start) * BLOCK / static_cast<f32>(SAMPLE_RATE); }
+            f32 at(u64 now) const
+            {
+                const f32 t = passed(now);
+                return t < seconds ? from + (target - from) * (t / seconds) : target;
+            }
+        };
+
+        struct playing_t
+        {
+            state_e state = state_e::FREE;
             u32 generation = 0;
             asset_t<sound_t> sound;
             play_desc_t desc;
-            f32 sound_gain = 1.0f;
             bool paused = false;
+            level_t volume;
+            level_t fade;
+
+            // of the sound, once loaded
+            std::shared_ptr<sound_data_t> data;
+            f32 sound_gain = 1.0f;
+            u32 channels = 0;
             u64 frames = 0;
-            // the mixer reads both until it says ended
+
+            // the mixer's; NONE: it rests
+            u32 slot = NONE;
+            // resting: its frame, at this block of the mixer
+            f64 frame = 0.0;
+            u64 clock = 0;
+            // it was heard before: comes back softly
+            bool resumes = false;
+            // its decoder is not at frame yet
+            bool seek = false;
+            // an mp3 / ogg loop's while it rests, and the slot that is not done with it yet
+            std::unique_ptr<decoder_t> decoder;
+            u32 lent = NONE;
+
+            // this frame's: where it is, how much of it reaches the listener
+            vec3 point;
+            f32 reach = 0.0f;
+            f32 gain[MAX_CHANNELS][MAX_CHANNELS] = {};
+
+            bool compressed() const { return data->format != sound_format_e::PCM16; }
+        };
+
+        // what the mixer reads until it says ended
+        struct slot_t
+        {
+            u32 generation = 0;
+            // whose, 0 once nobody waits for it
+            voice_t voice;
             std::shared_ptr<sound_data_t> data;
             std::unique_ptr<decoder_t> decoder;
         };
@@ -67,14 +136,55 @@ namespace tau::audio
             bool paused = false;
         };
 
+        // indices handed out and taken back, the ones in use side by side
+        template <u32 N>
+        struct pool_t
+        {
+            std::array<u16, N> order;
+            std::array<u16, N> place;
+            u32 used = 0;
+
+            pool_t()
+            {
+                for (u32 i = 0; i < N; i++) { order[i] = place[i] = static_cast<u16>(i); }
+            }
+            u32 take() { return used < N ? order[used++] : NONE; }
+            // the last one in use takes its place: loops over them go backwards
+            void give(u32 index)
+            {
+                const u32 at = place[index];
+                const u16 last = order[--used];
+                order[at] = last;
+                order[used] = static_cast<u16>(index);
+                place[last] = static_cast<u16>(at);
+                place[index] = static_cast<u16>(used);
+            }
+        };
+
         mixer_t g_mixer;
         mix_state_t g_wish;
+        std::array<playing_t, MAX_VOICES> g_voices;
+        pool_t<MAX_VOICES> g_playing;
         std::array<slot_t, SLOTS> g_slots;
+        pool_t<SLOTS> g_mixed;
         std::array<bus_t, BUS_COUNT> g_buses;
-        u32 g_active = 0;
         // a new number for every ramp
         u32 g_ramps = 0;
         bool g_full_warned = false;
+        bool g_muted = false;
+
+        // the voices that want a slot this frame, by how loud they are
+        std::array<std::pair<f32, u16>, MAX_VOICES> g_wanting;
+
+        struct audition_t
+        {
+            ecs::entity_t entity = ecs::NULL_ENTITY;
+            asset_handle_t sound;
+            voice_t voice;
+            detail::listener_t listener;
+            bool wanted = false;
+        };
+        audition_t g_audition;
 
         SDL_AudioStream* g_stream = nullptr;
         // sound owed to the frame clock
@@ -100,162 +210,387 @@ namespace tau::audio
 
         // NaN too
         f32 not_negative(f32 value) { return value > 0.0f ? value : 0.0f; }
+        // a factor the mixer can take
+        f32 volume_of(f32 value) { return std::min(not_negative(value), MAX_VOLUME); }
 
-        ramp_t ramp(f32 target, f32 seconds) { return {not_negative(target), not_negative(seconds), ++g_ramps}; }
+        level_t level(f32 from, f32 target, f32 seconds)
+        { return {volume_of(from), volume_of(target), not_negative(seconds), g_mixer.blocks()}; }
+
+        // the rest of its way for the mixer
+        ramp_t ramp(const level_t& level)
+        {
+            const u64 now = g_mixer.blocks();
+            return {level.at(now), level.target, not_negative(level.seconds - level.passed(now)), ++g_ramps};
+        }
+
+        u32 index_of(const playing_t& v) { return static_cast<u32>(&v - g_voices.data()); }
+        voice_t handle_of(const playing_t& v) { return {v.generation << INDEX_BITS | index_of(v)}; }
+
+        playing_t* find_any(voice_t voice)
+        {
+            const u32 index = voice.id & INDEX_MASK;
+            if (voice.id == 0 || index >= MAX_VOICES) { return nullptr; }
+            playing_t& v = g_voices[index];
+            return v.state != state_e::FREE && v.generation == voice.id >> INDEX_BITS ? &v : nullptr;
+        }
 
         // null: ended, or never one
-        slot_t* find(voice_t voice)
+        playing_t* find(voice_t voice)
         {
-            const u32 index = voice.id & SLOT_MASK;
-            if (voice.id == 0 || index >= SLOTS) { return nullptr; }
-            slot_t& slot = g_slots[index];
-            const bool there = slot.state == slot_state_e::LOADING || slot.state == slot_state_e::PLAYING;
-            return there && slot.generation == voice.id >> SLOT_BITS ? &slot : nullptr;
+            playing_t* v = find_any(voice);
+            return v && v->state != state_e::STOPPING ? v : nullptr;
         }
 
-        u32 slot_index(const slot_t& slot) { return static_cast<u32>(&slot - g_slots.data()); }
-
-        void write_gain(const slot_t& slot, voice_state_t& to)
+        // the next voice of the sound needs none of its own
+        void give_back(std::unique_ptr<decoder_t>& decoder, const std::shared_ptr<sound_data_t>& data)
         {
-            // the middle as recorded, a side alone at the ends
-            const f32 pan = std::clamp(slot.desc.pan, -1.0f, 1.0f);
-            const f32 left = std::min(1.0f, 1.0f - pan) * slot.sound_gain;
-            const f32 right = std::min(1.0f, 1.0f + pan) * slot.sound_gain;
-            const bool stereo = to.channels == 2;
-            to.gain[0][0] = left;
-            to.gain[0][1] = 0.0f;
-            to.gain[1][0] = stereo ? 0.0f : right;
-            to.gain[1][1] = stereo ? right : 0.0f;
-        }
-
-        void release(slot_t& slot)
-        {
-            // the next voice of the sound needs none of its own
-            if (slot.decoder && slot.data && !slot.data->decoder)
+            if (decoder && data && !data->decoder)
             {
-                slot.decoder->seek(0);
-                slot.data->decoder = std::move(slot.decoder);
+                decoder->seek(0);
+                data->decoder = std::move(decoder);
             }
-            slot.decoder.reset();
+            decoder.reset();
+        }
+
+        void free_voice(playing_t& v)
+        {
+            give_back(v.decoder, v.data);
+            const u32 generation = v.generation;
+            v = {};
+            v.generation = generation;
+            g_playing.give(index_of(v));
+        }
+
+        // the mixer is done with it
+        void free_slot(u32 index)
+        {
+            slot_t& slot = g_slots[index];
+            playing_t* v = find_any(slot.voice);
+            if (v && v->lent == index)
+            {
+                v->decoder = std::move(slot.decoder);
+                v->lent = NONE;
+            }
+            else
+            {
+                give_back(slot.decoder, slot.data);
+                // its end, or the end of its fade
+                if (v && v->slot == index) { free_voice(*v); }
+            }
+            slot.voice = {};
             slot.data.reset();
-            slot.sound = {};
-            if (slot.state == slot_state_e::PLAYING || slot.state == slot_state_e::LOADING) { g_active--; }
-            slot.state = slot_state_e::FREE;
-            g_wish.voices[slot_index(slot)].generation = 0;
+            g_wish.voices[index].generation = 0;
+            g_mixed.give(index);
         }
 
         // the sound is loaded
-        void begin(slot_t& slot, const sound_t& sound)
+        void begin(playing_t& v, const sound_t& sound)
         {
-            const u32 index = slot_index(slot);
-            slot.data = sound.data;
-            slot.sound_gain = sound.gain;
-            slot.frames = sound.frames;
-            constexpr f32 MAX_START = 1e6f;
+            v.data = sound.data;
+            v.sound_gain = sound.gain;
+            v.channels = sound.channels;
+            v.frames = sound.frames;
             const u64 at =
-                static_cast<u64>(std::min(not_negative(slot.desc.start), MAX_START) * static_cast<f64>(SAMPLE_RATE));
-            const u64 start = slot.desc.loop ? at % sound.frames : std::min(at, sound.frames);
-
-            voice_state_t& to = g_wish.voices[index];
-            const ramp_t volume = to.volume;
-            const ramp_t fade = to.fade;
-            to = {};
-            to.volume = volume;
-            to.fade = fade;
-            to.generation = slot.generation;
-            to.bus = static_cast<u8>(index_of(slot.desc.bus));
-            to.channels = sound.channels;
-            to.frames = sound.frames;
-            to.start = start;
-            to.loop = slot.desc.loop;
-            to.fade_from = slot.desc.fade_in > 0.0f ? 0.0f : 1.0f;
-            if (slot.data->format == sound_format_e::PCM16) { to.pcm = slot.data->samples.data(); }
-            else
-            {
-                slot.decoder = std::move(slot.data->decoder);
-                // a second one of the same sound at once
-                if (!slot.decoder)
-                {
-                    slot.decoder = decoder_t::open(slot.data->format, slot.data->file, slot.data->mixed_down);
-                }
-                if (start > 0) { slot.decoder->seek(start); }
-                to.decoder = slot.decoder.get();
-            }
-            write_gain(slot, to);
-            g_mixer.rewind(index, start);
-            g_wish.count = std::max(g_wish.count, index + 1);
-            slot.state = slot_state_e::PLAYING;
+                static_cast<u64>(std::min(not_negative(v.desc.start), MAX_START) * static_cast<f64>(SAMPLE_RATE));
+            v.frame = static_cast<f64>(v.desc.loop ? at % sound.frames : std::min(at, sound.frames));
+            v.clock = g_mixer.blocks();
+            v.seek = v.compressed() && v.frame > 0.0;
+            v.fade.start = v.clock;
+            v.state = state_e::PLAYING;
         }
 
-        void end(slot_t& slot, f32 fade_out)
+        void end(playing_t& v, f32 fade_out)
         {
-            if (slot.state == slot_state_e::LOADING)
+            if (v.state == state_e::STOPPING) { return; }
+            if (v.slot == NONE)
             {
-                release(slot);
+                free_voice(v);
                 return;
             }
-            if (slot.state != slot_state_e::PLAYING) { return; }
-            voice_state_t& to = g_wish.voices[slot_index(slot)];
-            to.fade = ramp(0.0f, fade_out);
+            v.fade = level(v.fade.at(g_mixer.blocks()), 0.0f, fade_out);
+            voice_state_t& to = g_wish.voices[v.slot];
+            to.fade = ramp(v.fade);
             to.stop = true;
-            slot.state = slot_state_e::STOPPING;
-            g_active--;
+            v.state = state_e::STOPPING;
         }
 
-        f32 loudness(const slot_t& slot)
-        { return slot.desc.volume * g_buses[index_of(slot.desc.bus)].volume * slot.sound_gain; }
+        // ---- the mixer's slots
 
-        // room for a voice this loud
-        bool make_room(f32 loud)
+        void take_slot(playing_t& v)
         {
-            if (g_active < MAX_VOICES) { return true; }
-            if (!g_full_warned)
+            // the mixer fades its decoder out
+            if (v.lent != NONE) { return; }
+            const u32 index = g_mixed.take();
+            if (index == NONE) { return; }
+
+            slot_t& slot = g_slots[index];
+            slot.generation = slot.generation == MAX_GENERATION ? 1 : slot.generation + 1;
+            slot.voice = handle_of(v);
+            slot.data = v.data;
+            v.slot = index;
+
+            const u64 start = static_cast<u64>(v.frame);
+            voice_state_t& to = g_wish.voices[index];
+            to = {};
+            to.generation = slot.generation;
+            to.channels = v.channels;
+            to.frames = v.frames;
+            to.start = start;
+            to.volume = ramp(v.volume);
+            to.fade = ramp(v.fade);
+            to.soft_start = v.resumes;
+            if (!v.compressed()) { to.pcm = v.data->samples.data(); }
+            else
             {
-                g_full_warned = true;
-                TAU_LOG_WARN("AUDIO", "{} sounds at once: from here on the quietest give way", MAX_VOICES);
+                slot.decoder = v.decoder ? std::move(v.decoder) : std::move(v.data->decoder);
+                // a second one of the same sound at once
+                if (!slot.decoder) { slot.decoder = decoder_t::open(v.data->format, v.data->file, v.data->mixed_down); }
+                if (v.seek) { slot.decoder->seek(start); }
+                v.seek = false;
+                to.decoder = slot.decoder.get();
             }
-            slot_t* quietest = nullptr;
-            for (slot_t& slot : g_slots)
+            v.resumes = true;
+            g_mixer.rewind(index, start);
+        }
+
+        // source frames into the sound; past the end: rounds before this one, also of a loop just turned off
+        f64 frame_of(const playing_t& v)
+        {
+            if (v.slot == NONE) { return v.frame; }
+            const u64 played = g_mixer.played(v.slot);
+            return static_cast<f64>(played > v.frames ? played % v.frames : played);
+        }
+
+        // out of the mixer, its clock goes on
+        void rest(playing_t& v)
+        {
+            v.frame = frame_of(v);
+            v.clock = g_mixer.blocks();
+            slot_t& slot = g_slots[v.slot];
+            voice_state_t& to = g_wish.voices[v.slot];
+            to.fade = ramp(level(v.fade.at(v.clock), 0.0f, v.reach > 0.0f ? QUICK_FADE : 0.0f));
+            to.stop = true;
+            if (v.compressed()) { v.lent = v.slot; }
+            else
             {
-                const bool one_shot = slot.state == slot_state_e::PLAYING && !slot.desc.loop &&
-                                      (slot.desc.bus == bus_e::EFFECTS || slot.desc.bus == bus_e::AMBIENT);
-                if (one_shot && (!quietest || loudness(slot) < loudness(*quietest))) { quietest = &slot; }
+                slot.voice = {};
             }
-            if (!quietest || loudness(*quietest) > loud) { return false; }
-            end(*quietest, QUICK_FADE);
+            v.slot = NONE;
+        }
+
+        // coming back into an mp3 / ogg means decoding up to there: its loops hold their place, the rest is mixed on
+        bool can_rest(const playing_t& v) { return !v.compressed() || v.desc.loop; }
+        bool gives_way(const playing_t& v)
+        { return can_rest(v) && (v.desc.bus == bus_e::EFFECTS || v.desc.bus == bus_e::AMBIENT); }
+
+        f32 pitch_of(const playing_t& v)
+        {
+            const f32 bus = v.desc.bus == bus_e::MASTER ? 1.0f : g_buses[index_of(v.desc.bus)].pitch;
+            return v.desc.pitch * g_buses[0].pitch * bus;
+        }
+
+        bool paused(const playing_t& v, bool held)
+        {
+            return v.paused || g_buses[0].paused || g_buses[index_of(v.desc.bus)].paused ||
+                   (held && follows_game_time(v.desc.bus));
+        }
+
+        // a resting voice's clock; it may end
+        void pass_time(playing_t& v, bool held)
+        {
+            const u64 now = g_mixer.blocks();
+            const u64 blocks = now - std::exchange(v.clock, now);
+            if (v.compressed() || paused(v, held)) { return; }
+            const f32 wish = pitch_of(v);
+            const f64 pitch = wish > MIN_PITCH ? static_cast<f64>(std::min(wish, MAX_PITCH)) : MIN_PITCH;
+            const f64 frames = static_cast<f64>(v.frames);
+            v.frame += static_cast<f64>(blocks * BLOCK) * pitch;
+            if (v.frame < frames) { return; }
+            if (v.desc.loop) { v.frame = std::fmod(v.frame, frames); }
+            else
+            {
+                free_voice(v);
+            }
+        }
+
+        // ---- what reaches the listener
+
+        void set_gain(playing_t& v, f32 ll, f32 lr, f32 rl, f32 rr)
+        {
+            v.gain[0][0] = ll * v.sound_gain;
+            v.gain[0][1] = lr * v.sound_gain;
+            v.gain[1][0] = rl * v.sound_gain;
+            v.gain[1][1] = rr * v.sound_gain;
+        }
+
+        void hear_everywhere(playing_t& v)
+        {
+            // the middle as recorded, a side alone at the ends
+            const f32 pan = std::clamp(v.desc.pan, -1.0f, 1.0f);
+            const f32 left = std::min(1.0f, 1.0f - pan);
+            const f32 right = std::min(1.0f, 1.0f + pan);
+            v.reach = 1.0f;
+            if (v.channels == 2) { set_gain(v, left, 0.0f, 0.0f, right); }
+            else
+            {
+                set_gain(v, left, 0.0f, right, 0.0f);
+            }
+        }
+
+        // the same power from every direction; ahead each ear gets half of it
+        void hear_from(playing_t& v, const detail::listener_t& listener)
+        {
+            const vec3 to = v.point - listener.position;
+            const f32 distance = length(to);
+            const f32 stay = v.slot != NONE ? STAY_RANGE : 1.0f;
+            // NaN: not heard
+            if (!listener.valid || !(distance < v.desc.range * stay))
+            {
+                v.reach = 0.0f;
+                set_gain(v, 0.0f, 0.0f, 0.0f, 0.0f);
+                return;
+            }
+            const f32 radius = std::clamp(not_negative(v.desc.radius), MIN_RADIUS, MAX_RADIUS);
+            const f32 share = std::min(distance / v.desc.range, 1.0f);
+            const f32 window = 1.0f - share * share * share * share;
+            const f32 falloff = radius / std::max(distance, radius) * window * window;
+
+            // 0 around the listener, 1 a point beside it
+            const f32 point = std::min(distance / radius, 1.0f);
+            const f32 across = distance > 0.0f ? dot(to, listener.right) / distance * point : 0.0f;
+            const f32 angle = (1.0f + SIDE * across) * QUARTER_PI;
+            const f32 left = std::cos(angle) * falloff;
+            const f32 right = std::sin(angle) * falloff;
+            // past the range it still counts as heard, at 0: it stays
+            v.reach = std::max(falloff, 1e-6f);
+            if (v.channels == 1)
+            {
+                set_gain(v, left, 0.0f, right, 0.0f);
+                return;
+            }
+            // a stereo sound opens up inside its radius
+            const f32 both = 0.5f * point;
+            const f32 own = (1.0f - point) * HALF_POWER * falloff;
+            set_gain(v, left * both + own, left * both, right * both, right * both + own);
+        }
+
+        // false: its entity is gone
+        bool follow(playing_t& v, world_t& world)
+        {
+            place_t& at = v.desc.at;
+            if (!at.entity.world) { v.point = at.point; }
+            else if (at.entity.world == &world && at.entity.has<transform_t>())
+            {
+                v.point = at.entity.shown_world_position();
+            }
+            else
+            {
+                at = v.point;
+                return false;
+            }
             return true;
+        }
+
+        // every voice's place, time and gain; the loudest get the mixer's slots
+        void hear(world_t& world, const detail::listener_t& listener, bool held)
+        {
+            u32 wanting = 0;
+            for (u32 i = g_playing.used; i-- > 0;)
+            {
+                playing_t& v = g_voices[g_playing.order[i]];
+                if (v.state == state_e::LOADING) { continue; }
+                if (!v.desc.at.set) { hear_everywhere(v); }
+                else
+                {
+                    if (!follow(v, world) && v.desc.loop && v.state == state_e::PLAYING)
+                    {
+                        const bool gone = v.slot == NONE;
+                        end(v, QUICK_FADE);
+                        if (gone) { continue; }
+                    }
+                    hear_from(v, listener);
+                }
+                if (v.state == state_e::STOPPING) { continue; }
+
+                if (v.reach == 0.0f && can_rest(v))
+                {
+                    if (v.slot != NONE) { rest(v); }
+                    else
+                    {
+                        pass_time(v, held);
+                    }
+                    continue;
+                }
+                f32 loud = std::numeric_limits<f32>::max();
+                if (gives_way(v))
+                {
+                    loud = v.volume.target * g_buses[index_of(v.desc.bus)].volume * v.sound_gain * v.reach *
+                           (v.slot != NONE ? STAY_LOUDER : 1.0f);
+                }
+                g_wanting[wanting++] = {loud, g_playing.order[i]};
+            }
+
+            u32 mixed = wanting;
+            if (wanting > MAX_MIXED)
+            {
+                mixed = MAX_MIXED;
+                // the index: the same ones on every run
+                std::nth_element(g_wanting.begin(), g_wanting.begin() + mixed, g_wanting.begin() + wanting,
+                                 std::greater<>());
+            }
+            for (u32 i = mixed; i < wanting; i++)
+            {
+                playing_t& v = g_voices[g_wanting[i].second];
+                // none of those that never give way
+                if (!gives_way(v)) { continue; }
+                if (v.slot != NONE) { rest(v); }
+                else
+                {
+                    pass_time(v, held);
+                }
+            }
+            for (u32 i = 0; i < wanting; i++)
+            {
+                playing_t& v = g_voices[g_wanting[i].second];
+                if (i >= mixed && (v.state == state_e::FREE || gives_way(v))) { continue; }
+                if (v.slot == NONE) { take_slot(v); }
+            }
         }
 
         // a sound that waits for its load stays
         void asset_roots(std::vector<asset_handle_t>& out)
         {
-            for (const slot_t& slot : g_slots)
+            for (u32 i = 0; i < g_playing.used; i++)
             {
-                if (slot.state == slot_state_e::LOADING) { out.push_back(slot.sound); }
+                const playing_t& v = g_voices[g_playing.order[i]];
+                if (v.state == state_e::LOADING) { out.push_back(v.sound); }
             }
         }
 
-        void write_buses(const world_t& world)
+        void write_wish(bool held)
         {
             const auto heard = [](f32 slider) { return slider * slider; };
             const audio_settings_t& player = options::get<audio_settings_t>();
             const f32 volumes[BUS_COUNT] = {player.master,  player.music, player.effects,
                                             player.ambient, player.voice, player.ui};
             for (u32 b = 0; b < BUS_COUNT; b++) { g_wish.buses[b].gain = heard(std::clamp(volumes[b], 0.0f, 1.0f)); }
+            const bool away = g_stream && !player.in_background && !SDL_GetKeyboardFocus();
+            if (g_muted || away) { g_wish.buses[0].gain = 0.0f; }
 
-            const bool held = world.simulating() && world.time_scale() == 0.0f;
-            const bus_t& master = g_buses[0];
-            for (slot_t& slot : g_slots)
+            for (u32 i = 0; i < g_playing.used; i++)
             {
-                if (slot.state != slot_state_e::PLAYING && slot.state != slot_state_e::STOPPING) { continue; }
-                const bus_t& bus = g_buses[index_of(slot.desc.bus)];
-                voice_state_t& to = g_wish.voices[slot_index(slot)];
-                const bool paused =
-                    slot.paused || bus.paused || master.paused || (held && follows_game_time(slot.desc.bus));
+                const playing_t& v = g_voices[g_playing.order[i]];
+                if (v.slot == NONE) { continue; }
+                voice_state_t& to = g_wish.voices[v.slot];
+                to.bus = static_cast<u8>(index_of(v.desc.bus));
+                to.loop = v.desc.loop;
                 // a paused one that is stopped never sounds again
-                to.paused = paused || (slot.state == slot_state_e::STOPPING && to.paused);
-                to.pitch = slot.desc.pitch * master.pitch * (slot.desc.bus == bus_e::MASTER ? 1.0f : bus.pitch);
+                to.paused = paused(v, held) || (v.state == state_e::STOPPING && to.paused);
+                to.pitch = pitch_of(v);
+                std::memcpy(to.gain, v.gain, sizeof(to.gain));
             }
+            g_wish.count = 0;
+            for (u32 i = 0; i < g_mixed.used; i++) { g_wish.count = std::max(g_wish.count, g_mixed.order[i] + 1u); }
         }
 
         void update_stats(f64 real_dt)
@@ -265,7 +600,8 @@ namespace tau::audio
             g_stats_time = 0.0;
             const mixer_t::load_t load = g_mixer.take_load();
             const f64 seconds = static_cast<f64>(load.blocks) * BLOCK / SAMPLE_RATE;
-            g_stats.voices = g_active;
+            g_stats.voices = g_playing.used;
+            g_stats.mixed = g_mixed.used;
             g_stats.sounding = load.voices;
             g_stats.load_ms = seconds > 0.0 ? static_cast<f32>(static_cast<f64>(load.ns) * 1e-6 / seconds) : 0.0f;
             g_stats.worst_block_ms = static_cast<f32>(static_cast<f64>(load.worst_ns) * 1e-6);
@@ -307,26 +643,30 @@ namespace tau::audio
     {
         const asset_state_e state = assets::state(sound);
         if (state == asset_state_e::NONE || state == asset_state_e::FAILED) { return {}; }
-        if (!make_room(desc.volume * g_buses[index_of(desc.bus)].volume)) { return {}; }
+        const entity_ref_t at = desc.at.entity;
+        if (desc.at.set && at.world && !at.has<transform_t>()) { return {}; }
 
-        const auto free = std::find_if(g_slots.begin(), g_slots.end(),
-                                       [](const slot_t& slot) { return slot.state == slot_state_e::FREE; });
-        // all of them fading out
-        if (free == g_slots.end()) { return {}; }
+        const u32 index = g_playing.take();
+        if (index == NONE)
+        {
+            if (!g_full_warned)
+            {
+                g_full_warned = true;
+                TAU_LOG_WARN("AUDIO", "{} sounds at once: no more are played", MAX_VOICES);
+            }
+            return {};
+        }
 
-        slot_t& slot = *free;
-        const u32 index = slot_index(slot);
-        slot.generation = slot.generation == MAX_GENERATION ? 1 : slot.generation + 1;
-        slot.sound = sound;
-        slot.desc = desc;
-        slot.paused = false;
-        slot.sound_gain = 1.0f;
-        slot.state = slot_state_e::LOADING;
-        g_active++;
-        g_wish.voices[index].volume = ramp(desc.volume, 0.0f);
-        g_wish.voices[index].fade = ramp(1.0f, desc.fade_in);
-        if (const sound_t* loaded = assets::get(sound)) { begin(slot, *loaded); }
-        return {slot.generation << SLOT_BITS | index};
+        playing_t& v = g_voices[index];
+        v.generation = v.generation == MAX_GENERATION ? 1 : v.generation + 1;
+        v.sound = sound;
+        v.desc = desc;
+        v.point = at.world ? at.world_position() : desc.at.point;
+        v.volume = level(desc.volume, desc.volume, 0.0f);
+        v.fade = level(desc.fade_in > 0.0f ? 0.0f : 1.0f, 1.0f, desc.fade_in);
+        v.state = state_e::LOADING;
+        if (const sound_t* loaded = assets::get(sound)) { begin(v, *loaded); }
+        return handle_of(v);
     }
 
     voice_t crossfade(voice_t from, asset_t<sound_t> to, f32 seconds, const play_desc_t& desc)
@@ -339,14 +679,15 @@ namespace tau::audio
 
     void stop(voice_t voice, f32 fade_out)
     {
-        if (slot_t* slot = find(voice)) { end(*slot, fade_out); }
+        if (playing_t* v = find(voice)) { end(*v, fade_out); }
     }
 
     void stop(bus_e bus, f32 fade_out)
     {
-        for (slot_t& slot : g_slots)
+        for (u32 i = g_playing.used; i-- > 0;)
         {
-            if (bus == bus_e::MASTER || slot.desc.bus == bus) { end(slot, fade_out); }
+            playing_t& v = g_voices[g_playing.order[i]];
+            if (bus == bus_e::MASTER || v.desc.bus == bus) { end(v, fade_out); }
         }
     }
 
@@ -354,47 +695,52 @@ namespace tau::audio
 
     f32 position(voice_t voice)
     {
-        const slot_t* slot = find(voice);
-        if (!slot) { return 0.0f; }
-        if (slot->state == slot_state_e::LOADING) { return slot->desc.start; }
-        const u64 played = g_mixer.played(slot_index(*slot));
-        // past the end: rounds before this one, also of a loop just turned off
-        const u64 frame = played > slot->frames ? played % slot->frames : played;
-        return static_cast<f32>(static_cast<f64>(frame) / SAMPLE_RATE);
+        const playing_t* v = find(voice);
+        if (!v) { return 0.0f; }
+        return v->state == state_e::LOADING ? v->desc.start : static_cast<f32>(frame_of(*v) / SAMPLE_RATE);
     }
 
     void set_volume(voice_t voice, f32 volume, f32 seconds)
     {
-        slot_t* slot = find(voice);
-        if (!slot || (slot->desc.volume == volume && seconds == 0.0f)) { return; }
-        slot->desc.volume = volume;
-        g_wish.voices[slot_index(*slot)].volume = ramp(volume, seconds);
+        playing_t* v = find(voice);
+        if (!v || (v->desc.volume == volume && seconds == 0.0f)) { return; }
+        v->desc.volume = volume;
+        const bool moves = v->state == state_e::PLAYING && seconds > 0.0f;
+        v->volume = level(moves ? v->volume.at(g_mixer.blocks()) : volume, volume, moves ? seconds : 0.0f);
+        if (v->slot != NONE) { g_wish.voices[v->slot].volume = ramp(v->volume); }
     }
 
     void set_pitch(voice_t voice, f32 pitch)
     {
-        if (slot_t* slot = find(voice)) { slot->desc.pitch = pitch; }
+        if (playing_t* v = find(voice)) { v->desc.pitch = pitch; }
     }
 
     void set_pan(voice_t voice, f32 pan)
     {
-        slot_t* slot = find(voice);
-        if (!slot || slot->desc.pan == pan) { return; }
-        slot->desc.pan = pan;
-        if (slot->state == slot_state_e::PLAYING) { write_gain(*slot, g_wish.voices[slot_index(*slot)]); }
+        if (playing_t* v = find(voice)) { v->desc.pan = pan; }
     }
 
     void set_loop(voice_t voice, bool loop)
     {
-        slot_t* slot = find(voice);
-        if (!slot) { return; }
-        slot->desc.loop = loop;
-        if (slot->state == slot_state_e::PLAYING) { g_wish.voices[slot_index(*slot)].loop = loop; }
+        if (playing_t* v = find(voice)) { v->desc.loop = loop; }
     }
 
     void set_paused(voice_t voice, bool paused)
     {
-        if (slot_t* slot = find(voice)) { slot->paused = paused; }
+        if (playing_t* v = find(voice)) { v->paused = paused; }
+    }
+
+    void set_place(voice_t voice, const place_t& at)
+    {
+        if (playing_t* v = find(voice)) { v->desc.at = at; }
+    }
+
+    void set_range(voice_t voice, f32 radius, f32 range)
+    {
+        playing_t* v = find(voice);
+        if (!v) { return; }
+        v->desc.radius = radius;
+        v->desc.range = range;
     }
 
     void set_volume(bus_e bus, f32 volume, f32 seconds)
@@ -402,7 +748,7 @@ namespace tau::audio
         const u32 b = index_of(bus);
         if (g_buses[b].volume == volume && seconds == 0.0f) { return; }
         g_buses[b].volume = volume;
-        g_wish.buses[b].volume = ramp(volume, seconds);
+        g_wish.buses[b].volume = {.target = volume_of(volume), .seconds = not_negative(seconds), .seq = ++g_ramps};
     }
 
     void set_pitch(bus_e bus, f32 pitch) { g_buses[index_of(bus)].pitch = pitch; }
@@ -436,10 +782,8 @@ namespace tau::audio
         {
             // waits for a running feed
             SDL_DestroyAudioStream(std::exchange(g_stream, nullptr));
-            for (slot_t& slot : g_slots)
-            {
-                if (slot.state != slot_state_e::FREE) { release(slot); }
-            }
+            for (u32 i = g_playing.used; i-- > 0;) { free_voice(g_voices[g_playing.order[i]]); }
+            for (u32 i = g_mixed.used; i-- > 0;) { free_slot(g_mixed.order[i]); }
             g_capture = {};
         }
 
@@ -455,37 +799,82 @@ namespace tau::audio
             for (u32 b = 0; b < BUS_COUNT; b++)
             {
                 g_buses[b] = {};
-                g_wish.buses[b].volume = ramp(1.0f, 0.0f);
+                g_wish.buses[b].volume = {.seq = ++g_ramps};
             }
         }
 
-        void update(const world_t& world, f64 real_dt)
+        void change(voice_t voice, const play_desc_t& desc)
         {
-            for (u32 i = 0; i < g_wish.count; i++)
+            playing_t* v = find(voice);
+            if (!v) { return; }
+            if (v->desc.volume != desc.volume) { set_volume(voice, desc.volume); }
+            const f32 fade_in = v->desc.fade_in;
+            const f32 start = v->desc.start;
+            v->desc = desc;
+            v->desc.fade_in = fade_in;
+            v->desc.start = start;
+        }
+
+        bool is_mixed(voice_t voice)
+        {
+            const playing_t* v = find(voice);
+            return v && v->slot != NONE;
+        }
+
+        voice_t audition(world_t& world, ecs::entity_t entity, const mat4& from)
+        {
+            const audio_source_t* source = world.registry.try_get<audio_source_t>(entity);
+            if (!source || world.simulating()) { return {}; }
+            audition_t& a = g_audition;
+            const play_desc_t desc = source_desc(*source, {&world, entity});
+            if (a.entity != entity || a.sound != source->sound || !a.voice)
             {
-                slot_t& slot = g_slots[i];
-                const bool heard = slot.state == slot_state_e::PLAYING || slot.state == slot_state_e::STOPPING;
-                if (heard && g_mixer.ended(i, slot.generation)) { release(slot); }
+                stop(a.voice, QUICK_FADE);
+                a.voice = play(source->sound, desc);
             }
-            u32 count = 0;
-            for (u32 i = 0; i < SLOTS; i++)
+            else
             {
-                slot_t& slot = g_slots[i];
-                if (slot.state == slot_state_e::LOADING)
-                {
-                    const asset_state_e state = assets::state(slot.sound);
-                    if (const sound_t* loaded = assets::get(slot.sound)) { begin(slot, *loaded); }
-                    else if (state == asset_state_e::NONE || state == asset_state_e::FAILED) { release(slot); }
-                }
-                if (slot.state != slot_state_e::FREE) { count = i + 1; }
+                change(a.voice, desc);
             }
-            g_wish.count = count;
-            write_buses(world);
+            a.entity = entity;
+            a.sound = source->sound;
+            a.listener = {translation_of(from), normalize(from[0].xyz()), true};
+            a.wanted = is_playing(a.voice);
+            if (!a.wanted) { a.voice = {}; }
+            return a.voice;
+        }
+
+        void set_muted(bool muted) { g_muted = muted; }
+
+        void update(world_t& world, f64 real_dt)
+        {
+            for (u32 i = g_mixed.used; i-- > 0;)
+            {
+                const u32 index = g_mixed.order[i];
+                if (g_mixer.ended(index, g_slots[index].generation)) { free_slot(index); }
+            }
+
+            update_sources(world);
+            const bool auditions = std::exchange(g_audition.wanted, false);
+            if (!auditions) { stop(std::exchange(g_audition.voice, {}), QUICK_FADE); }
+
+            for (u32 i = g_playing.used; i-- > 0;)
+            {
+                playing_t& v = g_voices[g_playing.order[i]];
+                if (v.state != state_e::LOADING) { continue; }
+                const asset_state_e state = assets::state(v.sound);
+                if (const sound_t* loaded = assets::get(v.sound)) { begin(v, *loaded); }
+                else if (state == asset_state_e::NONE || state == asset_state_e::FAILED) { free_voice(v); }
+            }
+
+            const bool held = world.simulating() && world.time_scale() == 0.0f;
+            hear(world, auditions ? g_audition.listener : find_listener(world), held);
+            write_wish(held);
             g_mixer.publish(g_wish);
 
             if (!g_stream)
             {
-                g_owed += std::min(real_dt, MAX_MIXED) * SAMPLE_RATE;
+                g_owed += std::min(real_dt, MAX_MIXED_TIME) * SAMPLE_RATE;
                 for (; g_owed >= BLOCK; g_owed -= BLOCK)
                 {
                     f32 block[BLOCK * MAX_CHANNELS];
@@ -510,6 +899,7 @@ namespace tau::reflection
             .field<&settings_t::effects>(range(0.0, 1.0))
             .field<&settings_t::ambient>(range(0.0, 1.0))
             .field<&settings_t::voice>(range(0.0, 1.0))
-            .field<&settings_t::ui>(range(0.0, 1.0));
+            .field<&settings_t::ui>(range(0.0, 1.0))
+            .field<&settings_t::in_background>(tooltip("Sounds go on while another window has the focus"));
     }
 } // namespace tau::reflection

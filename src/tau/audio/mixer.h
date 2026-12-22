@@ -17,9 +17,10 @@ namespace tau::audio
     constexpr f32 MIN_PITCH = 1.0f / 64.0f;
     constexpr f32 MAX_PITCH = 4.0f;
 
-    // from where the value is to target over seconds, each time seq changes
+    // from where the value is to target over seconds, each time seq changes; a new sound's value starts at from
     struct ramp_t
     {
+        f32 from = 1.0f;
         f32 target = 1.0f;
         f32 seconds = 0.0f;
         u32 seq = 0;
@@ -44,12 +45,13 @@ namespace tau::audio
         u64 start = 0;
 
         f32 pitch = 1.0f;
-        // [to left / right][from left / right], reached over a block
+        // [to left / right][from left / right], reached as the next state comes
         f32 gain[MAX_CHANNELS][MAX_CHANNELS] = {};
         ramp_t volume;
         // equal power
         ramp_t fade;
-        f32 fade_from = 1.0f;
+        // a new sound comes in over a block, not at its gain: it starts in its middle
+        bool soft_start = false;
     };
 
     struct bus_state_t
@@ -81,6 +83,8 @@ namespace tau::audio
         void rewind(u32 slot, u64 frame) { m_shared[slot].played.store(frame, std::memory_order_relaxed); }
         // source frames played, loops counted on
         u64 played(u32 slot) const { return m_shared[slot].played.load(std::memory_order_relaxed); }
+        // mixed since the start, the mixer's clock
+        u64 blocks() const { return m_blocks.load(std::memory_order_relaxed); }
 
         struct load_t
         {
@@ -108,6 +112,7 @@ namespace tau::audio
             u32 total = 0;
             u32 seq = 0;
 
+            void start(const ramp_t& wish);
             void follow(const ramp_t& wish);
             void advance();
         };
@@ -127,6 +132,9 @@ namespace tau::audio
             // frames of silence read past the end
             u32 past_end = 0;
             u64 played = 0;
+            // the wish's, on its way
+            f32 side[MAX_CHANNELS][MAX_CHANNELS] = {};
+            // side with the volumes, at the last block's end
             f32 gain[MAX_CHANNELS][MAX_CHANNELS] = {};
             // the frames around the position: one before, two after
             f32 window[MAX_CHANNELS][4] = {};
@@ -165,6 +173,10 @@ namespace tau::audio
         std::array<ramp_value_t, MAX_BUSES> m_bus_volumes;
         std::array<f32, MAX_BUSES> m_bus_levels;
         u32 m_block_voices = 0;
+        // blocks since the newest state, from one to the next on average, and left until the next one is due
+        u32 m_state_age = 0;
+        f32 m_state_gap = 1.0f;
+        u32 m_state_due = 1;
         f32 m_limit = 1.0f;
         alignas(32) f32 m_mix[MAX_CHANNELS][BLOCK];
         alignas(32) f32 m_pitched[MAX_CHANNELS][BLOCK];

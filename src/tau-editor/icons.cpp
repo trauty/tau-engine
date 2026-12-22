@@ -74,6 +74,7 @@ namespace tau::editor::icons
             "skinned_mesh",
             "particles",
             "audio_source",
+            "audio_listener",
             "environment",
             "fog_volume",
             "irradiance_volume",

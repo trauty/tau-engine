@@ -17,6 +17,7 @@
 #include <Jolt/Physics/Character/CharacterVirtual.h>
 #include <Jolt/Physics/Collision/ContactListener.h>
 #include <Jolt/Physics/PhysicsSystem.h>
+#include <algorithm>
 #include <array>
 #include <mutex>
 #include <span>
@@ -85,6 +86,7 @@ namespace tau::physics::detail
         u64 b;
         vec3 point;
         vec3 normal;
+        f32 speed;
     };
 
     // per touching sub-shape pair, from Jolt's jobs; read after the update
@@ -103,11 +105,16 @@ namespace tau::physics::detail
                 a.GetUserData(),
                 b.GetUserData(),
                 {},
-                from_jolt(manifold.mWorldSpaceNormal)
+                from_jolt(manifold.mWorldSpaceNormal),
+                0.0f
             };
             if (!manifold.mRelativeContactPointsOn1.empty())
             {
-                contact.point = from_jolt(manifold.GetWorldSpaceContactPointOn1(0));
+                const JPH::RVec3 point = manifold.GetWorldSpaceContactPointOn1(0);
+                contact.point = from_jolt(point);
+                // the normal points from a to b
+                const JPH::Vec3 towards = a.GetPointVelocity(point) - b.GetPointVelocity(point);
+                contact.speed = std::max(towards.Dot(manifold.mWorldSpaceNormal), 0.0f);
             }
 
             std::scoped_lock lock(mutex);
@@ -158,6 +165,7 @@ namespace tau::physics::detail
         bool changed = false;
         vec3 point;
         vec3 normal;
+        f32 speed = 0.0f;
     };
 
     // a body (and its sub-shape) a character's last move left it touching

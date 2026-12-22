@@ -34,6 +34,9 @@ namespace tau::physics
         contact_phase_e phase = contact_phase_e::BEGIN;
         vec3 point;
         vec3 normal;
+        // m/s towards each other along the normal as they met, before the collision took it (how loud a hit is); the
+        // fastest of the step's touches, 0 for an END
+        f32 speed = 0.0f;
     };
 
     // one BEGIN when two bodies start touching, one END when they stop, however many of their colliders and parts
