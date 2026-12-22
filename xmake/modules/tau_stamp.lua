@@ -22,15 +22,25 @@ local function bytewise_less(a, b)
     return #a < #b
 end
 
-function compute(header_root, version_file, mode)
+local function digest(root, files)
     local entries = {}
-    for _, file in ipairs(os.files(path.join(header_root, "tau", "**.h"))) do
-        local rel = path.relative(file, header_root):gsub("\\", "/")
+    for _, file in ipairs(files) do
+        local rel = path.relative(file, root):gsub("\\", "/")
         table.insert(entries, rel .. "=" .. hash.xxhash64(file))
     end
     table.sort(entries, bytewise_less)
+    return hash.strhash64(table.concat(entries, "\n"))
+end
 
-    return read_version(version_file) .. "+" .. hash.strhash64(table.concat(entries, "\n")) .. "-" .. mode
+function compute(header_root, version_file, mode)
+    return read_version(version_file) .. "+" .. digest(header_root, os.files(path.join(header_root, "tau", "**.h"))) ..
+               "-" .. mode
+end
+
+-- everything of the engine's own a static engine is compiled from
+function sources(source_root)
+    return digest(source_root, table.join(os.files(path.join(source_root, "tau", "**.h")),
+                                          os.files(path.join(source_root, "tau", "**.cpp"))))
 end
 
 -- rewritten only when the stamp changes, so an unchanged engine compiles nothing

@@ -11,4 +11,19 @@ on_load(function(target)
                                   tau_stamp.build_mode())
     target:add("files", file)
 end)
+
+-- what the static engine was built from, for the games that link it (tau.game)
+before_build(function(target)
+    if target:is_static() then
+        import("tau_stamp")
+        target:data_set("tau.sources", tau_stamp.sources(path.join(TAU_ENGINE, "src")))
+    end
+end)
+
+after_build(function(target)
+    if target:is_static() then
+        import("tau_stamp")
+        tau_stamp.write_source(target:targetfile() .. ".sources", target:data("tau.sources"))
+    end
+end)
 rule_end()

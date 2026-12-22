@@ -55,10 +55,10 @@ function library_file(info, target, static)
     return path.join(info.builddir, "lib" .. name .. ".so")
 end
 
-function missing_artifact_error(info, what, wanted)
+local function build_first_error(info, problem, wanted)
     local mode = config.get("mode") or "debug"
     local how = "build it in the engine folder:\n" ..
-        "  cd " .. info.dir .. "\n" ..
+        "  cd " .. path.normalize(info.dir) .. "\n" ..
         "  xmake f -m " .. mode .. "\n" ..
         "  xmake"
     if wanted == "static" then
@@ -66,7 +66,20 @@ function missing_artifact_error(info, what, wanted)
             "the static engine is not part of a plain 'xmake', and it has to be built in\n" ..
             "the same mode (" .. mode .. ") as this game"
     end
-    raise("tau-engine: missing " .. what .. "\n" .. how)
+    raise("tau-engine: " .. problem .. "\n" .. how)
+end
+
+function missing_artifact_error(info, what, wanted)
+    build_first_error(info, "missing " .. what, wanted)
+end
+
+-- a plain 'xmake' leaves the static engine as it is: a game would ship an old one, or not link
+function check_static_engine(info, libfile)
+    import("tau_stamp")
+    local built_from = libfile .. ".sources"
+    if not os.isfile(built_from) or io.readfile(built_from) ~= tau_stamp.sources(info.header_root) then
+        build_first_error(info, path.filename(libfile) .. " is out of date: the engine's sources have changed", "static")
+    end
 end
 
 function apply_links(target, info, static)

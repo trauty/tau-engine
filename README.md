@@ -694,8 +694,9 @@ switches off their defaults.
 ### Standalone (no editor)
 
 Links the static engine, your game code and the runtime entry point into one
-binary. A release has the static engine built; in a checkout, build it once, then
-build the game with `--standalone=y`:
+binary. A release has the static engine built; in a checkout, build it once and
+again after every change to the engine (a game's build stops when it is out of
+date), then build the game with `--standalone=y`:
 
 ```bash
 # in the engine folder

@@ -71,9 +71,12 @@ on_load(function(target)
     end
 
     tau_engine.apply_links(target, info, standalone)
+    if standalone then
+        target:data_add("linkdepfiles", tau_engine.library_file(info, target, true))
+    end
 end)
 
-before_link(function(target)
+before_build(function(target)
     import("core.project.config")
     import("tau_engine")
 
@@ -85,8 +88,10 @@ before_link(function(target)
         tau_engine.missing_artifact_error(info, path.filename(libfile) .. " (looked in " .. info.builddir .. ")",
             static and "static" or "shared")
     end
+    if static then
+        tau_engine.check_static_engine(info, libfile)
+    end
 end)
-
 
 after_build(function(target)
     import("core.project.config")
