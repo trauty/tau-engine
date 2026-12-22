@@ -1,0 +1,45 @@
+#include "tau/components/particles.h"
+
+#include "tau/assets/material.h"
+#include "tau/components/reflect.h"
+#include "tau/particles/effect.h"
+#include "tau/reflection.h"
+
+namespace tau::reflection
+{
+    void reflect_particles(types_t& types)
+    {
+        enumeration<particle_light_e>(types)
+            .value<particle_light_e::NONE>(tooltip("Only their emission is seen: sparks, embers"))
+            .value<particle_light_e::FLAT>(tooltip("Lit the same all over: dust, splashes"))
+            .value<particle_light_e::ROUND>(tooltip("Brighter on the side the light comes from: smoke, clouds"));
+
+        structure<particle_emitter_t>(types, label("Emitter"))
+            .field<&particle_emitter_t::name>()
+            .field<&particle_emitter_t::material>(
+                tooltip("Of a particle class: engine://assets/shaders/sprites.slang or one of the project's"))
+            .field<&particle_emitter_t::rate>(min(0.0), units::PER_SECOND, tooltip("Born a second"))
+            .field<&particle_emitter_t::burst>(tooltip("Born at once as it starts"))
+            .field<&particle_emitter_t::interval>(min(0.0), units::SECONDS,
+                                                  tooltip("From one burst to the next. 0: one burst only"))
+            .field<&particle_emitter_t::lifetime>(min(0.001), units::SECONDS)
+            .field<&particle_emitter_t::lifetime_random>(
+                range(0.0, 1.0), tooltip("A particle lives up to this share of the lifetime less"))
+            .field<&particle_emitter_t::delay>(min(0.0), units::SECONDS, tooltip("From the effect's start to its own"))
+            .field<&particle_emitter_t::duration>(min(0.0), units::SECONDS,
+                                                  tooltip("0: as long as the effect's source plays"))
+            .field<&particle_emitter_t::local>(tooltip("They move with the source. Off: born there, then on their own"))
+            .field<&particle_emitter_t::light>();
+
+        data_type<particle_effect_t>(types, icon("particles"), tooltip("Particle emitters that play together"))
+            .field<&particle_effect_t::emitters>();
+
+        component<particle_source_t>(types, icon("particles"),
+                                     tooltip("Plays a particle effect from the entity in Play, its +Y is up"))
+            .field<&particle_source_t::effect>()
+            .field<&particle_source_t::playing>(
+                tooltip("Starts with Play. Set by the game to start and stop it: what lives plays out. An effect that "
+                        "comes to its end turns it off"))
+            .field<&particle_source_t::amount>(min(0.0), tooltip("Of its emitters' rates and bursts"));
+    }
+} // namespace tau::reflection

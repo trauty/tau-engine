@@ -90,6 +90,13 @@ public struct DecalClassAttribute
 {
 };
 
+// a particle class (tau_particle.slang): its fields are the emitter's parameters, spawn(), update() and look() run per
+// particle
+[__AttributeUsage(_AttributeTargets.Struct)]
+public struct ParticleClassAttribute
+{
+};
+
 // post effects (tau_post.slang): the struct's fields are the effect's parameters; [HdrEffect] runs on the pre-exposed
 // HDR before the tonemap (RGBA16F), [DisplayEffect] on the sRGB-encoded image after the tonemap and the anti-aliasing
 // (RGB10A2: it reads and writes encoded values)

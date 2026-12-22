@@ -12,7 +12,11 @@
 #include <string_view>
 #include <vector>
 
-namespace tau { struct shader_file_t; }
+namespace tau
+{
+    struct shader_file_t;
+    enum class class_kind_e : u32;
+} // namespace tau
 
 namespace tau::renderer::graph { struct record_ctx_t; }
 
@@ -31,7 +35,7 @@ namespace tau::renderer::pipelines
     };
 
     // an entry's kernels: one per combination of its compile-time switches (bool `let` parameters), times the material
-    // classes for an entry generic over one
+    // or particle classes for an entry generic over one
     struct family_h
     {
         u32 index = 0;
@@ -70,11 +74,14 @@ namespace tau::renderer::pipelines
     // before it), no kernels
     TAU_ENGINE_API family_h find_family(std::string_view shader_path, std::string_view entry,
                                         std::initializer_list<std::string_view> switches = {});
+    // the kind its class parameter is of
+    family_h find_family(std::string_view shader_path, std::string_view entry,
+                         std::initializer_list<std::string_view> switches, class_kind_e kind);
     // the kernel for these switches and class (ignored by an entry without a class parameter); none: a class without
     // one (added after the cook, or not meeting the entry's constraint)
     TAU_ENGINE_API pipeline_h kernel(family_h h, u32 switches, u32 class_id = 0);
-    // the class list's structs in id order (render/classes on every load): families resolve anew
-    TAU_ENGINE_API void set_class_names(std::span<const std::string> names);
+    // a kind's structs in id order (render/classes on every load): families resolve anew
+    void set_class_names(class_kind_e kind, std::span<const std::string> names);
 
     // the files' changed kernels rebuilt on background threads, the frames go on with the old ones; installed together
     // at a frame start, `on_install` first (on the main thread); batches install in order

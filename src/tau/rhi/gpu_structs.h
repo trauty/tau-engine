@@ -1402,6 +1402,145 @@ namespace tau::gpu
         float4 object_clip;
     };
 
+    // a particle in its ring's slot (render/particles.h), dead at age >= lifetime; what a [ParticleClass] sees
+    // position and velocity in the emitter's space: the world's, or the source's for a local one
+    struct Particle
+    {
+        float3 position;
+        float age; // seconds
+        float3 velocity;
+        float lifetime;
+        // of its look's size; starts as the source's scale
+        float scale;
+        float rotation; // radians
+        // the class's own
+        float custom;
+        uint seed;
+    };
+
+    // a ring of slots as this frame simulates and draws it
+    struct ParticleEmitterData
+    {
+        // its particles' space to the world
+        float3x4 to_world;
+        float3 down; // the world's down in its particles' space
+        uint flags;  // TAU_PARTICLE_*
+        uint64_t params;
+        uint64_t slots; // Particle
+        uint particle_class;
+        uint _pad[3];
+    };
+
+    // particles born since the last frame, in consecutive slots of a ring (wrapping)
+    struct ParticleSpawn
+    {
+        // the source's frame to the particles' space
+        float3x4 to_space;
+        float3 velocity; // the source's, in the particles' space
+        float scale;
+        uint seed;
+        uint index; // the first one's, since the ring's start
+        uint slot;  // the first one's
+        uint capacity;
+        // the first one's age at this frame, each later one is age_step younger
+        float age;
+        float age_step;
+        float lifetime;
+        float lifetime_random;
+    };
+
+    // up to TAU_PARTICLE_BLOCK slots of one ring: a workgroup
+    struct ParticleGroup
+    {
+        uint emitter;
+        uint first; // the block's first slot
+        uint lanes; // TAU_PARTICLE_LANE_BITS
+        uint spawn; // ParticleSpawn, TAU_PARTICLE_SPAWN_NONE: they live already
+    };
+
+    // particles.slang's; pc.custom_data: a class's first group
+    struct ParticleParams
+    {
+        uint64_t emitters; // ParticleEmitterData
+        uint64_t groups;   // ParticleGroup
+        uint64_t spawns;   // ParticleSpawn
+        // cs_particle_look: ParticleSprite and (key, sprite) per slot of a group
+        uint64_t sprites;
+        uint64_t keys;
+        uint64_t counters; // ParticleCounters
+        float4 planes[6];  // the view's frustum, inside >= 0
+        float dt;
+        float time; // seconds of the world's particles
+        uint _pad[2];
+    };
+
+    // the sprites seen, then what draws and lights them (indirect)
+    struct ParticleCounters
+    {
+        uint visible;
+        uint light_groups[3];
+        uint vertices;
+        uint instances;
+        uint first_vertex;
+        uint first_instance;
+    };
+
+    // a particle as a view draws it
+    struct ParticleSprite
+    {
+        float3 center;   // world
+        uint size;       // halves: width, height (metres)
+        uint axis;       // octahedral, 16 bit each (TAU_PARTICLE_STRETCHED, _ORIENTED)
+        uint turn;       // halves: rotation, softness (metres)
+        uint color;      // rgb9e5
+        uint emission;   // rgb9e5, pre exposed
+        uint cover;      // halves: opacity, the fog's transmittance in front
+        uint texture_id; // sampled id | columns - 1 << 18 | rows - 1 << 25
+        uint frame;      // half: the flipbook's | unorm16: age over lifetime
+        uint emitter;    // emitter | unorm16: its random number
+        // particle_light.slang: a white one's radiance (rgb9e5, pre exposed), its main direction (10:10:10 snorm, the
+        // length how much of it comes from there) | TAU_PARTICLE_BILLBOARD.. << 30, the fog's in-scatter in front
+        uint light;
+        uint light_dir;
+        uint fog;
+        uint _pad;
+    };
+
+    // particle_light.slang's
+    struct ParticleLightParams
+    {
+        uint64_t sprites;
+        uint64_t order; // (key, sprite) sorted
+        uint64_t counters;
+        uint64_t emitters;
+        LightRefs lights;
+        uint fog; // 1: the fog was applied over the image this frame
+        uint _pad;
+    };
+
+    // particle_sort.slang's
+    struct SortParams
+    {
+        uint64_t src; // uint2 (key, value)
+        uint64_t dst;
+        uint64_t counts; // digit major, a count per tile
+        uint64_t sums;   // per TAU_SORT_SCAN counts
+        uint count;
+        uint shift;
+        uint tiles;
+        uint blocks; // of TAU_SORT_SCAN counts
+    };
+
+    // particle_draw.slang's
+    struct ParticleDrawParams
+    {
+        uint64_t sprites;
+        uint64_t order;
+        uint64_t emitters;
+        uint depth; // sampled id
+        uint _pad;
+    };
+
     // vis_view.slang's cs_gbuffer_view; storage ids
     struct GbufferViewParams
     {
@@ -1663,7 +1802,17 @@ namespace tau::gpu
     X(ViewRegion, 320)                                                                                                 \
     X(RegionLink, 16)                                                                                                  \
     X(RegionCount, 32)                                                                                                 \
-    X(RegionParams, 64)
+    X(RegionParams, 64)                                                                                                \
+    X(Particle, 48)                                                                                                    \
+    X(ParticleEmitterData, 96)                                                                                         \
+    X(ParticleSpawn, 96)                                                                                               \
+    X(ParticleGroup, 16)                                                                                               \
+    X(ParticleParams, 160)                                                                                             \
+    X(ParticleCounters, 32)                                                                                            \
+    X(ParticleSprite, 64)                                                                                              \
+    X(ParticleLightParams, 96)                                                                                         \
+    X(SortParams, 48)                                                                                                  \
+    X(ParticleDrawParams, 32)
 
 #ifdef __cplusplus
     #define TAU_GPU_SIZE_CHECK(T, n)                                                                                   \

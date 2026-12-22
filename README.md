@@ -455,6 +455,74 @@ source plays it in Edit from the scene view's camera, with its fields as you cha
 them; **Sounds** in the Gizmos menu shows how far each one is heard, and the button
 beside Play mutes the editor.
 
+### Particles
+
+Smoke, dust and sparks are sprites that live on the GPU: what bears them is on the CPU, nothing
+comes back (they hit nothing and raise no events). Three things make an effect:
+
+* **A material of a particle class** says how its particles are born, move and look. The class
+  `engine://assets/shaders/sprites.slang` has the usual: directions and speeds, gravity, drag,
+  turbulence, size, colour and emission over their life, flipbooks, stretching along the way.
+* **An effect**, a data asset (**New > Particle Effect**), lists emitters that play together: a
+  material, how many a second or at once, how long they live, when it starts and ends.
+* **A Particle Source** (`particle_source_t`) plays an effect from its entity in Play, +Y its up.
+
+A source's fields may change while it plays: `playing` starts and stops it (what lives plays
+out), `amount` scales its rates and bursts. One that comes to its end sets `playing` to false.
+What only happens once needs no entity:
+
+```cpp
+#include "tau/particles/particles.h"
+
+particles::burst(world, splinters, {.at = hit.point, .up = hit.normal}); // a data_ref_t<particle_effect_t>
+```
+
+* **Light**: each particle is lit once a frame at its centre, by every light, their shadows and
+  the GI, and fogged there. `Round` keeps the light's direction, so smoke is brighter towards it;
+  `Flat` is for dust and splashes, `None` for what only glows. They cast no shadows.
+* **Colour and emission** are apart: opacity 0 with emission only adds light (sparks), opacity
+  with a colour covers (smoke). Everything is drawn far to near in one go.
+* **Soft edges**: a sprite fades within `softness` metres of a surface.
+* **Local** emitters' particles move along with their source; the others stay in the world where
+  they were born. After `entity::teleport` none are born along the jump.
+* **At most 1,048,576** in a world, in blocks of 64 for each emitter. The bytes and counts are in the
+  viewport's statistics.
+
+A look of its own is a class of one's own, a `.slang` file in `assets/` with a struct whose fields
+become the material's parameters:
+
+```slang
+import tau_particle;
+
+[ParticleClass]
+public struct Embers : IParticleClass
+{
+    float speed = 1.0f;
+    float nits = 5000.0f;
+
+    // in the source's frame, +y its up
+    public void spawn(inout Particle p, inout ParticleRandom random)
+    { p.velocity = random.cone(0.4f) * speed; }
+
+    // before the engine moves it by its velocity
+    public void update(inout Particle p, ParticleFrame f)
+    { p.velocity -= f.down * f.dt; }
+
+    public ParticleLook look(Particle p, ParticleFrame f)
+    {
+        ParticleLook o = particle_look(p);
+        o.size = 0.02f;
+        o.opacity = 0.0f;
+        o.emission = float3(1.0f, 0.5f, 0.2f) * (nits * (1.0f - particle_age(p)));
+        return o;
+    }
+};
+```
+
+`tau_particle.slang` has the whole contract. A class that needs code for its pixels, not only a
+texture, is an `IParticlePixel` with a `pixel` function; it is compiled into the shader that draws
+every particle, so few should.
+
 ### Text and 2D drawing
 
 A `.ttf` or `.otf` in `assets/` is a font asset. The cook makes distance fields of its

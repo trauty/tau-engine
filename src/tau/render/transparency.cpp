@@ -333,11 +333,32 @@ namespace tau::renderer::transparency
         g_stats.clear();
     }
 
+    bool own_target(graph::graph_t& g, frame::view_targets_t& t, bool fogged)
+    {
+        using graph::access_e;
+        const bool keep_opaque = aa::reads_opaque(t.view.aa_mode);
+        if (t.composite || (fogged && !keep_opaque)) { return false; }
+        const VkExtent2D extent = graph::extent(g, t.scene_color);
+        const graph::image_h out =
+            graph::create_image(g, "SceneComposite",
+                                {.format = graph::format(g, t.scene_color),
+                                 .width = extent.width,
+                                 .height = extent.height,
+                                 .usage = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT |
+                                          VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT});
+        const graph::pass_h pass = graph::add_pass(g, "SceneCopy", &record_copy, copy_t{t.scene_color, out, extent});
+        graph::use(g, pass, t.scene_color, access_e::TRANSFER_SRC);
+        graph::use(g, pass, out, access_e::TRANSFER_DST, graph::load_e::DONT_CARE);
+        if (keep_opaque) { t.opaque_color = t.scene_color; }
+        t.scene_color = out;
+        t.composite = true;
+        return true;
+    }
+
     void build(graph::graph_t& g, const frame::world_targets_t& w, frame::view_targets_t& t, render_scene_t* scene,
                bool fogged)
     {
         const frame::render_view_t& view = t.view;
-        using graph::access_e;
         stats_t& view_stats = g_stats.get(view.name_hash);
         view_stats = {};
         if (!scene || scene->transparent.empty() || !t.scene_color.valid() || !t.scene_depth.valid()) { return; }
@@ -366,26 +387,7 @@ namespace tau::renderer::transparency
         }
         if (!any) { return; }
 
-        // the lit image stays the reuse source; the fogged one where the anti-aliasing reads the opaque image
-        const bool keep_opaque = aa::reads_opaque(view.aa_mode);
-        if (!fogged || keep_opaque)
-        {
-            const VkExtent2D extent = graph::extent(g, t.scene_color);
-            const graph::image_h out =
-                graph::create_image(g, "SceneComposite",
-                                    {.format = graph::format(g, t.scene_color),
-                                     .width = extent.width,
-                                     .height = extent.height,
-                                     .usage = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT |
-                                              VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT});
-            const graph::pass_h pass =
-                graph::add_pass(g, "SceneCopy", &record_copy, copy_t{t.scene_color, out, extent});
-            graph::use(g, pass, t.scene_color, access_e::TRANSFER_SRC);
-            graph::use(g, pass, out, access_e::TRANSFER_DST, graph::load_e::DONT_CARE);
-            if (keep_opaque) { t.opaque_color = t.scene_color; }
-            t.scene_color = out;
-            view_stats.copied = true;
-        }
+        view_stats.copied = own_target(g, t, fogged);
 
         // with regions every list draws against a depth of its own: the deepest level first, the view's last
         graph::image_h depth = t.scene_depth;

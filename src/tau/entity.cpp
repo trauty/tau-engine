@@ -1,5 +1,6 @@
 #include "entity.h"
 
+#include "tau/particles/particles_internal.h"
 #include "tau/physics/physics_internal.h"
 #include "tau/prefab.h"
 #include "tau/render/scene.h"
@@ -36,11 +37,16 @@ namespace tau::entity
         transform_system::destroy(world.registry, loose);
     }
 
-    void teleport(world_t& world, ecs::entity_t entity) { renderer::scene::teleport(world, entity); }
+    void teleport(world_t& world, ecs::entity_t entity)
+    {
+        particles::detail::teleport(world, entity);
+        renderer::scene::teleport(world, entity);
+    }
 
     void teleport(world_t& world, ecs::entity_t entity, const mat4& carry)
     {
         physics::detail::carry(world, entity, carry);
+        particles::detail::teleport(world, entity);
         renderer::scene::teleport(world, entity, carry);
     }
 

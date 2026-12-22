@@ -32,6 +32,7 @@
 #include "tau/render/noise.h"
 #include "tau/render/outline.h"
 #include "tau/render/overlay.h"
+#include "tau/render/particles.h"
 #include "tau/render/path_trace.h"
 #include "tau/render/post.h"
 #include "tau/render/post/aa.h"
@@ -765,6 +766,7 @@ namespace tau::renderer::frame
         reflection_probes::init();
         volumetrics::init();
         transparency::init();
+        particles::init();
         gi_occlusion::init();
         exposure::init();
         sky::init();
@@ -806,6 +808,7 @@ namespace tau::renderer::frame
         reflection_probes::shutdown();
         volumetrics::shutdown();
         transparency::shutdown();
+        particles::shutdown();
         exposure::shutdown();
         sky::shutdown();
         // its readers see a new sky
@@ -1048,6 +1051,12 @@ namespace tau::renderer::frame
                 const graph::scope_t scope(w, "Scene");
                 scene::build(*rs, w);
             }
+            particles::begin_frame();
+            for (const frame_world_t& fw : g_worlds)
+            {
+                const graph::scope_t scope(w, "Particles");
+                particles::build(w, *fw.world);
+            }
 
             cpu_timers::set(cpu_timers::stage_e::GRAPH_COMPILE);
             const bool compiled = graph::compile(w);
@@ -1059,6 +1068,7 @@ namespace tau::renderer::frame
             for (const frame_world_t& fw : g_worlds)
             {
                 if (fw.scene) { scene::commit(*fw.scene, w); }
+                particles::commit(w, *fw.world);
             }
             return compiled;
         }
@@ -1190,6 +1200,11 @@ namespace tau::renderer::frame
             {
                 const graph::scope_t scope(g, "Transparency");
                 transparency::build(g, w, v, scene::of(world), fogged);
+            }
+            if (lit && !traced && (debug_view == debug_view_e::OFF || luminance_view))
+            {
+                const graph::scope_t scope(g, "Particles");
+                particles::draw(g, w, v, world, fogged);
             }
             // where the producers (captures) see it, like the lit HDR
             {

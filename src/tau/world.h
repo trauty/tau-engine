@@ -8,6 +8,7 @@
 namespace tau
 {
     namespace co::detail { struct scheduler_t; }
+    namespace particles::detail { struct state_t; }
     namespace physics::detail { struct state_t; }
     namespace renderer { struct render_scene_t; }
     namespace scene::detail { struct state_t; }
@@ -85,6 +86,8 @@ namespace tau
         friend struct world_access_t;
 
         physics::detail::state_t* physics_state = nullptr;
+        // made by the first source or burst
+        particles::detail::state_t* particles_state = nullptr;
         scene::detail::state_t* scene_state = nullptr;
         // made by the first co::start
         co::detail::scheduler_t* coroutines = nullptr;

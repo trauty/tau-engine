@@ -37,7 +37,8 @@ namespace tau::renderer::bindless
     void shutdown();
 
     // any thread
-    TAU_ENGINE_API bindless_h add_sampled(VkImageView view);
+    // depth: a depth image, sampled in the layout it is tested in
+    TAU_ENGINE_API bindless_h add_sampled(VkImageView view, bool depth = false);
     // sampled slot 0 (TAU_BINDLESS_NONE): the context's 1x1 zero image
     void set_none_image(VkImageView view);
     TAU_ENGINE_API bindless_h add_storage(VkImageView view);

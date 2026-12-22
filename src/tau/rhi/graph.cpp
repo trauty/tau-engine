@@ -187,6 +187,14 @@ namespace tau::renderer::graph
                                   : VK_IMAGE_ASPECT_DEPTH_BIT;
         }
 
+        // a depth image is sampled in the layout it is tested in (its descriptors', bindless::add_sampled): one pass
+        // may do both
+        VkImageLayout layout_in(VkFormat format, access_e access, VkImageLayout layout)
+        {
+            return access == access_e::SAMPLED && is_depth(format) ? VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL
+                                                                   : layout;
+        }
+
         // shader stages default to the pass kind
         access_info_t info_of(access_e a, bool raster, VkPipelineStageFlags2 stages)
         {
@@ -464,7 +472,10 @@ namespace tau::renderer::graph
                 mips.views.push_back(alias_view);
                 sampled = bindless::add_sampled(alias_view);
             }
-            else if (info.usage & VK_IMAGE_USAGE_SAMPLED_BIT) { sampled = bindless::add_sampled(view); }
+            else if (info.usage & VK_IMAGE_USAGE_SAMPLED_BIT)
+            {
+                sampled = bindless::add_sampled(view, is_depth(info.format));
+            }
             bool complete = (info.usage & VK_IMAGE_USAGE_SAMPLED_BIT) == 0 || sampled.valid();
             if ((info.usage & VK_IMAGE_USAGE_STORAGE_BIT) == 0) { return complete; }
             if (info.mipLevels <= 1 && (info.flags & VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT) == 0)
@@ -1565,17 +1576,21 @@ namespace tau::renderer::graph
                 {
                     graph_t::image_t& img = g.images[u.resource];
                     sync_t& s = image_sync[u.resource];
+                    a.layout = layout_in(img.desc.format, u.access, a.layout);
 
                     // declaration order: a transient is written before anything reads it
                     if (img.kind == TRANSIENT && reads && !image_written[u.resource])
                     {
                         return fail(g, "Reads a transient image nothing wrote before", pass.name, img.name);
                     }
+                    bool used_before = false;
                     for (size_t j = u_begin; j < k; j++)
                     {
                         const graph_t::use_t& o = g.uses[j];
-                        if (o.is_image && o.resource == u.resource &&
-                            info_of(o.access, raster[p], o.stages).layout != a.layout)
+                        if (!o.is_image || o.resource != u.resource) { continue; }
+                        used_before = true;
+                        if (layout_in(img.desc.format, o.access, info_of(o.access, raster[p], o.stages).layout) !=
+                            a.layout)
                         {
                             return fail(g, "Two layouts of one image in one pass", pass.name, img.name);
                         }
@@ -1596,19 +1611,37 @@ namespace tau::renderer::graph
                         {
                             old_layout = VK_IMAGE_LAYOUT_UNDEFINED;
                         }
-                        g.image_barriers.push_back({
-                            .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2,
-                            .srcStageMask = src_stages != 0 ? src_stages : VK_PIPELINE_STAGE_2_NONE,
-                            .srcAccessMask = src_access,
-                            .dstStageMask = a.stages,
-                            .dstAccessMask = a.access,
-                            .oldLayout = old_layout,
-                            .newLayout = a.layout,
-                            .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
-                            .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
-                            .image = img.image,
-                            .subresourceRange = {img.aspect, 0, VK_REMAINING_MIP_LEVELS, 0, VK_REMAINING_ARRAY_LAYERS},
-                        });
+                        // read two ways in this pass (tested and sampled): one barrier for both
+                        auto same = g.image_barriers.end();
+                        if (used_before)
+                        {
+                            same = std::find_if(g.image_barriers.begin() + pass.first_image_barrier, same,
+                                                [&](const VkImageMemoryBarrier2& b) { return b.image == img.image; });
+                        }
+                        if (same != g.image_barriers.end())
+                        {
+                            same->srcStageMask |= src_stages;
+                            same->srcAccessMask |= src_access;
+                            same->dstStageMask |= a.stages;
+                            same->dstAccessMask |= a.access;
+                        }
+                        else
+                        {
+                            g.image_barriers.push_back({
+                                .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2,
+                                .srcStageMask = src_stages != 0 ? src_stages : VK_PIPELINE_STAGE_2_NONE,
+                                .srcAccessMask = src_access,
+                                .dstStageMask = a.stages,
+                                .dstAccessMask = a.access,
+                                .oldLayout = old_layout,
+                                .newLayout = a.layout,
+                                .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+                                .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+                                .image = img.image,
+                                .subresourceRange = {img.aspect, 0, VK_REMAINING_MIP_LEVELS, 0,
+                                                     VK_REMAINING_ARRAY_LAYERS},
+                            });
+                        }
                     }
                     if (a.write) { image_written[u.resource] = true; }
                 }

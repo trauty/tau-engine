@@ -12,6 +12,8 @@ namespace tau
     {
         static physics::detail::state_t*& physics_state(world_t& world) { return world.physics_state; }
         static physics::detail::state_t* physics_state(const world_t& world) { return world.physics_state; }
+        static particles::detail::state_t*& particles(world_t& world) { return world.particles_state; }
+        static particles::detail::state_t* particles(const world_t& world) { return world.particles_state; }
         static scene::detail::state_t*& scene_state(world_t& world) { return world.scene_state; }
         static scene::detail::state_t* scene_state(const world_t& world) { return world.scene_state; }
         static co::detail::scheduler_t*& coroutines(world_t& world) { return world.coroutines; }

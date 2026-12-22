@@ -74,12 +74,14 @@ namespace tau::renderer::bindless
         }
 
         // the set is externally synchronised: under g_mutex
-        void write(kind_e kind, u32 index, VkImageView view)
+        void write(kind_e kind, u32 index, VkImageView view, bool depth = false)
         {
             const bool storage = kind == kind_e::STORAGE;
             const VkDescriptorImageInfo info = {
                 .imageView = view,
-                .imageLayout = storage ? VK_IMAGE_LAYOUT_GENERAL : VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                .imageLayout = storage ? VK_IMAGE_LAYOUT_GENERAL
+                               : depth ? VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL
+                                       : VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
             };
             const VkWriteDescriptorSet write = {
                 .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
@@ -93,7 +95,7 @@ namespace tau::renderer::bindless
             vkUpdateDescriptorSets(ctx.device, 1, &write, 0, nullptr);
         }
 
-        bindless_h add(kind_e kind, VkImageView view)
+        bindless_h add(kind_e kind, VkImageView view, bool depth = false)
         {
             std::scoped_lock lock(g_mutex);
             pool_t& pool = g_pools[static_cast<u32>(kind)];
@@ -117,7 +119,7 @@ namespace tau::renderer::bindless
             }
             pool.full = false;
             pool.in_use++;
-            write(kind, index, view);
+            write(kind, index, view, depth);
             return {index, pool.generation[index]};
         }
     } // namespace
@@ -258,7 +260,7 @@ namespace tau::renderer::bindless
         for (pool_t& p : g_pools) { p = {}; }
     }
 
-    bindless_h add_sampled(VkImageView view) { return add(kind_e::SAMPLED, view); }
+    bindless_h add_sampled(VkImageView view, bool depth) { return add(kind_e::SAMPLED, view, depth); }
     bindless_h add_storage(VkImageView view) { return add(kind_e::STORAGE, view); }
 
     void set_none_image(VkImageView view)

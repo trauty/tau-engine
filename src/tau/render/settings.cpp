@@ -1023,7 +1023,8 @@ namespace tau::reflection
                 tooltip("Off: the light grid lists every light in every cell, up to its cap (checks its culling)"))
             .field<&lighting_debug_t::decal_lights>(
                 tooltip("Off leaves emissive decals' emission without its area light"))
-            .field<&lighting_debug_t::transparency>(tooltip("Off skips the transparent domain"));
+            .field<&lighting_debug_t::transparency>(tooltip("Off skips the transparent domain"))
+            .field<&lighting_debug_t::particles>(tooltip("Off: the particles are simulated but not drawn"));
 
         using gi_debug_t = renderer::gi_debug_t;
         structure<gi_debug_t>(types, label("GI Debug"))

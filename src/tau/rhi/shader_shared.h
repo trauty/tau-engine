@@ -147,6 +147,8 @@
 // buckets, the resolve's tile lists and the GI's job bins follow the cap
 #define TAU_MATERIAL_CLASS_MAX 16u
 #define TAU_MATERIAL_CLASS_NONE 0xFFFFFFFFu
+// particle classes, ids of their own
+#define TAU_PARTICLE_CLASS_MAX 64u
 
 // geometry culling: a bucket per raster mode (pipelines::raster_mode_e) x (opaque, masked per class, clipped)
 #define TAU_CULL_MODES 3u
@@ -748,6 +750,35 @@ TAU_SHARED_CHECK((TAU_GI_TRACE_SETS + 1u) * TAU_GI_PROBES_PER_CASCADE * TAU_GI_P
 
 // SkinParams.flags
 #define TAU_SKIN_FIRST 1u // the copy holds nothing yet: the previous pose takes this one
+
+// particles (render/particles.h): rings of slots, simulated and drawn in blocks
+#define TAU_PARTICLE_BLOCK 64u
+// ParticleGroup.lanes: the first lane | the one past the last << 8
+#define TAU_PARTICLE_LANE_BITS 8u
+#define TAU_PARTICLE_SPAWN_NONE 0xFFFFFFFFu
+// ParticleEmitterData.flags
+#define TAU_PARTICLE_LIT 1u   // else only its emission
+#define TAU_PARTICLE_ROUND 2u // brighter towards the light, as a ball
+#define TAU_PARTICLE_PIXEL 4u // its class has a pixel() of its own
+// ParticleSprite.light_dir's top two bits: how it faces
+#define TAU_PARTICLE_BILLBOARD 0u
+#define TAU_PARTICLE_STRETCHED 1u
+#define TAU_PARTICLE_ORIENTED 2u
+// a sprite's sort key: far to near, the culled and the dead last
+#define TAU_PARTICLE_KEY_BITS 18u
+#define TAU_PARTICLE_KEY_NONE 0x3FFFFu
+TAU_SHARED_CHECK(TAU_PARTICLE_KEY_NONE == (1u << TAU_PARTICLE_KEY_BITS) - 1u);
+// the radix sort (particle_sort.slang): stable, TAU_SORT_BITS a pass
+#define TAU_SORT_BITS 6u
+#define TAU_SORT_DIGITS 64u
+#define TAU_SORT_TILE 1024u
+#define TAU_SORT_SCAN 256u
+#define TAU_SORT_PASSES (TAU_PARTICLE_KEY_BITS / TAU_SORT_BITS)
+// one group scans the block sums
+#define TAU_SORT_MAX (TAU_SORT_TILE * TAU_SORT_SCAN * TAU_SORT_SCAN / TAU_SORT_DIGITS)
+TAU_SHARED_CHECK(TAU_SORT_DIGITS == 1u << TAU_SORT_BITS);
+TAU_SHARED_CHECK(TAU_PARTICLE_KEY_BITS % TAU_SORT_BITS == 0u);
+TAU_SHARED_CHECK(TAU_SORT_TILE % TAU_PARTICLE_BLOCK == 0u);
 
 // Light.flags
 #define TAU_LIGHT_SPOT 0x100u

@@ -10,8 +10,10 @@
 #include "tau/vfs.h"
 
 #include <algorithm>
+#include <array>
 #include <mutex>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace tau::renderer::classes
@@ -22,14 +24,17 @@ namespace tau::renderer::classes
         {
             asset_guid_t guid = 0;
             std::string name;
-            bool shaded = false;
+            // CLASS_LIST_*
+            u32 flags = 0;
         };
+        // each kind's in id order
+        using lists_t = std::array<std::vector<class_t>, static_cast<size_t>(class_kind_e::COUNT)>;
 
         std::mutex g_mutex;
         // the applied list: class ids
-        std::vector<class_t> g_classes;
+        lists_t g_classes;
         // read by prepare(), applied by apply()
-        std::vector<class_t> g_prepared;
+        lists_t g_prepared;
         bool g_have_prepared = false;
         std::string g_prepared_from;
         std::vector<asset_guid_t> g_changing;
@@ -38,7 +43,7 @@ namespace tau::renderer::classes
 
         struct list_t
         {
-            std::vector<class_t> classes;
+            lists_t classes;
             // alias -> physical file
             std::vector<std::pair<std::string, std::string>> mounts;
         };
@@ -58,9 +63,9 @@ namespace tau::renderer::classes
             for (u32 i = 0; i < header.class_count; i++)
             {
                 class_list_class_t entry = in.read<class_list_class_t>();
-                if (!in.ok) { return false; }
+                if (!in.ok || entry.kind >= class_kind_e::COUNT) { return false; }
                 entry.name[sizeof(entry.name) - 1] = '\0';
-                out.classes.push_back({entry.guid, entry.name, (entry.flags & CLASS_LIST_SHADED) != 0});
+                out.classes[static_cast<size_t>(entry.kind)].push_back({entry.guid, entry.name, entry.flags});
             }
 
             for (u32 i = 0; i < header.override_count; i++)
@@ -73,6 +78,16 @@ namespace tau::renderer::classes
                 out.mounts.emplace_back(vfs::asset_path(vfs::ENGINE_NS, name), vfs::resolve(dir + "/" + name));
             }
             return true;
+        }
+
+        const std::vector<class_t>& of_kind(const lists_t& lists, class_kind_e kind)
+        { return lists[static_cast<size_t>(kind)]; }
+
+        // g_mutex held
+        bool has_flag(class_kind_e kind, u32 index, u32 flag)
+        {
+            const std::vector<class_t>& list = of_kind(g_classes, kind);
+            return index < list.size() && (list[index].flags & flag) != 0;
         }
     } // namespace
 
@@ -96,7 +111,7 @@ namespace tau::renderer::classes
         }
         if (from.empty())
         {
-            TAU_LOG_WARN("CLASSES", "No material class list: every material shades as a plain surface");
+            TAU_LOG_WARN("CLASSES", "No class list: every material shades as a plain surface, no particles");
         }
 
         {
@@ -124,20 +139,23 @@ namespace tau::renderer::classes
             std::scoped_lock lock(g_mutex);
             if (g_have_prepared)
             {
-                g_classes = std::move(g_prepared);
-                g_prepared.clear();
+                g_classes = std::exchange(g_prepared, {});
                 g_have_prepared = false;
             }
             g_changing.clear();
 
-            std::vector<std::string> names;
-            for (const class_t& c : g_classes) { names.push_back(c.name); }
-            pipelines::set_class_names(names);
+            for (size_t kind = 0; kind < g_classes.size(); kind++)
+            {
+                std::vector<std::string> names;
+                for (const class_t& c : g_classes[kind]) { names.push_back(c.name); }
+                pipelines::set_class_names(static_cast<class_kind_e>(kind), names);
+            }
 
             if (!g_prepared_from.empty())
             {
-                TAU_LOG_INFO("CLASSES", "{} material classes, {} passes cooked against them ({})", g_classes.size(),
-                             g_mounted.size(), g_prepared_from);
+                TAU_LOG_INFO("CLASSES", "{} material and {} particle classes, {} passes cooked against them ({})",
+                             of_kind(g_classes, class_kind_e::MATERIAL).size(),
+                             of_kind(g_classes, class_kind_e::PARTICLE).size(), g_mounted.size(), g_prepared_from);
             }
         }
 
@@ -149,27 +167,28 @@ namespace tau::renderer::classes
         std::scoped_lock lock(g_mutex);
         for (const std::string& alias : g_mounted) { vfs::unmount(alias); }
         g_mounted.clear();
-        g_classes.clear();
-        g_prepared.clear();
+        g_classes = {};
+        g_prepared = {};
         g_have_prepared = false;
         g_changing.clear();
     }
 
-    u32 index_of(asset_guid_t shader)
+    u32 index_of(asset_guid_t shader, class_kind_e kind)
     {
         std::scoped_lock lock(g_mutex);
-        for (u32 i = 0; i < g_classes.size(); i++)
-        {
-            if (g_classes[i].guid == shader) { return i; }
-        }
-        return TAU_MATERIAL_CLASS_NONE;
+        const std::vector<class_t>& list = of_kind(g_classes, kind);
+        const auto it = std::ranges::find(list, shader, &class_t::guid);
+        return it != list.end() ? static_cast<u32>(it - list.begin()) : TAU_MATERIAL_CLASS_NONE;
     }
 
     bool is_class(asset_guid_t shader)
     {
         std::scoped_lock lock(g_mutex);
-        const auto has = [shader](const std::vector<class_t>& list)
-        { return std::ranges::any_of(list, [shader](const class_t& c) { return c.guid == shader; }); };
+        const auto has = [shader](const lists_t& lists)
+        {
+            return std::ranges::any_of(lists, [shader](const std::vector<class_t>& list)
+                                       { return std::ranges::find(list, shader, &class_t::guid) != list.end(); });
+        };
         return has(g_classes) || (g_have_prepared && has(g_prepared));
     }
 
@@ -179,21 +198,28 @@ namespace tau::renderer::classes
         return std::ranges::find(g_changing, shader) != g_changing.end();
     }
 
-    u32 count()
+    u32 count(class_kind_e kind)
     {
         std::scoped_lock lock(g_mutex);
-        return static_cast<u32>(g_classes.size());
+        return static_cast<u32>(of_kind(g_classes, kind).size());
     }
 
-    std::string name(u32 index)
+    std::string name(u32 index, class_kind_e kind)
     {
         std::scoped_lock lock(g_mutex);
-        return index < g_classes.size() ? g_classes[index].name : std::string{};
+        const std::vector<class_t>& list = of_kind(g_classes, kind);
+        return index < list.size() ? list[index].name : std::string{};
     }
 
     bool shaded(u32 index)
     {
         std::scoped_lock lock(g_mutex);
-        return index < g_classes.size() && g_classes[index].shaded;
+        return has_flag(class_kind_e::MATERIAL, index, CLASS_LIST_SHADED);
+    }
+
+    bool particle_pixel(u32 index)
+    {
+        std::scoped_lock lock(g_mutex);
+        return has_flag(class_kind_e::PARTICLE, index, CLASS_LIST_PIXEL);
     }
 } // namespace tau::renderer::classes

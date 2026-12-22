@@ -227,6 +227,7 @@ namespace tau::renderer
         bool light_grid_culling = true;
         bool decal_lights = true;
         bool transparency = true;
+        bool particles = true;
 
         bool operator==(const lighting_debug_t&) const = default;
     };

@@ -1,0 +1,155 @@
+#pragma once
+
+#include "tau/asset.h"
+#include "tau/defines.h"
+#include "tau/ecs_fwd.h"
+#include "tau/math.h"
+#include "tau/particles/effect.h"
+#include "tau/particles/particles.h"
+
+#include <array>
+#include <vector>
+
+namespace tau
+{
+    struct material_t;
+    struct world_t;
+} // namespace tau
+
+// the CPU's side of a world's particles: who bears how many when, and which slots may still hold a living one. The GPU
+// moves them (render/particles.h). Particles of one emitter live in a ring of slots, in the order they were born
+namespace tau::particles::detail
+{
+    constexpr u32 NONE = ~0u;
+
+    // a range of a page's slots, in blocks of TAU_PARTICLE_BLOCK
+    struct range_t
+    {
+        u32 first = 0;
+        u32 count = 0;
+    };
+
+    // a GPU buffer of slots (renderer::particles creates and drops it)
+    struct page_t
+    {
+        u64 buffer = 0;
+        void* allocation = nullptr;
+        u64 address = 0;
+        u32 blocks = 0;
+        // sorted, neighbours merged
+        std::vector<range_t> free;
+        u32 unused_updates = 0;
+    };
+
+    // by `at` every particle before `end` is dead
+    struct expiry_t
+    {
+        f64 at = 0.0;
+        u64 end = 0;
+    };
+
+    struct ring_t
+    {
+        bool used = false;
+        // bears no more: goes once the last one is dead
+        bool closed = false;
+        asset_t<material_t> material;
+        bool local = false;
+        particle_light_e light = particle_light_e::ROUND;
+        u32 page = 0;
+        // in slots, whole blocks
+        u32 first = 0;
+        u32 capacity = 0;
+        // particles born and surely dead since its start: they live in [tail, head), number n in slot n % capacity
+        u64 head = 0;
+        u64 tail = 0;
+        // born but not on the GPU yet: from here on
+        u64 drawn = 0;
+        std::array<expiry_t, 32> expiries;
+        u32 expiry_first = 0;
+        u32 expiry_count = 0;
+        // local: the source's, as last seen
+        mat4 to_world;
+        u32 seed = 0;
+    };
+
+    // consecutive particles of a ring, waiting for the frame that puts them on the GPU
+    struct birth_t
+    {
+        u32 ring = 0;
+        u64 first = 0;
+        u32 count = 0;
+        // when the first one was born, each later one step after it
+        f64 at = 0.0;
+        f64 step = 0.0;
+        mat4 to_space;
+        vec3 velocity;
+        f32 scale = 1.0f;
+        f32 lifetime = 0.0f;
+        f32 lifetime_random = 0.0f;
+    };
+
+    // an effect being played
+    struct play_t
+    {
+        struct emitter_t
+        {
+            u32 ring = NONE;
+            // seconds since the effect's start; stands while its material is not there yet
+            f64 time = 0.0;
+            // of the next one by the rate; the first comes at once
+            f32 owed = 1.0f;
+            u32 bursts = 0;
+        };
+
+        // none: a burst's emitters that go on for a while
+        ecs::entity_t entity = ecs::NULL_ENTITY;
+        asset_handle_t effect;
+        // the source's place as last seen; a burst's
+        mat4 to_world;
+        vec3 velocity;
+        f32 scale = 1.0f;
+        f32 amount = 1.0f;
+        // to_world is last frame's: its way since gives the velocity
+        bool moved = false;
+        bool seen = false;
+        bool started = false;
+        std::vector<emitter_t> emitters;
+    };
+
+    // the ring every burst of an effect's emitter goes into
+    struct shared_ring_t
+    {
+        asset_handle_t effect;
+        u32 emitter = 0;
+        u32 ring = NONE;
+    };
+
+    struct burst_t
+    {
+        data_ref_t<particle_effect_t> effect;
+        burst_desc_t desc;
+    };
+
+    struct state_t
+    {
+        // seconds of play, and of them those the GPU has not seen
+        f64 time = 0.0;
+        f64 owed_dt = 0.0;
+        std::vector<page_t> pages;
+        std::vector<ring_t> rings;
+        std::vector<birth_t> births;
+        std::vector<play_t> plays;
+        std::vector<shared_ring_t> shared;
+        std::vector<burst_t> bursts;
+        u32 next_seed = 0;
+        bool full_reported = false;
+    };
+
+    // after the world's transforms: what this frame bears, what is dead
+    void update(world_t& world);
+    // entity::teleport: sources at it or below it jumped, nothing is born along the way
+    void teleport(world_t& world, ecs::entity_t entity);
+    // everything goes, the pages too
+    void clear(world_t& world);
+} // namespace tau::particles::detail

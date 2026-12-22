@@ -24,17 +24,19 @@ namespace tau::cooker::shader
     {
         std::string input_path;
         std::string output_path;
-        // cook only if the module imports this file (an engine pass cooked against a project's classes)
-        std::string require_import;
+        // cook only if the module imports one of these files (an engine pass cooked against a project's classes)
+        std::vector<std::string> require_import;
         // each kernel's cook milliseconds from the last cook, by name<class>: the pool's order
         std::unordered_map<std::string, u32> last_ms;
 
         cook_status_e status = cook_status_e::FAILED;
         // every file Slang read for this module, itself included: the real dependency set
         std::vector<std::filesystem::path> dependencies;
-        // a [MaterialClass] module: its struct's name, and whether it implements IShadedClass
+        // a [MaterialClass] or [ParticleClass] module: its struct's name, whether it implements IShadedClass,
+        // IParticlePixel
         std::string class_name;
         bool class_shaded = false;
+        bool class_pixel = false;
         // this cook's milliseconds per kernel
         std::unordered_map<std::string, u32> kernel_ms;
     };
@@ -43,7 +45,7 @@ namespace tau::cooker::shader
     {
         // every input dir: they and each folder below holding a .slang are the search paths
         std::vector<std::string> dirs;
-        // the run's class structs in id order: what generic entries are specialised for
+        // the run's class structs: what generic entries are specialised for, those meeting their constraint
         std::vector<std::string> classes;
         // at most this many workers, 0: by cores and memory
         u32 max_workers = 0;

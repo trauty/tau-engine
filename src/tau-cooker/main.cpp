@@ -79,7 +79,8 @@ namespace
         bool any_failed = false;
 
         std::vector<tau::cooker::classes::class_t> classes;
-        std::string class_module;
+        // the generated modules, by class_kind_e
+        std::string class_modules[static_cast<size_t>(tau::class_kind_e::COUNT)];
         bool classes_changed = false;
         // engine passes cooked against this run's classes, by their shader's guid
         std::vector<tau::asset_guid_t> overrides;
@@ -143,7 +144,11 @@ namespace
 
         // beside the cooked trees, never shipped
         run.env.generated_dir = run.root_dir + "/generated/" + run.env.name_space;
-        run.class_module = run.env.generated_dir + "/" + std::string(tau::CLASS_MODULE_NAME) + ".slang";
+        for (size_t kind = 0; kind < std::size(run.class_modules); kind++)
+        {
+            run.class_modules[kind] =
+                run.env.generated_dir + "/" + std::string(tau::CLASS_MODULE_NAMES[kind]) + ".slang";
+        }
     }
 
     // every run, full or not: the list must name every class whatever was named
@@ -154,19 +159,23 @@ namespace
         for (const tau::cooker::classes::class_t& c : run.classes)
         {
             std::error_code ec;
-            run.env.class_names[fs::weakly_canonical(c.source, ec).generic_string()] = {c.name, c.shaded};
+            run.env.class_names[fs::weakly_canonical(c.source, ec).generic_string()] = {c.name, c.shaded, c.pixel};
             run.env.class_order.push_back(c.name);
         }
 
         // a changed module recooks its importers: a full run through the cache, a named run through its dependents
-        const tau::cooker::classes::write_e module = tau::cooker::classes::write_module(run.classes, run.class_module);
-        if (module == tau::cooker::classes::write_e::FAILED) { return false; }
-        if (module == tau::cooker::classes::write_e::WRITTEN)
+        for (size_t kind = 0; kind < std::size(run.class_modules); kind++)
         {
-            TAU_LOG_INFO("ASSET_COOKER", "Material classes changed ({}), recooking the passes that shade them",
-                         run.classes.size());
-            run.classes_changed = true;
-            run.changed_includes.emplace_back(run.class_module);
+            const tau::cooker::classes::write_e module = tau::cooker::classes::write_module(
+                run.classes, static_cast<tau::class_kind_e>(kind), run.class_modules[kind]);
+            if (module == tau::cooker::classes::write_e::FAILED) { return false; }
+            if (module == tau::cooker::classes::write_e::WRITTEN)
+            {
+                TAU_LOG_INFO("ASSET_COOKER", "The class module {} changed, recooking the passes that import it",
+                             tau::CLASS_MODULE_NAMES[kind]);
+                run.classes_changed = true;
+                run.changed_includes.emplace_back(run.class_modules[kind]);
+            }
         }
         return true;
     }
@@ -697,7 +706,7 @@ namespace
         for (cook_job_t& job : parallel) { record(run, cache, job); }
     }
 
-    // engine shaders importing the class module, cooked against this run's classes into .classes/
+    // engine shaders importing a class module, cooked against this run's classes into .classes/
     // checked in every run: the cache skips what did not change, the rest are known non-outputs
     void collect_class_passes(cook_run_t& run, tau::cooker::asset_cache_t& cache, std::vector<shader_cook_t>& shaders)
     {
@@ -748,7 +757,7 @@ namespace
         }
     }
 
-    // the class scan that built the class list and the compiler agree on a [MaterialClass] source
+    // the class scan that built the class list and the compiler agree on a class's source
     bool scan_agrees(const cook_run_t& run, const tau::cooker::shader::job_t& job)
     {
         std::error_code ec;
@@ -758,21 +767,23 @@ namespace
         if (scanned.name != job.class_name)
         {
             TAU_LOG_ERROR("SHADER_COOKER",
-                          "{}: the class scan found [MaterialClass] '{}', the compiler '{}'. Keep the attribute right "
+                          "{}: the class scan found the class '{}', the compiler '{}'. Keep the attribute right "
                           "before its struct, outside macros",
                           job.input_path, scanned.name, job.class_name);
             return false;
         }
-        if (scanned.shaded != job.class_shaded)
+        const auto agrees = [&job](const char* interface_name, bool found, bool compiled)
         {
+            if (found == compiled) { return true; }
             TAU_LOG_ERROR("SHADER_COOKER",
-                          "{}: the class scan {} IShadedClass in '{}'s interface list, the compiler {}. Name it in the "
-                          "struct's own declaration",
-                          job.input_path, scanned.shaded ? "found" : "did not find", job.class_name,
-                          job.class_shaded ? "does implement it" : "does not");
+                          "{}: the class scan {} {} in '{}'s interface list, the compiler {}. Name it in the struct's "
+                          "own declaration",
+                          job.input_path, found ? "found" : "did not find", interface_name, job.class_name,
+                          compiled ? "does implement it" : "does not");
             return false;
-        }
-        return true;
+        };
+        return agrees("IShadedClass", scanned.shaded, job.class_shaded) &&
+               agrees("IParticlePixel", scanned.pixel, job.class_pixel);
     }
 
     // every shader of the run in one batch: a kernel pool across files, then each recorded like a serial cook
@@ -793,7 +804,7 @@ namespace
             tau::cooker::shader::job_t& job = jobs[i];
             job.input_path = shaders[i].asset.path;
             job.output_path = shaders[i].asset.out;
-            if (shaders[i].class_pass) { job.require_import = run.class_module; }
+            if (shaders[i].class_pass) { job.require_import.assign(run.class_modules, std::end(run.class_modules)); }
             job.last_ms = cache.kernel_ms(job.output_path);
         }
         if (!guarded("the shader batch", [&] { tau::cooker::shader::cook(batch, jobs); }))

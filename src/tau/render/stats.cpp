@@ -8,6 +8,7 @@
 #include "tau/render/geometry_cull.h"
 #include "tau/render/gi.h"
 #include "tau/render/light_shadows.h"
+#include "tau/render/particles.h"
 #include "tau/render/path_trace.h"
 #include "tau/render/post/exposure.h"
 #include "tau/render/reflection_probes.h"
@@ -102,6 +103,7 @@ namespace tau::renderer::stats
         add("reflection probes", &reflection_probes::write_stats);
         add("fog", &volumetrics::write_stats);
         add("transparency", &transparency::write_stats);
+        add("particles", &particles::write_stats);
         add("path tracer", &path_trace::write_stats);
         add("geometry", &geometry::write_stats);
         add("top level", &tlas::write_stats);

@@ -7,6 +7,7 @@
 #include "tau/ecs_fwd.h"
 #include "tau/game.h"
 #include "tau/input.h"
+#include "tau/particles/particles_internal.h"
 #include "tau/physics/physics_internal.h"
 #include "tau/prefab.h"
 #include "tau/profiling.h"
@@ -76,6 +77,7 @@ namespace tau
         if (is_simulating) { end_play(); }
 
         physics::detail::destroy(*this);
+        particles::detail::clear(*this);
         renderer::scene::destroy(*this);
 
         clear();
@@ -115,6 +117,7 @@ namespace tau
         frame_tick = {};
         step_tick = {};
         physics::detail::stop(*this);
+        particles::detail::clear(*this);
         tween::cancel_all(*this);
     }
 
@@ -201,6 +204,7 @@ namespace tau
 
         animation_system::after_transforms(registry);
         camera_system::update(registry);
+        particles::detail::update(*this);
 
         cpu_timers::set(cpu_timers::stage_e::SCENE_SYNC);
         renderer::scene::sync(*this);
@@ -213,6 +217,7 @@ namespace tau
 
     void world_t::clear()
     {
+        particles::detail::clear(*this);
         scene::detail::reset(*this);
         doomed.clear();
         doomed_lifting.clear();

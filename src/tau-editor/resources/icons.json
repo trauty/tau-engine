@@ -27,6 +27,7 @@
         "decal": "sticker",
         "view_link": "frame-corners",
         "clip_plane": "scissors",
+        "particles": "sparkle",
         "audio_source": "speaker-simple-high",
         "audio_listener": "ear",
         "ui_screen": "monitor",

@@ -76,6 +76,7 @@ namespace tau::renderer::device
         inline constexpr const char* RAY_TRACING = "Ray tracing";
         inline constexpr const char* SCENE_TABLES = "Scene tables";
         inline constexpr const char* SKINNING = "Skinning";
+        inline constexpr const char* PARTICLES = "Particles";
         // lookup tables and noise the engine ships
         inline constexpr const char* ENGINE_TABLES = "Engine tables";
         inline constexpr const char* UPLOAD = "Upload";

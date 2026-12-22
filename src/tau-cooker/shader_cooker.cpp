@@ -66,10 +66,11 @@ namespace tau::cooker::shader
             std::vector<kernel_t> kernels;
             std::vector<shader_module_info_t> shader_types;
 
-            // a [MaterialClass] module: its layout only, no entry points
+            // a class module: its layout only, no entry points
             bool is_class = false;
-            // a [MaterialClass] struct implementing IShadedClass
+            // its struct implements IShadedClass, IParticlePixel
             bool class_shaded = false;
+            bool class_pixel = false;
             bool success = false;
 
             // a .slang others import that draws nothing, not an error
@@ -513,6 +514,11 @@ namespace tau::cooker::shader
                     found = true;
                     info.kind = shader_kind_e::DECAL_CLASS;
                 }
+                else if (name == "ParticleClass")
+                {
+                    found = true;
+                    info.kind = shader_kind_e::PARTICLE_CLASS;
+                }
             }
             if (!found) { continue; }
 
@@ -731,7 +737,7 @@ namespace tau::cooker::shader
         i32 index = -1;
         std::string name;
         SlangStage stage = SLANG_STAGE_NONE;
-        // generic over a material class: one kernel per class meeting its constraint
+        // generic over a material or particle class: one kernel per class meeting its constraint
         bool generic = false;
         // the interface the class parameter must implement (IShadedClass: the shaded classes only), null: any class
         slang::TypeReflection* constraint = nullptr;
@@ -771,8 +777,7 @@ namespace tau::cooker::shader
         const u32 value_count = generic ? generic->getValueParameterCount() : 0;
         if (type_count + value_count != static_cast<u32>(e.entry->getSpecializationParamCount()) || type_count > 1)
         {
-            TAU_LOG_ERROR("SHADER_COOKER",
-                          "'{}' entry '{}': an entry is generic over one material class and bool switches only",
+            TAU_LOG_ERROR("SHADER_COOKER", "'{}' entry '{}': an entry is generic over one class and bool switches only",
                           file_path, e.name);
             return false;
         }
@@ -1592,8 +1597,13 @@ namespace tau::cooker::shader
         f.tiered = imports_tier(f.source);
 
         if (!job.require_import.empty() &&
-            std::none_of(job.dependencies.begin(), job.dependencies.end(), [&](const std::filesystem::path& dep)
-                         { return same_file(dep.generic_string().c_str(), job.require_import); }))
+            std::none_of(job.dependencies.begin(), job.dependencies.end(),
+                         [&](const std::filesystem::path& dep)
+                         {
+                             const std::string path = dep.generic_string();
+                             return std::any_of(job.require_import.begin(), job.require_import.end(),
+                                                [&](const std::string& file) { return same_file(path.c_str(), file); });
+                         }))
         {
             res.no_entry_point = true;
             return true;
@@ -1602,14 +1612,19 @@ namespace tau::cooker::shader
         bool valid = true;
         res.shader_types = reflect_slang_layout(module->getLayout(), module->getModuleReflection(), valid);
         if (!valid) { return false; }
-        res.is_class = !res.shader_types.empty() && (res.shader_types[0].kind == shader_kind_e::MATERIAL_CLASS ||
-                                                     res.shader_types[0].kind == shader_kind_e::DECAL_CLASS);
-        if (res.is_class && res.shader_types[0].kind == shader_kind_e::MATERIAL_CLASS)
+        res.is_class = !res.shader_types.empty() && is_class_kind(res.shader_types[0].kind);
+        if (res.is_class)
         {
             slang::ProgramLayout* layout = module->getLayout();
-            slang::TypeReflection* shaded = layout->findTypeByName("IShadedClass");
             slang::TypeReflection* type = layout->findTypeByName(res.shader_types[0].name.c_str());
-            res.class_shaded = shaded && type && layout->isSubType(type, shaded);
+            const auto implements = [&](shader_kind_e kind, const char* name)
+            {
+                if (res.shader_types[0].kind != kind) { return false; }
+                slang::TypeReflection* wanted = layout->findTypeByName(name);
+                return wanted && type && layout->isSubType(type, wanted);
+            };
+            res.class_shaded = implements(shader_kind_e::MATERIAL_CLASS, "IShadedClass");
+            res.class_pixel = implements(shader_kind_e::PARTICLE_CLASS, "IParticlePixel");
         }
 
         // every [shader(...)] function of the file itself
@@ -2210,10 +2225,11 @@ namespace tau::cooker::shader
     {
         job_t& job = *f.job;
         slang_compilation_res_t& res = f.res;
-        if (res.is_class && res.shader_types[0].kind == shader_kind_e::MATERIAL_CLASS)
+        if (res.is_class && res.shader_types[0].kind != shader_kind_e::DECAL_CLASS)
         {
             job.class_name = res.shader_types[0].name;
             job.class_shaded = res.class_shaded;
+            job.class_pixel = res.class_pixel;
         }
         if (!f.failed && res.no_entry_point)
         {

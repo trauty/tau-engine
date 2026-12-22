@@ -25,6 +25,11 @@ namespace tau::renderer::transparency
     void build(graph::graph_t& g, const frame::world_targets_t& w, frame::view_targets_t& v, render_scene_t* scene,
                bool fogged);
 
+    // before the first pass that blends over the opaque image (this module, particles): v.scene_color becomes a target
+    // of its own, once a view: the lit image stays the reuse source, the fogged one stays where the anti-aliasing reads
+    // it; true: copied now
+    bool own_target(graph::graph_t& g, frame::view_targets_t& v, bool fogged);
+
     struct stats_t
     {
         // the scene's transparent instances, those drawn this frame (a meshlet inside the view; per list: the view's
