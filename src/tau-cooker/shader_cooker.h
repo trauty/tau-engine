@@ -45,14 +45,9 @@ namespace tau::cooker::shader
         std::vector<std::string> dirs;
         // the run's class structs in id order: what generic entries are specialised for
         std::vector<std::string> classes;
-        // bounds the workers, WORKER_BYTES each
-        u64 memory_budget = UINT64_MAX;
         // at most this many workers, 0: by cores and memory
         u32 max_workers = 0;
     };
-
-    // one worker's Slang session at its peak (measured on the class passes)
-    inline constexpr u64 WORKER_BYTES = 1ull << 30;
 
     // every file's front end on this thread, every kernel on workers with their own Slang sessions (this thread one of
     // them), largest first by last_ms; each file written as a serial cook would write it

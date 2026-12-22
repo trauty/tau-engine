@@ -6,6 +6,8 @@
 #include <Jolt/Physics/Body/BodyFilter.h>
 #include <Jolt/Physics/Body/BodyInterface.h>
 #include <Jolt/Physics/Body/BodyLock.h>
+#include <Jolt/Physics/Collision/CastResult.h>
+#include <Jolt/Physics/Collision/RayCast.h>
 #include <Jolt/Physics/Collision/ShapeFilter.h>
 #include <algorithm>
 #include <cmath>
@@ -20,6 +22,11 @@ namespace tau::physics::detail
         constexpr u32 SLIDE_PASSES = 4;
         // a move this long wakes what sleeps around its path (a box resting on it), shorter ones don't
         constexpr f32 WAKE_SHIFT = 1.0e-3f;
+        // the rays for the ground's face: beside the touch, from above it to below
+        constexpr f32 FACE_SHIFT = 2.0e-3f;
+        constexpr f32 FACE_REACH = 0.1f;
+        // touched this straight (0.1 degrees): flat ground
+        constexpr f32 FACE_STRAIGHT = 0.999998f;
 
         // kinematic, placed by its moves
         rigidbody_t inner_body(const character_t& character)
@@ -298,6 +305,48 @@ namespace tau::physics::detail
             return v;
         }
 
+        // the ground's face by rays: over an edge the contact's normal leans, and Jolt's surface normal is the
+        // contact's wherever that points further up
+        JPH::Vec3 surface_normal(const JPH::CharacterVirtual& character, const JPH::Body& body)
+        {
+            const JPH::Vec3 up = character.GetUp();
+            const JPH::Vec3 point = character.GetGroundPosition();
+            JPH::Vec3 touch = character.GetGroundNormal();
+            JPH::Vec3 face = touch;
+            for (const JPH::CharacterContact& c : character.GetActiveContacts())
+            {
+                if (c.mBodyB != body.GetID() || c.mPosition != point) { continue; }
+                touch = c.mContactNormal;
+                face = c.mSurfaceNormal;
+                break;
+            }
+            const f32 rise = touch.Dot(up);
+            if (rise > FACE_STRAIGHT) { return touch; }
+
+            const JPH::Vec3 lean = touch - rise * up;
+            const JPH::Vec3 side = FACE_SHIFT * lean.NormalizedOr(JPH::Vec3::sZero());
+            const JPH::TransformedShape shape = body.GetTransformedShape();
+            f32 best = -1.0f;
+            // inside the edge it leans over; that face steeper than the touch: a ridge's other side, then past a
+            // convex shape's rounding
+            for (const JPH::Vec3& shift : {-side, side, -JPH::cDefaultConvexRadius * lean})
+            {
+                const JPH::RRayCast ray(point + shift + FACE_REACH * up, -2.0f * FACE_REACH * up);
+                JPH::RayCastResult hit;
+                if (!shape.CastRay(ray, hit)) { continue; }
+                JPH::Vec3 n = shape.GetWorldSpaceSurfaceNormal(hit.mSubShapeID2, ray.GetPointOnRay(hit.mFraction));
+                // a triangle's back
+                if (n.Dot(up) < 0.0f) { n = -n; }
+                if (n.Dot(up) > best)
+                {
+                    best = n.Dot(up);
+                    face = n;
+                }
+                if (best > rise - 1.0e-3f) { break; }
+            }
+            return face;
+        }
+
         ground_t ground_of(world_t& world, state_t& state, const JPH::CharacterVirtual& character)
         {
             ground_t ground;
@@ -312,14 +361,17 @@ namespace tau::physics::detail
             const ecs::entity_t owner = entity_of(character.GetGroundUserData());
             ground.body = {&world, owner};
             ground.collider = {&world, owner};
+            ground.point = from_jolt(character.GetGroundPosition());
+            ground.contact_normal = from_jolt(character.GetGroundNormal());
+            ground.surface_normal = ground.contact_normal;
             const JPH::BodyLockRead lock(state.system.GetBodyLockInterface(), character.GetGroundBodyID());
             if (lock.Succeeded())
             {
+                const JPH::Body& body = lock.GetBody();
                 ground.collider.id =
-                    collider_of(world.registry, owner, *lock.GetBody().GetShape(), character.GetGroundSubShapeID());
+                    collider_of(world.registry, owner, *body.GetShape(), character.GetGroundSubShapeID());
+                ground.surface_normal = from_jolt(surface_normal(character, body));
             }
-            ground.point = from_jolt(character.GetGroundPosition());
-            ground.normal = from_jolt(character.GetGroundNormal());
             ground.velocity = from_jolt(character.GetGroundVelocity());
             return ground;
         }

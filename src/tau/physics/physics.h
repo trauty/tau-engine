@@ -139,7 +139,10 @@ namespace tau::physics
         entity_ref_t body;
         entity_ref_t collider;
         vec3 point;
-        vec3 normal;
+        // the face it stands on: at an edge the most upward one there, a stair's tread
+        vec3 surface_normal;
+        // the touch's: leans while the character hangs over an edge, averaged over what holds it
+        vec3 contact_normal;
         // the ground's at the point
         vec3 velocity;
     };

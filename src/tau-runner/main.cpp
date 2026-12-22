@@ -78,6 +78,7 @@ int main(int argc, char* argv[])
         tau::runner::start(options);
         tau::engine::run();
         tau::runner::stop();
+        world.end_play();
     }
 
     // while the world and game library jobs may use are alive

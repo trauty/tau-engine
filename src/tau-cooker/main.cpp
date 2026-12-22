@@ -538,14 +538,6 @@ namespace
         if (!vfs_path.empty()) { run.reload.push_back(vfs_path); }
     }
 
-    // half of what is free when the run starts, a job larger than that runs alone
-    u64 parallel_budget()
-    {
-        constexpr u64 MIN_BUDGET = 1ull << 30;
-        const u64 available = tau::os::available_memory();
-        return available == 0 ? UINT64_MAX : std::max(available / 2, MIN_BUDGET);
-    }
-
     // as many workers as the largest cook's estimate fits into the budget: any set of them fits
     // fewer workers, more encoder threads each
     u32 memory_bound_workers(const cook_run_t& run, const std::vector<cook_job_t>& jobs)
@@ -565,7 +557,7 @@ namespace
         }
         if (largest == 0) { return UINT32_MAX; }
 
-        const u64 budget = parallel_budget();
+        const u64 budget = tau::cooker::memory_budget();
         const u64 fit = std::max<u64>(1, budget / largest);
         if (fit < jobs.size())
         {
@@ -582,8 +574,13 @@ namespace
 
         tau::cooker::texture::init_encoder();
         const u32 cores = std::max(1u, std::thread::hardware_concurrency());
-        const u32 workers = std::min({cores, static_cast<u32>(jobs.size()), memory_bound_workers(run, jobs),
-                                      run.jobs > 0 ? run.jobs : UINT32_MAX});
+        // beside another cook one at a time, on every core
+        tau::os::file_lock_t turn;
+        const bool side_by_side = jobs.size() > 1 && tau::cooker::take_turn(turn, false);
+        const u32 workers = !side_by_side
+                                ? 1
+                                : std::min({cores, static_cast<u32>(jobs.size()), memory_bound_workers(run, jobs),
+                                            run.jobs > 0 ? run.jobs : UINT32_MAX});
 
         std::atomic<size_t> next{0};
         auto work = [&]()
@@ -607,6 +604,7 @@ namespace
         for (u32 t = 1; t < workers; t++) { threads.emplace_back(work); }
         work();
         for (std::thread& thread : threads) { thread.join(); }
+        tau::os::unlock_file(turn);
     }
 
     // pass two: cook, every reference resolves to a guid now; shaders go to the run's shader batch
@@ -787,7 +785,6 @@ namespace
         batch.dirs.insert(batch.dirs.end(), run.env.include_dirs.begin(), run.env.include_dirs.end());
         batch.dirs.push_back(run.env.generated_dir);
         batch.classes = run.env.class_order;
-        batch.memory_budget = parallel_budget();
         batch.max_workers = run.jobs;
 
         std::vector<tau::cooker::shader::job_t> jobs(shaders.size());

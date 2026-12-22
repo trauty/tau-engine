@@ -387,6 +387,9 @@ int main(int argc, char** argv)
 
     tau::engine::run();
 
+    // TAU_ON_STOP with the engine still whole
+    if (tau::engine::get_active_world().simulating()) { tau::engine::get_active_world().end_play(); }
+
     // background work before what it uses: cooks, builds, loads, jobs
     tau::editor::asset_watch::stop();
     tau::editor::project_open::shutdown();

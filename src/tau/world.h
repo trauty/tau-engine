@@ -7,6 +7,7 @@
 
 namespace tau
 {
+    namespace co::detail { struct scheduler_t; }
     namespace physics::detail { struct state_t; }
     namespace renderer { struct render_scene_t; }
     namespace scene::detail { struct state_t; }
@@ -27,7 +28,7 @@ namespace tau
         // game seconds: the frame's wall clock delta, clamped to world_t::MAX_FRAME_DT, times the time scale;
         // FIXED: the fixed step
         f32 dt = 0.0f;
-        // the frame's wall clock delta, unscaled and unclamped
+        // the frame's wall clock delta, unscaled and unclamped; FIXED: the fixed step over the time scale
         f32 real_dt = 0.0f;
         // game seconds since Play; FIXED: at the step's start
         f64 time = 0.0;
@@ -85,6 +86,8 @@ namespace tau
 
         physics::detail::state_t* physics_state = nullptr;
         scene::detail::state_t* scene_state = nullptr;
+        // made by the first co::start
+        co::detail::scheduler_t* coroutines = nullptr;
         // made by the first render sync
         renderer::render_scene_t* render_scene = nullptr;
         content_e pending_content = content_e::NONE;

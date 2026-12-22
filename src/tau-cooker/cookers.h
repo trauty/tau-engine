@@ -1,6 +1,7 @@
 #pragma once
 
 #include "tau/defines.h"
+#include "tau/os.h"
 
 #include "json/json.hpp"
 #include <filesystem>
@@ -72,6 +73,12 @@ namespace tau::cooker
     };
 
     cooker_t cooker_for(std::string_view type_key);
+
+    // jobs side by side: one cook on this machine at a time, as each budgets most of the free memory
+    // false: another one has the turn (wait = false only)
+    bool take_turn(os::file_lock_t& turn, bool wait);
+    // two thirds of what is free now
+    u64 memory_budget();
 
     std::filesystem::path resolve_source(const cook_env_t& env, const std::string& vfs_path);
     // a file under an input dir to its vfs path, empty elsewhere

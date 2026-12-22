@@ -364,7 +364,8 @@ namespace tau::tween
         tween_t* tween = find(world, handle);
         if (tween == nullptr) { return; }
 
-        if (capture(world.registry, *tween))
+        // started: from keeps the start's value, not the one it is at
+        if (tween->started || capture(world.registry, *tween))
         {
             const bool ends_at_start =
                 tween->ping_pong && tween->loops_total != INFINITE_LOOPS && (tween->loops_total % 2 == 0);

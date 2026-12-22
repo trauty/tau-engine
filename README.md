@@ -152,14 +152,15 @@ registration call. Systems run only during Play, in one of three stages:
 * `FIXED`: every fixed step, before the physics step, at the project's rate
   (**Project Settings > Runtime**, 60 Hz by default; a change applies at the next
   Play): `world.fixed_dt()` seconds each.
-* `UPDATE`: every frame, before animation and the transform update.
+* `UPDATE`: every frame, before animation and the transform update; coroutines
+  (below) go on right after its systems.
 * `LATE`: every frame, after the transform update (camera rigs, attachments);
   what it moves is shown the same frame.
 
 Within a stage they run in declaration order unless `.after` / `.before` say
 otherwise. The `tick_t` carries game time: `dt` is the frame's delta, clamped
 to 0.25 s and scaled by `world.set_time_scale()` (0 pauses), `real_dt` the
-wall clock's.
+wall clock's (in `FIXED` the step's share of it).
 
 ```cpp
 #include "tau/game.h"
@@ -214,6 +215,53 @@ the game has the input (`input::has_focus()`): in a build while its window is
 focused, in the editor while the Play view is. Play focuses the view; Escape
 (the game still sees it) or a click outside gives the input back to the editor,
 a click in the view takes it again. Every Play starts `NORMAL`.
+
+### Coroutines
+
+What takes several frames, such as a door that stays open for a while, reads top
+to bottom as a coroutine, with a `co_await` where it waits:
+
+```cpp
+#include "tau/coroutine.h"
+
+static tau::co::task_t open_for(tau::entity_ref_t door, f32 time)
+{
+    using namespace tau;
+    co_await tween::to<&transform_t::local_position>(*door.world, door.id, {3, 0, 0}, 0.3f);
+    co_await co::seconds(time);
+    co_await co::until([=] { return !blocked(door); });
+    co_await tween::to<&transform_t::local_position>(*door.world, door.id, {0, 0, 0}, 0.3f);
+}
+
+// in a system, a hook or another coroutine, during Play
+tau::co::handle_t opened = tau::co::start(door, open_for(door, 4.0f));
+```
+
+It first runs after this frame's `UPDATE` systems, never inside `start`, and
+goes on there in the frame its wait ends.
+
+* **Waits**: `next_frame()` and `next_step()` (inside the next fixed step,
+  before physics) return the `tick_t`. `seconds(t)` is game time,
+  `real_seconds(t)` goes on while the game is paused. `until(condition)` checks
+  once a frame, `until(condition, t)` is false when the time ran out first.
+  `loaded(asset)` and `loaded(scene)` are false when it failed, and `job(fn)`
+  runs `fn` on a worker thread and returns its result. A tween, another
+  coroutine and the handle of a started one are awaited as they are.
+* **No drift**: a timed wait starts where the last one was due, so a loop of
+  `seconds(0.1f)` runs ten times a second at any frame rate, several times in a
+  long frame (at most one second is caught up). A wait under 0.1 ms takes a
+  frame.
+* **Owners**: `start(entity, ...)` ends it with the entity and pauses it while
+  the entity is off, a timed wait keeping what was left (`{.run_while_off =
+  true}` lets it go on). `start(world, ...)` goes on across scene changes. Stop
+  ends them all, `cancel(world, handle)` one of them: its locals are destroyed,
+  so what has to be undone belongs in a destructor.
+* **Keep values and `entity_ref_t` across a wait**, and get a component again
+  after it: a reference to one may be gone. A coroutine is therefore a free
+  function whose parameters are values; references and lambdas don't compile.
+* What a `job` captures is copied and must not point into the world: a cancelled
+  coroutine's job still runs to its end. An asset only a coroutine holds needs an
+  `assets::pin` to stay loaded across a scene change.
 
 ### Cameras
 
@@ -420,9 +468,10 @@ TAU_SYSTEM(shoot, UPDATE);
   down by `floor_snap`, pushes dynamic bodies (`mass`, `strength`) and rides
   what it stands on. It returns the velocity after collisions (a wall takes
   what goes into it, the ground the fall, a ceiling the rise), the ground:
-  walkable, steep or none, with its body, normal and velocity, and what the
-  move left it touching (walls, the ground, a ceiling, each with its normal and
-  velocity; valid until its next move). Its transform
+  walkable, steep or none, with its body, its velocity, the `surface_normal` of
+  the face it stands on and the `contact_normal` of the touch (over an edge it
+  leans), and what the move left it touching (walls, the ground, a ceiling, each
+  with its normal and velocity; valid until its next move). Its transform
   changes at once, its rotation stays the game's, and a write on it or above
   it teleports it. Queries hit it, sensors see it, and its contacts come with
   the bodies'. tau-game's `walk_players` is a whole one.

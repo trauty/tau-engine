@@ -1,6 +1,7 @@
 #include "world.h"
 
 #include "tau/asset.h"
+#include "tau/coroutine_internal.h"
 #include "tau/cpu_timers.h"
 #include "tau/ecs_fwd.h"
 #include "tau/game.h"
@@ -20,6 +21,7 @@
 #include "tau/tween.h"
 
 #include <algorithm>
+#include <utility>
 #include <vector>
 
 namespace tau
@@ -75,6 +77,7 @@ namespace tau
         renderer::scene::destroy(*this);
 
         clear();
+        co::detail::destroy(std::exchange(coroutines, nullptr));
         scene::detail::destroy(*this);
         registry.ctx().clear();
     }
@@ -101,6 +104,7 @@ namespace tau
     {
         scene::detail::end_play(*this);
         game::run_hooks(game::hook_e::STOP, *this);
+        if (coroutines) { co::detail::stop(*coroutines); }
         input::detail::end_play();
         is_simulating = false;
         frame_tick = {};
@@ -120,7 +124,7 @@ namespace tau
 
         // FIXED: the step's time from its index, repeatable
         step_tick.dt = static_cast<f32>(fixed_step);
-        step_tick.real_dt = static_cast<f32>(real_dt);
+        step_tick.real_dt = static_cast<f32>(fixed_step / static_cast<f64>(clock_scale));
         step_tick.fixed_alpha = 0.0f;
         while (accumulator >= fixed_step)
         {
@@ -130,6 +134,7 @@ namespace tau
             physics::detail::begin_step(*this);
             run_stage(*this, game::stage_e::FIXED, step_tick);
             apply_pending();
+            if (coroutines && co::detail::run_step(*coroutines)) { apply_pending(); }
             // the step's systems saw what happened since the last step
             input::detail::end_step();
             physics::detail::step(*this, static_cast<f32>(fixed_step));
@@ -166,6 +171,7 @@ namespace tau
             tween::update(*this, frame_tick.dt);
             run_stage(*this, game::stage_e::UPDATE, frame_tick);
             apply_pending();
+            if (coroutines && co::detail::run_frame(*coroutines)) { apply_pending(); }
             animation_system::play(registry, frame_tick.dt);
             physics::detail::interpolate(*this);
         }
@@ -225,6 +231,7 @@ namespace tau
                 applying.clear();
             }
             enabled_system::apply(*this);
+            if (coroutines) { co::detail::flush(*coroutines); }
         } while (!doomed.empty() || !doomed_lifting.empty());
     }
 } // namespace tau

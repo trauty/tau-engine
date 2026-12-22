@@ -124,6 +124,9 @@ int main(int argc, char* argv[])
 
     tau::engine::run();
 
+    // TAU_ON_STOP with the engine still whole
+    world.end_play();
+
     // while the world and game library jobs may use are alive
     tau::engine::stop_jobs();
 

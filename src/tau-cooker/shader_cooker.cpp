@@ -1,6 +1,7 @@
 #include "shader_cooker.h"
 
 #include "slang-tag-version.h"
+#include "tau-cooker/cookers.h"
 #include "tau/assets/shader.h"
 #include "tau/assets/shader_format.h"
 #include "tau/bytes.h"
@@ -1865,46 +1866,64 @@ namespace tau::cooker::shader
         return false;
     }
 
-    // the tasks largest first across the workers, each with its own Slang session (this thread works on the main
-    // one); a kernel declaring ray queries queues its software-rays twin
+    // memory, measured on every kernel of two projects:
+    // - a worker's session: 0.55 GB, under ASan 2.5 GB
+    // - a kernel while it builds: up to 95 MB per second it takes (most under 0.2 GB, reflection traces 2.2 GB)
+#if __has_feature(address_sanitizer)
+    constexpr u64 SESSION_BYTES = 2560ull << 20;
+#else
+    constexpr u64 SESSION_BYTES = 640ull << 20;
+#endif
+    constexpr u64 KERNEL_BYTES_PER_MS = 128ull << 10;
+    // never built before: the largest, twins aside (they go by their kernel's time)
+    constexpr u64 UNKNOWN_KERNEL_BYTES = 1280ull << 20;
+
+    u64 kernel_bytes(const task_t& t)
+    { return t.estimate == UINT32_MAX ? UNKNOWN_KERNEL_BYTES : t.estimate * KERNEL_BYTES_PER_MS; }
+
+    bool larger(const task_t& a, const task_t& b) { return a.estimate > b.estimate; }
+
+    // the queue (largest first) across the workers, each with its own Slang session (this thread works on the main
+    // one); a kernel starts once it fits into the room beside those building, or alone
+    // a kernel declaring ray queries queues its software-rays twin
     void run_pool(slang::ISession* main_session, const std::vector<std::string>& search_paths,
-                  const std::vector<task_t>& tasks, u32 workers)
+                  std::vector<task_t> queue, u32 workers, u64 room)
     {
         std::mutex mutex;
         std::condition_variable wake;
-        size_t next = 0;
         u32 busy = 0;
-        // queued twins, a heap by estimate
-        std::vector<task_t> twins;
-        const auto smaller = [](const task_t& a, const task_t& b) { return a.estimate < b.estimate; };
+        u64 used = 0;
+
+        const auto fitting = [&]
+        {
+            return std::ranges::find_if(queue,
+                                        [&](const task_t& t) { return busy == 0 || used + kernel_bytes(t) <= room; });
+        };
 
         // false: nothing left, and nothing building that could queue more
         const auto take = [&](task_t& out)
         {
             std::unique_lock lock(mutex);
-            wake.wait(lock, [&] { return next < tasks.size() || !twins.empty() || busy == 0; });
-            if (!twins.empty() && (next == tasks.size() || twins.front().estimate >= tasks[next].estimate))
-            {
-                std::pop_heap(twins.begin(), twins.end(), smaller);
-                out = twins.back();
-                twins.pop_back();
-            }
-            else if (next < tasks.size()) { out = tasks[next++]; }
-            else
-            {
-                return false;
-            }
+            auto it = queue.end();
+            wake.wait(lock,
+                      [&]
+                      {
+                          it = fitting();
+                          return it != queue.end() || busy == 0;
+                      });
+            if (it == queue.end()) { return false; }
+
+            out = *it;
+            queue.erase(it);
+            used += kernel_bytes(out);
             busy++;
             return true;
         };
-        const auto done = [&](const std::optional<task_t>& twin)
+        const auto done = [&](const task_t& t, const std::optional<task_t>& twin)
         {
             std::scoped_lock lock(mutex);
-            if (twin)
-            {
-                twins.push_back(*twin);
-                std::push_heap(twins.begin(), twins.end(), smaller);
-            }
+            if (twin) { queue.insert(std::ranges::upper_bound(queue, *twin, larger), *twin); }
+            used -= kernel_bytes(t);
             busy--;
             wake.notify_all();
         };
@@ -1921,7 +1940,7 @@ namespace tau::cooker::shader
                 bool unchanged = false;
                 if (f.failed)
                 {
-                    done(twin);
+                    done(t, twin);
                     continue;
                 }
 
@@ -1964,11 +1983,12 @@ namespace tau::cooker::shader
                         twin->slot = t.twin;
                         twin->twin = NO_TWIN;
                         twin->tier |= SHADER_TIER_SOFTWARE_RAYS;
+                        // unknown: up to twice the kernel's own time
                         const auto it = f.job->last_ms.find(kernel_key(f.res.kernels[t.twin].header));
-                        twin->estimate = it != f.job->last_ms.end() ? it->second : f.ms[t.slot];
+                        twin->estimate = it != f.job->last_ms.end() ? it->second : f.ms[t.slot] * 2;
                     }
                 }
-                done(twin);
+                done(t, twin);
             }
         };
 
@@ -2197,6 +2217,11 @@ namespace tau::cooker::shader
         }
         if (!f.failed)
         {
+            // the dropped twins' times too: they build again next time
+            for (size_t i = 0; i < res.kernels.size(); i++)
+            {
+                if (f.ms[i] > 0) { job.kernel_ms[kernel_key(res.kernels[i].header)] = f.ms[i]; }
+            }
             keep_built(f);
             assign_tiers(res.kernels, f.entries);
             warn_optional(job.input_path, res.kernels);
@@ -2237,7 +2262,6 @@ namespace tau::cooker::shader
             job.status = cook_status_e::FAILED;
             return;
         }
-        for (size_t i = 0; i < res.kernels.size(); i++) { job.kernel_ms[kernel_key(res.kernels[i].header)] = f.ms[i]; }
         job.status = write_taushader(job.output_path, res) ? cook_status_e::COOKED : cook_status_e::FAILED;
     }
 
@@ -2283,14 +2307,34 @@ namespace tau::cooker::shader
         const f64 plan_seconds = seconds_since(start);
 
         // largest first: one kernel takes seconds, a late one would hold up the end
-        std::stable_sort(tasks.begin(), tasks.end(),
-                         [](const task_t& a, const task_t& b) { return a.estimate > b.estimate; });
+        std::ranges::stable_sort(tasks, larger);
+
+        // another cook's turn: a small batch goes on with one worker, a large one waits
+        os::file_lock_t turn;
+        bool side_by_side = tasks.size() > 1;
+        if (side_by_side && !take_turn(turn, false))
+        {
+            constexpr u64 SMALL_MS = 10'000;
+            u64 total_ms = 0;
+            for (const task_t& t : tasks) { total_ms += t.estimate; }
+            side_by_side = total_ms > SMALL_MS;
+            if (side_by_side)
+            {
+                TAU_LOG_INFO("SHADER_COOKER", "Waiting for another cook on this machine to finish its shaders");
+                take_turn(turn, true);
+            }
+        }
+
+        // half the budget for the workers' sessions, the rest for the kernels they build
+        const u64 budget = memory_budget();
         const u64 cores = std::max(1u, std::thread::hardware_concurrency());
-        const u64 fit = std::max<u64>(1, batch.memory_budget / WORKER_BYTES);
+        const u64 fit = side_by_side ? std::max<u64>(1, budget / 2 / SESSION_BYTES) : 1;
         const u64 cap = batch.max_workers > 0 ? batch.max_workers : UINT64_MAX;
         const u32 workers = static_cast<u32>(std::min({cores, fit, cap, static_cast<u64>(tasks.size())}));
+        const u64 room = budget - std::min(budget, workers * SESSION_BYTES);
         const std::chrono::steady_clock::time_point built = std::chrono::steady_clock::now();
-        if (!tasks.empty()) { run_pool(session, search_paths, tasks, workers); }
+        if (!tasks.empty()) { run_pool(session, search_paths, std::move(tasks), workers, room); }
+        os::unlock_file(turn);
 
         u32 kernels = 0;
         u32 rays = 0;
@@ -2306,8 +2350,8 @@ namespace tau::cooker::shader
             }
         }
         TAU_LOG_INFO("SHADER_COOKER",
-                     "{} shaders, {} kernels ({} software-rays, {} vertex twins), {} workers: front ends {:.1f} s, "
-                     "kernels {:.1f} s",
-                     files.size(), kernels, rays, vertex, workers, plan_seconds, seconds_since(built));
+                     "{} shaders, {} kernels ({} software-rays, {} vertex twins), {} workers in {} MB: front ends "
+                     "{:.1f} s, kernels {:.1f} s",
+                     files.size(), kernels, rays, vertex, workers, budget >> 20, plan_seconds, seconds_since(built));
     }
 } // namespace tau::cooker::shader

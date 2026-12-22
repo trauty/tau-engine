@@ -18,9 +18,12 @@
 #include "tau/assets/shader_format.h"
 #include "tau/assets/texture.h"
 #include "tau/log.h"
+#include "tau/os.h"
 #include "tau/physics/collision_mesh.h"
 #include "tau/vfs.h"
 
+#include <algorithm>
+#include <cstdint>
 #include <fstream>
 #include <meshoptimizer.h>
 #include <optional>
@@ -212,6 +215,21 @@ namespace tau::cooker
             if (entry.key == type_key) { return entry.cooker; }
         }
         return {};
+    }
+
+    bool take_turn(os::file_lock_t& turn, bool wait)
+    {
+        std::error_code ec;
+        const fs::path path = fs::temp_directory_path(ec) / "tau-cooker.lock";
+        // no lock to be had (logged): cook anyway
+        return os::lock_file(path, wait, turn) != os::lock_result_e::BUSY;
+    }
+
+    u64 memory_budget()
+    {
+        constexpr u64 MIN_BUDGET = 1ull << 30;
+        const u64 available = os::available_memory();
+        return available == 0 ? UINT64_MAX : std::max(available / 3 * 2, MIN_BUDGET);
     }
 
     std::filesystem::path resolve_source(const cook_env_t& env, const std::string& vfs_path)
